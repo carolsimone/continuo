@@ -1178,6 +1178,24 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set ciAuth=null
   || { echo "FAIL: rendering with ciAuth=null failed; values without a ciAuth block must render"; exit 1; }
 python3 scripts/install-test/assert-ui-ci-auth.py "${tmp}/ciauth-null.yaml" continuo --default-ci-auth
 
+# agent-remediation's project map comes from projectRepos alone: with no
+# projectRepos the ConfigMap maps no project, and a set map is rendered as given.
+echo "--- projectRepos: the project-repos ConfigMap maps only the projects projectRepos names"
+project_repos_map() { # project_repos_map <rendered file>: the projects of the project-repos ConfigMap, as JSON
+  python3 - "$1" <<'PY'
+import json, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "continuo-project-repos")
+print(json.dumps(yaml.safe_load(cm["data"]["project_repos.yaml"]), sort_keys=True))
+PY
+}
+got=$(project_repos_map "${tmp}/defaults.yaml")
+[ "$got" = '{"projects": {}}' ] || { echo "FAIL: with no projectRepos the project-repos ConfigMap maps ${got}, not {\"projects\": {}}"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
+  --set projectRepos.analytics=analytics --set-string 'projectRepos.root=' > "${tmp}/project-repos.yaml"
+got=$(project_repos_map "${tmp}/project-repos.yaml")
+[ "$got" = '{"projects": {"analytics": "analytics", "root": ""}}' ] || { echo "FAIL: projectRepos renders ${got}"; exit 1; }
+
 # The "continuo-api-" Secret-name prefix is reserved for the operator-created
 # Secrets a python-api node's data contract may name. A chart fullname inside it would
 # name every chart-created Secret inside it, and so would a user-supplied
