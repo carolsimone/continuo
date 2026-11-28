@@ -276,7 +276,7 @@ Before you start:
    later (the runtime your CI installs), upload the `odcs-bundle.json` ([Python contracts](../docs/contracts.md#the-ci-steps))
    and release it with the same two flags and `"kind": "python"`. Its
    `image_tag` is the full registry reference, not the bare short SHA, for
-   example `"image_tag":"docker.io/<user>/service-py:4e5f6a7"`.
+   example `"image_tag":"docker.io/<user>/project-py:4e5f6a7"`.
 5. **Check.** Release any one project normally with no change. Its release must
    validate nothing.
 6. **Unfreeze.**
