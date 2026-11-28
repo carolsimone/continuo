@@ -193,7 +193,7 @@ This release adds three values keys, `agentRemediation.files`, `contracts.ontolo
   - The ui and the docs say schedule, release and topology where they used other words (`retired-names.yaml` lists them): the schedule tiles, the graph card's `past run` badge and the node page's picker, whose entries are images.
 - **The chart ships no project map: `projectRepos` is the whole map.** TL;DR: set `projectRepos` to every project whose fixes agent-remediation should propose, or it maps none.
   - The ConfigMap `<release>-project-repos` (data key `project_repos.yaml`, top-level key `projects:`) holds exactly the entries of `projectRepos`, and `projects: {}` while it is empty. The demo map the chart rendered for an empty `projectRepos`, which named the tutorial projects by `services/<name>` folders, is gone.
-  - A project with no entry gets no fix: agent-remediation hands each of its failing nodes to a human. An install that relied on the demo map sets `projectRepos` to its own layout (for the continuo-demo-docs tutorial: `projectRepos: {core: services/core, finance: services/finance, marketing: services/marketing, service-py: services/service-py}`; for continuo-demo: `projectRepos: {core: projects/core, ...}`).
+  - A project with no entry gets no fix: agent-remediation hands each of its failing nodes to a human. An install that relied on the demo map sets `projectRepos` to its own layout (for the continuo-demo-docs tutorial and continuo-demo, whose projects sit in `projects/<name>`: `projectRepos: {core: projects/core, finance: projects/finance, marketing: projects/marketing, project-py: projects/project-py}`).
 
 ### Added
 
