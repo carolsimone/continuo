@@ -404,9 +404,9 @@ credentials:
 # agent-remediation to locate a changed model's source before it proposes a fix.
 # It is the whole map: the chart ships no project of its own, so an install maps
 # exactly the projects it lists here, and none while it is empty. A project with
-# no entry has its fix recorded as unverifiable and its fix skipped; an explicit
-# empty value ("") maps a project whose dbt project folder is the repository
-# root. A change rolls agent-remediation. Example:
+# no entry gets no fix: agent-remediation hands each of its failing nodes to a
+# human. An explicit empty value ("") maps a project whose dbt project folder is
+# the repository root. A change rolls agent-remediation. Example:
 #   projectRepos:
 #     analytics: analytics          # dbt project at the repo root
 #     ingest: services/ingest

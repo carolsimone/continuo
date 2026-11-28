@@ -913,7 +913,7 @@ echo "${builtin_files} built-in remediation files render as install files"
 # the chart, the file's text becomes a named template (`probe.notes`) that a
 # ConfigMap includes, and `helm template --is-upgrade` or without it sets
 # .Release.IsUpgrade to true or false for it.
-echo "--- NOTES.txt: the schedules, validation re-pin, catalog backup, contracts S3, catalog Postgres, ServiceAccount, python kind, remediation streams and remediation engine notes print on upgrade and not on install"
+echo "--- NOTES.txt: the schedules, projectRepos, validation re-pin, catalog backup, contracts S3, catalog Postgres, ServiceAccount, python kind, remediation streams and remediation engine notes print on upgrade and not on install"
 schedules_note='Schedules are no longer read from the chart: every cron stops until it is set again in the ui (Edit cron) or with `continuo schedule set-cron`.'
 notes_chart="${tmp}/notes-chart"
 cp -R "$CHART" "$notes_chart"
@@ -943,6 +943,21 @@ done
   || { echo "FAIL: the upgrade notes do not say exactly once that schedules are no longer read from the chart"; exit 1; }
 if grep -qF "$schedules_note" "${tmp}/notes-install.txt"; then
   echo "FAIL: the install notes carry the schedules upgrade note"; exit 1
+fi
+# An upgrading operator with an empty projectRepos is told once that the chart
+# ships no project map; an installing one, and one with projectRepos set, are
+# told nothing.
+project_repos_note='BREAKING: projectRepos is empty, so agent-remediation maps no project and'
+[ "$(grep -cF "$project_repos_note" "${tmp}/notes-upgrade.txt")" = 1 ] \
+  || { echo "FAIL: the upgrade notes do not say exactly once that an empty projectRepos maps no project"; exit 1; }
+if grep -qF "$project_repos_note" "${tmp}/notes-install.txt"; then
+  echo "FAIL: the install notes carry the projectRepos upgrade note"; exit 1
+fi
+helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --is-upgrade --set projectRepos.analytics=analytics \
+  --show-only templates/probe.yaml > "${tmp}/notes-upgrade-project-repos.txt" \
+  || { echo "FAIL: rendering NOTES.txt as an upgrade with projectRepos set failed"; exit 1; }
+if grep -qF "$project_repos_note" "${tmp}/notes-upgrade-project-repos.txt"; then
+  echo "FAIL: the upgrade notes carry the projectRepos note although projectRepos is set"; exit 1
 fi
 # An upgrading operator is told once that a validation image below v0.15.0 must
 # be re-pinned; an installing one is told nothing.
