@@ -456,11 +456,8 @@ services:
       - HTTPS_PROXY=http://egress-proxy:3128
       - NO_PROXY=localhost,127.0.0.1,::1,postgres,redis,minio,catalog,release-controller,proxy.golang.org,sum.golang.org,storage.googleapis.com
     volumes:
-      # The local stack runs on the e2e map, which adds the suite's fixture
-      # projects to the demo ones. The map agent-remediation documents for
-      # operators (agent-remediation/config/project_repos.yaml) and the one
-      # the chart ships (deploy/continuo/files/project_repos.yaml) stay free
-      # of test fixtures.
+      # The local stack runs on the e2e map: the demo projects and the suite's
+      # fixture projects. A Helm install builds its map from projectRepos.
       - ./tests/e2e/config/project_repos.yaml:/etc/continuo/project_repos.yaml:ro
       # An install's flow, type and fixture files, which agent-remediation loads
       # over the built-in ones. The folder is empty here (only a .gitkeep), so

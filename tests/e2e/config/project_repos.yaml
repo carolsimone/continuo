@@ -1,10 +1,8 @@
 # tests/e2e/config/project_repos.yaml
 # The project→repo-path map the local docker-compose stack runs with, bound
 # into agent-remediation at /etc/continuo/project_repos.yaml via
-# PROJECT_REPO_MAP_PATH. It exists so the e2e fixture projects below stay out
-# of the map agent-remediation documents for operators
-# (agent-remediation/config/project_repos.yaml) and out of the one the chart
-# ships (deploy/continuo/files/project_repos.yaml).
+# PROJECT_REPO_MAP_PATH. A Helm install builds its map from the chart's
+# projectRepos value instead.
 #
 # Every project the compose stack can produce a fix for must appear here: a
 # release check is routed by the project root that owns the edited file,

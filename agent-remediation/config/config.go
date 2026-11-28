@@ -118,7 +118,9 @@ type Config struct {
 	Maintenance bool
 }
 
-// projectReposFile is the on-disk structure of config/project_repos.yaml.
+// projectReposFile is the on-disk structure of the project map at
+// PROJECT_REPO_MAP_PATH: a top-level projects key mapping each project_name
+// (dbt or python) to its project root within its repository.
 type projectReposFile struct {
 	Projects map[string]string `yaml:"projects"`
 }

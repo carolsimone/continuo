@@ -913,7 +913,7 @@ echo "${builtin_files} built-in remediation files render as install files"
 # the chart, the file's text becomes a named template (`probe.notes`) that a
 # ConfigMap includes, and `helm template --is-upgrade` or without it sets
 # .Release.IsUpgrade to true or false for it.
-echo "--- NOTES.txt: the schedules, validation re-pin, catalog backup, contracts S3, catalog Postgres, ServiceAccount, python kind, remediation streams and remediation engine notes print on upgrade and not on install"
+echo "--- NOTES.txt: the schedules, projectRepos, validation re-pin, catalog backup, contracts S3, catalog Postgres, ServiceAccount, python kind, remediation streams and remediation engine notes print on upgrade and not on install"
 schedules_note='Schedules are no longer read from the chart: every cron stops until it is set again in the ui (Edit cron) or with `continuo schedule set-cron`.'
 notes_chart="${tmp}/notes-chart"
 cp -R "$CHART" "$notes_chart"
@@ -943,6 +943,37 @@ done
   || { echo "FAIL: the upgrade notes do not say exactly once that schedules are no longer read from the chart"; exit 1; }
 if grep -qF "$schedules_note" "${tmp}/notes-install.txt"; then
   echo "FAIL: the install notes carry the schedules upgrade note"; exit 1
+fi
+# An upgrading operator with an empty projectRepos is told once that the chart
+# ships no project map; an installing one, and one with projectRepos set, are
+# told nothing.
+project_repos_note='BREAKING: projectRepos is empty, so agent-remediation maps no project and'
+[ "$(grep -cF "$project_repos_note" "${tmp}/notes-upgrade.txt")" = 1 ] \
+  || { echo "FAIL: the upgrade notes do not say exactly once that an empty projectRepos maps no project"; exit 1; }
+if grep -qF "$project_repos_note" "${tmp}/notes-install.txt"; then
+  echo "FAIL: the install notes carry the projectRepos upgrade note"; exit 1
+fi
+helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --is-upgrade --set projectRepos.analytics=analytics \
+  --show-only templates/probe.yaml > "${tmp}/notes-upgrade-project-repos.txt" \
+  || { echo "FAIL: rendering NOTES.txt as an upgrade with projectRepos set failed"; exit 1; }
+if grep -qF "$project_repos_note" "${tmp}/notes-upgrade-project-repos.txt"; then
+  echo "FAIL: the upgrade notes carry the projectRepos note although projectRepos is set"; exit 1
+fi
+# agent-remediation that mounts an operator-owned project map reads no chart
+# map, so its operator is told nothing either.
+python3 - "$CHART/values.yaml" > "${tmp}/values-operator-project-map.yaml" <<'PY'
+import sys, yaml
+components = yaml.safe_load(open(sys.argv[1]))["components"]
+agent = next(c for c in components if c["name"] == "agent-remediation")
+next(v for v in agent["volumes"] if v["name"] == "project-repos")["configMap"] = {"name": "operator-project-map"}
+yaml.safe_dump({"components": components}, sys.stdout)
+PY
+helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --is-upgrade \
+  -f "${tmp}/values-operator-project-map.yaml" \
+  --show-only templates/probe.yaml > "${tmp}/notes-upgrade-operator-project-map.txt" \
+  || { echo "FAIL: rendering NOTES.txt as an upgrade with an operator-owned project map failed"; exit 1; }
+if grep -qF "$project_repos_note" "${tmp}/notes-upgrade-operator-project-map.txt"; then
+  echo "FAIL: the upgrade notes carry the projectRepos note although agent-remediation mounts an operator-owned project map"; exit 1
 fi
 # An upgrading operator is told once that a validation image below v0.15.0 must
 # be re-pinned; an installing one is told nothing.
@@ -1177,6 +1208,24 @@ echo "--- ciAuth: a release without ciAuth values renders the defaults"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set ciAuth=null > "${tmp}/ciauth-null.yaml" \
   || { echo "FAIL: rendering with ciAuth=null failed; values without a ciAuth block must render"; exit 1; }
 python3 scripts/install-test/assert-ui-ci-auth.py "${tmp}/ciauth-null.yaml" continuo --default-ci-auth
+
+# agent-remediation's project map comes from projectRepos alone: with no
+# projectRepos the ConfigMap maps no project, and a set map is rendered as given.
+echo "--- projectRepos: the project-repos ConfigMap maps only the projects projectRepos names"
+project_repos_map() { # project_repos_map <rendered file>: the projects of the project-repos ConfigMap, as JSON
+  python3 - "$1" <<'PY'
+import json, sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "continuo-project-repos")
+print(json.dumps(yaml.safe_load(cm["data"]["project_repos.yaml"]), sort_keys=True))
+PY
+}
+got=$(project_repos_map "${tmp}/defaults.yaml")
+[ "$got" = '{"projects": {}}' ] || { echo "FAIL: with no projectRepos the project-repos ConfigMap maps ${got}, not {\"projects\": {}}"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
+  --set projectRepos.analytics=analytics --set-string 'projectRepos.root=' > "${tmp}/project-repos.yaml"
+got=$(project_repos_map "${tmp}/project-repos.yaml")
+[ "$got" = '{"projects": {"analytics": "analytics", "root": ""}}' ] || { echo "FAIL: projectRepos renders ${got}"; exit 1; }
 
 # The "continuo-api-" Secret-name prefix is reserved for the operator-created
 # Secrets a python-api node's data contract may name. A chart fullname inside it would

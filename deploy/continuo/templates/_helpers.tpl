@@ -224,6 +224,29 @@ app.kubernetes.io/name: {{ .name }}
      there with no variable set), without a trailing slash, so that a
      mountPath compares to it once its own trailing slash is trimmed.
      Call: include "continuo.agentRemediation.filesDir" $svc */}}
+{{/* "true" when an enabled agent-remediation reads the chart's project map,
+     <fullname>-project-repos: one of its ConfigMap volumes has an empty
+     configMap.name and is not the remediation-files volume mounted at the
+     folder of the remediation files. This is the rule deployment.yaml uses to
+     pick the chart ConfigMap an empty-named volume mounts. A volume that names
+     a ConfigMap of the operator's own reads no chart map. */}}
+{{- define "continuo.agentRemediation.readsChartProjectMap" -}}
+{{- range $svc := .Values.components }}
+{{- if and (eq $svc.name "agent-remediation") $svc.enabled }}
+{{- $folder := include "continuo.agentRemediation.filesDir" $svc }}
+{{- range $volume := $svc.volumes }}
+{{- if and (hasKey $volume "configMap") (not (dig "configMap" "name" "" $volume)) }}
+{{- $filesVolume := false }}
+{{- if eq $volume.name "remediation-files" }}
+{{- range $svc.volumeMounts }}{{ if and (eq .name $volume.name) (eq (toString .mountPath | trimSuffix "/") $folder) }}{{ $filesVolume = true }}{{ end }}{{ end }}
+{{- end }}
+{{- if not $filesVolume }}true{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "continuo.agentRemediation.filesDir" -}}
 {{- toString (get (.env | default dict) "AGENT_REMEDIATION_FILES_DIR") | default "/etc/continuo-remediation-files" | trimSuffix "/" -}}
 {{- end -}}

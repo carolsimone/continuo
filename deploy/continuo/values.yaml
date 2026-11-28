@@ -402,14 +402,11 @@ credentials:
 
 # project_name -> the dbt project folder within that project's repository, read by
 # agent-remediation to locate a changed model's source before it proposes a fix.
-# Leave empty to use the chart's shipped demo map (files/project_repos.yaml),
-# which covers continuo's own tutorial projects so the walkthroughs work out of
-# the box. Set this to your own projects and it REPLACES that demo map entirely —
-# a production install maps only the projects it runs, so a demo entry can never
-# linger to mis-own a path. A project with no entry has its fix recorded as
-# unverifiable and its fix skipped; an explicit empty value ("") maps a
-# project whose dbt project folder is the repository root. Restart agent-remediation
-# after changing this. Example:
+# It is the whole map: the chart ships no project of its own, so an install maps
+# exactly the projects it lists here, and none while it is empty. A project with
+# no entry gets no fix: agent-remediation hands each of its failing nodes to a
+# human. An explicit empty value ("") maps a project whose dbt project folder is
+# the repository root. A change rolls agent-remediation. Example:
 #   projectRepos:
 #     analytics: analytics          # dbt project at the repo root
 #     ingest: services/ingest
@@ -1202,8 +1199,7 @@ components:
       - {name: remediation-files, mountPath: /etc/continuo-remediation-files, readOnly: true}
     # agent-remediation reads project_repos.yaml and its remediation files only
     # at startup. An empty configMap.name mounts the chart's ConfigMap of the
-    # volume's name: project-repos (projectRepos, or files/project_repos.yaml
-    # when that is empty), or agent-remediation-files
+    # volume's name: project-repos (projectRepos), or agent-remediation-files
     # (agentRemediation.files) while the volume is mounted at
     # AGENT_REMEDIATION_FILES_DIR; any other volume mounts project-repos.
     # The digest of each is on the pod template, so
