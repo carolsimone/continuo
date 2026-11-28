@@ -16,7 +16,7 @@
 # repository per team. Edit your own copy when adding a project or changing a
 # repo's layout, then restart agent-remediation.
 projects:
-  core: services/core
-  finance: services/finance
-  marketing: services/marketing
-  service-py: services/service-py
+  core: projects/core
+  finance: projects/finance
+  marketing: projects/marketing
+  project-py: projects/project-py

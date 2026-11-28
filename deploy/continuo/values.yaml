@@ -412,7 +412,7 @@ credentials:
 # after changing this. Example:
 #   projectRepos:
 #     analytics: analytics          # dbt project at the repo root
-#     ingest: services/ingest
+#     ingest: projects/ingest
 projectRepos: {}
 
 validation:

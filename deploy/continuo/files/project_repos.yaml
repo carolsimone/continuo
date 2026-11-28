@@ -15,13 +15,13 @@
 #     agent-remediation.
 projects:
   # continuo-demo-docs — docs/run-projects-in-continuo.md
-  core: services/core
-  finance: services/finance
-  marketing: services/marketing
-  service-py: services/service-py
-  service-1: services/service-1
-  service-2: services/service-2
-  service-3: services/service-3
+  core: projects/core
+  finance: projects/finance
+  marketing: projects/marketing
+  project-py: projects/project-py
+  project-1: projects/project-1
+  project-2: projects/project-2
+  project-3: projects/project-3
   # continuo-core-finance-demo — the airflow-to-continuo migration article
-  continuo-core: services/continuo-core
-  continuo-finance: services/continuo-finance
+  continuo-core: projects/continuo-core
+  continuo-finance: projects/continuo-finance
