@@ -1066,11 +1066,18 @@ the GitHub reads above. Create one once:
 4. **Generate and copy it.** Click **Generate token** and copy the value; GitHub
    shows it once. That string is your `github.token`.
 
-Then set the LLM key (and the PAT, if you made one), and upgrade:
+Then set the LLM key (and the PAT, if you made one), map each project to its
+folder in your fork, and upgrade. `projectRepos` is how `agent-remediation`
+finds a project's source in its repository: a project it does not name gets no
+fix.
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.24.0 -n continuo --reuse-values \
+  --version 0.25.0 -n continuo --reuse-values \
+  --set-string projectRepos.core=projects/core \
+  --set-string projectRepos.finance=projects/finance \
+  --set-string projectRepos.marketing=projects/marketing \
+  --set-string projectRepos.project-py=projects/project-py \
   --set llm.apiKey='<your-api-key>' \
   --set github.token='<your-read-only-PAT>'   # drop this line without a PAT
 ```
@@ -1143,7 +1150,7 @@ file, not a flag value (a PEM has newlines that `--set` mangles), so pass it wit
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.24.0 -n continuo --reuse-values \
+  --version 0.25.0 -n continuo --reuse-values \
   --set-string github.appId='<app-id>' \
   --set-string github.installationId='<installation-id>' \
   --set-file github.appPrivateKey=/path/to/downloaded-key.pem
