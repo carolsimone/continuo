@@ -959,6 +959,22 @@ helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --is-upgrad
 if grep -qF "$project_repos_note" "${tmp}/notes-upgrade-project-repos.txt"; then
   echo "FAIL: the upgrade notes carry the projectRepos note although projectRepos is set"; exit 1
 fi
+# agent-remediation that mounts an operator-owned project map reads no chart
+# map, so its operator is told nothing either.
+python3 - "$CHART/values.yaml" > "${tmp}/values-operator-project-map.yaml" <<'PY'
+import sys, yaml
+components = yaml.safe_load(open(sys.argv[1]))["components"]
+agent = next(c for c in components if c["name"] == "agent-remediation")
+next(v for v in agent["volumes"] if v["name"] == "project-repos")["configMap"] = {"name": "operator-project-map"}
+yaml.safe_dump({"components": components}, sys.stdout)
+PY
+helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --is-upgrade \
+  -f "${tmp}/values-operator-project-map.yaml" \
+  --show-only templates/probe.yaml > "${tmp}/notes-upgrade-operator-project-map.txt" \
+  || { echo "FAIL: rendering NOTES.txt as an upgrade with an operator-owned project map failed"; exit 1; }
+if grep -qF "$project_repos_note" "${tmp}/notes-upgrade-operator-project-map.txt"; then
+  echo "FAIL: the upgrade notes carry the projectRepos note although agent-remediation mounts an operator-owned project map"; exit 1
+fi
 # An upgrading operator is told once that a validation image below v0.15.0 must
 # be re-pinned; an installing one is told nothing.
 repin_note='A validation.imageTag below v0.15.0 fails the render'

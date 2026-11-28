@@ -157,7 +157,7 @@ After the upgrade, release every project again as a bootstrap release. Release e
 Schedules are no longer read from the chart: every cron stops until it is set again in the ui (Edit cron) or with `continuo schedule set-cron`.
 {{- end }}
 
-{{- if and .Release.IsUpgrade (empty .Values.projectRepos) }}
+{{- if and .Release.IsUpgrade (empty .Values.projectRepos) (include "continuo.agentRemediation.readsChartProjectMap" . | contains "true") }}
 
 BREAKING: projectRepos is empty, so agent-remediation maps no project and
 proposes no fix: the chart no longer ships a demo project map. Set projectRepos
