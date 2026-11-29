@@ -153,8 +153,8 @@ func TestAuthOIDC(t *testing.T) {
 		defer rdb.Close()
 		iter := rdb.Scan(ctx, 0, pkgredis.Key("uisession:*"), 100).Iterator()
 		deleted := 0
-		for iter.Next(ctx) {
-			rdb.Del(ctx, iter.Val())
+		for key := range iter.Vals(ctx) {
+			rdb.Del(ctx, key)
 			deleted++
 		}
 		if err := iter.Err(); err != nil {
