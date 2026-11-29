@@ -394,7 +394,7 @@
     "projectRepos": {
       "type": "object",
       "additionalProperties": {"type": "string"},
-      "description": "project_name -> the dbt project folder within that project's repository, for agent-remediation source resolution. When non-empty it REPLACES the chart's shipped demo map (files/project_repos.yaml) so a production install maps only the projects it runs; empty/unset uses the demo map. An explicit empty-string value maps a project whose dbt project folder is the repository root. Optional and not in 'required': a --reuse-values upgrade from before this key omits it, and the demo map applies."
+      "description": "project_name -> the dbt project folder within that project's repository, for agent-remediation source resolution. It is the whole map: the chart ships no project of its own, so an install maps exactly the projects it lists, and none while it is empty. An explicit empty-string value maps a project whose dbt project folder is the repository root. Optional and not in 'required': a --reuse-values upgrade from before this key omits it, and the map is empty."
     },
 
     "validation": {
@@ -424,7 +424,7 @@
         "maxConcurrentJobs": {
           "type": "integer",
           "minimum": 1,
-          "description": "Most Jobs holding an execution slot at once across execution-controller replicas."
+          "description": "Job capacity: the most Jobs that run at once across execution-controller replicas."
         },
         "startTimeoutMinutes": {
           "type": "integer",
@@ -492,16 +492,16 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "Whether catalog exports each tenant's graph on the schedule; false runs no exports."
+              "description": "Whether catalog backs up each tenant's graph on the schedule; false runs no backups."
             },
             "schedule": {
               "type": "string",
-              "description": "When catalog exports: a five-field cron in UTC or an @ descriptor such as @daily or @every 6h."
+              "description": "When catalog takes its backups: a five-field cron in UTC or an @ descriptor such as @daily or @every 6h."
             },
             "keep": {
               "type": "integer",
               "minimum": 1,
-              "description": "How many of the newest exports of each tenant catalog keeps; it deletes the rest after an export."
+              "description": "How many of the newest backups of each tenant catalog keeps; it deletes the rest after a backup."
             }
           }
         },
@@ -594,16 +594,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "workflows": {
+        "files": {
           "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "files": {
-              "type": "object",
-              "propertyNames": {"pattern": "^[-_a-zA-Z0-9][-._a-zA-Z0-9]*\\.ya?ml$"},
-              "additionalProperties": {"type": "string"}
-            }
-          }
+          "propertyNames": {"pattern": "^[-_a-zA-Z0-9][-._a-zA-Z0-9]*\\.ya?ml$"},
+          "additionalProperties": {"type": "string"}
         }
       }
     },
@@ -821,7 +815,7 @@
           },
           "volumes": {
             "type": "array",
-            "description": "Pod volumes of any Kubernetes volume type, mounted through volumeMounts. A configMap volume with an empty name mounts the chart's own ConfigMap for the components that have one; on agent-remediation, which has two, the one of the volume's name (project-repos or remediation-workflows), and project-repos for a volume of any other name.",
+            "description": "Pod volumes of any Kubernetes volume type, mounted through volumeMounts. A configMap volume with an empty name mounts the chart's own ConfigMap for the components that have one; on agent-remediation, which has two, the one of the volume's name (project-repos or remediation-files), and project-repos for a volume of any other name.",
             "items": {
               "type": "object",
               "additionalProperties": {"type": "object"},

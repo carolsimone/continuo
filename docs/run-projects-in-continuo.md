@@ -28,13 +28,13 @@ cd continuo-demo-docs
 **Fork rather than clone the original, because the code you release has to be
 code you can change — and, in chapter 8, push.**
 
-The repository holds seven projects under `services/`. Three of them —
-`service-1`, `service-2`, `service-3` — are test scaffolding lifted from
+The repository holds seven projects under `projects/`. Three of them —
+`project-1`, `project-2`, `project-3` — are test scaffolding lifted from
 continuo's own end-to-end suite.
 
 Four matter here. `core`, `finance`, and `marketing` are ordinary,
 self-contained dbt projects: each with its own `dbt_project.yml`,
-`profiles.yml`, models, seeds, and `Dockerfile`. `service-py` is different — it
+`profiles.yml`, models, seeds, and `Dockerfile`. `project-py` is different — it
 is a **python-node project**, declaring `contracts/*.odcs.yaml` and `scripts/*.py`
 instead of dbt models. Each contract file describes one table: who owns it, when
 it runs, what it reads and which columns it has.
@@ -42,12 +42,12 @@ it runs, what it reads and which columns it has.
 through the same `POST /api/v1/releases` call but a different artifact, which
 chapter 4 covers.
 
-You need all four. A dbt model in `core` reads a table `service-py` produces, so
+You need all four. A dbt model in `core` reads a table `project-py` produces, so
 releasing only the dbt projects leaves the graph with a node that cannot build.
 
 ### The dependency that makes this interesting
 
-Open `services/finance/models/fx_transactions_eur.sql`. It converts foreign
+Open `projects/finance/models/fx_transactions_eur.sql`. It converts foreign
 currency transactions into euros:
 
 ```sql
@@ -58,7 +58,7 @@ LEFT JOIN analytics.seed_fx_rates_eur r
 `seed_fx_rates_eur` is finance's own seed. **`seed_fx_transactions` is not** —
 it belongs to `core`.
 
-Now open `services/core/models/daily_transactions.sql`:
+Now open `projects/core/models/daily_transactions.sql`:
 
 ```sql
 FROM {{ ref('seed_card_transactions') }}
@@ -198,7 +198,7 @@ With an older image base, every run of every node of that project fails when it
 loads its contracts.
 
 ```yaml
-# services/service-py/contracts/py_daily_kpis.odcs.yaml (excerpt), with timeoutMinutes added
+# projects/project-py/contracts/py_daily_kpis.odcs.yaml (excerpt), with timeoutMinutes added
 customProperties:
   - {vendor: continuo, property: schedule, value: daily}
   - {vendor: continuo, property: criticality, value: SECONDARY}
@@ -351,24 +351,24 @@ project needs to be built and made visible to the cluster. That is true of the
 python project too — it ships as an image exactly like the dbt ones:
 
 ```bash
-for svc in core finance marketing service-py; do
-  docker build -t "${svc}:v1" "services/${svc}"
-  kind load docker-image "${svc}:v1" --name continuo
+for p in core finance marketing project-py; do
+  docker build -t "${p}:v1" "projects/${p}"
+  kind load docker-image "${p}:v1" --name continuo
 done
 ```
 
 Confirm the node can see all four:
 
 ```bash
-docker exec continuo-control-plane crictl images | grep -E "library/(core|finance|marketing|service-py)"
+docker exec continuo-control-plane crictl images | grep -E "library/(core|finance|marketing|project-py)"
 ```
 
 ```bash
-❯ docker exec continuo-control-plane crictl images | grep -E "library/(core|finance|marketing|service-py)"
+❯ docker exec continuo-control-plane crictl images | grep -E "library/(core|finance|marketing|project-py)"
 docker.io/library/core                              v1                   a2bd307ad3117       91.6MB
 docker.io/library/finance                           v1                   1ec4742c92b1f       91.3MB
 docker.io/library/marketing                         v1                   862b724af6a23       91.3MB
-docker.io/library/service-py                        v1                   cca6848b33e87       124MB
+docker.io/library/project-py                        v1                   cca6848b33e87       124MB
 ```
 
 **Why a bare `core:v1` works.** The chart value `global.teamImagePrefix` is empty
@@ -382,7 +382,7 @@ same mechanism resolves `yourteam/core:v1` instead.
 
 The tag `v1` is arbitrary — it just has to match what you send in the next
 chapter. Real CD systems use the commit SHA. (The python project's release
-body needs the *full* `service-py:v1` reference rather than the bare tag —
+body needs the *full* `project-py:v1` reference rather than the bare tag —
 chapter 4 explains why.)
 
 ---
@@ -420,8 +420,8 @@ describes.
 ### Bootstrap the first project
 
 One word before the first call. **Production**, here and everywhere in this
-guide, is continuo's term for the promoted side of its blue/green release
-pair — the set of tables the schedules serve, the thing a release is validated
+guide, is continuo's term for what the live release builds — the
+set of tables the schedules serve, the thing a release is validated
 against and promoted into. It is not a claim about where you are: on your
 laptop, production is a schema in the bundled Postgres, and nothing in this
 walkthrough leaves your machine. In a real install it is your warehouse, and
@@ -466,7 +466,7 @@ curl -s -X POST $API/releases \
 {"release_id": "rel-core-v1", "status": "received"}
 ```
 
-💡 Note what you did *not* send: no manifest, no list of models, no DAG, no S3
+💡 Note what you did *not* send: no manifest, no list of models, no topology, no S3
 upload. One project, one image tag. continuo derives the rest. The `repo` and
 `commit_sha` fields say where the release came from; with your own token you
 supply them, while a GitHub Actions token carries them itself.
@@ -541,7 +541,7 @@ tables yet. Validate any project that reads them and the build from production f
 `relation "analytics.daily_transactions" does not exist` — continuo refusing to
 prove a change against tables that are not there. No release order escapes
 this, because the demo's projects read from each other in both directions
-(core ↔ finance, core ↔ service-py): whichever project you validate first needs
+(core ↔ finance, core ↔ project-py): whichever project you validate first needs
 another one's models materialised, and that needs a run.
 
 So a cold install is seeded the way production was born: **every project's
@@ -553,7 +553,7 @@ production to build from. This chapter is the last time you will pass
 💡 Order among the remaining three does not matter. Every release reparses the
 *full* set of promoted manifests plus its own, so the edge between two projects
 appears as soon as both have been released — whichever release comes last
-completes the DAG.
+completes the topology.
 
 Releases run a **FIFO queue**: one is active at a time, and each terminal
 outcome advances the next. Post them one at a time and wait for each to reach
@@ -597,7 +597,7 @@ cross-project edges from chapter 1, discovered from the SQL alone.
 
 ### The fourth project is a python runtime (no dbt)
 
-`service-py` onboards differently in one way: **you upload its artifact
+`project-py` onboards differently in one way: **you upload its artifact
 yourself.** In production, your CD pipeline does this.
 
 A dbt project has a compile leg — the `compiling` stage above ran `dbt compile`
@@ -607,14 +607,14 @@ release.
 
 Here you do that by hand. It is the same sequence your own CD will run.
 
-**One file first.** `service-py` declares two nodes. `py_daily_kpis` runs a
+**One file first.** `project-py` declares two nodes. `py_daily_kpis` runs a
 Python script against the warehouse. `demo_orders_csv` is a *python-csv* node:
 no script at all — the runtime loads a CSV file straight from object storage
 and writes it through as a table. Its contract points at that file by its
 object-store URL, in your install's own bucket:
 
 ```yaml
-# services/service-py/contracts/demo_orders_csv.odcs.yaml
+# projects/project-py/contracts/demo_orders_csv.odcs.yaml
 customProperties:
   - {vendor: continuo, property: csvSource, value: "s3://continuo/static-files/demo/orders.csv"}
 ```
@@ -654,7 +654,7 @@ node starts, and a node whose image does not hash to it fails with
 
 A node's `assets` lists the files its script reads besides its own code, such
 as a lookup table or a trained model, as paths relative to the folder you give
-`pack` as `--repo-root`: the project's directory, `services/service-py` below.
+`pack` as `--repo-root`: the project's directory, `projects/project-py` below.
 Their bytes are part of the node's fingerprint, so editing one changes its
 `content_hash`. Your Dockerfile must copy every listed file into the image, at
 the same path under the app directory as under that folder: the harness hashes
@@ -667,19 +667,19 @@ or the [uv install guide](https://docs.astral.sh/uv/getting-started/installation
 ```bash
 uv tool install continuo-python-runtime==0.15.0
 
-continuo-runtime validate services/service-py/contracts --dialect postgres
+continuo-runtime validate projects/project-py/contracts --dialect postgres
 
-continuo-runtime pack services/service-py/contracts \
-  --project service-py \
-  --repo-root services/service-py \
-  --image service-py:v1 \
+continuo-runtime pack projects/project-py/contracts \
+  --project project-py \
+  --repo-root projects/project-py \
+  --image project-py:v1 \
   --dialect postgres \
   --out /tmp/odcs-bundle.json
 ```
 
 `pack` checks the contracts again and lints the scripts. It writes one bundle
 with the text of each contract and the list of packages the image holds.
-`--image service-py:v1` reads that list from the image you built in chapter 2,
+`--image project-py:v1` reads that list from the image you built in chapter 2,
 with `docker run`. The [Python contracts](contracts.md#the-ci-steps) page
 explains each step.
 
@@ -689,7 +689,7 @@ ago:
 
 ```bash
 aws --endpoint-url http://localhost:9000 \
-  s3 cp /tmp/odcs-bundle.json s3://continuo/service-py/rel-py-v1/odcs-bundle.json
+  s3 cp /tmp/odcs-bundle.json s3://continuo/project-py/rel-py-v1/odcs-bundle.json
 ```
 
 Only now post the release, with one extra field — `"kind": "python"` —
@@ -697,7 +697,7 @@ telling continuo to skip the compile leg and read the bundle you just uploaded.
 Note the `image_tag`. For a dbt release you pass the bare tag (`v1`) and continuo
 builds the full image reference itself. **For a python release, `image_tag` *is*
 the full image reference — continuo uses it exactly as written and adds
-nothing.** So pass `service-py:v1`, not `v1`, or the node cannot be dispatched at
+nothing.** So pass `project-py:v1`, not `v1`, or the node cannot be dispatched at
 run time:
 
 ```bash
@@ -706,8 +706,8 @@ curl -s -X POST $API/releases \
   -H 'content-type: application/json' \
   -d '{
     "release_id": "rel-py-v1",
-    "project": "service-py",
-    "image_tag": "service-py:v1",
+    "project": "project-py",
+    "image_tag": "project-py:v1",
     "bootstrap": true,
     "kind": "python",
     "repo": "<your-username>/continuo-demo-docs",
@@ -723,7 +723,7 @@ Read the release back with `GET $API/releases/rel-py-v1`. Its
 your files. If the release is rejected as `invalid_contract`,
 [Troubleshooting](#troubleshooting) says what to do.
 
-Open the platform UI and the new `service-py` node now appears in the topology.
+Open the platform UI and the new `project-py` node now appears in the topology.
 Its page has a Data contract tab with the data contract as continuo stores it, and
 `continuo node data-contract analytics.py_daily_kpis` prints it from the command
 line.
@@ -731,7 +731,7 @@ line.
 ### python-api nodes
 
 A `python-api` node's script fetches its own data, usually over HTTP. It
-declares no `readQueries`, so it has no upstream edges and runs first in its DAG.
+declares no `readQueries`, so it has no upstream edges and runs first in its topology.
 
 ```yaml
 # contracts/fx_eur_usd_rates.odcs.yaml
@@ -777,8 +777,8 @@ single project — and the chain crosses both project *and* runtime boundaries:
 
 ```
 core.seed_fx_transactions   →  finance.fx_transactions_eur   (dbt → dbt)
-core.daily_transactions     →  service-py.py_daily_kpis      (dbt → python)
-service-py.py_daily_kpis    →  core.dbt_daily_kpis           (python → dbt)
+core.daily_transactions     →  project-py.py_daily_kpis      (dbt → python)
+project-py.py_daily_kpis    →  core.dbt_daily_kpis           (python → dbt)
 marketing.marketing_cost_per_user → finance.ltv_per_user     (dbt → dbt)
 ```
 
@@ -847,7 +847,7 @@ time with validation on.
 
 The model computes each marketing channel's return on spend, and its input is
 `ltv_per_user` — a model that belongs to **finance**. Create
-`services/marketing/models/channel_roi.sql`:
+`projects/marketing/models/channel_roi.sql`:
 
 ```sql
 {{ config(materialized='table', tags=['daily']) }}
@@ -869,7 +869,7 @@ GROUP BY channel
 Build it, load it, release it — from here on, `bootstrap` is `false`:
 
 ```bash
-docker build -t marketing:v2 services/marketing
+docker build -t marketing:v2 projects/marketing
 kind load docker-image marketing:v2 --name continuo
 
 curl -s -X POST $API/releases \
@@ -887,7 +887,7 @@ curl -s -X POST $API/releases \
 
 The stages are the same ones every release walks — but this time `validating`
 is not instant. It runs for a minute or two, and this is the
-blue/green mechanism at work: continuo created a temporary candidate schema,
+release check at work: continuo created a temporary candidate schema,
 built the release's seeds into it, **built the unchanged upstream tables the
 change reads, empty, from their production tables** — this is why chapter 4 had to bootstrap —
 rewrote the in-scope models' compiled SQL to read from that schema instead of
@@ -927,7 +927,7 @@ curl -s -H "Authorization: Bearer $TOKEN" \
 
 💡 **Read that list again.** You added one model to marketing. continuo put
 sixteen of the graph's twenty-two nodes in scope: your new node and its entire
-upstream lineage — `ltv_per_user` from finance, `revenue_per_user` and
+upstream topology — `ltv_per_user` from finance, `revenue_per_user` and
 `daily_transactions` from core, and the seeds under all of them. You changed
 marketing; continuo worked out from the SQL that proving the change requires
 two other teams' models, built them empty from their production tables, and ran your model
@@ -948,7 +948,7 @@ something doesn't.
 
 `core.daily_transactions` selects `amount_eur` from finance's table. Take that
 column away by renaming it. Edit
-`services/finance/models/fx_transactions_eur.sql` and change the one `amount_eur`
+`projects/finance/models/fx_transactions_eur.sql` and change the one `amount_eur`
 line — **keep the trailing comma**, because you are swapping a column expression,
 not deleting a line:
 
@@ -969,7 +969,7 @@ own tests pass, and the damage lands entirely in another team's project.
 Build and release it:
 
 ```bash
-docker build -t finance:v2 services/finance
+docker build -t finance:v2 projects/finance
 kind load docker-image finance:v2 --name continuo
 
 curl -s -X POST $API/releases \
@@ -986,7 +986,7 @@ This time it ends differently:
 
 💡 The release was rejected, and look at where the damage landed: models in
 **core**, the `channel_roi` you added to **marketing** in the previous
-chapter, finance's own `ltv_per_user`, and even **service-py**'s python node —
+chapter, finance's own `ltv_per_user`, and even **project-py**'s python node —
 everything downstream of the column you removed, across all four projects and
 both runtimes. You touched one file in finance.
 
@@ -1047,7 +1047,7 @@ the next section is opened against it, so commit and push your broken change to
 your fork:
 
 ```bash
-git add services/finance && git commit -m "break amount_eur" && git push
+git add projects/finance && git commit -m "break amount_eur" && git push
 ```
 
 **Optional: create a read-only PAT.** Skip this on a public fork. `github.token`
@@ -1066,11 +1066,24 @@ the GitHub reads above. Create one once:
 4. **Generate and copy it.** Click **Generate token** and copy the value; GitHub
    shows it once. That string is your `github.token`.
 
-Then set the LLM key (and the PAT, if you made one), and upgrade:
+Then set the LLM key (and the PAT, if you made one), map each project to its
+folder in your fork, and upgrade. `projectRepos` is how `agent-remediation`
+finds a project's source in its repository: a project it does not name gets no
+fix.
+
+This command, like every `helm upgrade --reuse-values` in this guide, is for an
+install already on chart 0.25.0. An install on an earlier chart upgrades first,
+by the [0.25.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0250---2026-11-28):
+`--reuse-values` would carry its old `agentRemediation.engine` default, which
+0.25.0 refuses.
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.24.0 -n continuo --reuse-values \
+  --version 0.25.0 -n continuo --reuse-values \
+  --set-string projectRepos.core=projects/core \
+  --set-string projectRepos.finance=projects/finance \
+  --set-string projectRepos.marketing=projects/marketing \
+  --set-string projectRepos.project-py=projects/project-py \
   --set llm.apiKey='<your-api-key>' \
   --set github.token='<your-read-only-PAT>'   # drop this line without a PAT
 ```
@@ -1143,7 +1156,7 @@ file, not a flag value (a PEM has newlines that `--set` mangles), so pass it wit
 
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
-  --version 0.24.0 -n continuo --reuse-values \
+  --version 0.25.0 -n continuo --reuse-values \
   --set-string github.appId='<app-id>' \
   --set-string github.installationId='<installation-id>' \
   --set-file github.appPrivateKey=/path/to/downloaded-key.pem
@@ -1210,7 +1223,7 @@ kind delete cluster --name continuo
 That removes everything: the cluster, all continuo components, both databases, and
 every image you loaded onto the node. The only thing left on your machine is the images in
 your local Docker daemon, which `docker image rm core:v1 finance:v1 finance:v2
-marketing:v1 marketing:v2 service-py:v1` clears.
+marketing:v1 marketing:v2 project-py:v1` clears.
 
 ---
 
@@ -1239,7 +1252,7 @@ the oldest one that is not terminal is the one holding the queue.
 **A python node fails at run time with `carries no explicit tag or digest`,
 and the run never finishes.** The python release was posted with a bare
 `image_tag` like `"v1"`. A python release's `image_tag` is used exactly as
-written as the full image reference (`service-py:v1`); with a bare tag execution-controller
+written as the full image reference (`project-py:v1`); with a bare tag execution-controller
 cannot build the pod spec and the node fails without ever creating a Job.
 Cancel the run, re-release the python project with the full reference (a new
 `release_id`, and re-upload its bundle under that id), and run again.
@@ -1295,7 +1308,7 @@ at a model in a *different* project — see the cross-project rule in chapter 1.
 exist`.** The release was validated before the tables it reads physically
 existed — usually a cold install where a project was released with
 `"bootstrap": false` before the first full run. Bootstrap every project first
-(chapter 4), run the DAG once (chapter 5), then re-release with a new
+(chapter 4), run the schedule once (chapter 5), then re-release with a new
 `release_id`.
 
 ---
