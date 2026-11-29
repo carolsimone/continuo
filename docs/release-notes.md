@@ -22,8 +22,8 @@ app changes can still be a `PATCH`.
 **TL;DR**
 
 - continuo speaks its glossary everywhere: the release API, the UI, the command line, gRPC, events, storage, metrics and chart keys. A team's code is a **project** (`"project"` in a release), a Python project is released with kind `python`, and the checks a release passes are its **release check**.
-- You must act: this version starts empty. Before the upgrade, drop five continuo Postgres databases, empty catalog's Neo4j graph, delete the Redis keys under `continuo:` and the bucket's `tenants/` objects. After it, release every project again as a bootstrap release. Follow the [upgrade steps](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0250---2026-11-28).
-- You must act: check every dbt project with `continuo-contracts dbt check` (0.5.0) and release its fixes before you upgrade. An invalid dbt contract rejects the release.
+- You must act first: check every dbt project with `continuo-contracts dbt check` (0.5.0) and release its fixes on the version you run now. An invalid dbt contract rejects the release.
+- You must act: this version starts empty. Follow the [upgrade steps](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0250---2026-11-28) in order: they hold releases with maintenance mode, drain the remediation in flight and turn stream trimming off before anything is deleted. Only then drop five continuo Postgres databases, empty catalog's Neo4j graph (or point catalog at a new, empty Neo4j when the database holds anything else), and delete the Redis keys under `continuo:` and the bucket's `tenants/` objects. After the upgrade, release every project again as a bootstrap release.
 - Values change: `services:` is `components:`, the Redis mode is `perComponent`, `agentRemediation.engine` is gone, and every metric carries the label `component`. Update dashboards and alerts.
 - The chart ships no project map: set `projectRepos` to every project whose fixes continuo should propose.
 

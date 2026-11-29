@@ -1071,6 +1071,12 @@ folder in your fork, and upgrade. `projectRepos` is how `agent-remediation`
 finds a project's source in its repository: a project it does not name gets no
 fix.
 
+This command, like every `helm upgrade --reuse-values` in this guide, is for an
+install already on chart 0.25.0. An install on an earlier chart upgrades first,
+by the [0.25.0 upgrade steps](../deploy/continuo/CHANGELOG.md#0250---2026-11-28):
+`--reuse-values` would carry its old `agentRemediation.engine` default, which
+0.25.0 refuses.
+
 ```bash
 helm upgrade continuo oci://ghcr.io/carolsimone/charts/continuo \
   --version 0.25.0 -n continuo --reuse-values \
