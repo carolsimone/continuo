@@ -374,7 +374,7 @@ its own, at the version your install's chart pins (see the
 of [the dbt project](contracts.md#check-a-dbt-project-in-ci):
 
 ```bash
-continuo-contracts dbt check services/shop --project shop-dbt \
+continuo-contracts dbt check projects/shop --project shop-dbt \
   --ontology <ontology file> --dbt .venv-dbt/bin/dbt
 ```
 
