@@ -48,7 +48,7 @@ default:
 projects:
   # Team "CustomName" runs finance through its own dbt CLI, customname-dbt,
   # baked into the finance image at /usr/local/bin/customname-dbt (continuo-demo
-  # services/finance). Every key routes through the wrapper; seed_build reuses
+  # projects/finance). Every key routes through the wrapper; seed_build reuses
   # load-seed (schema via DBT_TARGET_SCHEMA; the candidate schema is always
   # fresh). Verb map: run-model->run, rebuild-model->run --full-refresh,
   # load-seed->seed, reload-seed->seed --full-refresh, capture-snapshot->snapshot,

@@ -17,6 +17,26 @@ app changes can still be a `PATCH`.
 
 ---
 
+## 0.25.0 · 2026-11-28 · `MAJOR`
+
+**TL;DR**
+
+- continuo speaks its glossary everywhere: the release API, the UI, the command line, gRPC, events, storage, metrics and chart keys. A team's code is a **project** (`"project"` in a release), a Python project is released with kind `python`, and the checks a release passes are its **release check**.
+- You must act first: check every dbt project with `continuo-contracts dbt check` (0.5.0) and release its fixes on the version you run now. An invalid dbt contract rejects the release.
+- You must act: this version starts empty. Follow the [upgrade steps](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0250---2026-11-28) in order: they hold releases with maintenance mode, drain the remediation in flight and turn stream trimming off before anything is deleted. Only then drop five continuo Postgres databases, empty catalog's Neo4j graph (or point catalog at a new, empty Neo4j when the database holds anything else), and delete the Redis keys under `continuo:` and the bucket's `tenants/` objects. After the upgrade, release every project again as a bootstrap release.
+- Values change: `services:` is `components:`, the Redis mode is `perComponent`, `agentRemediation.engine` is gone, and every metric carries the label `component`. Update dashboards and alerts.
+- The chart ships no project map: set `projectRepos` to every project whose fixes continuo should propose.
+
+What else is new:
+
+- **dbt models have data contracts.** continuo builds an ODCS contract for every dbt model, seed and snapshot, catalog keeps their versions, and the node page shows them on its Data contract tab.
+- **A company ontology (optional).** Release it as a project of kind `ontology` and bind models to it (`contracts.ontology.enabled`).
+- **Fixes name their owner.** The release page shows who owns each node, says why a node was handed to a human, and Create PR asks the owners to review.
+- **Your own remediation files.** `agentRemediation.files` loads an install's flow, type and fixture files over the built-in ones.
+- **Secrets stay out.** Credentials, keys and email addresses are redacted from stored code, hand-over messages and the text sent to the model.
+
+[Changelog](https://github.com/carolsimone/continuo/blob/main/deploy/continuo/CHANGELOG.md#0250---2026-11-28) · [Release](https://github.com/carolsimone/continuo/releases/tag/v0.25.0)
+
 ## 0.24.0 · 2026-11-17 · `MINOR`
 
 **TL;DR**
