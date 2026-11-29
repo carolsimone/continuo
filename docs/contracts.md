@@ -63,7 +63,7 @@ version: "0"
 description:
   purpose: Daily transaction count and total amount in EUR, rolled up from analytics.daily_transactions.
 team:
-  name: service-py
+  name: project-py
 customProperties:
   - {vendor: continuo, property: schedule, value: daily}
   - {vendor: continuo, property: criticality, value: SECONDARY}
@@ -100,7 +100,7 @@ What each part says:
 
 A path in `script`, and in `assets` below, is relative to the folder you give
 `pack` as `--repo-root`. That folder is the project's directory, such as
-`services/service-py`.
+`projects/project-py`.
 
 The same file may also carry these, when the node needs them:
 
@@ -142,7 +142,7 @@ For `py_daily_kpis`, the stored contract holds this on top of what you wrote:
 ```yaml
 customProperties:
   - {vendor: continuo, property: kind, value: python-node}
-  - {vendor: continuo, property: project, value: service-py}
+  - {vendor: continuo, property: project, value: project-py}
 status: active
 schema:
   - name: py_daily_kpis
@@ -206,7 +206,7 @@ version: "0"
 description:
   purpose: "Contract-only csv node: loads the demo orders export from object storage"
 team:
-  name: service-py
+  name: project-py
 customProperties:
   - {vendor: continuo, property: kind, value: python-csv}
   - {vendor: continuo, property: schedule, value: daily}
@@ -271,7 +271,7 @@ Your pipeline does these steps, in this order.
    writes one bundle:
 
    ```bash
-   continuo-runtime pack contracts/ --project service-py --repo-root . \
+   continuo-runtime pack contracts/ --project project-py --repo-root . \
      --image "$IMAGE" --dialect postgres --out odcs-bundle.json
    ```
 
@@ -289,8 +289,8 @@ Your pipeline does these steps, in this order.
      -H 'content-type: application/json' \
      -d '{
        "release_id": "rel-py-v1",
-       "project": "service-py",
-       "image_tag": "service-py:v1",
+       "project": "project-py",
+       "image_tag": "project-py:v1",
        "kind": "python",
        "repo": "<your-username>/continuo-demo-docs",
        "commit_sha": "<sha>"
@@ -471,7 +471,7 @@ catalog logs an error that names the key. Delete
 `tenants/<tenant>/contracts/live/_index.json`: the next rewrite puts every file
 again and writes a new index.
 
-catalog does not start a rewrite while an export or a restore of the tenant's
+catalog does not start a rewrite while a backup or a restore of the tenant's
 graph runs; it tries the promotion again once that ends.
 
 ### The `servers` entry
@@ -706,16 +706,16 @@ continuo looks at every entry of the manifest's `nodes`:
 | test | a `dbt-test` node, but only when it tests a model, seed or snapshot that continuo keeps |
 | anything else, such as an analysis or a hook | no node |
 
-continuo leaves out a model, seed or snapshot when one of these is true. It
-checks them in this order:
+continuo leaves out a model, seed or snapshot when one of these is true; it is
+then an excluded model. It checks them in this order:
 
 1. It has no `meta.owner`, or the owner is empty.
 2. One of its tags is `local_stub`.
 3. It comes from an installed dbt package (one your `packages.yml` names) and
    has no tag.
 
-A node left out does not fail the release, and it has no contract. continuo logs
-it and counts it in `continuo_topology_release_skipped_nodes`, with the reason
+An excluded model does not fail the release, and it has no contract. continuo
+logs it and counts it in `continuo_topology_release_excluded_models`, with the reason
 `no_owner`, `local_stub` or `installed_package`.
 
 Which project a node belongs to is the first part of its dbt `fqn`, with `_`
@@ -1030,7 +1030,7 @@ Install `continuo-contracts` in a Python 3.14 environment of its own (the versio
 your install's CHANGELOG names), and run the check on the project folder:
 
 ```bash
-continuo-contracts dbt check services/finance --dbt .venv-dbt/bin/dbt
+continuo-contracts dbt check projects/finance --dbt .venv-dbt/bin/dbt
 ```
 
 The check never imports dbt. It runs the `dbt` program you name with

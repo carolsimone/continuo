@@ -110,7 +110,7 @@ and back on after it, whatever version you run: each time it trims while it
 still runs during the upgrade, that version's dead-letter-controller deletes
 every stream it holds as retired that this version uses again (on 0.24.0,
 task.status.updated:v1 and release.promoted:v1), with its consumer groups.
-If agentRemediation.workflows.files holds a flow file, set its trigger to
+If agentRemediation.files holds a flow file, set its trigger to
 heal.triggered before the upgrade: agent-remediation refuses to start on a
 flow with any other trigger.
 {{- end }}
@@ -123,7 +123,7 @@ a components entry whose env sets these two durations under their earlier
 names sets nothing, so rename them. The stream that says a release check ended
 is release_check.finished:v1; with your own Redis, apply the rules from
 deploy/redis-acl-rules.acl with the upgrade. A flow file of yours in
-agentRemediation.workflows.files names the gate step as release_check
+agentRemediation.files names the gate step as release_check
 (gate: [release_check]) and its pull_request output emits fix.proposed
 (emits: fix.proposed), or agent-remediation refuses to start.
 {{- end }}
@@ -131,7 +131,7 @@ agentRemediation.workflows.files names the gate step as release_check
 {{- if .Release.IsUpgrade }}
 
 BREAKING: a type file counts the drafts a cluster gets in one try with the
-key drafts. If agentRemediation.workflows.files holds a type file, rename its
+key drafts. If agentRemediation.files holds a type file, rename its
 agent.rounds to agent.drafts before the upgrade, and in a fixture write the
 trigger's round under the key round. agent-remediation refuses to start on a
 type file with rounds, naming the file and line, and remediation-check files
@@ -147,7 +147,7 @@ agent-remediation has one engine. If your values set agentRemediation.engine, re
 
 BREAKING: upgrade with empty databases. The migrations of continuo_run_controller, continuo_execution, continuo_release, continuo_remediation and continuo_agent_remediation are now one baseline each, so Flyway refuses one of those databases that the earlier migrations built ("Migration checksum mismatch for migration version 1") and the db-init-migrate Job fails.
 Before the upgrade, drop those five databases. Keep your warehouse. continuo_agent_chat and continuo_dead_letter can stay too: their migrations did not change. With databaseInit.enabled the Job creates the five again; otherwise create each one empty, owned by the migration login (deploy/CREDENTIALS.md).
-Empty catalog's graph too, before the upgrade: catalog uses the default database of its Neo4j. With the bundled Neo4j, delete every node in batches (MATCH (n) CALL { WITH n DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS), or give Neo4j a new volume. With externalNeo4j, run that delete only when the database holds nothing but this install's catalog graph; otherwise point externalNeo4j.uri at a new, empty Neo4j and leave the old one alone. catalog reads no node an earlier version wrote, and its exports refuse a graph that holds one.
+Empty catalog's graph too, before the upgrade: catalog uses the default database of its Neo4j. With the bundled Neo4j, delete every node in batches (MATCH (n) CALL { WITH n DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS), or give Neo4j a new volume. With externalNeo4j, run that delete only when the database holds nothing but this install's catalog graph; otherwise point externalNeo4j.uri at a new, empty Neo4j and leave the old one alone. catalog reads no node an earlier version wrote, and its backups refuse a graph that holds one. A graph left behind keeps the old promotion sequence, so catalog ignores every bootstrap promotion until the count passes it.
 Empty continuo's own objects in the bucket too: delete every object under tenants/ (topologies and contract bundles, each tenant's contracts/live/ folder and its _index.json, catalog backups). Your CI's uploads under <project>/ stay. A live folder left behind keeps the old promotion sequence, and catalog serves its old contracts until a promotion passes it.
 After the upgrade, release every project again as a bootstrap release. Release each Python project with kind "python" (docs/contracts.md): the kind a Python project was released with before is refused as an unknown kind.
 {{- end }}
@@ -157,15 +157,23 @@ After the upgrade, release every project again as a bootstrap release. Release e
 Schedules are no longer read from the chart: every cron stops until it is set again in the ui (Edit cron) or with `continuo schedule set-cron`.
 {{- end }}
 
+{{- if and .Release.IsUpgrade (empty .Values.projectRepos) (include "continuo.agentRemediation.readsChartProjectMap" . | contains "true") }}
+
+BREAKING: projectRepos is empty, so agent-remediation maps no project and
+proposes no fix: the chart no longer ships a demo project map. Set projectRepos
+to each project whose fixes agent-remediation should propose, with its folder
+in its repository (projectRepos.<project>=<folder>).
+{{- end }}
+
 {{- if and .Release.IsUpgrade (eq (include "continuo.catalog.backup.enabled" .) "true") }}
 
-catalog exports each tenant's graph to tenants/<tenant>/backups/catalog/ in
+catalog backs up each tenant's graph to tenants/<tenant>/backups/catalog/ in
 your bucket on catalog.backup.schedule ({{ include "continuo.catalog.backup.schedule" . }}, UTC) and keeps the
 newest {{ include "continuo.catalog.backup.keep" . }} (catalog.backup.keep). With an external bucket (s3.*),
 catalog needs the same access to tenants/ as release-controller (read, write
 and delete) plus s3:AbortMultipartUpload; an install with per-pod IAM roles
 grants it to catalog's role.
-To run no exports, set catalog.backup.enabled=false.
+To run no backups, set catalog.backup.enabled=false.
 {{- end }}
 
 {{- if and .Release.IsUpgrade (not .Values.minio.enabled) }}
