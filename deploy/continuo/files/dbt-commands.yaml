@@ -25,7 +25,9 @@
 # with the seed's <schema>.<table> in CONTINUO_FULL_REFRESH_RELATION, so dbt
 # drops the table with CASCADE and creates it again. A seed command that does
 # not hand that variable to dbt keeps the table, and the task fails
-# `seed_full_refresh_kept_table`.
+# `seed_full_refresh_kept_table`. The load reads dbt's run_results.json from
+# the directory of the project's partial_parse_path (its target directory), so
+# a seed command must not send dbt's target anywhere else.
 #
 # full_refresh (optional) rebuilds one dbt model from scratch, and
 # seed_full_refresh (optional) rebuilds one dbt seed from scratch. Both back an

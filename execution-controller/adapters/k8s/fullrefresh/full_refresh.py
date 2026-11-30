@@ -18,7 +18,7 @@ copy of the project, with the Python on the image's PATH:
 
 A step that refuses writes "<failure_reason>: <message>" to the container's
 termination message (CONTINUO_FULL_REFRESH_TERMINATION_LOG, default
-/dev/termination-log), prints the message on stderr and exits 3. The reason is
+/dev/termination-log), logs the message on stderr and exits 3. The reason is
 seed_full_refresh_macro_conflict or seed_full_refresh_kept_table, values of
 the failure_reason vocabulary that execution-controller reads back.
 
@@ -36,8 +36,11 @@ if sys.path and sys.path[0] == "":
     del sys.path[0]
 
 import json  # noqa: E402
+import logging  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
+
+logger = logging.getLogger("continuo.full_refresh")
 
 MACRO_CONFLICT = "seed_full_refresh_macro_conflict"
 KEPT_TABLE = "seed_full_refresh_kept_table"
@@ -55,8 +58,8 @@ def refuse(reason, message):
         with open(path, "w", encoding="utf-8") as f:
             f.write(reason + ": " + message)
     except OSError as e:
-        print("continuo full refresh: cannot write the termination message: " + str(e), file=sys.stderr)
-    print("continuo full refresh: " + message, file=sys.stderr)
+        logger.error("cannot write the termination message: %s", e)
+    logger.error("%s", message)
     sys.exit(REFUSED_EXIT)
 
 
@@ -97,10 +100,11 @@ def macro_paths(project_file):
     try:
         import yaml
     except ImportError:
-        print("continuo full refresh: PyYAML is not importable, so macro-paths is read without it", file=sys.stderr)
+        logger.warning("PyYAML is not importable, so macro-paths is read without it")
         declared = declared_macro_paths_without_yaml(text)
     else:
-        declared = (yaml.safe_load(text) or {}).get("macro-paths")
+        loaded = yaml.safe_load(text)
+        declared = loaded.get("macro-paths") if isinstance(loaded, dict) else None
     if isinstance(declared, str):
         declared = [declared]
     paths = [p for p in (declared or []) if isinstance(p, str) and p.strip()]
@@ -141,8 +145,7 @@ def prepare():
         except FileNotFoundError:
             pass
         except OSError as e:
-            print("continuo full refresh: cannot remove the run results " + path + " a previous dbt command left: " + str(e),
-                  file=sys.stderr)
+            logger.warning("cannot remove the run results %s a previous dbt command left: %s", path, e)
 
 
 def relations_by_node(manifest_path):
@@ -170,7 +173,10 @@ def verify():
     relation = os.environ["CONTINUO_FULL_REFRESH_RELATION"].lower()
     path = next((p for p in run_results_paths() if os.path.isfile(p)), None)
     if path is None:
-        refuse(KEPT_TABLE, "dbt wrote no run_results.json, so continuo cannot tell whether it dropped the table of " + relation)
+        refuse(KEPT_TABLE, "dbt wrote no run_results.json in " + " or ".join(run_results_paths())
+               + ", so continuo cannot tell whether it dropped the table of " + relation
+               + "; check the table and the views below it, and make the seed command write dbt's target to the"
+               + " directory of the project's partial_parse_path")
     with open(path, encoding="utf-8") as f:
         results = json.load(f).get("results") or []
     relations = relations_by_node(os.path.join(os.path.dirname(path), "manifest.json"))
@@ -187,11 +193,12 @@ def verify():
 def main(argv):
     steps = {"prepare": prepare, "verify": verify}
     if len(argv) != 2 or argv[1] not in steps:
-        print("usage: full_refresh.py prepare|verify", file=sys.stderr)
+        logger.error("usage: full_refresh.py prepare|verify")
         return 2
     steps[argv[1]]()
     return 0
 
 
 if __name__ == "__main__":
+    logging.basicConfig(stream=sys.stderr, format="continuo full refresh: %(message)s", level=logging.INFO)
     sys.exit(main(sys.argv))

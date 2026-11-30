@@ -10,6 +10,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/stretchr/testify/assert"
@@ -90,12 +91,24 @@ func TestDeploy_TheOverrideOfTheFullRefreshSettingReachesItsJob(t *testing.T) {
 	client := newValidationTestClient()
 	spec := attemptSpec(pkg_model.NodeTypeDbtSeed, "v42")
 	spec.SchemaName, spec.TableName = "analytics", "seed_fx_rates_eur"
+	spec.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound, Relation: "analytics.fx_rates_eur"}
 	spec.OverridesFullRefreshSetting = true
 
 	require.NoError(t, NewDeployer(client, "default", 0, 0).Deploy(t.Context(), spec))
 
 	team := fetchJob(t, client, "default", spec.JobName).Spec.Template.Spec.Containers[0]
-	assert.Equal(t, "analytics.seed_fx_rates_eur", teamEnv(team)["CONTINUO_FULL_REFRESH_RELATION"])
+	assert.Equal(t, "analytics.fx_rates_eur", teamEnv(team)["CONTINUO_FULL_REFRESH_RELATION"],
+		"the dependents check's relation, which an alias makes differ from the table name")
+}
+
+// The override without a dependents check cannot name the relation dbt
+// writes, so the Job is never built.
+func TestBuildPodSpec_TheOverrideWithoutADependentsCheckIsPermanent(t *testing.T) {
+	setDependentsCheckEnv(t)
+	p := overridingSeedParams()
+	p.DependentsCheck = nil
+	_, err := buildPodSpec(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
+	require.ErrorIs(t, err, pkgevents.ErrPermanent)
 }
 
 // fullRefreshRun runs the team container's command of a load that overrides

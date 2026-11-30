@@ -991,11 +991,11 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 	}
 
 	if params.OverridesFullRefreshSetting {
-		relation := strings.ToLower(params.SchemaName + "." + params.TableName)
-		if params.DependentsCheck != nil {
-			relation = params.DependentsCheck.Relation
+		if params.DependentsCheck == nil {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting without a dependents check naming its relation",
+				events.ErrPermanent, params.JobName)
 		}
-		withFullRefreshMacro(&spec, command, relation, partialParsePath)
+		withFullRefreshMacro(&spec, command, params.DependentsCheck.Relation, partialParsePath)
 	}
 
 	// The dependents check runs after every other init container, so the gap
