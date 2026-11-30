@@ -31,6 +31,11 @@ type TaskDispatch struct {
 	// DependentsCheck is the check a seed's pod runs against the warehouse
 	// before the load that drops its table; nil for every other task.
 	DependentsCheck *seedreload.DependentsCheck
+	// OverridesFullRefreshSetting is true when the seed's load overrides its
+	// +full_refresh: false for this task: the team container runs the plain
+	// seed command over a copy of the project that holds the full refresh
+	// macro, so dbt drops and re-creates the table. False on every other task.
+	OverridesFullRefreshSetting bool
 }
 
 // Command is the deploy command of the dispatched attempt.
@@ -40,6 +45,6 @@ func (d TaskDispatch) Command() command.DeployTask {
 		ProjectName: d.ProjectName, SchemaName: d.SchemaName, TableName: d.TableName, JobName: d.JobName,
 		NodeType: d.NodeType, ImageTag: d.ImageTag, SecretRef: d.SecretRef, Attempt: d.Attempt,
 		Operation: d.Operation, TimeoutSeconds: d.TimeoutSeconds, ContentHash: d.ContentHash,
-		DependentsCheck: d.DependentsCheck,
+		DependentsCheck: d.DependentsCheck, OverridesFullRefreshSetting: d.OverridesFullRefreshSetting,
 	}
 }

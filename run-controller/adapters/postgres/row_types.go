@@ -68,6 +68,9 @@ type TaskRow struct {
 	// DependentsCheck is the jsonb of dependents_check as text; nil when NULL.
 	DependentsCheck *string `json:"dependents_check,omitempty" db:"dependents_check"`
 	RebuildSeedKey  string  `json:"rebuild_seed_key" db:"rebuild_seed_key"`
+	// OverridesFullRefreshSetting is true on the task of a seed whose load
+	// overrides its +full_refresh: false.
+	OverridesFullRefreshSetting bool `json:"overrides_full_refresh_setting" db:"overrides_full_refresh_setting"`
 	// WaitingOnRunID is not a column: it is the run whose task holds the node
 	// lease this task waits for, read by the task reads (GetByID,
 	// GetByRunAndNode, ListByRunID); nil when the task waits for no

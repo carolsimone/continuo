@@ -35,6 +35,10 @@ type Task struct {
 	// DependentsCheck is the check a seed's pod runs before a load that drops
 	// its table; nil on every other task.
 	DependentsCheck *seedreload.DependentsCheck
+	// OverridesFullRefreshSetting is true on the task of a seed whose load
+	// drops its table although its +full_refresh: false keeps it on every
+	// other load: an operator's full refresh. False on every other task.
+	OverridesFullRefreshSetting bool
 	// RebuildOf is the seed whose load drops the relation this task
 	// rebuilds, the smallest seed key when the run loads several seeds above
 	// it; empty on every other task.
@@ -44,10 +48,11 @@ type Task struct {
 	DispatchedAt *time.Time
 }
 
-// Spec is what every dispatch of t carries: its operation, plan reason and
-// dependents check.
+// Spec is what every dispatch of t carries: its operation, plan reason,
+// dependents check and whether it overrides the seed's full refresh setting.
 func (t Task) Spec() DispatchSpec {
-	return DispatchSpec{Operation: t.Operation, Reason: t.PlanReason, DependentsCheck: t.DependentsCheck}
+	return DispatchSpec{Operation: t.Operation, Reason: t.PlanReason, DependentsCheck: t.DependentsCheck,
+		OverridesFullRefreshSetting: t.OverridesFullRefreshSetting}
 }
 
 // Node returns the (project, schema, table) triple identifying which model

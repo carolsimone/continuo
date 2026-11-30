@@ -954,11 +954,15 @@ func TestPlanner_ASingleNodeFullRefreshOfASeedIsAnOperatorsRequest(t *testing.T)
 	assert.Equal(t, seed, taskOf(sel.Plan, current).RebuildOf)
 }
 
-// A full refresh, or a load of changed columns, of a seed with
-// +full_refresh: false on a schema_bound warehouse cannot be applied by any
-// command, so the request is refused and plans no run. On a late_binding warehouse every load re-creates the table,
-// so the same seed is planned and its dependents check only reports.
-func TestPlanner_SingleNodeRefusesAFullRefreshOfAFalseSeedOnPostgres(t *testing.T) {
+// An operator's full refresh of a seed with +full_refresh: false on a
+// schema_bound warehouse overrides the setting for that run: the seed's task
+// runs the plain seed command with the override, its dependents check stops on
+// what continuo does not rebuild, and the view it drops is rebuilt. A load of
+// changed columns of the same seed is automatic and cannot be applied by any
+// command, so it is refused and plans no run. On a late_binding warehouse
+// every load re-creates the table, so the full refresh overrides nothing and
+// its dependents check only reports.
+func TestPlanner_SingleNodeFullRefreshOfAFalseSeedOverridesTheSettingOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	target := run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "seed_fx_rates_eur"}
 	keep := false
@@ -966,16 +970,28 @@ func TestPlanner_SingleNodeRefusesAFullRefreshOfAFalseSeedOnPostgres(t *testing.
 
 	u, topo := fxUoW(nil)
 	topo.graph = falseSeed
-	_, err := fxPlanner.SingleNode(ctx, u, tenant, target, model.OperationFullRefresh, nil, nil)
-	assert.ErrorIs(t, err, runplan.ErrSeedFullRefreshDisabled)
+	sel, err := fxPlanner.SingleNode(ctx, u, tenant, target, model.OperationFullRefresh, nil, nil)
+	require.NoError(t, err)
+	seedTask := taskOf(sel.Plan, seed)
+	runOp := model.OperationRun
+	assert.Equal(t, &runOp, seedTask.Operation, "the plain seed command, not the run's full_refresh")
+	assert.True(t, seedTask.OverridesFullRefreshSetting)
+	assert.Equal(t, "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again", seedTask.Reason)
+	assert.Empty(t, seedTask.Refusal)
+	require.NotNil(t, seedTask.DependentsCheck)
+	assert.Equal(t, seedreload.CheckMode, seedTask.DependentsCheck.Mode)
+	assert.Equal(t, seed, taskOf(sel.Plan, current).RebuildOf)
+	assert.False(t, taskOf(sel.Plan, current).OverridesFullRefreshSetting)
+	assert.Equal(t, []topology.NodeKey{seed}, sel.Plan.Ready)
 
 	u, topo = fxUoW(nil)
 	topo.graph = falseSeed
 	lateBinding := fxPlanner
 	lateBinding.Family, lateBinding.Engine = warehouse.LateBinding, "trino"
-	sel, err := lateBinding.SingleNode(ctx, u, tenant, target, model.OperationFullRefresh, nil, nil)
+	sel, err = lateBinding.SingleNode(ctx, u, tenant, target, model.OperationFullRefresh, nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, taskOf(sel.Plan, seed).Refusal)
+	assert.False(t, taskOf(sel.Plan, seed).OverridesFullRefreshSetting, "every Trino load drops the table already")
 	require.NotNil(t, taskOf(sel.Plan, seed).DependentsCheck)
 	assert.Equal(t, seedreload.ReportMode, taskOf(sel.Plan, seed).DependentsCheck.Mode)
 	assert.Equal(t, []topology.NodeKey{seed}, sel.Plan.Ready)
@@ -983,7 +999,7 @@ func TestPlanner_SingleNodeRefusesAFullRefreshOfAFalseSeedOnPostgres(t *testing.
 	u, topo = fxUoW(nil)
 	topo.graph = falseSeed
 	_, err = fxPlanner.SingleNode(ctx, u, tenant, target, model.OperationRun, nil, nil)
-	assert.ErrorIs(t, err, runplan.ErrSeedFullRefreshDisabled, "a load of changed columns needs the table rebuilt too")
+	assert.ErrorIs(t, err, runplan.ErrSeedFullRefreshDisabled, "an automatic load of changed columns is still refused")
 
 	u, topo = fxUoW(nil)
 	topo.graph = falseSeed
@@ -991,6 +1007,7 @@ func TestPlanner_SingleNodeRefusesAFullRefreshOfAFalseSeedOnPostgres(t *testing.
 	sel, err = fxPlanner.SingleNode(ctx, u, tenant, target, model.OperationRun, nil, nil)
 	require.NoError(t, err, "a load of new rows only drops nothing")
 	assert.Empty(t, taskOf(sel.Plan, seed).Refusal)
+	assert.False(t, taskOf(sel.Plan, seed).OverridesFullRefreshSetting)
 	assert.Equal(t, []topology.NodeKey{seed}, sel.Plan.Ready)
 }
 
@@ -1046,6 +1063,35 @@ func TestPlanner_ARerunOfASeedsFullRefreshIsStillAnOperatorsRequest(t *testing.T
 	assert.Equal(t, "full refresh requested by an operator", taskOf(sel.Plan, seed).Reason)
 	run := model.OperationRun
 	assert.Equal(t, &run, taskOf(sel.Plan, current).Operation)
+}
+
+// A rerun and a rebase of an operator's failed full refresh of a seed whose
+// +full_refresh is false are still the operator's request, so the seed's task
+// overrides the setting again and every dispatch of it carries the override.
+func TestPlanner_ARerunAndARebaseOfAnOverriddenFullRefreshOverrideTheSettingAgain(t *testing.T) {
+	keep := false
+	falseSeed := withSeed(fxTopology(), func(n *topology.Node) { n.FullRefresh = &keep })
+	source, err := run.NewSingleNodeRun(tenant, uuid.New(), "single-node-run-1", model.OperationFullRefresh, nil, identity.SystemUserID,
+		run.ReleaseStamp{ReleaseID: "rel-7", PromotionSeq: 12}, planNow)
+	require.NoError(t, err)
+	failedSeed := task(seed, run.TaskStatusFailed)
+	failedSeed.Operation, failedSeed.OverridesFullRefreshSetting = model.OperationRun, true
+	skippedView := task(current, run.TaskStatusSkipped)
+	skippedView.PlanReason, skippedView.RebuildOf = "rebuild: dropped by the load of analytics.seed_fx_rates_eur", seed
+
+	u, topo := fxUoW([]run.Task{failedSeed, skippedView})
+	topo.graph = falseSeed
+	rerun, err := fxPlanner.Rerun(context.Background(), u, source)
+	require.NoError(t, err)
+	assert.True(t, taskOf(rerun.Plan, seed).OverridesFullRefreshSetting, "the rerun")
+
+	u, topo = fxUoW([]run.Task{failedSeed, skippedView})
+	topo.graph = falseSeed
+	topo.schedules = map[string][]topology.NodeKey{"single-node-run-1": {}}
+	rebase, _, err := fxPlanner.Rebase(context.Background(), u, source, runstart.RebaseOptions{})
+	require.NoError(t, err)
+	assert.False(t, taskOf(rebase.Plan, seed).Inherited, "the failed seed runs again with the view it owes")
+	assert.True(t, taskOf(rebase.Plan, seed).OverridesFullRefreshSetting, "the rebase")
 }
 
 // A rerun of a run whose seed loaded and whose materialized-view rebuild

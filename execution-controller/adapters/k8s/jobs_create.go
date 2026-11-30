@@ -937,7 +937,9 @@ func extrasProjectDirWord(compileArgv []string) string {
 // parseCacheInitContainer); partialParsePath is the project's resolved
 // partial_parse.msgpack path, used only to derive the team container's mount
 // directory. When params carries a DependentsCheck, its init container (see
-// dependentsCheckInitContainer) runs last, after the hydrate.
+// dependentsCheckInitContainer) runs last, after the hydrate. When params
+// overrides the seed's full refresh setting, the team container runs the
+// prepare, load and verify steps of withFullRefreshMacro around command.
 func buildPodSpec(params JobParams, command []string, partialParsePath string) (corev1.PodSpec, error) {
 	if params.ImageTag == "" {
 		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from job params for project %s",
@@ -986,6 +988,14 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 		spec.InitContainers = []corev1.Container{init}
 		spec.Volumes = []corev1.Volume{vol}
 		spec.Containers[0].VolumeMounts = []corev1.VolumeMount{teamMount}
+	}
+
+	if params.OverridesFullRefreshSetting {
+		relation := strings.ToLower(params.SchemaName + "." + params.TableName)
+		if params.DependentsCheck != nil {
+			relation = params.DependentsCheck.Relation
+		}
+		withFullRefreshMacro(&spec, command, relation, partialParsePath)
 	}
 
 	// The dependents check runs after every other init container, so the gap
@@ -1384,8 +1394,7 @@ func overlayStagePrefix() string {
 // included, and is expanded only inside double quotes.
 func stagePrefix(work, overlay, deleteList string) string {
 	list := shellQuote(deleteList)
-	return "mkdir -p \"" + work + "${PWD%/*}\"" +
-		" && cp -R \"$PWD\" \"" + work + "${PWD%/*}/\"" +
+	return copyProjectCommand(work) +
 		" && cp -R " + shellQuote(overlay+"/.") + " \"" + work + "$PWD/\"" +
 		" && if [ -f " + list + " ]; then" +
 		" while IFS= read -r p || [ -n \"$p\" ]; do" +
@@ -1393,6 +1402,15 @@ func stagePrefix(work, overlay, deleteList string) string {
 		" || { echo \"continuo overlay: cannot remove $p from the staged project\" >&2; exit 1; };" +
 		" done < " + list + "; fi" +
 		" && cd \"" + work + "$PWD\" && "
+}
+
+// copyProjectCommand returns the shell text that copies the project directory,
+// the directory the shell starts in, to the same absolute path under work. The
+// workdir is written inside double quotes, so it holds no `"`, `$`, backquote
+// or backslash.
+func copyProjectCommand(work string) string {
+	return "mkdir -p \"" + work + "${PWD%/*}\"" +
+		" && cp -R \"$PWD\" \"" + work + "${PWD%/*}/\""
 }
 
 // overlayWorkdirPath maps an absolute path configured under the team image's

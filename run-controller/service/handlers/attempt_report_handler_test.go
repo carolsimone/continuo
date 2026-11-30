@@ -1010,6 +1010,15 @@ func seedReloadTask(op model.Operation) run.Task {
 			Relation: "raw.countries", Allowed: []string{"stg.v"}}}
 }
 
+// overridingLoadTask is the task of raw.countries whose load an operator's
+// full refresh makes drop the table although the seed's +full_refresh: false
+// keeps it: the plain seed command, with the override.
+func overridingLoadTask() run.Task {
+	t := seedReloadTask(model.OperationRun)
+	t.OverridesFullRefreshSetting = true
+	return t
+}
+
 // rebuildTask is the task of the view stg.v that rebuilds after the load of
 // raw.countries.
 func rebuildTask() run.Task {
@@ -1129,6 +1138,11 @@ func TestAttemptReportHandler_CountsTheOutcomeOfAReloadAfterCommit(t *testing.T)
 			model.FailureReasonExitCode, 0, []string{"load/failed"}, nil},
 		{"failed with retries left, warehouse_unreachable", seedReloadTask(model.OperationRun), run.AttemptFailed,
 			model.FailureReasonWarehouseUnreachable, 2, nil, nil},
+		{"an overridden load succeeded", overridingLoadTask(), run.AttemptSucceeded, "", 0, []string{"full_refresh/loaded"}, nil},
+		{"an overridden load failed for good, seed_full_refresh_macro_conflict", overridingLoadTask(), run.AttemptFailed,
+			model.FailureReasonSeedFullRefreshMacroConflict, 0, []string{"full_refresh/stopped"}, []string{"seed_full_refresh_macro_conflict"}},
+		{"an overridden load failed for good, seed_full_refresh_kept_table", overridingLoadTask(), run.AttemptFailed,
+			model.FailureReasonSeedFullRefreshKeptTable, 0, []string{"full_refresh/failed"}, nil},
 		{"rebuild task failed for good, full_refresh_undefined", rebuildTask(), run.AttemptFailed,
 			model.FailureReasonFullRefreshUndefined, 0, nil, []string{"full_refresh_undefined"}},
 		{"rebuild task succeeded", rebuildTask(), run.AttemptSucceeded, "", 0, nil, nil},

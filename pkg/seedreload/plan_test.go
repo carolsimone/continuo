@@ -86,6 +86,7 @@ func TestPlanSeed_TheLoad(t *testing.T) {
 	pg, tr := warehouse.SchemaBound, warehouse.LateBinding
 	full, run := model.OperationFullRefresh, model.OperationRun
 	disabled := model.FailureReasonSeedFullRefreshDisabled
+	const overridden = "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again"
 	for _, c := range []struct {
 		name    string
 		family  warehouse.Family
@@ -102,7 +103,14 @@ func TestPlanSeed_TheLoad(t *testing.T) {
 		{"pg false columns", pg, &no, seedreload.ChangeColumns, seedreload.TriggerLoad, seedreload.Load{Operation: full, Refusal: disabled, Reason: "columns changed; +full_refresh: false keeps the table, so no command can apply the change"}},
 		{"pg unset operator", pg, nil, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: full, DropsTable: true, Reason: "full refresh requested by an operator"}},
 		{"pg true operator", pg, &yes, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; +full_refresh: true re-creates the table on every load"}},
-		{"pg false operator", pg, &no, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: full, Refusal: disabled, Reason: "+full_refresh: false keeps the table, so a full refresh cannot rebuild it"}},
+		{"pg false operator", pg, &no, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, OverridesFullRefreshSetting: true, Reason: overridden}},
+		{"pg false operator columns", pg, &no, seedreload.ChangeColumns, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, OverridesFullRefreshSetting: true, Reason: overridden}},
+		{"pg unset operator columns", pg, nil, seedreload.ChangeColumns, seedreload.TriggerFullRefresh, seedreload.Load{Operation: full, DropsTable: true, Reason: "full refresh requested by an operator"}},
+		{"pg true operator columns", pg, &yes, seedreload.ChangeColumns, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; +full_refresh: true re-creates the table on every load"}},
+		{"trino false operator", tr, &no, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; on Trino every load re-creates the table"}},
+		{"trino unset operator", tr, nil, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; on Trino every load re-creates the table"}},
+		{"trino true rows", tr, &yes, seedreload.ChangeRows, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: "on Trino every load re-creates the table"}},
+		{"trino false rows", tr, &no, seedreload.ChangeRows, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: "on Trino every load re-creates the table"}},
 		{"trino rows", tr, nil, seedreload.ChangeRows, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: "on Trino every load re-creates the table"}},
 		{"trino false columns", tr, &no, seedreload.ChangeColumns, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: "columns changed; on Trino every load re-creates the table"}},
 		{"trino operator", tr, &yes, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; on Trino every load re-creates the table"}},
@@ -242,4 +250,45 @@ func TestDependentsCheck_ListsAreNeverNil(t *testing.T) {
 	require.NotNil(t, pf)
 	assert.Equal(t, []string{}, pf.Allowed)
 	assert.Equal(t, []string{}, pf.Acknowledged)
+}
+
+func TestPlanSeed_AnOperatorsFullRefreshOfAFalseSeedRebuildsTheViewsAndChecksTheDependents(t *testing.T) {
+	g := fxEstate()
+	no := false
+	seed := g.nodes[seedKey]
+	seed.FullRefresh = &no
+	p := seedreload.PlanSeed(seedreload.Request{Seed: seed, Family: warehouse.SchemaBound, Engine: "postgres", Change: seedreload.ChangeRows, Trigger: seedreload.TriggerFullRefresh}, g)
+	assert.Equal(t, []string{"analytics.fx_rates_clean_view", "analytics.fx_rates_current", "analytics.fx_rates_latest_eur", "analytics.fx_rates_mv"}, keysOf(p.Rebuilds))
+	check := p.DependentsCheck([]string{"bi.fx_rates_report"})
+	require.NotNil(t, check)
+	assert.Equal(t, seedreload.CheckMode, check.Mode)
+	assert.Equal(t, []string{"bi.fx_rates_report"}, check.Acknowledged)
+}
+
+// Each supported engine says what an operator's full refresh of a seed whose
+// +full_refresh is false does there: on postgres the plain seed command runs
+// with the override, so execution-controller's full refresh macro makes dbt drop
+// the table; on trino every load drops the table already, so nothing is
+// overridden. An engine added without a row here fails this test.
+func TestPlanSeed_WhatEachEngineDoesWithAnOperatorsFullRefreshOfAFalseSeed(t *testing.T) {
+	want := map[string]seedreload.Load{
+		"postgres": {Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
+			Reason: "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again"},
+		"trino": {Operation: model.OperationRun, DropsTable: true,
+			Reason: "full refresh requested by an operator; on Trino every load re-creates the table"},
+	}
+	g := fxEstate()
+	no := false
+	seed := g.nodes[seedKey]
+	seed.FullRefresh = &no
+	for _, engine := range warehouse.Engines() {
+		t.Run(engine, func(t *testing.T) {
+			family, err := warehouse.FamilyOf(engine)
+			require.NoError(t, err)
+			w, ok := want[engine]
+			require.True(t, ok, "engine %s has no row: say what its operator's full refresh of a +full_refresh: false seed does", engine)
+			p := seedreload.PlanSeed(seedreload.Request{Seed: seed, Family: family, Engine: engine, Change: seedreload.ChangeRows, Trigger: seedreload.TriggerFullRefresh}, g)
+			assert.Equal(t, w, p.Load)
+		})
+	}
 }

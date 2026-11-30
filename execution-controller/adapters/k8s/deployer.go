@@ -78,6 +78,8 @@ func jobParamsFromSpec(spec deploy.JobSpec, nodeType pkg_model.NodeType, namespa
 		Attempt:         spec.Attempt,
 		ContentHash:     spec.ContentHash,
 		DependentsCheck: spec.DependentsCheck,
+
+		OverridesFullRefreshSetting: spec.OverridesFullRefreshSetting,
 	}
 }
 

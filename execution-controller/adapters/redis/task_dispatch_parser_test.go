@@ -106,3 +106,14 @@ func TestParseTaskDispatch_ReadsTheDependentsCheck(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, plain.DependentsCheck)
 }
+
+func TestParseTaskDispatch_ReadsTheOverrideOfTheFullRefreshSetting(t *testing.T) {
+	evt, err := ParseTaskDispatch(goldenDispatch(t, "task_dispatch_v1_overrides_full_refresh_setting.json"))
+	require.NoError(t, err)
+	assert.True(t, evt.OverridesFullRefreshSetting)
+	assert.True(t, evt.Command().OverridesFullRefreshSetting)
+
+	plain, err := ParseTaskDispatch(goldenDispatch(t, "task_dispatch_v1_dependents_check.json"))
+	require.NoError(t, err)
+	assert.False(t, plain.OverridesFullRefreshSetting)
+}

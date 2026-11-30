@@ -119,8 +119,12 @@ What a task does at its node: run it, test it, build it (run then test), or full
 _Avoid_: command, mode, action
 
 **Full refresh**:
-The operation that rebuilds a node's table from nothing instead of adding to it. For a seed it drops and reloads the table.
+The operation that rebuilds a node's table from nothing instead of adding to it. For a seed it drops and reloads the table. An operator's full refresh of a seed drops the table even when the seed's full refresh setting is false.
 _Avoid_: rebuild, reset, reload
+
+**Full refresh setting**:
+A seed's `+full_refresh` value in its dbt project. When it is false, a seed reload keeps the table, and only an operator's full refresh drops it, for that one run.
+_Avoid_: full refresh flag, full refresh config
 
 **Task timeout**:
 How long one attempt at a node may run, set by the node's owning team.
@@ -139,7 +143,7 @@ The load of a seed whose content changed. A load that drops the seed's table als
 _Avoid_: seed refresh, seed promotion
 
 **Dependents check**:
-The check, before a seed reload drops the seed's table, that lists every object in the warehouse reading that table. It stops the load when an object continuo does not rebuild would break, unless an operator has acknowledged that object.
+The check, before a load drops a seed's table, that lists every object in the warehouse reading that table. It stops the load when an object continuo does not rebuild would break, unless an operator has acknowledged that object.
 _Avoid_: seed preflight, preflight, pre-flight
 
 **Rerun**:

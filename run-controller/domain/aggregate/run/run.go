@@ -527,6 +527,8 @@ func (r *Run) Start(
 			PlanReason:      p.Reason,
 			DependentsCheck: p.DependentsCheck,
 			RebuildOf:       p.RebuildOf,
+
+			OverridesFullRefreshSetting: p.OverridesFullRefreshSetting,
 		}
 		if p.Operation != nil {
 			t.Operation = *p.Operation
@@ -844,6 +846,8 @@ func (r *Run) dispatchEvent(taskID uuid.UUID, n int32, node topology.Node, jobNa
 		Reason:          spec.Reason,
 		DependentsCheck: spec.DependentsCheck,
 		Timeout:         TaskTimeout(node, d),
+
+		OverridesFullRefreshSetting: spec.OverridesFullRefreshSetting,
 	}
 }
 

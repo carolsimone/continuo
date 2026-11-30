@@ -61,7 +61,8 @@ func (e RunCancelled) RunID() uuid.UUID { return e.ID }
 // until execution-controller acknowledged it), the node it builds as the run's
 // release holds it, the attempt's Kubernetes Job name, how long the attempt's
 // container may run, and the task's DispatchSpec: the dbt verb, why the plan
-// chose it, and a seed's dependents check. Every dispatch of a task carries the spec
+// chose it, a seed's dependents check and whether its load overrides the
+// seed's full refresh setting. Every dispatch of a task carries the spec
 // its row stores. TenantID is the tenant of the run, which the event's outbox
 // row stores. No retry budget travels: run-controller decides every retry.
 type TaskDispatched struct {
@@ -79,6 +80,9 @@ type TaskDispatched struct {
 	Reason string
 	// DependentsCheck is the seed's dependents check; nil on every other task.
 	DependentsCheck *seedreload.DependentsCheck
+	// OverridesFullRefreshSetting is true when the seed's load overrides its
+	// +full_refresh: false; false on every other task.
+	OverridesFullRefreshSetting bool
 }
 
 func (TaskDispatched) runDomainEvent()    {}

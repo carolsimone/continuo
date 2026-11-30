@@ -207,3 +207,19 @@ func TestValidationDeployTaskDTO_RoundTripsTheDependentsCheck(t *testing.T) {
 	require.NotNil(t, back.ToDomain().DependentsCheck)
 	assert.Equal(t, want, *back.ToDomain().DependentsCheck)
 }
+
+// The override of a seed's full refresh setting is stored in job_params, so a
+// Job created or adopted after a restart still makes dbt drop the table; a task
+// that overrides nothing stores no key.
+func TestDeployTaskDTO_RoundTripsTheOverrideOfTheFullRefreshSetting(t *testing.T) {
+	raw, err := json.Marshal(DeployTaskFromDomain(command.DeployTask{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true}))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"overrides_full_refresh_setting":true`)
+	var back DeployTaskDTO
+	require.NoError(t, json.Unmarshal(raw, &back))
+	assert.True(t, back.ToDomain().OverridesFullRefreshSetting)
+
+	raw, err = json.Marshal(DeployTaskFromDomain(command.DeployTask{TaskID: "t"}))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "overrides_full_refresh_setting")
+}

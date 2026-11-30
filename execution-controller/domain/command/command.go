@@ -48,6 +48,11 @@ type DeployTask struct {
 	// an init container after every other one and before dbt, ahead of the
 	// load that drops the seed's table; nil when the dispatch asks for none.
 	DependentsCheck *seedreload.DependentsCheck
+	// OverridesFullRefreshSetting is true when the seed's load overrides its
+	// +full_refresh: false for this task: the team container runs the plain
+	// seed command over a copy of the project that holds the full refresh
+	// macro, so dbt drops and re-creates the table. False on every other task.
+	OverridesFullRefreshSetting bool
 }
 
 func (DeployTask) isCommand() {}
@@ -120,6 +125,8 @@ func (c DeployTask) ToJobSpec() deploy.JobSpec {
 		TimeoutSeconds:  c.TimeoutSeconds,
 		ContentHash:     c.ContentHash,
 		DependentsCheck: c.DependentsCheck,
+
+		OverridesFullRefreshSetting: c.OverridesFullRefreshSetting,
 	}
 }
 

@@ -11,6 +11,12 @@ seeds:
     +meta:
       owner: "test"
       criticality: "CORE"
+    # seed_table_2 keeps its table on every load: an automatic load of it
+    # truncates the table and inserts the rows. The seed full refresh e2e
+    # test's operator full refresh overrides the setting for its run, so dbt
+    # drops the table and creates it again.
+    seed_table_2:
+      +full_refresh: false
 
 models:
   service_1:
@@ -62,6 +68,12 @@ models:
     seed_table_1_view:
       +materialized: view
       +tags: ["seed-view"]
+    # seed_table_2_view is a view over seed_table_2 on a schedule of its own,
+    # which the seed full refresh e2e rebuilds after its full refresh drops
+    # the seed's table.
+    seed_table_2_view:
+      +materialized: view
+      +tags: ["seed-view-2"]
     # dormant_probe has no entry here: it carries the project's owner and no
     # tag, so topology-controller keeps it as a dormant node, with no schedule.
     # It is a table below no seed, so no cron and no schedule's run builds it,

@@ -923,6 +923,10 @@ services:
     # this mount is writable.
     volumes:
       - ./dbt/projects:/app/projects:ro
+      # execution-controller's full refresh macro and its prepare and verify
+      # script, which dbt/tests/test_full_refresh_macro.py runs against a real
+      # dbt and Postgres.
+      - ./execution-controller/adapters/k8s/fullrefresh:/app/full-refresh:ro
 
 volumes:
   neo4j_data:

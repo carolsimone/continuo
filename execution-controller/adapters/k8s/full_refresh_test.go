@@ -1,0 +1,215 @@
+package k8s
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/seedreload"
+	"github.com/carolsimone/continuo/pkg/warehouse"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+)
+
+// overridingSeedParams is the Job of an operator's full refresh of the fx seed
+// whose +full_refresh: false keeps its table: the plain seed command, its
+// check-mode dependents check and the override.
+func overridingSeedParams() JobParams {
+	p := seedJobParams()
+	p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound,
+		Relation: "analytics.seed_fx_rates_eur", Allowed: []string{"analytics.fx_rates_current"}, Acknowledged: []string{}}
+	p.OverridesFullRefreshSetting = true
+	return p
+}
+
+func teamEnv(c corev1.Container) map[string]string {
+	out := map[string]string{}
+	for _, e := range c.Env {
+		out[e.Name] = e.Value
+	}
+	return out
+}
+
+// The team container of a load that overrides the seed's full refresh setting
+// copies the project into its workdir, prepares the copy (the full refresh
+// macro), runs the team's own seed command there with the seed's relation in
+// CONTINUO_FULL_REFRESH_RELATION, then verifies dbt created the table. The
+// dependents check still runs last before it, and the macro and the script
+// travel in the pod spec, so the team's image needs no change.
+func TestBuildPodSpec_ALoadThatOverridesTheFullRefreshSettingRunsPrepareLoadAndVerify(t *testing.T) {
+	setDependentsCheckEnv(t)
+	seedCmd := []string{"customname-dbt", "seed", "--select", "seed_fx_rates_eur"}
+	spec, err := buildPodSpec(overridingSeedParams(), seedCmd, "/project/target/partial_parse.msgpack")
+	require.NoError(t, err)
+
+	assert.Equal(t, model.DependentsCheckContainer, spec.InitContainers[len(spec.InitContainers)-1].Name)
+	team := spec.Containers[0]
+	require.Equal(t, []string{"sh", "-c"}, team.Command[:2])
+	script := team.Command[2]
+	prepare := strings.Index(script, `-c "$CONTINUO_FULL_REFRESH_SCRIPT" prepare`)
+	load := strings.Index(script, "customname-dbt seed --select seed_fx_rates_eur")
+	verify := strings.Index(script, `-c "$CONTINUO_FULL_REFRESH_SCRIPT" verify`)
+	require.True(t, prepare > 0 && load > prepare && verify > load, "prepare, then load, then verify: %s", script)
+	assert.True(t, strings.HasPrefix(script, `mkdir -p "/work${PWD%/*}" && cp -R "$PWD" "/work${PWD%/*}/" && cd "/work$PWD"`), script)
+
+	env := teamEnv(team)
+	assert.Equal(t, "analytics.seed_fx_rates_eur", env["CONTINUO_FULL_REFRESH_RELATION"])
+	assert.Equal(t, fullRefreshMacro, env["CONTINUO_FULL_REFRESH_MACRO"])
+	assert.Equal(t, fullRefreshScript, env["CONTINUO_FULL_REFRESH_SCRIPT"])
+	assert.JSONEq(t, `["/work/project/target/run_results.json","/project/target/run_results.json"]`, env["CONTINUO_FULL_REFRESH_RUN_RESULTS"])
+	assert.Equal(t, "a1c3e5f7-2b4d-4f60-8a1c-3e5f7b9d1a2c", env["TASK_ID"], "the ordinary dbt env stays")
+	assert.Equal(t, corev1.TerminationMessageReadFile, team.TerminationMessagePolicy)
+	assert.Equal(t, "/dev/termination-log", team.TerminationMessagePath)
+	assert.Contains(t, team.VolumeMounts, workdirVolumeMount(team.Name))
+	assert.Contains(t, spec.Volumes, workdirVolume(team.Name))
+	assert.Contains(t, team.VolumeMounts, corev1.VolumeMount{Name: "parse-cache", MountPath: "/project/target"},
+		"the hydrated parse cache is copied into the workdir with the project")
+}
+
+// A seed's load that overrides nothing runs the team's command as it is.
+func TestBuildPodSpec_ALoadThatOverridesNothingRunsTheCommandAsItIs(t *testing.T) {
+	setDependentsCheckEnv(t)
+	p := overridingSeedParams()
+	p.OverridesFullRefreshSetting = false
+	spec, err := buildPodSpec(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, spec.Containers[0].Command)
+	_, ok := teamEnv(spec.Containers[0])["CONTINUO_FULL_REFRESH_RELATION"]
+	assert.False(t, ok)
+}
+
+// The override a seed's dispatch carries reaches the Job the Deployer creates.
+func TestDeploy_TheOverrideOfTheFullRefreshSettingReachesItsJob(t *testing.T) {
+	setDependentsCheckEnv(t)
+	client := newValidationTestClient()
+	spec := attemptSpec(pkg_model.NodeTypeDbtSeed, "v42")
+	spec.SchemaName, spec.TableName = "analytics", "seed_fx_rates_eur"
+	spec.OverridesFullRefreshSetting = true
+
+	require.NoError(t, NewDeployer(client, "default", 0, 0).Deploy(t.Context(), spec))
+
+	team := fetchJob(t, client, "default", spec.JobName).Spec.Template.Spec.Containers[0]
+	assert.Equal(t, "analytics.seed_fx_rates_eur", teamEnv(team)["CONTINUO_FULL_REFRESH_RELATION"])
+}
+
+// fullRefreshRun runs the team container's command of a load that overrides
+// the seed's full refresh setting, as the pod would, in a project directory
+// under a temporary root: work stands in for /work, a fake dbt stands in for
+// the team's seed command, and the termination message goes to a file. It
+// returns the exit code, the termination message and the project's copy.
+func fullRefreshRun(t *testing.T, project map[string]string, dbt string) (int, string, string) {
+	t.Helper()
+	// The shell's $PWD is the physical path, so the root is too (macOS links
+	// /tmp to /private/tmp).
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	proj := filepath.Join(root, "image", "project")
+	for name, body := range project {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(proj, name)), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(proj, name), []byte(body), 0o600))
+	}
+	bin := filepath.Join(root, "bin")
+	require.NoError(t, os.MkdirAll(bin, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "dbt"), []byte("#!/bin/sh\n"+dbt), 0o755)) //nolint:gosec // G306: the fake dbt must be executable
+	work := filepath.Join(root, "work")
+	termination := filepath.Join(root, "termination-log")
+
+	target := filepath.Join(proj, "target")
+	cmd := exec.Command("sh", "-c", fullRefreshCommand(work, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"})) //nolint:gosec // G204: the command under test
+	cmd.Dir = proj
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"CONTINUO_FULL_REFRESH_TERMINATION_LOG="+termination)
+	for _, e := range fullRefreshEnv(work, "analytics.seed_fx_rates_eur", filepath.Join(target, "partial_parse.msgpack")) {
+		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
+	}
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if err != nil {
+		var exit *exec.ExitError
+		require.ErrorAs(t, err, &exit, string(out))
+		code = exit.ExitCode()
+	}
+	msg, _ := os.ReadFile(termination) //nolint:gosec // G304: a file of the test's temporary root
+	return code, string(msg), filepath.Join(work, proj)
+}
+
+// fakeDbt writes run results for the seed with code, as dbt's seed
+// materialization reports CREATE when should_full_refresh() answered yes.
+func fakeDbt(code string) string {
+	results, _ := json.Marshal(map[string]any{"results": []map[string]any{{
+		"unique_id": "seed.finance.seed_fx_rates_eur", "status": "success",
+		"relation_name":    `"warehouse"."analytics"."seed_fx_rates_eur"`,
+		"adapter_response": map[string]any{"_message": code + " 2", "code": code, "rows_affected": 2},
+	}}})
+	return "mkdir -p target && test -f macros/continuo_full_refresh.sql && echo '" + string(results) + "' > target/run_results.json\n"
+}
+
+var plainProject = map[string]string{
+	"dbt_project.yml":             "name: finance\nprofile: default\n",
+	"seeds/seed_fx_rates_eur.csv": "id\n1\n2\n",
+	"target/run_results.json":     `{"results":[]}`,
+}
+
+// The load runs in a copy of the project that holds the full refresh macro;
+// the image's project is never changed, and a dbt that created the table
+// passes verify.
+func TestFullRefreshCommand_LoadsInACopyThatHoldsTheMacro(t *testing.T) {
+	code, msg, copied := fullRefreshRun(t, plainProject, fakeDbt("CREATE"))
+	assert.Equal(t, 0, code, msg)
+	assert.Empty(t, msg)
+	written, err := os.ReadFile(filepath.Join(copied, "macros", "continuo_full_refresh.sql")) //nolint:gosec // G304: a file of the test's temporary root
+	require.NoError(t, err)
+	assert.Equal(t, fullRefreshMacro, string(written))
+}
+
+// A dbt that kept the table and inserted the rows fails verify, which names
+// seed_full_refresh_kept_table on the termination message; so does a run
+// that left no run results.
+func TestFullRefreshCommand_ALoadThatKeptTheTableFailsVerify(t *testing.T) {
+	code, msg, _ := fullRefreshRun(t, plainProject, fakeDbt("INSERT"))
+	assert.Equal(t, 3, code)
+	assert.True(t, strings.HasPrefix(msg, "seed_full_refresh_kept_table: dbt kept the table of analytics.seed_fx_rates_eur"), msg)
+
+	code, msg, _ = fullRefreshRun(t, plainProject, "exit 0\n")
+	assert.Equal(t, 3, code)
+	assert.True(t, strings.HasPrefix(msg, "seed_full_refresh_kept_table: dbt wrote no run_results.json"), msg,
+		"the run results the image shipped were removed before the load")
+}
+
+// A project that already defines should_full_refresh stops before dbt runs,
+// naming seed_full_refresh_macro_conflict and the file.
+func TestFullRefreshCommand_AProjectWithItsOwnMacroStopsBeforeDbt(t *testing.T) {
+	project := map[string]string{
+		"dbt_project.yml":      "name: finance\nprofile: default\n",
+		"macros/full/mine.sql": "{%- macro should_full_refresh() -%}{{ return(false) }}{%- endmacro %}\n",
+	}
+	code, msg, _ := fullRefreshRun(t, project, "echo dbt ran >&2; exit 9\n")
+	assert.Equal(t, 3, code)
+	assert.Equal(t, "seed_full_refresh_macro_conflict: the project already defines a macro named should_full_refresh (macros/full/mine.sql), "+
+		"so continuo cannot add its full refresh macro; remove that macro, or set +full_refresh: true on the seed", msg)
+}
+
+// A failed load fails the container with dbt's own exit code and no reason, so
+// the task is retried like any failed load; verify never runs.
+func TestFullRefreshCommand_AFailedLoadKeepsDbtsExitCode(t *testing.T) {
+	code, msg, _ := fullRefreshRun(t, plainProject, "exit 1\n")
+	assert.Equal(t, 1, code)
+	assert.Empty(t, msg)
+}
+
+// The script names on the termination message exactly the reasons the Job
+// observation reads back, both values of the failure_reason vocabulary.
+func TestFullRefreshScript_NamesTheReasonsTheObservationReads(t *testing.T) {
+	for _, r := range []pkg_model.FailureReason{pkg_model.FailureReasonSeedFullRefreshMacroConflict, pkg_model.FailureReasonSeedFullRefreshKeptTable} {
+		assert.True(t, r.IsValid())
+		assert.Equal(t, pkg_model.FailureClassInvalid, r.Class(), r)
+		assert.Contains(t, fullRefreshScript, `"`+string(r)+`"`, r)
+	}
+	assert.Contains(t, fullRefreshScript, `reason + ": " + message`)
+}

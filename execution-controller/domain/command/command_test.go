@@ -126,3 +126,8 @@ func TestValidationDeployTask_ToValidationJobSpec_CarriesTheDependentsCheck(t *t
 	spec := command.ValidationDeployTask{NodeID: "analytics.fx", DependentsCheck: pf}.ToValidationJobSpec()
 	assert.Same(t, pf, spec.DependentsCheck)
 }
+
+func TestDeployTask_ToJobSpecCarriesTheOverrideOfTheFullRefreshSetting(t *testing.T) {
+	assert.True(t, command.DeployTask{NodeType: "dbt-seed", OverridesFullRefreshSetting: true}.ToJobSpec().OverridesFullRefreshSetting)
+	assert.False(t, command.DeployTask{NodeType: "dbt-seed"}.ToJobSpec().OverridesFullRefreshSetting)
+}

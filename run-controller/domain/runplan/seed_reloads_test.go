@@ -170,3 +170,14 @@ func TestApplySeedReloads_ABuildRunCoversRun(t *testing.T) {
 		Load: seedreload.Load{Operation: model.OperationFullRefresh, DropsTable: true}}}})
 	assert.Equal(t, &full, taskOf(p, seed).Operation)
 }
+
+func TestApplySeedReloads_ALoadThatOverridesTheFullRefreshSettingMarksTheSeedsTask(t *testing.T) {
+	g := fxGraph()
+	run := model.OperationRun
+	reason := "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again"
+	p := ApplySeedReloads(flatPlan([]topology.NodeKey{seed}), g, model.OperationFullRefresh, []SeedReload{{Seed: seed, DependentsCheck: dependentsCheck, Plan: seedreload.Plan{
+		Load:     seedreload.Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true, Reason: reason},
+		Rebuilds: []seedreload.Rebuild{{Key: string(current), Operation: model.OperationRun}}}}})
+	assert.Equal(t, PlannedTask{Key: seed, Operation: &run, Reason: reason, DependentsCheck: dependentsCheck, OverridesFullRefreshSetting: true}, taskOf(p, seed))
+	assert.False(t, taskOf(p, current).OverridesFullRefreshSetting, "a rebuild never overrides a setting")
+}

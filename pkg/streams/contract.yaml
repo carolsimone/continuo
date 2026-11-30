@@ -766,7 +766,15 @@ vocabularies:
       - value: seed_full_refresh_disabled
         const: SeedFullRefreshDisabled
         class: invalid
-        description: the seed sets +full_refresh false where only a full refresh can apply its change, so no command can rebuild it; refused before any container starts.
+        description: the seed sets +full_refresh false and an automatic load needs its table rebuilt (a column change), so no command can apply it; refused before any container starts. An operator's full refresh overrides the setting instead.
+      - value: seed_full_refresh_macro_conflict
+        const: SeedFullRefreshMacroConflict
+        class: invalid
+        description: the task overrides the seed's full refresh setting and the project already defines a macro named should_full_refresh, so execution-controller cannot add its full refresh macro; the pod stopped before dbt ran.
+      - value: seed_full_refresh_kept_table
+        const: SeedFullRefreshKeptTable
+        class: invalid
+        description: the task overrides the seed's full refresh setting, so dbt had to drop and create the seed's table, and dbt's run results show it kept the table and only inserted the rows.
       - value: unowned_dependents
         const: UnownedDependents
         class: invalid

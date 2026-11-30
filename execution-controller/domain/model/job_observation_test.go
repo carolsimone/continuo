@@ -185,3 +185,29 @@ func TestJobObservation_HasUnfinishedPod(t *testing.T) {
 	assert.True(t, model.JobObservation{JobPresent: true, Pods: []model.PodObservation{
 		finished(model.PodFailed, 1, "Error"), {Name: "q", Phase: model.PodPending}}}.HasUnfinishedPod(), "a second pod is pending")
 }
+
+// The team container of a load that overrides the seed's full refresh setting
+// names why it refused on its termination message: the attempt fails with that
+// reason, which run-controller never retries. Any other message of a failed
+// container, and a reason on a container that exited 0, decide nothing.
+func TestJobObservation_FactsReadTheReasonOfAFullRefreshFromTheTerminationMessage(t *testing.T) {
+	for msg, want := range map[string]pkgmodel.FailureReason{
+		"seed_full_refresh_macro_conflict: the project already defines a macro named should_full_refresh (macros/mine.sql)": pkgmodel.FailureReasonSeedFullRefreshMacroConflict,
+		"seed_full_refresh_kept_table: dbt kept the table of analytics.fx and only inserted its rows (INSERT)":              pkgmodel.FailureReasonSeedFullRefreshKeptTable,
+		"exit_code: a reason no step writes": pkgmodel.FailureReasonExitCode,
+		"": pkgmodel.FailureReasonExitCode,
+	} {
+		pod := finished(model.PodFailed, 3, "Error")
+		pod.Main.TerminatedMessage = msg
+
+		f := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+		assert.Equal(t, want, model.Classify(f).Reason, msg)
+		assert.Equal(t, pkgmodel.FailureClassInvalid == want.Class(), want != pkgmodel.FailureReasonExitCode, msg)
+	}
+
+	succeeded := finished(model.PodSucceeded, 0, "Completed")
+	succeeded.Main.TerminatedMessage = "seed_full_refresh_kept_table: stale"
+	f := model.JobObservation{JobPresent: true, JobSucceeded: true, Pods: []model.PodObservation{succeeded}}.Facts(*at(60))
+	assert.True(t, model.Classify(f).Succeeded)
+}

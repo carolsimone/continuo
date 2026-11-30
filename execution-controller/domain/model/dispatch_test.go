@@ -273,3 +273,21 @@ func TestFullRefreshUndefined(t *testing.T) {
 	assert.Equal(t, pkgmodel.FailureReasonFullRefreshUndefined, reason)
 	assert.Equal(t, "dbt-commands default defines no full_refresh command", message)
 }
+
+// Only a seed's load can override the seed's full refresh setting: the mark on
+// any other node is refused as malformed before any Job.
+func TestDispatchProblem_TheOverrideOfTheFullRefreshSettingMustBeOnASeed(t *testing.T) {
+	cmd := seedDispatch()
+	cmd.OverridesFullRefreshSetting = true
+	reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+	assert.Empty(t, reason, message)
+
+	for _, nodeType := range []pkgmodel.NodeType{pkgmodel.NodeTypeDbtModel, pkgmodel.NodeTypeDbtSnapshot, pkgmodel.NodeTypePythonNode} {
+		cmd := validDispatch()
+		cmd.NodeType = string(nodeType)
+		cmd.OverridesFullRefreshSetting = true
+		reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+		assert.Equal(t, pkgmodel.FailureReasonMalformedDispatch, reason, nodeType)
+		assert.Contains(t, message, "overrides_full_refresh_setting", nodeType)
+	}
+}

@@ -189,7 +189,7 @@ func (h *AttemptReportHandler) countReload(u uow.UnitOfWork, r *run.Run, task ru
 		reason = rep.FailureReason
 	}
 	stopped := seedRuleStopped(reason)
-	action, outcome := reloadAction(task.Operation), ""
+	action, outcome := reloadAction(task), ""
 	if seedLoad {
 		outcome = seedLoadOutcome(ended, reason)
 	}
@@ -215,24 +215,26 @@ func (h *AttemptReportHandler) countReload(u uow.UnitOfWork, r *run.Run, task ru
 	})
 }
 
-// reloadAction is the action of a seed load whose task applies op:
-// full_refresh for a full refresh, load otherwise.
-func reloadAction(op model.Operation) string {
-	if op == model.OperationFullRefresh {
+// reloadAction is the action of task's seed load: full_refresh for a full
+// refresh, the run of an operator's full refresh that overrides the seed's
+// +full_refresh: false among them, load otherwise.
+func reloadAction(task run.Task) string {
+	if task.Operation == model.OperationFullRefresh || task.OverridesFullRefreshSetting {
 		return "full_refresh"
 	}
 	return "load"
 }
 
 // seedLoadOutcome is the outcome of a seed load whose task ended, failed with
-// reason or succeeded: loaded on success; stopped when its dependents check stopped
-// it; refused when no command can apply it; failed otherwise.
+// reason or succeeded: loaded on success; stopped when its dependents check or
+// the conflict of the project's own should_full_refresh macro stopped it
+// before dbt; refused when no command can apply it; failed otherwise.
 func seedLoadOutcome(ended run.TaskStatus, reason model.FailureReason) string {
 	if ended == run.TaskStatusSucceeded {
 		return "loaded"
 	}
 	switch reason {
-	case model.FailureReasonUnownedDependents, model.FailureReasonEngineMismatch:
+	case model.FailureReasonUnownedDependents, model.FailureReasonEngineMismatch, model.FailureReasonSeedFullRefreshMacroConflict:
 		return "stopped"
 	case model.FailureReasonSeedFullRefreshDisabled, model.FailureReasonSeedFullRefreshUndefined, model.FailureReasonFullRefreshUndefined:
 		return "refused"
@@ -245,7 +247,8 @@ func seedLoadOutcome(ended run.TaskStatus, reason model.FailureReason) string {
 func seedRuleStopped(reason model.FailureReason) bool {
 	switch reason {
 	case model.FailureReasonUnownedDependents, model.FailureReasonEngineMismatch, model.FailureReasonSeedFullRefreshDisabled,
-		model.FailureReasonSeedFullRefreshUndefined, model.FailureReasonFullRefreshUndefined:
+		model.FailureReasonSeedFullRefreshUndefined, model.FailureReasonFullRefreshUndefined,
+		model.FailureReasonSeedFullRefreshMacroConflict:
 		return true
 	}
 	return false
