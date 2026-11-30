@@ -3,6 +3,7 @@ package model_test
 import (
 	"testing"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/parsecache"
@@ -195,7 +196,7 @@ func TestJobObservation_FactsReadTheReasonOfAFullRefreshFromTheTerminationMessag
 		"seed_full_refresh_macro_conflict: the project already defines a macro named should_full_refresh (macros/mine.sql)": pkgmodel.FailureReasonSeedFullRefreshMacroConflict,
 		"seed_full_refresh_kept_table: dbt kept the table of analytics.fx and only inserted its rows (INSERT)":              pkgmodel.FailureReasonSeedFullRefreshKeptTable,
 		"exit_code: a reason no step writes": pkgmodel.FailureReasonExitCode,
-		"": pkgmodel.FailureReasonExitCode,
+		"":                                   pkgmodel.FailureReasonExitCode,
 	} {
 		pod := finished(model.PodFailed, 3, "Error")
 		pod.Main.TerminatedMessage = msg
@@ -210,4 +211,25 @@ func TestJobObservation_FactsReadTheReasonOfAFullRefreshFromTheTerminationMessag
 	succeeded.Main.TerminatedMessage = "seed_full_refresh_kept_table: stale"
 	f := model.JobObservation{JobPresent: true, JobSucceeded: true, Pods: []model.PodObservation{succeeded}}.Facts(*at(60))
 	assert.True(t, model.Classify(f).Succeeded)
+}
+
+// Only an attempt whose dispatch overrides the seed's full refresh setting
+// runs the steps that name a full refresh reason, so only its deployment takes
+// that reason from a termination message; any other container that writes one
+// fails as a plain exit code, which run-controller retries.
+func TestDeployment_TakesAFullRefreshReasonOnlyWhenItsDispatchOverridesTheSetting(t *testing.T) {
+	pod := finished(model.PodFailed, 3, "Error")
+	pod.Main.TerminatedMessage = "seed_full_refresh_kept_table: dbt kept the table of analytics.fx"
+	facts := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+	marked := command.DeployTask{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true}
+	d := model.NewDeployment(marked, nil, *at(0))
+	d.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonSeedFullRefreshKeptTable, model.Classify(d.Facts()).Reason)
+
+	for _, cmd := range []command.DeployTask{{TaskID: "t", NodeType: "dbt-seed"}, {TaskID: "t", NodeType: "python-node"}} {
+		d := model.NewDeployment(cmd, nil, *at(0))
+		d.Observe(facts)
+		assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason, cmd.NodeType)
+	}
 }

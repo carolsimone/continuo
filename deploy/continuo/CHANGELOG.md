@@ -17,6 +17,7 @@ shipped in those.
 - An operator's full refresh of a dbt seed that sets `+full_refresh: false` (the ui's Full refresh, `continuo node full-refresh`, the chat) drops the seed's table and creates it again on Postgres, overriding the setting for that run, instead of being refused as `seed_full_refresh_disabled`. The seed's task runs the plain `seed` command of `files/dbt-commands.yaml` in a copy of the project to which execution-controller adds a `should_full_refresh` macro for that seed, and rebuilds the continuo views below it. No values change and no team image needs a change. Automatic loads keep respecting the setting, so a column change of such a seed is still refused.
 - `failure_reason` gains `seed_full_refresh_macro_conflict` (the project defines its own `should_full_refresh`) and `seed_full_refresh_kept_table` (dbt kept the table), both of class `invalid`; `continuo_seed_reload_stops_total` counts the first.
 - run-controller's database gains `tasks.overrides_full_refresh_setting` (migration `V2`), which the migration Job adds on upgrade.
+- During a rolling upgrade, an operator's full refresh of a `+full_refresh: false` seed that a run-controller of this version plans and an execution-controller of the previous version runs keeps the table: the older execution-controller does not read the new dispatch field, runs the plain `seed` command and reports success. Start such a full refresh once every execution-controller pod runs this version.
 
 ## [0.25.0] - 2026-11-28
 

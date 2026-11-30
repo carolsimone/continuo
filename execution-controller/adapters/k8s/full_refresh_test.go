@@ -195,6 +195,55 @@ func TestFullRefreshCommand_AProjectWithItsOwnMacroStopsBeforeDbt(t *testing.T) 
 		"so continuo cannot add its full refresh macro; remove that macro, or set +full_refresh: true on the seed", msg)
 }
 
+// The python3 on an image's PATH need not be dbt's own interpreter, so prepare
+// may run without PyYAML: it still reads the project's macro-paths, writes the
+// macro into the first of them and finds the project's own should_full_refresh
+// in any of them. python3 -S leaves out site-packages, PyYAML with them.
+func TestFullRefreshScript_PrepareReadsMacroPathsWithoutPyYAML(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 is not on PATH")
+	}
+	for name, projectFile := range map[string]string{
+		"flow list":  "name: finance\nmacro-paths: [\"custom_macros\", 'shared']\n",
+		"block list": "name: finance\nmacro-paths:\n  - custom_macros  # the team's\n  - \"shared\"\nseeds:\n  finance: {}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			prepare := func(t *testing.T, files map[string]string) (int, string, string) {
+				t.Helper()
+				dir := t.TempDir()
+				files["dbt_project.yml"] = projectFile
+				for p, body := range files {
+					require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o750))
+					require.NoError(t, os.WriteFile(filepath.Join(dir, p), []byte(body), 0o600))
+				}
+				termination := filepath.Join(t.TempDir(), "termination-log")
+				cmd := exec.Command(py, "-S", "-c", fullRefreshScript, "prepare") //nolint:gosec // G204: the script under test
+				cmd.Dir = dir
+				cmd.Env = append(os.Environ(), "CONTINUO_FULL_REFRESH_MACRO="+fullRefreshMacro,
+					"CONTINUO_FULL_REFRESH_RUN_RESULTS=[]", "CONTINUO_FULL_REFRESH_TERMINATION_LOG="+termination)
+				out, err := cmd.CombinedOutput()
+				code := 0
+				if err != nil {
+					var exit *exec.ExitError
+					require.ErrorAs(t, err, &exit, string(out))
+					code = exit.ExitCode()
+				}
+				msg, _ := os.ReadFile(termination) //nolint:gosec // G304: a file of the test's temporary directory
+				return code, string(msg), dir
+			}
+
+			code, msg, dir := prepare(t, map[string]string{})
+			require.Equal(t, 0, code, msg)
+			assert.FileExists(t, filepath.Join(dir, "custom_macros", "continuo_full_refresh.sql"))
+
+			code, msg, _ = prepare(t, map[string]string{"shared/mine.sql": "{% macro should_full_refresh() %}{{ return(false) }}{% endmacro %}\n"})
+			assert.Equal(t, 3, code)
+			assert.True(t, strings.HasPrefix(msg, "seed_full_refresh_macro_conflict: the project already defines a macro named should_full_refresh (shared/mine.sql)"), msg)
+		})
+	}
+}
+
 // A failed load fails the container with dbt's own exit code and no reason, so
 // the task is retried like any failed load; verify never runs.
 func TestFullRefreshCommand_AFailedLoadKeepsDbtsExitCode(t *testing.T) {

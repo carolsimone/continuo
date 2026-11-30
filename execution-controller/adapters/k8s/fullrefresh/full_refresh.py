@@ -23,13 +23,21 @@ seed_full_refresh_macro_conflict or seed_full_refresh_kept_table, values of
 the failure_reason vocabulary that execution-controller reads back.
 
 The script uses the standard library only, and PyYAML, which dbt installs,
-when it can import it.
+when it can import it. The python3 on the image's PATH need not be dbt's own
+interpreter, so without PyYAML it reads macro-paths from dbt_project.yml with a
+small reader of its own (a flow list, a block list or a single path).
 """
 
-import json
-import os
-import re
 import sys
+
+# `python -c` puts the working directory, the project copy, first on sys.path,
+# so a project file named like a module this script imports would shadow it.
+if sys.path and sys.path[0] == "":
+    del sys.path[0]
+
+import json  # noqa: E402
+import os  # noqa: E402
+import re  # noqa: E402
 
 MACRO_CONFLICT = "seed_full_refresh_macro_conflict"
 KEPT_TABLE = "seed_full_refresh_kept_table"
@@ -37,6 +45,7 @@ MACRO_FILE = "continuo_full_refresh.sql"
 REFUSED_EXIT = 3
 
 _DEFINES_MACRO = re.compile(r"\{%-?\s*macro\s+should_full_refresh\s*\(")
+_MACRO_PATHS_KEY = re.compile(r"^macro-paths\s*:\s*(.*?)\s*(?:#.*)?$")
 
 
 def refuse(reason, message):
@@ -51,6 +60,36 @@ def refuse(reason, message):
     sys.exit(REFUSED_EXIT)
 
 
+def _unquote(value):
+    return value.strip().strip("'\"").strip()
+
+
+def declared_macro_paths_without_yaml(text):
+    """The top-level macro-paths of dbt_project.yml text, read without PyYAML:
+    a flow list (macro-paths: ["a", "b"]), a block list of "- a" lines, or a
+    single path; None when the file declares none."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = _MACRO_PATHS_KEY.match(line)
+        if not m:
+            continue
+        value = m.group(1)
+        if value.startswith("["):
+            return [_unquote(p) for p in value.strip("[]").split(",")]
+        if value:
+            return [_unquote(value)]
+        items = []
+        for item in lines[i + 1:]:
+            stripped = item.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if not stripped.startswith("-"):
+                break
+            items.append(_unquote(stripped[1:].split(" #")[0]))
+        return items
+    return None
+
+
 def macro_paths(project_file):
     """The macro paths dbt_project.yml declares, ["macros"] when it declares none."""
     with open(project_file, encoding="utf-8") as f:
@@ -58,9 +97,10 @@ def macro_paths(project_file):
     try:
         import yaml
     except ImportError:
-        print("continuo full refresh: PyYAML is not importable, so the default macro path 'macros' is used", file=sys.stderr)
-        return ["macros"]
-    declared = (yaml.safe_load(text) or {}).get("macro-paths")
+        print("continuo full refresh: PyYAML is not importable, so macro-paths is read without it", file=sys.stderr)
+        declared = declared_macro_paths_without_yaml(text)
+    else:
+        declared = (yaml.safe_load(text) or {}).get("macro-paths")
     if isinstance(declared, str):
         declared = [declared]
     paths = [p for p in (declared or []) if isinstance(p, str) and p.strip()]
@@ -100,6 +140,9 @@ def prepare():
             os.remove(path)
         except FileNotFoundError:
             pass
+        except OSError as e:
+            print("continuo full refresh: cannot remove the run results " + path + " a previous dbt command left: " + str(e),
+                  file=sys.stderr)
 
 
 def relations_by_node(manifest_path):

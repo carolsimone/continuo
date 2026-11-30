@@ -17,7 +17,9 @@ var fullRefreshReasons = []pkgmodel.FailureReason{
 }
 
 // fullRefreshReason returns the reason a termination message names, and ok
-// false for a message that names none of fullRefreshReasons.
+// false for a message that names none of fullRefreshReasons. The Job
+// observation reads it from any failed main container; a Deployment keeps it
+// only when its dispatch overrides the seed's full refresh setting.
 func fullRefreshReason(msg string) (pkgmodel.FailureReason, bool) {
 	for _, r := range fullRefreshReasons {
 		if strings.HasPrefix(msg, string(r)+": ") {
@@ -25,4 +27,14 @@ func fullRefreshReason(msg string) (pkgmodel.FailureReason, bool) {
 		}
 	}
 	return "", false
+}
+
+// isFullRefreshReason reports whether r is one of fullRefreshReasons.
+func isFullRefreshReason(r pkgmodel.FailureReason) bool {
+	for _, known := range fullRefreshReasons {
+		if r == known {
+			return true
+		}
+	}
+	return false
 }
