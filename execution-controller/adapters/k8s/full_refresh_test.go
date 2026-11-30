@@ -222,9 +222,7 @@ func TestFullRefreshCommand_AProjectWithItsOwnMacroStopsBeforeDbt(t *testing.T) 
 // in any of them. python3 -S leaves out site-packages, PyYAML with them.
 func TestFullRefreshScript_PrepareReadsMacroPathsWithoutPyYAML(t *testing.T) {
 	py, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 is not on PATH")
-	}
+	require.NoError(t, err, "the full refresh steps run under python3, which the tests need on PATH")
 	for name, projectFile := range map[string]string{
 		"flow list":                    "name: finance\nmacro-paths: [\"custom_macros\", 'shared']\n",
 		"block list":                   "name: finance\nmacro-paths:\n  - custom_macros  # the team's\n  - \"shared\"\nseeds:\n  finance: {}\n",
