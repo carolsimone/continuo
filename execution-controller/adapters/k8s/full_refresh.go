@@ -76,13 +76,15 @@ func fullRefreshCommand(work string, command []string, projectDir string) string
 // target directory is set (DBT_TARGET_PATH) to the copy's counterpart of the
 // project's target directory, the directory of partialParsePath, which the
 // copy holds with the hydrated parse cache: dbt writes its run results there
-// whatever the image sets, and a seed command that names its own --target-path
-// is refused before the Job is built (buildPodSpec).
+// whatever the image sets (DBT_WRITE_JSON keeps them on), and a seed command
+// that names its own --target-path or --no-write-json is refused before the Job
+// is built (buildPodSpec).
 func fullRefreshEnv(work, relation, partialParsePath string) []corev1.EnvVar {
 	target := work + path.Dir(partialParsePath)
 	results, _ := json.Marshal([]string{target + "/run_results.json"})
 	return []corev1.EnvVar{
 		{Name: "DBT_TARGET_PATH", Value: target},
+		{Name: "DBT_WRITE_JSON", Value: "true"},
 		{Name: "CONTINUO_FULL_REFRESH_RELATION", Value: strings.ToLower(relation)},
 		{Name: "CONTINUO_FULL_REFRESH_MACRO", Value: fullRefreshMacro},
 		{Name: "CONTINUO_FULL_REFRESH_SCRIPT", Value: fullRefreshScript},

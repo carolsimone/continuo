@@ -6,7 +6,7 @@ copy of the project, with the Python on the image's PATH:
   prepare  reads macro-paths from dbt_project.yml, stops when the project
            already defines a macro named should_full_refresh, writes the full
            refresh macro (CONTINUO_FULL_REFRESH_MACRO) into the first macro
-           path, and removes the run results a previous dbt command left.
+           path under a file name the project does not use, and removes the run results a previous dbt command left.
   verify   reads dbt's run_results.json (the first of the paths
            CONTINUO_FULL_REFRESH_RUN_RESULTS lists, a JSON array, that exists)
            and requires the result of the seed whose relation
@@ -44,10 +44,11 @@ logger = logging.getLogger("continuo.full_refresh")
 
 MACRO_CONFLICT = "seed_full_refresh_macro_conflict"
 KEPT_TABLE = "seed_full_refresh_kept_table"
-MACRO_FILE = "continuo_full_refresh.sql"
+MACRO_FILE_STEM = "continuo_full_refresh"
 REFUSED_EXIT = 3
 
 _DEFINES_MACRO = re.compile(r"\{%-?\s*macro\s+should_full_refresh\s*\(")
+_JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
 _MACRO_PATHS_KEY = re.compile(r"^macro-paths\s*:\s*(.*?)\s*(?:#.*)?$")
 
 
@@ -119,7 +120,8 @@ def macro_paths(project_file):
 
 
 def files_defining_the_macro(paths):
-    """The project files under paths that define a macro named should_full_refresh."""
+    """The project files under paths that define a macro named should_full_refresh,
+    outside a Jinja comment."""
     found = []
     for root in paths:
         for directory, _, names in os.walk(root):
@@ -128,9 +130,19 @@ def files_defining_the_macro(paths):
                     continue
                 path = os.path.join(directory, name)
                 with open(path, encoding="utf-8", errors="replace") as f:
-                    if _DEFINES_MACRO.search(f.read()):
+                    if _DEFINES_MACRO.search(_JINJA_COMMENT.sub("", f.read())):
                         found.append(os.path.normpath(path))
     return sorted(found)
+
+
+def unused_macro_file(directory):
+    """The first of continuo_full_refresh.sql, continuo_full_refresh_1.sql, ...
+    that directory does not hold, so no project file is overwritten."""
+    candidate, n = os.path.join(directory, MACRO_FILE_STEM + ".sql"), 0
+    while os.path.exists(candidate):
+        n += 1
+        candidate = os.path.join(directory, MACRO_FILE_STEM + "_" + str(n) + ".sql")
+    return candidate
 
 
 def run_results_paths():
@@ -144,7 +156,7 @@ def prepare():
         refuse(MACRO_CONFLICT, "the project already defines a macro named should_full_refresh (" + ", ".join(found)
                + "), so continuo cannot add its full refresh macro; remove that macro, or set +full_refresh: true on the seed")
     os.makedirs(paths[0], exist_ok=True)
-    with open(os.path.join(paths[0], MACRO_FILE), "w", encoding="utf-8") as f:
+    with open(unused_macro_file(paths[0]), "x", encoding="utf-8") as f:
         f.write(os.environ["CONTINUO_FULL_REFRESH_MACRO"])
     for path in run_results_paths():
         try:

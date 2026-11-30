@@ -1024,6 +1024,11 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 				"outside the image's working directory, which is the only directory copied with the full refresh macro; give the seed command a --project-dir inside it or none",
 				events.ErrPermanent, params.JobName, projectDir)
 		}
+		if commandNamesFlag(command, "--no-write-json") {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --no-write-json, "+
+				"so dbt would write no run results to check that it dropped the table; remove --no-write-json from the seed command",
+				events.ErrPermanent, params.JobName)
+		}
 		if commandNamesFlag(command, "--target-path") {
 			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --target-path, "+
 				"which sends dbt's run results where continuo cannot read them to check that dbt dropped the table; remove --target-path from the seed command",

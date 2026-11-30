@@ -28,7 +28,8 @@
 # `seed_full_refresh_kept_table`. The Job sets DBT_TARGET_PATH to the copy's
 # target directory (the directory of the project's partial_parse_path) and
 # reads dbt's run_results.json from there, so a seed command that names its
-# own --target-path fails the task `malformed_dispatch` before any Job. The copy holds the
+# own --target-path or --no-write-json fails the task `malformed_dispatch`
+# before any Job. The copy holds the
 # image's working directory, so the seed command names its project with a
 # relative --project-dir inside that directory or none; an absolute one, or one
 # that leaves the directory (`..`), fails the task `malformed_dispatch` before

@@ -168,7 +168,7 @@ func fakeDbt(code string) string {
 		"relation_name":    `"warehouse"."analytics"."seed_fx_rates_eur"`,
 		"adapter_response": map[string]any{"_message": code + " 2", "code": code, "rows_affected": 2},
 	}}})
-	return "mkdir -p \"$DBT_TARGET_PATH\" && test -f macros/continuo_full_refresh.sql && echo '" + string(results) + "' > \"$DBT_TARGET_PATH/run_results.json\"\n"
+	return "mkdir -p \"$DBT_TARGET_PATH\" && grep -rlq CONTINUO_FULL_REFRESH_RELATION macros && echo '" + string(results) + "' > \"$DBT_TARGET_PATH/run_results.json\"\n"
 }
 
 var plainProject = map[string]string{
@@ -344,4 +344,48 @@ func TestBuildPodSpec_TheOverrideWithItsOwnTargetPathIsPermanent(t *testing.T) {
 		require.ErrorIs(t, err, pkgevents.ErrPermanent, cmd)
 		assert.Contains(t, err.Error(), "--target-path", cmd)
 	}
+}
+
+// A project file that already has the macro file's name keeps its content:
+// prepare writes the full refresh macro under a name the project does not use.
+func TestFullRefreshCommand_AnExistingFileOfTheMacrosNameIsKept(t *testing.T) {
+	project := map[string]string{
+		"dbt_project.yml":                  "name: finance\nprofile: default\n",
+		"macros/continuo_full_refresh.sql": "{% macro team_helper() %}1{% endmacro %}\n",
+		"seeds/seed_fx_rates_eur.csv":      "id\n1\n",
+	}
+	code, msg, copied := fullRefreshRun(t, project, fakeDbt("CREATE"))
+	assert.Equal(t, 0, code, msg)
+	kept, err := os.ReadFile(filepath.Join(copied, "macros", "continuo_full_refresh.sql")) //nolint:gosec // G304: a file of the test's temporary root
+	require.NoError(t, err)
+	assert.Equal(t, "{% macro team_helper() %}1{% endmacro %}\n", string(kept))
+	written, err := os.ReadFile(filepath.Join(copied, "macros", "continuo_full_refresh_1.sql")) //nolint:gosec // G304: a file of the test's temporary root
+	require.NoError(t, err)
+	assert.Equal(t, fullRefreshMacro, string(written))
+}
+
+// A should_full_refresh inside a Jinja comment is no macro dbt loads, so it is
+// no conflict.
+func TestFullRefreshCommand_ACommentedOutMacroIsNoConflict(t *testing.T) {
+	project := map[string]string{
+		"dbt_project.yml": "name: finance\nprofile: default\n",
+		"macros/old.sql":  "{#\n{% macro should_full_refresh() %}{{ return(false) }}{% endmacro %}\n#}\n",
+		"seeds/fx.csv":    "id\n1\n",
+	}
+	code, msg, _ := fullRefreshRun(t, project, fakeDbt("CREATE"))
+	assert.Equal(t, 0, code, msg)
+}
+
+// A seed command that turns off dbt's run results would let a load drop the
+// table with nothing to verify it by, so the Job of an override is never built
+// for it, and the container asks dbt to write them whatever the image sets.
+func TestBuildPodSpec_TheOverrideWithoutRunResultsIsPermanent(t *testing.T) {
+	setDependentsCheckEnv(t)
+	_, err := buildPodSpec(overridingSeedParams(), []string{"dbt", "seed", "--no-write-json", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
+	require.ErrorIs(t, err, pkgevents.ErrPermanent)
+	assert.Contains(t, err.Error(), "--no-write-json")
+
+	spec, err := buildPodSpec(overridingSeedParams(), []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
+	require.NoError(t, err)
+	assert.Equal(t, "true", teamEnv(spec.Containers[0])["DBT_WRITE_JSON"])
 }
