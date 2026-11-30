@@ -905,17 +905,7 @@ const compileProjectDirFlag = "--project-dir"
 //     against;
 //   - "$PWD" otherwise, the directory dbt takes as the project.
 func extrasProjectDirWord(compileArgv []string) string {
-	dir, set := "", false
-	for i := 0; i < len(compileArgv); i++ {
-		if value, ok := strings.CutPrefix(compileArgv[i], compileProjectDirFlag+"="); ok {
-			dir, set = value, true
-			continue
-		}
-		if compileArgv[i] == compileProjectDirFlag && i+1 < len(compileArgv) {
-			dir, set = compileArgv[i+1], true
-			i++
-		}
-	}
+	dir, set := commandProjectDir(compileArgv)
 	switch {
 	case !set:
 		return `"$PWD"`
@@ -924,6 +914,34 @@ func extrasProjectDirWord(compileArgv []string) string {
 	default:
 		return `"$PWD"/` + shellQuote(dir)
 	}
+}
+
+// commandProjectDir returns the --project-dir argv names ("--project-dir DIR"
+// or "--project-dir=DIR", the last one winning, as in dbt), and set false when
+// argv names none.
+func commandProjectDir(argv []string) (dir string, set bool) {
+	for i := 0; i < len(argv); i++ {
+		if value, ok := strings.CutPrefix(argv[i], compileProjectDirFlag+"="); ok {
+			dir, set = value, true
+			continue
+		}
+		if argv[i] == compileProjectDirFlag && i+1 < len(argv) {
+			dir, set = argv[i+1], true
+			i++
+		}
+	}
+	return dir, set
+}
+
+// commandNamesFlag reports whether argv names flag, as "flag VALUE" or
+// "flag=VALUE".
+func commandNamesFlag(argv []string, flag string) bool {
+	for _, a := range argv {
+		if a == flag || strings.HasPrefix(a, flag+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 // buildPodSpec constructs the PodSpec for the Job of one dbt attempt.
@@ -995,7 +1013,18 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting without a dependents check naming its relation",
 				events.ErrPermanent, params.JobName)
 		}
-		withFullRefreshMacro(&spec, command, params.DependentsCheck.Relation, partialParsePath)
+		projectDir, _ := commandProjectDir(command)
+		if path.IsAbs(projectDir) {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --project-dir %s, "+
+				"an absolute path the copy of the project that holds the full refresh macro does not replace; give the seed command a relative --project-dir or none",
+				events.ErrPermanent, params.JobName, projectDir)
+		}
+		if commandNamesFlag(command, "--target-path") {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --target-path, "+
+				"which sends dbt's run results where continuo cannot read them to check that dbt dropped the table; remove --target-path from the seed command",
+				events.ErrPermanent, params.JobName)
+		}
+		withFullRefreshMacro(&spec, command, projectDir, params.DependentsCheck.Relation, partialParsePath)
 	}
 
 	// The dependents check runs after every other init container, so the gap

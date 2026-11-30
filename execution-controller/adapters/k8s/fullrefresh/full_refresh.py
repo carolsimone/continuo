@@ -175,8 +175,8 @@ def verify():
     if path is None:
         refuse(KEPT_TABLE, "dbt wrote no run_results.json in " + " or ".join(run_results_paths())
                + ", so continuo cannot tell whether it dropped the table of " + relation
-               + "; check the table and the views below it, and make the seed command write dbt's target to the"
-               + " directory of the project's partial_parse_path")
+               + "; check the table and the views below it, and that the seed command runs dbt with the"
+               + " DBT_TARGET_PATH it is given")
     with open(path, encoding="utf-8") as f:
         results = json.load(f).get("results") or []
     relations = relations_by_node(os.path.join(os.path.dirname(path), "manifest.json"))

@@ -33,13 +33,14 @@ const terminationLog = "/dev/termination-log"
 // refresh macro into the copy (prepare), runs command, the team's own seed
 // command, there (load) and checks that dbt created the table (verify); see
 // fullRefreshCommand. A refusal of prepare or verify is written to the
-// container's termination message. relation is the seed's <schema>.<table>
-// and partialParsePath the project's resolved partial_parse.msgpack path,
-// whose directory is the project's target directory, where dbt writes
-// run_results.json.
-func withFullRefreshMacro(spec *corev1.PodSpec, command []string, relation, partialParsePath string) {
+// container's termination message. projectDir is the relative --project-dir
+// command names, empty when it names none; relation is the seed's
+// <schema>.<table> and partialParsePath the project's resolved
+// partial_parse.msgpack path, whose directory is the project's target
+// directory, where dbt writes run_results.json.
+func withFullRefreshMacro(spec *corev1.PodSpec, command []string, projectDir, relation, partialParsePath string) {
 	c := &spec.Containers[0]
-	c.Command = []string{"sh", "-c", fullRefreshCommand(overlayWorkDir, command)}
+	c.Command = []string{"sh", "-c", fullRefreshCommand(overlayWorkDir, command, projectDir)}
 	c.Env = append(c.Env, fullRefreshEnv(overlayWorkDir, relation, partialParsePath)...)
 	c.TerminationMessagePath = terminationLog
 	c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
@@ -52,26 +53,36 @@ func withFullRefreshMacro(spec *corev1.PodSpec, command []string, relation, part
 // copies the project directory (the directory the shell starts in) to the same
 // absolute path under work, moves there, picks the image's python3 (or
 // python), runs the script's prepare step, then command, then the verify step.
-// Each step runs only when the one before it succeeded, so a load dbt fails
-// keeps dbt's exit code and verify never runs.
-func fullRefreshCommand(work string, command []string) string {
+// prepare runs in projectDir, the relative --project-dir command names, so it
+// reads and changes the project dbt loads; in the copy itself when projectDir
+// is empty. Each step runs only when the one before it succeeded, so a load dbt
+// fails keeps dbt's exit code and verify never runs.
+func fullRefreshCommand(work string, command []string, projectDir string) string {
 	script := `"$py" -c "$CONTINUO_FULL_REFRESH_SCRIPT" `
+	prepare := script + "prepare"
+	if projectDir != "" {
+		prepare = "( cd " + shellQuote(projectDir) + " && " + prepare + " )"
+	}
 	return copyProjectCommand(work) + ` && cd "` + work + `$PWD"` +
 		` && { py="$(command -v python3 || command -v python)" ||` +
 		` { echo "continuo full refresh: the image has no python3 or python on its PATH" >&2; exit 1; }; }` +
-		" && " + script + "prepare" +
+		" && " + prepare +
 		" && " + shellJoin(command) +
 		" && " + script + "verify"
 }
 
 // fullRefreshEnv is the environment the steps read: the seed's relation, the
-// macro, the script, and where dbt writes run_results.json, the copy's target
-// directory first and the one the project configures second (a target path
-// outside the project).
+// macro, the script and where verify reads dbt's run_results.json. dbt's
+// target directory is set (DBT_TARGET_PATH) to the copy's counterpart of the
+// project's target directory, the directory of partialParsePath, which the
+// copy holds with the hydrated parse cache: dbt writes its run results there
+// whatever the image sets, and a seed command that names its own --target-path
+// is refused before the Job is built (buildPodSpec).
 func fullRefreshEnv(work, relation, partialParsePath string) []corev1.EnvVar {
-	target := path.Dir(partialParsePath)
-	results, _ := json.Marshal([]string{work + target + "/run_results.json", target + "/run_results.json"})
+	target := work + path.Dir(partialParsePath)
+	results, _ := json.Marshal([]string{target + "/run_results.json"})
 	return []corev1.EnvVar{
+		{Name: "DBT_TARGET_PATH", Value: target},
 		{Name: "CONTINUO_FULL_REFRESH_RELATION", Value: strings.ToLower(relation)},
 		{Name: "CONTINUO_FULL_REFRESH_MACRO", Value: fullRefreshMacro},
 		{Name: "CONTINUO_FULL_REFRESH_SCRIPT", Value: fullRefreshScript},

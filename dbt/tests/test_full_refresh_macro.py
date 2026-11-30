@@ -135,6 +135,7 @@ def _overridden_load(p, relation, csv=None):
     with open(os.path.join(FULL_REFRESH_DIR, "full_refresh.py")) as f:
         script = f.read()
     env = dict(p["env"],
+               DBT_TARGET_PATH=str(work / "target"),
                CONTINUO_FULL_REFRESH_RELATION=relation,
                CONTINUO_FULL_REFRESH_MACRO=macro,
                CONTINUO_FULL_REFRESH_RUN_RESULTS=f'["{work}/target/run_results.json"]',
