@@ -548,6 +548,19 @@ describe('nodes router', () => {
     expect(res.body.error).toMatch(/request_id reused/);
   });
 
+  it("POST /run answers a refused run with run-controller's own text, without grpc-js's status prefix", async () => {
+    const details =
+      'seed_full_refresh_disabled: the seed sets +full_refresh: false, so a full refresh cannot rebuild it: analytics.seed_table_1';
+    mockStartSingleNodeRun.mockImplementation((_req, _md, cb) =>
+      cb(Object.assign(new Error(`3 INVALID_ARGUMENT: ${details}`), { code: grpc.status.INVALID_ARGUMENT, details })),
+    );
+    const res = await request(makeApp())
+      .post('/api/nodes/project-1/analytics/seed_table_1/run')
+      .send({ request_id: REQUEST_ID, operation: 'full_refresh' });
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe(details);
+  });
+
   it('POST /run forwards the acknowledged objects of a full refresh', async () => {
     mockStartSingleNodeRun.mockImplementation((_req, _md, cb) =>
       cb(null, { run_id: 'r', schedule_name: 'single-node-run-x' }),

@@ -43,7 +43,24 @@ describe('grpcToHttpStatus', () => {
   });
 });
 
+// grpcError builds a failed call as @grpc/grpc-js reports one: details is
+// the server's own text, and message prefixes it with the code and its name.
+function grpcError(code: grpc.status, details: string) {
+  return Object.assign(new Error(`${code} ${grpc.status[code]}: ${details}`), { code, details });
+}
+
 describe('sendGrpcError', () => {
+  it("answers with the server's own text, without the status code and name grpc-js puts before it", async () => {
+    const app = express();
+    const err = grpcError(grpc.status.INVALID_ARGUMENT, 'the seed sets +full_refresh: false: analytics.seed_table_1');
+    app.post('/x', (_req, res) => sendGrpcError(res, err));
+
+    const res = await request(app).post('/x');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe('the seed sets +full_refresh: false: analytics.seed_table_1');
+  });
+
   it('answers ABORTED with 503 and a Retry-After, without the maintenance code', async () => {
     const app = express();
     const err = Object.assign(new Error('the request id is claimed by calls that keep rolling back'), { code: grpc.status.ABORTED });
