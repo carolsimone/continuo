@@ -30,8 +30,9 @@
 # reads dbt's run_results.json from there, so a seed command that names its
 # own --target-path fails the task `malformed_dispatch` before any Job. The copy holds the
 # image's working directory, so the seed command names its project with a
-# relative --project-dir or none; an absolute one fails the task
-# `malformed_dispatch` before any Job.
+# relative --project-dir inside that directory or none; an absolute one, or one
+# that leaves the directory (`..`), fails the task `malformed_dispatch` before
+# any Job.
 #
 # full_refresh (optional) rebuilds one dbt model from scratch, and
 # seed_full_refresh (optional) rebuilds one dbt seed from scratch. Both back an

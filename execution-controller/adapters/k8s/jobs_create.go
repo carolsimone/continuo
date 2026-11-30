@@ -1019,6 +1019,11 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 				"an absolute path the copy of the project that holds the full refresh macro does not replace; give the seed command a relative --project-dir or none",
 				events.ErrPermanent, params.JobName, projectDir)
 		}
+		if cleaned := path.Clean(projectDir); cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --project-dir %s, "+
+				"outside the image's working directory, which is the only directory copied with the full refresh macro; give the seed command a --project-dir inside it or none",
+				events.ErrPermanent, params.JobName, projectDir)
+		}
 		if commandNamesFlag(command, "--target-path") {
 			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --target-path, "+
 				"which sends dbt's run results where continuo cannot read them to check that dbt dropped the table; remove --target-path from the seed command",

@@ -303,3 +303,24 @@ func TestDispatchProblem_TheOverrideNeedsADependentsCheck(t *testing.T) {
 	assert.Equal(t, pkgmodel.FailureReasonMalformedDispatch, reason)
 	assert.Contains(t, message, "overrides_full_refresh_setting without a dependents_check")
 }
+
+// The override runs the plain seed command, so its dispatch names the run
+// operation, in its empty wire form or as "run"; any other operation is
+// malformed.
+func TestDispatchProblem_TheOverrideRunsTheRunOperation(t *testing.T) {
+	for _, op := range []string{"", "run"} {
+		cmd := seedDispatch()
+		cmd.OverridesFullRefreshSetting = true
+		cmd.Operation = op
+		reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+		assert.Empty(t, reason, "%q: %s", op, message)
+	}
+	for _, op := range []pkgmodel.Operation{pkgmodel.OperationFullRefresh, pkgmodel.OperationBuild, pkgmodel.OperationTest} {
+		cmd := seedDispatch()
+		cmd.OverridesFullRefreshSetting = true
+		cmd.Operation = string(op)
+		reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+		assert.Equal(t, pkgmodel.FailureReasonMalformedDispatch, reason, op)
+		assert.Contains(t, message, "which is not run", op)
+	}
+}

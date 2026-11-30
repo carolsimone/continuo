@@ -78,7 +78,14 @@ def declared_macro_paths_without_yaml(text):
             continue
         value = m.group(1)
         if value.startswith("["):
-            return [_unquote(p) for p in value.strip("[]").split(",")]
+            # A flow list may span several lines: read on until its "]".
+            following = iter(lines[i + 1:])
+            while "]" not in value:
+                nxt = next(following, None)
+                if nxt is None:
+                    break
+                value += " " + nxt.split(" #")[0].strip()
+            return [_unquote(p) for p in value.split("]")[0].lstrip("[").split(",")]
         if value:
             return [_unquote(value)]
         items = []

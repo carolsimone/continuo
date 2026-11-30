@@ -226,8 +226,9 @@ func TestFullRefreshScript_PrepareReadsMacroPathsWithoutPyYAML(t *testing.T) {
 		t.Skip("python3 is not on PATH")
 	}
 	for name, projectFile := range map[string]string{
-		"flow list":  "name: finance\nmacro-paths: [\"custom_macros\", 'shared']\n",
-		"block list": "name: finance\nmacro-paths:\n  - custom_macros  # the team's\n  - \"shared\"\nseeds:\n  finance: {}\n",
+		"flow list":                    "name: finance\nmacro-paths: [\"custom_macros\", 'shared']\n",
+		"block list":                   "name: finance\nmacro-paths:\n  - custom_macros  # the team's\n  - \"shared\"\nseeds:\n  finance: {}\n",
+		"flow list over several lines": "name: finance\nmacro-paths: [\n  \"custom_macros\",  # the team's\n  'shared'\n]\nseeds:\n  finance: {}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			prepare := func(t *testing.T, files map[string]string) (int, string, string) {
@@ -312,6 +313,24 @@ func TestBuildPodSpec_TheOverrideWithAnAbsoluteProjectDirIsPermanent(t *testing.
 		require.ErrorIs(t, err, pkgevents.ErrPermanent, seedCmd)
 		assert.Contains(t, err.Error(), "--project-dir /project", seedCmd)
 	}
+}
+
+// A seed command whose relative --project-dir leaves the image's working
+// directory names a project the copy does not hold, so the Job is never built.
+func TestBuildPodSpec_TheOverrideWithAProjectDirOutsideTheWorkdirIsPermanent(t *testing.T) {
+	setDependentsCheckEnv(t)
+	for _, seedCmd := range [][]string{
+		{"dbt", "seed", "--project-dir", "..", "--select", "seed_fx_rates_eur"},
+		{"dbt", "seed", "--project-dir", "../finance", "--select", "seed_fx_rates_eur"},
+		{"dbt", "seed", "--project-dir=dbt/../../finance", "--select", "seed_fx_rates_eur"},
+	} {
+		_, err := buildPodSpec(overridingSeedParams(), seedCmd, "/project/target/partial_parse.msgpack")
+		require.ErrorIs(t, err, pkgevents.ErrPermanent, seedCmd)
+		assert.Contains(t, err.Error(), "outside the image's working directory", seedCmd)
+	}
+	_, err := buildPodSpec(overridingSeedParams(), []string{"dbt", "seed", "--project-dir", "..dbt", "--select", "seed_fx_rates_eur"},
+		"/project/target/partial_parse.msgpack")
+	require.NoError(t, err, "a directory whose name starts with .. is inside the working directory")
 }
 
 // A seed command that names its own --target-path would send dbt's run
