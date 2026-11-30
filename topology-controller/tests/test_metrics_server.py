@@ -1,4 +1,3 @@
-import socket
 import urllib.error
 import urllib.request
 
@@ -36,9 +35,6 @@ def test_every_other_path_answers_404(server):
     assert [_get(server.port, path)[0] for path in ("/", "/health", "/metrics/x")] == [404, 404, 404]
 
 
-def test_a_taken_port_refuses_to_start():
-    with socket.socket() as held:
-        held.bind(("0.0.0.0", 0))
-        held.listen()
-        with pytest.raises(OSError):
-            MetricsServer(held.getsockname()[1], CollectorRegistry())
+def test_a_taken_port_refuses_to_start(server):
+    with pytest.raises(OSError):
+        MetricsServer(server.port, CollectorRegistry())
