@@ -226,15 +226,18 @@ func reloadAction(task run.Task) string {
 }
 
 // seedLoadOutcome is the outcome of a seed load whose task ended, failed with
-// reason or succeeded: loaded on success; stopped when its dependents check or
-// the conflict of the project's own should_full_refresh macro stopped it
-// before dbt; refused when no command can apply it; failed otherwise.
+// reason or succeeded: loaded on success; stopped when a seed rule stopped it
+// before it changed the seed's table (its dependents check, a project macro
+// that conflicts with the full refresh macro or the seed load macro, or a
+// catalog that cannot replace a table); refused when no command can apply it;
+// failed otherwise.
 func seedLoadOutcome(ended run.TaskStatus, reason model.FailureReason) string {
 	if ended == run.TaskStatusSucceeded {
 		return "loaded"
 	}
 	switch reason {
-	case model.FailureReasonUnownedDependents, model.FailureReasonEngineMismatch, model.FailureReasonSeedFullRefreshMacroConflict:
+	case model.FailureReasonUnownedDependents, model.FailureReasonEngineMismatch, model.FailureReasonSeedFullRefreshMacroConflict,
+		model.FailureReasonSeedLoadMacroConflict, model.FailureReasonSeedTableReplaceUnsupported:
 		return "stopped"
 	case model.FailureReasonSeedFullRefreshDisabled, model.FailureReasonSeedFullRefreshUndefined, model.FailureReasonFullRefreshUndefined:
 		return "refused"
@@ -248,7 +251,8 @@ func seedRuleStopped(reason model.FailureReason) bool {
 	switch reason {
 	case model.FailureReasonUnownedDependents, model.FailureReasonEngineMismatch, model.FailureReasonSeedFullRefreshDisabled,
 		model.FailureReasonSeedFullRefreshUndefined, model.FailureReasonFullRefreshUndefined,
-		model.FailureReasonSeedFullRefreshMacroConflict:
+		model.FailureReasonSeedFullRefreshMacroConflict, model.FailureReasonSeedLoadMacroConflict,
+		model.FailureReasonSeedTableReplaceUnsupported:
 		return true
 	}
 	return false

@@ -33,30 +33,35 @@ import (
 // any other. A dispatch that may store an attempt takes its run's lock shared
 // before it reads the fence, so a fence being written is waited for and met,
 // and a fence written after sees the attempt. Each attempt stored stopped is
-// counted once the transaction commits.
+// counted once the transaction commits. On an install that gives seed tasks
+// the seed load macro (a Trino warehouse), every attempt that loads a seed is
+// stored marked for it (model.MarkSeedLoadMacro).
 type TaskDispatchHandler struct {
-	jobs     ports.JobCache
-	lookup   ports.JobLookup
-	commands ports.CommandResolver
-	metrics  ports.StopMetrics
-	logger   *slog.Logger
-	now      func() time.Time
+	jobs          ports.JobCache
+	lookup        ports.JobLookup
+	commands      ports.CommandResolver
+	metrics       ports.StopMetrics
+	seedLoadMacro bool
+	logger        *slog.Logger
+	now           func() time.Time
 }
 
 // NewTaskDispatchHandler constructs the handler; jobs is the watch's cache,
 // read for a Job of the attempt, lookup reads the Job from the Kubernetes
-// API before an attempt is reported lost, and commands tells whether the
-// dbt-commands block of a full refresh's project defines its command.
+// API before an attempt is reported lost, commands tells whether the
+// dbt-commands block of a full refresh's project defines its command, and
+// seedLoadMacro is whether the install gives seed tasks the seed load macro.
 func NewTaskDispatchHandler(jobs ports.JobCache, lookup ports.JobLookup, commands ports.CommandResolver, metrics ports.StopMetrics,
-	logger *slog.Logger) *TaskDispatchHandler {
-	return &TaskDispatchHandler{jobs: jobs, lookup: lookup, commands: commands, metrics: metrics, logger: logger, now: time.Now}
+	seedLoadMacro bool, logger *slog.Logger) *TaskDispatchHandler {
+	return &TaskDispatchHandler{jobs: jobs, lookup: lookup, commands: commands, metrics: metrics, seedLoadMacro: seedLoadMacro,
+		logger: logger, now: time.Now}
 }
 
 // Handle applies one task.dispatch:v1 message inside u's transaction; the
 // caller commits. msgProcID is the dedup row's id, kept on the deployment for
 // provenance.
 func (h *TaskDispatchHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt events.TaskDispatch, msgProcID uuid.UUID) error {
-	cmd := evt.Command()
+	cmd := model.MarkSeedLoadMacro(evt.Command(), h.seedLoadMacro)
 	repo := u.DeploymentsRepo()
 	held, found, err := repo.LoadByTaskAttempt(ctx, cmd.TaskID, cmd.Attempt)
 	if err != nil {

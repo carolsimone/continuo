@@ -276,7 +276,29 @@ What a load does depends on your warehouse.
     (`seed_full_refresh_kept_table`, for example when your seed command does not
     pass the environment to dbt). Your image needs `python3` or `python` on its
     `PATH`, which every dbt image has.
-- **Trino.** Every load creates the table again, whatever the setting says.
+- **Trino.** continuo loads every seed with its own seed load, in place of
+  dbt-trino's, which drops the table and creates it again on every load. It
+  adds one macro, a `seed` materialization for the `trino` adapter, to a copy
+  of your project; you change nothing in your image or repository. The load
+  puts the CSV in a staging table beside the seed (`<table>__continuo_load`)
+  and then replaces the seed's table in one statement, `CREATE OR REPLACE
+  TABLE ... AS SELECT`. It never drops the table: queries see the old rows or
+  the new rows, never a missing or empty table, and views on the seed keep
+  working while its columns stay the same.
+  - A load that is not a full refresh keeps the table's columns and their
+    types, as on Postgres. A value that does not fit its column's type fails
+    the load, and the table keeps its rows. A CSV with a column the table does
+    not have fails it too: such a load must be a full refresh.
+  - A full refresh, or the seed's first load, gives the table the types dbt
+    chooses: your `column_types`, else what dbt infers from the CSV.
+  - The seed's catalog must be one whose connector can replace a table, such as
+    Iceberg or Delta Lake. On any other the task fails without a retry
+    (`seed_table_replace_unsupported`), before it changes the table.
+  - Your project must not define its own `seed` materialization for `trino`
+    (`seed_load_macro_conflict`, before dbt runs). Your seed command runs dbt in
+    the copy, so it must not name an absolute `--project-dir` or one outside
+    the image's working directory, its own `--target-path`, or
+    `--no-write-json`; such a command fails the task `malformed_dispatch`.
 
 After a load that drops the table, continuo rebuilds what the drop took away.
 It does this in the same run, after the seed loads and in the order the views

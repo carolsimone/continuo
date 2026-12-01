@@ -1,0 +1,118 @@
+package k8s
+
+import (
+	_ "embed"
+	"encoding/json"
+	"path"
+	"strings"
+
+	corev1 "k8s.io/api/core/v1"
+)
+
+// fullRefreshMacro is the full refresh macro: a project macro named
+// should_full_refresh, which dbt uses instead of its own, that answers yes for
+// the seed CONTINUO_FULL_REFRESH_RELATION names and asks dbt's own macro for
+// every other node.
+//
+//go:embed seedload/should_full_refresh.sql
+var fullRefreshMacro string
+
+// seedLoadMacro is the seed load macro: a seed materialization for the trino
+// adapter, which dbt uses instead of its own, that loads the seed through a
+// staging table and replaces the seed's table in one commit, never dropping
+// it, and keeps the table's column types on a load that is not a full refresh
+// (see its comment).
+//
+//go:embed seedload/trino_seed_load.sql
+var seedLoadMacro string
+
+// seedLoadScript is the Python script of the prepare, verify and explain steps
+// around the load (see its docstring).
+//
+//go:embed seedload/seed_load.py
+var seedLoadScript string
+
+// terminationLog is where the team container writes its termination message,
+// Kubernetes' default path, which the Job observation reads back.
+const terminationLog = "/dev/termination-log"
+
+// seedLoadMacros are the macros continuo adds to a copy of a seed's project
+// for one task: the full refresh macro, for a load that overrides the seed's
+// +full_refresh: false, matching fullRefreshRelation (the seed's
+// <schema>.<table>), and the seed load macro.
+type seedLoadMacros struct {
+	fullRefreshRelation string
+	seedLoad            bool
+}
+
+// withSeedLoadSteps makes c, the team container of a seed's load, run command,
+// the team's own command, over a copy of the project that holds macros. The
+// container copies the project into its workdir emptyDir, writes the macros
+// into the copy (prepare), runs command there (load), then verifies that dbt
+// created the table of a full refresh (verify) or names why a load failed
+// (explain); see seedLoadCommand. A refusal of a step is written to the
+// container's termination message. projectDir is the relative --project-dir
+// command names, empty when it names none; partialParsePath is the project's
+// resolved partial_parse.msgpack path, whose directory is the project's target
+// directory, where dbt writes run_results.json.
+func withSeedLoadSteps(spec *corev1.PodSpec, command []string, projectDir, partialParsePath string, macros seedLoadMacros) {
+	c := &spec.Containers[0]
+	c.Command = []string{"sh", "-c", seedLoadCommand(overlayWorkDir, command, projectDir)}
+	c.Env = append(c.Env, seedLoadEnv(overlayWorkDir, partialParsePath, macros)...)
+	c.TerminationMessagePath = terminationLog
+	c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
+	spec.Volumes = append(spec.Volumes, workdirVolume(c.Name))
+	c.VolumeMounts = append(c.VolumeMounts, workdirVolumeMount(c.Name))
+}
+
+// seedLoadCommand returns the shell text of the team container of a seed's
+// load that continuo adds macros to, with work as the workdir: it copies the
+// project directory (the directory the shell starts in) to the same absolute
+// path under work, moves there, picks the image's python3 (or python), runs
+// the script's prepare step, then command, then the verify step. prepare runs
+// in projectDir, the relative --project-dir command names, so it reads and
+// changes the project dbt loads; in the copy itself when projectDir is empty.
+// Each step runs only when the one before it succeeded. A load dbt fails runs
+// the explain step instead of verify: the container exits 3 when explain names
+// a reason, and with dbt's exit code otherwise.
+func seedLoadCommand(work string, command []string, projectDir string) string {
+	script := `"$py" -c "$CONTINUO_SEED_LOAD_SCRIPT" `
+	prepare := script + "prepare"
+	if projectDir != "" {
+		prepare = "( cd " + shellQuote(projectDir) + " && " + prepare + " )"
+	}
+	return copyProjectCommand(work) + ` && cd "` + work + `$PWD"` +
+		` && { py="$(command -v python3 || command -v python)" ||` +
+		` { echo "continuo seed load: the image has no python3 or python on its PATH" >&2; exit 1; }; }` +
+		" && " + prepare +
+		" && { " + shellJoin(command) + `; loaded=$?; if [ "$loaded" -ne 0 ]; then ` + script + `explain || exit $?; exit "$loaded"; fi; }` +
+		" && " + script + "verify"
+}
+
+// seedLoadEnv is the environment the steps read: the macros, the script and
+// where verify and explain read dbt's run_results.json. dbt's target directory
+// is set (DBT_TARGET_PATH) to the copy's counterpart of the project's target
+// directory, the directory of partialParsePath, which the copy holds with the
+// hydrated parse cache: dbt writes its run results there whatever the image
+// sets (DBT_WRITE_JSON keeps them on), and a seed command that names its own
+// --target-path or --no-write-json is refused before the Job is built
+// (buildPodSpec).
+func seedLoadEnv(work, partialParsePath string, macros seedLoadMacros) []corev1.EnvVar {
+	target := work + path.Dir(partialParsePath)
+	results, _ := json.Marshal([]string{target + "/run_results.json"})
+	env := []corev1.EnvVar{
+		{Name: "DBT_TARGET_PATH", Value: target},
+		{Name: "DBT_WRITE_JSON", Value: "true"},
+		{Name: "CONTINUO_SEED_LOAD_SCRIPT", Value: seedLoadScript},
+		{Name: "CONTINUO_SEED_LOAD_RUN_RESULTS", Value: string(results)},
+	}
+	if macros.fullRefreshRelation != "" {
+		env = append(env,
+			corev1.EnvVar{Name: "CONTINUO_FULL_REFRESH_RELATION", Value: strings.ToLower(macros.fullRefreshRelation)},
+			corev1.EnvVar{Name: "CONTINUO_FULL_REFRESH_MACRO", Value: fullRefreshMacro})
+	}
+	if macros.seedLoad {
+		env = append(env, corev1.EnvVar{Name: "CONTINUO_SEED_LOAD_MACRO", Value: seedLoadMacro})
+	}
+	return env
+}

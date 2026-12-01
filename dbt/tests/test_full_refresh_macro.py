@@ -2,10 +2,10 @@
 macro and its prepare and verify steps do for a seed whose +full_refresh: false
 keeps its table on every other load.
 
-execution-controller embeds both files (execution-controller/adapters/k8s/fullrefresh/,
-mounted read-only at FULL_REFRESH_DIR in the dbt-compile-and-load container) and
-runs, in a writable copy of the project: `python full_refresh.py prepare`, the
-team's plain `dbt seed`, then `python full_refresh.py verify`. These tests run the
+execution-controller embeds both files (execution-controller/adapters/k8s/seedload/,
+mounted read-only at SEED_LOAD_DIR in the dbt-compile-and-load container) and
+runs, in a writable copy of the project: `python seed_load.py prepare`, the
+team's plain `dbt seed`, then `python seed_load.py verify`. These tests run the
 same three steps.
 
 The fixture seed declares an alias, so its relation (<schema>.fx_rates_eur) is not
@@ -24,7 +24,7 @@ import uuid
 
 import pytest
 
-FULL_REFRESH_DIR = os.getenv("FULL_REFRESH_DIR", "/app/full-refresh")
+SEED_LOAD_DIR = os.getenv("SEED_LOAD_DIR", "/app/seed-load")
 REFUSED_EXIT = 3
 
 
@@ -111,9 +111,9 @@ models:
 def project(tmp_path):
     """The fixture project in tmp_path/image/project, loaded once with a plain
     dbt seed and its view built, in a schema of its own that is dropped after."""
-    for name in ("should_full_refresh.sql", "full_refresh.py"):
-        assert os.path.isfile(os.path.join(FULL_REFRESH_DIR, name)), (
-            f"{FULL_REFRESH_DIR}/{name} is missing: mount execution-controller/adapters/k8s/fullrefresh there")
+    for name in ("should_full_refresh.sql", "seed_load.py"):
+        assert os.path.isfile(os.path.join(SEED_LOAD_DIR, name)), (
+            f"{SEED_LOAD_DIR}/{name} is missing: mount execution-controller/adapters/k8s/seedload there")
     schema = "fr_" + uuid.uuid4().hex[:10]
     root = tmp_path / "image" / "project"
     for name, body in PROJECT.items():
@@ -149,16 +149,16 @@ def _overridden_load(p, relation, csv=None):
         (work / "seeds" / "fx_rates.csv").write_text(csv)
     termination = p["tmp"] / "termination-log"
     termination.unlink(missing_ok=True)
-    with open(os.path.join(FULL_REFRESH_DIR, "should_full_refresh.sql")) as f:
+    with open(os.path.join(SEED_LOAD_DIR, "should_full_refresh.sql")) as f:
         macro = f.read()
-    with open(os.path.join(FULL_REFRESH_DIR, "full_refresh.py")) as f:
+    with open(os.path.join(SEED_LOAD_DIR, "seed_load.py")) as f:
         script = f.read()
     env = dict(p["env"],
                DBT_TARGET_PATH=str(work / "target"),
                CONTINUO_FULL_REFRESH_RELATION=relation,
                CONTINUO_FULL_REFRESH_MACRO=macro,
-               CONTINUO_FULL_REFRESH_RUN_RESULTS=f'["{work}/target/run_results.json"]',
-               CONTINUO_FULL_REFRESH_TERMINATION_LOG=str(termination))
+               CONTINUO_SEED_LOAD_RUN_RESULTS=f'["{work}/target/run_results.json"]',
+               CONTINUO_SEED_LOAD_TERMINATION_LOG=str(termination))
     # The pod runs the steps under the image's python3, here the Python that runs dbt.
     python = _dbt_python()
     steps = [("prepare", [python, "-c", script, "prepare"]),

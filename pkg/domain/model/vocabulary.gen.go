@@ -916,6 +916,10 @@ const (
 	FailureReasonSeedFullRefreshMacroConflict FailureReason = "seed_full_refresh_macro_conflict"
 	// FailureReasonSeedFullRefreshKeptTable — the task overrides the seed's full refresh setting, so dbt had to drop and create the seed's table, and dbt's run results show it kept the table and only inserted the rows.
 	FailureReasonSeedFullRefreshKeptTable FailureReason = "seed_full_refresh_kept_table"
+	// FailureReasonSeedLoadMacroConflict — the task loads a seed on Trino and the project already defines a seed materialization for the trino adapter, so execution-controller cannot add its seed load macro, which loads the seed without dropping its table; the pod stopped before dbt ran.
+	FailureReasonSeedLoadMacroConflict FailureReason = "seed_load_macro_conflict"
+	// FailureReasonSeedTableReplaceUnsupported — the task loads a seed on Trino and the catalog's connector cannot replace a table (CREATE OR REPLACE TABLE), which the seed load macro needs to load the seed without dropping its table; the load failed before it changed the table, and nothing falls back to dropping it.
+	FailureReasonSeedTableReplaceUnsupported FailureReason = "seed_table_replace_unsupported"
 	// FailureReasonUnownedDependents — the dependents check found an object reading the seed outside the views the run rebuilds and the objects an operator named, on a warehouse where dropping the seed destroys it; nothing was dropped.
 	FailureReasonUnownedDependents FailureReason = "unowned_dependents"
 	// FailureReasonEngineMismatch — the validation image's engine adapter declares another drop family than the install's warehouse engine, so the dependents check cannot tell what a drop destroys; nothing was dropped.
@@ -952,6 +956,8 @@ func FailureReasons() []FailureReason {
 		FailureReasonSeedFullRefreshDisabled,
 		FailureReasonSeedFullRefreshMacroConflict,
 		FailureReasonSeedFullRefreshKeptTable,
+		FailureReasonSeedLoadMacroConflict,
+		FailureReasonSeedTableReplaceUnsupported,
 		FailureReasonUnownedDependents,
 		FailureReasonEngineMismatch,
 		FailureReasonSeedFullRefreshUndefined,
@@ -1004,6 +1010,10 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonSeedFullRefreshMacroConflict:
 		return true
 	case FailureReasonSeedFullRefreshKeptTable:
+		return true
+	case FailureReasonSeedLoadMacroConflict:
+		return true
+	case FailureReasonSeedTableReplaceUnsupported:
 		return true
 	case FailureReasonUnownedDependents:
 		return true
@@ -1063,6 +1073,10 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonSeedFullRefreshMacroConflict:
 		return FailureClassInvalid
 	case FailureReasonSeedFullRefreshKeptTable:
+		return FailureClassInvalid
+	case FailureReasonSeedLoadMacroConflict:
+		return FailureClassInvalid
+	case FailureReasonSeedTableReplaceUnsupported:
 		return FailureClassInvalid
 	case FailureReasonUnownedDependents:
 		return FailureClassInvalid

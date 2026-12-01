@@ -233,3 +233,53 @@ func TestDeployment_TakesAFullRefreshReasonOnlyWhenItsDispatchOverridesTheSettin
 		assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason, cmd.NodeType)
 	}
 }
+
+// The team container of a Trino seed load names why its seed load macro could
+// not load the seed on its termination message: the attempt fails with that
+// reason, which run-controller never retries.
+func TestJobObservation_FactsReadTheReasonOfASeedLoadFromTheTerminationMessage(t *testing.T) {
+	for msg, want := range map[string]pkgmodel.FailureReason{
+		"seed_load_macro_conflict: the project already defines a seed materialization for the trino adapter (macros/seed.sql)": pkgmodel.FailureReasonSeedLoadMacroConflict,
+		"seed_table_replace_unsupported: the connector of analytics.fx cannot replace a table":                                 pkgmodel.FailureReasonSeedTableReplaceUnsupported,
+	} {
+		pod := finished(model.PodFailed, 3, "Error")
+		pod.Main.TerminatedMessage = msg
+
+		f := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+		assert.Equal(t, want, model.Classify(f).Reason, msg)
+		assert.Equal(t, pkgmodel.FailureClassInvalid, want.Class(), msg)
+	}
+}
+
+// Only an attempt whose pod gets the seed load macro runs the steps that name
+// a seed load reason, so only its deployment takes that reason from a
+// termination message; any other container that writes one fails as a plain
+// exit code, which run-controller retries.
+func TestDeployment_TakesASeedLoadReasonOnlyWhenItsPodGetsTheSeedLoadMacro(t *testing.T) {
+	pod := finished(model.PodFailed, 3, "Error")
+	pod.Main.TerminatedMessage = "seed_table_replace_unsupported: the connector of analytics.fx cannot replace a table"
+	facts := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+	marked := command.DeployTask{TaskID: "t", NodeType: "dbt-seed", SeedLoadMacro: true}
+	d := model.NewDeployment(marked, nil, *at(0))
+	d.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonSeedTableReplaceUnsupported, model.Classify(d.Facts()).Reason)
+
+	for _, cmd := range []command.DeployTask{
+		{TaskID: "t", NodeType: "dbt-seed"},
+		{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true},
+		{TaskID: "t", NodeType: "python-node"},
+	} {
+		d := model.NewDeployment(cmd, nil, *at(0))
+		d.Observe(facts)
+		assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason, cmd)
+	}
+
+	pod.Main.TerminatedMessage = "seed_full_refresh_kept_table: dbt kept the table of analytics.fx"
+	facts = model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+	d = model.NewDeployment(marked, nil, *at(0))
+	d.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason,
+		"a full refresh reason needs the override, not the seed load macro")
+}

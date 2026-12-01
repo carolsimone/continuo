@@ -176,6 +176,9 @@ services:
       # Validation, seed-build and compile Jobs run up to the chart's default
       # runs.taskTimeoutHours.
       - TASK_TIMEOUT_SECONDS=86400
+      # The chart's validation.engine: on trino every seed task's pod gets the
+      # seed load macro, which loads the seed without dropping its table.
+      - WAREHOUSE_ENGINE=postgres
       - LOG_TAIL_LINES=50
       - ERROR_MESSAGE_MAX_LENGTH=4096
       # The validation image is a published external image; scripts/setup.sh
@@ -923,10 +926,10 @@ services:
     # this mount is writable.
     volumes:
       - ./dbt/projects:/app/projects:ro
-      # execution-controller's full refresh macro and its prepare and verify
-      # script, which dbt/tests/test_full_refresh_macro.py runs against a real
-      # dbt and Postgres.
-      - ./execution-controller/adapters/k8s/fullrefresh:/app/full-refresh:ro
+      # execution-controller's full refresh macro and the script of the steps
+      # around a seed's load, which dbt/tests/test_full_refresh_macro.py runs
+      # against a real dbt and Postgres.
+      - ./execution-controller/adapters/k8s/seedload:/app/seed-load:ro
 
 volumes:
   neo4j_data:

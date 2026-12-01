@@ -223,3 +223,19 @@ func TestDeployTaskDTO_RoundTripsTheOverrideOfTheFullRefreshSetting(t *testing.T
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "overrides_full_refresh_setting")
 }
+
+// The seed load macro is stored in job_params, so a Job created or adopted
+// after a restart, or after the install's engine setting changed, still loads
+// the seed as the dispatch was accepted; a task without it stores no key.
+func TestDeployTaskDTO_RoundTripsTheSeedLoadMacro(t *testing.T) {
+	raw, err := json.Marshal(DeployTaskFromDomain(command.DeployTask{TaskID: "t", NodeType: "dbt-seed", SeedLoadMacro: true}))
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"seed_load_macro":true`)
+	var back DeployTaskDTO
+	require.NoError(t, json.Unmarshal(raw, &back))
+	assert.True(t, back.ToDomain().SeedLoadMacro)
+
+	raw, err = json.Marshal(DeployTaskFromDomain(command.DeployTask{TaskID: "t"}))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "seed_load_macro")
+}

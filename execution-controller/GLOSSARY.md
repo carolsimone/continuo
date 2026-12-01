@@ -37,11 +37,15 @@ _Avoid_: missing attempt, ghost attempt
 execution-controller's record that a run was cancelled. While it stands, nothing of that run starts, and any Job of it found later is removed.
 _Avoid_: tombstone, cancel flag, block list
 
-### Full refresh of a seed
+### Loading a seed
 
 **Full refresh macro**:
 The dbt macro execution-controller adds, for one task, to a copy of a seed's project, so that dbt drops the seed's table when the task overrides the seed's full refresh setting.
 _Avoid_: overlay, patch, hook
+
+**Seed load macro**:
+The dbt seed materialization execution-controller adds, for every task that loads a seed on Trino, to a copy of the seed's project, so the load replaces the seed's table in one commit and never drops it.
+_Avoid_: Trino patch, seed hack, replace hook
 
 ### After a seed reload
 

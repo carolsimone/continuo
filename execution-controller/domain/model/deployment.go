@@ -3,6 +3,7 @@ package model
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
@@ -429,9 +430,14 @@ func (d *Deployment) AwaitingResult() bool {
 // Observe adds what an observation shows of the attempt to its facts and
 // reports whether it added anything. A full refresh reason (fullRefreshReasons)
 // counts only for a production attempt whose dispatch overrides the seed's full
-// refresh setting.
+// refresh setting, and a seed load macro reason (seedLoadMacroReasons) only for
+// a production attempt whose pod gets the seed load macro: no other container
+// runs the step that names it.
 func (d *Deployment) Observe(f AttemptFacts) bool {
-	if isFullRefreshReason(f.Reason) && (d.mode != ModeProduction || !d.command.OverridesFullRefreshSetting) {
+	production := d.mode == ModeProduction
+	switch {
+	case slices.Contains(fullRefreshReasons, f.Reason) && (!production || !d.command.OverridesFullRefreshSetting),
+		slices.Contains(seedLoadMacroReasons, f.Reason) && (!production || !d.command.SeedLoadMacro):
 		f.Reason = ""
 	}
 	merged, changed := d.facts.Merge(f)

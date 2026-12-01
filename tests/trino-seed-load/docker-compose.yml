@@ -1,0 +1,83 @@
+# The real Trino the seed load macro's tests run against: Trino with an
+# Iceberg catalog (a REST catalog over MinIO) and its built-in memory catalog,
+# whose connector cannot replace a table, and the runner that loads seeds with
+# dbt-trino. Its own project name and network keep it apart from the stack in
+# the repository's docker-compose.yml.
+#
+#   docker compose -f tests/trino-seed-load/docker-compose.yml run --rm tests
+#   docker compose -f tests/trino-seed-load/docker-compose.yml down -v
+name: trino-seed-load
+
+services:
+  minio:
+    image: ghcr.io/carolsimone/continuo-minio:2025.7.23
+    entrypoint: ["minio"]
+    command: ["server", "/bitnami/minio/data"]
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9000/minio/health/live || exit 1"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  minio-init:
+    image: ghcr.io/carolsimone/continuo-mc:2025.7.21
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - mc alias set local http://minio:9000 minioadmin minioadmin && mc mb --ignore-existing local/warehouse
+
+  iceberg-rest:
+    image: apache/iceberg-rest-fixture:1.10.1
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      - CATALOG_WAREHOUSE=s3://warehouse/
+      - CATALOG_IO__IMPL=org.apache.iceberg.aws.s3.S3FileIO
+      - CATALOG_S3_ENDPOINT=http://minio:9000
+      - CATALOG_S3_PATH__STYLE__ACCESS=true
+      - AWS_ACCESS_KEY_ID=minioadmin
+      - AWS_SECRET_ACCESS_KEY=minioadmin
+      - AWS_REGION=us-east-1
+
+  # Trino 476, the version the seed load macro was checked against. Its JVM
+  # sizes its heap from the container's memory, so the limit keeps it from
+  # taking most of a shared Docker host.
+  trino:
+    image: trinodb/trino:476
+    mem_limit: 2g
+    depends_on:
+      - iceberg-rest
+    volumes:
+      - ./trino/config.properties:/etc/trino/config.properties:ro
+      - ./trino/catalog/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro
+    healthcheck:
+      test: ["CMD", "trino", "--execute", "SHOW SCHEMAS FROM iceberg"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+
+  # Runs the tests with the dbt-trino the lock file pins, over the seed load
+  # macro, the full refresh macro and the step script execution-controller
+  # embeds.
+  tests:
+    image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    depends_on:
+      trino:
+        condition: service_healthy
+    working_dir: /tests
+    environment:
+      - TRINO_HOST=trino
+      - TRINO_PORT=8080
+      - SEED_LOAD_DIR=/seed-load
+      - UV_PROJECT_ENVIRONMENT=/venv
+      - UV_LINK_MODE=copy
+    volumes:
+      - .:/tests:ro
+      - ../../execution-controller/adapters/k8s/seedload:/seed-load:ro
+    command: ["uv", "run", "--frozen", "--no-cache", "pytest", "-v", "-p", "no:cacheprovider"]

@@ -433,3 +433,32 @@ jobs:
       - name: Tear down
         if: always()
         run: docker compose down --remove-orphans --volumes
+
+  trino-seed-load:
+    # Loads seeds with execution-controller's seed load macro, through dbt-trino
+    # 1.12.0, into a real Trino 476 with an Iceberg catalog and a memory
+    # catalog (tests/trino-seed-load). It needs none of the stack the ci job
+    # builds, so it runs beside that job on a GitHub-hosted runner, and keeps a
+    # second JVM warehouse off the self-hosted box. The repository is public,
+    # so the runner costs nothing.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Isolate Docker client state
+        uses: ./.github/actions/isolate-docker-state
+
+      - name: Test the seed load macro against Trino
+        run: docker compose -f tests/trino-seed-load/docker-compose.yml run --rm tests
+
+      - name: Trino logs
+        if: failure()
+        run: docker compose -f tests/trino-seed-load/docker-compose.yml logs --tail 200 trino iceberg-rest
+
+      - name: Tear down
+        if: always()
+        run: docker compose -f tests/trino-seed-load/docker-compose.yml down --remove-orphans --volumes

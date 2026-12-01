@@ -16,7 +16,14 @@
 # seed load runs. What it does to the table depends on the warehouse. On
 # Postgres it truncates the table and inserts the rows, or, when the seed sets
 # `+full_refresh: true`, drops the table with CASCADE and creates it again from
-# the CSV. On Trino it drops the table and creates it again.
+# the CSV. On Trino execution-controller runs it in a copy of the project to
+# which it adds its seed load macro, a seed materialization for the trino
+# adapter: the load replaces the table in one commit (CREATE OR REPLACE TABLE
+# ... AS SELECT from a staging table beside the seed) and never drops it, keeps
+# the table's column types unless the load is a full refresh, and needs a
+# catalog whose connector can replace a table. The same rules for the seed
+# command apply as for the override below: no --target-path, --no-write-json,
+# absolute --project-dir or one outside the working directory.
 #
 # seed also runs an operator's full refresh of a Postgres seed that sets
 # `+full_refresh: false`, which overrides the setting for that run: the Job runs

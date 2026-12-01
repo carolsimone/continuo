@@ -182,8 +182,8 @@ func (o JobObservation) Facts(now time.Time) AttemptFacts {
 }
 
 // podFacts returns the facts one pod shows. A main container that failed
-// naming one of fullRefreshReasons on its termination message decides the
-// attempt's reason.
+// naming a reason of its seed load steps on its termination message
+// (seedLoadStepReason) decides the attempt's reason.
 func podFacts(p PodObservation) AttemptFacts {
 	f := AttemptFacts{StartedAt: p.Main.StartedAt, PodReason: p.Reason}
 	if p.Main.Terminated {
@@ -191,7 +191,7 @@ func podFacts(p PodObservation) AttemptFacts {
 		f.ExitCode, f.FinishedAt = &exit, p.Main.FinishedAt
 		f.TerminationReason = p.Main.TerminatedReason
 		f.Message = joinReason(p.Main.TerminatedReason, p.Main.TerminatedMessage)
-		if r, ok := fullRefreshReason(p.Main.TerminatedMessage); ok && exit != 0 {
+		if r, ok := seedLoadStepReason(p.Main.TerminatedMessage); ok && exit != 0 {
 			f.Reason, f.Message = r, p.Main.TerminatedMessage
 		}
 	}
