@@ -228,21 +228,38 @@ def test_a_full_refresh_recreates_the_table_with_the_new_types_without_dropping_
     assert _drops_of_the_seed(project) == []
 
 
-def test_a_column_change_leaves_the_outside_view_stale(project):
-    stopped, code, msg = _load(project, "--full-refresh", csv="code,currency,rate\nA1,usd,1.20\n")
+def test_a_column_change_is_a_full_refresh_and_leaves_the_outside_view_stale(project):
+    before = _snapshots(project)
+
+    # The plain seed command, as run-controller dispatches a column change on Trino.
+    stopped, code, msg = _load(project, csv="code,currency,rate\nA1,usd,1.20\n")
 
     assert stopped is None, f"{stopped} ({code}): {msg}"
-    assert list(_types(project)) == ["code", "currency", "rate"]
+    assert _types(project) == {"code": "varchar", "currency": "varchar", "rate": "double"}, "the CSV's columns, with dbt's types"
+    assert _snapshots(project) == before + 1, "the table's history goes on"
+    assert _drops_of_the_seed(project) == []
     with pytest.raises(trino.exceptions.TrinoUserError):
         _rows(project, "outside_view")
-    assert _drops_of_the_seed(project) == []
 
 
-def test_a_normal_load_of_changed_columns_fails_and_keeps_the_table(project):
+def test_a_load_without_a_column_removes_it_from_the_table(project):
+    stopped, code, msg = _load(project, csv="id,currency\n1,usd\n2,gbp\n3,chf\n")
+
+    assert stopped is None, f"{stopped} ({code}): {msg}"
+    assert list(_types(project)) == ["id", "currency"]
+    assert _rows(project, "outside_view") == [(1, "usd"), (2, "gbp"), (3, "chf")], "the view reads no removed column"
+
+
+def test_a_column_change_of_a_false_full_refresh_seed_fails_and_keeps_the_table(project):
+    (project["root"] / "dbt_project.yml").write_text(PROJECT["dbt_project.yml"].replace(
+        "      +alias: fx_rates_eur\n", "      +alias: fx_rates_eur\n      +full_refresh: false\n"))
+    before = _snapshots(project)
+
     stopped, code, msg = _load(project, csv="code,currency,rate\nA1,usd,1.20\n")
 
     assert stopped == "load" and code not in (0, REFUSED_EXIT), (stopped, code, msg)
-    assert "a load that changes a seed's columns must be a full refresh" in msg
+    assert "the seed sets +full_refresh: false, which keeps the table, so a load cannot change its columns" in msg
+    assert _snapshots(project) == before
     assert _rows(project, "outside_view") == [(1, "usd"), (2, "gbp")]
 
 

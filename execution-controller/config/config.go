@@ -94,13 +94,11 @@ type Config struct {
 	// MetricsPort is the port the Prometheus /metrics listener binds (METRICS_PORT).
 	MetricsPort int
 
-	// WarehouseEngine is WAREHOUSE_ENGINE, the install's warehouse engine
-	// (postgres when unset). An engine continuo does not support is recorded
-	// on the validator, so execution-controller refuses to start.
-	WarehouseEngine string
-
 	// SeedLoadMacro is true when the pod of every task that loads a seed gets
-	// the seed load macro (see seedLoadMacroEngines).
+	// the seed load macro (see seedLoadMacroEngines), as WAREHOUSE_ENGINE, the
+	// install's warehouse engine (postgres when unset), states. An engine
+	// continuo does not support is recorded on the validator, so
+	// execution-controller refuses to start.
 	SeedLoadMacro bool
 }
 
@@ -154,8 +152,7 @@ func Load(v *pkgconfig.Validator) Config {
 
 		MetricsPort: pkgconfig.LoadMetricsPort(v),
 
-		WarehouseEngine: engine,
-		SeedLoadMacro:   seedLoadMacroEngines[engine],
+		SeedLoadMacro: seedLoadMacroEngines[engine],
 	}
 }
 

@@ -545,6 +545,10 @@ func TestSeedLoadCommand_AnyOtherFailedLoadKeepsDbtsExitCode(t *testing.T) {
 	code, msg, _ = trinoSeedRun(t, plainProject, "exit 2\n")
 	assert.Equal(t, 2, code, "a dbt that wrote no run results")
 	assert.Empty(t, msg)
+
+	code, msg, _ = trinoSeedRun(t, plainProject, "mkdir -p \"$DBT_TARGET_PATH\" && printf '[]' > \"$DBT_TARGET_PATH/run_results.json\"; exit 2\n")
+	assert.Equal(t, 2, code, "run results explain cannot read keep dbt's exit code")
+	assert.Empty(t, msg)
 }
 
 // Only a load with the seed load macro explains a failure: an override on an
@@ -571,6 +575,12 @@ func TestSeedLoadCommand_AProjectWithItsOwnTrinoSeedMaterializationStopsBeforeDb
 	assert.Equal(t, "seed_load_macro_conflict: the project already defines a seed materialization for the trino adapter (macros/seeds/x.sql), "+
 		"so continuo cannot add its seed load macro, which loads the seed without dropping its table; "+
 		"remove it from the project: continuo loads every seed on Trino with its own", msg)
+
+	project["macros/seeds/x.sql"] = "{% materialization seed, adapter='trino', supported_languages=['sql'] %}" +
+		"{{ return({'relations': []}) }}{% endmaterialization %}\n"
+	code, msg, _ = trinoSeedRun(t, project, "echo dbt ran >&2; exit 9\n")
+	assert.Equal(t, 3, code, "a materialization that also names its supported languages is the same conflict")
+	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_conflict: "), msg)
 
 	project["macros/seeds/x.sql"] = "{% materialization seed, default %}{{ return({'relations': []}) }}{% endmaterialization %}\n"
 	code, msg, _ = trinoSeedRun(t, project, "exit 0\n")

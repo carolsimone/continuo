@@ -83,7 +83,7 @@ MACROS = [
 
 _MACRO_DEFINITION = re.compile(r"\{%-?\s*macro\s+(\w+)\s*\(")
 _MATERIALIZATION_DEFINITION = re.compile(
-    r"\{%-?\s*materialization\s+(\w+)\s*,\s*(?:adapter\s*=\s*['\"](\w+)['\"]|(default))\s*-?%\}")
+    r"\{%-?\s*materialization\s+(\w+)\s*,\s*(?:adapter\s*=\s*['\"](\w+)['\"]|(default))\s*(?:,[^%]*)?-?%\}")
 _JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
 _MACRO_PATHS_KEY = re.compile(r"^macro-paths\s*:\s*(.*?)\s*(?:#.*)?$")
 
@@ -291,10 +291,12 @@ def explain():
         return
     try:
         _, results, relations = read_run_results()
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, AttributeError) as e:
         logger.warning("cannot read dbt's run results to explain the failed load: %s", e)
         return
     for r in results:
+        if not isinstance(r, dict):
+            continue
         message = str(r.get("message") or "")
         if str(r.get("unique_id", "")).startswith("seed.") and REPLACE_UNSUPPORTED_MESSAGE in message.lower():
             relation = relation_of(r, relations) or str(r.get("unique_id"))

@@ -4,12 +4,20 @@
     place of dbt's, which with dbt-trino drops the seed's table and creates it
     again, outside a transaction, on every load.
 
+    A load is a full refresh when should_full_refresh() says so (the run's
+    --full-refresh, +full_refresh: true, or continuo's full refresh macro), and
+    also when the CSV's columns are not the table's (a column added, removed or
+    renamed), since no load can keep the table's columns then. A seed set to
+    +full_refresh: false keeps its table on every load, so such a load fails
+    instead, before it changes anything.
+
     The load never drops the seed's table, and a reader sees the old rows or
     the new rows, never a missing or an empty table:
       1. it reads the column types the load gives the table: the table's own
-         types, unless the load is a full refresh or the table does not exist
-         yet, when they are the types dbt chooses (the seed's column_types,
-         else the type dbt infers from the CSV);
+         columns and types, unless the load is a full refresh or the table does
+         not exist yet, when they are the CSV's columns with the types dbt
+         chooses (the seed's column_types, else the type dbt infers from the
+         CSV);
       2. it creates a staging table beside the seed's
          (<table>__continuo_load) with CREATE OR REPLACE, so a connector that
          cannot replace a table fails here, before anything has changed, and
@@ -44,9 +52,24 @@
 
   {%- set target_relation = this.incorporate(type='table') -%}
   {%- set staging_relation = this.incorporate(path={"identifier": identifier ~ "__continuo_load"}, type='table') -%}
-  {%- set keeps_types = exists_as_table and not full_refresh_mode -%}
 
-  {% set sql = continuo_trino_seed_load(model, agate_table, target_relation, staging_relation, keeps_types) %}
+  {%- set table_types = continuo_trino_seed_load_column_types(target_relation) if exists_as_table else {} -%}
+  {%- set csv_columns = [] -%}
+  {%- for col_name in agate_table.column_names -%}
+    {%- do csv_columns.append((col_name | string) | lower) -%}
+  {%- endfor -%}
+  {%- if exists_as_table and not full_refresh_mode and (csv_columns | sort) != (table_types.keys() | list | sort) -%}
+    {%- if config.get('full_refresh') is sameas false -%}
+      {%- do exceptions.raise_compiler_error(
+            "continuo seed load: the CSV of " ~ target_relation.render() ~ " has the columns " ~ (csv_columns | join(', '))
+            ~ " and the table has " ~ (table_types.keys() | list | join(', '))
+            ~ "; the seed sets +full_refresh: false, which keeps the table, so a load cannot change its columns") -%}
+    {%- endif -%}
+    {%- set full_refresh_mode = true -%}
+  {%- endif -%}
+
+  {% set sql = continuo_trino_seed_load(model, agate_table, target_relation, staging_relation,
+                                        table_types if exists_as_table and not full_refresh_mode else none) %}
 
   {% set code = 'CREATE' if full_refresh_mode else 'INSERT' %}
   {% set rows_affected = (agate_table.rows | length) %}
@@ -73,35 +96,28 @@
 
 {#- Loads agate_table into target through staging, as the file's comment says,
     and returns the statements it ran, for dbt's compiled output. With
-    keeps_types the table keeps its columns, in its own order and with its own
-    types, and a column the CSV does not hold is loaded with nulls; otherwise
-    the table gets the CSV's columns, in the CSV's order, with dbt's types. -#}
-{% macro continuo_trino_seed_load(model, agate_table, target, staging, keeps_types) %}
+    kept_types, the table's columns and types by lower-case name (the CSV's
+    columns are the same), the table keeps its columns, in its own order and
+    with its own types; with none, the table gets the CSV's columns, in the
+    CSV's order, with dbt's types. -#}
+{% macro continuo_trino_seed_load(model, agate_table, target, staging, kept_types) %}
   {%- set quote_seed_column = model['config'].get('quote_columns', None) -%}
   {%- set csv_columns = [] -%}
   {%- for col_name in agate_table.column_names -%}
     {%- do csv_columns.append(col_name | string) -%}
   {%- endfor -%}
 
-  {#- The table's columns: (name, quoted name, type). -#}
+  {#- The table's columns: (quoted name, type). -#}
   {%- set columns = [] -%}
-  {%- if keeps_types -%}
-    {%- set types = continuo_trino_seed_load_column_types(target) -%}
-    {%- for name in csv_columns -%}
-      {%- if (name | lower) not in types -%}
-        {%- do exceptions.raise_compiler_error(
-              "continuo seed load: the CSV of " ~ target.render() ~ " has the column " ~ name
-              ~ ", which the table does not have; a load that changes a seed's columns must be a full refresh") -%}
-      {%- endif -%}
-    {%- endfor -%}
-    {%- for pair in types.items() -%}
-      {%- do columns.append((pair[0], adapter.quote(pair[0]), pair[1])) -%}
+  {%- if kept_types is not none -%}
+    {%- for pair in kept_types.items() -%}
+      {%- do columns.append((adapter.quote(pair[0]), pair[1])) -%}
     {%- endfor -%}
   {%- else -%}
     {%- set column_override = model['config'].get('column_types', {}) -%}
     {%- for name in csv_columns -%}
       {%- set type = column_override.get(name, adapter.convert_type(agate_table, loop.index0)) -%}
-      {%- do columns.append((name, adapter.quote_seed_column(name, quote_seed_column), type)) -%}
+      {%- do columns.append((adapter.quote_seed_column(name, quote_seed_column), type)) -%}
     {%- endfor -%}
   {%- endif -%}
 
@@ -131,15 +147,11 @@
     {%- if loop.first -%}{%- do statements.append(insert) -%}{%- endif -%}
   {%- endfor -%}
 
-  {%- set staged = [] -%}
-  {%- for name in csv_columns -%}
-    {%- do staged.append(name | lower) -%}
-  {%- endfor -%}
   {%- set replace -%}
     create or replace table {{ target.render() }} {{ properties() if properties is defined else '' }} as
     select
       {%- for column in columns %}
-      {{ continuo_trino_seed_load_cast(column[1] if (column[0] | lower) in staged else none, column[2]) }} as {{ column[1] }}
+      {{ continuo_trino_seed_load_cast(column[0], column[1]) }} as {{ column[0] }}
       {%- if not loop.last -%},{%- endif -%}
       {%- endfor %}
     from {{ staging.render() }}
@@ -193,14 +205,12 @@
 {% endmacro %}
 
 
-{#- The staged column (a quoted name, or none for a column the CSV does not
-    hold) as a value of type: as it is for a varchar or char column, parsed for
-    json, and cast otherwise, which fails on a value that is not a value of the
-    type. -#}
+{#- The staged column (its quoted name) as a value of type: parsed for json,
+    and cast to type otherwise, which fails on a value that is not a value of
+    the type. -#}
 {% macro continuo_trino_seed_load_cast(column, type) %}
-  {%- set value = column if column is not none else 'NULL' -%}
   {%- if type == 'json' -%}
-    {{ return('json_parse(' ~ value ~ ')') }}
+    {{ return('json_parse(' ~ column ~ ')') }}
   {%- endif -%}
-  {{ return('CAST(' ~ value ~ ' AS ' ~ type ~ ')') }}
+  {{ return('CAST(' ~ column ~ ' AS ' ~ type ~ ')') }}
 {% endmacro %}

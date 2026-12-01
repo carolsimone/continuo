@@ -287,10 +287,12 @@ What a load does depends on your warehouse.
   working while its columns stay the same.
   - A load that is not a full refresh keeps the table's columns and their
     types, as on Postgres. A value that does not fit its column's type fails
-    the load, and the table keeps its rows. A CSV with a column the table does
-    not have fails it too: such a load must be a full refresh.
-  - A full refresh, or the seed's first load, gives the table the types dbt
-    chooses: your `column_types`, else what dbt infers from the CSV.
+    the load, and the table keeps its rows.
+  - A full refresh, or the seed's first load, gives the table the CSV's
+    columns with the types dbt chooses: your `column_types`, else what dbt
+    infers from the CSV. A load whose CSV adds, removes or renames a column is
+    a full refresh. On a seed set to `+full_refresh: false` such a load fails
+    instead, and the table keeps its rows.
   - The seed's catalog must be one whose connector can replace a table, such as
     Iceberg or Delta Lake. On any other the task fails without a retry
     (`seed_table_replace_unsupported`), before it changes the table.
