@@ -135,7 +135,9 @@
 
   {%- set statements = [] -%}
 
-  {%- set mark = 'continuo seed load: staging table of ' ~ target.schema ~ '.' ~ target.identifier -%}
+  {#- Lower case, as Trino names the table, so a seed whose schema or alias
+      config changes case still finds its own leftover staging table. -#}
+  {%- set mark = ('continuo seed load: staging table of ' ~ target.schema ~ '.' ~ target.identifier) | lower -%}
   {%- if adapter.get_relation(database=staging.database, schema=staging.schema, identifier=staging.identifier) is not none
         and continuo_trino_seed_load_table_comment(staging) != mark -%}
     {%- do exceptions.raise_compiler_error(
