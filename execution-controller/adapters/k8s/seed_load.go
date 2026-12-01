@@ -75,8 +75,9 @@ func withSeedLoadSteps(spec *corev1.PodSpec, command []string, projectDir, parti
 // in projectDir, the relative --project-dir command names, so it reads and
 // changes the project dbt loads. When projectDir is empty dbt loads the
 // project DBT_PROJECT_DIR names, which an image may set, else the directory
-// it starts in: a DBT_PROJECT_DIR that names an existing directory is first
-// resolved to its absolute path (a relative one, or one with "..", included),
+// it starts in: a DBT_PROJECT_DIR is first resolved to its absolute path (a
+// relative one, or one with "..", included), one that names no directory
+// stops the command before dbt with seed_load_refused,
 // an absolute DBT_PROJECT_DIR inside the project directory is pointed at its
 // counterpart in the copy, one outside it stops the command before dbt (dbt
 // would load the seed without the macros) with seed_load_refused, as a project
@@ -94,7 +95,9 @@ func seedLoadCommand(work string, command []string, projectDir string) string {
 	if projectDir == "" {
 		prepare = `( cd "${DBT_PROJECT_DIR:-.}" && ` + script + "prepare )"
 		resolve = ` && { if [ -n "${DBT_PROJECT_DIR:-}" ]; then` +
-			` if resolved="$(CDPATH= cd -- "$DBT_PROJECT_DIR" 2>/dev/null && pwd)"; then DBT_PROJECT_DIR="$resolved"; fi;` +
+			` if resolved="$(CDPATH= cd -- "$DBT_PROJECT_DIR" 2>/dev/null && pwd)"; then DBT_PROJECT_DIR="$resolved"; else ` +
+			refuseSeedLoad(`DBT_PROJECT_DIR ($DBT_PROJECT_DIR) names no directory, so dbt would have no project to load; point it at the dbt project's directory or unset it`) +
+			`; fi;` +
 			` case "$DBT_PROJECT_DIR" in /*) case "$DBT_PROJECT_DIR/" in "$PWD"/*)` +
 			` DBT_PROJECT_DIR="` + work + `$DBT_PROJECT_DIR"; export DBT_PROJECT_DIR;;` +
 			` *) ` + refuseSeedLoad(`DBT_PROJECT_DIR ($DBT_PROJECT_DIR) names a project outside the image's working directory ($PWD), `+

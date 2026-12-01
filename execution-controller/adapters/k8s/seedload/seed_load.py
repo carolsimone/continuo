@@ -110,8 +110,9 @@ _MATERIALIZATION_DEFINITION = re.compile(r"\{%-?\s*materialization\s+(\w+)\s*((?
 _ADAPTER_ARGUMENT = re.compile(r"\badapter\s*=\s*['\"](\w+)['\"]")
 _JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
 # A YAML comment starts at a "#" that follows a blank, so a "#" inside a path
-# (shared#2) is part of the value.
-_MACRO_PATHS_KEY = re.compile(r"^macro-paths\s*:(.*?)(?:\s#.*)?$")
+# (shared#2) is part of the value. The key may be written plain or quoted, as
+# YAML reads all three as the same key.
+_MACRO_PATHS_KEY = re.compile(r"""^(?:macro-paths|"macro-paths"|'macro-paths')\s*:(.*?)(?:\s#.*)?$""")
 # The end of the text dbt-trino gives a failed statement's error,
 # TrinoUserError(type=..., name=..., message="<message>", query_id=<id>).
 _TRINO_ERROR_END = re.compile(r'",\s*query_id=[^)]*\)\s*$')

@@ -57,6 +57,11 @@
   {%- set staging_relation = this.incorporate(path={"identifier": identifier ~ "__continuo_load"}, type='table') -%}
 
   {%- set table_types = continuo_trino_seed_load_column_types(target_relation) if exists_as_table else {} -%}
+  {%- if exists_as_table and not table_types -%}
+    {%- do exceptions.raise_compiler_error(
+          "continuo seed load: information_schema.columns lists no column of " ~ target_relation.render()
+          ~ ", so continuo cannot tell whether the load keeps its columns; grant the dbt user access to them") -%}
+  {%- endif -%}
   {%- set csv_columns = [] -%}
   {%- for col_name in agate_table.column_names -%}
     {%- do csv_columns.append((col_name | string) | lower) -%}

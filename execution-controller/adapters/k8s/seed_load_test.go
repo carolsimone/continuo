@@ -253,6 +253,8 @@ func TestSeedLoadScript_FullRefreshPrepareReadsMacroPathsWithoutPyYAML(t *testin
 		"flow list":                    "name: finance\nmacro-paths: [\"custom_macros\", 'shared']\n",
 		"block list":                   "name: finance\nmacro-paths:\n  - custom_macros  # the team's\n  - \"shared\"\nseeds:\n  finance: {}\n",
 		"flow list over several lines": "name: finance\nmacro-paths: [\n  \"custom_macros\",  # the team's\n  'shared'\n]\nseeds:\n  finance: {}\n",
+		"double-quoted key":            "name: finance\n\"macro-paths\": [\"custom_macros\", 'shared']\n",
+		"single-quoted key":            "name: finance\n'macro-paths':\n  - custom_macros\n  - shared\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			prepare := func(t *testing.T, files map[string]string) (int, string, string) {
@@ -736,9 +738,9 @@ func TestSeedLoadCommand_ADbtProjectDirInsideTheWorkdirLoadsTheCopy(t *testing.T
 // command stops before dbt runs, naming seed_load_refused.
 func TestSeedLoadCommand_ADbtProjectDirOutsideTheWorkdirStopsBeforeDbt(t *testing.T) {
 	code, msg, _ := seedLoadRun(t, plainProject, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
-		seedLoadMacros{seedLoad: true}, "DBT_PROJECT_DIR=/elsewhere/project")
+		seedLoadMacros{seedLoad: true}, "DBT_PROJECT_DIR=/usr")
 	assert.Equal(t, 3, code)
-	assert.True(t, strings.HasPrefix(msg, "seed_load_refused: DBT_PROJECT_DIR (/elsewhere/project) names a project outside the image's working directory"), msg)
+	assert.True(t, strings.HasPrefix(msg, "seed_load_refused: DBT_PROJECT_DIR (/usr) names a project outside the image's working directory"), msg)
 }
 
 // A load that gets only the full refresh macro (an override on Postgres)
@@ -747,9 +749,9 @@ func TestSeedLoadCommand_ADbtProjectDirOutsideTheWorkdirStopsBeforeDbt(t *testin
 // without a retry instead of as a plain exit code.
 func TestSeedLoadCommand_AnOverridesDbtProjectDirOutsideTheWorkdirIsRefused(t *testing.T) {
 	code, msg, _ := seedLoadRun(t, plainProject, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
-		seedLoadMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"}, "DBT_PROJECT_DIR=/elsewhere/project")
+		seedLoadMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"}, "DBT_PROJECT_DIR=/usr")
 	assert.Equal(t, 3, code)
-	assert.True(t, strings.HasPrefix(msg, "seed_load_refused: DBT_PROJECT_DIR (/elsewhere/project) names a project outside"), msg)
+	assert.True(t, strings.HasPrefix(msg, "seed_load_refused: DBT_PROJECT_DIR (/usr) names a project outside"), msg)
 }
 
 // A DBT_PROJECT_DIR that leaves the image's working directory through ".."
@@ -856,4 +858,14 @@ func TestSeedLoadCommand_AMacroPathOutsideTheProjectButInsideTheWorkdirIsKept(t 
 		seedLoadMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"})
 	assert.False(t, strings.HasPrefix(msg, "seed_load_refused"), "%d: %s", code, msg)
 	assert.FileExists(t, filepath.Join(copied, "shared", "continuo_full_refresh.sql"))
+}
+
+// A DBT_PROJECT_DIR that names no directory gives dbt no project to load, so
+// the command stops before dbt with seed_load_refused instead of failing on
+// the cd, which a retry would repeat.
+func TestSeedLoadCommand_ADbtProjectDirThatNamesNoDirectoryIsRefused(t *testing.T) {
+	code, msg, _ := seedLoadRun(t, plainProject, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
+		seedLoadMacros{seedLoad: true}, "DBT_PROJECT_DIR=missing")
+	assert.Equal(t, 3, code, msg)
+	assert.True(t, strings.HasPrefix(msg, "seed_load_refused: DBT_PROJECT_DIR (missing) names no directory"), msg)
 }
