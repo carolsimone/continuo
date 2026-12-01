@@ -294,7 +294,8 @@ def unmarked_seed_load(results):
 def refuse_unmarked(unique_id):
     refuse(SEED_LOAD_MACRO_UNUSED, "dbt loaded the seed " + unique_id + " without continuo's seed load macro, so dbt-trino's"
            + " own load ran, which drops the table and creates it again: the seed command ran dbt on another copy of the"
-           + " project; make it run dbt in the directory it starts in, with no other --project-dir or DBT_PROJECT_DIR")
+           + " project; make it run dbt on the project in the directory it starts in, with no --project-dir or"
+           + " DBT_PROJECT_DIR that names a project outside it")
 
 
 def verify():
@@ -314,13 +315,18 @@ def verify():
     relation = os.environ.get("CONTINUO_FULL_REFRESH_RELATION", "").lower()
     if not relation:
         return
-    path, results, relations = read_run_results()
+    try:
+        path, results, relations = read_run_results()
+    except (OSError, ValueError, AttributeError) as e:
+        refuse(KEPT_TABLE, "dbt's run results cannot be read (" + str(e) + "), so continuo cannot tell whether it"
+               + " dropped the table of " + relation + "; check the table and the views below it")
     if path is None:
         refuse(KEPT_TABLE, "dbt wrote no run_results.json in " + " or ".join(run_results_paths())
                + ", so continuo cannot tell whether it dropped the table of " + relation
                + "; check the table and the views below it, and that the seed command runs dbt with the"
                + " DBT_TARGET_PATH it is given")
-    seed = next((r for r in results if str(r.get("unique_id", "")).startswith("seed.") and relation_of(r, relations) == relation), None)
+    seed = next((r for r in results if isinstance(r, dict) and str(r.get("unique_id", "")).startswith("seed.")
+                 and relation_of(r, relations) == relation), None)
     if seed is None:
         refuse(KEPT_TABLE, "dbt's run results hold no result for the seed " + relation)
     response = seed.get("adapter_response") or {}

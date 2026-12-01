@@ -104,10 +104,10 @@ func TestSeedFullRefresh_AnOperatorsFullRefreshOverridesAFalseSetting(t *testing
 	require.NotEmpty(t, jobs.Items, "the seed's Job of run %s", refresh)
 	team := jobs.Items[0].Spec.Template.Spec.Containers[0]
 	script := strings.Join(team.Command, " ")
-	assert.Contains(t, script, `"$CONTINUO_FULL_REFRESH_SCRIPT" prepare`)
+	assert.Contains(t, script, `"$CONTINUO_SEED_LOAD_SCRIPT" prepare`)
 	assert.Contains(t, script, "customname-dbt seed --select seed_table_2", "the team's own seed command, not seed_full_refresh")
 	assert.NotContains(t, script, "--full-refresh")
-	assert.Contains(t, script, `"$CONTINUO_FULL_REFRESH_SCRIPT" verify`)
+	assert.Contains(t, script, `"$CONTINUO_SEED_LOAD_SCRIPT" verify`)
 
 	// ── 3. the warehouse ─────────────────────────────────────────────────────
 	assert.NotEqual(t, seedBefore, relationOID(t, ctx, clients, overriddenSeedKey), "dbt dropped %s and created it again", overriddenSeedKey)

@@ -56,7 +56,13 @@ the table is dropped and created again") and dbt drops and creates the table.
 That task fails without a retry with failure_reason
 seed_full_refresh_macro_conflict when the project defines its own
 should_full_refresh macro, and seed_full_refresh_kept_table when dbt kept the
-table anyway. A project whose governing
+table anyway. On Trino a seed's table is never dropped: continuo's seed load
+macro replaces it in one commit (the override's plan_reason ends "so the table
+is created again; on Trino every load replaces the table"), and the seed's task
+fails without a retry with failure_reason seed_load_macro_conflict when the
+project defines its own seed materialization for trino,
+seed_table_replace_unsupported when the seed's catalog cannot replace a table,
+and seed_load_macro_unused when dbt loaded the seed without the macro. A project whose governing
 command block has no seed_full_refresh (seed) or full_refresh (model) makes the
 task fail with failure_reason seed_full_refresh_undefined or
 full_refresh_undefined before any container starts.
