@@ -767,3 +767,20 @@ func TestSeedLoadCommand_ALoadTheSeedLoadMacroStopsIsNamedRefused(t *testing.T) 
 	assert.Equal(t, 1, code, "only a load with the seed load macro names it")
 	assert.Empty(t, msg)
 }
+
+// A project whose macro-paths leave its directory reads macros the copy does
+// not hold, and prepare would write continuo's macro outside the project, so
+// prepare stops before dbt with seed_load_refused, with either macro.
+func TestSeedLoadCommand_AMacroPathOutsideTheProjectIsRefused(t *testing.T) {
+	project := map[string]string{
+		"dbt_project.yml":             "name: finance\nprofile: default\nmacro-paths: [\"macros\", \"../shared\"]\n",
+		"seeds/seed_fx_rates_eur.csv": "id\n1\n",
+	}
+	for _, macros := range []seedLoadMacros{{seedLoad: true}, {fullRefreshRelation: "analytics.seed_fx_rates_eur"}} {
+		code, msg, copied := seedLoadRun(t, project, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "", macros)
+		assert.Equal(t, 3, code, msg)
+		assert.Equal(t, "seed_load_refused: macro-paths names ../shared, outside the project directory, the only directory continuo copies to add its macros; "+
+			"keep the project's macros inside it", msg)
+		assert.NoDirExists(t, filepath.Join(filepath.Dir(copied), "shared"), "nothing is written outside the project")
+	}
+}

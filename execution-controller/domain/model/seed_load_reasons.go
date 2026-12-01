@@ -38,8 +38,8 @@ var seedLoadRefusedReasons = []pkgmodel.FailureReason{
 
 // seedLoadStepReason returns the reason a termination message names, and ok
 // false for a message that names none of fullRefreshReasons,
-// seedLoadMacroReasons and seedLoadRefusedReasons. The Job observation reads it from any failed main
-// container; a Deployment keeps it only when its dispatch ran the step that
+// seedLoadMacroReasons and seedLoadRefusedReasons. The Job observation reads
+// it from any failed main container; a Deployment keeps it only when its dispatch ran the step that
 // names it (Deployment.Observe).
 func seedLoadStepReason(msg string) (pkgmodel.FailureReason, bool) {
 	for _, r := range slices.Concat(fullRefreshReasons, seedLoadMacroReasons, seedLoadRefusedReasons) {

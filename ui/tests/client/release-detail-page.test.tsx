@@ -614,11 +614,11 @@ describe('ReleaseDetailPage — seed reload notices', () => {
     expect(strips(container)[0]).not.toContain('will stop before the drop');
   });
 
-  it('warns that objects outside continuo may go stale on a late binding warehouse', async () => {
+  it('says objects outside continuo keep working on a late binding warehouse unless the columns change', async () => {
     mockRelease({ ...promotedRelease, notices: [{ ...designNotice, engine_family: 'late_binding', prediction: 'reloads' }] });
     const { container } = renderPage('/releases/rel-a1b2c3d-201');
     await screen.findByText(/Seed reload: /);
-    expect(strips(container)[0]).toContain('They may go stale; recreate them after the reload.');
+    expect(strips(container)[0]).toContain("They keep working while the seed's columns stay the same, since the load replaces the table in one commit; a change of its columns can break them.");
   });
 
   it('says a release skipped validation', async () => {

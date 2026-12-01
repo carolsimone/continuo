@@ -62,7 +62,9 @@ is created again; on Trino every load replaces the table"), and the seed's task
 fails without a retry with failure_reason seed_load_macro_conflict when the
 project defines its own seed materialization for trino,
 seed_table_replace_unsupported when the seed's catalog cannot replace a table,
-and seed_load_macro_unused when dbt loaded the seed without the macro. A project whose governing
+seed_load_macro_unused when dbt loaded the seed without the macro, and
+seed_load_refused when the steps around the load stopped it before it changed
+the table. A project whose governing
 command block has no seed_full_refresh (seed) or full_refresh (model) makes the
 task fail with failure_reason seed_full_refresh_undefined or
 full_refresh_undefined before any container starts.
