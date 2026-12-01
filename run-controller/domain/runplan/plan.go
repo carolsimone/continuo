@@ -32,6 +32,11 @@ type PlannedTask struct {
 	// rebuilds, the smallest seed key when the run loads several seeds above
 	// it; empty on every other task.
 	RebuildOf topology.NodeKey
+	// OverridesFullRefreshSetting is true on the task of a seed whose load
+	// drops its table although its +full_refresh: false keeps it on every
+	// other load: an operator's full refresh. Every dispatch of the task
+	// carries it, so execution-controller makes dbt drop the table.
+	OverridesFullRefreshSetting bool
 	// Refusal is why the planner refused the task, which never runs: the
 	// run stores it failed and skips every pending task below it. Empty on a
 	// task the run may run.
@@ -123,11 +128,11 @@ var (
 	// nodes read and no node builds. It is never a task, so no run executes
 	// it.
 	ErrExternalNode = errors.New("an unknown-external node is never run")
-	// ErrSeedFullRefreshDisabled: a single-node run names a seed whose
-	// +full_refresh: false keeps its table, and the run needs the table
-	// rebuilt (an operator's full refresh, or a load of changed columns), so
-	// no command can run it.
-	ErrSeedFullRefreshDisabled = errors.New("seed_full_refresh_disabled: the seed sets +full_refresh: false, so a full refresh cannot rebuild it")
+	// ErrSeedFullRefreshDisabled: a single-node run that is not an
+	// operator's full refresh loads changed columns of a seed whose
+	// +full_refresh: false keeps its table, so no command can apply the
+	// change. An operator's full refresh overrides the setting instead.
+	ErrSeedFullRefreshDisabled = errors.New("seed_full_refresh_disabled: the seed sets +full_refresh: false, so its changed columns cannot be loaded; a full refresh overrides the setting")
 	// ErrAcknowledgementNotAllowed: a request names acknowledged dependents
 	// for a run that is not a full refresh of a dbt seed, the only run whose
 	// load drops objects an operator can accept losing.

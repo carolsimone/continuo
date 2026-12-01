@@ -273,3 +273,54 @@ func TestFullRefreshUndefined(t *testing.T) {
 	assert.Equal(t, pkgmodel.FailureReasonFullRefreshUndefined, reason)
 	assert.Equal(t, "dbt-commands default defines no full_refresh command", message)
 }
+
+// Only a seed's load can override the seed's full refresh setting: the mark on
+// any other node is refused as malformed before any Job.
+func TestDispatchProblem_TheOverrideOfTheFullRefreshSettingMustBeOnASeed(t *testing.T) {
+	cmd := seedDispatch()
+	cmd.OverridesFullRefreshSetting = true
+	reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+	assert.Empty(t, reason, message)
+
+	for _, nodeType := range []pkgmodel.NodeType{pkgmodel.NodeTypeDbtModel, pkgmodel.NodeTypeDbtSnapshot, pkgmodel.NodeTypePythonNode} {
+		cmd := validDispatch()
+		cmd.NodeType = string(nodeType)
+		cmd.OverridesFullRefreshSetting = true
+		reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+		assert.Equal(t, pkgmodel.FailureReasonMalformedDispatch, reason, nodeType)
+		assert.Contains(t, message, "overrides_full_refresh_setting", nodeType)
+	}
+}
+
+// A load that overrides the seed's full refresh setting drops the table, so
+// its dispatch always carries the dependents check, whose relation is the one
+// the full refresh macro matches; the mark without one is malformed.
+func TestDispatchProblem_TheOverrideNeedsADependentsCheck(t *testing.T) {
+	cmd := seedDispatch()
+	cmd.OverridesFullRefreshSetting = true
+	cmd.DependentsCheck = nil
+	reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+	assert.Equal(t, pkgmodel.FailureReasonMalformedDispatch, reason)
+	assert.Contains(t, message, "overrides_full_refresh_setting without a dependents_check")
+}
+
+// The override runs the plain seed command, so its dispatch names the run
+// operation, in its empty wire form or as "run"; any other operation is
+// malformed.
+func TestDispatchProblem_TheOverrideRunsTheRunOperation(t *testing.T) {
+	for _, op := range []string{"", "run"} {
+		cmd := seedDispatch()
+		cmd.OverridesFullRefreshSetting = true
+		cmd.Operation = op
+		reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+		assert.Empty(t, reason, "%q: %s", op, message)
+	}
+	for _, op := range []pkgmodel.Operation{pkgmodel.OperationFullRefresh, pkgmodel.OperationBuild, pkgmodel.OperationTest} {
+		cmd := seedDispatch()
+		cmd.OverridesFullRefreshSetting = true
+		cmd.Operation = string(op)
+		reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+		assert.Equal(t, pkgmodel.FailureReasonMalformedDispatch, reason, op)
+		assert.Contains(t, message, "which is not run", op)
+	}
+}

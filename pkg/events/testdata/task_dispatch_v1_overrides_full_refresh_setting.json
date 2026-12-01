@@ -1,0 +1,77 @@
+{
+  "input": {
+    "event_id": "7d1e2f30-4b5c-4d6e-8f70-81a2b3c4d5e6",
+    "tenant_id": "default",
+    "producer": "run-controller",
+    "occurred_at": "2026-11-24T09:16:00.000412Z",
+    "payload": {
+      "run_id": "5b2e8f10-3a4c-4d7e-9b61-0f8a2c4e6d13",
+      "task_id": "a1c3e5f7-2b4d-4f60-8a1c-3e5f7b9d1a2c",
+      "attempt": 0,
+      "known_status": "dispatched",
+      "schedule_name": "single-node-run-5b2e8f10",
+      "node_key": "analytics.seed_fx_rates_eur",
+      "project_name": "finance",
+      "schema_name": "analytics",
+      "table_name": "seed_fx_rates_eur",
+      "node_type": "dbt-seed",
+      "operation": "run",
+      "plan_reason": "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again",
+      "image_tag": "v42",
+      "secret_ref": "",
+      "job_name": "finance-analytics-seed-fx-rates-eur-5b2e8f10",
+      "timeout_seconds": 86400,
+      "dependents_check": {
+        "mode": "check",
+        "engine_family": "schema_bound",
+        "relation": "analytics.seed_fx_rates_eur",
+        "allowed": [
+          "analytics.fx_rates_current",
+          "analytics.fx_rates_latest_eur"
+        ],
+        "acknowledged": [
+          "bi.fx_rates_report"
+        ]
+      },
+      "overrides_full_refresh_setting": true
+    }
+  },
+  "fields": {
+    "event_id": "7d1e2f30-4b5c-4d6e-8f70-81a2b3c4d5e6",
+    "tenant_id": "default",
+    "producer": "run-controller",
+    "occurred_at": "2026-11-24T09:16:00.000412Z",
+    "schema_version": "1",
+    "payload": {
+      "run_id": "5b2e8f10-3a4c-4d7e-9b61-0f8a2c4e6d13",
+      "task_id": "a1c3e5f7-2b4d-4f60-8a1c-3e5f7b9d1a2c",
+      "attempt": 0,
+      "known_status": "dispatched",
+      "schedule_name": "single-node-run-5b2e8f10",
+      "node_key": "analytics.seed_fx_rates_eur",
+      "project_name": "finance",
+      "schema_name": "analytics",
+      "table_name": "seed_fx_rates_eur",
+      "node_type": "dbt-seed",
+      "operation": "run",
+      "plan_reason": "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again",
+      "image_tag": "v42",
+      "secret_ref": "",
+      "job_name": "finance-analytics-seed-fx-rates-eur-5b2e8f10",
+      "timeout_seconds": 86400,
+      "dependents_check": {
+        "mode": "check",
+        "engine_family": "schema_bound",
+        "relation": "analytics.seed_fx_rates_eur",
+        "allowed": [
+          "analytics.fx_rates_current",
+          "analytics.fx_rates_latest_eur"
+        ],
+        "acknowledged": [
+          "bi.fx_rates_report"
+        ]
+      },
+      "overrides_full_refresh_setting": true
+    }
+  }
+}

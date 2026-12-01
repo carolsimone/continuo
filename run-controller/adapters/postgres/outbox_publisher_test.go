@@ -348,6 +348,16 @@ func TestOutboxPublisher_RendersPlanReasonAndDependentsCheck(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(wire), "plan_reason", "a task with no reason sends none")
 	assert.NotContains(t, string(wire), "dependents_check", "a task with no dependents check sends none")
+	assert.NotContains(t, string(wire), "overrides_full_refresh_setting", "a task that overrides no setting sends none")
+
+	entry, skip, err = postgres.TranslateRunEventForTest(run.TaskDispatched{ID: uuid.New(), TenantID: "default",
+		TaskID: uuid.New(), Operation: model.OperationRun, Node: topology.Node{Key: "analytics.seed_fx_rates_eur", NodeType: "dbt-seed"},
+		DependentsCheck: pf, OverridesFullRefreshSetting: true}, uuid.Nil)
+	require.NoError(t, err)
+	require.False(t, skip)
+	_, wire, err = pkgoutbox.UnwrapTenant(entry.Payload)
+	require.NoError(t, err)
+	assert.Contains(t, string(wire), `"overrides_full_refresh_setting":true`)
 
 	entry, skip, err = postgres.TranslateRunEventForTest(run.TaskRefused{ID: uuid.New(), TenantID: "default", TaskID: uuid.New(),
 		Key: "analytics.seed_fx_rates_eur", Operation: model.OperationFullRefresh,

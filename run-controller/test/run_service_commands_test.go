@@ -422,6 +422,44 @@ func TestStartSingleNodeRun_TheAcknowledgedObjectsArePartOfTheFingerprint(t *tes
 
 }
 
+// An operator's full refresh of a seed whose +full_refresh: false keeps its
+// table is planned, not refused: its task stores the plain seed command and
+// the override of the setting, and its first dispatch carries the override.
+func TestStartSingleNodeRun_AFullRefreshOfASeedThatKeepsItsTableOverridesTheSetting(t *testing.T) {
+	ctx := context.Background()
+	h := newBuiltHarness(runControllerDB)
+	planner := runstart.Planner{Tasks: defaultPlanner.Tasks, Family: warehouse.SchemaBound, Engine: "postgres"}
+	commands := svchandlers.NewRunCommands(h.factory, noRunMetrics{}, planner, h.logger)
+	const table = "rs_overridden_false_seed"
+	keep := false
+	falseSeed := scheduledNode("raw", table, "dbt-seed", "rs-overridden")
+	falseSeed.FullRefresh = &keep
+	promoteRelease(t, runControllerDB, falseSeed)
+
+	started, err := commands.StartSingleNodeRun(ctx, svchandlers.StartSingleNodeRunCommand{RequestID: uuid.New(),
+		StartSingleNodeRunInput: svchandlers.StartSingleNodeRunInput{
+			TenantID: pkgevents.DefaultTenantID, Target: run.NodeID{ProjectName: "service-1", SchemaName: "raw", TableName: table},
+			MetadataSource: run.MetadataSourceLatest, Operation: model.OperationFullRefresh,
+		}})
+	require.NoError(t, err)
+	t.Cleanup(func() { finishRun(t, started.RunID.String()) })
+
+	var stored struct {
+		Operation  string `db:"operation"`
+		PlanReason string `db:"plan_reason"`
+		Overrides  bool   `db:"overrides_full_refresh_setting"`
+	}
+	require.NoError(t, runControllerDB.Get(&stored,
+		`SELECT operation, plan_reason, overrides_full_refresh_setting FROM tasks WHERE run_id = $1 AND node_key = $2`,
+		started.RunID, "raw."+table))
+	assert.Equal(t, "run", stored.Operation)
+	assert.True(t, stored.Overrides)
+	assert.Equal(t, "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again", stored.PlanReason)
+	assert.Equal(t, 1, countOf(t, runControllerDB, `SELECT count(*) FROM run_controller_outbox
+		WHERE aggregate_id = $1 AND (payload->'payload'->>'overrides_full_refresh_setting')::boolean`, started.RunID),
+		"the seed's first dispatch carries the override")
+}
+
 // A single-node call the planner refuses stores no command record and no run,
 // so the same request id may be sent again once the refusal no longer holds.
 func TestStartSingleNodeRun_ARefusedCallStoresNothing(t *testing.T) {
@@ -438,27 +476,6 @@ func TestStartSingleNodeRun_ARefusedCallStoresNothing(t *testing.T) {
 	tasksAt := func(table string) int {
 		return countOf(t, runControllerDB, `SELECT count(*) FROM tasks WHERE node_key = $1`, "raw."+table)
 	}
-
-	t.Run("a full refresh of a seed that keeps its table", func(t *testing.T) {
-		const table = "rs_refused_false_seed"
-		keep := false
-		falseSeed := scheduledNode("raw", table, "dbt-seed", "rs-refused")
-		falseSeed.FullRefresh = &keep
-		promoteRelease(t, runControllerDB, falseSeed)
-		requestID := uuid.New()
-
-		_, err := commands.StartSingleNodeRun(ctx, single(requestID, table, model.OperationFullRefresh))
-		require.ErrorIs(t, err, runplan.ErrSeedFullRefreshDisabled)
-		assert.Zero(t, commandRecords(t, requestID.String()))
-		assert.Zero(t, tasksAt(table))
-
-		promoteRelease(t, runControllerDB, scheduledNode("raw", table, "dbt-seed", "rs-refused"))
-		retry, err := commands.StartSingleNodeRun(ctx, single(requestID, table, model.OperationFullRefresh))
-		require.NoError(t, err)
-		t.Cleanup(func() { finishRun(t, retry.RunID.String()) })
-		assert.False(t, retry.Replayed)
-		assert.Equal(t, 1, commandRecords(t, requestID.String()))
-	})
 
 	t.Run("an acknowledgement on a view", func(t *testing.T) {
 		const table = "rs_refused_view"

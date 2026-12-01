@@ -905,17 +905,7 @@ const compileProjectDirFlag = "--project-dir"
 //     against;
 //   - "$PWD" otherwise, the directory dbt takes as the project.
 func extrasProjectDirWord(compileArgv []string) string {
-	dir, set := "", false
-	for i := 0; i < len(compileArgv); i++ {
-		if value, ok := strings.CutPrefix(compileArgv[i], compileProjectDirFlag+"="); ok {
-			dir, set = value, true
-			continue
-		}
-		if compileArgv[i] == compileProjectDirFlag && i+1 < len(compileArgv) {
-			dir, set = compileArgv[i+1], true
-			i++
-		}
-	}
+	dir, set := commandProjectDir(compileArgv)
 	switch {
 	case !set:
 		return `"$PWD"`
@@ -924,6 +914,34 @@ func extrasProjectDirWord(compileArgv []string) string {
 	default:
 		return `"$PWD"/` + shellQuote(dir)
 	}
+}
+
+// commandProjectDir returns the --project-dir argv names ("--project-dir DIR"
+// or "--project-dir=DIR", the last one winning, as in dbt), and set false when
+// argv names none.
+func commandProjectDir(argv []string) (dir string, set bool) {
+	for i := 0; i < len(argv); i++ {
+		if value, ok := strings.CutPrefix(argv[i], compileProjectDirFlag+"="); ok {
+			dir, set = value, true
+			continue
+		}
+		if argv[i] == compileProjectDirFlag && i+1 < len(argv) {
+			dir, set = argv[i+1], true
+			i++
+		}
+	}
+	return dir, set
+}
+
+// commandNamesFlag reports whether argv names flag, as "flag VALUE" or
+// "flag=VALUE".
+func commandNamesFlag(argv []string, flag string) bool {
+	for _, a := range argv {
+		if a == flag || strings.HasPrefix(a, flag+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 // buildPodSpec constructs the PodSpec for the Job of one dbt attempt.
@@ -937,7 +955,9 @@ func extrasProjectDirWord(compileArgv []string) string {
 // parseCacheInitContainer); partialParsePath is the project's resolved
 // partial_parse.msgpack path, used only to derive the team container's mount
 // directory. When params carries a DependentsCheck, its init container (see
-// dependentsCheckInitContainer) runs last, after the hydrate.
+// dependentsCheckInitContainer) runs last, after the hydrate. When params
+// overrides the seed's full refresh setting, the team container runs the
+// prepare, load and verify steps of withFullRefreshMacro around command.
 func buildPodSpec(params JobParams, command []string, partialParsePath string) (corev1.PodSpec, error) {
 	if params.ImageTag == "" {
 		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from job params for project %s",
@@ -986,6 +1006,35 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 		spec.InitContainers = []corev1.Container{init}
 		spec.Volumes = []corev1.Volume{vol}
 		spec.Containers[0].VolumeMounts = []corev1.VolumeMount{teamMount}
+	}
+
+	if params.OverridesFullRefreshSetting {
+		if params.DependentsCheck == nil {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting without a dependents check naming its relation",
+				events.ErrPermanent, params.JobName)
+		}
+		projectDir, _ := commandProjectDir(command)
+		if path.IsAbs(projectDir) {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --project-dir %s, "+
+				"an absolute path the copy of the project that holds the full refresh macro does not replace; give the seed command a relative --project-dir or none",
+				events.ErrPermanent, params.JobName, projectDir)
+		}
+		if cleaned := path.Clean(projectDir); cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --project-dir %s, "+
+				"outside the image's working directory, which is the only directory copied with the full refresh macro; give the seed command a --project-dir inside it or none",
+				events.ErrPermanent, params.JobName, projectDir)
+		}
+		if commandNamesFlag(command, "--no-write-json") {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --no-write-json, "+
+				"so dbt would write no run results to check that it dropped the table; remove --no-write-json from the seed command",
+				events.ErrPermanent, params.JobName)
+		}
+		if commandNamesFlag(command, "--target-path") {
+			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --target-path, "+
+				"which sends dbt's run results where continuo cannot read them to check that dbt dropped the table; remove --target-path from the seed command",
+				events.ErrPermanent, params.JobName)
+		}
+		withFullRefreshMacro(&spec, command, projectDir, params.DependentsCheck.Relation, partialParsePath)
 	}
 
 	// The dependents check runs after every other init container, so the gap
@@ -1384,8 +1433,7 @@ func overlayStagePrefix() string {
 // included, and is expanded only inside double quotes.
 func stagePrefix(work, overlay, deleteList string) string {
 	list := shellQuote(deleteList)
-	return "mkdir -p \"" + work + "${PWD%/*}\"" +
-		" && cp -R \"$PWD\" \"" + work + "${PWD%/*}/\"" +
+	return copyProjectCommand(work) +
 		" && cp -R " + shellQuote(overlay+"/.") + " \"" + work + "$PWD/\"" +
 		" && if [ -f " + list + " ]; then" +
 		" while IFS= read -r p || [ -n \"$p\" ]; do" +
@@ -1393,6 +1441,15 @@ func stagePrefix(work, overlay, deleteList string) string {
 		" || { echo \"continuo overlay: cannot remove $p from the staged project\" >&2; exit 1; };" +
 		" done < " + list + "; fi" +
 		" && cd \"" + work + "$PWD\" && "
+}
+
+// copyProjectCommand returns the shell text that copies the project directory,
+// the directory the shell starts in, to the same absolute path under work. The
+// workdir is written inside double quotes, so it holds no `"`, `$`, backquote
+// or backslash.
+func copyProjectCommand(work string) string {
+	return "mkdir -p \"" + work + "${PWD%/*}\"" +
+		" && cp -R \"$PWD\" \"" + work + "${PWD%/*}/\""
 }
 
 // overlayWorkdirPath maps an absolute path configured under the team image's

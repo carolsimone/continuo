@@ -639,7 +639,8 @@ func runningSeedTask(t *testing.T, spec run.DispatchSpec) (*run.Run, *fakeTaskCo
 	g := fxGraph()
 	op := spec.Operation
 	plan := runplan.Plan{Tasks: []runplan.PlannedTask{
-		{Key: "analytics.seed_fx_rates_eur", Operation: &op, Reason: spec.Reason, DependentsCheck: spec.DependentsCheck},
+		{Key: "analytics.seed_fx_rates_eur", Operation: &op, Reason: spec.Reason, DependentsCheck: spec.DependentsCheck,
+			OverridesFullRefreshSetting: spec.OverridesFullRefreshSetting},
 	}, Ready: []topology.NodeKey{"analytics.seed_fx_rates_eur"}}
 	_, err := r.Start(context.Background(), tc, plan, g, taskDefaults, startNow)
 	require.NoError(t, err)
@@ -692,4 +693,19 @@ func TestRecordAttemptReport_DispatchesEachReadyCandidateWithItsSpec(t *testing.
 	assert.Equal(t, model.OperationRun, d.Operation)
 	assert.Equal(t, "rebuild: dropped by the load of analytics.seed_fx_rates_eur", d.Reason)
 	assert.Nil(t, d.DependentsCheck)
+}
+
+// The retry of a load that overrides the seed's full refresh setting carries
+// the override again.
+func TestRecordAttemptReport_ARetryKeepsTheOverrideOfTheFullRefreshSetting(t *testing.T) {
+	spec := run.DispatchSpec{Operation: model.OperationRun, Reason: overriddenReason, DependentsCheck: checkModeDependentsCheck(), OverridesFullRefreshSetting: true}
+	r, tc, g := runningSeedTask(t, spec)
+
+	events, _, err := r.RecordAttemptReport(context.Background(), tc, g, run.AttemptReport{TaskID: seedTaskOf(r), Attempt: 0,
+		Status: run.AttemptFailed, FailureReason: model.FailureReasonExitCode}, taskDefaults, reportAt)
+	require.NoError(t, err)
+
+	d := onlyDispatch(t, events)
+	assert.Equal(t, int32(1), d.Attempt)
+	assert.True(t, d.OverridesFullRefreshSetting)
 }

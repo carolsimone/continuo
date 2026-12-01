@@ -68,12 +68,13 @@ func dependentsCheckFindingsFromColumn(s *string) (*seedreload.Findings, error) 
 }
 
 // dispatchSpecColumns are the columns of a task row every dispatch of the task
-// carries. A read that scans them selects operation, plan_reason and
-// dependents_check.
+// carries. A read that scans them selects operation, plan_reason,
+// dependents_check and overrides_full_refresh_setting.
 type dispatchSpecColumns struct {
-	Operation       string  `db:"operation"`
-	PlanReason      string  `db:"plan_reason"`
-	DependentsCheck *string `db:"dependents_check"`
+	Operation                   string  `db:"operation"`
+	PlanReason                  string  `db:"plan_reason"`
+	DependentsCheck             *string `db:"dependents_check"`
+	OverridesFullRefreshSetting bool    `db:"overrides_full_refresh_setting"`
 }
 
 // spec is the run.DispatchSpec the columns store.
@@ -82,5 +83,6 @@ func (c dispatchSpecColumns) spec() (run.DispatchSpec, error) {
 	if err != nil {
 		return run.DispatchSpec{}, err
 	}
-	return run.DispatchSpec{Operation: operationFromColumn(c.Operation), Reason: c.PlanReason, DependentsCheck: check}, nil
+	return run.DispatchSpec{Operation: operationFromColumn(c.Operation), Reason: c.PlanReason, DependentsCheck: check,
+		OverridesFullRefreshSetting: c.OverridesFullRefreshSetting}, nil
 }

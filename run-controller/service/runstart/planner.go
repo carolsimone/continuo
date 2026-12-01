@@ -117,10 +117,11 @@ func (p Planner) Rerun(ctx context.Context, u uow.UnitOfWork, source *run.Run) (
 // operator's request for it, and so is a rerun or a rebase of one; acknowledged
 // are the objects reading the seed that an operator named, which its dependents check
 // lets the load drop. Naming any for a run that is not a full refresh of a dbt
-// seed is runplan.ErrAcknowledgementNotAllowed. A seed whose +full_refresh:
-// false keeps its table cannot be rebuilt, so a request whose seed task would
-// be refused for it, an operator's full refresh or a load of changed columns,
-// is runplan.ErrSeedFullRefreshDisabled and plans no run.
+// seed is runplan.ErrAcknowledgementNotAllowed. An operator's full refresh of
+// a seed whose +full_refresh: false keeps its table overrides that setting for
+// the run. A load of changed columns of such a seed is not an operator's full
+// refresh, so no command can apply it: the request is
+// runplan.ErrSeedFullRefreshDisabled and plans no run.
 func (p Planner) SingleNode(ctx context.Context, u uow.UnitOfWork, tenantID string, target run.NodeID, op model.Operation, source *run.Run, acknowledged []string) (Selection, error) {
 	var stamp run.ReleaseStamp
 	if source != nil {

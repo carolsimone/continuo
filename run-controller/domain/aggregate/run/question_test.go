@@ -59,3 +59,14 @@ func TestStopQuestion_CancelNamesEveryAttempt(t *testing.T) {
 	assert.Equal(t, RunCancelled{ID: q.RunID, Name: "daily", By: "alice", CancellationReason: "bad data", Attempts: attempts},
 		q.Cancel())
 }
+
+// A question about the attempt of a load that overrides the seed's full
+// refresh setting carries the override, as the attempt's first dispatch did.
+func TestQuestion_DispatchKeepsTheOverrideOfTheFullRefreshSetting(t *testing.T) {
+	spec := DispatchSpec{Operation: model.OperationRun, OverridesFullRefreshSetting: true}
+
+	d, _ := Question{RunID: uuid.New(), TaskID: uuid.New(), Attempt: 1, Status: AttemptDispatched, Spec: spec}.
+		Dispatch(TaskDefaults{MaxRetries: 2, Timeout: 24 * time.Hour})
+
+	assert.True(t, d.OverridesFullRefreshSetting)
+}

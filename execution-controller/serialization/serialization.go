@@ -34,6 +34,9 @@ type DeployTaskDTO struct {
 	// DependentsCheck is stored in the shape the dispatch carried it, so a Job
 	// created or adopted after a restart still runs the check.
 	DependentsCheck *pkgevents.DependentsCheck `json:"dependents_check,omitempty"`
+	// OverridesFullRefreshSetting is stored so a Job created or adopted after a
+	// restart still makes dbt drop the seed's table.
+	OverridesFullRefreshSetting bool `json:"overrides_full_refresh_setting,omitempty"`
 }
 
 // DeployTaskFromDomain maps a domain command to its DTO.
@@ -54,6 +57,8 @@ func DeployTaskFromDomain(c command.DeployTask) DeployTaskDTO {
 		TimeoutSeconds:  c.TimeoutSeconds,
 		ContentHash:     c.ContentHash,
 		DependentsCheck: pkgevents.DependentsCheckOf(c.DependentsCheck),
+
+		OverridesFullRefreshSetting: c.OverridesFullRefreshSetting,
 	}
 }
 
@@ -75,6 +80,8 @@ func (d DeployTaskDTO) ToDomain() command.DeployTask {
 		TimeoutSeconds:  d.TimeoutSeconds,
 		ContentHash:     d.ContentHash,
 		DependentsCheck: d.DependentsCheck.ToDomain(),
+
+		OverridesFullRefreshSetting: d.OverridesFullRefreshSetting,
 	}
 }
 

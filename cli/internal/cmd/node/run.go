@@ -58,7 +58,7 @@ Output (stdout, JSON):
   {"run_id":string,"schedule_name":string}
 
 Errors:
-  usage      (exit 2)  wrong number of arguments, a malformed source run id, or the server rejects the identity triple
+  usage      (exit 2)  wrong number of arguments, a malformed source run id, the server rejects the identity triple, or the node is a seed set to +full_refresh: false whose columns changed (seed_full_refresh_disabled; "node full-refresh" overrides the setting)
 ` + sourceRunErrorsDoc + `
   unavailable(exit 5)  run-controller is unreachable
   maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)

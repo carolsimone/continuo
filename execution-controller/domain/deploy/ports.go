@@ -59,6 +59,11 @@ type JobSpec struct {
 	// DependentsCheck is the check a seed's pod runs against the warehouse
 	// before dbt loads the seed; nil when the dispatch asks for none.
 	DependentsCheck *seedreload.DependentsCheck
+	// OverridesFullRefreshSetting is true when the seed's load overrides its
+	// +full_refresh: false for this task: the team container runs the plain
+	// seed command over a copy of the project that holds the full refresh
+	// macro, so dbt drops and re-creates the table. False on every other task.
+	OverridesFullRefreshSetting bool
 }
 
 // ValidationJobSpec is the domain description of a single validation deploy.

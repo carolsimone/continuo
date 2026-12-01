@@ -51,6 +51,7 @@ var (
 		model.FailureReasonSeedFullRefreshDisabled,
 		model.FailureReasonSeedFullRefreshUndefined,
 		model.FailureReasonFullRefreshUndefined,
+		model.FailureReasonSeedFullRefreshMacroConflict,
 	}
 )
 
@@ -110,7 +111,7 @@ func NewRunMetrics(reg *pkgmetrics.Registry) *RunMetrics {
 		}, []string{"action", "outcome"}),
 		seedReloadStops: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_seed_reload_stops_total",
-			Help: "Tasks of a seed reload, a seed's load or a view's rebuild, that a seed rule stopped before they changed the warehouse, by failure reason: unowned_dependents, engine_mismatch, seed_full_refresh_disabled, seed_full_refresh_undefined or full_refresh_undefined.",
+			Help: "Tasks of a seed reload, a seed's load or a view's rebuild, that a seed rule stopped before they changed the warehouse, by failure reason: unowned_dependents, engine_mismatch, seed_full_refresh_disabled, seed_full_refresh_undefined, full_refresh_undefined or seed_full_refresh_macro_conflict.",
 		}, []string{"reason"}),
 		viewOutageSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "continuo_view_outage_seconds",

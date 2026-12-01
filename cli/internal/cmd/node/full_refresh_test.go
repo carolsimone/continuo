@@ -75,12 +75,15 @@ func TestFullRefresh_LongExplainsTheSeedRulesAndTheAcknowledgeFlag(t *testing.T)
 	for _, want := range []string{
 		"rebuilds the continuo views that read it, in the same run",
 		"--acknowledge",
-		"+full_refresh: false",
+		"A seed set to +full_refresh: false is fully refreshed too: the request overrides the setting for this run",
+		"seed_full_refresh_macro_conflict",
+		"seed_full_refresh_kept_table",
 		"seed_full_refresh_undefined",
 		"full_refresh_undefined",
 	} {
 		assert.Contains(t, long, want)
 	}
+	assert.NotContains(t, long, "seed_full_refresh_disabled", "an operator's full refresh of a seed is never refused for its setting")
 	flag := cmd.Flags().Lookup("acknowledge")
 	require.NotNil(t, flag)
 	assert.Equal(t, "an object outside continuo that the seed's full refresh may drop, as <schema>.<name>; repeat for each object the stopped load listed", flag.Usage)

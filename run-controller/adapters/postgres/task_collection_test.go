@@ -145,8 +145,8 @@ func TestTaskCollection_ListByRunIDPagesTasksOfOneCreatedAtInTaskIDOrder(t *test
 	assert.Equal(t, want, got)
 }
 
-// Each task stores its own operation, plan reason, dependents check and the seed
-// it rebuilds after, and every read a dispatch is built from returns them: the
+// Each task stores its own operation, plan reason, dependents check, whether it
+// overrides the seed's full refresh setting and the seed it rebuilds after, and every read a dispatch is built from returns them: the
 // attempt state a retry or a lease grant reads, the question about an open
 // attempt, the ready candidates a success dispatches, and the task reads.
 func TestTaskCollection_StoresTheDispatchSpecAndReadsItBack(t *testing.T) {
@@ -161,12 +161,14 @@ func TestTaskCollection_StoresTheDispatchSpecAndReadsItBack(t *testing.T) {
 	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DELETE FROM runs WHERE run_id = $1`, r.RunID()) })
 	pf := &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound,
 		Relation: "e2e_schema.seed_fx_rates_eur", Allowed: []string{"e2e_schema.fx_rates_current"}, Acknowledged: []string{}}
-	seedSpec := run.DispatchSpec{Operation: model.OperationFullRefresh, Reason: "columns changed", DependentsCheck: pf}
+	seedSpec := run.DispatchSpec{Operation: model.OperationRun, Reason: "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again",
+		DependentsCheck: pf, OverridesFullRefreshSetting: true}
 	viewSpec := run.DispatchSpec{Operation: model.OperationRun, Reason: "rebuild: dropped by the load of e2e_schema.seed_fx_rates_eur"}
 	task := func(table string, key topology.NodeKey, status run.TaskStatus, spec run.DispatchSpec) run.Task {
 		return run.Task{TaskID: run.TaskIDFor(tenant, r.RunID(), key), ScheduleID: r.RunID(), CreatedAt: now,
 			ProjectName: "service-1", SchemaName: "e2e_schema", TableName: table, NodeKey: key, JobName: "job-" + table,
-			Status: status, MaxRetries: 2, Operation: spec.Operation, PlanReason: spec.Reason, DependentsCheck: spec.DependentsCheck}
+			Status: status, MaxRetries: 2, Operation: spec.Operation, PlanReason: spec.Reason, DependentsCheck: spec.DependentsCheck,
+			OverridesFullRefreshSetting: spec.OverridesFullRefreshSetting}
 	}
 	seed := task("seed_fx_rates_eur", seedKey, run.TaskStatusDispatched, seedSpec)
 	seed.DispatchedAt = &now

@@ -46,8 +46,15 @@ On Postgres the seed's table is dropped, so the refresh stops before the drop
 objects) when an object continuo does not own reads the seed, unless each such
 object is named with --acknowledge <schema>.<name>; repeat the flag for every
 object the stopped load listed. "node history" lists them in blocking_objects
-on the seed task that stopped. A seed set to +full_refresh: false on Postgres
-is refused (usage, exit 2) and no run is created. A project whose governing
+on the seed task that stopped. A seed set to +full_refresh: false is fully
+refreshed too: the request overrides the setting for this run, so the seed's
+task runs the plain seed command (operation "run", plan_reason "full refresh
+requested by an operator; +full_refresh: false is overridden for this run, so
+the table is dropped and created again") and dbt drops and creates the table.
+That task fails without a retry with failure_reason
+seed_full_refresh_macro_conflict when the project defines its own
+should_full_refresh macro, and seed_full_refresh_kept_table when dbt kept the
+table anyway. A project whose governing
 command block has no seed_full_refresh (seed) or full_refresh (model) makes the
 task fail with failure_reason seed_full_refresh_undefined or
 full_refresh_undefined before any container starts.
@@ -74,10 +81,8 @@ system identity.
 This command reports acceptance, not completion. On success the new run is
 planned and durably recorded with its first dispatches. A node the live
 release does not hold is refused (not_found), and a node that is not a dbt
-model or seed is refused (usage); neither creates a run. A seed whose table the
-refresh would not rebuild (+full_refresh: false on Postgres) is refused too
-(usage, exit 2, "seed_full_refresh_disabled"), and so is --acknowledge on
-anything but a seed's full refresh. If the node's project governing command
+model or seed is refused (usage); neither creates a run, and neither does
+--acknowledge on anything but a seed's full refresh (usage). If the node's project governing command
 block defines no full_refresh (model) or seed_full_refresh (seed) command, the
 run is accepted and fails when it executes.
 A task whose node another run is writing waits for that run to finish
@@ -92,7 +97,7 @@ Output (stdout, JSON):
   {"run_id":string,"schedule_name":string}
 
 Errors:
-  usage      (exit 2)  wrong number of arguments, a malformed source run id, the server rejects the identity triple, the seed is set to +full_refresh: false on Postgres, or --acknowledge names an object on a node that is not a seed
+  usage      (exit 2)  wrong number of arguments, a malformed source run id, the server rejects the identity triple, or --acknowledge names an object on a node that is not a seed
 ` + sourceRunErrorsDoc + `
   unavailable(exit 5)  run-controller is unreachable
   maintenance(exit 7)  continuo is in maintenance mode; new work is refused until it is turned off (not retryable)

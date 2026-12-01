@@ -536,3 +536,33 @@ func TestStart_RefusesAReadyTaskThePlanRefusedOrBlocked(t *testing.T) {
 		assert.Empty(t, tc.bulkCreated, ready)
 	}
 }
+
+// overridingReloadPlan is the plan of an operator's full refresh of a seed
+// whose +full_refresh: false keeps its table: the seed's task runs the plain
+// seed command and overrides the setting, and the view it drops is rebuilt.
+func overridingReloadPlan(pf *seedreload.DependentsCheck) runplan.Plan {
+	op := model.OperationRun
+	return runplan.Plan{Tasks: []runplan.PlannedTask{
+		{Key: "analytics.fx_rates_current", Reason: "rebuild: dropped by the load of analytics.seed_fx_rates_eur", RebuildOf: "analytics.seed_fx_rates_eur"},
+		{Key: "analytics.seed_fx_rates_eur", Operation: &op, Reason: overriddenReason, DependentsCheck: pf, OverridesFullRefreshSetting: true},
+	}, Ready: []topology.NodeKey{"analytics.seed_fx_rates_eur"}}
+}
+
+const overriddenReason = "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again"
+
+// The task of a seed whose load overrides its full refresh setting is stored
+// with the mark, and its first dispatch carries it; the view's task does not.
+func TestStart_StoresAndDispatchesTheOverrideOfTheFullRefreshSetting(t *testing.T) {
+	r, tc := promotedSeedsRun(t)
+
+	events, err := r.Start(context.Background(), tc, overridingReloadPlan(checkModeDependentsCheck()), fxGraph(), taskDefaults, startNow)
+	require.NoError(t, err)
+
+	tasks := createdByKey(tc)
+	assert.True(t, tasks["analytics.seed_fx_rates_eur"].OverridesFullRefreshSetting)
+	assert.False(t, tasks["analytics.fx_rates_current"].OverridesFullRefreshSetting)
+	d := onlyDispatch(t, events)
+	assert.True(t, d.OverridesFullRefreshSetting)
+	assert.Equal(t, model.OperationRun, d.Operation)
+	assert.Equal(t, overriddenReason, d.Reason)
+}

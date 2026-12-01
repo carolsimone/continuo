@@ -35,6 +35,12 @@ type Load struct {
 	// Refusal is set when no command can apply the load: the seed never starts.
 	Refusal model.FailureReason
 	Reason  string
+	// OverridesFullRefreshSetting is true when an operator's full refresh drops
+	// the table of a seed whose +full_refresh: false keeps it on every other
+	// load. The seed's task runs the plain seed command, and its pod makes dbt
+	// drop the table for that one task (execution-controller's full refresh
+	// macro).
+	OverridesFullRefreshSetting bool
 }
 
 // Rebuild is a node the run rebuilds because the load drops the seed's table.
@@ -74,7 +80,11 @@ func PlanSeed(req Request, g Graph) Plan {
 }
 
 // planLoad applies the load rules: whether the table is dropped, which
-// operation the seed's task runs and whether the load is refused.
+// operation the seed's task runs, whether the task overrides the seed's full
+// refresh setting and whether the load is refused. On a schema_bound engine an
+// operator's full refresh of a seed whose +full_refresh is false overrides the
+// setting for that one run; an automatic load never does, so a column change
+// of such a seed is refused.
 func planLoad(req Request) Load {
 	operator := req.Trigger == TriggerFullRefresh
 	columns := req.Change == ChangeColumns
@@ -111,8 +121,8 @@ func planLoad(req Request) Load {
 	case setting != nil && *setting:
 		return Load{Operation: model.OperationRun, DropsTable: true, Reason: join(lead, recreates, unvalidated(req))}
 	case setting != nil && !*setting && operator:
-		return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
-			Reason: "+full_refresh: false keeps the table, so a full refresh cannot rebuild it"}
+		return Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
+			Reason: join(lead, "+full_refresh: false is overridden for this run, so the table is dropped and created again")}
 	case setting != nil && !*setting && columns:
 		return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
 			Reason: join(lead, "+full_refresh: false keeps the table, so no command can apply the change")}

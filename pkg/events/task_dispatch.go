@@ -43,6 +43,11 @@ type TaskDispatch struct {
 	// DependentsCheck asks execution-controller to check the warehouse before a
 	// seed's load. Absent on every other task.
 	DependentsCheck *DependentsCheck `json:"dependents_check,omitempty"`
+	// OverridesFullRefreshSetting is true when the seed's load overrides its
+	// +full_refresh: false for this one task: an operator's full refresh, which
+	// execution-controller runs with the plain seed command and its full
+	// refresh macro, so dbt drops the table. Absent on every other task.
+	OverridesFullRefreshSetting bool `json:"overrides_full_refresh_setting,omitempty"`
 }
 
 // TaskDispatchFields renders p as the Redis fields of one task.dispatch:v1

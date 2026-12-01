@@ -20,7 +20,8 @@ type SeedReload struct {
 
 // ApplySeedReloads returns p with each reload merged in. g holds every node of
 // p and every rebuild. The reloads apply in seed-key order. A seed's task
-// takes the load's reason, dependents check and refusal, and its operation when that
+// takes the load's reason, dependents check, refusal and whether it overrides
+// the seed's full refresh setting, and its operation when that
 // differs from runOperation. Each rebuild becomes a pending task, an
 // inherited one pending again, with its operation under the same rule; the
 // first reload that names a rebuild sets its reason and the seed it rebuilds
@@ -45,6 +46,7 @@ func ApplySeedReloads(p Plan, g topology.Graph, runOperation model.Operation, re
 		task.Reason = r.Plan.Load.Reason
 		task.DependentsCheck = r.DependentsCheck
 		task.Refusal = r.Plan.Load.Refusal
+		task.OverridesFullRefreshSetting = r.Plan.Load.OverridesFullRefreshSetting
 		byKey[r.Seed] = task
 		for _, rb := range r.Plan.Rebuilds {
 			key := topology.NodeKey(rb.Key)

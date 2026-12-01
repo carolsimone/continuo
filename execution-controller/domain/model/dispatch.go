@@ -130,7 +130,10 @@ var jobNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 // reason when nothing does. An unknown-external node type stops it too: a table no node
 // builds is never run. A job_name that is not a DNS-1123 label of 1 to 63
 // characters stops it: Kubernetes can never read such a Job, so no lookup of
-// the attempt's Job could ever answer. A dependents check stops it unless it is
+// the attempt's Job could ever answer. The override of a seed's full refresh
+// setting stops it on any node but a seed, on a seed without a dependents
+// check, which every load that drops the table carries, and on any operation
+// but run, since the override runs the plain seed command. A dependents check stops it unless it is
 // on a seed, in check or report mode, for a known warehouse family, against a
 // relation of a schema and a table. The Job itself may still be refused when
 // it is built (deploy.ErrMalformedDispatch).
@@ -154,6 +157,12 @@ func DispatchProblem(cmd command.DeployTask, knownStatus pkgmodel.AttemptStatus)
 		problem = "image_tag is empty"
 	case cmd.TimeoutSeconds < 1:
 		problem = fmt.Sprintf("timeout_seconds %d is below 1", cmd.TimeoutSeconds)
+	case cmd.OverridesFullRefreshSetting && nodeType != pkgmodel.NodeTypeDbtSeed:
+		problem = fmt.Sprintf("overrides_full_refresh_setting on node type %q, which is not %q", nodeType, pkgmodel.NodeTypeDbtSeed)
+	case cmd.OverridesFullRefreshSetting && cmd.DependentsCheck == nil:
+		problem = "overrides_full_refresh_setting without a dependents_check, whose relation names the seed whose table dbt drops"
+	case cmd.OverridesFullRefreshSetting && !isRunOperation(cmd.Operation):
+		problem = fmt.Sprintf("overrides_full_refresh_setting on operation %q, which is not run: the override runs the plain seed command", cmd.Operation)
 	case cmd.DependentsCheck != nil:
 		problem = dependentsCheckProblem(nodeType, cmd.DependentsCheck)
 	}
@@ -201,4 +210,11 @@ func NewRefusedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, reason p
 	d.outcomeAt = &now
 	d.facts, _ = d.facts.Merge(AttemptFacts{Reason: reason, Message: message})
 	return d
+}
+
+// isRunOperation reports whether op names the run operation, in its empty
+// wire form or by its declared name.
+func isRunOperation(op string) bool {
+	parsed, err := pkgmodel.ParseOperation(op)
+	return err == nil && parsed == pkgmodel.OperationRun
 }

@@ -44,6 +44,8 @@ func (q Question) Dispatch(d TaskDefaults) (TaskDispatched, time.Duration) {
 		Reason:          q.Spec.Reason,
 		DependentsCheck: q.Spec.DependentsCheck,
 		Timeout:         TaskTimeout(q.Node, d),
+
+		OverridesFullRefreshSetting: q.Spec.OverridesFullRefreshSetting,
 	}, NextCheckAfter(q.Status, q.ChecksSent+1)
 }
 

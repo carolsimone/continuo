@@ -27,6 +27,7 @@ type taskDispatchFixture struct {
 var taskDispatchFixtures = []string{
 	"testdata/task_dispatch_v1.json",
 	"testdata/task_dispatch_v1_dependents_check.json",
+	"testdata/task_dispatch_v1_overrides_full_refresh_setting.json",
 }
 
 func loadTaskDispatchFixture(t *testing.T, path string) taskDispatchFixture {
@@ -150,4 +151,13 @@ func TestTaskDispatch_OmitsAnEmptyContentHash(t *testing.T) {
 	raw, err := json.Marshal(events.TaskDispatch{RunID: "7f3e1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", TaskID: "3e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a"})
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "content_hash")
+}
+
+func TestTaskDispatch_DecodesTheOverrideOfTheFullRefreshSetting(t *testing.T) {
+	_, p, err := events.DecodeTaskDispatch(fixtureFields(t, loadTaskDispatchFixture(t, "testdata/task_dispatch_v1_overrides_full_refresh_setting.json").Fields))
+	require.NoError(t, err)
+	assert.True(t, p.OverridesFullRefreshSetting)
+	_, plain, err := events.DecodeTaskDispatch(fixtureFields(t, loadTaskDispatchFixture(t, "testdata/task_dispatch_v1_dependents_check.json").Fields))
+	require.NoError(t, err)
+	assert.False(t, plain.OverridesFullRefreshSetting)
 }

@@ -121,6 +121,8 @@ func translateRunEvent(evt run.DomainEvent, msgProcID uuid.UUID) (*pkgoutbox.Ent
 			TimeoutSeconds:  int64(e.Timeout / time.Second),
 			PlanReason:      e.Reason,
 			DependentsCheck: pkgevents.DependentsCheckOf(e.DependentsCheck),
+
+			OverridesFullRefreshSetting: e.OverridesFullRefreshSetting,
 		})
 		if err != nil {
 			return nil, false, err

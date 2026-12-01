@@ -910,8 +910,12 @@ const (
 	FailureReasonJobNameCollision FailureReason = "job_name_collision"
 	// FailureReasonImageContractMismatch — the python harness found that the contract, script, imports or assets baked into the image do not hash to the content_hash the dispatch carries, so the image is not the code the release promoted.
 	FailureReasonImageContractMismatch FailureReason = "image_contract_mismatch"
-	// FailureReasonSeedFullRefreshDisabled — the seed sets +full_refresh false where only a full refresh can apply its change, so no command can rebuild it; refused before any container starts.
+	// FailureReasonSeedFullRefreshDisabled — the seed sets +full_refresh false and an automatic load needs its table rebuilt (a column change), so no command can apply it; refused before any container starts. An operator's full refresh overrides the setting instead.
 	FailureReasonSeedFullRefreshDisabled FailureReason = "seed_full_refresh_disabled"
+	// FailureReasonSeedFullRefreshMacroConflict — the task overrides the seed's full refresh setting and the project already defines a macro named should_full_refresh, so execution-controller cannot add its full refresh macro; the pod stopped before dbt ran.
+	FailureReasonSeedFullRefreshMacroConflict FailureReason = "seed_full_refresh_macro_conflict"
+	// FailureReasonSeedFullRefreshKeptTable — the task overrides the seed's full refresh setting, so dbt had to drop and create the seed's table, and dbt's run results show it kept the table and only inserted the rows.
+	FailureReasonSeedFullRefreshKeptTable FailureReason = "seed_full_refresh_kept_table"
 	// FailureReasonUnownedDependents — the dependents check found an object reading the seed outside the views the run rebuilds and the objects an operator named, on a warehouse where dropping the seed destroys it; nothing was dropped.
 	FailureReasonUnownedDependents FailureReason = "unowned_dependents"
 	// FailureReasonEngineMismatch — the validation image's engine adapter declares another drop family than the install's warehouse engine, so the dependents check cannot tell what a drop destroys; nothing was dropped.
@@ -946,6 +950,8 @@ func FailureReasons() []FailureReason {
 		FailureReasonJobNameCollision,
 		FailureReasonImageContractMismatch,
 		FailureReasonSeedFullRefreshDisabled,
+		FailureReasonSeedFullRefreshMacroConflict,
+		FailureReasonSeedFullRefreshKeptTable,
 		FailureReasonUnownedDependents,
 		FailureReasonEngineMismatch,
 		FailureReasonSeedFullRefreshUndefined,
@@ -994,6 +1000,10 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonImageContractMismatch:
 		return true
 	case FailureReasonSeedFullRefreshDisabled:
+		return true
+	case FailureReasonSeedFullRefreshMacroConflict:
+		return true
+	case FailureReasonSeedFullRefreshKeptTable:
 		return true
 	case FailureReasonUnownedDependents:
 		return true
@@ -1049,6 +1059,10 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonImageContractMismatch:
 		return FailureClassInvalid
 	case FailureReasonSeedFullRefreshDisabled:
+		return FailureClassInvalid
+	case FailureReasonSeedFullRefreshMacroConflict:
+		return FailureClassInvalid
+	case FailureReasonSeedFullRefreshKeptTable:
 		return FailureClassInvalid
 	case FailureReasonUnownedDependents:
 		return FailureClassInvalid

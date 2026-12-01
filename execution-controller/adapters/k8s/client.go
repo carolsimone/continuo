@@ -58,6 +58,11 @@ type JobParams struct {
 	// DependentsCheck is the check a seed's pod runs against the warehouse, as
 	// its last init container, before dbt loads the seed; nil for no check.
 	DependentsCheck *seedreload.DependentsCheck
+	// OverridesFullRefreshSetting is true when the seed's load overrides its
+	// +full_refresh: false for this task: the team container runs the plain
+	// seed command over a copy of the project that holds the full refresh
+	// macro, so dbt drops and re-creates the table. False on every other task.
+	OverridesFullRefreshSetting bool
 }
 
 // K8sClient provides methods to interact with Kubernetes

@@ -18,9 +18,27 @@
 # `+full_refresh: true`, drops the table with CASCADE and creates it again from
 # the CSV. On Trino it drops the table and creates it again.
 #
+# seed also runs an operator's full refresh of a Postgres seed that sets
+# `+full_refresh: false`, which overrides the setting for that run: the Job runs
+# seed in a copy of the project to which execution-controller adds its full
+# refresh macro (a project macro named should_full_refresh, for that seed only),
+# with the seed's <schema>.<table> in CONTINUO_FULL_REFRESH_RELATION, so dbt
+# drops the table with CASCADE and creates it again. A seed command that does
+# not hand that variable to dbt keeps the table, and the task fails
+# `seed_full_refresh_kept_table`. The Job sets DBT_TARGET_PATH to the copy's
+# target directory (the directory of the project's partial_parse_path) and
+# reads dbt's run_results.json from there, so a seed command that names its
+# own --target-path or --no-write-json fails the task `malformed_dispatch`
+# before any Job. The copy holds the
+# image's working directory, so the seed command names its project with a
+# relative --project-dir inside that directory or none; an absolute one, or one
+# that leaves the directory (`..`), fails the task `malformed_dispatch` before
+# any Job.
+#
 # full_refresh (optional) rebuilds one dbt model from scratch, and
 # seed_full_refresh (optional) rebuilds one dbt seed from scratch. Both back an
-# operator's single-node full refresh and two automatic cases: a Postgres seed
+# operator's single-node full refresh (seed_full_refresh only of a seed whose
+# `+full_refresh` is unset) and two automatic cases: a Postgres seed
 # whose columns change and that leaves `+full_refresh` unset runs
 # seed_full_refresh, and a Trino materialized view below a reloaded seed runs
 # full_refresh. A block without one of them cannot run that operation: such a

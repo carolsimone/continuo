@@ -427,8 +427,13 @@ func (d *Deployment) AwaitingResult() bool {
 }
 
 // Observe adds what an observation shows of the attempt to its facts and
-// reports whether it added anything.
+// reports whether it added anything. A full refresh reason (fullRefreshReasons)
+// counts only for a production attempt whose dispatch overrides the seed's full
+// refresh setting.
 func (d *Deployment) Observe(f AttemptFacts) bool {
+	if isFullRefreshReason(f.Reason) && (d.mode != ModeProduction || !d.command.OverridesFullRefreshSetting) {
+		f.Reason = ""
+	}
 	merged, changed := d.facts.Merge(f)
 	d.facts = merged
 	return changed

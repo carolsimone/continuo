@@ -415,3 +415,21 @@ func TestGrantLease_DispatchKeepsTheTasksDispatchSpec(t *testing.T) {
 	assert.Equal(t, "columns changed", d.Reason)
 	assert.Equal(t, pf, d.DependentsCheck)
 }
+
+// The grant of a seed whose load overrides its full refresh setting
+// dispatches it with the override.
+func TestGrantLease_DispatchKeepsTheOverrideOfTheFullRefreshSetting(t *testing.T) {
+	r, tc := promotedSeedsRun(t)
+	tc.leases["analytics.seed_fx_rates_eur"] = otherRunsTask
+	g := &memTaskGraph{g: fxGraph(), tc: tc}
+	_, err := r.Start(context.Background(), tc, overridingReloadPlan(checkModeDependentsCheck()), g.g, taskDefaults, startNow)
+	require.NoError(t, err)
+	seed := seedTaskOf(r)
+	delete(tc.leases, "analytics.seed_fx_rates_eur")
+
+	events, dispatched, err := r.GrantLease(context.Background(), tc, g, seed, taskDefaults, grantAt)
+
+	require.NoError(t, err)
+	assert.True(t, dispatched)
+	assert.True(t, onlyDispatch(t, events).OverridesFullRefreshSetting)
+}

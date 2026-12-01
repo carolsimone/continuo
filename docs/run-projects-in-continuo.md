@@ -252,14 +252,30 @@ What a load does depends on your warehouse.
     views stay. If the CSV gets a new, removed or retyped column, continuo drops
     the table and creates it again for that load, so you do not need to set
     `+full_refresh: true` to land a column change.
-  - With `+full_refresh: false`, continuo never drops the table, so it refuses
-    a change of columns and a full refresh. The seed's table stays as it is, and
-    the reason is `seed_full_refresh_disabled`. If you ask for a full refresh
-    with `continuo node full-refresh` (or run the seed node alone), no run
-    starts and the CLI exits with code 2. A release's load, a rerun and a
-    rebase start their run, and the seed's task fails with
-    `seed_full_refresh_disabled` before any container starts. A seed whose only
-    change is its rows loads normally.
+  - With `+full_refresh: false`, a load empties the table and inserts the
+    rows, and it never drops the table, so continuo refuses a change of columns.
+    The seed's table stays as it is, and the reason is
+    `seed_full_refresh_disabled`. A release's load starts its run, and the
+    seed's task fails with that reason before any container starts; if you load
+    the changed seed alone with `continuo node run`, no run starts and the CLI
+    exits with code 2. A seed whose only change is its rows loads normally.
+  - A full refresh you ask for yourself (the Full refresh button on the seed's
+    node page, `continuo node full-refresh`, or the chat) always drops the table
+    and creates it again, even with `+full_refresh: false`. Your request
+    overrides the setting for that one run, and the run page says so:
+    `full refresh requested by an operator; +full_refresh: false is overridden
+    for this run, so the table is dropped and created again`. It also lands a
+    change of columns that continuo refused. continuo runs your ordinary `seed`
+    command, not `seed_full_refresh`, in a copy of your project to which it adds
+    one macro, `should_full_refresh`, for that seed only. You change nothing in
+    your image or repository. dbt drops and creates the table in one
+    transaction, so a load that fails leaves the old table and its views. The
+    task fails without a retry in two cases: your project already defines its
+    own `should_full_refresh` (`seed_full_refresh_macro_conflict`; remove it,
+    or set `+full_refresh: true` on the seed), or dbt kept the table anyway
+    (`seed_full_refresh_kept_table`, for example when your seed command does not
+    pass the environment to dbt). Your image needs `python3` or `python` on its
+    `PATH`, which every dbt image has.
 - **Trino.** Every load creates the table again, whatever the setting says.
 
 After a load that drops the table, continuo rebuilds what the drop took away.
