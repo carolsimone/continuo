@@ -15,9 +15,10 @@ table's snapshot history while the table lives, so a history that grows across
 a load shows the load kept the table; Trino's query history shows that no
 statement dropped it.
 
-Run from the repository root (docker-compose.yml beside this file):
+Run from the repository root, with the trino-seed-load profile of its
+docker-compose.yml:
 
-  docker compose -f tests/trino-seed-load/docker-compose.yml run --rm tests
+  docker compose --profile trino-seed-load run --rm seed-load-tests
 """
 import json
 import os
@@ -343,3 +344,16 @@ def test_an_override_of_a_false_full_refresh_setting_recreates_the_table_on_trin
     assert _types(project)["id"] == "varchar", "the full refresh macro made the load a full refresh"
     assert _snapshots(project) == before + 1, "the table's history goes on"
     assert _drops_of_the_seed(project) == []
+
+
+def test_a_value_longer_than_its_bounded_varchar_fails_the_load_and_keeps_the_table(project):
+    (project["root"] / "dbt_project.yml").write_text(PROJECT["dbt_project.yml"].replace(
+        "      +alias: fx_rates_eur\n", "      +alias: fx_rates_eur\n      +column_types:\n        currency: varchar(2)\n"))
+    before = _snapshots(project)
+
+    stopped, code, msg = _load(project, "--full-refresh", csv=_csv([(1, "usd", "1.20")]))
+
+    assert stopped == "load" and code not in (0, REFUSED_EXIT), (stopped, code, msg)
+    assert "is longer than 2 characters, the length of its varchar(2) column" in msg, "the value is not cut to fit"
+    assert _snapshots(project) == before
+    assert _rows(project, "outside_view") == [(1, "usd"), (2, "gbp")]

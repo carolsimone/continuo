@@ -20,11 +20,13 @@ var fullRefreshReasons = []pkgmodel.FailureReason{
 // seedLoadMacroReasons are the failure reasons the team container of a task
 // whose pod gets the seed load macro names on its termination message: its
 // prepare step stopped before dbt (the project defines its own seed
-// materialization for the trino adapter), or its explain step found that the
-// load failed because the catalog's connector cannot replace a table.
+// materialization for the trino adapter), its explain step found that the
+// load failed because the catalog's connector cannot replace a table, or its
+// verify or explain step found a seed loaded without the macro.
 var seedLoadMacroReasons = []pkgmodel.FailureReason{
 	pkgmodel.FailureReasonSeedLoadMacroConflict,
 	pkgmodel.FailureReasonSeedTableReplaceUnsupported,
+	pkgmodel.FailureReasonSeedLoadMacroUnused,
 }
 
 // seedLoadStepReason returns the reason a termination message names, and ok

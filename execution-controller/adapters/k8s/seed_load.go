@@ -66,8 +66,9 @@ func withSeedLoadSteps(spec *corev1.PodSpec, command []string, projectDir, parti
 }
 
 // seedLoadCommand returns the shell text of the team container of a seed's
-// load that continuo adds macros to, with work as the workdir: it copies the
-// project directory (the directory the shell starts in) to the same absolute
+// load that continuo adds macros to, with work as the workdir: it refuses a
+// project directory (the directory the shell starts in) of /, which would copy
+// the whole filesystem, copies the project directory to the same absolute
 // path under work, moves there, picks the image's python3 (or python), runs
 // the script's prepare step, then command, then the verify step. prepare runs
 // in projectDir, the relative --project-dir command names, so it reads and
@@ -81,7 +82,8 @@ func seedLoadCommand(work string, command []string, projectDir string) string {
 	if projectDir != "" {
 		prepare = "( cd " + shellQuote(projectDir) + " && " + prepare + " )"
 	}
-	return copyProjectCommand(work) + ` && cd "` + work + `$PWD"` +
+	return `{ [ "$PWD" != / ] || { echo "continuo seed load: the image's working directory is /, so continuo cannot copy the project to add its macros; set the image's WORKDIR to the dbt project's directory" >&2; exit 1; }; }` +
+		" && " + copyProjectCommand(work) + ` && cd "` + work + `$PWD"` +
 		` && { py="$(command -v python3 || command -v python)" ||` +
 		` { echo "continuo seed load: the image has no python3 or python on its PATH" >&2; exit 1; }; }` +
 		" && " + prepare +

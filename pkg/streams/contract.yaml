@@ -783,6 +783,10 @@ vocabularies:
         const: SeedTableReplaceUnsupported
         class: invalid
         description: the task loads a seed on Trino and the catalog's connector cannot replace a table (CREATE OR REPLACE TABLE), which the seed load macro needs to load the seed without dropping its table; the load failed before it changed the table, and nothing falls back to dropping it.
+      - value: seed_load_macro_unused
+        const: SeedLoadMacroUnused
+        class: invalid
+        description: the task loads a seed on Trino, and dbt's run results show a seed loaded without execution-controller's seed load macro (the seed command ran dbt on another copy of the project), so dbt-trino's own load ran, which drops the table and creates it again; or dbt left no run results to tell.
       - value: unowned_dependents
         const: UnownedDependents
         class: invalid

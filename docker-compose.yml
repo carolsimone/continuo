@@ -931,6 +931,68 @@ services:
       # against a real dbt and Postgres.
       - ./execution-controller/adapters/k8s/seedload:/app/seed-load:ro
 
+  # The real Trino that execution-controller's seed load macro is tested
+  # against (tests/trino-seed-load): Trino 476 with an Iceberg REST catalog,
+  # kept in the minio bucket under trino-seed-load/, and its built-in memory
+  # catalog, whose connector cannot replace a table. Only the
+  # trino-seed-load profile starts them:
+  #
+  #   docker compose --profile trino-seed-load run --rm seed-load-tests
+  #   docker compose --profile trino-seed-load rm -sf seed-load-trino seed-load-iceberg-rest
+  seed-load-iceberg-rest:
+    image: apache/iceberg-rest-fixture:1.10.1
+    profiles: ["trino-seed-load"]
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      - CATALOG_WAREHOUSE=s3://continuo/trino-seed-load/
+      - CATALOG_IO__IMPL=org.apache.iceberg.aws.s3.S3FileIO
+      - CATALOG_S3_ENDPOINT=http://minio:9000
+      - CATALOG_S3_PATH__STYLE__ACCESS=true
+      - AWS_ACCESS_KEY_ID=minioadmin
+      - AWS_SECRET_ACCESS_KEY=minioadmin
+      - AWS_REGION=us-east-1
+
+  # Trino 476, the version the seed load macro was checked against. Its JVM
+  # sizes its heap from the container's memory, so the limit keeps it from
+  # taking most of a shared Docker host.
+  seed-load-trino:
+    image: trinodb/trino:476
+    profiles: ["trino-seed-load"]
+    mem_limit: 2g
+    depends_on:
+      - seed-load-iceberg-rest
+    volumes:
+      - ./tests/trino-seed-load/trino/config.properties:/etc/trino/config.properties:ro
+      - ./tests/trino-seed-load/trino/catalog/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro
+    healthcheck:
+      test: ["CMD", "trino", "--execute", "SHOW SCHEMAS FROM iceberg"]
+      interval: 5s
+      timeout: 10s
+      retries: 60
+
+  # Runs tests/trino-seed-load with the dbt-trino its lock file pins, over the
+  # seed load macro, the full refresh macro and the step script
+  # execution-controller embeds.
+  seed-load-tests:
+    image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    profiles: ["trino-seed-load"]
+    depends_on:
+      seed-load-trino:
+        condition: service_healthy
+    working_dir: /tests
+    environment:
+      - TRINO_HOST=seed-load-trino
+      - TRINO_PORT=8080
+      - SEED_LOAD_DIR=/seed-load
+      - UV_PROJECT_ENVIRONMENT=/venv
+      - UV_LINK_MODE=copy
+    volumes:
+      - ./tests/trino-seed-load:/tests:ro
+      - ./execution-controller/adapters/k8s/seedload:/seed-load:ro
+    command: ["uv", "run", "--frozen", "--no-cache", "pytest", "-v", "-p", "no:cacheprovider"]
+
 volumes:
   neo4j_data:
   neo4j_logs:

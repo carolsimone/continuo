@@ -57,7 +57,8 @@ func TestBuildPodSpec_ALoadThatOverridesTheFullRefreshSettingRunsPrepareLoadAndV
 	load := strings.Index(script, "customname-dbt seed --select seed_fx_rates_eur")
 	verify := strings.Index(script, `-c "$CONTINUO_SEED_LOAD_SCRIPT" verify`)
 	require.True(t, prepare > 0 && load > prepare && verify > load, "prepare, then load, then verify: %s", script)
-	assert.True(t, strings.HasPrefix(script, `mkdir -p "/work${PWD%/*}" && cp -R "$PWD" "/work${PWD%/*}/" && cd "/work$PWD"`), script)
+	assert.Contains(t, script, `} && mkdir -p "/work${PWD%/*}" && cp -R "$PWD" "/work${PWD%/*}/" && cd "/work$PWD"`, script)
+	assert.True(t, strings.HasPrefix(script, `{ [ "$PWD" != / ] ||`), "the copy refuses / first: %s", script)
 
 	env := teamEnv(team)
 	assert.Equal(t, "analytics.seed_fx_rates_eur", env["CONTINUO_FULL_REFRESH_RELATION"])
@@ -170,12 +171,25 @@ func seedLoadRun(t *testing.T, project map[string]string, dbt string, seedCmd []
 // fakeDbt writes run results for the seed with code, as dbt's seed
 // materialization reports CREATE when should_full_refresh() answered yes.
 func fakeDbt(code string) string {
+	return fakeDbtWithMessage(code, code+" 2")
+}
+
+// fakeDbtWithMessage is fakeDbt with the seed result's adapter message, which
+// the seed load macro marks.
+func fakeDbtWithMessage(code, message string) string {
 	results, _ := json.Marshal(map[string]any{"results": []map[string]any{{
 		"unique_id": "seed.finance.seed_fx_rates_eur", "status": "success",
 		"relation_name":    `"warehouse"."analytics"."seed_fx_rates_eur"`,
-		"adapter_response": map[string]any{"_message": code + " 2", "code": code, "rows_affected": 2},
+		"adapter_response": map[string]any{"_message": message, "code": code, "rows_affected": 2},
 	}}})
 	return "mkdir -p \"$DBT_TARGET_PATH\" && grep -rlq CONTINUO_FULL_REFRESH_RELATION macros && echo '" + string(results) + "' > \"$DBT_TARGET_PATH/run_results.json\"\n"
+}
+
+// trinoDbt writes the run results of a seed the seed load macro loaded with
+// code, as dbt does once the macro reached it.
+func trinoDbt(code string) string {
+	return strings.Replace(fakeDbtWithMessage(code, code+" 2 (continuo seed load)"),
+		"grep -rlq CONTINUO_FULL_REFRESH_RELATION macros", `grep -rlq "materialization seed, adapter='trino'" macros`, 1)
 }
 
 var plainProject = map[string]string{
@@ -516,7 +530,7 @@ func failedSeedDbt(message string) string {
 // The load runs in a copy of the project that holds the seed load macro; the
 // image's project is never changed.
 func TestSeedLoadCommand_TheSeedLoadMacroLoadsInACopyThatHoldsIt(t *testing.T) {
-	code, msg, copied := trinoSeedRun(t, plainProject, "grep -rlq \"materialization seed, adapter='trino'\" macros\n")
+	code, msg, copied := trinoSeedRun(t, plainProject, trinoDbt("INSERT"))
 	assert.Equal(t, 0, code, msg)
 	assert.Empty(t, msg)
 	written, err := os.ReadFile(filepath.Join(copied, "macros", "continuo_seed_load.sql")) //nolint:gosec // G304: a file of the test's temporary root
@@ -583,7 +597,7 @@ func TestSeedLoadCommand_AProjectWithItsOwnTrinoSeedMaterializationStopsBeforeDb
 	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_conflict: "), msg)
 
 	project["macros/seeds/x.sql"] = "{% materialization seed, default %}{{ return({'relations': []}) }}{% endmaterialization %}\n"
-	code, msg, _ = trinoSeedRun(t, project, "exit 0\n")
+	code, msg, _ = trinoSeedRun(t, project, trinoDbt("INSERT"))
 	assert.Equal(t, 0, code, msg)
 }
 
@@ -592,12 +606,57 @@ func TestSeedLoadCommand_AProjectWithItsOwnTrinoSeedMaterializationStopsBeforeDb
 func TestSeedLoadCommand_AnOverrideOnTrinoWritesBothMacrosAndVerifies(t *testing.T) {
 	both := seedLoadMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur", seedLoad: true}
 	seedCmd := []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}
-	code, msg, copied := seedLoadRun(t, plainProject, fakeDbt("CREATE"), seedCmd, "", both)
+	bothDbt := func(code string) string {
+		return strings.Replace(trinoDbt(code), "grep -rlq", "grep -rlq CONTINUO_FULL_REFRESH_RELATION macros && grep -rlq", 1)
+	}
+	code, msg, copied := seedLoadRun(t, plainProject, bothDbt("CREATE"), seedCmd, "", both)
 	assert.Equal(t, 0, code, msg)
 	assert.FileExists(t, filepath.Join(copied, "macros", "continuo_full_refresh.sql"))
 	assert.FileExists(t, filepath.Join(copied, "macros", "continuo_seed_load.sql"))
 
-	code, msg, _ = seedLoadRun(t, plainProject, fakeDbt("INSERT"), seedCmd, "", both)
+	code, msg, _ = seedLoadRun(t, plainProject, bothDbt("INSERT"), seedCmd, "", both)
 	assert.Equal(t, 3, code)
 	assert.True(t, strings.HasPrefix(msg, "seed_full_refresh_kept_table: "), msg)
+}
+
+// A seed load the seed load macro did not make (a seed command that runs dbt
+// on another copy of the project, so dbt-trino's own load ran and dropped the
+// table) is named seed_load_macro_unused, after the load or after a failure
+// later in the same command; so is a load that left no run results to tell.
+func TestSeedLoadCommand_ASeedLoadedWithoutTheSeedLoadMacroIsNamed(t *testing.T) {
+	unmarked := strings.Replace(fakeDbt("INSERT"), "grep -rlq CONTINUO_FULL_REFRESH_RELATION macros && ", "", 1)
+	code, msg, _ := trinoSeedRun(t, plainProject, unmarked)
+	assert.Equal(t, 3, code)
+	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: dbt loaded the seed seed.finance.seed_fx_rates_eur without continuo's seed load macro"), msg)
+
+	code, msg, _ = trinoSeedRun(t, plainProject, strings.TrimSuffix(unmarked, "\n")+"; exit 1\n")
+	assert.Equal(t, 3, code, "a later failure of the same command")
+	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: "), msg)
+
+	code, msg, _ = trinoSeedRun(t, plainProject, "exit 0\n")
+	assert.Equal(t, 3, code)
+	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: dbt wrote no run_results.json"), msg)
+}
+
+// The seed load macro marks the result of every load it makes with the text
+// the steps look for.
+func TestSeedLoadMacro_MarksItsResult(t *testing.T) {
+	assert.Contains(t, seedLoadMacro, "(continuo seed load)")
+	assert.Contains(t, seedLoadScript, `SEED_LOAD_MARK = "(continuo seed load)"`)
+}
+
+// An image whose working directory is / would have the whole filesystem
+// copied into the workdir; the command refuses it before the copy.
+func TestSeedLoadCommand_RefusesTheRootAsTheProjectDirectory(t *testing.T) {
+	work := t.TempDir()
+	cmd := exec.Command("sh", "-c", seedLoadCommand(work, []string{"dbt", "seed"}, "")) //nolint:gosec // G204: the command under test
+	cmd.Dir = "/"
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	require.ErrorAs(t, err, &exit, string(out))
+	assert.Equal(t, 1, exit.ExitCode())
+	assert.Contains(t, string(out), "the image's working directory is /")
+	entries, readErr := os.ReadDir(work)
+	require.NoError(t, readErr)
+	assert.Empty(t, entries, "nothing was copied")
 }

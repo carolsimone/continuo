@@ -71,10 +71,11 @@
   {% set sql = continuo_trino_seed_load(model, agate_table, target_relation, staging_relation,
                                         table_types if exists_as_table and not full_refresh_mode else none) %}
 
-  {% set code = 'CREATE' if full_refresh_mode else 'INSERT' %}
+  {% set code = 'CREATE' if full_refresh_mode or not exists_as_table else 'INSERT' %}
   {% set rows_affected = (agate_table.rows | length) %}
 
-  {% call noop_statement('main', code ~ ' ' ~ rows_affected, code, rows_affected) %}
+  {#- The mark tells execution-controller's verify step that this macro made the load. -#}
+  {% call noop_statement('main', code ~ ' ' ~ rows_affected ~ ' (continuo seed load)', code, rows_affected) %}
     {{ sql }}
   {% endcall %}
 
@@ -207,10 +208,19 @@
 
 {#- The staged column (its quoted name) as a value of type: parsed for json,
     and cast to type otherwise, which fails on a value that is not a value of
-    the type. -#}
+    the type. A cast to varchar(n) or char(n) would cut a longer value, so a
+    value longer than n fails the statement first. A decimal is rounded to its
+    column's scale, as Postgres rounds it. -#}
 {% macro continuo_trino_seed_load_cast(column, type) %}
   {%- if type == 'json' -%}
     {{ return('json_parse(' ~ column ~ ')') }}
+  {%- endif -%}
+  {%- set bounded = modules.re.match('^(var)?char\((\d+)\)$', type) -%}
+  {%- if bounded -%}
+    {%- set message = "continuo seed load: a value of " ~ column ~ " is longer than " ~ bounded.group(2)
+                      ~ " characters, the length of its " ~ type ~ " column" -%}
+    {{ return('CAST(IF(' ~ column ~ ' IS NULL OR length(' ~ column ~ ') <= ' ~ bounded.group(2) ~ ', ' ~ column
+              ~ ", fail('" ~ (message | replace("'", "''")) ~ "')) AS " ~ type ~ ')') }}
   {%- endif -%}
   {{ return('CAST(' ~ column ~ ' AS ' ~ type ~ ')') }}
 {% endmacro %}

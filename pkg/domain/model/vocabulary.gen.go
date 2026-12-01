@@ -920,6 +920,8 @@ const (
 	FailureReasonSeedLoadMacroConflict FailureReason = "seed_load_macro_conflict"
 	// FailureReasonSeedTableReplaceUnsupported — the task loads a seed on Trino and the catalog's connector cannot replace a table (CREATE OR REPLACE TABLE), which the seed load macro needs to load the seed without dropping its table; the load failed before it changed the table, and nothing falls back to dropping it.
 	FailureReasonSeedTableReplaceUnsupported FailureReason = "seed_table_replace_unsupported"
+	// FailureReasonSeedLoadMacroUnused — the task loads a seed on Trino, and dbt's run results show a seed loaded without execution-controller's seed load macro (the seed command ran dbt on another copy of the project), so dbt-trino's own load ran, which drops the table and creates it again; or dbt left no run results to tell.
+	FailureReasonSeedLoadMacroUnused FailureReason = "seed_load_macro_unused"
 	// FailureReasonUnownedDependents — the dependents check found an object reading the seed outside the views the run rebuilds and the objects an operator named, on a warehouse where dropping the seed destroys it; nothing was dropped.
 	FailureReasonUnownedDependents FailureReason = "unowned_dependents"
 	// FailureReasonEngineMismatch — the validation image's engine adapter declares another drop family than the install's warehouse engine, so the dependents check cannot tell what a drop destroys; nothing was dropped.
@@ -958,6 +960,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonSeedFullRefreshKeptTable,
 		FailureReasonSeedLoadMacroConflict,
 		FailureReasonSeedTableReplaceUnsupported,
+		FailureReasonSeedLoadMacroUnused,
 		FailureReasonUnownedDependents,
 		FailureReasonEngineMismatch,
 		FailureReasonSeedFullRefreshUndefined,
@@ -1014,6 +1017,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonSeedLoadMacroConflict:
 		return true
 	case FailureReasonSeedTableReplaceUnsupported:
+		return true
+	case FailureReasonSeedLoadMacroUnused:
 		return true
 	case FailureReasonUnownedDependents:
 		return true
@@ -1077,6 +1082,8 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonSeedLoadMacroConflict:
 		return FailureClassInvalid
 	case FailureReasonSeedTableReplaceUnsupported:
+		return FailureClassInvalid
+	case FailureReasonSeedLoadMacroUnused:
 		return FailureClassInvalid
 	case FailureReasonUnownedDependents:
 		return FailureClassInvalid

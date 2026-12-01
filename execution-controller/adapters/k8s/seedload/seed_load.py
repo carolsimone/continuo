@@ -19,25 +19,30 @@ Its steps:
            writes each macro into the first macro path under a file name the
            project does not use, and removes the run results a previous dbt
            command left.
-  verify   runs after a load dbt finished. With the full refresh macro it
-           reads dbt's run_results.json (the first of the paths
+  verify   runs after a load dbt finished. With the seed load macro it reads
+           dbt's run_results.json (the first of the paths
            CONTINUO_SEED_LOAD_RUN_RESULTS lists, a JSON array, that exists)
-           and requires the result of the seed whose relation
+           and requires every seed result that succeeded to carry the macro's
+           mark (SEED_LOAD_MARK), since a seed loaded without it ran
+           dbt-trino's own load. With the full refresh macro it requires the result of the seed whose relation
            CONTINUO_FULL_REFRESH_RELATION names to report CREATE: dbt dropped
            and created the table rather than inserting into it. A result's
            relation is its relation_name, or, since dbt states none for a
            seed, the schema and alias of its node in the manifest.json dbt
-           wrote beside the run results. Without it verify does nothing.
+           wrote beside the run results. Without either macro verify does
+           nothing.
   explain  runs after a load dbt failed. With the seed load macro it reads
-           dbt's run results and names the failure of a seed whose catalog's
-           connector cannot replace a table. Otherwise, and for any other
+           dbt's run results, names a seed that succeeded without the macro's
+           mark, as verify does, and names the failure of a seed whose
+           catalog's connector cannot replace a table. Otherwise, and for any other
            failure, it does nothing, and the container keeps dbt's exit code.
 
 A step that refuses writes "<failure_reason>: <message>" to the container's
 termination message (CONTINUO_SEED_LOAD_TERMINATION_LOG, default
 /dev/termination-log), logs the message on stderr and exits 3. The reasons are
 seed_full_refresh_macro_conflict, seed_full_refresh_kept_table,
-seed_load_macro_conflict and seed_table_replace_unsupported, values of the
+seed_load_macro_conflict, seed_table_replace_unsupported and
+seed_load_macro_unused, values of the
 failure_reason vocabulary that execution-controller reads back.
 
 The script uses the standard library only, and PyYAML, which dbt installs,
@@ -64,6 +69,10 @@ MACRO_CONFLICT = "seed_full_refresh_macro_conflict"
 KEPT_TABLE = "seed_full_refresh_kept_table"
 SEED_LOAD_MACRO_CONFLICT = "seed_load_macro_conflict"
 REPLACE_UNSUPPORTED = "seed_table_replace_unsupported"
+SEED_LOAD_MACRO_UNUSED = "seed_load_macro_unused"
+# The text the seed load macro adds to the adapter message of every load it
+# makes, which tells verify and explain the macro reached dbt.
+SEED_LOAD_MARK = "(continuo seed load)"
 REFUSED_EXIT = 3
 
 # Trino's message for a CREATE OR REPLACE TABLE on a connector that cannot
@@ -266,7 +275,34 @@ def read_run_results():
     return path, results, relations_by_node(os.path.join(os.path.dirname(path), "manifest.json"))
 
 
+def unmarked_seed_load(results):
+    """The unique_id of the first seed result that loaded without the seed load
+    macro's mark, or None."""
+    for r in results:
+        if not isinstance(r, dict) or not str(r.get("unique_id", "")).startswith("seed.") or r.get("status") != "success":
+            continue
+        response = r.get("adapter_response") if isinstance(r.get("adapter_response"), dict) else {}
+        if SEED_LOAD_MARK not in str(response.get("_message") or ""):
+            return str(r.get("unique_id"))
+    return None
+
+
+def refuse_unmarked(unique_id):
+    refuse(SEED_LOAD_MACRO_UNUSED, "dbt loaded the seed " + unique_id + " without continuo's seed load macro, so dbt-trino's"
+           + " own load ran, which drops the table and creates it again: the seed command ran dbt on another copy of the"
+           + " project; make it run dbt in the directory it starts in, with no other --project-dir or DBT_PROJECT_DIR")
+
+
 def verify():
+    if os.environ.get("CONTINUO_SEED_LOAD_MACRO"):
+        path, results, _ = read_run_results()
+        if path is None:
+            refuse(SEED_LOAD_MACRO_UNUSED, "dbt wrote no run_results.json in " + " or ".join(run_results_paths())
+                   + ", so continuo cannot tell whether its seed load macro loaded the seed; check that the seed command"
+                   + " runs dbt with the DBT_TARGET_PATH it is given")
+        unmarked = unmarked_seed_load(results)
+        if unmarked is not None:
+            refuse_unmarked(unmarked)
     relation = os.environ.get("CONTINUO_FULL_REFRESH_RELATION", "").lower()
     if not relation:
         return
@@ -294,6 +330,9 @@ def explain():
     except (OSError, ValueError, AttributeError) as e:
         logger.warning("cannot read dbt's run results to explain the failed load: %s", e)
         return
+    unmarked = unmarked_seed_load(results)
+    if unmarked is not None:
+        refuse_unmarked(unmarked)
     for r in results:
         if not isinstance(r, dict):
             continue

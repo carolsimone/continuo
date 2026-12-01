@@ -296,11 +296,16 @@ What a load does depends on your warehouse.
   - The seed's catalog must be one whose connector can replace a table, such as
     Iceberg or Delta Lake. On any other the task fails without a retry
     (`seed_table_replace_unsupported`), before it changes the table.
+  - A value longer than a `varchar(n)` or `char(n)` column fails the load; it
+    is never cut to fit.
   - Your project must not define its own `seed` materialization for `trino`
     (`seed_load_macro_conflict`, before dbt runs). Your seed command runs dbt in
     the copy, so it must not name an absolute `--project-dir` or one outside
     the image's working directory, its own `--target-path`, or
-    `--no-write-json`; such a command fails the task `malformed_dispatch`.
+    `--no-write-json`; such a command fails the task `malformed_dispatch`. A
+    command that runs dbt on another copy anyway fails the task after the load
+    (`seed_load_macro_unused`), since dbt-trino's own load ran. Your image's
+    working directory must be the dbt project's, not `/`.
 
 After a load that drops the table, continuo rebuilds what the drop took away.
 It does this in the same run, after the seed loads and in the order the views

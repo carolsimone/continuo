@@ -51,7 +51,8 @@ type DeployTask struct {
 	// OverridesFullRefreshSetting is true when the seed's load overrides its
 	// +full_refresh: false for this task: the team container runs the plain
 	// seed command over a copy of the project that holds the full refresh
-	// macro, so dbt drops and re-creates the table. False on every other task.
+	// macro, so dbt creates the table again: on Postgres it drops it, on
+	// Trino the seed load macro replaces it. False on every other task.
 	OverridesFullRefreshSetting bool
 	// SeedLoadMacro is true when the task loads a seed on an install whose
 	// seed tasks get the seed load macro (a Trino warehouse): the team
