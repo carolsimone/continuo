@@ -131,8 +131,10 @@ func fullRefreshRunCommand(t *testing.T, project map[string]string, dbt string, 
 // continuo adds macros to, as the pod would, in a project directory under a
 // temporary root: work stands in for /work, a fake dbt stands in for the
 // team's seed command, and the termination message goes to a file. It returns
-// the exit code, the termination message and the project's copy.
-func seedLoadRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string, macros seedLoadMacros) (int, string, string) {
+// the exit code, the termination message and the project's copy. Each of env
+// is added to the shell's environment, {PROJECT} in it standing for the
+// image's project directory.
+func seedLoadRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string, macros seedLoadMacros, env ...string) (int, string, string) {
 	t.Helper()
 	// The shell's $PWD is the physical path, so the root is too (macOS links
 	// /tmp to /private/tmp).
@@ -156,6 +158,9 @@ func seedLoadRun(t *testing.T, project map[string]string, dbt string, seedCmd []
 		"CONTINUO_SEED_LOAD_TERMINATION_LOG="+termination)
 	for _, e := range seedLoadEnv(work, filepath.Join(target, "partial_parse.msgpack"), macros) {
 		cmd.Env = append(cmd.Env, e.Name+"="+e.Value)
+	}
+	for _, e := range env {
+		cmd.Env = append(cmd.Env, strings.ReplaceAll(e, "{PROJECT}", proj))
 	}
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -596,6 +601,12 @@ func TestSeedLoadCommand_AProjectWithItsOwnTrinoSeedMaterializationStopsBeforeDb
 	assert.Equal(t, 3, code, "a materialization that also names its supported languages is the same conflict")
 	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_conflict: "), msg)
 
+	project["macros/seeds/x.sql"] = "{%- materialization seed, supported_languages=['sql'], adapter='trino' -%}" +
+		"{{ return({'relations': []}) }}{% endmaterialization %}\n"
+	code, msg, _ = trinoSeedRun(t, project, "echo dbt ran >&2; exit 9\n")
+	assert.Equal(t, 3, code, "dbt reads the adapter wherever it stands among the arguments")
+	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_conflict: "), msg)
+
 	project["macros/seeds/x.sql"] = "{% materialization seed, default %}{{ return({'relations': []}) }}{% endmaterialization %}\n"
 	code, msg, _ = trinoSeedRun(t, project, trinoDbt("INSERT"))
 	assert.Equal(t, 0, code, msg)
@@ -659,4 +670,33 @@ func TestSeedLoadCommand_RefusesTheRootAsTheProjectDirectory(t *testing.T) {
 	entries, readErr := os.ReadDir(work)
 	require.NoError(t, readErr)
 	assert.Empty(t, entries, "nothing was copied")
+}
+
+// An image that sets DBT_PROJECT_DIR makes dbt load that project whatever
+// directory the command starts in. One inside the image's working directory,
+// absolute or relative, is pointed at its counterpart in the copy, and
+// prepare writes the macro there, so dbt loads the seed with it.
+func TestSeedLoadCommand_ADbtProjectDirInsideTheWorkdirLoadsTheCopy(t *testing.T) {
+	project := map[string]string{
+		"dbt/dbt_project.yml":             "name: finance\nprofile: default\n",
+		"dbt/seeds/seed_fx_rates_eur.csv": "id\n1\n",
+	}
+	dbt := `cd "$DBT_PROJECT_DIR" && ` + trinoDbt("INSERT")
+	for _, dir := range []string{"{PROJECT}/dbt", "dbt"} {
+		code, msg, copied := seedLoadRun(t, project, dbt, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
+			seedLoadMacros{seedLoad: true}, "DBT_PROJECT_DIR="+dir)
+		assert.Equal(t, 0, code, "%s: %s", dir, msg)
+		assert.FileExists(t, filepath.Join(copied, "dbt", "macros", "continuo_seed_load.sql"), dir)
+		assert.NoFileExists(t, filepath.Join(copied, "macros", "continuo_seed_load.sql"), dir)
+	}
+}
+
+// A DBT_PROJECT_DIR outside the image's working directory names a project
+// the copy does not hold, so dbt would load the seed without the macro: the
+// command stops before dbt runs, naming seed_load_macro_unused.
+func TestSeedLoadCommand_ADbtProjectDirOutsideTheWorkdirStopsBeforeDbt(t *testing.T) {
+	code, msg, _ := seedLoadRun(t, plainProject, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
+		seedLoadMacros{seedLoad: true}, "DBT_PROJECT_DIR=/elsewhere/project")
+	assert.Equal(t, 3, code)
+	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: DBT_PROJECT_DIR (/elsewhere/project) names a project outside the image's working directory"), msg)
 }

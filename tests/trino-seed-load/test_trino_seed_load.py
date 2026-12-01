@@ -357,3 +357,27 @@ def test_a_value_longer_than_its_bounded_varchar_fails_the_load_and_keeps_the_ta
     assert "is longer than 2 characters, the length of its varchar(2) column" in msg, "the value is not cut to fit"
     assert _snapshots(project) == before
     assert _rows(project, "outside_view") == [(1, "usd"), (2, "gbp")]
+
+
+def test_a_table_with_the_staging_name_that_continuo_did_not_create_stops_the_load(project):
+    schema = project["schema"]
+    _query(f"CREATE TABLE iceberg.{schema}.{SEED}__continuo_load AS SELECT 'theirs' AS owner")
+    before = _snapshots(project)
+
+    stopped, code, msg = _load(project, csv=_csv([(1, "usd", "1.20"), (2, "gbp", "0.80"), (3, "chf", "0.95")]))
+
+    assert stopped == "load" and code not in (0, REFUSED_EXIT), (stopped, code, msg)
+    assert "already exists and is not a staging table continuo created" in msg
+    assert _query(f"SELECT owner FROM iceberg.{schema}.{SEED}__continuo_load") == [["theirs"]], "the other table is untouched"
+    assert _snapshots(project) == before
+
+
+def test_a_load_replaces_the_staging_table_an_earlier_load_left(project):
+    failed, _, _ = _load(project, csv=_csv([("abc", "usd", "1.20")]))
+    assert failed == "load"
+    assert SEED + "__continuo_load" in _tables(project), "the failed load left its staging table"
+
+    stopped, code, msg = _load(project, csv=_csv([(1, "usd", "1.20"), (2, "gbp", "0.80"), (3, "chf", "0.95")]))
+
+    assert stopped is None, f"{stopped} ({code}): {msg}"
+    assert SEED + "__continuo_load" not in _tables(project)

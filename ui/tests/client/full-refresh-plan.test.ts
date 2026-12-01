@@ -37,7 +37,7 @@ describe('planSteps', () => {
     ]);
   });
 
-  it('says a rebuilt view may be stale on a late_binding warehouse, and names a dormant node as run by hand', () => {
+  it('says a late_binding warehouse replaces the table and a rebuilt view may be stale, and names a dormant node as run by hand', () => {
     const steps = planSteps(preview({
       drop_semantics: 'late_binding',
       tasks: [{ ...seedTask, overrides_full_refresh_setting: false, dependents_check_mode: 'report' }, rebuild('v_seed_summary')],
@@ -46,7 +46,7 @@ describe('planSteps', () => {
 
     expect(steps).toEqual([
       { text: 'Check what reads analytics.seed_table_1.' },
-      { text: 'Drop the table and load the CSV into a new one.' },
+      { text: "Replace the table with the CSV's rows in one commit, never dropping it." },
       { text: 'Rebuild 1 continuo view: analytics.v_seed_summary.', detail: 'It may be stale until its rebuild ends.' },
       { text: 'analytics.orders_dormant refreshes only when run by hand.' },
     ]);

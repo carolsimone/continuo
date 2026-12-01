@@ -91,8 +91,10 @@ MACROS = [
 ]
 
 _MACRO_DEFINITION = re.compile(r"\{%-?\s*macro\s+(\w+)\s*\(")
-_MATERIALIZATION_DEFINITION = re.compile(
-    r"\{%-?\s*materialization\s+(\w+)\s*,\s*(?:adapter\s*=\s*['\"](\w+)['\"]|(default))\s*(?:,[^%]*)?-?%\}")
+# dbt reads a materialization's arguments in any order, so the adapter is
+# looked for among all of them.
+_MATERIALIZATION_DEFINITION = re.compile(r"\{%-?\s*materialization\s+(\w+)\s*((?:,[^%]*)?)-?%\}")
+_ADAPTER_ARGUMENT = re.compile(r"\badapter\s*=\s*['\"](\w+)['\"]")
 _JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
 _MACRO_PATHS_KEY = re.compile(r"^macro-paths\s*:\s*(.*?)\s*(?:#.*)?$")
 
@@ -171,7 +173,8 @@ def definitions(text):
     text = _JINJA_COMMENT.sub("", text)
     found = {("macro", m.group(1)) for m in _MACRO_DEFINITION.finditer(text)}
     for m in _MATERIALIZATION_DEFINITION.finditer(text):
-        found.add(("materialization", m.group(1), m.group(2) or m.group(3)))
+        adapter = _ADAPTER_ARGUMENT.search(m.group(2))
+        found.add(("materialization", m.group(1), adapter.group(1) if adapter else "default"))
     return found
 
 

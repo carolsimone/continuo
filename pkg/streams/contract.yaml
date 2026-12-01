@@ -786,7 +786,7 @@ vocabularies:
       - value: seed_load_macro_unused
         const: SeedLoadMacroUnused
         class: invalid
-        description: the task loads a seed on Trino, and dbt's run results show a seed loaded without execution-controller's seed load macro (the seed command ran dbt on another copy of the project), so dbt-trino's own load ran, which drops the table and creates it again; or dbt left no run results to tell.
+        description: the task loads a seed on Trino and execution-controller's seed load macro does not reach dbt. Before dbt, the image's DBT_PROJECT_DIR names a project outside its working directory, the only directory copied with the macro, and nothing is loaded; after it, dbt's run results show a seed loaded without the macro (the seed command ran dbt on another copy of the project), so dbt-trino's own load ran, which drops the table and creates it again, or dbt left no run results to tell.
       - value: unowned_dependents
         const: UnownedDependents
         class: invalid

@@ -21,7 +21,10 @@
       2. it creates a staging table beside the seed's
          (<table>__continuo_load) with CREATE OR REPLACE, so a connector that
          cannot replace a table fails here, before anything has changed, and
-         inserts the CSV's values into it as text;
+         inserts the CSV's values into it as text. The staging table's comment
+         marks it as continuo's; a table of that name without the mark is not
+         the leftover of an earlier load, so the load stops before it touches
+         it;
       3. it replaces the seed's table in one statement, one commit:
          CREATE OR REPLACE TABLE <seed> AS SELECT <each column cast to its
          type> FROM <staging>. A value that is not a value of its column's
@@ -29,6 +32,14 @@
       4. it drops the staging table.
     A load that fails leaves the staging table, which the next load replaces. -#}
 {% materialization seed, adapter='trino' %}
+
+  {#- dbt-trino's properties() takes the seed's config itself from 1.9 on; its
+      minor version follows dbt's. -#}
+  {%- if (dbt_version.split('.')[:2] | map('int') | list) < [1, 9] -%}
+    {%- do exceptions.raise_compiler_error(
+          "continuo seed load: continuo's seed load macro needs dbt and dbt-trino 1.9 or later, and this image runs dbt "
+          ~ dbt_version) -%}
+  {%- endif -%}
 
   {%- set identifier = model['alias'] -%}
   {%- set full_refresh_mode = (should_full_refresh()) -%}
@@ -124,12 +135,21 @@
 
   {%- set statements = [] -%}
 
+  {%- set mark = 'continuo seed load: staging table of ' ~ target.schema ~ '.' ~ target.identifier -%}
+  {%- if adapter.get_relation(database=staging.database, schema=staging.schema, identifier=staging.identifier) is not none
+        and continuo_trino_seed_load_table_comment(staging) != mark -%}
+    {%- do exceptions.raise_compiler_error(
+          "continuo seed load: " ~ staging.render() ~ " already exists and is not a staging table continuo created ("
+          ~ "its comment is not '" ~ mark ~ "'), so the load of " ~ target.render()
+          ~ " stops before it touches it; rename that table") -%}
+  {%- endif -%}
+
   {%- set create_staging -%}
     create or replace table {{ staging.render() }} (
       {%- for name in csv_columns -%}
         {{ adapter.quote_seed_column(name, quote_seed_column) }} varchar{% if not loop.last %}, {% endif %}
       {%- endfor -%}
-    )
+    ) comment '{{ mark | replace("'", "''") }}'
   {%- endset -%}
   {%- do continuo_trino_seed_load_run(create_staging) -%}
   {%- do statements.append(create_staging) -%}
@@ -170,7 +190,9 @@
 {% endmacro %}
 
 
-{#- Runs sql in the load's transaction, which the materialization commits. -#}
+{#- Runs sql as one statement of the load. dbt-trino runs every statement in
+    autocommit, so each one commits on its own: the seed's table changes only
+    in the one CREATE OR REPLACE TABLE ... AS SELECT. -#}
 {% macro continuo_trino_seed_load_run(sql) %}
   {%- call statement('continuo_seed_load') -%}
     {{ sql }}
@@ -194,6 +216,20 @@
     {%- do types.update({(row[0] | lower): (row[1] | lower)}) -%}
   {%- endfor -%}
   {{ return(types) }}
+{% endmacro %}
+
+
+{#- The comment of relation, a table, or '' when it has none. -#}
+{% macro continuo_trino_seed_load_table_comment(relation) %}
+  {%- set sql -%}
+    select comment
+    from system.metadata.table_comments
+    where catalog_name = '{{ relation.database | lower }}'
+      and schema_name = '{{ relation.schema | lower }}'
+      and table_name = '{{ relation.identifier | lower }}'
+  {%- endset -%}
+  {%- set rows = run_query(sql).rows -%}
+  {{ return((rows[0][0] if (rows | length) > 0 and rows[0][0] is not none else '') | string) }}
 {% endmacro %}
 
 

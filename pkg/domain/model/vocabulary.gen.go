@@ -920,7 +920,7 @@ const (
 	FailureReasonSeedLoadMacroConflict FailureReason = "seed_load_macro_conflict"
 	// FailureReasonSeedTableReplaceUnsupported — the task loads a seed on Trino and the catalog's connector cannot replace a table (CREATE OR REPLACE TABLE), which the seed load macro needs to load the seed without dropping its table; the load failed before it changed the table, and nothing falls back to dropping it.
 	FailureReasonSeedTableReplaceUnsupported FailureReason = "seed_table_replace_unsupported"
-	// FailureReasonSeedLoadMacroUnused — the task loads a seed on Trino, and dbt's run results show a seed loaded without execution-controller's seed load macro (the seed command ran dbt on another copy of the project), so dbt-trino's own load ran, which drops the table and creates it again; or dbt left no run results to tell.
+	// FailureReasonSeedLoadMacroUnused — the task loads a seed on Trino and execution-controller's seed load macro does not reach dbt. Before dbt, the image's DBT_PROJECT_DIR names a project outside its working directory, the only directory copied with the macro, and nothing is loaded; after it, dbt's run results show a seed loaded without the macro (the seed command ran dbt on another copy of the project), so dbt-trino's own load ran, which drops the table and creates it again, or dbt left no run results to tell.
 	FailureReasonSeedLoadMacroUnused FailureReason = "seed_load_macro_unused"
 	// FailureReasonUnownedDependents — the dependents check found an object reading the seed outside the views the run rebuilds and the objects an operator named, on a warehouse where dropping the seed destroys it; nothing was dropped.
 	FailureReasonUnownedDependents FailureReason = "unowned_dependents"

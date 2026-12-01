@@ -40,7 +40,7 @@ _Avoid_: tombstone, cancel flag, block list
 ### Loading a seed
 
 **Full refresh macro**:
-The dbt macro execution-controller adds, for one task, to a copy of a seed's project, so that dbt drops the seed's table when the task overrides the seed's full refresh setting.
+The dbt macro execution-controller adds, for one task, to a copy of a seed's project, so that dbt creates the seed's table again when the task overrides the seed's full refresh setting: on Postgres dbt drops the table, on Trino the seed load macro replaces it.
 _Avoid_: overlay, patch, hook
 
 **Seed load macro**:
