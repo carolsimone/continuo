@@ -812,6 +812,36 @@ func TestSeedLoadCommand_AMacroPathOutsideTheWorkdirIsRefused(t *testing.T) {
 	}
 }
 
+// dbt renders macro-paths as Jinja, so a templated path names a directory
+// prepare cannot know: continuo's macro written under the literal name would
+// not reach dbt, and on Trino dbt-trino's own load would drop the table.
+// prepare stops before dbt with seed_load_refused, with either macro.
+func TestSeedLoadCommand_ATemplatedMacroPathIsRefused(t *testing.T) {
+	project := map[string]string{
+		"dbt_project.yml":             "name: finance\nprofile: default\nmacro-paths: [\"{{ env_var('MACROS') }}\"]\n",
+		"seeds/seed_fx_rates_eur.csv": "id\n1\n",
+	}
+	for _, macros := range []seedLoadMacros{{seedLoad: true}, {fullRefreshRelation: "analytics.seed_fx_rates_eur"}} {
+		code, msg, _ := seedLoadRun(t, project, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "", macros)
+		assert.Equal(t, 3, code, msg)
+		assert.Equal(t, "seed_load_refused: macro-paths names {{ env_var('MACROS') }}, which dbt renders as Jinja, so continuo "+
+			"cannot tell which directory dbt reads its macros from; write the project's macro-paths as plain paths", msg)
+	}
+}
+
+// A project directory without a dbt_project.yml gives prepare no macro paths
+// to write to, a condition no retry clears, so prepare stops before dbt with
+// seed_load_refused rather than failing with a traceback.
+func TestSeedLoadCommand_AProjectDirectoryWithoutDbtProjectYmlIsRefused(t *testing.T) {
+	project := map[string]string{"seeds/seed_fx_rates_eur.csv": "id\n1\n"}
+	for _, macros := range []seedLoadMacros{{seedLoad: true}, {fullRefreshRelation: "analytics.seed_fx_rates_eur"}} {
+		code, msg, _ := seedLoadRun(t, project, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "", macros)
+		assert.Equal(t, 3, code, msg)
+		assert.True(t, strings.HasPrefix(msg, "seed_load_refused: dbt_project.yml in "), msg)
+		assert.Contains(t, msg, "so continuo cannot tell where the project keeps its macros")
+	}
+}
+
 // A project in a subdirectory of the image's working directory (a relative
 // --project-dir) may keep its macros beside it: a macro path that leaves the
 // project directory but stays inside the working directory is in the copy, so

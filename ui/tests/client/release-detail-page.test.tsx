@@ -618,7 +618,7 @@ describe('ReleaseDetailPage — seed reload notices', () => {
     mockRelease({ ...promotedRelease, notices: [{ ...designNotice, engine_family: 'late_binding', prediction: 'reloads' }] });
     const { container } = renderPage('/releases/rel-a1b2c3d-201');
     await screen.findByText(/Seed reload: /);
-    expect(strips(container)[0]).toContain("They keep working while the seed's columns stay the same, since the load replaces the table in one commit; a change of its columns can break them.");
+    expect(strips(container)[0]).toContain("They keep working while the seed's columns and their types stay the same, since the load replaces the table in one commit; a change of its columns or their types can break them.");
   });
 
   it('says a release skipped validation', async () => {

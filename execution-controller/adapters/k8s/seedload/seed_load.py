@@ -14,9 +14,12 @@ a seed with one or both of these macros:
 Its steps:
 
   prepare  reads macro-paths from dbt_project.yml, stops (seed_load_refused)
-           when one of them leaves the copy (CONTINUO_SEED_LOAD_COPY, the
-           copied image working directory; the project directory when it is
-           unset), which holds nothing beyond, stops when the project
+           when dbt_project.yml cannot be read, when one of them is Jinja
+           (dbt renders it, so the directory dbt reads is not the one
+           written), or when one of them leaves the copy
+           (CONTINUO_SEED_LOAD_COPY, the copied image working directory; the
+           project directory when it is unset), which holds nothing beyond,
+           stops when the project
            already defines what one of the macros defines (a macro of the same
            name, or a materialization of the same name for the same adapter),
            writes each macro into the first macro path under a file name the
@@ -173,7 +176,10 @@ def macro_paths(project_file):
         logger.warning("PyYAML is not importable, so macro-paths is read without it")
         declared = declared_macro_paths_without_yaml(text)
     else:
-        loaded = yaml.safe_load(text)
+        try:
+            loaded = yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise ValueError("it is not valid YAML: " + str(e).replace("\n", " ")) from e
         declared = loaded.get("macro-paths") if isinstance(loaded, dict) else None
     if isinstance(declared, str):
         declared = [declared]
@@ -241,7 +247,16 @@ def added_macros():
 
 
 def prepare():
-    paths = macro_paths("dbt_project.yml")
+    try:
+        paths = macro_paths("dbt_project.yml")
+    except (OSError, ValueError) as e:
+        refuse(SEED_LOAD_REFUSED, "dbt_project.yml in " + os.getcwd() + " cannot be read (" + str(e) + "), so continuo"
+               + " cannot tell where the project keeps its macros; run the seed command on the dbt project in the image's"
+               + " working directory")
+    templated = [p for p in paths if "{{" in p or "{%" in p]
+    if templated:
+        refuse(SEED_LOAD_REFUSED, "macro-paths names " + ", ".join(templated) + ", which dbt renders as Jinja, so continuo"
+               + " cannot tell which directory dbt reads its macros from; write the project's macro-paths as plain paths")
     copy = os.path.realpath(os.environ.get("CONTINUO_SEED_LOAD_COPY") or ".")
     outside = [p for p in paths if os.path.commonpath([copy, os.path.realpath(p)]) != copy]
     if outside:
