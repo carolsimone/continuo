@@ -210,7 +210,7 @@ def test_a_normal_load_whose_values_no_longer_fit_fails_and_keeps_the_table(proj
     stopped, code, msg = _load(project, csv=_csv([("abc", "usd", "1.20"), (2, "gbp", "0.80")]))
 
     assert stopped == "load" and code not in (0, REFUSED_EXIT), (stopped, code, msg)
-    assert "Cannot cast 'abc'" in msg, "the value does not fit the integer column the table keeps"
+    assert "INVALID_CAST_ARGUMENT" in msg and "abc" in msg, "the value does not fit the integer column the table keeps"
     assert _snapshots(project) == before
     assert _rows(project, "fx_rates_view") == [(1, "usd"), (2, "gbp")], "the old rows stay"
     assert _rows(project, "outside_view") == [(1, "usd"), (2, "gbp")]
