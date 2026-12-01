@@ -28,11 +28,19 @@ export function grpcToHttpStatus(code: number | undefined): number {
   }
 }
 
+// grpcDetails is the text of a failed backend call: the component's own
+// message, which grpc-js keeps in details while its message prefixes it with
+// the status code and name ("3 INVALID_ARGUMENT: ..."). An error raised before
+// the call reached the component has no details and keeps its own message.
+export function grpcDetails(err: any): string {
+  return (typeof err?.details === 'string' && err.details) || err?.message || '';
+}
+
 // sendGrpcError answers a failed backend call: a maintenance refusal becomes
 // 503 maintenance, ABORTED a 503 with a Retry-After, and anything else keeps
-// its mapped status, with message as its error (the error's own message
+// its mapped status, with message as its error (the component's own text
 // unless the caller names another).
-export function sendGrpcError(res: Response, err: any, message: string | undefined = err?.message): void {
+export function sendGrpcError(res: Response, err: any, message: string = grpcDetails(err)): void {
   if (isMaintenanceRefusal(err)) {
     sendMaintenance(res);
     return;

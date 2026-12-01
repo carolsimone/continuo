@@ -2,7 +2,7 @@ import { Router } from 'express';
 import * as grpc from '@grpc/grpc-js';
 import { GrpcClient, userMetadata } from '../clients/grpc-client';
 import { GrpcGraphClient } from '../clients/grpc-graph-client';
-import { grpcToHttpStatus, sendGrpcError } from './grpc-status';
+import { sendGrpcError } from './grpc-status';
 import { requireRequestId } from './request-id';
 import { parseLimit, parseOffset } from './paging';
 import { operationFromWire } from '../shared/operation';
@@ -72,7 +72,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
       dormant_only: req.query.dormant === '1',
     };
     runClient.listNodes(q, (err: any, response: any) => {
-      if (err) return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+      if (err) return sendGrpcError(res, err);
       res.json({
         total_count: Number(response.total_count ?? 0),
         nodes: (response.nodes || []).map((r: any) => ({
@@ -101,7 +101,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
   router.get('/names', (req, res) => {
     const project = typeof req.query.project === 'string' ? req.query.project : '';
     runClient.listNodeNames({ project_name: project }, (err: any, response: any) => {
-      if (err) return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+      if (err) return sendGrpcError(res, err);
       res.json({ names: response.table_names || [] });
     });
   });
@@ -112,7 +112,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
   // independent of the paginated node list.
   router.get('/projects', (_req, res) => {
     runClient.listNodeProjects({}, (err: any, response: any) => {
-      if (err) return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+      if (err) return sendGrpcError(res, err);
       res.json({ projects: response.project_names || [] });
     });
   });
@@ -130,7 +130,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
         operation,
       },
       (err: any, response: any) => {
-        if (err) return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+        if (err) return sendGrpcError(res, err);
         const tasks = (response.tasks || []).map((r: any) => ({
           run_id:           r.run_id,
           schedule_name:    r.schedule_name,
@@ -221,7 +221,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
         include_inactive: true,
       },
       (err: any, response: any) => {
-        if (err) return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+        if (err) return sendGrpcError(res, err);
         const meta = {
           node_type:        response.node_type || '',
           test_count:       Number(response.test_count ?? 0),
@@ -258,10 +258,10 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
     const uniqueId = `${req.params.schema}.${req.params.table}`.toLowerCase();
     graphClient.getNodeDataContract({ unique_id: uniqueId, include_document: true }, (err: any, current: any) => {
       if (err && err.code !== grpc.status.NOT_FOUND) {
-        return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+        return sendGrpcError(res, err);
       }
       graphClient.listNodeDataContractVersions({ unique_id: uniqueId, limit: 0 }, (lerr: any, listed: any) => {
-        if (lerr) return res.status(grpcToHttpStatus(lerr.code)).json({ error: lerr.message });
+        if (lerr) return sendGrpcError(res, lerr);
         const contract = err || !current?.contract
           ? null
           : { ...contractVersionDto(current.contract), document_yaml: current.contract.document_yaml ?? '' };
@@ -287,7 +287,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
         to_version:   to,
       },
       (err: any, response: any) => {
-        if (err) return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+        if (err) return sendGrpcError(res, err);
         res.json({
           changes: (response?.changes || []).map((c: any) => ({
             path:        c.path,

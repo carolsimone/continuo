@@ -2,7 +2,7 @@ import { Router } from 'express';
 import * as grpc from '@grpc/grpc-js';
 import { GrpcClient, userMetadata } from '../clients/grpc-client';
 import { executionOrderEdges } from './graph-edges';
-import { grpcToHttpStatus, sendGrpcError } from './grpc-status';
+import { sendGrpcError } from './grpc-status';
 import { parseLimit, parseOffset } from './paging';
 import { requireRequestId } from './request-id';
 import { toISO } from './timestamp';
@@ -172,7 +172,7 @@ export function createRunsRouter(client: GrpcClient) {
       },
       (err: any, response: any) => {
         if (err) {
-          return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+          return sendGrpcError(res, err);
         }
         const tasks = (response.tasks || []).map((t: any) => ({
           task_id: t.task_id,
@@ -211,7 +211,7 @@ export function createRunsRouter(client: GrpcClient) {
       },
       (err: any, response: any) => {
         if (err) {
-          return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+          return sendGrpcError(res, err);
         }
         const attempts = (response.attempts || []).map((a: any) => ({
           task_id: a.task_id,
@@ -239,7 +239,7 @@ export function createRunsRouter(client: GrpcClient) {
   // release, with task statuses.
   router.get('/:id/graph', (req, res) => {
     client.getRunGraph({ run_id: req.params.id }, (err: any, resp: any) => {
-      if (err) return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+      if (err) return sendGrpcError(res, err);
       const nodes = (resp.nodes || []).map((n: any) => ({
         node_id: `${n.project_name}.${n.schema_name}.${n.table_name}`,
         node_type: n.node_type,
@@ -262,7 +262,7 @@ export function createRunsRouter(client: GrpcClient) {
 
   router.get('/:id', (req, res) => {
     client.getRun({ run_id: req.params.id }, (err: any, response: any) => {
-      if (err) return res.status(grpcToHttpStatus(err.code)).json({ error: err.message });
+      if (err) return sendGrpcError(res, err);
       if (!response?.run) return res.status(404).json({ error: 'not found' });
       res.json(toRun(response.run));
     });

@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import * as grpc from '@grpc/grpc-js';
 import { GrpcClient, userMetadata } from '../clients/grpc-client';
 import { executionOrderEdges } from './graph-edges';
-import { sendGrpcError } from './grpc-status';
+import { grpcDetails, sendGrpcError } from './grpc-status';
 import { parseOperation } from './operation';
 import { parseLimit, parseOffset } from './paging';
 import { requireRequestId } from './request-id';
@@ -50,15 +50,6 @@ function toScheduleSummary(s: any) {
 
 function toISOList(times: any): string[] {
   return (times || []).map(toISO).filter((t: string | null): t is string => t !== null);
-}
-
-// grpcDetails is the text of a failed RunService call that every route here
-// answers with: run-controller's own message (the parser's, for a refused cron), which
-// grpc-js keeps in details while its message prefixes it with the status
-// code and name. An error raised before the call reached run-controller has no
-// details and keeps its own message.
-function grpcDetails(err: any): string {
-  return (typeof err?.details === 'string' && err.details) || err?.message || '';
 }
 
 // queryString reads a query parameter sent once; an absent or repeated one is
@@ -118,7 +109,7 @@ export function createSchedulesRouter(client: GrpcClient) {
   // GET /api/schedules — every schedule with its cron, its models and its last run
   router.get('/', (_req, res) => {
     client.listSchedules({}, (err: any, response: any) => {
-      if (err) return sendGrpcError(res, err, grpcDetails(err));
+      if (err) return sendGrpcError(res, err);
       res.json({ schedules: (response.schedules || []).map(toScheduleSummary) });
     });
   });
@@ -128,7 +119,7 @@ export function createSchedulesRouter(client: GrpcClient) {
   router.get('/cron-preview', (req, res) => {
     const request = { cron: queryString(req.query.cron), timezone: queryString(req.query.timezone) };
     client.previewSchedule(request, (err: any, response: any) => {
-      if (err) return sendGrpcError(res, err, grpcDetails(err));
+      if (err) return sendGrpcError(res, err);
       res.json({ cron_words: response.cron_words ?? '', next_fire_times: toISOList(response.next_fire_times) });
     });
   });
@@ -140,7 +131,7 @@ export function createSchedulesRouter(client: GrpcClient) {
   // never ran; an answer without those fields reads as no dormant node.
   router.get('/:name/graph', (req, res) => {
     client.getScheduleGraph({ schedule_name: req.params.name }, (err: any, graphResp: any) => {
-      if (err) return sendGrpcError(res, err, grpcDetails(err));
+      if (err) return sendGrpcError(res, err);
       const nodes = (graphResp.nodes || []).map((n: any) => ({
         node_id: `${n.project_name}.${n.schema_name}.${n.table_name}`,
         node_type: n.node_type,
@@ -165,7 +156,7 @@ export function createSchedulesRouter(client: GrpcClient) {
       page_offset: parseOffset(req.query.offset),
     };
     client.listRuns(request, (err: any, resp: any) => {
-      if (err) return sendGrpcError(res, err, grpcDetails(err));
+      if (err) return sendGrpcError(res, err);
       const runs = (resp.runs || []).map((r: any) => ({
         run_id: r.run_id,
         schedule_name: r.schedule_name,
@@ -192,7 +183,7 @@ export function createSchedulesRouter(client: GrpcClient) {
       { request_id: requestId, schedule_name: req.params.name, operation },
       userMetadata(req),
       (err: any, response: any) => {
-        if (err) return sendGrpcError(res, err, grpcDetails(err));
+        if (err) return sendGrpcError(res, err);
         res.json({ run_id: response.run_id });
       }
     );
@@ -212,7 +203,7 @@ export function createSchedulesRouter(client: GrpcClient) {
       userMetadata(req),
       (err: any, response: any) => {
         if (err?.code === grpc.status.ABORTED) return sendStaleVersion(res, req.params.name, err);
-        if (err) return sendGrpcError(res, err, grpcDetails(err));
+        if (err) return sendGrpcError(res, err);
         res.json({
           schedule: response.schedule ? toSchedule(response.schedule) : null,
           next_fire_times: toISOList(response.next_fire_times),
@@ -226,7 +217,7 @@ export function createSchedulesRouter(client: GrpcClient) {
   // succeeds.
   router.delete('/:name/cron', (req, res) => {
     client.deleteSchedule({ schedule_name: req.params.name }, userMetadata(req), (err: any) => {
-      if (err) return sendGrpcError(res, err, grpcDetails(err));
+      if (err) return sendGrpcError(res, err);
       res.status(204).end();
     });
   });

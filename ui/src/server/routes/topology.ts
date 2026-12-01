@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { GrpcClient } from '../clients/grpc-client';
+import { sendGrpcError } from './grpc-status';
 import { toISO } from './timestamp';
 
 export function createTopologyRouter(client: Pick<GrpcClient, 'listScheduleTopologies'>) {
@@ -11,7 +12,7 @@ export function createTopologyRouter(client: Pick<GrpcClient, 'listScheduleTopol
   // counts none.
   router.get('/schedules', (_req, res) => {
     client.listScheduleTopologies({}, (err: any, resp: any) => {
-      if (err) return res.status(500).json({ error: err.message });
+      if (err) return sendGrpcError(res, err);
       const schedules = (resp.schedules || []).map((s: any) => ({
         schedule_name: s.schedule_name,
         node_count: Number(s.node_count ?? 0),
