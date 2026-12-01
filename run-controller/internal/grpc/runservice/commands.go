@@ -140,6 +140,12 @@ func (s *Server) PreviewSingleNodeRun(ctx context.Context, req *runv1.PreviewSin
 		ReleaseId: sel.Stamp.ReleaseID, PromotionSeq: sel.Stamp.PromotionSeq, Operation: operationName(in.Operation),
 	}
 	if err != nil {
+		// A caller that went away (a dialog closed while its plan loads) or ran
+		// out of time ends the preview with its context's code, logged as no
+		// failure of run-controller.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, status.FromContextError(ctxErr).Err()
+		}
 		st := status.Convert(s.commandError("PreviewSingleNodeRun", err, "target", in.Target))
 		if st.Code() == codes.Internal {
 			return nil, st.Err()

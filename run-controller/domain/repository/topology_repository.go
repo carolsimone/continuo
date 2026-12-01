@@ -54,11 +54,14 @@ type TopologyRepository interface {
 	Graph(ctx context.Context, tenantID, releaseID string, keys []topology.NodeKey) (topology.Graph, error)
 
 	// ViewClosure returns the seeds, every node reached from them through nodes
-	// whose materialization is view, materialized_view or ephemeral, every node
-	// right below those (where a seed's load stops rebuilding, so the node
-	// refreshes on its own schedule), and the edges among them. A seed the
-	// release does not hold is left out.
+	// whose materialization is view, materialized_view or ephemeral, and the
+	// edges among them. A seed the release does not hold is left out.
 	ViewClosure(ctx context.Context, tenantID, releaseID string, seeds []topology.NodeKey) (topology.Graph, error)
+
+	// NodesBelow returns the keys of the release's nodes that read one of keys
+	// directly, each once and sorted. A key the release does not hold reads
+	// as one no node reads.
+	NodesBelow(ctx context.Context, tenantID, releaseID string, keys []topology.NodeKey) ([]topology.NodeKey, error)
 
 	// IsBootstrapRelease reports whether the release was promoted without
 	// validation; an unknown release is not.

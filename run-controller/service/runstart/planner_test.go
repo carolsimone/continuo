@@ -68,8 +68,7 @@ func (g *graphTopology) ScheduleGraph(_ context.Context, tenant, releaseID, sche
 }
 
 // ViewClosure walks down from seeds through the nodes materialized as a view,
-// a materialized view or ephemeral, and keeps the node right below each of
-// them where the walk stops, as the Postgres repository does.
+// a materialized view or ephemeral, as the Postgres repository does.
 func (g *graphTopology) ViewClosure(_ context.Context, _, releaseID string, seeds []topology.NodeKey) (topology.Graph, error) {
 	rg := g.of(releaseID)
 	seen := map[topology.NodeKey]bool{}
@@ -86,13 +85,27 @@ func (g *graphTopology) ViewClosure(_ context.Context, _, releaseID string, seed
 		for _, d := range rg.Downstreams(k) {
 			if n, _ := rg.Node(d); slices.Contains([]string{"view", "materialized_view", "ephemeral"}, n.Materialized) {
 				queue = append(queue, d)
-			} else if !seen[d] {
-				seen[d] = true
-				keys = append(keys, d)
 			}
 		}
 	}
 	return rg.Restrict(keys), nil
+}
+
+// NodesBelow answers the release's direct downstreams of keys, sorted, and
+// records the read.
+func (g *graphTopology) NodesBelow(_ context.Context, tenant, releaseID string, keys []topology.NodeKey) ([]topology.NodeKey, error) {
+	g.calls = append(g.calls, "below "+tenant+" "+releaseID)
+	rg := g.of(releaseID)
+	var out []topology.NodeKey
+	for _, k := range keys {
+		for _, d := range rg.Downstreams(k) {
+			if !slices.Contains(out, d) {
+				out = append(out, d)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 func (g *graphTopology) IsBootstrapRelease(_ context.Context, _, releaseID string) (bool, error) {
@@ -1013,6 +1026,26 @@ func TestPlanner_SingleNodeFullRefreshOfAFalseSeedOverridesTheSettingOnPostgres(
 	assert.Empty(t, taskOf(sel.Plan, seed).Refusal)
 	assert.False(t, taskOf(sel.Plan, seed).OverridesFullRefreshSetting)
 	assert.Equal(t, []topology.NodeKey{seed}, sel.Plan.Ready)
+}
+
+// Only a single-node run reads the nodes right below the views of its seeds,
+// which only its preview names: a promote-seed run and a scheduled run that
+// load a seed read no more than the seed, the views below it and the
+// selection, and name no node that refreshes on its own schedule.
+func TestPlanner_OnlyASingleNodeRunReadsTheNodesBelowTheViewsOfItsSeeds(t *testing.T) {
+	ctx := context.Background()
+	u, topo := fxUoW(nil)
+	sel, err := fxPlanner.Seeds(ctx, u, tenant, livePointer, []topology.NodeKey{seed})
+	require.NoError(t, err)
+	assert.Empty(t, sel.RefreshOnSchedule())
+	assert.NotContains(t, topo.calls, "below "+tenant+" rel-7")
+
+	u, topo = fxUoW(nil)
+	sel, err = fxPlanner.SingleNode(ctx, u, tenant, run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "seed_fx_rates_eur"},
+		model.OperationFullRefresh, nil, nil)
+	require.NoError(t, err)
+	assert.NotEmpty(t, sel.RefreshOnSchedule())
+	assert.Contains(t, topo.calls, "below "+tenant+" rel-7")
 }
 
 // A dbt test below a seed builds no relation, so a seed's full refresh never

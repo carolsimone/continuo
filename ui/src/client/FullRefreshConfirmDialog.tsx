@@ -112,6 +112,9 @@ export default function FullRefreshConfirmDialog({ fqn, project, schema, table, 
         )}
         <div className="dialog-actions">
           <button type="button" className="btn btn--secondary" onClick={onClose} autoFocus>Cancel</button>
+          {/* Confirming stays possible after a refusal: the plan is read when the
+              dialog opens and can be stale (a source run that has just ended),
+              and the start answers with its own refusal if it still holds. */}
           <button type="button" className="btn btn--danger" onClick={() => onConfirm(listed.filter(name => ticked.has(name)))}>Full refresh</button>
         </div>
       </div>

@@ -14,18 +14,6 @@ const (
 	ephemeral        = "ephemeral"
 )
 
-// WalksThrough reports whether the walk below a seed whose load drops its
-// table passes through a node materialized as materialized: a view or a
-// materialized view, which the run rebuilds, or an ephemeral node, which
-// builds nothing. The walk stops at a node of any other materialization.
-func WalksThrough(materialized string) bool {
-	switch materialized {
-	case view, materializedView, ephemeral:
-		return true
-	}
-	return false
-}
-
 // Request is one load of a seed to plan.
 type Request struct {
 	Seed   Node

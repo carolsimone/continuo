@@ -72,7 +72,7 @@ func (p Planner) Rebase(ctx context.Context, u uow.UnitOfWork, source *run.Run, 
 	if err != nil {
 		return sel, pv, err
 	}
-	sel, err = p.withSeedReloads(ctx, u, tenantID, source.Operation(), triggerOf(source.Operation()), nil, sel)
+	sel, err = p.withSeedReloads(ctx, u, tenantID, sel, seedLoads{op: source.Operation()})
 	if err != nil {
 		return sel, pv, err
 	}

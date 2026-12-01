@@ -219,6 +219,9 @@ func (f *LiveReleaseOnly) Graph(context.Context, string, string, []topology.Node
 func (f *LiveReleaseOnly) ViewClosure(context.Context, string, string, []topology.NodeKey) (topology.Graph, error) {
 	return topology.Graph{}, ErrNotFaked
 }
+func (f *LiveReleaseOnly) NodesBelow(context.Context, string, string, []topology.NodeKey) ([]topology.NodeKey, error) {
+	return nil, ErrNotFaked
+}
 func (f *LiveReleaseOnly) IsBootstrapRelease(context.Context, string, string) (bool, error) {
 	return false, ErrNotFaked
 }

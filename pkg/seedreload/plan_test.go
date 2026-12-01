@@ -313,13 +313,3 @@ func TestPlanSeed_WhatEachEngineDoesWithAnOperatorsFullRefreshOfAFalseSeed(t *te
 	}
 }
 
-// The walk below a dropped seed table passes through the views, the
-// materialized views and the ephemeral nodes, and stops at every other node.
-func TestWalksThrough_ViewsMaterializedViewsAndEphemeralNodes(t *testing.T) {
-	for _, m := range []string{"view", "materialized_view", "ephemeral"} {
-		assert.True(t, seedreload.WalksThrough(m), m)
-	}
-	for _, m := range []string{"table", "incremental", "seed", "snapshot", "test", ""} {
-		assert.False(t, seedreload.WalksThrough(m), m)
-	}
-}

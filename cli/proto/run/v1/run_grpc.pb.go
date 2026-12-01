@@ -172,6 +172,8 @@ type RunServiceClient interface {
 	//	                      empty or unknown metadata_source, "release_of_run"
 	//	                      without a UUID source_run_id, "latest" with a
 	//	                      non-empty source_run_id, or an unknown operation.
+	//	CANCELLED,
+	//	DEADLINE_EXCEEDED   - the caller went away or ran out of time.
 	//
 	// A refusal of the run itself (each NOT_FOUND, INVALID_ARGUMENT and
 	// FAILED_PRECONDITION that StartSingleNodeRun lists for a request it plans)
@@ -771,6 +773,8 @@ type RunServiceServer interface {
 	//	                      empty or unknown metadata_source, "release_of_run"
 	//	                      without a UUID source_run_id, "latest" with a
 	//	                      non-empty source_run_id, or an unknown operation.
+	//	CANCELLED,
+	//	DEADLINE_EXCEEDED   - the caller went away or ran out of time.
 	//
 	// A refusal of the run itself (each NOT_FOUND, INVALID_ARGUMENT and
 	// FAILED_PRECONDITION that StartSingleNodeRun lists for a request it plans)

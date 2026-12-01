@@ -215,3 +215,21 @@ func TestPreviewSingleNodeRun_ErrorsThatAreNoRefusal(t *testing.T) {
 	})
 	assert.Equal(t, codes.Internal, status.Code(err), "a request without a tenant")
 }
+
+// A preview whose caller went away, or ran out of time, while it read ends
+// with its context's code, not as a failure of run-controller.
+func TestPreviewSingleNodeRun_ACallerThatWentAwayIsNoInternalError(t *testing.T) {
+	req := &runv1.PreviewSingleNodeRunRequest{ProjectName: "p", SchemaName: "s", TableName: "t", MetadataSource: "latest"}
+
+	cancelled, cancel := context.WithCancel(ctxOf(tenantA))
+	cancel()
+	srv := newPreviewServer(&fakeSingleNodePreviews{err: fmt.Errorf("read the live release: %w", context.Canceled)}, nil)
+	_, err := srv.PreviewSingleNodeRun(cancelled, req)
+	assert.Equal(t, codes.Canceled, status.Code(err))
+
+	expired, stop := context.WithTimeout(ctxOf(tenantA), 0)
+	defer stop()
+	srv = newPreviewServer(&fakeSingleNodePreviews{err: fmt.Errorf("lock the topology: %w", context.DeadlineExceeded)}, nil)
+	_, err = srv.PreviewSingleNodeRun(expired, req)
+	assert.Equal(t, codes.DeadlineExceeded, status.Code(err))
+}

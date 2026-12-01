@@ -392,10 +392,9 @@ func (r *TopologyRepository) Graph(ctx context.Context, tenantID, releaseID stri
 	return graphOf(rows, edges), nil
 }
 
-// ViewClosure reads the seeds, every node reachable from them through nodes
-// whose materialization is view, materialized_view or ephemeral, and every
-// node right below those, with one recursive query, then the edges into those
-// nodes.
+// ViewClosure reads the seeds and every node reachable from them through nodes
+// whose materialization is view, materialized_view or ephemeral, with one
+// recursive query, then the edges into those nodes.
 func (r *TopologyRepository) ViewClosure(ctx context.Context, tenantID, releaseID string, seeds []topology.NodeKey) (topology.Graph, error) {
 	if len(seeds) == 0 {
 		return topology.Graph{}, nil
@@ -413,15 +412,10 @@ func (r *TopologyRepository) ViewClosure(ctx context.Context, tenantID, releaseI
 		    FROM closure c
 		    JOIN topology_edges e ON e.tenant_id = $1 AND e.release_id = $2 AND e.upstream_key = c.node_key
 		    JOIN topology_nodes n ON n.tenant_id = $1 AND n.release_id = $2 AND n.node_key = e.downstream_key
-		    WHERE n.materialized IN ('view', 'materialized_view', 'ephemeral')),
-		below(node_key) AS (
-		    SELECT e.downstream_key
-		    FROM closure c
-		    JOIN topology_edges e ON e.tenant_id = $1 AND e.release_id = $2 AND e.upstream_key = c.node_key)
+		    WHERE n.materialized IN ('view', 'materialized_view', 'ephemeral'))
 		SELECT `+topologyNodeColumns+`
 		FROM topology_nodes
-		WHERE tenant_id = $1 AND release_id = $2
-		  AND node_key IN (SELECT node_key FROM closure UNION SELECT node_key FROM below)`,
+		WHERE tenant_id = $1 AND release_id = $2 AND node_key IN (SELECT node_key FROM closure)`,
 		tenantID, releaseID, pq.Array(wanted)); err != nil {
 		return topology.Graph{}, fmt.Errorf("read the view closure of %d seeds in release %s: %w", len(wanted), releaseID, err)
 	}
@@ -433,6 +427,32 @@ func (r *TopologyRepository) ViewClosure(ctx context.Context, tenantID, releaseI
 		return topology.Graph{}, err
 	}
 	return graphOf(rows, edges), nil
+}
+
+// NodesBelow reads the keys of the release's nodes downstream of an edge
+// from one of keys, each once and sorted.
+func (r *TopologyRepository) NodesBelow(ctx context.Context, tenantID, releaseID string, keys []topology.NodeKey) ([]topology.NodeKey, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	wanted := make([]string, 0, len(keys))
+	for _, k := range keys {
+		wanted = append(wanted, string(k))
+	}
+	var below []string
+	if err := sqlx.SelectContext(ctx, r.conn(), &below, `
+		SELECT DISTINCT e.downstream_key
+		FROM unnest($3::text[]) AS u(node_key)
+		JOIN topology_edges e ON e.tenant_id = $1 AND e.release_id = $2 AND e.upstream_key = u.node_key
+		ORDER BY e.downstream_key`,
+		tenantID, releaseID, pq.Array(wanted)); err != nil {
+		return nil, fmt.Errorf("read the nodes below %d nodes of release %s: %w", len(wanted), releaseID, err)
+	}
+	out := make([]topology.NodeKey, 0, len(below))
+	for _, k := range below {
+		out = append(out, topology.NodeKey(k))
+	}
+	return out, nil
 }
 
 // IsBootstrapRelease reads the release's bootstrap flag.
