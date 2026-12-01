@@ -271,6 +271,36 @@ func TestViewClosure_FollowsViewsAndEphemeralsFromTheSeeds(t *testing.T) {
 // dormant table below the seed and never reaches the dormant view below that
 // table. TestScheduleGraph_NeverHoldsADormantUpstream pins the other side: the
 // schedule's own graph holds no dormant node.
+// NodesBelow returns the keys of the release's nodes that read one of the
+// keys given directly, each once and sorted, and nothing for a key the
+// release does not hold or for no key.
+func TestNodesBelow_ReturnsTheNodesThatReadTheKeysDirectly(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	tenant := newTopoTenant(t, db)
+	// s seed; v1 view(s); t table(s, v1); v2 view(t)
+	specs := []topology.NodeSpec{
+		graphSpec("s", "dbt-seed", "seed"),
+		graphSpec("v1", "dbt-model", "daily", "s"),
+		graphSpec("t", "dbt-model", "daily", "s", "v1"),
+		graphSpec("v2", "dbt-model", "daily", "t"),
+	}
+	_, err := saveTopoRelease(t, db, topoRelease(t, tenant, "rel-below", 1, "abc", specs...))
+	require.NoError(t, err)
+	repo := postgres.NewTopologyRepository(db, nil)
+
+	below, err := repo.NodesBelow(ctx, tenant, "rel-below", []topology.NodeKey{"stg.s", "stg.v1"})
+	require.NoError(t, err)
+	assert.Equal(t, []topology.NodeKey{"stg.t", "stg.v1"}, below)
+
+	none, err := repo.NodesBelow(ctx, tenant, "rel-below", nil)
+	require.NoError(t, err)
+	assert.Empty(t, none)
+	ghost, err := repo.NodesBelow(ctx, tenant, "rel-below", []topology.NodeKey{"stg.ghost", "stg.v2"})
+	require.NoError(t, err)
+	assert.Empty(t, ghost)
+}
+
 func TestViewClosure_ReachesADormantViewBelowASeed(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)

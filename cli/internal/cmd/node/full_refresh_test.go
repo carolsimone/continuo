@@ -74,6 +74,7 @@ func TestFullRefresh_LongExplainsTheSeedRulesAndTheAcknowledgeFlag(t *testing.T)
 
 	for _, want := range []string{
 		"rebuilds the continuo views that read it, in the same run",
+		`Run "node full-refresh-preview" with the same arguments first`,
 		"--acknowledge",
 		"A seed set to +full_refresh: false is fully refreshed too: the request overrides the setting for this run",
 		"seed_full_refresh_macro_conflict",

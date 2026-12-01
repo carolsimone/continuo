@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
@@ -34,11 +36,34 @@ var ErrSourceHasNoRelease = errors.New("runstart: the source run names no releas
 var ErrNoWarehouseFamily = errors.New("runstart: the planner has no warehouse family")
 
 // Selection is what a new run starts with: the release it runs on, the slice
-// of that release its tasks were chosen from, and the plan chosen.
+// of that release its tasks were chosen from, the plan chosen and the plan of
+// each seed load the plan applied, in seed-key order.
 type Selection struct {
-	Stamp run.ReleaseStamp
-	Graph topology.Graph
-	Plan  runplan.Plan
+	Stamp       run.ReleaseStamp
+	Graph       topology.Graph
+	Plan        runplan.Plan
+	SeedReloads []runplan.SeedReload
+}
+
+// RefreshOnSchedule returns the nodes below the seeds whose loads drop their
+// tables that no task of the plan rebuilds or runs, so each refreshes on its
+// own schedule: one entry per node, sorted by key.
+func (s Selection) RefreshOnSchedule() []seedreload.Boundary {
+	planned := make(map[string]bool, len(s.Plan.Tasks))
+	for _, t := range s.Plan.Tasks {
+		planned[string(t.Key)] = true
+	}
+	var out []seedreload.Boundary
+	for _, r := range s.SeedReloads {
+		for _, b := range r.Plan.RefreshOnSchedule {
+			if !planned[b.Key] {
+				planned[b.Key] = true
+				out = append(out, b)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b seedreload.Boundary) int { return strings.Compare(a.Key, b.Key) })
+	return out
 }
 
 // Planner chooses and starts runs. A selection reads the releases of the
@@ -89,7 +114,7 @@ func (p Planner) Schedule(ctx context.Context, u uow.UnitOfWork, tenantID, sched
 	if err != nil {
 		return sel, err
 	}
-	return p.withSeedReloads(ctx, u, tenantID, op, triggerOf(op), nil, sel)
+	return p.withSeedReloads(ctx, u, tenantID, sel, seedLoads{op: op})
 }
 
 // Rerun selects a rerun of source on source's own release, of source's
@@ -108,7 +133,7 @@ func (p Planner) Rerun(ctx context.Context, u uow.UnitOfWork, source *run.Run) (
 	if err != nil {
 		return sel, err
 	}
-	return p.withSeedReloads(ctx, u, source.TenantID(), source.Operation(), triggerOf(source.Operation()), nil, sel)
+	return p.withSeedReloads(ctx, u, source.TenantID(), sel, seedLoads{op: source.Operation()})
 }
 
 // SingleNode selects a run of tenantID's node target names, with operation
@@ -153,7 +178,7 @@ func (p Planner) SingleNode(ctx context.Context, u uow.UnitOfWork, tenantID stri
 	if err != nil {
 		return sel, err
 	}
-	sel, err = p.withSeedReloads(ctx, u, tenantID, op, triggerOf(op), acknowledged, sel)
+	sel, err = p.withSeedReloads(ctx, u, tenantID, sel, seedLoads{op: op, acknowledged: acknowledged, nameRefreshOnSchedule: true})
 	if err != nil {
 		return sel, err
 	}
@@ -186,7 +211,7 @@ func (p Planner) Seeds(ctx context.Context, u uow.UnitOfWork, tenantID string, l
 	if err != nil {
 		return sel, err
 	}
-	return p.withSeedReloads(ctx, u, tenantID, model.OperationRun, triggerOf(model.OperationRun), nil, sel)
+	return p.withSeedReloads(ctx, u, tenantID, sel, seedLoads{op: model.OperationRun})
 }
 
 // Start stores sel's tasks on r, under r's tenant, in the run u's transaction
@@ -239,19 +264,30 @@ func triggerOf(op model.Operation) seedreload.Trigger {
 	return seedreload.TriggerLoad
 }
 
+// seedLoads is how a run of operation op loads its seeds. acknowledged are the
+// objects an operator lets a seed's full refresh drop. With
+// nameRefreshOnSchedule the release is also read one node below the views of
+// the seeds, so each load plan names the nodes that refresh on their own
+// schedule; only a single-node run, which PreviewSingleNodeRun shows, reads
+// them.
+type seedLoads struct {
+	op                    model.Operation
+	acknowledged          []string
+	nameRefreshOnSchedule bool
+}
+
 // withSeedReloads applies the seed reload rules to sel, a selection of a run
-// of tenantID with operation op, whose seed loads trigger asks for, and
-// returns it. A test run loads nothing, and a selection without a seed task to
-// run is returned as it is.
+// of tenantID that loads its seeds as loads says, and returns it. The trigger
+// of the loads is triggerOf(loads.op). A test run loads nothing, and a
+// selection without a seed task to run is returned as it is.
 //
 // Otherwise each seed task is planned from the column fingerprint its table
 // last loaded, the one its release carries and whether that release skipped
 // validation. The selection's graph is read again over its nodes and the views
 // below its seeds, so a node of the selection that reads a rebuilt view waits
 // for the rebuild, and every rebuild is a task of the plan with its edges.
-func (p Planner) withSeedReloads(ctx context.Context, u uow.UnitOfWork, tenantID string, op model.Operation,
-	trigger seedreload.Trigger, acknowledged []string, sel Selection) (Selection, error) {
-	if op == model.OperationTest {
+func (p Planner) withSeedReloads(ctx context.Context, u uow.UnitOfWork, tenantID string, sel Selection, loads seedLoads) (Selection, error) {
+	if loads.op == model.OperationTest {
 		return sel, nil
 	}
 	var seeds []topology.NodeKey
@@ -279,9 +315,14 @@ func (p Planner) withSeedReloads(ctx context.Context, u uow.UnitOfWork, tenantID
 	if err != nil {
 		return sel, fmt.Errorf("read the views below %d seeds in release %s: %w", len(seeds), release, err)
 	}
-	g, err := u.Topology().Graph(ctx, tenantID, release, append(sel.Graph.Keys(), closure.Keys()...))
+	keys := append(sel.Graph.Keys(), closure.Keys()...)
+	g, err := u.Topology().Graph(ctx, tenantID, release, keys)
 	if err != nil {
 		return sel, fmt.Errorf("read the selection and the views below its seeds in release %s: %w", release, err)
+	}
+	planned, err := seedPlanGraph(ctx, u, tenantID, release, g, closure, keys, loads.nameRefreshOnSchedule)
+	if err != nil {
+		return sel, err
 	}
 
 	reloads := make([]runplan.SeedReload, 0, len(seeds))
@@ -295,14 +336,34 @@ func (p Planner) withSeedReloads(ctx context.Context, u uow.UnitOfWork, tenantID
 			Family:      p.Family,
 			Engine:      p.Engine,
 			Change:      seedreload.ChangeOf(recorded[k], n.SeedColumnsHash),
-			Trigger:     trigger,
+			Trigger:     triggerOf(loads.op),
 			Unvalidated: bootstrap,
-		}, runplan.SeedReloadGraph(g))
-		reloads = append(reloads, runplan.SeedReload{Seed: k, Plan: plan, DependentsCheck: plan.DependentsCheck(acknowledged)})
+		}, runplan.SeedReloadGraph(planned))
+		reloads = append(reloads, runplan.SeedReload{Seed: k, Plan: plan, DependentsCheck: plan.DependentsCheck(loads.acknowledged)})
 	}
-	sel.Plan = runplan.ApplySeedReloads(sel.Plan, g, op, reloads)
+	sel.Plan = runplan.ApplySeedReloads(sel.Plan, g, loads.op, reloads)
 	sel.Graph = g
+	sel.SeedReloads = reloads
 	return sel, nil
+}
+
+// seedPlanGraph returns the graph the seed reload plans read: g, the run's
+// graph over keys, or, with below, g together with the nodes right below the
+// closure's, where the walk below a seed stops, so each plan names them.
+func seedPlanGraph(ctx context.Context, u uow.UnitOfWork, tenantID, release string, g, closure topology.Graph,
+	keys []topology.NodeKey, below bool) (topology.Graph, error) {
+	if !below {
+		return g, nil
+	}
+	stops, err := u.Topology().NodesBelow(ctx, tenantID, release, closure.Keys())
+	if err != nil {
+		return topology.Graph{}, fmt.Errorf("read the nodes below the views of the seeds in release %s: %w", release, err)
+	}
+	full, err := u.Topology().Graph(ctx, tenantID, release, append(slices.Clone(keys), stops...))
+	if err != nil {
+		return topology.Graph{}, fmt.Errorf("read the nodes below the views of the seeds in release %s: %w", release, err)
+	}
+	return full, nil
 }
 
 // liveScheduleGraph reads the graph of tenantID's scheduleName on the

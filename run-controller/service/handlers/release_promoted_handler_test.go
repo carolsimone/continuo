@@ -83,6 +83,9 @@ func (f *fakeTopologyRepo) Graph(context.Context, string, string, []topology.Nod
 func (f *fakeTopologyRepo) ViewClosure(context.Context, string, string, []topology.NodeKey) (topology.Graph, error) {
 	return topology.Graph{}, nil
 }
+func (f *fakeTopologyRepo) NodesBelow(context.Context, string, string, []topology.NodeKey) ([]topology.NodeKey, error) {
+	return nil, nil
+}
 func (f *fakeTopologyRepo) IsBootstrapRelease(context.Context, string, string) (bool, error) {
 	return false, nil
 }

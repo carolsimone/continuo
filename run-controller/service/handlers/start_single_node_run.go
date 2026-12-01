@@ -62,11 +62,23 @@ type StartSingleNodeRunInput struct {
 // instead), acknowledged dependents on any other run, a source that names no
 // release) is returned as is, and the caller rolls back.
 func (h *StartSingleNodeRunHandler) HandleInTransaction(ctx context.Context, u uow.UnitOfWork, runID uuid.UUID, in StartSingleNodeRunInput) (string, error) {
-	src, err := h.source(ctx, u, in)
+	sel, err := h.Select(ctx, u, in)
 	if err != nil {
 		return "", err
 	}
-	return h.write(ctx, u, runID, in, src)
+	return h.write(ctx, u, runID, in, sel)
+}
+
+// Select makes the selection of the run in asks for inside u's open
+// transaction, and writes nothing: the release the run would name and the
+// tasks it would start with. It refuses what HandleInTransaction refuses,
+// with the same error.
+func (h *StartSingleNodeRunHandler) Select(ctx context.Context, u uow.UnitOfWork, in StartSingleNodeRunInput) (runstart.Selection, error) {
+	src, err := h.source(ctx, u, in)
+	if err != nil {
+		return runstart.Selection{}, err
+	}
+	return h.planner.SingleNode(ctx, u, in.TenantID, in.Target, in.Operation, src, in.AcknowledgedDependents)
 }
 
 // source returns the source run of a stale-mode request, after checking it
@@ -96,14 +108,10 @@ func (h *StartSingleNodeRunHandler) source(ctx context.Context, u uow.UnitOfWork
 	return src, nil
 }
 
-// write creates the single-task Run runID, named single-node-run- and the
-// first eight hex digits of its id, stores its task and dispatches it, inside
-// u's open transaction. It returns the run's schedule name.
-func (h *StartSingleNodeRunHandler) write(ctx context.Context, u uow.UnitOfWork, runID uuid.UUID, in StartSingleNodeRunInput, src *run.Run) (string, error) {
-	sel, err := h.planner.SingleNode(ctx, u, in.TenantID, in.Target, in.Operation, src, in.AcknowledgedDependents)
-	if err != nil {
-		return "", err
-	}
+// write creates the Run runID of sel, named single-node-run- and the first
+// eight hex digits of its id, stores its tasks and dispatches the ready ones,
+// inside u's open transaction. It returns the run's schedule name.
+func (h *StartSingleNodeRunHandler) write(ctx context.Context, u uow.UnitOfWork, runID uuid.UUID, in StartSingleNodeRunInput, sel runstart.Selection) (string, error) {
 	scheduleName := "single-node-run-" + strings.ReplaceAll(runID.String(), "-", "")[:8]
 	newRun, err := run.NewSingleNodeRun(in.TenantID, runID, scheduleName, in.Operation, in.SourceRunID, in.Initiator.UserID, sel.Stamp, u.Clock().Now())
 	if err != nil {

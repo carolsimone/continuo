@@ -322,8 +322,9 @@ func TestDescribe_RunWriteCommandsDocumentTheirArgsAndExitCodes(t *testing.T) {
 }
 
 // The chat sets only the flags a command marks in its chat_flags annotation.
-// node full-refresh marks --acknowledge, which repeats; every other flag of
-// every command, the global flags included, stays out of the chat's reach.
+// node full-refresh and node full-refresh-preview mark --acknowledge, which
+// repeats; every other flag of every command, the global flags included, stays
+// out of the chat's reach.
 func TestDescribe_MarksTheFlagsTheChatMaySetAndTheOnesThatRepeat(t *testing.T) {
 	p := runDescribe(t)
 
@@ -335,7 +336,7 @@ func TestDescribe_MarksTheFlagsTheChatMaySetAndTheOnesThatRepeat(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, map[string][]string{"node full-refresh": {"acknowledge"}}, chatFlags)
+	assert.Equal(t, map[string][]string{"node full-refresh": {"acknowledge"}, "node full-refresh-preview": {"acknowledge"}}, chatFlags)
 
 	byName := map[string]describeFlagJSON{}
 	for _, f := range findCmd(t, p, "node full-refresh").Flags {

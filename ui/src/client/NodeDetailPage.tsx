@@ -362,6 +362,10 @@ export default function NodeDetailPage() {
       {confirmOpen && createPortal(
         <FullRefreshConfirmDialog
           fqn={fqn ?? ''}
+          project={project}
+          schema={schema}
+          table={table}
+          sourceRunId={pendingSource}
           source={sourceLine}
           seed={nodeType === DBT_SEED}
           objects={runs[0]?.blocking_objects}
@@ -474,8 +478,8 @@ export default function NodeDetailPage() {
       {operation === 'full_refresh' && (
         <div className="info-strip info-strip--info">
           <span className="info-strip__icon">ℹ</span>
-          Full refresh runs this node alone with <code>--full-refresh</code>: its table is dropped
-          and rebuilt from scratch.{activeTab === 'history' && " History below shows this node's runs, full refreshes included."}
+          Full refresh drops this node&apos;s table and builds it again from scratch; a seed&apos;s
+          full refresh also rebuilds the continuo views that read it.{activeTab === 'history' && " History below shows this node's runs, full refreshes included."}
         </div>
       )}
 

@@ -489,6 +489,7 @@ func main() {
 		Graphs:         runreads.New(runReadRepo),
 		ScheduleGraphs: runreads.NewScheduleGraphs(postgres.NewScheduleGraphRepository(db)),
 		Rebases:        runreads.NewRebasePreviewer(planner, uowFactory, runReadRepo),
+		SingleNodeRuns: svchandlers.NewSingleNodeRunPreviewer(planner, uowFactory, logger),
 	}, svchandlers.NewRunCommands(uowFactory, runMetrics, planner, logger), scheduleService, logger)
 
 	// Create gRPC server

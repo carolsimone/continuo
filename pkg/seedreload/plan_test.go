@@ -164,6 +164,26 @@ func TestPlanSeed_AnEphemeralNodeIsWalkedThroughWithoutARebuild(t *testing.T) {
 	assert.Contains(t, p.RefreshOnSchedule, seedreload.Boundary{Key: "analytics.fx_clean_table", Materialized: "table"})
 }
 
+// A dbt test below the seed or below a view it rebuilds builds no relation:
+// the walk stops at it without naming it as a node that refreshes on its own
+// schedule.
+func TestPlanSeed_ADbtTestIsNoNodeThatRefreshesOnItsSchedule(t *testing.T) {
+	g := fxEstate()
+	g.nodes["analytics.not_null_seed_id"] = seedreload.Node{Key: "analytics.not_null_seed_id", NodeType: "dbt-test", Materialized: "test", Schedule: "seed"}
+	g.up["analytics.not_null_seed_id"] = []string{seedKey}
+	g.nodes["analytics.unique_current_id"] = seedreload.Node{Key: "analytics.unique_current_id", NodeType: "dbt-test", Materialized: "test", Schedule: "hourly"}
+	g.up["analytics.unique_current_id"] = []string{"analytics.fx_rates_current"}
+	yes := true
+	seed := g.nodes[seedKey]
+	seed.FullRefresh = &yes
+	p := seedreload.PlanSeed(seedreload.Request{Seed: seed, Family: warehouse.SchemaBound, Engine: "postgres", Change: seedreload.ChangeRows, Trigger: seedreload.TriggerLoad}, g)
+	for _, b := range p.RefreshOnSchedule {
+		assert.NotEqual(t, "dbt-test", b.Materialized, b.Key)
+		assert.NotContains(t, []string{"analytics.not_null_seed_id", "analytics.unique_current_id"}, b.Key)
+	}
+	assert.Len(t, p.RefreshOnSchedule, 4, "the nodes the fixture stops at, and no test")
+}
+
 func TestPlanSeed_OnALateBindingEngine(t *testing.T) {
 	g := fxEstate()
 	p := seedreload.PlanSeed(seedreload.Request{Seed: g.nodes[seedKey], Family: warehouse.LateBinding, Engine: "trino", Change: seedreload.ChangeRows, Trigger: seedreload.TriggerLoad}, g)
@@ -292,3 +312,4 @@ func TestPlanSeed_WhatEachEngineDoesWithAnOperatorsFullRefreshOfAFalseSeed(t *te
 		})
 	}
 }
+

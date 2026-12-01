@@ -63,6 +63,11 @@ type fakeNodeRunController struct {
 	gotFullRefreshSourceRun string
 	gotAcknowledged         []string
 
+	previewResp            *runv1.PreviewSingleNodeRunResponse
+	previewErr             error
+	gotPreview             []string
+	gotPreviewAcknowledged []string
+
 	listResp           *runv1.ListNodesResponse
 	listErr            error
 	gotListSearch      string
@@ -106,6 +111,12 @@ func (f *fakeNodeRunController) StartNodeFullRefresh(_ context.Context, requestI
 	f.gotFullRefreshProject, f.gotFullRefreshSchema, f.gotFullRefreshTable, f.gotFullRefreshSourceRun, f.gotFullRefreshActor = project, schema, table, sourceRunID, actor
 	f.gotAcknowledged = acknowledged
 	return f.fullRefreshResp, f.fullRefreshErr
+}
+
+func (f *fakeNodeRunController) PreviewNodeFullRefresh(_ context.Context, project, schema, table, sourceRunID string, acknowledged []string) (*runv1.PreviewSingleNodeRunResponse, error) {
+	f.gotPreview = []string{project, schema, table, sourceRunID}
+	f.gotPreviewAcknowledged = acknowledged
+	return f.previewResp, f.previewErr
 }
 
 func (f *fakeNodeRunController) Close() error { return nil }

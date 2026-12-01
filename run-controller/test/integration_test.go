@@ -162,6 +162,8 @@ func runTests(m *testing.M) int {
 		Nodes:    runreads.NewNodes(postgres.NewNodeReadRepository(nodeRunsOf), postgres.NewViewOutageRepository(db, nil), 24*time.Hour),
 		Graphs:   runreads.New(runReadRepo),
 		Rebases:  runreads.NewRebasePreviewer(defaultPlanner, integrationUoWFactory, runReadRepo),
+
+		SingleNodeRuns: svchandlers.NewSingleNodeRunPreviewer(defaultPlanner, integrationUoWFactory, logger),
 	}, runCommands, scheduleService, logger)
 
 	// ---- Create gRPC server on a random port ----

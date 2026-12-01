@@ -39,6 +39,9 @@ type RunClient interface {
 	StartNodeTest(ctx context.Context, requestID, project, schema, table, sourceRunID, actor string) (*runv1.StartSingleNodeRunResponse, error)
 	StartNodeBuild(ctx context.Context, requestID, project, schema, table, sourceRunID, actor string) (*runv1.StartSingleNodeRunResponse, error)
 	StartNodeFullRefresh(ctx context.Context, requestID, project, schema, table, sourceRunID, actor string, acknowledged []string) (*runv1.StartSingleNodeRunResponse, error)
+	// PreviewNodeFullRefresh reports the run StartNodeFullRefresh would create
+	// for the same node, source run and acknowledged objects, creating nothing.
+	PreviewNodeFullRefresh(ctx context.Context, project, schema, table, sourceRunID string, acknowledged []string) (*runv1.PreviewSingleNodeRunResponse, error)
 
 	ListAllSchedules(ctx context.Context) (*runv1.ListSchedulesResponse, error)
 	GetScheduleGraph(ctx context.Context, scheduleName string) (*runv1.GetScheduleGraphResponse, error)
@@ -358,6 +361,22 @@ func (c *runGRPCClient) StartNodeFullRefresh(ctx context.Context, requestID, pro
 	req := singleNodeRequest(requestID, project, schema, table, sourceRunID, "full_refresh")
 	req.AcknowledgedDependents = acknowledged
 	return c.startSingleNode(ctx, req, actor)
+}
+
+func (c *runGRPCClient) PreviewNodeFullRefresh(ctx context.Context, project, schema, table, sourceRunID string, acknowledged []string) (*runv1.PreviewSingleNodeRunResponse, error) {
+	req := &runv1.PreviewSingleNodeRunRequest{
+		ProjectName:            project,
+		SchemaName:             schema,
+		TableName:              table,
+		MetadataSource:         metadataSourceLatest,
+		Operation:              "full_refresh",
+		AcknowledgedDependents: acknowledged,
+	}
+	if sourceRunID != "" {
+		req.MetadataSource = metadataSourceReleaseOfRun
+		req.SourceRunId = sourceRunID
+	}
+	return c.api.PreviewSingleNodeRun(ctx, req)
 }
 
 func (c *runGRPCClient) UpsertSchedule(ctx context.Context, actor string, req *runv1.UpsertScheduleRequest) (*runv1.UpsertScheduleResponse, error) {

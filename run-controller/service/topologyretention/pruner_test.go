@@ -73,6 +73,9 @@ func (f *pruneTopology) Graph(context.Context, string, string, []topology.NodeKe
 func (f *pruneTopology) ViewClosure(context.Context, string, string, []topology.NodeKey) (topology.Graph, error) {
 	return topology.Graph{}, errors.New("ViewClosure is not used by the pruner")
 }
+func (f *pruneTopology) NodesBelow(context.Context, string, string, []topology.NodeKey) ([]topology.NodeKey, error) {
+	return nil, errors.New("NodesBelow is not used by the pruner")
+}
 func (f *pruneTopology) IsBootstrapRelease(context.Context, string, string) (bool, error) {
 	return false, errors.New("IsBootstrapRelease is not used by the pruner")
 }

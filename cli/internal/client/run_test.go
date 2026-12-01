@@ -25,19 +25,20 @@ import (
 type scriptedRunServer struct {
 	runv1.UnimplementedRunServiceServer
 
-	mu            sync.Mutex
-	errs          []error
-	startCalls    int
-	startIDs      []string
-	listCalls     int
-	gotUserID     string
-	gotSingleNode *runv1.StartSingleNodeRunRequest
-	gotCancel     *runv1.CancelActiveRunRequest
-	gotAttempts   *runv1.ListRunAttemptsRequest
-	gotRuns       *runv1.ListRunsRequest
-	gotNodes      []*runv1.ListNodesRequest
-	gotRunID      string
-	getRunCalls   int
+	mu                   sync.Mutex
+	errs                 []error
+	startCalls           int
+	startIDs             []string
+	listCalls            int
+	gotUserID            string
+	gotSingleNode        *runv1.StartSingleNodeRunRequest
+	gotPreviewSingleNode *runv1.PreviewSingleNodeRunRequest
+	gotCancel            *runv1.CancelActiveRunRequest
+	gotAttempts          *runv1.ListRunAttemptsRequest
+	gotRuns              *runv1.ListRunsRequest
+	gotNodes             []*runv1.ListNodesRequest
+	gotRunID             string
+	getRunCalls          int
 
 	cancelRunCalls int
 	gotCancelRun   *runv1.CancelRunRequest
@@ -183,6 +184,13 @@ func (s *scriptedRunServer) StartSingleNodeRun(_ context.Context, req *runv1.Sta
 	defer s.mu.Unlock()
 	s.gotSingleNode = req
 	return &runv1.StartSingleNodeRunResponse{RunId: "r2"}, nil
+}
+
+func (s *scriptedRunServer) PreviewSingleNodeRun(_ context.Context, req *runv1.PreviewSingleNodeRunRequest) (*runv1.PreviewSingleNodeRunResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gotPreviewSingleNode = req
+	return &runv1.PreviewSingleNodeRunResponse{ReleaseId: "rel-9"}, nil
 }
 
 func (s *scriptedRunServer) CancelActiveRun(_ context.Context, req *runv1.CancelActiveRunRequest) (*runv1.CancelActiveRunResponse, error) {
@@ -390,6 +398,29 @@ func TestStartNodeRun_SendsTheRequestIDAndTheMetadataMode(t *testing.T) {
 	_, err = c.StartNodeBuild(context.Background(), id, "svc", "sch", "tbl", "", "")
 	require.NoError(t, err)
 	assert.Equal(t, "build", srv.gotSingleNode.GetOperation())
+}
+
+// A full refresh preview asks for the full_refresh of the node on the latest
+// release, or on the release of the source run when one is named, with the
+// acknowledged objects.
+func TestPreviewNodeFullRefresh_SendsTheRequestAFullRefreshWould(t *testing.T) {
+	srv := &scriptedRunServer{}
+	c := dialScripted(t, srv)
+
+	resp, err := c.PreviewNodeFullRefresh(context.Background(), "svc", "sch", "tbl", "", []string{"bi.a"})
+	require.NoError(t, err)
+	assert.Equal(t, "rel-9", resp.GetReleaseId())
+	assert.Equal(t, "full_refresh", srv.gotPreviewSingleNode.GetOperation())
+	assert.Equal(t, "latest", srv.gotPreviewSingleNode.GetMetadataSource())
+	assert.Empty(t, srv.gotPreviewSingleNode.GetSourceRunId())
+	assert.Equal(t, []string{"bi.a"}, srv.gotPreviewSingleNode.GetAcknowledgedDependents())
+	assert.Equal(t, []string{"svc", "sch", "tbl"}, []string{srv.gotPreviewSingleNode.GetProjectName(),
+		srv.gotPreviewSingleNode.GetSchemaName(), srv.gotPreviewSingleNode.GetTableName()})
+
+	_, err = c.PreviewNodeFullRefresh(context.Background(), "svc", "sch", "tbl", "3f9e1c2a-7b4d-4e8f-9a1b-2c3d4e5f6a7b", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "release_of_run", srv.gotPreviewSingleNode.GetMetadataSource())
+	assert.Equal(t, "3f9e1c2a-7b4d-4e8f-9a1b-2c3d4e5f6a7b", srv.gotPreviewSingleNode.GetSourceRunId())
 }
 
 func TestCancelSchedule_SendsTheRequestIDAndWhoCancelled(t *testing.T) {

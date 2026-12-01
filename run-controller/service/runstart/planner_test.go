@@ -91,6 +91,23 @@ func (g *graphTopology) ViewClosure(_ context.Context, _, releaseID string, seed
 	return rg.Restrict(keys), nil
 }
 
+// NodesBelow answers the release's direct downstreams of keys, sorted, and
+// records the read.
+func (g *graphTopology) NodesBelow(_ context.Context, tenant, releaseID string, keys []topology.NodeKey) ([]topology.NodeKey, error) {
+	g.calls = append(g.calls, "below "+tenant+" "+releaseID)
+	rg := g.of(releaseID)
+	var out []topology.NodeKey
+	for _, k := range keys {
+		for _, d := range rg.Downstreams(k) {
+			if !slices.Contains(out, d) {
+				out = append(out, d)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
 func (g *graphTopology) IsBootstrapRelease(_ context.Context, _, releaseID string) (bool, error) {
 	return g.bootstrap[releaseID], nil
 }
@@ -1009,6 +1026,111 @@ func TestPlanner_SingleNodeFullRefreshOfAFalseSeedOverridesTheSettingOnPostgres(
 	assert.Empty(t, taskOf(sel.Plan, seed).Refusal)
 	assert.False(t, taskOf(sel.Plan, seed).OverridesFullRefreshSetting)
 	assert.Equal(t, []topology.NodeKey{seed}, sel.Plan.Ready)
+}
+
+// Only a single-node run reads the nodes right below the views of its seeds,
+// which only its preview names: a promote-seed run and a scheduled run that
+// load a seed read no more than the seed, the views below it and the
+// selection, and name no node that refreshes on its own schedule.
+func TestPlanner_OnlyASingleNodeRunReadsTheNodesBelowTheViewsOfItsSeeds(t *testing.T) {
+	ctx := context.Background()
+	u, topo := fxUoW(nil)
+	sel, err := fxPlanner.Seeds(ctx, u, tenant, livePointer, []topology.NodeKey{seed})
+	require.NoError(t, err)
+	assert.Empty(t, sel.RefreshOnSchedule())
+	assert.NotContains(t, topo.calls, "below "+tenant+" rel-7")
+
+	u, topo = fxUoW(nil)
+	sel, err = fxPlanner.SingleNode(ctx, u, tenant, run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "seed_fx_rates_eur"},
+		model.OperationFullRefresh, nil, nil)
+	require.NoError(t, err)
+	assert.NotEmpty(t, sel.RefreshOnSchedule())
+	assert.Contains(t, topo.calls, "below "+tenant+" rel-7")
+}
+
+// A dbt test below a seed builds no relation, so a seed's full refresh never
+// names it as a node that refreshes on its own schedule.
+func TestPlanner_ADbtTestBelowASeedIsNoNodeThatRefreshesOnItsSchedule(t *testing.T) {
+	const check topology.NodeKey = "analytics.not_null_seed_fx_rates_eur_id"
+	ctx := context.Background()
+	target := run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "seed_fx_rates_eur"}
+	u, topo := fxUoW(nil)
+	g := fxTopology()
+	nodes := []topology.Node{fxNode(check, "dbt-test", "test", "seed")}
+	edges := []topology.Edge{{Upstream: seed, Downstream: check}}
+	for _, k := range g.Keys() {
+		n, _ := g.Node(k)
+		nodes = append(nodes, n)
+		for _, d := range g.Downstreams(k) {
+			edges = append(edges, topology.Edge{Upstream: k, Downstream: d})
+		}
+	}
+	topo.graph = topology.NewGraph(nodes, edges)
+
+	sel, err := fxPlanner.SingleNode(ctx, u, tenant, target, model.OperationFullRefresh, nil, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []seedreload.Boundary{{Key: string(table), Materialized: "table", Schedule: "daily"}}, sel.RefreshOnSchedule())
+}
+
+// A selection that drops a seed's table carries the seed's load plan, and with
+// it the nodes below the seed that the run neither rebuilds nor runs: each
+// refreshes on its own schedule. A selection that loads no seed carries none.
+func TestPlanner_ASelectionNamesTheNodesThatRefreshOnTheirOwnSchedule(t *testing.T) {
+	ctx := context.Background()
+	target := run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "seed_fx_rates_eur"}
+	u, _ := fxUoW(nil)
+
+	sel, err := fxPlanner.SingleNode(ctx, u, tenant, target, model.OperationFullRefresh, nil, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []topology.NodeKey{current, latest, seed}, keysOf(sel.Plan.Tasks), "the table below the seed is no task")
+	require.Len(t, sel.SeedReloads, 1)
+	assert.Equal(t, seed, sel.SeedReloads[0].Seed)
+	assert.Equal(t, []seedreload.Boundary{{Key: string(table), Materialized: "table", Schedule: "daily"}}, sel.RefreshOnSchedule())
+	_, held := sel.Graph.Node(table)
+	assert.False(t, held, "the run's graph holds its tasks and the views below its seeds, not the nodes the walk stops at")
+
+	u, _ = fxUoW(nil)
+	tableTarget := run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "fx_transactions_eur"}
+	sel, err = fxPlanner.SingleNode(ctx, u, tenant, tableTarget, model.OperationFullRefresh, nil, nil)
+	require.NoError(t, err)
+	assert.Empty(t, sel.SeedReloads)
+	assert.Empty(t, sel.RefreshOnSchedule())
+}
+
+// The table right below a seed is read so the seed's load plan can name it,
+// but it is no task of the run, so a task of the schedule that reads only that
+// table is ready even when the seed's load is refused: run.Start skips only
+// the tasks below a refused one through other tasks, and a task the plan
+// held back without a pending task above it would never be dispatched.
+func TestPlanner_ATaskBelowARefusedSeedOnlyThroughATableOfAnotherScheduleIsReady(t *testing.T) {
+	const report topology.NodeKey = "analytics.fx_report"
+	ctx := context.Background()
+	u, topo := fxUoW(nil)
+	keep := false
+	g := withSeed(fxTopology(), func(n *topology.Node) { n.FullRefresh = &keep })
+	nodes := []topology.Node{fxNode(report, "dbt-model", "table", "daily")}
+	edges := []topology.Edge{{Upstream: table, Downstream: report}}
+	for _, k := range g.Keys() {
+		n, _ := g.Node(k)
+		if k == table {
+			n.ScheduleName = "hourly"
+		}
+		nodes = append(nodes, n)
+		for _, d := range g.Downstreams(k) {
+			edges = append(edges, topology.Edge{Upstream: k, Downstream: d})
+		}
+	}
+	topo.graph = topology.NewGraph(nodes, edges)
+	topo.schedules = map[string][]topology.NodeKey{"daily": {seed, report}}
+
+	sel, err := fxPlanner.Schedule(ctx, u, tenant, "daily", model.OperationRun)
+
+	require.NoError(t, err)
+	assert.Equal(t, []topology.NodeKey{report, seed}, keysOf(sel.Plan.Tasks))
+	assert.Equal(t, model.FailureReasonSeedFullRefreshDisabled, taskOf(sel.Plan, seed).Refusal)
+	assert.Equal(t, []topology.NodeKey{report}, sel.Plan.Ready)
 }
 
 // The objects an operator names reach the seed's dependents check, and the run is the

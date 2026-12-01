@@ -123,6 +123,10 @@ func (f *fakeTopology) ViewClosure(_ context.Context, _, releaseID string, seeds
 	return g.Restrict(keys), nil
 }
 
+func (f *fakeTopology) NodesBelow(context.Context, string, string, []topology.NodeKey) ([]topology.NodeKey, error) {
+	return nil, errors.New("NodesBelow is not used by the seed reconcile")
+}
+
 // IsBootstrapRelease reports no release as bootstrap.
 func (f *fakeTopology) IsBootstrapRelease(context.Context, string, string) (bool, error) {
 	return false, nil

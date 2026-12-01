@@ -34,8 +34,10 @@ func NewFullRefreshCommand(factory RunClientFactory, cfg *config.Config, stdout,
 
 Use when the user asks to fully refresh, rebuild from scratch, or re-create a
 specific dbt model or seed — for example an incremental model whose logic or
-columns changed, whose normal runs only insert new rows. The node's production
-table is dropped and rebuilt. Only this node runs; continuo does not run its
+columns changed, whose normal runs only insert new rows. Run
+"node full-refresh-preview" with the same arguments first, show the user the plan
+it prints, and ask for approval before running this command. The node's
+production table is dropped and rebuilt. Only this node runs; continuo does not run its
 upstream or downstream nodes. On Postgres, views that select from a model are
 dropped with it until their own models run again. Only dbt models and dbt seeds
 can be fully refreshed; snapshots, dbt tests and python nodes are rejected.

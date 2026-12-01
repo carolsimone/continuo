@@ -144,7 +144,8 @@ func unvalidated(req Request) string {
 
 // walk goes down from the seed. A view or materialized view is a rebuild and
 // the walk goes on below it, an ephemeral node is walked through without a
-// rebuild, and any other node is a boundary where the walk stops.
+// rebuild, a dbt test ends the walk and builds no relation, and any other node
+// is a boundary where the walk stops.
 func walk(req Request, g Graph) ([]Rebuild, []Boundary) {
 	rebuilds := map[string]Node{}
 	boundaries := []Boundary{}
@@ -166,6 +167,9 @@ func walk(req Request, g Graph) ([]Rebuild, []Boundary) {
 			rebuilds[key] = n
 		case ephemeral:
 		default:
+			if n.NodeType == string(model.NodeTypeDbtTest) {
+				continue
+			}
 			materialized := n.Materialized
 			if materialized == "" {
 				materialized = n.NodeType

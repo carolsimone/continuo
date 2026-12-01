@@ -58,6 +58,11 @@ type TopologyRepository interface {
 	// edges among them. A seed the release does not hold is left out.
 	ViewClosure(ctx context.Context, tenantID, releaseID string, seeds []topology.NodeKey) (topology.Graph, error)
 
+	// NodesBelow returns the keys of the release's nodes that read one of keys
+	// directly, each once and sorted. A key the release does not hold reads
+	// as one no node reads.
+	NodesBelow(ctx context.Context, tenantID, releaseID string, keys []topology.NodeKey) ([]topology.NodeKey, error)
+
 	// IsBootstrapRelease reports whether the release was promoted without
 	// validation; an unknown release is not.
 	IsBootstrapRelease(ctx context.Context, tenantID, releaseID string) (bool, error)
