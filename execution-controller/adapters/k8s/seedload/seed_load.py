@@ -106,7 +106,9 @@ _MACRO_DEFINITION = re.compile(r"\{%-?\s*macro\s+(\w+)\s*\(")
 _MATERIALIZATION_DEFINITION = re.compile(r"\{%-?\s*materialization\s+(\w+)\s*((?:,[^%]*)?)-?%\}")
 _ADAPTER_ARGUMENT = re.compile(r"\badapter\s*=\s*['\"](\w+)['\"]")
 _JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
-_MACRO_PATHS_KEY = re.compile(r"^macro-paths\s*:\s*(.*?)\s*(?:#.*)?$")
+# A YAML comment starts at a "#" that follows a blank, so a "#" inside a path
+# (shared#2) is part of the value.
+_MACRO_PATHS_KEY = re.compile(r"^macro-paths\s*:(.*?)(?:\s#.*)?$")
 # The end of the text dbt-trino gives a failed statement's error,
 # TrinoUserError(type=..., name=..., message="<message>", query_id=<id>).
 _TRINO_ERROR_END = re.compile(r'",\s*query_id=[^)]*\)\s*$')
@@ -137,7 +139,7 @@ def declared_macro_paths_without_yaml(text):
         m = _MACRO_PATHS_KEY.match(line)
         if not m:
             continue
-        value = m.group(1)
+        value = m.group(1).strip()
         if value.startswith("["):
             # A flow list may span several lines: read on until its "]".
             following = iter(lines[i + 1:])
