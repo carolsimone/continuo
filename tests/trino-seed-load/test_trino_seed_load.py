@@ -347,8 +347,9 @@ def test_an_override_of_a_false_full_refresh_setting_recreates_the_table_on_trin
 
 
 def test_a_value_longer_than_its_bounded_varchar_fails_the_load_and_keeps_the_table(project):
+    # Spelled in capitals, as column_types may spell it.
     (project["root"] / "dbt_project.yml").write_text(PROJECT["dbt_project.yml"].replace(
-        "      +alias: fx_rates_eur\n", "      +alias: fx_rates_eur\n      +column_types:\n        currency: varchar(2)\n"))
+        "      +alias: fx_rates_eur\n", "      +alias: fx_rates_eur\n      +column_types:\n        currency: VARCHAR(2)\n"))
     before = _snapshots(project)
 
     stopped, code, msg = _load(project, "--full-refresh", csv=_csv([(1, "usd", "1.20")]))

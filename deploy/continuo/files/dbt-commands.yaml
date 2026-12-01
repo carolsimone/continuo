@@ -47,8 +47,8 @@
 # full_refresh (optional) rebuilds one dbt model from scratch, and
 # seed_full_refresh (optional) rebuilds one dbt seed from scratch. Both back an
 # operator's single-node full refresh (seed_full_refresh only of a seed whose
-# `+full_refresh` is unset) and two automatic cases: a Postgres seed
-# whose columns change and that leaves `+full_refresh` unset runs
+# `+full_refresh` is unset) and two automatic cases: a seed, on Postgres or
+# Trino, whose columns change and that leaves `+full_refresh` unset runs
 # seed_full_refresh, and a Trino materialized view below a reloaded seed runs
 # full_refresh. A block without one of them cannot run that operation: such a
 # task fails `seed_full_refresh_undefined` or `full_refresh_undefined` before

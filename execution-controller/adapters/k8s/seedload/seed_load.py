@@ -276,6 +276,8 @@ def read_run_results():
         return None, [], {}
     with open(path, encoding="utf-8") as f:
         results = json.load(f).get("results") or []
+    if not isinstance(results, list):
+        raise ValueError(path + " holds results that are not a list")
     return path, results, relations_by_node(os.path.join(os.path.dirname(path), "manifest.json"))
 
 

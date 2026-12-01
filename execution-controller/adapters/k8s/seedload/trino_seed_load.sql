@@ -248,12 +248,15 @@
     and cast to type otherwise, which fails on a value that is not a value of
     the type. A cast to varchar(n) or char(n) would cut a longer value, so a
     value longer than n fails the statement first. A decimal is rounded to its
-    column's scale, as Postgres rounds it. -#}
+    column's scale, as Postgres rounds it. type is matched in lower case and
+    without surrounding blanks, since a seed's column_types may spell it
+    VARCHAR(3) or JSON. -#}
 {% macro continuo_trino_seed_load_cast(column, type) %}
+  {%- set type = (type | string | trim | lower) -%}
   {%- if type == 'json' -%}
     {{ return('json_parse(' ~ column ~ ')') }}
   {%- endif -%}
-  {%- set bounded = modules.re.match('^(var)?char\((\d+)\)$', type) -%}
+  {%- set bounded = modules.re.match('^(var)?char\s*\(\s*(\d+)\s*\)$', type) -%}
   {%- if bounded -%}
     {%- set message = "continuo seed load: a value of " ~ column ~ " is longer than " ~ bounded.group(2)
                       ~ " characters, the length of its " ~ type ~ " column" -%}

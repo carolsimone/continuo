@@ -49,7 +49,7 @@ command, e.g. `dbt run --full-refresh --select <node>`) and a seed-rebuild verb
 but a project missing the one an operation needs fails that task with
 `full_refresh_undefined` or `seed_full_refresh_undefined` before any container
 starts, with no fallback to another block's command. continuo runs them for an
-operator's single-node full refresh, for a Postgres seed whose columns change
+operator's single-node full refresh, for a seed (Postgres or Trino) whose columns change
 while it leaves `+full_refresh` unset (`seed_full_refresh`), and for a Trino
 materialized view below a reloaded seed (`full_refresh`).
 
