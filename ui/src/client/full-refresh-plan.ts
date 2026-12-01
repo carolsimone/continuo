@@ -41,12 +41,15 @@ export interface PlanStep {
 }
 
 // fetchFullRefreshPreview reads the plan of a full refresh of the node: on the
-// latest release, or on the release of sourceRunId when given.
-export function fetchFullRefreshPreview(project: string, schema: string, table: string, sourceRunId?: string | null): Promise<RunPreview> {
+// latest release, or on the release of sourceRunId when given. signal aborts
+// the read.
+export function fetchFullRefreshPreview(
+  project: string, schema: string, table: string, sourceRunId: string | null | undefined, signal: AbortSignal,
+): Promise<RunPreview> {
   const params = new URLSearchParams({ operation: 'full_refresh' });
   if (sourceRunId) params.set('source_run_id', sourceRunId);
   const path = [project, schema, table].map(encodeURIComponent).join('/');
-  return fetch(`/api/nodes/${path}/run-preview?${params}`)
+  return fetch(`/api/nodes/${path}/run-preview?${params}`, { signal })
     .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))));
 }
 

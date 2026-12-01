@@ -23,10 +23,15 @@ interface Props {
 
 type Plan = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; steps: PlanStep[] };
 
+// PLAN_READ_LIMIT_MS is how long the dialog waits for the plan before it gives
+// up and lets the operator confirm without it.
+const PLAN_READ_LIMIT_MS = 10_000;
+
 // FullRefreshConfirmDialog guards a full refresh: the node's production table
 // is dropped and built again. It shows the plan run-controller would make, as
-// numbered steps, before the operator confirms; a plan it cannot read never
-// blocks the confirmation. For a seed whose last load stopped on objects it
+// numbered steps, before the operator confirms: Full refresh is disabled while
+// the plan loads, and a plan it cannot read, or that takes longer than
+// PLAN_READ_LIMIT_MS, never blocks the confirmation. For a seed whose last load stopped on objects it
 // would have dropped, it lists them so the operator can tick the ones this
 // refresh may drop.
 export default function FullRefreshConfirmDialog({ fqn, project, schema, table, sourceRunId, source, seed, objects, onConfirm, onClose }: Props) {
@@ -45,11 +50,18 @@ export default function FullRefreshConfirmDialog({ fqn, project, schema, table, 
   }, [onClose]);
   useEffect(() => {
     let current = true;
+    const read = new AbortController();
+    const limit = setTimeout(() => read.abort(), PLAN_READ_LIMIT_MS);
     setPlan({ state: 'loading' });
-    fetchFullRefreshPreview(project, schema, table, sourceRunId)
+    fetchFullRefreshPreview(project, schema, table, sourceRunId, read.signal)
       .then(preview => { if (current) setPlan({ state: 'ready', steps: planSteps(preview, schema, table) }); })
-      .catch(() => { if (current) setPlan({ state: 'failed' }); });
-    return () => { current = false; };
+      .catch(() => { if (current) setPlan({ state: 'failed' }); })
+      .finally(() => clearTimeout(limit));
+    return () => {
+      current = false;
+      clearTimeout(limit);
+      read.abort();
+    };
   }, [project, schema, table, sourceRunId]);
 
   return (
@@ -76,7 +88,7 @@ export default function FullRefreshConfirmDialog({ fqn, project, schema, table, 
             <p className="dialog-subtitle">
               {seed
                 ? 'The table is dropped and the CSV loaded into a new one, and the continuo views that read it are rebuilt in the same run.'
-                : 'The table is dropped and built again from scratch. Only this node runs.'}
+                : 'The table is dropped and built again from scratch. Only this node runs. Views that select from it may be missing or stale until their own models run again.'}
             </p>
             {plan.state === 'loading'
               ? <p className="dialog-subtitle">Reading the plan…</p>
@@ -115,7 +127,14 @@ export default function FullRefreshConfirmDialog({ fqn, project, schema, table, 
           {/* Confirming stays possible after a refusal: the plan is read when the
               dialog opens and can be stale (a source run that has just ended),
               and the start answers with its own refusal if it still holds. */}
-          <button type="button" className="btn btn--danger" onClick={() => onConfirm(listed.filter(name => ticked.has(name)))}>Full refresh</button>
+          <button
+            type="button"
+            className="btn btn--danger"
+            disabled={plan.state === 'loading'}
+            onClick={() => onConfirm(listed.filter(name => ticked.has(name)))}
+          >
+            Full refresh
+          </button>
         </div>
       </div>
     </div>

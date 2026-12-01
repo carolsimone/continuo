@@ -65,7 +65,7 @@ describe('FullRefreshConfirmDialog', () => {
       'Rebuild 2 continuo views: analytics.v_seed_latest, analytics.v_seed_summary.They are missing until their rebuild ends.',
       'analytics.orders_daily refreshes on its own schedule (daily).',
     ]);
-    expect(mockFetch).toHaveBeenCalledWith('/api/nodes/project-1/analytics/seed_table_1/run-preview?operation=full_refresh');
+    expect(mockFetch.mock.calls[0][0]).toBe('/api/nodes/project-1/analytics/seed_table_1/run-preview?operation=full_refresh');
     expect(screen.getByRole('dialog')).not.toHaveTextContent('--full-refresh');
     expect(onConfirm).not.toHaveBeenCalled();
 
@@ -78,7 +78,7 @@ describe('FullRefreshConfirmDialog', () => {
     mockFetch.mockImplementation(() => jsonResp(SEED_PLAN));
     renderSeedDialog({ sourceRunId: 'run-7' });
     await screen.findByRole('list', { name: /what this full refresh does/i });
-    expect(mockFetch).toHaveBeenCalledWith('/api/nodes/project-1/analytics/seed_table_1/run-preview?operation=full_refresh&source_run_id=run-7');
+    expect(mockFetch.mock.calls[0][0]).toBe('/api/nodes/project-1/analytics/seed_table_1/run-preview?operation=full_refresh&source_run_id=run-7');
   });
 
   it('says the plan could not be read when the preview fails, and still lets the operator confirm', async () => {
@@ -93,13 +93,38 @@ describe('FullRefreshConfirmDialog', () => {
     expect(onConfirm).toHaveBeenCalledWith([]);
   });
 
-  it('lets the operator confirm while the plan is still loading', async () => {
-    mockFetch.mockImplementation(() => new Promise<Response>(() => {}));
-    const onConfirm = renderSeedDialog();
+  it('keeps Full refresh disabled while the plan loads, and enables it when the read gives up after 10 s', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let aborted = false;
+      mockFetch.mockImplementation((_url: string, init?: RequestInit) => new Promise<Response>((_res, rej) => {
+        init?.signal?.addEventListener('abort', () => { aborted = true; rej(new DOMException('aborted', 'AbortError')); });
+      }));
+      const onConfirm = renderSeedDialog();
 
-    expect(screen.getByText(/reading the plan/i)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /^full refresh$/i }));
-    expect(onConfirm).toHaveBeenCalledWith([]);
+      expect(screen.getByText(/reading the plan/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^full refresh$/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /cancel/i })).toBeEnabled();
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(aborted).toBe(true);
+      expect(await screen.findByText(/could not read the plan of this full refresh/i)).toBeInTheDocument();
+      const confirm = screen.getByRole('button', { name: /^full refresh$/i });
+      expect(confirm).toBeEnabled();
+      confirm.click();
+      expect(onConfirm).toHaveBeenCalledWith([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('warns about the views that read a model when its plan cannot be read', async () => {
+    mockFetch.mockImplementation(() => jsonResp({ error: 'boom' }, 500));
+    render(
+      <FullRefreshConfirmDialog fqn="p.mart.orders" project="p" schema="mart" table="orders" onConfirm={() => {}} onClose={() => {}} />,
+    );
+    expect(await screen.findByText(/could not read the plan/i)).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Views that select from it may be missing or stale until their own models run again.');
   });
 
   it('says why the run would be refused', async () => {
