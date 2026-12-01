@@ -406,3 +406,13 @@ def test_a_normal_load_takes_a_whole_number_written_with_a_decimal_point_into_an
     assert stopped is None, f"{stopped} ({code}): {msg}"
     assert _types(project)["id"] == "integer", "the table keeps its type"
     assert _rows(project, SEED) == [(1, "usd"), (2, "gbp")]
+
+
+def test_a_load_gives_the_table_the_seeds_properties(project):
+    (project["root"] / "dbt_project.yml").write_text(PROJECT["dbt_project.yml"].replace(
+        "      +alias: fx_rates_eur\n", "      +alias: fx_rates_eur\n      +properties:\n        format: \"'ORC'\"\n"))
+
+    stopped, code, msg = _load(project, csv=_csv([(1, "usd", "1.20"), (2, "gbp", "0.80")]))
+
+    assert stopped is None, f"{stopped} ({code}): {msg}"
+    assert _query(f"SELECT value FROM iceberg.{project['schema']}.\"{SEED}$properties\" WHERE key = 'write.format.default'") == [["ORC"]]

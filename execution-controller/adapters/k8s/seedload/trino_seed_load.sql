@@ -33,14 +33,6 @@
     A load that fails leaves the staging table, which the next load replaces. -#}
 {% materialization seed, adapter='trino' %}
 
-  {#- dbt-trino's properties() takes the seed's config itself from 1.9 on; its
-      minor version follows dbt's. -#}
-  {%- if (dbt_version.split('.')[:2] | map('int') | list) < [1, 9] -%}
-    {%- do exceptions.raise_compiler_error(
-          "continuo seed load: continuo's seed load macro needs dbt and dbt-trino 1.9 or later, and this image runs dbt "
-          ~ dbt_version) -%}
-  {%- endif -%}
-
   {%- set identifier = model['alias'] -%}
   {%- set full_refresh_mode = (should_full_refresh()) -%}
 
@@ -171,7 +163,7 @@
   {%- endfor -%}
 
   {%- set replace -%}
-    create or replace table {{ target.render() }} {{ properties() if properties is defined else '' }} as
+    create or replace table {{ target.render() }} {{ continuo_trino_seed_load_properties() }} as
     select
       {%- for column in columns %}
       {{ continuo_trino_seed_load_cast(column[0], column[1]) }} as {{ column[0] }}
@@ -189,6 +181,31 @@
   {%- do statements.append(drop_staging) -%}
 
   {{ return(statements | join(';\n') ~ ';') }}
+{% endmacro %}
+
+
+{#- The table's WITH clause, from the seed's config as dbt-trino reads it: its
+    properties, with file_format as the format and table_format as the type
+    when properties sets neither; empty when there are none. Built here rather
+    than through dbt-trino's properties(), whose arguments differ between
+    dbt-trino versions. -#}
+{% macro continuo_trino_seed_load_properties() %}
+  {%- set props = {} -%}
+  {%- do props.update(config.get('properties') or {}) -%}
+  {%- if config.get('file_format') and 'format' not in props -%}
+    {%- do props.update({'format': "'" ~ config.get('file_format') ~ "'"}) -%}
+  {%- endif -%}
+  {%- if config.get('table_format') and 'type' not in props -%}
+    {%- do props.update({'type': "'" ~ config.get('table_format') ~ "'"}) -%}
+  {%- endif -%}
+  {%- if not props -%}
+    {{ return('') }}
+  {%- endif -%}
+  {%- set pairs = [] -%}
+  {%- for key, value in props.items() -%}
+    {%- do pairs.append(key ~ ' = ' ~ value) -%}
+  {%- endfor -%}
+  {{ return('WITH (' ~ (pairs | join(', ')) ~ ')') }}
 {% endmacro %}
 
 
@@ -262,7 +279,7 @@
   {%- if type == 'json' -%}
     {{ return('json_parse(' ~ column ~ ')') }}
   {%- endif -%}
-  {%- set bounded = modules.re.match('^(var)?char\s*\(\s*(\d+)\s*\)$', type) -%}
+  {%- set bounded = modules.re.match('^(var)?char *[(] *([0-9]+) *[)]$', type) -%}
   {%- if bounded -%}
     {%- set message = "continuo seed load: a value of " ~ column ~ " is longer than " ~ bounded.group(2)
                       ~ " characters, the length of its " ~ type ~ " column" -%}

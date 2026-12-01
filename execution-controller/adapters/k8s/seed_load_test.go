@@ -742,7 +742,7 @@ func TestSeedLoadCommand_ADbtProjectDirThatLeavesTheWorkdirThroughDotDotStopsBef
 }
 
 // A load the seed load macro stops on purpose before it changes the table
-// (dbt older than 1.9, a staging table continuo did not create, a column
+// (a staging table continuo did not create, a column
 // change of a +full_refresh: false seed, a value too long for its column)
 // fails with a "continuo seed load:" error, which explain names
 // seed_load_refused, so the attempt is not retried. Any other failed load

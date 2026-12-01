@@ -270,7 +270,7 @@ def relation_of(result, relations):
     """The <schema>.<table> a run result loaded, lower case: from its
     relation_name when dbt states one, else from the manifest dbt wrote beside
     the run results (dbt states no relation_name for a seed)."""
-    parts = [p.strip('"`[]') for p in (result.get("relation_name") or "").split(".")]
+    parts = [p.strip('"`[]') for p in str(result.get("relation_name") or "").split(".")]
     if len(parts) >= 2:
         return ".".join(parts[-2:]).lower()
     return relations.get(result.get("unique_id"), "")

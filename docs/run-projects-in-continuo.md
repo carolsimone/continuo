@@ -293,7 +293,6 @@ What a load does depends on your warehouse.
     infers from the CSV. A load whose CSV adds, removes or renames a column is
     a full refresh. On a seed set to `+full_refresh: false` such a load fails
     instead, and the table keeps its rows.
-  - Your image needs dbt and dbt-trino 1.9 or later.
   - The seed's catalog must be one whose connector can replace a table, such as
     Iceberg or Delta Lake. On any other the task fails without a retry
     (`seed_table_replace_unsupported`), before it changes the table.
@@ -309,7 +308,7 @@ What a load does depends on your warehouse.
     working directory must be the dbt project's, not `/`, and a
     `DBT_PROJECT_DIR` it sets must lie inside it; otherwise the task fails
     `seed_load_refused` before dbt runs.
-  - A load the macro refuses on purpose (dbt older than 1.9, a column change
+  - A load the macro refuses on purpose (a column change
     of a `+full_refresh: false` seed, a value too long for its column) fails
     `seed_load_refused` without a retry.
   - Do not name a table `<seed>__continuo_load`: continuo stages each load
