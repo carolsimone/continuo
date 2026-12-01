@@ -33,8 +33,8 @@ _Avoid_: reviewer, assignee
 ### How a cluster is worked
 
 **Flow**:
-The recipe a remediation follows: which types it knows, which checks run across clusters, how many tries it gets and what it does when it passes or gives up.
-_Avoid_: workflow, pipeline, playbook
+The plan a remediation follows: which types it knows, which checks run across clusters, how many tries it gets and what it does when it passes or gives up.
+_Avoid_: workflow, pipeline, playbook, recipe (a recipe describes one Job)
 
 **Type**:
 A kind of failure a cluster can be, such as a dbt parse error or a duplicate table, deciding which evidence is gathered, which prompt the model answers and which checks its draft must pass.
@@ -60,6 +60,10 @@ _Avoid_: answer, suggestion, patch
 The checks one cluster's draft must pass before the try goes on.
 _Avoid_: lint, validation, precheck
 
+**Edit scope**:
+The files a fix may change. A CI file, a dependency list, the file that builds the project's image and a connection profile are outside it, whatever a type allows.
+_Avoid_: allowed paths, write scope, file allow list
+
 **Revision**:
 The model's new draft for a cluster after pre-flight refused the last one, made from the refused draft and what pre-flight found. A type sets how many drafts a cluster gets in one try (its `drafts` key counts them).
 _Avoid_: round, retry, re-prompt
@@ -71,6 +75,10 @@ _Avoid_: global check, try check
 **Gate**:
 The release check the try's drafts must pass, together, before they become a fix.
 _Avoid_: verification run, verify step
+
+**Check approval**:
+A person's go-ahead, when the install asks for one, before a fix's release check runs the drafts no person has read yet.
+_Avoid_: approver (the owner who reviews what the remediation did, at the end), review, sign-off
 
 **Fall back**:
 What happens to a cluster fixed at a shared upstream node when that fix fails: its members are worked on their own instead.
