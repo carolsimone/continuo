@@ -14,6 +14,18 @@ const (
 	ephemeral        = "ephemeral"
 )
 
+// WalksThrough reports whether the walk below a seed whose load drops its
+// table passes through a node materialized as materialized: a view or a
+// materialized view, which the run rebuilds, or an ephemeral node, which
+// builds nothing. The walk stops at a node of any other materialization.
+func WalksThrough(materialized string) bool {
+	switch materialized {
+	case view, materializedView, ephemeral:
+		return true
+	}
+	return false
+}
+
 // Request is one load of a seed to plan.
 type Request struct {
 	Seed   Node
@@ -144,7 +156,8 @@ func unvalidated(req Request) string {
 
 // walk goes down from the seed. A view or materialized view is a rebuild and
 // the walk goes on below it, an ephemeral node is walked through without a
-// rebuild, and any other node is a boundary where the walk stops.
+// rebuild, a dbt test ends the walk and builds no relation, and any other node
+// is a boundary where the walk stops.
 func walk(req Request, g Graph) ([]Rebuild, []Boundary) {
 	rebuilds := map[string]Node{}
 	boundaries := []Boundary{}
@@ -166,6 +179,9 @@ func walk(req Request, g Graph) ([]Rebuild, []Boundary) {
 			rebuilds[key] = n
 		case ephemeral:
 		default:
+			if n.NodeType == string(model.NodeTypeDbtTest) {
+				continue
+			}
 			materialized := n.Materialized
 			if materialized == "" {
 				materialized = n.NodeType

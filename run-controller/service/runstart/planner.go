@@ -47,8 +47,7 @@ type Selection struct {
 
 // RefreshOnSchedule returns the nodes below the seeds whose loads drop their
 // tables that no task of the plan rebuilds or runs, so each refreshes on its
-// own schedule: one entry per node, sorted by key. A dbt test below a seed or
-// a rebuilt view builds no relation, so it is never one of them.
+// own schedule: one entry per node, sorted by key.
 func (s Selection) RefreshOnSchedule() []seedreload.Boundary {
 	planned := make(map[string]bool, len(s.Plan.Tasks))
 	for _, t := range s.Plan.Tasks {
@@ -57,9 +56,6 @@ func (s Selection) RefreshOnSchedule() []seedreload.Boundary {
 	var out []seedreload.Boundary
 	for _, r := range s.SeedReloads {
 		for _, b := range r.Plan.RefreshOnSchedule {
-			if n, ok := s.Graph.Node(topology.NodeKey(b.Key)); ok && n.NodeType == string(model.NodeTypeDbtTest) {
-				continue
-			}
 			if !planned[b.Key] {
 				planned[b.Key] = true
 				out = append(out, b)
@@ -275,9 +271,13 @@ func triggerOf(op model.Operation) seedreload.Trigger {
 //
 // Otherwise each seed task is planned from the column fingerprint its table
 // last loaded, the one its release carries and whether that release skipped
-// validation. The selection's graph is read again over its nodes and the views
-// below its seeds, so a node of the selection that reads a rebuilt view waits
-// for the rebuild, and every rebuild is a task of the plan with its edges.
+// validation. The release is read over the selection's nodes, the views below
+// its seeds and the nodes right below those, where the walk below a seed
+// stops: each seed's load plan reads all of it, so it names the nodes it stops
+// at. The run's graph is that read without the nodes the walk stops at that
+// the selection does not hold, so a node of the selection that reads a
+// rebuilt view waits for the rebuild, every rebuild is a task of the plan with
+// its edges, and a node no task builds holds back no task.
 func (p Planner) withSeedReloads(ctx context.Context, u uow.UnitOfWork, tenantID string, op model.Operation,
 	trigger seedreload.Trigger, acknowledged []string, sel Selection) (Selection, error) {
 	if op == model.OperationTest {
@@ -308,10 +308,11 @@ func (p Planner) withSeedReloads(ctx context.Context, u uow.UnitOfWork, tenantID
 	if err != nil {
 		return sel, fmt.Errorf("read the views below %d seeds in release %s: %w", len(seeds), release, err)
 	}
-	g, err := u.Topology().Graph(ctx, tenantID, release, append(sel.Graph.Keys(), closure.Keys()...))
+	read, err := u.Topology().Graph(ctx, tenantID, release, append(sel.Graph.Keys(), closure.Keys()...))
 	if err != nil {
 		return sel, fmt.Errorf("read the selection and the views below its seeds in release %s: %w", release, err)
 	}
+	g := read.Restrict(runGraphKeys(sel.Graph, closure))
 
 	reloads := make([]runplan.SeedReload, 0, len(seeds))
 	for _, k := range seeds {
@@ -326,13 +327,27 @@ func (p Planner) withSeedReloads(ctx context.Context, u uow.UnitOfWork, tenantID
 			Change:      seedreload.ChangeOf(recorded[k], n.SeedColumnsHash),
 			Trigger:     trigger,
 			Unvalidated: bootstrap,
-		}, runplan.SeedReloadGraph(g))
+		}, runplan.SeedReloadGraph(read))
 		reloads = append(reloads, runplan.SeedReload{Seed: k, Plan: plan, DependentsCheck: plan.DependentsCheck(acknowledged)})
 	}
 	sel.Plan = runplan.ApplySeedReloads(sel.Plan, g, op, reloads)
 	sel.Graph = g
 	sel.SeedReloads = reloads
 	return sel, nil
+}
+
+// runGraphKeys returns the keys of a run's graph: every node of selection and
+// every node of closure the walk below a seed passes through. The nodes of
+// closure the walk stops at are left out: no task of the run builds them, so
+// a refused seed above one never holds back a task that reads only them.
+func runGraphKeys(selection, closure topology.Graph) []topology.NodeKey {
+	keys := selection.Keys()
+	for _, k := range closure.Keys() {
+		if n, _ := closure.Node(k); seedreload.WalksThrough(n.Materialized) {
+			keys = append(keys, k)
+		}
+	}
+	return keys
 }
 
 // liveScheduleGraph reads the graph of tenantID's scheduleName on the

@@ -163,8 +163,15 @@ func (s *Server) PreviewSingleNodeRun(ctx context.Context, req *runv1.PreviewSin
 }
 
 // codeName is c's canonical gRPC name, as the status code list writes it:
-// NotFound is NOT_FOUND.
+// NotFound is NOT_FOUND. OK and Canceled, whose canonical names are not their
+// Go names split at each capital, are named outright.
 func codeName(c codes.Code) string {
+	switch c {
+	case codes.OK:
+		return "OK"
+	case codes.Canceled:
+		return "CANCELLED"
+	}
 	var b strings.Builder
 	for i, r := range c.String() {
 		if i > 0 && unicode.IsUpper(r) {
