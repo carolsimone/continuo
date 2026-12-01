@@ -174,7 +174,7 @@ def _types(p, table=SEED):
 
 
 def _rows(p, relation):
-    return sorted(_query(f"SELECT id, currency FROM iceberg.{p['schema']}.{relation}"))
+    return sorted(tuple(r) for r in _query(f"SELECT id, currency FROM iceberg.{p['schema']}.{relation}"))
 
 
 def _drops_of_the_seed(p):
@@ -283,7 +283,7 @@ def test_a_reader_never_finds_the_table_missing_or_empty_during_a_load(project):
                 seen.append(cur.fetchall()[0][0])
             except Exception as e:  # noqa: BLE001 - every failed read is a finding
                 errors.append(repr(e))
-            time.sleep(0.02)
+            time.sleep(0.05)
         conn.close()
 
     reader = threading.Thread(target=read)

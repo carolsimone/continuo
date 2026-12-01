@@ -954,9 +954,11 @@ services:
       - AWS_SECRET_ACCESS_KEY=minioadmin
       - AWS_REGION=us-east-1
 
-  # Trino 476, the version the seed load macro was checked against. Its JVM
-  # sizes its heap from the container's memory, so the limit keeps it from
-  # taking most of a shared Docker host.
+  # Trino 476, the version the seed load macro was checked against, with a
+  # 1 GiB heap (tests/trino-seed-load/trino/jvm.config) inside a 2 GiB limit:
+  # the image's own JVM settings size the heap at 80% of the container's
+  # memory, which leaves too little for the rest of the JVM under the limit,
+  # and most of a shared Docker host without one.
   seed-load-trino:
     image: trinodb/trino:476
     profiles: ["trino-seed-load"]
@@ -964,6 +966,7 @@ services:
     depends_on:
       - seed-load-iceberg-rest
     volumes:
+      - ./tests/trino-seed-load/trino/jvm.config:/etc/trino/jvm.config:ro
       - ./tests/trino-seed-load/trino/config.properties:/etc/trino/config.properties:ro
       - ./tests/trino-seed-load/trino/catalog/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro
     healthcheck:
