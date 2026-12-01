@@ -269,7 +269,8 @@ def test_a_column_change_of_a_false_full_refresh_seed_fails_and_keeps_the_table(
 
     stopped, code, msg = _load(project, csv="code,currency,rate\nA1,usd,1.20\n")
 
-    assert stopped == "load" and code not in (0, REFUSED_EXIT), (stopped, code, msg)
+    assert (stopped, code) == ("load", REFUSED_EXIT), msg
+    assert msg.startswith("seed_load_refused: the CSV of "), msg
     assert "the seed sets +full_refresh: false, which keeps the table, so a load cannot change its columns" in msg
     assert _snapshots(project) == before
     assert _rows(project, "outside_view") == [(1, "usd"), (2, "gbp")]
@@ -365,7 +366,8 @@ def test_a_value_longer_than_its_bounded_varchar_fails_the_load_and_keeps_the_ta
 
     stopped, code, msg = _load(project, "--full-refresh", csv=_csv([(1, "usd", "1.20")]))
 
-    assert stopped == "load" and code not in (0, REFUSED_EXIT), (stopped, code, msg)
+    assert (stopped, code) == ("load", REFUSED_EXIT), msg
+    assert msg.startswith("seed_load_refused: "), msg
     assert "is longer than 2 characters, the length of its varchar(2) column" in msg, "the value is not cut to fit"
     assert _snapshots(project) == before
     assert _rows(project, "outside_view") == [(1, "usd"), (2, "gbp")]
@@ -378,7 +380,8 @@ def test_a_table_with_the_staging_name_that_continuo_did_not_create_stops_the_lo
 
     stopped, code, msg = _load(project, csv=_csv([(1, "usd", "1.20"), (2, "gbp", "0.80"), (3, "chf", "0.95")]))
 
-    assert stopped == "load" and code not in (0, REFUSED_EXIT), (stopped, code, msg)
+    assert (stopped, code) == ("load", REFUSED_EXIT), msg
+    assert msg.startswith("seed_load_refused: "), msg
     assert "already exists and is not a staging table continuo created" in msg
     assert _query(f"SELECT owner FROM iceberg.{schema}.{SEED}__continuo_load") == [["theirs"]], "the other table is untouched"
     assert _snapshots(project) == before
@@ -393,3 +396,13 @@ def test_a_load_replaces_the_staging_table_an_earlier_load_left(project):
 
     assert stopped is None, f"{stopped} ({code}): {msg}"
     assert SEED + "__continuo_load" not in _tables(project)
+
+
+def test_a_normal_load_takes_a_whole_number_written_with_a_decimal_point_into_an_integer_column(project):
+    assert _types(project)["id"] == "integer"
+
+    stopped, code, msg = _load(project, csv=_csv([("1.0", "usd", "1.20"), ("2.0", "gbp", "0.80")]))
+
+    assert stopped is None, f"{stopped} ({code}): {msg}"
+    assert _types(project)["id"] == "integer", "the table keeps its type"
+    assert _rows(project, SEED) == [(1, "usd"), (2, "gbp")]

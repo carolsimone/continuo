@@ -663,16 +663,22 @@ func TestSeedLoadMacro_MarksItsResult(t *testing.T) {
 }
 
 // An image whose working directory is / would have the whole filesystem
-// copied into the workdir; the command refuses it before the copy.
+// copied into the workdir; the command refuses it before the copy, naming
+// seed_load_refused.
 func TestSeedLoadCommand_RefusesTheRootAsTheProjectDirectory(t *testing.T) {
 	work := t.TempDir()
+	termination := filepath.Join(t.TempDir(), "termination-log")
 	cmd := exec.Command("sh", "-c", seedLoadCommand(work, []string{"dbt", "seed"}, "")) //nolint:gosec // G204: the command under test
 	cmd.Dir = "/"
+	cmd.Env = append(os.Environ(), "CONTINUO_SEED_LOAD_TERMINATION_LOG="+termination)
 	out, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit, string(out))
-	assert.Equal(t, 1, exit.ExitCode())
+	assert.Equal(t, 3, exit.ExitCode())
 	assert.Contains(t, string(out), "the image's working directory is /")
+	msg, readErr := os.ReadFile(termination) //nolint:gosec // G304: a file of the test's temporary directory
+	require.NoError(t, readErr)
+	assert.True(t, strings.HasPrefix(string(msg), "seed_load_refused: the image's working directory is /"), string(msg))
 	entries, readErr := os.ReadDir(work)
 	require.NoError(t, readErr)
 	assert.Empty(t, entries, "nothing was copied")
@@ -699,23 +705,23 @@ func TestSeedLoadCommand_ADbtProjectDirInsideTheWorkdirLoadsTheCopy(t *testing.T
 
 // A DBT_PROJECT_DIR outside the image's working directory names a project
 // the copy does not hold, so dbt would load the seed without the macro: the
-// command stops before dbt runs, naming seed_load_macro_unused.
+// command stops before dbt runs, naming seed_load_refused.
 func TestSeedLoadCommand_ADbtProjectDirOutsideTheWorkdirStopsBeforeDbt(t *testing.T) {
 	code, msg, _ := seedLoadRun(t, plainProject, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
 		seedLoadMacros{seedLoad: true}, "DBT_PROJECT_DIR=/elsewhere/project")
 	assert.Equal(t, 3, code)
-	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: DBT_PROJECT_DIR (/elsewhere/project) names a project outside the image's working directory"), msg)
+	assert.True(t, strings.HasPrefix(msg, "seed_load_refused: DBT_PROJECT_DIR (/elsewhere/project) names a project outside the image's working directory"), msg)
 }
 
 // A load that gets only the full refresh macro (an override on Postgres)
-// names seed_full_refresh_kept_table for a DBT_PROJECT_DIR outside the
-// image's working directory, the reason its deployment keeps, so the attempt
-// fails without a retry instead of as a plain exit code.
-func TestSeedLoadCommand_AnOverridesDbtProjectDirOutsideTheWorkdirNamesTheFullRefreshReason(t *testing.T) {
+// names seed_load_refused too for a DBT_PROJECT_DIR outside the image's
+// working directory, a reason its deployment keeps, so the attempt fails
+// without a retry instead of as a plain exit code.
+func TestSeedLoadCommand_AnOverridesDbtProjectDirOutsideTheWorkdirIsRefused(t *testing.T) {
 	code, msg, _ := seedLoadRun(t, plainProject, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
 		seedLoadMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"}, "DBT_PROJECT_DIR=/elsewhere/project")
 	assert.Equal(t, 3, code)
-	assert.True(t, strings.HasPrefix(msg, "seed_full_refresh_kept_table: DBT_PROJECT_DIR (/elsewhere/project) names a project outside"), msg)
+	assert.True(t, strings.HasPrefix(msg, "seed_load_refused: DBT_PROJECT_DIR (/elsewhere/project) names a project outside"), msg)
 }
 
 // A DBT_PROJECT_DIR that leaves the image's working directory through ".."
@@ -731,6 +737,24 @@ func TestSeedLoadCommand_ADbtProjectDirThatLeavesTheWorkdirThroughDotDotStopsBef
 		code, msg, _ := seedLoadRun(t, project, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
 			seedLoadMacros{seedLoad: true}, "DBT_PROJECT_DIR="+dir)
 		assert.Equal(t, 3, code, dir)
-		assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: DBT_PROJECT_DIR ("), "%s: %s", dir, msg)
+		assert.True(t, strings.HasPrefix(msg, "seed_load_refused: DBT_PROJECT_DIR ("), "%s: %s", dir, msg)
 	}
+}
+
+// A load the seed load macro stops on purpose before it changes the table
+// (dbt older than 1.9, a staging table continuo did not create, a column
+// change of a +full_refresh: false seed, a value too long for its column)
+// fails with a "continuo seed load:" error, which explain names
+// seed_load_refused, so the attempt is not retried. Any other failed load
+// keeps dbt's exit code.
+func TestSeedLoadCommand_ALoadTheSeedLoadMacroStopsIsNamedRefused(t *testing.T) {
+	code, msg, _ := trinoSeedRun(t, plainProject, failedSeedDbt("Compilation Error in seed seed_fx_rates_eur (seeds/seed_fx_rates_eur.csv)\n"+
+		"  continuo seed load: the CSV of analytics.seed_fx_rates_eur has the columns code and the table has id; the seed sets +full_refresh: false, which keeps the table, so a load cannot change its columns"))
+	assert.Equal(t, 3, code)
+	assert.True(t, strings.HasPrefix(msg, "seed_load_refused: the CSV of analytics.seed_fx_rates_eur has the columns code"), msg)
+
+	code, msg, _ = fullRefreshRun(t, plainProject, strings.Replace(failedSeedDbt("continuo seed load: a value is longer"),
+		`grep -rlq "materialization seed, adapter='trino'" macros`, "grep -rlq CONTINUO_FULL_REFRESH_RELATION macros", 1))
+	assert.Equal(t, 1, code, "only a load with the seed load macro names it")
+	assert.Empty(t, msg)
 }

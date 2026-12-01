@@ -237,7 +237,7 @@ func seedLoadOutcome(ended run.TaskStatus, reason model.FailureReason) string {
 	}
 	switch reason {
 	case model.FailureReasonUnownedDependents, model.FailureReasonEngineMismatch, model.FailureReasonSeedFullRefreshMacroConflict,
-		model.FailureReasonSeedLoadMacroConflict, model.FailureReasonSeedTableReplaceUnsupported:
+		model.FailureReasonSeedLoadMacroConflict, model.FailureReasonSeedTableReplaceUnsupported, model.FailureReasonSeedLoadRefused:
 		return "stopped"
 	case model.FailureReasonSeedFullRefreshDisabled, model.FailureReasonSeedFullRefreshUndefined, model.FailureReasonFullRefreshUndefined:
 		return "refused"
@@ -252,7 +252,7 @@ func seedRuleStopped(reason model.FailureReason) bool {
 	case model.FailureReasonUnownedDependents, model.FailureReasonEngineMismatch, model.FailureReasonSeedFullRefreshDisabled,
 		model.FailureReasonSeedFullRefreshUndefined, model.FailureReasonFullRefreshUndefined,
 		model.FailureReasonSeedFullRefreshMacroConflict, model.FailureReasonSeedLoadMacroConflict,
-		model.FailureReasonSeedTableReplaceUnsupported:
+		model.FailureReasonSeedTableReplaceUnsupported, model.FailureReasonSeedLoadRefused:
 		return true
 	}
 	return false

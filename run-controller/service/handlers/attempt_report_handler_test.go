@@ -1147,6 +1147,8 @@ func TestAttemptReportHandler_CountsTheOutcomeOfAReloadAfterCommit(t *testing.T)
 			model.FailureReasonSeedLoadMacroConflict, 0, []string{"load/stopped"}, []string{"seed_load_macro_conflict"}},
 		{"a Trino load failed for good, seed_table_replace_unsupported", seedReloadTask(model.OperationRun), run.AttemptFailed,
 			model.FailureReasonSeedTableReplaceUnsupported, 0, []string{"load/stopped"}, []string{"seed_table_replace_unsupported"}},
+		{"a Trino load failed for good, seed_load_refused", seedReloadTask(model.OperationRun), run.AttemptFailed,
+			model.FailureReasonSeedLoadRefused, 0, []string{"load/stopped"}, []string{"seed_load_refused"}},
 		{"rebuild task failed for good, full_refresh_undefined", rebuildTask(), run.AttemptFailed,
 			model.FailureReasonFullRefreshUndefined, 0, nil, []string{"full_refresh_undefined"}},
 		{"rebuild task succeeded", rebuildTask(), run.AttemptSucceeded, "", 0, nil, nil},

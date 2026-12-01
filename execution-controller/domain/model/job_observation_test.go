@@ -283,3 +283,25 @@ func TestDeployment_TakesASeedLoadReasonOnlyWhenItsPodGetsTheSeedLoadMacro(t *te
 	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason,
 		"a full refresh reason needs the override, not the seed load macro")
 }
+
+// The steps around a seed's load name seed_load_refused when they stop the
+// load before it changes the table; the deployment of a load that runs the
+// steps, with either macro, keeps that reason, and no other does.
+func TestDeployment_TakesSeedLoadRefusedWhenItsPodRunsTheSeedLoadSteps(t *testing.T) {
+	pod := finished(model.PodFailed, 3, "Error")
+	pod.Main.TerminatedMessage = "seed_load_refused: DBT_PROJECT_DIR (/elsewhere) names a project outside the image's working directory"
+	facts := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+	for _, cmd := range []command.DeployTask{
+		{TaskID: "t", NodeType: "dbt-seed", SeedLoadMacro: true},
+		{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true},
+	} {
+		d := model.NewDeployment(cmd, nil, *at(0))
+		d.Observe(facts)
+		assert.Equal(t, pkgmodel.FailureReasonSeedLoadRefused, model.Classify(d.Facts()).Reason, cmd)
+		assert.Equal(t, pkgmodel.FailureClassInvalid, pkgmodel.FailureReasonSeedLoadRefused.Class())
+	}
+	d := model.NewDeployment(command.DeployTask{TaskID: "t", NodeType: "dbt-seed"}, nil, *at(0))
+	d.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason)
+}

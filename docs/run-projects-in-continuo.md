@@ -307,7 +307,11 @@ What a load does depends on your warehouse.
     command that runs dbt on another copy anyway fails the task after the load
     (`seed_load_macro_unused`), since dbt-trino's own load ran. Your image's
     working directory must be the dbt project's, not `/`, and a
-    `DBT_PROJECT_DIR` it sets must lie inside it.
+    `DBT_PROJECT_DIR` it sets must lie inside it; otherwise the task fails
+    `seed_load_refused` before dbt runs.
+  - A load the macro refuses on purpose (dbt older than 1.9, a column change
+    of a `+full_refresh: false` seed, a value too long for its column) fails
+    `seed_load_refused` without a retry.
   - Do not name a table `<seed>__continuo_load`: continuo stages each load
     there, and a table of that name it did not create stops the load.
 

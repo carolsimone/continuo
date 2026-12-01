@@ -29,13 +29,20 @@ var seedLoadMacroReasons = []pkgmodel.FailureReason{
 	pkgmodel.FailureReasonSeedLoadMacroUnused,
 }
 
+// seedLoadRefusedReasons are the failure reasons the steps around a seed's
+// load name with either macro: they stopped the load before it changed the
+// table (seed_load_refused).
+var seedLoadRefusedReasons = []pkgmodel.FailureReason{
+	pkgmodel.FailureReasonSeedLoadRefused,
+}
+
 // seedLoadStepReason returns the reason a termination message names, and ok
-// false for a message that names none of fullRefreshReasons and
-// seedLoadMacroReasons. The Job observation reads it from any failed main
+// false for a message that names none of fullRefreshReasons,
+// seedLoadMacroReasons and seedLoadRefusedReasons. The Job observation reads it from any failed main
 // container; a Deployment keeps it only when its dispatch ran the step that
 // names it (Deployment.Observe).
 func seedLoadStepReason(msg string) (pkgmodel.FailureReason, bool) {
-	for _, r := range slices.Concat(fullRefreshReasons, seedLoadMacroReasons) {
+	for _, r := range slices.Concat(fullRefreshReasons, seedLoadMacroReasons, seedLoadRefusedReasons) {
 		if strings.HasPrefix(msg, string(r)+": ") {
 			return r, true
 		}

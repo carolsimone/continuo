@@ -787,6 +787,10 @@ vocabularies:
         const: SeedLoadMacroUnused
         class: invalid
         description: the task loads a seed on Trino and execution-controller's seed load macro does not reach dbt. Before dbt, the image's DBT_PROJECT_DIR names a project outside its working directory, the only directory copied with the macro, and nothing is loaded; after it, dbt's run results show a seed loaded without the macro (the seed command ran dbt on another copy of the project), so dbt-trino's own load ran, which drops the table and creates it again, or dbt left no run results to tell.
+      - value: seed_load_refused
+        const: SeedLoadRefused
+        class: invalid
+        description: the steps execution-controller runs around a seed's load stopped it before it changed the seed's table, on a condition no retry clears; the termination message names it (an image whose working directory is / or whose DBT_PROJECT_DIR names a project outside its working directory, and, on Trino, the seed load macro's own refusals - dbt older than 1.9, a staging table it did not create, a change of the columns of a +full_refresh false seed, a value longer than its varchar(n) or char(n) column).
       - value: unowned_dependents
         const: UnownedDependents
         class: invalid

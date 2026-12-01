@@ -6,6 +6,7 @@ import (
 	"path"
 	"strings"
 
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -78,9 +79,9 @@ func withSeedLoadSteps(spec *corev1.PodSpec, command []string, projectDir, parti
 // resolved to its absolute path (a relative one, or one with "..", included),
 // an absolute DBT_PROJECT_DIR inside the project directory is pointed at its
 // counterpart in the copy, one outside it stops the command before dbt (dbt
-// would load the seed without the macros) with seed_load_macro_unused, or with
-// seed_full_refresh_kept_table when the pod gets only the full refresh macro,
-// and prepare runs in DBT_PROJECT_DIR, or in the copy itself when it is unset.
+// would load the seed without the macros) with seed_load_refused, as a project
+// directory of / does, and prepare runs in DBT_PROJECT_DIR, or in the copy
+// itself when it is unset.
 // Each step runs only when the one before it succeeded. A load dbt fails runs
 // the explain step instead of verify: the container exits 3 when explain names
 // a reason, and with dbt's exit code otherwise.
@@ -90,20 +91,15 @@ func seedLoadCommand(work string, command []string, projectDir string) string {
 	resolve := ""
 	if projectDir == "" {
 		prepare = `( cd "${DBT_PROJECT_DIR:-.}" && ` + script + "prepare )"
-		message := `DBT_PROJECT_DIR ($DBT_PROJECT_DIR) names a project outside the image's working directory ($PWD), ` +
-			`the only directory copied with continuo's macros, so dbt would load the seed without them; point DBT_PROJECT_DIR inside that directory or unset it`
-		// The refusal names the reason the attempt's deployment keeps: the
-		// seed load macro's when the pod gets it, else the full refresh
-		// macro's, since the override is then the only macro added.
 		resolve = ` && { if [ -n "${DBT_PROJECT_DIR:-}" ]; then` +
 			` if resolved="$(CDPATH= cd -- "$DBT_PROJECT_DIR" 2>/dev/null && pwd)"; then DBT_PROJECT_DIR="$resolved"; fi;` +
 			` case "$DBT_PROJECT_DIR" in /*) case "$DBT_PROJECT_DIR/" in "$PWD"/*)` +
 			` DBT_PROJECT_DIR="` + work + `$DBT_PROJECT_DIR"; export DBT_PROJECT_DIR;;` +
-			` *) reason=seed_full_refresh_kept_table; [ -z "${CONTINUO_SEED_LOAD_MACRO:-}" ] || reason=seed_load_macro_unused;` +
-			` printf '%s: %s' "$reason" "` + message + `" > "${CONTINUO_SEED_LOAD_TERMINATION_LOG:-` + terminationLog + `}";` +
-			` echo "continuo seed load: ` + message + `" >&2; exit 3;; esac;; esac; fi; }`
+			` *) ` + refuseSeedLoad(`DBT_PROJECT_DIR ($DBT_PROJECT_DIR) names a project outside the image's working directory ($PWD), `+
+			`the only directory copied with continuo's macros, so dbt would load the seed without them; point DBT_PROJECT_DIR inside that directory or unset it`) +
+			`;; esac;; esac; fi; }`
 	}
-	return `{ [ "$PWD" != / ] || { echo "continuo seed load: the image's working directory is /, so continuo cannot copy the project to add its macros; set the image's WORKDIR to the dbt project's directory" >&2; exit 1; }; }` +
+	return `{ [ "$PWD" != / ] || ` + refuseSeedLoad(`the image's working directory is /, so continuo cannot copy the project to add its macros; set the image's WORKDIR to the dbt project's directory`) + `; }` +
 		resolve +
 		" && " + copyProjectCommand(work) + ` && cd "` + work + `$PWD"` +
 		` && { py="$(command -v python3 || command -v python)" ||` +
@@ -111,6 +107,15 @@ func seedLoadCommand(work string, command []string, projectDir string) string {
 		" && " + prepare +
 		" && { " + shellJoin(command) + `; loaded=$?; if [ "$loaded" -ne 0 ]; then ` + script + `explain || exit $?; exit "$loaded"; fi; }` +
 		" && " + script + "verify"
+}
+
+// refuseSeedLoad returns the shell text that stops the team container before
+// dbt with seed_load_refused and message (shell text inside double quotes):
+// it writes the reason and the message to the termination message, logs the
+// message and exits 3.
+func refuseSeedLoad(message string) string {
+	return `{ printf '%s: %s' "` + string(pkg_model.FailureReasonSeedLoadRefused) + `" "` + message + `" > "${CONTINUO_SEED_LOAD_TERMINATION_LOG:-` +
+		terminationLog + `}" 2>/dev/null; echo "continuo seed load: ` + message + `" >&2; exit 3; }`
 }
 
 // seedLoadEnv is the environment the steps read: the macros, the script and

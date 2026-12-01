@@ -269,5 +269,14 @@
     {{ return('CAST(IF(' ~ column ~ ' IS NULL OR length(' ~ column ~ ') <= ' ~ bounded.group(2) ~ ', ' ~ column
               ~ ", fail('" ~ (message | replace("'", "''")) ~ "')) AS " ~ type ~ ')') }}
   {%- endif -%}
+  {#- dbt writes a whole number it read as 3.0 that way, and a date it read as a
+      datetime with its time, which a cast from text to an integer or a date
+      refuses; they go through decimal and timestamp, as Postgres takes 3.0
+      into an integer column and a datetime into a date column. -#}
+  {%- if type in ['tinyint', 'smallint', 'integer', 'int', 'bigint'] -%}
+    {{ return('CAST(CAST(' ~ column ~ ' AS decimal(38, 10)) AS ' ~ type ~ ')') }}
+  {%- elif type == 'date' -%}
+    {{ return('CAST(CAST(' ~ column ~ ' AS timestamp(6)) AS date)') }}
+  {%- endif -%}
   {{ return('CAST(' ~ column ~ ' AS ' ~ type ~ ')') }}
 {% endmacro %}

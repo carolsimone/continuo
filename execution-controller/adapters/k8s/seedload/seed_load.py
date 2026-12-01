@@ -34,16 +34,18 @@ Its steps:
            nothing.
   explain  runs after a load dbt failed. With the seed load macro it reads
            dbt's run results, names a seed that succeeded without the macro's
-           mark, as verify does, and names the failure of a seed whose
-           catalog's connector cannot replace a table. Otherwise, and for any other
+           mark, as verify does, the failure of a seed whose catalog's
+           connector cannot replace a table, and a load the macro stopped on
+           purpose before it changed the table (an error that starts
+           "continuo seed load: "). Otherwise, and for any other
            failure, it does nothing, and the container keeps dbt's exit code.
 
 A step that refuses writes "<failure_reason>: <message>" to the container's
 termination message (CONTINUO_SEED_LOAD_TERMINATION_LOG, default
 /dev/termination-log), logs the message on stderr and exits 3. The reasons are
 seed_full_refresh_macro_conflict, seed_full_refresh_kept_table,
-seed_load_macro_conflict, seed_table_replace_unsupported and
-seed_load_macro_unused, values of the
+seed_load_macro_conflict, seed_table_replace_unsupported,
+seed_load_macro_unused and seed_load_refused, values of the
 failure_reason vocabulary that execution-controller reads back.
 
 The script uses the standard library only, and PyYAML, which dbt installs,
@@ -71,6 +73,10 @@ KEPT_TABLE = "seed_full_refresh_kept_table"
 SEED_LOAD_MACRO_CONFLICT = "seed_load_macro_conflict"
 REPLACE_UNSUPPORTED = "seed_table_replace_unsupported"
 SEED_LOAD_MACRO_UNUSED = "seed_load_macro_unused"
+SEED_LOAD_REFUSED = "seed_load_refused"
+# The prefix of every error the seed load macro raises on purpose, before it
+# changes the table.
+SEED_LOAD_REFUSAL = "continuo seed load: "
 # The text the seed load macro adds to the adapter message of every load it
 # makes, which tells verify and explain the macro reached dbt.
 SEED_LOAD_MARK = "(continuo seed load)"
@@ -333,7 +339,7 @@ def verify():
                  and relation_of(r, relations) == relation), None)
     if seed is None:
         refuse(KEPT_TABLE, "dbt's run results hold no result for the seed " + relation)
-    response = seed.get("adapter_response") or {}
+    response = seed.get("adapter_response") if isinstance(seed.get("adapter_response"), dict) else {}
     code = str(response.get("code") or seed.get("message") or "").split(" ")[0].upper()
     if code != "CREATE":
         refuse(KEPT_TABLE, "dbt kept the table of " + relation + " and only inserted its rows (" + (code or "no code")
@@ -361,6 +367,8 @@ def explain():
                    + REPLACE_UNSUPPORTED_MESSAGE + "), which continuo's seed load needs to load the seed without dropping"
                    + " its table, so the table was not changed; keep the seed in a catalog whose connector replaces"
                    + " tables, such as Iceberg or Delta Lake")
+        if str(r.get("unique_id", "")).startswith("seed.") and SEED_LOAD_REFUSAL in message:
+            refuse(SEED_LOAD_REFUSED, message[message.index(SEED_LOAD_REFUSAL) + len(SEED_LOAD_REFUSAL):].strip())
 
 
 def main(argv):
