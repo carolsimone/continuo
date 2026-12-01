@@ -235,10 +235,16 @@
 {% endmacro %}
 
 
-{#- value, one value of a CSV row, as a varchar literal, or NULL. -#}
+{#- value, one value of a CSV row, as a varchar literal, or NULL. dbt reads a
+    column of only true and false as booleans, which render in lower case
+    (true, false), so a column the table keeps as varchar holds true and false
+    rather than Python's True and False. -#}
 {% macro continuo_trino_seed_load_text(value) %}
   {%- if value is none -%}
     {{ return('NULL') }}
+  {%- endif -%}
+  {%- if value is sameas true or value is sameas false -%}
+    {{ return("'" ~ ((value | string) | lower) ~ "'") }}
   {%- endif -%}
   {{ return("'" ~ ((value | string) | replace("'", "''")) ~ "'") }}
 {% endmacro %}

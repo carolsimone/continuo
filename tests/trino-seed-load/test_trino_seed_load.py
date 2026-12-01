@@ -217,6 +217,17 @@ def test_a_normal_load_whose_values_no_longer_fit_fails_and_keeps_the_table(proj
     assert _drops_of_the_seed(project) == []
 
 
+def test_a_normal_load_keeps_the_csv_text_of_true_and_false_in_a_varchar_column(project):
+    # dbt reads a column of only true and false as booleans; the varchar
+    # column the table keeps holds the CSV's text, not Python's True and False.
+    assert _types(project)["currency"] == "varchar"
+
+    stopped, code, msg = _load(project, csv=_csv([(1, "true", "1.20"), (2, "false", "0.80")]))
+
+    assert stopped is None, f"{stopped} ({code}): {msg}"
+    assert _rows(project, SEED) == [(1, "true"), (2, "false")]
+
+
 def test_a_full_refresh_recreates_the_table_with_the_new_types_without_dropping_it(project):
     before = _snapshots(project)
     assert _types(project)["id"] == "integer"

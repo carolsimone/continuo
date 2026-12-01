@@ -252,7 +252,9 @@ def relations_by_node(manifest_path):
     try:
         with open(manifest_path, encoding="utf-8") as f:
             nodes = json.load(f).get("nodes") or {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(nodes, dict):
         return {}
     return {uid: (str(n.get("schema", "")) + "." + str(n.get("alias") or n.get("name", ""))).lower()
             for uid, n in nodes.items() if isinstance(n, dict)}
