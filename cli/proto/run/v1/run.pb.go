@@ -1587,7 +1587,7 @@ func (x *SingleNodeRunRefusal) GetMessage() string {
 
 type PreviewSingleNodeRunResponse struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
-	ReleaseId         string                 `protobuf:"bytes,1,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`                           // the release the run would run on; empty when no release is live
+	ReleaseId         string                 `protobuf:"bytes,1,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`                           // the release the run would run on; empty when no release is live or the request is refused before its release is read
 	PromotionSeq      int64                  `protobuf:"varint,2,opt,name=promotion_seq,json=promotionSeq,proto3" json:"promotion_seq,omitempty"`                 // the promotion_seq of that release
 	Operation         string                 `protobuf:"bytes,3,opt,name=operation,proto3" json:"operation,omitempty"`                                            // the run's operation: run | test | build | full_refresh
 	Tasks             []*PlannedTask         `protobuf:"bytes,4,rep,name=tasks,proto3" json:"tasks,omitempty"`                                                    // sorted by "<schema>.<table>"; empty when refused

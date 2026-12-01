@@ -58,7 +58,7 @@ describe('proto wire: run.proto', () => {
     const svc = (packageDefinition as Record<string, any>)['run.v1.RunService'];
     expect(svc).toBeTruthy();
     for (const rpc of [
-      'StartRun', 'StartRerun', 'StartSingleNodeRun', 'StartRebase', 'PreviewRebase',
+      'StartRun', 'StartRerun', 'StartSingleNodeRun', 'PreviewSingleNodeRun', 'StartRebase', 'PreviewRebase',
       'CancelRun', 'GetRun', 'ListRuns', 'ListTasks', 'ListRunAttempts', 'GetRunGraph',
       'ListNodeTasks', 'ListNodes', 'ListNodeNames', 'ListNodeProjects',
       'ListSchedules', 'GetScheduleGraph', 'ListScheduleTopologies',

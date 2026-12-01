@@ -624,7 +624,7 @@ message SingleNodeRunRefusal {
 }
 
 message PreviewSingleNodeRunResponse {
-  string release_id = 1;   // the release the run would run on; empty when no release is live
+  string release_id = 1;   // the release the run would run on; empty when no release is live or the request is refused before its release is read
   int64 promotion_seq = 2; // the promotion_seq of that release
   string operation = 3;    // the run's operation: run | test | build | full_refresh
   repeated PlannedTask tasks = 4;                 // sorted by "<schema>.<table>"; empty when refused
