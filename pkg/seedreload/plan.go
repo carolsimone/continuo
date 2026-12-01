@@ -30,16 +30,19 @@ type Request struct {
 type Load struct {
 	// Operation is the operation of the seed's task; an empty one is the run's operation.
 	Operation model.Operation
-	// DropsTable is true when the load drops and re-creates the seed's table.
+	// DropsTable is true when the load re-creates the seed's table: it drops it
+	// on a schema_bound engine and replaces it in one commit on a late_binding
+	// one.
 	DropsTable bool
 	// Refusal is set when no command can apply the load: the seed never starts.
 	Refusal model.FailureReason
 	Reason  string
-	// OverridesFullRefreshSetting is true when an operator's full refresh drops
-	// the table of a seed whose +full_refresh: false keeps it on every other
-	// load. The seed's task runs the plain seed command, and its pod makes dbt
-	// drop the table for that one task (execution-controller's full refresh
-	// macro).
+	// OverridesFullRefreshSetting is true when an operator's full refresh
+	// creates again the table of a seed whose +full_refresh: false keeps it on
+	// every other load. The seed's task runs the plain seed command, and its
+	// pod makes dbt create the table again for that one task
+	// (execution-controller's full refresh macro): on a schema_bound engine dbt
+	// drops it, on a late_binding one the seed load macro replaces it.
 	OverridesFullRefreshSetting bool
 }
 

@@ -768,10 +768,10 @@ func TestSeedLoadCommand_ALoadTheSeedLoadMacroStopsIsNamedRefused(t *testing.T) 
 	assert.Empty(t, msg)
 }
 
-// A project whose macro-paths leave its directory reads macros the copy does
-// not hold, and prepare would write continuo's macro outside the project, so
-// prepare stops before dbt with seed_load_refused, with either macro.
-func TestSeedLoadCommand_AMacroPathOutsideTheProjectIsRefused(t *testing.T) {
+// A project whose macro-paths leave the image's working directory reads macros
+// the copy does not hold, and prepare would write continuo's macro outside the
+// copy, so prepare stops before dbt with seed_load_refused, with either macro.
+func TestSeedLoadCommand_AMacroPathOutsideTheWorkdirIsRefused(t *testing.T) {
 	project := map[string]string{
 		"dbt_project.yml":             "name: finance\nprofile: default\nmacro-paths: [\"macros\", \"../shared\"]\n",
 		"seeds/seed_fx_rates_eur.csv": "id\n1\n",
@@ -779,8 +779,24 @@ func TestSeedLoadCommand_AMacroPathOutsideTheProjectIsRefused(t *testing.T) {
 	for _, macros := range []seedLoadMacros{{seedLoad: true}, {fullRefreshRelation: "analytics.seed_fx_rates_eur"}} {
 		code, msg, copied := seedLoadRun(t, project, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "", macros)
 		assert.Equal(t, 3, code, msg)
-		assert.Equal(t, "seed_load_refused: macro-paths names ../shared, outside the project directory, the only directory continuo copies to add its macros; "+
+		assert.Equal(t, "seed_load_refused: macro-paths names ../shared, outside the image's working directory, the only directory continuo copies to add its macros; "+
 			"keep the project's macros inside it", msg)
 		assert.NoDirExists(t, filepath.Join(filepath.Dir(copied), "shared"), "nothing is written outside the project")
 	}
+}
+
+// A project in a subdirectory of the image's working directory (a relative
+// --project-dir) may keep its macros beside it: a macro path that leaves the
+// project directory but stays inside the working directory is in the copy, so
+// prepare writes continuo's macro there and the load goes on.
+func TestSeedLoadCommand_AMacroPathOutsideTheProjectButInsideTheWorkdirIsKept(t *testing.T) {
+	project := map[string]string{
+		"dbt/dbt_project.yml":             "name: finance\nprofile: default\nmacro-paths: [\"../shared\"]\n",
+		"dbt/seeds/seed_fx_rates_eur.csv": "id\n1\n",
+		"shared/placeholder.sql":          "",
+	}
+	code, msg, copied := seedLoadRun(t, project, "exit 0\n", []string{"dbt", "seed", "--project-dir", "dbt", "--select", "seed_fx_rates_eur"}, "dbt",
+		seedLoadMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"})
+	assert.False(t, strings.HasPrefix(msg, "seed_load_refused"), "%d: %s", code, msg)
+	assert.FileExists(t, filepath.Join(copied, "shared", "continuo_full_refresh.sql"))
 }

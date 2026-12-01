@@ -81,7 +81,9 @@ func withSeedLoadSteps(spec *corev1.PodSpec, command []string, projectDir, parti
 // counterpart in the copy, one outside it stops the command before dbt (dbt
 // would load the seed without the macros) with seed_load_refused, as a project
 // directory of / does, and prepare runs in DBT_PROJECT_DIR, or in the copy
-// itself when it is unset.
+// itself when it is unset. CONTINUO_SEED_LOAD_COPY names the copy's root, the
+// copied image working directory, so prepare refuses only a macro path the
+// copy does not hold.
 // Each step runs only when the one before it succeeded. A load dbt fails runs
 // the explain step instead of verify: the container exits 3 when explain names
 // a reason, and with dbt's exit code otherwise.
@@ -102,6 +104,7 @@ func seedLoadCommand(work string, command []string, projectDir string) string {
 	return `{ [ "$PWD" != / ] || ` + refuseSeedLoad(`the image's working directory is /, so continuo cannot copy the project to add its macros; set the image's WORKDIR to the dbt project's directory`) + `; }` +
 		resolve +
 		" && " + copyProjectCommand(work) + ` && cd "` + work + `$PWD"` +
+		` && CONTINUO_SEED_LOAD_COPY="$PWD" && export CONTINUO_SEED_LOAD_COPY` +
 		` && { py="$(command -v python3 || command -v python)" ||` +
 		` { echo "continuo seed load: the image has no python3 or python on its PATH" >&2; exit 1; }; }` +
 		" && " + prepare +

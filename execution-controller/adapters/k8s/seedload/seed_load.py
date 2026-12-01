@@ -14,8 +14,9 @@ a seed with one or both of these macros:
 Its steps:
 
   prepare  reads macro-paths from dbt_project.yml, stops (seed_load_refused)
-           when one of them leaves the project directory, which the copy does
-           not hold beyond, stops when the project
+           when one of them leaves the copy (CONTINUO_SEED_LOAD_COPY, the
+           copied image working directory; the project directory when it is
+           unset), which holds nothing beyond, stops when the project
            already defines what one of the macros defines (a macro of the same
            name, or a materialization of the same name for the same adapter),
            writes each macro into the first macro path under a file name the
@@ -239,11 +240,11 @@ def added_macros():
 
 def prepare():
     paths = macro_paths("dbt_project.yml")
-    root = os.path.realpath(".")
-    outside = [p for p in paths if os.path.commonpath([root, os.path.realpath(p)]) != root]
+    copy = os.path.realpath(os.environ.get("CONTINUO_SEED_LOAD_COPY") or ".")
+    outside = [p for p in paths if os.path.commonpath([copy, os.path.realpath(p)]) != copy]
     if outside:
-        refuse(SEED_LOAD_REFUSED, "macro-paths names " + ", ".join(outside) + ", outside the project directory, the only"
-               + " directory continuo copies to add its macros; keep the project's macros inside it")
+        refuse(SEED_LOAD_REFUSED, "macro-paths names " + ", ".join(outside) + ", outside the image's working directory,"
+               + " the only directory continuo copies to add its macros; keep the project's macros inside it")
     macros = added_macros()
     for m in macros:
         definition, files = conflicts(paths, definitions(m["text"]))

@@ -790,7 +790,7 @@ vocabularies:
       - value: seed_load_refused
         const: SeedLoadRefused
         class: invalid
-        description: the steps execution-controller runs around a seed's load stopped it before it changed the seed's table, on a condition no retry clears; the termination message names it (an image whose working directory is / or whose DBT_PROJECT_DIR names a project outside its working directory, and, on Trino, the seed load macro's own refusals - a staging table it did not create, a change of the columns of a +full_refresh false seed, a value longer than its varchar(n) or char(n) column).
+        description: the steps execution-controller runs around a seed's load stopped it before it changed the seed's table, on a condition no retry clears; the termination message names it (an image whose working directory is / or whose DBT_PROJECT_DIR names a project outside its working directory, a project whose macro-paths leave that directory, and, on Trino, the seed load macro's own refusals - a staging table it did not create, a change of the columns of a +full_refresh false seed, a value longer than its varchar(n) or char(n) column).
       - value: unowned_dependents
         const: UnownedDependents
         class: invalid
