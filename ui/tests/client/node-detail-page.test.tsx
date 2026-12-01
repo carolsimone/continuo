@@ -66,6 +66,14 @@ function bodyOf(init: RequestInit | undefined): Record<string, unknown> {
   return JSON.parse(String(init?.body));
 }
 
+// confirmFullRefresh clicks the dialog's Full refresh button once the dialog
+// has stopped reading the plan, which keeps the button disabled.
+async function confirmFullRefresh() {
+  const button = screen.getByRole('button', { name: /^full refresh$/i });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
+}
+
 const mkRun = (over: Partial<{ run_id: string; task_id: string; kind: string; task_status: string; created_at: string; started_at: string | null; completed_at: string | null; error_message: string | null; failure_class: string | null; failure_reason: string | null }>) => ({
   run_id: 'r1', schedule_name: 'daily', kind: 'cron',
   run_status: 'succeeded', task_id: 't1',
@@ -1118,7 +1126,7 @@ describe('NodeDetailPage full refresh', () => {
       .filter(c => String(c[0]).endsWith('/run') && c[1]?.method === 'POST');
     expect(posts()).toHaveLength(0);
 
-    await userEvent.click(screen.getByRole('button', { name: /^full refresh$/i }));
+    await confirmFullRefresh();
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(bodyOf(posts()[0][1])).toEqual({ request_id: expect.stringMatching(UUID), operation: 'full_refresh' });
   });
@@ -1175,7 +1183,7 @@ describe('NodeDetailPage full refresh', () => {
     await waitFor(() => expect(mockFetch.mock.calls.map(c => String(c[0])))
       .toContain('/api/nodes/svc/schema/tbl/run-preview?operation=full_refresh&source_run_id=pick-me'));
 
-    await userEvent.click(screen.getByRole('button', { name: /^full refresh$/i }));
+    await confirmFullRefresh();
     await waitFor(() => expect(runPosts()).toHaveLength(1));
     expect(JSON.parse(String(runPosts()[0][1]!.body))).toEqual({ request_id: expect.stringMatching(UUID), source_run_id: 'pick-me', operation: 'full_refresh' });
   });
@@ -1216,7 +1224,7 @@ describe('NodeDetailPage full refresh', () => {
     await screen.findByRole('dialog');
 
     fireEvent.change(screen.getByLabelText(/operation/i), { target: { value: 'run' } });
-    await userEvent.click(screen.getByRole('button', { name: /^full refresh$/i }));
+    await confirmFullRefresh();
     await waitFor(() => expect(runPosts()).toHaveLength(1));
     expect(JSON.parse(String(runPosts()[0][1]!.body))).toEqual({ request_id: expect.stringMatching(UUID), operation: 'full_refresh' });
   });
@@ -1257,7 +1265,7 @@ describe('NodeDetailPage full refresh', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent(/full refresh svc\.schema\.tbl\?/i);
     expect(runPosts()).toHaveLength(0);
 
-    await userEvent.click(screen.getByRole('button', { name: /^full refresh$/i }));
+    await confirmFullRefresh();
     await waitFor(() => expect(runPosts()).toHaveLength(1));
     expect(JSON.parse(String(runPosts()[0][1]!.body))).toEqual({ request_id: expect.stringMatching(UUID), source_run_id: 'old-run', operation: 'full_refresh' });
   });
@@ -1701,7 +1709,7 @@ describe('NodeDetailPage — objects a seed full refresh may drop', () => {
     const box = screen.getByRole('checkbox', { name: 'e2e_bi.seed_reader' });
     expect(box).not.toBeChecked();
     await userEvent.click(box);
-    await userEvent.click(screen.getByRole('button', { name: 'Full refresh' }));
+    await confirmFullRefresh();
     await waitFor(() => expect(runPosts()).toHaveLength(1));
     expect(bodyOf(runPosts()[0])).toEqual({
       request_id: expect.stringMatching(UUID),
@@ -1717,7 +1725,7 @@ describe('NodeDetailPage — objects a seed full refresh may drop', () => {
     expect(screen.getAllByRole('checkbox')).toHaveLength(3);
     await userEvent.click(screen.getByRole('checkbox', { name: 'bi.c' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'bi.a' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Full refresh' }));
+    await confirmFullRefresh();
     await waitFor(() => expect(runPosts()).toHaveLength(1));
     expect(bodyOf(runPosts()[0]).acknowledged_dependents).toEqual(['bi.a', 'bi.c']);
   });
@@ -1726,7 +1734,7 @@ describe('NodeDetailPage — objects a seed full refresh may drop', () => {
     mockFetch.mockImplementation(seedHistory([stopped(['bi.a'])]));
     renderPage();
     await openFullRefreshDialog();
-    await userEvent.click(screen.getByRole('button', { name: 'Full refresh' }));
+    await confirmFullRefresh();
     await waitFor(() => expect(runPosts()).toHaveLength(1));
     expect(bodyOf(runPosts()[0])).not.toHaveProperty('acknowledged_dependents');
   });
@@ -1761,13 +1769,13 @@ describe('NodeDetailPage — objects a seed full refresh may drop', () => {
     await openFullRefreshDialog();
     await userEvent.click(screen.getByRole('checkbox', { name: 'bi.b' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'bi.a' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Full refresh' }));
+    await confirmFullRefresh();
     await screen.findByText('Request failed — please try again');
 
     await userEvent.click(screen.getByRole('button', { name: 'Full refresh this node' }));
     await userEvent.click(await screen.findByRole('checkbox', { name: 'bi.a' }));
     await userEvent.click(screen.getByRole('checkbox', { name: 'bi.b' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Full refresh' }));
+    await confirmFullRefresh();
     await waitFor(() => expect(runPosts()).toHaveLength(2));
     expect(bodyOf(runPosts()[1]).request_id).toBe(bodyOf(runPosts()[0]).request_id);
     expect(bodyOf(runPosts()[1]).acknowledged_dependents).toEqual(['bi.a', 'bi.b']);
@@ -1775,7 +1783,7 @@ describe('NodeDetailPage — objects a seed full refresh may drop', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Full refresh this node' }));
     await userEvent.click(await screen.findByRole('checkbox', { name: 'bi.a' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Full refresh' }));
+    await confirmFullRefresh();
     await waitFor(() => expect(runPosts()).toHaveLength(3));
     expect(bodyOf(runPosts()[2]).request_id).not.toBe(bodyOf(runPosts()[0]).request_id);
     expect(bodyOf(runPosts()[2]).acknowledged_dependents).toEqual(['bi.a']);

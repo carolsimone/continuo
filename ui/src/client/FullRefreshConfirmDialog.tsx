@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { fetchFullRefreshPreview, planSteps, type PlanStep } from './full-refresh-plan';
+import { fetchFullRefreshPreview, MODEL_VIEWS_WARNING, planSteps, type PlanStep } from './full-refresh-plan';
 
 interface Props {
   fqn: string;
@@ -88,7 +88,7 @@ export default function FullRefreshConfirmDialog({ fqn, project, schema, table, 
             <p className="dialog-subtitle">
               {seed
                 ? 'The table is dropped and the CSV loaded into a new one, and the continuo views that read it are rebuilt in the same run.'
-                : 'The table is dropped and built again from scratch. Only this node runs. Views that select from it may be missing or stale until their own models run again.'}
+                : `The table is dropped and built again from scratch. Only this node runs. ${MODEL_VIEWS_WARNING}`}
             </p>
             {plan.state === 'loading'
               ? <p className="dialog-subtitle">Reading the plan…</p>

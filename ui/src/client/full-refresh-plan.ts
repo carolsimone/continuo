@@ -40,6 +40,10 @@ export interface PlanStep {
   detail?: string;
 }
 
+// MODEL_VIEWS_WARNING is what a full refresh of a model does to the views that
+// select from it, which no run of the refresh rebuilds.
+export const MODEL_VIEWS_WARNING = 'Views that select from it may be missing or stale until their own models run again.';
+
 // fetchFullRefreshPreview reads the plan of a full refresh of the node: on the
 // latest release, or on the release of sourceRunId when given. signal aborts
 // the read.
@@ -65,7 +69,7 @@ export function planSteps(plan: RunPreview, schema: string, table: string): Plan
   if (!target || target.node_type !== 'dbt-seed') {
     return [{
       text: `Drop ${fqn} and build it again from scratch. Only this node runs.`,
-      detail: 'Views that select from it may be missing or stale until their own models run again.',
+      detail: MODEL_VIEWS_WARNING,
     }];
   }
   const steps: PlanStep[] = [];
