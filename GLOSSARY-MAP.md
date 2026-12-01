@@ -4,10 +4,11 @@ continuo has one glossary for the words its components share and one per compone
 
 | Context | Glossary | Covers |
 |---|---|---|
-| Shared | [`GLOSSARY.md`](GLOSSARY.md) | Words more than one component uses: node, project, data contract, schedule, release, release check, run, task, attempt, heal trigger, round, fix |
+| Shared | [`GLOSSARY.md`](GLOSSARY.md) | Words more than one component uses: node, project, data contract, schedule, release, release check, run, task, attempt, heal trigger, round, fix, worker, recipe, intent, exit record |
 | run-controller | [`run-controller/GLOSSARY.md`](run-controller/GLOSSARY.md) | Run lifecycle, tasks, attempts, schedules, write leases |
 | catalog | [`catalog/GLOSSARY.md`](catalog/GLOSSARY.md) | The topology graph, code versions, contracts, exports |
 | execution-controller | [`execution-controller/GLOSSARY.md`](execution-controller/GLOSSARY.md) | Kubernetes Jobs for attempts and release legs |
+| worker | [`worker/GLOSSARY.md`](worker/GLOSSARY.md) | Running each attempt's Job in its own cluster: the policy file, staging |
 | release-controller | [`release-controller/GLOSSARY.md`](release-controller/GLOSSARY.md) | Candidate releases, the release check, promotion |
 | topology-controller | [`topology-controller/GLOSSARY.md`](topology-controller/GLOSSARY.md) | Parsing releases into a topology and contracts |
 | remediation | [`remediation/GLOSSARY.md`](remediation/GLOSSARY.md) | Classifying a rejected release's failures |

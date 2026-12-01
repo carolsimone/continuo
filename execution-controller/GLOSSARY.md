@@ -1,6 +1,6 @@
 # execution-controller
 
-execution-controller runs each attempt, and each leg of a release check, as a Kubernetes Job of the project's image, and reports how it went. It never decides whether an attempt is tried again. The shared words (attempt, task, dispatch, failure class, task timeout, overlay, dependents check) are in the root `GLOSSARY.md`.
+execution-controller runs each attempt, and each leg of a release check, as a Kubernetes Job of the project's image, and reports how it went. It never decides whether an attempt is tried again. The shared words (attempt, task, dispatch, failure class, task timeout, overlay, dependents check, and the words for running attempts on a worker) are in the root `GLOSSARY.md`.
 
 ## Language
 
@@ -48,6 +48,12 @@ _Avoid_: overlay, patch, hook
 **View probe**:
 A short check, after a seed reload in a warehouse that keeps views across a table's drop, that asks each view outside continuo whether it still answers.
 _Avoid_: health check, view test
+
+### Workers
+
+**Takeover**:
+A newer connection taking a worker's lease while the older connection still sends heartbeats, which shows that two processes hold the worker's key.
+_Avoid_: reconnect (a reconnect closes the old connection first), hijack, split brain
 
 ### Capacity
 
