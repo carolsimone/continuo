@@ -24,7 +24,8 @@ Its steps:
            CONTINUO_SEED_LOAD_RUN_RESULTS lists, a JSON array, that exists)
            and requires every seed result that succeeded to carry the macro's
            mark (SEED_LOAD_MARK), since a seed loaded without it ran
-           dbt-trino's own load. With the full refresh macro it requires the result of the seed whose relation
+           dbt-trino's own load; run results it cannot read are refused
+           like missing ones. With the full refresh macro it requires the result of the seed whose relation
            CONTINUO_FULL_REFRESH_RELATION names to report CREATE: dbt dropped
            and created the table rather than inserting into it. A result's
            relation is its relation_name, or, since dbt states none for a
@@ -298,7 +299,11 @@ def refuse_unmarked(unique_id):
 
 def verify():
     if os.environ.get("CONTINUO_SEED_LOAD_MACRO"):
-        path, results, _ = read_run_results()
+        try:
+            path, results, _ = read_run_results()
+        except (OSError, ValueError, AttributeError) as e:
+            refuse(SEED_LOAD_MACRO_UNUSED, "dbt's run results cannot be read (" + str(e)
+                   + "), so continuo cannot tell whether its seed load macro loaded the seed")
         if path is None:
             refuse(SEED_LOAD_MACRO_UNUSED, "dbt wrote no run_results.json in " + " or ".join(run_results_paths())
                    + ", so continuo cannot tell whether its seed load macro loaded the seed; check that the seed command"

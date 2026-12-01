@@ -647,6 +647,12 @@ func TestSeedLoadCommand_ASeedLoadedWithoutTheSeedLoadMacroIsNamed(t *testing.T)
 	code, msg, _ = trinoSeedRun(t, plainProject, "exit 0\n")
 	assert.Equal(t, 3, code)
 	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: dbt wrote no run_results.json"), msg)
+
+	for _, body := range []string{"[]", "not json"} {
+		code, msg, _ = trinoSeedRun(t, plainProject, "mkdir -p \"$DBT_TARGET_PATH\" && printf '"+body+"' > \"$DBT_TARGET_PATH/run_results.json\"\n")
+		assert.Equal(t, 3, code, "run results verify cannot read: %s", body)
+		assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: dbt's run results cannot be read"), msg)
+	}
 }
 
 // The seed load macro marks the result of every load it makes with the text
@@ -699,4 +705,32 @@ func TestSeedLoadCommand_ADbtProjectDirOutsideTheWorkdirStopsBeforeDbt(t *testin
 		seedLoadMacros{seedLoad: true}, "DBT_PROJECT_DIR=/elsewhere/project")
 	assert.Equal(t, 3, code)
 	assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: DBT_PROJECT_DIR (/elsewhere/project) names a project outside the image's working directory"), msg)
+}
+
+// A load that gets only the full refresh macro (an override on Postgres)
+// names seed_full_refresh_kept_table for a DBT_PROJECT_DIR outside the
+// image's working directory, the reason its deployment keeps, so the attempt
+// fails without a retry instead of as a plain exit code.
+func TestSeedLoadCommand_AnOverridesDbtProjectDirOutsideTheWorkdirNamesTheFullRefreshReason(t *testing.T) {
+	code, msg, _ := seedLoadRun(t, plainProject, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
+		seedLoadMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"}, "DBT_PROJECT_DIR=/elsewhere/project")
+	assert.Equal(t, 3, code)
+	assert.True(t, strings.HasPrefix(msg, "seed_full_refresh_kept_table: DBT_PROJECT_DIR (/elsewhere/project) names a project outside"), msg)
+}
+
+// A DBT_PROJECT_DIR that leaves the image's working directory through ".."
+// names a project the copy does not hold, so the command stops before dbt
+// rather than pointing dbt at a directory missing from the copy.
+func TestSeedLoadCommand_ADbtProjectDirThatLeavesTheWorkdirThroughDotDotStopsBeforeDbt(t *testing.T) {
+	project := map[string]string{
+		"dbt_project.yml":             "name: finance\nprofile: default\n",
+		"../other/placeholder":        "",
+		"seeds/seed_fx_rates_eur.csv": "id\n1\n",
+	}
+	for _, dir := range []string{"{PROJECT}/../other", "../other"} {
+		code, msg, _ := seedLoadRun(t, project, "echo dbt ran >&2; exit 9\n", []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "",
+			seedLoadMacros{seedLoad: true}, "DBT_PROJECT_DIR="+dir)
+		assert.Equal(t, 3, code, dir)
+		assert.True(t, strings.HasPrefix(msg, "seed_load_macro_unused: DBT_PROJECT_DIR ("), "%s: %s", dir, msg)
+	}
 }

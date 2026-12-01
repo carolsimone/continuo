@@ -104,7 +104,13 @@ func (p fullRefreshPlan) steps(schema, table string) []string {
 		out = append(out, "Load the CSV into "+fqn+".")
 	} else {
 		out = append(out, "Check what reads "+fqn+".")
+		// A late_binding warehouse (Trino) loads a seed with continuo's seed
+		// load macro, which replaces the table in one commit instead of
+		// dropping it.
 		load := "Drop the table and load the CSV into a new one."
+		if p.DropSemantics == "late_binding" {
+			load = "Replace the table with the CSV's rows in one commit, never dropping it."
+		}
 		if target.OverridesFullRefreshSetting {
 			load += "\n   This seed sets +full_refresh: false. Your full refresh overrides it for this run only."
 		}

@@ -74,25 +74,34 @@ func withSeedLoadSteps(spec *corev1.PodSpec, command []string, projectDir, parti
 // in projectDir, the relative --project-dir command names, so it reads and
 // changes the project dbt loads. When projectDir is empty dbt loads the
 // project DBT_PROJECT_DIR names, which an image may set, else the directory
-// it starts in: an absolute DBT_PROJECT_DIR inside the project directory is
-// pointed at its counterpart in the copy, one outside it stops the command
-// before dbt with seed_load_macro_unused (dbt would load the seed without the
-// macros), and prepare runs in DBT_PROJECT_DIR, or in the copy itself when it
-// is unset. Each step runs only when the one before it succeeded. A load dbt
-// fails runs the explain step instead of verify: the container exits 3 when
-// explain names a reason, and with dbt's exit code otherwise.
+// it starts in: a DBT_PROJECT_DIR that names an existing directory is first
+// resolved to its absolute path (a relative one, or one with "..", included),
+// an absolute DBT_PROJECT_DIR inside the project directory is pointed at its
+// counterpart in the copy, one outside it stops the command before dbt (dbt
+// would load the seed without the macros) with seed_load_macro_unused, or with
+// seed_full_refresh_kept_table when the pod gets only the full refresh macro,
+// and prepare runs in DBT_PROJECT_DIR, or in the copy itself when it is unset.
+// Each step runs only when the one before it succeeded. A load dbt fails runs
+// the explain step instead of verify: the container exits 3 when explain names
+// a reason, and with dbt's exit code otherwise.
 func seedLoadCommand(work string, command []string, projectDir string) string {
 	script := `"$py" -c "$CONTINUO_SEED_LOAD_SCRIPT" `
 	prepare := "( cd " + shellQuote(projectDir) + " && " + script + "prepare )"
 	resolve := ""
 	if projectDir == "" {
 		prepare = `( cd "${DBT_PROJECT_DIR:-.}" && ` + script + "prepare )"
-		refusal := `seed_load_macro_unused: DBT_PROJECT_DIR ($DBT_PROJECT_DIR) names a project outside the image's working directory ($PWD), ` +
+		message := `DBT_PROJECT_DIR ($DBT_PROJECT_DIR) names a project outside the image's working directory ($PWD), ` +
 			`the only directory copied with continuo's macros, so dbt would load the seed without them; point DBT_PROJECT_DIR inside that directory or unset it`
-		resolve = ` && { case "${DBT_PROJECT_DIR:-}" in /*) case "$DBT_PROJECT_DIR/" in "$PWD"/*)` +
+		// The refusal names the reason the attempt's deployment keeps: the
+		// seed load macro's when the pod gets it, else the full refresh
+		// macro's, since the override is then the only macro added.
+		resolve = ` && { if [ -n "${DBT_PROJECT_DIR:-}" ]; then` +
+			` if resolved="$(CDPATH= cd -- "$DBT_PROJECT_DIR" 2>/dev/null && pwd)"; then DBT_PROJECT_DIR="$resolved"; fi;` +
+			` case "$DBT_PROJECT_DIR" in /*) case "$DBT_PROJECT_DIR/" in "$PWD"/*)` +
 			` DBT_PROJECT_DIR="` + work + `$DBT_PROJECT_DIR"; export DBT_PROJECT_DIR;;` +
-			` *) printf '%s' "` + refusal + `" > "${CONTINUO_SEED_LOAD_TERMINATION_LOG:-` + terminationLog + `}";` +
-			` echo "continuo seed load: ` + strings.TrimPrefix(refusal, "seed_load_macro_unused: ") + `" >&2; exit 3;; esac;; esac; }`
+			` *) reason=seed_full_refresh_kept_table; [ -z "${CONTINUO_SEED_LOAD_MACRO:-}" ] || reason=seed_load_macro_unused;` +
+			` printf '%s: %s' "$reason" "` + message + `" > "${CONTINUO_SEED_LOAD_TERMINATION_LOG:-` + terminationLog + `}";` +
+			` echo "continuo seed load: ` + message + `" >&2; exit 3;; esac;; esac; fi; }`
 	}
 	return `{ [ "$PWD" != / ] || { echo "continuo seed load: the image's working directory is /, so continuo cannot copy the project to add its macros; set the image's WORKDIR to the dbt project's directory" >&2; exit 1; }; }` +
 		resolve +

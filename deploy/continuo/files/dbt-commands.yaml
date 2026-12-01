@@ -26,12 +26,13 @@
 # command apply as for the override below: no --target-path, --no-write-json,
 # absolute --project-dir or one outside the working directory.
 #
-# seed also runs an operator's full refresh of a Postgres seed that sets
+# seed also runs an operator's full refresh of a seed that sets
 # `+full_refresh: false`, which overrides the setting for that run: the Job runs
 # seed in a copy of the project to which execution-controller adds its full
 # refresh macro (a project macro named should_full_refresh, for that seed only),
 # with the seed's <schema>.<table> in CONTINUO_FULL_REFRESH_RELATION, so dbt
-# drops the table with CASCADE and creates it again. A seed command that does
+# creates the table again: on Postgres it drops the table with CASCADE, on
+# Trino the seed load macro replaces it. A seed command that does
 # not hand that variable to dbt keeps the table, and the task fails
 # `seed_full_refresh_kept_table`. The Job sets DBT_TARGET_PATH to the copy's
 # target directory (the directory of the project's partial_parse_path) and

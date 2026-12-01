@@ -36,9 +36,10 @@ Your `seed` command is the plain load, plain `dbt seed`, not `--full-refresh`.
 It is what execution-controller runs for every automatic, scheduled or
 promoted-release seed load. On Postgres it truncates the table and inserts the
 rows, or drops the table with cascade and creates it again when the seed sets
-`+full_refresh: true`. On Trino it drops the table and creates it again. When a
-load drops the table, continuo rebuilds the views and materialized views that
-read it in the same run.
+`+full_refresh: true`. On Trino execution-controller runs it with continuo's
+seed load macro, which replaces the table in one commit and never drops it.
+When a load drops or replaces the table, continuo rebuilds the views and
+materialized views that read it in the same run.
 
 Your image should also provide a model-rebuild verb (backs the `full_refresh`
 command, e.g. `dbt run --full-refresh --select <node>`) and a seed-rebuild verb
