@@ -299,10 +299,11 @@ func TestSeedLoadCommand_FullRefreshAFailedLoadKeepsDbtsExitCode(t *testing.T) {
 }
 
 // The script names on the termination message exactly the reasons the Job
-// observation reads back, both values of the failure_reason vocabulary.
+// observation reads back, each a value of the failure_reason vocabulary.
 func TestSeedLoadScript_FullRefreshNamesTheReasonsTheObservationReads(t *testing.T) {
 	for _, r := range []pkg_model.FailureReason{pkg_model.FailureReasonSeedFullRefreshMacroConflict, pkg_model.FailureReasonSeedFullRefreshKeptTable,
-		pkg_model.FailureReasonSeedLoadMacroConflict, pkg_model.FailureReasonSeedTableReplaceUnsupported} {
+		pkg_model.FailureReasonSeedLoadMacroConflict, pkg_model.FailureReasonSeedTableReplaceUnsupported,
+		pkg_model.FailureReasonSeedLoadMacroUnused, pkg_model.FailureReasonSeedLoadRefused} {
 		assert.True(t, r.IsValid())
 		assert.Equal(t, pkg_model.FailureClassInvalid, r.Class(), r)
 		assert.Contains(t, seedLoadScript, `"`+string(r)+`"`, r)
@@ -752,6 +753,14 @@ func TestSeedLoadCommand_ALoadTheSeedLoadMacroStopsIsNamedRefused(t *testing.T) 
 		"  continuo seed load: the CSV of analytics.seed_fx_rates_eur has the columns code and the table has id; the seed sets +full_refresh: false, which keeps the table, so a load cannot change its columns"))
 	assert.Equal(t, 3, code)
 	assert.True(t, strings.HasPrefix(msg, "seed_load_refused: the CSV of analytics.seed_fx_rates_eur has the columns code"), msg)
+
+	// A refusal raised by a statement (fail()) reaches the run results inside
+	// dbt-trino's error text, whose end is not part of the refusal.
+	code, msg, _ = trinoSeedRun(t, plainProject, failedSeedDbt("Database Error in seed seed_fx_rates_eur (seeds/seed_fx_rates_eur.csv)\n"+
+		`  TrinoUserError(type=USER_ERROR, name=GENERIC_USER_ERROR, message="continuo seed load: a value of "currency" is longer than 2 characters, `+
+		`the length of its varchar(2) column", query_id=20261201_000000_00001_abcde)`))
+	assert.Equal(t, 3, code)
+	assert.Equal(t, `seed_load_refused: a value of "currency" is longer than 2 characters, the length of its varchar(2) column`, msg)
 
 	code, msg, _ = fullRefreshRun(t, plainProject, strings.Replace(failedSeedDbt("continuo seed load: a value is longer"),
 		`grep -rlq "materialization seed, adapter='trino'" macros`, "grep -rlq CONTINUO_FULL_REFRESH_RELATION macros", 1))

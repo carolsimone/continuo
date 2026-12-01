@@ -104,6 +104,9 @@ _MATERIALIZATION_DEFINITION = re.compile(r"\{%-?\s*materialization\s+(\w+)\s*((?
 _ADAPTER_ARGUMENT = re.compile(r"\badapter\s*=\s*['\"](\w+)['\"]")
 _JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
 _MACRO_PATHS_KEY = re.compile(r"^macro-paths\s*:\s*(.*?)\s*(?:#.*)?$")
+# The end of the text dbt-trino gives a failed statement's error,
+# TrinoUserError(type=..., name=..., message="<message>", query_id=<id>).
+_TRINO_ERROR_END = re.compile(r'",\s*query_id=[^)]*\)\s*$')
 
 
 def refuse(reason, message):
@@ -346,6 +349,15 @@ def verify():
                + "): the full refresh macro did not reach dbt, so the table was not dropped")
 
 
+def refusal_text(message):
+    """The seed load macro's own refusal in a run result's message: the text
+    after SEED_LOAD_REFUSAL, on its line, without the end of the error that
+    carries it (dbt-trino's `", query_id=...)` after a failed statement; dbt's
+    "> in macro ..." lines after a compilation error)."""
+    text = message[message.index(SEED_LOAD_REFUSAL) + len(SEED_LOAD_REFUSAL):].split("\n")[0]
+    return _TRINO_ERROR_END.sub("", text).strip()
+
+
 def explain():
     if not os.environ.get("CONTINUO_SEED_LOAD_MACRO"):
         return
@@ -368,7 +380,7 @@ def explain():
                    + " its table, so the table was not changed; keep the seed in a catalog whose connector replaces"
                    + " tables, such as Iceberg or Delta Lake")
         if str(r.get("unique_id", "")).startswith("seed.") and SEED_LOAD_REFUSAL in message:
-            refuse(SEED_LOAD_REFUSED, message[message.index(SEED_LOAD_REFUSAL) + len(SEED_LOAD_REFUSAL):].strip())
+            refuse(SEED_LOAD_REFUSED, refusal_text(message))
 
 
 def main(argv):
