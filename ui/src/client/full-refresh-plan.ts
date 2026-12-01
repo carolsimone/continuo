@@ -62,7 +62,7 @@ export function planSteps(plan: RunPreview, schema: string, table: string): Plan
   if (!target || target.node_type !== 'dbt-seed') {
     return [{
       text: `Drop ${fqn} and build it again from scratch. Only this node runs.`,
-      detail: 'On Postgres, views that select from it are dropped too, until their own models run again.',
+      detail: 'Views that select from it may be missing or stale until their own models run again.',
     }];
   }
   const steps: PlanStep[] = [];

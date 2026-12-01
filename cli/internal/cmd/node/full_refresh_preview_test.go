@@ -107,6 +107,24 @@ func TestFullRefreshPreview_ARefusalIsPrinted(t *testing.T) {
 	assert.Equal(t, "", fake.gotPreview[3], "no source run: the latest release")
 }
 
+// A refusal whose code name this client does not know is still refused, with
+// the internal code, never with an empty one.
+func TestFullRefreshPreview_ARefusalOfAnUnknownCodeIsInternal(t *testing.T) {
+	fake := &fakeNodeRunController{previewResp: &runv1.PreviewSingleNodeRunResponse{
+		ReleaseId: "rel-9", Operation: "full_refresh",
+		Refusal: &runv1.SingleNodeRunRefusal{Code: "NOT_A_CODE", Message: "refused for a new reason"},
+	}}
+
+	stdout, _, exit := runFullRefreshPreview(t, fake, &config.Config{Timeout: 2 * time.Second}, []string{"project-1", "analytics", "ghost"})
+
+	require.Equal(t, 0, exit)
+	var payload map[string]any
+	require.NoError(t, json.Unmarshal([]byte(stdout), &payload))
+	assert.Equal(t, true, payload["refused"])
+	assert.Equal(t, "internal", payload["refusal_code"])
+	assert.Equal(t, "refused for a new reason", payload["refusal_message"])
+}
+
 // Human mode writes the plan as numbered steps to stderr.
 func TestFullRefreshPreview_HumanModeWritesTheSteps(t *testing.T) {
 	fake := &fakeNodeRunController{previewResp: seedPlan()}
@@ -137,7 +155,7 @@ func TestFullRefreshPreview_HumanModeReadsAModelAndARefusal(t *testing.T) {
 	_, stderr, exit := runFullRefreshPreview(t, fake, &config.Config{Timeout: 2 * time.Second, Human: true}, []string{"finance", "analytics", "orders"})
 	require.Equal(t, 0, exit)
 	assert.Contains(t, stderr, "1. Drop analytics.orders and build it again from scratch. Only this node runs.\n"+
-		"   On Postgres, views that select from it are dropped too, until their own models run again.")
+		"   Views that select from it may be missing or stale until their own models run again.")
 	assert.NotContains(t, stderr, "2.")
 
 	fake = &fakeNodeRunController{previewResp: &runv1.PreviewSingleNodeRunResponse{

@@ -1039,6 +1039,26 @@ func TestPlanner_ASelectionNamesTheNodesThatRefreshOnTheirOwnSchedule(t *testing
 	assert.Empty(t, sel.RefreshOnSchedule())
 }
 
+// A dbt test below a seed builds no relation, so it is never named as a node
+// that refreshes on its own schedule, though the seed's load plan stops at it.
+func TestSelection_RefreshOnScheduleLeavesOutTheDbtTests(t *testing.T) {
+	g := topology.NewGraph([]topology.Node{
+		{Key: "stg.s", NodeType: string(model.NodeTypeDbtSeed), Materialized: "seed", ScheduleName: "seed"},
+		{Key: "stg.not_null_s_id", NodeType: string(model.NodeTypeDbtTest), Materialized: "test", ScheduleName: "seed"},
+		{Key: "stg.t", NodeType: string(model.NodeTypeDbtModel), Materialized: "table", ScheduleName: "daily"},
+	}, []topology.Edge{{Upstream: "stg.s", Downstream: "stg.not_null_s_id"}, {Upstream: "stg.s", Downstream: "stg.t"}})
+	sel := runstart.Selection{
+		Graph: g,
+		Plan:  runplan.Plan{Tasks: []runplan.PlannedTask{{Key: "stg.s"}}},
+		SeedReloads: []runplan.SeedReload{{Seed: "stg.s", Plan: seedreload.Plan{RefreshOnSchedule: []seedreload.Boundary{
+			{Key: "stg.not_null_s_id", Materialized: "test", Schedule: "seed"},
+			{Key: "stg.t", Materialized: "table", Schedule: "daily"},
+		}}}},
+	}
+
+	assert.Equal(t, []seedreload.Boundary{{Key: "stg.t", Materialized: "table", Schedule: "daily"}}, sel.RefreshOnSchedule())
+}
+
 // The objects an operator names reach the seed's dependents check, and the run is the
 // same topology as a reload of the seed.
 func TestPlanner_SingleNodeFullRefreshAllowsTheNamedObjects(t *testing.T) {

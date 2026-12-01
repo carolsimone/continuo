@@ -60,7 +60,7 @@ describe('planSteps', () => {
 
     expect(steps).toEqual([{
       text: 'Drop mart.orders and build it again from scratch. Only this node runs.',
-      detail: 'On Postgres, views that select from it are dropped too, until their own models run again.',
+      detail: 'Views that select from it may be missing or stale until their own models run again.',
     }]);
   });
 

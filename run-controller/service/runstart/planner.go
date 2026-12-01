@@ -47,7 +47,8 @@ type Selection struct {
 
 // RefreshOnSchedule returns the nodes below the seeds whose loads drop their
 // tables that no task of the plan rebuilds or runs, so each refreshes on its
-// own schedule: one entry per node, sorted by key.
+// own schedule: one entry per node, sorted by key. A dbt test below a seed or
+// a rebuilt view builds no relation, so it is never one of them.
 func (s Selection) RefreshOnSchedule() []seedreload.Boundary {
 	planned := make(map[string]bool, len(s.Plan.Tasks))
 	for _, t := range s.Plan.Tasks {
@@ -56,6 +57,9 @@ func (s Selection) RefreshOnSchedule() []seedreload.Boundary {
 	var out []seedreload.Boundary
 	for _, r := range s.SeedReloads {
 		for _, b := range r.Plan.RefreshOnSchedule {
+			if n, ok := s.Graph.Node(topology.NodeKey(b.Key)); ok && n.NodeType == string(model.NodeTypeDbtTest) {
+				continue
+			}
 			if !planned[b.Key] {
 				planned[b.Key] = true
 				out = append(out, b)

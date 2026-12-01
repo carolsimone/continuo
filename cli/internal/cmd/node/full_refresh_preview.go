@@ -65,8 +65,12 @@ func toFullRefreshPlan(r *runv1.PreviewSingleNodeRunResponse) fullRefreshPlan {
 		p.RefreshOnSchedule = append(p.RefreshOnSchedule, scheduledNode{NodeKey: n.GetNodeKey(), ScheduleName: n.GetScheduleName(), Materialized: n.GetMaterialized()})
 	}
 	if ref := r.GetRefusal(); ref != nil {
-		var code codes.Code
-		_ = code.UnmarshalJSON([]byte(`"` + ref.GetCode() + `"`))
+		// A code name this client does not know is an unknown error, never OK,
+		// whose status would carry no code at all.
+		code := codes.Unknown
+		if err := code.UnmarshalJSON([]byte(`"` + ref.GetCode() + `"`)); err != nil || code == codes.OK {
+			code = codes.Unknown
+		}
 		p.Refused = true
 		p.RefusalCode = string(output.FromGRPC(status.Error(code, ref.GetMessage())).Code)
 		p.RefusalMessage = ref.GetMessage()
@@ -93,7 +97,7 @@ func (p fullRefreshPlan) steps(schema, table string) []string {
 	var out []string
 	if target == nil || target.NodeType != "dbt-seed" {
 		out = append(out, "Drop "+fqn+" and build it again from scratch. Only this node runs."+
-			"\n   On Postgres, views that select from it are dropped too, until their own models run again.")
+			"\n   Views that select from it may be missing or stale until their own models run again.")
 		return out
 	}
 	if target.DependentsCheckMode == "" {
