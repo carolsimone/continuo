@@ -79,8 +79,8 @@ func TestMaintenance_GatesExactlyTheStartsAndTheScheduleEdits(t *testing.T) {
 }
 
 // The RunService commands that start a run are refused during maintenance
-// before their handler runs; its cancels and PreviewRebase reach the handler,
-// which here answers Unimplemented.
+// before their handler runs; its cancels, PreviewRebase and
+// PreviewSingleNodeRun reach the handler, which here answers Unimplemented.
 func TestMaintenance_RefusesRunServiceCommands(t *testing.T) {
 	c := dialRunService(t, true)
 	for name, call := range runServiceStarts {
@@ -102,6 +102,10 @@ func TestMaintenance_RefusesRunServiceCommands(t *testing.T) {
 		},
 		"PreviewRebase": func(md *metadata.MD) error {
 			_, err := c.PreviewRebase(ctx, &runv1.PreviewRebaseRequest{}, grpclib.Trailer(md))
+			return err
+		},
+		"PreviewSingleNodeRun": func(md *metadata.MD) error {
+			_, err := c.PreviewSingleNodeRun(ctx, &runv1.PreviewSingleNodeRunRequest{}, grpclib.Trailer(md))
 			return err
 		},
 	}

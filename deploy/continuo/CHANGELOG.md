@@ -12,6 +12,12 @@ shipped in those.
 
 ## [Unreleased]
 
+### Added
+
+- The ui's Full refresh dialog shows, before the operator confirms, the plan run-controller would make, as numbered steps: for a seed, the check of what reads it, the drop and load (naming a `+full_refresh: false` the full refresh overrides), the continuo views rebuilt in the same run and the nodes below that refresh only on their own schedule; for a model, its one rebuild; and why a run would be refused. It no longer says the table is rebuilt "with `--full-refresh`". A plan it cannot read (for example from a run-controller of the previous version during a rolling upgrade) does not block the confirmation.
+- run-controller's `run.v1.RunService` gains the read-only `PreviewSingleNodeRun`, which returns the run `StartSingleNodeRun` would create for the same request and writes nothing; maintenance mode does not refuse it.
+- `continuo node full-refresh-preview <project> <schema> <table> [source-run-id]` (with `--acknowledge`) prints that plan as JSON, so the chat shows it before asking to approve `node full-refresh`.
+
 ### Changed
 
 - An operator's full refresh of a dbt seed that sets `+full_refresh: false` (the ui's Full refresh, `continuo node full-refresh`, the chat) drops the seed's table and creates it again on Postgres, overriding the setting for that run, instead of being refused as `seed_full_refresh_disabled`. The seed's task runs the plain `seed` command of `files/dbt-commands.yaml` in a copy of the project to which execution-controller adds a `should_full_refresh` macro for that seed, and rebuilds the continuo views below it. No values change and no team image needs a change. Automatic loads keep respecting the setting, so a column change of such a seed is still refused.

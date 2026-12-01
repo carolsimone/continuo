@@ -43,6 +43,7 @@ func NewCommand(cfg *config.Config, stdout, stderr io.Writer) *cobra.Command {
 	cmd.AddCommand(NewTestCommand(defaultFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewBuildCommand(defaultFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewFullRefreshCommand(defaultFactory, cfg, stdout, stderr))
+	cmd.AddCommand(NewFullRefreshPreviewCommand(defaultFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewVersionsCommand(defaultCatalogFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewDiffCommand(defaultCatalogFactory, cfg, stdout, stderr))
 	cmd.AddCommand(NewUpstreamChangesCommand(defaultCatalogFactory, cfg, stdout, stderr))

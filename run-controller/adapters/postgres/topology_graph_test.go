@@ -231,6 +231,9 @@ func TestScheduleGraph_NeverHoldsADormantUpstream(t *testing.T) {
 	}
 }
 
+// ViewClosure follows views, materialized views and ephemerals down from the
+// seeds and reads the first other node on each path, where a seed's load stops
+// rebuilding: that node refreshes on its own schedule.
 func TestViewClosure_FollowsViewsAndEphemeralsFromTheSeeds(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
@@ -254,8 +257,10 @@ func TestViewClosure_FollowsViewsAndEphemeralsFromTheSeeds(t *testing.T) {
 
 	g, err := repo.ViewClosure(ctx, tenant, "rel-closure", []topology.NodeKey{"stg.s"})
 	require.NoError(t, err)
-	assert.Equal(t, []topology.NodeKey{"stg.e", "stg.s", "stg.v1", "stg.v2", "stg.v3"}, g.Keys())
-	assert.Equal(t, []topology.NodeKey{"stg.e", "stg.v1", "stg.v3"}, g.Downstreams("stg.s"))
+	assert.Equal(t, []topology.NodeKey{"stg.e", "stg.s", "stg.t", "stg.v1", "stg.v2", "stg.v3"}, g.Keys(),
+		"the table where the walk stops is read, the view below it is not")
+	assert.Equal(t, []topology.NodeKey{"stg.e", "stg.t", "stg.v1", "stg.v3"}, g.Downstreams("stg.s"))
+	assert.Empty(t, g.Downstreams("stg.t"))
 	assert.Equal(t, []topology.NodeKey{"stg.e", "stg.s"}, g.Upstreams("stg.v3"))
 
 	none, err := repo.ViewClosure(ctx, tenant, "rel-closure", nil)
@@ -268,8 +273,8 @@ func TestViewClosure_FollowsViewsAndEphemeralsFromTheSeeds(t *testing.T) {
 
 // ViewClosure reaches a dormant view below a seed, whatever its schedule, so a
 // run that loads the seed and drops its table rebuilds it. It stops at a
-// dormant table below the seed and never reaches the dormant view below that
-// table. TestScheduleGraph_NeverHoldsADormantUpstream pins the other side: the
+// dormant table below the seed, which it reads, and never reaches the dormant
+// view below that table. TestScheduleGraph_NeverHoldsADormantUpstream pins the other side: the
 // schedule's own graph holds no dormant node.
 func TestViewClosure_ReachesADormantViewBelowASeed(t *testing.T) {
 	ctx := context.Background()
@@ -291,7 +296,7 @@ func TestViewClosure_ReachesADormantViewBelowASeed(t *testing.T) {
 
 	g, err := repo.ViewClosure(ctx, tenant, "rel-dormant-closure", []topology.NodeKey{"stg.s"})
 	require.NoError(t, err)
-	assert.Equal(t, []topology.NodeKey{"stg.dv", "stg.s"}, g.Keys())
+	assert.Equal(t, []topology.NodeKey{"stg.dt", "stg.dv", "stg.s"}, g.Keys(), "the walk stops at the dormant table")
 	assert.Equal(t, []topology.NodeKey{"stg.s"}, g.Upstreams("stg.dv"))
 	dv, ok := g.Node("stg.dv")
 	require.True(t, ok)

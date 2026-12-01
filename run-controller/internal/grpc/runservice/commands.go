@@ -3,6 +3,8 @@ package runservice
 import (
 	"context"
 	"errors"
+	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -16,6 +18,7 @@ import (
 	"github.com/carolsimone/continuo/run-controller/domain/commandrequest"
 	"github.com/carolsimone/continuo/run-controller/domain/repository"
 	"github.com/carolsimone/continuo/run-controller/domain/runplan"
+	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 	"github.com/carolsimone/continuo/run-controller/service/commands"
 	svchandlers "github.com/carolsimone/continuo/run-controller/service/handlers"
@@ -100,41 +103,134 @@ func (s *Server) StartSingleNodeRun(ctx context.Context, req *runv1.StartSingleN
 	if err != nil {
 		return nil, err
 	}
-	if req.GetProjectName() == "" || req.GetSchemaName() == "" || req.GetTableName() == "" {
-		return nil, status.Error(codes.InvalidArgument, "project_name, schema_name and table_name are required")
+	in, err := singleNodeInput(ctx, tenantID, singleNodeRequest{
+		project: req.GetProjectName(), schema: req.GetSchemaName(), table: req.GetTableName(),
+		metadataSource: req.GetMetadataSource(), sourceRunID: req.GetSourceRunId(), operation: req.GetOperation(),
+		acknowledged: req.GetAcknowledgedDependents(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.commands.StartSingleNodeRun(ctx, svchandlers.StartSingleNodeRunCommand{RequestID: requestID, StartSingleNodeRunInput: in})
+	if err != nil {
+		return nil, s.commandError("StartSingleNodeRun", err, "target", in.Target)
+	}
+	return &runv1.StartSingleNodeRunResponse{RunId: res.RunID.String(), ScheduleName: res.ScheduleName}, nil
+}
+
+// PreviewSingleNodeRun reports the run StartSingleNodeRun would create for
+// the same request, without creating it. A request the start refuses before
+// it plans is refused the same way; a refusal of the run itself is answered in
+// the response's refusal, with the code and message the start answers.
+func (s *Server) PreviewSingleNodeRun(ctx context.Context, req *runv1.PreviewSingleNodeRunRequest) (*runv1.PreviewSingleNodeRunResponse, error) {
+	tenantID, err := requestTenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in, err := singleNodeInput(ctx, tenantID, singleNodeRequest{
+		project: req.GetProjectName(), schema: req.GetSchemaName(), table: req.GetTableName(),
+		metadataSource: req.GetMetadataSource(), sourceRunID: req.GetSourceRunId(), operation: req.GetOperation(),
+		acknowledged: req.GetAcknowledgedDependents(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	sel, err := s.reads.SingleNodeRuns.Preview(ctx, in)
+	resp := &runv1.PreviewSingleNodeRunResponse{
+		ReleaseId: sel.Stamp.ReleaseID, PromotionSeq: sel.Stamp.PromotionSeq, Operation: operationName(in.Operation),
+	}
+	if err != nil {
+		st := status.Convert(s.commandError("PreviewSingleNodeRun", err, "target", in.Target))
+		if st.Code() == codes.Internal {
+			return nil, st.Err()
+		}
+		resp.Refusal = &runv1.SingleNodeRunRefusal{Code: codeName(st.Code()), Message: st.Message()}
+		return resp, nil
+	}
+	resp.Tasks = make([]*runv1.PlannedTask, 0, len(sel.Plan.Tasks))
+	for _, t := range sel.Plan.Tasks {
+		resp.Tasks = append(resp.Tasks, toProtoPlannedTask(sel.Graph, t, in.Operation))
+		if t.DependentsCheck != nil && resp.DropSemantics == "" {
+			resp.DropSemantics = string(t.DependentsCheck.Family)
+		}
+	}
+	for _, b := range sel.RefreshOnSchedule() {
+		resp.RefreshOnSchedule = append(resp.RefreshOnSchedule, &runv1.ScheduledNode{
+			NodeKey: b.Key, ScheduleName: b.Schedule, Materialized: b.Materialized,
+		})
+	}
+	return resp, nil
+}
+
+// codeName is c's canonical gRPC name, as the status code list writes it:
+// NotFound is NOT_FOUND.
+func codeName(c codes.Code) string {
+	var b strings.Builder
+	for i, r := range c.String() {
+		if i > 0 && unicode.IsUpper(r) {
+			b.WriteByte('_')
+		}
+		b.WriteRune(unicode.ToUpper(r))
+	}
+	return b.String()
+}
+
+// singleNodeRequest is the part a StartSingleNodeRunRequest and a
+// PreviewSingleNodeRunRequest share.
+type singleNodeRequest struct {
+	project, schema, table, metadataSource, sourceRunID, operation string
+	acknowledged                                                   []string
+}
+
+// singleNodeInput parses req as the single-node run of tenantID it asks for,
+// for the identity on ctx. A request it cannot parse is InvalidArgument.
+func singleNodeInput(ctx context.Context, tenantID string, req singleNodeRequest) (svchandlers.StartSingleNodeRunInput, error) {
+	if req.project == "" || req.schema == "" || req.table == "" {
+		return svchandlers.StartSingleNodeRunInput{}, status.Error(codes.InvalidArgument, "project_name, schema_name and table_name are required")
 	}
 	var sourceID *uuid.UUID
-	switch run.MetadataSource(req.GetMetadataSource()) {
+	switch run.MetadataSource(req.metadataSource) {
 	case run.MetadataSourceLatest:
-		if req.GetSourceRunId() != "" {
-			return nil, status.Error(codes.InvalidArgument, "source_run_id must be empty when metadata_source is 'latest'")
+		if req.sourceRunID != "" {
+			return svchandlers.StartSingleNodeRunInput{}, status.Error(codes.InvalidArgument, "source_run_id must be empty when metadata_source is 'latest'")
 		}
 	case run.MetadataSourceReleaseOfRun:
-		id, perr := parseUUID("source_run_id", req.GetSourceRunId())
-		if perr != nil {
-			return nil, perr
+		id, err := parseUUID("source_run_id", req.sourceRunID)
+		if err != nil {
+			return svchandlers.StartSingleNodeRunInput{}, err
 		}
 		sourceID = &id
 	default:
-		return nil, status.Errorf(codes.InvalidArgument, "metadata_source must be 'latest' or 'release_of_run', got %q", req.GetMetadataSource())
+		return svchandlers.StartSingleNodeRunInput{}, status.Errorf(codes.InvalidArgument, "metadata_source must be 'latest' or 'release_of_run', got %q", req.metadataSource)
 	}
-	operation, err := model.ParseOperation(req.GetOperation())
+	operation, err := model.ParseOperation(req.operation)
 	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "invalid operation: %v", err)
+		return svchandlers.StartSingleNodeRunInput{}, status.Errorf(codes.InvalidArgument, "invalid operation: %v", err)
 	}
-	target := run.NodeID{ProjectName: req.GetProjectName(), SchemaName: req.GetSchemaName(), TableName: req.GetTableName()}
-	res, err := s.commands.StartSingleNodeRun(ctx, svchandlers.StartSingleNodeRunCommand{
-		RequestID: requestID,
-		StartSingleNodeRunInput: svchandlers.StartSingleNodeRunInput{
-			TenantID: tenantID, Target: target, MetadataSource: run.MetadataSource(req.GetMetadataSource()),
-			Operation: operation, SourceRunID: sourceID, Initiator: identity.FromContext(ctx),
-			AcknowledgedDependents: seedreload.NormalizeObjects(req.GetAcknowledgedDependents()),
-		},
-	})
-	if err != nil {
-		return nil, s.commandError("StartSingleNodeRun", err, "target", target)
+	return svchandlers.StartSingleNodeRunInput{
+		TenantID: tenantID, Target: run.NodeID{ProjectName: req.project, SchemaName: req.schema, TableName: req.table},
+		MetadataSource: run.MetadataSource(req.metadataSource), Operation: operation, SourceRunID: sourceID,
+		Initiator: identity.FromContext(ctx), AcknowledgedDependents: seedreload.NormalizeObjects(req.acknowledged),
+	}, nil
+}
+
+// toProtoPlannedTask is t, a task of a run with operation runOp whose nodes g
+// holds, as the run would store it: its own operation, else the run's.
+func toProtoPlannedTask(g topology.Graph, t runplan.PlannedTask, runOp model.Operation) *runv1.PlannedTask {
+	n, _ := g.Node(t.Key)
+	op := runOp
+	if t.Operation != nil {
+		op = *t.Operation
 	}
-	return &runv1.StartSingleNodeRunResponse{RunId: res.RunID.String(), ScheduleName: res.ScheduleName}, nil
+	out := &runv1.PlannedTask{
+		ProjectName: n.ProjectName, SchemaName: n.SchemaName, TableName: n.TableName, NodeType: n.NodeType,
+		Operation: operationName(op), PlanReason: t.Reason, RebuildSeedKey: string(t.RebuildOf),
+		OverridesFullRefreshSetting: t.OverridesFullRefreshSetting,
+	}
+	if t.DependentsCheck != nil {
+		out.DependentsCheckMode = string(t.DependentsCheck.Mode)
+	}
+	return out
 }
 
 // PreviewRebase reports what StartRebase would run for the same source and

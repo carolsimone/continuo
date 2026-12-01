@@ -1056,10 +1056,14 @@ describe('NodeDetailPage — brand header', () => {
   });
 });
 
+// metaAndRuns answers the node's meta, its history and a run POST. The plan
+// of a full refresh cannot be read, so its dialog shows the line it shows
+// without one (full-refresh-dialog.test.tsx covers the plan).
 function metaAndRuns(nodeType: string, runs: unknown[] = [], meta: { inactive?: boolean; test_count?: number; test_count_known?: boolean } = {}) {
   return (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input.toString();
     if (url.endsWith('/meta')) return jsonResp({ node_type: nodeType, test_count: 1, test_count_known: true, ...meta });
+    if (url.includes('/run-preview?')) return jsonResp({ error: 'unavailable' }, 500);
     if (url.endsWith('/run') && init?.method === 'POST') return jsonResp({ run_id: 'fr', schedule_name: 'single-node-run-00ff00ff' });
     return jsonResp({ tasks: runs });
   };
@@ -1108,7 +1112,7 @@ describe('NodeDetailPage full refresh', () => {
     await userEvent.click(screen.getByRole('button', { name: /full refresh this node/i }));
 
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent(/dropped and rebuilt/i);
+    expect(dialog).toHaveTextContent(/dropped and built again from scratch/i);
     expect(screen.getByRole('button', { name: /cancel/i })).toHaveFocus();
     const posts = () => (mockFetch.mock.calls as unknown as [string, RequestInit?][])
       .filter(c => String(c[0]).endsWith('/run') && c[1]?.method === 'POST');
@@ -1168,6 +1172,8 @@ describe('NodeDetailPage full refresh', () => {
 
     expect(await screen.findByRole('dialog')).toHaveTextContent(/full refresh svc\.schema\.tbl\?/i);
     expect(runPosts()).toHaveLength(0);
+    await waitFor(() => expect(mockFetch.mock.calls.map(c => String(c[0])))
+      .toContain('/api/nodes/svc/schema/tbl/run-preview?operation=full_refresh&source_run_id=pick-me'));
 
     await userEvent.click(screen.getByRole('button', { name: /^full refresh$/i }));
     await waitFor(() => expect(runPosts()).toHaveLength(1));
@@ -1617,6 +1623,7 @@ function seedHistory(
     if (url.endsWith('/run') && init?.method === 'POST') {
       return options.post ? options.post(init) : jsonResp({ run_id: 'fr', schedule_name: 'single-node-run-00ff00ff' });
     }
+    if (url.includes('/run-preview?')) return jsonResp({ error: 'unavailable' }, 500);
     return jsonResp({ tasks, outage });
   };
 }

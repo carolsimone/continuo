@@ -68,7 +68,8 @@ func (g *graphTopology) ScheduleGraph(_ context.Context, tenant, releaseID, sche
 }
 
 // ViewClosure walks down from seeds through the nodes materialized as a view,
-// a materialized view or ephemeral, as the Postgres repository does.
+// a materialized view or ephemeral, and keeps the node right below each of
+// them where the walk stops, as the Postgres repository does.
 func (g *graphTopology) ViewClosure(_ context.Context, _, releaseID string, seeds []topology.NodeKey) (topology.Graph, error) {
 	rg := g.of(releaseID)
 	seen := map[topology.NodeKey]bool{}
@@ -85,6 +86,9 @@ func (g *graphTopology) ViewClosure(_ context.Context, _, releaseID string, seed
 		for _, d := range rg.Downstreams(k) {
 			if n, _ := rg.Node(d); slices.Contains([]string{"view", "materialized_view", "ephemeral"}, n.Materialized) {
 				queue = append(queue, d)
+			} else if !seen[d] {
+				seen[d] = true
+				keys = append(keys, d)
 			}
 		}
 	}
@@ -1009,6 +1013,30 @@ func TestPlanner_SingleNodeFullRefreshOfAFalseSeedOverridesTheSettingOnPostgres(
 	assert.Empty(t, taskOf(sel.Plan, seed).Refusal)
 	assert.False(t, taskOf(sel.Plan, seed).OverridesFullRefreshSetting)
 	assert.Equal(t, []topology.NodeKey{seed}, sel.Plan.Ready)
+}
+
+// A selection that drops a seed's table carries the seed's load plan, and with
+// it the nodes below the seed that the run neither rebuilds nor runs: each
+// refreshes on its own schedule. A selection that loads no seed carries none.
+func TestPlanner_ASelectionNamesTheNodesThatRefreshOnTheirOwnSchedule(t *testing.T) {
+	ctx := context.Background()
+	target := run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "seed_fx_rates_eur"}
+	u, _ := fxUoW(nil)
+
+	sel, err := fxPlanner.SingleNode(ctx, u, tenant, target, model.OperationFullRefresh, nil, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []topology.NodeKey{current, latest, seed}, keysOf(sel.Plan.Tasks), "the table below the seed is no task")
+	require.Len(t, sel.SeedReloads, 1)
+	assert.Equal(t, seed, sel.SeedReloads[0].Seed)
+	assert.Equal(t, []seedreload.Boundary{{Key: string(table), Materialized: "table", Schedule: "daily"}}, sel.RefreshOnSchedule())
+
+	u, _ = fxUoW(nil)
+	tableTarget := run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "fx_transactions_eur"}
+	sel, err = fxPlanner.SingleNode(ctx, u, tenant, tableTarget, model.OperationFullRefresh, nil, nil)
+	require.NoError(t, err)
+	assert.Empty(t, sel.SeedReloads)
+	assert.Empty(t, sel.RefreshOnSchedule())
 }
 
 // The objects an operator names reach the seed's dependents check, and the run is the

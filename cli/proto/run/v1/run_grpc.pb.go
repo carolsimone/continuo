@@ -22,6 +22,7 @@ const (
 	RunService_StartRun_FullMethodName               = "/run.v1.RunService/StartRun"
 	RunService_StartRerun_FullMethodName             = "/run.v1.RunService/StartRerun"
 	RunService_StartSingleNodeRun_FullMethodName     = "/run.v1.RunService/StartSingleNodeRun"
+	RunService_PreviewSingleNodeRun_FullMethodName   = "/run.v1.RunService/PreviewSingleNodeRun"
 	RunService_StartRebase_FullMethodName            = "/run.v1.RunService/StartRebase"
 	RunService_PreviewRebase_FullMethodName          = "/run.v1.RunService/PreviewRebase"
 	RunService_CancelRun_FullMethodName              = "/run.v1.RunService/CancelRun"
@@ -157,6 +158,25 @@ type RunServiceClient interface {
 	//	                      request_id.
 	//	UNAVAILABLE         - maintenance mode is on.
 	StartSingleNodeRun(ctx context.Context, in *StartSingleNodeRunRequest, opts ...grpc.CallOption) (*StartSingleNodeRunResponse, error)
+	// PreviewSingleNodeRun reports the run StartSingleNodeRun would create for
+	// the same request, without creating it: the release it would run on, each
+	// task with its operation and plan reason (a seed's load, the continuo views
+	// it rebuilds), the nodes below a seed whose load drops its table that
+	// refresh only on their own schedule, and, when the start would refuse the
+	// request, the refusal. It writes nothing: no run, no task and no command
+	// record. It takes no request_id, and maintenance mode does not refuse it.
+	// Errors:
+	//
+	//	INVALID_ARGUMENT    - a request the start refuses before it plans: an
+	//	                      empty project_name, schema_name or table_name, an
+	//	                      empty or unknown metadata_source, "release_of_run"
+	//	                      without a UUID source_run_id, "latest" with a
+	//	                      non-empty source_run_id, or an unknown operation.
+	//
+	// A refusal of the run itself (each NOT_FOUND, INVALID_ARGUMENT and
+	// FAILED_PRECONDITION that StartSingleNodeRun lists for a request it plans)
+	// is not an error: the response carries it in refusal.
+	PreviewSingleNodeRun(ctx context.Context, in *PreviewSingleNodeRunRequest, opts ...grpc.CallOption) (*PreviewSingleNodeRunResponse, error)
 	// StartRebase creates a new run on the source's schedule and the live
 	// release that restarts the source from its failure. It re-executes the
 	// source's tasks that did not succeed (failed, cancelled or skipped) whose
@@ -408,6 +428,16 @@ func (c *runServiceClient) StartSingleNodeRun(ctx context.Context, in *StartSing
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(StartSingleNodeRunResponse)
 	err := c.cc.Invoke(ctx, RunService_StartSingleNodeRun_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runServiceClient) PreviewSingleNodeRun(ctx context.Context, in *PreviewSingleNodeRunRequest, opts ...grpc.CallOption) (*PreviewSingleNodeRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PreviewSingleNodeRunResponse)
+	err := c.cc.Invoke(ctx, RunService_PreviewSingleNodeRun_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -727,6 +757,25 @@ type RunServiceServer interface {
 	//	                      request_id.
 	//	UNAVAILABLE         - maintenance mode is on.
 	StartSingleNodeRun(context.Context, *StartSingleNodeRunRequest) (*StartSingleNodeRunResponse, error)
+	// PreviewSingleNodeRun reports the run StartSingleNodeRun would create for
+	// the same request, without creating it: the release it would run on, each
+	// task with its operation and plan reason (a seed's load, the continuo views
+	// it rebuilds), the nodes below a seed whose load drops its table that
+	// refresh only on their own schedule, and, when the start would refuse the
+	// request, the refusal. It writes nothing: no run, no task and no command
+	// record. It takes no request_id, and maintenance mode does not refuse it.
+	// Errors:
+	//
+	//	INVALID_ARGUMENT    - a request the start refuses before it plans: an
+	//	                      empty project_name, schema_name or table_name, an
+	//	                      empty or unknown metadata_source, "release_of_run"
+	//	                      without a UUID source_run_id, "latest" with a
+	//	                      non-empty source_run_id, or an unknown operation.
+	//
+	// A refusal of the run itself (each NOT_FOUND, INVALID_ARGUMENT and
+	// FAILED_PRECONDITION that StartSingleNodeRun lists for a request it plans)
+	// is not an error: the response carries it in refusal.
+	PreviewSingleNodeRun(context.Context, *PreviewSingleNodeRunRequest) (*PreviewSingleNodeRunResponse, error)
 	// StartRebase creates a new run on the source's schedule and the live
 	// release that restarts the source from its failure. It re-executes the
 	// source's tasks that did not succeed (failed, cancelled or skipped) whose
@@ -963,6 +1012,9 @@ func (UnimplementedRunServiceServer) StartRerun(context.Context, *StartRerunRequ
 func (UnimplementedRunServiceServer) StartSingleNodeRun(context.Context, *StartSingleNodeRunRequest) (*StartSingleNodeRunResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StartSingleNodeRun not implemented")
 }
+func (UnimplementedRunServiceServer) PreviewSingleNodeRun(context.Context, *PreviewSingleNodeRunRequest) (*PreviewSingleNodeRunResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PreviewSingleNodeRun not implemented")
+}
 func (UnimplementedRunServiceServer) StartRebase(context.Context, *StartRebaseRequest) (*StartRebaseResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method StartRebase not implemented")
 }
@@ -1094,6 +1146,24 @@ func _RunService_StartSingleNodeRun_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(RunServiceServer).StartSingleNodeRun(ctx, req.(*StartSingleNodeRunRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RunService_PreviewSingleNodeRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PreviewSingleNodeRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RunServiceServer).PreviewSingleNodeRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RunService_PreviewSingleNodeRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RunServiceServer).PreviewSingleNodeRun(ctx, req.(*PreviewSingleNodeRunRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1476,6 +1546,10 @@ var RunService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "StartSingleNodeRun",
 			Handler:    _RunService_StartSingleNodeRun_Handler,
+		},
+		{
+			MethodName: "PreviewSingleNodeRun",
+			Handler:    _RunService_PreviewSingleNodeRun_Handler,
 		},
 		{
 			MethodName: "StartRebase",

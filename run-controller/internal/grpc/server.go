@@ -22,7 +22,8 @@ type Server struct {
 
 // MaintenanceGatedMethods are the RPCs that start a run or change a schedule.
 // While maintenance mode is on they are refused before their handler runs;
-// cancels and reads, PreviewRebase and PreviewSchedule among them, are not.
+// cancels and reads, PreviewRebase, PreviewSingleNodeRun and PreviewSchedule
+// among them, are not.
 var MaintenanceGatedMethods = []string{
 	runv1.RunService_StartRun_FullMethodName,
 	runv1.RunService_StartRerun_FullMethodName,

@@ -6,6 +6,7 @@ import { createNodesRouter } from '../../src/server/routes/nodes';
 
 const mockListNodeTasks = vi.fn();
 const mockStartSingleNodeRun = vi.fn();
+const mockPreviewSingleNodeRun = vi.fn();
 const mockListNodes = vi.fn();
 const mockListNodeNames = vi.fn();
 const mockListNodeProjects = vi.fn();
@@ -18,6 +19,7 @@ const mockGetNodeDataContractDiff = vi.fn();
 const mockRunClient = {
   listNodeTasks: mockListNodeTasks,
   startSingleNodeRun: mockStartSingleNodeRun,
+  previewSingleNodeRun: mockPreviewSingleNodeRun,
   listNodes: mockListNodes,
   listNodeNames: mockListNodeNames,
   listNodeProjects: mockListNodeProjects,
@@ -44,6 +46,7 @@ describe('nodes router', () => {
   beforeEach(() => {
     mockListNodeTasks.mockReset();
     mockStartSingleNodeRun.mockReset();
+    mockPreviewSingleNodeRun.mockReset();
     mockListNodes.mockReset();
     mockListNodeNames.mockReset();
     mockListNodeProjects.mockReset();
@@ -586,6 +589,71 @@ describe('nodes router', () => {
     });
     expect(res.status).toBe(400);
     expect(mockStartSingleNodeRun).not.toHaveBeenCalled();
+  });
+
+  describe('GET /:svc/:schema/:table/run-preview', () => {
+    const plan = {
+      release_id: 'rel-9', promotion_seq: '9', operation: 'full_refresh', drop_semantics: 'schema_bound',
+      tasks: [
+        {
+          project_name: 'project-1', schema_name: 'analytics', table_name: 'seed_table_1', node_type: 'dbt-seed',
+          operation: 'run', plan_reason: 'full refresh requested by an operator', rebuild_seed_key: '',
+          overrides_full_refresh_setting: true, dependents_check_mode: 'check',
+        },
+      ],
+      refresh_on_schedule: [{ node_key: 'analytics.orders_daily', schedule_name: 'daily', materialized: 'table' }],
+      refusal: null,
+    };
+
+    it('previews the run a POST /run of the same node and body would start, on the latest release', async () => {
+      mockPreviewSingleNodeRun.mockImplementation((_req, cb) => cb(null, plan));
+      const res = await request(makeApp()).get('/api/nodes/project-1/analytics/seed_table_1/run-preview?operation=full_refresh');
+      expect(res.status).toBe(200);
+      expect(mockPreviewSingleNodeRun).toHaveBeenCalledWith(
+        {
+          project_name: 'project-1', schema_name: 'analytics', table_name: 'seed_table_1',
+          metadata_source: 'latest', source_run_id: '', operation: 'full_refresh', acknowledged_dependents: [],
+        },
+        expect.any(Function),
+      );
+      expect(res.body).toEqual({
+        release_id: 'rel-9', operation: 'full_refresh', drop_semantics: 'schema_bound',
+        tasks: plan.tasks, refresh_on_schedule: plan.refresh_on_schedule, refusal: null,
+      });
+    });
+
+    it('previews on the release of a source run, with the acknowledged objects', async () => {
+      mockPreviewSingleNodeRun.mockImplementation((_req, cb) => cb(null, plan));
+      await request(makeApp()).get(
+        '/api/nodes/svc/schema/tbl/run-preview?operation=full_refresh&source_run_id=r1&acknowledged=bi.a&acknowledged=bi.b',
+      );
+      expect(mockPreviewSingleNodeRun).toHaveBeenCalledWith(
+        expect.objectContaining({ metadata_source: 'release_of_run', source_run_id: 'r1', acknowledged_dependents: ['bi.a', 'bi.b'] }),
+        expect.any(Function),
+      );
+    });
+
+    it('answers a refused run with its refusal, as a 200', async () => {
+      mockPreviewSingleNodeRun.mockImplementation((_req, cb) => cb(null, {
+        release_id: 'rel-9', operation: 'full_refresh', drop_semantics: '', tasks: [], refresh_on_schedule: [],
+        refusal: { code: 'NOT_FOUND', message: 'runplan: the node is not in the release' },
+      }));
+      const res = await request(makeApp()).get('/api/nodes/svc/schema/ghost/run-preview?operation=full_refresh');
+      expect(res.status).toBe(200);
+      expect(res.body.refusal).toEqual({ code: 'NOT_FOUND', message: 'runplan: the node is not in the release' });
+      expect(res.body.tasks).toEqual([]);
+    });
+
+    it('rejects an unknown operation with 400 and maps a gRPC error to its HTTP status', async () => {
+      const bad = await request(makeApp()).get('/api/nodes/svc/schema/tbl/run-preview?operation=nope');
+      expect(bad.status).toBe(400);
+      expect(mockPreviewSingleNodeRun).not.toHaveBeenCalled();
+
+      mockPreviewSingleNodeRun.mockImplementation((_req, cb) =>
+        cb({ code: grpc.status.INVALID_ARGUMENT, message: 'invalid source_run_id', details: 'invalid source_run_id' }));
+      const malformed = await request(makeApp()).get('/api/nodes/svc/schema/tbl/run-preview?operation=full_refresh&source_run_id=x');
+      expect(malformed.status).toBe(400);
+    });
   });
 
   it('GET /:svc/:schema/:table/runs returns the node outage and each run blocking objects', async () => {

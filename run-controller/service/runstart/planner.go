@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
@@ -34,11 +36,34 @@ var ErrSourceHasNoRelease = errors.New("runstart: the source run names no releas
 var ErrNoWarehouseFamily = errors.New("runstart: the planner has no warehouse family")
 
 // Selection is what a new run starts with: the release it runs on, the slice
-// of that release its tasks were chosen from, and the plan chosen.
+// of that release its tasks were chosen from, the plan chosen and the plan of
+// each seed load the plan applied, in seed-key order.
 type Selection struct {
-	Stamp run.ReleaseStamp
-	Graph topology.Graph
-	Plan  runplan.Plan
+	Stamp       run.ReleaseStamp
+	Graph       topology.Graph
+	Plan        runplan.Plan
+	SeedReloads []runplan.SeedReload
+}
+
+// RefreshOnSchedule returns the nodes below the seeds whose loads drop their
+// tables that no task of the plan rebuilds or runs, so each refreshes on its
+// own schedule: one entry per node, sorted by key.
+func (s Selection) RefreshOnSchedule() []seedreload.Boundary {
+	planned := make(map[string]bool, len(s.Plan.Tasks))
+	for _, t := range s.Plan.Tasks {
+		planned[string(t.Key)] = true
+	}
+	var out []seedreload.Boundary
+	for _, r := range s.SeedReloads {
+		for _, b := range r.Plan.RefreshOnSchedule {
+			if !planned[b.Key] {
+				planned[b.Key] = true
+				out = append(out, b)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b seedreload.Boundary) int { return strings.Compare(a.Key, b.Key) })
+	return out
 }
 
 // Planner chooses and starts runs. A selection reads the releases of the
@@ -302,6 +327,7 @@ func (p Planner) withSeedReloads(ctx context.Context, u uow.UnitOfWork, tenantID
 	}
 	sel.Plan = runplan.ApplySeedReloads(sel.Plan, g, op, reloads)
 	sel.Graph = g
+	sel.SeedReloads = reloads
 	return sel, nil
 }
 

@@ -119,6 +119,25 @@ service RunService {
   rpc StartSingleNodeRun(StartSingleNodeRunRequest)
       returns (StartSingleNodeRunResponse);
 
+  // PreviewSingleNodeRun reports the run StartSingleNodeRun would create for
+  // the same request, without creating it: the release it would run on, each
+  // task with its operation and plan reason (a seed's load, the continuo views
+  // it rebuilds), the nodes below a seed whose load drops its table that
+  // refresh only on their own schedule, and, when the start would refuse the
+  // request, the refusal. It writes nothing: no run, no task and no command
+  // record. It takes no request_id, and maintenance mode does not refuse it.
+  // Errors:
+  //   INVALID_ARGUMENT    - a request the start refuses before it plans: an
+  //                         empty project_name, schema_name or table_name, an
+  //                         empty or unknown metadata_source, "release_of_run"
+  //                         without a UUID source_run_id, "latest" with a
+  //                         non-empty source_run_id, or an unknown operation.
+  // A refusal of the run itself (each NOT_FOUND, INVALID_ARGUMENT and
+  // FAILED_PRECONDITION that StartSingleNodeRun lists for a request it plans)
+  // is not an error: the response carries it in refusal.
+  rpc PreviewSingleNodeRun(PreviewSingleNodeRunRequest)
+      returns (PreviewSingleNodeRunResponse);
+
   // StartRebase creates a new run on the source's schedule and the live
   // release that restarts the source from its failure. It re-executes the
   // source's tasks that did not succeed (failed, cancelled or skipped) whose
@@ -549,6 +568,73 @@ message StartSingleNodeRunRequest {
 message StartSingleNodeRunResponse {
   string run_id = 1;         // the synthesised run
   string schedule_name = 2;  // "single-node-run-<8hex>"
+}
+
+// PreviewSingleNodeRunRequest is a StartSingleNodeRunRequest without its
+// request_id; each field means what it means there.
+message PreviewSingleNodeRunRequest {
+  string project_name = 1;     // Required
+  string schema_name = 2;      // Required
+  string table_name = 3;       // Required
+  string metadata_source = 4;  // Required: "latest" | "release_of_run"
+  string source_run_id = 5;    // Required iff metadata_source is "release_of_run"
+  string operation = 6;        // "" | "run" | "test" | "build" | "full_refresh"; empty means run
+  repeated string acknowledged_dependents = 7;
+}
+
+// PlannedTask is one task the previewed run would start with.
+message PlannedTask {
+  string project_name = 1;
+  string schema_name = 2;
+  string table_name = 3;
+  string node_type = 4;  // a node_type value
+  // operation is what the task would do: run | test | build | full_refresh.
+  string operation = 5;
+  // plan_reason is why the planner gave the task its operation or added it to
+  // the run, as Task.plan_reason; empty for an ordinary task.
+  string plan_reason = 6;
+  // rebuild_seed_key is the "<schema>.<table>" of the seed whose load drops
+  // the relation this task rebuilds; empty on every other task.
+  string rebuild_seed_key = 7;
+  // overrides_full_refresh_setting is true on the task of a seed whose
+  // +full_refresh: false the operator's full refresh overrides for this run,
+  // so the load drops the table and creates it again.
+  bool overrides_full_refresh_setting = 8;
+  // dependents_check_mode is the mode of the dependents check a seed's load
+  // runs before it drops its table: "check" stops the load on an object
+  // outside continuo that reads the seed and is not acknowledged, "report"
+  // only reports. Empty on a task that drops no table.
+  string dependents_check_mode = 9;
+}
+
+// ScheduledNode is a node below a seed whose load drops its table that the
+// previewed run neither rebuilds nor runs: it refreshes on its own schedule.
+message ScheduledNode {
+  string node_key = 1;       // "<schema>.<table>", lowercased
+  string schedule_name = 2;  // empty for a dormant node, which runs only by hand
+  string materialized = 3;   // its dbt materialization, else its node type
+}
+
+// SingleNodeRunRefusal is how StartSingleNodeRun would refuse the request.
+message SingleNodeRunRefusal {
+  string code = 1;     // the gRPC status code name: NOT_FOUND | INVALID_ARGUMENT | FAILED_PRECONDITION
+  string message = 2;  // the status message the start would answer with
+}
+
+message PreviewSingleNodeRunResponse {
+  string release_id = 1;   // the release the run would run on; empty when no release is live
+  int64 promotion_seq = 2; // the promotion_seq of that release
+  string operation = 3;    // the run's operation: run | test | build | full_refresh
+  repeated PlannedTask tasks = 4;                 // sorted by "<schema>.<table>"; empty when refused
+  repeated ScheduledNode refresh_on_schedule = 5; // sorted by node_key
+  // drop_semantics is how the warehouse treats the views of a table a seed's
+  // load drops: "schema_bound" drops them with it (each rebuild is missing
+  // until it ends), "late_binding" leaves them stale until rebuilt. Empty
+  // when no task drops a table.
+  string drop_semantics = 6;
+  // refusal is set when StartSingleNodeRun would refuse the request; the
+  // response then carries no task.
+  SingleNodeRunRefusal refusal = 7;
 }
 
 message StartRebaseRequest {

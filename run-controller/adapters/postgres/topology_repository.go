@@ -392,9 +392,10 @@ func (r *TopologyRepository) Graph(ctx context.Context, tenantID, releaseID stri
 	return graphOf(rows, edges), nil
 }
 
-// ViewClosure reads the seeds and every node reachable from them through nodes
-// whose materialization is view, materialized_view or ephemeral, with one
-// recursive query, then the edges into those nodes.
+// ViewClosure reads the seeds, every node reachable from them through nodes
+// whose materialization is view, materialized_view or ephemeral, and every
+// node right below those, with one recursive query, then the edges into those
+// nodes.
 func (r *TopologyRepository) ViewClosure(ctx context.Context, tenantID, releaseID string, seeds []topology.NodeKey) (topology.Graph, error) {
 	if len(seeds) == 0 {
 		return topology.Graph{}, nil
@@ -412,10 +413,15 @@ func (r *TopologyRepository) ViewClosure(ctx context.Context, tenantID, releaseI
 		    FROM closure c
 		    JOIN topology_edges e ON e.tenant_id = $1 AND e.release_id = $2 AND e.upstream_key = c.node_key
 		    JOIN topology_nodes n ON n.tenant_id = $1 AND n.release_id = $2 AND n.node_key = e.downstream_key
-		    WHERE n.materialized IN ('view', 'materialized_view', 'ephemeral'))
+		    WHERE n.materialized IN ('view', 'materialized_view', 'ephemeral')),
+		below(node_key) AS (
+		    SELECT e.downstream_key
+		    FROM closure c
+		    JOIN topology_edges e ON e.tenant_id = $1 AND e.release_id = $2 AND e.upstream_key = c.node_key)
 		SELECT `+topologyNodeColumns+`
 		FROM topology_nodes
-		WHERE tenant_id = $1 AND release_id = $2 AND node_key IN (SELECT node_key FROM closure)`,
+		WHERE tenant_id = $1 AND release_id = $2
+		  AND node_key IN (SELECT node_key FROM closure UNION SELECT node_key FROM below)`,
 		tenantID, releaseID, pq.Array(wanted)); err != nil {
 		return topology.Graph{}, fmt.Errorf("read the view closure of %d seeds in release %s: %w", len(wanted), releaseID, err)
 	}

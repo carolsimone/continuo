@@ -19,6 +19,7 @@ import (
 	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
 	svchandlers "github.com/carolsimone/continuo/run-controller/service/handlers"
 	"github.com/carolsimone/continuo/run-controller/service/runreads"
+	"github.com/carolsimone/continuo/run-controller/service/runstart"
 	"github.com/carolsimone/continuo/run-controller/service/schedules"
 )
 
@@ -37,7 +38,17 @@ type Reads struct {
 	ScheduleGraphs *runreads.ScheduleGraphs
 	// Rebases serves PreviewRebase.
 	Rebases RebasePreviewer
+	// SingleNodeRuns serves PreviewSingleNodeRun.
+	SingleNodeRuns SingleNodeRunPreviewer
 }
+
+// SingleNodeRunPreviewer previews a single-node run of a tenant: the
+// selection StartSingleNodeRun would start the run with, without creating it.
+type SingleNodeRunPreviewer interface {
+	Preview(ctx context.Context, in svchandlers.StartSingleNodeRunInput) (runstart.Selection, error)
+}
+
+var _ SingleNodeRunPreviewer = (*svchandlers.SingleNodeRunPreviewer)(nil)
 
 // RebasePreviewer previews a rebase of a tenant's run: what StartRebase
 // would run, without creating a run.

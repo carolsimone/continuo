@@ -202,6 +202,47 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
     );
   });
 
+  // GET /:project/:schema/:table/run-preview?operation=&source_run_id=&acknowledged=
+  // previews the run POST /run of the same node and body would start, without
+  // starting it: the release, each task with its operation and plan reason, the
+  // nodes below a seed that refresh on their own schedule, and, when the start
+  // would refuse it, the refusal ({ code, message }, else null). No
+  // source_run_id previews on the latest release; acknowledged repeats once per
+  // object. A refusal is a 200; a gRPC error is its HTTP status.
+  router.get('/:project/:schema/:table/run-preview', (req, res) => {
+    const operation = parseNodeRunOperation(req.query.operation);
+    if (operation === null) {
+      return res.status(400).json({ error: 'operation must be one of "", run, test, build, full_refresh' });
+    }
+    const sourceRunID = typeof req.query.source_run_id === 'string' ? req.query.source_run_id.trim() : '';
+    const raw = req.query.acknowledged;
+    const acknowledged = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).filter(
+      (o): o is string => typeof o === 'string',
+    );
+    runClient.previewSingleNodeRun(
+      {
+        project_name:            req.params.project,
+        schema_name:             req.params.schema,
+        table_name:              req.params.table,
+        metadata_source:         sourceRunID === '' ? 'latest' : 'release_of_run',
+        source_run_id:           sourceRunID,
+        operation,
+        acknowledged_dependents: acknowledged,
+      },
+      (err: any, response: any) => {
+        if (err) return sendGrpcError(res, err);
+        res.json({
+          release_id:          response.release_id,
+          operation:           response.operation,
+          drop_semantics:      response.drop_semantics,
+          tasks:               response.tasks ?? [],
+          refresh_on_schedule: response.refresh_on_schedule ?? [],
+          refusal:             response.refusal ?? null,
+        });
+      },
+    );
+  });
+
   // GET /:project/:schema/:table/meta — per-node topology metadata (node_type,
   // test_count) used by the UI to gate single-node operations: "test" on a
   // zero-test node, and "full refresh" on a node type that cannot be rebuilt.

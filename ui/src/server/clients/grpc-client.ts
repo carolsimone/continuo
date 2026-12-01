@@ -56,6 +56,7 @@ export interface GrpcClient {
   deleteSchedule: (request: any, metadata: grpc.Metadata, callback: Callback) => void;
   previewSchedule: (request: any, callback: Callback) => void;
   previewRebase: (request: any, callback: Callback) => void;
+  previewSingleNodeRun: (request: any, callback: Callback) => void;
   getRun: (request: any, callback: Callback) => void;
   listRuns: (request: any, callback: Callback) => void;
   listTasks: (request: any, callback: Callback) => void;
