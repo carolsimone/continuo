@@ -284,6 +284,17 @@ func (d *data) verifying(rem *remediation.Remediation) bool {
 	return t != nil && t.Status == remediation.TryVerifying
 }
 
+// unanswered reports whether rem's current try waits for check approval with no
+// answer on its fix row: nothing a worker can do with it until a person answers.
+func (d *data) unanswered(rem *remediation.Remediation) bool {
+	t := d.currentTry(rem)
+	if t == nil || t.Status != remediation.TryAwaitingApproval {
+		return false
+	}
+	row := d.findFix(rem.ReleaseID, rem.Round, t.Try)
+	return row == nil || row.checkApproval == nil
+}
+
 func (r *remediationRepository) ClaimNext(_ context.Context, owner string, now time.Time, lease time.Duration) (uuid.UUID, bool, error) {
 	var (
 		id    uuid.UUID
@@ -291,7 +302,7 @@ func (r *remediationRepository) ClaimNext(_ context.Context, owner string, now t
 	)
 	err := r.gate(func(d *data) error {
 		for _, rem := range d.sortedRemediations() {
-			if rem.Status != remediation.StatusRunning || !leaseFree(rem, now) || d.verifying(rem) {
+			if rem.Status != remediation.StatusRunning || !leaseFree(rem, now) || d.verifying(rem) || d.unanswered(rem) {
 				continue
 			}
 			until := now.Add(lease)

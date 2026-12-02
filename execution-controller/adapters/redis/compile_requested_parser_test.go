@@ -21,17 +21,13 @@ func compileRequestedPayload() map[string]any {
 	}
 }
 
-// compileRequestedMsg builds a goredis.XMessage whose "payload" field holds the
-// marshaled JSON body.
+// compileRequestedMsg builds a compile.requested:v1 entry whose "payload"
+// field holds the marshaled JSON body beside its envelope.
 func compileRequestedMsg(t *testing.T, payload map[string]any, outboxEntryID string) goredis.XMessage {
 	t.Helper()
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
-	values := map[string]interface{}{"payload": string(body)}
-	if outboxEntryID != "" {
-		values["outbox_entry_id"] = outboxEntryID
-	}
-	return goredis.XMessage{ID: "5-0", Values: values}
+	return legRequestMsg(t, "5-0", legTenant, body, outboxEntryID)
 }
 
 func TestParseCompileRequested_HappyPath(t *testing.T) {
@@ -117,9 +113,8 @@ func TestParseCompileRequested_CandidateSchemaAbsentIsEmpty(t *testing.T) {
 }
 
 func TestParseCompileRequested_SourceOverlayURI(t *testing.T) {
-	msg := goredis.XMessage{ID: "1-0", Values: map[string]any{
-		"payload": `{"release_id":"r","project":"svc","image_tag":"t","bucket":"b","candidate_schema":"c","source_overlay_uri":"s3://b/svc/r/source-overlay.tar.gz"}`,
-	}}
+	msg := legRequestMsg(t, "1-0", legTenant,
+		[]byte(`{"release_id":"r","project":"svc","image_tag":"t","bucket":"b","candidate_schema":"c","source_overlay_uri":"s3://b/svc/r/source-overlay.tar.gz"}`), "")
 	evt, err := ParseCompileRequested(msg)
 	require.NoError(t, err)
 	assert.Equal(t, "s3://b/svc/r/source-overlay.tar.gz", evt.SourceOverlayURI)

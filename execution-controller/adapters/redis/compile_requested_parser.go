@@ -23,19 +23,21 @@ type compileRequestedDTO struct {
 
 // ParseCompileRequested translates a compile.requested:v1 XMessage into a
 // typed domain event. All required fields (release_id, project, image_tag,
-// bucket) must be present; any absence is a permanent parse error.
+// bucket) must be present; any absence is a permanent parse error. The event
+// carries the tenant of the entry's envelope, and an entry whose envelope names
+// no tenant is an error.
 //
 // All errors are permanent (malformed input never becomes valid on retry); the
 // binding wraps them with events.ErrPermanent so the consumer ACKs rather than
 // redelivering forever.
 func ParseCompileRequested(msg goredis.XMessage) (events.CompileRequested, error) {
-	raw := stringField(msg.Values, "payload")
-	if raw == "" {
-		return events.CompileRequested{}, fmt.Errorf("missing payload field")
+	tenantID, raw, err := legRequestBody(msg)
+	if err != nil {
+		return events.CompileRequested{}, err
 	}
 
 	var dto compileRequestedDTO
-	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+	if err := json.Unmarshal(raw, &dto); err != nil {
 		return events.CompileRequested{}, fmt.Errorf("unmarshal payload: %w", err)
 	}
 
@@ -60,6 +62,7 @@ func ParseCompileRequested(msg goredis.XMessage) (events.CompileRequested, error
 	}
 
 	return events.CompileRequested{
+		TenantID:         tenantID,
 		OutboxEntryID:    outboxEntryID,
 		ReleaseID:        dto.ReleaseID,
 		Project:          dto.Project,

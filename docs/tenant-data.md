@@ -294,6 +294,7 @@ A pull request that stores a new field updates this list in the same pull reques
 | `approvers` | Each node's owner as its code names it (`meta.owner`, or an ODCS contract's `team.name`): a name, a team or an email address, stored as read | For good | As above; Create PR asks each owner to review | No delete path today |
 | `pr_url`, `pr_number`, `pr_state`, `pr_opened_at`, `pr_closed_at`, `pr_claimed_at` | The fix's pull request, its state and when it was opened, closed or claimed | For good | As above | No delete path today |
 | `pr_opened_by` | The user id of the person who clicked Create PR | For good | As above | No delete path today |
+| `check_approval`, `check_approval_by`, `check_approval_at` | A person's answer to the fix's check approval (`run` or `reject`, while `agentRemediation.approveBeforeCheck` is on), the user id of who answered and when | For good | As above | No delete path today |
 
 #### `fix_pull_request`
 
@@ -494,12 +495,12 @@ Each stream entry is one event between components. The entries are removed by de
 | `consumer.dead_letter:v1` | A message a component could not process: a full copy of it and the error | The trim rule above | dead-letter-controller | dead-letter-controller's trim |
 | `release.requested:v1` | A release to parse: its id, the address of each project's manifest and its image tag | The trim rule above | topology-controller | dead-letter-controller's trim |
 | `release.parsed:v1` | A parse's result: the topology and contract bundle addresses, or the failed nodes and their errors | The trim rule above | release-controller | dead-letter-controller's trim |
-| `validation.requested:v1` | The nodes a release check validates, with their candidate SQL addresses | The trim rule above | execution-controller | dead-letter-controller's trim |
-| `validation.result:v1` | Each validated node's result: its error text and log addresses | The trim rule above | release-controller, execution-controller | dead-letter-controller's trim |
-| `seed.build.requested:v1` | The seeds a release check builds | The trim rule above | execution-controller | dead-letter-controller's trim |
-| `seed.build.completed:v1` | The seed build's result, with each seed's errors and dependents check findings | The trim rule above | release-controller | dead-letter-controller's trim |
-| `compile.requested:v1` | A project to compile for a release check: its image, candidate schema and a fix's overlay address | The trim rule above | execution-controller | dead-letter-controller's trim |
-| `compile.completed:v1` | The compile's result, with its errors and log address | The trim rule above | release-controller | dead-letter-controller's trim |
+| `validation.requested:v1` | The nodes a release check validates, with their candidate SQL addresses, and the tenant the leg runs for | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `validation.result:v1` | Each validated node's result: its error text and log addresses, and the tenant the leg runs for | The trim rule above | release-controller, execution-controller | dead-letter-controller's trim |
+| `seed.build.requested:v1` | The seeds a release check builds, and the tenant the leg runs for | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `seed.build.completed:v1` | The seed build's result, with each seed's errors and dependents check findings, and the tenant the leg runs for | The trim rule above | release-controller | dead-letter-controller's trim |
+| `compile.requested:v1` | A project to compile for a release check: its image, candidate schema, a fix's overlay address and the tenant the leg runs for | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `compile.completed:v1` | The compile's result, with its errors and log address, and the tenant the leg runs for | The trim rule above | release-controller | dead-letter-controller's trim |
 | `release.promoted:v1` | A promotion: the release, its artifact and bundle addresses, the changed nodes, the repository and commit | The trim rule above | catalog, execution-controller, run-controller | dead-letter-controller's trim |
 | `release.rejected:v1` | A rejection: its reason, error detail, and each failing node's log addresses, repository and commit | The trim rule above | remediation, execution-controller | dead-letter-controller's trim |
 | `release_check.finished:v1` | That a release check ended, and its candidate schema | The trim rule above | execution-controller | dead-letter-controller's trim |

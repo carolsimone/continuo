@@ -48,17 +48,14 @@ func validationPayload() map[string]any {
 	}
 }
 
-// validationMsg builds a goredis.XMessage whose "payload" field holds the
-// marshaled JSON body, matching the outbox publisher's wire format.
+// validationMsg builds a validation.requested:v1 entry whose "payload" field
+// holds the marshaled JSON body beside its envelope, matching the outbox
+// publisher's wire format.
 func validationMsg(t *testing.T, payload map[string]any, outboxEntryID string) goredis.XMessage {
 	t.Helper()
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
-	values := map[string]interface{}{"payload": string(body)}
-	if outboxEntryID != "" {
-		values["outbox_entry_id"] = outboxEntryID
-	}
-	return goredis.XMessage{ID: "1-0", Values: values}
+	return legRequestMsg(t, "1-0", legTenant, body, outboxEntryID)
 }
 
 func TestParseValidationRequested_HappyPath(t *testing.T) {
@@ -228,7 +225,7 @@ func TestParseValidationRequested_CarriesValidationOpAndProdSchema(t *testing.T)
 	     "schema_name":"shop","table_name":"orders","image_tag":"t2",
 	     "candidate_artifact_uri":"s3://b/o.sql","validation_op":"build_from_sql","prod_schema":""}
 	  ]}`
-	msg := goredis.XMessage{Values: map[string]any{"payload": payload}}
+	msg := legRequestMsg(t, "1-0", legTenant, []byte(payload), "")
 
 	evt, err := ParseValidationRequested(msg)
 	require.NoError(t, err)
@@ -247,7 +244,7 @@ func TestParseValidationRequested_AbsentOpDefaultsEmpty(t *testing.T) {
 	payload := `{"release_id":"r","mode":"validation","node_ids_in_order":["model.a"],
 	  "nodes":[{"unique_id":"model.a","project_name":"s","node_type":"dbt-model",
 	  "schema_name":"sc","table_name":"a","image_tag":"t"}]}`
-	evt, err := ParseValidationRequested(goredis.XMessage{Values: map[string]any{"payload": payload}})
+	evt, err := ParseValidationRequested(legRequestMsg(t, "1-0", legTenant, []byte(payload), ""))
 	require.NoError(t, err)
 	assert.Equal(t, "", evt.Nodes[0].ValidationOp)
 	assert.Equal(t, "", evt.Nodes[0].ProdSchema)
@@ -262,7 +259,7 @@ func TestParseValidationRequested_LegacyKeyNotDecoded(t *testing.T) {
 	  "nodes":[{"unique_id":"model.a","project_name":"s","node_type":"dbt-model",
 	  "schema_name":"sc","table_name":"a","image_tag":"t",
 	  "candidate_sql_uri":"s3://b/o.sql"}]}`
-	evt, err := ParseValidationRequested(goredis.XMessage{Values: map[string]any{"payload": payload}})
+	evt, err := ParseValidationRequested(legRequestMsg(t, "1-0", legTenant, []byte(payload), ""))
 	require.NoError(t, err)
 	assert.Empty(t, evt.Nodes[0].CandidateArtifactURI,
 		"the legacy candidate_sql_uri key must not be decoded — no compatibility alias is read")

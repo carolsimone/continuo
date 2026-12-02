@@ -389,6 +389,34 @@ func TestLoad_RequiresMaintenance(t *testing.T) {
 	assert.Contains(t, strings.Join(v.Missing(), ","), "MAINTENANCE_ENABLED")
 }
 
+func TestLoad_CheckApprovalIsOffByDefault(t *testing.T) {
+	setBaseEnv(t)
+	t.Setenv("AGENT_REMEDIATION_APPROVE_BEFORE_CHECK", "")
+	v := &pkgconfig.Validator{}
+	cfg := Load(v)
+	assert.False(t, cfg.ApproveBeforeCheck)
+	assert.Empty(t, v.Missing())
+}
+
+func TestLoad_ReadsCheckApproval(t *testing.T) {
+	setBaseEnv(t)
+	t.Setenv("AGENT_REMEDIATION_APPROVE_BEFORE_CHECK", "true")
+	v := &pkgconfig.Validator{}
+	cfg := Load(v)
+	assert.True(t, cfg.ApproveBeforeCheck)
+	assert.Empty(t, v.Missing())
+}
+
+// A value the component cannot read stops it, rather than running the
+// fixes' release checks with no person's approval the operator asked for.
+func TestLoad_RefusesACheckApprovalItCannotRead(t *testing.T) {
+	setBaseEnv(t)
+	t.Setenv("AGENT_REMEDIATION_APPROVE_BEFORE_CHECK", "on")
+	v := &pkgconfig.Validator{}
+	Load(v)
+	assert.Contains(t, strings.Join(v.Missing(), ","), `AGENT_REMEDIATION_APPROVE_BEFORE_CHECK (invalid value "on"`)
+}
+
 func TestLoad_BaseURLForEveryProvider(t *testing.T) {
 	setBaseEnv(t)
 	t.Setenv("LLM_PROVIDER", "anthropic")

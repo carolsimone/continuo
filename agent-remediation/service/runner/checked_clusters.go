@@ -134,14 +134,22 @@ func settledStatus(outcomes map[string]fix.NodeOutcome) fix.Status {
 }
 
 // verifyingTry is the try's fix row once the gate started its
-// release checks: every edit of the checked drafts, each naming the members of its
-// cluster, the release checks that verify them, the weakest cluster's confidence, one
-// composed rationale per cluster, the first model that answered, and the
-// repository and commit the edits apply to.
+// release checks (draftedTry), with the release checks that verify them.
 func verifyingTry(run tryRun, checked []checkedCluster, releaseChecks []fix.ReleaseCheck) fix.Fix {
+	return draftedTry(run, checked, fix.StatusVerifying, releaseChecks)
+}
+
+// draftedTry is the try's fix row in status once its drafts passed every
+// cross-cluster check: every edit of the checked drafts, each naming the members of
+// its cluster, the release checks given, the weakest cluster's confidence, one
+// composed rationale per cluster, the first model that answered, and the
+// repository and commit the edits apply to. Each member of a drafted cluster
+// takes status as its outcome, and every other node keeps how its cluster
+// ended (nodeOutcomes).
+func draftedTry(run tryRun, checked []checkedCluster, status fix.Status, releaseChecks []fix.ReleaseCheck) fix.Fix {
 	t := run.trigger
 	p := fix.Fix{
-		Status:         fix.StatusVerifying,
+		Status:         status,
 		NodeOutcomes:   nodeOutcomes(run.snap.Clusters),
 		ReleaseChecks:  releaseChecks,
 		SourceResolved: true,
@@ -150,6 +158,9 @@ func verifyingTry(run tryRun, checked []checkedCluster, releaseChecks []fix.Rele
 	}
 	var rationales []string
 	for _, d := range draftsOf(checked) {
+		for _, m := range d.Cluster.Members {
+			p.NodeOutcomes[m] = fix.NodeOutcome{Status: status}
+		}
 		for _, e := range d.Draft.Edits {
 			target := e.TargetNodeID
 			if target == "" {

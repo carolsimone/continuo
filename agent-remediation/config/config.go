@@ -116,7 +116,18 @@ type Config struct {
 	// Maintenance is MAINTENANCE_ENABLED: while it is on, a try that comes due
 	// is recorded skipped for every node instead of calling the model.
 	Maintenance bool
+
+	// ApproveBeforeCheck is AGENT_REMEDIATION_APPROVE_BEFORE_CHECK, the chart's
+	// agentRemediation.approveBeforeCheck: while it is on, a try whose drafts
+	// passed every check waits for a person to approve their release check
+	// (Run the check or Reject) before the check runs. Unset or empty is off;
+	// any value but "true" or "false" stops start-up.
+	ApproveBeforeCheck bool
 }
+
+// approveBeforeCheckEnvKey names the environment variable of the install's
+// check approval setting.
+const approveBeforeCheckEnvKey = "AGENT_REMEDIATION_APPROVE_BEFORE_CHECK"
 
 // projectReposFile is the on-disk structure of the project map at
 // PROJECT_REPO_MAP_PATH: a top-level projects key mapping each project_name
@@ -235,7 +246,8 @@ func Load(v *pkgconfig.Validator) Config {
 
 		MetricsPort: pkgconfig.LoadMetricsPort(v),
 
-		Maintenance: pkgconfig.LoadMaintenance(v),
+		Maintenance:        pkgconfig.LoadMaintenance(v),
+		ApproveBeforeCheck: v.Switch(approveBeforeCheckEnvKey),
 	}
 	cfg.SQLDialect = resolveSQLDialect(v)
 	// A non-positive TTL would either disable expiry (Redis treats a zero SET

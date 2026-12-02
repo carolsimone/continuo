@@ -54,6 +54,22 @@ export function fetchFixes(filter: { status?: string; pr_state?: string; project
     .then((data: { fixes: FixDTO[] }) => data.fixes);
 }
 
+// answerCheckApproval sends a person's answer to a fix that waits for its
+// check approval: 'run' lets its release check run, 'reject' ends the
+// remediation. It resolves with the fix as agent-remediation then reads it and
+// rejects with the server's own text when the answer is refused.
+export function answerCheckApproval(id: string, answer: 'run' | 'reject'): Promise<FixDTO> {
+  return fetch(`/api/remediation/fixes/${encodeURIComponent(id)}/check-approval`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ answer }),
+  }).then(async r => {
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+    return body as FixDTO;
+  });
+}
+
 // createPullRequest opens one pull request per owning project the fix
 // still needs one for. r.ok covers both 200 (every project succeeded) and
 // 207 (a partial success) — both resolve with the full {pull_requests,

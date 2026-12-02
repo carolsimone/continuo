@@ -49,18 +49,19 @@ func SettleNodeTerminal(
 	if took, ok := settled.RunDuration(); ok {
 		settledMS = took.Milliseconds()
 	}
-	if err := emitPerNodeResult(ctx, outboxRepo, cfg.namespace, releaseID,
+	if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
 		perNodeResultPayload(releaseID, completedNodeID, settled.Outcome(), settled.DBTLogURI(), settled.DBTRunResultsURI(), settledMS)); err != nil {
 		return err
 	}
 	// Nodes this failure skipped never run through SettleNodeTerminal on their own,
 	// so they would otherwise never project a per-node result. Emit one per skipped
-	// node with status "skipped", no URIs and no duration (they never ran).
+	// node with status "skipped", no URIs and no duration (they never ran), under
+	// the settled node's tenant, which every node of the leg shares.
 	// Release-controller records each result as it arrives and, once the terminal
 	// (kind=complete) row shows up, decides from aggregate_status (a skipped node
 	// has status != "ok", so it counts as failing).
 	for _, skippedID := range skipped {
-		if err := emitPerNodeResult(ctx, outboxRepo, cfg.namespace, releaseID,
+		if err := emitPerNodeResult(ctx, outboxRepo, settled.TenantID(),
 			perNodeResultPayload(releaseID, skippedID, "skipped", "", "", 0)); err != nil {
 			return err
 		}
@@ -69,7 +70,8 @@ func SettleNodeTerminal(
 }
 
 // emitPerNodeResult writes one "kind":"node" row to the shared
-// validation.result:v1 stream from an already-built payload. It gets its own
+// validation.result:v1 stream from an already-built payload, stored under
+// tenantID, the tenant of the leg (outbox.WrapTenant). It gets its own
 // distinct AggregateID (uuid.New()) rather than sharing the terminal
 // "kind":"complete" row's deterministic id. The outbox publishes the rows of
 // one (aggregate_type, aggregate_id) lane in creation order, and a row that
@@ -88,16 +90,20 @@ func SettleNodeTerminal(
 // race a rejection could omit that node from the reject audit trail — the
 // promote/reject decision itself is still correct since it derives from
 // aggregate_status, not from the per-node stream. Acceptable.
-func emitPerNodeResult(ctx context.Context, outboxRepo outbox.Repository, namespace uuid.UUID, releaseID string, payload map[string]any) error {
+func emitPerNodeResult(ctx context.Context, outboxRepo outbox.Repository, tenantID string, payload map[string]any) error {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal per-node projection: %w", err)
+	}
+	stored, err := outbox.WrapTenant(tenantID, body)
+	if err != nil {
+		return fmt.Errorf("store per-node projection under its tenant: %w", err)
 	}
 	if err := outboxRepo.Create(ctx, &outbox.Entry{
 		AggregateType: "release",
 		AggregateID:   uuid.New(),
 		EventType:     EventTypeValidationNodeResult,
-		Payload:       body,
+		Payload:       stored,
 		StreamName:    streams.ValidationResultV1,
 	}); err != nil {
 		return fmt.Errorf("create per-node projection row: %w", err)

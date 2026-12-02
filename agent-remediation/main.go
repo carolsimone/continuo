@@ -84,6 +84,9 @@ func main() {
 		os.Exit(1)
 	}
 
+	if cfg.ApproveBeforeCheck {
+		logger.Info("Check approval is on: a fix's release check waits for a person to approve it on the release page")
+	}
 	if cfg.Maintenance {
 		logger.Warn("Maintenance mode is on: fix tries that come due are recorded skipped")
 	}
@@ -696,6 +699,7 @@ func newRunnerDeps(cfg config.Config, collab runner.Collaborators, files flow.Se
 		Clock:               ports.SystemClock{},
 		Logger:              w.logger,
 		Maintenance:         cfg.Maintenance,
+		ApproveBeforeCheck:  cfg.ApproveBeforeCheck,
 		Owner:               w.owner,
 		ReleaseCheckTimeout: cfg.ReleaseCheckTimeout,
 		Metrics:             w.metrics,

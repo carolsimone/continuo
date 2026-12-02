@@ -218,65 +218,21 @@ func (r *deploymentsRepository) ListValidationByRelease(ctx context.Context, rel
 // identity; the aggregate's IsDeployable() will report false.
 func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deployment {
 	facts := r.decodeFacts(row)
-	if row.Mode == string(model.ModeValidation) {
-		var vcmd command.ValidationDeployTask
-		var vcmdDTO serialization.ValidationDeployTaskDTO
-		if err := json.Unmarshal(row.JobParams, &vcmdDTO); err != nil {
-			r.logger.Error("validation deployment job_params unparseable — recovering identity from columns",
-				"deployment_id", row.ID, "error", err)
-			vcmd = command.ValidationDeployTask{
-				ReleaseID: derefStr(row.ReleaseID),
-				NodeID:    derefStr(row.NodeID),
-			}
-		} else {
-			vcmd = vcmdDTO.ToDomain()
-		}
-		return model.ReconstituteValidation(
-			row.ID, row.MessageProcessingID, vcmd, model.Status(row.Status),
-			row.RetryCount, row.MaxRetries, row.NextAttemptAt, row.CreatedAt,
-			row.DeployedAt, row.ErrorMessage,
-			derefStr(row.Outcome), derefStr(row.DBTLogURI), derefStr(row.RunResultsURI), derefStr(row.FailedContainer), row.OutcomeAt,
-			facts,
-		)
+	var reconstitute func(
+		uuid.UUID, *uuid.UUID, command.ValidationDeployTask, model.Status, int, int, time.Time, time.Time,
+		*time.Time, *string, string, string, string, string, *time.Time, model.AttemptFacts,
+	) *model.Deployment
+	switch model.Mode(row.Mode) {
+	case model.ModeValidation:
+		reconstitute = model.ReconstituteValidation
+	case model.ModeSeedBuild:
+		reconstitute = model.ReconstituteSeedBuild
+	case model.ModeCompile:
+		reconstitute = model.ReconstituteCompile
 	}
-
-	if row.Mode == string(model.ModeSeedBuild) {
-		var vcmd command.ValidationDeployTask
-		var vcmdDTO serialization.ValidationDeployTaskDTO
-		if err := json.Unmarshal(row.JobParams, &vcmdDTO); err != nil {
-			r.logger.Error("seed_build deployment job_params unparseable — recovering identity from columns",
-				"deployment_id", row.ID, "error", err)
-			vcmd = command.ValidationDeployTask{
-				ReleaseID: derefStr(row.ReleaseID),
-				NodeID:    derefStr(row.NodeID),
-			}
-		} else {
-			vcmd = vcmdDTO.ToDomain()
-		}
-		return model.ReconstituteSeedBuild(
-			row.ID, row.MessageProcessingID, vcmd, model.Status(row.Status),
-			row.RetryCount, row.MaxRetries, row.NextAttemptAt, row.CreatedAt,
-			row.DeployedAt, row.ErrorMessage,
-			derefStr(row.Outcome), derefStr(row.DBTLogURI), derefStr(row.RunResultsURI), derefStr(row.FailedContainer), row.OutcomeAt,
-			facts,
-		)
-	}
-
-	if row.Mode == string(model.ModeCompile) {
-		var vcmd command.ValidationDeployTask
-		var vcmdDTO serialization.ValidationDeployTaskDTO
-		if err := json.Unmarshal(row.JobParams, &vcmdDTO); err != nil {
-			r.logger.Error("compile deployment job_params unparseable — recovering identity from columns",
-				"deployment_id", row.ID, "error", err)
-			vcmd = command.ValidationDeployTask{
-				ReleaseID: derefStr(row.ReleaseID),
-				NodeID:    derefStr(row.NodeID),
-			}
-		} else {
-			vcmd = vcmdDTO.ToDomain()
-		}
-		return model.ReconstituteCompile(
-			row.ID, row.MessageProcessingID, vcmd, model.Status(row.Status),
+	if reconstitute != nil {
+		return reconstitute(
+			row.ID, row.MessageProcessingID, r.legCommand(row), model.Status(row.Status),
 			row.RetryCount, row.MaxRetries, row.NextAttemptAt, row.CreatedAt,
 			row.DeployedAt, row.ErrorMessage,
 			derefStr(row.Outcome), derefStr(row.DBTLogURI), derefStr(row.RunResultsURI), derefStr(row.FailedContainer), row.OutcomeAt,
@@ -302,6 +258,27 @@ func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deploymen
 	)
 	d.HydrateLastReport(r.decodeReport(row))
 	return d
+}
+
+// legCommand reads the command of a release check leg's row (validation, seed
+// build or compile) with the tenant of its tenant_id column. If job_params
+// cannot be deserialized (data corruption — it is written from a valid
+// command) the release and node are recovered from their columns.
+func (r *deploymentsRepository) legCommand(row *deploymentRow) command.ValidationDeployTask {
+	var vcmd command.ValidationDeployTask
+	var vcmdDTO serialization.ValidationDeployTaskDTO
+	if err := json.Unmarshal(row.JobParams, &vcmdDTO); err != nil {
+		r.logger.Error("release check leg deployment job_params unparseable — recovering identity from columns",
+			"deployment_id", row.ID, "mode", row.Mode, "error", err)
+		vcmd = command.ValidationDeployTask{
+			ReleaseID: derefStr(row.ReleaseID),
+			NodeID:    derefStr(row.NodeID),
+		}
+	} else {
+		vcmd = vcmdDTO.ToDomain()
+	}
+	vcmd.TenantID = row.TenantID
+	return vcmd
 }
 
 // decodeReport reads a production row's last_report. A row that reported

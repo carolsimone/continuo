@@ -46,7 +46,13 @@ type Deps struct {
 	// Maintenance is MAINTENANCE_ENABLED. While true, a try that comes due is
 	// recorded skipped for every node instead of calling the model.
 	Maintenance bool
-	Owner       string
+	// ApproveBeforeCheck is AGENT_REMEDIATION_APPROVE_BEFORE_CHECK. While true, a
+	// try whose drafts passed every cross-cluster check waits for a person's
+	// check approval instead of going to the gate: its fix row shows the
+	// drafts, Run the check submits them to the gate, and Reject hands their
+	// nodes over with check_rejected.
+	ApproveBeforeCheck bool
+	Owner              string
 	// ReleaseCheckTimeout is how long a try's release checks may take. A
 	// verifying try's deadline is recorded this long, plus an hour, after the
 	// gate started its release checks; it is informational, and the gate's own timeouts,
@@ -164,6 +170,16 @@ func (r *Runner) drive(ctx context.Context, id uuid.UUID) error {
 			sctx, cancel := r.stepContext(ctx)
 			err = r.finishTry(sctx, run)
 			cancel()
+		case remediation.TryAwaitingApproval:
+			sctx, cancel := r.stepContext(ctx)
+			var waiting bool
+			waiting, err = r.takeCheckApproval(sctx, run)
+			cancel()
+			if err == nil && waiting {
+				// A try that waits for a person's check approval takes no step
+				// until the answer is recorded.
+				return nil
+			}
 		default:
 			// A verifying try waits on the gate's poller, and a passed try
 			// ends with its remediation.

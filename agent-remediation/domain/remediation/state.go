@@ -38,22 +38,29 @@ func (s RemediationStatus) CanMoveTo(to RemediationStatus) bool {
 type TryStatus string
 
 const (
-	TryDrafting  TryStatus = "drafting"
-	TryChecking  TryStatus = "checking"
-	TryVerifying TryStatus = "verifying"
-	TryPassed    TryStatus = "passed"
-	TryFailed    TryStatus = "failed"
+	TryDrafting TryStatus = "drafting"
+	TryChecking TryStatus = "checking"
+	// TryAwaitingApproval: the try's drafts passed every check, and the install
+	// asks a person to approve their release check before it runs (check
+	// approval). The try waits, with no deadline, until the person's answer is
+	// recorded on its fix row: Run the check moves it on to TryVerifying, and
+	// Reject fails it.
+	TryAwaitingApproval TryStatus = "awaiting_approval"
+	TryVerifying        TryStatus = "verifying"
+	TryPassed           TryStatus = "passed"
+	TryFailed           TryStatus = "failed"
 )
 
 var legalTryMoves = map[TryStatus][]TryStatus{
-	TryDrafting:  {TryChecking, TryFailed},
-	TryChecking:  {TryVerifying, TryFailed},
-	TryVerifying: {TryPassed, TryFailed},
+	TryDrafting:         {TryChecking, TryFailed},
+	TryChecking:         {TryAwaitingApproval, TryVerifying, TryFailed},
+	TryAwaitingApproval: {TryVerifying, TryFailed},
+	TryVerifying:        {TryPassed, TryFailed},
 }
 
 // AllTryStatuses lists every status a try can hold.
 func AllTryStatuses() []TryStatus {
-	return []TryStatus{TryDrafting, TryChecking, TryVerifying, TryPassed, TryFailed}
+	return []TryStatus{TryDrafting, TryChecking, TryAwaitingApproval, TryVerifying, TryPassed, TryFailed}
 }
 
 // CanMoveTo reports whether a try in this status may move to `to`.

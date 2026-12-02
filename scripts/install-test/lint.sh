@@ -1680,6 +1680,30 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set maintenance
 grep -q 'MAINTENANCE_ENABLED: "false"' "${tmp}/maintenance-null.yaml" \
   || { echo "FAIL: a release without maintenance values must render MAINTENANCE_ENABLED false"; exit 1; }
 
+# agentRemediation.approveBeforeCheck reaches agent-remediation through the
+# shared ConfigMap as exactly "true" or "false", off by default; a non-boolean
+# value fails the render, and values without the key (as `helm upgrade
+# --reuse-values` can produce) render "false". agent-remediation's own env must
+# not shadow the key.
+echo "--- agentRemediation.approveBeforeCheck reaches the ConfigMap; non-booleans are refused"
+grep -q 'AGENT_REMEDIATION_APPROVE_BEFORE_CHECK: "false"' "${tmp}/defaults.yaml" \
+  || { echo "FAIL: the default render does not set AGENT_REMEDIATION_APPROVE_BEFORE_CHECK to false"; exit 1; }
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set agentRemediation.approveBeforeCheck=true > "${tmp}/approve-on.yaml"
+grep -q 'AGENT_REMEDIATION_APPROVE_BEFORE_CHECK: "true"' "${tmp}/approve-on.yaml" \
+  || { echo "FAIL: agentRemediation.approveBeforeCheck=true does not reach the shared ConfigMap"; exit 1; }
+if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set-string agentRemediation.approveBeforeCheck=yes > /dev/null 2>&1; then
+  echo "FAIL: a non-boolean agentRemediation.approveBeforeCheck must fail the render"; exit 1
+fi
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set agentRemediation.approveBeforeCheck=null > "${tmp}/approve-null.yaml" \
+  || { echo "FAIL: rendering with agentRemediation.approveBeforeCheck=null failed; values without the key must render"; exit 1; }
+grep -q 'AGENT_REMEDIATION_APPROVE_BEFORE_CHECK: "false"' "${tmp}/approve-null.yaml" \
+  || { echo "FAIL: a release without agentRemediation.approveBeforeCheck must render it false"; exit 1; }
+shadows="$(deployment_env_entries agent-remediation "${tmp}/defaults.yaml" 'AGENT_REMEDIATION_APPROVE_BEFORE_CHECK')" \
+  || { echo "FAIL: the default render has no Deployment named agent-remediation"; exit 1; }
+if [ -n "$shadows" ]; then
+  echo "FAIL: agent-remediation's own env must not shadow the ConfigMap's AGENT_REMEDIATION_APPROVE_BEFORE_CHECK:"; echo "$shadows"; exit 1
+fi
+
 # Every component in continuo.metrics.components serves /metrics on the one port the
 # ConfigMap names. The chart must expose and annotate exactly those components,
 # admit scrapers only when asked and only to that port, and refuse a port

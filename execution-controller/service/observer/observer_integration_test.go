@@ -502,7 +502,7 @@ func TestSettle_AFailureReachedBeforeTheStopIsReportedAsItself(t *testing.T) {
 func TestProcess_AValidationNodeRecordsItsOutcome(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	cmd := command.ValidationDeployTask{ReleaseID: "rel-" + uuid.NewString()[:8], NodeID: "e2e_schema.ftable_e",
+	cmd := command.ValidationDeployTask{TenantID: "acme", ReleaseID: "rel-" + uuid.NewString()[:8], NodeID: "e2e_schema.ftable_e",
 		ProjectName: "service-1", SchemaName: "e2e_schema", TableName: "ftable_e", NodeType: "dbt-model",
 		ImageTag: "v42", JobName: "validate-ftable-e", CandidateSchema: "_cand_x"}
 	dep := model.NewValidationDeployment(cmd, nil, h.now, false)
@@ -528,7 +528,7 @@ func TestProcess_AValidationNodeRecordsItsOutcome(t *testing.T) {
 func TestProcess_AReleaseLegWhosePodNeverStartsIsRecordedFailed(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	cmd := command.ValidationDeployTask{ReleaseID: "rel-" + uuid.NewString()[:8], NodeID: "e2e_schema.ftable_e",
+	cmd := command.ValidationDeployTask{TenantID: "acme", ReleaseID: "rel-" + uuid.NewString()[:8], NodeID: "e2e_schema.ftable_e",
 		ProjectName: "service-1", SchemaName: "e2e_schema", TableName: "ftable_e", NodeType: "dbt-model",
 		ImageTag: "v42", JobName: "validate-ftable-e-stuck", CandidateSchema: "_cand_x"}
 	dep := model.NewValidationDeployment(cmd, nil, h.now.Add(-16*time.Minute), false)

@@ -57,7 +57,8 @@ func (r *Runner) acceptExisting(ctx context.Context, u uow.UnitOfWork, t remedia
 // message id and stream fields as its trigger's. Its current try, when it has
 // one still open, goes on where it stopped: every step row that has not
 // finished has its failures reset, a drafting or checking try gets its
-// status's full time again from now, and the try's fix row goes back in
+// status's full time again from now, a try that waits for check approval
+// keeps waiting with no deadline, and the try's fix row goes back in
 // flight (reopenFixRow). The try keeps every row it committed, so the next
 // drive or poll continues from its first step with no done row, and no step
 // that committed runs again. A remediation with no try, or whose try failed,
@@ -102,6 +103,8 @@ func (r *Runner) resume(ctx context.Context, u uow.UnitOfWork, snap remediation.
 		if err := repo.SaveTry(ctx, restarted); err != nil {
 			return fmt.Errorf("restart the deadline of try %d: %w", t.Try, err)
 		}
+	case remediation.TryAwaitingApproval:
+		reopenTo = fix.StatusAwaitingApproval
 	case remediation.TryVerifying:
 		reopenTo = fix.StatusVerifying
 	}
@@ -119,9 +122,10 @@ func tryOpenTime(status remediation.TryStatus) time.Duration {
 // reopenFixRow moves the fix row of snap's try, which the system failure
 // failed, back to status to, in u's transaction: a row reopened generating
 // takes back the per-node outcomes the failure rewrote, which the fix
-// repository undoes, and a row reopened verifying the outcomes the try's
-// clusters give (nodeOutcomes), which the clusters still give, since nothing
-// changes them once the try is verifying, the message of each coded outcome
+// repository undoes, and a row reopened awaiting_approval or verifying the
+// outcomes the try's clusters give (nodeOutcomes, each drafted node awaiting
+// on a waiting row), which the clusters still give, since nothing changes them
+// once the try's drafts passed their checks, the message of each coded outcome
 // cleaned as every row the runner writes has it. A row that is not failed already
 // says how its try ended and is left as it is: the drive or the poll that
 // follows acts on it as it finds it.
@@ -129,8 +133,11 @@ func (r *Runner) reopenFixRow(ctx context.Context, u uow.UnitOfWork, snap remedi
 	rem := snap.Remediation
 	try := snap.Try.Try
 	var outcomes map[string]fix.NodeOutcome
-	if to == fix.StatusVerifying {
+	switch to {
+	case fix.StatusVerifying:
 		outcomes = fix.CleanedOutcomes(nodeOutcomes(snap.Clusters))
+	case fix.StatusAwaitingApproval:
+		outcomes = fix.CleanedOutcomes(awaitingOutcomes(nodeOutcomes(snap.Clusters)))
 	}
 	reopened, err := u.FixRepo().ReopenFixRow(ctx, rem.ID, try, to, outcomes)
 	if err != nil {

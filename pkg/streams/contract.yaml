@@ -86,7 +86,7 @@ streams:
 
   - name: validation.requested:v1
     const: ValidationRequestedV1
-    description: dbt --empty validation run requested by release-controller; execution-controller dispatches per-node jobs.
+    description: dbt --empty validation run requested by release-controller; execution-controller dispatches per-node jobs. Carries the event envelope, naming the tenant the leg runs for.
     producers: [release-controller]
     consumers:
       - component: execution-controller
@@ -95,7 +95,7 @@ streams:
 
   - name: validation.result:v1
     const: ValidationResultV1
-    description: Unified validation-leg stream from execution-controller. Carries per-node results (kind=node, one per node as it settles) and the terminal decision (kind=complete, emitted last). release-controller projects nodes and decides on complete; the decision reads aggregate_status, so it does not depend on delivery order. execution-controller drops the candidate schema on complete.
+    description: Unified validation-leg stream from execution-controller. Carries per-node results (kind=node, one per node as it settles) and the terminal decision (kind=complete, emitted last). release-controller projects nodes and decides on complete; the decision reads aggregate_status, so it does not depend on delivery order. execution-controller drops the candidate schema on complete. Carries the event envelope, naming the tenant the leg runs for.
     producers: [execution-controller]
     consumers:
       - component: release-controller
@@ -107,7 +107,7 @@ streams:
 
   - name: seed.build.requested:v1
     const: SeedBuildRequestedV1
-    description: release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs.
+    description: release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs. Carries the event envelope, naming the tenant the leg runs for.
     producers: [release-controller]
     consumers:
       - component: execution-controller
@@ -116,7 +116,7 @@ streams:
 
   - name: seed.build.completed:v1
     const: SeedBuildCompletedV1
-    description: aggregated candidate seed-build result from execution-controller back to release-controller.
+    description: aggregated candidate seed-build result from execution-controller back to release-controller. Carries the event envelope, naming the tenant the leg runs for.
     producers: [execution-controller]
     consumers:
       - component: release-controller
@@ -125,7 +125,7 @@ streams:
 
   - name: compile.requested:v1
     const: CompileRequestedV1
-    description: release-controller requests the changed project's dbt compile; execution-controller dispatches the compile Job.
+    description: release-controller requests the changed project's dbt compile; execution-controller dispatches the compile Job. Carries the event envelope, naming the tenant the leg runs for.
     producers: [release-controller]
     consumers:
       - component: execution-controller
@@ -134,7 +134,7 @@ streams:
 
   - name: compile.completed:v1
     const: CompileCompletedV1
-    description: aggregated compile result from execution-controller back to release-controller.
+    description: aggregated compile result from execution-controller back to release-controller. Carries the event envelope, naming the tenant the leg runs for.
     producers: [execution-controller]
     consumers:
       - component: release-controller
@@ -415,6 +415,9 @@ vocabularies:
       - value: unverifiable_edits
         const: UnverifiableEdits
         description: the tries are spent and the last try's edits could not be checked by a release check, because a cross-cluster check refused them or the gate refused them before starting one.
+      - value: check_rejected
+        const: CheckRejected
+        description: the install asks a person to approve a fix's release check before it runs (agentRemediation.approveBeforeCheck), and a person rejected it, so the drafts never ran and the remediation ended.
 
   - name: approver_source
     const: ApproverSource

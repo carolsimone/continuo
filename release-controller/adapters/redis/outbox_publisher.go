@@ -65,9 +65,9 @@ var _ pkgoutbox.Renderer = (*releaseOutboxPublisher)(nil)
 const envelopeProducer = "release-controller"
 
 // Render returns the field map Publish XADDs for entry, without
-// outbox_entry_id: a dead-letter row's scalar fields, a release.promoted:v1
-// row's envelope fields, a round.requested:v1 row's envelope
-// fields, or the row's JSON body as the single "payload" field. Every call
+// outbox_entry_id: a dead-letter row's scalar fields, the envelope fields of a
+// release.promoted:v1 row, of a round.requested:v1 row and of a release check
+// leg request, or the row's JSON body as the single "payload" field. Every call
 // returns a fresh map.
 func (p *releaseOutboxPublisher) Render(entry *pkgoutbox.Entry) (map[string]any, error) {
 	switch entry.EventType {
@@ -86,10 +86,30 @@ func (p *releaseOutboxPublisher) Render(entry *pkgoutbox.Entry) (map[string]any,
 		}
 		return pkgevents.ReleasePromotedFields(pkgevents.DefaultTenantID, envelopeProducer, entry.CreatedAt, promoted)
 	}
-	if entry.StreamName == streams.RoundRequestedV1 {
+	switch entry.StreamName {
+	case streams.RoundRequestedV1:
 		return renderRoundRequested(entry)
+	case streams.CompileRequestedV1, streams.SeedBuildRequestedV1, streams.ValidationRequestedV1:
+		return renderLegRequest(entry)
 	}
 	return map[string]any{"payload": string(entry.Payload)}, nil
+}
+
+// renderLegRequest renders a row that asks execution-controller for one leg of
+// a release check: the row stores the leg's body, and the envelope names the
+// row as the event, the tenant the leg runs for and the time the row was
+// written. release-controller keeps no tenants, so every leg runs for
+// pkgevents.DefaultTenantID, the tenant execution-controller stores the leg's
+// attempts and publishes its results under. The row is recognised by its
+// stream, whose version fixes the payload's contract. A failure is permanent,
+// since the stored payload is release-controller's own and renders the same
+// way on every attempt.
+func renderLegRequest(entry *pkgoutbox.Entry) (map[string]any, error) {
+	values, err := pkgevents.ReleaseLegFields(entry.ID.String(), pkgevents.DefaultTenantID, envelopeProducer, entry.CreatedAt, entry.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("%w: render %s: %v", pkgevents.ErrPermanent, entry.StreamName, err)
+	}
+	return values, nil
 }
 
 // renderRoundRequested renders a row on round.requested:v1:

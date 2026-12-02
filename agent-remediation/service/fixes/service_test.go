@@ -132,6 +132,12 @@ func (r *fakeRepo) MarkFixVerified(_ context.Context, _ remediation.Verified) (b
 func (r *fakeRepo) RecordApprovers(_ context.Context, _ string, _, _ int, _ []fix.Approver) error {
 	return nil
 }
+func (r *fakeRepo) FailAwaitingApproval(_ context.Context, _, _ string) (bool, error) {
+	return false, nil
+}
+func (r *fakeRepo) AnswerCheckApproval(_ context.Context, _ string, _ fix.CheckApproval) (bool, error) {
+	return false, nil
+}
 func (r *fakeRepo) ReopenFixRow(_ context.Context, _ uuid.UUID, _ int, _ fix.Status, _ map[string]fix.NodeOutcome) (bool, error) {
 	return false, nil
 }

@@ -81,63 +81,56 @@ func TestPublisher_TaskStatusReport(t *testing.T) {
 	assert.Equal(t, id.String(), v["outbox_entry_id"])
 }
 
-func TestPublisher_ValidationCompleted(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	r := newRedis(t)
-	pub := publisher.NewOutboxPublisher(r, logger)
+// Each leg result row is published as one entry of its stream: the envelope
+// names the row, the tenant the row stores and the time it was written, and
+// the payload is the leg's body, which release-controller decodes.
+func TestPublisher_LegResultsCarryTheStoredTenant(t *testing.T) {
+	cases := []struct {
+		eventType, stream string
+		body              string
+	}{
+		{validation.EventTypeValidationCompleted, streams.ValidationResultV1, `{"kind":"complete","release_id":"rel_1","aggregate_status":"ok","candidate_schema":"_candidate_rel_1"}`},
+		{validation.EventTypeValidationNodeResult, streams.ValidationResultV1, `{"kind":"node","release_id":"rel_1","stage":"validation","node_id":"model.a","status":"ok"}`},
+		{validation.EventTypeSeedBuildCompleted, streams.SeedBuildCompletedV1, `{"release_id":"rel_1","status":"ok","per_node":[{"node_id":"seed.x","status":"ok"}]}`},
+		// Regression: the compile leg's aggregate event must be publishable — a
+		// missing switch case stranded releases in `compiling` (no compile.completed:v1).
+		{validation.EventTypeCompileCompleted, streams.CompileCompletedV1, `{"release_id":"rel_1","status":"ok"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.eventType, func(t *testing.T) {
+			r := newRedis(t)
+			pub := publisher.NewOutboxPublisher(r, slog.New(slog.NewTextHandler(os.Stderr, nil)))
+			id := uuid.New()
+			created := time.Date(2026, 12, 2, 11, 0, 0, 0, time.UTC)
+			require.NoError(t, pub.Publish(context.Background(), &outbox.Entry{
+				ID: id, EventType: tc.eventType, StreamName: tc.stream, Payload: storedReport(t, "acme", []byte(tc.body)), CreatedAt: created,
+			}))
 
-	// The aggregate gate stores the validation.completed body as the entry
-	// payload; the publisher must re-emit it on the "payload" field so
-	// release-controller's HandleValidationResult can decode it.
-	body := []byte(`{"release_id":"rel_1","per_node_results":[{"node_id":"public.orders","status":"ok"}],"aggregate_status":"ok"}`)
-	id := uuid.New()
-	require.NoError(t, pub.Publish(context.Background(), &outbox.Entry{
-		ID: id, EventType: "validation_completed", StreamName: streams.ValidationResultV1, Payload: body,
-	}))
-
-	v := lastEntryFields(t, r, streams.ValidationResultV1)
-	assert.Equal(t, id.String(), v["outbox_entry_id"])
-	payloadStr, ok := v["payload"].(string)
-	require.True(t, ok, "expected a string payload field")
-	assert.JSONEq(t, string(body), payloadStr, "stored aggregate payload re-emitted verbatim")
+			v := lastEntryFields(t, r, tc.stream)
+			assert.Equal(t, id.String(), v["outbox_entry_id"])
+			fields := map[string]string{}
+			for k, val := range v {
+				fields[k] = val.(string)
+			}
+			env, payload, err := pkgevents.DecodeReleaseLeg(fields)
+			require.NoError(t, err)
+			assert.Equal(t, pkgevents.Envelope{EventID: id.String(), TenantID: "acme", OccurredAt: created, Producer: "execution-controller", SchemaVersion: 1}, env)
+			assert.JSONEq(t, tc.body, string(payload), "the leg's body is published as its payload")
+		})
+	}
 }
 
-func TestPublisher_SeedBuildCompleted(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	r := newRedis(t)
-	pub := publisher.NewOutboxPublisher(r, logger)
+// A leg result row that stores no tenant cannot be published under a guessed
+// one: it is a permanent error.
+func TestPublisher_ALegResultRowWithoutATenantIsPermanent(t *testing.T) {
+	entry := &outbox.Entry{ID: uuid.New(), EventType: validation.EventTypeCompileCompleted, StreamName: streams.CompileCompletedV1,
+		Payload: []byte(`{"release_id":"rel_1","status":"ok"}`)}
 
-	body := []byte(`{"release_id":"rel_1","per_node_results":[{"node_id":"public.seed_x","status":"ok"}],"aggregate_status":"ok"}`)
-	id := uuid.New()
-	require.NoError(t, pub.Publish(context.Background(), &outbox.Entry{
-		ID: id, EventType: "seed_build_completed", StreamName: streams.SeedBuildCompletedV1, Payload: body,
-	}))
+	_, err := publisher.NewOutboxPublisher(nil, nil).Render(entry)
 
-	v := lastEntryFields(t, r, streams.SeedBuildCompletedV1)
-	assert.Equal(t, id.String(), v["outbox_entry_id"])
-	payloadStr, ok := v["payload"].(string)
-	require.True(t, ok, "expected a string payload field")
-	assert.JSONEq(t, string(body), payloadStr, "stored aggregate payload re-emitted verbatim")
-}
-
-func TestPublisher_CompileCompleted(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	r := newRedis(t)
-	pub := publisher.NewOutboxPublisher(r, logger)
-
-	// Regression: the compile leg's aggregate event must be publishable — a
-	// missing switch case stranded releases in `compiling` (no compile.completed:v1).
-	body := []byte(`{"release_id":"rel_1","status":"ok"}`)
-	id := uuid.New()
-	require.NoError(t, pub.Publish(context.Background(), &outbox.Entry{
-		ID: id, EventType: "compile_completed", StreamName: streams.CompileCompletedV1, Payload: body,
-	}))
-
-	v := lastEntryFields(t, r, streams.CompileCompletedV1)
-	assert.Equal(t, id.String(), v["outbox_entry_id"])
-	payloadStr, ok := v["payload"].(string)
-	require.True(t, ok, "expected a string payload field")
-	assert.JSONEq(t, string(body), payloadStr, "stored aggregate payload re-emitted verbatim")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, pkgevents.ErrPermanent)
+	assert.ErrorIs(t, err, outbox.ErrNoTenant)
 }
 
 func TestPublisher_UnknownEventType(t *testing.T) {
@@ -197,22 +190,22 @@ func TestPublisher_ContractAllHandledEventTypes(t *testing.T) {
 			// Uses the shared constant — the single source of truth for this wire string.
 			eventType:  validation.EventTypeValidationCompleted,
 			streamName: streams.ValidationResultV1,
-			payload:    []byte(`{"release_id":"rel1","aggregate_status":"ok"}`),
+			payload:    storedReport(t, "default", []byte(`{"release_id":"rel1","aggregate_status":"ok"}`)),
 		},
 		{
 			eventType:  validation.EventTypeSeedBuildCompleted,
 			streamName: streams.SeedBuildCompletedV1,
-			payload:    []byte(`{"release_id":"rel1","status":"ok"}`),
+			payload:    storedReport(t, "default", []byte(`{"release_id":"rel1","status":"ok"}`)),
 		},
 		{
 			eventType:  validation.EventTypeCompileCompleted,
 			streamName: streams.CompileCompletedV1,
-			payload:    []byte(`{"release_id":"rel1","status":"ok"}`),
+			payload:    storedReport(t, "default", []byte(`{"release_id":"rel1","status":"ok"}`)),
 		},
 		{
 			eventType:  validation.EventTypeValidationNodeResult,
 			streamName: streams.ValidationResultV1,
-			payload:    []byte(`{"release_id":"rel1","stage":"validation","node_id":"node.a","status":"ok"}`),
+			payload:    storedReport(t, "default", []byte(`{"release_id":"rel1","stage":"validation","node_id":"node.a","status":"ok"}`)),
 		},
 	}
 
@@ -328,8 +321,8 @@ func TestPublisher_AReportRowWithoutATenantIsPermanent(t *testing.T) {
 	assert.ErrorIs(t, err, outbox.ErrNoTenant)
 }
 
-// storedReport is the payload of a report row of tenantID: the report stored
-// beside its tenant.
+// storedReport is the payload of a report or leg result row of tenantID: the
+// event stored beside its tenant.
 func storedReport(t *testing.T, tenantID string, report []byte) []byte {
 	t.Helper()
 	stored, err := outbox.WrapTenant(tenantID, report)

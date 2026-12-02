@@ -10,7 +10,11 @@ import "github.com/google/uuid"
 // OutboxEntryID is the release-controller outbox row ID, carried through as
 // provenance. Zero value (uuid.Nil) means the inbound message did not carry
 // the field.
+//
+// TenantID is the tenant of the request's envelope: the tenant the leg runs
+// for, which its deployment is stored under and its result published under.
 type CompileRequested struct {
+	TenantID      string
 	OutboxEntryID uuid.UUID
 	ReleaseID     string
 	Project       string

@@ -41,6 +41,7 @@ func (h *SeedBuildRequestedHandler) Handle(
 	now := time.Now()
 	for _, s := range evt.Seeds {
 		cmd := command.ValidationDeployTask{
+			TenantID:        evt.TenantID,
 			ReleaseID:       evt.ReleaseID,
 			NodeID:          s.NodeID,
 			ProjectName:     s.ProjectName,

@@ -212,6 +212,23 @@ func TestRunner_ADraftWithNoEditInsideTheScopeIsRefusedForItsScopeAlone(t *testi
 	assert.Empty(t, h.draftRows(id, 1, "contract_packages"))
 }
 
+// plantOutOfScopeEdit adds an edit of requirementsFile to the draft that the
+// done pre-flight row of try 1's cluster 1 stores, as a runner of a release
+// before the edit scope would have left it.
+func (h *harness) plantOutOfScopeEdit(id uuid.UUID) {
+	h.t.Helper()
+	pass, ok := h.draftRows(id, 1, "preflight")[1]
+	require.True(h.t, ok)
+	rec, err := serialization.DecodeRecord[serialization.PreflightRecord](pass.Output)
+	require.NoError(h.t, err)
+	planted := rec.Draft.Edits[0]
+	planted.Path, planted.Original, planted.Content = requirementsFile, "requests==2.32.3\n", "requests==2.32.3\nloader-helpers==9.9.9\n"
+	rec.Draft.Edits = append(slices.Clone(rec.Draft.Edits), planted)
+	pass.Output, err = serialization.EncodeRecord(rec)
+	require.NoError(h.t, err)
+	h.saveStep(pass)
+}
+
 // A cluster checked before the edit scope was a rule, by a runner of the
 // release before it, reaches the gate from its stored pre-flight row and never
 // runs pre-flight again. The runner holds every checked draft to the scope once
@@ -228,16 +245,7 @@ func TestRunner_ADraftCheckedBeforeTheRuleExistedNeverReachesTheGate(t *testing.
 	require.ErrorIs(t, h.runner.Drive(dctx, id), context.Canceled)
 	require.Equal(t, remediation.ClusterChecked, h.cluster(id, 1, 1).Status)
 
-	pass, ok := h.draftRows(id, 1, "preflight")[1]
-	require.True(t, ok)
-	rec, err := serialization.DecodeRecord[serialization.PreflightRecord](pass.Output)
-	require.NoError(t, err)
-	planted := rec.Draft.Edits[0]
-	planted.Path, planted.Original, planted.Content = requirementsFile, "requests==2.32.3\n", "requests==2.32.3\nloader-helpers==9.9.9\n"
-	rec.Draft.Edits = append(slices.Clone(rec.Draft.Edits), planted)
-	pass.Output, err = serialization.EncodeRecord(rec)
-	require.NoError(t, err)
-	h.saveStep(pass)
+	h.plantOutOfScopeEdit(id)
 
 	h.reclaim(id)
 	require.NoError(t, h.runner.Drive(ctx, id))
@@ -255,4 +263,25 @@ func TestRunner_ADraftCheckedBeforeTheRuleExistedNeverReachesTheGate(t *testing.
 	assert.Equal(t, outOfScopeFinding.Message, failed.Rationale)
 	assert.Equal(t, model.HandoverReasonUnverifiableEdits, failed.NodeOutcomes[contractNodeID].Code)
 	assert.Equal(t, fix.StatusVerifying, h.fixRow(2).Fix.Status, "the next try's draft, held to the scope by its pre-flight, goes on to the gate")
+}
+
+// A try that waited for check approval under a runner of a release before the
+// edit scope, and that a person lets run, is held to the scope before the gate
+// too: no release check runs its draft outside it, and the try fails.
+func TestRunner_RunTheCheckHoldsTheDraftsToTheEditScope(t *testing.T) {
+	h := newHarness(t, withCheckApproval())
+	id := h.waitingTry()
+	h.plantOutOfScopeEdit(id)
+
+	h.answerCheck(1, fix.CheckAnswerRun, "alice")
+	require.NoError(t, h.drive(id))
+
+	for _, req := range h.checks.requests() {
+		assert.NotEqual(t, 1, req.Try, "no release check runs try 1's draft outside the edit scope")
+	}
+	assert.Equal(t, remediation.TryFailed, h.try(id, 1).Status)
+	row, ok := h.flowRows(id, 1)["edit_out_of_scope"]
+	require.True(t, ok)
+	require.Len(t, row, 1)
+	assert.Equal(t, []remediation.Finding{outOfScopeFinding}, row[0].Findings)
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	ecpg "github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/adapters/publisher"
 	ecredis "github.com/carolsimone/continuo/execution-controller/adapters/redis"
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -20,8 +21,10 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -146,9 +149,13 @@ type legNode struct {
 	ImageTag    string `json:"image_tag"`
 }
 
+// legTenant is the tenant the validation leg of these tests is requested for.
+const legTenant = "acme"
+
 // requestedXMessage assembles a validation.requested:v1 XMessage with the full
 // canonical payload (image_tags, candidate_schema, dbt_flags) for the given
-// nodes — the exact wire shape release-controller emits.
+// nodes, beside an envelope naming legTenant — the exact wire shape
+// release-controller emits.
 func requestedXMessage(t *testing.T, msgID, releaseID, candidateSchema string, nodes []legNode) goredis.XMessage {
 	t.Helper()
 	order := make([]string, 0, len(nodes))
@@ -168,24 +175,47 @@ func requestedXMessage(t *testing.T, msgID, releaseID, candidateSchema string, n
 	}
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
-	return goredis.XMessage{ID: msgID, Values: map[string]any{"payload": string(raw)}}
+	fields, err := pkgevents.ReleaseLegFields("event-"+msgID, legTenant, "release-controller", time.Now(), raw)
+	require.NoError(t, err)
+	return goredis.XMessage{ID: msgID, Values: fields}
 }
 
-// countByStreamAndKind counts the rows on stream whose payload's "kind" field
-// matches kind. The unified validation.result:v1 stream carries two message
-// kinds — "node" (one per settled node) and "complete" (the terminal decision,
-// emitted last) — so callers that care about only one of them must filter by
-// kind rather than count every row on the stream.
+// publishedLegResults renders every row on stream as execution-controller's
+// relay publishes it and returns each entry's payload, requiring each to be
+// published under legTenant.
+func publishedLegResults(t *testing.T, db *sqlx.DB, stream string) [][]byte {
+	t.Helper()
+	var rows []struct {
+		ID        uuid.UUID `db:"id"`
+		EventType string    `db:"event_type"`
+		Payload   []byte    `db:"payload"`
+		CreatedAt time.Time `db:"created_at"`
+	}
+	require.NoError(t, db.Select(&rows, `SELECT id, event_type, payload, created_at FROM execution_outbox WHERE stream_name=$1 ORDER BY created_at`, stream))
+	pub := publisher.NewOutboxPublisher(nil, legLogger())
+	out := make([][]byte, 0, len(rows))
+	for _, r := range rows {
+		values, err := pub.Render(&outbox.Entry{ID: r.ID, EventType: r.EventType, Payload: r.Payload, StreamName: stream, CreatedAt: r.CreatedAt})
+		require.NoError(t, err)
+		fields, err := outbox.StringifyFields(values)
+		require.NoError(t, err)
+		env, payload, err := pkgevents.DecodeReleaseLeg(fields)
+		require.NoError(t, err)
+		require.Equal(t, legTenant, env.TenantID, "a %s row is published under the leg's tenant", r.EventType)
+		out = append(out, payload)
+	}
+	return out
+}
+
+// countByStreamAndKind counts the rows on stream whose published payload's
+// "kind" field matches kind. The unified validation.result:v1 stream carries
+// two message kinds — "node" (one per settled node) and "complete" (the
+// terminal decision, emitted last) — so callers that care about only one of
+// them must filter by kind rather than count every row on the stream.
 func countByStreamAndKind(t *testing.T, db *sqlx.DB, stream, kind string) int {
 	t.Helper()
-	rows, err := db.Query(`SELECT payload FROM execution_outbox WHERE stream_name=$1`, stream)
-	require.NoError(t, err)
-	defer rows.Close()
-
 	n := 0
-	for rows.Next() {
-		var payload []byte
-		require.NoError(t, rows.Scan(&payload))
+	for _, payload := range publishedLegResults(t, db, stream) {
 		var v struct {
 			Kind string `json:"kind"`
 		}
@@ -194,7 +224,6 @@ func countByStreamAndKind(t *testing.T, db *sqlx.DB, stream, kind string) int {
 			n++
 		}
 	}
-	require.NoError(t, rows.Err())
 	return n
 }
 
@@ -260,6 +289,9 @@ func TestValidationLeg_EndToEnd(t *testing.T) {
 	assert.Equal(t, 3, countDeployments(t, db,
 		`SELECT COUNT(*) FROM deployments WHERE mode='validation' AND release_id=$1`, releaseID),
 		"one validation deployment row per node")
+	assert.Equal(t, 3, countDeployments(t, db,
+		`SELECT COUNT(*) FROM deployments WHERE mode='validation' AND release_id=$1 AND tenant_id=$2`, releaseID, legTenant),
+		"every validation deployment is stored under the tenant that requested the leg")
 	for _, n := range nodes {
 		assert.Equal(t, 1, countDeployments(t, db,
 			`SELECT COUNT(*) FROM deployments WHERE mode='validation' AND release_id=$1 AND node_id=$2 AND status='pending'`,
@@ -377,9 +409,17 @@ func TestValidationLeg_FailurePath(t *testing.T) {
 func assertAggregate(t *testing.T, db *sqlx.DB, releaseID, wantStatus string, wantNodeIDs []string) {
 	t.Helper()
 	var payload []byte
-	require.NoError(t, db.QueryRow(
-		`SELECT payload FROM execution_outbox WHERE stream_name=$1 AND payload->>'kind'='complete' LIMIT 1`,
-		streams.ValidationResultV1).Scan(&payload))
+	for _, p := range publishedLegResults(t, db, streams.ValidationResultV1) {
+		var v struct {
+			Kind string `json:"kind"`
+		}
+		require.NoError(t, json.Unmarshal(p, &v))
+		if v.Kind == "complete" {
+			payload = p
+			break
+		}
+	}
+	require.NotNil(t, payload, "a validation.result:v1 (kind=complete) row")
 
 	var got struct {
 		ReleaseID       string `json:"release_id"`
