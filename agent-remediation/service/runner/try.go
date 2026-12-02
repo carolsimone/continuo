@@ -639,7 +639,10 @@ func (r *Runner) failTryOnFindings(ctx context.Context, u uow.UnitOfWork, run tr
 // u's transaction. The members of each checked cluster whose draft has an edit,
 // the drafts the refusing check judged, fail for reason with
 // unverifiable_edits; every other node keeps how its cluster ended
-// (nodeOutcomes), such as a cluster handed over before any draft.
+// (nodeOutcomes), such as a cluster handed over before any draft. A try that
+// waited for check approval, whose drafts a person let run, keeps the drafts on
+// its row (draftedTry) beside the person's answer, so the row still shows what
+// was approved.
 func (r *Runner) recordRefusal(ctx context.Context, u uow.UnitOfWork, run tryRun, checked []checkedCluster, reason string) error {
 	outcomes := nodeOutcomes(run.snap.Clusters)
 	refused := fix.NodeOutcome{Status: fix.StatusFailed, Reason: reason, Code: pkg_model.HandoverReasonUnverifiableEdits}
@@ -648,11 +651,13 @@ func (r *Runner) recordRefusal(ctx context.Context, u uow.UnitOfWork, run tryRun
 			outcomes[m] = refused
 		}
 	}
-	return r.recordTry(ctx, u, run, run.snap.Try.Try, fix.Fix{
-		Status:       fix.StatusFailed,
-		NodeOutcomes: outcomes,
-		Rationale:    reason,
-	})
+	p := fix.Fix{Status: fix.StatusFailed}
+	if run.snap.Try.Status == remediation.TryAwaitingApproval {
+		p = draftedTry(run, checked, fix.StatusFailed, nil)
+	}
+	p.NodeOutcomes = outcomes
+	p.Rationale = reason
+	return r.recordTry(ctx, u, run, run.snap.Try.Try, p)
 }
 
 // findingsReason is the messages of findings joined by "; ", the way a failed

@@ -1200,9 +1200,15 @@ func (r *FixRepository) FailAwaitingApproval(ctx context.Context, id, reason str
 
 // AnswerCheckApproval records a's answer in one UPDATE whose WHERE clause is
 // the whole compare-and-set: the row id, waiting for check approval with no
-// answer. When it changes no row, a read tells a missing row (ErrNotFound) from
-// one that no longer waits or was answered already (hit false).
+// answer. An id that is not a UUID is ErrNotFound. When it changes no row, a
+// read tells a missing row (ErrNotFound) from one that no longer waits or was
+// answered already (hit false).
 func (r *FixRepository) AnswerCheckApproval(ctx context.Context, id string, a fix.CheckApproval) (bool, error) {
+	// fix.id is a uuid column: an id that is not a UUID names no row, and is
+	// told apart here so Postgres never sees a cast it would refuse.
+	if _, err := uuid.Parse(id); err != nil {
+		return false, repository.ErrNotFound
+	}
 	res, err := r.q.ExecContext(ctx, `
 		UPDATE fix
 		   SET check_approval = $3, check_approval_by = $4, check_approval_at = $5

@@ -91,6 +91,23 @@ describe('ReleaseDetailPage — check approval', () => {
     expect(screen.queryByText(/Try again/)).toBeNull();
   });
 
+  it('names only the nodes the drafts fix, not a node the try already handed over', async () => {
+    const fixes = { current: [awaitingFix({
+      resolved_node_ids: ['analytics.table_g', 'analytics.table_h'],
+      node_outcomes: {
+        'analytics.table_g': { status: 'awaiting_approval', reason: '', code: '' },
+        'analytics.table_h': { status: 'skipped', reason: 'no remediation type matches this failure', code: 'no_type' },
+      },
+    })] };
+    vi.stubGlobal('fetch', mockFetch(fixes, [], () => ({ status: 200, body: {} })));
+    const { container } = renderAs('operator');
+
+    await waitFor(() => expect(screen.getByText('Approve the release check of this fix')).toBeInTheDocument());
+    const sub = container.querySelector('.check-approval .section-header__sub')!;
+    expect(sub.textContent).toContain('analytics.table_g');
+    expect(sub.textContent).not.toContain('analytics.table_h');
+  });
+
   it.each([
     ['Run the check', 'run'],
     ['Reject', 'reject'],

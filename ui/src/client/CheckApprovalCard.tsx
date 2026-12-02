@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { FixDTO } from './types';
 import DiffView from './DiffView';
 import { answerCheckApproval } from './remediation-api';
-import { fixNodeIds } from './release-helpers';
+import { fixNodeIds, fixStatusForNode } from './release-helpers';
 import { useCurrentUser } from './auth/AuthContext';
 
 // answeredText says what a person chose for a fix whose answer agent-remediation
@@ -16,8 +16,9 @@ function answeredText(fix: FixDTO): string {
 
 // CheckApprovalCard shows a fix whose drafts wait for a person to approve
 // their release check before it runs (the install's check approval,
-// agentRemediation.approveBeforeCheck): the nodes it fixes, each edit's diff,
-// the rationale, and two buttons. Run the check lets the release check run the
+// agentRemediation.approveBeforeCheck): the nodes its drafts fix (those whose
+// outcome awaits the answer, not the nodes the try already handed over), each
+// edit's diff, the rationale, and two buttons. Run the check lets the release check run the
 // drafts; Reject ends the remediation and hands the nodes over. Only an
 // operator answers; a viewer sees the draft without the buttons. onAnswered
 // runs once agent-remediation recorded the answer, so the page reads the
@@ -47,7 +48,7 @@ export default function CheckApprovalCard({ fix, onAnswered }: { fix: FixDTO; on
           <span className="section-header__title">Approve the release check of this fix</span>
         </div>
         <div className="section-header__sub">
-          {fixNodeIds(fix).join(', ')} · confidence {fix.confidence}
+          {fixNodeIds(fix).filter(n => fixStatusForNode(fix, n) === 'awaiting_approval').join(', ')} · confidence {fix.confidence}
         </div>
       </div>
       <div className="detail-card__body">

@@ -110,7 +110,8 @@ type FixRepository interface {
 	// within one release: a human's "try again" on a rejected release starts a
 	// fresh round, and its tries are never charged to an earlier round's
 	// exhausted budget. In-flight rows — 'generating' (the model call has not
-	// resolved) and 'verifying' (a release check is still validating a
+	// resolved), 'awaiting_approval' (a person has not answered the check
+	// approval) and 'verifying' (a release check is still validating a
 	// proposed fix) — are excluded so a try that has not yet concluded
 	// neither spends the flow's tries nor shifts the try number on a
 	// redelivery.

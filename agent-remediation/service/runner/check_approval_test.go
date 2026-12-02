@@ -229,3 +229,32 @@ func TestWorker_ClaimsAWaitingTryOnlyOnceAnswered(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, id, claimed)
 }
+
+// A gate that refuses, at submit, the drafts a person let run keeps them on the
+// try's failed row, beside the answer, so the row still shows what was
+// approved. The next try waits for its own check approval.
+func TestRunner_AGateRefusalAfterRunTheCheckKeepsTheApprovedDrafts(t *testing.T) {
+	h := newHarness(t, withCheckApproval(), withoutCrossClusterChecks())
+	h.twoEditsOfOneFile()
+	id := h.accept(crossClusterTrigger())
+	require.NoError(t, h.runner.Drive(ctx, id))
+	require.Equal(t, remediation.TryAwaitingApproval, h.try(id, 1).Status)
+	waiting := h.fixRow(1).Fix
+	require.NotEmpty(t, waiting.Edits)
+	h.answerCheck(1, fix.CheckAnswerRun, "alice")
+
+	require.NoError(t, h.drive(id))
+
+	const reason = "two edits change the same file: services/core/models/base.sql"
+	refused := fix.NodeOutcome{Status: fix.StatusFailed, Reason: reason, Code: model.HandoverReasonUnverifiableEdits}
+	stored := h.fixRow(1)
+	assert.Equal(t, fix.StatusFailed, stored.Fix.Status)
+	assert.Equal(t, reason, stored.Fix.Rationale, "the next try is shown why the gate refused")
+	assert.Equal(t, map[string]fix.NodeOutcome{"svc-a": refused, "core": refused}, stored.Fix.NodeOutcomes)
+	assert.Equal(t, waiting.Edits, stored.Fix.Edits, "the row keeps the drafts alice let run")
+	require.NotNil(t, stored.CheckApproval)
+	assert.Equal(t, fix.CheckAnswerRun, stored.CheckApproval.Answer)
+	assert.Empty(t, h.checks.requests())
+	assert.Equal(t, remediation.TryFailed, h.try(id, 1).Status)
+	assert.Equal(t, remediation.TryAwaitingApproval, h.try(id, 2).Status, "the next try waits for its own answer")
+}

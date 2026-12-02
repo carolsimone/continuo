@@ -81,6 +81,10 @@ func TestFixRepository_AnswerCheckApprovalNeedsARowThatWaits(t *testing.T) {
 
 		_, err = env.fixes.AnswerCheckApproval(ctx, "00000000-0000-0000-0000-000000000000", a)
 		require.ErrorIs(t, err, repository.ErrNotFound)
+		// An id that is not a UUID names no fix either, rather than failing
+		// the uuid cast in Postgres.
+		_, err = env.fixes.AnswerCheckApproval(ctx, "not-a-uuid", a)
+		require.ErrorIs(t, err, repository.ErrNotFound)
 	})
 }
 
