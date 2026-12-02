@@ -10,6 +10,7 @@ import (
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/fix"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
+	"github.com/carolsimone/continuo/agent-remediation/serialization"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 )
 
@@ -132,6 +133,26 @@ func TestRunner_RejectHandsTheNodesOverWithCheckRejected(t *testing.T) {
 	assert.Equal(t, remediation.StatusDone, h.remediation(id).Status)
 	assert.Equal(t, handedOverOf(id, 1, 1, handedOverNode("svc-a", rejected)), h.handedOverEvent())
 	h.requireHandOverRow(id, 1)
+}
+
+// A later round is shown that a person rejected the drafts: the try's gate row
+// records the rejection as its finding, as a gate that refused at submit does.
+func TestRunner_RejectIsShownToLaterTriesAsTheGateFinding(t *testing.T) {
+	h := newHarness(t, withCheckApproval())
+	id := h.waitingTry()
+
+	h.answerCheck(1, fix.CheckAnswerReject, "alice")
+	require.NoError(t, h.drive(id))
+
+	rows := h.flowRows(id, 1)["release_check"]
+	require.Len(t, rows, 1)
+	assert.Equal(t, remediation.StepDone, rows[0].Status)
+	tries, err := h.store.RemediationRepository().ListTriesOfRelease(ctx, h.remediation(id).TenantID, h.remediation(id).ReleaseID)
+	require.NoError(t, err)
+	require.Len(t, tries, 1)
+	rec, err := serialization.TryRecordOf(tries[0])
+	require.NoError(t, err)
+	assert.Equal(t, []remediation.Finding{{Code: string(model.HandoverReasonCheckRejected), Message: "alice rejected the release check of the fix"}}, rec.Gate)
 }
 
 // A person who left no name is still named in the message, as a person.

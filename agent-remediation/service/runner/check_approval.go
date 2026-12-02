@@ -7,7 +7,9 @@ import (
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/fix"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
+	"github.com/carolsimone/continuo/agent-remediation/serialization"
 	"github.com/carolsimone/continuo/agent-remediation/service/ports"
+	"github.com/carolsimone/continuo/agent-remediation/service/runner/step"
 	"github.com/carolsimone/continuo/agent-remediation/service/uow"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 )
@@ -75,18 +77,28 @@ func (r *Runner) takeCheckApproval(ctx context.Context, run tryRun) (waiting boo
 // the drafts and the rationale the person saw, with every member of a drafted
 // cluster failed with check_rejected and every other node keeping how its
 // cluster ended; the nodes whose outcome carries a code are handed over
-// (handOver); the try fails and the remediation is done. No later try opens,
-// since a person chose to stop. An error is counted on the remediation's own
-// row.
+// (handOver); the gate's row of the try is recorded done with the rejection
+// as its finding (rejectedGateRow), so a later round's tries are shown that a
+// person rejected these drafts; the try fails and the remediation is done. No
+// later try opens, since a person chose to stop. An error is counted on the
+// remediation's own row.
 func (r *Runner) rejectCheck(ctx context.Context, run tryRun, checked []checkedCluster, a fix.CheckApproval) error {
 	p := draftedTry(run, checked, fix.StatusFailed, nil)
-	rejected := fix.NodeOutcome{Status: fix.StatusFailed, Reason: checkRejectedReason(a.AnsweredBy), Code: pkg_model.HandoverReasonCheckRejected}
+	reason := checkRejectedReason(a.AnsweredBy)
+	rejected := fix.NodeOutcome{Status: fix.StatusFailed, Reason: reason, Code: pkg_model.HandoverReasonCheckRejected}
 	for _, d := range draftsOf(checked) {
 		for _, m := range d.Cluster.Members {
 			p.NodeOutcomes[m] = rejected
 		}
 	}
-	err := r.commitRun(ctx, run, func(u uow.UnitOfWork) error {
+	gateRow, err := r.rejectedGateRow(run, reason)
+	if err != nil {
+		return r.countRemediationFailure(ctx, run.snap.Remediation.ID, err)
+	}
+	err = r.commitRun(ctx, run, func(u uow.UnitOfWork) error {
+		if err := u.RemediationRepo().SaveStep(ctx, gateRow); err != nil {
+			return fmt.Errorf("save step %s: %w", gateRow.Step, err)
+		}
 		if err := r.recordTry(ctx, u, run, run.snap.Try.Try, p); err != nil {
 			return err
 		}
@@ -107,6 +119,30 @@ func (r *Runner) rejectCheck(ctx context.Context, run tryRun, checked []checkedC
 		"remediation", run.snap.Remediation.ID, "release", run.trigger.ReleaseID, "round", run.trigger.Round,
 		"try", run.snap.Try.Try, "rejected_by", a.AnsweredBy)
 	return nil
+}
+
+// rejectedGateRow is the gate's row of a try whose check approval a person
+// rejected: done, with no release check started and the rejection, reason, as
+// its one finding. A later try reads it, as it reads a gate that refused the
+// drafts at submit, as why this try's gate failed.
+func (r *Runner) rejectedGateRow(run tryRun, reason string) (remediation.StepRun, error) {
+	// The row needs only the gate's name, which a flow names even when the
+	// loaded files no longer register its step.
+	name, _, err := r.gateStep(run.flow)
+	if name == "" {
+		return remediation.StepRun{}, err
+	}
+	row := r.newRow(run, flowCluster, string(name), string(step.KindCheck), flowDraft, run.flow.Revision)
+	result := remediation.CheckResult{
+		Check:    string(name),
+		Findings: []remediation.Finding{{Code: string(pkg_model.HandoverReasonCheckRejected), Message: reason}},
+	}
+	if row.Output, err = serialization.EncodeRecord(serialization.CheckRecord{Result: result, Gate: true}); err != nil {
+		return remediation.StepRun{}, fmt.Errorf("encode the output of step %s: %w", name, err)
+	}
+	row.Findings = result.Findings
+	r.finish(&row)
+	return row, nil
 }
 
 // checkRejectedReason is the message of a node whose check approval by was

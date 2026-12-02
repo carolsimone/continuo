@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-// DiffView mirrors the LogView component in ReleaseDetailPage: toggle view/hide,
+// DiffView mirrors the LogView component in node-results: toggle view/hide,
 // fetch content from /api/logs?key=<uri>, and link out to the full source.
 // The first edit of a fix opens by default — the diff is what a
 // reviewer judges first — and the rest stay one click away.

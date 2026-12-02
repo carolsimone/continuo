@@ -141,7 +141,16 @@ func (s *Service) AnswerCheckApproval(ctx context.Context, id string, answer fix
 	if who == "" {
 		who = "a person"
 	}
-	return fix.View{}, fmt.Errorf("%w: %s chose %s", ErrCheckAlreadyAnswered, who, v.CheckApproval.Answer)
+	return fix.View{}, fmt.Errorf("%w: %s chose %s", ErrCheckAlreadyAnswered, who, answerWords(v.CheckApproval.Answer))
+}
+
+// answerWords is an answer as the release page's buttons name it, so a refusal
+// reads in the words the person clicked.
+func answerWords(a fix.CheckAnswer) string {
+	if a == fix.CheckAnswerReject {
+		return "Reject"
+	}
+	return "Run the check"
 }
 
 // PRProjects returns the owning-project groups a fix's pull requests split

@@ -65,7 +65,7 @@ func TestAnswerCheckApproval_AnotherAnswerAfterOneIsRefused(t *testing.T) {
 	_, err = svc.AnswerCheckApproval(ctx, id, fix.CheckAnswerReject, "bob")
 
 	require.ErrorIs(t, err, fixes.ErrCheckAlreadyAnswered)
-	assert.EqualError(t, err, "the check approval of this fix was answered already: alice chose run")
+	assert.EqualError(t, err, "the check approval of this fix was answered already: alice chose Run the check")
 }
 
 func TestAnswerCheckApproval_AFixThatDoesNotWaitIsRefused(t *testing.T) {

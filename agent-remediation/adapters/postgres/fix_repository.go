@@ -1205,10 +1205,14 @@ func (r *FixRepository) FailAwaitingApproval(ctx context.Context, id, reason str
 // answered already (hit false).
 func (r *FixRepository) AnswerCheckApproval(ctx context.Context, id string, a fix.CheckApproval) (bool, error) {
 	// fix.id is a uuid column: an id that is not a UUID names no row, and is
-	// told apart here so Postgres never sees a cast it would refuse.
-	if _, err := uuid.Parse(id); err != nil {
+	// told apart here so Postgres never sees a cast it would refuse. The
+	// queries take the parsed id in its canonical form, since uuid.Parse also
+	// reads forms Postgres refuses, such as a urn:uuid: prefix.
+	parsed, err := uuid.Parse(id)
+	if err != nil {
 		return false, repository.ErrNotFound
 	}
+	id = parsed.String()
 	res, err := r.q.ExecContext(ctx, `
 		UPDATE fix
 		   SET check_approval = $3, check_approval_by = $4, check_approval_at = $5
