@@ -67,9 +67,9 @@ func (r *Runner) redactionFor(run tryRun, c remediation.Cluster, ev remediation.
 // token the cut splits is a placeholder by then, and every placeholder has the
 // number the Redactor gives the whole text, whatever the cut leaves out. The
 // previous draft's request and answer stay as the journal holds them: the
-// request was cleaned and cut when it was sent and the answer holds the
-// model's placeholders, so cleaning either again would number its placeholders
-// as text of their own.
+// request is the one sent, cleaned and with its logs cut as the runner that
+// sent it cut them, and the answer holds the model's placeholders, so cleaning
+// either again would number its placeholders as text of their own.
 func (red redaction) prompt(in step.PromptInput, classOf func(remediation.EvidenceKey) (flow.DataClass, bool)) step.PromptInput {
 	in.Evidence = modelLogs(red.evidence, classOf)
 	in.Failure, _ = remediation.Get[remediation.Failure](in.Evidence, remediation.KeyFailure)
