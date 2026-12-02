@@ -2,11 +2,9 @@ package deploycheck
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -52,22 +50,6 @@ func TestOutboxCheckFailsWhenATableCreateIsDeleted(t *testing.T) {
 		tables += len(catalogOf(migrations).tables)
 	}
 	assert.NotEqual(t, outboxTables, tables, "the check counted every outbox table without run_controller_outbox")
-}
-
-// migrationDirs lists the per-database directories under db/migration.
-func migrationDirs(t *testing.T) []string {
-	t.Helper()
-	entries, err := filepath.Glob(filepath.Join(repoRoot(t), "db", "migration", "*"))
-	require.NoError(t, err)
-	var dirs []string
-	for _, e := range entries {
-		info, err := os.Stat(e)
-		require.NoError(t, err)
-		if info.IsDir() {
-			dirs = append(dirs, e)
-		}
-	}
-	return dirs
 }
 
 // The check reads the migrations as committed, so deleting, from
@@ -148,47 +130,6 @@ func TestOutboxCatalogFollowsRenamesAndDrops(t *testing.T) {
 	}, cat.triggers)
 }
 
-// Flyway applies V2 before V10, though a lexical sort puts V10 first.
-func TestReadMigrationsOrdersByVersionNumber(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"V10__b.sql", "V2__a.sql", "V1__z.sql"} {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("SELECT 1;"), 0o600))
-	}
-	var got []string
-	for _, m := range readMigrations(t, dir) {
-		got = append(got, m.name)
-	}
-	assert.Equal(t, []string{"V1__z.sql", "V2__a.sql", "V10__b.sql"}, got)
-}
-
-// migration is one versioned SQL file of a database.
-type migration struct {
-	version int
-	name    string
-	sql     string
-}
-
-// readMigrations returns the versioned migrations of dir in the order Flyway
-// applies them.
-func readMigrations(t *testing.T, dir string) []migration {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "V*.sql"))
-	require.NoError(t, err)
-	versioned := regexp.MustCompile(`^V(\d+)__`)
-	var out []migration
-	for _, f := range files {
-		m := versioned.FindStringSubmatch(filepath.Base(f))
-		require.NotNil(t, m, "%s is not named V<version>__<description>.sql", f)
-		version, err := strconv.Atoi(m[1])
-		require.NoError(t, err)
-		b, err := os.ReadFile(f) //nolint:gosec // G304: f comes from globbing dir under db/migration, not external input
-		require.NoError(t, err)
-		out = append(out, migration{version, filepath.Base(f), string(b)})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].version < out[j].version })
-	return out
-}
-
 // withoutStatements returns migrations without the statements that match drop,
 // and how many it removed.
 func withoutStatements(migrations []migration, drop *regexp.Regexp) ([]migration, int) {
@@ -215,38 +156,6 @@ func dropStatements(sql string, drop *regexp.Regexp) (string, int) {
 		kept = append(kept, s)
 	}
 	return strings.Join(kept, ";\n") + ";\n", removed
-}
-
-var lineComment = regexp.MustCompile(`--[^\n]*`)
-
-// statements splits sql into its statements, each with its whitespace
-// collapsed and no trailing semicolon: line comments are removed and a
-// semicolon inside a dollar-quoted body does not end a statement.
-func statements(sql string) []string {
-	sql = lineComment.ReplaceAllString(sql, "")
-	var out []string
-	var cur strings.Builder
-	flush := func() {
-		if s := strings.Join(strings.Fields(cur.String()), " "); s != "" {
-			out = append(out, s)
-		}
-		cur.Reset()
-	}
-	inBody := false
-	for i := 0; i < len(sql); i++ {
-		switch {
-		case strings.HasPrefix(sql[i:], "$$"):
-			inBody = !inBody
-			cur.WriteString("$$")
-			i++
-		case sql[i] == ';' && !inBody:
-			flush()
-		default:
-			cur.WriteByte(sql[i])
-		}
-	}
-	flush()
-	return out
 }
 
 // catalogEntry is an index or a trigger: the outbox table it is on and its

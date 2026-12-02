@@ -1,0 +1,528 @@
+# What continuo stores about a tenant
+
+This is the list of every field continuo keeps about a tenant: its code, its runs, its errors, the names of its people. Each row answers five questions:
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| The column, property, object or key | What the field holds, in plain words | When continuo deletes it, or "for good" | The components that read it, and the pages and commands through which people see it | The code that deletes it, or "no delete path today" |
+
+Where a field is kept is the heading it sits under: the store (Postgres, Neo4j, object storage, Redis), then the database, then the table or graph label.
+
+A pull request that stores a new field updates this list in the same pull request (see `AGENTS.md`). The tests in `pkg/deploycheck/tenant_data_list_test.go` fail when a Postgres table or column, a graph label or relationship type, a stream or a Redis key prefix has no row here.
+
+## How to read this list
+
+- **One tenant per install.** Every install serves one tenant today, `default`. A table keyed by `tenant_id` holds `default` there. A table, object or stream without a tenant key holds the same tenant's data.
+- **"For good"** means nothing in continuo deletes the field. **"No delete path today"** means the only way to delete it is by hand: SQL on the database, Cypher on the graph, or deleting objects in the bucket.
+- **`RETENTION_DAYS`** is a setting of each component. It is 7 days unless the install sets it (agent-chat: 30). The chart sets none of these, so the defaults apply. **The replay horizon** is 30 days: a component keeps what it needs to recognise a repeated message at least that long.
+- **Cleaned** means continuo replaced every credential, private key and email address in the text with a marker (`[redacted:secret]`, `[redacted:key]`, `[redacted:email]`, through `pkg/sanitize.Text`) before it stored it. A field not called cleaned is stored as it arrived.
+- **A user id** is the id of a signed-in person, written `<issuer host>|<subject>` by the UI from the login's identity provider, or `system` when nothing names a person.
+- **Who can read a store.** Each Postgres database admits only its own component's login and the migration login. Only catalog reaches Neo4j. On a Helm install each component has its own Redis login, limited to its own streams and keys. The chart gives every component, and continuo's own containers in Job pods (the validation runner and the helpers that fetch and upload files), one shared object-storage key, which reaches the whole bucket. People read through the UI (any signed-in user, viewer or operator, sees every page; there is no view per tenant), through the `continuo` CLI, and through the chat, which runs the CLI. The install's operators can read every store directly.
+- **The model provider.** agent-chat and agent-remediation send text to the install's LLM provider. A row says so when its field is sent.
+- **Copies in backups.** Backups an install takes of its stores (database dumps, volume snapshots) keep copies as long as the install keeps them. continuo manages only catalog's graph backups, listed under object storage.
+
+## Postgres
+
+### `continuo_run_controller` (run-controller)
+
+#### `runs`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `run_id`, `tenant_id`, `schedule_name`, `kind`, `operation`, `status`, `source_run_id`, `release_id`, `promotion_seq`, `failure_reason`, `total_task_count`, `terminal_task_count` | One run of a schedule: which schedule, what kind of run, what it does, its status, the release it builds and the run it came from | For good | run-controller. People: the UI's run pages, `continuo run show`, `continuo schedule runs`, `continuo schedule status`, the chat | No delete path today |
+| `created_at`, `started_at`, `completed_at`, `last_progress_at`, `planned_at`, `scheduled_for`, `cancelled_at` | When the run was created, planned, started, last moved, ended or cancelled, and the cron slot it was fired for | For good | As above | No delete path today |
+| `initiated_by` | The user id of the person who started the run, or `system` for a cron run | For good | As above | No delete path today |
+| `cancelled_by`, `cancellation_reason` | The user id of the person who cancelled the run, and the reason they typed | For good | As above | No delete path today |
+
+#### `tasks`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `task_id`, `run_id`, `tenant_id`, `node_key`, `project_name`, `schema_name`, `table_name`, `job_name`, `status`, `attempt`, `max_retries`, `operation`, `image_tag`, `inherited_from_task_id`, `wait_reason`, `rebuild_seed_key`, `overrides_full_refresh_setting` | One task of a run: the node it works on (project, schema, table), the Job name, its status, its attempt number and retry budget, the image it runs and what it waits for | For good, like its run | run-controller. People: the UI's run and node pages, `continuo run show`, `continuo node history`, the chat | No delete path today (a deleted run would take its tasks with it) |
+| `created_at`, `dispatched_at`, `lease_wait_since`, `cancelled_at` | When the task was created, dispatched, began to wait for its node, or was cancelled | For good | As above | No delete path today |
+| `cancelled_by` | The user id of the person whose cancel ended the task | For good | As above | No delete path today |
+| `plan_reason` | Why the planner added the task, in a fixed sentence continuo writes | For good | As above | No delete path today |
+| `dependents_check` | The check a seed's load runs first: the warehouse objects the run rebuilds and the outside objects an operator acknowledged, by schema and name | For good | As above | No delete path today |
+
+#### `task_attempts`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `task_id`, `attempt`, `tenant_id`, `job_name`, `status`, `failure_class`, `failure_reason`, `exit_code`, `parse_cache`, `parse_cache_reason`, `checks_sent` | One attempt of a task: its Job, its status, how it failed (class and reason from a fixed list), the exit code and whether dbt reused its parse cache | For good, like its task | run-controller. People: the UI's run pages, `continuo run show`, `continuo run attempts`, `continuo node history`, the chat | No delete path today |
+| `dispatched_at`, `queued_at`, `started_at`, `finished_at`, `execution_seconds`, `last_report_at`, `next_check_at`, `stop_requested_at` | When the attempt was dispatched, queued, started, ended and last heard of, and how long it ran | For good | As above | No delete path today |
+| `error_message` | The failure message of the attempt, taken from the result block or the last lines of its log, or from Kubernetes. It is dbt's or the runtime's own text, so it can hold SQL and values from the tenant's data. Not cleaned | For good | As above | No delete path today |
+| `log_s3_key`, `run_results_uri` | Where the attempt's log and result block sit in object storage | For good | As above; the UI opens the log through them | No delete path today |
+| `dependents_check_findings` | What a seed's dependents check found in the warehouse: the names of the objects that read the seed's table | For good | As above | No delete path today |
+
+#### `schedules`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `name`, `cron`, `timezone`, `paused`, `next_fire_at`, `version` | A schedule's cron: when it fires, in which time zone, whether it is paused and when it next fires | Until an operator removes the cron | run-controller. People: the UI's schedule cards, `continuo schedule list`, the chat | `DeleteSchedule` (Remove cron in the UI, `continuo schedule remove-cron`) |
+| `description` | What the schedule is for, as the operator typed it | As above | As above | As above |
+| `updated_by`, `updated_at` | The user id of the person who last edited the cron, and when | As above | As above | As above |
+
+#### `topology_releases`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `release_id`, `promotion_seq`, `topology_uri`, `topology_sha256`, `loaded_at`, `bootstrap` | One promoted release run-controller stored: where its topology artifact is, its hash and its promotion number | For good while it is live or any run names it, so a release that ever ran is kept for good. Any other release: `RETENTION_DAYS` after it was loaded | run-controller | run-controller's retention sweeper; its nodes and edges go with it |
+
+#### `topology_nodes`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `release_id`, `node_key`, `unique_id`, `project_name`, `schema_name`, `table_name`, `node_type`, `schedule_name`, `materialized`, `resolved_relation_id` | One node of a stored release: its name, project, type, schedule and the warehouse relation it builds | Like its release | run-controller. People: the UI's schedule graph, Topology and Nodes tabs, `continuo schedule graph`, `continuo node list`, the chat | With its release, by run-controller's retention sweeper |
+| `content_hash`, `seed_columns_hash`, `image_tag`, `test_count`, `timeout_seconds`, `full_refresh` | The node's code hash, its seed columns' hash, its image, how many tests it has, its task timeout and its full refresh setting | Like its release | As above | As above |
+| `secret_ref` | The name of the Secret a Python API node's pod receives (the name only, never its value) | Like its release | As above | As above |
+
+#### `topology_edges`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `release_id`, `upstream_key`, `downstream_key` | One dependency between two nodes of a stored release | Like its release | run-controller. People: the UI's graphs, `continuo schedule graph`, `continuo run graph` | With its release, by run-controller's retention sweeper |
+
+#### `live_release`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `release_id`, `promotion_seq`, `updated_at` | Which stored release is live for the tenant | One row, replaced at each promotion | run-controller | No delete path today |
+
+#### `node_materializations`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `node_key`, `content_hash`, `seed_columns_hash`, `image_tag`, `release_id`, `run_id`, `task_id`, `materialized_at`, `source`, `attempt_content_hash`, `attempt_run_id`, `attempted_at` | The version of each node last loaded into the warehouse, and the load in flight | Until a promoted release no longer has the node (and no unfinished run is loading it) | run-controller | run-controller, when it applies a promotion |
+
+#### `node_leases`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `node_key`, `task_id`, `run_id`, `acquired_at` | The task that holds the write lease on a node | Until the task ends | run-controller. People: the run that holds a node, shown on a waiting task | run-controller, in the transaction that ends the task |
+
+#### `view_outages`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `node_key`, `state`, `since`, `seed_key`, `run_id` | A view a seed's load dropped or left stale, since when, and the run that did it | Until a task of the view succeeds, or a promoted release no longer has the view | run-controller. People: the UI's node page, `continuo node history` | run-controller, when the view's task succeeds or when it applies a promotion that drops the view |
+
+#### `command_requests`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `request_id`, `command`, `fingerprint`, `run_id`, `created_at` | One command that started or cancelled a run: its request id, the command's name, a hash of its parameters and the run | The longer of `RETENTION_DAYS` and the replay horizon | run-controller | run-controller's retention sweeper |
+
+#### `message_processing`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `message_id`, `stream_name`, `state`, `created_at`, `updated_at`, `outbox_entry_id` | One message run-controller consumed (`release.promoted:v1`, `task.status.updated:v1`) and its processing state | The longer of `RETENTION_DAYS` and the replay horizon, and while an outbox row of it is kept | run-controller | run-controller's retention sweeper |
+| `payload` | A full copy of the message, an attempt's error message and log key included | As above | run-controller | As above |
+| `error` | Why processing the message failed | As above | run-controller | As above |
+
+#### `run_controller_outbox`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `aggregate_type`, `aggregate_id`, `event_type`, `stream_name`, `status`, `max_retries`, `retry_count`, `created_at`, `message_processing_id`, `processed_at`, `next_attempt_at` | One event waiting to be published, and its publishing state | Published: `RETENTION_DAYS` after publishing. Failed: for good | run-controller | run-controller's retention sweeper deletes published rows; failed rows have no delete path today |
+| `payload` | The event: a dispatch (`task.dispatch:v1`: the node, its image, its Secret's name) or a cancel (`run.cancelled:v1`: the canceller's user id and reason) | As above | run-controller | As above |
+| `error_message` | Why publishing the event failed | As above | run-controller | As above |
+
+### `continuo_execution` (execution-controller)
+
+#### `deployments`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `tenant_id`, `task_id`, `run_id`, `attempt`, `job_name`, `mode`, `release_id`, `node_id`, `status`, `retry_count`, `max_retries`, `next_attempt_at`, `created_at`, `deployed_at`, `state_changed_at`, `outcome`, `outcome_at`, `failed_container`, `message_processing_id` | One Job execution-controller runs: an attempt of a task, or a node of a release check's leg, with its status and outcome | For good | execution-controller | No delete path today |
+| `job_params` | What the Job runs: the node, schedule, image, Secret name and dependents check of an attempt, or the release, node, candidate schema and artifact addresses of a leg | For good | execution-controller | No delete path today |
+| `facts` | What Kubernetes and the pod's log said about the Job: start and end, exit code, container and termination reasons, and a failure message from the log (free text that can hold SQL and data values; not cleaned) | For good | execution-controller | No delete path today |
+| `last_report` | The last report sent for the attempt: its status, times, failure, error message (not cleaned), log keys and dependents check findings | For good | execution-controller | No delete path today |
+| `error_message` | Why creating or watching the Job failed, as Kubernetes or execution-controller said it | For good | execution-controller | No delete path today |
+| `dbt_log_uri`, `run_results_uri` | Where a leg's log and result block sit in object storage | For good | execution-controller; release-controller and remediation receive them on the leg's result | No delete path today |
+
+#### `cancelled_runs`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `run_id`, `cancelled_at` | A run that was cancelled, so no Job of it starts | The replay horizon | execution-controller | execution-controller deletes it after the replay horizon |
+
+#### `validation_aggregates`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `release_id`, `mode`, `aggregate_emitted_at` | That a release check's leg has sent its one combined result | For good | execution-controller | No delete path today |
+
+#### `admission_capacity`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `scope`, `created_at` | The one row execution-controller locks to share Job capacity. It holds no tenant data | For good | execution-controller | Not needed: no tenant data |
+
+#### `message_processing`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `message_id`, `stream_name`, `state`, `created_at`, `updated_at`, `outbox_entry_id` | One message execution-controller consumed (dispatches, cancels, leg requests, promotions, rejections) and its processing state | The longer of `RETENTION_DAYS` and the replay horizon, and while an outbox row of it is kept | execution-controller | execution-controller's retention sweeper |
+| `payload` | A full copy of the message: a dispatch, a cancel with the canceller's user id and reason, or a leg request with its release and artifact addresses | As above | execution-controller | As above |
+| `error` | Why processing the message failed | As above | execution-controller | As above |
+
+#### `execution_outbox`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `aggregate_type`, `aggregate_id`, `event_type`, `stream_name`, `status`, `max_retries`, `retry_count`, `created_at`, `message_processing_id`, `processed_at`, `next_attempt_at` | One event waiting to be published, and its publishing state | Published: `RETENTION_DAYS` after publishing. Failed: for good | execution-controller | execution-controller's retention sweeper deletes published rows; failed rows have no delete path today |
+| `payload` | The event: an attempt's report (`task.status.updated:v1`, with its error message and log key) or a leg's result (with its errors and log addresses) | As above | execution-controller | As above |
+| `error_message` | Why publishing the event failed | As above | execution-controller | As above |
+
+### `continuo_release` (release-controller)
+
+#### `release_checks`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `check_id`, `check_kind`, `status`, `round`, `try`, `verifies_release_id`, `bootstrap`, `rebaseline`, `manifest_kind`, `changed_project`, `transitions`, `created_at`, `parsing_started_at`, `validating_started_at`, `resolved_at`, `parse_ms`, `contracts_ms`, `contracts_by_family`, `continuo_contracts`, `candidate_node_count` | One release check, a candidate release's or a fix's: its kind, status, round and try, each step it went through and when, and how long parsing took | An ended check: `RELEASE_RETENTION_DAYS` (default 90) after it was created, unless it is the live release or a production pointer names it. A check that has not ended: until it ends | release-controller. People: the UI's release and fix's release check pages, the public release status CI reads, `continuo release notices`, the chat. agent-remediation reads it to verify a fix | release-controller's retention prune |
+| `repo`, `commit_sha` | The repository and commit the release was built from | As above | As above | As above |
+| `image_tags` | The image tag of each project in the release | As above | As above | As above |
+| `code_bundle_uri`, `source_overlay_uri`, `candidate_topology_uri`, `candidate_topology_sha256`, `candidate_contract_bundle_uri`, `candidate_contract_bundle_sha256` | Where the release's code bundle, a fix's source overlay, the candidate topology and the contract bundle sit in object storage, with their hashes | As above | As above | As above |
+| `validation_node_ids`, `per_node_results`, `failing_nodes`, `fail_reason`, `fail_detail`, `rejection_payload` | What validation found: the nodes it built, each node's result with its error text and log addresses, the reason the release was rejected and its detail. Error text from the warehouse can hold SQL and values; not cleaned | As above | As above | As above |
+| `notices` | Each changed seed's reload notice: what its load does, the views it rebuilds and the outside warehouse objects that read it, by name | As above | As above | As above |
+
+#### `production_pointers`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `project_name`, `release_id`, `manifest_s3_key`, `image_tag`, `manifest_kind`, `updated_at` | Each project's release in production: the release, where its manifest sits and its image tag | For good, replaced at each promotion of the project | release-controller | No delete path today |
+
+#### `live_release`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `release_id`, `updated_at`, `topology_uri`, `topology_sha256`, `node_count`, `promotion_seq` | The install's live release, where its topology artifact is, and how many nodes it has | One row, replaced at each promotion | release-controller. People: the UI's release pages | No delete path today |
+
+#### `promotion_sequence`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `last_seq` | The counter that numbers promotions. It holds no tenant data | For good | release-controller | Not needed: no tenant data |
+
+#### `message_processing`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `message_id`, `stream_name`, `state`, `created_at`, `updated_at`, `outbox_entry_id` | One message release-controller consumed (parse results, leg results) and its processing state | For good: release-controller runs no sweeper over it | release-controller | No delete path today |
+| `payload` | A full copy of the message: a parse result with its failed nodes and their errors, or a leg's result with each node's error text | For good | release-controller | No delete path today |
+| `error` | Why processing the message failed | For good | release-controller | No delete path today |
+
+#### `release_controller_outbox`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `aggregate_type`, `aggregate_id`, `event_type`, `stream_name`, `status`, `max_retries`, `retry_count`, `created_at`, `message_processing_id`, `processed_at`, `next_attempt_at` | One event waiting to be published, and its publishing state | For good: release-controller runs no sweeper over it | release-controller | No delete path today |
+| `payload` | The event: a release request, a leg request, a promotion (repository, commit, artifact addresses), a rejection (error detail and log addresses of each failing node) or a round of remediation | For good | release-controller | No delete path today |
+| `error_message` | Why publishing the event failed | For good | release-controller | No delete path today |
+
+### `continuo_remediation` (remediation)
+
+#### `classification_decision`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `source`, `release_id`, `round`, `node_id`, `category`, `decision`, `created_at` | The classifier's decision on one failing node of a rejected release: its category and whether a fix is tried | For good | remediation | No delete path today |
+| `error_signature` | A SHA-256 hash of the failure's category and its error line with numbers, times and ids taken out. It does not hold the error text | For good | remediation | No delete path today |
+| `reason` | The classifier rule that matched, in continuo's own words | For good | remediation | No delete path today |
+| `dbt_log_uri` | Where the failing leg's log sits in object storage | For good | remediation | No delete path today |
+
+#### `message_processing`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `message_id`, `stream_name`, `state`, `created_at`, `updated_at`, `outbox_entry_id` | One message remediation consumed (`release.rejected:v1`, `round.requested:v1`) and its processing state | For good: remediation runs no sweeper over it | remediation | No delete path today |
+| `payload` | A full copy of the rejection: the error detail and log addresses of each failing node. Not cleaned | For good | remediation | No delete path today |
+| `error` | Why processing the message failed | For good | remediation | No delete path today |
+
+#### `remediation_outbox`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `aggregate_type`, `aggregate_id`, `event_type`, `stream_name`, `status`, `max_retries`, `retry_count`, `created_at`, `message_processing_id`, `processed_at`, `next_attempt_at` | One event waiting to be published, and its publishing state | For good: remediation runs no sweeper over it | remediation | No delete path today |
+| `payload` | The heal trigger (`heal.triggered:v1`): each failing node's error line (cleaned), its file path, project and log address | For good | remediation | No delete path today |
+| `error_message` | Why publishing the event failed | For good | remediation | No delete path today |
+
+### `continuo_agent_remediation` (agent-remediation)
+
+#### `remediation`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `tenant_id`, `release_id`, `round`, `flow`, `status`, `current_try`, `lease_owner`, `lease_until`, `failures`, `trigger_message_id`, `created_at`, `updated_at` | One round of fixing a rejected release, its status and which worker holds it | While it runs. Once done or failed: the longer of `RETENTION_DAYS` and the replay horizon after its last change | agent-remediation | agent-remediation's retention sweeper; its tries, clusters and steps go with it |
+| `trigger_payload`, `trigger_fields` | The heal trigger as it arrived: each failing node's error line (cleaned), file path, project, changed ancestors, repository and commit | As above | agent-remediation | As above |
+| `failure`, `last_error` | Why the round stopped as a system failure (cleaned), and the last error that counted against it | As above | agent-remediation. People: the UI's Remediation tab shows the stop reason | As above |
+
+#### `remediation_try`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `remediation_id`, `try`, `status`, `file_revisions`, `deadline_at`, `created_at`, `updated_at` | One try of a round: its status, its deadline and the revision of each flow and type file it follows | Like its remediation | agent-remediation | With its remediation |
+
+#### `remediation_cluster`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `remediation_id`, `try`, `cluster`, `kind`, `target_node_id`, `members`, `type_name`, `status`, `draft`, `updated_at` | One group of failing nodes a try fixes together, the node it fixes them at and how far it got | Like its remediation | agent-remediation | With its remediation |
+| `outcome` | How the group ended: a hand-over code and its message (cleaned) | Like its remediation | agent-remediation | With its remediation |
+
+#### `remediation_step`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `remediation_id`, `try`, `cluster`, `step`, `kind`, `draft`, `status`, `input_digest`, `waiting_on`, `model`, `prompt_version`, `tokens_in`, `tokens_out`, `cache_hit`, `file_revision`, `failures`, `started_at`, `finished_at` | One step the runner ran: which step, its status, the model it called and the tokens it used | Like its remediation | agent-remediation | With its remediation |
+| `output` | What the step produced. A context step keeps the evidence it gathered as read: source files, diffs, data contracts, the failure's text and dbt log lines, failure precedents and earlier tries. A prompt step keeps the request sent to the model provider (cleaned, with numbered markers) and the model's answer | Like its remediation | agent-remediation; a prompt step's request is sent to the model provider | With its remediation |
+| `findings` | What the step's checks found wrong with a draft, in continuo's words with quotes from the draft | Like its remediation | agent-remediation; findings go back to the model provider in a revision | With its remediation |
+| `last_error` | The step's last error | Like its remediation | agent-remediation | With its remediation |
+
+#### `fix`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `source`, `release_id`, `round`, `try`, `node_id`, `status`, `error_signature`, `created_at`, `remediation_id`, `release_check_id`, `release_checks`, `projects`, `resolved_node_ids` | One try's fix: the release, round and try, the nodes it fixes, its status and the release checks that verified it | For good | agent-remediation. People: the UI's release page and Remediation tab | No delete path today (agent-remediation's sweeper only clears `remediation_id`) |
+| `confidence`, `rationale`, `model` | Why the model proposed the fix, how sure it was and which model it was | For good | As above | No delete path today |
+| `file_edits`, `file_path`, `repo`, `commit_sha`, `source_resolved`, `proposed_sql_uri`, `diff_uri`, `candidate_fix_sql_uri`, `candidate_fix_diff_uri` | The proposed change: each edited file's path, new content and diff, the repository and commit, and where the content and diffs sit in object storage | For good | As above; Create PR writes the edits to the tenant's repository | No delete path today |
+| `trigger_payload` | The heal trigger the fix answers: each failing node's error line (cleaned), file path and project | For good | As above | No delete path today |
+| `verify_error` | Why the fix's release check failed (cleaned) | For good | As above | No delete path today |
+| `node_outcomes` | How each node ended: fixed, or handed over with a code and a message (cleaned) | For good | As above | No delete path today |
+| `approvers` | Each node's owner as its code names it (`meta.owner`, or an ODCS contract's `team.name`): a name, a team or an email address, stored as read | For good | As above; Create PR asks each owner to review | No delete path today |
+| `pr_url`, `pr_number`, `pr_state`, `pr_opened_at`, `pr_closed_at`, `pr_claimed_at` | The fix's pull request, its state and when it was opened, closed or claimed | For good | As above | No delete path today |
+| `pr_opened_by` | The user id of the person who clicked Create PR | For good | As above | No delete path today |
+
+#### `fix_pull_request`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `fix_id`, `project`, `repo`, `branch`, `pr_state`, `pr_url`, `pr_number`, `pr_claimed_at`, `pr_opened_at`, `pr_closed_at` | The pull request of a fix in one project's repository: its branch, address, number and state | For good, like its fix | agent-remediation. People: the UI's release page | No delete path today |
+| `pr_opened_by` | The user id of the person who opened it | For good | As above | No delete path today |
+
+#### `message_processing`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `message_id`, `stream_name`, `state`, `created_at`, `updated_at`, `outbox_entry_id` | One heal trigger agent-remediation consumed, and its processing state | The longer of `RETENTION_DAYS` and the replay horizon, and while an outbox row of it is kept | agent-remediation | agent-remediation's retention sweeper |
+| `payload` | A full copy of the heal trigger: each failing node's error line (cleaned), file path and project | As above | agent-remediation | As above |
+| `error` | Why processing the message failed | As above | agent-remediation | As above |
+
+#### `agent_remediation_outbox`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `aggregate_type`, `aggregate_id`, `event_type`, `stream_name`, `status`, `max_retries`, `retry_count`, `created_at`, `message_processing_id`, `processed_at`, `next_attempt_at` | One event waiting to be published, and its publishing state | Published: `RETENTION_DAYS` after publishing. Failed: for good | agent-remediation | agent-remediation's retention sweeper deletes published rows; failed rows have no delete path today |
+| `payload` | The event: a fix proposed (rationale, model, content addresses), a hand-over (each node's code, message and owner), a pull request opened (its address and the opener's user id) or closed (with the diff of each edit), or a dead letter | As above | agent-remediation | As above |
+| `error_message` | Why publishing the event failed | As above | agent-remediation | As above |
+
+### `continuo_agent_chat` (agent-chat)
+
+#### `threads`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `created_at`, `updated_at` | One chat conversation and when it last changed | Until it has been idle for `RETENTION_DAYS` (default 30) | agent-chat. People: the person who owns the thread, in the UI's chat | agent-chat's retention job; its messages and pending actions go with it |
+| `user_id` | The user id of the person who owns the thread | As above | As above | As above |
+
+#### `messages`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `thread_id`, `seq`, `role`, `created_at` | One message of a thread, its place and who wrote it (the person, the model, a tool call or its result) | Like its thread | agent-chat. People: the thread's owner | With its thread |
+| `content` | The text of the message: what the person typed, the model's answer, the commands it ran and their output (runs, nodes, logs, contracts) | Like its thread | As above; sent to the model provider | With its thread |
+
+#### `pending_actions`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `thread_id`, `status`, `created_at`, `expires_at` | A command the model asked to run that waits for the person's approval, and its state | Like its thread | agent-chat. People: the thread's owner | With its thread |
+| `tool`, `args`, `summary` | The command, its arguments and the summary shown for approval | Like its thread | As above | With its thread |
+
+### `continuo_dead_letter` (dead-letter-controller)
+
+#### `dead_letters`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `dedup_key`, `source`, `failure_kind`, `stream`, `consumer_group`, `original_message_id`, `producer`, `delivery_count`, `redrivable`, `original_event_type`, `failed_outbox_id`, `original_at`, `recorded_at`, `status`, `redriven_at` | A message no component could process: where it came from, who failed it and whether it was sent again | The replay horizon after the original message was produced | dead-letter-controller. People: `continuo dlq` | dead-letter-controller deletes it after the replay horizon |
+| `fields` | A full copy of the message: whatever its stream carries (error text, log addresses, user ids, diffs) | As above | As above; a redrive publishes it again | As above |
+| `error` | Why the consumer or the relay gave up on it | As above | As above | As above |
+| `redriven_by`, `redrive_reason` | The user id of the person who sent it again, and the reason they gave | As above | As above | As above |
+
+#### `dead_letter_outbox`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `id`, `aggregate_type`, `aggregate_id`, `event_type`, `stream_name`, `status`, `max_retries`, `retry_count`, `created_at`, `message_processing_id`, `processed_at`, `next_attempt_at` | One redrive waiting to be published, and its publishing state | Published: 7 days after publishing. Failed: for good | dead-letter-controller | dead-letter-controller's retention sweeper deletes published rows; failed rows have no delete path today |
+| `payload` | The message being sent again, a full copy of the dead letter's fields | As above | dead-letter-controller | As above |
+| `error_message` | Why publishing it failed | As above | dead-letter-controller | As above |
+
+## Neo4j
+
+catalog's graph. Every node carries `tenant_id`, which leads every uniqueness constraint. Only catalog reaches Neo4j. People read the graph through catalog's gRPC `CatalogQuery`: the UI's node page (History and Data contract tabs), `continuo node data-contract`, `continuo node data-contract-history`, `continuo node data-contract-diff`, `continuo precedents` and the chat. agent-remediation reads code versions, upstream changes, failure precedents and data contracts and sends them, cleaned, to the model provider. Every node and relationship of the tenant is also in each of catalog's graph backups (see object storage).
+
+### `:Node`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `unique_id`, `project_name`, `schema_name`, `table_name`, `original_file_path`, `node_type`, `schedule_name`, `test_count` | A node of the tenant's topology: its name, project, source file, type, schedule and test count | For good: a node a release drops stays, retired | catalog. People: the UI's node page | No delete path today |
+| `content_hash`, `image_tag`, `release_id`, `active`, `retired_at`, `code_version_promotion_seq`, `contract_promotion_seq` | The node's code hash, image, the release that last wrote it, whether it is live or retired, and how far its versions are up to date | For good | catalog | No delete path today |
+| `secret_ref` | The name of the Secret a Python API node's pod receives (the name only) | For good | catalog | No delete path today |
+
+### `:NodeVersion`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `unique_id`, `content_hash`, `source_hash`, `shared_code_hash`, `config_hash`, `compiled_hash`, `compiled_truncated`, `runtime`, `version_seq`, `healed`, `backfilled` | One version of a node's code: its hashes and number | For good | catalog. People: the UI's node History tab, `continuo node versions`, the chat | No delete path today |
+| `raw_code`, `compiled_code` | The node's source code and its compiled SQL (at most 256 KiB), cleaned | For good | As above; agent-remediation sends it to the model provider | No delete path today |
+| `config_json` | The node's dbt or Python config. Not cleaned | For good | catalog | No delete path today |
+| `repo`, `commit_sha`, `release_id`, `promoted_at` | The repository, commit and release the version came from, and when it was promoted | For good | As above | No delete path today |
+
+### `:CodeUnit`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `unit_id`, `code_version_promotion_seq` | A piece of shared code, such as a dbt macro | For good | catalog. People: `continuo node code-units` | No delete path today |
+
+### `:CodeUnitVersion`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `unit_id`, `checksum` | One version of a piece of shared code | For good | catalog | No delete path today |
+| `source` | The shared code's source, cleaned | For good | catalog. People: `continuo node code-units` | No delete path today |
+| `repo`, `commit_sha`, `release_id`, `promoted_at` | Where and when the version came from | For good | catalog | No delete path today |
+
+### `:FailurePrecedent`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `release_id`, `node_id`, `at`, `content_hash`, `stub`, `stage`, `category`, `reason` | One failing node of a rejected release: when, at which stage, and the classifier's category and rule | For good | catalog. People: `continuo precedents`, the chat. agent-remediation reads it as a precedent | No delete path today |
+| `error_excerpt` | The failure's error line, at most 4 KiB, cleaned | For good | As above; agent-remediation sends it to the model provider | No delete path today |
+| `raw_code` | The failing candidate code, cleaned | For good | As above | No delete path today |
+| `dbt_log_uri` | Where the failing leg's log sits in object storage | For good | catalog | No delete path today |
+
+### `:ErrorSignature`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `signature`, `category`, `reason` | A failure signature (a SHA-256 hash, not the error text) that joins failures with the same cause | For good | catalog | No delete path today |
+
+### `:Fix`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `fix_id` | A fix proposed for a failure | For good | catalog. People: `continuo precedents` | No delete path today |
+
+### `:PullRequest`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `fix_id`, `project`, `pr_url`, `pr_number`, `pr_state`, `opened_at`, `closed_at` | A fix's pull request in one project: its address, number, state and times | For good | catalog. People: `continuo precedents` | No delete path today |
+| `opened_by` | The user id of the person who opened it | For good | catalog (not served by any RPC) | No delete path today |
+
+### `:ContractVersion`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `unique_id`, `contract_hash`, `family`, `project`, `first_release_id` | One version of a node's data contract | For good. With `CONTRACT_HISTORY_RETENTION_DAYS` above 0 (default 0), a version older than that is deleted unless it is current or one of the node's two newest | catalog. People: the UI's Data contract tab, `continuo node data-contract-history` | catalog's contract-history sweeper, when it is on |
+| `document` | The whole data contract: schema, columns, descriptions, the owning team's name and other people the contract names. Not cleaned | As above | As above, and `continuo node data-contract`; agent-remediation sends it to the model provider | As above |
+
+### `:ProcessedMessage`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `group`, `message_id`, `outbox_entry_id`, `processed_at` | That one consumer group processed one message | The longer of `RETENTION_DAYS` and the replay horizon | catalog | catalog's marker sweeper |
+
+### `:Meta`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `key`, `release_id`, `promotion_seq`, `updated_at`, `settings_sha256`, `holder`, `kind`, `until`, `inflight_message_ids`, `inflight_untils` | The tenant's live release, the backup lease and the live contracts folder's state: who holds a lease and until when | For good | catalog | No delete path today |
+
+### Relationships
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `:DEPENDS_ON` | One node reads another. It has no properties | Until a release drops the node or the dependency | catalog. People: through the node's reads | catalog, when it applies a promotion |
+| `:CURRENT` | Points a node or a piece of shared code at its current version. Properties: `release_id`, `promoted_at` | Until a newer version replaces it | catalog | catalog, when it records a newer version |
+| `:USES_CODE` | A node version uses a version of shared code. It has no properties | For good | catalog | No delete path today |
+| `:RESOLVED_BY` | A failure precedent was resolved by a later node version (properties: `release_id`, `promoted_at`) or by a merged fix (properties: `project`, `amended`, whether a person changed the fix before merging) | For good | catalog. People: `continuo precedents` | No delete path today |
+| `:HAS_SIGNATURE` | A failure precedent has a signature. It has no properties | For good | catalog | No delete path today |
+| `:FAILED` | A node failed in a rejected release. Property: `release_id` | For good | catalog | No delete path today |
+| `:PROPOSED` | A fix was proposed for a failure precedent. Property: `project` | For good | catalog | No delete path today |
+| `:HAS_PR` | A fix has a pull request. It has no properties | For good | catalog | No delete path today |
+| `:EDITED` | A merged fix edited a node. Properties: `path` (the file), `diff` (the edit's diff, code text, not cleaned), `project`, `amended` (whether a person changed the edit before merging) | For good | catalog. People: `continuo precedents` | No delete path today |
+| `:CONTRACT_PROMOTED` | A promotion changed a node's data contract. Properties: `version`, `promotion_seq`, `release_id`, `promoted_at`, `content_hash` (the node's code hash), `continuo_contracts` (the library version that wrote it), `ontology_version` (the ontology it was resolved against), `same_as_version` (the earlier version it repeats, on a revert) and `source_path` (the contract's file in the repository) | Like its contract version | catalog. People: the UI's Data contract tab | catalog's contract-history sweeper, when it is on |
+| `:CURRENT_CONTRACT` | Points a node at its current data contract version. Properties: `version`, `promotion_seq`, `release_id`, `promoted_at` | Until a newer version replaces it | catalog | catalog, when it records a newer version |
+
+## Object storage
+
+One bucket (`continuo` by default) holds every object. Every component, and continuo's own containers in Job pods, read and write it with one shared key. Any signed-in UI user, viewer or operator, can read any object in it by its key: the UI's log routes (`GET /api/logs?key=` and `GET /api/attempts/<id>/logs?key=`) read whatever key they are given with that shared key. A Helm install sets no expiry rule on the bucket; a docker-compose install expires `logs/` and `candidate-sql/` after 30 days.
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenants/<tenant>/topologies/<release>/topology.json.gz` | A release's topology: every node's name, project, type, source file, schedule, image, code hash, upstreams and Secret name | A promoted release's: for good. Any other: until release-controller prunes the release check (`RELEASE_RETENTION_DAYS`, default 90) | topology-controller writes it; release-controller, run-controller and catalog read it; tools outside continuo read the live one (`docs/read-contract.md`); the UI's log routes | release-controller's retention prune, for a release that was not promoted |
+| `tenants/<tenant>/topologies/<release>/contracts.json.gz` | A release's contract bundle: every node's data contract (columns, descriptions, owning team) and the image packages of each Python project | As above | topology-controller writes it; catalog and agent-remediation read it; the UI's log routes | As above |
+| `code-bundles/<release>/bundle.json` | A release's code: every node's source, compiled SQL, config and shared code. Not cleaned | Until release-controller prunes the release check (`RELEASE_RETENTION_DAYS`, default 90; never while it is live or a production pointer names it) | topology-controller writes it; catalog and agent-remediation read it (agent-remediation sends parts to the model provider); tools outside continuo read the live one; the UI's log routes | release-controller's retention prune |
+| `candidate-sql/<release>/candidate_<node>.sql` | The compiled SQL of each node a release check validates, or a Python node's validation spec (`.json`) | Until release-controller prunes the release check (`RELEASE_RETENTION_DAYS`, default 90; never while it is live or a production pointer names it). A docker-compose install also expires it 30 days after it was written, live or not | topology-controller writes it; validation Jobs and agent-remediation read it; the UI's log routes | release-controller's retention prune; on docker-compose also the bucket's expiry rule |
+| `<project>/<release>/manifest.json` | A dbt project's manifest for one release, and beside it `compile-extras.json` (seed hashes and headers) and `partial_parse.candidate.msgpack` (dbt's parse cache). The manifest holds every model's code, SQL, descriptions and owners | For good | The project's CI or the compile Job writes it; topology-controller and validation Jobs read it; the UI's log routes | No delete path today |
+| `<project>/<release>/odcs-bundle.json` | A Python project's contract bundle for one release, or a fix's packed contract under `<project>/<check>/` | For good | The project's CI or agent-remediation writes it; topology-controller and agent-remediation read it; the UI's log routes | No delete path today |
+| `<project>/<release>/ontology.yaml` | The company ontology for one release | For good | The ontology project's CI writes it; topology-controller reads it; the UI's log routes | No delete path today |
+| `<project>/<check>/source-overlay.tar.gz` | A fix's edited files, laid over the project by its release check | For good | agent-remediation writes it; the compile and seed-build Jobs read it; the UI's log routes | No delete path today |
+| `<project>/parse-cache/<image tag>/partial_parse.msgpack` | dbt's parse cache for one image: the parsed project, with its code | For good | The compile Job writes it; run pods read it; the UI's log routes | No delete path today |
+| `logs/task-executions/<project>/<schema>/<table>/<deployment>.log` | The full log of an attempt or of a release check's leg (a compile leg's under `logs/task-executions/<project>/compile/`). It can hold SQL, error text and rows of the tenant's data. Not cleaned | For good on a Helm install. A docker-compose install expires it 30 days after it was written | execution-controller writes it; the UI shows it from the run and release pages; agent-remediation reads it and sends lines to the model provider | No delete path today on a Helm install; on docker-compose the bucket's expiry rule |
+| `run-results/task-executions/<project>/<schema>/<table>/<deployment>.json` | The result block an attempt's pod printed: its outcome, failure reason and message | For good | execution-controller writes it; the UI and agent-remediation read it | No delete path today |
+| `proposed-fix/<release>/<node>/round-<r>/try-<t>.sql` | A fix's proposed content and diffs (`.diff`, `.source.sql`, `.source.diff`, and `try-<t>/edit-<i>.content` and `.diff` for each edited file) | For good | agent-remediation writes it; the UI reads it to show the fix and to open its pull request | No delete path today |
+| `tenants/<tenant>/backups/catalog/<UTC time>.jsonl.gz` | A backup of the tenant's whole graph: every node and relationship listed under Neo4j, code, error excerpts, contracts and user ids included | The newest `catalog.backup.keep` (default 7) | catalog writes it; `catalog-backup list` and `catalog-backup restore` read it; the UI's log routes | catalog deletes the older backups after each new one |
+| `tenants/<tenant>/contracts/live/<unique_id>.odcs.yaml` | The published data contract of each live node, and the folder's `_index.json` | While the node is live | catalog writes it; tools outside continuo read it; the UI's log routes | catalog deletes a file when its node is no longer published; `_index.json` has no delete path today |
+| `chat-archive/<user id>/<thread>.json` | A copy of a whole chat thread, written just before agent-chat deletes it. Only when `RETENTION_ARCHIVE_S3` is on (off by default) | For good | agent-chat writes it; the UI's log routes | No delete path today |
+| `static-files/<path>` | Files a team puts in the bucket for its Python CSV nodes to read | As long as the team keeps them | The team writes them; Python CSV nodes' pods read them; the UI's log routes | The team deletes them |
+
+## Redis streams
+
+Each stream entry is one event between components. The entries are removed by dead-letter-controller's trim, every 5 minutes: an entry goes at the first trim after every consumer group has finished it. An entry a group still needs after `STREAM_RETENTION` (72 hours) is copied to the dead letters first, then removed, and a stream no group reads keeps its entries 72 hours. No path deletes a tenant's entries. Each stream is read by the components of its consumer groups and by dead-letter-controller, which reads every stream to trim it. On a Helm install Redis writes every entry to its append-only file on its volume, which keeps removed entries until Redis rewrites the file.
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `task.dispatch:v1` | An attempt to run: the run, task, schedule, node, image and Secret name | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `task.status.updated:v1` | What happened to an attempt: its status, times, exit code, failure, error message (not cleaned) and log address | The trim rule above | run-controller | dead-letter-controller's trim |
+| `run.cancelled:v1` | A run's cancel: the canceller's user id, the reason and the attempts to stop | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `outbox.dead_letter:v1` | An event a component could not publish: a full copy of it and the error | The trim rule above | dead-letter-controller | dead-letter-controller's trim |
+| `consumer.dead_letter:v1` | A message a component could not process: a full copy of it and the error | The trim rule above | dead-letter-controller | dead-letter-controller's trim |
+| `release.requested:v1` | A release to parse: its id, the address of each project's manifest and its image tag | The trim rule above | topology-controller | dead-letter-controller's trim |
+| `release.parsed:v1` | A parse's result: the topology and contract bundle addresses, or the failed nodes and their errors | The trim rule above | release-controller | dead-letter-controller's trim |
+| `validation.requested:v1` | The nodes a release check validates, with their candidate SQL addresses | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `validation.result:v1` | Each validated node's result: its error text and log addresses | The trim rule above | release-controller, execution-controller | dead-letter-controller's trim |
+| `seed.build.requested:v1` | The seeds a release check builds | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `seed.build.completed:v1` | The seed build's result, with each seed's errors and dependents check findings | The trim rule above | release-controller | dead-letter-controller's trim |
+| `compile.requested:v1` | A project to compile for a release check: its image, candidate schema and a fix's overlay address | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `compile.completed:v1` | The compile's result, with its errors and log address | The trim rule above | release-controller | dead-letter-controller's trim |
+| `release.promoted:v1` | A promotion: the release, its artifact and bundle addresses, the changed nodes, the repository and commit | The trim rule above | catalog, execution-controller, run-controller | dead-letter-controller's trim |
+| `release.rejected:v1` | A rejection: its reason, error detail, and each failing node's log addresses, repository and commit | The trim rule above | remediation, execution-controller | dead-letter-controller's trim |
+| `release_check.finished:v1` | That a release check ended, and its candidate schema | The trim rule above | execution-controller | dead-letter-controller's trim |
+| `round.requested:v1` | A new round of fixing: the stored rejection, as above | The trim rule above | remediation | dead-letter-controller's trim |
+| `heal.triggered:v1` | The failing nodes to fix: each one's error line (cleaned), log and artifact addresses, file path, project, changed ancestors, repository and commit | The trim rule above | agent-remediation, catalog | dead-letter-controller's trim |
+| `fix.proposed:v1` | A proposed fix: its rationale, model and content addresses | 72 hours: no group reads it | dead-letter-controller only | dead-letter-controller's trim |
+| `remediation.handed_over:v1` | Nodes handed to a person: each node's code, message and owner | 72 hours: no group reads it | dead-letter-controller only | dead-letter-controller's trim |
+| `fix.pr_opened:v1` | A fix's pull request was opened: its address, project and the opener's user id | The trim rule above | catalog | dead-letter-controller's trim |
+| `fix.pr_closed:v1` | A fix's pull request was closed: its outcome and the diff of each edit | The trim rule above | catalog | dead-letter-controller's trim |
+
+## Redis keys
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `continuo:uisession:<session id>` | A signed-in person's session: their user id, email address, name and role | Until 8 hours idle or 24 hours old (`AUTH_SESSION_IDLE_TTL`, `AUTH_SESSION_MAX_TTL`) | The UI | Redis expires it; signing out deletes it |
+| `continuo:llmcache:<key>` | The model's answer to one remediation request: the proposed content, the file it edits and its rationale | `LLM_CACHE_TTL` (default 1 hour) | agent-remediation | Redis expires it |
+| `continuo:agent-chat:ratelimit:<user id>` | The times of a person's recent chat messages, to limit how many they send | 1 minute | agent-chat | Redis expires it |
+
+## Outside continuo's stores
+
+continuo also hands a tenant's data to places it does not keep:
+
+- **Kubernetes.** A finished Job and its pods, with their logs, stay in the cluster for `execution.jobTTLMinutes` (30 minutes) after they finish.
+- **Log lines.** The UI prints one audit line per sign-in, sign-out, change and refused action to its standard output, with the person's user id and email address. Every component prints log lines that name runs, nodes and releases. The install's log collection keeps them as long as it is set to.
+- **The model provider.** agent-chat sends each chat thread, and agent-remediation sends each prompt (code, contracts, error lines and log lines, cleaned with numbered markers), to the install's LLM provider.
+- **GitHub.** Create PR writes a fix's edited files to a branch of the tenant's repository and asks each node's owner to review.

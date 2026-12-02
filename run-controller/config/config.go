@@ -50,8 +50,8 @@ type Config struct {
 	// RetentionDays, message_processing dedup rows, in any state, older than
 	// the longer of RetentionDays and the 30-day replay horizon, and promoted
 	// topology releases loaded more than RetentionDays ago that are neither the
-	// live release nor named by a pending or running run. Both knobs have safe
-	// defaults so no configuration is required.
+	// live release nor named by any run. Both knobs have safe defaults so no
+	// configuration is required.
 	RetentionDays             int
 	RetentionSweepIntervalMin int
 
