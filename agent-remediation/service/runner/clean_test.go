@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -261,4 +263,42 @@ func TestShownIn_MatchesAWholeToken(t *testing.T) {
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, shownIn(tc.text, tc.value), "%q in %q", tc.value, tc.text)
 	}
+}
+
+// rowLines is n rows of one table, one per line.
+func rowLines(n int, prefix string) string {
+	rows := make([]string, n)
+	for i := range rows {
+		rows[i] = fmt.Sprintf("| %s%d | anna | DE |", prefix, i)
+	}
+	return strings.Join(rows, "\n")
+}
+
+func TestCutSentLogs_CutsAnEarlierDraftsFindingSentWhole(t *testing.T) {
+	message := "the compile printed\n" + rowLines(30, "f")
+	red := redaction{
+		evidence: remediation.NewEvidence().With(remediation.KeyFailure, remediation.Failure{}),
+		earlier:  []remediation.Finding{{Code: "compiles", Message: message}},
+	}
+	req := prompt.ProposeRequest{User: "## What the checks found\n- compiles: " + message + "\n"}
+
+	got := red.cutSentLogs(req, NewRegistry(Collaborators{}).EvidenceClass)
+
+	assert.Equal(t, "## What the checks found\n- compiles: "+remediation.ModelLog(message)+"\n", got.User)
+}
+
+func TestCutSentLogs_CutsATextThatHoldsAnotherBeforeTheOther(t *testing.T) {
+	log := "LOG-START\n" + rowLines(30, "i") + "\nLOG-END"
+	message := "the compile printed\n" + log + "\nand then\n" + rowLines(30, "o")
+	red := redaction{
+		evidence: remediation.NewEvidence().
+			With(remediation.KeyDBTLog, remediation.Text(log)).
+			With(remediation.KeyFailure, remediation.Failure{}),
+		earlier: []remediation.Finding{{Code: "compiles", Message: message}},
+	}
+	req := prompt.ProposeRequest{User: "dbt error:\n```\n" + log + "\n```\n\n- compiles: " + message + "\n"}
+
+	got := red.cutSentLogs(req, NewRegistry(Collaborators{}).EvidenceClass)
+
+	assert.Equal(t, "dbt error:\n```\n"+remediation.ModelLog(log)+"\n```\n\n- compiles: "+remediation.ModelLog(message)+"\n", got.User)
 }

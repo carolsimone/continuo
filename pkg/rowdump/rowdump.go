@@ -99,10 +99,15 @@ var columnGap = regexp.MustCompile(` {2,}`)
 // UndefinedColumnException.
 var errorLine = regexp.MustCompile(`(?i:\b(?:errors?|exceptions?|traceback|fatal|failures?)\b)|\bFAIL\b|[A-Za-z0-9](?:Error|Exception)\b`)
 
-// shapeOf returns the shape of line. An error line has no shape, so it is never
-// part of a run, even when it looks like a row.
+// tracebackFrame matches a frame of a Python traceback, such as
+// `  File "/app/orders.py", line 12, in load`, whose two commas would
+// otherwise read as a row, after any prefix a logger puts before it.
+var tracebackFrame = regexp.MustCompile(`\bFile ".*", line [0-9]+, in `)
+
+// shapeOf returns the shape of line. An error line and a traceback frame have
+// no shape, so they are never part of a run, even when they look like a row.
 func shapeOf(line string) shape {
-	if errorLine.MatchString(line) {
+	if errorLine.MatchString(line) || tracebackFrame.MatchString(line) {
 		return shape{}
 	}
 	for _, sep := range separators {

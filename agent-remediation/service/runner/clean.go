@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/flow"
+	"github.com/carolsimone/continuo/agent-remediation/domain/prompt"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
 	"github.com/carolsimone/continuo/agent-remediation/service/runner/step"
 	"github.com/carolsimone/continuo/pkg/sanitize"
@@ -37,6 +38,9 @@ type redaction struct {
 	// findings are the cleaned findings of the draft before the cluster's,
 	// which a revision shows the model.
 	findings []remediation.Finding
+	// earlier are the cleaned findings of every draft before the cluster's,
+	// which the requests of those drafts may quote.
+	earlier []remediation.Finding
 }
 
 // redactionFor builds the redaction of the cluster's draft from ev, the raw
@@ -56,6 +60,7 @@ func (r *Runner) redactionFor(run tryRun, c remediation.Cluster, ev remediation.
 			return red, fmt.Errorf("draft %d's pre-flight pass has no done row", draft)
 		}
 		red.findings = cleanValue(pass.Findings, red.redactor.Clean)
+		red.earlier = append(red.earlier, red.findings...)
 	}
 	return red, nil
 }
@@ -65,18 +70,56 @@ func (r *Runner) redactionFor(run tryRun, c remediation.Cluster, ev remediation.
 // the class of each key, and every finding cut as a log the model may see
 // (remediation.ModelLog). The cut comes after the Redactor, so a key or a
 // token the cut splits is a placeholder by then, and every placeholder has the
-// number the Redactor gives the whole text, whatever the cut leaves out. The
-// previous draft's request and answer stay as the journal holds them: the
-// request is the one sent, cleaned and with its logs cut as the runner that
-// sent it cut them, and the answer holds the model's placeholders, so cleaning
-// either again would number its placeholders as text of their own.
+// number the Redactor gives the whole text, whatever the cut leaves out.
+//
+// The previous draft's request is not cleaned again, since cleaning it would
+// number its placeholders as text of their own, and neither is the answer,
+// which holds the model's placeholders. A request sent before the runner cut
+// logs holds a log whole, as the Redactor cleaned it then, which is the text
+// it cleans now; so every cleaned text the cut changes is replaced in the
+// request by its cut (cutSentLogs). A request sent with its logs cut holds no
+// such text and stays as it was sent.
 func (red redaction) prompt(in step.PromptInput, classOf func(remediation.EvidenceKey) (flow.DataClass, bool)) step.PromptInput {
 	in.Evidence = modelLogs(red.evidence, classOf)
 	in.Failure, _ = remediation.Get[remediation.Failure](in.Evidence, remediation.KeyFailure)
 	if in.Revision > 0 {
 		in.Findings = cleanValue(red.findings, remediation.ModelLog)
 	}
+	if in.PreviousRequest != nil {
+		req := red.cutSentLogs(*in.PreviousRequest, classOf)
+		in.PreviousRequest = &req
+	}
 	return in
+}
+
+// cutSentLogs returns req with every cleaned text of evidence of the data
+// class logs, and of every earlier draft's findings, that the cut changes
+// replaced by its cut (remediation.ModelLog) wherever req's user text holds
+// it whole. The longest text is replaced first, so a text that holds another
+// is still whole when its turn comes.
+func (red redaction) cutSentLogs(req prompt.ProposeRequest, classOf func(remediation.EvidenceKey) (flow.DataClass, bool)) prompt.ProposeRequest {
+	var texts []string
+	collect := func(text string) string {
+		texts = append(texts, text)
+		return text
+	}
+	for _, k := range red.evidence.Keys() {
+		if class, ok := classOf(k); ok && class == flow.ClassLogs {
+			v, _ := remediation.Get[any](red.evidence, k)
+			cleanValue(v, collect)
+		}
+	}
+	cleanValue(red.earlier, collect)
+	slices.SortStableFunc(texts, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	for _, text := range texts {
+		if text == "" || !strings.Contains(req.User, text) {
+			continue
+		}
+		if cut := remediation.ModelLog(text); cut != text {
+			req.User = strings.ReplaceAll(req.User, text, cut)
+		}
+	}
+	return req
 }
 
 // cleanEvidence returns a copy of e in which every text is cleaned by r: every

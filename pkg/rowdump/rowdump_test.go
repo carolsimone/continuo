@@ -105,3 +105,15 @@ func TestCut_EndsTheCountLineTheWayTheRowsEnd(t *testing.T) {
 	want += "\r\nDone. PASS=0 ERROR=1"
 	assert.Equal(t, want, rowdump.Cut(crlf), "a run that a line follows")
 }
+
+func TestCut_KeepsEveryFrameOfAPythonTraceback(t *testing.T) {
+	for _, prefix := range []string{"", "10:31:02  "} {
+		lines := []string{prefix + "Traceback (most recent call last):"}
+		for i := range 40 {
+			lines = append(lines, fmt.Sprintf(`%s  File "/app/nodes/orders/step_%02d.py", line %d, in step_%02d`, prefix, i, 10+i, i))
+		}
+		lines = append(lines, prefix+"ValueError: could not convert string to float: 'N/A'")
+		log := strings.Join(lines, "\n")
+		assert.Equal(t, log, rowdump.Cut(log), "a traceback's frames are no rows, with prefix %q", prefix)
+	}
+}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/prompt"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
+	"github.com/carolsimone/continuo/agent-remediation/serialization"
 	"github.com/carolsimone/continuo/agent-remediation/service/ports"
 	"github.com/carolsimone/continuo/agent-remediation/service/runner/step"
 )
@@ -141,4 +142,80 @@ func TestRunner_APrivateKeyTheCapCutsInTwoNeverReachesTheModel(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refuseFirstDraft stands in for confidence_not_low: it refuses draft 1 and
+// passes every later draft.
+type refuseFirstDraft struct {
+	orig  step.Check
+	draft *int
+}
+
+func (c refuseFirstDraft) Meta() step.Meta { return c.orig.Meta() }
+
+func (c refuseFirstDraft) Check(context.Context, step.CheckInput) (step.CheckOutput, error) {
+	*c.draft++
+	res := remediation.CheckResult{Check: "confidence_not_low"}
+	if *c.draft == 1 {
+		res.Findings = []remediation.Finding{{Code: "low_confidence", Message: "the answer is not sure"}}
+	}
+	return step.CheckOutput{Result: res}, nil
+}
+
+// TestRunner_ARevisionOfARequestSentWithItsLogsWholeShowsThemCut covers a try
+// whose draft 1 was sent before the runner cut logs: its prompt row holds the
+// log whole, and the revision built on that request shows it cut.
+func TestRunner_ARevisionOfARequestSentWithItsLogsWholeShowsThemCut(t *testing.T) {
+	const uri = "s3://logs/svc-a/orders.log"
+	rows := make([]string, 10000)
+	for i := range rows {
+		rows[i] = fmt.Sprintf("| %d | anna | DE |", 1000+i)
+	}
+	log := strings.Join(append(append([]string{"LOG-START dbt=1.9.0"}, rows...), "LOG-END Done. PASS=0 ERROR=1"), "\n")
+	h := newHarness(t, withDrafts(2))
+	h.evidence.objects[uri] = log
+	draft := 0
+	orig, _, ok := h.registry().Lookup("confidence_not_low")
+	require.True(t, ok)
+	h.replaceStep(refuseFirstDraft{orig: orig.(step.Check), draft: &draft})
+	armed := false
+	h.afterCommit = func() {
+		if armed {
+			return
+		}
+		if row, ok := h.draftRows(h.store.Remediations()[0].ID, 1, "dbt-compile")[1]; ok && row.Status == remediation.StepDone {
+			armed = true
+			h.store.FailNextCommit()
+		}
+	}
+	node := compileNode("svc-a")
+	node.DBTLogURI = uri
+	id := h.accept(trigger("compile", node))
+	require.Error(t, h.runner.Drive(ctx, id), "draft 1's pre-flight commit fails")
+	h.afterCommit = nil
+	draft = 0
+
+	row := h.draftRows(id, 1, "dbt-compile")[1]
+	rec, err := serialization.DecodeRecord[serialization.PromptRecord](row.Output)
+	require.NoError(t, err)
+	sent := rec.LastRequest.Request()
+	require.Contains(t, sent.User, remediation.ModelLog(log))
+	sent.User = strings.Replace(sent.User, remediation.ModelLog(log), log, 1)
+	whole := serialization.RequestOf(sent)
+	rec.LastRequest = &whole
+	row.Output, err = serialization.EncodeRecord(rec)
+	require.NoError(t, err)
+	h.saveStep(row)
+	h.reclaim(id)
+
+	require.NoError(t, h.runnerOver(h.files).Drive(ctx, id))
+
+	reqs := h.llm.all()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, 5, len(tableRow.FindAllString(reqs[1].User, -1)), "the revision shows 5 rows of the dump")
+	assert.Contains(t, reqs[1].User, "\n… 9,995 more rows like these were cut\n", "the revision counts the rows cut")
+	assert.Contains(t, reqs[1].User, "## What the checks found\n- low_confidence: the answer is not sure", "the revision still carries the findings")
+	stored, err := serialization.DecodeRecord[serialization.PromptRecord](h.draftRows(id, 1, "dbt-compile")[1].Output)
+	require.NoError(t, err)
+	assert.Contains(t, stored.LastRequest.Request().User, log, "the journal keeps draft 1's request as it was sent")
 }
