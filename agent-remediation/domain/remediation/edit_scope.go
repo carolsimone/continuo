@@ -24,7 +24,8 @@ const (
 // outOfScopeDirs are the folders, in lower case, every file of which is
 // outside the edit scope at any depth: the CI settings of GitHub, GitLab,
 // Gitea, Forgejo, Woodpecker, CircleCI, Buildkite, Azure Pipelines, Tekton,
-// Semaphore and TeamCity, and .continuo, whose delete-paths member the release check's
+// Semaphore and TeamCity, .devcontainer, whose settings build an image and run
+// its commands, and .continuo, whose delete-paths member the release check's
 // source overlay reserves. A file of a folder's name is outside too: a file
 // .continuo would collide with the overlay's .continuo/delete-paths member.
 var outOfScopeDirs = map[string]string{
@@ -40,6 +41,7 @@ var outOfScopeDirs = map[string]string{
 	".tekton":          scopeCI,
 	".semaphore":       scopeCI,
 	".teamcity":        scopeCI,
+	".devcontainer":    scopeImage,
 }
 
 // outOfScopeNames are the file names, in lower case, outside the edit scope in
@@ -68,10 +70,13 @@ var outOfScopeNames = map[string]string{
 	".cirrus.yml":             scopeCI,
 	".cirrus.star":            scopeCI,
 
-	"dockerfile":      scopeImage,
-	"containerfile":   scopeImage,
-	".dockerignore":   scopeImage,
-	"docker-bake.hcl": scopeImage,
+	"dockerfile":         scopeImage,
+	"containerfile":      scopeImage,
+	".dockerignore":      scopeImage,
+	".containerignore":   scopeImage,
+	"docker-bake.hcl":    scopeImage,
+	".devcontainer.json": scopeImage,
+	".gitpod.yml":        scopeImage,
 	// A compose file's build section builds an image.
 	"docker-compose.yml":  scopeImage,
 	"docker-compose.yaml": scopeImage,
@@ -108,6 +113,10 @@ var outOfScopeNames = map[string]string{
 	// tox installs the dependencies its file lists and runs its commands, in CI
 	// and on every developer's machine.
 	"tox.ini": scopeDependency,
+	// nox does what tox does, from a Python file.
+	"noxfile.py": scopeDependency,
+	".condarc":   scopeDependency,
+	".npmrc":     scopeDependency,
 	// A conda environment is read wherever an image's Dockerfile points, so it
 	// is outside the scope in every folder, dbt's resource folders included.
 	"environment.yml":  scopeDependency,
@@ -160,6 +169,16 @@ var outOfScopePatterns = []struct{ prefix, suffix, kind string }{
 	{"dockerfile.", "", scopeImage},
 	{"", ".dockerfile", scopeImage},
 	{"containerfile.", "", scopeImage},
+	// A compose file's build section builds an image, and docker compose reads
+	// docker-compose.override.yml beside docker-compose.yml on its own.
+	{"docker-compose.", ".yml", scopeImage},
+	{"docker-compose.", ".yaml", scopeImage},
+	{"docker-compose-", ".yml", scopeImage},
+	{"docker-compose-", ".yaml", scopeImage},
+	{"docker-compose_", ".yml", scopeImage},
+	{"docker-compose_", ".yaml", scopeImage},
+	{"compose.", ".yml", scopeImage},
+	{"compose.", ".yaml", scopeImage},
 	{"requirements", ".txt", scopeDependency},
 	{"requirements", ".in", scopeDependency},
 	{"requirements", ".lock", scopeDependency},

@@ -3,7 +3,6 @@ package runner
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -320,7 +319,7 @@ func (r *Runner) runPreflight(ctx context.Context, run tryRun, c remediation.Clu
 	if err != nil {
 		return r.recordFailure(ctx, pass, err)
 	}
-	scope := remediation.NewEditScope(slices.Collect(maps.Values(r.d.Collab.ProjectRepoPaths)))
+	scope := r.editScope()
 	draft, placeholders := restoreDraft(draft, red.redactor, codeTexts(ev, r.d.Registry.EvidenceClass), scope)
 	draft = draft.KeepingFileConventions()
 	ev = ev.With(remediation.KeyDraft, draft)

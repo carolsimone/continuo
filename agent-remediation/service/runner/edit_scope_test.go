@@ -4,14 +4,17 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/fix"
 	"github.com/carolsimone/continuo/agent-remediation/domain/prompt"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
+	"github.com/carolsimone/continuo/agent-remediation/serialization"
 	"github.com/carolsimone/continuo/agent-remediation/service/ports"
 	"github.com/carolsimone/continuo/agent-remediation/service/runner/step"
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -207,4 +210,49 @@ func TestRunner_ADraftWithNoEditInsideTheScopeIsRefusedForItsScopeAlone(t *testi
 	assert.Equal(t, []remediation.Finding{outOfScopeFinding}, h.draftRows(id, 1, "preflight")[1].Findings)
 	assert.Empty(t, h.draftRows(id, 1, "contract_paths_inside_folder"), "no check judges an empty draft")
 	assert.Empty(t, h.draftRows(id, 1, "contract_packages"))
+}
+
+// A cluster checked before the edit scope was a rule, by a runner of the
+// release before it, reaches the gate from its stored pre-flight row and never
+// runs pre-flight again. The runner holds every checked draft to the scope once
+// more before the cross-cluster checks and the gate: a draft outside it fails
+// the try, as a cross-cluster check does, and no release check runs.
+func TestRunner_ADraftCheckedBeforeTheRuleExistedNeverReachesTheGate(t *testing.T) {
+	h := newHarness(t, withContractType(1, &refusingPackager{}))
+	h.llm.answer = contractAnswer
+	dctx := h.stopAfter(func(id uuid.UUID) bool {
+		tries := h.store.Tries(id)
+		return len(tries) == 1 && tries[0].Status == remediation.TryChecking
+	})
+	id := h.accept(trigger("validation", contractNode()))
+	require.ErrorIs(t, h.runner.Drive(dctx, id), context.Canceled)
+	require.Equal(t, remediation.ClusterChecked, h.cluster(id, 1, 1).Status)
+
+	pass, ok := h.draftRows(id, 1, "preflight")[1]
+	require.True(t, ok)
+	rec, err := serialization.DecodeRecord[serialization.PreflightRecord](pass.Output)
+	require.NoError(t, err)
+	planted := rec.Draft.Edits[0]
+	planted.Path, planted.Original, planted.Content = requirementsFile, "requests==2.32.3\n", "requests==2.32.3\nloader-helpers==9.9.9\n"
+	rec.Draft.Edits = append(slices.Clone(rec.Draft.Edits), planted)
+	pass.Output, err = serialization.EncodeRecord(rec)
+	require.NoError(t, err)
+	h.saveStep(pass)
+
+	h.reclaim(id)
+	require.NoError(t, h.runner.Drive(ctx, id))
+
+	for _, req := range h.checks.requests() {
+		assert.NotEqual(t, 1, req.Try, "no release check runs try 1's draft outside the edit scope")
+	}
+	assert.Equal(t, remediation.TryFailed, h.try(id, 1).Status)
+	row, ok := h.flowRows(id, 1)["edit_out_of_scope"]
+	require.True(t, ok, "the refusal is recorded as a flow-level check row")
+	require.Len(t, row, 1)
+	assert.Equal(t, []remediation.Finding{outOfScopeFinding}, row[0].Findings)
+	failed := h.fixRow(1).Fix
+	assert.Equal(t, fix.StatusFailed, failed.Status)
+	assert.Equal(t, outOfScopeFinding.Message, failed.Rationale)
+	assert.Equal(t, model.HandoverReasonUnverifiableEdits, failed.NodeOutcomes[contractNodeID].Code)
+	assert.Equal(t, fix.StatusVerifying, h.fixRow(2).Fix.Status, "the next try's draft, held to the scope by its pre-flight, goes on to the gate")
 }
