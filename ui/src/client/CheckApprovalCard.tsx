@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FixDTO } from './types';
+import { CheckApprovalDTO, FixDTO } from './types';
 import DiffView from './DiffView';
 import { answerCheckApproval } from './remediation-api';
 import { fixNodeIds, fixStatusForNode } from './release-helpers';
@@ -7,9 +7,9 @@ import { useCurrentUser } from './auth/AuthContext';
 
 // answeredText says what a person chose for a fix whose answer agent-remediation
 // has not acted on yet, so the card does not offer the buttons again.
-function answeredText(fix: FixDTO): string {
-  const who = fix.check_approval?.answered_by?.trim() || 'A person';
-  return fix.check_approval?.answer === 'CHECK_APPROVAL_ANSWER_REJECT'
+function answeredText(approval: CheckApprovalDTO): string {
+  const who = approval.answered_by?.trim() || 'A person';
+  return approval.answer === 'CHECK_APPROVAL_ANSWER_REJECT'
     ? `${who} chose Reject. The nodes go to their owners in a moment.`
     : `${who} chose Run the check. The release check starts in a moment.`;
 }
@@ -20,23 +20,31 @@ function answeredText(fix: FixDTO): string {
 // outcome awaits the answer, not the nodes the try already handed over), each
 // edit's diff, the rationale, and two buttons. Run the check lets the release check run the
 // drafts; Reject ends the remediation and hands the nodes over. Only an
-// operator answers; a viewer sees the draft without the buttons. onAnswered
-// runs once agent-remediation recorded the answer, so the page reads the
-// fixes again.
-export default function CheckApprovalCard({ fix, onAnswered }: { fix: FixDTO; onAnswered: () => void }) {
+// operator answers; a viewer sees the draft without the buttons. readFixesAgain
+// runs once agent-remediation answered, so the page reads the fixes again: after
+// a recorded answer to follow what agent-remediation does with it, and after a
+// refusal because the fix moved on, for example when another person answered
+// it first.
+export default function CheckApprovalCard({ fix, readFixesAgain }: { fix: FixDTO; readFixesAgain: () => void }) {
   const isOperator = useCurrentUser()?.role === 'operator';
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // recorded is the answer agent-remediation returned for this card's request,
+  // shown until the page reads the fixes again, so the buttons do not come
+  // back in between and invite a second answer.
+  const [recorded, setRecorded] = useState<CheckApprovalDTO | null>(null);
+  const approval = fix.check_approval ?? recorded;
 
   const answer = async (choice: 'run' | 'reject') => {
     setSending(true);
     setError(null);
     try {
-      await answerCheckApproval(fix.id, choice);
-      onAnswered();
+      const answered = await answerCheckApproval(fix.id, choice);
+      setRecorded(answered?.check_approval ?? null);
     } catch (e: any) {
       setError(e.message);
     } finally {
+      readFixesAgain();
       setSending(false);
     }
   };
@@ -62,9 +70,9 @@ export default function CheckApprovalCard({ fix, onAnswered }: { fix: FixDTO; on
           </div>
         ))}
         <pre className="detail-card__rationale">{fix.rationale}</pre>
-        {fix.check_approval ? (
+        {approval ? (
           <div className="info-strip info-strip--neutral detail-card__row">
-            <span className="info-strip__icon">ⓘ</span>{answeredText(fix)}
+            <span className="info-strip__icon">ⓘ</span>{answeredText(approval)}
           </div>
         ) : isOperator ? (
           <div className="check-approval__actions">

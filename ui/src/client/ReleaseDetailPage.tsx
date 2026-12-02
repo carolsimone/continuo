@@ -662,7 +662,7 @@ export default function ReleaseDetailPage() {
         {rel.status === 'promoted' && <ReleaseRunsPanel releaseId={rel.release_id} />}
 
         {fixes.filter(p => p.status === 'awaiting_approval').map(p => (
-          <CheckApprovalCard key={p.id} fix={p} onAnswered={restartFixPolling} />
+          <CheckApprovalCard key={p.id} fix={p} readFixesAgain={restartFixPolling} />
         ))}
 
         <NodeResultsTable

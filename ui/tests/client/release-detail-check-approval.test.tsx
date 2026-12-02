@@ -145,6 +145,40 @@ describe('ReleaseDetailPage — check approval', () => {
       .toContain('the check approval of this fix was answered already: bob chose reject'));
   });
 
+  it('hides the buttons once the answer is recorded, before the fixes are read again', async () => {
+    const fixes = { current: [awaitingFix()] };
+    vi.stubGlobal('fetch', mockFetch(fixes, [], () => ({
+      status: 200,
+      body: awaitingFix({ check_approval: { answer: 'CHECK_APPROVAL_ANSWER_RUN_CHECK', answered_by: 'alice', answered_at: '2026-12-02T10:05:00Z' } }),
+    })));
+    renderAs('operator');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run the check' })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run the check' }));
+
+    await waitFor(() => expect(screen.getByText('alice chose Run the check. The release check starts in a moment.')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Run the check' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+  });
+
+  it('reads the fixes again after a refused answer, so a page another person answered catches up', async () => {
+    const fixes = { current: [awaitingFix()] };
+    const calls: Call[] = [];
+    vi.stubGlobal('fetch', mockFetch(fixes, calls, () => {
+      fixes.current = [awaitingFix({
+        check_approval: { answer: 'CHECK_APPROVAL_ANSWER_REJECT', answered_by: 'bob', answered_at: '2026-12-02T10:05:00Z' },
+      })];
+      return { status: 409, body: { error: 'the check approval of this fix was answered already: bob chose reject' } };
+    }));
+    renderAs('operator');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run the check' })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Run the check' }));
+
+    await waitFor(() => expect(screen.getByText('bob chose Reject. The nodes go to their owners in a moment.')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Run the check' })).toBeNull();
+  });
+
   it('offers no buttons to a viewer', async () => {
     vi.stubGlobal('fetch', mockFetch({ current: [awaitingFix()] }, [], () => ({ status: 200, body: {} })));
     renderAs('viewer');

@@ -640,9 +640,10 @@ func (r *Runner) failTryOnFindings(ctx context.Context, u uow.UnitOfWork, run tr
 // the drafts the refusing check judged, fail for reason with
 // unverifiable_edits; every other node keeps how its cluster ended
 // (nodeOutcomes), such as a cluster handed over before any draft. A try that
-// waited for check approval, whose drafts a person let run, keeps the drafts on
-// its row (draftedTry) beside the person's answer, so the row still shows what
-// was approved.
+// waited for check approval, whose drafts a person let run, keeps the drafts'
+// edits on its row (draftedTry) beside the person's answer, so the row still
+// shows what was approved; its rationale becomes the refusal reason, which
+// lastTry reads as why the try failed.
 func (r *Runner) recordRefusal(ctx context.Context, u uow.UnitOfWork, run tryRun, checked []checkedCluster, reason string) error {
 	outcomes := nodeOutcomes(run.snap.Clusters)
 	refused := fix.NodeOutcome{Status: fix.StatusFailed, Reason: reason, Code: pkg_model.HandoverReasonUnverifiableEdits}
