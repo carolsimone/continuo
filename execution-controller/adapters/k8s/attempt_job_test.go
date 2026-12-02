@@ -285,9 +285,9 @@ func TestBuildPodSpec_ASeedWithADependentsCheckRunsItLastBeforeDbt(t *testing.T)
 	assert.Equal(t, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, spec.Containers[0].Command)
 }
 
-// A runner older than continuo-python-runtime 0.17.0 exits 2 in report mode on
-// a bad input, and any runner can fail below its own code. A report must never
-// stop the load (N52), so it runs through a shell that exits 0.
+// A runner older than continuo-python-runtime 0.17.0 exits 2 in report mode when
+// it cannot run the check, and any runner can fail below its own code. A report
+// must never stop the load, so it runs through a shell that exits 0.
 func TestBuildPodSpec_AReportDependentsCheckCannotFailThePod(t *testing.T) {
 	last := lastInitContainer(t, seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding, Relation: "analytics.seed_fx_rates_eur"}) // Allowed and Acknowledged nil
 	assert.Equal(t, []string{"sh", "-c", "continuo-runtime validation-op; exit 0"}, last.Command)
