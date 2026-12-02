@@ -112,6 +112,13 @@ Rules:
 - Where the same set of allowed values is enumerated in two places, pin them to each other with a test (`test_supported_engines_match_the_chart` in `topology-controller/tests/test_config.py`), so the chart cannot start accepting a value the code cannot honour.
 - When you remove a hardcoded literal, sweep every site of that concept rather than only the one that was flagged, and separate the **read** sites from the **write/generate** sites. The generate site is usually the real defect: its output leaves the process as an artifact another system executes, so a wrong value there surfaces far from its cause. `topology-controller/tests/test_dialect_guard.py` is the forcing function for the SQL-dialect case; add the equivalent guard when you fix a new instance of this class.
 
+# What continuo stores about a tenant
+`docs/tenant-data.md` lists every field continuo keeps about a tenant, one row per field: what it is, where it is kept, how long, who can read it and how it is deleted. A field with no way to delete it says so.
+
+A pull request that stores a new field updates the list in the same pull request. A new field is a Postgres table or column, a graph label, property or relationship type, an object-storage prefix, a stream, a Redis key, or a field an event, a log or a request to the model provider starts to carry. A pull request that changes how long a field is kept, who can read it or how it is deleted updates its row too.
+
+The tests in `pkg/deploycheck/tenant_data_list_test.go` (run by `make guards`) fail when the list has no row for a table or column the migrations under `db/migration` leave, a label or relationship type of `catalog/service/graphbackup/graphschema/schema.go`, or a stream or plain key prefix of `pkg/streams/contract.yaml`, and when a row leaves one of its five cells empty. A graph property, an object-storage prefix and a field inside an event have no declaration for a test to read, so their rows rest on the pull request alone.
+
 # Architecture documentation
 The architecture pack under `docs/arch/` is part of the working agreement for this repository.
 Before completing any task that changes component behavior, interfaces, storage ownership, Redis flows, gRPC interactions, Kubernetes behavior, or S3 usage, the LLM must review and update the relevant files in `docs/arch/`.
