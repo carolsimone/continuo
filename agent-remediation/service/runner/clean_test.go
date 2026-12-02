@@ -107,7 +107,7 @@ func TestRestoreDraft_PutsBackTheValuesOfTheCodeAndRefusesTheRest(t *testing.T) 
 			Original: shown,
 			Content:  "select '[redacted:email:1]', '[redacted:secret:1]', '[redacted:email:7]'",
 		}},
-	}, r, []string{"select 'ops@acme.com'"})
+	}, r, []string{"select 'ops@acme.com'"}, remediation.EditScope{})
 
 	assert.Equal(t, "select 'ops@acme.com'", d.Edits[0].Original)
 	assert.Equal(t, "select 'ops@acme.com', '[redacted:secret:1]', '[redacted:email:7]'", d.Edits[0].Content,
@@ -124,7 +124,7 @@ func TestRestoreDraft_AValueInTheEditsOriginalIsRestored(t *testing.T) {
 	r := sanitize.NewRedactor()
 	original := r.Clean("select 'ops@acme.com'")
 
-	d, findings := restoreDraft(remediation.Draft{Edits: []remediation.Edit{{Path: "a.sql", Original: original, Content: original + ", 2"}}}, r, nil)
+	d, findings := restoreDraft(remediation.Draft{Edits: []remediation.Edit{{Path: "a.sql", Original: original, Content: original + ", 2"}}}, r, nil, remediation.EditScope{})
 
 	assert.Equal(t, "select 'ops@acme.com', 2", d.Edits[0].Content)
 	assert.Empty(t, findings)
@@ -201,7 +201,7 @@ func TestRestoreDraft_AValueIsShownOnlyAsAWholeToken(t *testing.T) {
 
 			d, findings := restoreDraft(remediation.Draft{
 				Edits: []remediation.Edit{{Path: "a.sql", Content: "select '[redacted:secret:1]'"}},
-			}, r, []string{tc.code})
+			}, r, []string{tc.code}, remediation.EditScope{})
 
 			assert.Equal(t, tc.want, d.Edits[0].Content)
 			assert.Equal(t, tc.refused, len(findings) == 1)
@@ -218,7 +218,7 @@ func TestRestoreDraft_AValueSeenInALogThatIsAlsoATokenOfTheCodeIsRestored(t *tes
 	d, findings := restoreDraft(remediation.Draft{
 		Rationale: "the log said [redacted:secret:1]",
 		Edits:     []remediation.Edit{{Path: "a.sql", Content: "select [redacted:secret:1]"}},
-	}, r, []string{"select 1"})
+	}, r, []string{"select 1"}, remediation.EditScope{})
 
 	assert.Equal(t, "select 1", d.Edits[0].Content)
 	assert.Equal(t, "the log said 1", d.Rationale)
@@ -233,7 +233,7 @@ func TestRestoreDraft_APathGetsBackOnlyValuesOfTheCode(t *testing.T) {
 	d, findings := restoreDraft(remediation.Draft{Edits: []remediation.Edit{
 		{Path: "contracts/[redacted:secret:1].odcs.yaml", Content: "x: 1"},
 		{Path: "contracts/[redacted:email:1].odcs.yaml", Content: "y: 2"},
-	}}, r, []string{"owner: ops@acme.com"})
+	}}, r, []string{"owner: ops@acme.com"}, remediation.EditScope{})
 	require.Equal(t, "owner: [redacted:email:1]", shown)
 
 	assert.Equal(t, "contracts/[redacted:secret:1].odcs.yaml", d.Edits[0].Path, "a log's value never names a file")

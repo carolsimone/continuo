@@ -61,7 +61,7 @@ The checks one cluster's draft must pass before the try goes on.
 _Avoid_: lint, validation, precheck
 
 **Edit scope**:
-The files a fix may change. A CI file, a dependency list, the file that builds the project's image and a connection profile are outside it, whatever a type allows.
+The files a fix may change. A CI file, a dependency list, the file that builds the project's image, a connection profile and a file continuo reserves for its release check are outside it, whatever a type allows.
 _Avoid_: allowed paths, write scope, file allow list
 
 **Revision**:

@@ -44,7 +44,9 @@ func (r *Runner) awaitCheckApproval(ctx context.Context, run tryRun, checked []c
 // waits for check approval. waiting is true, with nothing written, while no
 // answer is recorded. Run the check submits the try's drafts to the gate
 // (submitGate), which moves the try on to verifying as it does with no
-// approval. Reject ends the remediation (rejectCheck). The drafts are rebuilt
+// approval, once they are held to the edit scope again (scopeFindings), as
+// finishTry holds them before the gate; a draft outside it fails the try
+// (refuseOutOfScope). Reject ends the remediation (rejectCheck). The drafts are rebuilt
 // from the journal, as finishTry rebuilds them. An error reading them or the
 // row is counted on the remediation's own row.
 func (r *Runner) takeCheckApproval(ctx context.Context, run tryRun) (waiting bool, err error) {
@@ -67,6 +69,9 @@ func (r *Runner) takeCheckApproval(ctx context.Context, run tryRun) (waiting boo
 		"release", run.trigger.ReleaseID, "round", run.trigger.Round, "try", run.snap.Try.Try,
 		"answer", row.CheckApproval.Answer, "answered_by", row.CheckApproval.AnsweredBy)
 	if row.CheckApproval.Answer == fix.CheckAnswerRun {
+		if findings := r.scopeFindings(draftsOf(checked)); len(findings) > 0 {
+			return false, r.refuseOutOfScope(ctx, run, checked, findings)
+		}
 		return false, r.submitGate(ctx, run, checked)
 	}
 	return false, r.rejectCheck(ctx, run, checked, *row.CheckApproval)
