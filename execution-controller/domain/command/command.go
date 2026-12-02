@@ -72,6 +72,10 @@ func (DeployTask) isCommand() {}
 // serialization.ValidationDeployTaskDTO, which the postgres repository maps to
 // and from this type.
 type ValidationDeployTask struct {
+	// TenantID is the tenant of the leg request the deployment came from; the
+	// leg's result is published under it. It is stored in the deployments
+	// row's tenant_id column, not in job_params.
+	TenantID             string
 	ReleaseID            string
 	NodeID               string
 	ProjectName          string

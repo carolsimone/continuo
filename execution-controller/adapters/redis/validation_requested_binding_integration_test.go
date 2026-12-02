@@ -4,7 +4,6 @@ package redis_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -64,8 +63,8 @@ type validationNode struct {
 
 // validationRequestedXMessage builds a goredis.XMessage fixture for
 // validation.requested:v1 carrying the given nodes for a release. The wire
-// format is a single "payload" field with the flat JSON body, matching the
-// outbox publisher and ParseValidationRequested.
+// format is the flat JSON body in the "payload" field beside an envelope
+// naming legTenant, matching the outbox publisher and ParseValidationRequested.
 func validationRequestedXMessage(t *testing.T, msgID, releaseID string, nodeIDs ...string) goredis.XMessage {
 	t.Helper()
 	nodes := make([]validationNode, 0, len(nodeIDs))
@@ -86,11 +85,7 @@ func validationRequestedXMessage(t *testing.T, msgID, releaseID string, nodeIDs 
 		"node_ids_in_order": nodeIDs,
 		"candidate_schema":  "_candidate_" + releaseID,
 	}
-	raw, err := json.Marshal(body)
-	require.NoError(t, err)
-	return goredis.XMessage{ID: msgID, Values: map[string]interface{}{
-		"payload": string(raw),
-	}}
+	return payloadXMessage(t, msgID, body)
 }
 
 func TestValidationRequestedBinding_HappyPath_EnqueuesAllNodes(t *testing.T) {
@@ -109,6 +104,9 @@ func TestValidationRequestedBinding_HappyPath_EnqueuesAllNodes(t *testing.T) {
 	assert.Equal(t, 3, countRows(t, db,
 		`SELECT COUNT(*) FROM deployments WHERE mode = 'validation' AND release_id = $1`, releaseID),
 		"one validation deployment row per node")
+	assert.Equal(t, 3, countRows(t, db,
+		`SELECT COUNT(*) FROM deployments WHERE mode = 'validation' AND release_id = $1 AND tenant_id = $2`, releaseID, legTenant),
+		"every validation deployment is stored under the request's tenant")
 	assert.Equal(t, 1, countRows(t, db,
 		`SELECT COUNT(*) FROM deployments WHERE mode = 'validation' AND release_id = $1 AND node_id = $2`,
 		releaseID, "model.shop.orders"))

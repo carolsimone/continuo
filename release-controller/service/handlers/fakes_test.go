@@ -707,6 +707,20 @@ func outboxEntries(store *fakeStore) []*pkgoutbox.Entry {
 	return store.OutboxEntries()
 }
 
+// legRequestBody returns the JSON body of a release check leg request row
+// (compile, seed build or validation) and requires the row to store it under
+// the default tenant, the tenant every leg runs for while release-controller
+// keeps no tenants.
+func legRequestBody(t *testing.T, e *pkgoutbox.Entry) []byte {
+	t.Helper()
+	require.NotNil(t, e, "expected a leg request outbox entry")
+	require.Contains(t, []string{streams.CompileRequestedV1, streams.SeedBuildRequestedV1, streams.ValidationRequestedV1}, e.StreamName)
+	tenantID, body, err := pkgoutbox.UnwrapTenant(e.Payload)
+	require.NoError(t, err, "a leg request row stores its tenant beside its body")
+	require.Equal(t, events.DefaultTenantID, tenantID)
+	return body
+}
+
 // lastEntryOn returns the newest outbox entry the store holds for stream, or nil.
 func lastEntryOn(s *fakeStore, stream string) *pkgoutbox.Entry {
 	s.mu.Lock()

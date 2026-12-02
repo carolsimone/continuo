@@ -3,6 +3,7 @@ package redis
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -214,5 +215,70 @@ func TestRender_RetryRowThatCannotBeRenderedIsPermanent(t *testing.T) {
 				t.Fatalf("err = %v, want ErrPermanent", err)
 			}
 		})
+	}
+}
+
+// legRequestRow builds the outbox row release-controller stores for one leg
+// request of a release check: the body wrapped under tenantID, on stream.
+func legRequestRow(t *testing.T, stream, tenantID string, created time.Time, body string) *pkgoutbox.Entry {
+	t.Helper()
+	stored, err := pkgoutbox.WrapTenant(tenantID, []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &pkgoutbox.Entry{ID: uuid.New(), EventType: "leg_requested", Payload: stored, StreamName: stream, CreatedAt: created}
+}
+
+// Each leg request is published with an envelope naming the tenant its row
+// stores, so execution-controller runs the leg's Jobs for that tenant.
+func TestRender_LegRequestRowCarriesTheStoredTenant(t *testing.T) {
+	created := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	body := `{"release_id":"r1","mode":"validation"}`
+	for _, stream := range []string{streams.CompileRequestedV1, streams.SeedBuildRequestedV1, streams.ValidationRequestedV1} {
+		t.Run(stream, func(t *testing.T) {
+			entry := legRequestRow(t, stream, "acme", created, body)
+			p := &releaseOutboxPublisher{}
+			values, err := p.Render(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := values["outbox_entry_id"]; ok {
+				t.Fatal("Render must not include outbox_entry_id")
+			}
+			fields, err := pkgoutbox.StringifyFields(values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env, payload, err := pkgevents.DecodeReleaseLeg(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env.TenantID != "acme" || env.EventID != entry.ID.String() || env.Producer != "release-controller" || !env.OccurredAt.Equal(created) {
+				t.Fatalf("envelope = %+v", env)
+			}
+			var got, want any
+			if err := json.Unmarshal(payload, &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(body), &want); err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Fatalf("payload = %s, want %s", payload, body)
+			}
+		})
+	}
+}
+
+// A leg request row that stores no tenant cannot say whose leg it is, so it
+// is never published.
+func TestRender_LegRequestRowWithoutATenantIsPermanent(t *testing.T) {
+	p := &releaseOutboxPublisher{}
+	_, err := p.Render(&pkgoutbox.Entry{
+		ID: uuid.New(), EventType: "compile_requested", StreamName: streams.CompileRequestedV1,
+		Payload: []byte(`{"release_id":"r1","project":"shop"}`),
+	})
+	if !errors.Is(err, pkgevents.ErrPermanent) {
+		t.Fatalf("err = %v, want ErrPermanent", err)
 	}
 }

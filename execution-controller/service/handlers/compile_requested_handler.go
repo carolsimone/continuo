@@ -41,6 +41,7 @@ func (h *CompileRequestedHandler) Handle(
 ) error {
 	now := time.Now()
 	cmd := command.ValidationDeployTask{
+		TenantID:         evt.TenantID,
 		ReleaseID:        evt.ReleaseID,
 		NodeID:           evt.Project,
 		ProjectName:      evt.Project,

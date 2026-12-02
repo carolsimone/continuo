@@ -20,6 +20,7 @@ func compileDep(t *testing.T, releaseID, nodeID, outcome string) *model.Deployme
 	// "Compile tasks have no candidate schema"). CandidateSchema must be empty here
 	// to match production reality.
 	cmd := command.ValidationDeployTask{
+		TenantID:  legTenant,
 		ReleaseID: releaseID,
 		NodeID:    nodeID,
 		JobName:   "compile-" + nodeID,
@@ -86,6 +87,7 @@ func TestSettleCompileNode_Failed_EmitsStatusFailed(t *testing.T) {
 // to attribute the failure to a specific pod container.
 func TestSettleCompileNode_FailedWithContainer_IncludesFailedContainer(t *testing.T) {
 	cmd := command.ValidationDeployTask{
+		TenantID:  legTenant,
 		ReleaseID: "rel", NodeID: "compile.svc", JobName: "compile-compile.svc",
 		NodeType: "dbt-model", ImageTag: "t",
 	}
@@ -132,6 +134,7 @@ func TestSettleCompileNode_AllOk_OmitsFailedContainer(t *testing.T) {
 func TestSettleCompileNode_CarriesTheNodesRunDuration(t *testing.T) {
 	t0 := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	cmd := command.ValidationDeployTask{
+		TenantID:  legTenant,
 		ReleaseID: "rel", NodeID: "compile.svc", JobName: "compile-compile.svc",
 		NodeType: "dbt-model", ImageTag: "t",
 	}
@@ -148,7 +151,7 @@ func TestSettleCompileNode_CarriesTheNodesRunDuration(t *testing.T) {
 		"rel", "compile.svc", "ok", time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
-	perNode := perNodeOf(t, outboxRepo.last.Payload)
+	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
 	require.Len(t, perNode, 1)
 	assert.Equal(t, float64(2500), perNode[0]["duration_ms"], "whole milliseconds, the sub-millisecond rest dropped")
 }

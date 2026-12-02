@@ -202,6 +202,9 @@ func emitAggregateIfComplete(
 	if err != nil {
 		return fmt.Errorf("list %s results: %w", cfg.mode, err)
 	}
+	if len(results) == 0 {
+		return fmt.Errorf("the %s leg of release %s has no settled node to report", cfg.mode, releaseID)
+	}
 
 	perNode := make([]map[string]any, 0, len(results))
 	aggregate := "ok"
@@ -231,14 +234,16 @@ func emitAggregateIfComplete(
 		}
 	}
 
-	candidateSchema := ""
-	if len(results) > 0 {
-		candidateSchema = results[0].ValidationCommand().CandidateSchema
-	}
-
-	payload, err := json.Marshal(aggregatePayload(cfg.mode, releaseID, perNode, aggregate, candidateSchema))
+	// Every node of a leg came from one leg request, so they share its
+	// candidate schema and its tenant.
+	first := results[0]
+	body, err := json.Marshal(aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema))
 	if err != nil {
 		return fmt.Errorf("marshal aggregate payload: %w", err)
+	}
+	payload, err := outbox.WrapTenant(first.TenantID(), body)
+	if err != nil {
+		return fmt.Errorf("store the %s result of release %s under its tenant: %w", cfg.mode, releaseID, err)
 	}
 
 	aggID := uuid.NewSHA1(cfg.namespace, []byte("release:"+releaseID))

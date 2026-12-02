@@ -20,6 +20,7 @@ import (
 func seedBuildDep(t *testing.T, releaseID, nodeID, outcome string) *model.Deployment {
 	t.Helper()
 	cmd := command.ValidationDeployTask{
+		TenantID:        legTenant,
 		ReleaseID:       releaseID,
 		NodeID:          nodeID,
 		CandidateSchema: "_candidate_" + releaseID,
@@ -80,6 +81,7 @@ func perNodeOf(t *testing.T, payload []byte) []map[string]any {
 func TestEmitSeedBuildAggregate_CarriesEachNodesRunDuration(t *testing.T) {
 	t0 := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	cmd := command.ValidationDeployTask{
+		TenantID:  legTenant,
 		ReleaseID: "rel", NodeID: "seed.a", CandidateSchema: "_candidate_rel",
 		JobName: "seed-a", NodeType: "dbt-seed", ImageTag: "t",
 	}
@@ -94,7 +96,7 @@ func TestEmitSeedBuildAggregate_CarriesEachNodesRunDuration(t *testing.T) {
 		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
-	perNode := perNodeOf(t, outboxRepo.last.Payload)
+	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
 	require.Len(t, perNode, 1)
 	assert.Equal(t, float64(1500), perNode[0]["duration_ms"])
 }
@@ -102,6 +104,7 @@ func TestEmitSeedBuildAggregate_CarriesEachNodesRunDuration(t *testing.T) {
 func TestEmitSeedBuildAggregate_ANodeThatNeverStartedCarriesNoDuration(t *testing.T) {
 	t0 := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	cmd := command.ValidationDeployTask{
+		TenantID:  legTenant,
 		ReleaseID: "rel", NodeID: "seed.a", CandidateSchema: "_candidate_rel",
 		JobName: "seed-a", NodeType: "dbt-seed", ImageTag: "t",
 	}
@@ -115,7 +118,7 @@ func TestEmitSeedBuildAggregate_ANodeThatNeverStartedCarriesNoDuration(t *testin
 		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
-	perNode := perNodeOf(t, outboxRepo.last.Payload)
+	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
 	require.Len(t, perNode, 1)
 	assert.Equal(t, "failed", perNode[0]["status"])
 	assert.NotContains(t, perNode[0], "duration_ms", "a node that never started has no run time to report")
@@ -124,6 +127,7 @@ func TestEmitSeedBuildAggregate_ANodeThatNeverStartedCarriesNoDuration(t *testin
 func TestEmitSeedBuildAggregate_ASkewedOutcomeCarriesNoDuration(t *testing.T) {
 	t0 := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	cmd := command.ValidationDeployTask{
+		TenantID:  legTenant,
 		ReleaseID: "rel", NodeID: "seed.a", CandidateSchema: "_candidate_rel",
 		JobName: "seed-a", NodeType: "dbt-seed", ImageTag: "t",
 	}
@@ -138,7 +142,7 @@ func TestEmitSeedBuildAggregate_ASkewedOutcomeCarriesNoDuration(t *testing.T) {
 		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
-	perNode := perNodeOf(t, outboxRepo.last.Payload)
+	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
 	require.Len(t, perNode, 1)
 	assert.NotContains(t, perNode[0], "duration_ms", "an outcome before the start must not become a negative duration")
 }
@@ -197,6 +201,7 @@ func TestSeedBuildAggregate_ScopedToMode(t *testing.T) {
 func validationDepForMode(t *testing.T, releaseID, nodeID, outcome string) *model.Deployment {
 	t.Helper()
 	cmd := command.ValidationDeployTask{
+		TenantID:        legTenant,
 		ReleaseID:       releaseID,
 		NodeID:          nodeID,
 		CandidateSchema: "_candidate_" + releaseID,
@@ -265,7 +270,7 @@ func TestSeedBuildAggregate_CarriesEachNodesDependentsCheckFindings(t *testing.T
 		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
-	perNode := perNodeOf(t, outboxRepo.last.Payload)
+	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
 	require.Len(t, perNode, 2)
 	assert.JSONEq(t, `{"drop_semantics":"cascade","completeness":"exact","checked":true,"dependents":[{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":false}]}`,
 		mustJSON(t, perNode[0]["dependents_check"]))
@@ -287,7 +292,7 @@ func TestSeedBuildAggregate_FindingsDoNotChangeAFailedLegOrAnOkOne(t *testing.T)
 		&fakeDepRepo{pending: 0, results: []*model.Deployment{ok, bad}}, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
 
 	require.NotNil(t, outboxRepo.last)
-	perNode := perNodeOf(t, outboxRepo.last.Payload)
+	perNode := perNodeOf(t, legResultBody(t, outboxRepo.last))
 	assert.Equal(t, "ok", perNode[0]["status"])
 	assert.Equal(t, "failed", perNode[1]["status"])
 	assert.Contains(t, string(outboxRepo.last.Payload), `"status":"failed"`)
