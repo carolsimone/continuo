@@ -71,8 +71,7 @@ func (r *fixRepository) CountTries(_ context.Context, releaseID string, round in
 	err := r.gate(func(d *data) error {
 		for _, row := range d.fixes {
 			p := row.p
-			if p.ReleaseID == releaseID && p.Round == round && p.Try != fix.HandOverTry &&
-				p.Status != fix.StatusGenerating && p.Status != fix.StatusVerifying {
+			if p.ReleaseID == releaseID && p.Round == round && p.Try != fix.HandOverTry && !p.Status.InFlight() {
 				n++
 			}
 		}
@@ -240,6 +239,7 @@ func (row *fixRow) view() fix.View {
 		ReleaseCheckID:      p.ReleaseCheckID,
 		Projects:            p.Projects,
 		VerifyError:         row.verifyError,
+		CheckApproval:       cloneCheckApproval(row.checkApproval),
 		Confidence:          p.Confidence,
 		Rationale:           p.Rationale,
 		ProposedSQLURI:      p.ProposedSQLURI,
@@ -358,19 +358,63 @@ func (r *fixRepository) MarkVerifyFailed(_ context.Context, id, verifyErr string
 	return hit, err
 }
 
+// FailAwaitingApproval fails a row that waits for check approval, carrying
+// every node outcome still awaiting to failed and recording reason as its
+// verify error.
+func (r *fixRepository) FailAwaitingApproval(_ context.Context, id, reason string) (bool, error) {
+	var hit bool
+	err := r.gate(func(d *data) error {
+		row := d.findFixByID(id)
+		if row == nil || row.p.Status != fix.StatusAwaitingApproval {
+			return nil
+		}
+		row.p.Status = fix.StatusFailed
+		row.verifyError = reason
+		for node, o := range row.p.NodeOutcomes {
+			if o.Status == fix.StatusAwaitingApproval {
+				o.Status = fix.StatusFailed
+				row.p.NodeOutcomes[node] = o
+			}
+		}
+		hit = true
+		return nil
+	})
+	return hit, err
+}
+
+// AnswerCheckApproval records a's answer on the row id while it waits for
+// check approval with no answer, and reports whether it did.
+func (r *fixRepository) AnswerCheckApproval(_ context.Context, id string, a fix.CheckApproval) (bool, error) {
+	var hit bool
+	err := r.gate(func(d *data) error {
+		row := d.findFixByID(id)
+		if row == nil {
+			return repository.ErrNotFound
+		}
+		if row.p.Status != fix.StatusAwaitingApproval || row.checkApproval != nil {
+			return nil
+		}
+		row.checkApproval = cloneCheckApproval(&a)
+		hit = true
+		return nil
+	})
+	return hit, err
+}
+
 // ReopenFixRow moves the failed row of the remediation's try back to
 // status, clearing the failure the row records. Reopened generating, the
 // rationale is cleared and each outcome FailGenerating failed is generating
-// again (reopenedGenerating); reopened verifying, the outcomes are outcomes.
+// again (reopenedGenerating); reopened awaiting_approval or verifying, the
+// outcomes are outcomes.
 func (r *fixRepository) ReopenFixRow(_ context.Context, remediationID uuid.UUID, try int, status fix.Status, outcomes map[string]fix.NodeOutcome) (bool, error) {
 	switch status {
 	case fix.StatusGenerating:
 		if outcomes != nil {
 			return false, fmt.Errorf("reopen try %d: a row reopened generating takes back the outcomes it had, not outcomes given", try)
 		}
-	case fix.StatusVerifying:
+	case fix.StatusAwaitingApproval, fix.StatusVerifying:
 	default:
-		return false, fmt.Errorf("reopen try %d: status %q is not generating or verifying", try, status)
+		return false, fmt.Errorf("reopen try %d: status %q is not generating, awaiting_approval or verifying", try, status)
 	}
 	var reopened bool
 	err := r.gate(func(d *data) error {

@@ -171,3 +171,44 @@ func TestValidatorDurationOrDefault(t *testing.T) {
 		}
 	})
 }
+
+func TestValidatorSwitch(t *testing.T) {
+	const key = "TEST_SWITCH_VAR"
+	for _, tc := range []struct {
+		name  string
+		set   bool
+		value string
+		want  bool
+	}{
+		{name: "unset is off", want: false},
+		{name: "empty is off", set: true, value: "", want: false},
+		{name: "false is off", set: true, value: "false", want: false},
+		{name: "true is on", set: true, value: "true", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			os.Unsetenv(key)
+			if tc.set {
+				t.Setenv(key, tc.value)
+			}
+			v := &Validator{}
+			if got := v.Switch(key); got != tc.want {
+				t.Errorf("Switch = %v, want %v", got, tc.want)
+			}
+			if len(v.Missing()) != 0 {
+				t.Errorf("Missing() = %v, want empty", v.Missing())
+			}
+		})
+	}
+
+	t.Run("any other spelling fails start-up and names the key", func(t *testing.T) {
+		t.Setenv(key, "yes")
+		v := &Validator{}
+		if v.Switch(key) {
+			t.Error("Switch = true, want off for a value it cannot read")
+		}
+		want := key + ` (invalid value "yes": expected "true" or "false")`
+		if got := v.Missing(); len(got) != 1 || got[0] != want {
+			t.Errorf("Missing() = %v, want [%s]", got, want)
+		}
+	})
+}

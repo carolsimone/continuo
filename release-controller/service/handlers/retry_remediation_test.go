@@ -135,12 +135,20 @@ func TestRetryRemediation_RefusesWhenAFixIsOpen(t *testing.T) {
 }
 
 func TestRetryRemediation_RefusesInFlightTry(t *testing.T) {
-	deps, store := newDeps(time.Date(2026, 8, 27, 1, 0, 0, 0, time.UTC))
-	store.SeedRelease(rejectedRelease(t, "rel-1", `{"reason":"compile_failed"}`))
-	deps.Fixes = &fakeFixes{items: []ports.FixSummary{{ID: "p1", NodeID: "finance", Try: 1, Status: "generating"}}}
+	// A try waiting for a person's check approval is in flight too: Run the
+	// check may still produce a fix, so a new round would duplicate it.
+	for _, status := range []string{"generating", "awaiting_approval", "verifying"} {
+		t.Run(status, func(t *testing.T) {
+			deps, store := newDeps(time.Date(2026, 8, 27, 1, 0, 0, 0, time.UTC))
+			store.SeedRelease(rejectedRelease(t, "rel-1", `{"reason":"compile_failed"}`))
+			deps.Fixes = &fakeFixes{items: []ports.FixSummary{{ID: "p1", NodeID: "finance", Try: 1, Status: status}}}
 
-	_, err := handlers.RetryRemediation(context.Background(), deps, "rel-1")
-	require.ErrorAs(t, err, new(handlers.ErrFixOpen))
+			_, err := handlers.RetryRemediation(context.Background(), deps, "rel-1")
+			var open handlers.ErrFixOpen
+			require.ErrorAs(t, err, &open)
+			require.Equal(t, "p1", open.FixID)
+		})
+	}
 }
 
 func TestRetryRemediation_Refusals(t *testing.T) {

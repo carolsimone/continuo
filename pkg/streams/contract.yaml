@@ -415,6 +415,9 @@ vocabularies:
       - value: unverifiable_edits
         const: UnverifiableEdits
         description: the tries are spent and the last try's edits could not be checked by a release check, because a cross-cluster check refused them or the gate refused them before starting one.
+      - value: check_rejected
+        const: CheckRejected
+        description: the install asks a person to approve a fix's release check before it runs (agentRemediation.approveBeforeCheck), and a person rejected it, so the drafts never ran and the remediation ended.
 
   - name: approver_source
     const: ApproverSource

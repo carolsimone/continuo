@@ -16,6 +16,7 @@ import ProjectTiles from './ProjectTiles';
 import ReleaseCheckTimeline from './ReleaseCheckTimeline';
 import SeedReloadNotices from './SeedReloadNotices';
 import ReleaseRunsPanel from './ReleaseRunsPanel';
+import CheckApprovalCard from './CheckApprovalCard';
 
 // A release gets at most this many rounds; the release-controller
 // enforces the same limit and answers 409 rounds_exhausted past it.
@@ -52,15 +53,17 @@ const MAX_POLLS = Math.floor(MAX_POLL_MS / POLL_INTERVAL_MS);
 const TERMINAL_RELEASE_STATUSES = new Set(['promoted', 'rejected', 'superseded']);
 
 // What the FIX cell can say about a failed node, ordered by how far its fix has
-// progressed: still being written, then being run through a release check to
-// see whether it holds, then ready for a human to review. A node can carry
+// progressed: still being written, then waiting for a person to approve its
+// release check (when the install asks for that check approval), then being
+// run through a release check to see whether it holds, then ready for a human
+// to review. A node can carry
 // several tries at once — a later one can supersede an earlier in-flight
 // one — so the cell shows the furthest-along of them. Every other fix
 // status is terminal-but-blank (skipped/failed/handed_over) and leaves the cell
 // empty.
-type FixState = 'generating' | 'verifying' | 'proposed';
+type FixState = 'generating' | 'awaiting_approval' | 'verifying' | 'proposed';
 
-const FIX_STATE_RANK: Record<FixState, number> = { generating: 1, verifying: 2, proposed: 3 };
+const FIX_STATE_RANK: Record<FixState, number> = { generating: 1, awaiting_approval: 2, verifying: 3, proposed: 4 };
 
 function isFixState(status: string): status is FixState {
   return status in FIX_STATE_RANK;
@@ -68,8 +71,8 @@ function isFixState(status: string): status is FixState {
 
 // Per-node statuses that mean a try has nothing left to report: a
 // fix ready for review, or one of the terminal-but-blank outcomes rendered
-// as a fixNote (see refresh() below). 'generating'/'verifying' are the only
-// non-terminal statuses a node can carry.
+// as a fixNote (see refresh() below). 'generating', 'awaiting_approval' and
+// 'verifying' are the only non-terminal statuses a node can carry.
 const TERMINAL_NODE_STATUSES = new Set(['proposed', 'skipped', 'failed', 'handed_over']);
 
 // fixIsDeadEnd mirrors release-controller's isDeadEnd: a batched try
@@ -171,6 +174,14 @@ function FixCell({ state, verifyPhase, note, owner }: {
         </Link>
         {owner && <OwnerNote approver={owner} />}
       </>
+    );
+  }
+  if (state === 'awaiting_approval') {
+    // Nothing runs until a person answers on the check approval card above.
+    return (
+      <span className="btn btn--secondary is-disabled" aria-disabled="true">
+        Waiting for check approval
+      </span>
     );
   }
   if (state) {
@@ -331,7 +342,10 @@ export default function ReleaseDetailPage() {
   // suspended while any failed node's fix is 'verifying': that verdict comes
   // from a whole release the backend runs behind a global queue, which routinely
   // outlasts the cap, and it always arrives — the backend ends the try
-  // itself if the release never answers. Errors are swallowed so a transient
+  // itself if the release never answers. It is suspended too while a fix
+  // waits for a check approval a person already answered. A fix that waits
+  // for an answer nobody gave yet may wait for hours, so it does not suspend
+  // the cap; answering it re-arms the poll. Errors are swallowed so a transient
   // failure never breaks the page; the next tick retries.
   useEffect(() => {
     if (!id || !isRejected) return;
@@ -458,7 +472,10 @@ export default function ReleaseDetailPage() {
           }
           setFixNote(noteByKey);
           setFixOwner(ownerByKey);
-          verifying = failed.some(k => byKey.get(k) === 'verifying');
+          // A check approval a person answered is acted on within seconds, so
+          // its fix keeps the poll alive like a verdict that is coming.
+          verifying = failed.some(k => byKey.get(k) === 'verifying')
+            || releaseFixes.some(p => p.status === 'awaiting_approval' && Boolean(p.check_approval));
           // Stop once every failed node has settled *for the release's current
           // round*: its latest current-round try landed on
           // 'proposed', or on a terminal-but-blank outcome ('skipped'/
@@ -643,6 +660,10 @@ export default function ReleaseDetailPage() {
           }}
         />
         {rel.status === 'promoted' && <ReleaseRunsPanel releaseId={rel.release_id} />}
+
+        {fixes.filter(p => p.status === 'awaiting_approval').map(p => (
+          <CheckApprovalCard key={p.id} fix={p} onAnswered={restartFixPolling} />
+        ))}
 
         <NodeResultsTable
           perNode={perNode}

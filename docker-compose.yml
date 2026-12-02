@@ -421,6 +421,9 @@ services:
       - AGENT_REMEDIATION_HTTP_PORT=8092
       - AGENT_REMEDIATION_GRPC_PORT=50054
       - AGENT_REMEDIATION_FILES_DIR=/etc/continuo-remediation-files
+      # The chart's agentRemediation.approveBeforeCheck: "true" makes a fix's
+      # release check wait for a person's Run the check on the release page.
+      - AGENT_REMEDIATION_APPROVE_BEFORE_CHECK=${AGENT_REMEDIATION_APPROVE_BEFORE_CHECK:-false}
       - LOG_LEVEL=INFO
       - REMEDIATION_PR_POLL_INTERVAL=${REMEDIATION_PR_POLL_INTERVAL:-5s}
       - REMEDIATION_PR_OPENING_GRACE_PERIOD=${REMEDIATION_PR_OPENING_GRACE_PERIOD:-15s}

@@ -1,9 +1,6 @@
 package config
 
 import (
-	"fmt"
-	"os"
-
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 )
@@ -59,22 +56,6 @@ type Config struct {
 // ontology switch.
 const ontologyEnabledEnvKey = "ONTOLOGY_ENABLED"
 
-// loadOntologyEnabled reads ONTOLOGY_ENABLED: unset or empty is off, and
-// exactly "true" or "false" is read as written. Any other spelling is recorded
-// on v, so the component refuses to start instead of reading a switch it cannot
-// honour as off.
-func loadOntologyEnabled(v *pkgconfig.Validator) bool {
-	switch raw := os.Getenv(ontologyEnabledEnvKey); raw {
-	case "", "false":
-		return false
-	case "true":
-		return true
-	default:
-		v.Add(fmt.Sprintf(`%s (invalid value %q: expected "true" or "false")`, ontologyEnabledEnvKey, raw))
-		return false
-	}
-}
-
 // Load reads configuration from environment variables.
 // v accumulates missing required vars; check v.Missing() after calling.
 func Load(v *pkgconfig.Validator) Config {
@@ -103,6 +84,6 @@ func Load(v *pkgconfig.Validator) Config {
 		WarehouseEngine: engine,
 		WarehouseFamily: family,
 
-		OntologyEnabled: loadOntologyEnabled(v),
+		OntologyEnabled: v.Switch(ontologyEnabledEnvKey),
 	}
 }

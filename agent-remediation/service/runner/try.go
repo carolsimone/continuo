@@ -495,7 +495,9 @@ func (r *Runner) recordTry(ctx context.Context, u uow.UnitOfWork, run tryRun, tr
 // order, each committed on its own; a finding fails the try's fix row and the try,
 // like a gate that did not pass the fix, and the remediation's next try opens
 // in the drive's next step, or the failing set is handed over once the tries
-// are spent. Once every check passed, the drafts are submitted to the gate. The
+// are spent. Once every check passed, the drafts are submitted to the gate, or,
+// when the install asks a person to approve a fix's release check first, the
+// try waits for that check approval (awaitCheckApproval). The
 // checked drafts are rebuilt from the journal each time, and a failure to read
 // them back is counted on the runner's drafts row.
 func (r *Runner) finishTry(ctx context.Context, run tryRun) error {
@@ -525,6 +527,9 @@ func (r *Runner) finishTry(ctx context.Context, run tryRun) error {
 				return r.failTryOnFindings(ctx, u, run, checked, row.Step, row.Findings)
 			})
 		}
+	}
+	if r.d.ApproveBeforeCheck {
+		return r.awaitCheckApproval(ctx, run, checked)
 	}
 	return r.submitGate(ctx, run, checked)
 }

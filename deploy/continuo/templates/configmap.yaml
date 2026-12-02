@@ -63,3 +63,4 @@ data:
   ONTOLOGY_ENABLED: {{ include "continuo.ontology.enabled" . | quote }}
   ONTOLOGY_BASE_URL: {{ include "continuo.ontology.baseUrl" . | quote }}
   MAINTENANCE_ENABLED: {{ include "continuo.maintenance.enabled" . | quote }}
+  AGENT_REMEDIATION_APPROVE_BEFORE_CHECK: {{ include "continuo.agentRemediation.approveBeforeCheck" . | quote }}

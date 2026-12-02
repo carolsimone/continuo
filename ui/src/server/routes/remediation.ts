@@ -8,6 +8,7 @@ import {
   type RefusedReviewers,
 } from '../github/pull-request-creator';
 import { classifyOwner, splitOwners } from '../github/reviewers';
+import { grpcDetails, grpcToHttpStatus } from './grpc-status';
 import { buildPullRequestBody, type OwnerReview, type PullRequestOwner } from './pr-body';
 
 // normalizeKey strips a leading s3://<bucket>/ so getObject receives a plain key.
@@ -128,6 +129,13 @@ function ownersOf(approvers: Approver[], repoOwner: string, refused: RefusedRevi
     return { nodeId: a.node_id, owner: a.owner, review };
   });
 }
+
+// CHECK_APPROVAL_ANSWERS maps the browser's answer to a fix's check approval
+// onto the CheckApprovalAnswer value of remediation.proto.
+const CHECK_APPROVAL_ANSWERS = new Map<unknown, string>([
+  ['run', 'CHECK_APPROVAL_ANSWER_RUN_CHECK'],
+  ['reject', 'CHECK_APPROVAL_ANSWER_REJECT'],
+]);
 
 export function createRemediationRouter(
   remediation: RemediationClient,
@@ -448,6 +456,42 @@ export function createRemediationRouter(
     }
     return { ok: true, value: { project, pr_url: pr.url, pr_number: pr.number }, warnings };
   }
+
+  // POST /api/remediation/fixes/:id/check-approval  body: {"answer": "run" | "reject"}
+  // A person's answer to a fix that waits for its check approval
+  // (agentRemediation.approveBeforeCheck): "run" lets its release check run,
+  // "reject" ends the remediation and hands its nodes over with check_rejected.
+  // The signed-in user is recorded as who answered. Operator gating is the
+  // app-level requireApiAuth middleware's, as for every mutating /api route.
+  // The response is the fix with the answer on it; a refusal keeps
+  // agent-remediation's own text: 404 for an unknown fix, 409 for one that
+  // does not wait or was answered already.
+  router.post('/fixes/:id/check-approval', async (req, res) => {
+    const answer = CHECK_APPROVAL_ANSWERS.get(req.body?.answer);
+    if (!answer) {
+      return res.status(400).json({ error: 'answer must be "run" or "reject"' });
+    }
+    try {
+      const fix = await remediation.answerCheckApproval({
+        id: req.params.id,
+        answer,
+        answered_by: (req as any).user?.userId ?? '',
+      });
+      res.json(fix);
+    } catch (err: any) {
+      const status = grpcToHttpStatus(err?.code);
+      if (status === 400 || status === 404 || status === 409) {
+        return res.status(status).json({ error: grpcDetails(err) });
+      }
+      console.error(
+        '[remediation] answerCheckApproval failed for fix %s (status=%s): %s',
+        req.params.id,
+        err?.code ?? 'unknown',
+        err?.message ?? String(err),
+      );
+      res.status(502).json({ error: 'agent-remediation request failed' });
+    }
+  });
 
   // POST /api/remediation/fixes/:id/pull-request
   // Operator gating is enforced automatically by the app-level requireApiAuth

@@ -533,6 +533,15 @@ export interface ApproverDTO {
   source: ApproverSource;
 }
 
+// The answer a person gave to a fix's check approval, as the gRPC read
+// carries it: answer is the proto enum's name, answered_by who answered ('' when
+// the ui knew no user) and answered_at an RFC3339 time.
+export interface CheckApprovalDTO {
+  answer: 'CHECK_APPROVAL_ANSWER_RUN_CHECK' | 'CHECK_APPROVAL_ANSWER_REJECT' | 'CHECK_APPROVAL_ANSWER_UNSPECIFIED';
+  answered_by: string;
+  answered_at: string;
+}
+
 export interface FixDTO {
   id: string;
   source: string;
@@ -543,11 +552,13 @@ export interface FixDTO {
   // the round's hand-over row, written once its tries are spent
   // (HAND_OVER_TRY).
   try: number;
-  // Lifecycle of the try this row records. Two are in flight and carry no reviewable
-  // fix yet: 'generating' while the fix is being produced, and 'verifying'
-  // while a release check judges the produced fix through every stage a
-  // release passes. The rest are terminal: 'proposed' (a fix ready for
-  // review), 'skipped', 'failed', 'handed_over'.
+  // Lifecycle of the try this row records. Three are in flight and carry no reviewable
+  // fix yet: 'generating' while the fix is being produced,
+  // 'awaiting_approval' while the drafts wait for a person to approve their
+  // release check (the install's check approval), and 'verifying' while a
+  // release check judges the produced fix through every stage a release
+  // passes. The rest are terminal: 'proposed' (a fix ready for review),
+  // 'skipped', 'failed', 'handed_over'.
   status: string;
   confidence: string;
   rationale: string;
@@ -622,6 +633,10 @@ export interface FixDTO {
   // no remediation id, one with no approvers recorded, or one served by an
   // agent-remediation that predates the field.
   approvers?: ApproverDTO[];
+  // check_approval is the answer a person gave to this try's check approval,
+  // kept whatever the try became; null or absent while nobody has answered
+  // and on a try that never waited for one.
+  check_approval?: CheckApprovalDTO | null;
 }
 
 // A fix's release check puts a remediation try's fix through every stage

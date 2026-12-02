@@ -62,6 +62,7 @@ class HandoverReason(StrEnum):
     CLASSIFIER_UNHEALABLE_PARSE = "classifier_unhealable_parse"
     NO_REPOSITORY = "no_repository"
     UNVERIFIABLE_EDITS = "unverifiable_edits"
+    CHECK_REJECTED = "check_rejected"
 
 
 class ApproverSource(StrEnum):

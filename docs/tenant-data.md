@@ -294,6 +294,7 @@ A pull request that stores a new field updates this list in the same pull reques
 | `approvers` | Each node's owner as its code names it (`meta.owner`, or an ODCS contract's `team.name`): a name, a team or an email address, stored as read | For good | As above; Create PR asks each owner to review | No delete path today |
 | `pr_url`, `pr_number`, `pr_state`, `pr_opened_at`, `pr_closed_at`, `pr_claimed_at` | The fix's pull request, its state and when it was opened, closed or claimed | For good | As above | No delete path today |
 | `pr_opened_by` | The user id of the person who clicked Create PR | For good | As above | No delete path today |
+| `check_approval`, `check_approval_by`, `check_approval_at` | A person's answer to the fix's check approval (`run` or `reject`, while `agentRemediation.approveBeforeCheck` is on), the user id of who answered and when | For good | As above | No delete path today |
 
 #### `fix_pull_request`
 

@@ -318,6 +318,17 @@ func TestMain_RunnerGetsTheConfiguredReleaseCheckTimeout(t *testing.T) {
 	assert.Same(t, counted, deps.Metrics, "the runner counts on the metrics main built")
 }
 
+// The install's check approval setting reaches the runner, which reads it at
+// the end of every try's checks.
+func TestMain_RunnerGetsTheCheckApprovalSetting(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		cfg := config.Config{ApproveBeforeCheck: on}
+		collab := runnerCollaborators(cfg, runnerAdapters{}, discardLogger())
+		deps := newRunnerDeps(cfg, collab, flow.Set{}, runnerWiring{owner: "host:7", logger: discardLogger()})
+		assert.Equal(t, on, deps.ApproveBeforeCheck)
+	}
+}
+
 func TestMain_LeaseOwnerNamesHostAndProcess(t *testing.T) {
 	assert.Equal(t, "agent-remediation-5d9f:42", leaseOwner("agent-remediation-5d9f", 42))
 	assert.Equal(t, "unknown:42", leaseOwner("", 42))
