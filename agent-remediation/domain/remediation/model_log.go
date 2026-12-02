@@ -17,10 +17,11 @@ const ModelLogCap = 64 << 10
 // cut. Then a log still longer than ModelLogCap keeps its start and its end,
 // in whole lines, around one line that states how many bytes were cut from
 // the middle: a tool prints the command it ran at the start of its log, and
-// the error and the summary at the end. A line at either end too long to
-// keep whole is cut on rune boundaries instead. The cut knows nothing of
-// secrets, so it is given text the Redactor already cleaned: a key or a token
-// it cuts in two is a placeholder by then.
+// the error and the summary at the end. When whole lines would keep less than
+// half of what fits at an end, the line the cut falls in is cut on rune
+// boundaries instead, so a long error line is never dropped whole. The cut
+// knows nothing of secrets, so it is given text the Redactor already cleaned:
+// a key or a token it cuts in two is a placeholder by then.
 func ModelLog(text string) string {
 	return capLog(rowdump.Cut(text))
 }
@@ -51,24 +52,31 @@ func capLog(text string) string {
 }
 
 // keptStart is the length of the start of text that the cap keeps, at most
-// n bytes: up to the last newline within them, or up to a rune boundary
-// when they hold no newline but one that opens the text.
+// n bytes: up to the last newline within them, when the whole lines it keeps
+// fill at least half of the n bytes, or else up to a rune boundary, so a long
+// line near the start (after a blank line, say) is cut rather than dropped. A
+// cut on a rune boundary never keeps the carriage return of a CRLF it splits.
 func keptStart(text string, n int) int {
-	if i := strings.LastIndexByte(text[:n], '\n'); i > 0 {
+	if i := strings.LastIndexByte(text[:n], '\n'); i+1 >= n/2 {
 		return i + 1
 	}
 	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	if n > 0 && text[n-1] == '\r' && text[n] == '\n' {
 		n--
 	}
 	return n
 }
 
 // keptEnd is the offset where the end of text that the cap keeps begins, at
-// most n bytes from the end: just after the first newline within them, or at
-// a rune boundary when they hold no newline but one that ends the text.
+// most n bytes from the end: just after the first newline within them, when
+// the whole lines it keeps fill at least half of the n bytes, or else at a
+// rune boundary, so a long line near the end (before a blank line or a short
+// summary, say) is cut rather than dropped.
 func keptEnd(text string, n int) int {
 	from := len(text) - n
-	if i := strings.IndexByte(text[from:len(text)-1], '\n'); i >= 0 {
+	if i := strings.IndexByte(text[from:], '\n'); i >= 0 && len(text)-(from+i+1) >= n/2 {
 		return from + i + 1
 	}
 	for from < len(text) && !utf8.RuneStart(text[from]) {

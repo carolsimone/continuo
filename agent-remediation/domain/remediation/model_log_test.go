@@ -119,3 +119,44 @@ func TestModelLog_AddsLinesThatEndTheWayTheLogsLinesDo(t *testing.T) {
 	assert.LessOrEqual(t, len(got), ModelLogCap)
 	assert.Regexp(t, `\r\n… [0-9]+ bytes cut from the middle of this log\r\n`, got)
 }
+
+func TestModelLog_KeepsALongLastLineThatABlankLineOrAShortSummaryFollows(t *testing.T) {
+	last := "ValueError: " + strings.Repeat("x", 40000)
+	for name, tail := range map[string]string{
+		"a blank line":    "\n\n",
+		"a short summary": "\nDone. PASS=0 ERROR=1\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := strings.Join(compiledSQL(1000), "\n") + "\n" + last + tail
+			require.Greater(t, len(log), ModelLogCap)
+
+			got := ModelLog(log)
+
+			assert.LessOrEqual(t, len(got), ModelLogCap)
+			assert.Greater(t, len(got), ModelLogCap-200, "the cap keeps as much of the log as fits")
+			assert.True(t, strings.HasSuffix(got, strings.Repeat("x", 1000)+tail), "the end of the long line stays")
+		})
+	}
+}
+
+func TestModelLog_KeepsTheStartOfACRLFLogThatOpensWithABlankLineAndALongLine(t *testing.T) {
+	first := "Running with dbt=1.9.0 " + strings.Repeat("y", 40000)
+	log := "\r\n" + first + "\r\n" + strings.Join(compiledSQL(1000), "\r\n")
+	require.Greater(t, len(log), ModelLogCap)
+
+	got := ModelLog(log)
+
+	assert.LessOrEqual(t, len(got), ModelLogCap)
+	assert.True(t, strings.HasPrefix(got, "\r\nRunning with dbt=1.9.0 yyy"), "the start of the first line stays")
+	assert.NotContains(t, got, "\r\r\n", "no line ending is doubled")
+}
+
+func TestModelLog_NeverKeepsTheCarriageReturnOfACRLFItCutsInTwo(t *testing.T) {
+	half := (ModelLogCap - len(capLine(100000)) - 4) / 2
+	log := strings.Repeat("a", half-1) + "\r\n" + strings.Repeat("b", 100000)
+
+	got := ModelLog(log)
+
+	assert.NotContains(t, got, "\r\r\n")
+	assert.True(t, strings.HasPrefix(got, strings.Repeat("a", half-1)+"\r\n… "))
+}

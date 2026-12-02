@@ -38,7 +38,7 @@ func longSQL(n int) string {
 	return strings.Join(lines, "\n")
 }
 
-func TestRunner_NoModelRequestCarriesALogOverTheCapOrARunOfMoreThan5Rows(t *testing.T) {
+func TestRunner_NoModelRequestCarriesALogOverTheCapOrAWholeRowDump(t *testing.T) {
 	const uri = "s3://logs/svc-a/orders.log"
 	h := newHarness(t)
 	h.evidence.objects[uri] = strings.Join([]string{

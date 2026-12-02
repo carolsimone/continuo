@@ -74,14 +74,12 @@ func thousands(n int) string {
 
 // shape is what makes two lines rows of one table: the column separator the
 // line uses and how many of it the line holds, or, for columns aligned with
-// spaces, how many columns the line has and its width. The zero shape is a
-// line that is no row.
+// spaces, how many columns the line has. The width of an aligned line is no
+// part of its shape, since a value replaced by a placeholder of another length
+// changes it. The zero shape is a line that is no row.
 type shape struct {
 	sep   byte
 	count int
-	// width is the length of a line whose columns are aligned with spaces,
-	// since such a table pads every line to one width.
-	width int
 }
 
 func (s shape) ok() bool { return s.count > 0 }
@@ -113,7 +111,7 @@ func shapeOf(line string) shape {
 		}
 	}
 	if n := len(columnGap.Split(strings.TrimSpace(line), -1)); n >= 3 {
-		return shape{sep: ' ', count: n, width: len(line)}
+		return shape{sep: ' ', count: n}
 	}
 	return shape{}
 }

@@ -69,6 +69,9 @@ func TestCut_CutsRowsSeparatedByCommasTabsOrAlignedSpaces(t *testing.T) {
 		{"tab-separated", func(i int) string { return fmt.Sprintf("%d\tuser%d@acme.de\tDE", 1000+i, i) }},
 		{"semicolon-separated", func(i int) string { return fmt.Sprintf("%d;user%d@acme.de;DE", 1000+i, i) }},
 		{"a pandas frame", func(i int) string { return fmt.Sprintf("%5d  %6d  user%04d@acme.de  DE", i, 1000+i, i) }},
+		{"a pandas frame whose values the Redactor replaced", func(i int) string {
+			return fmt.Sprintf("%5d  %6d  [redacted:email:%d]  DE", i, 1000+i, i+1)
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

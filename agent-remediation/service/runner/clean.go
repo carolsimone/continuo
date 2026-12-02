@@ -34,7 +34,6 @@ var leftoverPlaceholder = regexp.MustCompile(`(?i)\[redacted[a-z0-9:_-]*\]?`)
 type redaction struct {
 	redactor *sanitize.Redactor
 	evidence remediation.Evidence
-	failure  remediation.Failure
 	// findings are the cleaned findings of the draft before the cluster's,
 	// which a revision shows the model.
 	findings []remediation.Finding
@@ -44,39 +43,38 @@ type redaction struct {
 // evidence the cluster gathered, and the raw findings the journal holds for
 // each earlier draft's pre-flight pass. Every draft's findings go through the
 // Redactor, so a value a finding of draft 1 quotes keeps its placeholder in
-// every later draft and no number means two values in one request. Once
-// cleaned, every text of evidence of the data class logs, and every finding,
-// is cut as a log the model may see (remediation.ModelLog). The cut comes
-// after the Redactor, so a key or a token the cut splits is a placeholder by
-// then, and every placeholder has the number the Redactor gives the whole
-// text, whatever the cut leaves out.
+// every later draft and no number means two values in one request.
 func (r *Runner) redactionFor(run tryRun, c remediation.Cluster, ev remediation.Evidence) (redaction, error) {
 	red := redaction{redactor: sanitize.NewRedactor()}
-	red.evidence = modelLogs(cleanEvidence(ev, red.redactor), r.d.Registry.EvidenceClass)
-	f, ok := remediation.Get[remediation.Failure](red.evidence, remediation.KeyFailure)
-	if !ok {
+	red.evidence = cleanEvidence(ev, red.redactor)
+	if _, ok := remediation.Get[remediation.Failure](red.evidence, remediation.KeyFailure); !ok {
 		return red, fmt.Errorf("the evidence holds no %s", remediation.KeyFailure)
 	}
-	red.failure = f
 	for draft := 1; draft < c.Draft; draft++ {
 		pass, done := run.journal.done(c.Cluster, stepPreflight, draft)
 		if !done {
 			return red, fmt.Errorf("draft %d's pre-flight pass has no done row", draft)
 		}
-		red.findings = cleanValue(cleanValue(pass.Findings, red.redactor.Clean), remediation.ModelLog)
+		red.findings = cleanValue(pass.Findings, red.redactor.Clean)
 	}
 	return red, nil
 }
 
 // prompt returns in with the cleaned failure, evidence and findings of the
-// redaction. The previous draft's request and answer stay as the journal holds
-// them: the request was cleaned when it was sent and the answer holds the
+// redaction, every text of evidence of the data class logs, as classOf tells
+// the class of each key, and every finding cut as a log the model may see
+// (remediation.ModelLog). The cut comes after the Redactor, so a key or a
+// token the cut splits is a placeholder by then, and every placeholder has the
+// number the Redactor gives the whole text, whatever the cut leaves out. The
+// previous draft's request and answer stay as the journal holds them: the
+// request was cleaned and cut when it was sent and the answer holds the
 // model's placeholders, so cleaning either again would number its placeholders
 // as text of their own.
-func (red redaction) prompt(in step.PromptInput) step.PromptInput {
-	in.Failure, in.Evidence = red.failure, red.evidence
+func (red redaction) prompt(in step.PromptInput, classOf func(remediation.EvidenceKey) (flow.DataClass, bool)) step.PromptInput {
+	in.Evidence = modelLogs(red.evidence, classOf)
+	in.Failure, _ = remediation.Get[remediation.Failure](in.Evidence, remediation.KeyFailure)
 	if in.Revision > 0 {
-		in.Findings = red.findings
+		in.Findings = cleanValue(red.findings, remediation.ModelLog)
 	}
 	return in
 }
