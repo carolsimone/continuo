@@ -218,6 +218,11 @@ func failFixRow(ctx context.Context, repo repository.FixRepository, snap remedia
 					return fmt.Errorf("fail the verifying fix row: %w", err)
 				}
 				return nil
+			case fix.StatusAwaitingApproval:
+				if _, err := repo.FailAwaitingApproval(ctx, v.ID, reason); err != nil {
+					return fmt.Errorf("fail the awaiting fix row: %w", err)
+				}
+				return nil
 			case fix.StatusGenerating:
 				if _, err := repo.FailGenerating(ctx, releaseID, reason); err != nil {
 					return fmt.Errorf("fail the in-flight fix row: %w", err)

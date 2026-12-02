@@ -38,6 +38,7 @@ export function fixPillClass(status: string): string {
   switch (status) {
     case 'proposed':   return 'pill--succeeded';
     case 'verifying':  return 'pill--running';
+    case 'awaiting_approval': return 'pill--pending';
     case 'generating': return 'pill--pending';
     case 'failed':     return 'pill--failed';
     case 'handed_over': return 'pill--failed';

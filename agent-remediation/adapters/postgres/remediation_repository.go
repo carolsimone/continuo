@@ -611,7 +611,8 @@ func (r *RemediationRepository) ListTriesOfRelease(ctx context.Context, tenantID
 // statement. The inner SELECT locks the row and skips rows another claim holds,
 // so concurrent callers take different rows, and the UPDATE needs no
 // surrounding transaction. A remediation whose current try is verifying is
-// left to the gate poller.
+// left to the gate poller, and one whose current try waits for check approval
+// is left alone until a person's answer is recorded on the try's fix row.
 const claimNextStatement = `
 	UPDATE remediation SET lease_owner = $1, lease_until = $2
 	 WHERE id = (SELECT r.id FROM remediation r
@@ -619,7 +620,11 @@ const claimNextStatement = `
 	                AND (r.lease_until IS NULL OR r.lease_until < $3)
 	                AND NOT EXISTS (SELECT 1 FROM remediation_try t
 	                                 WHERE t.remediation_id = r.id AND t.try = r.current_try
-	                                   AND t.status = 'verifying')
+	                                   AND (t.status = 'verifying'
+	                                        OR (t.status = 'awaiting_approval'
+	                                            AND NOT EXISTS (SELECT 1 FROM fix f
+	                                                             WHERE f.release_id = r.release_id AND f.round = r.round
+	                                                               AND f.try = t.try AND f.check_approval IS NOT NULL))))
 	              ORDER BY r.created_at, r.id
 	                FOR UPDATE OF r SKIP LOCKED
 	              LIMIT 1)

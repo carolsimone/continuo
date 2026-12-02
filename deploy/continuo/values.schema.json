@@ -594,6 +594,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "approveBeforeCheck": {"type": ["boolean", "null"]},
         "files": {
           "type": "object",
           "propertyNames": {"pattern": "^[-_a-zA-Z0-9][-._a-zA-Z0-9]*\\.ya?ml$"},

@@ -18,6 +18,9 @@ const (
 	TryDraftsSpent = "drafts_spent"
 	// TryDeclined: a step declined the cluster, or its draft made no edit.
 	TryDeclined = "declined"
+	// TryCheckRejected: a person rejected the check approval of the try's
+	// drafts, so their release check never ran.
+	TryCheckRejected = "check_rejected"
 )
 
 // The result labels of RemediationMetrics.Draft: how one pre-flight pass of a

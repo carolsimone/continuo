@@ -337,7 +337,7 @@ func TestValidationOp_DeclaresTheFourNodeOps(t *testing.T) {
 // The two vocabularies remediation outcomes name: why a failing node was handed
 // to a human, and which source a failure was read from. Declaration order is
 // the contract's.
-func TestHandoverReason_DeclaresTheEightReasons(t *testing.T) {
+func TestHandoverReason_DeclaresTheNineReasons(t *testing.T) {
 	want := []model.HandoverReason{
 		model.HandoverReasonTriesSpent,
 		model.HandoverReasonDraftsSpent,
@@ -347,10 +347,12 @@ func TestHandoverReason_DeclaresTheEightReasons(t *testing.T) {
 		model.HandoverReasonClassifierUnhealableParse,
 		model.HandoverReasonNoRepository,
 		model.HandoverReasonUnverifiableEdits,
+		model.HandoverReasonCheckRejected,
 	}
 	wantText := []string{
 		"tries_spent", "drafts_spent", "declined", "no_type",
 		"classifier_infra", "classifier_unhealable_parse", "no_repository", "unverifiable_edits",
+		"check_rejected",
 	}
 	got := model.HandoverReasons()
 	if len(got) != len(want) {

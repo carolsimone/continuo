@@ -36,6 +36,18 @@ var ErrUnknownProject = errors.New("no edits for that project")
 // would only park the row in 'opening' for the reconciler to fail again.
 var ErrNoRepository = errors.New("no repository recorded for this fix")
 
+// ErrInvalidCheckAnswer is returned by AnswerCheckApproval for an answer that
+// is neither run nor reject.
+var ErrInvalidCheckAnswer = errors.New("the answer to a check approval is run or reject")
+
+// ErrNotAwaitingApproval is returned by AnswerCheckApproval when the fix does
+// not wait for a check approval, so there is nothing to answer.
+var ErrNotAwaitingApproval = errors.New("this fix does not wait for a check approval")
+
+// ErrCheckAlreadyAnswered is returned by AnswerCheckApproval when the fix's
+// check approval holds another answer already: the first answer stands.
+var ErrCheckAlreadyAnswered = errors.New("the check approval of this fix was answered already")
+
 // RecordInput carries the data required to record a successfully opened PR.
 type RecordInput struct {
 	FixID string
@@ -95,6 +107,50 @@ func (s *Service) List(ctx context.Context, filter repository.FixFilter) ([]fix.
 // Get returns the full View for a single fix by id.
 func (s *Service) Get(ctx context.Context, id string) (fix.View, error) {
 	return s.repo.Get(ctx, id)
+}
+
+// AnswerCheckApproval records a person's answer to the fix id, which waits for
+// its check approval, and returns the fix as it then reads. by is who answered,
+// empty when the caller knows no user. The answer is recorded once: the same
+// answer again, such as a retry of a call whose response was lost, returns the
+// fix with the answer already recorded, and another answer is
+// ErrCheckAlreadyAnswered. A fix that does not wait is ErrNotAwaitingApproval,
+// an answer other than run or reject ErrInvalidCheckAnswer, and an unknown fix
+// repository.ErrNotFound. The runner acts on the answer on its next drive.
+func (s *Service) AnswerCheckApproval(ctx context.Context, id string, answer fix.CheckAnswer, by string) (fix.View, error) {
+	if !answer.IsValid() {
+		return fix.View{}, fmt.Errorf("%w, not %q", ErrInvalidCheckAnswer, answer)
+	}
+	hit, err := s.repo.AnswerCheckApproval(ctx, id, fix.CheckApproval{Answer: answer, AnsweredBy: by, AnsweredAt: s.clock.Now()})
+	if err != nil {
+		return fix.View{}, err
+	}
+	v, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return fix.View{}, err
+	}
+	switch {
+	case hit:
+		return v, nil
+	case v.CheckApproval == nil:
+		return fix.View{}, fmt.Errorf("%w: it is %s", ErrNotAwaitingApproval, v.Status)
+	case v.CheckApproval.Answer == answer:
+		return v, nil
+	}
+	who := v.CheckApproval.AnsweredBy
+	if who == "" {
+		who = "a person"
+	}
+	return fix.View{}, fmt.Errorf("%w: %s chose %s", ErrCheckAlreadyAnswered, who, answerWords(v.CheckApproval.Answer))
+}
+
+// answerWords is an answer as the release page's buttons name it, so a refusal
+// reads in the words the person clicked.
+func answerWords(a fix.CheckAnswer) string {
+	if a == fix.CheckAnswerReject {
+		return "Reject"
+	}
+	return "Run the check"
 }
 
 // PRProjects returns the owning-project groups a fix's pull requests split

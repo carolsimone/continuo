@@ -19,11 +19,12 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	RemediationFixes_ListFixes_FullMethodName         = "/remediation.v1.RemediationFixes/ListFixes"
-	RemediationFixes_GetFix_FullMethodName            = "/remediation.v1.RemediationFixes/GetFix"
-	RemediationFixes_BeginPullRequest_FullMethodName  = "/remediation.v1.RemediationFixes/BeginPullRequest"
-	RemediationFixes_RecordPullRequest_FullMethodName = "/remediation.v1.RemediationFixes/RecordPullRequest"
-	RemediationFixes_FailPullRequest_FullMethodName   = "/remediation.v1.RemediationFixes/FailPullRequest"
+	RemediationFixes_ListFixes_FullMethodName           = "/remediation.v1.RemediationFixes/ListFixes"
+	RemediationFixes_GetFix_FullMethodName              = "/remediation.v1.RemediationFixes/GetFix"
+	RemediationFixes_BeginPullRequest_FullMethodName    = "/remediation.v1.RemediationFixes/BeginPullRequest"
+	RemediationFixes_RecordPullRequest_FullMethodName   = "/remediation.v1.RemediationFixes/RecordPullRequest"
+	RemediationFixes_FailPullRequest_FullMethodName     = "/remediation.v1.RemediationFixes/FailPullRequest"
+	RemediationFixes_AnswerCheckApproval_FullMethodName = "/remediation.v1.RemediationFixes/AnswerCheckApproval"
 )
 
 // RemediationFixesClient is the client API for RemediationFixes service.
@@ -31,8 +32,9 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // RemediationFixes serves the fix read-path and pull-request lifecycle
-// for the agent-remediation. The UI reads fixes via ListFixes/GetFix
-// and drives a pull request through BeginPullRequest/RecordPullRequest/FailPullRequest.
+// for the agent-remediation. The UI reads fixes via ListFixes/GetFix,
+// answers a fix's check approval through AnswerCheckApproval, and drives a pull
+// request through BeginPullRequest/RecordPullRequest/FailPullRequest.
 type RemediationFixesClient interface {
 	// ListFixes returns fixes filtered by status, pr_state, release_id,
 	// project, and limit.
@@ -46,6 +48,16 @@ type RemediationFixesClient interface {
 	RecordPullRequest(ctx context.Context, in *RecordPullRequestRequest, opts ...grpc.CallOption) (*RecordPullRequestResponse, error)
 	// FailPullRequest releases a claim whose pull request could not be opened.
 	FailPullRequest(ctx context.Context, in *FailPullRequestRequest, opts ...grpc.CallOption) (*FailPullRequestResponse, error)
+	// AnswerCheckApproval records a person's answer to a fix whose status is
+	// 'awaiting_approval': the install asks a person to approve a fix's release
+	// check before it runs (agentRemediation.approveBeforeCheck). RUN_CHECK lets
+	// the release check run, and REJECT ends the remediation, handing its nodes
+	// over with the handover reason check_rejected. The answer is recorded once
+	// and returned on the fix; agent-remediation acts on it within seconds.
+	// Returns INVALID_ARGUMENT for an unspecified answer, NOT_FOUND for an unknown
+	// fix, and FAILED_PRECONDITION when the fix does not wait for a check approval
+	// or holds another answer already. The same answer again returns the fix.
+	AnswerCheckApproval(ctx context.Context, in *AnswerCheckApprovalRequest, opts ...grpc.CallOption) (*Fix, error)
 }
 
 type remediationFixesClient struct {
@@ -106,13 +118,24 @@ func (c *remediationFixesClient) FailPullRequest(ctx context.Context, in *FailPu
 	return out, nil
 }
 
+func (c *remediationFixesClient) AnswerCheckApproval(ctx context.Context, in *AnswerCheckApprovalRequest, opts ...grpc.CallOption) (*Fix, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Fix)
+	err := c.cc.Invoke(ctx, RemediationFixes_AnswerCheckApproval_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RemediationFixesServer is the server API for RemediationFixes service.
 // All implementations must embed UnimplementedRemediationFixesServer
 // for forward compatibility.
 //
 // RemediationFixes serves the fix read-path and pull-request lifecycle
-// for the agent-remediation. The UI reads fixes via ListFixes/GetFix
-// and drives a pull request through BeginPullRequest/RecordPullRequest/FailPullRequest.
+// for the agent-remediation. The UI reads fixes via ListFixes/GetFix,
+// answers a fix's check approval through AnswerCheckApproval, and drives a pull
+// request through BeginPullRequest/RecordPullRequest/FailPullRequest.
 type RemediationFixesServer interface {
 	// ListFixes returns fixes filtered by status, pr_state, release_id,
 	// project, and limit.
@@ -126,6 +149,16 @@ type RemediationFixesServer interface {
 	RecordPullRequest(context.Context, *RecordPullRequestRequest) (*RecordPullRequestResponse, error)
 	// FailPullRequest releases a claim whose pull request could not be opened.
 	FailPullRequest(context.Context, *FailPullRequestRequest) (*FailPullRequestResponse, error)
+	// AnswerCheckApproval records a person's answer to a fix whose status is
+	// 'awaiting_approval': the install asks a person to approve a fix's release
+	// check before it runs (agentRemediation.approveBeforeCheck). RUN_CHECK lets
+	// the release check run, and REJECT ends the remediation, handing its nodes
+	// over with the handover reason check_rejected. The answer is recorded once
+	// and returned on the fix; agent-remediation acts on it within seconds.
+	// Returns INVALID_ARGUMENT for an unspecified answer, NOT_FOUND for an unknown
+	// fix, and FAILED_PRECONDITION when the fix does not wait for a check approval
+	// or holds another answer already. The same answer again returns the fix.
+	AnswerCheckApproval(context.Context, *AnswerCheckApprovalRequest) (*Fix, error)
 	mustEmbedUnimplementedRemediationFixesServer()
 }
 
@@ -150,6 +183,9 @@ func (UnimplementedRemediationFixesServer) RecordPullRequest(context.Context, *R
 }
 func (UnimplementedRemediationFixesServer) FailPullRequest(context.Context, *FailPullRequestRequest) (*FailPullRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FailPullRequest not implemented")
+}
+func (UnimplementedRemediationFixesServer) AnswerCheckApproval(context.Context, *AnswerCheckApprovalRequest) (*Fix, error) {
+	return nil, status.Error(codes.Unimplemented, "method AnswerCheckApproval not implemented")
 }
 func (UnimplementedRemediationFixesServer) mustEmbedUnimplementedRemediationFixesServer() {}
 func (UnimplementedRemediationFixesServer) testEmbeddedByValue()                          {}
@@ -262,6 +298,24 @@ func _RemediationFixes_FailPullRequest_Handler(srv interface{}, ctx context.Cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RemediationFixes_AnswerCheckApproval_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AnswerCheckApprovalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RemediationFixesServer).AnswerCheckApproval(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RemediationFixes_AnswerCheckApproval_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RemediationFixesServer).AnswerCheckApproval(ctx, req.(*AnswerCheckApprovalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // RemediationFixes_ServiceDesc is the grpc.ServiceDesc for RemediationFixes service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -288,6 +342,10 @@ var RemediationFixes_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FailPullRequest",
 			Handler:    _RemediationFixes_FailPullRequest_Handler,
+		},
+		{
+			MethodName: "AnswerCheckApproval",
+			Handler:    _RemediationFixes_AnswerCheckApproval_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

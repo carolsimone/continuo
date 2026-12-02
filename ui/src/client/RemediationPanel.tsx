@@ -10,46 +10,7 @@ import {
 } from './release-helpers';
 import { useCurrentUser } from './auth/AuthContext';
 import CreatePrModal from './CreatePrModal';
-
-// DiffView mirrors the LogView component in ReleaseDetailPage: toggle view/hide,
-// fetch content from /api/logs?key=<uri>, and link out to the full source.
-// The first edit of a fix opens by default — the diff is what a
-// reviewer judges first — and the rest stay one click away.
-function DiffView({ uri, defaultOpen = false }: { uri: string; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
-  const [content, setContent] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const logUrl = `/api/logs?key=${encodeURIComponent(uri)}`;
-
-  const load = () => {
-    setErr(null);
-    fetch(logUrl)
-      .then(r => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(setContent)
-      .catch(e => setErr(e.message));
-  };
-  useEffect(() => { if (defaultOpen) load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const toggle = () => {
-    if (open) { setOpen(false); return; }
-    setOpen(true);
-    if (content === null) load();
-  };
-
-  return (
-    <>
-      <button type="button" className="btn btn--secondary" onClick={toggle}>
-        {open ? 'hide' : 'view'}
-      </button>{' '}
-      <a className="btn btn--secondary" href={logUrl} target="_blank" rel="noreferrer">
-        open full ↗
-      </a>
-      {open && (err
-        ? <div className="info-strip info-strip--error"><span className="info-strip__icon">⚠</span>{err}</div>
-        : <pre className="log-block">{content ?? 'loading…'}</pre>)}
-    </>
-  );
-}
+import DiffView from './DiffView';
 
 // sourceLabel says whether the try found the real source file it needed
 // to change: only a resolved source can become a pull request.
@@ -211,6 +172,18 @@ function FixDetailCard({
                 <DiffView uri={fix.diff_uri} defaultOpen />
               </div>
             )}
+
+        {/* A fix whose drafts wait for a person's check approval is answered
+            on its release page, which shows the buttons. */}
+        {fix.status === 'awaiting_approval' && (
+          <div className="info-strip info-strip--neutral detail-card__row">
+            <span className="info-strip__icon">ⓘ</span>
+            No release check runs these edits until a person approves it.{' '}
+            <Link to={`/releases/${encodeURIComponent(fix.release_id)}`}>
+              Approve its release check on the release page →
+            </Link>
+          </div>
+        )}
 
         {/* Why the release rejected this fix. It is the whole reason a fix
             put through a release check reached 'failed', so a card that

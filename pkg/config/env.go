@@ -50,6 +50,22 @@ func (v *Validator) Add(name string) {
 	v.missing = append(v.missing, name)
 }
 
+// Switch reads an OPTIONAL on/off env var: unset or empty is off, and exactly
+// "true" or "false" is read as written. Any other spelling is recorded as a
+// validation failure naming the key, so start-up fails instead of reading a
+// switch the operator set, and the component cannot honour, as off.
+func (v *Validator) Switch(key string) bool {
+	switch raw := os.Getenv(key); raw {
+	case "", "false":
+		return false
+	case "true":
+		return true
+	default:
+		v.Add(fmt.Sprintf(`%s (invalid value %q: expected "true" or "false")`, key, raw))
+		return false
+	}
+}
+
 // DurationOrDefault reads an OPTIONAL Go duration env var (e.g. "15s",
 // "1m30s"), returning fallback when it is unset or empty.
 //

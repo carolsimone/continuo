@@ -39,6 +39,9 @@ type FixService interface {
 	// into, sorted; [""] for a legacy (unsplit) fix. It is a pure
 	// passthrough over v, requiring no context or lookup.
 	PRProjects(v fix.View) []string
+	// AnswerCheckApproval records a person's answer to a fix that waits for
+	// its check approval and returns the fix as it then reads.
+	AnswerCheckApproval(ctx context.Context, id string, answer fix.CheckAnswer, by string) (fix.View, error)
 }
 
 // Compile-time assertion: *fixes.Service satisfies FixService.
@@ -188,6 +191,55 @@ func (s *FixesServer) FailPullRequest(ctx context.Context, req *remediationv1.Fa
 	return &remediationv1.FailPullRequestResponse{Released: hit}, nil
 }
 
+// AnswerCheckApproval records a person's answer to the check approval of the
+// fix req.Id and returns the fix with the answer on it. Returns
+// INVALID_ARGUMENT for an unspecified answer, NOT_FOUND when the fix does not
+// exist, and FAILED_PRECONDITION when the fix does not wait for a check
+// approval or holds another answer already.
+func (s *FixesServer) AnswerCheckApproval(ctx context.Context, req *remediationv1.AnswerCheckApprovalRequest) (*remediationv1.Fix, error) {
+	answer, ok := checkAnswerOf(req.Answer)
+	if !ok {
+		return nil, status.Errorf(codes.InvalidArgument, "answer must be RUN_CHECK or REJECT, not %s", req.Answer)
+	}
+	v, err := s.svc.AnswerCheckApproval(ctx, req.Id, answer, req.AnsweredBy)
+	if err != nil {
+		return nil, toGRPCError(err)
+	}
+	return viewToProto(v, s.svc.PRProjects(v)), nil
+}
+
+// checkAnswerOf is the domain answer of a proto answer; ok is false for
+// CHECK_APPROVAL_ANSWER_UNSPECIFIED and any value the proto does not name.
+func checkAnswerOf(a remediationv1.CheckApprovalAnswer) (fix.CheckAnswer, bool) {
+	switch a {
+	case remediationv1.CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_RUN_CHECK:
+		return fix.CheckAnswerRun, true
+	case remediationv1.CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_REJECT:
+		return fix.CheckAnswerReject, true
+	}
+	return "", false
+}
+
+// checkApprovalToProto is the proto form of the answer a fix records to its
+// check approval, nil when it records none.
+func checkApprovalToProto(a *fix.CheckApproval) *remediationv1.CheckApproval {
+	if a == nil {
+		return nil
+	}
+	answer := remediationv1.CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_UNSPECIFIED
+	switch a.Answer {
+	case fix.CheckAnswerRun:
+		answer = remediationv1.CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_RUN_CHECK
+	case fix.CheckAnswerReject:
+		answer = remediationv1.CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_REJECT
+	}
+	return &remediationv1.CheckApproval{
+		Answer:     answer,
+		AnsweredBy: a.AnsweredBy,
+		AnsweredAt: a.AnsweredAt.UTC().Format(time.RFC3339),
+	}
+}
+
 // toGRPCError converts domain sentinel errors to the appropriate gRPC status
 // codes. Unknown errors become codes.Internal.
 func toGRPCError(err error) error {
@@ -202,6 +254,10 @@ func toGRPCError(err error) error {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, fixes.ErrNoRepository):
 		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, fixes.ErrNotAwaitingApproval), errors.Is(err, fixes.ErrCheckAlreadyAnswered):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, fixes.ErrInvalidCheckAnswer):
+		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, fixes.ErrUnknownProject):
 		// The caller passed a project argument that names none of this
 		// fix's PRProjects — a malformed request, not a missing
@@ -376,6 +432,7 @@ func viewToProto(v fix.View, prProjects []string) *remediationv1.Fix {
 		PrProjects:          prProjects,
 		Projects:            v.Projects,
 		Approvers:           approversToProto(v.Approvers),
+		CheckApproval:       checkApprovalToProto(v.CheckApproval),
 	}
 }
 

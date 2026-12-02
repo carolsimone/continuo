@@ -110,7 +110,8 @@ type FixRepository interface {
 	// within one release: a human's "try again" on a rejected release starts a
 	// fresh round, and its tries are never charged to an earlier round's
 	// exhausted budget. In-flight rows — 'generating' (the model call has not
-	// resolved) and 'verifying' (a release check is still validating a
+	// resolved), 'awaiting_approval' (a person has not answered the check
+	// approval) and 'verifying' (a release check is still validating a
 	// proposed fix) — are excluded so a try that has not yet concluded
 	// neither spends the flow's tries nor shifts the try number on a
 	// redelivery.
@@ -273,15 +274,31 @@ type FixRepository interface {
 	// whether the CAS fired, with the same semantics as MarkFixVerified.
 	MarkVerifyFailed(ctx context.Context, id, verifyErr string, releaseChecks []fix.ReleaseCheck) (hit bool, err error)
 
+	// FailAwaitingApproval fails the row id of a try that waits for check
+	// approval, as MarkVerifyFailed fails a verifying row: status
+	// 'awaiting_approval' -> 'failed', reason recorded as its verify error, and
+	// every node_outcomes entry still at 'awaiting_approval' rewritten to
+	// 'failed'. The edits, rationale and check approval are kept. hit reports
+	// whether the CAS on 'awaiting_approval' fired.
+	FailAwaitingApproval(ctx context.Context, id, reason string) (hit bool, err error)
+
+	// AnswerCheckApproval records a person's answer on the row id of a try that
+	// waits for check approval: the row must be 'awaiting_approval' and carry no
+	// answer yet. hit reports whether that compare-and-set fired; false, with
+	// nothing written, means the row no longer waits or was answered already. It
+	// returns ErrNotFound when no row has the id. The answer stays on the row
+	// whatever the try becomes; no other write changes it.
+	AnswerCheckApproval(ctx context.Context, id string, a fix.CheckApproval) (hit bool, err error)
+
 	// ReopenFixRow moves the failed row of one try of the remediation
-	// remediationID back in flight, to status, which is generating or
-	// verifying, with no failure on it. A row reopened generating undoes
+	// remediationID back in flight, to status, which is generating,
+	// awaiting_approval or verifying, with no failure on it. A row reopened generating undoes
 	// FailGenerating: it loses its rationale, and each per-node outcome
 	// FailGenerating failed (status failed, the row's rationale as reason, no
 	// code) is generating again, every other outcome kept as it is; outcomes
-	// must be nil. A row reopened verifying loses its verify error, keeps its
-	// rationale, edits and release checks, and takes outcomes as its per-node
-	// outcomes. It changes only the row of that try whose status is
+	// must be nil. A row reopened awaiting_approval or verifying loses its
+	// verify error, keeps its rationale, edits, release checks and check
+	// approval, and takes outcomes as its per-node outcomes. It changes only the row of that try whose status is
 	// failed, and reports whether it changed one. Any other status, or
 	// outcomes given for a row reopened generating, is an error, with nothing
 	// written.

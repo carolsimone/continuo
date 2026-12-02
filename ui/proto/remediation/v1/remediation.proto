@@ -5,8 +5,9 @@ package remediation.v1;
 option go_package = "github.com/carolsimone/continuo/agent-remediation/api/remediation/v1;remediationv1";
 
 // RemediationFixes serves the fix read-path and pull-request lifecycle
-// for the agent-remediation. The UI reads fixes via ListFixes/GetFix
-// and drives a pull request through BeginPullRequest/RecordPullRequest/FailPullRequest.
+// for the agent-remediation. The UI reads fixes via ListFixes/GetFix,
+// answers a fix's check approval through AnswerCheckApproval, and drives a pull
+// request through BeginPullRequest/RecordPullRequest/FailPullRequest.
 service RemediationFixes {
   // ListFixes returns fixes filtered by status, pr_state, release_id,
   // project, and limit.
@@ -20,6 +21,16 @@ service RemediationFixes {
   rpc RecordPullRequest(RecordPullRequestRequest) returns (RecordPullRequestResponse);
   // FailPullRequest releases a claim whose pull request could not be opened.
   rpc FailPullRequest(FailPullRequestRequest) returns (FailPullRequestResponse);
+  // AnswerCheckApproval records a person's answer to a fix whose status is
+  // 'awaiting_approval': the install asks a person to approve a fix's release
+  // check before it runs (agentRemediation.approveBeforeCheck). RUN_CHECK lets
+  // the release check run, and REJECT ends the remediation, handing its nodes
+  // over with the handover reason check_rejected. The answer is recorded once
+  // and returned on the fix; agent-remediation acts on it within seconds.
+  // Returns INVALID_ARGUMENT for an unspecified answer, NOT_FOUND for an unknown
+  // fix, and FAILED_PRECONDITION when the fix does not wait for a check approval
+  // or holds another answer already. The same answer again returns the fix.
+  rpc AnswerCheckApproval(AnswerCheckApprovalRequest) returns (Fix);
 }
 
 // Fix is a read-only projection of a remediation fix row, including
@@ -100,6 +111,39 @@ message Fix {
   // one entry per node sorted by node_id. Empty on a try's row with no
   // remediation id and on one with no approvers recorded.
   repeated Approver approvers = 36;
+  // check_approval is a person's answer to this try's check approval, kept
+  // whatever the try became; unset while nobody has answered and on a try
+  // that never waited for one.
+  CheckApproval check_approval = 37;
+}
+
+// CheckApprovalAnswer is a person's answer to a fix that waits for check
+// approval.
+enum CheckApprovalAnswer {
+  CHECK_APPROVAL_ANSWER_UNSPECIFIED = 0;
+  // RUN_CHECK runs the release check of the fix's drafts.
+  CHECK_APPROVAL_ANSWER_RUN_CHECK = 1;
+  // REJECT rejects the release check: the drafts never run, and the
+  // remediation hands its nodes over with check_rejected.
+  CHECK_APPROVAL_ANSWER_REJECT = 2;
+}
+
+// CheckApproval is the answer recorded on a fix's check approval: what was
+// answered, who answered (empty when the caller knew no user) and when, as an
+// RFC3339-formatted timestamp string.
+message CheckApproval {
+  CheckApprovalAnswer answer = 1;
+  string answered_by = 2;
+  string answered_at = 3;
+}
+
+// AnswerCheckApprovalRequest is a person's answer to the check approval of the
+// fix id.
+message AnswerCheckApprovalRequest {
+  string id = 1;
+  CheckApprovalAnswer answer = 2;
+  // answered_by names who answered; empty when the caller knows no user.
+  string answered_by = 3;
 }
 
 // ListFixesRequest filters the fix list. Empty fields are ignored.

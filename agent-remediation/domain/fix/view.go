@@ -74,7 +74,10 @@ type View struct {
 	Projects []string
 	// VerifyError is the release check's failure reason, recorded by
 	// MarkVerifyFailed; empty unless the release check failed.
-	VerifyError         string
+	VerifyError string
+	// CheckApproval is the person's answer to a try that waited for check
+	// approval, nil while nobody has answered and on a try that never waited.
+	CheckApproval       *CheckApproval
 	Confidence          Confidence
 	Rationale           string
 	ProposedSQLURI      string

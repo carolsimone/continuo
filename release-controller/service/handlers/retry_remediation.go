@@ -194,8 +194,8 @@ func openFix(current, all []ports.FixSummary) (ErrFixOpen, bool) {
 }
 
 // openInCurrentRound reports whether any node's latest try in the current
-// round is still generating or verifying, or is proposed with a fix that could
-// still land. A batched try opens one pull request per owning project, so
+// round is still generating, waiting for a person's check approval or
+// verifying, or is proposed with a fix that could still land. A batched try opens one pull request per owning project, so
 // the decision weighs all of them: the try is a dead end — closed without
 // landing a fix — only once every owning project's pull request has been
 // rejected. If any owning project has no pull request yet, or one in any
@@ -212,7 +212,7 @@ func openInCurrentRound(current []ports.FixSummary) (ErrFixOpen, bool) {
 	for _, id := range sortedNodeIDs(latest) {
 		p := latest[id]
 		switch p.Status {
-		case "generating", "verifying":
+		case "generating", "awaiting_approval", "verifying":
 			return ErrFixOpen{FixID: p.ID}, true
 		case "proposed":
 			if isDeadEnd(p) {

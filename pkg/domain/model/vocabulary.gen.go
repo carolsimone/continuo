@@ -245,6 +245,8 @@ const (
 	HandoverReasonNoRepository HandoverReason = "no_repository"
 	// HandoverReasonUnverifiableEdits — the tries are spent and the last try's edits could not be checked by a release check, because a cross-cluster check refused them or the gate refused them before starting one.
 	HandoverReasonUnverifiableEdits HandoverReason = "unverifiable_edits"
+	// HandoverReasonCheckRejected — the install asks a person to approve a fix's release check before it runs (agentRemediation.approveBeforeCheck), and a person rejected it, so the drafts never ran and the remediation ended.
+	HandoverReasonCheckRejected HandoverReason = "check_rejected"
 )
 
 // HandoverReasons returns every value in contract.yaml declaration order.
@@ -258,6 +260,7 @@ func HandoverReasons() []HandoverReason {
 		HandoverReasonClassifierUnhealableParse,
 		HandoverReasonNoRepository,
 		HandoverReasonUnverifiableEdits,
+		HandoverReasonCheckRejected,
 	}
 }
 
@@ -279,6 +282,8 @@ func (v HandoverReason) IsValid() bool {
 	case HandoverReasonNoRepository:
 		return true
 	case HandoverReasonUnverifiableEdits:
+		return true
+	case HandoverReasonCheckRejected:
 		return true
 	}
 	return false

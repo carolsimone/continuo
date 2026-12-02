@@ -45,6 +45,17 @@ type fakeSvc struct {
 	// view it was called with.
 	prProjects         []string
 	lastPRProjectsView fix.View
+	// AnswerCheckApproval capture/behavior
+	answerView   fix.View
+	answerErr    error
+	lastAnswerID string
+	lastAnswer   fix.CheckAnswer
+	lastAnswerBy string
+}
+
+func (f *fakeSvc) AnswerCheckApproval(_ context.Context, id string, answer fix.CheckAnswer, by string) (fix.View, error) {
+	f.lastAnswerID, f.lastAnswer, f.lastAnswerBy = id, answer, by
+	return f.answerView, f.answerErr
 }
 
 func (f *fakeSvc) List(_ context.Context, filter repository.FixFilter) ([]fix.View, error) {

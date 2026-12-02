@@ -506,7 +506,10 @@ type harness struct {
 	cache       *memCache
 	files       flow.Set
 	maintenance bool
-	stepTimeout time.Duration
+	// checkApproval asks a person to approve each fix's release check before it
+	// runs.
+	checkApproval bool
+	stepTimeout   time.Duration
 	// archive and packager are the repository checkout and the contract
 	// packaging tool the contract steps read, nil unless a test sets them.
 	archive  ports.RepoArchive
@@ -738,6 +741,7 @@ func (h *harness) runnerOwnedBy(files flow.Set, owner string) *runner.Runner {
 		Clock:               h.clock,
 		Logger:              discard,
 		Maintenance:         h.maintenance,
+		ApproveBeforeCheck:  h.checkApproval,
 		Owner:               owner,
 		ReleaseCheckTimeout: releaseCheckTimeout,
 		StepTimeout:         h.stepTimeout,

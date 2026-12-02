@@ -98,8 +98,10 @@ type RemediationRepository interface {
 
 	// ClaimNext leases the oldest running remediation whose lease is free or
 	// ended before now and whose current try is not 'verifying' (the poller owns
-	// those). The lease lasts until now+lease. found is false when none is
-	// claimable. Concurrent callers never claim the same row.
+	// those) and not 'awaiting_approval' with no answer on its fix row (nothing
+	// can be done until a person answers). The lease lasts until now+lease.
+	// found is false when none is claimable. Concurrent callers never claim the
+	// same row.
 	ClaimNext(ctx context.Context, owner string, now time.Time, lease time.Duration) (id uuid.UUID, found bool, err error)
 
 	// Claim leases one remediation, regardless of its try's status, when it is
