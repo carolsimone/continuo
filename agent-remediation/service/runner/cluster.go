@@ -177,11 +177,12 @@ func (r *Runner) runContext(ctx context.Context, run tryRun, c remediation.Clust
 // runPrompt runs the cluster's prompt step through a model handle keyed by the
 // remediation, try, cluster and draft. The step is given the failure, the
 // evidence and, in a draft after the first, the findings of the draft before,
-// each cleaned by the Redactor of the cluster's draft (redactionFor), and the
-// draft before itself as the journal holds it (previousDraft). The prompt row
-// stores the request as sent and the draft as the model's answer gave it, both
-// holding placeholders. A decline ends the cluster with its members declined; a
-// draft moves it on to pre-flight.
+// each cleaned by the Redactor of the cluster's draft (redactionFor) and with
+// its logs cut (redaction.prompt), and the draft before itself as the journal
+// holds it (previousDraft). The prompt row stores the request as sent and the
+// draft as the model's answer gave it, both holding placeholders. A decline
+// ends the cluster with its members declined; a draft moves it on to
+// pre-flight.
 func (r *Runner) runPrompt(ctx context.Context, run tryRun, c remediation.Cluster, plan clusterPlan, f remediation.Failure, ev remediation.Evidence) error {
 	ps := plan.prompt
 	row := r.newRow(run, c.Cluster, string(ps.name), string(step.KindPrompt), c.Draft, ps.revision)
@@ -202,7 +203,7 @@ func (r *Runner) runPrompt(ctx context.Context, run tryRun, c remediation.Cluste
 			return r.recordFailure(ctx, row, fmt.Errorf("step %s: %w", ps.name, err))
 		}
 	}
-	in = red.prompt(in)
+	in = red.prompt(in, r.d.Registry.EvidenceClass)
 	m := newModel(r.d.LLM, run.snap.Remediation.ID, run.snap.Try.Try, c.Cluster, c.Draft, promptlog.Failure{
 		Source:    run.trigger.Source,
 		ReleaseID: run.trigger.ReleaseID,
