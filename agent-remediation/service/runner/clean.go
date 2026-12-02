@@ -42,12 +42,15 @@ type redaction struct {
 
 // redactionFor builds the redaction of the cluster's draft from ev, the raw
 // evidence the cluster gathered, and the raw findings the journal holds for
-// each earlier draft's pre-flight pass. Every draft's findings go through the
-// Redactor, so a value a finding of draft 1 quotes keeps its placeholder in
-// every later draft and no number means two values in one request.
+// each earlier draft's pre-flight pass. Every text of evidence of the data
+// class logs, and every finding, is first cut as a log the model may see
+// (remediation.ModelLog), so the Redactor numbers no value the model is not
+// shown. Every draft's findings go through the Redactor, so a value a finding
+// of draft 1 quotes keeps its placeholder in every later draft and no number
+// means two values in one request.
 func (r *Runner) redactionFor(run tryRun, c remediation.Cluster, ev remediation.Evidence) (redaction, error) {
 	red := redaction{redactor: sanitize.NewRedactor()}
-	red.evidence = cleanEvidence(ev, red.redactor)
+	red.evidence = cleanEvidence(modelLogs(ev, r.d.Registry.EvidenceClass), red.redactor)
 	f, ok := remediation.Get[remediation.Failure](red.evidence, remediation.KeyFailure)
 	if !ok {
 		return red, fmt.Errorf("the evidence holds no %s", remediation.KeyFailure)
@@ -58,7 +61,7 @@ func (r *Runner) redactionFor(run tryRun, c remediation.Cluster, ev remediation.
 		if !done {
 			return red, fmt.Errorf("draft %d's pre-flight pass has no done row", draft)
 		}
-		red.findings = cleanValue(pass.Findings, red.redactor.Clean)
+		red.findings = cleanValue(cleanValue(pass.Findings, remediation.ModelLog), red.redactor.Clean)
 	}
 	return red, nil
 }
@@ -86,6 +89,22 @@ func cleanEvidence(e remediation.Evidence, r *sanitize.Redactor) remediation.Evi
 	for _, k := range e.Keys() {
 		v, _ := remediation.Get[any](e, k)
 		out = out.With(k, cleanValue(v, r.Clean))
+	}
+	return out
+}
+
+// modelLogs returns a copy of e in which every text of a key of the data class
+// logs, as classOf tells the class of each key, is cut as a log the model may
+// see (remediation.ModelLog). The texts of every other key stay as they are.
+// e is never changed.
+func modelLogs(e remediation.Evidence, classOf func(remediation.EvidenceKey) (flow.DataClass, bool)) remediation.Evidence {
+	out := remediation.NewEvidence()
+	for _, k := range e.Keys() {
+		v, _ := remediation.Get[any](e, k)
+		if class, ok := classOf(k); ok && class == flow.ClassLogs {
+			v = cleanValue(v, remediation.ModelLog)
+		}
+		out = out.With(k, v)
 	}
 	return out
 }

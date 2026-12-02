@@ -1,0 +1,108 @@
+package runner_test
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/carolsimone/continuo/agent-remediation/domain/prompt"
+	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
+	"github.com/carolsimone/continuo/agent-remediation/service/ports"
+	"github.com/carolsimone/continuo/agent-remediation/service/runner/step"
+)
+
+// tableRow matches one row of the table rowDump prints, its email address
+// cleaned or not.
+var tableRow = regexp.MustCompile(`(?m)^\| [0-9]+ \| .* \| DE \|$`)
+
+// rowDump is n rows of a table a test printed, each holding an email address.
+func rowDump(n int) string {
+	rows := make([]string, n)
+	for i := range n {
+		rows[i] = fmt.Sprintf("| %d | user%d@acme.de | DE |", 1000+i, i)
+	}
+	return strings.Join(rows, "\n")
+}
+
+// longSQL is n lines of compiled SQL, none of them a row.
+func longSQL(n int) string {
+	lines := make([]string, n)
+	for i := range n {
+		lines[i] = fmt.Sprintf("  select order_id, amount from analytics.orders_%06d where 1=1", i)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestRunner_NoModelRequestCarriesALogOverTheCapOrARunOfMoreThan5Rows(t *testing.T) {
+	const uri = "s3://logs/svc-a/orders.log"
+	h := newHarness(t)
+	h.evidence.objects[uri] = strings.Join([]string{
+		"LOG-START dbt=1.9.0",
+		rowDump(10000),
+		`Database Error in model orders: invalid input syntax for type integer: "N/A"`,
+		longSQL(5000),
+		"LOG-END Done. PASS=0 ERROR=1",
+	}, "\n")
+	require.Greater(t, len(h.evidence.objects[uri]), 4*remediation.ModelLogCap)
+	node := compileNode("svc-a")
+	node.DBTLogURI = uri
+	id := h.accept(trigger("compile", node))
+
+	require.NoError(t, h.runner.Drive(ctx, id))
+
+	reqs := h.llm.all()
+	require.NotEmpty(t, reqs)
+	for i, req := range reqs {
+		start, end := strings.Index(req.User, "LOG-START"), strings.Index(req.User, "LOG-END")
+		require.True(t, start >= 0 && end > start, "request %d shows the log", i)
+		log := req.User[start:end]
+		assert.LessOrEqual(t, len(log)+len("LOG-END Done. PASS=0 ERROR=1"), remediation.ModelLogCap, "request %d shows the log capped", i)
+		assert.Equal(t, 5, len(tableRow.FindAllString(log, -1)), "request %d shows 5 rows of the dump", i)
+		assert.Contains(t, log, "\n… 9,995 more rows like these were cut\n", "request %d counts the rows cut", i)
+		assert.Contains(t, log, `Database Error in model orders: invalid input syntax for type integer: "N/A"`, "request %d keeps the error line", i)
+		assert.Regexp(t, `\n… [0-9]+ bytes cut from the middle of this log\n`, log, "request %d states the bytes the cap cut", i)
+		assert.Contains(t, req.User, "LOG-END Done. PASS=0 ERROR=1", "request %d keeps the end of the log", i)
+		assert.NotContains(t, req.User, "[redacted:email:6]", "request %d numbers no value of a row it does not show", i)
+	}
+}
+
+// dumpingCheck stands in for confidence_not_low: it refuses draft 1 with a
+// finding that quotes a tool's output holding a row dump, and passes draft 2.
+type dumpingCheck struct {
+	orig  step.Check
+	draft *int
+}
+
+func (c dumpingCheck) Meta() step.Meta { return c.orig.Meta() }
+
+func (c dumpingCheck) Check(context.Context, step.CheckInput) (step.CheckOutput, error) {
+	*c.draft++
+	res := remediation.CheckResult{Check: "confidence_not_low"}
+	if *c.draft == 1 {
+		res.Findings = []remediation.Finding{{Code: "contract_rejected", Message: "the tool refused the answer:\n" + rowDump(1000)}}
+	}
+	return step.CheckOutput{Result: res}, nil
+}
+
+func TestRunner_ARevisionShowsTheFindingsOfTheDraftBeforeWithTheirRowDumpsCut(t *testing.T) {
+	h := newHarness(t, withDrafts(2))
+	draft := 0
+	orig, _, ok := h.registry().Lookup("confidence_not_low")
+	require.True(t, ok)
+	h.replaceStep(dumpingCheck{orig: orig.(step.Check), draft: &draft})
+	h.llm.answer = func(req prompt.ProposeRequest) ports.ProposeResult { return fixAnswer(req) }
+	id := h.accept(trigger("compile", compileNode("svc-a")))
+
+	require.NoError(t, h.runner.Drive(ctx, id))
+
+	reqs := h.llm.all()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, 5, len(tableRow.FindAllString(reqs[1].User, -1)), "the revision shows 5 rows of the finding's dump")
+	assert.Contains(t, reqs[1].User, "\n… 995 more rows like these were cut", "the revision counts the rows cut")
+	assert.Equal(t, 1000, len(tableRow.FindAllString(h.draftRows(id, 1, "preflight")[1].Findings[0].Message, -1)), "the journal keeps the finding whole")
+}
