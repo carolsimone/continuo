@@ -127,7 +127,7 @@ func TestHandleParsedManifest_OK_TransitionsToValidating(t *testing.T) {
 	assert.Equal(t, streams.ValidationRequestedV1, last.StreamName)
 
 	var payload map[string]any
-	require.NoError(t, json.Unmarshal(legRequestBody(t, last), &payload))
+	require.NoError(t, json.Unmarshal(last.Payload, &payload))
 	assert.Equal(t, "rA", payload["release_id"])
 	assert.Equal(t, "validation", payload["mode"])
 }
@@ -638,7 +638,7 @@ func TestHandleParsedManifest_OK_ValidationRequestedCarriesPerNodeFields(t *test
 			ImageTag    string `json:"image_tag"`
 		} `json:"seeds"`
 	}
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entries[2]), &payload))
+	require.NoError(t, json.Unmarshal(entries[2].Payload, &payload))
 
 	assert.Equal(t, "rA", payload.ReleaseID)
 	assert.Equal(t, "seed_build", payload.Mode)
@@ -692,7 +692,7 @@ func TestHandleParsedManifest_OK_DerivesChangedSetFromContentHashDiff(t *testing
 
 	// defer_state_uri is no longer emitted in validation.requested:v1.
 	var rawPayload map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(legRequestBody(t, findEntry(t, store, streams.ValidationRequestedV1)), &rawPayload))
+	require.NoError(t, json.Unmarshal(findEntry(t, store, streams.ValidationRequestedV1).Payload, &rawPayload))
 	_, hasDeferURI := rawPayload["defer_state_uri"]
 	assert.False(t, hasDeferURI, "defer_state_uri must not appear in validation.requested:v1")
 }
@@ -742,7 +742,7 @@ func TestHandleParsedManifest_UnknownExternalUpstreamIsNotValidated(t *testing.T
 		assert.NotEqual(t, "unknown-external", n["node_type"])
 	}
 	var raw map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(legRequestBody(t, findEntry(t, store, streams.ValidationRequestedV1)), &raw))
+	require.NoError(t, json.Unmarshal(findEntry(t, store, streams.ValidationRequestedV1).Payload, &raw))
 	var order []string
 	require.NoError(t, json.Unmarshal(raw["node_ids_in_order"], &order))
 	assert.Equal(t, []string{"a.m"}, order)
@@ -1200,7 +1200,7 @@ func TestHandleParseOK_CrossProjectUpstreamInCandidatePromotes(t *testing.T) {
 	// upstream_node_ids for a2.
 	entry := findEntry(t, store, streams.ValidationRequestedV1)
 	var rawPayload map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &rawPayload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &rawPayload))
 	var nodes []struct {
 		UniqueID        string   `json:"unique_id"`
 		UpstreamNodeIDs []string `json:"upstream_node_ids"`
@@ -1232,7 +1232,7 @@ func TestHandleParseOK_DerivesCandidateArtifactURIPerNode(t *testing.T) {
 
 	entry := findEntry(t, store, streams.ValidationRequestedV1)
 	var rawPayload map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &rawPayload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &rawPayload))
 	var nodes []struct {
 		UniqueID             string `json:"unique_id"`
 		CandidateArtifactURI string `json:"candidate_artifact_uri"`
@@ -1293,7 +1293,7 @@ func TestHandleParseOK_EmitsUpstreamNodeIDs_NoDeferURI(t *testing.T) {
 	entry := findEntry(t, store, streams.ValidationRequestedV1)
 
 	var rawPayload map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &rawPayload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &rawPayload))
 
 	_, hasDeferURI := rawPayload["defer_state_uri"]
 	assert.False(t, hasDeferURI, "payload must NOT contain defer_state_uri")
@@ -1494,7 +1494,7 @@ func decodeValidationRequestedNodes(t *testing.T, store *fakeStore) []map[string
 	t.Helper()
 	entry := findEntry(t, store, streams.ValidationRequestedV1)
 	var raw map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &raw))
+	require.NoError(t, json.Unmarshal(entry.Payload, &raw))
 	var nodes []map[string]any
 	require.NoError(t, json.Unmarshal(raw["nodes"], &nodes))
 	return nodes
@@ -1588,7 +1588,7 @@ func TestHandleParsedManifest_NewSeedRoutesToSeedBuild(t *testing.T) {
 	// seed.build.requested:v1 must be emitted with only the seed node.
 	entry := findEntry(t, store, streams.SeedBuildRequestedV1)
 	var payload map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &payload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
 
 	var seeds []map[string]any
 	require.NoError(t, json.Unmarshal(payload["seeds"], &seeds))
@@ -1624,7 +1624,7 @@ func TestHandleParsedManifest_SeedBuildRequestedCarriesSourceOverlay(t *testing.
 
 	entry := findEntry(t, store, streams.SeedBuildRequestedV1)
 	var payload map[string]any
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &payload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
 	assert.Equal(t, overlay, payload["source_overlay_uri"],
 		"the seed-build leg must carry the fix's overlay, like the compile leg does")
 }
@@ -1645,7 +1645,7 @@ func TestHandleParsedManifest_SeedBuildRequestedOmitsAbsentSourceOverlay(t *test
 
 	entry := findEntry(t, store, streams.SeedBuildRequestedV1)
 	var payload map[string]any
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &payload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
 	_, present := payload["source_overlay_uri"]
 	assert.False(t, present, "a release without an overlay must not emit the key")
 }
@@ -2519,7 +2519,7 @@ func TestHandleParsedManifest_OK_FixRebuildsTheRejectedReleasesValidatedChange(t
 			ValidationOp string `json:"validation_op"`
 		} `json:"nodes"`
 	}
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &payload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
 	ops := map[string]string{}
 	for _, n := range payload.Nodes {
 		ops[n.UniqueID] = n.ValidationOp
@@ -2641,7 +2641,7 @@ func TestHandleParsedManifest_OK_FixDoesNotDragASiblingInThroughAContextRebuild(
 			ValidationOp string `json:"validation_op"`
 		} `json:"nodes"`
 	}
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &payload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
 	ops := map[string]string{}
 	for _, n := range payload.Nodes {
 		ops[n.UniqueID] = n.ValidationOp
@@ -2909,7 +2909,7 @@ func TestEmitSeedBuildRequested_CarriesAReportDependentsCheckForEachNoticedSeed(
 	var payload struct {
 		Seeds []map[string]json.RawMessage `json:"seeds"`
 	}
-	require.NoError(t, json.Unmarshal(legRequestBody(t, findEntry(t, store, streams.SeedBuildRequestedV1)), &payload))
+	require.NoError(t, json.Unmarshal(findEntry(t, store, streams.SeedBuildRequestedV1).Payload, &payload))
 	require.Len(t, payload.Seeds, 2)
 	assert.JSONEq(t, `"analytics.seed_fx_rates_eur"`, string(payload.Seeds[0]["unique_id"]))
 	assert.JSONEq(t, `{"mode":"report","engine_family":"schema_bound","relation":"analytics.seed_fx_rates_eur","allowed":["analytics.fx_rates_current","analytics.fx_rates_latest_eur"],"acknowledged":[]}`,

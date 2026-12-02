@@ -12,12 +12,14 @@ import (
 
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
+	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/service/ports"
 	"github.com/carolsimone/continuo/release-controller/service/uow"
+	"github.com/google/uuid"
 )
 
 // ParsedFailedNode is one node topology-controller could not resolve, with
@@ -390,11 +392,15 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)
 	}
-	entry, err := legRequestEntry(in.ReleaseID, "validation_requested", streams.ValidationRequestedV1, payload)
-	if err != nil {
-		return err
-	}
-	if err := u.OutboxRepo().Create(ctx, entry); err != nil {
+	if err := u.OutboxRepo().Create(ctx, &pkgoutbox.Entry{
+		ID:            uuid.New(),
+		AggregateType: "release-controller",
+		AggregateID:   AggregateIDForRelease(in.ReleaseID),
+		EventType:     "validation_requested",
+		Payload:       payload,
+		StreamName:    streams.ValidationRequestedV1,
+		Status:        "pending",
+	}); err != nil {
 		return fmt.Errorf("outbox insert: %w", err)
 	}
 
@@ -569,11 +575,15 @@ func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)
 	}
-	entry, err := legRequestEntry(releaseID, "seed_build_requested", streams.SeedBuildRequestedV1, payload)
-	if err != nil {
-		return err
-	}
-	if err := u.OutboxRepo().Create(ctx, entry); err != nil {
+	if err := u.OutboxRepo().Create(ctx, &pkgoutbox.Entry{
+		ID:            uuid.New(),
+		AggregateType: "release-controller",
+		AggregateID:   AggregateIDForRelease(releaseID),
+		EventType:     "seed_build_requested",
+		Payload:       payload,
+		StreamName:    streams.SeedBuildRequestedV1,
+		Status:        "pending",
+	}); err != nil {
 		return fmt.Errorf("outbox insert: %w", err)
 	}
 	if err := u.Commit(); err != nil {

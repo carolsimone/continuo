@@ -7,11 +7,13 @@ import (
 	"time"
 
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
+	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/service/ports"
 	"github.com/carolsimone/continuo/release-controller/service/uow"
+	"github.com/google/uuid"
 )
 
 // HandleSeedBuildResultInput carries the aggregated candidate seed-build outcome
@@ -238,11 +240,15 @@ func handleSeedBuildOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)
 	}
-	entry, err := legRequestEntry(in.ReleaseID, "validation_requested", streams.ValidationRequestedV1, payload)
-	if err != nil {
-		return err
-	}
-	if err := u.OutboxRepo().Create(ctx, entry); err != nil {
+	if err := u.OutboxRepo().Create(ctx, &pkgoutbox.Entry{
+		ID:            uuid.New(),
+		AggregateType: "release-controller",
+		AggregateID:   AggregateIDForRelease(in.ReleaseID),
+		EventType:     "validation_requested",
+		Payload:       payload,
+		StreamName:    streams.ValidationRequestedV1,
+		Status:        "pending",
+	}); err != nil {
 		return fmt.Errorf("outbox insert: %w", err)
 	}
 	if err := u.Commit(); err != nil {

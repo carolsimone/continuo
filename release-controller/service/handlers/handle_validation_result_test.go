@@ -1561,7 +1561,7 @@ func TestHandleValidationResult_RejectionNamesTheOpTheValidationRequestNamed(t *
 			ValidationOp pkg_model.ValidationOp `json:"validation_op"`
 		} `json:"nodes"`
 	}
-	require.NoError(t, json.Unmarshal(legRequestBody(t, findEntry(t, store, streams.ValidationRequestedV1)), &requested))
+	require.NoError(t, json.Unmarshal(findEntry(t, store, streams.ValidationRequestedV1).Payload, &requested))
 	requestedOps := make(map[string]pkg_model.ValidationOp, len(requested.Nodes))
 	for _, n := range requested.Nodes {
 		requestedOps[n.UniqueID] = n.ValidationOp

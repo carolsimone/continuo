@@ -31,7 +31,7 @@ func TestAdvanceQueue_NoActive_ActivatesToCompilingAndEmitsCompileRequested(t *t
 	assert.Equal(t, streams.CompileRequestedV1, entries[0].StreamName)
 
 	var payload map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entries[0]), &payload))
+	require.NoError(t, json.Unmarshal(entries[0].Payload, &payload))
 
 	// Must carry release_id, project, image_tag, bucket; must NOT carry manifest_keys.
 	var releaseID string
@@ -78,7 +78,7 @@ func TestAdvanceQueue_OtherProjectsIncluded_ImageTagsAssembledOnRelease(t *testi
 	assert.Equal(t, streams.CompileRequestedV1, entries[0].StreamName)
 
 	var payload map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entries[0]), &payload))
+	require.NoError(t, json.Unmarshal(entries[0].Payload, &payload))
 
 	// compile.requested carries the changed project + its image_tag.
 	var project string
@@ -348,7 +348,7 @@ func TestAdvanceQueue_CompileRequestedCarriesSourceOverlayURI(t *testing.T) {
 		var p struct {
 			SourceOverlayURI string `json:"source_overlay_uri"`
 		}
-		require.NoError(t, json.Unmarshal(legRequestBody(t, e), &p))
+		require.NoError(t, json.Unmarshal(e.Payload, &p))
 		assert.Equal(t, "s3://b/svc/r-ov/source-overlay.tar.gz", p.SourceOverlayURI)
 		found = true
 	}

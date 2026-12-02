@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"sort"
 
+	pkgoutbox "github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/service/uow"
+	"github.com/google/uuid"
 )
 
 // AdvanceQueue promotes the oldest Received release to active — but only if
@@ -192,11 +194,15 @@ func AdvanceQueue(ctx context.Context, d *Deps) error {
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)
 	}
-	entry, err := legRequestEntry(next.ID(), "compile_requested", streams.CompileRequestedV1, payload)
-	if err != nil {
-		return err
-	}
-	if err := u.OutboxRepo().Create(ctx, entry); err != nil {
+	if err := u.OutboxRepo().Create(ctx, &pkgoutbox.Entry{
+		ID:            uuid.New(),
+		AggregateType: "release-controller",
+		AggregateID:   AggregateIDForRelease(next.ID()),
+		EventType:     "compile_requested",
+		Payload:       payload,
+		StreamName:    streams.CompileRequestedV1,
+		Status:        "pending",
+	}); err != nil {
 		return fmt.Errorf("outbox insert: %w", err)
 	}
 

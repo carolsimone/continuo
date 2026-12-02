@@ -96,18 +96,16 @@ func (p *releaseOutboxPublisher) Render(entry *pkgoutbox.Entry) (map[string]any,
 }
 
 // renderLegRequest renders a row that asks execution-controller for one leg of
-// a release check: the row stores the leg's body under the tenant the leg runs
-// for (pkgoutbox.WrapTenant), and the envelope names the row as the event, that
-// tenant and the time the row was written. The row is recognised by its stream,
-// whose version fixes the payload's contract. Every failure is permanent, since
-// the stored payload is release-controller's own and decodes the same way on
-// every attempt.
+// a release check: the row stores the leg's body, and the envelope names the
+// row as the event, the tenant the leg runs for and the time the row was
+// written. release-controller keeps no tenants, so every leg runs for
+// pkgevents.DefaultTenantID, the tenant execution-controller stores the leg's
+// attempts and publishes its results under. The row is recognised by its
+// stream, whose version fixes the payload's contract. A failure is permanent,
+// since the stored payload is release-controller's own and renders the same
+// way on every attempt.
 func renderLegRequest(entry *pkgoutbox.Entry) (map[string]any, error) {
-	tenantID, body, err := pkgoutbox.UnwrapTenant(entry.Payload)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", pkgevents.ErrPermanent, entry.StreamName, err)
-	}
-	values, err := pkgevents.ReleaseLegFields(entry.ID.String(), tenantID, envelopeProducer, entry.CreatedAt, body)
+	values, err := pkgevents.ReleaseLegFields(entry.ID.String(), pkgevents.DefaultTenantID, envelopeProducer, entry.CreatedAt, entry.Payload)
 	if err != nil {
 		return nil, fmt.Errorf("%w: render %s: %v", pkgevents.ErrPermanent, entry.StreamName, err)
 	}

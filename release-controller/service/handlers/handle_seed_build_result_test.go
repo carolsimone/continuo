@@ -120,7 +120,7 @@ func decodeValidationNodes(t *testing.T, entry *pkgoutbox.Entry) []map[string]an
 	var payload struct {
 		Nodes []map[string]any `json:"nodes"`
 	}
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &payload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
 	return payload.Nodes
 }
 
@@ -170,7 +170,7 @@ func TestHandleSeedBuildResult_OKValidationPayloadCarriesExpectedFields(t *testi
 	assert.Equal(t, streams.ValidationRequestedV1, entry.StreamName)
 
 	var payload map[string]any
-	require.NoError(t, json.Unmarshal(legRequestBody(t, entry), &payload))
+	require.NoError(t, json.Unmarshal(entry.Payload, &payload))
 	assert.Equal(t, releaseID, payload["release_id"])
 	assert.Equal(t, "validation", payload["mode"])
 
