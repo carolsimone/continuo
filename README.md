@@ -63,6 +63,9 @@ into one dependency graph, and it heals broken releases by having an LLM
   fail at CD; runs on your Kubernetes via Helm, so data stays inside your
   perimeter.
 
+The full list of features, with who uses each one and how to turn it on, is in
+[docs/features.md](docs/features.md).
+
 What is not there yet — remediation for failed production runs, streaming and
 batch under one control plane, performance regression detection — is in the
 [roadmap](docs/roadmap.md).
