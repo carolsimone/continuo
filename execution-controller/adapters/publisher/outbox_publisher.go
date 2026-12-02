@@ -111,9 +111,18 @@ func (p *OutboxPublisher) toValues(entry *outbox.Entry) (map[string]interface{},
 
 	case validation.EventTypeValidationCompleted, validation.EventTypeSeedBuildCompleted, validation.EventTypeCompileCompleted,
 		validation.EventTypeValidationNodeResult:
-		// Candidate-leg events carry their body as a single JSON "payload" field;
-		// the stored payload is already that body.
-		return map[string]interface{}{"payload": string(entry.Payload)}, nil
+		// A leg result row stores the leg's body beside the tenant of its
+		// deployments; the envelope names the row as the event, the time it was
+		// written and the tenant, and the body travels as the "payload" field.
+		tenantID, body, err := outbox.UnwrapTenant(entry.Payload)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", pkgevents.ErrPermanent, entry.EventType, err)
+		}
+		values, err := pkgevents.ReleaseLegFields(entry.ID.String(), tenantID, producer, entry.CreatedAt, body)
+		if err != nil {
+			return nil, fmt.Errorf("%w: render %s: %v", pkgevents.ErrPermanent, entry.EventType, err)
+		}
+		return values, nil
 
 	default:
 		return nil, fmt.Errorf("execution publisher: unknown event_type %q (retryable: a newer replica may handle it during a rolling upgrade)", entry.EventType)

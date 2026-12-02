@@ -935,6 +935,7 @@ func assertValidationRequestedNodes(t *testing.T, ctx context.Context, validatio
 func assertValidationRequestedNodesWithin(t *testing.T, ctx context.Context, validationTap *streamTap, releaseID string, want []string, timeout time.Duration) {
 	t.Helper()
 	var got []string
+	var tenantID string
 	pollUntil(t, ctx, timeout, 1*time.Second, func() (bool, error) {
 		msgs := validationTap.Entries()
 		for _, msg := range msgs {
@@ -950,12 +951,15 @@ func assertValidationRequestedNodesWithin(t *testing.T, ctx context.Context, val
 				continue
 			}
 			got = p.NodeIDsInOrder
+			tenantID, _ = msg.Values["tenant_id"].(string)
 			return true, nil
 		}
 		return false, nil
 	}, fmt.Sprintf("timeout waiting for validation.requested:v1 for release %s", releaseID))
 	require.ElementsMatch(t, want, got,
 		"validation set must be exactly the derived changed node(s)")
+	require.Equal(t, events.DefaultTenantID, tenantID,
+		"the validation request names in its envelope the tenant the leg runs for")
 }
 
 // waitForReleasePromoted polls GET /releases/{id} until the release reaches

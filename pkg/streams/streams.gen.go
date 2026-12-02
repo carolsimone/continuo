@@ -22,17 +22,17 @@ const (
 	ReleaseRequestedV1 = "release.requested:v1"
 	// ReleaseParsedV1 — How resolving a candidate release ended, from topology-controller back to release-controller. On success it carries the URI and SHA-256 of the release's topology artifact in S3 and the code bundle URI; on failure the parse failure kind, a detail and the failed nodes. Carries the event envelope; the topology itself is never on the stream.
 	ReleaseParsedV1 = "release.parsed:v1"
-	// ValidationRequestedV1 — dbt --empty validation run requested by release-controller; execution-controller dispatches per-node jobs.
+	// ValidationRequestedV1 — dbt --empty validation run requested by release-controller; execution-controller dispatches per-node jobs. Carries the event envelope, naming the tenant the leg runs for.
 	ValidationRequestedV1 = "validation.requested:v1"
-	// ValidationResultV1 — Unified validation-leg stream from execution-controller. Carries per-node results (kind=node, one per node as it settles) and the terminal decision (kind=complete, emitted last). release-controller projects nodes and decides on complete; the decision reads aggregate_status, so it does not depend on delivery order. execution-controller drops the candidate schema on complete.
+	// ValidationResultV1 — Unified validation-leg stream from execution-controller. Carries per-node results (kind=node, one per node as it settles) and the terminal decision (kind=complete, emitted last). release-controller projects nodes and decides on complete; the decision reads aggregate_status, so it does not depend on delivery order. execution-controller drops the candidate schema on complete. Carries the event envelope, naming the tenant the leg runs for.
 	ValidationResultV1 = "validation.result:v1"
-	// SeedBuildRequestedV1 — release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs.
+	// SeedBuildRequestedV1 — release-controller requests candidate seed builds; execution-controller dispatches per-seed team-image jobs. Carries the event envelope, naming the tenant the leg runs for.
 	SeedBuildRequestedV1 = "seed.build.requested:v1"
-	// SeedBuildCompletedV1 — aggregated candidate seed-build result from execution-controller back to release-controller.
+	// SeedBuildCompletedV1 — aggregated candidate seed-build result from execution-controller back to release-controller. Carries the event envelope, naming the tenant the leg runs for.
 	SeedBuildCompletedV1 = "seed.build.completed:v1"
-	// CompileRequestedV1 — release-controller requests the changed project's dbt compile; execution-controller dispatches the compile Job.
+	// CompileRequestedV1 — release-controller requests the changed project's dbt compile; execution-controller dispatches the compile Job. Carries the event envelope, naming the tenant the leg runs for.
 	CompileRequestedV1 = "compile.requested:v1"
-	// CompileCompletedV1 — aggregated compile result from execution-controller back to release-controller.
+	// CompileCompletedV1 — aggregated compile result from execution-controller back to release-controller. Carries the event envelope, naming the tenant the leg runs for.
 	CompileCompletedV1 = "compile.completed:v1"
 	// ReleasePromotedV1 — A topology becoming the live one, numbered by promotion_seq. It is either a promoted release or a topology release-controller announces without moving the live release. Carries the URI and SHA-256 of the topology artifact in S3 and the event envelope, never the topology. catalog swaps its live topology only for a higher promotion_seq and records code versions; run-controller stores the release's topology in Postgres once and moves its live release only for a higher promotion_seq; execution-controller drops the release's candidate schema.
 	ReleasePromotedV1 = "release.promoted:v1"

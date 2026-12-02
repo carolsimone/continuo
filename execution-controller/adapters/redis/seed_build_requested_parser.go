@@ -37,19 +37,20 @@ type seedBuildNodeDTO struct {
 
 // ParseSeedBuildRequested translates a seed.build.requested:v1 XMessage into a
 // typed domain event. Seeds have no upstream_node_ids or candidate_artifact_uri;
-// each seed's node_type must be "dbt-seed".
+// each seed's node_type must be "dbt-seed". The event carries the tenant of the
+// entry's envelope, and an entry whose envelope names no tenant is an error.
 //
 // All errors are permanent (malformed input never becomes valid on retry); the
 // binding wraps them with events.ErrPermanent so the consumer ACKs rather than
 // redelivering forever.
 func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, error) {
-	raw := stringField(msg.Values, "payload")
-	if raw == "" {
-		return events.SeedBuildRequested{}, fmt.Errorf("missing payload field")
+	tenantID, raw, err := legRequestBody(msg)
+	if err != nil {
+		return events.SeedBuildRequested{}, err
 	}
 
 	var dto seedBuildRequestedDTO
-	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+	if err := json.Unmarshal(raw, &dto); err != nil {
 		return events.SeedBuildRequested{}, fmt.Errorf("unmarshal payload: %w", err)
 	}
 
@@ -118,6 +119,7 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 	}
 
 	return events.SeedBuildRequested{
+		TenantID:         tenantID,
 		OutboxEntryID:    outboxEntryID,
 		ReleaseID:        dto.ReleaseID,
 		Mode:             dto.Mode,

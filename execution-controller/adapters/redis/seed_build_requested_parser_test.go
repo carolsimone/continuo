@@ -45,17 +45,14 @@ func seedBuildPayload() map[string]any {
 	}
 }
 
-// seedBuildMsg builds a goredis.XMessage whose "payload" field holds the
-// marshaled JSON body, matching the outbox publisher's wire format.
+// seedBuildMsg builds a seed.build.requested:v1 entry whose "payload" field
+// holds the marshaled JSON body beside its envelope, matching the outbox
+// publisher's wire format.
 func seedBuildMsg(t *testing.T, payload map[string]any, outboxEntryID string) goredis.XMessage {
 	t.Helper()
 	body, err := json.Marshal(payload)
 	require.NoError(t, err)
-	values := map[string]interface{}{"payload": string(body)}
-	if outboxEntryID != "" {
-		values["outbox_entry_id"] = outboxEntryID
-	}
-	return goredis.XMessage{ID: "2-0", Values: values}
+	return legRequestMsg(t, "2-0", legTenant, body, outboxEntryID)
 }
 
 func TestParseSeedBuildRequested_HappyPath(t *testing.T) {

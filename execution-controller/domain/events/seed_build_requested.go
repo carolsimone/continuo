@@ -38,7 +38,11 @@ type SeedBuildNode struct {
 // SourceOverlayURI locates the tarball of proposed source files a
 // fix's release check lays over the checked-in project before running its
 // seeds; it is empty for every production release.
+//
+// TenantID is the tenant of the request's envelope: the tenant the leg runs
+// for, which its deployments are stored under and its result published under.
 type SeedBuildRequested struct {
+	TenantID         string
 	OutboxEntryID    uuid.UUID
 	ReleaseID        string
 	Mode             string

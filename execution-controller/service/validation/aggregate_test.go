@@ -88,6 +88,7 @@ var _ outbox.Repository = (*captureOutbox)(nil)
 func TestEmitValidationAggregate_IncludesCandidateSchema(t *testing.T) {
 	// Build a validation Deployment carrying CandidateSchema via command.ValidationDeployTask.
 	cmd := command.ValidationDeployTask{
+		TenantID:        legTenant,
 		ReleaseID:       "rel",
 		NodeID:          "n1",
 		CandidateSchema: "_candidate_rel",
@@ -130,6 +131,7 @@ func TestEmitValidationAggregate_IncludesCandidateSchema(t *testing.T) {
 // them here would be redundant.
 func TestEmitValidationAggregate_CarriesDecisionOnly(t *testing.T) {
 	cmd := command.ValidationDeployTask{
+		TenantID:        legTenant,
 		ReleaseID:       "rel",
 		NodeID:          "n1",
 		CandidateSchema: "_candidate_rel",

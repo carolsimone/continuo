@@ -45,6 +45,7 @@ func (h *ValidationRequestedHandler) Handle(
 	for _, n := range evt.Nodes {
 		jobName := BuildValidationJobName(evt.ReleaseID, n.NodeID)
 		cmd := command.ValidationDeployTask{
+			TenantID:             evt.TenantID,
 			ReleaseID:            evt.ReleaseID,
 			NodeID:               n.NodeID,
 			ProjectName:          n.ProjectName,
