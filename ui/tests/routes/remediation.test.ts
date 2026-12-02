@@ -51,6 +51,7 @@ function makeRemediation(overrides: Partial<RemediationClient> = {}): Remediatio
     }),
     recordPullRequest: vi.fn().mockResolvedValue({}),
     failPullRequest: vi.fn().mockResolvedValue({}),
+    answerCheckApproval: vi.fn().mockResolvedValue({}),
     ...overrides,
   };
 }
