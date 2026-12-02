@@ -46,6 +46,10 @@ const REFUSAL_TEXT: Record<string, string> = {
 const POLL_INTERVAL_MS = 5000;
 const MAX_POLL_MS = 180000;
 const MAX_POLLS = Math.floor(MAX_POLL_MS / POLL_INTERVAL_MS);
+// Past the cap, a fix that waits for a person's check approval is still read,
+// once every this many polls (30 s): it may wait for hours, and another person
+// may answer it, which the page must show.
+const AWAITING_POLL_EVERY = 6;
 
 // Release statuses that will never change again. Per-node validation results land
 // incrementally while the release is still progressing (e.g. 'validating'), so the
@@ -344,8 +348,9 @@ export default function ReleaseDetailPage() {
   // outlasts the cap, and it always arrives — the backend ends the try
   // itself if the release never answers. It is suspended too while a fix
   // waits for a check approval a person already answered. A fix that waits
-  // for an answer nobody gave yet may wait for hours, so it does not suspend
-  // the cap; answering it re-arms the poll. Errors are swallowed so a transient
+  // for an answer nobody gave yet may wait for hours, so past the cap it is
+  // read only every 30 s (AWAITING_POLL_EVERY), which still shows another
+  // person's answer, and answering it here re-arms the full-speed poll. Errors are swallowed so a transient
   // failure never breaks the page; the next tick retries.
   useEffect(() => {
     if (!id || !isRejected) return;
@@ -369,6 +374,9 @@ export default function ReleaseDetailPage() {
     // after polling stopped and the page sits on "Checking the fix…" until
     // someone reloads it.
     let verifying = false;
+    // Whether the last applied response showed a fix waiting for a person's
+    // check approval that nobody has answered yet (see AWAITING_POLL_EVERY).
+    let awaiting = false;
 
     const stop = () => {
       if (timer !== undefined) {
@@ -476,6 +484,7 @@ export default function ReleaseDetailPage() {
           // its fix keeps the poll alive like a verdict that is coming.
           verifying = failed.some(k => byKey.get(k) === 'verifying')
             || releaseFixes.some(p => p.status === 'awaiting_approval' && Boolean(p.check_approval));
+          awaiting = releaseFixes.some(p => p.status === 'awaiting_approval' && !p.check_approval);
           // Stop once every failed node has settled *for the release's current
           // round*: its latest current-round try landed on
           // 'proposed', or on a terminal-but-blank outcome ('skipped'/
@@ -518,7 +527,10 @@ export default function ReleaseDetailPage() {
     if (failed.length > 0) {
       timer = setInterval(() => {
         polls += 1;
-        if (polls > MAX_POLLS && !verifying) { stop(); return; }
+        if (polls > MAX_POLLS && !verifying) {
+          if (!awaiting) { stop(); return; }
+          if ((polls - MAX_POLLS) % AWAITING_POLL_EVERY !== 0) return;
+        }
         refresh();
       }, POLL_INTERVAL_MS);
     }
