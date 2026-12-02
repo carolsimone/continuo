@@ -750,8 +750,17 @@ func applyChildPRs(v *fix.View, prs []fix.PullRequest) {
 }
 
 // Get returns the full View for the given fix id.
-// Returns ErrNotFound if no row exists.
+// Returns ErrNotFound if no row exists or the id is not a UUID.
 func (r *FixRepository) Get(ctx context.Context, id string) (fix.View, error) {
+	// fix.id is a uuid column: an id that is not a UUID names no row. The
+	// query takes the parsed id in its canonical form, as AnswerCheckApproval
+	// does, so every form uuid.Parse reads (a urn:uuid: prefix among them)
+	// finds the row Postgres would otherwise refuse to cast.
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return fix.View{}, repository.ErrNotFound
+	}
+	id = parsed.String()
 	query := `SELECT ` + fixColumns + ` FROM fix WHERE id = $1`
 	var row fixRow
 	if err := r.q.GetContext(ctx, &row, query, id); err != nil {

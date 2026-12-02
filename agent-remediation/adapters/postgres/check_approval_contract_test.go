@@ -169,3 +169,32 @@ func utcApproval(a *fix.CheckApproval) *fix.CheckApproval {
 	c.AnsweredAt = c.AnsweredAt.UTC()
 	return &c
 }
+
+// An id in any form uuid.Parse reads names its fix for the answer and for the
+// read that follows it, so an answer recorded through a urn:uuid: id is read
+// back through the same id rather than failing the uuid cast in Postgres; an
+// id that is not a UUID names no fix.
+func TestFixRepository_GetAndAnswerReadTheSameIDForms(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	repo := NewFixRepository(db, nil)
+	require.NoError(t, repo.Upsert(ctx, fix.Fix{
+		Source: "compile", ReleaseID: "rel-id-forms", Round: 1, NodeID: "model.a", Try: 1,
+		Status: fix.StatusAwaitingApproval, CreatedAt: contractBase,
+	}))
+	rows, err := repo.List(ctx, repository.FixFilter{ReleaseID: "rel-id-forms"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	urn := "urn:uuid:" + rows[0].ID
+
+	hit, err := repo.AnswerCheckApproval(ctx, urn, fix.CheckApproval{Answer: fix.CheckAnswerRun, AnsweredBy: "alice", AnsweredAt: contractBase})
+	require.NoError(t, err)
+	require.True(t, hit)
+	got, err := repo.Get(ctx, urn)
+	require.NoError(t, err)
+	require.Equal(t, rows[0].ID, got.ID)
+	require.NotNil(t, got.CheckApproval)
+
+	_, err = repo.Get(ctx, "not-a-uuid")
+	require.ErrorIs(t, err, repository.ErrNotFound)
+}
