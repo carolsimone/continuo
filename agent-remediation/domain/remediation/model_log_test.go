@@ -86,3 +86,36 @@ func TestModelLog_CutsTheRowDumpsBeforeItCaps(t *testing.T) {
 		"Failure in test not_null_customers_email: Got 10000 results"), "\n")
 	assert.Equal(t, want, got, "a log the cut brings under the cap is not capped")
 }
+
+func TestModelLog_KeepsTheEndOfALogWhoseLastLineIsLongerThanHalfTheCap(t *testing.T) {
+	last := "ValueError: " + strings.Repeat("x", 40000)
+	log := strings.Join(compiledSQL(1000), "\n") + "\n" + last + "\n"
+	require.Greater(t, len(log), ModelLogCap)
+
+	got := ModelLog(log)
+
+	assert.LessOrEqual(t, len(got), ModelLogCap)
+	assert.True(t, strings.HasSuffix(got, strings.Repeat("x", 1000)+"\n"), "the end of the last line stays")
+	assert.True(t, strings.HasPrefix(got, compiledSQL(1)[0]+"\n"), "the start of the log stays")
+}
+
+func TestModelLog_KeepsTheStartOfALogThatOpensWithANewlineAndALongLine(t *testing.T) {
+	first := "Running with dbt=1.9.0 " + strings.Repeat("y", 40000)
+	log := "\n" + first + "\n" + strings.Join(compiledSQL(1000), "\n")
+	require.Greater(t, len(log), ModelLogCap)
+
+	got := ModelLog(log)
+
+	assert.LessOrEqual(t, len(got), ModelLogCap)
+	assert.True(t, strings.HasPrefix(got, "\nRunning with dbt=1.9.0 yyy"), "the start of the first line stays")
+}
+
+func TestModelLog_AddsLinesThatEndTheWayTheLogsLinesDo(t *testing.T) {
+	log := strings.Join(compiledSQL(5000), "\r\n")
+	require.Greater(t, len(log), ModelLogCap)
+
+	got := ModelLog(log)
+
+	assert.LessOrEqual(t, len(got), ModelLogCap)
+	assert.Regexp(t, `\r\n… [0-9]+ bytes cut from the middle of this log\r\n`, got)
+}

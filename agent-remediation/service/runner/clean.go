@@ -42,15 +42,17 @@ type redaction struct {
 
 // redactionFor builds the redaction of the cluster's draft from ev, the raw
 // evidence the cluster gathered, and the raw findings the journal holds for
-// each earlier draft's pre-flight pass. Every text of evidence of the data
-// class logs, and every finding, is first cut as a log the model may see
-// (remediation.ModelLog), so the Redactor numbers no value the model is not
-// shown. Every draft's findings go through the Redactor, so a value a finding
-// of draft 1 quotes keeps its placeholder in every later draft and no number
-// means two values in one request.
+// each earlier draft's pre-flight pass. Every draft's findings go through the
+// Redactor, so a value a finding of draft 1 quotes keeps its placeholder in
+// every later draft and no number means two values in one request. Once
+// cleaned, every text of evidence of the data class logs, and every finding,
+// is cut as a log the model may see (remediation.ModelLog). The cut comes
+// after the Redactor, so a key or a token the cut splits is a placeholder by
+// then, and every placeholder has the number the Redactor gives the whole
+// text, whatever the cut leaves out.
 func (r *Runner) redactionFor(run tryRun, c remediation.Cluster, ev remediation.Evidence) (redaction, error) {
 	red := redaction{redactor: sanitize.NewRedactor()}
-	red.evidence = cleanEvidence(modelLogs(ev, r.d.Registry.EvidenceClass), red.redactor)
+	red.evidence = modelLogs(cleanEvidence(ev, red.redactor), r.d.Registry.EvidenceClass)
 	f, ok := remediation.Get[remediation.Failure](red.evidence, remediation.KeyFailure)
 	if !ok {
 		return red, fmt.Errorf("the evidence holds no %s", remediation.KeyFailure)
@@ -61,7 +63,7 @@ func (r *Runner) redactionFor(run tryRun, c remediation.Cluster, ev remediation.
 		if !done {
 			return red, fmt.Errorf("draft %d's pre-flight pass has no done row", draft)
 		}
-		red.findings = cleanValue(cleanValue(pass.Findings, remediation.ModelLog), red.redactor.Clean)
+		red.findings = cleanValue(cleanValue(pass.Findings, red.redactor.Clean), remediation.ModelLog)
 	}
 	return red, nil
 }

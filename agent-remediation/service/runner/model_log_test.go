@@ -46,6 +46,7 @@ func TestRunner_NoModelRequestCarriesALogOverTheCapOrARunOfMoreThan5Rows(t *test
 		rowDump(10000),
 		`Database Error in model orders: invalid input syntax for type integer: "N/A"`,
 		longSQL(5000),
+		"contact ops@acme.com about this run",
 		"LOG-END Done. PASS=0 ERROR=1",
 	}, "\n")
 	require.Greater(t, len(h.evidence.objects[uri]), 4*remediation.ModelLogCap)
@@ -67,7 +68,8 @@ func TestRunner_NoModelRequestCarriesALogOverTheCapOrARunOfMoreThan5Rows(t *test
 		assert.Contains(t, log, `Database Error in model orders: invalid input syntax for type integer: "N/A"`, "request %d keeps the error line", i)
 		assert.Regexp(t, `\n… [0-9]+ bytes cut from the middle of this log\n`, log, "request %d states the bytes the cap cut", i)
 		assert.Contains(t, req.User, "LOG-END Done. PASS=0 ERROR=1", "request %d keeps the end of the log", i)
-		assert.NotContains(t, req.User, "[redacted:email:6]", "request %d numbers no value of a row it does not show", i)
+		assert.Contains(t, req.User, "contact [redacted:email:10001] about this run",
+			"request %d numbers each value as the Redactor numbers the whole log, so the cut moves no placeholder", i)
 	}
 }
 
@@ -105,4 +107,36 @@ func TestRunner_ARevisionShowsTheFindingsOfTheDraftBeforeWithTheirRowDumpsCut(t 
 	assert.Equal(t, 5, len(tableRow.FindAllString(reqs[1].User, -1)), "the revision shows 5 rows of the finding's dump")
 	assert.Contains(t, reqs[1].User, "\n… 995 more rows like these were cut", "the revision counts the rows cut")
 	assert.Equal(t, 1000, len(tableRow.FindAllString(h.draftRows(id, 1, "preflight")[1].Findings[0].Message, -1)), "the journal keeps the finding whole")
+}
+
+func TestRunner_APrivateKeyTheCapCutsInTwoNeverReachesTheModel(t *testing.T) {
+	const uri = "s3://logs/svc-a/orders.log"
+	key := []string{"-----BEGIN RSA PRIVATE KEY-----"}
+	for i := range 1200 {
+		key = append(key, fmt.Sprintf("MIIEowIBAAKCAQEA%048d", i))
+	}
+	key = append(key, "-----END RSA PRIVATE KEY-----")
+	cases := []struct{ name, log string }{
+		{"a key the kept start opens", strings.Join([]string{longSQL(400), strings.Join(key, "\n"), longSQL(2000)}, "\n")},
+		{"a key the kept end closes", strings.Join([]string{longSQL(2000), strings.Join(key, "\n"), longSQL(400)}, "\n")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.evidence.objects[uri] = tc.log
+			node := compileNode("svc-a")
+			node.DBTLogURI = uri
+			id := h.accept(trigger("compile", node))
+
+			require.NoError(t, h.runner.Drive(ctx, id))
+
+			reqs := h.llm.all()
+			require.NotEmpty(t, reqs)
+			for i, req := range reqs {
+				assert.Regexp(t, `\n… [0-9]+ bytes cut from the middle of this log\n`, req.User, "request %d shows the log capped", i)
+				assert.NotContains(t, req.User, "MIIEowIBAAKCAQEA", "request %d shows no line of the key", i)
+				assert.NotContains(t, req.User, "PRIVATE KEY-----", "request %d shows no edge of the key", i)
+			}
+		})
+	}
 }

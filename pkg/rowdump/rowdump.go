@@ -21,22 +21,30 @@ const (
 
 // Cut returns text with every run of more than RunLength same-shaped lines cut
 // to its first RowsKept lines, followed by one line that counts the rest:
-// "… 9,995 more rows like these were cut". Every other line, and the line
-// endings, stay as they are.
+// "… 9,995 more rows like these were cut", which ends the way the last row it
+// stands for does, CRLF or LF. Every other line, and the line endings, stay as
+// they are.
 func Cut(text string) string {
 	lines := strings.Split(text, "\n")
+	shapes := make([]shape, len(lines))
+	for i, l := range lines {
+		shapes[i] = shapeOf(l)
+	}
 	out := make([]string, 0, len(lines))
 	for i := 0; i < len(lines); {
-		s := shapeOf(lines[i])
 		j := i + 1
-		if s.ok() {
-			for j < len(lines) && shapeOf(lines[j]) == s {
+		if shapes[i].ok() {
+			for j < len(lines) && shapes[j] == shapes[i] {
 				j++
 			}
 		}
 		if n := j - i; n > RunLength {
 			out = append(out, lines[i:i+RowsKept]...)
-			out = append(out, countLine(n-RowsKept))
+			count := countLine(n - RowsKept)
+			if strings.HasSuffix(lines[j-1], "\r") {
+				count += "\r"
+			}
+			out = append(out, count)
 		} else {
 			out = append(out, lines[i:j]...)
 		}
@@ -89,8 +97,9 @@ var columnGap = regexp.MustCompile(` {2,}`)
 
 // errorLine matches a line that reports an error: the words error,
 // exception, traceback, fatal and failure in any case, dbt's FAIL, and an
-// exception class name such as ValueError or UndefinedColumnException.
-var errorLine = regexp.MustCompile(`(?i:\b(?:errors?|exceptions?|traceback|fatal|failures?)\b)|\bFAIL\b|[a-z](?:Error|Exception)\b`)
+// exception class name such as ValueError, OSError, HTTPError or
+// UndefinedColumnException.
+var errorLine = regexp.MustCompile(`(?i:\b(?:errors?|exceptions?|traceback|fatal|failures?)\b)|\bFAIL\b|[A-Za-z0-9](?:Error|Exception)\b`)
 
 // shapeOf returns the shape of line. An error line has no shape, so it is never
 // part of a run, even when it looks like a row.

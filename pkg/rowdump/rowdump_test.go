@@ -33,6 +33,8 @@ func TestCut_NeverCutsAnErrorLineInsideOrNextToARowDump(t *testing.T) {
 	cases := []struct{ name, line string }{
 		{"a database error shaped like a row", "| 1042 | ERROR: value too long for type character varying(5) | DE |"},
 		{"a Python exception shaped like a row", "| 1042 | ValueError: could not convert string to float: 'N/A' | DE |"},
+		{"an exception whose class name ends in capitals", "| 1042 | OSError: [Errno 28] No space left on device | DE |"},
+		{"an HTTP exception shaped like a row", "| 1042 | HTTPError: 429 Too Many Requests | DE |"},
 		{"a dbt test failure", "| 1042 | FAIL 3 not_null_customers_email | DE |"},
 		{"a line of another shape", `stg_orders: invalid input syntax for type integer: "N/A"`},
 	}
@@ -89,4 +91,14 @@ func TestCut_KeepsLinesThatAreNoRows(t *testing.T) {
 	}
 	log := strings.Join(append(append(starts, oks...), columns...), "\n")
 	assert.Equal(t, log, rowdump.Cut(log), "dbt's progress lines and a column list are no rows")
+}
+
+func TestCut_EndsTheCountLineTheWayTheRowsEnd(t *testing.T) {
+	crlf := strings.Join(rows(30), "\r\n")
+	want := strings.Join(append(rows(5), "… 25 more rows like these were cut"), "\r\n")
+	assert.Equal(t, want, rowdump.Cut(crlf), "a run that ends the log")
+
+	crlf += "\r\nDone. PASS=0 ERROR=1"
+	want += "\r\nDone. PASS=0 ERROR=1"
+	assert.Equal(t, want, rowdump.Cut(crlf), "a run that a line follows")
 }
