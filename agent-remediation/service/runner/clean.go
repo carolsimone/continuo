@@ -20,7 +20,7 @@ import (
 // findingUnknownPlaceholder is the code of the finding the runner makes when a
 // draft holds placeholder text its Redactor never issued. It is also the name
 // the runner gives that rule's result in the pre-flight pass.
-const findingUnknownPlaceholder = "unknown_placeholder"
+const findingUnknownPlaceholder = remediation.FindingUnknownPlaceholder
 
 // leftoverPlaceholder matches what is left of a placeholder in any case,
 // closed or not, such as [REDACTED:email:1] or [redacted:email:1 with its
@@ -181,8 +181,11 @@ var (
 //
 // A value is in a text when it occurs there as a whole token (shownIn).
 //
+// An edit outside the edit scope gets no finding of its own: the scope refuses it
+// whatever it holds, so the revision is told only that.
+//
 // Every other text of the draft is restored whole.
-func restoreDraft(d remediation.Draft, r *sanitize.Redactor, code []string) (remediation.Draft, []remediation.Finding) {
+func restoreDraft(d remediation.Draft, r *sanitize.Redactor, code []string, scope remediation.EditScope) (remediation.Draft, []remediation.Finding) {
 	restored := cleanValue(d, func(s string) string {
 		out, _ := r.Restore(s)
 		return out
@@ -201,15 +204,18 @@ func restoreDraft(d remediation.Draft, r *sanitize.Redactor, code []string) (rem
 		originals = append(originals, e.Original)
 	}
 	for i, e := range d.Edits {
-		unknownIn(e.Path, "")
-		path, refused := restoreShown(e.Path, r, inAny(code, originals))
+		path, refusedInPath := restoreShown(e.Path, r, inAny(code, originals))
 		restored.Edits[i].Path = path
-		for _, p := range refused {
+		content, refusedInContent := restoreShown(e.Content, r, inAny([]string{originals[i]}, code))
+		restored.Edits[i].Content = content
+		if !scope.Holds(restored.Edits[i]) {
+			continue
+		}
+		unknownIn(e.Path, "")
+		for _, p := range refusedInPath {
 			findings = append(findings, unknownFinding(placeholderFromALogInPath, p, ""))
 		}
-		content, refused := restoreShown(e.Content, r, inAny([]string{originals[i]}, code))
-		restored.Edits[i].Content = content
-		for _, p := range refused {
+		for _, p := range refusedInContent {
 			findings = append(findings, unknownFinding(placeholderFromALog, p, path))
 		}
 	}
@@ -334,8 +340,25 @@ const (
 // cleaning the finding for the next draft never takes it for a placeholder or
 // a secret and the model reads it as it was found.
 func unknownFinding(message, token, file string) remediation.Finding {
-	name := strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(token, "["), "]"), ":", " ")
-	return remediation.Finding{Code: findingUnknownPlaceholder, Message: fmt.Sprintf(message, name), File: file}
+	return remediation.Finding{Code: findingUnknownPlaceholder, Message: fmt.Sprintf(message, tokenWords(token)), File: file}
+}
+
+// tokenWords is a placeholder token written without its brackets and colons,
+// as a finding names it.
+func tokenWords(token string) string {
+	return strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(token, "["), "]"), ":", " ")
+}
+
+// withTokenWords returns fs with every placeholder token, or the remains of
+// one, that a message holds written as words (tokenWords), for findings that
+// quote a path or a text of the draft, which may keep a placeholder the runner
+// did not restore.
+func withTokenWords(fs []remediation.Finding) []remediation.Finding {
+	out := slices.Clone(fs)
+	for i := range out {
+		out[i].Message = leftoverPlaceholder.ReplaceAllStringFunc(out[i].Message, tokenWords)
+	}
+	return out
 }
 
 // codeTexts is every text of the evidence ev holds under a key of the data

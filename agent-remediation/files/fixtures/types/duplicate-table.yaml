@@ -1,5 +1,6 @@
 # Two projects build analytics.orders: the release's marketing model moves to
-# orders_v2, and its properties entry and the model that refs it follow.
+# orders_v2, and its properties entry, the model that refs it and its settings
+# in dbt_project.yml follow. dbt_project.yml stays inside the edit scope.
 kind: fixture
 version: 1
 type: duplicate-table
@@ -25,6 +26,7 @@ project_repo_paths:
   marketing: services/marketing
   finance: services/finance
 repo_files:
+  services/marketing/dbt_project.yml: "name: marketing\nmodels:\n  marketing:\n    orders:\n      +materialized: table\n"
   services/marketing/models/orders.sql: "select 1 as id\n"
   services/marketing/models/orders_by_day.sql: "select id from {{ ref('orders') }}\n"
   services/marketing/models/schema.yml: "version: 2\nmodels:\n  - name: orders\n    description: Marketing's orders.\n"
@@ -40,7 +42,9 @@ answers:
           content: "select id from {{ ref('orders_v2') }}\n"
         - path: services/marketing/models/schema.yml
           content: "version: 2\nmodels:\n  - name: orders_v2\n    description: Marketing's orders.\n"
-      rationale: moved the model to orders_v2 and renamed its entry and its ref
+        - path: services/marketing/dbt_project.yml
+          content: "name: marketing\nmodels:\n  marketing:\n    orders_v2:\n      +materialized: table\n"
+      rationale: moved the model to orders_v2 and renamed its entry, its ref and its settings
       confidence: high
       model: claude-test
   fail:
@@ -59,6 +63,8 @@ answers:
           content: "select id from {{ ref('orders_v2') }}\n"
         - path: services/marketing/models/schema.yml
           content: "version: 2\nmodels:\n  - name: orders_v2\n    description: Marketing's orders.\n"
+        - path: services/marketing/dbt_project.yml
+          content: "name: marketing\nmodels:\n  marketing:\n    orders_v2:\n      +materialized: table\n"
       rationale: either model could keep the name
       confidence: low
       model: claude-test

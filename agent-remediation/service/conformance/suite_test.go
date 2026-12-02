@@ -384,6 +384,74 @@ func TestSuite_AnAnswerPreflightRefusesFailsTheScenariosThatExpectAFix(t *testin
 	assert.NoError(t, errs[conformance.DeclinesBeforeModel])
 }
 
+// An install's duplicate-table type that lists no check of the edit scope, with
+// a fixture whose refused answer is the passing one plus an edit of the
+// project's pyproject.toml: only the runner's edit_out_of_scope finding refuses
+// it, and every scenario expects the node handed over with that finding as its
+// reason when its drafts are spent.
+func TestSuite_AnAnswerRefusedOnlyForItsEditScopeHoldsEveryScenario(t *testing.T) {
+	s := onlyTypes(builtinSuite(t), "duplicate-table")
+	types := maps.Clone(s.Files.Types)
+	typ := types["duplicate-table"]
+	typ.Preflight = []flow.StepRef{{Name: "content_changed"}, {Name: "confidence_not_low"}}
+	types[typ.Name] = typ
+	s.Files = flow.Set{Flows: s.Files.Flows, Types: types}
+	s.Fixtures = slices.Clone(s.Fixtures)
+	for i, f := range s.Fixtures {
+		if f.Type != "duplicate-table" {
+			continue
+		}
+		require.Len(t, f.Answers.Pass, 1)
+		refused := f.Answers.Pass[0]
+		refused.Files = append(slices.Clone(refused.Files), ports.ProposedFile{
+			Path: "services/marketing/pyproject.toml", Content: "[project]\nname = \"marketing\"\ndependencies = [\"dbt-core\"]\n",
+		})
+		s.Fixtures[i].Answers.Fail = []ports.ProposeResult{refused}
+	}
+
+	played := 0
+	for _, r := range s.Run(ctx) {
+		if r.Type == "duplicate-table" {
+			played++
+			assert.NoError(t, r.Err, "scenario %s", r.Scenario)
+		}
+	}
+	assert.NotZero(t, played, "the suite plays the duplicate-table type")
+}
+
+// The same install type, with a fixture whose refused answer is the passing one
+// with a redaction marker the file did not hold: only the runner's
+// unknown_placeholder finding refuses it, and every scenario expects the node
+// handed over with that finding as its reason when its drafts are spent.
+func TestSuite_AnAnswerRefusedOnlyForAPlaceholderHoldsEveryScenario(t *testing.T) {
+	s := onlyTypes(builtinSuite(t), "duplicate-table")
+	types := maps.Clone(s.Files.Types)
+	typ := types["duplicate-table"]
+	typ.Preflight = []flow.StepRef{{Name: "content_changed"}, {Name: "confidence_not_low"}}
+	types[typ.Name] = typ
+	s.Files = flow.Set{Flows: s.Files.Flows, Types: types}
+	s.Fixtures = slices.Clone(s.Fixtures)
+	for i, f := range s.Fixtures {
+		if f.Type != "duplicate-table" {
+			continue
+		}
+		require.Len(t, f.Answers.Pass, 1)
+		refused := f.Answers.Pass[0]
+		refused.Files = slices.Clone(refused.Files)
+		refused.Files[0].Content = "select 1 as id -- [redacted:secret:99]\n"
+		s.Fixtures[i].Answers.Fail = []ports.ProposeResult{refused}
+	}
+
+	played := 0
+	for _, r := range s.Run(ctx) {
+		if r.Type == "duplicate-table" {
+			played++
+			assert.NoError(t, r.Err, "scenario %s", r.Scenario)
+		}
+	}
+	assert.NotZero(t, played, "the suite plays the duplicate-table type")
+}
+
 // A fixture with no answer for a draft its scenario plays fails that scenario
 // with the list it lacks, before anything runs.
 func TestSuite_AScenarioWhoseDraftHasNoAnswersFails(t *testing.T) {

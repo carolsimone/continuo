@@ -7,6 +7,12 @@ import (
 	"github.com/carolsimone/continuo/agent-remediation/domain/fix"
 )
 
+// FindingUnknownPlaceholder is the code of the finding the runner makes, in
+// every pre-flight pass and whatever the type lists, when a draft holds
+// placeholder text its Redactor never issued or a value it may not restore. It
+// is also the name the runner gives that rule's result in the pass.
+const FindingUnknownPlaceholder = "unknown_placeholder"
+
 // Finding is one problem a check found in a draft.
 type Finding struct {
 	Code    string

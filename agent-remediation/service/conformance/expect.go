@@ -492,10 +492,26 @@ func (e *expectation) nextTryShownGateErrors(c remediation.Cluster, tryCalls int
 	}
 }
 
-// firstFinding is the first finding of cluster c's pre-flight checks in the
-// cluster's last draft, in the order typ lists them.
+// runnerFindingCodes are the codes of the runner's own pre-flight rules, in
+// the order they come first in every pass: the edit scope, then the
+// placeholders the runner did not restore.
+var runnerFindingCodes = []string{remediation.FindingEditOutOfScope, remediation.FindingUnknownPlaceholder}
+
+// firstFinding is the first finding of cluster c's pre-flight pass in the
+// cluster's last draft: the runner's own rules' findings, which come first in
+// every pass in runnerFindingCodes order, else the first of its checks'
+// findings in the order typ lists them.
 func (e *expectation) firstFinding(c remediation.Cluster, typ flow.Type) (remediation.Finding, bool) {
 	rows := e.stepRows(1, c.Cluster, c.Draft)
+	if pass, ok := rows[remediation.StepPreflight]; ok {
+		for _, code := range runnerFindingCodes {
+			for _, f := range pass.Findings {
+				if f.Code == code {
+					return f, true
+				}
+			}
+		}
+	}
 	for _, ref := range typ.Preflight {
 		if row, ok := rows[string(ref.Name)]; ok && len(row.Findings) > 0 {
 			return row.Findings[0], true
