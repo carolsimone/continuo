@@ -223,6 +223,21 @@ func TestSchemaOfReadsTableWordsInsideALiteralAsText(t *testing.T) {
 	}, problems)
 }
 
+// A quoted schema name keeps its case, so "Public" is not the public schema
+// and a table created in it fails the check, while unquoted PUBLIC is.
+func TestSchemaOfReadsOnlyThePublicSchema(t *testing.T) {
+	s, problems := schemaOf([]migration{
+		{1, "V1__init.sql", `
+			CREATE TABLE PUBLIC.runs (run_id uuid);
+			CREATE TABLE "Public".tasks (task_id uuid);`},
+	})
+
+	assert.Equal(t, schema{"runs": {"run_id"}}, s)
+	assert.Equal(t, []string{
+		"V1__init.sql: cannot read the columns of `CREATE TABLE \"Public\".tasks (task_id uuid)`: teach schemaOf this form",
+	}, problems)
+}
+
 // A table moved to another schema leaves the schema the check follows, which
 // the model does not track, so it is a problem.
 func TestSchemaOfRefusesATableMovedToAnotherSchema(t *testing.T) {
@@ -260,6 +275,19 @@ func TestSchemaOfReadsADollarQuotedDefault(t *testing.T) {
 
 	require.Empty(t, problems)
 	assert.Equal(t, schema{"runs": {"run_id", "note", "label", "x", "y"}}, s)
+}
+
+// A comma inside an array, such as an array default, does not end a column
+// definition.
+func TestSchemaOfReadsAnArrayDefault(t *testing.T) {
+	s, problems := schemaOf([]migration{
+		{1, "V1__init.sql", `
+			CREATE TABLE example (tags text[] DEFAULT ARRAY['a', 'b'], grid int[][] DEFAULT '{{1,2}}', note text);
+			ALTER TABLE example ADD COLUMN labels text[] DEFAULT ARRAY['c', 'd'], ADD COLUMN extra text;`},
+	})
+
+	require.Empty(t, problems)
+	assert.Equal(t, schema{"example": {"tags", "grid", "note", "labels", "extra"}}, s)
 }
 
 // A quoted column named like a constraint keyword ("check") is a column.
@@ -457,8 +485,10 @@ type schema map[string][]string
 const sqlName = `(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)`
 
 // publicSchema is the optional public schema before a table's name, quoted or
-// not; a table of another schema fails the check's patterns.
-const publicSchema = `(?:(?:public|"public")\.)?`
+// not; a table of another schema fails the check's patterns. An unquoted name
+// matches in any case, while a quoted one matches only as "public", since
+// Postgres keeps the case of a quoted name ("Public" is another schema).
+const publicSchema = `(?:(?:public|(?-i:"public"))\.)?`
 
 var (
 	createAnyTableRe = regexp.MustCompile(`(?i)^CREATE (?:UNLOGGED )?TABLE (?:IF NOT EXISTS )?` + publicSchema + `(` + sqlName + `) ?\(`)
@@ -633,12 +663,13 @@ func (s schema) apply(stmt string) string {
 	return ""
 }
 
-// abbreviated returns stmt cut to its first 80 bytes, for a message.
+// abbreviated returns stmt cut to its first 80 characters, for a message.
 func abbreviated(stmt string) string {
-	if len(stmt) <= 80 {
+	runes := []rune(stmt)
+	if len(runes) <= 80 {
 		return stmt
 	}
-	return stmt[:80] + "…"
+	return string(runes[:80]) + "…"
 }
 
 func (s schema) renameColumn(table, from, to string) {
@@ -702,9 +733,9 @@ func parenthesised(s string) (string, bool) {
 	return "", false
 }
 
-// splitTopLevel splits s at each comma that is neither inside parentheses
-// nor inside a string literal, a quoted identifier or a dollar-quoted string,
-// trimming each part.
+// splitTopLevel splits s at each comma that is neither inside parentheses or
+// square brackets nor inside a string literal, a quoted identifier or a
+// dollar-quoted string, trimming each part.
 func splitTopLevel(s string) []string {
 	var parts []string
 	depth := 0
@@ -715,9 +746,9 @@ func splitTopLevel(s string) []string {
 			continue
 		}
 		switch {
-		case s[i] == '(':
+		case s[i] == '(' || s[i] == '[':
 			depth++
-		case s[i] == ')':
+		case s[i] == ')' || s[i] == ']':
 			depth--
 		case s[i] == ',' && depth == 0:
 			parts = append(parts, strings.TrimSpace(s[start:i]))

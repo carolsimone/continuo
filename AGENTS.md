@@ -117,7 +117,7 @@ Rules:
 
 A pull request that stores a new field updates the list in the same pull request. A new field is a Postgres table or column, a graph label, property or relationship type, an object-storage prefix, a stream, a Redis key, or a field an event, a log or a request to the model provider starts to carry. A pull request that changes how long a field is kept, who can read it or how it is deleted updates its row too.
 
-The tests in `pkg/deploycheck/tenant_data_list_test.go` (run by `make guards`) fail when the list has no row for a table or column the migrations under `db/migration` leave, a label or relationship type of `catalog/service/graphbackup/graphschema/schema.go`, or a stream or plain key prefix of `pkg/streams/contract.yaml`, and when a row leaves one of its five cells empty. A graph property, an object-storage prefix and a field inside an event have no declaration for a test to read, so their rows rest on the pull request alone.
+The tests in `pkg/deploycheck/tenant_data_list_test.go` (run by `make guards`) fail when the list has no row for a table or column the migrations under `db/migration` leave, a label or relationship type the package `catalog/service/graphbackup/graphschema` declares, or a stream or plain key prefix of `pkg/streams/contract.yaml`, and when a row leaves one of its five cells empty. A graph property, an object-storage prefix and a field inside an event have no declaration for a test to read, so their rows rest on the pull request alone.
 
 # Architecture documentation
 The architecture pack under `docs/arch/` is part of the working agreement for this repository.

@@ -37,9 +37,9 @@ const (
 	redisKeysSection     = "Redis keys"
 )
 
-// graphSchemaPath is the file that declares every node label and relationship
-// type of catalog's graph.
-const graphSchemaPath = "catalog/service/graphbackup/graphschema/schema.go"
+// graphSchemaPath is the package that declares every node label and
+// relationship type of catalog's graph.
+const graphSchemaPath = "catalog/service/graphbackup/graphschema"
 
 // listCells is how many cells every row of the list has: the field, what it
 // is, how long it is kept, who can read it and how it is deleted.
@@ -193,6 +193,28 @@ func TestRowProblemsNameARowWithAMissingOrEmptyCell(t *testing.T) {
 	}, rowProblems(list))
 }
 
+// A delimiter row of single hyphens ends a table's header as one of three
+// does, a row of hyphens later in the table is a row and removes nothing, and
+// a line indented four spaces opens no fence, so the rows after it are still
+// read.
+func TestParseTenantDataListReadsShortDelimitersAndIndentedFences(t *testing.T) {
+	list := parseTenantDataList(strings.Join([]string{
+		"## Object storage",
+		"| Field | What it is | How long | Who reads it | How it is deleted |",
+		"|-|:-:|-|-|-:|",
+		"| `a/` | logs | 7 days | ui | a sweeper |",
+		"|---|---|---|---|---|",
+		"    ```",
+		"| `b/` | logs | 7 days | ui | a sweeper |",
+	}, "\n"))
+
+	assert.Equal(t, []listRow{
+		{line: 4, cells: []string{"`a/`", "logs", "7 days", "ui", "a sweeper"}},
+		{line: 5, cells: []string{"---", "---", "---", "---", "---"}},
+		{line: 7, cells: []string{"`b/`", "logs", "7 days", "ui", "a sweeper"}},
+	}, list.rows[sectionPath{h2: "Object storage"}])
+}
+
 // A heading's key is its first code span, else its text, and a pipe escaped
 // with a backslash does not split a cell, while an unescaped pipe inside a
 // code span does, as GitHub renders it.
@@ -276,16 +298,41 @@ func TestGraphCheckNamesEveryMismatch(t *testing.T) {
 	}, graphProblems(list, []string{"Node", "Meta"}, []string{"CURRENT", "DEPENDS_ON"}))
 }
 
+// A label whose heading has no row says nothing about its properties, so the
+// check names it.
+func TestGraphCheckNamesALabelWithNoRows(t *testing.T) {
+	list := parseTenantDataList(strings.Join([]string{
+		"## Neo4j",
+		"### `:Node`",
+		"| Field | What it is | How long | Who reads it | How it is deleted |",
+		"|---|---|---|---|---|",
+		"| `tenant_id` | the tenant | for good | catalog | no delete path |",
+		"### `:Meta`",
+		"### Relationships",
+		"| Field | What it is | How long | Who reads it | How it is deleted |",
+		"|---|---|---|---|---|",
+		"| `:CURRENT` | a pointer | until replaced | catalog | catalog |",
+	}, "\n"))
+
+	assert.Equal(t, []string{
+		"docs/tenant-data.md, Neo4j, `:Meta`: the heading has no row: add a row per property",
+	}, graphProblems(list, []string{"Node", "Meta"}, []string{"CURRENT"}))
+}
+
 // graphProblems compares the list's Neo4j section with catalog's graph
-// schema: a heading for every label and none for a label the schema lacks,
+// schema: a heading with rows for every label, none for a label the schema lacks,
 // and every relationship type in exactly one row of the Relationships table.
 func graphProblems(l tenantDataList, labels, relTypes []string) []string {
 	var out []string
 	known := map[string]bool{}
 	for _, label := range labels {
 		known[":"+label] = true
-		if _, ok := l.headings[sectionPath{h2: neo4jSection, h3: ":" + label}]; !ok {
+		path := sectionPath{h2: neo4jSection, h3: ":" + label}
+		switch _, ok := l.headings[path]; {
+		case !ok:
 			out = append(out, fmt.Sprintf("%s, %s: no heading `### `:%s``: add the label, with a row per property", tenantDataListPath, neo4jSection, label))
+		case len(l.rows[path]) == 0:
+			out = append(out, fmt.Sprintf("%s, %s, `:%s`: the heading has no row: add a row per property", tenantDataListPath, neo4jSection, label))
 		}
 	}
 	for path := range l.headings {
@@ -307,12 +354,30 @@ func graphProblems(l tenantDataList, labels, relTypes []string) []string {
 
 // graphNames returns the node labels and the relationship types catalog's
 // graph schema declares: the value of each constant of type Label and of type
-// RelType in graphSchemaPath, read from its syntax tree, since pkg cannot
-// import catalog.
+// RelType in every non-test file of graphSchemaPath, read from its syntax
+// tree, since pkg cannot import catalog.
 func graphNames(t *testing.T) (labels, relTypes []string) {
 	t.Helper()
-	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(repoRoot(t), graphSchemaPath), nil, 0)
+	files, err := filepath.Glob(filepath.Join(repoRoot(t), graphSchemaPath, "*.go"))
 	require.NoError(t, err)
+	fset := token.NewFileSet()
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		require.NoError(t, err)
+		l, r := graphNamesOf(t, f)
+		labels = append(labels, l...)
+		relTypes = append(relTypes, r...)
+	}
+	return labels, relTypes
+}
+
+// graphNamesOf returns the values of the Label and RelType constants of one
+// file of graphSchemaPath.
+func graphNamesOf(t *testing.T, f *ast.File) (labels, relTypes []string) {
+	t.Helper()
 	for _, decl := range f.Decls {
 		gen, ok := decl.(*ast.GenDecl)
 		if !ok || gen.Tok != token.CONST {
@@ -377,7 +442,9 @@ func readTenantDataList(t *testing.T) tenantDataList {
 	return parseTenantDataList(string(b))
 }
 
-var separatorCell = regexp.MustCompile(`^:?-{3,}:?$`)
+// separatorCell is a cell of a table's delimiter row, as GitHub reads it: one
+// or more hyphens, with an optional colon at either end.
+var separatorCell = regexp.MustCompile(`^:?-+:?$`)
 
 // parseTenantDataList reads the list's headings and table rows. A table's
 // header (the row its separator follows) is not a row, and nothing inside a
@@ -389,6 +456,9 @@ func parseTenantDataList(text string) tenantDataList {
 	// a line is in, empty outside one. A line closes the block when it is a run
 	// of the same character at least as long, and nothing else.
 	fence := ""
+	// tableLines is how many table lines, header and delimiter row included,
+	// come right before the line being read.
+	tableLines := 0
 	for i, line := range strings.Split(text, "\n") {
 		n := i + 1
 		trimmed := strings.TrimSpace(line)
@@ -396,10 +466,15 @@ func parseTenantDataList(text string) tenantDataList {
 			if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == "" {
 				fence = ""
 			}
+			tableLines = 0
 			continue
 		}
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+		// A fence is indented by at most three spaces; a line indented more is
+		// text of an indented block, not a fence.
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if indent <= 3 && (strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")) {
 			fence = trimmed[:len(trimmed)-len(strings.TrimLeft(trimmed, trimmed[:1]))]
+			tableLines = 0
 			continue
 		}
 		switch {
@@ -414,13 +489,21 @@ func parseTenantDataList(text string) tenantDataList {
 			l.headings[cur] = n
 		case strings.HasPrefix(trimmed, "|"):
 			cells := splitRow(trimmed)
-			if isSeparator(cells) {
-				if rows := l.rows[cur]; len(rows) > 0 {
+			// Only the second line of a table is its delimiter row, which makes
+			// the line before it the header; a later row of hyphens is a row.
+			if tableLines == 1 && isSeparator(cells) {
+				if rows := l.rows[cur]; len(rows) > 0 && rows[len(rows)-1].line == n-1 {
 					l.rows[cur] = rows[:len(rows)-1]
 				}
+				tableLines++
 				continue
 			}
 			l.rows[cur] = append(l.rows[cur], listRow{line: n, cells: cells})
+		}
+		if strings.HasPrefix(trimmed, "|") {
+			tableLines++
+		} else {
+			tableLines = 0
 		}
 	}
 	return l
