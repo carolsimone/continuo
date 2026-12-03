@@ -36,9 +36,12 @@ func dependentsCheckInitContainer(p seedreload.DependentsCheck, nodeID string) (
 	}
 	command := validationmodel.ValidationCommand("", "")
 	if p.Mode == seedreload.ReportMode {
-		// The runner exits 2 in report mode too, on a bad input or a missing
-		// adapter env. A report must never stop the load, so it runs through
-		// a shell that always exits 0.
+		// The runner of continuo-python-runtime 0.17.0 and later exits 0 in
+		// report mode on its own. An older runner the chart still accepts exits
+		// 2 there when it cannot run the check (a bad input, no adapter, missing
+		// adapter env, an unexpected error), and any runner can fail below its
+		// own code (a crash before it starts, an out-of-memory kill). A report
+		// must never stop the load, so it runs through a shell that always exits 0.
 		command = []string{"sh", "-c", shellJoin(command) + "; exit 0"}
 	}
 	return corev1.Container{
