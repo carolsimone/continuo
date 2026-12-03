@@ -457,6 +457,6 @@ func TestDeployment_AFixsCompileTakesAnOutdatedBaseImage(t *testing.T) {
 // keeps its exit code.
 func TestJobObservation_AnInitContainerNeverNamesAFullRefreshReason(t *testing.T) {
 	obs := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{
-		failedInit("dependents-check", 3, "Error", "seed_full_refresh_kept_table: not from continuo-dbt")}}
+		failedInit("compile", 3, "Error", "seed_full_refresh_kept_table: not from continuo-dbt")}}
 	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(obs.Facts(*at(60))).Reason)
 }

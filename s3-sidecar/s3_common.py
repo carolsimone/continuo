@@ -26,8 +26,10 @@ def parse_s3_uri(uri: str) -> tuple[str, str]:
 
 
 def require_env(name: str, *, logger: logging.Logger) -> str:
-    """Return the value of env var *name*, or log an error on *logger*, the
-    calling script's, and exit with code 2."""
+    """Return the value of env var *name*, or log an error and exit with code 2.
+
+    The error is logged on *logger*, the calling script's.
+    """
     value = os.environ.get(name)
     if not value:
         logger.error("missing required env var %s", name)
