@@ -51,9 +51,9 @@ const (
 var trinoErrorEnd = regexp.MustCompile(`",\s*query_id=[^)]*\)\s*$`)
 
 // unloadable is a check before dbt that found dbt would not load the copy of
-// the project that holds continuo's macros. run refuses a seed load for it as
-// seed_load_refused, since dbt-trino's own load would drop the table, and
-// fails any other command.
+// the project that holds continuo's macros: dbt-trino's own load would drop
+// the table, and an override would keep it. run refuses a run that adds a
+// macro for it as seed_load_refused, and fails any other run.
 type unloadable struct{ message string }
 
 func (u unloadable) Error() string { return u.message }
@@ -185,19 +185,14 @@ func checkSeedLoadMacroUsed(project string) error {
 // cannot replace a table, or a load the macro refused before it changed the
 // table. It returns nil otherwise, and the program keeps dbt's exit status.
 func explainFailedSeedLoad(project string) error {
-	path := runResultsPath(project)
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		return nil
-	}
-	results, err := readRunResults(path)
+	results, relations, err := checkedRunResults(project, seedLoadMacroUnused, "why the load failed", "")
 	if err != nil {
-		logger.Warn("cannot read dbt's run results to explain the failed load", "error", err)
+		logger.Warn("cannot explain the failed load", "error", err)
 		return nil
 	}
 	if unmarked := unmarkedSeedLoad(results); unmarked != "" {
 		return unmarkedRefusal(unmarked)
 	}
-	relations := relationsByNode(filepath.Join(filepath.Dir(path), "manifest.json"))
 	for _, r := range seedResults(results) {
 		if strings.Contains(strings.ToLower(r.Message), replaceUnsupported) {
 			relation := r.relation(relations)
@@ -245,10 +240,11 @@ func refusalText(message string) string {
 }
 
 // asSeedLoadRefusal is err as run reports it: an unloadable check is refused
-// as seed_load_refused for a seed load.
-func asSeedLoadRefusal(err error, seedLoad bool) error {
+// as seed_load_refused for a run that adds a macro (addsMacros), since no
+// retry clears it, and stays a plain failure for any other run.
+func asSeedLoadRefusal(err error, addsMacros bool) error {
 	var u unloadable
-	if seedLoad && errors.As(err, &u) {
+	if addsMacros && errors.As(err, &u) {
 		return refusal{seedLoadRefused, u.message}
 	}
 	return err

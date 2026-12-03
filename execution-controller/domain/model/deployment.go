@@ -424,15 +424,22 @@ func (d *Deployment) AwaitingResult() bool {
 // Observe adds what an observation shows of the attempt to its facts and
 // reports whether it added anything. A full refresh reason (fullRefreshReasons)
 // counts only for a production attempt whose dispatch overrides the seed's full
-// refresh setting, and a seed load macro reason (seedLoadMacroReasons) only for
-// a production attempt marked for the seed load macro; otherwise the
-// container's own message stays, without the reason.
+// refresh setting, a seed load macro reason (seedLoadMacroReasons) only for a
+// production attempt marked for the seed load macro, and seed_load_refused
+// (loadRefusedReasons) for either; otherwise the container's own message
+// stays, without the reason.
 func (d *Deployment) Observe(f AttemptFacts) bool {
-	if slices.Contains(fullRefreshReasons, f.Reason) && (d.mode != ModeProduction || !d.command.OverridesFullRefreshSetting) {
-		f.Reason = ""
-	}
-	if slices.Contains(seedLoadMacroReasons, f.Reason) && (d.mode != ModeProduction || !d.command.SeedLoadMacro) {
-		f.Reason = ""
+	for _, step := range []struct {
+		reasons []pkgmodel.FailureReason
+		runs    bool
+	}{
+		{fullRefreshReasons, d.command.OverridesFullRefreshSetting},
+		{seedLoadMacroReasons, d.command.SeedLoadMacro},
+		{loadRefusedReasons, d.command.SeedLoadMacro || d.command.OverridesFullRefreshSetting},
+	} {
+		if slices.Contains(step.reasons, f.Reason) && (d.mode != ModeProduction || !step.runs) {
+			f.Reason = ""
+		}
 	}
 	merged, changed := d.facts.Merge(f)
 	d.facts = merged

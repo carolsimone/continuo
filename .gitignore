@@ -11,6 +11,10 @@
 # Test binary, built with `go test -c`
 *.test
 
+# continuo-dbt as `go build ./cmd/continuo-dbt` writes it in the module folder;
+# its image builds it from source (execution-controller/Dockerfile.continuo-dbt).
+/execution-controller/continuo-dbt
+
 # Code coverage profiles and other test artifacts
 *.out
 coverage.*

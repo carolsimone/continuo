@@ -305,3 +305,25 @@ func TestDeployment_TakesASeedLoadReasonOnlyWhenItsDispatchIsMarkedForTheSeedLoa
 	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason,
 		"a full refresh reason needs the override, not the seed load macro")
 }
+
+// continuo-dbt names seed_load_refused when a check before dbt finds that dbt
+// would not load the copy holding continuo's macros, for an operator's full
+// refresh as for a seed load on Trino, so a deployment of either keeps it; the
+// other seed load reasons belong to the seed load macro alone.
+func TestDeployment_TakesSeedLoadRefusedForEitherMacro(t *testing.T) {
+	pod := finished(model.PodFailed, 3, "Error")
+	pod.Main.TerminatedMessage = "seed_load_refused: DBT_PROJECT_DIR (/elsewhere) names a project outside the image's working directory"
+	facts := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+	for _, cmd := range []command.DeployTask{
+		{TaskID: "t", NodeType: "dbt-seed", SeedLoadMacro: true},
+		{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true},
+	} {
+		d := model.NewDeployment(cmd, nil, *at(0))
+		d.Observe(facts)
+		assert.Equal(t, pkgmodel.FailureReasonSeedLoadRefused, model.Classify(d.Facts()).Reason, cmd)
+	}
+	d := model.NewDeployment(command.DeployTask{TaskID: "t", NodeType: "dbt-seed"}, nil, *at(0))
+	d.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason)
+}

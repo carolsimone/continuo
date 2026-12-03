@@ -75,7 +75,8 @@ needs neither the program nor a Python of continuo's. These containers run it:
   `/continuo-bin/continuo-dbt --workdir=/work --full-refresh=<schema>.<table> -- <your seed command>`.
   It copies your project into a scratch folder, adds continuo's full refresh
   macro there, runs your `seed` command in the copy and checks that dbt
-  dropped and created the table;
+  created the table again (on Postgres it drops it, on Trino the seed load
+  replaces it);
 - every seed load on Trino:
   `/continuo-bin/continuo-dbt --workdir=/work --seed-load=trino -- <your seed command>`
   (with `--full-refresh=<schema>.<table>` too for an operator's full refresh of

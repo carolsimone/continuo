@@ -329,14 +329,14 @@ def test_run_results_it_cannot_read_are_refused_as_a_kept_table(box, run_results
     assert msg.startswith("seed_full_refresh_kept_table: dbt's run results cannot be read ("), msg
 
 
-def test_a_dbt_project_yml_it_cannot_read_stops_before_dbt(box):
+def test_a_dbt_project_yml_it_cannot_read_refuses_the_full_refresh_before_dbt(box):
     write(box["project"], {"dbt_project.yml": "name: [finance\n"})
 
     code, msg, out = full_refresh(box, fake_dbt_loading("CREATE"))
 
-    assert code == 1, out
-    assert "dbt_project.yml" in out and "cannot be read" in out
-    assert msg == ""
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_refused: "), msg
+    assert "dbt_project.yml" in msg and "cannot be read" in msg
     assert not ran(box)
 
 
@@ -534,6 +534,17 @@ def test_a_project_with_its_own_trino_seed_materialization_stops_before_dbt(box,
     assert not ran(box)
 
 
+def test_a_project_macro_named_like_one_of_the_seed_load_macros_stops_before_dbt(box):
+    write(box["project"], {"macros/cast.sql": "{% macro continuo_trino_seed_load_cast(column, type) %}{% endmacro %}\n"})
+
+    code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}))
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_macro_conflict: the project already defines a macro named"
+                          " continuo_trino_seed_load_cast (macros/cast.sql)"), msg
+    assert not ran(box)
+
+
 def test_a_default_seed_materialization_is_no_conflict(box):
     # dbt prefers a materialization for the adapter over one for every adapter,
     # so the macro's takes the project's place.
@@ -598,17 +609,17 @@ def test_a_dbt_project_dir_dbt_would_load_without_the_macro_stops_the_seed_load(
     assert not ran(box)
 
 
-def test_a_full_refresh_alone_whose_dbt_project_dir_is_outside_fails_without_a_reason(box):
-    # The check is the seed load's as much as the full refresh's, but its
-    # reason names a seed load, so a full refresh alone fails as an exit code.
+def test_a_full_refresh_whose_dbt_project_dir_is_outside_is_refused_before_dbt(box):
+    # dbt would load the seed without the full refresh macro, a condition no
+    # retry clears.
     (box["tmp"] / "outside").mkdir()
 
     code, msg, out = run(box, ["--full-refresh=analytics.seed_fx_rates_eur"],
                          env={"DBT_PROJECT_DIR": str(box["tmp"] / "outside")})
 
-    assert code == 1, out
-    assert msg == ""
-    assert "names a project outside the image's working directory" in out
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_refused: DBT_PROJECT_DIR ("), msg
+    assert "names a project outside the image's working directory" in msg
     assert not ran(box)
 
 

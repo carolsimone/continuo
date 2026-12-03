@@ -124,7 +124,7 @@ func run(argv []string) int {
 		return usageExit
 	}
 	status, err := runSteps(opts, relay)
-	err = asSeedLoadRefusal(err, opts.seedLoad != "")
+	err = asSeedLoadRefusal(err, opts.seedLoad != "" || opts.fullRefresh != "")
 	var refused refusal
 	switch {
 	case errors.As(err, &refused):

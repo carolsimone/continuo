@@ -52,7 +52,8 @@ on the seed task that stopped. A seed set to +full_refresh: false is fully
 refreshed too: the request overrides the setting for this run, so the seed's
 task runs the plain seed command (operation "run", plan_reason "full refresh
 requested by an operator; +full_refresh: false is overridden for this run, so
-the table is dropped and created again") and dbt drops and creates the table.
+the table is dropped and created again") and dbt creates the table again: on
+Postgres it drops and creates it, on Trino the seed load replaces it (below).
 That task fails without a retry with failure_reason
 seed_full_refresh_macro_conflict when the project defines its own
 should_full_refresh macro, and seed_full_refresh_kept_table when dbt kept the

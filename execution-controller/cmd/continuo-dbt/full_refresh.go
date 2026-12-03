@@ -22,7 +22,8 @@ const fullRefreshMacro = `{#- continuo's full refresh macro. continuo-dbt adds t
     the project for one task: an operator's full refresh of a seed whose
     +full_refresh: false keeps its table on every other load. It answers yes
     for the seed whose relation CONTINUO_FULL_REFRESH_RELATION names
-    (<schema>.<table>, lower case), so dbt drops and creates the seed's table,
+    (<schema>.<table>, lower case), so dbt creates the seed's table again (on
+    Postgres it drops it, on Trino the seed load macro replaces it),
     and asks dbt's own macro for every other node. -#}
 {% macro should_full_refresh() %}
   {%- set relation = env_var('CONTINUO_FULL_REFRESH_RELATION', '') | lower -%}
@@ -43,13 +44,25 @@ var (
 	jinjaComment              = regexp.MustCompile(`(?s)\{#.*?#\}`)
 )
 
-// definition is what a macro file defines: a macro (kind "macro", adapter "")
-// or a materialization for an adapter ("default" for every adapter).
-type definition struct{ kind, name, adapter string }
+// definition is what a macro file defines: a macro (adapter "") or a
+// materialization for an adapter ("default" for every adapter).
+type definition struct {
+	kind          definitionKind
+	name, adapter string
+}
+
+// definitionKind is the Jinja block a definition is: a macro or a
+// materialization.
+type definitionKind string
+
+const (
+	macroKind           definitionKind = "macro"
+	materializationKind definitionKind = "materialization"
+)
 
 // shouldFullRefresh is dbt's own should_full_refresh macro, which the full
 // refresh macro takes the place of.
-var shouldFullRefresh = definition{"macro", "should_full_refresh", ""}
+var shouldFullRefresh = definition{macroKind, "should_full_refresh", ""}
 
 // definitions are the definitions text holds outside a Jinja comment: each
 // macro, and each materialization with the adapter it names ("default" when
@@ -58,20 +71,20 @@ func definitions(text []byte) map[definition]bool {
 	text = jinjaComment.ReplaceAll(text, nil)
 	found := map[definition]bool{}
 	for _, m := range macroDefinition.FindAllSubmatch(text, -1) {
-		found[definition{"macro", string(m[1]), ""}] = true
+		found[definition{macroKind, string(m[1]), ""}] = true
 	}
 	for _, m := range materializationDefinition.FindAllSubmatch(text, -1) {
 		adapter := "default"
 		if a := adapterArgument.FindSubmatch(m[2]); a != nil {
 			adapter = string(a[1])
 		}
-		found[definition{"materialization", string(m[1]), adapter}] = true
+		found[definition{materializationKind, string(m[1]), adapter}] = true
 	}
 	return found
 }
 
 func (d definition) String() string {
-	if d.kind == "macro" {
+	if d.kind == macroKind {
 		return "a macro named " + d.name
 	}
 	return "a " + d.name + " materialization for the " + d.adapter + " adapter"
@@ -374,23 +387,22 @@ func runResultsPath(project string) string {
 // cannot be read, since continuo then cannot tell whatHappened; lookAt names
 // what the operator should check, or is empty.
 func checkedRunResults(project string, reason pkgmodel.FailureReason, whatHappened, lookAt string) ([]runResult, map[string]string, error) {
-	look := ""
-	if lookAt != "" {
-		look = "; check " + lookAt
-	}
 	path := runResultsPath(project)
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		check := "; check"
-		if look != "" {
-			check = look + ", and"
+		message := "dbt wrote no run_results.json in " + filepath.Dir(path) + ", so continuo cannot tell " + whatHappened + "; check "
+		if lookAt != "" {
+			message += lookAt + ", and "
 		}
-		return nil, nil, refusal{reason, "dbt wrote no run_results.json in " + filepath.Dir(path) + ", so continuo cannot tell " +
-			whatHappened + check + " that the seed command runs dbt with the DBT_TARGET_PATH it is given"}
+		message += "that the seed command runs dbt with the DBT_TARGET_PATH it is given"
+		return nil, nil, refusal{reason, message}
 	}
 	results, err := readRunResults(path)
 	if err != nil {
-		return nil, nil, refusal{reason, "dbt's run results cannot be read (" + err.Error() + "), so continuo cannot tell " +
-			whatHappened + look}
+		message := "dbt's run results cannot be read (" + err.Error() + "), so continuo cannot tell " + whatHappened
+		if lookAt != "" {
+			message += "; check " + lookAt
+		}
+		return nil, nil, refusal{reason, message}
 	}
 	return results, relationsByNode(filepath.Join(filepath.Dir(path), "manifest.json")), nil
 }

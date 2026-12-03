@@ -272,12 +272,15 @@ What a load does depends on your warehouse.
     repository or your image: continuo copies the program into the pod from its
     own image ([dbt image contract](../deploy/dbt-image-contract.md)). dbt drops
     and creates the table in one transaction, so a load that fails leaves the
-    old table and its views. The task fails without a retry in two cases: your
+    old table and its views. The task fails without a retry in three cases: your
     project already defines its own `should_full_refresh`
     (`seed_full_refresh_macro_conflict`; remove it, or set
-    `+full_refresh: true` on the seed), or dbt kept the table anyway
-    (`seed_full_refresh_kept_table`, for example when your seed command does not
-    pass the environment to dbt).
+    `+full_refresh: true` on the seed), dbt would not load the copy that holds
+    the macro (`seed_load_refused`: a `DBT_PROJECT_DIR` your image sets outside
+    its working directory, an unreadable `dbt_project.yml`, or a `macro-paths`
+    entry outside that directory or written as Jinja), or dbt kept the table
+    anyway (`seed_full_refresh_kept_table`, for example when your seed command
+    does not pass the environment to dbt).
 - **Trino.** continuo loads every seed with its own seed load, in place of
   dbt-trino's, which drops the table and creates it again on every load. Every
   seed task runs your ordinary `seed` command through `continuo-dbt` in a copy

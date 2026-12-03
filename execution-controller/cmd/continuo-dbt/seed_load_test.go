@@ -38,11 +38,11 @@ func TestDefinitions_ReadMacrosAndMaterializationsOutsideComments(t *testing.T) 
 {% materialization table, default %}{% endmaterialization %}
 {# {% macro hidden() %}{% endmacro %} #}`))
 	assert.Equal(t, map[definition]bool{
-		{"macro", "helper", ""}:                 true,
-		{"materialization", "seed", "trino"}:    true,
-		{"materialization", "table", "default"}: true,
+		{macroKind, "helper", ""}:                 true,
+		{materializationKind, "seed", "trino"}:    true,
+		{materializationKind, "table", "default"}: true,
 	}, got)
-	assert.True(t, definitions([]byte(trinoSeedLoadMacro))[definition{"materialization", "seed", "trino"}],
+	assert.True(t, definitions([]byte(trinoSeedLoadMacro))[definition{materializationKind, "seed", "trino"}],
 		"the seed load macro is a seed materialization for trino")
 }
 
@@ -122,7 +122,7 @@ func TestCheckedMacroPaths_RefusesTemplatedAndOutsidePaths(t *testing.T) {
 		require.True(t, errors.As(err, &u), "%s: %v", file, err)
 		assert.True(t, strings.HasPrefix(u.message, "macro-paths names "+named), u.message)
 		assert.Equal(t, refusal{seedLoadRefused, u.message}, asSeedLoadRefusal(err, true))
-		assert.Equal(t, err, asSeedLoadRefusal(err, false), "a full refresh alone keeps it a plain failure")
+		assert.Equal(t, err, asSeedLoadRefusal(err, false), "a run that adds no macro keeps it a plain failure")
 	}
 }
 
@@ -204,6 +204,13 @@ func TestAddMacros_RefusesAProjectDefiningASeedMaterializationForTrino(t *testin
 	assert.Equal(t, refusal{seedLoadMacroConflict, "the project already defines a seed materialization for the trino" +
 		" adapter (macros/loads/seed.sql), so continuo cannot add its seed load macro, which loads the seed without" +
 		" dropping its table; remove it from the project: continuo loads every seed on Trino with its own"}, refused)
+
+	helper := t.TempDir()
+	writeFiles(t, helper, map[string]string{"dbt_project.yml": "name: finance\n",
+		"macros/cast.sql": "{% macro continuo_trino_seed_load_cast(column, type) %}{% endmacro %}\n"})
+	require.True(t, errors.As(addMacros(helper, helper, false, true), &refused))
+	assert.True(t, strings.HasPrefix(refused.message, "the project already defines a macro named continuo_trino_seed_load_cast"+
+		" (macros/cast.sql)"), refused.message)
 
 	writeFiles(t, project, map[string]string{"macros/fr.sql": "{% macro should_full_refresh() %}{% endmacro %}\n"})
 	require.True(t, errors.As(addMacros(project, project, true, true), &refused))
