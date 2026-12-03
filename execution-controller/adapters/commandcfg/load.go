@@ -149,6 +149,25 @@ func validate(cfg *fileConfig) error {
 	return nil
 }
 
+// targetPathFlag is dbt's option naming the folder it writes its outputs to.
+const targetPathFlag = "--target-path"
+
+// refuseOwnTargetPath refuses the compile or parse argv at path when it names
+// --target-path ("--target-path DIR" or "--target-path=DIR"). The compile Job
+// gives dbt its target path in DBT_TARGET_PATH, a scratch folder the
+// containers that store the manifest and the parse cache read, and a
+// command-line option would win over it and send dbt's outputs where nothing
+// reads them.
+func refuseOwnTargetPath(path string, argv []string) error {
+	for _, a := range argv {
+		if a == targetPathFlag || strings.HasPrefix(a, targetPathFlag+"=") {
+			return fmt.Errorf("%s: names %s, which keeps dbt from writing into the compile Job's scratch folder "+
+				"(continuo gives dbt its target path in DBT_TARGET_PATH); remove %s", path, targetPathFlag, targetPathFlag)
+		}
+	}
+	return nil
+}
+
 // requireComplete reports the first incompleteness: the missing required keys.
 func requireComplete(path string, ops *opSet) error {
 	if missing := ops.missingKeys(); len(missing) > 0 {
@@ -186,10 +205,16 @@ func validateOpSet(path string, ops *opSet) error {
 			map[string]bool{}, nil); err != nil {
 			return err
 		}
+		if err := refuseOwnTargetPath(path+".parse", ops.Parse); err != nil {
+			return err
+		}
 	}
 	if ops.Compile != nil {
 		if err := validateTemplate(path+".compile.command", ops.Compile.Command,
 			map[string]bool{}, nil); err != nil {
+			return err
+		}
+		if err := refuseOwnTargetPath(path+".compile.command", ops.Compile.Command); err != nil {
 			return err
 		}
 		mp := ops.Compile.ManifestPath

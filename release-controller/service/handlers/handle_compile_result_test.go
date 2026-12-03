@@ -127,12 +127,14 @@ func TestHandleCompileResult_FailedRejects(t *testing.T) {
 }
 
 // TestHandleCompileResult_ParseContainerFailure_RejectsAsParseRehearsalFailed
-// verifies that a compile-leg failure attributed to the parse-prod or
-// parse-candidate container is reported as parse_rehearsal_failed, not
-// compile_failed — the failure is continuo's parse-export leg, not a dbt SQL
-// error, and must not mislead the remediation agent into proposing a model fix.
+// verifies that a compile-leg failure attributed to a container of the
+// parse-export leg (the export, the rehearsal or the check, in either context)
+// is reported as parse_rehearsal_failed, not compile_failed — the failure is
+// continuo's parse-export leg, not a dbt SQL error, and must not mislead the
+// remediation agent into proposing a model fix.
 func TestHandleCompileResult_ParseContainerFailure_RejectsAsParseRehearsalFailed(t *testing.T) {
-	for _, container := range []string{"parse-prod", "parse-candidate"} {
+	for _, container := range []string{"parse-prod", "parse-prod-rehearsal", "parse-prod-check",
+		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"} {
 		t.Run(container, func(t *testing.T) {
 			d, fakes := newTestDeps(t)
 			releaseID := "rel-parse-" + container

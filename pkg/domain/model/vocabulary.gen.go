@@ -74,7 +74,7 @@ type RejectReason string
 const (
 	// RejectReasonCompileFailed — the release's dbt compile job failed on the project's own SQL.
 	RejectReasonCompileFailed RejectReason = "compile_failed"
-	// RejectReasonParseRehearsalFailed — the compile pod's parse or parse-candidate container failed, so the project does not re-parse under run-pod conditions; not a SQL error.
+	// RejectReasonParseRehearsalFailed — a container of the compile pod's parse-export leg failed (the export, the rehearsal or the check of a context), so the project does not re-parse under run-pod conditions; not a SQL error.
 	RejectReasonParseRehearsalFailed RejectReason = "parse_rehearsal_failed"
 	// RejectReasonArtifactUploadFailed — the compile pod could not publish its artifacts; continuo's own failure, which no change to the dbt project fixes.
 	RejectReasonArtifactUploadFailed RejectReason = "artifact_upload_failed"

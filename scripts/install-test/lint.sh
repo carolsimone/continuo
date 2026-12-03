@@ -975,40 +975,13 @@ helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --is-upgrad
 if grep -qF "$project_repos_note" "${tmp}/notes-upgrade-operator-project-map.txt"; then
   echo "FAIL: the upgrade notes carry the projectRepos note although agent-remediation mounts an operator-owned project map"; exit 1
 fi
-# An upgrading operator is told once that a validation image below v0.15.0 must
+# An upgrading operator is told once that a validation image below v0.17.0 must
 # be re-pinned; an installing one is told nothing.
-repin_note='A validation.imageTag below v0.15.0 fails the render'
+repin_note='A validation.imageTag below v0.17.0 fails the render'
 [ "$(grep -cF "$repin_note" "${tmp}/notes-upgrade.txt")" = 1 ] \
-  || { echo "FAIL: the upgrade notes do not say exactly once that a validation image below v0.15.0 must be re-pinned"; exit 1; }
+  || { echo "FAIL: the upgrade notes do not say exactly once that a validation image below v0.17.0 must be re-pinned"; exit 1; }
 if grep -qF "$repin_note" "${tmp}/notes-install.txt"; then
   echo "FAIL: the install notes carry the validation re-pin note"; exit 1
-fi
-# A validation image older than v0.17.0 (a tag the chart still renders, kept by
-# --reuse-values or pinned on purpose) does not refuse a production schema: the
-# notes say so once, on install and on upgrade, and say nothing for the default
-# or a later tag, with or without a digest.
-guard_note='does not refuse a production schema'
-for old in v0.15.0 v0.16.2 v0.16.0@sha256:0000000000000000000000000000000000000000000000000000000000000000; do
-  for mode in --is-upgrade ""; do
-    helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" $mode --set "validation.imageTag=${old}" \
-      --show-only templates/probe.yaml > "${tmp}/notes-old-runner.txt" \
-      || { echo "FAIL: rendering NOTES.txt with validation.imageTag=${old} failed"; exit 1; }
-    [ "$(grep -cF "$guard_note" "${tmp}/notes-old-runner.txt")" = 1 ] \
-      || { echo "FAIL: the notes (${mode:-install}) do not say exactly once that validation.imageTag=${old} does not refuse a production schema"; exit 1; }
-    grep -qF 'validation.imageTag=v0.17.0' "${tmp}/notes-old-runner.txt" \
-      || { echo "FAIL: the notes for validation.imageTag=${old} do not say to set validation.imageTag=v0.17.0"; exit 1; }
-  done
-done
-for ok in v0.17.0 v0.17.0@sha256:0000000000000000000000000000000000000000000000000000000000000000 v0.18.1 v1.0.0; do
-  helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --is-upgrade --set "validation.imageTag=${ok}" \
-    --show-only templates/probe.yaml > "${tmp}/notes-new-runner.txt" \
-    || { echo "FAIL: rendering NOTES.txt with validation.imageTag=${ok} failed"; exit 1; }
-  if grep -qF "$guard_note" "${tmp}/notes-new-runner.txt"; then
-    echo "FAIL: the notes warn about validation.imageTag=${ok}, which refuses a production schema"; exit 1
-  fi
-done
-if grep -qF "$guard_note" "${tmp}/notes-upgrade.txt"; then
-  echo "FAIL: the notes warn about the chart's default validation image"; exit 1
 fi
 # An upgrading operator with catalog's backup on is told once what S3 access
 # the backups need and how to turn them off; an installing one, and one who
@@ -1795,10 +1768,15 @@ fi
 # The validation image gate refuses a runner that cannot run what continuo
 # sends it: below v0.15.0 the runner knows neither dependents_check, which
 # every seed load that drops its table runs first, nor build_from_prod, which
-# every release check runs for an unchanged upstream.
-echo "--- validation: the image gate refuses a runner below v0.15.0"
+# every release check runs for an unchanged upstream; below v0.17.0 its
+# dependents check in report mode exits 2 when it cannot run the check, which
+# fails the load now that the check runs as a plain command.
+echo "--- validation: the image gate refuses a runner below v0.17.0"
 for old in v0.5.0 v0.10.0 v0.11.0 v0.12.0 v0.13.1 v0.14.0; do
   refuse_render 'predates the dependents_check and build_from_prod ops' --set "validation.imageTag=${old}"
+done
+for old in v0.15.0 v0.16.2 v0.16.0@sha256:0000000000000000000000000000000000000000000000000000000000000000; do
+  refuse_render 'predates the report-mode dependents check that exits 0 by itself (added in v0.17.0)' --set "validation.imageTag=${old}"
 done
 # A v0.0.x tag is below every gate's floor too, so it is refused as well.
 refuse_render 'predates python-csv validation support' --set "validation.imageTag=v0.0.9"
@@ -1813,7 +1791,7 @@ refuse_render 'components[name=execution-controller].secretEnv sets VALIDATION_I
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set-json 'components=[{"name":"execution-controller","enabled":true,"httpPort":8084,"env":{"VALIDATION_IMAGE":"__VALIDATION_IMAGE__"}}]' > /dev/null \
   || { echo "FAIL: VALIDATION_IMAGE=__VALIDATION_IMAGE__ must render"; exit 1; }
-for ok in v0.15.0 v0.15.0@sha256:0000000000000000000000000000000000000000000000000000000000000000 v0.16.2; do
+for ok in v0.17.0 v0.17.0@sha256:0000000000000000000000000000000000000000000000000000000000000000 v0.18.1 v1.0.0; do
   helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "validation.imageTag=${ok}" > /dev/null \
     || { echo "FAIL: validation.imageTag=${ok} must render"; exit 1; }
 done

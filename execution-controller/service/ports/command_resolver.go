@@ -36,9 +36,9 @@ type CommandResolver interface {
 	// template it falls back to the seed command; schema routing then relies
 	// on the DBT_TARGET_SCHEMA env var contract.
 	SeedBuildCommand(projectName, node, targetSchema string) []string
-	// CompileCommand returns the compile argv and the absolute path where
-	// the project's tool writes manifest.json after compiling.
-	CompileCommand(projectName string) (argv []string, manifestPath string)
+	// CompileCommand returns the compile argv, which the compile Job runs
+	// with dbt's target path set to a scratch folder of its own.
+	CompileCommand(projectName string) []string
 	// ParseCommand returns the argv that runs the team's dbt parse for the
 	// compile Job's parse-export/rehearsal containers.
 	ParseCommand(projectName string) []string

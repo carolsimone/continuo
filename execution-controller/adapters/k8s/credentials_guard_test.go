@@ -4,8 +4,11 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/seedreload"
+	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -59,6 +62,14 @@ func jobPodSpecKinds(t *testing.T) map[string]corev1.PodSpec {
 	spec, err := buildPodSpec(dbt, pkg_model.NodeTypeDbtModel.Command(dbt.TableName), "/project/target/partial_parse.msgpack")
 	add("task dbt", spec, err)
 
+	seedCmd := []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}
+	for _, mode := range []seedreload.DependentsCheckMode{seedreload.CheckMode, seedreload.ReportMode} {
+		spec, err = buildPodSpec(seedLoadParams(mode), seedCmd, "/project/target/partial_parse.msgpack")
+		add("task dbt seed, dependents check in "+string(mode)+" mode", spec, err)
+	}
+	spec, err = buildPodSpec(overridingSeedParams(), seedCmd, "/project/target/partial_parse.msgpack")
+	add("task dbt seed, full refresh that overrides +full_refresh: false", spec, err)
+
 	spec, err = buildPythonPodSpec(pythonParams())
 	add("task python-node", spec, err)
 	spec, err = buildPythonPodSpec(csvParams())
@@ -71,25 +82,40 @@ func jobPodSpecKinds(t *testing.T) map[string]corev1.PodSpec {
 		add("validation "+string(op), spec, err)
 	}
 
-	spec, err = buildSeedBuildPodSpec(seedOverlayParams(),
+	seedBuild := seedOverlayParams()
+	seedBuild.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound,
+		Relation: "analytics.fx"}
+	spec, err = buildSeedBuildPodSpec(seedBuild,
+		[]string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
+	add("seed-build of a fix's release check", spec, err)
+	seedBuild.SourceOverlayURI = ""
+	spec, err = buildSeedBuildPodSpec(seedBuild,
 		[]string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	add("seed-build", spec, err)
 
 	compile := ValidationJobParams{
 		ProjectName:         "core",
 		ImageTag:            "abc123",
+		ReleaseID:           "rel-1",
 		ManifestS3URI:       "s3://continuo/core/rel-1/manifest.json",
 		CandidateSchema:     "_candidate_rel1",
 		ParseProdS3URI:      "s3://continuo/core/rel-1/parse/prod.msgpack",
 		ParseCandidateS3URI: "s3://continuo/core/rel-1/parse/candidate.msgpack",
 		SourceOverlayURI:    "s3://continuo/core/rel-1/source-overlay.tar.gz",
 	}
-	spec, err = buildCompilePodSpec(compile, []string{"dbt", "compile"}, "target/manifest.json",
-		[]string{"dbt", "parse"}, "target/partial_parse.msgpack")
+	spec, err = buildCompilePodSpec(compile, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+	add("compile of a fix's release check", spec, err)
+	compile.SourceOverlayURI = ""
+	spec, err = buildCompilePodSpec(compile, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	add("compile", spec, err)
 
 	spec, err = buildSchemaOpPodSpec(schemaOpEnsure, "_candidate_rel1")
 	add("schema op", spec, err)
+
+	probe, err := probeJob(ports.ProbeRequest{JobName: "finance-seed-fx", NodeID: "analytics.seed_fx_rates_eur",
+		Views: []string{"reporting.fx_rates_view"}}, "default")
+	require.NoError(t, err, "probe views")
+	specs["probe views"] = probe.Spec.Template.Spec
 	return specs
 }
 

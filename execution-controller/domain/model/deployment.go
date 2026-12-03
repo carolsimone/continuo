@@ -438,14 +438,15 @@ func (d *Deployment) Observe(f AttemptFacts) bool {
 	return changed
 }
 
-// runsDbtProgram reports whether the attempt's team container runs
+// runsDbtProgram reports whether the attempt's team containers run
 // continuo-dbt: a production attempt that overrides the seed's full refresh
-// setting, or a seed build that lays a fix's overlay over the project.
+// setting, or a seed build or a compile that lays a fix's overlay over the
+// project.
 func (d *Deployment) runsDbtProgram() bool {
 	switch d.mode {
 	case ModeProduction:
 		return d.command.OverridesFullRefreshSetting
-	case ModeSeedBuild:
+	case ModeSeedBuild, ModeCompile:
 		return d.validationCmd.SourceOverlayURI != ""
 	default:
 		return false

@@ -15,9 +15,9 @@ const dbtBaseImageVersion = "v0.26.0"
 // DbtProgram is continuo-dbt, the program continuo's dbt base image installs
 // on the PATH of a team's dbt image. A team container runs it as its one
 // command for an operator's full refresh of a seed whose full refresh setting
-// is false and for the seed build of a fix's release check; the Job
-// observation reads its name in the container runtime's message when an image
-// has none.
+// is false, and for the compile and the seed build of a fix's release check;
+// the Job observation reads its name in the container runtime's message when
+// an image has none.
 const DbtProgram = "continuo-dbt"
 
 // commandNotStartedReasons are the termination reasons a container runtime
@@ -25,7 +25,7 @@ const DbtProgram = "continuo-dbt"
 // Docker's.
 var commandNotStartedReasons = map[string]bool{"StartError": true, "ContainerCannotRun": true}
 
-// outdatedBaseImage reports whether a main container shows that its image's
+// outdatedBaseImage reports whether a container shows that its image's
 // dbt base image is too old for continuo-dbt, with the container's own
 // message. Such an image has no continuo-dbt, so the runtime could not start
 // the container and names the program in its message, or has an older

@@ -240,7 +240,7 @@ func emitAggregateIfComplete(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
-	if detail := outdatedBaseImageDetail(results); detail != "" && cfg.mode == model.ModeSeedBuild {
+	if detail := outdatedBaseImageDetail(results); detail != "" && (cfg.mode == model.ModeSeedBuild || cfg.mode == model.ModeCompile) {
 		result["error_detail"] = detail
 	}
 	body, err := json.Marshal(result)
@@ -262,52 +262,54 @@ func emitAggregateIfComplete(
 	})
 }
 
-// outdatedBaseImageDetail is a seed-build leg's error detail when a seed's
-// team image has a dbt base image too old for continuo-dbt: no log of such a
-// seed names the version to rebuild on, so the detail, which release-controller
-// records on the release check in place of its own summary, gives each such
-// message once, after the seeds it concerns, then names the seeds that failed
-// another way. It is empty when no seed failed so. Seeds are named in sorted
-// order, whatever order results come in, at most maxNamedSeeds at a time.
+// outdatedBaseImageDetail is the error detail of a seed-build or compile leg
+// when a node's team image has a dbt base image too old for continuo-dbt (a
+// seed of a fix's release check, or the project its compile builds): no log of
+// such a node names the version to rebuild on, so the detail, which
+// release-controller records on the release check in place of its own summary,
+// gives each such message once, after the nodes it concerns, then names the
+// nodes that failed another way. It is empty when no node failed so. Nodes are
+// named in sorted order, whatever order results come in, at most maxNamedNodes
+// at a time.
 func outdatedBaseImageDetail(results []*model.Deployment) string {
-	seedsByMessage := map[string][]string{}
+	nodesByMessage := map[string][]string{}
 	var others []string
 	for _, r := range results {
 		switch msg, ok := r.Facts().OutdatedBaseImageMessage(); {
 		case ok:
-			seedsByMessage[msg] = append(seedsByMessage[msg], r.NodeID())
+			nodesByMessage[msg] = append(nodesByMessage[msg], r.NodeID())
 		case r.Outcome() != "ok":
 			others = append(others, r.NodeID())
 		}
 	}
-	if len(seedsByMessage) == 0 {
+	if len(nodesByMessage) == 0 {
 		return ""
 	}
-	parts := make([]string, 0, len(seedsByMessage)+1)
-	for msg, seeds := range seedsByMessage {
-		parts = append(parts, nameSeeds(seeds)+": "+msg)
+	parts := make([]string, 0, len(nodesByMessage)+1)
+	for msg, nodes := range nodesByMessage {
+		parts = append(parts, nameNodes(nodes)+": "+msg)
 	}
 	slices.Sort(parts)
 	switch len(others) {
 	case 0:
 	case 1:
-		parts = append(parts, nameSeeds(others)+": failed another way, see its log")
+		parts = append(parts, nameNodes(others)+": failed another way, see its log")
 	default:
-		parts = append(parts, nameSeeds(others)+": failed another way, see their logs")
+		parts = append(parts, nameNodes(others)+": failed another way, see their logs")
 	}
 	return strings.Join(parts, "; ")
 }
 
-// maxNamedSeeds is how many seeds an error detail names before it counts the
+// maxNamedNodes is how many nodes an error detail names before it counts the
 // rest, as release-controller's own summary of a failed seed build does.
-const maxNamedSeeds = 5
+const maxNamedNodes = 5
 
-// nameSeeds names seeds in sorted order, the first maxNamedSeeds of them and
+// nameNodes names nodes in sorted order, the first maxNamedNodes of them and
 // then how many more there are ("a, b, c, d, e and 2 more").
-func nameSeeds(seeds []string) string {
-	slices.Sort(seeds)
-	named := strings.Join(seeds[:min(maxNamedSeeds, len(seeds))], ", ")
-	if rest := len(seeds) - maxNamedSeeds; rest > 0 {
+func nameNodes(nodes []string) string {
+	slices.Sort(nodes)
+	named := strings.Join(nodes[:min(maxNamedNodes, len(nodes))], ", ")
+	if rest := len(nodes) - maxNamedNodes; rest > 0 {
 		named += fmt.Sprintf(" and %d more", rest)
 	}
 	return named

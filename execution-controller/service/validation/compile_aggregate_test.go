@@ -2,12 +2,14 @@ package validation_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -213,4 +215,38 @@ func TestCompileAggregate_ScopedToMode(t *testing.T) {
 	assert.Equal(t, streams.ValidationResultV1, outbox2.last.StreamName)
 	assert.NotContains(t, string(outbox2.last.Payload), "compile.svc",
 		"compile node must not leak into validation per_node_results")
+}
+
+// The compile of a fix's release check whose team image has no continuo-dbt,
+// or an older one, failed with no log that names the dbt base image version
+// to rebuild on: the leg's result carries that message, with the project, as
+// its error detail, which release-controller records as the release check's
+// failure detail. A compile that failed another way adds no detail.
+func TestSettleCompileNode_AnOutdatedBaseImageIsTheLegsErrorDetail(t *testing.T) {
+	dep := model.NewCompileDeployment(command.ValidationDeployTask{TenantID: legTenant, ReleaseID: "rel-r1-t1", NodeID: "core",
+		JobName: "compile-core", NodeType: "dbt-model", ImageTag: "t",
+		SourceOverlayURI: "s3://continuo/core/rel-r1-t1/source-overlay.tar.gz"}, nil, time.Now())
+	require.NoError(t, dep.Reserve())
+	require.NoError(t, dep.MarkStarted(time.Now()))
+	dep.Observe(model.AttemptFacts{Reason: pkgmodel.FailureReasonDbtBaseImageOutdated,
+		Message: `StartError: exec: "continuo-dbt": executable file not found in $PATH`})
+	require.NoError(t, dep.RecordOutcome("failed", "", "", "compile", time.Now()))
+	outboxRepo := &captureOutbox{}
+
+	require.NoError(t, validation.SettleCompileNodeTerminal(context.Background(), &fakeDepRepo{results: []*model.Deployment{dep}},
+		outboxRepo, &fakeAggRepo{won: true}, "rel-r1-t1", "core", "failed", time.Now()))
+
+	var body struct {
+		ErrorDetail string `json:"error_detail"`
+	}
+	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &body))
+	assert.Equal(t, "core: the image has no continuo-dbt, the program of continuo's dbt base image that this task runs; "+
+		"rebuild the image on continuo-dbt-base v0.26.0 or later, or copy /usr/local/bin/continuo-dbt from that image into it "+
+		`(StartError: exec: "continuo-dbt": executable file not found in $PATH)`, body.ErrorDetail)
+
+	outboxRepo = &captureOutbox{}
+	require.NoError(t, validation.SettleCompileNodeTerminal(context.Background(),
+		&fakeDepRepo{results: []*model.Deployment{compileDep(t, "rel", "core", "failed")}},
+		outboxRepo, &fakeAggRepo{won: true}, "rel", "core", "failed", time.Now()))
+	assert.NotContains(t, string(legResultBody(t, outboxRepo.last)), "error_detail")
 }

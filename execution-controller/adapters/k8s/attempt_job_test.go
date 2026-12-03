@@ -285,12 +285,14 @@ func TestBuildPodSpec_ASeedWithADependentsCheckRunsItLastBeforeDbt(t *testing.T)
 	assert.Equal(t, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, spec.Containers[0].Command)
 }
 
-// A runner older than continuo-python-runtime 0.17.0 exits 2 in report mode when
-// it cannot run the check, and any runner can fail below its own code. A report
-// must never stop the load, so it runs through a shell that exits 0.
-func TestBuildPodSpec_AReportDependentsCheckCannotFailThePod(t *testing.T) {
+// A report-mode dependents check runs the runner as its one plain command: the
+// runner (continuo-python-runtime 0.17.0 and later) exits 0 in report mode by
+// itself, so only a failure below its own code (a crash before it starts, an
+// out-of-memory kill) fails the container.
+func TestBuildPodSpec_AReportDependentsCheckRunsTheRunnerAsAPlainCommand(t *testing.T) {
 	last := lastInitContainer(t, seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding, Relation: "analytics.seed_fx_rates_eur"}) // Allowed and Acknowledged nil
-	assert.Equal(t, []string{"sh", "-c", "continuo-runtime validation-op; exit 0"}, last.Command)
+	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, last.Command)
+	assert.Empty(t, last.Args)
 	assert.Subset(t, last.Env, []corev1.EnvVar{{Name: "DEPENDENTS_CHECK_MODE", Value: "report"},
 		{Name: "DEPENDENTS_CHECK_ENGINE_FAMILY", Value: "late_binding"},
 		{Name: "DEPENDENTS_CHECK_ALLOWED", Value: "[]"}, {Name: "DEPENDENTS_CHECK_ACKNOWLEDGED", Value: "[]"}})

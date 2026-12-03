@@ -21,7 +21,7 @@ type NodeResult struct {
 	DurationMS    int64
 
 	// FailedContainer attributes a compile-leg failure to the pod container
-	// that failed (compile | parse-prod | parse-candidate | upload). Empty
+	// that failed first, one of the names pkg/compileleg declares. Empty
 	// for successes and for non-compile legs.
 	FailedContainer string
 

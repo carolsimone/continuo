@@ -157,3 +157,33 @@ def test_an_empty_seed_file_has_an_empty_header(tmp_path):
     doc = compile_extras.build_extras(_manifest(tmp_path, b""), str(tmp_path), "core", "rel-1")
     seed = doc["seeds"]["seed.core.seed_users"]
     assert seed["header"] == [] and seed["sha256"] == hashlib.sha256(b"").hexdigest()
+
+
+# The upload container runs as another user than the team image, so the
+# extras are world-readable whatever umask the script runs with.
+def test_main_writes_the_extras_readable_by_every_user(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
+    (tmp_path / "m.json").write_text(json.dumps(_manifest(tmp_path)))
+    out = tmp_path / "x.json"
+    old = os.umask(0o077)
+    try:
+        rc = compile_extras.main(["--manifest", str(tmp_path / "m.json"), "--project-dir", str(tmp_path),
+                                  "--project", "core", "--release-id", "rel-1", "--out", str(out)])
+    finally:
+        os.umask(old)
+    assert rc == 0
+    assert out.stat().st_mode & 0o777 == 0o644
+
+
+# The compile Job passes "." as the project directory when the compile command
+# names none: the script reads the project in the directory it starts in.
+def test_main_reads_a_relative_project_dir_from_the_working_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
+    (tmp_path / "m.json").write_text(json.dumps(_manifest(tmp_path, root_path=False)))
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "x.json"
+    rc = compile_extras.main(["--manifest", str(tmp_path / "m.json"), "--project-dir", ".",
+                              "--project", "core", "--release-id", "rel-1", "--out", str(out)])
+    assert rc == 0
+    assert "seed.core.seed_users" in json.loads(out.read_text())["seeds"]

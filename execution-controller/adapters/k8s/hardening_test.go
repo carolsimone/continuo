@@ -80,22 +80,24 @@ func TestBuildValidationPodSpecBuildFromSQLHardening(t *testing.T) {
 func TestBuildCompilePodSpecHardening(t *testing.T) {
 	p := validationParams()
 	p.ManifestS3URI = "s3://bucket/svc/rel/manifest.json"
-	spec, err := buildCompilePodSpec(p, []string{"dbt", "compile"}, "target/manifest.json",
-		[]string{"dbt", "parse"}, "target/partial_parse.msgpack")
-	require.NoError(t, err)
-	assertPodHardening(t, spec)
-	// extras-script runs the continuo-owned s3-sidecar: non-root forced.
-	// Every other initContainer (compile, and — since CandidateSchema is set —
-	// parse-prod/parse-candidate) runs the team image: base hardening only.
-	require.NotEmpty(t, spec.InitContainers)
-	for _, init := range spec.InitContainers {
-		if init.Name == "extras-script" {
-			assertNonRoot(t, init.SecurityContext)
-			continue
+	for _, overlay := range []string{"", "s3://bucket/svc/rel/source-overlay.tar.gz"} {
+		p.SourceOverlayURI = overlay
+		spec, err := buildCompilePodSpec(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+		require.NoError(t, err)
+		assertPodHardening(t, spec)
+		// A container of continuo's s3-sidecar image (overlay, extras-script,
+		// the parse checks, upload) is forced non-root. Every other container
+		// (compile, compile-extras, and, since CandidateSchema is set, the
+		// parse exports and rehearsals) runs the team image: base hardening
+		// only.
+		require.NotEmpty(t, spec.InitContainers)
+		for _, c := range append(spec.InitContainers, spec.Containers...) {
+			if c.Image == s3SidecarImage() {
+				assertNonRoot(t, c.SecurityContext)
+				continue
+			}
+			assertBaseHardening(t, c.SecurityContext)
+			assert.Nil(t, c.SecurityContext.RunAsNonRoot, "container %s must not force runAsNonRoot", c.Name)
 		}
-		assertBaseHardening(t, init.SecurityContext)
-		assert.Nil(t, init.SecurityContext.RunAsNonRoot, "initContainer %s must not force runAsNonRoot", init.Name)
 	}
-	// main "upload" runs the continuo-owned s3-sidecar: non-root forced.
-	assertNonRoot(t, spec.Containers[0].SecurityContext)
 }

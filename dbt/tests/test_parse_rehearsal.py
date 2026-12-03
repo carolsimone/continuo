@@ -1,41 +1,43 @@
-"""Integration tests that pin the compile-pod parse-rehearsal markers against a
+"""Integration tests that pin the compile Job's parse-export leg against a
 REAL dbt (not mocks). These tests exist to empirically prove the assumptions
-that execution-controller's buildParseExportCommand (adapters/k8s/jobs_create.go)
-hard-codes as shell logic for the rehearsal initContainer. The rehearsal (run
-2) is invoked as `DBT_LOG_LEVEL=debug <parse argv> > rehearse.log 2>&1`, and
-the gate greps rehearse.log for two independent markers:
+that execution-controller's compile Job (adapters/k8s/compile_job.go) and the
+s3-sidecar's parse_rehearsal_check.py hard-code. In each context the Job runs
+the project's parse command twice as a plain command, with dbt's target path in
+the same scratch folder (DBT_TARGET_PATH): the export, and the rehearsal, which
+also writes dbt's debug log to a file (DBT_LOG_PATH, DBT_LOG_LEVEL_FILE=debug).
+The check then reads that log for three markers:
 
-  1. A second `dbt parse` into the same --target-path, with an unchanged env,
-     hits the partial-parse cache: it reprints neither "Unable to do partial
-     parsing" (env-invalidation marker, exit 42) nor "Partial parsing not
-     enabled" (disabled-project marker, exit 43).
+  1. A second `dbt parse` into the same target path, with an unchanged env,
+     hits the partial-parse cache: its log holds "skipping partial parsing"
+     and neither "Unable to do partial parsing" (env-invalidation marker,
+     exit 42) nor "Partial parsing not enabled" (disabled-project marker,
+     exit 43).
   2. An env_var() read at parse time that changes between the two runs (the
      real-world case: DBT_TARGET_SCHEMA differing between the compile pod's
-     prod and candidate rehearsal legs) invalidates the cache and DOES print
+     prod and candidate rehearsal legs) invalidates the cache and DOES log
      "Unable to do partial parsing" on the second run.
   3. A project with partial parsing disabled (flags.partial_parse: false)
-     prints "Partial parsing not enabled" on the (debug-level) second run,
-     even though it does NOT print "Unable to do partial parsing" — the two
-     markers detect two distinct conditions and neither one covers the other.
+     logs "Partial parsing not enabled" (a debug line) on the second run, even
+     though it does NOT log "Unable to do partial parsing": the two markers
+     detect two distinct conditions and neither one covers the other.
   4. The DEPLOYED s3-sidecar scripts (/compile_uploader.py, /parse_cache_fetcher.py)
      round-trip a partial_parse.msgpack byte-for-byte through S3.
 
-If any of these fail against the pinned dbt version (dbt-core==1.12.0b1,
-dbt-postgres==1.10.0), the rehearsal initContainer's shell script markers are
-wrong and must be corrected — this suite is the empirical source of truth for
-that shell logic, not the other way around.
+Each of the first three runs the DEPLOYED /parse_rehearsal_check.py over what
+dbt wrote. If any of these fail against the pinned dbt version
+(dbt-core==1.12.0b1, dbt-postgres==1.10.0), the check's markers are wrong and
+must be corrected: this suite is the empirical source of truth for them, not
+the other way around.
 
-History: an earlier version of this suite (and of the rehearsal gate) treated
-a missing partial_parse.msgpack after run 1 as the disabled-project signal.
-Empirically, dbt writes that file unconditionally on every successful parse
-regardless of the partial_parse flag — the flag only suppresses *reading* an
-existing cache, never *writing* one. The disabled-project signal that DOES
-distinguish the two conditions is the debug-level "Partial parsing not
-enabled" log line on run 2, which is what tests 1 and 3 below pin.
+dbt writes partial_parse.msgpack unconditionally on every successful parse,
+whatever the partial_parse flag says: the flag only suppresses *reading* an
+existing cache, never *writing* one. The disabled-project signal is the
+debug-level "Partial parsing not enabled" log line of the second run, which
+tests 1 and 3 below pin.
 
 Run inside the dbt-compile-and-load image (bakes the pinned dbt + the
 deployed s3-sidecar scripts at /compile_uploader.py, /parse_cache_fetcher.py,
-and the shared macros at /project/macros):
+/parse_rehearsal_check.py, and the shared macros at /project/macros):
 
   docker run --rm -v $(pwd)/dbt:/app -w /app --network <net> \
     -e AWS_ACCESS_KEY_ID=minioadmin -e AWS_SECRET_ACCESS_KEY=minioadmin \
@@ -80,15 +82,35 @@ def _fixture_project(tmp_path):
     return project_dir
 
 
-def _run_parse(project_dir, target_path, env):
-    result = subprocess.run(
-        ["dbt", "parse", "--profiles-dir", ".", "--target-path", str(target_path)],
+def _run_parse(project_dir, target_path, env, log_path=None):
+    """Runs `dbt parse` as the compile Job does: a plain command whose target
+    path is in DBT_TARGET_PATH, and, for the rehearsal (log_path set), whose
+    debug log goes to a file in DBT_LOG_PATH."""
+    env = dict(env, DBT_TARGET_PATH=str(target_path))
+    if log_path is not None:
+        env.update(DBT_LOG_PATH=str(log_path), DBT_LOG_LEVEL_FILE="debug")
+    return subprocess.run(
+        ["dbt", "parse", "--profiles-dir", "."],
         cwd=str(project_dir),
         capture_output=True,
         text=True,
         env=env,
     )
-    return result
+
+
+def _check(target_path, log_path, context="prod"):
+    """Runs the DEPLOYED /parse_rehearsal_check.py over what the two parses wrote."""
+    return subprocess.run(
+        [sys.executable, "/parse_rehearsal_check.py"],
+        capture_output=True,
+        text=True,
+        env={
+            **os.environ,
+            "PARSE_CONTEXT": context,
+            "PARSE_CACHE_PATH": str(target_path / "partial_parse.msgpack"),
+            "PARSE_REHEARSAL_LOG": str(log_path / "dbt.log"),
+        },
+    )
 
 
 def _base_env():
@@ -105,112 +127,98 @@ def _base_env():
 
 @pytest.mark.integration
 def test_second_parse_hits_cache(tmp_path):
-    """Pins invariant 1: a same-env second `dbt parse` (run at debug level,
-    matching the production rehearsal leg's `DBT_LOG_LEVEL=debug`) into the
-    same --target-path hits the partial-parse cache written by the first
-    run — neither the env-invalidation marker nor the disabled-project marker
-    fires when nothing changed."""
+    """Pins invariant 1: a same-env second `dbt parse` into the same target
+    path hits the partial-parse cache written by the first run, and the check
+    passes: neither the env-invalidation marker nor the disabled-project marker
+    shows in the rehearsal's debug log, and the clean-hit marker does."""
     project_dir = _fixture_project(tmp_path)
     target = tmp_path / "target"
+    log_dir = tmp_path / "rehearsal-log"
     env = _base_env()
 
     run1 = _run_parse(project_dir, target, env)
     assert run1.returncode == 0, f"run1 dbt parse failed:\nstdout={run1.stdout}\nstderr={run1.stderr}"
-    partial_parse_path = target / "partial_parse.msgpack"
-    assert partial_parse_path.exists(), (
-        "run1 did not write partial_parse.msgpack — either partial parsing is "
-        "disabled for this dbt version/project or the fixture project setup is wrong"
+    assert (target / "partial_parse.msgpack").exists(), (
+        "run1 did not write partial_parse.msgpack in DBT_TARGET_PATH: either dbt no longer reads the "
+        "variable or the fixture project setup is wrong"
     )
 
-    # Rehearsal (run 2) matches the production script: DBT_LOG_LEVEL=debug so
-    # the disabled-project marker ("Partial parsing not enabled") is visible
-    # in the log if it fires; run 1 stays at the default log level, matching
-    # the production parse-export leg.
-    debug_env = dict(env)
-    debug_env["DBT_LOG_LEVEL"] = "debug"
-    run2 = _run_parse(project_dir, target, debug_env)
+    run2 = _run_parse(project_dir, target, env, log_path=log_dir)
     assert run2.returncode == 0, f"run2 dbt parse failed:\nstdout={run2.stdout}\nstderr={run2.stderr}"
-    combined = run2.stdout + run2.stderr
-    assert PARTIAL_PARSE_MARKER not in combined, (
-        f"run2 unexpectedly reprinted the partial-parse-miss marker with an "
-        f"unchanged env; the cache-hit assumption is WRONG.\ncombined output:\n{combined}"
+    log = (log_dir / "dbt.log").read_text()
+    assert PARTIAL_PARSE_MARKER not in log, f"run2 re-parsed with an unchanged env:\n{log}"
+    assert DISABLED_PARSE_MARKER not in log, (
+        f"run2 logged the disabled-partial-parse marker with partial parsing enabled; setting "
+        f"DBT_LOG_PATH and DBT_LOG_LEVEL_FILE only on run2 must not itself invalidate the cache:\n{log}"
     )
-    assert DISABLED_PARSE_MARKER not in combined, (
-        f"run2 unexpectedly reprinted the disabled-partial-parse marker with an "
-        f"unchanged env and partial parsing enabled; setting DBT_LOG_LEVEL=debug "
-        f"only on run2 must not itself invalidate the cache.\ncombined output:\n{combined}"
+    assert CLEAN_HIT_MARKER in log, (
+        f"run2's debug log holds no clean partial-parse-hit marker ({CLEAN_HIT_MARKER!r}), which the "
+        f"check's exit 45 treats as an unrecognized state:\n{log}"
     )
-    assert CLEAN_HIT_MARKER in combined, (
-        f"run2 did not print the clean partial-parse-hit marker "
-        f"({CLEAN_HIT_MARKER!r}); the production script's exit-45 fallback "
-        f"(neither failure marker present, but no clean-hit marker either) "
-        f"treats this as an unrecognized state and fails the compile pod.\n"
-        f"combined output:\n{combined}"
-    )
+    checked = _check(target, log_dir)
+    assert checked.returncode == 0, f"the check refused a clean hit:\n{checked.stderr}"
 
 
 @pytest.mark.integration
 def test_env_change_invalidates_cache(tmp_path):
     """Pins invariant 2: changing DBT_TARGET_SCHEMA between two parses into the
-    same --target-path (the real prod-vs-candidate rehearsal condition —
+    same target path (the real prod-vs-candidate rehearsal condition:
     generate_schema_name.sql reads it via env_var() at parse time) invalidates
-    dbt's partial-parse cache and reprints the marker the rehearsal gate greps
-    for. Run 2 uses DBT_LOG_LEVEL=debug for symmetry with the production
-    rehearsal leg, which always runs at debug level so the disabled-project
-    marker is also observable; that marker is not asserted here since it
-    targets a different condition (see test_disabled_partial_parse_is_detected)."""
+    dbt's partial-parse cache, logs the marker the check reads, and the check
+    exits 42."""
     project_dir = _fixture_project(tmp_path)
     target = tmp_path / "target"
+    log_dir = tmp_path / "rehearsal-log"
     env = _base_env()
 
     run1 = _run_parse(project_dir, target, env)
     assert run1.returncode == 0, f"run1 dbt parse failed:\nstdout={run1.stdout}\nstderr={run1.stderr}"
     assert (target / "partial_parse.msgpack").exists()
 
-    env2 = dict(env)
-    env2["DBT_TARGET_SCHEMA"] = "_candidate_x"
-    env2["DBT_LOG_LEVEL"] = "debug"
-    run2 = _run_parse(project_dir, target, env2)
+    run2 = _run_parse(project_dir, target, dict(env, DBT_TARGET_SCHEMA="_candidate_x"), log_path=log_dir)
     # dbt still exits 0 even when it falls back to a full (non-partial) parse.
     assert run2.returncode == 0, f"run2 dbt parse failed:\nstdout={run2.stdout}\nstderr={run2.stderr}"
-    combined = run2.stdout + run2.stderr
-    assert PARTIAL_PARSE_MARKER in combined, (
-        f"run2 (with DBT_TARGET_SCHEMA changed) did NOT print the partial-parse-miss "
-        f"marker; the cache-invalidation assumption is WRONG.\ncombined output:\n{combined}"
+    log = (log_dir / "dbt.log").read_text()
+    assert PARTIAL_PARSE_MARKER in log, (
+        f"run2 (with DBT_TARGET_SCHEMA changed) did NOT log the partial-parse-miss marker; the "
+        f"cache-invalidation assumption is WRONG:\n{log}"
     )
+    checked = _check(target, log_dir, context="candidate")
+    assert checked.returncode == 42, f"exit {checked.returncode}:\n{checked.stderr}"
+    assert "continuo parse-rehearsal FAILED (candidate)" in checked.stderr
 
 
 @pytest.mark.integration
 def test_disabled_partial_parse_is_detected(tmp_path):
     """Pins invariant 3: a project with partial parsing disabled
-    (flags.partial_parse: false in dbt_project.yml — the config-level
-    equivalent of --no-partial-parse) prints the debug-level marker "Partial
-    parsing not enabled" on run 2, but does NOT print "Unable to do partial
-    parsing" — proving the two markers are independent and the gate must grep
-    for both (exit 42 vs exit 43), since neither one covers the other."""
+    (flags.partial_parse: false in dbt_project.yml, the config-level
+    equivalent of --no-partial-parse) logs the debug-level marker "Partial
+    parsing not enabled" on run 2, but does NOT log "Unable to do partial
+    parsing", proving the two markers are independent and the check must read
+    both (exit 42 vs exit 43), since neither one covers the other."""
     project_dir = _fixture_project(tmp_path)
     with open(project_dir / "dbt_project.yml", "a") as f:
         f.write("\nflags:\n  partial_parse: false\n")
     target = tmp_path / "target"
+    log_dir = tmp_path / "rehearsal-log"
     env = _base_env()
 
     run1 = _run_parse(project_dir, target, env)
     assert run1.returncode == 0, f"run1 dbt parse failed:\nstdout={run1.stdout}\nstderr={run1.stderr}"
 
-    debug_env = dict(env)
-    debug_env["DBT_LOG_LEVEL"] = "debug"
-    run2 = _run_parse(project_dir, target, debug_env)
+    run2 = _run_parse(project_dir, target, env, log_path=log_dir)
     assert run2.returncode == 0, f"run2 dbt parse failed:\nstdout={run2.stdout}\nstderr={run2.stderr}"
-    combined = run2.stdout + run2.stderr
-    assert DISABLED_PARSE_MARKER in combined, (
-        f"run2 (partial parsing disabled) did NOT print the disabled-project marker "
-        f"at debug level; the corrected exit-43 detection is WRONG.\ncombined output:\n{combined}"
+    log = (log_dir / "dbt.log").read_text()
+    assert DISABLED_PARSE_MARKER in log, (
+        f"run2 (partial parsing disabled) did NOT log the disabled-project marker at debug level; "
+        f"the exit-43 detection is WRONG:\n{log}"
     )
-    assert PARTIAL_PARSE_MARKER not in combined, (
-        f"run2 (partial parsing disabled) unexpectedly printed the env-invalidation "
-        f"marker too; this would make exit 42 and exit 43 indistinguishable by this "
-        f"marker alone.\ncombined output:\n{combined}"
+    assert PARTIAL_PARSE_MARKER not in log, (
+        f"run2 (partial parsing disabled) also logged the env-invalidation marker, which would make "
+        f"exit 42 and exit 43 indistinguishable by this marker alone:\n{log}"
     )
+    checked = _check(target, log_dir)
+    assert checked.returncode == 43, f"exit {checked.returncode}:\n{checked.stderr}"
 
 
 @pytest.mark.integration
