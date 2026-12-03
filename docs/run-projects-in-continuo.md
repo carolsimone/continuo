@@ -266,20 +266,18 @@ What a load does depends on your warehouse.
     `full refresh requested by an operator; +full_refresh: false is overridden
     for this run, so the table is dropped and created again`. It also lands a
     change of columns that continuo refused. continuo runs your ordinary `seed`
-    command, not `seed_full_refresh`, through `continuo-dbt`, the program of
-    continuo's dbt base image, in a copy of your project to which the program
-    adds one macro, `should_full_refresh`, for that seed only. You change nothing
-    in your repository, but your image must ship `continuo-dbt`: build it on
-    `ghcr.io/carolsimone/continuo-dbt-base` or copy the program from it
-    ([dbt image contract](../deploy/dbt-image-contract.md)). dbt drops and
-    creates the table in one transaction, so a load that fails leaves the old
-    table and its views. The task fails without a retry in three cases: your
-    image has no `continuo-dbt`, or an older one (`dbt_base_image_outdated`; the
-    message names the base image version to rebuild on), your project already
-    defines its own `should_full_refresh` (`seed_full_refresh_macro_conflict`;
-    remove it, or set `+full_refresh: true` on the seed), or dbt kept the table
-    anyway (`seed_full_refresh_kept_table`, for example when your seed command
-    does not pass the environment to dbt).
+    command, not `seed_full_refresh`, through `continuo-dbt`, continuo's own
+    program, in a copy of your project to which the program adds one macro,
+    `should_full_refresh`, for that seed only. You change nothing in your
+    repository or your image: continuo copies the program into the pod from its
+    own image ([dbt image contract](../deploy/dbt-image-contract.md)). dbt drops
+    and creates the table in one transaction, so a load that fails leaves the
+    old table and its views. The task fails without a retry in two cases: your
+    project already defines its own `should_full_refresh`
+    (`seed_full_refresh_macro_conflict`; remove it, or set
+    `+full_refresh: true` on the seed), or dbt kept the table anyway
+    (`seed_full_refresh_kept_table`, for example when your seed command does not
+    pass the environment to dbt).
 - **Trino.** Every load creates the table again, whatever the setting says.
 
 After a load that drops the table, continuo rebuilds what the drop took away.

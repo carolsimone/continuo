@@ -283,8 +283,9 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 	assert.Equal(t, "s3://continuo/core/rel-1/partial_parse.candidate.msgpack", envOf(upload, "PARSE_CANDIDATE_S3_URI"))
 }
 
-// A fix's release check fetches its overlay first, and every team-image
-// container runs its command through continuo-dbt, which copies the project
+// A fix's release check copies continuo-dbt from continuo's image and fetches
+// its overlay first, and every team-image container runs its command through
+// continuo-dbt, which copies the project
 // into the container's own workdir, lays the overlay over the copy, removes
 // the paths the fix removes and runs the command there: dbt writes into the
 // same scratch folder as without an overlay.
@@ -293,13 +294,14 @@ func TestBuildCompilePodSpec_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *
 	spec := compilePod(t, withOverlay(withParseLeg(compileParams())))
 
 	team := []string{"compile", "compile-extras", "parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"}
-	assert.Equal(t, []string{"overlay", "extras-script", "compile", "compile-extras",
+	assert.Equal(t, []string{"continuo-dbt-setup", "overlay", "extras-script", "compile", "compile-extras",
 		"parse-prod", "parse-prod-rehearsal", "parse-prod-check",
 		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"}, containerNames(spec.InitContainers))
 	wantVolumes := []string{"shared", "dbt-target"}
 	for _, name := range team {
 		wantVolumes = append(wantVolumes, "workdir-"+name)
 	}
+	wantVolumes = append(wantVolumes, "continuo-bin")
 	assert.Equal(t, wantVolumes, volumeNames(spec), "each team container stages the project in a workdir of its own")
 
 	overlay := containerNamed(t, spec, "overlay")
@@ -310,7 +312,7 @@ func TestBuildCompilePodSpec_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *
 	assert.Equal(t, "/shared/overlay-delete-paths", envOf(overlay, "OVERLAY_DELETE_LIST"))
 	assert.Equal(t, []string{"shared /shared"}, mountsOf(overlay))
 
-	stage := []string{"continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay", "--delete-list=/shared/overlay-delete-paths", "--"}
+	stage := []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay", "--delete-list=/shared/overlay-delete-paths", "--"}
 	assert.Equal(t, slices.Concat(stage, []string{"dbt", "compile", "--profiles-dir", "/project"}),
 		containerNamed(t, spec, "compile").Command)
 	assert.Equal(t, slices.Concat(stage, []string{"python3", "/shared/compile_extras.py",
@@ -324,9 +326,9 @@ func TestBuildCompilePodSpec_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *
 
 	for _, name := range team {
 		c := containerNamed(t, spec, name)
-		want := []string{"dbt-target /dbt-target", "shared /shared ro", "workdir-" + name + " /work"}
+		want := []string{"dbt-target /dbt-target", "shared /shared ro", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
 		if name == "compile-extras" {
-			want = []string{"shared /shared", "dbt-target /dbt-target ro", "workdir-" + name + " /work"}
+			want = []string{"shared /shared", "dbt-target /dbt-target ro", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
 		}
 		assert.Equal(t, want, mountsOf(c), name)
 	}

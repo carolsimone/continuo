@@ -179,6 +179,11 @@ spec:
               value: "continuo-warehouse-validation"
             - name: S3_SIDECAR_IMAGE
               value: "s3-sidecar:latest"
+            # The image a dbt Job's continuo-dbt-setup init container copies
+            # continuo-dbt from (built and loaded into kind by
+            # provision-k8s-test-env.sh).
+            - name: CONTINUO_DBT_IMAGE
+              value: "continuo-dbt:latest"
             - name: DBT_COMMANDS_CONFIG_PATH
               value: "/etc/continuo/dbt-commands.yaml"
             # S3 access forwarded into each validation/compile pod: the validation

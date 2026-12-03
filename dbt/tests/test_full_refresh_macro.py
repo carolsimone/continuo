@@ -1,12 +1,14 @@
 """Pins, against a REAL dbt and Postgres, what continuo-dbt's full refresh does
 for a seed whose +full_refresh: false keeps its table on every other load.
 
-execution-controller runs, in the team container, `continuo-dbt --workdir /work
---full-refresh <schema>.<table> -- <the team's plain seed command>`: the program
-copies the project, adds its full refresh macro to the copy, runs the seed
-command there and checks that dbt created the table. These tests run the same
-command with the continuo-dbt on PATH (the dbt base image installs it), or the
-file CONTINUO_DBT names.
+execution-controller runs, in the team container, `/continuo-bin/continuo-dbt
+--workdir /work --full-refresh <schema>.<table> -- <the team's plain seed
+command>`, the program a setup init container copies from continuo's
+continuo-dbt image: it copies the project, adds its full refresh macro to the
+copy, runs the seed command there and checks that dbt created the table. These
+tests run the same command with the continuo-dbt on PATH (the
+dbt-compile-and-load image copies it from the continuo-dbt image), or the file
+CONTINUO_DBT names.
 
 The fixture seed declares an alias, so its relation (<schema>.fx_rates_eur) is not
 its dbt name (fx_rates): the macro must match the relation, the name the dispatch

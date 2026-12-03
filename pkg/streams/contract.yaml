@@ -778,10 +778,6 @@ vocabularies:
         const: SeedFullRefreshKeptTable
         class: invalid
         description: the task overrides the seed's full refresh setting, so dbt had to drop and create the seed's table, and dbt's run results show it kept the table and only inserted the rows.
-      - value: dbt_base_image_outdated
-        const: DbtBaseImageOutdated
-        class: invalid
-        description: the task runs continuo-dbt, the program of continuo's dbt base image (an operator's full refresh of a seed whose full refresh setting is false, or the seed build of a fix's release check), and the team's image has none, or one older than the task needs, so the image must be rebuilt on a newer dbt base image.
       - value: unowned_dependents
         const: UnownedDependents
         class: invalid

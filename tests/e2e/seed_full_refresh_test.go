@@ -33,9 +33,10 @@ const (
 //     seed_table_2_view, a view below it. A run of the view builds it.
 //  2. A single-node full refresh of the seed plans the seed's task with
 //     operation run, the override and its plan reason, and a rebuild of the
-//     view. The seed's Job runs one plain command, continuo-dbt from the
-//     team's image, around the team's own seed command, and its pod spec
-//     carries no macro.
+//     view. The seed's Job copies continuo-dbt from continuo's own image in a
+//     setup init container and runs it from there as one plain command
+//     around the team's own seed command; the team's image holds no
+//     continuo-dbt, and the pod spec carries no macro.
 //  3. dbt drops the seed's table and creates it again (its oid changes), the
 //     cascade drops the view and the run rebuilds it (its oid changes too), and
 //     the view's outage closes.
@@ -102,10 +103,16 @@ func TestSeedFullRefresh_AnOperatorsFullRefreshOverridesAFalseSetting(t *testing
 	jobs, err := getK8sJobs(ctx, "table_name="+overriddenSeed+",run-id="+refresh.String())
 	require.NoError(t, err)
 	require.NotEmpty(t, jobs.Items, "the seed's Job of run %s", refresh)
-	team := jobs.Items[0].Spec.Template.Spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--full-refresh=" + overriddenSeedKey,
+	spec := jobs.Items[0].Spec.Template.Spec
+	require.NotEmpty(t, spec.InitContainers)
+	setup := spec.InitContainers[0]
+	assert.Equal(t, "continuo-dbt-setup", setup.Name)
+	assert.Equal(t, []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"}, setup.Command,
+		"the setup step copies continuo-dbt from continuo's own image into the pod")
+	team := spec.Containers[0]
+	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=" + overriddenSeedKey,
 		"--", "customname-dbt", "seed", "--select", overriddenSeed}, team.Command,
-		"one plain command: continuo-dbt from the team's image around the team's own seed command, not seed_full_refresh")
+		"one plain command: continuo-dbt from continuo's image around the team's own seed command, not seed_full_refresh")
 	for _, e := range team.Env {
 		assert.NotContains(t, e.Value, "should_full_refresh", "the pod spec carries no macro: %s", e.Name)
 	}

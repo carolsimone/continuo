@@ -189,6 +189,9 @@ services:
       # (keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
       - JOB_S3_SECRET_NAME=continuo-job-s3
       - S3_SIDECAR_IMAGE=s3-sidecar:latest
+      # The image a dbt Job's continuo-dbt-setup init container copies
+      # continuo-dbt from (built and loaded into kind by scripts/setup.sh).
+      - CONTINUO_DBT_IMAGE=continuo-dbt:latest
       # dbt command dialect (per-project command templates for K8s Jobs)
       - DBT_COMMANDS_CONFIG_PATH=/etc/continuo/dbt-commands.yaml
       # S3: log/result uploads by this process, and credentials forwarded into

@@ -20,7 +20,7 @@ This page lists every feature continuo has, one row per feature: what it does, w
 | Python projects | A Python project is released with one ODCS data contract per node that its CI packs, as kind `python` from 0.25.0; 0.23.0 and 0.24.0 take the same release under the kind name their release notes give. | data engineer | always on | [contracts.md](contracts.md#the-ci-steps) | 0.23.0 |
 | CSV loads | A `python-csv` node loads a CSV file from the bucket into a table, with no script. | data engineer | always on | [contracts.md](contracts.md#the-other-two-kinds) | 0.4.0 |
 | API nodes | A `python-api` node fetches its own data and reads an API key from a Kubernetes Secret its data contract names. | data engineer, operator | the operator creates the Secret `continuo-api-<name>` | [deploy README](../deploy/README.md#api-credentials-for-python-api-nodes) | 0.8.0 |
-| Your own dbt image | Each dbt project runs in its own team's image. | data engineer, platform team | `global.teamImagePrefix` (default `""`) | [dbt-image-contract.md](../deploy/dbt-image-contract.md) | 0.1.0 |
+| Your own dbt image | Each dbt project runs in its own team's image, built on any base: continuo asks of it only a user named by number, and copies its own programs into the pod. | data engineer, platform team | `global.teamImagePrefix` (default `""`) | [dbt-image-contract.md](../deploy/dbt-image-contract.md) | 0.1.0 |
 | Outside tools read releases | A tool outside continuo reads the live release, its code and its topology from keys continuo keeps stable. | platform team | always on | [read-contract.md](read-contract.md) | 0.22.0 |
 
 ## Runs, schedules and nodes

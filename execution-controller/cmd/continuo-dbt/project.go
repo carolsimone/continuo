@@ -1,0 +1,218 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// copyProject copies the directory source to the same absolute path under
+// workdir and returns the copy's path. Files keep their mode and modification
+// time, symlinks are copied as symlinks, and a directory gets its mode once its
+// entries are in, so a directory only its owner may write is copied too. An
+// entry already in the copy is replaced.
+func copyProject(source, workdir string) (string, error) {
+	copy := filepath.Join(workdir, source)
+	if err := copyTree(source, copy); err != nil {
+		return "", fmt.Errorf("cannot copy the project to %s: %w", copy, err)
+	}
+	return copy, nil
+}
+
+func copyTree(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		from, to := filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())
+		if err := copyEntry(from, to, e.Type()); err != nil {
+			return err
+		}
+	}
+	return os.Chmod(dst, info.Mode().Perm())
+}
+
+// copyEntry copies one entry of a directory, of type kind, from from to to.
+func copyEntry(from, to string, kind fs.FileMode) error {
+	switch {
+	case kind.IsDir():
+		return copyTree(from, to)
+	case kind&fs.ModeSymlink != 0:
+		target, err := os.Readlink(from)
+		if err != nil {
+			return err
+		}
+		if err := removeIfPresent(to); err != nil {
+			return err
+		}
+		return os.Symlink(target, to)
+	default:
+		return copyFile(from, to)
+	}
+}
+
+// copyFile copies the file from to to, which it replaces, with from's mode
+// and modification time.
+func copyFile(from, to string) error {
+	info, err := os.Stat(from)
+	if err != nil {
+		return err
+	}
+	if err := removeIfPresent(to); err != nil {
+		return err
+	}
+	if err := writeFileFrom(from, to, info.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Chtimes(to, info.ModTime(), info.ModTime())
+}
+
+// writeFileFrom writes the bytes of from to the new file to with mode.
+func writeFileFrom(from, to string, mode fs.FileMode) error {
+	in, err := os.Open(from) //nolint:gosec // G304: a file of the project being copied
+	if err != nil {
+		return err
+	}
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600) //nolint:gosec // G304: a file of the copy
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(to, mode)
+}
+
+func removeIfPresent(p string) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// layOverlay lays the files of overlay over the copy of the project. A file
+// the copy already holds is replaced, a read-only one included (the copy
+// belongs to the user the program runs as), and keeps its mode, so an
+// executable wrapper a fix edits stays runnable; a new file takes the
+// overlay's mode. A file where the copy holds a directory stops the overlay at
+// once, since the copy would no longer be the tree the fix proposes; a
+// directory where the copy holds a file is a problem the overlay names, with
+// every other one, once the rest is laid.
+func layOverlay(overlay, copy string) error {
+	if info, err := os.Stat(overlay); err != nil || !info.IsDir() {
+		return fmt.Errorf("the overlay %s is not a directory", overlay)
+	}
+	var problems []string
+	err := filepath.WalkDir(overlay, func(src string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(overlay, src)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		dst := filepath.Join(copy, rel)
+		existing, statErr := os.Lstat(dst)
+		present := statErr == nil
+		switch {
+		case d.IsDir():
+			if present && !existing.IsDir() {
+				problems = append(problems, filepath.ToSlash(rel)+" (the overlay holds a directory where the project holds a file)")
+				return fs.SkipDir
+			}
+			return os.MkdirAll(dst, 0o755)
+		case present && existing.IsDir():
+			return fmt.Errorf("the overlay holds a file at %s, where the project holds a directory", filepath.ToSlash(rel))
+		case d.Type()&fs.ModeSymlink != 0:
+			return copyEntry(src, dst, fs.ModeSymlink)
+		case present && existing.Mode().IsRegular():
+			mode := existing.Mode().Perm()
+			if err := os.Remove(dst); err != nil {
+				return err
+			}
+			return writeFileFrom(src, dst, mode)
+		default:
+			return copyFile(src, dst)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("cannot lay the overlay over the copy of the project: %s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// pathWithin is root joined with relative, and ok false when relative is
+// absolute or climbs out of root.
+func pathWithin(root, relative string) (string, bool) {
+	if filepath.IsAbs(relative) {
+		return "", false
+	}
+	joined := filepath.Join(root, relative)
+	if joined != root && !strings.HasPrefix(joined, root+string(filepath.Separator)) {
+		return "", false
+	}
+	return joined, true
+}
+
+// removeListedPaths removes from the copy each path deleteList names, one per
+// line. A path the copy does not hold is skipped, a list that does not exist
+// names none, and a path outside the copy, or a directory, stops it.
+func removeListedPaths(deleteList, copy string) error {
+	raw, err := os.ReadFile(deleteList) //nolint:gosec // G304: the delete list the overlay fetcher wrote
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" {
+			continue
+		}
+		target, ok := pathWithin(copy, line)
+		if !ok {
+			return fmt.Errorf("cannot remove %s from the copy of the project: it is outside the project", line)
+		}
+		if info, err := os.Lstat(target); err == nil && info.IsDir() {
+			return fmt.Errorf("cannot remove %s from the copy of the project: it is a directory", line)
+		}
+		if err := removeIfPresent(target); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withEnv is env with name set to value, replacing any value env holds.
+func withEnv(env []string, name, value string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, name+"=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, name+"="+value)
+}

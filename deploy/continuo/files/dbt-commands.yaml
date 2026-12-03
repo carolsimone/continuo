@@ -28,12 +28,13 @@
 #
 # seed also runs an operator's full refresh of a Postgres seed that sets
 # `+full_refresh: false`, which overrides the setting for that run: the Job runs
-# seed through continuo-dbt, the program of continuo's dbt base image, in a copy
-# of the project to which continuo-dbt adds its full refresh macro (a project
-# macro named should_full_refresh, for that seed only), with the seed's
-# <schema>.<table> in CONTINUO_FULL_REFRESH_RELATION, so dbt drops the table
-# with CASCADE and creates it again. The team's image must ship continuo-dbt
-# (deploy/dbt-image-contract.md). A seed command that does
+# seed through continuo-dbt, continuo's own program, which a setup init
+# container copies into the pod from continuo's continuo-dbt image, so the
+# team's image needs nothing of continuo's. continuo-dbt adds its full refresh
+# macro (a project macro named should_full_refresh, for that seed only) to a
+# copy of the project, with the seed's <schema>.<table> in
+# CONTINUO_FULL_REFRESH_RELATION, so dbt drops the table with CASCADE and
+# creates it again. A seed command that does
 # not hand that variable to dbt keeps the table, and the task fails
 # `seed_full_refresh_kept_table`. The Job sets DBT_TARGET_PATH to the copy's
 # target directory (the directory of the project's partial_parse_path) and

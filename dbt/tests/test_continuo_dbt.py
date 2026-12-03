@@ -1,14 +1,17 @@
-"""Pins what continuo-dbt, the program of continuo's dbt base image, does around
-one dbt command of a team's image, with a fake command in place of dbt.
+"""Pins what continuo-dbt does around one dbt command of a team's image, with a
+fake command in place of dbt.
 
-execution-controller runs it as the one plain command of a team container:
-the full refresh of a seed whose +full_refresh: false keeps its table, and the
-seed build of a fix's release check, which lays the fix's overlay over the
-project. test_full_refresh_macro.py runs the full refresh against a real dbt
-and Postgres.
+continuo-dbt is continuo's own static program (execution-controller/cmd/continuo-dbt),
+shipped in continuo's continuo-dbt image: a setup init container copies it into
+the pod, and execution-controller runs it as the one plain command of a team
+container: the full refresh of a seed whose +full_refresh: false keeps its
+table, and the seed build and the compile Job of a fix's release check, which
+lay the fix's overlay over the project. test_full_refresh_macro.py runs the
+full refresh against a real dbt and Postgres.
 
-The tests run the continuo-dbt on PATH (the dbt base image installs it at
-/usr/local/bin/continuo-dbt), or the file CONTINUO_DBT names:
+The tests run the continuo-dbt on PATH (the dbt-compile-and-load image copies
+it from the continuo-dbt image to /usr/local/bin/continuo-dbt), or the file
+CONTINUO_DBT names:
 
   docker exec dbt-compile-and-load uv run --with pytest pytest tests/test_continuo_dbt.py -v
 """
@@ -18,7 +21,6 @@ import shutil
 import signal
 import stat
 import subprocess
-import sys
 import time
 
 import pytest
@@ -65,11 +67,9 @@ def write(root, files):
         (root / name).write_text(body)
 
 
-def start(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur"), env=None, python=None):
+def start(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur"), env=None):
     """Starts continuo-dbt in the image's project with options, then -- and command."""
     argv = [PROGRAM, "--workdir=" + str(box["work"]), *options, "--", *command]
-    if python:
-        argv = [*python, *argv]
     full_env = dict(os.environ, PATH=str(box["bin"]) + os.pathsep + os.environ["PATH"], FAKE_OUT=str(box["out"]),
                     CONTINUO_DBT_TERMINATION_LOG=str(box["termination"]))
     full_env.pop("DBT_TARGET_PATH", None)
@@ -78,9 +78,9 @@ def start(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur")
                             stderr=subprocess.STDOUT, text=True)
 
 
-def run(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur"), env=None, python=None):
+def run(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur"), env=None):
     """Runs continuo-dbt to its end: (exit status, termination message, output)."""
-    p = start(box, options, command, env, python)
+    p = start(box, options, command, env)
     output, _ = p.communicate(timeout=60)
     msg = box["termination"].read_text() if box["termination"].exists() else ""
     return p.returncode, msg, output
@@ -276,12 +276,10 @@ def fake_dbt_loading(code_word, macros="macros"):
             "echo '" + results + "' > \"$DBT_TARGET_PATH/run_results.json\"")
 
 
-def full_refresh(box, script, extra=(), command=("dbt", "seed", "--select", "seed_fx_rates_eur"), python=None,
-                 project_dir=""):
+def full_refresh(box, script, extra=(), command=("dbt", "seed", "--select", "seed_fx_rates_eur"), project_dir=""):
     target = copy_of(box) / project_dir / "target"
     options = ["--full-refresh=Analytics.Seed_Fx_Rates_EUR", *extra]
-    return run(box, options, command=command, env={"FAKE_SCRIPT": script, "DBT_TARGET_PATH": str(target)},
-               python=python)
+    return run(box, options, command=command, env={"FAKE_SCRIPT": script, "DBT_TARGET_PATH": str(target)})
 
 
 def test_a_full_refresh_loads_in_a_copy_that_holds_the_macro(box):
@@ -329,12 +327,9 @@ def test_run_results_it_cannot_read_are_refused_as_a_kept_table(box, run_results
 
 
 def test_a_dbt_project_yml_it_cannot_read_stops_before_dbt(box):
-    # PyYAML tells invalid YAML; the program's own reader, used without it, only
-    # looks for macro-paths. The test's interpreter, which has PyYAML, runs it.
-    pytest.importorskip("yaml")
     write(box["project"], {"dbt_project.yml": "name: [finance\n"})
 
-    code, msg, out = full_refresh(box, fake_dbt_loading("CREATE"), python=[sys.executable])
+    code, msg, out = full_refresh(box, fake_dbt_loading("CREATE"))
 
     assert code == 1, out
     assert "dbt_project.yml" in out and "cannot be read" in out
@@ -397,22 +392,17 @@ def test_a_full_refresh_with_a_project_dir_writes_the_macro_into_that_project(bo
     "name: finance\nmacro-paths:\n  - custom_macros  # the team's\n  - \"shared\"\nseeds:\n  finance: {}\n",
     "name: finance\nmacro-paths: [\n  \"custom_macros\",  # the team's\n  'shared'\n]\nseeds:\n  finance: {}\n",
 ], ids=["flow list", "block list", "flow list over several lines"])
-def test_the_macro_paths_are_read_without_pyyaml(box, project_file):
-    # The python3 on an image's PATH need not be dbt's own interpreter, so the
-    # program may run without PyYAML; python3 -S leaves out site-packages, PyYAML
-    # with them.
+def test_the_macro_paths_are_read_in_each_yaml_form(box, project_file):
     write(box["project"], {"dbt_project.yml": project_file})
-    python = [sys.executable, "-S"]
 
-    code, msg, out = full_refresh(box, fake_dbt_loading("CREATE", macros="custom_macros"), python=python)
+    code, msg, out = full_refresh(box, fake_dbt_loading("CREATE", macros="custom_macros"))
 
     assert code == 0, out + msg
-    assert "PyYAML is not importable" in out
     assert (copy_of(box) / "custom_macros" / "continuo_full_refresh.sql").is_file()
 
     shutil.rmtree(box["work"])
     write(box["project"], {"shared/mine.sql": "{% macro should_full_refresh() %}{{ return(false) }}{% endmacro %}\n"})
-    code, msg, out = full_refresh(box, "true", python=python)
+    code, msg, out = full_refresh(box, "true")
     assert code == REFUSED_EXIT, out
     assert msg.startswith("seed_full_refresh_macro_conflict: the project already defines a macro named "
                           "should_full_refresh (shared/mine.sql)"), msg
@@ -423,11 +413,11 @@ def test_the_macro_paths_are_read_without_pyyaml(box, project_file):
 
 @pytest.mark.parametrize("options", [["--a-step-of-a-newer-continuo"], ["--full-refresh"], ["--full=analytics.fx"]],
                          ids=["unknown option", "option without its value", "an abbreviation of an option"])
-def test_arguments_it_does_not_understand_name_the_outdated_base_image(box, options):
+def test_arguments_it_does_not_understand_are_a_usage_error(box, options):
     code, msg, out = run(box, options)
 
     assert code == USAGE_EXIT, out
-    assert msg.startswith("dbt_base_image_outdated: continuo-dbt does not understand its arguments ("), msg
+    assert msg.startswith("continuo-dbt does not understand its arguments ("), msg
     assert not ran(box)
 
 
@@ -445,7 +435,7 @@ def test_no_command_after_the_separator_is_a_usage_error(box):
     code, msg, out = run(box, [], command=())
 
     assert code == USAGE_EXIT, out
-    assert msg.startswith("dbt_base_image_outdated: "), msg
+    assert msg.startswith("continuo-dbt does not understand its arguments ("), msg
 
 
 def test_the_program_is_executable_by_everyone():

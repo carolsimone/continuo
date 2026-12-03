@@ -387,6 +387,8 @@ spec:
               value: {{ include "continuo.validation.warehouseSecretName" $ | quote }}
               {{- else if eq $val "__S3_SIDECAR_IMAGE__" }}
               value: {{ include "continuo.image" (dict "root" $ "name" "s3-sidecar") | quote }}
+              {{- else if eq $val "__CONTINUO_DBT_IMAGE__" }}
+              value: {{ include "continuo.image" (dict "root" $ "name" "dbt") | quote }}
               {{- else if eq $val "__AUTH_ISSUER_URL__" }}
               value: {{ include "continuo.auth.issuerUrl" $ | quote }}
               {{- else if eq $val "__AUTH_CLIENT_ID__" }}

@@ -85,14 +85,15 @@ func TestBuildCompilePodSpecHardening(t *testing.T) {
 		spec, err := buildCompilePodSpec(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 		require.NoError(t, err)
 		assertPodHardening(t, spec)
-		// A container of continuo's s3-sidecar image (overlay, extras-script,
-		// the parse checks, upload) is forced non-root. Every other container
+		// A container of continuo's own images (the continuo-dbt setup step;
+		// overlay, extras-script, the parse checks and upload of the s3-sidecar
+		// image) is forced non-root. Every other container
 		// (compile, compile-extras, and, since CandidateSchema is set, the
 		// parse exports and rehearsals) runs the team image: base hardening
 		// only.
 		require.NotEmpty(t, spec.InitContainers)
 		for _, c := range append(spec.InitContainers, spec.Containers...) {
-			if c.Image == s3SidecarImage() {
+			if c.Image == s3SidecarImage() || c.Image == continuoDbtImage() {
 				assertNonRoot(t, c.SecurityContext)
 				continue
 			}

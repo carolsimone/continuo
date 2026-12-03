@@ -55,10 +55,8 @@ requested by an operator; +full_refresh: false is overridden for this run, so
 the table is dropped and created again") and dbt drops and creates the table.
 That task fails without a retry with failure_reason
 seed_full_refresh_macro_conflict when the project defines its own
-should_full_refresh macro, seed_full_refresh_kept_table when dbt kept the
-table anyway, and dbt_base_image_outdated when the project's image has no
-continuo-dbt, or an older one (the message names the dbt base image version to
-rebuild on). A project whose governing
+should_full_refresh macro, and seed_full_refresh_kept_table when dbt kept the
+table anyway. A project whose governing
 command block has no seed_full_refresh (seed) or full_refresh (model) makes the
 task fail with failure_reason seed_full_refresh_undefined or
 full_refresh_undefined before any container starts.

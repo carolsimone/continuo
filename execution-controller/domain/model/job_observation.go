@@ -157,20 +157,10 @@ const createContainerError = "CreateContainerError"
 
 // StartError returns the failure reason of a container, init or main, waiting
 // on a start condition that never resolves by itself, with Kubernetes'
-// message; ok is false when there is none. A container, init or main, the
-// runtime could not create because the image has no continuo-dbt (CRI-O's
-// CreateContainerError naming the program as its executable) is
-// dbt_base_image_outdated, which Deployment.BeginTermination keeps only for an
-// attempt whose team containers run continuo-dbt.
+// message; ok is false when there is none.
 func (o JobObservation) StartError() (reason pkgmodel.FailureReason, message string, ok bool) {
 	for _, p := range o.Pods {
-		containers := append(append([]ContainerObservation{}, p.Inits...), p.Main)
-		for _, c := range containers {
-			if c.WaitingReason == createContainerError && namesDbtProgram(c.WaitingMessage) {
-				return pkgmodel.FailureReasonDbtBaseImageOutdated, joinReason(c.WaitingReason, c.WaitingMessage), true
-			}
-		}
-		for _, c := range containers {
+		for _, c := range append(append([]ContainerObservation{}, p.Inits...), p.Main) {
 			if r, found := startErrors[c.WaitingReason]; found {
 				return r, joinReason(c.WaitingReason, c.WaitingMessage), true
 			}
@@ -204,9 +194,8 @@ func podFacts(p PodObservation) AttemptFacts {
 	f := AttemptFacts{StartedAt: p.Main.StartedAt, PodReason: p.Reason}
 	if p.Main.Terminated {
 		terminationFacts(&f, p.Main)
-		// Only the main container runs the steps that name a full refresh
-		// reason; an outdated base image, read first, stands over one.
-		if r, ok := fullRefreshReason(p.Main.TerminatedMessage); ok && p.Main.ExitCode != 0 && f.Reason == "" {
+		// Only the main container runs the steps that name a full refresh reason.
+		if r, ok := fullRefreshReason(p.Main.TerminatedMessage); ok && p.Main.ExitCode != 0 {
 			f.Reason, f.Message = r, p.Main.TerminatedMessage
 		}
 	}
@@ -234,17 +223,12 @@ func podFacts(p PodObservation) AttemptFacts {
 }
 
 // terminationFacts sets f's exit code, end, termination reason and message
-// from c, the container whose end stands for the attempt's. A container that
-// failed after running continuo-dbt on an image whose dbt base image is too
-// old for it (outdatedBaseImage) decides the attempt's reason.
+// from c, the container whose end stands for the attempt's.
 func terminationFacts(f *AttemptFacts, c ContainerObservation) {
 	exit := c.ExitCode
 	f.ExitCode, f.FinishedAt = &exit, c.FinishedAt
 	f.TerminationReason = c.TerminatedReason
 	f.Message = joinReason(c.TerminatedReason, c.TerminatedMessage)
-	if msg, ok := outdatedBaseImage(c); ok && exit != 0 {
-		f.Reason, f.Message = pkgmodel.FailureReasonDbtBaseImageOutdated, msg
-	}
 }
 
 // parseCacheState reads the parse-cache init container's termination message:

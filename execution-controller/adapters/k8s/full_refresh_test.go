@@ -2,10 +2,12 @@ package k8s
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -38,7 +40,7 @@ func teamEnv(c corev1.Container) map[string]string {
 }
 
 // The team container of a load that overrides the seed's full refresh setting
-// runs one plain command, continuo-dbt from the team's image, which copies the
+// runs one plain command, continuo-dbt from continuo's own image, which copies the
 // project into the workdir, adds its full refresh macro for the seed's relation,
 // runs the team's own seed command there and checks that dbt created the table.
 // The dependents check still runs last before it, and the pod spec carries no
@@ -51,7 +53,7 @@ func TestBuildPodSpec_ALoadThatOverridesTheFullRefreshSettingRunsContinuoDbt(t *
 
 	assert.Equal(t, model.DependentsCheckContainer, spec.InitContainers[len(spec.InitContainers)-1].Name)
 	team := spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur", "--",
+	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur", "--",
 		"customname-dbt", "seed", "--select", "seed_fx_rates_eur"}, team.Command)
 
 	env := teamEnv(team)
@@ -77,7 +79,7 @@ func TestBuildPodSpec_TheOverrideNamesTheSeedCommandsProjectDir(t *testing.T) {
 	seedCmd := []string{"dbt", "seed", "--project-dir=dbt", "--select", "seed_fx_rates_eur"}
 	spec, err := buildPodSpec(overridingSeedParams(), seedCmd, "/project/dbt/target/partial_parse.msgpack")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur",
+	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur",
 		"--project-dir=dbt", "--", "dbt", "seed", "--project-dir=dbt", "--select", "seed_fx_rates_eur"}, spec.Containers[0].Command)
 }
 
@@ -105,7 +107,7 @@ func TestDeploy_TheOverrideOfTheFullRefreshSettingReachesItsJob(t *testing.T) {
 	require.NoError(t, NewDeployer(client, "default", 0, 0).Deploy(t.Context(), spec))
 
 	team := fetchJob(t, client, "default", spec.JobName).Spec.Template.Spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--full-refresh=analytics.fx_rates_eur"}, team.Command[:3],
+	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--full-refresh=analytics.fx_rates_eur"}, team.Command[:3],
 		"the dependents check's relation, which an alias makes differ from the table name")
 }
 
@@ -119,13 +121,26 @@ func TestBuildPodSpec_TheOverrideWithoutADependentsCheckIsPermanent(t *testing.T
 	require.ErrorIs(t, err, pkgevents.ErrPermanent)
 }
 
-// programFile is continuo-dbt as the dbt base image installs it.
-var programFile = filepath.Join("..", "..", "..", "dbt", "base", "continuo-dbt")
+// builtProgram builds continuo-dbt (cmd/continuo-dbt) once for the tests that
+// run the command execution-controller builds against the real program.
+var builtProgram = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "continuo-dbt-")
+	if err != nil {
+		return "", err
+	}
+	out := filepath.Join(dir, "continuo-dbt")
+	build := exec.Command("go", "build", "-o", out, "github.com/carolsimone/continuo/execution-controller/cmd/continuo-dbt")
+	if msg, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("go build continuo-dbt: %w: %s", err, msg)
+	}
+	return out, nil
+})
 
 // fullRefreshRun runs, as the pod would, the team container's command of a load
-// that overrides the seed's full refresh setting, with the real continuo-dbt and
-// a fake dbt, in a project directory under a temporary root that stands in for
-// the image, with work in place of /work. projectDir is the relative
+// that overrides the seed's full refresh setting, with the real continuo-dbt
+// (at continuo-bin under the root, as the setup step copies it) and a fake dbt,
+// in a project directory under a temporary root that stands in for the image,
+// with work in place of /work. projectDir is the relative
 // --project-dir seedCmd names (empty for none). It returns the exit status, the
 // termination message and the project's copy.
 func fullRefreshRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string) (int, string, string) {
@@ -142,15 +157,16 @@ func fullRefreshRun(t *testing.T, project map[string]string, dbt string, seedCmd
 	bin := filepath.Join(root, "bin")
 	require.NoError(t, os.MkdirAll(bin, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "dbt"), []byte("#!/bin/sh\n"+dbt), 0o755)) //nolint:gosec // G306: the fake dbt must be executable
-	program, err := filepath.Abs(programFile)
+	program, err := builtProgram()
 	require.NoError(t, err)
-	require.NoError(t, os.Symlink(program, filepath.Join(bin, model.DbtProgram)))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "continuo-bin"), 0o750))
+	require.NoError(t, os.Symlink(program, filepath.Join(root, "continuo-bin", "continuo-dbt")))
 	work := filepath.Join(root, "work")
 	termination := filepath.Join(root, "termination-log")
 
-	// argv[0] is looked up on the test's PATH, which bin, the image's PATH, is not on.
+	// argv[0], /continuo-bin/continuo-dbt, is under the root that stands in for the pod.
 	argv := fullRefreshCommand(work, seedCmd, projectDir, "analytics.seed_fx_rates_eur")
-	cmd := exec.Command(filepath.Join(bin, argv[0]), argv[1:]...) //nolint:gosec // G204: the command under test
+	cmd := exec.Command(filepath.Join(root, argv[0]), argv[1:]...) //nolint:gosec // G204: the command under test
 	cmd.Dir = proj
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"CONTINUO_DBT_TERMINATION_LOG="+termination,
@@ -225,21 +241,6 @@ func TestFullRefreshCommand_ARelativeProjectDirGetsTheMacro(t *testing.T) {
 	assert.Equal(t, 0, code, msg)
 	assert.FileExists(t, filepath.Join(copied, "dbt", "macros", "continuo_full_refresh.sql"))
 	assert.NoFileExists(t, filepath.Join(copied, "macros", "continuo_full_refresh.sql"))
-}
-
-// continuo-dbt names on the termination message exactly the reasons the Job
-// observation reads back, all values of the failure_reason vocabulary of class
-// invalid.
-func TestContinuoDbt_NamesTheReasonsTheObservationReads(t *testing.T) {
-	program, err := os.ReadFile(programFile) //nolint:gosec // G304: a fixed path of this repository
-	require.NoError(t, err)
-	for _, r := range []pkg_model.FailureReason{pkg_model.FailureReasonSeedFullRefreshMacroConflict,
-		pkg_model.FailureReasonSeedFullRefreshKeptTable, pkg_model.FailureReasonDbtBaseImageOutdated} {
-		assert.True(t, r.IsValid())
-		assert.Equal(t, pkg_model.FailureClassInvalid, r.Class(), r)
-		assert.Contains(t, string(program), `"`+string(r)+`"`, r)
-	}
-	assert.Contains(t, string(program), `reason + ": " + message`)
 }
 
 // A seed command whose --project-dir is absolute would load the image's own

@@ -1,0 +1,49 @@
+# continuo-dbt: the static program a team container of a dbt Job runs as its
+# one plain command (execution-controller/cmd/continuo-dbt). The image holds
+# the program alone; the Job's continuo-dbt-setup init container runs
+# `/continuo-dbt install /continuo-bin/continuo-dbt`, which copies it into the
+# pod, so a team's own image needs nothing of continuo's.
+ARG BASE_IMAGE=ghcr.io/carolsimone/continuo-base:v1
+FROM --platform=$BUILDPLATFORM ${BASE_IMAGE} AS builder
+
+# Supplied by buildx: the architecture of the image being produced. The builder
+# itself stays on the native build platform and cross-compiles to it.
+ARG TARGETARCH
+
+WORKDIR /app
+
+# Copy workspace and all go.mod files (required by go.work)
+COPY go.work go.work.sum* ./
+COPY run-controller/go.mod run-controller/go.sum ./run-controller/
+COPY pkg/go.mod pkg/go.sum ./pkg/
+COPY catalog/go.mod catalog/go.sum ./catalog/
+COPY execution-controller/go.mod execution-controller/go.sum ./execution-controller/
+COPY release-controller/go.mod release-controller/go.sum ./release-controller/
+COPY tests/e2e/go.mod tests/e2e/go.sum ./tests/e2e/
+COPY agent-chat/go.mod agent-chat/go.sum ./agent-chat/
+COPY remediation/go.mod remediation/go.sum ./remediation/
+COPY agent-remediation/go.mod agent-remediation/go.sum ./agent-remediation/
+COPY dead-letter-controller/go.mod dead-letter-controller/go.sum ./dead-letter-controller/
+COPY egress-proxy/go.mod egress-proxy/go.sum ./egress-proxy/
+
+# Download dependencies into an image layer keyed on the go.mod files.
+RUN go mod download
+
+COPY execution-controller/ ./execution-controller/
+COPY pkg/ ./pkg/
+COPY run-controller/ ./run-controller/
+
+# A static binary, for the team container's architecture, that needs nothing
+# from the image it runs in.
+WORKDIR /app/execution-controller
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /app/bin/continuo-dbt ./cmd/continuo-dbt
+
+FROM scratch
+
+COPY --from=builder --chmod=755 /app/bin/continuo-dbt /continuo-dbt
+
+# The setup step only copies the program out: run unprivileged.
+USER 65532:65532
+
+ENTRYPOINT ["/continuo-dbt"]
