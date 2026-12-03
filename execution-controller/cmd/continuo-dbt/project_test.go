@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,8 +40,11 @@ func TestCopyProject_CopiesTheProjectToTheSameAbsolutePathUnderTheWorkdir(t *tes
 	project := filepath.Join(root, "image", "project")
 	writeFiles(t, project, map[string]string{"dbt_project.yml": "name: finance\n", "seeds/fx.csv": "id\n1\n"})
 	require.NoError(t, os.Chmod(filepath.Join(project, "seeds", "fx.csv"), 0o444))
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	require.NoError(t, os.Symlink("fx.csv", filepath.Join(project, "seeds", "link.csv")))
 	work := filepath.Join(root, "work")
+
+	require.NoError(t, os.Chtimes(filepath.Join(project, "seeds"), stamp, stamp))
 
 	projectCopy, err := copyProject(project, work)
 	require.NoError(t, err)
@@ -48,6 +52,9 @@ func TestCopyProject_CopiesTheProjectToTheSameAbsolutePathUnderTheWorkdir(t *tes
 	assert.Equal(t, filepath.Join(work, project), projectCopy)
 	assert.Equal(t, "id\n1\n", readFile(t, filepath.Join(projectCopy, "seeds", "fx.csv")))
 	assert.Equal(t, os.FileMode(0o444), modeOf(t, filepath.Join(projectCopy, "seeds", "fx.csv")), "a file keeps its mode")
+	seeds, err := os.Stat(filepath.Join(projectCopy, "seeds"))
+	require.NoError(t, err)
+	assert.True(t, stamp.Equal(seeds.ModTime()), "a directory keeps its modification time, got %s", seeds.ModTime())
 	target, err := os.Readlink(filepath.Join(projectCopy, "seeds", "link.csv"))
 	require.NoError(t, err)
 	assert.Equal(t, "fx.csv", target, "a symlink is copied as a symlink")
@@ -121,9 +128,9 @@ func TestLayOverlay_ReplacesAndAddsFilesKeepingTheModeOfAFileItReplaces(t *testi
 }
 
 // Each directory of the copy the overlay lays files in, the copy itself
-// included, takes the mode of the overlay's directory once its files are in,
-// so a project whose image directory only its owner may read is writable where
-// the overlay wrote.
+// included, takes the mode and modification time of the overlay's directory
+// once its files are in, so a project whose image directory no one may write
+// is writable where the overlay wrote.
 func TestLayOverlay_GivesEachDirectoryItLaysTheOverlaysMode(t *testing.T) {
 	root := t.TempDir()
 	projectCopy := filepath.Join(root, "copy")
@@ -132,6 +139,8 @@ func TestLayOverlay_GivesEachDirectoryItLaysTheOverlaysMode(t *testing.T) {
 	writeFiles(t, overlay, map[string]string{"models/a.sql": "select 2\n"})
 	require.NoError(t, os.Chmod(filepath.Join(overlay, "models"), 0o750))
 	require.NoError(t, os.Chmod(overlay, 0o755))
+	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	require.NoError(t, os.Chtimes(filepath.Join(overlay, "models"), stamp, stamp))
 	require.NoError(t, os.Chmod(filepath.Join(projectCopy, "seeds"), 0o555))
 	require.NoError(t, os.Chmod(projectCopy, 0o555))
 	t.Cleanup(func() {
@@ -143,6 +152,9 @@ func TestLayOverlay_GivesEachDirectoryItLaysTheOverlaysMode(t *testing.T) {
 
 	assert.Equal(t, os.FileMode(0o755), modeOf(t, projectCopy), "the copy takes the overlay's mode")
 	assert.Equal(t, os.FileMode(0o750), modeOf(t, filepath.Join(projectCopy, "models")))
+	models, err := os.Stat(filepath.Join(projectCopy, "models"))
+	require.NoError(t, err)
+	assert.True(t, stamp.Equal(models.ModTime()), "the directory takes the overlay's modification time, got %s", models.ModTime())
 	assert.Equal(t, os.FileMode(0o555), modeOf(t, filepath.Join(projectCopy, "seeds")), "a directory the overlay does not hold keeps its mode")
 }
 

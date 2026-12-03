@@ -79,8 +79,8 @@ func parseArgs(argv []string) (options, error) {
 }
 
 // negativeNumber is a word that writes a negative number, in the digits of any
-// script.
-var negativeNumber = regexp.MustCompile(`^-\p{Nd}+$|^-\p{Nd}*\.\p{Nd}+$`)
+// script, with or without a final newline.
+var negativeNumber = regexp.MustCompile(`^-\p{Nd}+\n?$|^-\p{Nd}*\.\p{Nd}+\n?$`)
 
 // looksLikeAnOption reports whether arg, given after an option in the
 // --option value form, is an option rather than its value: an option the

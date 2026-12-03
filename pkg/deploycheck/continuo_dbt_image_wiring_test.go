@@ -12,10 +12,10 @@ const continuoDbtImageKey = "CONTINUO_DBT_IMAGE"
 
 // The continuo-dbt image reaches execution-controller on every deployment
 // path, and its configuration requires it: the chart's shared ConfigMap
-// (continuo's continuo-dbt image at the chart's version, which every component
-// reads whatever components list an install keeps), the execution-controller
-// service in compose, the e2e cluster's execution-controller Deployment and
-// execution-controller/config/config.go. A path without it would run an
+// (continuo's continuo-dbt image at the chart's version; every component reads
+// the ConfigMap, even when an install keeps its own components list), the
+// execution-controller service in compose, the e2e cluster's
+// execution-controller Deployment and execution-controller/config/config.go. A path without it would run an
 // execution-controller that cannot start.
 func TestContinuoDbtImageReachesEveryDeploymentPath(t *testing.T) {
 	cm := readRepoFile(t, "deploy", "continuo", "templates", "configmap.yaml")

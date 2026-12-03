@@ -11,10 +11,11 @@ import (
 )
 
 // copyProject copies the directory source to the same absolute path under
-// workdir and returns the copy's path. Files keep their mode (permissions)
-// and modification time, symlinks are copied as symlinks, and a directory gets its mode once its
-// entries are in, so a directory only its owner may write is copied too. An
-// entry already in the copy is replaced.
+// workdir and returns the copy's path. Files keep their permissions (setuid,
+// setgid and sticky bits included) and modification time, symlinks are copied
+// as symlinks, and a directory gets its permissions and modification time once
+// its entries are in, so a directory no one may write is copied too. An entry
+// already in the copy is replaced.
 func copyProject(source, workdir string) (string, error) {
 	projectCopy := filepath.Join(workdir, source)
 	if err := copyTree(source, projectCopy); err != nil {
@@ -41,7 +42,10 @@ func copyTree(src, dst string) error {
 			return err
 		}
 	}
-	return os.Chmod(dst, permissions(info.Mode()))
+	if err := os.Chmod(dst, permissions(info.Mode())); err != nil {
+		return err
+	}
+	return os.Chtimes(dst, info.ModTime(), info.ModTime())
 }
 
 // copyEntry copies one entry of a directory, of type kind, from from to to.
@@ -179,7 +183,7 @@ func layOverlay(overlay, projectCopy string) error {
 		return err
 	}
 	for i := len(laidDirs) - 1; i >= 0; i-- {
-		if err := copyDirectoryMode(filepath.Join(overlay, laidDirs[i]), filepath.Join(projectCopy, laidDirs[i])); err != nil {
+		if err := copyDirectoryModeAndTime(filepath.Join(overlay, laidDirs[i]), filepath.Join(projectCopy, laidDirs[i])); err != nil {
 			return err
 		}
 	}
@@ -189,9 +193,9 @@ func layOverlay(overlay, projectCopy string) error {
 	return nil
 }
 
-// copyDirectoryMode gives the directory to the mode and modification time of
-// the directory from.
-func copyDirectoryMode(from, to string) error {
+// copyDirectoryModeAndTime sets the mode and modification time of the
+// directory to to those of the directory from.
+func copyDirectoryModeAndTime(from, to string) error {
 	info, err := os.Stat(from)
 	if err != nil {
 		return err

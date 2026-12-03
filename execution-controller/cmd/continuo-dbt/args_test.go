@@ -34,15 +34,15 @@ func TestParseArgs_AnEmptyWorkdirIsGiven(t *testing.T) {
 }
 
 // In the --option value form, a word that looks like an option is not taken
-// as the value: "-" alone, a negative number and a word with a space are
-// values.
+// as the value: a known option, alone or with "=value", never is; otherwise
+// "-" alone, a negative number and a word with a space are values.
 func TestParseArgs_TheSeparateFormTakesNoValueThatLooksLikeAnOption(t *testing.T) {
 	for _, value := range []string{"-x", "--overlay=/o", "--overlay=a b", "--project-dir", "--"} {
 		_, err := parseArgs([]string{"--workdir", value, "--", "dbt"})
 		var usage usageError
 		assert.True(t, errors.As(err, &usage), "%q: %v", value, err)
 	}
-	for _, value := range []string{"-", "-1", "-0.5", "-.5", "-١٢", "-a b", "--unknown=a b"} {
+	for _, value := range []string{"-", "-1", "-0.5", "-.5", "-١٢", "-5\n", "-a b", "--unknown=a b"} {
 		got, err := parseArgs([]string{"--workdir=/work", "--full-refresh", value, "--", "dbt"})
 		require.NoError(t, err, "%q", value)
 		assert.Equal(t, value, got.fullRefresh)

@@ -116,7 +116,7 @@ func macroPaths(project string) ([]string, error) {
 }
 
 // maxMergeDepth bounds how deep mappingValue follows merge keys into merged
-// mappings.
+// mappings, and how many aliases in a row withoutAlias follows.
 const maxMergeDepth = 64
 
 // mappingValue is the value the mapping m holds for the string key name, as
@@ -132,8 +132,9 @@ func mappingValue(m *yaml.Node, name string, depth int) *yaml.Node {
 	var explicit *yaml.Node
 	var merges []*yaml.Node
 	for i := 0; i+1 < len(m.Content); i += 2 {
-		key, value := m.Content[i], m.Content[i+1]
+		key, value := withoutAlias(m.Content[i]), m.Content[i+1]
 		switch {
+		case key == nil:
 		case key.Kind == yaml.ScalarNode && key.ShortTag() == "!!merge":
 			merges = append(merges, value)
 		case isString(key) && key.Value == name:
@@ -166,8 +167,38 @@ func withoutAlias(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-// isString reports whether n is a scalar that YAML reads as a string.
-func isString(n *yaml.Node) bool { return n.Kind == yaml.ScalarNode && n.ShortTag() == "!!str" }
+// isString reports whether n is a scalar dbt's YAML reader (PyYAML's safe
+// load, YAML 1.1) reads as a string: one with the tag !!str, a quoted or block
+// scalar, or a plain one that none of YAML 1.1's implicit types (yaml11Typed)
+// takes.
+func isString(n *yaml.Node) bool {
+	switch {
+	case n.Kind != yaml.ScalarNode:
+		return false
+	case n.Style&yaml.TaggedStyle != 0:
+		return n.ShortTag() == "!!str"
+	case n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+		return true
+	default:
+		return !yaml11Typed.MatchString(n.Value)
+	}
+}
+
+// yaml11Typed matches a plain scalar that PyYAML's implicit resolvers read as
+// another type than a string: a boolean, a float, an integer (sexagesimal
+// included), a merge key, a null, a timestamp or a value key.
+var yaml11Typed = regexp.MustCompile(`^(?:` + strings.Join([]string{
+	`yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF`,
+	`[-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?` +
+		`|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN)`,
+	`[-+]?0b[0-1_]+|[-+]?0[0-7_]+|[-+]?(?:0|[1-9][0-9_]*)|[-+]?0x[0-9a-fA-F_]+|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+`,
+	`<<`,
+	`~|null|Null|NULL|`,
+	`[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]` +
+		`|[0-9][0-9][0-9][0-9]-[0-9][0-9]?-[0-9][0-9]?(?:[Tt]|[ \t]+)[0-9][0-9]?:[0-9][0-9]:[0-9][0-9]` +
+		`(?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][0-9][0-9]?(?::[0-9][0-9])?))?`,
+	`=`,
+}, "|") + `)$`)
 
 // filesDefiningTheMacro are the .sql files under paths of project, relative to
 // project and sorted, that define a macro named should_full_refresh outside a

@@ -48,7 +48,7 @@ func TestMacroPaths_ReadsAnchorsAliasesAndMergeKeys(t *testing.T) {
 		"merged":        {"base: &base {macro-paths: [merged]}\nproject:\n  <<: *base\n", []string{"macros"}},
 		"merged at top": {"base: &base\n  macro-paths: [merged]\n<<: *base\nname: finance\n", []string{"merged"}},
 		"explicit wins": {"base: &base\n  macro-paths: [merged]\nmacro-paths: [own]\n<<: *base\n", []string{"own"}},
-		"two merge keys, the later wins": {"a: &a {macro-paths: [first]}\nb: &b {name: x}\n<<: *a\n<<: *b\n",
+		"a later merge key without it": {"a: &a {macro-paths: [first]}\nb: &b {name: x}\n<<: *a\n<<: *b\n",
 			[]string{"first"}},
 		"two merge keys, both set it": {"a: &a {macro-paths: [first]}\nb: &b {macro-paths: [second]}\n<<: *a\n<<: *b\n",
 			[]string{"second"}},
@@ -63,6 +63,17 @@ func TestMacroPaths_ReadsAnchorsAliasesAndMergeKeys(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.Equal(t, tc.want, got, name)
 	}
+}
+
+// A plain word is a path or not as dbt's YAML reader (YAML 1.1) reads it: 08,
+// 1e3, 0o17 and 2024-1-2 are words there, while yes, on and 1:30 are a
+// boolean and a number, which are no paths; a quoted word is always a path.
+func TestMacroPaths_ReadsPlainWordsAsDbtsYAMLReaderDoes(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"dbt_project.yml": "macro-paths: [08, 1e3, 0o17, 2024-1-2, yes, on, 1:30, ~, 'on', custom]\n"})
+	got, err := macroPaths(dir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"08", "1e3", "0o17", "2024-1-2", "on", "custom"}, got)
 }
 
 func TestMacroPaths_DefaultsToMacros(t *testing.T) {
