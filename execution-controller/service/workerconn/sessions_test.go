@@ -189,3 +189,42 @@ func TestNow_IsTheDatabaseClockMovedOnByLocalTime(t *testing.T) {
 
 	assert.Equal(t, repo.dbNow.Add(7*time.Second), s.Now())
 }
+
+// scriptedTakes is a WorkerConnectionRepository whose Take returns the epochs
+// it is given, in order, and which records every renewal.
+type scriptedTakes struct {
+	epochs   []uint64
+	renewals [][]domain.Lease
+}
+
+func (s *scriptedTakes) Take(_ context.Context, t domain.Taking, _ time.Duration) (domain.Lease, time.Time, error) {
+	e := s.epochs[0]
+	s.epochs = s.epochs[1:]
+	return domain.Lease{Identity: t.Identity, Epoch: e}, time.Time{}, nil
+}
+
+func (s *scriptedTakes) Renew(_ context.Context, _ string, held []domain.Lease, _ time.Duration) (time.Time, error) {
+	s.renewals = append(s.renewals, append([]domain.Lease(nil), held...))
+	return time.Time{}, nil
+}
+
+func (s *scriptedTakes) Release(context.Context, string, domain.Lease) error { return nil }
+
+// Two connections of one worker that take its lease at once may come back in
+// either order; the instance renews the higher epoch, the one the database
+// holds, even when the lower one comes back last.
+func TestOpen_KeepsTheHigherEpochWhenTakesReturnOutOfOrder(t *testing.T) {
+	repo := &scriptedTakes{epochs: []uint64{6, 5}}
+	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet())
+	ctx := context.Background()
+	newer, _, err := s.Open(ctx, acme, helloOf(acme), "")
+	require.NoError(t, err)
+	older, _, err := s.Open(ctx, acme, helloOf(acme), "")
+	require.NoError(t, err)
+
+	require.NoError(t, s.Renew(ctx))
+	require.NoError(t, s.Close(ctx, older))
+	require.NoError(t, s.Renew(ctx))
+
+	assert.Equal(t, [][]domain.Lease{{newer}, {newer}}, repo.renewals)
+}

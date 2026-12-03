@@ -28,8 +28,8 @@ spec:
     # The worker port: workers connect here with mutual TLS, which
     # execution-controller ends itself.
     - name: worker
-      port: {{ $.Values.worker.port }}
-      targetPort: {{ $.Values.worker.port }}
+      port: {{ include "continuo.worker.port" $ }}
+      targetPort: {{ include "continuo.worker.port" $ }}
     {{- end }}
 {{- end }}
 {{- end }}

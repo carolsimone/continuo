@@ -200,7 +200,11 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 		return identity.Identity{}, err
 	}
 	c.logger.Info("Registering the worker", "worker", c.cfg.WorkerID, "reason", why)
-	got, refusal, err := c.carrier.Register(ctx, reg.CA, c.cfg.WorkerID, reg.Token, csr)
+	// A registration that gets no answer within the silence limit is given
+	// up, so a stuck call cannot hold the connector forever.
+	regCtx, cancel := context.WithTimeout(ctx, c.cfg.Silence)
+	defer cancel()
+	got, refusal, err := c.carrier.Register(regCtx, reg.CA, c.cfg.WorkerID, reg.Token, csr)
 	if err != nil {
 		return identity.Identity{}, fmt.Errorf("register: %w", err)
 	}

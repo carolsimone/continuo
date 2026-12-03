@@ -1,4 +1,4 @@
-{{- $w := .Values.worker }}
+{{- $w := .Values.worker | default dict }}
 # The worker: one replica, beside execution-controller, connecting out to its
 # worker port with mutual TLS. Recreate stops the old pod before the new one
 # connects, so one copy of the worker holds its key at a time.
@@ -52,13 +52,13 @@ spec:
                 name: {{ include "continuo.configMapName" . }}
           env:
             - name: EXECUTION_CONTROLLER_ADDR
-              value: {{ printf "execution-controller:%v" $w.port | quote }}
+              value: {{ printf "execution-controller:%s" (include "continuo.worker.port" .) | quote }}
             - name: EXECUTION_CONTROLLER_SERVER_NAME
               value: "execution-controller"
             - name: WORKER_ID
-              value: {{ $w.id | quote }}
+              value: {{ include "continuo.worker.id" . | quote }}
             - name: WORKER_JOB_CAPACITY
-              value: {{ $w.jobCapacity | quote }}
+              value: {{ include "continuo.worker.jobCapacity" . | quote }}
             - name: K8S_NAMESPACE
               value: {{ .Release.Namespace | quote }}
             - name: WORKER_IDENTITY_SECRET

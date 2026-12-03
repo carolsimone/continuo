@@ -350,7 +350,7 @@ spec:
               app.kubernetes.io/instance: {{ $instance }}
               app.kubernetes.io/name: worker
       ports:
-        - port: {{ .Values.worker.port }}
+        - port: {{ include "continuo.worker.port" . }}
 ---
 # Front door: ui accepts traffic from any source (ingress controller
 # namespaces vary per cluster; authentication is enforced in the app itself).

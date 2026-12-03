@@ -65,7 +65,12 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 		return domain.Lease{}, nil, err
 	}
 	s.mu.Lock()
-	s.held[id] = lease
+	// Two connections of one worker may take its lease on this instance at
+	// once and return in either order; the higher epoch is the one the
+	// database holds, so only it is kept for renewal.
+	if cur, ok := s.held[id]; !ok || lease.Epoch > cur.Epoch {
+		s.held[id] = lease
+	}
 	s.setClockLocked(dbNow)
 	s.mu.Unlock()
 	return lease, nil, nil

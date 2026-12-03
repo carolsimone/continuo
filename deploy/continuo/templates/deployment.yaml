@@ -354,7 +354,7 @@ spec:
                    through execution-controller's `components` entry so an
                    overridden or reused `components` list cannot drop them. */}}
             - name: WORKER_GRPC_PORT
-              value: {{ $.Values.worker.port | quote }}
+              value: {{ include "continuo.worker.port" $ | quote }}
             - name: WORKER_PKI_DIR
               value: {{ include "continuo.worker.pkiDir" $ | quote }}
             {{- end }}
@@ -439,7 +439,7 @@ spec:
             {{- end }}
             {{- if eq $svc.name "execution-controller" }}
             - name: worker
-              containerPort: {{ $.Values.worker.port }}
+              containerPort: {{ include "continuo.worker.port" $ }}
             {{- end }}
           {{- end }}
           {{- if $svc.httpPort }}

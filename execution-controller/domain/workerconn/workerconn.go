@@ -68,7 +68,8 @@ func NewJudge(version string, protocol uint32) Judge {
 // which said h, and otherwise the refusal. It takes a worker that names the
 // worker of its certificate, speaks execution-controller's protocol and, when
 // execution-controller runs a release, runs a release of the same minor
-// version or of the one before it.
+// version or of the one before it. "The one before" stays within one major version:
+// a worker of another major version is refused.
 func (j Judge) Hello(id Identity, h Hello) *Refusal {
 	if h.WorkerID != id.WorkerID {
 		return &Refusal{Reason: model.WorkerConnectionRefusalWorkerMismatch,

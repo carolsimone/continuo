@@ -468,9 +468,14 @@ func main() {
 	}
 	runWorker("worker_lease_renewal", workerSessions.Run)
 	// Serve runs in a plain goroutine; the shutdown handler closes every
-	// control stream, which releases its worker's lease, and stops it.
+	// control stream, which releases its worker's lease, and stops it. A
+	// worker port that stops serving on its own fails liveness, so the pod
+	// restarts instead of staying Ready with no worker port.
+	liveReg.RegisterWorker("worker_port")
 	go func() {
-		if err := workerServer.Start(); err != nil {
+		err := workerServer.Start()
+		liveReg.WorkerExited("worker_port", err)
+		if err != nil {
 			logger.Error("Worker port error", "error", err)
 		}
 	}()

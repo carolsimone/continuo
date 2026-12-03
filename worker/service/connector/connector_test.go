@@ -90,15 +90,21 @@ type fakeCarrier struct {
 	mu          sync.Mutex
 	registers   int
 	registerErr *protocol.Refusal
-	streams     chan *fakeStream
-	openErrs    []error
-	shown       [][]byte
+	// registerHangs makes Register answer nothing until its context ends.
+	registerHangs bool
+	streams       chan *fakeStream
+	openErrs      []error
+	shown         [][]byte
 }
 
-func (c *fakeCarrier) Register(_ context.Context, ca []byte, workerID, token string, csr []byte) (protocol.Registered, *protocol.Refusal, error) {
+func (c *fakeCarrier) Register(ctx context.Context, ca []byte, workerID, token string, csr []byte) (protocol.Registered, *protocol.Refusal, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.registers++
+	if c.registerHangs {
+		<-ctx.Done()
+		return protocol.Registered{}, nil, ctx.Err()
+	}
 	if c.registerErr != nil {
 		return protocol.Registered{}, c.registerErr, nil
 	}
@@ -232,6 +238,21 @@ func TestARestartedWorkerKeepsItsIdentity(t *testing.T) {
 
 	assert.Zero(t, h.carrier.registerCount())
 	assert.Equal(t, [][]byte{[]byte("cert-earlier")}, h.carrier.shown)
+}
+
+// A registration that gets no answer is given up after the silence limit,
+// and the worker tries again after its reconnect wait.
+func TestARegistrationWithNoAnswerIsGivenUp(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	h.carrier.registerHangs = true
+	run(t, h)
+
+	select {
+	case <-h.delays:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connector never gave up the registration")
+	}
+	assert.Equal(t, 1, h.carrier.registerCount())
 }
 
 // After a connection that was welcomed closes, the worker connects again

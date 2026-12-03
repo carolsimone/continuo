@@ -2543,8 +2543,33 @@ the worker keeps its own key and certificate. worker.pki.existingSecret and
 worker.registration.existingSecret name Secrets of the operator's own instead
 of the first two.
 */}}
+{{/*
+The worker block's settings, each with the default values.yaml gives it, so a
+release upgraded with --reuse-values from a chart that had no worker block
+(its stored values hold no worker key) still renders.
+*/}}
+{{- define "continuo.worker.port" -}}
+{{- dig "port" 50057 (.Values.worker | default dict) -}}
+{{- end -}}
+
+{{- define "continuo.worker.id" -}}
+{{- dig "id" "worker" (.Values.worker | default dict) -}}
+{{- end -}}
+
+{{- define "continuo.worker.jobCapacity" -}}
+{{- dig "jobCapacity" 50 (.Values.worker | default dict) -}}
+{{- end -}}
+
+{{- define "continuo.worker.pkiExistingSecret" -}}
+{{- dig "pki" "existingSecret" "" (.Values.worker | default dict) -}}
+{{- end -}}
+
+{{- define "continuo.worker.registrationExistingSecret" -}}
+{{- dig "registration" "existingSecret" "" (.Values.worker | default dict) -}}
+{{- end -}}
+
 {{- define "continuo.worker.pkiSecretName" -}}
-{{- with .Values.worker.pki.existingSecret -}}
+{{- with include "continuo.worker.pkiExistingSecret" . -}}
 {{- . -}}
 {{- else -}}
 {{- printf "%s-worker-pki" (include "continuo.fullname" .) | trunc 63 | trimSuffix "-" -}}
@@ -2552,7 +2577,7 @@ of the first two.
 {{- end -}}
 
 {{- define "continuo.worker.registrationSecretName" -}}
-{{- with .Values.worker.registration.existingSecret -}}
+{{- with include "continuo.worker.registrationExistingSecret" . -}}
 {{- . -}}
 {{- else -}}
 {{- printf "%s-worker-registration" (include "continuo.fullname" .) | trunc 63 | trimSuffix "-" -}}
@@ -2601,10 +2626,12 @@ operator's nor know them for one), and a components entry named worker, which
 would collide with the worker the chart renders from the worker block.
 */}}
 {{- define "continuo.worker.assert" -}}
-{{- if and .Values.worker.pki.existingSecret (not .Values.worker.registration.existingSecret) -}}
+{{- $pki := include "continuo.worker.pkiExistingSecret" . -}}
+{{- $registration := include "continuo.worker.registrationExistingSecret" . -}}
+{{- if and $pki (not $registration) -}}
 {{- fail "worker.pki.existingSecret is set, but worker.registration.existingSecret is not: the worker reads its registration token and the worker certificate authority (token, ca.crt) from a Secret, and the chart cannot copy them out of a Secret of your own. Name that Secret in worker.registration.existingSecret." -}}
 {{- end -}}
-{{- if and .Values.worker.registration.existingSecret (not .Values.worker.pki.existingSecret) -}}
+{{- if and $registration (not $pki) -}}
 {{- fail "worker.registration.existingSecret is set, but worker.pki.existingSecret is not: execution-controller would check the worker's token against a token the chart generated, which cannot be the one in your Secret. Name your worker PKI Secret (ca.crt, ca.key, tls.crt, tls.key, token) in worker.pki.existingSecret too." -}}
 {{- end -}}
 {{- range .Values.components -}}
