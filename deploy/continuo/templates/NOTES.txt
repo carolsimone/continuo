@@ -29,7 +29,7 @@ UPGRADE NOTES
   reloaded; a Python project is released as "python", built on
   continuo-python-runtime 0.13.0 or later. The steps are in deploy/README.md,
   "Re-baseline after a fingerprint change".
-  The default validation image is now v0.15.0.
+  The default validation image is now v0.17.0.
   An overridden dbt-commands file whose run commands parse with other --vars,
   --target, --profile, --profiles-dir or --project-dir values than its compile
   command stops execution-controller from starting.
@@ -150,6 +150,17 @@ Before the upgrade, drop those five databases. Keep your warehouse. continuo_age
 Empty catalog's graph too, before the upgrade: catalog uses the default database of its Neo4j. With the bundled Neo4j, delete every node in batches (MATCH (n) CALL { WITH n DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS), or give Neo4j a new volume. With externalNeo4j, run that delete only when the database holds nothing but this install's catalog graph; otherwise point externalNeo4j.uri at a new, empty Neo4j and leave the old one alone. catalog reads no node an earlier version wrote, and its backups refuse a graph that holds one. A graph left behind keeps the old promotion sequence, so catalog ignores every bootstrap promotion until the count passes it.
 Empty continuo's own objects in the bucket too: delete every object under tenants/ (topologies and contract bundles, each tenant's contracts/live/ folder and its _index.json, catalog backups). Your CI's uploads under <project>/ stay. A live folder left behind keeps the old promotion sequence, and catalog serves its old contracts until a promotion passes it.
 After the upgrade, release every project again as a bootstrap release. Release each Python project with kind "python" (docs/contracts.md): the kind a Python project was released with before is refused as an unknown kind.
+{{- end }}
+
+{{- if eq (include "continuo.validation.refusesProductionSchemas" .) "false" }}
+
+The validation image is {{ include "continuo.validation.image" . }},
+older than continuo-python-runtime v0.17.0, so it
+does not refuse a production schema: a schema or validation Job given any
+schema name creates, drops and builds in it. An upgrade with --reuse-values,
+or with a copy of an earlier chart's values file, keeps the earlier chart's
+default tag. Set validation.imageTag=v0.17.0, or upgrade with
+--reset-then-reuse-values.
 {{- end }}
 
 {{- if .Release.IsUpgrade }}

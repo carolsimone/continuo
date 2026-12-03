@@ -718,7 +718,7 @@ with `image_contract_mismatch`.
 or the [uv install guide](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
-uv tool install continuo-python-runtime==0.15.0
+uv tool install continuo-python-runtime==0.17.0
 
 continuo-runtime validate projects/project-py/contracts --dialect postgres
 

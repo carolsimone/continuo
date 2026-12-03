@@ -149,13 +149,26 @@ app.kubernetes.io/name: {{ .name }}
 {{- fail (printf "validation.imageTag=%q predates the dependents_check and build_from_prod ops (added in v0.15.0): execution-controller runs dependents_check before every seed load that drops its table and build_from_prod for every unchanged upstream a release check builds, and this runner knows neither op, so each such load and release check would fail. Re-pin validation.imageTag to \"v0.15.0\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- else -}}
-{{- $tag = "v0.15.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
+{{- $tag = "v0.17.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
 {{- end -}}
 {{- if .Values.global.imageRegistry -}}
 {{- printf "%s/%s/continuo-python-runtime-%s:%s" .Values.global.imageRegistry .Values.global.imageRepositoryPrefix $eng $tag -}}
 {{- else -}}
 {{- printf "%s/continuo-python-runtime-%s:%s" .Values.global.imageRepositoryPrefix $eng $tag -}}
 {{- end -}}
+{{- end -}}
+
+{{/* continuo.validation.refusesProductionSchemas is "true" when the validation
+     image is continuo-python-runtime v0.17.0 or later, whose ops create, drop
+     and build only in a schema named _candidate_<letters, digits, underscores>,
+     and "false" for an older tag the chart still renders (v0.15.x, v0.16.x).
+     It reads the tag of the image continuo.validation.image renders, after its
+     last ":" once any "@sha256:<digest>" is cut, so a registry port is never
+     read as the tag. */}}
+{{- define "continuo.validation.refusesProductionSchemas" -}}
+{{- $ref := regexReplaceAll "@.*$" (include "continuo.validation.image" .) "" -}}
+{{- $tag := regexReplaceAll "^.*:" $ref "" -}}
+{{- if regexMatch "^v0\\.([0-9]|1[0-6])\\." $tag -}}false{{- else -}}true{{- end -}}
 {{- end -}}
 
 {{/* Name of the validation warehouse Secret execution-controller attaches via envFrom.

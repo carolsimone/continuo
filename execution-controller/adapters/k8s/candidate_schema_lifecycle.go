@@ -15,7 +15,9 @@ import (
 // candidateSchemaNameRe is the strict allowlist for candidate schema names: the literal
 // "_candidate_" prefix followed by one or more [a-zA-Z0-9_] characters. The name reaches
 // the engine image as an env value, so validating it here keeps a malformed name from
-// ever being scheduled.
+// ever being scheduled. This check covers the schema Jobs only; the engine image of
+// continuo-python-runtime 0.17.0 and later applies the same rule itself to every op
+// that takes DBT_TARGET_SCHEMA, the validation Jobs' ops included.
 var candidateSchemaNameRe = regexp.MustCompile(`^_candidate_[a-zA-Z0-9_]+$`)
 
 // dnsUnsafe matches runs of characters not allowed in a DNS-1123 subdomain (a k8s
