@@ -148,14 +148,25 @@ var startErrors = map[string]pkgmodel.FailureReason{
 	"ImagePullBackOff":           pkgmodel.FailureReasonImagePull,
 	"InvalidImageName":           pkgmodel.FailureReasonInvalidImage,
 	"CreateContainerConfigError": pkgmodel.FailureReasonMissingConfig,
-	"CreateContainerError":       pkgmodel.FailureReasonCreateContainer,
+	createContainerError:         pkgmodel.FailureReasonCreateContainer,
 }
+
+// createContainerError is the waiting reason of a container the runtime could
+// not create.
+const createContainerError = "CreateContainerError"
 
 // StartError returns the failure reason of a container, init or main, waiting
 // on a start condition that never resolves by itself, with Kubernetes'
-// message; ok is false when there is none.
+// message; ok is false when there is none. A main container the runtime could
+// not create because the image has no continuo-dbt (CRI-O's
+// CreateContainerError naming the program as its executable) is
+// dbt_base_image_outdated, which Deployment.BeginTermination keeps only for an
+// attempt whose team container runs continuo-dbt.
 func (o JobObservation) StartError() (reason pkgmodel.FailureReason, message string, ok bool) {
 	for _, p := range o.Pods {
+		if c := p.Main; c.WaitingReason == createContainerError && namesDbtProgram(c.WaitingMessage) {
+			return pkgmodel.FailureReasonDbtBaseImageOutdated, joinReason(c.WaitingReason, c.WaitingMessage), true
+		}
 		for _, c := range append(append([]ContainerObservation{}, p.Inits...), p.Main) {
 			if r, found := startErrors[c.WaitingReason]; found {
 				return r, joinReason(c.WaitingReason, c.WaitingMessage), true
@@ -183,7 +194,8 @@ func (o JobObservation) Facts(now time.Time) AttemptFacts {
 
 // podFacts returns the facts one pod shows. A main container that failed
 // naming one of fullRefreshReasons on its termination message decides the
-// attempt's reason.
+// attempt's reason, and so does one that ran continuo-dbt on an image whose dbt
+// base image is too old for it (outdatedBaseImage).
 func podFacts(p PodObservation) AttemptFacts {
 	f := AttemptFacts{StartedAt: p.Main.StartedAt, PodReason: p.Reason}
 	if p.Main.Terminated {
@@ -193,6 +205,9 @@ func podFacts(p PodObservation) AttemptFacts {
 		f.Message = joinReason(p.Main.TerminatedReason, p.Main.TerminatedMessage)
 		if r, ok := fullRefreshReason(p.Main.TerminatedMessage); ok && exit != 0 {
 			f.Reason, f.Message = r, p.Main.TerminatedMessage
+		}
+		if msg, ok := outdatedBaseImage(p.Main); ok && exit != 0 {
+			f.Reason, f.Message = pkgmodel.FailureReasonDbtBaseImageOutdated, msg
 		}
 	}
 	for _, c := range p.Inits {

@@ -1,12 +1,12 @@
-"""Pins, against a REAL dbt and Postgres, what execution-controller's full refresh
-macro and its prepare and verify steps do for a seed whose +full_refresh: false
-keeps its table on every other load.
+"""Pins, against a REAL dbt and Postgres, what continuo-dbt's full refresh does
+for a seed whose +full_refresh: false keeps its table on every other load.
 
-execution-controller embeds both files (execution-controller/adapters/k8s/fullrefresh/,
-mounted read-only at FULL_REFRESH_DIR in the dbt-compile-and-load container) and
-runs, in a writable copy of the project: `python full_refresh.py prepare`, the
-team's plain `dbt seed`, then `python full_refresh.py verify`. These tests run the
-same three steps.
+execution-controller runs, in the team container, `continuo-dbt --workdir /work
+--full-refresh <schema>.<table> -- <the team's plain seed command>`: the program
+copies the project, adds its full refresh macro to the copy, runs the seed
+command there and checks that dbt created the table. These tests run the same
+command with the continuo-dbt on PATH (the dbt base image installs it), or the
+file CONTINUO_DBT names.
 
 The fixture seed declares an alias, so its relation (<schema>.fx_rates_eur) is not
 its dbt name (fx_rates): the macro must match the relation, the name the dispatch
@@ -24,7 +24,7 @@ import uuid
 
 import pytest
 
-FULL_REFRESH_DIR = os.getenv("FULL_REFRESH_DIR", "/app/full-refresh")
+PROGRAM = os.environ.get("CONTINUO_DBT") or shutil.which("continuo-dbt")
 REFUSED_EXIT = 3
 
 
@@ -111,9 +111,7 @@ models:
 def project(tmp_path):
     """The fixture project in tmp_path/image/project, loaded once with a plain
     dbt seed and its view built, in a schema of its own that is dropped after."""
-    for name in ("should_full_refresh.sql", "full_refresh.py"):
-        assert os.path.isfile(os.path.join(FULL_REFRESH_DIR, name)), (
-            f"{FULL_REFRESH_DIR}/{name} is missing: mount execution-controller/adapters/k8s/fullrefresh there")
+    assert PROGRAM and os.path.isfile(PROGRAM), "continuo-dbt is not on PATH and CONTINUO_DBT names no file"
     schema = "fr_" + uuid.uuid4().hex[:10]
     root = tmp_path / "image" / "project"
     for name, body in PROJECT.items():
@@ -121,7 +119,7 @@ def project(tmp_path):
         (root / name).write_text(body)
     env = dict(os.environ, FR_SCHEMA=schema)
     # The image points DBT_TARGET_PATH elsewhere; dbt here writes target/ in the
-    # project, where verify reads run_results.json.
+    # project.
     env.pop("DBT_TARGET_PATH", None)
     p = {"root": root, "schema": schema, "env": env, "tmp": tmp_path}
     _dbt(p, root, "seed")
@@ -137,39 +135,22 @@ def _dbt(p, cwd, *args, check=True):
     return r
 
 
-def _overridden_load(p, relation, csv=None):
-    """Runs prepare, the plain dbt seed and verify in a copy of the project, as
-    the team container does, with relation in CONTINUO_FULL_REFRESH_RELATION.
-    Returns (step that stopped or None, exit code, termination message)."""
-    work = p["tmp"] / "work" / "project"
+def _overridden_load(p, relation):
+    """Runs continuo-dbt's full refresh of relation around the plain dbt seed, as
+    the team container does. Returns (exit status, termination message, the
+    copy of the project dbt loaded, continuo-dbt's and dbt's output)."""
+    work = p["tmp"] / "work"
     if work.exists():
         shutil.rmtree(work)
-    shutil.copytree(p["root"], work)
-    if csv is not None:
-        (work / "seeds" / "fx_rates.csv").write_text(csv)
+    copy = work / str(p["root"]).lstrip(os.sep)
     termination = p["tmp"] / "termination-log"
     termination.unlink(missing_ok=True)
-    with open(os.path.join(FULL_REFRESH_DIR, "should_full_refresh.sql")) as f:
-        macro = f.read()
-    with open(os.path.join(FULL_REFRESH_DIR, "full_refresh.py")) as f:
-        script = f.read()
-    env = dict(p["env"],
-               DBT_TARGET_PATH=str(work / "target"),
-               CONTINUO_FULL_REFRESH_RELATION=relation,
-               CONTINUO_FULL_REFRESH_MACRO=macro,
-               CONTINUO_FULL_REFRESH_RUN_RESULTS=f'["{work}/target/run_results.json"]',
-               CONTINUO_FULL_REFRESH_TERMINATION_LOG=str(termination))
-    # The pod runs the steps under the image's python3, here the Python that runs dbt.
-    python = _dbt_python()
-    steps = [("prepare", [python, "-c", script, "prepare"]),
-             ("load", ["dbt", "seed", "--profiles-dir", "."]),
-             ("verify", [python, "-c", script, "verify"])]
-    for name, argv in steps:
-        r = subprocess.run(argv, cwd=str(work), env=env, capture_output=True, text=True)
-        if r.returncode != 0:
-            msg = termination.read_text() if termination.exists() else ""
-            return name, r.returncode, msg, work
-    return None, 0, "", work
+    env = dict(p["env"], DBT_TARGET_PATH=str(copy / "target"), CONTINUO_DBT_TERMINATION_LOG=str(termination))
+    r = subprocess.run([PROGRAM, "--workdir=" + str(work), "--full-refresh=" + relation, "--",
+                        "dbt", "seed", "--profiles-dir", "."],
+                       cwd=str(p["root"]), env=env, capture_output=True, text=True)
+    msg = termination.read_text() if termination.exists() else ""
+    return r.returncode, msg, copy, r.stdout + r.stderr
 
 
 @pytest.mark.integration
@@ -179,10 +160,10 @@ def test_the_macro_drops_and_creates_the_table_of_the_named_seed(project):
     assert before is not None
     assert _oid(f"{project['schema']}.fx_rates_view") is not None
 
-    stopped, code, msg, work = _overridden_load(project, relation)
+    code, msg, copy, out = _overridden_load(project, relation)
 
-    assert stopped is None, f"{stopped} exited {code}: {msg}"
-    assert (work / "custom_macros" / "continuo_full_refresh.sql").is_file(), "written into the first macro path"
+    assert code == 0, out + msg
+    assert (copy / "custom_macros" / "continuo_full_refresh.sql").is_file(), "written into the first macro path"
     assert not (project["root"] / "custom_macros").exists(), "the project the image holds is never changed"
     assert _oid(relation) != before, "dbt dropped the table and created a new one"
     assert _oid(f"{project['schema']}.fx_rates_view") is None, "the cascade dropped the view, which continuo rebuilds"
@@ -199,13 +180,13 @@ def test_a_plain_seed_of_a_false_seed_keeps_the_table(project):
 
 
 @pytest.mark.integration
-def test_the_macro_keeps_the_table_of_another_seed_and_verify_fails(project):
+def test_the_macro_keeps_the_table_of_another_seed_and_the_check_refuses(project):
     relation = f"{project['schema']}.fx_rates_eur"
     before = _oid(relation)
 
-    stopped, code, msg, _ = _overridden_load(project, f"{project['schema']}.fx_rates")
+    code, msg, _, out = _overridden_load(project, f"{project['schema']}.fx_rates")
 
-    assert (stopped, code) == ("verify", REFUSED_EXIT), msg
+    assert code == REFUSED_EXIT, out
     assert msg.startswith("seed_full_refresh_kept_table: dbt's run results hold no result for the seed"), msg
     assert _oid(relation) == before
     assert _oid(f"{project['schema']}.fx_rates_view") is not None
@@ -216,9 +197,11 @@ def test_a_load_that_fails_after_the_drop_keeps_the_old_table_and_its_view(proje
     relation = f"{project['schema']}.fx_rates_eur"
     before = _oid(relation)
 
-    stopped, code, msg, _ = _overridden_load(project, relation, csv="id\n1\nnot-a-number\n")
+    (project["root"] / "seeds" / "fx_rates.csv").write_text("id\n1\nnot-a-number\n")
 
-    assert stopped == "load" and code != 0
+    code, msg, _, out = _overridden_load(project, relation)
+
+    assert code not in (0, REFUSED_EXIT), out
     assert msg == "", "a failed load names no reason, so the task is retried like any failed load"
     assert _oid(relation) == before, "dbt rolled the drop back"
     assert _oid(f"{project['schema']}.fx_rates_view") is not None
@@ -232,8 +215,8 @@ def test_a_project_with_its_own_should_full_refresh_stops_before_dbt(project):
     (project["root"] / "macros" / "mine.sql").write_text(
         "{% macro should_full_refresh() %}{{ return(false) }}{% endmacro %}\n")
 
-    stopped, code, msg, _ = _overridden_load(project, relation)
+    code, msg, _, out = _overridden_load(project, relation)
 
-    assert (stopped, code) == ("prepare", REFUSED_EXIT)
+    assert code == REFUSED_EXIT, out
     assert msg.startswith("seed_full_refresh_macro_conflict: the project already defines a macro named should_full_refresh (macros/mine.sql)"), msg
     assert _oid(relation) == before

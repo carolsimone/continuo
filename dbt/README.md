@@ -50,7 +50,8 @@ dbt/
   targets.yaml              # Named S3 target profiles (minio, hetzner)
   .env.hetzner              # Hetzner credentials (gitignored)
   Dockerfile.upload         # Image for dbt-compile-and-load service
-  base/                     # Shared Docker base image (Python 3.12 + dbt-postgres)
+  base/                     # continuo's dbt base image (Python 3.12 + dbt-postgres, user 1000,
+                            #   continuo-dbt at /usr/local/bin), published as continuo-dbt-base
   projects/                # e2e test fixtures only, not production content
     service-1/              # models: table_a, table_b, table_c
     service-2/              # models: table_g, table_h
@@ -64,6 +65,9 @@ dbt/
     test_upload.py           # Manifest filter + S3 key unit tests, plus
                              #   minio integration tests (@pytest.mark.integration)
     test_projects_mount.py   # Integration test: /app/projects is mounted read-only
+    test_continuo_dbt.py     # continuo-dbt with a fake dbt: the copy, the overlay, the full
+                             #   refresh macro, exit codes and the termination message
+    test_full_refresh_macro.py # continuo-dbt's full refresh against a real dbt and Postgres
 ```
 
 ## dbt_upload CLI

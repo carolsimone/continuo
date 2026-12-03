@@ -40,7 +40,7 @@ _Avoid_: tombstone, cancel flag, block list
 ### Full refresh of a seed
 
 **Full refresh macro**:
-The dbt macro execution-controller adds, for one task, to a copy of a seed's project, so that dbt drops the seed's table when the task overrides the seed's full refresh setting.
+The dbt macro continuo-dbt adds, for one task, to a copy of a seed's project, so that dbt drops the seed's table when the task overrides the seed's full refresh setting.
 _Avoid_: overlay, patch, hook
 
 ### After a seed reload

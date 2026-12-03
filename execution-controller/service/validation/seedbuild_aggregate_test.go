@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/stretchr/testify/assert"
@@ -304,4 +306,56 @@ func mustJSON(t *testing.T, v any) string {
 	raw, err := json.Marshal(v)
 	require.NoError(t, err)
 	return string(raw)
+}
+
+// A seed build whose team image has no continuo-dbt, or an older one, failed
+// with no log that names the dbt base image version to rebuild on: the leg's
+// result carries, as its error detail, that message with the seeds it concerns,
+// once however many seeds failed so, and names the seeds that failed another
+// way, so release-controller's record of the failure keeps them. A leg with no
+// such seed adds no detail.
+func TestEmitSeedBuildAggregate_AnOutdatedBaseImageIsTheLegsErrorDetail(t *testing.T) {
+	outdated := func(nodeID string) *model.Deployment {
+		dep := model.NewSeedBuildDeployment(command.ValidationDeployTask{TenantID: legTenant, ReleaseID: "rel", NodeID: nodeID,
+			CandidateSchema: "_candidate_rel", JobName: "seed-" + nodeID, NodeType: "dbt-seed", ImageTag: "t",
+			SourceOverlayURI: "s3://continuo/overlays/rel.tar.gz"}, nil, time.Now())
+		require.NoError(t, dep.Reserve())
+		require.NoError(t, dep.MarkStarted(time.Now()))
+		dep.Observe(model.AttemptFacts{Reason: pkgmodel.FailureReasonDbtBaseImageOutdated,
+			Message: `StartError: exec: "continuo-dbt": executable file not found in $PATH`})
+		require.NoError(t, dep.RecordOutcome("failed", "", "", "", time.Now()))
+		return dep
+	}
+	outboxRepo := &captureOutbox{}
+	depRepo := &fakeDepRepo{results: []*model.Deployment{outdated("seed.c"), seedBuildDep(t, "rel", "seed.b", "failed"),
+		outdated("seed.a"), seedBuildDep(t, "rel", "seed.d", "ok")}}
+
+	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
+		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+
+	var body struct {
+		ErrorDetail string `json:"error_detail"`
+	}
+	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &body))
+	assert.Equal(t, "seed.a, seed.c: the image has no continuo-dbt, the program of continuo's dbt base image that this task runs; "+
+		"rebuild the image on continuo-dbt-base v0.26.0 or later, or copy /usr/local/bin/continuo-dbt from that image into it "+
+		`(StartError: exec: "continuo-dbt": executable file not found in $PATH); seed.b: failed another way, see its log`, body.ErrorDetail)
+
+	// Many seeds are named up to five, as release-controller's own summary does.
+	many := []*model.Deployment{seedBuildDep(t, "rel", "seed.x", "failed"), seedBuildDep(t, "rel", "seed.y", "failed")}
+	for _, id := range []string{"seed.a", "seed.b", "seed.c", "seed.d", "seed.e", "seed.f", "seed.g"} {
+		many = append(many, outdated(id))
+	}
+	outboxRepo = &captureOutbox{}
+	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
+		context.Background(), &fakeDepRepo{results: many}, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &body))
+	assert.True(t, strings.HasPrefix(body.ErrorDetail, "seed.a, seed.b, seed.c, seed.d, seed.e and 2 more: the image has no continuo-dbt"), body.ErrorDetail)
+	assert.True(t, strings.HasSuffix(body.ErrorDetail, "; seed.x, seed.y: failed another way, see their logs"), body.ErrorDetail)
+
+	outboxRepo = &captureOutbox{}
+	depRepo = &fakeDepRepo{results: []*model.Deployment{seedBuildDep(t, "rel", "seed.b", "failed")}}
+	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
+		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+	assert.NotContains(t, string(legResultBody(t, outboxRepo.last)), "error_detail")
 }

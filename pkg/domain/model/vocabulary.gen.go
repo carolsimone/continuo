@@ -921,6 +921,8 @@ const (
 	FailureReasonSeedFullRefreshMacroConflict FailureReason = "seed_full_refresh_macro_conflict"
 	// FailureReasonSeedFullRefreshKeptTable — the task overrides the seed's full refresh setting, so dbt had to drop and create the seed's table, and dbt's run results show it kept the table and only inserted the rows.
 	FailureReasonSeedFullRefreshKeptTable FailureReason = "seed_full_refresh_kept_table"
+	// FailureReasonDbtBaseImageOutdated — the task runs continuo-dbt, the program of continuo's dbt base image (an operator's full refresh of a seed whose full refresh setting is false, or the seed build of a fix's release check), and the team's image has none, or one older than the task needs, so the image must be rebuilt on a newer dbt base image.
+	FailureReasonDbtBaseImageOutdated FailureReason = "dbt_base_image_outdated"
 	// FailureReasonUnownedDependents — the dependents check found an object reading the seed outside the views the run rebuilds and the objects an operator named, on a warehouse where dropping the seed destroys it; nothing was dropped.
 	FailureReasonUnownedDependents FailureReason = "unowned_dependents"
 	// FailureReasonEngineMismatch — the validation image's engine adapter declares another drop family than the install's warehouse engine, so the dependents check cannot tell what a drop destroys; nothing was dropped.
@@ -957,6 +959,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonSeedFullRefreshDisabled,
 		FailureReasonSeedFullRefreshMacroConflict,
 		FailureReasonSeedFullRefreshKeptTable,
+		FailureReasonDbtBaseImageOutdated,
 		FailureReasonUnownedDependents,
 		FailureReasonEngineMismatch,
 		FailureReasonSeedFullRefreshUndefined,
@@ -1009,6 +1012,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonSeedFullRefreshMacroConflict:
 		return true
 	case FailureReasonSeedFullRefreshKeptTable:
+		return true
+	case FailureReasonDbtBaseImageOutdated:
 		return true
 	case FailureReasonUnownedDependents:
 		return true
@@ -1068,6 +1073,8 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonSeedFullRefreshMacroConflict:
 		return FailureClassInvalid
 	case FailureReasonSeedFullRefreshKeptTable:
+		return FailureClassInvalid
+	case FailureReasonDbtBaseImageOutdated:
 		return FailureClassInvalid
 	case FailureReasonUnownedDependents:
 		return FailureClassInvalid

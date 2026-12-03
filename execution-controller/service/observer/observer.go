@@ -400,7 +400,7 @@ func (o *Observer) terminate(ctx context.Context, dep *model.Deployment, obs mod
 		return err
 	}
 	o.deps.Logger.Warn("Ending an attempt that cannot run; its Job is deleted",
-		"job_name", dep.JobName(), "failure_reason", reason, "message", message)
+		"job_name", dep.JobName(), "failure_reason", locked.Facts().Reason, "message", locked.Facts().Message)
 	return o.deps.Terminator.DeleteJob(ctx, dep.JobName())
 }
 

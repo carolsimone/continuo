@@ -56,6 +56,46 @@ Your image must therefore contain a working dbt project (or a wrapper that
 behaves like one) at the path your commands assume, with a `profiles.yml`
 that connects using the environment below.
 
+## continuo-dbt and the user your image runs as
+
+Your image must ship `continuo-dbt`, the program of continuo's dbt base image,
+on its `PATH`, run a `python3` (3.8 or later) the program can start with, and
+name its user by number, a number other than 0 (`USER 1000:1000`), so
+Kubernetes can check that the container is not root.
+
+execution-controller runs `continuo-dbt` as the one plain command of two
+containers, never through a shell:
+
+- an operator's full refresh of a seed whose `+full_refresh` is false:
+  `continuo-dbt --workdir=/work --full-refresh=<schema>.<table> -- <your seed command>`.
+  It copies your project into a scratch folder, adds continuo's full refresh
+  macro there, runs your `seed` command in the copy and checks that dbt
+  dropped and created the table;
+- the seed build of a fix's release check:
+  `continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your seed_build command>`.
+  It lays the fix's files over a copy of your project and runs your
+  `seed_build` command there.
+
+The simplest way to meet all three is to build on continuo's dbt base image,
+`ghcr.io/carolsimone/continuo-dbt-base:v0.26.0` or later (each continuo
+release publishes it under its own tag): it runs as user 1000 and installs the
+program at `/usr/local/bin/continuo-dbt`. An image on another base copies the
+one file and names its own numeric user:
+
+```dockerfile
+FROM python:3.12-slim
+# ... install dbt and copy your project into /project, as you do today ...
+WORKDIR /project
+COPY --from=ghcr.io/carolsimone/continuo-dbt-base:v0.26.0 /usr/local/bin/continuo-dbt /usr/local/bin/continuo-dbt
+RUN useradd --uid 1000 --user-group --create-home dbt && chown -R 1000:1000 /project
+USER 1000:1000
+```
+
+An image without `continuo-dbt`, or with one older than your continuo needs,
+fails those two tasks as `dbt_base_image_outdated`, never retried, with a
+message naming the base image version to rebuild on. Every other task runs
+your commands as they are and does not need the program.
+
 ## Environment your container receives
 
 Database (every Job): the operator-owned warehouse Secret
@@ -165,13 +205,14 @@ env var for another purpose must rename one of the two.
 
 ## Base image
 
-`dbt/base` in this repo (`FROM python:3.12-slim`) pins
+`dbt/base` in this repo, published with each continuo release as
+`ghcr.io/carolsimone/continuo-dbt-base:<release tag>` (`FROM python:3.12-slim`), pins
 `dbt-core==1.12.0b1`, `dbt-postgres==1.10.0`, `dbt-adapters==1.24.5` and
 `dbt-common==1.39.0` (an unpinned install now resolves to dbt Fusion, which
 dropped the Postgres adapter; dbt-adapters and dbt-common hold dbt's built-in
 macros, which a node's code fingerprint leaves out, so an unpinned upgrade of
 either would change what runs with no change to any hash), bakes the
-macro above into `/project/macros/`, and is what the in-repo e2e fixture
-images build from. Real team images may build from it or replicate its
-contract on any base — `continuo-demo` builds `FROM python:3.12-slim`
-directly.
+macro above into `/project/macros/`, installs `continuo-dbt` at
+`/usr/local/bin/continuo-dbt`, runs as user 1000, and is what the in-repo e2e
+fixture images build from. Real team images may build from it or replicate its
+contract on any base, copying `continuo-dbt` from it as shown above.

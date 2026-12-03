@@ -472,3 +472,20 @@ func TestEndedFacts_AddsJobMissingOnlyWhenNothingRecordedExplainsTheEnd(t *testi
 		})
 	}
 }
+
+// A failed attempt reports its log's message, else what Kubernetes said; an
+// image whose dbt base image is too old reports execution-controller's own
+// message, which names the version to rebuild on, over the words continuo-dbt
+// printed.
+func TestErrorMessage_AnOutdatedBaseImageReportsTheVersionToRebuildOn(t *testing.T) {
+	o := unitObserver(&fakeQueue{}, &fakeObserved{})
+	o.cfg.ErrorMessageMaxLen = 4096
+
+	assert.Equal(t, "dbt: Database Error", o.errorMessage(model.AttemptFacts{
+		Reason: pkgmodel.FailureReasonExitCode, LogMessage: "dbt: Database Error", Message: "Error"}))
+	assert.Equal(t, "the image's continuo-dbt is older than this task needs (continuo-dbt does not understand its arguments (...)); "+
+		"rebuild the image on continuo-dbt-base v0.26.0 or later, or copy /usr/local/bin/continuo-dbt from that image into it",
+		o.errorMessage(model.AttemptFacts{Reason: pkgmodel.FailureReasonDbtBaseImageOutdated,
+			LogMessage: "continuo-dbt: continuo-dbt does not understand its arguments (...)",
+			Message:    "dbt_base_image_outdated: continuo-dbt does not understand its arguments (...)"}))
+}

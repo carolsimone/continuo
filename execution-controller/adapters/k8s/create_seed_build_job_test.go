@@ -107,8 +107,9 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 
 	require.Len(t, spec.Containers, 1)
 	team := spec.Containers[0]
-	assert.Equal(t, []string{"sh", "-c", expectedStagePrefix + "dbt seed --select fx"}, team.Command,
-		"the seed command must run against the staged copy, never against the image's own project dir")
+	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
+		"--delete-list=/shared/overlay-delete-paths", "--", "dbt", "seed", "--select", "fx"}, team.Command,
+		"one plain command: continuo-dbt runs the seed command against a copy that holds the overlay, never against the image's own project dir")
 
 	mounts := make([]string, len(team.VolumeMounts))
 	for i, m := range team.VolumeMounts {
@@ -135,8 +136,8 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	}
 }
 
-// expectedStagePrefix is the shell prologue every team-image command carries
-// when the Job runs under a source overlay. It stages the image's project
+// expectedStagePrefix is the shell prologue every team-image command of the
+// compile Job carries when the Job runs under a source overlay. It stages the image's project
 // directory (the shell's starting directory) into the workdir emptyDir at the
 // same absolute path under /work, lays the proposed files over the copy,
 // removes from the copy each path /shared/overlay-delete-paths lists (when the
@@ -180,8 +181,7 @@ func TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist(t *testing.T) {
 		mountNames[i] = m.Name
 	}
 	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache"}, mountNames)
-	assert.Equal(t, []string{"sh", "-c", expectedStagePrefix + "dbt seed --select fx"},
-		spec.Containers[0].Command)
+	assert.Equal(t, overlayCommand("/work", []string{"dbt", "seed", "--select", "fx"}), spec.Containers[0].Command)
 }
 
 // seedPodSpecWithoutOverlayJSON is the seed-build PodSpec a production release

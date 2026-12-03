@@ -459,11 +459,10 @@ func (c *K8sClient) CreateSeedBuildJob(ctx context.Context, params ValidationJob
 // the proposed source files into /shared/overlay and writes the paths the fix
 // removes, when it removes any, to /shared/overlay-delete-paths
 // (OVERLAY_DELETE_LIST); the pod gets a writable workdir emptyDir, and the team
-// container's command is wrapped in `sh -c` and prefixed with
-// overlayStagePrefix, so `dbt seed` loads the proposed CSV from a staged copy
-// of the project, with the listed paths removed, rather than the checked-in
-// one — the same treatment buildCompilePodSpec gives its team-image
-// containers.
+// container runs its command through continuo-dbt (overlayCommand), as one
+// plain command, so `dbt seed` loads the proposed CSV from a copy of the
+// project with the overlay laid over it and the listed paths removed, rather
+// than the checked-in one.
 // When S3_BUCKET is set, the pod also gets a hydrate-parse-cache initContainer
 // that pre-seeds the candidate-context partial-parse artifact (see
 // parseCacheInitContainer); partialParsePath is the project's resolved
@@ -517,9 +516,9 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 	if p.SourceOverlayURI != "" {
 		// A fix's release check: the overlay fetcher lays
 		// the proposed files into /shared/overlay and writes the paths the fix
-		// removes to /shared/overlay-delete-paths, and the team container
-		// stages the project into its workdir, lays the files over the copy,
-		// removes the listed paths from it, and seeds from there, so a
+		// removes to /shared/overlay-delete-paths, and continuo-dbt copies the
+		// project into the team container's workdir, lays the files over the
+		// copy, removes the listed paths from it, and seeds from there, so a
 		// proposed seed CSV is what gets loaded.
 		mount := sharedVolumeMount()
 		teamContainer := spec.Containers[0].Name
@@ -539,12 +538,12 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 		spec.Volumes = append(spec.Volumes, sharedEmptyDirVolume(), workdirVolume(teamContainer))
 		spec.Containers[0].VolumeMounts = append(spec.Containers[0].VolumeMounts,
 			mount, workdirVolumeMount(teamContainer))
-		spec.Containers[0].Command = []string{"sh", "-c", overlayStagePrefix() + shellJoin(command)}
+		spec.Containers[0].Command = overlayCommand(overlayWorkDir, command)
 	}
 
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
 		// The cache is hydrated into the directory the team's dbt reads it from
-		// inside the image. Under a source overlay the staging copy runs after
+		// inside the image. Under a source overlay continuo-dbt's copy runs after
 		// this initContainer and copies that directory along with the rest of
 		// the project, so the hydrated artifact reaches the workdir too.
 		uri := artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID)
@@ -956,8 +955,8 @@ func commandNamesFlag(argv []string, flag string) bool {
 // partial_parse.msgpack path, used only to derive the team container's mount
 // directory. When params carries a DependentsCheck, its init container (see
 // dependentsCheckInitContainer) runs last, after the hydrate. When params
-// overrides the seed's full refresh setting, the team container runs the
-// prepare, load and verify steps of withFullRefreshMacro around command.
+// overrides the seed's full refresh setting, the team container runs command
+// through continuo-dbt (withFullRefresh).
 func buildPodSpec(params JobParams, command []string, partialParsePath string) (corev1.PodSpec, error) {
 	if params.ImageTag == "" {
 		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from job params for project %s",
@@ -1034,7 +1033,7 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 				"which sends dbt's run results where continuo cannot read them to check that dbt dropped the table; remove --target-path from the seed command",
 				events.ErrPermanent, params.JobName)
 		}
-		withFullRefreshMacro(&spec, command, projectDir, params.DependentsCheck.Relation, partialParsePath)
+		withFullRefresh(&spec, command, projectDir, params.DependentsCheck.Relation, partialParsePath)
 	}
 
 	// The dependents check runs after every other init container, so the gap
@@ -1403,7 +1402,7 @@ const overlayDir = "/shared/overlay"
 const overlayDeleteList = "/shared/overlay-delete-paths"
 
 // overlayStagePrefix is prepended to the shell command of every team-image
-// container of a Job that carries a source overlay. It copies the image's
+// container of a compile Job that carries a source overlay. It copies the image's
 // project directory — the directory the container's shell starts in — into the
 // workdir emptyDir at the same absolute path underneath it, lays the proposed
 // files over that copy, removes from the copy each path the overlay's delete
