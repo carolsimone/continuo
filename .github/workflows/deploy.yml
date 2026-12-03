@@ -413,12 +413,31 @@ jobs:
         # Executes the image built for the architecture this runner is NOT,
         # under QEMU. Catches a wrong GOARCH: the manifest would still list the
         # platform, but the binary inside would fail with "exec format error".
-        # Skipped for images with no runnable entrypoint of this shape.
+        # Skipped for images with no runnable entrypoint of this shape; the
+        # continuo-dbt image, which has no shell, runs its program instead.
         if: matrix.image != 'migrations'
         env:
           SMOKE_ARCH: ${{ runner.arch == 'ARM64' && 'amd64' || 'arm64' }}
+          IMAGE_NAME: ${{ matrix.image }}
         run: |
           set -euo pipefail
+          if [ "${IMAGE_NAME}" = "dbt" ]; then
+            # The continuo-dbt image holds the static program alone, with no
+            # shell. Run with no arguments, the program refuses them (exit 2,
+            # "does not understand its arguments"), which only a binary that
+            # executes can answer.
+            set +e
+            out="$(docker run --rm --platform "linux/${SMOKE_ARCH}" "${IMAGE_REPO}:${GITHUB_SHA}" 2>&1)"
+            rc=$?
+            set -e
+            echo "${out}"
+            if [ "${rc}" -ne 2 ] || ! grep -q "does not understand its arguments" <<< "${out}"; then
+              echo "::error::the ${SMOKE_ARCH} variant of continuo-dbt did not run (exit ${rc})"
+              exit 1
+            fi
+            echo "${SMOKE_ARCH} variant executed OK"
+            exit 0
+          fi
           docker run --rm --platform "linux/${SMOKE_ARCH}" --entrypoint /bin/sh \
             "${IMAGE_REPO}:${GITHUB_SHA}" \
             -c "uname -m && echo \"${SMOKE_ARCH} variant executed OK\""

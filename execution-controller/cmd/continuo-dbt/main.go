@@ -18,8 +18,9 @@
 //	              container runs as owns every file of the copy, whoever owns
 //	              the image's files.
 //	overlay       --overlay lays the files of DIR (a fix's overlay) over the
-//	              copy: a file the copy holds keeps its mode, and a file where
-//	              the copy holds a directory stops the program; --delete-list
+//	              copy: a file the copy holds keeps its mode, a directory the
+//	              overlay holds gives the copy's its mode, and a file where the
+//	              copy holds a directory stops the program; --delete-list
 //	              removes from the copy each project-relative path FILE lists,
 //	              one per line, when FILE exists. A listed path the copy does
 //	              not hold is skipped.
@@ -33,7 +34,9 @@
 //	              CONTINUO_FULL_REFRESH_RELATION, which the macro reads, and
 //	              DBT_WRITE_JSON=true.
 //	command       runs COMMAND in the copy, with PWD naming the copy, passing
-//	              SIGTERM and SIGINT on to it.
+//	              SIGTERM and SIGINT on to it. A COMMAND named without a folder
+//	              is found in PATH as the copy sees it: a relative folder of
+//	              PATH is read from the copy.
 //	check         --full-refresh then reads dbt's run_results.json (in
 //	              DBT_TARGET_PATH, else the project's target directory) and
 //	              requires the seed's result to report CREATE: dbt dropped and

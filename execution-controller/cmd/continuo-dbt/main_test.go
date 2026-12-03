@@ -125,6 +125,28 @@ func TestRun_ACommandTheImageDoesNotHoldFailsWith127(t *testing.T) {
 	assert.Contains(t, out, "no-such-dbt")
 }
 
+// A command named without a folder is found in PATH as the copy sees it: a
+// relative folder of PATH, an empty one included, is read from the copy, and
+// a file that is not executable is passed over for the next folder. A name
+// with a folder is read from the copy.
+func TestRun_ACommandIsFoundInPathFromTheCopy(t *testing.T) {
+	b := newBox(t)
+	writeFiles(t, b.project, map[string]string{"tools/run-dbt": "not a program\n", "wrappers/run-dbt": fakeDbt})
+	require.NoError(t, os.Chmod(filepath.Join(b.project, "wrappers", "run-dbt"), 0o755))
+	path := "PATH=tools" + string(os.PathListSeparator) + "wrappers" + string(os.PathListSeparator) + os.Getenv("PATH")
+
+	for _, command := range [][]string{{"run-dbt", "seed"}, {"./wrappers/run-dbt", "seed"}} {
+		code, _, out := b.run(t, nil, command, path)
+		require.Equal(t, 0, code, "%v: %s", command, out)
+		assert.Equal(t, b.copyOf(), strings.TrimSpace(readFile(t, filepath.Join(b.out, "cwd"))), "%v", command)
+	}
+
+	writeFiles(t, b.project, map[string]string{"in-root": fakeDbt})
+	require.NoError(t, os.Chmod(filepath.Join(b.project, "in-root"), 0o755))
+	code, _, out := b.run(t, nil, []string{"in-root", "seed"}, "PATH="+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.Equal(t, 0, code, "an empty folder of PATH is the copy: %s", out)
+}
+
 func TestRun_SigtermReachesTheCommand(t *testing.T) {
 	b := newBox(t)
 	script := `trap "echo stopped > $FAKE_OUT/term; exit 143" TERM; touch $FAKE_OUT/started; while :; do sleep 0.1; done`
