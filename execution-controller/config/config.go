@@ -93,6 +93,25 @@ type Config struct {
 
 	// MetricsPort is the port the Prometheus /metrics listener binds (METRICS_PORT).
 	MetricsPort int
+
+	// SeedLoadMacro is true when the pod of every task that loads a seed gets
+	// the seed load macro (see seedLoadMacroEngines), as WAREHOUSE_ENGINE, the
+	// install's warehouse engine (postgres when unset), states. An engine
+	// continuo does not support is recorded on the validator, so
+	// execution-controller refuses to start.
+	SeedLoadMacro bool
+}
+
+// seedLoadMacroEngines states, for every supported warehouse engine, whether
+// a seed task's pod gets the seed load macro: continuo's seed materialization
+// for Trino, which loads the seed without dropping its table. On Trino it
+// does, since dbt-trino's own load (trino__reset_csv_table) drops the table
+// and creates it again on every load. On Postgres it does not: dbt's own load
+// (default__reset_csv_table) keeps the table, truncating it and inserting the
+// rows, and drops it only on a full refresh.
+var seedLoadMacroEngines = map[string]bool{
+	"postgres": false,
+	"trino":    true,
 }
 
 // Load reads configuration from environment variables. v accumulates missing
@@ -113,6 +132,7 @@ func Load(v *pkgconfig.Validator) Config {
 	requireJobS3SecretWithStaticKeys(v)
 
 	k8sClientQPS, k8sClientBurst := k8sClientRateLimit(v)
+	engine, _ := pkgconfig.LoadWarehouse(v)
 
 	return Config{
 		Redis:    pkgconfig.LoadRedis(v),
@@ -137,6 +157,8 @@ func Load(v *pkgconfig.Validator) Config {
 		TaskTimeout: pkgconfig.LoadTaskTimeout(v),
 
 		MetricsPort: pkgconfig.LoadMetricsPort(v),
+
+		SeedLoadMacro: seedLoadMacroEngines[engine],
 	}
 }
 

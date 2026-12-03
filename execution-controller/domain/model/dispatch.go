@@ -212,6 +212,17 @@ func NewRefusedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, reason p
 	return d
 }
 
+// MarkSeedLoadMacro returns cmd marked for the seed load macro when the
+// install gives it to seed tasks (installed, a Trino warehouse) and cmd loads a
+// seed: a dbt seed's task of any operation but test, which loads nothing.
+// Every other command is returned unmarked, whatever it held.
+func MarkSeedLoadMacro(cmd command.DeployTask, installed bool) command.DeployTask {
+	op, err := pkgmodel.ParseOperation(cmd.Operation)
+	cmd.SeedLoadMacro = installed && err == nil && op != pkgmodel.OperationTest &&
+		pkgmodel.NodeType(cmd.NodeType) == pkgmodel.NodeTypeDbtSeed
+	return cmd
+}
+
 // isRunOperation reports whether op names the run operation, in its empty
 // wire form or by its declared name.
 func isRunOperation(op string) bool {

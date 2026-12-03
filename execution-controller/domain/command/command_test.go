@@ -131,3 +131,8 @@ func TestDeployTask_ToJobSpecCarriesTheOverrideOfTheFullRefreshSetting(t *testin
 	assert.True(t, command.DeployTask{NodeType: "dbt-seed", OverridesFullRefreshSetting: true}.ToJobSpec().OverridesFullRefreshSetting)
 	assert.False(t, command.DeployTask{NodeType: "dbt-seed"}.ToJobSpec().OverridesFullRefreshSetting)
 }
+
+func TestDeployTask_ToJobSpecCarriesTheSeedLoadMacro(t *testing.T) {
+	assert.True(t, command.DeployTask{NodeType: "dbt-seed", SeedLoadMacro: true}.ToJobSpec().SeedLoadMacro)
+	assert.False(t, command.DeployTask{NodeType: "dbt-seed"}.ToJobSpec().SeedLoadMacro)
+}

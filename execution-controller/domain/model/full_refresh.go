@@ -1,8 +1,6 @@
 package model
 
 import (
-	"strings"
-
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 )
 
@@ -14,27 +12,4 @@ import (
 var fullRefreshReasons = []pkgmodel.FailureReason{
 	pkgmodel.FailureReasonSeedFullRefreshMacroConflict,
 	pkgmodel.FailureReasonSeedFullRefreshKeptTable,
-}
-
-// fullRefreshReason returns the reason a termination message names, and ok
-// false for a message that names none of fullRefreshReasons. The Job
-// observation reads it from any failed main container; a Deployment keeps it
-// only when its dispatch overrides the seed's full refresh setting.
-func fullRefreshReason(msg string) (pkgmodel.FailureReason, bool) {
-	for _, r := range fullRefreshReasons {
-		if strings.HasPrefix(msg, string(r)+": ") {
-			return r, true
-		}
-	}
-	return "", false
-}
-
-// isFullRefreshReason reports whether r is one of fullRefreshReasons.
-func isFullRefreshReason(r pkgmodel.FailureReason) bool {
-	for _, known := range fullRefreshReasons {
-		if r == known {
-			return true
-		}
-	}
-	return false
 }

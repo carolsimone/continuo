@@ -36,9 +36,11 @@ Your `seed` command is the plain load, plain `dbt seed`, not `--full-refresh`.
 It is what execution-controller runs for every automatic, scheduled or
 promoted-release seed load. On Postgres it truncates the table and inserts the
 rows, or drops the table with cascade and creates it again when the seed sets
-`+full_refresh: true`. On Trino it drops the table and creates it again. When a
-load drops the table, continuo rebuilds the views and materialized views that
-read it in the same run.
+`+full_refresh: true`. On Trino execution-controller runs it through
+`continuo-dbt` with continuo's seed load macro, which replaces the table in one
+commit and never drops it.
+When a load drops or replaces the table, continuo rebuilds the views and
+materialized views that read it in the same run.
 
 Your image should also provide a model-rebuild verb (backs the `full_refresh`
 command, e.g. `dbt run --full-refresh --select <node>`) and a seed-rebuild verb
@@ -48,7 +50,7 @@ command, e.g. `dbt run --full-refresh --select <node>`) and a seed-rebuild verb
 but a project missing the one an operation needs fails that task with
 `full_refresh_undefined` or `seed_full_refresh_undefined` before any container
 starts, with no fallback to another block's command. continuo runs them for an
-operator's single-node full refresh, for a Postgres seed whose columns change
+operator's single-node full refresh, for a seed (Postgres or Trino) whose columns change
 while it leaves `+full_refresh` unset (`seed_full_refresh`), and for a Trino
 materialized view below a reloaded seed (`full_refresh`).
 
@@ -73,7 +75,14 @@ needs neither the program nor a Python of continuo's. These containers run it:
   `/continuo-bin/continuo-dbt --workdir=/work --full-refresh=<schema>.<table> -- <your seed command>`.
   It copies your project into a scratch folder, adds continuo's full refresh
   macro there, runs your `seed` command in the copy and checks that dbt
-  dropped and created the table;
+  created the table again (on Postgres it drops it, on Trino the seed load
+  replaces it);
+- every seed load on Trino:
+  `/continuo-bin/continuo-dbt --workdir=/work --seed-load=trino -- <your seed command>`
+  (with `--full-refresh=<schema>.<table>` too for an operator's full refresh of
+  a seed whose `+full_refresh` is false). It adds continuo's seed load macro, a
+  `seed` materialization for the `trino` adapter, to a copy of your project,
+  runs your `seed` command there and checks that the macro loaded the seed;
 - the seed build and every team-image container of the compile Job of a fix's
   release check:
   `/continuo-bin/continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your command>`.

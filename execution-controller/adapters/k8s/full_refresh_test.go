@@ -145,6 +145,13 @@ var builtProgram = sync.OnceValues(func() (string, error) {
 // termination message and the project's copy.
 func fullRefreshRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string) (int, string, string) {
 	t.Helper()
+	return seedMacrosRun(t, project, dbt, seedCmd, projectDir, seedMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"})
+}
+
+// seedMacrosRun runs, as the pod would, the team container's command of a load
+// continuo-dbt adds macros to, as fullRefreshRun describes, with macros.
+func seedMacrosRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string, macros seedMacros) (int, string, string) {
+	t.Helper()
 	// The program copies the physical working directory, so the root is
 	// physical too (macOS links /tmp to /private/tmp).
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -165,7 +172,7 @@ func fullRefreshRun(t *testing.T, project map[string]string, dbt string, seedCmd
 	termination := filepath.Join(root, "termination-log")
 
 	// argv[0], /continuo-bin/continuo-dbt, is under the root that stands in for the pod.
-	argv := fullRefreshCommand(work, seedCmd, projectDir, "analytics.seed_fx_rates_eur")
+	argv := seedMacrosCommand(work, seedCmd, projectDir, macros)
 	cmd := exec.Command(filepath.Join(root, argv[0]), argv[1:]...) //nolint:gosec // G204: the command under test
 	cmd.Dir = proj
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),

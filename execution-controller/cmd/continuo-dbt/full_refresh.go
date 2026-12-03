@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"gopkg.in/yaml.v3"
 )
 
@@ -21,7 +22,8 @@ const fullRefreshMacro = `{#- continuo's full refresh macro. continuo-dbt adds t
     the project for one task: an operator's full refresh of a seed whose
     +full_refresh: false keeps its table on every other load. It answers yes
     for the seed whose relation CONTINUO_FULL_REFRESH_RELATION names
-    (<schema>.<table>, lower case), so dbt drops and creates the seed's table,
+    (<schema>.<table>, lower case), so dbt creates the seed's table again (on
+    Postgres it drops it, on Trino the seed load macro replaces it),
     and asks dbt's own macro for every other node. -#}
 {% macro should_full_refresh() %}
   {%- set relation = env_var('CONTINUO_FULL_REFRESH_RELATION', '') | lower -%}
@@ -36,44 +38,147 @@ const fullRefreshMacro = `{#- continuo's full refresh macro. continuo-dbt adds t
 const macroFileStem = "continuo_full_refresh"
 
 var (
-	definesTheMacro = regexp.MustCompile(`\{%-?\s*macro\s+should_full_refresh\s*\(`)
-	jinjaComment    = regexp.MustCompile(`(?s)\{#.*?#\}`)
+	macroDefinition           = regexp.MustCompile(`\{%-?\s*macro\s+(\w+)\s*\(`)
+	materializationDefinition = regexp.MustCompile(`\{%-?\s*materialization\s+(\w+)\s*((?:,[^%]*)?)-?%\}`)
+	adapterArgument           = regexp.MustCompile(`\badapter\s*=\s*['"](\w+)['"]`)
+	jinjaComment              = regexp.MustCompile(`(?s)\{#.*?#\}`)
 )
 
-// addFullRefreshMacro adds continuo's full refresh macro to project: it
-// refuses a project that already defines a macro named should_full_refresh,
-// writes the macro into the project's first macro path under a file name the
-// project does not use, and removes the run results a previous dbt command
-// left, so the check reads only those of the command it runs.
-func addFullRefreshMacro(project string) error {
-	paths, err := macroPaths(project)
+// definition is what a macro file defines: a macro (adapter "") or a
+// materialization for an adapter ("default" for every adapter).
+type definition struct {
+	kind          definitionKind
+	name, adapter string
+}
+
+// definitionKind is the Jinja block a definition is: a macro or a
+// materialization.
+type definitionKind string
+
+const (
+	macroKind           definitionKind = "macro"
+	materializationKind definitionKind = "materialization"
+)
+
+// shouldFullRefresh is dbt's own should_full_refresh macro, which the full
+// refresh macro takes the place of.
+var shouldFullRefresh = definition{macroKind, "should_full_refresh", ""}
+
+// definitions are the definitions text holds outside a Jinja comment: each
+// macro, and each materialization with the adapter it names ("default" when
+// it names none). dbt reads a materialization's arguments in any order.
+func definitions(text []byte) map[definition]bool {
+	text = jinjaComment.ReplaceAll(text, nil)
+	found := map[definition]bool{}
+	for _, m := range macroDefinition.FindAllSubmatch(text, -1) {
+		found[definition{macroKind, string(m[1]), ""}] = true
+	}
+	for _, m := range materializationDefinition.FindAllSubmatch(text, -1) {
+		adapter := "default"
+		if a := adapterArgument.FindSubmatch(m[2]); a != nil {
+			adapter = string(a[1])
+		}
+		found[definition{materializationKind, string(m[1]), adapter}] = true
+	}
+	return found
+}
+
+func (d definition) String() string {
+	if d.kind == macroKind {
+		return "a macro named " + d.name
+	}
+	return "a " + d.name + " materialization for the " + d.adapter + " adapter"
+}
+
+// addMacros adds continuo's full refresh macro (fullRefresh) and seed load
+// macro (seedLoad) to project, once each macro path is one dbt reads as
+// written inside projectCopy (checkedMacroPaths) and no project file defines
+// what a macro defines: it writes each macro into the project's first macro
+// path under a file name the project does not use, and removes the run
+// results a previous dbt command left, so the checks read only those of the
+// command the program runs.
+func addMacros(project, projectCopy string, fullRefresh, seedLoad bool) error {
+	paths, err := checkedMacroPaths(project, projectCopy)
 	if err != nil {
 		return err
 	}
-	found, err := filesDefiningTheMacro(project, paths)
-	if err != nil {
+	if err := checkNoConflicts(project, paths, fullRefresh, seedLoad); err != nil {
 		return err
-	}
-	if len(found) > 0 {
-		return refusal{macroConflict, "the project already defines a macro named should_full_refresh (" + strings.Join(found, ", ") +
-			"), so continuo cannot add its full refresh macro; remove that macro, or set +full_refresh: true on the seed"}
 	}
 	dir := filepath.Join(project, paths[0])
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: a macro path dbt reads, made as a shell's mkdir makes it
 		return err
 	}
-	f, err := os.OpenFile(unusedMacroFile(dir), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644) //nolint:gosec // G302,G304: a macro file of the copy, which dbt reads
+	if fullRefresh {
+		if err := writeMacro(dir, macroFileStem, fullRefreshMacro); err != nil {
+			return err
+		}
+	}
+	if seedLoad {
+		if err := writeMacro(dir, seedLoadMacroFileStem, trinoSeedLoadMacro); err != nil {
+			return err
+		}
+	}
+	return removeIfPresent(runResultsPath(project))
+}
+
+// checkNoConflicts refuses a project file that defines what a macro continuo
+// adds defines: should_full_refresh for the full refresh macro, and a seed
+// materialization for the trino adapter (which dbt would find twice in the
+// root project) or a macro of the same name for the seed load macro.
+func checkNoConflicts(project string, paths []string, fullRefresh, seedLoad bool) error {
+	if fullRefresh {
+		found, err := filesDefining(project, paths, map[definition]bool{shouldFullRefresh: true})
+		if err != nil {
+			return err
+		}
+		if files := found[shouldFullRefresh]; len(files) > 0 {
+			return refusal{macroConflict, "the project already defines a macro named should_full_refresh (" + strings.Join(files, ", ") +
+				"), so continuo cannot add its full refresh macro; remove that macro, or set +full_refresh: true on the seed"}
+		}
+	}
+	if !seedLoad {
+		return nil
+	}
+	found, err := filesDefining(project, paths, definitions([]byte(trinoSeedLoadMacro)))
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(fullRefreshMacro); err != nil {
+	defined := make([]definition, 0, len(found))
+	for d := range found {
+		defined = append(defined, d)
+	}
+	if len(defined) == 0 {
+		return nil
+	}
+	sort.Slice(defined, func(i, j int) bool {
+		a, b := defined[i], defined[j]
+		if a.kind != b.kind {
+			return a.kind < b.kind
+		}
+		if a.name != b.name {
+			return a.name < b.name
+		}
+		return a.adapter < b.adapter
+	})
+	d := defined[0]
+	return refusal{seedLoadMacroConflict, "the project already defines " + d.String() + " (" + strings.Join(found[d], ", ") +
+		"), so continuo cannot add its seed load macro, which loads the seed without dropping its table; remove it" +
+		" from the project: continuo loads every seed on Trino with its own"}
+}
+
+// writeMacro writes macro into dir under the first file name of stem the
+// directory does not hold.
+func writeMacro(dir, stem, macro string) error {
+	f, err := os.OpenFile(unusedMacroFile(dir, stem), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644) //nolint:gosec // G302,G304: a macro file of the copy, which dbt reads
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(macro); err != nil {
 		_ = f.Close()
 		return err
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return removeIfPresent(runResultsPath(project))
+	return f.Close()
 }
 
 // macroPaths are the macro paths project's dbt_project.yml declares, a single
@@ -200,13 +305,13 @@ var yaml11Typed = regexp.MustCompile(`^(?:` + strings.Join([]string{
 	`=`,
 }, "|") + `)$`)
 
-// filesDefiningTheMacro are the .sql files under paths of project, relative to
-// project and sorted, that define a macro named should_full_refresh outside a
-// Jinja comment. A macro path that is a symlink is followed, as dbt follows
-// it; a symlink to a folder below it is a folder, whatever its name, and is
-// not walked into, and a folder that cannot be read is skipped.
-func filesDefiningTheMacro(project string, paths []string) ([]string, error) {
-	var found []string
+// filesDefining are the .sql files under paths of project that define one of
+// wanted outside a Jinja comment, relative to project and sorted, by the
+// definition they define. A macro path that is a symlink is followed, as dbt
+// follows it; a symlink to a folder below it is a folder, whatever its name,
+// and is not walked into, and a folder that cannot be read is skipped.
+func filesDefining(project string, paths []string, wanted map[definition]bool) (map[definition][]string, error) {
+	found := map[definition][]string{}
 	for _, root := range paths {
 		dir := filepath.Join(project, root)
 		err := fs.WalkDir(os.DirFS(dir), ".", func(p string, d fs.DirEntry, err error) error {
@@ -218,7 +323,7 @@ func filesDefiningTheMacro(project string, paths []string) ([]string, error) {
 			}
 			file := filepath.Join(dir, filepath.FromSlash(p))
 			if d.Type()&fs.ModeSymlink != 0 {
-				if info, err := os.Stat(file); err == nil && info.IsDir() {
+				if info, err := os.Stat(file); err == nil && info.IsDir() { //nolint:gosec // G703: a macro file of the project dbt loads, inside the copy (checkedMacroPaths)
 					return nil
 				}
 			}
@@ -226,12 +331,15 @@ func filesDefiningTheMacro(project string, paths []string) ([]string, error) {
 			if err != nil {
 				return err
 			}
-			if definesTheMacro.Match(jinjaComment.ReplaceAll(body, nil)) {
+			for d := range definitions(body) {
+				if !wanted[d] {
+					continue
+				}
 				rel, err := filepath.Rel(project, file)
 				if err != nil {
 					return err
 				}
-				found = append(found, filepath.ToSlash(rel))
+				found[d] = append(found[d], filepath.ToSlash(rel))
 			}
 			return nil
 		})
@@ -239,23 +347,24 @@ func filesDefiningTheMacro(project string, paths []string) ([]string, error) {
 			return nil, err
 		}
 	}
-	sort.Strings(found)
+	for d := range found {
+		sort.Strings(found[d])
+	}
 	return found, nil
 }
 
-// unusedMacroFile is the first of continuo_full_refresh.sql,
-// continuo_full_refresh_1.sql, ... that dir does not hold, so no project file
-// is overwritten.
-func unusedMacroFile(dir string) string {
-	candidate := filepath.Join(dir, macroFileStem+".sql")
+// unusedMacroFile is the first of <stem>.sql, <stem>_1.sql, ... that dir does
+// not hold, so no project file is overwritten.
+func unusedMacroFile(dir, stem string) string {
+	candidate := filepath.Join(dir, stem+".sql")
 	for n := 1; exists(candidate); n++ {
-		candidate = filepath.Join(dir, macroFileStem+"_"+strconv.Itoa(n)+".sql")
+		candidate = filepath.Join(dir, stem+"_"+strconv.Itoa(n)+".sql")
 	}
 	return candidate
 }
 
 func exists(p string) bool {
-	_, err := os.Lstat(p)
+	_, err := os.Lstat(p) //nolint:gosec // G703: a macro file name in the project dbt loads, inside the copy (checkedMacroPaths)
 	return err == nil
 }
 
@@ -273,24 +382,61 @@ func runResultsPath(project string) string {
 	return filepath.Join(target, "run_results.json")
 }
 
-// checkTableCreated refuses, as seed_full_refresh_kept_table, unless dbt's run
-// results report CREATE for the seed relation names: dbt dropped and created
-// its table rather than inserting into it.
-func checkTableCreated(project, relation string) error {
+// checkedRunResults are dbt's run results for project and the relations of
+// the manifest beside them, refused for reason when dbt wrote none or they
+// cannot be read, since continuo then cannot tell whatHappened; lookAt names
+// what the operator should check, or is empty.
+func checkedRunResults(project string, reason pkgmodel.FailureReason, whatHappened, lookAt string) ([]runResult, map[string]string, error) {
+	results, relations, err := loadRunResults(project)
+	if errors.Is(err, errNoRunResults) {
+		message := "dbt wrote no run_results.json in " + filepath.Dir(runResultsPath(project)) + ", so continuo cannot tell " +
+			whatHappened + "; check "
+		if lookAt != "" {
+			message += lookAt + ", and "
+		}
+		message += "that the seed command runs dbt with the DBT_TARGET_PATH it is given"
+		return nil, nil, refusal{reason, message}
+	}
+	if err != nil {
+		message := "dbt's run results cannot be read (" + err.Error() + "), so continuo cannot tell " + whatHappened
+		if lookAt != "" {
+			message += "; check " + lookAt
+		}
+		return nil, nil, refusal{reason, message}
+	}
+	return results, relations, nil
+}
+
+// errNoRunResults is loadRunResults finding no run_results.json.
+var errNoRunResults = errors.New("dbt wrote no run_results.json")
+
+// loadRunResults are dbt's run results for project and the relations of the
+// manifest beside them; errNoRunResults when dbt wrote none, and the read's
+// error when they cannot be read.
+func loadRunResults(project string) ([]runResult, map[string]string, error) {
 	path := runResultsPath(project)
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		return refusal{keptTable, "dbt wrote no run_results.json in " + filepath.Dir(path) +
-			", so continuo cannot tell whether it dropped the table of " + relation +
-			"; check the table and the views below it, and that the seed command runs dbt with the DBT_TARGET_PATH it is given"}
+		return nil, nil, errNoRunResults
 	}
 	results, err := readRunResults(path)
 	if err != nil {
-		return refusal{keptTable, "dbt's run results cannot be read (" + err.Error() + "), so continuo cannot tell whether it dropped the table of " +
-			relation + "; check the table and the views below it"}
+		return nil, nil, err
 	}
-	relations := relationsByNode(filepath.Join(filepath.Dir(path), "manifest.json"))
-	for _, r := range results {
-		if !strings.HasPrefix(r.UniqueID, "seed.") || r.relation(relations) != relation {
+	return results, relationsByNode(filepath.Join(filepath.Dir(path), "manifest.json")), nil
+}
+
+// checkTableCreated refuses, as seed_full_refresh_kept_table, unless dbt's run
+// results report CREATE for the seed relation names: dbt created its table
+// again (on Postgres by dropping it, on Trino by replacing it) rather than
+// inserting into it.
+func checkTableCreated(project, relation string) error {
+	results, relations, err := checkedRunResults(project, keptTable, "whether it created the table of "+relation+" again",
+		"the table and the views below it")
+	if err != nil {
+		return err
+	}
+	for _, r := range seedResults(results) {
+		if r.relation(relations) != relation {
 			continue
 		}
 		code := r.code()
@@ -299,19 +445,41 @@ func checkTableCreated(project, relation string) error {
 				code = "no code"
 			}
 			return refusal{keptTable, "dbt kept the table of " + relation + " and only inserted its rows (" + code +
-				"): the full refresh macro did not reach dbt, so the table was not dropped"}
+				"): the full refresh macro did not reach dbt, so the table was not created again"}
 		}
 		return nil
 	}
 	return refusal{keptTable, "dbt's run results hold no result for the seed " + relation}
 }
 
-// runResult is the part of one result of dbt's run_results.json the check reads.
+// runResult is the part of one result of dbt's run_results.json the checks read.
 type runResult struct {
 	UniqueID        string          `json:"unique_id"`
+	Status          string          `json:"status"`
 	RelationName    string          `json:"relation_name"`
 	Message         string          `json:"message"`
 	AdapterResponse json.RawMessage `json:"adapter_response"`
+}
+
+// seedResults are the results of seeds among results.
+func seedResults(results []runResult) []runResult {
+	var seeds []runResult
+	for _, r := range results {
+		if strings.HasPrefix(r.UniqueID, "seed.") {
+			seeds = append(seeds, r)
+		}
+	}
+	return seeds
+}
+
+// adapterMessage is the message of r's adapter response, "" when it states
+// none.
+func (r runResult) adapterMessage() string {
+	var response struct {
+		Message string `json:"_message"`
+	}
+	_ = json.Unmarshal(r.AdapterResponse, &response)
+	return response.Message
 }
 
 func readRunResults(path string) ([]runResult, error) {

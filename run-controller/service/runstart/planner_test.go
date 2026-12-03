@@ -976,10 +976,11 @@ func TestPlanner_ASingleNodeFullRefreshOfASeedIsAnOperatorsRequest(t *testing.T)
 // runs the plain seed command with the override, its dependents check stops on
 // what continuo does not rebuild, and the view it drops is rebuilt. A load of
 // changed columns of the same seed is automatic and cannot be applied by any
-// command, so it is refused and plans no run. On a late_binding warehouse
-// every load re-creates the table, so the full refresh overrides nothing and
-// its dependents check only reports.
-func TestPlanner_SingleNodeFullRefreshOfAFalseSeedOverridesTheSettingOnPostgres(t *testing.T) {
+// command, so it is refused and plans no run. On a late_binding warehouse the
+// full refresh overrides the setting too, so continuo-dbt's seed load
+// macro creates the table again with dbt's types, and its dependents check
+// only reports; a load of changed columns is refused there as well.
+func TestPlanner_SingleNodeFullRefreshOfAFalseSeedOverridesTheSettingOnEveryEngine(t *testing.T) {
 	ctx := context.Background()
 	target := run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "seed_fx_rates_eur"}
 	keep := false
@@ -1008,10 +1009,16 @@ func TestPlanner_SingleNodeFullRefreshOfAFalseSeedOverridesTheSettingOnPostgres(
 	sel, err = lateBinding.SingleNode(ctx, u, tenant, target, model.OperationFullRefresh, nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, taskOf(sel.Plan, seed).Refusal)
-	assert.False(t, taskOf(sel.Plan, seed).OverridesFullRefreshSetting, "every Trino load drops the table already")
+	assert.True(t, taskOf(sel.Plan, seed).OverridesFullRefreshSetting, "the seed load macro keeps the table's types unless the load is a full refresh")
+	assert.Equal(t, &runOp, taskOf(sel.Plan, seed).Operation)
 	require.NotNil(t, taskOf(sel.Plan, seed).DependentsCheck)
 	assert.Equal(t, seedreload.ReportMode, taskOf(sel.Plan, seed).DependentsCheck.Mode)
 	assert.Equal(t, []topology.NodeKey{seed}, sel.Plan.Ready)
+
+	u, topo = fxUoW(nil)
+	topo.graph = falseSeed
+	_, err = lateBinding.SingleNode(ctx, u, tenant, target, model.OperationRun, nil, nil)
+	assert.ErrorIs(t, err, runplan.ErrSeedFullRefreshDisabled, "an automatic load of changed columns is refused on Trino too")
 
 	u, topo = fxUoW(nil)
 	topo.graph = falseSeed

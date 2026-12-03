@@ -30,16 +30,19 @@ type Request struct {
 type Load struct {
 	// Operation is the operation of the seed's task; an empty one is the run's operation.
 	Operation model.Operation
-	// DropsTable is true when the load drops and re-creates the seed's table.
+	// DropsTable is true when the load re-creates the seed's table: it drops it
+	// on a schema_bound engine and replaces it in one commit on a late_binding
+	// one.
 	DropsTable bool
 	// Refusal is set when no command can apply the load: the seed never starts.
 	Refusal model.FailureReason
 	Reason  string
-	// OverridesFullRefreshSetting is true when an operator's full refresh drops
-	// the table of a seed whose +full_refresh: false keeps it on every other
-	// load. The seed's task runs the plain seed command, and its pod makes dbt
-	// drop the table for that one task (execution-controller's full refresh
-	// macro).
+	// OverridesFullRefreshSetting is true when an operator's full refresh
+	// creates again the table of a seed whose +full_refresh: false keeps it on
+	// every other load. The seed's task runs the plain seed command, and its
+	// pod makes dbt create the table again for that one task
+	// (execution-controller's full refresh macro): on a schema_bound engine dbt
+	// drops it, on a late_binding one the seed load macro replaces it.
 	OverridesFullRefreshSetting bool
 }
 
@@ -81,10 +84,14 @@ func PlanSeed(req Request, g Graph) Plan {
 
 // planLoad applies the load rules: whether the table is dropped, which
 // operation the seed's task runs, whether the task overrides the seed's full
-// refresh setting and whether the load is refused. On a schema_bound engine an
+// refresh setting and whether the load is refused. On every engine an
 // operator's full refresh of a seed whose +full_refresh is false overrides the
 // setting for that one run; an automatic load never does, so a column change
-// of such a seed is refused.
+// of such a seed is refused. A full refresh or a column change of a seed that
+// leaves the setting unset runs the full_refresh operation. On a late_binding
+// engine (Trino) continuo-dbt's seed load macro replaces the table on
+// every load, in one commit, so every load is planned as one that re-creates
+// the table: the views below it are rebuilt.
 func planLoad(req Request) Load {
 	operator := req.Trigger == TriggerFullRefresh
 	columns := req.Change == ChangeColumns
@@ -105,27 +112,37 @@ func planLoad(req Request) Load {
 		return strings.Join(kept, "; ")
 	}
 
-	if req.Family == warehouse.LateBinding {
-		return Load{
-			Operation:  model.OperationRun,
-			DropsTable: true,
-			Reason:     join(lead, "on "+warehouse.DisplayName(req.Engine)+" every load re-creates the table", unvalidated(req)),
+	wantsFull := operator || columns
+	lateBinding := req.Family == warehouse.LateBinding
+	replaces := ""
+	if lateBinding {
+		replaces = "on " + warehouse.DisplayName(req.Engine) + " every load replaces the table"
+	}
+	switch setting := req.Seed.FullRefresh; {
+	case setting != nil && !*setting && operator:
+		overridden := "+full_refresh: false is overridden for this run, so the table is dropped and created again"
+		if lateBinding {
+			overridden = "+full_refresh: false is overridden for this run, so the table is created again"
 		}
+		return Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
+			Reason: join(lead, overridden, replaces)}
+	case setting != nil && !*setting && columns:
+		return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
+			Reason: join(lead, "+full_refresh: false keeps the table, so no command can apply the change")}
+	}
+	if lateBinding {
+		if req.Seed.FullRefresh == nil && wantsFull {
+			return Load{Operation: model.OperationFullRefresh, DropsTable: true, Reason: join(lead, replaces, unvalidated(req))}
+		}
+		return Load{Operation: model.OperationRun, DropsTable: true, Reason: join(lead, replaces, unvalidated(req))}
 	}
 
 	const recreates = "+full_refresh: true re-creates the table on every load"
-	wantsFull := operator || columns
 	switch setting := req.Seed.FullRefresh; {
 	case setting != nil && *setting && !wantsFull:
 		return Load{Operation: model.OperationRun, DropsTable: true, Reason: recreates}
 	case setting != nil && *setting:
 		return Load{Operation: model.OperationRun, DropsTable: true, Reason: join(lead, recreates, unvalidated(req))}
-	case setting != nil && !*setting && operator:
-		return Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
-			Reason: join(lead, "+full_refresh: false is overridden for this run, so the table is dropped and created again")}
-	case setting != nil && !*setting && columns:
-		return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
-			Reason: join(lead, "+full_refresh: false keeps the table, so no command can apply the change")}
 	case !wantsFull:
 		return Load{Operation: model.OperationRun}
 	default:

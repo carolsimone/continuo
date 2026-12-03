@@ -87,6 +87,10 @@ func TestPlanSeed_TheLoad(t *testing.T) {
 	full, run := model.OperationFullRefresh, model.OperationRun
 	disabled := model.FailureReasonSeedFullRefreshDisabled
 	const overridden = "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again"
+	// On Trino the seed load macro replaces the table in one commit; a full
+	// refresh, a column change or the override makes it take dbt's types.
+	const replaces = "on Trino every load replaces the table"
+	const trinoOverridden = "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is created again; " + replaces
 	for _, c := range []struct {
 		name    string
 		family  warehouse.Family
@@ -107,13 +111,16 @@ func TestPlanSeed_TheLoad(t *testing.T) {
 		{"pg false operator columns", pg, &no, seedreload.ChangeColumns, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, OverridesFullRefreshSetting: true, Reason: overridden}},
 		{"pg unset operator columns", pg, nil, seedreload.ChangeColumns, seedreload.TriggerFullRefresh, seedreload.Load{Operation: full, DropsTable: true, Reason: "full refresh requested by an operator"}},
 		{"pg true operator columns", pg, &yes, seedreload.ChangeColumns, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; +full_refresh: true re-creates the table on every load"}},
-		{"trino false operator", tr, &no, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; on Trino every load re-creates the table"}},
-		{"trino unset operator", tr, nil, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; on Trino every load re-creates the table"}},
-		{"trino true rows", tr, &yes, seedreload.ChangeRows, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: "on Trino every load re-creates the table"}},
-		{"trino false rows", tr, &no, seedreload.ChangeRows, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: "on Trino every load re-creates the table"}},
-		{"trino rows", tr, nil, seedreload.ChangeRows, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: "on Trino every load re-creates the table"}},
-		{"trino false columns", tr, &no, seedreload.ChangeColumns, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: "columns changed; on Trino every load re-creates the table"}},
-		{"trino operator", tr, &yes, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; on Trino every load re-creates the table"}},
+		{"trino false operator", tr, &no, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, OverridesFullRefreshSetting: true, Reason: trinoOverridden}},
+		{"trino false operator columns", tr, &no, seedreload.ChangeColumns, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, OverridesFullRefreshSetting: true, Reason: trinoOverridden}},
+		{"trino unset operator", tr, nil, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: full, DropsTable: true, Reason: "full refresh requested by an operator; " + replaces}},
+		{"trino true operator", tr, &yes, seedreload.ChangeRows, seedreload.TriggerFullRefresh, seedreload.Load{Operation: run, DropsTable: true, Reason: "full refresh requested by an operator; " + replaces}},
+		{"trino true rows", tr, &yes, seedreload.ChangeRows, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: replaces}},
+		{"trino false rows", tr, &no, seedreload.ChangeRows, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: replaces}},
+		{"trino rows", tr, nil, seedreload.ChangeRows, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: replaces}},
+		{"trino unset columns", tr, nil, seedreload.ChangeColumns, seedreload.TriggerLoad, seedreload.Load{Operation: full, DropsTable: true, Reason: "columns changed; " + replaces}},
+		{"trino true columns", tr, &yes, seedreload.ChangeColumns, seedreload.TriggerLoad, seedreload.Load{Operation: run, DropsTable: true, Reason: "columns changed; " + replaces}},
+		{"trino false columns", tr, &no, seedreload.ChangeColumns, seedreload.TriggerLoad, seedreload.Load{Operation: full, Refusal: disabled, Reason: "columns changed; +full_refresh: false keeps the table, so no command can apply the change"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			seed := fxEstate()
@@ -212,7 +219,7 @@ func TestPlanSeed_AColumnChangeOfABootstrapReleaseIsUnvalidated(t *testing.T) {
 	cols := seedreload.PlanSeed(seedreload.Request{Seed: g.nodes[seedKey], Family: warehouse.SchemaBound, Change: seedreload.ChangeColumns, Trigger: seedreload.TriggerLoad, Unvalidated: true}, g)
 	assert.Equal(t, "columns changed; unvalidated: its release skipped validation", cols.Load.Reason)
 	rows := seedreload.PlanSeed(seedreload.Request{Seed: g.nodes[seedKey], Family: warehouse.LateBinding, Engine: "trino", Change: seedreload.ChangeRows, Trigger: seedreload.TriggerLoad, Unvalidated: true}, g)
-	assert.Equal(t, "on Trino every load re-creates the table", rows.Load.Reason)
+	assert.Equal(t, "on Trino every load replaces the table", rows.Load.Reason)
 }
 
 func TestPlanSeed_TheUnvalidatedNoticeEndsTheReason(t *testing.T) {
@@ -223,7 +230,7 @@ func TestPlanSeed_TheUnvalidatedNoticeEndsTheReason(t *testing.T) {
 	withTrue := seedreload.PlanSeed(seedreload.Request{Seed: seed, Family: warehouse.SchemaBound, Change: seedreload.ChangeColumns, Trigger: seedreload.TriggerLoad, Unvalidated: true}, g)
 	assert.Equal(t, "columns changed; +full_refresh: true re-creates the table on every load; unvalidated: its release skipped validation", withTrue.Load.Reason)
 	trino := seedreload.PlanSeed(seedreload.Request{Seed: seed, Family: warehouse.LateBinding, Engine: "trino", Change: seedreload.ChangeColumns, Trigger: seedreload.TriggerLoad, Unvalidated: true}, g)
-	assert.Equal(t, "columns changed; on Trino every load re-creates the table; unvalidated: its release skipped validation", trino.Load.Reason)
+	assert.Equal(t, "columns changed; on Trino every load replaces the table; unvalidated: its release skipped validation", trino.Load.Reason)
 	seed.FullRefresh = &no
 	refused := seedreload.PlanSeed(seedreload.Request{Seed: seed, Family: warehouse.SchemaBound, Change: seedreload.ChangeColumns, Trigger: seedreload.TriggerLoad, Unvalidated: true}, g)
 	assert.Equal(t, "columns changed; +full_refresh: false keeps the table, so no command can apply the change", refused.Load.Reason)
@@ -286,16 +293,17 @@ func TestPlanSeed_AnOperatorsFullRefreshOfAFalseSeedRebuildsTheViewsAndChecksThe
 }
 
 // Each supported engine says what an operator's full refresh of a seed whose
-// +full_refresh is false does there: on postgres the plain seed command runs
-// with the override, so execution-controller's full refresh macro makes dbt drop
-// the table; on trino every load drops the table already, so nothing is
-// overridden. An engine added without a row here fails this test.
+// +full_refresh is false does there: the plain seed command runs with the
+// override, so execution-controller's full refresh macro makes dbt create the
+// table again, on postgres by dropping it, on trino through the seed load
+// macro, which replaces it in one commit. An engine added without a row here
+// fails this test.
 func TestPlanSeed_WhatEachEngineDoesWithAnOperatorsFullRefreshOfAFalseSeed(t *testing.T) {
 	want := map[string]seedreload.Load{
 		"postgres": {Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
 			Reason: "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again"},
-		"trino": {Operation: model.OperationRun, DropsTable: true,
-			Reason: "full refresh requested by an operator; on Trino every load re-creates the table"},
+		"trino": {Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
+			Reason: "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is created again; on Trino every load replaces the table"},
 	}
 	g := fxEstate()
 	no := false
@@ -312,4 +320,3 @@ func TestPlanSeed_WhatEachEngineDoesWithAnOperatorsFullRefreshOfAFalseSeed(t *te
 		})
 	}
 }
-

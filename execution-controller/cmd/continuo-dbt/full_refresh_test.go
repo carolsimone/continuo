@@ -109,7 +109,7 @@ func TestAddFullRefreshMacro_WritesTheMacroIntoTheFirstMacroPathAndRemovesOldRun
 		"target/run_results.json": `{"results":[]}`})
 	t.Setenv("DBT_TARGET_PATH", "")
 
-	require.NoError(t, addFullRefreshMacro(project))
+	require.NoError(t, addMacros(project, project, true, false))
 
 	macro := readFile(t, filepath.Join(project, "custom", "continuo_full_refresh.sql"))
 	assert.Contains(t, macro, "macro should_full_refresh()")
@@ -121,7 +121,7 @@ func TestAddFullRefreshMacro_KeepsAFileOfTheMacrosName(t *testing.T) {
 	project := t.TempDir()
 	writeFiles(t, project, map[string]string{"dbt_project.yml": "name: finance\n", "macros/continuo_full_refresh.sql": "-- the team's own\n"})
 
-	require.NoError(t, addFullRefreshMacro(project))
+	require.NoError(t, addMacros(project, project, true, false))
 
 	assert.Equal(t, "-- the team's own\n", readFile(t, filepath.Join(project, "macros", "continuo_full_refresh.sql")))
 	assert.Contains(t, readFile(t, filepath.Join(project, "macros", "continuo_full_refresh_1.sql")), "macro should_full_refresh()")
@@ -136,7 +136,7 @@ func TestAddFullRefreshMacro_RefusesAProjectThatDefinesItsOwnShouldFullRefresh(t
 		"macros/not_sql.txt":   "{% macro should_full_refresh() %}{% endmacro %}\n",
 	})
 
-	err := addFullRefreshMacro(project)
+	err := addMacros(project, project, true, false)
 	var refused refusal
 	require.True(t, errors.As(err, &refused), "%v", err)
 	assert.Equal(t, macroConflict, refused.reason)
@@ -154,7 +154,9 @@ func TestAddFullRefreshMacro_FollowsAMacroPathThatIsASymlink(t *testing.T) {
 		"common/macros/mine.sql": "{% macro should_full_refresh() %}{% endmacro %}\n"})
 	require.NoError(t, os.Symlink(filepath.Join("..", "common", "macros"), filepath.Join(project, "shared")))
 
-	err := addFullRefreshMacro(project)
+	// root stands for the copy of the image's working directory, which holds
+	// both the project and the folder its macro path leads to.
+	err := addMacros(project, root, true, false)
 	var refused refusal
 	require.True(t, errors.As(err, &refused), "%v", err)
 	assert.Contains(t, refused.message, "(shared/mine.sql)")
@@ -169,7 +171,7 @@ func TestAddFullRefreshMacro_TakesASymlinkToAFolderForAFolder(t *testing.T) {
 		"elsewhere/mine.sql": "{% macro should_full_refresh() %}{% endmacro %}\n"})
 	require.NoError(t, os.Symlink(filepath.Join(root, "elsewhere"), filepath.Join(project, "macros", "linked.sql")))
 
-	require.NoError(t, addFullRefreshMacro(project))
+	require.NoError(t, addMacros(project, project, true, false))
 	assert.FileExists(t, filepath.Join(project, "macros", "continuo_full_refresh.sql"))
 }
 
@@ -182,7 +184,7 @@ func TestAddFullRefreshMacro_SkipsAFolderItCannotRead(t *testing.T) {
 	require.NoError(t, os.Chmod(locked, 0o000))
 	t.Cleanup(func() { chmod(t, locked, 0o750) })
 
-	require.NoError(t, addFullRefreshMacro(project))
+	require.NoError(t, addMacros(project, project, true, false))
 	assert.FileExists(t, filepath.Join(project, "macros", "continuo_full_refresh.sql"))
 }
 

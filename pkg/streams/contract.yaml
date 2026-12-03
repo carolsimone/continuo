@@ -777,7 +777,23 @@ vocabularies:
       - value: seed_full_refresh_kept_table
         const: SeedFullRefreshKeptTable
         class: invalid
-        description: the task overrides the seed's full refresh setting, so dbt had to drop and create the seed's table, and dbt's run results show it kept the table and only inserted the rows.
+        description: the task overrides the seed's full refresh setting, so dbt had to create the seed's table again (on Postgres by dropping it, on Trino by replacing it), and dbt's run results show it kept the table and only inserted the rows.
+      - value: seed_load_macro_conflict
+        const: SeedLoadMacroConflict
+        class: invalid
+        description: the task loads a seed on Trino and the project already defines a seed materialization for the trino adapter, or a macro continuo-dbt's seed load macro defines, so continuo-dbt cannot add the macro, which loads the seed without dropping its table; it stopped before dbt ran.
+      - value: seed_table_replace_unsupported
+        const: SeedTableReplaceUnsupported
+        class: invalid
+        description: the task loads a seed on Trino and the catalog's connector cannot replace a table (CREATE OR REPLACE TABLE), which the seed load macro needs to load the seed without dropping its table; the load failed before it changed the table, and nothing falls back to dropping it.
+      - value: seed_load_macro_unused
+        const: SeedLoadMacroUnused
+        class: invalid
+        description: the task loads a seed on Trino and dbt's run results show a seed loaded without continuo-dbt's seed load macro (the seed command ran dbt on another copy of the project), so dbt-trino's own load ran, which drops the table and creates it again; or dbt left no run results it could read.
+      - value: seed_load_refused
+        const: SeedLoadRefused
+        class: invalid
+        description: continuo-dbt stopped a seed's load (on Trino, or an operator's full refresh that overrides +full_refresh false) before it changed the seed's table, on a condition no retry clears - an image whose working directory holds the workdir (a working directory of /), whose DBT_PROJECT_DIR names no directory or one outside its working directory, a project whose dbt_project.yml cannot be read or whose macro-paths leave the working directory or hold a Jinja template, or one of the seed load macro's own refusals (a table whose columns information_schema does not list, a staging table it did not create, a change of the columns of a +full_refresh false seed, a value longer than its varchar(n) or char(n) column).
       - value: unowned_dependents
         const: UnownedDependents
         class: invalid

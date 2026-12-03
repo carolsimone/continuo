@@ -161,6 +161,11 @@ spec:
             # default runs.taskTimeoutHours.
             - name: TASK_TIMEOUT_SECONDS
               value: "86400"
+            # The chart's validation.engine: on trino every seed task's pod
+            # gets the seed load macro, which loads the seed without dropping
+            # its table.
+            - name: WAREHOUSE_ENGINE
+              value: "postgres"
             - name: LOG_TAIL_LINES
               value: "50"
             - name: ERROR_MESSAGE_MAX_LENGTH

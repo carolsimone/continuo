@@ -37,12 +37,6 @@ _Avoid_: missing attempt, ghost attempt
 execution-controller's record that a run was cancelled. While it stands, nothing of that run starts, and any Job of it found later is removed.
 _Avoid_: tombstone, cancel flag, block list
 
-### Full refresh of a seed
-
-**Full refresh macro**:
-The dbt macro continuo-dbt adds, for one task, to a copy of a seed's project, so that dbt drops the seed's table when the task overrides the seed's full refresh setting.
-_Avoid_: overlay, patch, hook
-
 ### After a seed reload
 
 **View probe**:

@@ -324,3 +324,30 @@ func TestDispatchProblem_TheOverrideRunsTheRunOperation(t *testing.T) {
 		assert.Contains(t, message, "which is not run", op)
 	}
 }
+
+// On an install that gives seed tasks the seed load macro (a Trino warehouse),
+// every operation that loads a seed gets it: run, a full refresh and build.
+// A test loads nothing and no other node is a seed, so neither gets it, and
+// no task gets it on an install that gives none.
+func TestMarkSeedLoadMacro_MarksEveryTaskThatLoadsASeed(t *testing.T) {
+	for _, op := range []string{"", "run", string(pkgmodel.OperationFullRefresh), string(pkgmodel.OperationBuild)} {
+		cmd := seedDispatch()
+		cmd.Operation = op
+		assert.True(t, MarkSeedLoadMacro(cmd, true).SeedLoadMacro, "%q", op)
+		assert.False(t, MarkSeedLoadMacro(cmd, false).SeedLoadMacro, "%q on an install without the macro", op)
+	}
+
+	test := seedDispatch()
+	test.Operation = string(pkgmodel.OperationTest)
+	assert.False(t, MarkSeedLoadMacro(test, true).SeedLoadMacro, "a test loads nothing")
+
+	for _, nodeType := range []pkgmodel.NodeType{pkgmodel.NodeTypeDbtModel, pkgmodel.NodeTypeDbtSnapshot, pkgmodel.NodeTypePythonNode} {
+		cmd := validDispatch()
+		cmd.NodeType = string(nodeType)
+		assert.False(t, MarkSeedLoadMacro(cmd, true).SeedLoadMacro, nodeType)
+	}
+
+	marked := seedDispatch()
+	marked.SeedLoadMacro = true
+	assert.False(t, MarkSeedLoadMacro(marked, false).SeedLoadMacro, "the install decides, not what the command held")
+}

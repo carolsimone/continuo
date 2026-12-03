@@ -253,3 +253,77 @@ func TestJobObservation_AnInitContainerNeverNamesAFullRefreshReason(t *testing.T
 		failedInit("compile", 3, "Error", "seed_full_refresh_kept_table: not from continuo-dbt")}}
 	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(obs.Facts(*at(60))).Reason)
 }
+
+// continuo-dbt names why its seed load macro could not load a seed on Trino on
+// its termination message: the attempt fails with that reason, which
+// run-controller never retries.
+func TestJobObservation_FactsReadTheReasonOfASeedLoadFromTheTerminationMessage(t *testing.T) {
+	for msg, want := range map[string]pkgmodel.FailureReason{
+		"seed_load_macro_conflict: the project already defines a seed materialization for the trino adapter (macros/seed.sql)": pkgmodel.FailureReasonSeedLoadMacroConflict,
+		"seed_table_replace_unsupported: the catalog of analytics.fx cannot replace a table":                                   pkgmodel.FailureReasonSeedTableReplaceUnsupported,
+		"seed_load_macro_unused: dbt loaded analytics.fx without continuo's seed load macro":                                   pkgmodel.FailureReasonSeedLoadMacroUnused,
+		"seed_load_refused: the macro-paths of dbt_project.yml is a Jinja template":                                            pkgmodel.FailureReasonSeedLoadRefused,
+	} {
+		pod := finished(model.PodFailed, 3, "Error")
+		pod.Main.TerminatedMessage = msg
+
+		f := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+		assert.Equal(t, want, model.Classify(f).Reason, msg)
+		assert.Equal(t, pkgmodel.FailureClassInvalid, want.Class(), msg)
+	}
+}
+
+// Only an attempt marked for the seed load macro runs continuo-dbt with the
+// seed load, so only its deployment takes a seed load reason from a
+// termination message; any other container that writes one fails as a plain
+// exit code, which run-controller retries.
+func TestDeployment_TakesASeedLoadReasonOnlyWhenItsDispatchIsMarkedForTheSeedLoadMacro(t *testing.T) {
+	pod := finished(model.PodFailed, 3, "Error")
+	pod.Main.TerminatedMessage = "seed_table_replace_unsupported: the catalog of analytics.fx cannot replace a table"
+	facts := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+	marked := command.DeployTask{TaskID: "t", NodeType: "dbt-seed", SeedLoadMacro: true}
+	d := model.NewDeployment(marked, nil, *at(0))
+	d.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonSeedTableReplaceUnsupported, model.Classify(d.Facts()).Reason)
+
+	for _, cmd := range []command.DeployTask{
+		{TaskID: "t", NodeType: "dbt-seed"},
+		{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true},
+		{TaskID: "t", NodeType: "python-node"},
+	} {
+		d := model.NewDeployment(cmd, nil, *at(0))
+		d.Observe(facts)
+		assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason, cmd)
+	}
+
+	pod.Main.TerminatedMessage = "seed_full_refresh_kept_table: dbt kept the table of analytics.fx"
+	facts = model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+	d = model.NewDeployment(marked, nil, *at(0))
+	d.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason,
+		"a full refresh reason needs the override, not the seed load macro")
+}
+
+// continuo-dbt names seed_load_refused when a check before dbt finds that dbt
+// would not load the copy holding continuo's macros, for an operator's full
+// refresh as for a seed load on Trino, so a deployment of either keeps it; the
+// other seed load reasons belong to the seed load macro alone.
+func TestDeployment_TakesSeedLoadRefusedForEitherMacro(t *testing.T) {
+	pod := finished(model.PodFailed, 3, "Error")
+	pod.Main.TerminatedMessage = "seed_load_refused: DBT_PROJECT_DIR (/elsewhere) names a project outside the image's working directory"
+	facts := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+	for _, cmd := range []command.DeployTask{
+		{TaskID: "t", NodeType: "dbt-seed", SeedLoadMacro: true},
+		{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true},
+	} {
+		d := model.NewDeployment(cmd, nil, *at(0))
+		d.Observe(facts)
+		assert.Equal(t, pkgmodel.FailureReasonSeedLoadRefused, model.Classify(d.Facts()).Reason, cmd)
+	}
+	d := model.NewDeployment(command.DeployTask{TaskID: "t", NodeType: "dbt-seed"}, nil, *at(0))
+	d.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason)
+}

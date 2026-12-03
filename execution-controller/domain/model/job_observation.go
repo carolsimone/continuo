@@ -189,13 +189,14 @@ func (o JobObservation) Facts(now time.Time) AttemptFacts {
 // when the main container never ran, the end of the first init container that
 // failed (the compile Job's team containers are init containers), each read by
 // terminationFacts. A main container that failed naming one of
-// fullRefreshReasons on its termination message decides the attempt's reason.
+// fullRefreshReasons, seedLoadMacroReasons or loadRefusedReasons on its
+// termination message decides the attempt's reason.
 func podFacts(p PodObservation) AttemptFacts {
 	f := AttemptFacts{StartedAt: p.Main.StartedAt, PodReason: p.Reason}
 	if p.Main.Terminated {
 		terminationFacts(&f, p.Main)
-		// Only the main container runs the steps that name a full refresh reason.
-		if r, ok := fullRefreshReason(p.Main.TerminatedMessage); ok && p.Main.ExitCode != 0 {
+		// Only the main container runs the steps that name these reasons.
+		if r, ok := namedReason(p.Main.TerminatedMessage, fullRefreshReasons, seedLoadMacroReasons, loadRefusedReasons); ok && p.Main.ExitCode != 0 {
 			f.Reason, f.Message = r, p.Main.TerminatedMessage
 		}
 	}

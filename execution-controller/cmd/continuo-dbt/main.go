@@ -124,6 +124,7 @@ func run(argv []string) int {
 		return usageExit
 	}
 	status, err := runSteps(opts, relay)
+	err = asSeedLoadRefusal(err, opts.seedLoad != "" || opts.fullRefresh != "")
 	var refused refusal
 	switch {
 	case errors.As(err, &refused):
@@ -148,6 +149,9 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("cannot read the working directory: %w", err)
 	}
+	if err := checkWorkdir(cwd, opts.workdir); err != nil {
+		return 0, err
+	}
 	projectCopy, err := copyProject(cwd, opts.workdir)
 	if err != nil {
 		return 0, err
@@ -165,24 +169,40 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 	// PWD names the copy, as a shell's cd would set it, for a command that
 	// finds its project through PWD.
 	env := withEnv(os.Environ(), "PWD", projectCopy)
-	project, relation := projectCopy, ""
-	if opts.fullRefresh != "" {
-		dir := opts.projectDir
-		if dir == "" {
-			dir = "."
+	project, relation, seedLoad := projectCopy, strings.ToLower(opts.fullRefresh), opts.seedLoad != ""
+	if relation != "" || seedLoad {
+		// dbt loads the project --project-dir names, else the one the image's
+		// DBT_PROJECT_DIR names, which then points at its place in the copy.
+		declared := ""
+		if opts.projectDir == "" {
+			declared = os.Getenv("DBT_PROJECT_DIR")
 		}
-		var ok bool
-		if project, ok = pathWithin(projectCopy, dir); !ok {
-			return 0, fmt.Errorf("the project directory %s is outside the image's working directory", opts.projectDir)
-		}
-		relation = strings.ToLower(opts.fullRefresh)
-		if err := addFullRefreshMacro(project); err != nil {
+		if project, err = projectDBTLoads(cwd, projectCopy, opts.projectDir, declared); err != nil {
 			return 0, err
 		}
-		env = withEnv(withEnv(env, "CONTINUO_FULL_REFRESH_RELATION", relation), "DBT_WRITE_JSON", "true")
+		if declared != "" {
+			env = withEnv(env, "DBT_PROJECT_DIR", project)
+		}
+		if err := addMacros(project, projectCopy, relation != "", seedLoad); err != nil {
+			return 0, err
+		}
+		env = withEnv(env, "DBT_WRITE_JSON", "true")
+	}
+	if relation != "" {
+		env = withEnv(env, "CONTINUO_FULL_REFRESH_RELATION", relation)
 	}
 	if status := relay.run(opts.command, projectCopy, env); status != 0 {
+		if seedLoad {
+			if err := explainFailedSeedLoad(project); err != nil {
+				return 0, err
+			}
+		}
 		return status, nil
+	}
+	if seedLoad {
+		if err := checkSeedLoadMacroUsed(project); err != nil {
+			return 0, err
+		}
 	}
 	if relation != "" {
 		if err := checkTableCreated(project, relation); err != nil {
