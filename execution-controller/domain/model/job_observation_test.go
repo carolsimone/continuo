@@ -323,7 +323,7 @@ func TestDeployment_TakesAnOutdatedBaseImageOnlyWhenItsContainerRunsContinuoDbt(
 // created (CreateContainerError), before it ever terminates: when the message
 // names continuo-dbt the start error is dbt_base_image_outdated, which only an
 // attempt whose team container runs continuo-dbt keeps when it ends the
-// attempt; any other attempt ends create_container, as before.
+// attempt; any other attempt ends create_container.
 func TestJobObservation_ACreateContainerErrorNamingContinuoDbtIsAnOutdatedBaseImage(t *testing.T) {
 	msg := "executable file `continuo-dbt` not found in $PATH: No such file or directory"
 	obs := model.JobObservation{JobPresent: true, Pods: []model.PodObservation{{Name: "p", Phase: model.PodPending,
@@ -347,4 +347,37 @@ func TestJobObservation_ACreateContainerErrorNamingContinuoDbtIsAnOutdatedBaseIm
 	out, ok := override.Facts().OutdatedBaseImageMessage()
 	assert.True(t, ok)
 	assert.Contains(t, out, "rebuild the image on continuo-dbt-base v0.26.0 or later")
+}
+
+// Only the main container's command can be continuo-dbt, and only a message
+// that names it as the executable the runtime looked for counts: an init
+// container's CreateContainerError, or a runtime message that names a pod or a
+// path that merely contains the word (a seed named continuo_dbt_rates gives a
+// Job named continuo-dbt-rates-…), is the ordinary start error.
+func TestJobObservation_OnlyTheMainContainersMissingContinuoDbtIsAnOutdatedBaseImage(t *testing.T) {
+	quoted := "executable file `continuo-dbt` not found in $PATH: No such file or directory"
+	initPod := model.PodObservation{Name: "p", Phase: model.PodPending,
+		Main:  model.ContainerObservation{Name: "dbt-job", WaitingReason: "PodInitializing"},
+		Inits: []model.ContainerObservation{{Name: "overlay", WaitingReason: "CreateContainerError", WaitingMessage: quoted}}}
+	reason, _, ok := model.JobObservation{JobPresent: true, Pods: []model.PodObservation{initPod}}.StartError()
+	assert.True(t, ok)
+	assert.Equal(t, pkgmodel.FailureReasonCreateContainer, reason, "an init container never runs continuo-dbt")
+
+	reserved := `the container name "k8s_dbt-job_continuo-dbt-rates-7f9_default_0" is already in use`
+	mainPod := model.PodObservation{Name: "p", Phase: model.PodPending,
+		Main: model.ContainerObservation{Name: "dbt-job", WaitingReason: "CreateContainerError", WaitingMessage: reserved}}
+	reason, _, ok = model.JobObservation{JobPresent: true, Pods: []model.PodObservation{mainPod}}.StartError()
+	assert.True(t, ok)
+	assert.Equal(t, pkgmodel.FailureReasonCreateContainer, reason, "a name that contains the word is not the executable")
+
+	path := finished(model.PodFailed, 128, "StartError")
+	path.Main.TerminatedMessage = "error during container init: chdir to cwd (\"/app/continuo-dbt-demo\"): no such file or directory"
+	f := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{path}}.Facts(*at(60))
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(f).Reason, "a path that contains the word is not the executable")
+
+	missingInterpreter := finished(model.PodFailed, 128, "StartError")
+	missingInterpreter.Main.TerminatedMessage = "error during container init: exec /usr/local/bin/continuo-dbt: no such file or directory"
+	f = model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{missingInterpreter}}.Facts(*at(60))
+	assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, model.Classify(f).Reason,
+		"continuo-dbt found but not runnable (no /usr/bin/env) is the program the runtime could not start")
 }

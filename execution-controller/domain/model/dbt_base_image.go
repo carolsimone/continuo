@@ -34,12 +34,22 @@ var commandNotStartedReasons = map[string]bool{"StartError": true, "ContainerCan
 // runs continuo-dbt counts (Deployment.Observe).
 func outdatedBaseImage(c ContainerObservation) (message string, ok bool) {
 	switch {
-	case commandNotStartedReasons[c.TerminatedReason] && strings.Contains(c.TerminatedMessage, DbtProgram):
+	case commandNotStartedReasons[c.TerminatedReason] && namesDbtProgram(c.TerminatedMessage):
 		return joinReason(c.TerminatedReason, c.TerminatedMessage), true
 	case strings.HasPrefix(c.TerminatedMessage, outdatedPrefix):
 		return c.TerminatedMessage, true
 	}
 	return "", false
+}
+
+// namesDbtProgram reports whether a container runtime's message names
+// continuo-dbt as the executable it could not start: quoted, as runc and CRI-O
+// write it (exec: "continuo-dbt": …, executable file `continuo-dbt` …), or as
+// the path it found but could not run (exec /usr/local/bin/continuo-dbt: …). A
+// pod, Job or path whose name merely contains the word is not it.
+func namesDbtProgram(message string) bool {
+	return strings.Contains(message, `"`+DbtProgram+`"`) || strings.Contains(message, "`"+DbtProgram+"`") ||
+		strings.Contains(message, "/"+DbtProgram+":")
 }
 
 // outdatedPrefix starts the termination message an older continuo-dbt writes.

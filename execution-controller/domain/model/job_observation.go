@@ -157,16 +157,17 @@ const createContainerError = "CreateContainerError"
 
 // StartError returns the failure reason of a container, init or main, waiting
 // on a start condition that never resolves by itself, with Kubernetes'
-// message; ok is false when there is none. A container the runtime could not
-// create because the image has no continuo-dbt (CRI-O's CreateContainerError
-// naming the program) is dbt_base_image_outdated, which
-// Deployment.BeginTermination keeps only for a container that runs it.
+// message; ok is false when there is none. A main container the runtime could
+// not create because the image has no continuo-dbt (CRI-O's
+// CreateContainerError naming the program as its executable) is
+// dbt_base_image_outdated, which Deployment.BeginTermination keeps only for an
+// attempt whose team container runs continuo-dbt.
 func (o JobObservation) StartError() (reason pkgmodel.FailureReason, message string, ok bool) {
 	for _, p := range o.Pods {
+		if c := p.Main; c.WaitingReason == createContainerError && namesDbtProgram(c.WaitingMessage) {
+			return pkgmodel.FailureReasonDbtBaseImageOutdated, joinReason(c.WaitingReason, c.WaitingMessage), true
+		}
 		for _, c := range append(append([]ContainerObservation{}, p.Inits...), p.Main) {
-			if c.WaitingReason == createContainerError && strings.Contains(c.WaitingMessage, DbtProgram) {
-				return pkgmodel.FailureReasonDbtBaseImageOutdated, joinReason(c.WaitingReason, c.WaitingMessage), true
-			}
 			if r, found := startErrors[c.WaitingReason]; found {
 				return r, joinReason(c.WaitingReason, c.WaitingMessage), true
 			}
