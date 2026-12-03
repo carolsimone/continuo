@@ -2,6 +2,7 @@ package model_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -372,4 +373,19 @@ func TestDeployment_TakesSeedLoadRefusedForEitherMacro(t *testing.T) {
 	d := model.NewDeployment(command.DeployTask{TaskID: "t", NodeType: "dbt-seed"}, nil, *at(0))
 	d.Observe(facts)
 	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason)
+}
+
+// An attempt that started no container within the start timeout says why: its
+// pod started no container, or Kubernetes created no pod for its Job at all,
+// which happens when something refuses the pod before it exists (a missing Job
+// ServiceAccount, a ResourceQuota, an admission policy).
+func TestJobObservation_StartTimeoutMessage(t *testing.T) {
+	pending := model.JobObservation{JobPresent: true, Pods: []model.PodObservation{{Name: "p", Phase: model.PodPending}}}
+	assert.Equal(t, "no container of the pod had started 15m0s after the Job was created",
+		pending.StartTimeoutMessage(15*time.Minute))
+
+	noPod := model.JobObservation{JobPresent: true}
+	assert.Equal(t, "Kubernetes created no pod for the Job 15m0s after the Job was created: "+
+		"a missing Job ServiceAccount, a ResourceQuota or an admission policy can refuse its pods",
+		noPod.StartTimeoutMessage(15*time.Minute))
 }

@@ -153,7 +153,7 @@ the second time with dbt's whole debug log in one file (`DBT_LOG_PATH`,
 container reads. So your image's dbt must be dbt-core 1.5.5 or later, which reads
 those variables, and the `compile` and `parse` commands must let dbt write where
 they say: execution-controller refuses to boot on a dbt-commands file whose
-`compile` command names `--target-path`, or whose `parse` command names
+`compile` command names `--target-path` or `--log-path`, or whose `parse` command names
 `--target-path`, `--partial-parse-file-path`, `--log-path`, `--log-level-file`
 or `--log-file-max-bytes`. `compile.manifest_path` names your project's own
 target directory, where a run pod finds the parse cache.

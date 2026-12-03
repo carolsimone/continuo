@@ -153,6 +153,17 @@ if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set executio
   echo "FAIL: an execution.jobServiceAccount.name that is not a Kubernetes name must fail the render"; exit 1
 fi
 grep -qF 'jobServiceAccount' "${tmp}/job-sa.err" || { echo "FAIL: unexpected error:"; cat "${tmp}/job-sa.err"; exit 1; }
+# The chart creates the Job ServiceAccount itself, so its name may be neither
+# the namespace's default ServiceAccount nor an enabled component's, whose
+# RoleBinding Job pods would share.
+for taken in default execution-controller; do
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "execution.jobServiceAccount.name=${taken}" \
+       > /dev/null 2> "${tmp}/job-sa-taken.err"; then
+    echo "FAIL: execution.jobServiceAccount.name=${taken} must fail the render"; exit 1
+  fi
+  grep -qF "execution.jobServiceAccount.name=\"${taken}\"" "${tmp}/job-sa-taken.err" \
+    || { echo "FAIL: unexpected error:"; cat "${tmp}/job-sa-taken.err"; exit 1; }
+done
 
 # Recreate leaves run-controller's Service with no endpoint until the new pod is
 # Ready, and every read of a run fails meanwhile, so that pod must turn Ready as

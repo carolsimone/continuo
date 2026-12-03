@@ -194,6 +194,18 @@ func (o JobObservation) StartError() (reason pkgmodel.FailureReason, message str
 	return "", "", false
 }
 
+// StartTimeoutMessage says why an attempt that started no container within
+// timeout of its Job's creation ended: its pod started no container, or
+// Kubernetes created no pod for its Job at all, which happens when something
+// refuses the pod before it exists.
+func (o JobObservation) StartTimeoutMessage(timeout time.Duration) string {
+	if len(o.Pods) == 0 {
+		return fmt.Sprintf("Kubernetes created no pod for the Job %s after the Job was created: "+
+			"a missing Job ServiceAccount, a ResourceQuota or an admission policy can refuse its pods", timeout)
+	}
+	return fmt.Sprintf("no container of the pod had started %s after the Job was created", timeout)
+}
+
 // imageUserMessage returns what is wrong with the image of c, and how to fix
 // it, when the kubelet refused c because its image names its user by name or
 // runs as root; isUser is false for any other refusal.

@@ -2199,14 +2199,27 @@ volumeMounts:
      pull secrets it carries (execution.jobServiceAccount.imagePullSecrets when
      set, else the top-level imagePullSecrets). The name defaults to
      continuo-job, so an upgrade whose stored values predate the key
-     (--reuse-values) still names the account the chart creates. */}}
+     (--reuse-values) still names the account the chart creates. The name may
+     be neither the namespace's default ServiceAccount nor an enabled
+     component's: the chart creates the Job ServiceAccount itself, so either
+     would be a second ServiceAccount of one name, and a component's would
+     share that component's RoleBinding. */}}
 {{- define "continuo.execution.jobServiceAccount" -}}
 {{- $cfg := dig "jobServiceAccount" dict (.Values.execution | default dict) | default dict -}}
+{{- $name := $cfg.name | default "continuo-job" -}}
+{{- if eq $name "default" -}}
+{{- fail "execution.jobServiceAccount.name=\"default\" names the namespace's default ServiceAccount, which the chart cannot create: choose a name of its own (unset is continuo-job)" -}}
+{{- end -}}
+{{- range $svc := .Values.components -}}
+{{- if and $svc.enabled (eq $svc.name $name) -}}
+{{- fail (printf "execution.jobServiceAccount.name=%q is the ServiceAccount of the %s component: Job pods would share its RoleBinding and the chart would render two ServiceAccounts of one name. Choose a name no component uses (unset is continuo-job)" $name $svc.name) -}}
+{{- end -}}
+{{- end -}}
 {{- $pullSecrets := .Values.imagePullSecrets | default list -}}
 {{- if hasKey $cfg "imagePullSecrets" -}}
 {{- $pullSecrets = $cfg.imagePullSecrets | default list -}}
 {{- end -}}
-{{- dict "name" ($cfg.name | default "continuo-job") "annotations" ($cfg.annotations | default dict) "imagePullSecrets" $pullSecrets | toJson -}}
+{{- dict "name" $name "annotations" ($cfg.annotations | default dict) "imagePullSecrets" $pullSecrets | toJson -}}
 {{- end -}}
 
 {{- /* Dex's full config. Takes the client secret as a parameter so the
