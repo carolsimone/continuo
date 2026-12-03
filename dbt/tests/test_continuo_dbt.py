@@ -274,9 +274,12 @@ def test_run_results_it_cannot_read_are_refused_as_a_kept_table(box, run_results
 
 
 def test_a_dbt_project_yml_it_cannot_read_stops_before_dbt(box):
+    # PyYAML tells invalid YAML; the program's own reader, used without it, only
+    # looks for macro-paths. The test's interpreter, which has PyYAML, runs it.
+    pytest.importorskip("yaml")
     write(box["project"], {"dbt_project.yml": "name: [finance\n"})
 
-    code, msg, out = full_refresh(box, fake_dbt_loading("CREATE"))
+    code, msg, out = full_refresh(box, fake_dbt_loading("CREATE"), python=[sys.executable])
 
     assert code == 1, out
     assert "dbt_project.yml" in out and "cannot be read" in out

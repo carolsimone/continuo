@@ -318,3 +318,33 @@ func TestDeployment_TakesAnOutdatedBaseImageOnlyWhenItsContainerRunsContinuoDbt(
 		assert.False(t, ok)
 	}
 }
+
+// On CRI-O a command the image does not hold fails when the main container is
+// created (CreateContainerError), before it ever terminates: when the message
+// names continuo-dbt the start error is dbt_base_image_outdated, which only an
+// attempt whose team container runs continuo-dbt keeps when it ends the
+// attempt; any other attempt ends create_container, as before.
+func TestJobObservation_ACreateContainerErrorNamingContinuoDbtIsAnOutdatedBaseImage(t *testing.T) {
+	msg := "executable file `continuo-dbt` not found in $PATH: No such file or directory"
+	obs := model.JobObservation{JobPresent: true, Pods: []model.PodObservation{{Name: "p", Phase: model.PodPending,
+		Main: model.ContainerObservation{Name: "dbt-job", WaitingReason: "CreateContainerError", WaitingMessage: msg}}}}
+
+	reason, got, ok := obs.StartError()
+	assert.True(t, ok)
+	assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, reason)
+	assert.Equal(t, "CreateContainerError: "+msg, got)
+
+	override := model.NewDeployment(command.DeployTask{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true}, nil, *at(0))
+	plain := model.NewDeployment(command.DeployTask{TaskID: "t", NodeType: "dbt-seed"}, nil, *at(0))
+	for d, want := range map[*model.Deployment]pkgmodel.FailureReason{
+		override: pkgmodel.FailureReasonDbtBaseImageOutdated, plain: pkgmodel.FailureReasonCreateContainer} {
+		assert.NoError(t, d.Reserve())
+		assert.NoError(t, d.MarkStarted(*at(1)))
+		assert.NoError(t, d.BeginTermination(reason, got))
+		assert.Equal(t, want, model.Classify(d.Facts()).Reason)
+		assert.Equal(t, "CreateContainerError: "+msg, d.Facts().Message)
+	}
+	out, ok := override.Facts().OutdatedBaseImageMessage()
+	assert.True(t, ok)
+	assert.Contains(t, out, "rebuild the image on continuo-dbt-base v0.26.0 or later")
+}

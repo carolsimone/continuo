@@ -470,9 +470,15 @@ func (d *Deployment) RecordProbes(probes []seedreload.Probe) bool {
 // (a start error or the start timeout) and moves the starting or running
 // deployment to terminating, where it keeps its Job capacity until the attempt's pods
 // are gone. A terminating deployment stays as it is: the first reason stands.
+// dbt_base_image_outdated, a container the runtime could not create because
+// the image has no continuo-dbt, holds only for an attempt whose team container
+// runs it (runsDbtProgram); any other attempt ends create_container.
 func (d *Deployment) BeginTermination(reason pkgmodel.FailureReason, message string) error {
 	if d.status == StatusTerminating {
 		return nil
+	}
+	if reason == pkgmodel.FailureReasonDbtBaseImageOutdated && !d.runsDbtProgram() {
+		reason = pkgmodel.FailureReasonCreateContainer
 	}
 	if d.status != StatusStarting && d.status != StatusRunning {
 		return fmt.Errorf("deployment %s has no Job to end in status %q", d.id, d.status)

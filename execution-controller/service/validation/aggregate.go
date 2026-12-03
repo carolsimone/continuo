@@ -268,7 +268,7 @@ func emitAggregateIfComplete(
 // records on the release check in place of its own summary, gives each such
 // message once, after the seeds it concerns, then names the seeds that failed
 // another way. It is empty when no seed failed so. Seeds are named in sorted
-// order, whatever order results come in.
+// order, whatever order results come in, at most maxNamedSeeds at a time.
 func outdatedBaseImageDetail(results []*model.Deployment) string {
 	seedsByMessage := map[string][]string{}
 	var others []string
@@ -285,15 +285,32 @@ func outdatedBaseImageDetail(results []*model.Deployment) string {
 	}
 	parts := make([]string, 0, len(seedsByMessage)+1)
 	for msg, seeds := range seedsByMessage {
-		slices.Sort(seeds)
-		parts = append(parts, strings.Join(seeds, ", ")+": "+msg)
+		parts = append(parts, nameSeeds(seeds)+": "+msg)
 	}
 	slices.Sort(parts)
-	if len(others) > 0 {
-		slices.Sort(others)
-		parts = append(parts, strings.Join(others, ", ")+": failed another way, see its log")
+	switch len(others) {
+	case 0:
+	case 1:
+		parts = append(parts, nameSeeds(others)+": failed another way, see its log")
+	default:
+		parts = append(parts, nameSeeds(others)+": failed another way, see their logs")
 	}
 	return strings.Join(parts, "; ")
+}
+
+// maxNamedSeeds is how many seeds an error detail names before it counts the
+// rest, as release-controller's own summary of a failed seed build does.
+const maxNamedSeeds = 5
+
+// nameSeeds names seeds in sorted order, the first maxNamedSeeds of them and
+// then how many more there are ("a, b, c, d, e and 2 more").
+func nameSeeds(seeds []string) string {
+	slices.Sort(seeds)
+	named := strings.Join(seeds[:min(maxNamedSeeds, len(seeds))], ", ")
+	if rest := len(seeds) - maxNamedSeeds; rest > 0 {
+		named += fmt.Sprintf(" and %d more", rest)
+	}
+	return named
 }
 
 // aggregatePayload builds the leg-specific completion payload. The validation
