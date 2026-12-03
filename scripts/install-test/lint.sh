@@ -913,7 +913,7 @@ echo "${builtin_files} built-in remediation files render as install files"
 # the chart, the file's text becomes a named template (`probe.notes`) that a
 # ConfigMap includes, and `helm template --is-upgrade` or without it sets
 # .Release.IsUpgrade to true or false for it.
-echo "--- NOTES.txt: the schedules, projectRepos, validation re-pin, catalog backup, contracts S3, catalog Postgres, ServiceAccount, python kind, remediation streams and remediation engine notes print on upgrade and not on install"
+echo "--- NOTES.txt: the schedules, projectRepos, validation re-pin, older validation image, catalog backup, contracts S3, catalog Postgres, ServiceAccount, python kind, remediation streams and remediation engine notes print on upgrade and not on install"
 schedules_note='Schedules are no longer read from the chart: every cron stops until it is set again in the ui (Edit cron) or with `continuo schedule set-cron`.'
 notes_chart="${tmp}/notes-chart"
 cp -R "$CHART" "$notes_chart"
@@ -982,6 +982,33 @@ repin_note='A validation.imageTag below v0.15.0 fails the render'
   || { echo "FAIL: the upgrade notes do not say exactly once that a validation image below v0.15.0 must be re-pinned"; exit 1; }
 if grep -qF "$repin_note" "${tmp}/notes-install.txt"; then
   echo "FAIL: the install notes carry the validation re-pin note"; exit 1
+fi
+# A validation image older than v0.17.0 (a tag the chart still renders, kept by
+# --reuse-values or pinned on purpose) does not refuse a production schema: the
+# notes say so once, on install and on upgrade, and say nothing for the default
+# or a later tag, with or without a digest.
+guard_note='does not refuse a production schema'
+for old in v0.15.0 v0.16.2 v0.16.0@sha256:0000000000000000000000000000000000000000000000000000000000000000; do
+  for mode in --is-upgrade ""; do
+    helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" $mode --set "validation.imageTag=${old}" \
+      --show-only templates/probe.yaml > "${tmp}/notes-old-runner.txt" \
+      || { echo "FAIL: rendering NOTES.txt with validation.imageTag=${old} failed"; exit 1; }
+    [ "$(grep -cF "$guard_note" "${tmp}/notes-old-runner.txt")" = 1 ] \
+      || { echo "FAIL: the notes (${mode:-install}) do not say exactly once that validation.imageTag=${old} does not refuse a production schema"; exit 1; }
+    grep -qF 'validation.imageTag=v0.17.0' "${tmp}/notes-old-runner.txt" \
+      || { echo "FAIL: the notes for validation.imageTag=${old} do not say to set validation.imageTag=v0.17.0"; exit 1; }
+  done
+done
+for ok in v0.17.0 v0.17.0@sha256:0000000000000000000000000000000000000000000000000000000000000000 v0.18.1 v1.0.0; do
+  helm template continuo "$notes_chart" --kube-version "$KUBE_VERSION" --is-upgrade --set "validation.imageTag=${ok}" \
+    --show-only templates/probe.yaml > "${tmp}/notes-new-runner.txt" \
+    || { echo "FAIL: rendering NOTES.txt with validation.imageTag=${ok} failed"; exit 1; }
+  if grep -qF "$guard_note" "${tmp}/notes-new-runner.txt"; then
+    echo "FAIL: the notes warn about validation.imageTag=${ok}, which refuses a production schema"; exit 1
+  fi
+done
+if grep -qF "$guard_note" "${tmp}/notes-upgrade.txt"; then
+  echo "FAIL: the notes warn about the chart's default validation image"; exit 1
 fi
 # An upgrading operator with catalog's backup on is told once what S3 access
 # the backups need and how to turn them off; an installing one, and one who

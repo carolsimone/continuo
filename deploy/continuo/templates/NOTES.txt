@@ -152,6 +152,17 @@ Empty continuo's own objects in the bucket too: delete every object under tenant
 After the upgrade, release every project again as a bootstrap release. Release each Python project with kind "python" (docs/contracts.md): the kind a Python project was released with before is refused as an unknown kind.
 {{- end }}
 
+{{- if eq (include "continuo.validation.refusesProductionSchemas" .) "false" }}
+
+The validation image is {{ include "continuo.validation.image" . }},
+older than continuo-python-runtime v0.17.0, so it
+does not refuse a production schema: a schema or validation Job given any
+schema name creates, drops and builds in it. An upgrade with --reuse-values,
+or with a copy of an earlier chart's values file, keeps the earlier chart's
+default tag. Set validation.imageTag=v0.17.0, or upgrade with
+--reset-then-reuse-values.
+{{- end }}
+
 {{- if .Release.IsUpgrade }}
 
 Schedules are no longer read from the chart: every cron stops until it is set again in the ui (Edit cron) or with `continuo schedule set-cron`.

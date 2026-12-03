@@ -158,6 +158,19 @@ app.kubernetes.io/name: {{ .name }}
 {{- end -}}
 {{- end -}}
 
+{{/* continuo.validation.refusesProductionSchemas is "true" when the validation
+     image is continuo-python-runtime v0.17.0 or later, whose ops create, drop
+     and build only in a schema named _candidate_<letters, digits, underscores>,
+     and "false" for an older tag the chart still renders (v0.15.x, v0.16.x).
+     It reads the tag of the image continuo.validation.image renders, after its
+     last ":" once any "@sha256:<digest>" is cut, so a registry port is never
+     read as the tag. */}}
+{{- define "continuo.validation.refusesProductionSchemas" -}}
+{{- $ref := regexReplaceAll "@.*$" (include "continuo.validation.image" .) "" -}}
+{{- $tag := regexReplaceAll "^.*:" $ref "" -}}
+{{- if regexMatch "^v0\\.([0-9]|1[0-6])\\." $tag -}}false{{- else -}}true{{- end -}}
+{{- end -}}
+
 {{/* Name of the validation warehouse Secret execution-controller attaches via envFrom.
      - createWarehouseSecret=true: the bundled quickstart only. The chart creates
        the Secret (postgresql/warehouse-secret.yaml) for the warehouse login
