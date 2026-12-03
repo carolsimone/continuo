@@ -77,11 +77,13 @@ func TestCopyProject_KeepsTheSpecialModeBits(t *testing.T) {
 	require.NoError(t, layOverlay(overlay, projectCopy))
 
 	assert.Equal(t, os.ModeSticky, fullModeOf(t, filepath.Join(projectCopy, "shared"))&os.ModeSticky, "a copied directory")
-	if fullModeOf(t, filepath.Join(project, "bin", "run"))&os.ModeSetuid == 0 {
-		t.Skip("this file system drops the setuid bit of a file, so the copy of one cannot be checked here")
+	// A file system may drop a file's setuid bit (macOS does for a user's
+	// files), so each file is held to the special bits its source holds.
+	special := os.ModeSetuid | os.ModeSetgid | os.ModeSticky
+	for _, name := range []string{"run", "edited"} {
+		assert.Equal(t, fullModeOf(t, filepath.Join(project, "bin", name))&special,
+			fullModeOf(t, filepath.Join(projectCopy, "bin", name))&special, "bin/%s", name)
 	}
-	assert.Equal(t, os.ModeSetuid, fullModeOf(t, filepath.Join(projectCopy, "bin", "run"))&os.ModeSetuid, "a copied file")
-	assert.Equal(t, os.ModeSetuid, fullModeOf(t, filepath.Join(projectCopy, "bin", "edited"))&os.ModeSetuid, "a file the overlay replaced")
 }
 
 func fullModeOf(t *testing.T, p string) os.FileMode {
