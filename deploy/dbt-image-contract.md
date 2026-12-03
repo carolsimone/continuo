@@ -78,11 +78,13 @@ Your container's root filesystem is read-only. dbt writes into two scratch
 folders the pod gives it, named in variables that win over the paths your image
 or `dbt_project.yml` sets: its target (`DBT_TARGET_PATH`, the directory of your
 project's `partial_parse.msgpack`, where continuo puts the release's parse
-cache, or the copy's under `continuo-dbt`) and its log (`DBT_LOG_PATH`). A
-command in the dbt-commands file that names `--target-path`, `--log-path` or
-`--partial-parse-file-path` would send dbt elsewhere, so execution-controller
-refuses to start on one. Your project may write nothing else inside the image
-while it runs.
+cache, or the copy's under `continuo-dbt`) and its log (`DBT_LOG_PATH`). Your
+container also gets a `/tmp` of its own, an empty folder for temporary files.
+A command in the dbt-commands file that names `--target-path` or `--log-path`
+would send dbt's writes elsewhere, and one that names
+`--partial-parse-file-path` would make dbt read another parse cache than the
+release's, so execution-controller refuses to start on one. Your project may
+write nothing else inside the image while it runs.
 
 Some containers run `continuo-dbt`, continuo's own program, as their one plain
 command, never through a shell. It is a static program in continuo's own

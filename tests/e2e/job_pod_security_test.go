@@ -95,8 +95,8 @@ func kubectlJSON(ctx context.Context, out any, args ...string) error {
 //	StartSingleNodeRun(ftable_a) → its Job's pod runs dbt and succeeds
 //	→ the pod runs under the Job ServiceAccount with no token mounted and no
 //	  volume projecting one
-//	→ every container drops every capability, forbids privilege escalation,
-//	  carries the RuntimeDefault seccomp profile and runAsNonRoot, sets no
+//	→ every container drops every capability, sets allowPrivilegeEscalation
+//	  false, carries the RuntimeDefault seccomp profile and runAsNonRoot, sets no
 //	  working folder and has a read-only root filesystem
 //	→ the Job ServiceAccount mounts no token, and no RoleBinding or
 //	  ClusterRoleBinding names it.

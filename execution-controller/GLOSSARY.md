@@ -24,7 +24,7 @@ The settings a Job's container runs with beside Kubernetes' Restricted ones: `no
 _Avoid_: security level, hardening mode
 
 **Scratch folder**:
-An empty folder of a Job's pod, gone when the pod ends, where a container writes while its root filesystem stays read-only. A dbt container gets one for its target and one for its log.
+An empty folder of a Job's pod, gone when the pod ends, where a container writes while its root filesystem stays read-only. A dbt container gets one for its target and one for its log, and every team container with a read-only root filesystem one at `/tmp`.
 _Avoid_: temp folder, tmp volume
 
 **Start timeout**:

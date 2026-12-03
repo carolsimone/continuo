@@ -309,3 +309,44 @@ func TestNoJobContainerNamesAnEnvironmentVariableTwice(t *testing.T) {
 		}
 	}
 }
+
+// Every team-image container with a read-only root filesystem gets a /tmp of
+// its own, an emptyDir no other container mounts, so a library that writes a
+// temporary file (an adapter, Python's tempfile) works, and no container hands
+// another one a file through it.
+func TestEveryReadOnlyTeamContainerHasATmpOfItsOwn(t *testing.T) {
+	checked := 0
+	for kind, spec := range jobPodSpecKinds(t) {
+		emptyDirs := map[string]bool{}
+		for _, v := range spec.Volumes {
+			emptyDirs[v.Name] = v.EmptyDir != nil
+		}
+		mountedBy := map[string][]string{}
+		for _, c := range allContainers(spec) {
+			for _, m := range c.VolumeMounts {
+				mountedBy[m.Name] = append(mountedBy[m.Name], c.Name)
+			}
+		}
+		for _, c := range allContainers(spec) {
+			readOnly := c.SecurityContext.ReadOnlyRootFilesystem != nil && *c.SecurityContext.ReadOnlyRootFilesystem
+			if slices.Contains(continuoImages(), c.Image) || !readOnly {
+				continue
+			}
+			checked++
+			what := kind + ": container " + c.Name
+			var tmp []corev1.VolumeMount
+			for _, m := range c.VolumeMounts {
+				if m.MountPath == "/tmp" {
+					tmp = append(tmp, m)
+				}
+			}
+			if !assert.Len(t, tmp, 1, "%s mounts no /tmp", what) {
+				continue
+			}
+			assert.False(t, tmp[0].ReadOnly, what)
+			assert.True(t, emptyDirs[tmp[0].Name], "%s: /tmp is not an emptyDir", what)
+			assert.Equal(t, []string{c.Name}, mountedBy[tmp[0].Name], "%s shares its /tmp", what)
+		}
+	}
+	require.NotZero(t, checked)
+}

@@ -160,11 +160,15 @@ func validate(cfg *fileConfig) error {
 // podScratchReason is why a node command (run, seed, snapshot, test, build,
 // full_refresh, seed_full_refresh, seed_build) may not name where dbt writes:
 // its pod runs dbt on a read-only root filesystem, with a scratch folder for
-// its target and one for its log.
+// its target and one for its log; and parseCacheReason is why a node command
+// may not name where dbt reads its parse cache: the pod puts the release's
+// parse cache in dbt's target folder, which dbt reads only when no
+// --partial-parse-file-path names another file.
 const (
 	scratchFolderReason = "keeps dbt from writing into the compile Job's scratch folder (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
 	rehearsalLogReason  = "keeps dbt from writing the rehearsal's debug log where the compile Job reads it (continuo sets DBT_LOG_PATH, DBT_LOG_LEVEL_FILE and DBT_LOG_FILE_MAX_BYTES)"
 	podScratchReason    = "keeps dbt from writing only into the scratch folders of the Job's pod, whose root filesystem is read-only (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
+	parseCacheReason    = "keeps dbt from reading the parse cache continuo puts in its target folder (DBT_TARGET_PATH)"
 )
 
 // compileRefusedFlags are the options the compile argv may not name,
@@ -185,7 +189,7 @@ var (
 	}
 	nodeRefusedFlags = map[string]string{
 		"--target-path":             podScratchReason,
-		"--partial-parse-file-path": podScratchReason,
+		"--partial-parse-file-path": parseCacheReason,
 		"--log-path":                podScratchReason,
 	}
 )

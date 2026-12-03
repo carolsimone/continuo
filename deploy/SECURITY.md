@@ -26,8 +26,8 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   ["ALL"]`) and starts in the working folder its image names. continuo's own
   images run as uid 65532 with a read-only root filesystem; a team's image runs
   as the user it names, which must be a number other than 0, with a read-only
-  root filesystem for dbt (whose target and log go to scratch folders) and a
-  writable one for a Python node.
+  root filesystem for dbt (whose target, log and temporary files go to scratch
+  folders) and a writable one for a Python node.
 - **Default-deny NetworkPolicies** (`networkPolicy.enabled: true` by
   default) with allow rules derived from the real component graph. On
   policy-enforcing CNIs these are load-bearing — the CI install test

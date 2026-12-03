@@ -385,7 +385,7 @@ func TestJobObservation_StartTimeoutMessage(t *testing.T) {
 		pending.StartTimeoutMessage(15*time.Minute))
 
 	noPod := model.JobObservation{JobPresent: true}
-	assert.Equal(t, "Kubernetes created no pod for the Job 15m0s after the Job was created: "+
+	assert.Equal(t, "15m0s after the Job was created, Kubernetes had created no pod for it: "+
 		"a missing Job ServiceAccount, a ResourceQuota or an admission policy can refuse its pods",
 		noPod.StartTimeoutMessage(15*time.Minute))
 }

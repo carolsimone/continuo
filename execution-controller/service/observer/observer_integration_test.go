@@ -356,7 +356,7 @@ func TestProcess_TheStartTimeoutEndsAnAttemptThatNeverStarted(t *testing.T) {
 	require.NoError(t, h.o.Process(context.Background(), podless.JobName()))
 	got = h.reload(t, podless.JobName())
 	assert.Equal(t, pkgmodel.FailureReasonStartTimeout, got.Facts().Reason)
-	assert.Equal(t, "Kubernetes created no pod for the Job 15m0s after the Job was created: "+
+	assert.Equal(t, "15m0s after the Job was created, Kubernetes had created no pod for it: "+
 		"a missing Job ServiceAccount, a ResourceQuota or an admission policy can refuse its pods", got.Facts().Message)
 
 	compiling := h.started(t, 0, h.now.Add(-20*time.Minute))

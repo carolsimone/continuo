@@ -1034,7 +1034,8 @@ const (
 // container that runs continuo-dbt points DBT_TARGET_PATH at the target folder
 // of its copy of the project instead (withSeedMacros, the seed build of a
 // fix's release check), which the copy of the image's working directory holds,
-// the hydrated parse cache included.
+// the hydrated parse cache included. The container also gets a /tmp of its own
+// (withTmp), for a library that writes a temporary file.
 func withDbtScratch(spec *corev1.PodSpec, partialParsePath string) {
 	c := &spec.Containers[0]
 	targetDir := path.Dir(partialParsePath)
@@ -1044,6 +1045,21 @@ func withDbtScratch(spec *corev1.PodSpec, partialParsePath string) {
 		corev1.VolumeMount{Name: dbtLogsVolume, MountPath: dbtLogsDir})
 	setEnv(c, "DBT_TARGET_PATH", targetDir)
 	setEnv(c, "DBT_LOG_PATH", dbtLogsDir)
+	withTmp(spec, c)
+}
+
+// tmpDir is where a team-image container with a read-only root filesystem
+// finds a writable folder for temporary files, as programs expect of /tmp.
+const tmpDir = "/tmp"
+
+// withTmp gives c, a container of spec, a /tmp of its own: the tmp-<name>
+// emptyDir, which no other container mounts, so a library that writes a
+// temporary file works on a read-only root filesystem and no container hands
+// another one a file through it.
+func withTmp(spec *corev1.PodSpec, c *corev1.Container) {
+	name := "tmp-" + c.Name
+	spec.Volumes = append(spec.Volumes, emptyDirVolume(name))
+	c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: name, MountPath: tmpDir})
 }
 
 // emptyDirVolume returns the emptyDir volume named name.

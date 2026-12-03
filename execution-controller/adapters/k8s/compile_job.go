@@ -282,13 +282,15 @@ func (b *compilePodBuilder) sidecar(c corev1.Container) {
 	b.spec.InitContainers = append(b.spec.InitContainers, c)
 }
 
-// team adds c as an init container of the team image. When the pod is staged,
-// c runs its command through continuo-dbt in a workdir of its own, reading the
-// overlay from the shared volume (read-only, unless c already mounts it).
+// team adds c as an init container of the team image, with a /tmp of its own
+// (withTmp). When the pod is staged, c runs its command through continuo-dbt
+// in a workdir of its own, reading the overlay from the shared volume
+// (read-only, unless c already mounts it).
 func (b *compilePodBuilder) team(c corev1.Container) {
 	c.Image = b.teamImage
 	c.ImagePullPolicy = corev1.PullIfNotPresent
 	c.SecurityContext = baseProfile()
+	withTmp(&b.spec, &c)
 	b.teamContainers = append(b.teamContainers, c.Name)
 	if b.staged {
 		c.Command = overlayCommand(overlayWorkDir, c.Command)

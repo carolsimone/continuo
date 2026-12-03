@@ -355,7 +355,7 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{
 			name:    "seed_build names its own parse cache path",
 			yaml:    "default:\n  seed_build: [\"dbt\", \"seed\", \"--partial-parse-file-path\", \"/tmp/pp.msgpack\", \"--select\", \"{{ node }}\"]",
-			wantErr: "default.seed_build: names --partial-parse-file-path, which keeps dbt from writing only into the scratch folders of the Job's pod",
+			wantErr: "default.seed_build: names --partial-parse-file-path, which keeps dbt from reading the parse cache continuo puts in its target folder",
 		},
 		{
 			name: "a project's test names its own target path",

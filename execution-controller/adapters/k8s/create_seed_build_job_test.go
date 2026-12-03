@@ -159,13 +159,13 @@ func TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist(t *testing.T) {
 	for i, v := range spec.Volumes {
 		volNames[i] = v.Name
 	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, volNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "tmp-dbt-job", "continuo-bin"}, volNames)
 
 	mountNames := make([]string, len(spec.Containers[0].VolumeMounts))
 	for i, m := range spec.Containers[0].VolumeMounts {
 		mountNames[i] = m.Name
 	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, mountNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "tmp-dbt-job", "continuo-bin"}, mountNames)
 	assert.Equal(t, overlayCommand("/work", []string{"dbt", "seed", "--select", "fx"}), spec.Containers[0].Command)
 	assert.Equal(t, "/work/project/target", envOf(spec.Containers[0], "DBT_TARGET_PATH"),
 		"dbt writes its target into continuo-dbt's copy of the project, which holds the hydrated parse cache")
@@ -173,10 +173,10 @@ func TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist(t *testing.T) {
 
 // seedPodSpecWithoutOverlayJSON is the seed-build PodSpec of a release without
 // a fix's source overlay, verbatim: the Job ServiceAccount with no token, the
-// Restricted settings, and the dbt container's scratch folders for its target
-// and its log. A fix's overlay is additive, never a rewrite of this ordinary
+// Restricted settings, and the dbt container's scratch folders for its target,
+// its log and its temporary files. A fix's overlay is additive, never a rewrite of this ordinary
 // seed Job.
-const seedPodSpecWithoutOverlayJSON = `{"volumes":[{"name":"parse-cache","emptyDir":{}},{"name":"dbt-logs","emptyDir":{}}],"containers":[{"name":"dbt-job","image":"carolsimone/core:abc123","command":["dbt","seed","--select","fx"],"envFrom":[{"secretRef":{"name":"wh-secret"}}],"env":[{"name":"RELEASE_ID","value":"rel-1"},{"name":"NODE_ID","value":"seed.core.fx"},{"name":"PROJECT_NAME","value":"core"},{"name":"SCHEMA","value":"analytics"},{"name":"TABLE_NAME","value":"fx"},{"name":"JOB_NAME","value":"seedbuild-fx"},{"name":"DBT_TARGET_SCHEMA","value":"_candidate_rel_1"},{"name":"DBT_TARGET_PATH","value":"/project/target"},{"name":"DBT_LOG_PATH","value":"/dbt-logs"}],"resources":{},"volumeMounts":[{"name":"parse-cache","mountPath":"/project/target"},{"name":"dbt-logs","mountPath":"/dbt-logs"}],"imagePullPolicy":"IfNotPresent","securityContext":{"capabilities":{"drop":["ALL"]},"runAsNonRoot":true,"readOnlyRootFilesystem":true,"allowPrivilegeEscalation":false,"seccompProfile":{"type":"RuntimeDefault"}}}],"restartPolicy":"Never","serviceAccountName":"continuo-job","automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}}`
+const seedPodSpecWithoutOverlayJSON = `{"volumes":[{"name":"parse-cache","emptyDir":{}},{"name":"dbt-logs","emptyDir":{}},{"name":"tmp-dbt-job","emptyDir":{}}],"containers":[{"name":"dbt-job","image":"carolsimone/core:abc123","command":["dbt","seed","--select","fx"],"envFrom":[{"secretRef":{"name":"wh-secret"}}],"env":[{"name":"RELEASE_ID","value":"rel-1"},{"name":"NODE_ID","value":"seed.core.fx"},{"name":"PROJECT_NAME","value":"core"},{"name":"SCHEMA","value":"analytics"},{"name":"TABLE_NAME","value":"fx"},{"name":"JOB_NAME","value":"seedbuild-fx"},{"name":"DBT_TARGET_SCHEMA","value":"_candidate_rel_1"},{"name":"DBT_TARGET_PATH","value":"/project/target"},{"name":"DBT_LOG_PATH","value":"/dbt-logs"}],"resources":{},"volumeMounts":[{"name":"parse-cache","mountPath":"/project/target"},{"name":"dbt-logs","mountPath":"/dbt-logs"},{"name":"tmp-dbt-job","mountPath":"/tmp"}],"imagePullPolicy":"IfNotPresent","securityContext":{"capabilities":{"drop":["ALL"]},"runAsNonRoot":true,"readOnlyRootFilesystem":true,"allowPrivilegeEscalation":false,"seccompProfile":{"type":"RuntimeDefault"}}}],"restartPolicy":"Never","serviceAccountName":"continuo-job","automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}}`
 
 func TestBuildSeedBuildPodSpec_NoOverlayIsByteIdentical(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
