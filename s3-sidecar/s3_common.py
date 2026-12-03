@@ -4,6 +4,7 @@
 Provides URI parsing, env-var validation, and S3 client construction used by
 compile_uploader.py.
 """
+import logging
 import os
 import sys
 
@@ -24,15 +25,14 @@ def parse_s3_uri(uri: str) -> tuple[str, str]:
     return bucket, key
 
 
-def require_env(name: str, *, caller: str) -> str:
-    """Return the value of env var *name*, or print an error and exit with code 2.
+def require_env(name: str, *, logger: logging.Logger) -> str:
+    """Return the value of env var *name*, or log an error and exit with code 2.
 
-    *caller* is prepended to the error message so the originating script is
-    identifiable in pod logs (e.g. ``"compile_uploader"``).
+    The error is logged on *logger*, the calling script's.
     """
     value = os.environ.get(name)
     if not value:
-        print(f"{caller}: missing required env var {name}", file=sys.stderr)
+        logger.error("missing required env var %s", name)
         sys.exit(2)
     return value
 

@@ -66,9 +66,9 @@ func TestDefaults_SeedBuildCommand(t *testing.T) {
 }
 
 func TestDefaults_CompileCommand(t *testing.T) {
-	argv, manifestPath := Defaults().CompileCommand("any-project")
-	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, argv)
-	assert.Equal(t, "/project/target/manifest.json", manifestPath)
+	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, Defaults().CompileCommand("any-project"))
+	assert.Equal(t, "/project/target/partial_parse.msgpack", Defaults().PartialParsePath("any-project"),
+		"the parse cache lives in the directory of the default manifest_path")
 }
 
 func TestParseCommand_DefaultAndOverride(t *testing.T) {
@@ -157,14 +157,12 @@ func TestResolver_SeedBuildFromDefault(t *testing.T) {
 
 func TestResolver_Compile(t *testing.T) {
 	r := loadTestConfig(t, precedenceYAML)
-	argv, mp := r.CompileCommand("customname")
-	assert.Equal(t, []string{"customname-dbt", "compile", "--profiles-dir", "/project"}, argv)
-	assert.Equal(t, "/project/out/manifest.json", mp)
+	assert.Equal(t, []string{"customname-dbt", "compile", "--profiles-dir", "/project"}, r.CompileCommand("customname"))
+	assert.Equal(t, "/project/out/partial_parse.msgpack", r.PartialParsePath("customname"))
 
-	argv, mp = r.CompileCommand("other-project")
-	assert.Equal(t, []string{"default-dbt", "compile", "--profiles-dir", "/project"}, argv,
+	assert.Equal(t, []string{"default-dbt", "compile", "--profiles-dir", "/project"}, r.CompileCommand("other-project"),
 		"project not in projects: compile resolves from the complete default")
-	assert.Equal(t, "/project/target/manifest.json", mp)
+	assert.Equal(t, "/project/target/partial_parse.msgpack", r.PartialParsePath("other-project"))
 }
 
 func TestResolver_SubstitutionInsideElementAndRepeated(t *testing.T) {

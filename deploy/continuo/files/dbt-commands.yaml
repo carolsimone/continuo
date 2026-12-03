@@ -10,7 +10,15 @@
 # manifest_path's directory + /partial_parse.msgpack; when set it must live in
 # the same directory as manifest_path, since execution-controller mounts the
 # parse-cache volume at that directory in the team container), parse
-# (parse-export/rehearsal leg; no placeholders).
+# (parse-export/rehearsal leg; no placeholders). The compile Job runs the
+# compile and parse commands as they are, with dbt's target path in
+# DBT_TARGET_PATH, a scratch folder of its own that the containers storing the
+# manifest and the parse cache read, and runs the parse command a second time
+# with dbt's debug log in DBT_LOG_PATH, which its parse check reads. A
+# command-line option wins over those variables, so execution-controller
+# refuses to start on a compile command that names --target-path, or a parse
+# command that names --target-path, --partial-parse-file-path, --log-path,
+# --log-level-file or --log-file-max-bytes.
 #
 # seed is the plain load that every automatic, scheduled and promoted-release
 # seed load runs. What it does to the table depends on the warehouse. On

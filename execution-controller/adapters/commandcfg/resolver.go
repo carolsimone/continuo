@@ -145,14 +145,13 @@ func (r *Resolver) SeedBuildCommand(projectName, node, targetSchema string) []st
 	return substitute(t, map[string]string{"node": node, "target_schema": targetSchema})
 }
 
-// CompileCommand resolves the compile argv and manifest.json path. The default
-// block is always complete, so a compile spec is always present.
-func (r *Resolver) CompileCommand(projectName string) ([]string, string) {
+// CompileCommand resolves the compile argv. The default block is always
+// complete, so a compile spec is always present.
+func (r *Resolver) CompileCommand(projectName string) []string {
 	if ops := r.cfg.Projects[projectName]; ops != nil && ops.Compile != nil {
-		return append([]string(nil), ops.Compile.Command...), ops.Compile.ManifestPath
+		return append([]string(nil), ops.Compile.Command...)
 	}
-	d := r.cfg.Default.Compile
-	return append([]string(nil), d.Command...), d.ManifestPath
+	return append([]string(nil), r.cfg.Default.Compile.Command...)
 }
 
 // ParseCommand resolves the argv that runs the team's dbt parse. The default

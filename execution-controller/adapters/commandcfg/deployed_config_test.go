@@ -36,10 +36,9 @@ func TestDeployedConfigResolvesFinanceDialect(t *testing.T) {
 	gotSeedBuild := r.SeedBuildCommand("finance", "seed_fx_rates_eur", "cand_schema")
 	assertArgv(t, "finance seed_build", gotSeedBuild, []string{"customname-dbt", "load-seed", "seed_fx_rates_eur"})
 
-	gotCompile, manifest := r.CompileCommand("finance")
-	assertArgv(t, "finance compile", gotCompile, []string{"customname-dbt", "compile-project"})
-	if manifest != "/project/target/manifest.json" {
-		t.Fatalf("finance compile manifest_path = %q, want /project/target/manifest.json", manifest)
+	assertArgv(t, "finance compile", r.CompileCommand("finance"), []string{"customname-dbt", "compile-project"})
+	if got := r.PartialParsePath("finance"); got != "/project/target/partial_parse.msgpack" {
+		t.Fatalf("finance partial_parse_path = %q, want /project/target/partial_parse.msgpack", got)
 	}
 
 	gotSeed := mustNodeCommand(t, r, "finance", pkg_model.OperationRun, pkg_model.NodeTypeDbtSeed, "seed_fx_rates_eur")

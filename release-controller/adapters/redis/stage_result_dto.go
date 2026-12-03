@@ -17,7 +17,7 @@ type stageNodeResultDTO struct {
 	DurationMS    int64  `json:"duration_ms,omitempty"`
 
 	// FailedContainer attributes a compile-leg failure to the pod container
-	// that failed (compile | parse-prod | parse-candidate | upload). Empty for
+	// that failed first, one of the names pkg/compileleg declares. Empty for
 	// successes and for non-compile legs.
 	FailedContainer string `json:"failed_container,omitempty"`
 

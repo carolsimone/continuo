@@ -102,19 +102,21 @@ func TestCreateSeedBuildJob_UsesSeedBuildTemplate_AndKeepsEnv(t *testing.T) {
 		"DBT_TARGET_SCHEMA stays injected even with a seed_build template")
 }
 
-func TestCreateCompileJob_UsesDialectAndQuotesManifestPath(t *testing.T) {
+// The compile container runs the project's own compile command as it is: no
+// shell reads it, so a manifest path with a space needs no quoting, and dbt
+// writes the manifest into the scratch folder whatever manifest_path says.
+func TestCreateCompileJob_RunsTheProjectsCompileCommand(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	c := newDialectTestClient(t, customNameDialectYAML)
 	require.NoError(t, c.CreateCompileJob(context.Background(), ValidationJobParams{
 		JobName: "j4", ReleaseID: "rel1", NodeID: "customname", ProjectName: "customname",
 		ImageTag: "v1", ManifestS3URI: "s3://b/customname/rel1/manifest.json", Namespace: "default",
 	}))
-	job := fetchJob(t, c, "default", "j4")
-	line := job.Spec.Template.Spec.InitContainers[1].Command[2]
-	assert.Equal(t,
-		"customname-dbt compile --profiles-dir /project && cp '/project/out dir/manifest.json' /shared/manifest.json && chmod 644 /shared/manifest.json"+
-			wantExtrasSuffix(`"$PWD"`, "customname", "rel1"),
-		line, "manifest path with a space must be shell-quoted")
+	spec := fetchJob(t, c, "default", "j4").Spec.Template.Spec
+	compile := containerNamed(t, spec, "compile")
+	assert.Equal(t, []string{"customname-dbt", "compile", "--profiles-dir", "/project"}, compile.Command)
+	assert.Equal(t, "/dbt-target/compile", envOf(compile, "DBT_TARGET_PATH"))
+	assert.Equal(t, "/dbt-target/compile/manifest.json", envOf(containerNamed(t, spec, "upload"), "COMPILE_MANIFEST_PATH"))
 }
 
 func TestCreateQueryJob_TestOperation_RunsDbtTest(t *testing.T) {
@@ -130,19 +132,15 @@ func TestCreateQueryJob_TestOperation_RunsDbtTest(t *testing.T) {
 		job.Spec.Template.Spec.Containers[0].Command)
 }
 
-func TestCreateCompileJob_DefaultLineByteIdentical(t *testing.T) {
+func TestCreateCompileJob_DefaultsToThePlainDbtCompile(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	c := newDialectTestClient(t, "")
 	require.NoError(t, c.CreateCompileJob(context.Background(), ValidationJobParams{
 		JobName: "j5", ReleaseID: "rel1", NodeID: "svc", ProjectName: "svc",
 		ImageTag: "v1", ManifestS3URI: "s3://b/svc/rel1/manifest.json", Namespace: "default",
 	}))
-	job := fetchJob(t, c, "default", "j5")
-	assert.Equal(t,
-		"dbt compile --profiles-dir /project && cp /project/target/manifest.json /shared/manifest.json && chmod 644 /shared/manifest.json"+
-			wantExtrasSuffix(`"$PWD"`, "svc", "rel1"),
-		job.Spec.Template.Spec.InitContainers[1].Command[2],
-		"no config: compile line must be byte-identical to the plain-dbt form")
+	spec := fetchJob(t, c, "default", "j5").Spec.Template.Spec
+	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, containerNamed(t, spec, "compile").Command)
 }
 
 func TestCreateQueryJob_FullRefresh_UsesProjectTemplate(t *testing.T) {

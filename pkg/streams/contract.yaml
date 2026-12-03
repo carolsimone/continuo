@@ -310,7 +310,7 @@ vocabularies:
       - value: parse_rehearsal_failed
         const: ParseRehearsalFailed
         healable: false
-        description: the compile pod's parse or parse-candidate container failed, so the project does not re-parse under run-pod conditions; not a SQL error.
+        description: a container of the compile pod's parse-export leg failed (the export, the rehearsal or the check of a context), so the project does not re-parse under run-pod conditions; not a SQL error.
       - value: artifact_upload_failed
         const: ArtifactUploadFailed
         healable: false

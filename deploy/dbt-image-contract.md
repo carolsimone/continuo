@@ -63,7 +63,7 @@ on its `PATH`, run a `python3` (3.8 or later) the program can start with, and
 name its user by number, a number other than 0 (`USER 1000:1000`), so
 Kubernetes can check that the container is not root.
 
-execution-controller runs `continuo-dbt` as the one plain command of two
+execution-controller runs `continuo-dbt` as the one plain command of these
 containers, never through a shell:
 
 - an operator's full refresh of a seed whose `+full_refresh` is false:
@@ -71,10 +71,12 @@ containers, never through a shell:
   It copies your project into a scratch folder, adds continuo's full refresh
   macro there, runs your `seed` command in the copy and checks that dbt
   dropped and created the table;
-- the seed build of a fix's release check:
-  `continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your seed_build command>`.
+- the seed build and every team-image container of the compile Job of a fix's
+  release check:
+  `continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your command>`.
   It lays the fix's files over a copy of your project and runs your
-  `seed_build` command there.
+  `seed_build`, `compile` or `parse` command, or the compile extras script,
+  there.
 
 The simplest way to meet all three is to build on continuo's dbt base image,
 `ghcr.io/carolsimone/continuo-dbt-base:v0.26.0` or later (each continuo
@@ -92,9 +94,10 @@ USER 1000:1000
 ```
 
 An image without `continuo-dbt`, or with one older than your continuo needs,
-fails those two tasks as `dbt_base_image_outdated`, never retried, with a
-message naming the base image version to rebuild on. Every other task runs
-your commands as they are and does not need the program.
+fails those tasks as `dbt_base_image_outdated`, never retried, with a message
+naming the base image version to rebuild on; a fix's release check fails with
+that message as its compile's or seed build's failure detail. Every other task
+runs your commands as they are and does not need the program.
 
 ## Environment your container receives
 
@@ -124,29 +127,48 @@ Release legs (seed-build) receive `PROJECT_NAME`, `SCHEMA`, `TABLE_NAME`,
 `RELEASE_ID`, `NODE_ID`, and `DBT_TARGET_SCHEMA` (the candidate schema for
 the release check).
 
-Your image never receives S3 credentials. Compile-time manifest upload is
-performed by a continuo-owned sidecar container in the same Job (it reads
-the `manifest.json` your compile command produces and uploads it to
-`s3://<bucket>/<project>/<release-id>/manifest.json`); your only obligation
-is that the `compile` command writes the manifest to the path declared as
-`compile.manifest_path` in `dbt-commands.yaml`.
+Your image never receives S3 credentials. The compile Job runs your `compile`
+and `parse` commands as they are, as plain commands, with dbt's target path
+set to a scratch folder of the pod (`DBT_TARGET_PATH=/dbt-target/compile`, and
+`/dbt-target/parse-prod` or `/dbt-target/parse-candidate` for the parse cache).
+A continuo-owned sidecar container in the same Job reads what dbt wrote there
+and uploads it: the manifest to
+`s3://<bucket>/<project>/<release-id>/manifest.json`, and each node's compiled
+code beside it under `compiled/<unique_id>.sql`. The parse command runs twice,
+the second time with dbt's whole debug log in one file (`DBT_LOG_PATH`,
+`DBT_LOG_LEVEL_FILE=debug`, `DBT_LOG_FILE_MAX_BYTES=0`), which a continuo
+container reads. So your image's dbt must be dbt-core 1.5.5 or later, which reads
+those variables, and the `compile` and `parse` commands must let dbt write where
+they say: execution-controller refuses to boot on a dbt-commands file whose
+`compile` command names `--target-path`, or whose `parse` command names
+`--target-path`, `--partial-parse-file-path`, `--log-path`, `--log-level-file`
+or `--log-file-max-bytes`. `compile.manifest_path` names your project's own
+target directory, where a run pod finds the parse cache.
 
 ## What the compile Job needs from your image
 
 After `dbt compile`, the compile Job runs continuo's `compile_extras.py` with
-your image's `python3`, and the sidecar uploads the `compile-extras.json` it
-writes beside `manifest.json`. The file carries the inputs a node's code
-fingerprint needs and the manifest lacks: raw seed bytes and headers, the
-`flags:` block and library versions. So:
+your image's `python3`, in a container of your image of its own that gets no
+warehouse login, and the sidecar uploads the `compile-extras.json` it writes
+beside `manifest.json`. The file carries the inputs a node's code fingerprint
+needs and the manifest lacks: raw seed bytes and headers, the `flags:` block
+and library versions. So:
 
 - `python3` must be on the image's `PATH`, and must be the Python that runs
   dbt, so that it imports the same dbt packages your project uses. An image
-  without `python3` fails its compile.
+  without `python3` fails its compile: the container runtime cannot start the
+  `compile-extras` container.
 - The script reads the dbt project the `compile` command reads: the
   command's own `--project-dir` when it has one (a relative one under the
   directory the command runs in), otherwise the directory the command runs in,
-  your image's `WORKDIR`. It reads `dbt_project.yml` and the seed files there,
-  wherever `compile.manifest_path` puts the manifest.
+  your image's `WORKDIR`. It reads `dbt_project.yml` and the seed files there
+  as your image ships them (with a fix's files laid over them), not as the
+  `compile` container leaves them: install dbt packages and write seed files
+  when you build the image, never in the `compile` command.
+- Every command runs with the container runtime's umask (0022), and continuo's
+  containers that read what dbt wrote (the manifest, the parse cache, the
+  rehearsal's log) run as another user. A command that sets a stricter umask
+  leaves those files unreadable to them, and the compile leg fails.
 - Every run command (`run`, `seed`, `snapshot`, `seed_build`, `test`, `build`,
   and the optional `full_refresh` and `seed_full_refresh`) must parse with the
   same `--vars`, `--target`, `--profile`, `--profiles-dir` and `--project-dir`

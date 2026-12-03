@@ -5,13 +5,15 @@ FROM python:3.15-slim
 # compile_extras.py writes compile-extras.json with the Python that runs dbt. parse_cache_fetcher.py
 # downloads a partial-parse msgpack cache into a per-node Job's dbt target dir (node leg).
 # overlay_fetcher.py lays a fix's proposed source files over the compile Job's
-# project (compile leg of a fix's release check).
+# project (compile leg of a fix's release check). parse_rehearsal_check.py checks the
+# parse cache the compile Job exported and the rehearsal's log before the upload.
 RUN pip install --no-cache-dir "boto3>=1.34.0"
 COPY s3_common.py /s3_common.py
 COPY compile_uploader.py /compile_uploader.py
 COPY compile_extras.py /compile_extras.py
 COPY parse_cache_fetcher.py /parse_cache_fetcher.py
 COPY overlay_fetcher.py /overlay_fetcher.py
+COPY parse_rehearsal_check.py /parse_rehearsal_check.py
 
 RUN useradd --uid 65532 --no-create-home --shell /usr/sbin/nologin nonroot
 

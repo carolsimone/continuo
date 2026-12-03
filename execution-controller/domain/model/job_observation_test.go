@@ -349,19 +349,26 @@ func TestJobObservation_ACreateContainerErrorNamingContinuoDbtIsAnOutdatedBaseIm
 	assert.Contains(t, out, "rebuild the image on continuo-dbt-base v0.26.0 or later")
 }
 
-// Only the main container's command can be continuo-dbt, and only a message
-// that names it as the executable the runtime looked for counts: an init
-// container's CreateContainerError, or a runtime message that names a pod or a
-// path that merely contains the word (a seed named continuo_dbt_rates gives a
-// Job named continuo-dbt-rates-…), is the ordinary start error.
-func TestJobObservation_OnlyTheMainContainersMissingContinuoDbtIsAnOutdatedBaseImage(t *testing.T) {
+// Only a message that names continuo-dbt as the executable the runtime looked
+// for counts, in a main container or in an init container (the compile Job's
+// team containers are init containers): a runtime message that names a pod or
+// a path that merely contains the word (a seed named continuo_dbt_rates gives
+// a Job named continuo-dbt-rates-…) is the ordinary start error.
+func TestJobObservation_OnlyAMissingContinuoDbtExecutableIsAnOutdatedBaseImage(t *testing.T) {
 	quoted := "executable file `continuo-dbt` not found in $PATH: No such file or directory"
 	initPod := model.PodObservation{Name: "p", Phase: model.PodPending,
-		Main:  model.ContainerObservation{Name: "dbt-job", WaitingReason: "PodInitializing"},
-		Inits: []model.ContainerObservation{{Name: "overlay", WaitingReason: "CreateContainerError", WaitingMessage: quoted}}}
-	reason, _, ok := model.JobObservation{JobPresent: true, Pods: []model.PodObservation{initPod}}.StartError()
+		Main:  model.ContainerObservation{Name: "upload", WaitingReason: "PodInitializing"},
+		Inits: []model.ContainerObservation{{Name: "compile", WaitingReason: "CreateContainerError", WaitingMessage: quoted}}}
+	reason, got, ok := model.JobObservation{JobPresent: true, Pods: []model.PodObservation{initPod}}.StartError()
 	assert.True(t, ok)
-	assert.Equal(t, pkgmodel.FailureReasonCreateContainer, reason, "an init container never runs continuo-dbt")
+	assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, reason, "the compile Job's team containers are init containers")
+	assert.Equal(t, "CreateContainerError: "+quoted, got)
+
+	otherInit := initPod
+	otherInit.Inits = []model.ContainerObservation{{Name: "overlay", WaitingReason: "CreateContainerError", WaitingMessage: "no space left on device"}}
+	reason, _, ok = model.JobObservation{JobPresent: true, Pods: []model.PodObservation{otherInit}}.StartError()
+	assert.True(t, ok)
+	assert.Equal(t, pkgmodel.FailureReasonCreateContainer, reason)
 
 	reserved := `the container name "k8s_dbt-job_continuo-dbt-rates-7f9_default_0" is already in use`
 	mainPod := model.PodObservation{Name: "p", Phase: model.PodPending,
@@ -380,4 +387,76 @@ func TestJobObservation_OnlyTheMainContainersMissingContinuoDbtIsAnOutdatedBaseI
 	f = model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{missingInterpreter}}.Facts(*at(60))
 	assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, model.Classify(f).Reason,
 		"continuo-dbt found but not runnable (no /usr/bin/env) is the program the runtime could not start")
+}
+
+// failedInit is a compile pod whose init container name terminated with exit
+// code exit, reason and message, so the main container never ran.
+func failedInit(name string, exit int32, reason, message string) model.PodObservation {
+	return model.PodObservation{Name: "p", Phase: model.PodFailed,
+		Main: model.ContainerObservation{Name: "upload", WaitingReason: "PodInitializing"},
+		Inits: []model.ContainerObservation{
+			{Name: "extras-script", Terminated: true, ExitCode: 0, TerminatedReason: "Completed"},
+			{Name: name, Terminated: true, ExitCode: exit, TerminatedReason: reason, TerminatedMessage: message, FinishedAt: at(50)},
+		}}
+}
+
+// A team init container that runs continuo-dbt on an image without it, or with
+// an older one, ends before the main container runs: the attempt takes
+// dbt_base_image_outdated from it, as from a main container, and names the
+// version to rebuild on; an init container that failed another way keeps its
+// exit code.
+func TestJobObservation_FactsReadAnInitContainerWithoutContinuoDbtAsAnOutdatedBaseImage(t *testing.T) {
+	for _, c := range []struct {
+		exit            int32
+		reason, message string
+		want            string
+	}{
+		{128, "StartError", `exec: "continuo-dbt": executable file not found in $PATH`, "the image has no continuo-dbt"},
+		{2, "Error", "dbt_base_image_outdated: continuo-dbt does not understand its arguments (unrecognized arguments: --overlay=/shared/overlay)",
+			"the image's continuo-dbt is older than this task needs"},
+	} {
+		obs := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{failedInit("compile", c.exit, c.reason, c.message)}}
+		f := obs.Facts(*at(60))
+		assert.Equal(t, "compile", f.FailedContainer)
+		assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, model.Classify(f).Reason, c.reason)
+		msg, ok := f.OutdatedBaseImageMessage()
+		assert.True(t, ok, c.reason)
+		assert.Contains(t, msg, c.want, c.reason)
+		assert.Contains(t, msg, "rebuild the image on continuo-dbt-base v0.26.0 or later", c.reason)
+	}
+
+	obs := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{failedInit("compile", 2, "Error", "")}}
+	f := obs.Facts(*at(60))
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(f).Reason)
+	_, ok := f.OutdatedBaseImageMessage()
+	assert.False(t, ok)
+}
+
+// The compile Job of a fix's release check runs its team containers through
+// continuo-dbt, so its deployment keeps dbt_base_image_outdated; the compile
+// Job of a release, which runs the team's commands as they are, keeps the
+// runtime's message as a plain exit code.
+func TestDeployment_AFixsCompileTakesAnOutdatedBaseImage(t *testing.T) {
+	facts := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{
+		failedInit("compile", 128, "StartError", `exec: "continuo-dbt": executable file not found in $PATH`)}}.Facts(*at(60))
+
+	fix := model.NewCompileDeployment(command.ValidationDeployTask{ReleaseID: "r-r1-t1", NodeID: "core", NodeType: "dbt-model",
+		SourceOverlayURI: "s3://continuo/core/r-r1-t1/source-overlay.tar.gz"}, nil, *at(0))
+	fix.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, model.Classify(fix.Facts()).Reason)
+
+	release := model.NewCompileDeployment(command.ValidationDeployTask{ReleaseID: "r", NodeID: "core", NodeType: "dbt-model"}, nil, *at(0))
+	release.Observe(facts)
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(release.Facts()).Reason)
+	_, ok := release.Facts().OutdatedBaseImageMessage()
+	assert.False(t, ok)
+}
+
+// Only the main container runs the steps that name a full refresh reason, so a
+// failed init container whose termination message happens to start with one
+// keeps its exit code.
+func TestJobObservation_AnInitContainerNeverNamesAFullRefreshReason(t *testing.T) {
+	obs := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{
+		failedInit("compile", 3, "Error", "seed_full_refresh_kept_table: not from continuo-dbt")}}
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(obs.Facts(*at(60))).Reason)
 }

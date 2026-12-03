@@ -38,11 +38,18 @@ func TestParseReasonsAreDeclaredRejectReasons(t *testing.T) {
 // derive from a pod's failed-container attribution.
 func TestCompileRejectionReasonsAreDeclared(t *testing.T) {
 	cases := map[string]pkg_model.RejectReason{
-		"parse-prod":      pkg_model.RejectReasonParseRehearsalFailed,
-		"parse-candidate": pkg_model.RejectReasonParseRehearsalFailed,
-		"upload":          pkg_model.RejectReasonArtifactUploadFailed,
-		"":                pkg_model.RejectReasonCompileFailed,
-		"some-other":      pkg_model.RejectReasonCompileFailed,
+		"parse-prod":                pkg_model.RejectReasonParseRehearsalFailed,
+		"parse-prod-rehearsal":      pkg_model.RejectReasonParseRehearsalFailed,
+		"parse-prod-check":          pkg_model.RejectReasonParseRehearsalFailed,
+		"parse-candidate":           pkg_model.RejectReasonParseRehearsalFailed,
+		"parse-candidate-rehearsal": pkg_model.RejectReasonParseRehearsalFailed,
+		"parse-candidate-check":     pkg_model.RejectReasonParseRehearsalFailed,
+		"upload":                    pkg_model.RejectReasonArtifactUploadFailed,
+		"compile":                   pkg_model.RejectReasonCompileFailed,
+		"compile-extras":            pkg_model.RejectReasonCompileFailed,
+		"overlay":                   pkg_model.RejectReasonCompileFailed,
+		"":                          pkg_model.RejectReasonCompileFailed,
+		"some-other":                pkg_model.RejectReasonCompileFailed,
 	}
 	for container, want := range cases {
 		got, _ := compileRejection([]NodeResult{{NodeID: "core", Status: "failed", FailedContainer: container}})

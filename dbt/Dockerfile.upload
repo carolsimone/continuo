@@ -31,6 +31,7 @@ COPY tests/ ./tests/
 COPY --from=sidecar /s3_common.py /s3_common.py
 COPY --from=sidecar /compile_uploader.py /compile_uploader.py
 COPY --from=sidecar /parse_cache_fetcher.py /parse_cache_fetcher.py
+COPY --from=sidecar /parse_rehearsal_check.py /parse_rehearsal_check.py
 # compile_extras.py is not test-only: `dbt_upload load|upload` runs it with the
 # Python that runs dbt to write each project's compile-extras.json.
 COPY --from=sidecar /compile_extras.py /compile_extras.py
