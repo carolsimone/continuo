@@ -110,6 +110,15 @@ def test_the_command_runs_in_a_copy_of_the_project_at_the_same_path_under_the_wo
     assert (copy_of(box) / "seeds" / "seed_fx_rates_eur.csv").read_text() == "id\n1\n"
 
 
+def test_the_command_gets_the_copy_as_its_pwd(box):
+    # A team wrapper that is no shell may find its project through PWD, as a
+    # shell's cd sets it; env prints the environment as it receives it.
+    code, _, out = run(box, [], command=("env",), env={"PWD": str(box["project"])})
+
+    assert code == 0, out
+    assert "PWD=" + str(copy_of(box)) in out.splitlines()
+
+
 def test_a_failed_command_keeps_its_exit_status_and_names_no_reason(box):
     code, msg, out = run(box, [], env={"FAKE_EXIT": "5"})
 
@@ -184,6 +193,52 @@ def test_the_overlay_replaces_a_read_only_file_of_the_project(box):
 
     assert code == 0, out
     assert (copy_of(box) / "seeds" / "seed_fx_rates_eur.csv").read_text() == "id\n1\n2\n"
+
+
+def test_the_overlay_keeps_the_mode_of_a_file_it_replaces(box):
+    # A fix that edits an executable wrapper of the project keeps it runnable:
+    # the overlay fetcher writes its files 0644.
+    write(box["project"], {"bin/run-seed": "#!/bin/sh\nexit 0\n"})
+    (box["project"] / "bin" / "run-seed").chmod(0o755)
+    overlay = box["tmp"] / "shared" / "overlay"
+    write(overlay, {"bin/run-seed": "#!/bin/sh\nexit 0  # fixed\n", "bin/new-helper": "#!/bin/sh\n"})
+    (overlay / "bin" / "run-seed").chmod(0o644)
+    (overlay / "bin" / "new-helper").chmod(0o644)
+
+    code, _, out = run(box, ["--overlay=" + str(overlay)])
+
+    assert code == 0, out
+    copied = copy_of(box) / "bin"
+    assert (copied / "run-seed").read_text().endswith("# fixed\n")
+    assert stat.S_IMODE((copied / "run-seed").stat().st_mode) == 0o755
+    assert stat.S_IMODE((copied / "new-helper").stat().st_mode) == 0o644, "a new file keeps the overlay's mode"
+
+
+def test_an_overlay_file_where_the_project_has_a_directory_stops_before_the_command(box):
+    write(box["project"], {"seeds/fx/rates.csv": "id\n1\n"})
+    overlay = box["tmp"] / "shared" / "overlay"
+    write(overlay, {"seeds/fx": "id\n2\n"})
+
+    code, msg, out = run(box, ["--overlay=" + str(overlay)])
+
+    assert code == 1, out
+    assert "seeds/fx" in out
+    assert msg == ""
+    assert not ran(box)
+    assert not (copy_of(box) / "seeds" / "fx" / "fx").exists(), "the file is never copied into the directory"
+
+
+def test_an_overlay_directory_where_the_project_has_a_file_stops_before_the_command(box):
+    write(box["project"], {"seeds/fx": "id\n1\n"})
+    overlay = box["tmp"] / "shared" / "overlay"
+    write(overlay, {"seeds/fx/rates.csv": "id\n2\n"})
+
+    code, msg, out = run(box, ["--overlay=" + str(overlay)])
+
+    assert code == 1, out
+    assert "cannot lay the overlay over the copy of the project" in out and "seeds/fx" in out
+    assert msg == ""
+    assert not ran(box)
 
 
 @pytest.mark.parametrize("listed", ["models", "../outside.sql", "/etc/passwd"])

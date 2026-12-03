@@ -18,9 +18,11 @@ It takes these steps, each only when the one before it succeeded:
                 container runs as owns every file of the copy, whoever owns
                 the image's files.
   overlay       --overlay lays the files of DIR (a fix's overlay) over the
-                copy; --delete-list removes from the copy each
-                project-relative path FILE lists, one per line, when FILE
-                exists. A listed path the copy does not hold is skipped.
+                copy: a file the copy holds keeps its mode, and a file where
+                the copy holds a directory stops the program; --delete-list
+                removes from the copy each project-relative path FILE lists,
+                one per line, when FILE exists. A listed path the copy does
+                not hold is skipped.
   full refresh  --full-refresh adds continuo's full refresh macro to the
                 project dbt loads (--project-dir, relative to the copy, or the
                 copy itself) for the seed whose <schema>.<table> RELATION
@@ -30,7 +32,8 @@ It takes these steps, each only when the one before it succeeded:
                 left. COMMAND gets the relation in
                 CONTINUO_FULL_REFRESH_RELATION, which the macro reads, and
                 DBT_WRITE_JSON=true.
-  command       runs COMMAND in the copy, passing SIGTERM and SIGINT on to it.
+  command       runs COMMAND in the copy, with PWD naming the copy, passing
+                SIGTERM and SIGINT on to it.
   check         --full-refresh then reads dbt's run_results.json (in
                 DBT_TARGET_PATH, else the project's target directory) and
                 requires the seed's result to report CREATE: dbt dropped and
@@ -61,6 +64,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 
@@ -130,18 +134,44 @@ def copy_project(workdir):
     return copy
 
 
-def _replace_file(src, dst):
-    """Copies src to dst, replacing a file the copy holds there, a read-only one
-    included: the copy belongs to the user the container runs as."""
-    if os.path.lexists(dst) and not os.path.isdir(dst):
-        os.remove(dst)
-    return shutil.copy2(src, dst)
+def _overlay_copier(copy):
+    """The copy function that lays one overlay file over the copy of the project.
+
+    A file the copy already holds is replaced, a read-only one included (the
+    copy belongs to the user the container runs as), and keeps its mode, so an
+    executable wrapper a fix edits stays runnable; a new file takes the
+    overlay's mode. A file where the project holds a directory stops the
+    overlay, since the copy would no longer be the tree the fix proposes."""
+
+    def copy_file(src, dst):
+        if os.path.isdir(dst) and not os.path.islink(dst):
+            raise Failed("the overlay holds a file at " + os.path.relpath(dst, copy)
+                         + ", where the project holds a directory")
+        if os.path.lexists(dst):
+            mode = os.lstat(dst).st_mode
+            os.remove(dst)
+            if stat.S_ISREG(mode):
+                shutil.copyfile(src, dst)
+                os.chmod(dst, stat.S_IMODE(mode))
+                return dst
+        return shutil.copy2(src, dst)
+
+    return copy_file
 
 
 def lay_overlay(overlay, copy):
+    """Lays the files of overlay over the copy of the project. A path the copy
+    cannot take, such as a directory of the overlay where the project holds a
+    file, stops it, naming each path and why."""
     if not os.path.isdir(overlay):
         raise Failed("the overlay " + overlay + " is not a directory")
-    shutil.copytree(overlay, copy, symlinks=True, dirs_exist_ok=True, copy_function=_replace_file)
+    try:
+        shutil.copytree(overlay, copy, symlinks=True, dirs_exist_ok=True, copy_function=_overlay_copier(copy))
+    except shutil.Error as e:
+        problems = e.args[0] if e.args and isinstance(e.args[0], list) else [("", "", str(e))]
+        raise Failed("cannot lay the overlay over the copy of the project: "
+                     + "; ".join(os.path.relpath(dst, copy) + " (" + str(why) + ")" if dst else str(why)
+                                 for _, dst, why in problems)) from e
 
 
 def path_within(root, relative):
@@ -415,7 +445,9 @@ def main(argv):
             lay_overlay(args.overlay, copy)
             if args.delete_list:
                 remove_listed_paths(args.delete_list, copy)
-        env = dict(os.environ)
+        # PWD names the copy, as a shell's cd would set it, for a command that
+        # finds its project through PWD.
+        env = dict(os.environ, PWD=copy)
         project = copy
         relation = ""
         if args.full_refresh:
