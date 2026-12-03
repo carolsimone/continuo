@@ -28,6 +28,9 @@ export const REMEDIATION_SOURCES: readonly RemediationSource[] = ['validation', 
 export type DeadLetterKind = 'permanent' | 'transient_exhausted' | 'trimmed';
 export const DEAD_LETTER_KINDS: readonly DeadLetterKind[] = ['permanent', 'transient_exhausted', 'trimmed'];
 
+export type WorkerConnectionRefusal = 'token_refused' | 'worker_id_invalid' | 'certificate_request_invalid' | 'protocol_unsupported' | 'version_unsupported' | 'hello_expected' | 'worker_mismatch';
+export const WORKER_CONNECTION_REFUSALS: readonly WorkerConnectionRefusal[] = ['token_refused', 'worker_id_invalid', 'certificate_request_invalid', 'protocol_unsupported', 'version_unsupported', 'hello_expected', 'worker_mismatch'];
+
 export type NodeRuntime = 'dbt' | 'python' | 'external';
 export const NODE_RUNTIMES: readonly NodeRuntime[] = ['dbt', 'python', 'external'];
 

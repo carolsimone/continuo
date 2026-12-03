@@ -502,3 +502,35 @@ func TestEverySupportedEngineStatesItsSeedLoad(t *testing.T) {
 	}
 	assert.ElementsMatch(t, warehouse.Engines(), stated)
 }
+
+// The worker port, the folder of the worker PKI and the release version are
+// read from the environment, with the port and the folder defaulted.
+func TestLoad_WorkerPort(t *testing.T) {
+	t.Setenv("K8S_NAMESPACE", "ns")
+	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
+	t.Setenv("CONTINUO_DBT_IMAGE", "img")
+	t.Setenv("WORKER_GRPC_PORT", "")
+	t.Setenv("WORKER_PKI_DIR", "")
+	t.Setenv("CONTINUO_VERSION", "")
+	v := &pkgconfig.Validator{}
+	cfg := Load(v)
+	assert.NotContains(t, strings.Join(v.Missing(), " "), "WORKER_GRPC_PORT")
+	assert.Equal(t, 50057, cfg.WorkerGRPCPort)
+	assert.Equal(t, "/etc/continuo/worker-pki", cfg.WorkerPKIDir)
+	assert.Empty(t, cfg.Version)
+
+	t.Setenv("WORKER_GRPC_PORT", "6000")
+	t.Setenv("WORKER_PKI_DIR", "/pki")
+	t.Setenv("CONTINUO_VERSION", "0.27.0")
+	cfg = Load(v)
+	assert.Equal(t, 6000, cfg.WorkerGRPCPort)
+	assert.Equal(t, "/pki", cfg.WorkerPKIDir)
+	assert.Equal(t, "0.27.0", cfg.Version)
+
+	for _, bad := range []string{"0", "70000", "port"} {
+		t.Setenv("WORKER_GRPC_PORT", bad)
+		v := &pkgconfig.Validator{}
+		Load(v)
+		assert.Contains(t, strings.Join(v.Missing(), " "), "WORKER_GRPC_PORT", bad)
+	}
+}

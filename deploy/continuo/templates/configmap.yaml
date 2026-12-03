@@ -58,6 +58,10 @@ data:
   TASK_MAX_RETRIES: {{ include "continuo.runs.taskMaxRetries" . | quote }}
   TASK_TIMEOUT_SECONDS: {{ include "continuo.runs.taskTimeoutSeconds" . | quote }}
   CATALOG_BACKUP_ENABLED: {{ include "continuo.catalog.backup.enabled" . | quote }}
+  {{- /* The continuo release of this chart. execution-controller takes a worker
+         of its own minor version or the one before it, and the worker names
+         its version in Hello. */}}
+  CONTINUO_VERSION: {{ .Chart.AppVersion | quote }}
   CATALOG_BACKUP_SCHEDULE: {{ include "continuo.catalog.backup.schedule" . | quote }}
   CATALOG_BACKUP_KEEP: {{ include "continuo.catalog.backup.keep" . | quote }}
   {{- $contractsServer := include "continuo.contracts.server" . | fromJson }}

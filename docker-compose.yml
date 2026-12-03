@@ -208,8 +208,14 @@ services:
       # Application
       - HTTP_PORT=8084
       - LOG_LEVEL=INFO
+      # The worker port and the worker PKI (the worker certificate authority,
+      # this process's certificate and the standing registration token), which
+      # scripts/setup.sh writes with scripts/worker-pki.sh.
+      - WORKER_GRPC_PORT=50057
+      - WORKER_PKI_DIR=/etc/continuo/worker-pki
     ports:
       - "8084:8084"   # Health check HTTP
+      - "50057:50057" # Worker port
     volumes:
       - ./run-controller:/app/run-controller
       - ./execution-controller:/app/execution-controller
@@ -219,9 +225,11 @@ services:
       - ./go.work:/app/go.work
       - ./agent-chat:/app/agent-chat
       - ./agent-remediation:/app/agent-remediation
+      - ./worker:/app/worker
       - ./kubeconfig:/app/kubeconfig
       - /var/run/docker.sock:/var/run/docker.sock  # For testcontainers
       - ./config/dbt-commands.yaml:/etc/continuo/dbt-commands.yaml:ro
+      - ./compose/worker-pki:/etc/continuo/worker-pki:ro
     networks:
       - default
       - kind
@@ -558,6 +566,38 @@ services:
     # name, and host 8093 is taken by remediation.
     networks:
       - default
+
+  # The worker, for local development: it runs with a kubeconfig against the
+  # kind cluster and connects to the compose execution-controller. Like
+  # execution-controller here, its process is started by hand
+  # (`docker exec -d worker go run .`); the e2e suite runs both
+  # inside kind (tests/e2e/k8s). It reads its Secrets (worker-identity,
+  # worker-registration) from kind's default namespace, which scripts/setup.sh
+  # creates with scripts/worker-pki.sh.
+  worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile.dev
+    image: continuo-worker:latest
+    container_name: worker
+    environment:
+      - METRICS_PORT=9464
+      - LOG_LEVEL=INFO
+      - HTTP_PORT=8097
+      - KUBECONFIG=/app/kubeconfig/kubeconfig.yaml
+      - K8S_NAMESPACE=default
+      - EXECUTION_CONTROLLER_ADDR=execution-controller:50057
+      - WORKER_IDENTITY_SECRET=worker-identity
+      - WORKER_REGISTRATION_SECRET=worker-registration
+    volumes:
+      - ./worker:/app/worker
+      - ./pkg:/app/pkg
+      - ./go.work:/app/go.work
+      - ./kubeconfig:/app/kubeconfig
+    networks:
+      - default
+      - kind
+    tty: true
 
   stub-llm:
     build:

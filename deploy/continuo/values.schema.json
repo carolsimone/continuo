@@ -463,6 +463,46 @@
       }
     },
 
+    "worker": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The worker the chart installs beside execution-controller, and the PKI of its connection.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+          "description": "The worker's id, which its certificate names."
+        },
+        "jobCapacity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "How many Jobs the worker offers to run at once."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "execution-controller's worker port."
+        },
+        "resources": {"type": "object"},
+        "pki": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {"type": "string", "description": "A Secret of your own with ca.crt, ca.key, tls.crt, tls.key and token; empty: the chart generates and keeps them."}
+          }
+        },
+        "registration": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {"type": "string", "description": "A Secret of your own with token and ca.crt; set it with pki.existingSecret."}
+          }
+        }
+      }
+    },
+
     "runs": {
       "type": "object",
       "additionalProperties": false,

@@ -116,6 +116,8 @@ spec:
               name: health
             - containerPort: 9464
               name: metrics
+            - containerPort: 50057
+              name: worker
           env:
             - name: REDIS_HOST
               value: "${DOCKER_BRIDGE_IP}"
@@ -216,6 +218,12 @@ spec:
               value: "9464"
             - name: LOG_LEVEL
               value: "INFO"
+            # The worker port, and the worker PKI mounted from the Secret
+            # scripts/worker-pki.sh creates (execution-controller-worker-pki).
+            - name: WORKER_GRPC_PORT
+              value: "50057"
+            - name: WORKER_PKI_DIR
+              value: "/etc/continuo/worker-pki"
           readinessProbe:
             httpGet:
               path: /ready
@@ -234,10 +242,16 @@ spec:
             - name: dbt-commands
               mountPath: /etc/continuo
               readOnly: true
+            - name: worker-pki
+              mountPath: /etc/continuo/worker-pki
+              readOnly: true
       volumes:
         - name: dbt-commands
           configMap:
             name: dbt-commands
+        - name: worker-pki
+          secret:
+            secretName: execution-controller-worker-pki
 ---
 apiVersion: v1
 kind: Service
@@ -251,4 +265,7 @@ spec:
     - port: 8084
       targetPort: 8084
       name: health
+    - port: 50057
+      targetPort: 50057
+      name: worker
   type: ClusterIP

@@ -183,6 +183,7 @@ for project in "${DBT_PROJECTS[@]}"; do
     kind load docker-image "${project}:${IMAGE_TAG}" --name "${CLUSTER_NAME}"
 done
 kind load docker-image continuo-execution-controller:latest --name ${CLUSTER_NAME}
+kind load docker-image continuo-worker:latest --name ${CLUSTER_NAME}
 kind load docker-image dbt-base:latest --name ${CLUSTER_NAME}
 kind load docker-image s3-sidecar:latest --name ${CLUSTER_NAME}
 kind load docker-image continuo-dbt:latest --name ${CLUSTER_NAME}
@@ -281,6 +282,15 @@ envsubst < tests/e2e/k8s/validation-warehouse-secret.yaml | kubectl apply -f - |
 echo "Creating Job S3 Secret..."
 kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml || {
   echo "Error: failed to create Job S3 Secret"; exit 1
+}
+
+# The worker PKI: the folder the compose execution-controller reads, and the
+# Secrets the worker reads in kind (the compose worker with its kubeconfig, and
+# the e2e worker in the cluster).
+echo "Creating the worker PKI and the worker's Secrets..."
+bash scripts/worker-pki.sh generate compose/worker-pki
+bash scripts/worker-pki.sh apply compose/worker-pki default || {
+  echo "Error: failed to create the worker's Secrets"; exit 1
 }
 
 # Resolve the API server address reachable from inside docker containers

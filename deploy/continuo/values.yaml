@@ -556,6 +556,48 @@ execution:
     accessKeyIdKey: ""
     secretAccessKeyKey: ""
 
+# The worker: the component that runs continuo's Jobs. The chart installs one
+# beside execution-controller. It opens one connection to execution-controller's
+# worker port, with mutual TLS that execution-controller ends itself; a load
+# balancer placed in front of that port must pass the encrypted traffic through
+# unopened. At its first start the worker makes its own private key and
+# registers with the standing registration token; execution-controller signs a
+# certificate that names the tenant and the worker, and the worker keeps both
+# in its identity Secret (<release>-worker-identity), so a restarted pod is the
+# same worker. Its Role reaches only that Secret and its registration Secret.
+worker:
+  # The worker's id, which its certificate names: 1 to 63 lowercase letters,
+  # digits or '-', starting and ending with a letter or a digit.
+  id: worker
+  # How many Jobs the worker offers to run at once, from 1 to 10000. It tells
+  # execution-controller in its Hello.
+  jobCapacity: 50
+  # execution-controller's worker port (WORKER_GRPC_PORT), on its pod and its
+  # Service. Must differ from every component's httpPort, grpcPort and the
+  # metrics port.
+  port: 50057
+  # Empty: requests 50m / 64Mi, limits 500m / 256Mi.
+  resources: {}
+  # The worker PKI: the worker certificate authority, execution-controller's
+  # certificate for the worker port and the standing registration token. Empty:
+  # the chart generates them once (the certificate names execution-controller's
+  # Service in the release's namespace) and keeps them across upgrades in
+  # <release>-worker-pki. To replace all three, delete that Secret, upgrade and
+  # run `kubectl rollout restart deployment/execution-controller` (it reads them
+  # only at startup), which cuts off every worker certificate the old authority
+  # signed. A name: your own Secret with the keys ca.crt, ca.key, tls.crt,
+  # tls.key and token, which execution-controller mounts. Install-time only: it
+  # names a Secret.
+  pki:
+    existingSecret: ""
+  # The worker's registration Secret, with the keys token and ca.crt, the same
+  # token and certificate authority as the worker PKI. Empty: the chart copies
+  # them from its generated worker PKI into <release>-worker-registration. Set
+  # it together with pki.existingSecret, never alone. Install-time only: it
+  # names a Secret.
+  registration:
+    existingSecret: ""
+
 # Task runs. run-controller decides every attempt of every task. A failed
 # attempt is retried at once, while its task has retries left, unless it failed
 # by timing out or because the dispatch cannot run (failure classes timeout and

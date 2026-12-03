@@ -34,6 +34,14 @@ kubectl delete serviceaccount execution-controller -n default --ignore-not-found
 kubectl delete role execution-controller -n default --ignore-not-found=true
 kubectl delete rolebinding execution-controller -n default --ignore-not-found=true
 
+# Delete the worker, its RBAC and the Secrets of the worker connection
+log_info "Deleting the worker and the worker connection's Secrets..."
+kubectl delete deployment worker -n default --ignore-not-found=true
+kubectl delete serviceaccount worker -n default --ignore-not-found=true
+kubectl delete role worker -n default --ignore-not-found=true
+kubectl delete rolebinding worker -n default --ignore-not-found=true
+kubectl delete secret execution-controller-worker-pki worker-registration worker-identity -n default --ignore-not-found=true
+
 # Delete the Secret the Job pods read their S3 keys from
 log_info "Deleting the Job S3 Secret..."
 kubectl delete secret continuo-job-s3 -n default --ignore-not-found=true

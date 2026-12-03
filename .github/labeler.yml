@@ -164,6 +164,21 @@ area/egress-proxy:
           - '!**/streams_contract.py'
           - '!**/contract_vocabulary.py'
 
+area/worker:
+  - changed-files:
+      - all-globs-to-any-file:
+          - 'worker/**'
+          - '!**/*_test.go'
+          - '!**/test_*.py'
+          - '!**/tests/**'
+          - '!**/*.test.*'
+          - '!**/*.md'
+          - '!**/*.gen.go'
+          - '!**/*.pb.go'
+          - '!**/*_pb2*.py'
+          - '!**/streams_contract.py'
+          - '!**/contract_vocabulary.py'
+
 area/ui:
   - changed-files:
       - all-globs-to-any-file:

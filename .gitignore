@@ -111,3 +111,6 @@ sarif/
 node_modules/
 docs/arch/
 
+
+# The worker PKI scripts/setup.sh writes for docker-compose (scripts/worker-pki.sh).
+/compose/worker-pki/

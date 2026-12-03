@@ -14,3 +14,4 @@ tests/e2e
 run-controller
 dead-letter-controller
 egress-proxy
+worker

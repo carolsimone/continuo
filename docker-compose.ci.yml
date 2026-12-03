@@ -72,6 +72,13 @@ services:
       cache_to:
         - "type=gha,scope=egress-proxy,mode=max"
 
+  worker:
+    build:
+      cache_from:
+        - "type=gha,scope=worker"
+      cache_to:
+        - "type=gha,scope=worker,mode=max"
+
   agent-chat:
     build:
       cache_from:

@@ -17,7 +17,7 @@ OWNER="${3:?usage: retag-images.sh <commit-sha> <release-tag> <registry-owner>}"
 services=(
   run-controller catalog execution-controller ui
   topology-controller release-controller agent-chat remediation
-  agent-remediation dead-letter-controller egress-proxy migrations s3-sidecar
+  agent-remediation dead-letter-controller egress-proxy worker migrations s3-sidecar
   dbt
 )
 

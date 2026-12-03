@@ -1,0 +1,133 @@
+//go:build integration
+
+package postgres_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/jmoiron/sqlx"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type leaseRow struct {
+	HeldBy            *string    `db:"held_by_instance"`
+	Epoch             int64      `db:"epoch"`
+	ConnectedSince    *time.Time `db:"connected_since"`
+	DisconnectedSince *time.Time `db:"disconnected_since"`
+	FromAddress       *string    `db:"from_address"`
+	ValidUntil        *time.Time `db:"valid_until"`
+	DoneUpTo          int64      `db:"done_up_to"`
+	Ready             bool       `db:"ready"`
+	FailedCheck       *string    `db:"failed_check"`
+}
+
+func readLease(t *testing.T, db *sqlx.DB, id workerconn.Identity) leaseRow {
+	t.Helper()
+	var r leaseRow
+	require.NoError(t, db.Get(&r, `SELECT held_by_instance, epoch, connected_since, disconnected_since, from_address,
+		valid_until, done_up_to, ready, failed_check FROM worker_connections WHERE tenant_id = $1 AND worker_id = $2`,
+		id.TenantID, id.WorkerID))
+	return r
+}
+
+var acmeWorker = workerconn.Identity{TenantID: "acme", WorkerID: "worker"}
+
+// The first connection of a worker creates its lease at epoch 1, held by the
+// instance that took it and valid for the lease's duration by the database's
+// clock; every later connection raises the epoch and keeps "done up to".
+func TestWorkerConnections_TakeRaisesTheEpochAndNamesTheHolder(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+
+	lease, dbNow, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1",
+		FromAddress: "10.0.0.7:41234", Ready: true}, 45*time.Second)
+
+	require.NoError(t, err)
+	assert.Equal(t, workerconn.Lease{Identity: acmeWorker, Epoch: 1}, lease)
+	row := readLease(t, db, acmeWorker)
+	require.NotNil(t, row.HeldBy)
+	assert.Equal(t, "ec-1", *row.HeldBy)
+	assert.Equal(t, int64(1), row.Epoch)
+	require.NotNil(t, row.ValidUntil)
+	assert.WithinDuration(t, dbNow.Add(45*time.Second), *row.ValidUntil, time.Second)
+	assert.Nil(t, row.DisconnectedSince)
+	require.NotNil(t, row.FromAddress)
+	assert.Equal(t, "10.0.0.7:41234", *row.FromAddress)
+	assert.True(t, row.Ready)
+	assert.Nil(t, row.FailedCheck)
+
+	_, err = db.Exec(`UPDATE worker_connections SET done_up_to = 17`)
+	require.NoError(t, err)
+	lease, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2",
+		FromAddress: "10.0.0.8:5000", FailedCheck: "warehouse"}, 45*time.Second)
+	require.NoError(t, err)
+	assert.Equal(t, workerconn.Lease{Identity: acmeWorker, Epoch: 2, DoneUpTo: 17}, lease)
+	row = readLease(t, db, acmeWorker)
+	assert.Equal(t, "ec-2", *row.HeldBy)
+	assert.False(t, row.Ready)
+	require.NotNil(t, row.FailedCheck)
+	assert.Equal(t, "warehouse", *row.FailedCheck)
+}
+
+// One statement renews every lease an instance holds at its epoch; a lease a
+// newer connection took is left as the newer holder wrote it.
+func TestWorkerConnections_RenewMovesOnlyTheLeasesTheInstanceStillHolds(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	globex := workerconn.Identity{TenantID: "globex", WorkerID: "worker"}
+	a, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Second)
+	require.NoError(t, err)
+	g, _, err := repo.Take(ctx, workerconn.Taking{Identity: globex, Instance: "ec-1"}, time.Second)
+	require.NoError(t, err)
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: globex, Instance: "ec-2"}, time.Second)
+	require.NoError(t, err)
+
+	dbNow, err := repo.Renew(ctx, "ec-1", []workerconn.Lease{a, g}, time.Minute)
+
+	require.NoError(t, err)
+	assert.WithinDuration(t, dbNow.Add(time.Minute), *readLease(t, db, acmeWorker).ValidUntil, time.Second)
+	taken := readLease(t, db, globex)
+	assert.Equal(t, "ec-2", *taken.HeldBy)
+	assert.WithinDuration(t, dbNow.Add(time.Second), *taken.ValidUntil, 2*time.Second, "the newer holder's lease is not moved")
+
+	dbNow2, err := repo.Renew(ctx, "ec-1", nil, time.Minute)
+	require.NoError(t, err, "renewing nothing still reads the database's clock")
+	assert.False(t, dbNow2.Before(dbNow))
+}
+
+// A closed connection clears its lease and records when it closed, unless a
+// newer connection already took the lease.
+func TestWorkerConnections_ReleaseClearsTheLeaseOfItsOwnEpochOnly(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	first, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+
+	require.NoError(t, repo.Release(ctx, "ec-1", first))
+
+	row := readLease(t, db, acmeWorker)
+	assert.Nil(t, row.HeldBy)
+	assert.Nil(t, row.ValidUntil)
+	assert.NotNil(t, row.DisconnectedSince)
+	assert.Equal(t, int64(1), row.Epoch, "the epoch stays")
+
+	second, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2"}, time.Minute)
+	require.NoError(t, err)
+	assert.Nil(t, readLease(t, db, acmeWorker).DisconnectedSince, "a new connection clears disconnected_since")
+	require.NoError(t, repo.Release(ctx, "ec-1", first), "releasing a superseded lease is no error")
+	row = readLease(t, db, acmeWorker)
+	require.NotNil(t, row.HeldBy)
+	assert.Equal(t, "ec-2", *row.HeldBy)
+	assert.Equal(t, int64(second.Epoch), row.Epoch)
+}

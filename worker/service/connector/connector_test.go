@@ -1,0 +1,358 @@
+package connector_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/worker/domain/identity"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/service/connector"
+	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// memoryStore is an IdentityStore in memory.
+type memoryStore struct {
+	mu    sync.Mutex
+	id    identity.Identity
+	saves int
+}
+
+func (m *memoryStore) Load(context.Context) (identity.Identity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.id, nil
+}
+
+func (m *memoryStore) Save(_ context.Context, id identity.Identity) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.id, m.saves = id, m.saves+1
+	return nil
+}
+
+type staticRegistration struct{}
+
+func (staticRegistration) Load(context.Context) (ports.Registration, error) {
+	return ports.Registration{Token: "tok", CA: []byte("ca")}, nil
+}
+
+// fakeStream plays one control stream from execution-controller's side: it
+// answers Hello with welcome, then delivers what the test pushes.
+type fakeStream struct {
+	welcome  protocol.Welcome
+	sent     chan protocol.Outgoing
+	incoming chan protocol.Incoming
+	closed   chan struct{}
+	once     sync.Once
+}
+
+func newFakeStream(w protocol.Welcome) *fakeStream {
+	return &fakeStream{welcome: w, sent: make(chan protocol.Outgoing, 100), incoming: make(chan protocol.Incoming, 10), closed: make(chan struct{})}
+}
+
+func (s *fakeStream) Send(m protocol.Outgoing) error {
+	select {
+	case <-s.closed:
+		return io.EOF
+	default:
+	}
+	s.sent <- m
+	if m.Hello != nil {
+		w := s.welcome
+		s.incoming <- protocol.Incoming{Welcome: &w}
+	}
+	return nil
+}
+
+func (s *fakeStream) Recv() (protocol.Incoming, error) {
+	select {
+	case m := <-s.incoming:
+		return m, nil
+	case <-s.closed:
+		return protocol.Incoming{}, io.EOF
+	}
+}
+
+func (s *fakeStream) Close() { s.once.Do(func() { close(s.closed) }) }
+
+// fakeCarrier signs whatever it is asked to and hands out the streams the
+// test queued, one per Open.
+type fakeCarrier struct {
+	mu          sync.Mutex
+	registers   int
+	registerErr *protocol.Refusal
+	streams     chan *fakeStream
+	openErrs    []error
+	shown       [][]byte
+}
+
+func (c *fakeCarrier) Register(_ context.Context, ca []byte, workerID, token string, csr []byte) (protocol.Registered, *protocol.Refusal, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.registers++
+	if c.registerErr != nil {
+		return protocol.Registered{}, c.registerErr, nil
+	}
+	return protocol.Registered{Certificate: []byte(fmt.Sprintf("cert-%d", c.registers)), TenantID: "default"}, nil, nil
+}
+
+func (c *fakeCarrier) Open(ctx context.Context, _ []byte, id identity.Identity) (ports.Stream, error) {
+	c.mu.Lock()
+	c.shown = append(c.shown, id.Certificate)
+	if len(c.openErrs) > 0 {
+		err := c.openErrs[0]
+		c.openErrs = c.openErrs[1:]
+		c.mu.Unlock()
+		return nil, err
+	}
+	c.mu.Unlock()
+	select {
+	case s := <-c.streams:
+		return s, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (c *fakeCarrier) registerCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.registers
+}
+
+// harness runs a Connector against the fake carrier, recording each wait
+// before a reconnect instead of sleeping.
+type harness struct {
+	carrier *fakeCarrier
+	store   *memoryStore
+	delays  chan time.Duration
+	conn    *connector.Connector
+}
+
+func newHarness(t *testing.T, store *memoryStore, needs func(identity.Identity) (bool, string)) *harness {
+	t.Helper()
+	return newHarnessLogging(t, store, needs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func newHarnessLogging(t *testing.T, store *memoryStore, needs func(identity.Identity) (bool, string), logger *slog.Logger) *harness {
+	t.Helper()
+	h := &harness{carrier: &fakeCarrier{streams: make(chan *fakeStream, 10)}, store: store, delays: make(chan time.Duration, 100)}
+	h.conn = connector.New(connector.Config{
+		WorkerID: "worker", Version: "0.27.0", JobCapacity: 8,
+		Heartbeat: 20 * time.Millisecond, Silence: 200 * time.Millisecond,
+	}, h.carrier, store, staticRegistration{}, logger,
+		connector.WithRandom(func() float64 { return 0 }),
+		connector.WithSleep(func(ctx context.Context, d time.Duration) error {
+			h.delays <- d
+			return ctx.Err()
+		}),
+		connector.WithRegistrationCheck(needs))
+	return h
+}
+
+func run(t *testing.T, h *harness) context.CancelFunc {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = h.conn.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return cancel
+}
+
+// validUnlessEmpty treats every stored certificate as valid.
+func validUnlessEmpty(id identity.Identity) (bool, string) {
+	if len(id.Certificate) == 0 {
+		return true, "no certificate"
+	}
+	return false, ""
+}
+
+func recvHello(t *testing.T, s *fakeStream) protocol.Hello {
+	t.Helper()
+	select {
+	case m := <-s.sent:
+		require.NotNil(t, m.Hello, "the first message is Hello")
+		return *m.Hello
+	case <-time.After(5 * time.Second):
+		t.Fatal("no Hello")
+	}
+	return protocol.Hello{}
+}
+
+func recvHeartbeat(t *testing.T, s *fakeStream) {
+	t.Helper()
+	select {
+	case m := <-s.sent:
+		require.NotNil(t, m.Heartbeat)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no heartbeat")
+	}
+}
+
+// A first start makes a key, registers once and keeps the identity; its
+// Hello names the worker, its version, protocol and recipe versions, Job
+// capacity and "done up to", and lists no attempt.
+func TestAFirstStartRegistersOnceAndSaysHello(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	s := newFakeStream(protocol.Welcome{Epoch: 3, DoneUpTo: 9})
+	h.carrier.streams <- s
+	run(t, h)
+
+	hello := recvHello(t, s)
+
+	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{1},
+		RecipeVersions: []uint32{1}, JobCapacity: 8, Ready: true}, hello)
+	assert.Equal(t, 1, h.carrier.registerCount())
+	stored, _ := h.store.Load(context.Background())
+	assert.NotEmpty(t, stored.Key)
+	assert.Equal(t, []byte("cert-1"), stored.Certificate)
+}
+
+// A restarted worker finds its identity in the store and connects without
+// registering again.
+func TestARestartedWorkerKeepsItsIdentity(t *testing.T) {
+	key, err := identity.NewKey()
+	require.NoError(t, err)
+	store := &memoryStore{id: identity.Identity{Key: key, Certificate: []byte("cert-earlier")}}
+	h := newHarness(t, store, validUnlessEmpty)
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+
+	recvHello(t, s)
+
+	assert.Zero(t, h.carrier.registerCount())
+	assert.Equal(t, [][]byte{[]byte("cert-earlier")}, h.carrier.shown)
+}
+
+// After a connection that was welcomed closes, the worker connects again
+// after 1 second (with its random part), and carries the "done up to" it
+// was welcomed with.
+func TestAClosedConnectionReconnectsAfterTheFirstStep(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	first := newFakeStream(protocol.Welcome{Epoch: 1, DoneUpTo: 9})
+	h.carrier.streams <- first
+	run(t, h)
+	recvHello(t, first)
+	recvHeartbeat(t, first) // sent only once Welcome is in
+
+	second := newFakeStream(protocol.Welcome{Epoch: 2, DoneUpTo: 9})
+	h.carrier.streams <- second
+	first.Close()
+
+	assert.Equal(t, 500*time.Millisecond, <-h.delays, "the first reconnect waits half of 1 second at the least")
+	assert.Equal(t, uint64(9), recvHello(t, second).DoneUpTo)
+}
+
+// Connections that fail in a row wait twice as long each time.
+func TestFailedConnectionsBackOff(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	h.carrier.openErrs = []error{errors.New("refused"), errors.New("refused"), errors.New("refused")}
+	run(t, h)
+
+	got := []time.Duration{<-h.delays, <-h.delays, <-h.delays}
+
+	assert.Equal(t, []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}, got)
+}
+
+// A refused Hello is not a connection that held: the next wait doubles.
+func TestARefusedHelloBacksOff(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	for range 2 {
+		h.carrier.streams <- newFakeStream(protocol.Welcome{Refusal: &protocol.Refusal{Reason: "version_unsupported", UpgradeTo: "0.28.0"}})
+	}
+	run(t, h)
+
+	assert.Equal(t, []time.Duration{500 * time.Millisecond, time.Second}, []time.Duration{<-h.delays, <-h.delays})
+}
+
+// When execution-controller refuses the worker's certificate (the
+// certificate authority changed, or it expired), the worker registers again
+// before its next connection.
+func TestARefusedCertificateRegistersAgain(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	h.carrier.openErrs = []error{fmt.Errorf("handshake: %w", ports.ErrCertificateRefused)}
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+
+	recvHello(t, s)
+
+	assert.Equal(t, 2, h.carrier.registerCount())
+	assert.Equal(t, [][]byte{[]byte("cert-1"), []byte("cert-2")}, h.carrier.shown)
+}
+
+// A worker that sends Hello sends a heartbeat every interval after Welcome,
+// and closes a stream on which execution-controller stays silent.
+func TestHeartbeatsAndSilence(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	beats := 0
+	deadline := time.After(5 * time.Second)
+	for beats < 3 {
+		select {
+		case m := <-s.sent:
+			require.NotNil(t, m.Heartbeat)
+			beats++
+		case <-deadline:
+			t.Fatal("no heartbeats")
+		}
+	}
+	select {
+	case <-s.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker kept a silent stream open")
+	}
+}
+
+// The worker estimates its clock offset from execution-controller's
+// heartbeat, which carries the database's time, and warns once when it is
+// more than 10 seconds off.
+func TestAClockOffFromTheHeartbeatIsWarnedAbout(t *testing.T) {
+	logs := &syncBuffer{}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(logs, nil)))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(2 * time.Second)}}
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(42 * time.Second)}}
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(43 * time.Second)}}
+
+	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "clock is off") }, 5*time.Second, 10*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	out := logs.String()
+	assert.Equal(t, 1, strings.Count(out, "clock is off"), "a clock that stays off is warned about once")
+	assert.Regexp(t, `offset=4[12]\.`, out)
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}

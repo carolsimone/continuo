@@ -363,8 +363,8 @@ PY
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set-json 'imagePullSecrets=[{"name":"registry-cred"}]' \
   > "${tmp}/pull-global.yaml"
 pull_global="$(pull_secrets "${tmp}/pull-global.yaml")"
-[ "$(grep -c ' registry-cred$' <<<"$pull_global")" = 10 ] && [ "$(wc -l <<<"$pull_global" | tr -d ' ')" = 10 ] \
-  || { echo "FAIL: imagePullSecrets must reach all ten ServiceAccounts:"; echo "$pull_global"; exit 1; }
+[ "$(grep -c ' registry-cred$' <<<"$pull_global")" = 11 ] && [ "$(wc -l <<<"$pull_global" | tr -d ' ')" = 11 ] \
+  || { echo "FAIL: imagePullSecrets must reach all eleven ServiceAccounts (the ten components' and the worker's):"; echo "$pull_global"; exit 1; }
 # `components` is a list Helm replaces whole, so the override goes into a copy of
 # the company fixture's list, whose first entry is agent-chat.
 python3 - "${tmp}/company-pull.yaml" <<'PY'

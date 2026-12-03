@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -13,20 +14,25 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/k8s"
 	"github.com/carolsimone/continuo/execution-controller/adapters/k8s/watch"
 	ecmetrics "github.com/carolsimone/continuo/execution-controller/adapters/metrics"
+	"github.com/carolsimone/continuo/execution-controller/adapters/pki"
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/execution-controller/adapters/publisher"
 	"github.com/carolsimone/continuo/execution-controller/adapters/redis"
 	s3adapter "github.com/carolsimone/continuo/execution-controller/adapters/s3"
+	"github.com/carolsimone/continuo/execution-controller/adapters/workergrpc"
 	"github.com/carolsimone/continuo/execution-controller/config"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	domainworkerconn "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/observer"
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgdb "github.com/carolsimone/continuo/pkg/db"
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/lifecycle"
 	"github.com/carolsimone/continuo/pkg/liveness"
 	pkgmessageprocessing "github.com/carolsimone/continuo/pkg/messageprocessing"
@@ -36,6 +42,7 @@ import (
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	pkgretention "github.com/carolsimone/continuo/pkg/retention"
 	"github.com/carolsimone/continuo/pkg/streams"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 )
 
 // consumerHandlerTimeout bounds each message handler invocation, so a hung
@@ -53,6 +60,10 @@ const schemaOpHandlerTimeout = k8s.SchemaOpJobTimeout + time.Minute
 // cancelledRunsSweepInterval is how often the fences of runs cancelled longer
 // ago than the replay horizon are deleted.
 const cancelledRunsSweepInterval = time.Hour
+
+// workerCertificateLifetime is how long a worker certificate execution-controller
+// signs stays valid. A worker registers again before its certificate expires.
+const workerCertificateLifetime = 24 * time.Hour
 
 // dbPool bounds the Postgres pool when DB_MAX_OPEN_CONNS / DB_MAX_IDLE_CONNS
 // are unset: two connections per stream consumer (a handler's transaction and
@@ -73,6 +84,15 @@ func main() {
 		os.Exit(1)
 	}
 	logger.Info("Starting execution-controller component")
+
+	// The worker port's certificate authority, certificate and standing
+	// registration token. An install that cannot show them takes no worker,
+	// so a missing or broken file stops the component here.
+	workerPort, err := pki.LoadWorkerPort(cfg.WorkerPKIDir, events.DefaultTenantID)
+	if err != nil {
+		logger.Error("Refusing to start: the worker PKI cannot be read", "dir", cfg.WorkerPKIDir, "error", err)
+		os.Exit(1)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -426,6 +446,35 @@ func main() {
 	lifecycleManager.Go(func() { retentionSweeper.Run(ctx) })
 
 	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return healthServer.Shutdown(ctx) })
+
+	// ---- worker port ----
+
+	// Workers register and hold their connections here. This instance holds
+	// the lease of every worker whose connection it took, renews them all in
+	// one statement each heartbeat interval, and releases each when its
+	// connection closes. The instance is named by its pod's host name.
+	instance, err := os.Hostname()
+	if err != nil {
+		logger.Error("Failed to read the host name that names this instance", "error", err)
+		os.Exit(1)
+	}
+	workerSessions := workerconn.NewSessions(postgres.NewWorkerConnectionRepository(pgDB),
+		domainworkerconn.NewJudge(cfg.Version, workerprotocol.ProtocolVersion), instance, logger)
+	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerCertificateLifetime)
+	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions, logger)
+	if err != nil {
+		logger.Error("Failed to open the worker port", "port", cfg.WorkerGRPCPort, "error", err)
+		os.Exit(1)
+	}
+	runWorker("worker_lease_renewal", workerSessions.Run)
+	// Serve runs in a plain goroutine; the shutdown handler closes every
+	// control stream, which releases its worker's lease, and stops it.
+	go func() {
+		if err := workerServer.Start(); err != nil {
+			logger.Error("Worker port error", "error", err)
+		}
+	}()
+	lifecycleManager.RegisterShutdownHandler(workerServer.Shutdown)
 
 	// ---- consumers ----
 

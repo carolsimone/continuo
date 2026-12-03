@@ -2234,7 +2234,7 @@ the components whose source imports pkg/metrics (Go) or prometheus_client
 (Python).
 */ -}}
 {{- define "continuo.metrics.components" -}}
-["run-controller","catalog","execution-controller","release-controller","remediation","agent-remediation","agent-chat","dead-letter-controller","egress-proxy","topology-controller"]
+["run-controller","catalog","execution-controller","release-controller","remediation","agent-remediation","agent-chat","dead-letter-controller","egress-proxy","topology-controller","worker"]
 {{- end -}}
 
 {{/*
@@ -2531,4 +2531,85 @@ metrics.podAnnotations is set to false.
 {{- define "continuo.metrics.podAnnotations" -}}
 {{- $m := .Values.metrics | default dict -}}
 {{- if hasKey $m "podAnnotations" -}}{{ $m.podAnnotations }}{{- else -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The worker connection's Secrets. The worker PKI Secret holds the worker
+certificate authority (ca.crt, ca.key), execution-controller's certificate for
+its worker port (tls.crt, tls.key) and the standing registration token (token);
+execution-controller mounts it at WORKER_PKI_DIR. The registration Secret holds
+the token and ca.crt, the worker reads it by name. The identity Secret is where
+the worker keeps its own key and certificate. worker.pki.existingSecret and
+worker.registration.existingSecret name Secrets of the operator's own instead
+of the first two.
+*/}}
+{{- define "continuo.worker.pkiSecretName" -}}
+{{- with .Values.worker.pki.existingSecret -}}
+{{- . -}}
+{{- else -}}
+{{- printf "%s-worker-pki" (include "continuo.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "continuo.worker.registrationSecretName" -}}
+{{- with .Values.worker.registration.existingSecret -}}
+{{- . -}}
+{{- else -}}
+{{- printf "%s-worker-registration" (include "continuo.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "continuo.worker.identitySecretName" -}}
+{{- printf "%s-worker-identity" (include "continuo.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/* The folder execution-controller reads the worker PKI from. */}}
+{{- define "continuo.worker.pkiDir" -}}/etc/continuo/worker-pki{{- end -}}
+
+{{/*
+The worker PKI the chart keeps, as the data of its Secret (base64 values): the
+live Secret's when it exists, so an upgrade keeps the authority, the
+certificate and the token; otherwise generated once. execution-controller's
+certificate names its Service in the release's namespace. `helm template`
+cannot read the live Secret and shows a fresh set.
+*/}}
+{{- define "continuo.worker.pkiData" -}}
+{{- $name := include "continuo.worker.pkiSecretName" . -}}
+{{- $live := lookup "v1" "Secret" .Release.Namespace $name -}}
+{{- $keys := list "ca.crt" "ca.key" "tls.crt" "tls.key" "token" -}}
+{{- $complete := false -}}
+{{- if and $live $live.data -}}
+{{- $complete = true -}}
+{{- range $keys }}{{ if not (hasKey $live.data .) }}{{ $complete = false }}{{ end }}{{ end -}}
+{{- end -}}
+{{- if $complete -}}
+{{- pick $live.data "ca.crt" "ca.key" "tls.crt" "tls.key" "token" | toJson -}}
+{{- else -}}
+{{- $ns := .Release.Namespace -}}
+{{- $ca := genCA "continuo worker CA" 3650 -}}
+{{- $names := list "execution-controller" (printf "execution-controller.%s" $ns) (printf "execution-controller.%s.svc" $ns) (printf "execution-controller.%s.svc.cluster.local" $ns) -}}
+{{- $cert := genSignedCert "execution-controller" nil $names 3650 $ca -}}
+{{- dict "ca.crt" ($ca.Cert | b64enc) "ca.key" ($ca.Key | b64enc) "tls.crt" ($cert.Cert | b64enc) "tls.key" ($cert.Key | b64enc) "token" (randAlphaNum 48 | b64enc) | toJson -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Fails the render on worker settings it cannot honour: one of the two Secrets of
+the operator's own without the other (the token and the certificate authority
+must match in both, and the chart can neither copy them out of a Secret of the
+operator's nor know them for one), and a components entry named worker, which
+would collide with the worker the chart renders from the worker block.
+*/}}
+{{- define "continuo.worker.assert" -}}
+{{- if and .Values.worker.pki.existingSecret (not .Values.worker.registration.existingSecret) -}}
+{{- fail "worker.pki.existingSecret is set, but worker.registration.existingSecret is not: the worker reads its registration token and the worker certificate authority (token, ca.crt) from a Secret, and the chart cannot copy them out of a Secret of your own. Name that Secret in worker.registration.existingSecret." -}}
+{{- end -}}
+{{- if and .Values.worker.registration.existingSecret (not .Values.worker.pki.existingSecret) -}}
+{{- fail "worker.registration.existingSecret is set, but worker.pki.existingSecret is not: execution-controller would check the worker's token against a token the chart generated, which cannot be the one in your Secret. Name your worker PKI Secret (ca.crt, ca.key, tls.crt, tls.key, token) in worker.pki.existingSecret too." -}}
+{{- end -}}
+{{- range .Values.components -}}
+{{- if eq .name "worker" -}}
+{{- fail "components[name=worker] collides with the worker Deployment the chart renders from the worker block: remove the components entry" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

@@ -1,0 +1,111 @@
+# The worker, beside execution-controller, as the chart installs it: one
+# replica, the Recreate strategy, and a ServiceAccount whose Role reaches only
+# its two Secrets, by name. scripts/worker-pki.sh creates the Secrets.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: worker
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: worker
+  namespace: default
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    # The worker keeps its key and certificate in its identity Secret.
+    resourceNames: ["worker-identity"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    # The registration token and the worker certificate authority.
+    resourceNames: ["worker-registration"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: worker
+  namespace: default
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: worker
+subjects:
+  - kind: ServiceAccount
+    name: worker
+    namespace: default
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: default
+  labels:
+    app: worker
+spec:
+  replicas: 1
+  # A worker pod of the previous version stops before the new one connects.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      serviceAccountName: worker
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: continuo-worker:latest
+          imagePullPolicy: IfNotPresent
+          command: ["/app/worker/bin/worker"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - containerPort: 8097
+              name: health
+            - containerPort: 9464
+              name: metrics
+          env:
+            - name: EXECUTION_CONTROLLER_ADDR
+              value: "execution-controller:50057"
+            - name: K8S_NAMESPACE
+              value: "default"
+            - name: WORKER_IDENTITY_SECRET
+              value: "worker-identity"
+            - name: WORKER_REGISTRATION_SECRET
+              value: "worker-registration"
+            - name: HTTP_PORT
+              value: "8097"
+            - name: METRICS_PORT
+              value: "9464"
+            - name: LOG_LEVEL
+              value: "INFO"
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 8097
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: 8097
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3

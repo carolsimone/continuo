@@ -1,0 +1,280 @@
+package grpccarrier_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
+	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
+	"github.com/carolsimone/continuo/worker/domain/identity"
+	"github.com/carolsimone/continuo/worker/service/connector"
+	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// fakeEC plays execution-controller's worker port on a real gRPC connection
+// over mutual TLS: it signs every registration with its test certificate
+// authority and welcomes every worker that shows a certificate.
+type fakeEC struct {
+	workerv1.UnimplementedWorkerConnectionServer
+	t      *testing.T
+	ca     *x509.Certificate
+	caKey  *ecdsa.PrivateKey
+	caPEM  []byte
+	addr   string
+	server *grpc.Server
+
+	mu              sync.Mutex
+	registrations   []*workerv1.RegisterRequest
+	hellos          []*workerv1.Hello
+	heartbeats      int
+	unauthenticated int // Attempts calls left to answer UNAUTHENTICATED
+	closeAfterHello bool
+	epoch           uint64
+}
+
+func startFakeEC(t *testing.T) *fakeEC {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "worker CA"}, IsCA: true,
+		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(48 * time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &caKey.PublicKey, caKey)
+	require.NoError(t, err)
+	ca, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	f := &fakeEC{t: t, ca: ca, caKey: caKey, caPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
+
+	srvKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	srvDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(2),
+		Subject: pkix.Name{CommonName: "execution-controller"}, DNSNames: []string{"execution-controller"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, ca, &srvKey.PublicKey, caKey)
+	require.NoError(t, err)
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	creds := credentials.NewTLS(&tls.Config{
+		Certificates: []tls.Certificate{{Certificate: [][]byte{srvDER}, PrivateKey: srvKey}},
+		ClientCAs:    pool, ClientAuth: tls.VerifyClientCertIfGiven, MinVersion: tls.VersionTLS13,
+	})
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	f.addr = lis.Addr().String()
+	f.server = grpc.NewServer(grpc.Creds(creds))
+	workerv1.RegisterWorkerConnectionServer(f.server, f)
+	go func() { _ = f.server.Serve(lis) }()
+	t.Cleanup(f.server.Stop)
+	return f
+}
+
+func (f *fakeEC) Register(_ context.Context, req *workerv1.RegisterRequest) (*workerv1.RegisterResponse, error) {
+	f.mu.Lock()
+	f.registrations = append(f.registrations, req)
+	f.mu.Unlock()
+	if req.GetToken() != "tok" {
+		return &workerv1.RegisterResponse{Result: &workerv1.RegisterResponse_Refusal{Refusal: &workerv1.Refusal{Reason: "token_refused"}}}, nil
+	}
+	block, _ := pem.Decode(req.GetCertificateRequest())
+	require.NotNil(f.t, block)
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	require.NoError(f.t, err)
+	notAfter := time.Now().Add(24 * time.Hour).Truncate(time.Second)
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:   pkix.Name{CommonName: req.GetWorkerId(), Organization: []string{"default"}},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: notAfter,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, f.ca, csr.PublicKey, f.caKey)
+	require.NoError(f.t, err)
+	return &workerv1.RegisterResponse{Result: &workerv1.RegisterResponse_Registered{Registered: &workerv1.Registered{
+		Certificate: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), TenantId: "default", NotAfter: timestamppb.New(notAfter),
+	}}}, nil
+}
+
+func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
+	p, _ := peer.FromContext(s.Context())
+	info, _ := p.AuthInfo.(credentials.TLSInfo)
+	f.mu.Lock()
+	refuse := f.unauthenticated > 0
+	if refuse {
+		f.unauthenticated--
+	}
+	f.mu.Unlock()
+	if len(info.State.VerifiedChains) == 0 || refuse {
+		return status.Error(codes.Unauthenticated, "a worker certificate is required")
+	}
+	first, err := s.Recv()
+	if err != nil {
+		return nil
+	}
+	f.mu.Lock()
+	f.hellos = append(f.hellos, first.GetHello())
+	f.epoch++
+	epoch, closeNow := f.epoch, f.closeAfterHello
+	f.mu.Unlock()
+	if err := s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Welcome{Welcome: &workerv1.Welcome{
+		Result: &workerv1.Welcome_Accepted{Accepted: &workerv1.Accepted{Epoch: epoch, DoneUpTo: 5}}}}}); err != nil {
+		return nil
+	}
+	if closeNow {
+		return nil
+	}
+	_ = s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.Now()}}})
+	for {
+		m, err := s.Recv()
+		if err != nil {
+			return nil
+		}
+		if m.GetHeartbeat() != nil {
+			f.mu.Lock()
+			f.heartbeats++
+			f.mu.Unlock()
+		}
+	}
+}
+
+func (f *fakeEC) counts() (registrations, hellos, heartbeats int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.registrations), len(f.hellos), f.heartbeats
+}
+
+type memoryStore struct {
+	mu sync.Mutex
+	id identity.Identity
+}
+
+func (m *memoryStore) Load(context.Context) (identity.Identity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.id, nil
+}
+
+func (m *memoryStore) Save(_ context.Context, id identity.Identity) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.id = id
+	return nil
+}
+
+type registration struct{ ca []byte }
+
+func (r registration) Load(context.Context) (ports.Registration, error) {
+	return ports.Registration{Token: "tok", CA: r.ca}, nil
+}
+
+// runWorker runs the worker's connector against f until the test ends.
+func runWorker(t *testing.T, f *fakeEC, store *memoryStore) {
+	t.Helper()
+	conn := connector.New(connector.Config{WorkerID: "worker", Version: "0.27.0", JobCapacity: 4,
+		Heartbeat: 20 * time.Millisecond, Silence: time.Second},
+		grpccarrier.New(f.addr, "execution-controller"), store, registration{ca: f.caPEM},
+		slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithSleep(func(ctx context.Context, d time.Duration) error {
+			select {
+			case <-time.After(10 * time.Millisecond):
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = conn.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+}
+
+// A first start registers through Register with the token and a request for
+// its own key, then connects with the certificate it got, says Hello and
+// sends heartbeats.
+func TestTheWorkerRegistersConnectsAndSendsHeartbeats(t *testing.T) {
+	f := startFakeEC(t)
+	store := &memoryStore{}
+	runWorker(t, f, store)
+
+	require.Eventually(t, func() bool { _, _, hb := f.counts(); return hb >= 3 }, 10*time.Second, 10*time.Millisecond)
+
+	regs, hellos, _ := f.counts()
+	assert.Equal(t, 1, regs)
+	assert.Equal(t, 1, hellos)
+	f.mu.Lock()
+	h := f.hellos[0]
+	f.mu.Unlock()
+	assert.Equal(t, "worker", h.GetWorkerId())
+	assert.Equal(t, "0.27.0", h.GetVersion())
+	assert.Equal(t, []uint32{1}, h.GetProtocolVersions())
+	assert.Equal(t, uint32(4), h.GetJobCapacity())
+	stored, _ := store.Load(context.Background())
+	need, why := stored.RegistrationNeeded(time.Now())
+	assert.False(t, need, why)
+}
+
+// A restarted worker, with the identity its earlier pod kept, connects
+// without registering again.
+func TestARestartedWorkerDoesNotRegisterAgain(t *testing.T) {
+	f := startFakeEC(t)
+	store := &memoryStore{}
+	runOnce := func() {
+		conn := connector.New(connector.Config{WorkerID: "worker", Heartbeat: 20 * time.Millisecond, Silence: time.Second},
+			grpccarrier.New(f.addr, "execution-controller"), store, registration{ca: f.caPEM},
+			slog.New(slog.NewTextHandler(io.Discard, nil)))
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { _ = conn.Run(ctx); close(done) }()
+		before := func() int { _, h, _ := f.counts(); return h }()
+		require.Eventually(t, func() bool { _, h, _ := f.counts(); return h > before }, 10*time.Second, 10*time.Millisecond)
+		cancel()
+		<-done
+	}
+
+	runOnce()
+	runOnce()
+
+	regs, hellos, _ := f.counts()
+	assert.Equal(t, 1, regs, "the second pod reuses the identity the first kept")
+	assert.Equal(t, 2, hellos)
+}
+
+// When execution-controller closes the stream, the worker connects again.
+func TestTheWorkerReconnectsAfterTheStreamCloses(t *testing.T) {
+	f := startFakeEC(t)
+	f.closeAfterHello = true
+	runWorker(t, f, &memoryStore{})
+
+	require.Eventually(t, func() bool { _, h, _ := f.counts(); return h >= 3 }, 10*time.Second, 10*time.Millisecond)
+	regs, _, _ := f.counts()
+	assert.Equal(t, 1, regs)
+	f.mu.Lock()
+	assert.Equal(t, uint64(5), f.hellos[len(f.hellos)-1].GetDoneUpTo(), "a reconnect carries the saved \"done up to\"")
+	f.mu.Unlock()
+}
+
+// A certificate execution-controller refuses makes the worker register again.
+func TestARefusedCertificateMakesTheWorkerRegisterAgain(t *testing.T) {
+	f := startFakeEC(t)
+	f.unauthenticated = 1
+	runWorker(t, f, &memoryStore{})
+
+	require.Eventually(t, func() bool { _, h, _ := f.counts(); return h >= 1 }, 10*time.Second, 10*time.Millisecond)
+	regs, _, _ := f.counts()
+	assert.Equal(t, 2, regs)
+}

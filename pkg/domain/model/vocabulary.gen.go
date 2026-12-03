@@ -438,6 +438,62 @@ func (v DeadLetterKind) IsValid() bool {
 	return false
 }
 
+// WorkerConnectionRefusal — Why execution-controller refused a worker's registration or its control stream. Travels as `reason` on the worker protocol's Refusal message (pkg/proto/worker/v1), which a worker logs and acts on.
+// Values come from the vocabulary "worker_connection_refusal" in contract.yaml, in
+// declaration order.
+type WorkerConnectionRefusal string
+
+const (
+	// WorkerConnectionRefusalTokenRefused — the registration token matches no token execution-controller accepts.
+	WorkerConnectionRefusalTokenRefused WorkerConnectionRefusal = "token_refused"
+	// WorkerConnectionRefusalWorkerIDInvalid — the worker id is not 1 to 63 lowercase letters, digits or '-', starting and ending with a letter or a digit.
+	WorkerConnectionRefusalWorkerIDInvalid WorkerConnectionRefusal = "worker_id_invalid"
+	// WorkerConnectionRefusalCertificateRequestInvalid — the certificate request does not parse, its signature does not verify, or its key is not an ECDSA P-256 or Ed25519 key.
+	WorkerConnectionRefusalCertificateRequestInvalid WorkerConnectionRefusal = "certificate_request_invalid"
+	// WorkerConnectionRefusalProtocolUnsupported — the worker speaks no protocol version execution-controller speaks; the refusal names the version to upgrade to.
+	WorkerConnectionRefusalProtocolUnsupported WorkerConnectionRefusal = "protocol_unsupported"
+	// WorkerConnectionRefusalVersionUnsupported — the worker's release is older than the minor version before execution-controller's, newer than execution-controller's, or no release while execution-controller runs one; the refusal names the version to upgrade to.
+	WorkerConnectionRefusalVersionUnsupported WorkerConnectionRefusal = "version_unsupported"
+	// WorkerConnectionRefusalHelloExpected — the first message of the control stream is not Hello.
+	WorkerConnectionRefusalHelloExpected WorkerConnectionRefusal = "hello_expected"
+	// WorkerConnectionRefusalWorkerMismatch — Hello names another worker than the certificate of the connection.
+	WorkerConnectionRefusalWorkerMismatch WorkerConnectionRefusal = "worker_mismatch"
+)
+
+// WorkerConnectionRefusals returns every value in contract.yaml declaration order.
+func WorkerConnectionRefusals() []WorkerConnectionRefusal {
+	return []WorkerConnectionRefusal{
+		WorkerConnectionRefusalTokenRefused,
+		WorkerConnectionRefusalWorkerIDInvalid,
+		WorkerConnectionRefusalCertificateRequestInvalid,
+		WorkerConnectionRefusalProtocolUnsupported,
+		WorkerConnectionRefusalVersionUnsupported,
+		WorkerConnectionRefusalHelloExpected,
+		WorkerConnectionRefusalWorkerMismatch,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v WorkerConnectionRefusal) IsValid() bool {
+	switch v {
+	case WorkerConnectionRefusalTokenRefused:
+		return true
+	case WorkerConnectionRefusalWorkerIDInvalid:
+		return true
+	case WorkerConnectionRefusalCertificateRequestInvalid:
+		return true
+	case WorkerConnectionRefusalProtocolUnsupported:
+		return true
+	case WorkerConnectionRefusalVersionUnsupported:
+		return true
+	case WorkerConnectionRefusalHelloExpected:
+		return true
+	case WorkerConnectionRefusalWorkerMismatch:
+		return true
+	}
+	return false
+}
+
 // NodeRuntime — The toolchain that builds a graph node, or external when nothing in continuo builds it.
 // Values come from the vocabulary "node_runtime" in contract.yaml, in
 // declaration order.

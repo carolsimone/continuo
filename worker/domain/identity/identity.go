@@ -1,0 +1,110 @@
+// Package identity is the worker's own identity: the private key it makes and
+// never sends anywhere, and the certificate execution-controller signed for
+// it, which names its tenant and its id.
+package identity
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"time"
+)
+
+// Identity is the worker's key and certificate, both PEM-encoded.
+type Identity struct {
+	Key         []byte
+	Certificate []byte
+}
+
+// NewKey makes a new ECDSA P-256 private key, PEM-encoded as PKCS #8.
+func NewKey() ([]byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("make the worker's key: %w", err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("encode the worker's key: %w", err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
+}
+
+// CertificateRequest returns a PEM-encoded certificate request for keyPEM,
+// signed by it, that names workerID.
+func CertificateRequest(keyPEM []byte, workerID string) ([]byte, error) {
+	key, err := parseKey(keyPEM)
+	if err != nil {
+		return nil, err
+	}
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: workerID}}, key)
+	if err != nil {
+		return nil, fmt.Errorf("make the certificate request: %w", err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}), nil
+}
+
+func parseKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
+	block, _ := pem.Decode(keyPEM)
+	if block == nil || block.Type != "PRIVATE KEY" {
+		return nil, fmt.Errorf("the worker's key is no PEM-encoded PRIVATE KEY")
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("read the worker's key: %w", err)
+	}
+	key, ok := parsed.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("the worker's key is no ECDSA key")
+	}
+	return key, nil
+}
+
+// RegistrationNeeded reports whether the worker must register before it
+// connects, and why: it has no usable key or certificate, the certificate is
+// not for the key, or a third or less of the certificate's validity is left
+// at now.
+func (i Identity) RegistrationNeeded(now time.Time) (bool, string) {
+	if len(i.Key) == 0 {
+		return true, "the worker has no key"
+	}
+	key, err := parseKey(i.Key)
+	if err != nil {
+		return true, err.Error()
+	}
+	if len(i.Certificate) == 0 {
+		return true, "the worker has no certificate"
+	}
+	block, _ := pem.Decode(i.Certificate)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return true, "the worker's certificate is no PEM-encoded CERTIFICATE"
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return true, "the worker's certificate cannot be read: " + err.Error()
+	}
+	mine, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		return true, err.Error()
+	}
+	theirs, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
+	if err != nil || !bytes.Equal(mine, theirs) {
+		return true, "the worker's certificate is not for its key"
+	}
+	renewAt := cert.NotAfter.Add(-cert.NotAfter.Sub(cert.NotBefore) / 3)
+	if !now.Before(renewAt) {
+		return true, fmt.Sprintf("the worker's certificate expires at %s", cert.NotAfter.UTC().Format(time.RFC3339))
+	}
+	return false, ""
+}
+
+// TLSCertificate returns the key and certificate as the pair the worker
+// shows on its connection.
+func (i Identity) TLSCertificate() (tls.Certificate, error) {
+	return tls.X509KeyPair(i.Certificate, i.Key)
+}

@@ -1,0 +1,53 @@
+FROM continuo-base:latest
+
+WORKDIR /app
+
+# Layer 1: Workspace stub. Every go.mod / go.sum is copied so `go mod download`
+# can satisfy every dependency go.work cites; only the modules this image
+# builds against (pkg, worker) get their source trees later.
+COPY go.work go.work.sum* ./
+COPY run-controller/go.mod run-controller/go.sum ./run-controller/
+COPY pkg/go.mod pkg/go.sum ./pkg/
+COPY catalog/go.mod catalog/go.sum ./catalog/
+COPY execution-controller/go.mod execution-controller/go.sum ./execution-controller/
+COPY release-controller/go.mod release-controller/go.sum ./release-controller/
+COPY agent-chat/go.mod agent-chat/go.sum ./agent-chat/
+COPY remediation/go.mod remediation/go.sum ./remediation/
+COPY tests/e2e/go.mod tests/e2e/go.sum ./tests/e2e/
+COPY agent-remediation/go.mod agent-remediation/go.sum ./agent-remediation/
+COPY dead-letter-controller/go.mod dead-letter-controller/go.sum ./dead-letter-controller/
+COPY egress-proxy/go.mod egress-proxy/go.sum ./egress-proxy/
+COPY worker/go.mod worker/go.sum ./worker/
+
+# Layer 2: Drop the use-directives of modules this image does not build, so
+# `go build` does not need their source trees.
+RUN go work edit -dropuse=./run-controller \
+    && go work edit -dropuse=./agent-chat \
+    && go work edit -dropuse=./catalog \
+    && go work edit -dropuse=./execution-controller \
+    && go work edit -dropuse=./release-controller \
+    && go work edit -dropuse=./remediation \
+    && go work edit -dropuse=./agent-remediation \
+    && go work edit -dropuse=./dead-letter-controller \
+    && go work edit -dropuse=./egress-proxy \
+    && go work edit -dropuse=./tests/e2e
+
+# Layer 3: Download dependencies into an image layer keyed on the go.mod files.
+# A source change reuses the layer, and `go build` finds every module in the
+# image instead of fetching it again; only a changed go.mod or go.sum
+# downloads again.
+RUN go mod download
+
+# Layer 4: Source for the modules this component builds against. pkg/ first
+# (lower churn) so a change in worker/ does not invalidate the pkg layer.
+COPY pkg/ ./pkg/
+COPY worker/ ./worker/
+
+WORKDIR /app/worker
+
+# Pre-compile the binary for faster startup in docker-compose.
+RUN go build -o /app/worker/bin/worker .
+
+EXPOSE 8097
+
+CMD ["tail", "-f", "/dev/null"]

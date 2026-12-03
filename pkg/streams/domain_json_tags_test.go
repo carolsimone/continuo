@@ -25,6 +25,7 @@ var domainModules = []string{
 	"agent-chat",
 	"dead-letter-controller",
 	"egress-proxy",
+	"worker",
 	"pkg",
 }
 
