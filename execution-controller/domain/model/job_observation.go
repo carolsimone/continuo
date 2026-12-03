@@ -183,7 +183,8 @@ func (o JobObservation) Facts(now time.Time) AttemptFacts {
 
 // podFacts returns the facts one pod shows. A main container that failed
 // naming one of fullRefreshReasons on its termination message decides the
-// attempt's reason.
+// attempt's reason, and so does one that ran continuo-dbt on an image whose dbt
+// base image is too old for it (outdatedBaseImage).
 func podFacts(p PodObservation) AttemptFacts {
 	f := AttemptFacts{StartedAt: p.Main.StartedAt, PodReason: p.Reason}
 	if p.Main.Terminated {
@@ -193,6 +194,9 @@ func podFacts(p PodObservation) AttemptFacts {
 		f.Message = joinReason(p.Main.TerminatedReason, p.Main.TerminatedMessage)
 		if r, ok := fullRefreshReason(p.Main.TerminatedMessage); ok && exit != 0 {
 			f.Reason, f.Message = r, p.Main.TerminatedMessage
+		}
+		if msg, ok := outdatedBaseImage(p.Main); ok && exit != 0 {
+			f.Reason, f.Message = pkgmodel.FailureReasonDbtBaseImageOutdated, msg
 		}
 	}
 	for _, c := range p.Inits {

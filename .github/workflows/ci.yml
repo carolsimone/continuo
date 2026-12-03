@@ -331,7 +331,8 @@ jobs:
         # @pytest.mark.integration test (test_upload.py's compile+S3 round trip,
         # test_parse_rehearsal.py's real-dbt partial-parse rehearsal + fetcher
         # round trip, test_full_refresh_macro.py's real-dbt run of
-        # execution-controller's full refresh macro against Postgres, and
+        # continuo-dbt's full refresh against Postgres, test_continuo_dbt.py's
+        # run of continuo-dbt with a fake dbt, and
         # test_projects_mount.py's check that /app/projects is mounted
         # read-only), not just one file, so a new test module is picked up
         # here automatically.

@@ -84,6 +84,7 @@ jobs:
               - 'dead-letter-controller/**'
               - 'egress-proxy/**'
               - 's3-sidecar/**'
+              - 'dbt/base/**'
             run_controller:
               - 'Dockerfile.base'
               - 'go.work'
@@ -148,6 +149,8 @@ jobs:
               - 'db/**'
             s3_sidecar:
               - 's3-sidecar/**'
+            dbt_base:
+              - 'dbt/base/**'
 
       - name: Build publish matrix
         id: matrix
@@ -165,6 +168,7 @@ jobs:
           EGRESS_PROXY_CHANGED: ${{ steps.filter.outputs.egress_proxy }}
           MIGRATIONS_CHANGED: ${{ steps.filter.outputs.migrations }}
           S3_SIDECAR_CHANGED: ${{ steps.filter.outputs.s3_sidecar }}
+          DBT_BASE_CHANGED: ${{ steps.filter.outputs.dbt_base }}
         run: |
           matrix="$(
             jq -cn \
@@ -181,6 +185,7 @@ jobs:
               --arg egress_proxy "$EGRESS_PROXY_CHANGED" \
               --arg migrations "$MIGRATIONS_CHANGED" \
               --arg s3_sidecar "$S3_SIDECAR_CHANGED" \
+              --arg dbt_base "$DBT_BASE_CHANGED" \
               '{
                 include: [
                   {image: "run-controller", changed: $run_controller, dockerfile: "run-controller/Dockerfile.prod", context: "."},
@@ -195,7 +200,8 @@ jobs:
                   {image: "dead-letter-controller", changed: $dead_letter_controller, dockerfile: "dead-letter-controller/Dockerfile.prod", context: "."},
                   {image: "egress-proxy", changed: $egress_proxy, dockerfile: "egress-proxy/Dockerfile.prod", context: "."},
                   {image: "migrations", changed: $migrations, dockerfile: "db/Dockerfile.migrate", context: "db"},
-                  {image: "s3-sidecar", changed: $s3_sidecar, dockerfile: "s3-sidecar/Dockerfile", context: "s3-sidecar"}
+                  {image: "s3-sidecar", changed: $s3_sidecar, dockerfile: "s3-sidecar/Dockerfile", context: "s3-sidecar"},
+                  {image: "dbt-base", changed: $dbt_base, dockerfile: "dbt/base/Dockerfile", context: "dbt/base"}
                 ]
               }'
           )"

@@ -1,93 +1,75 @@
 package k8s
 
 import (
-	_ "embed"
-	"encoding/json"
 	"path"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 )
 
-// fullRefreshMacro is the full refresh macro: a project macro named
-// should_full_refresh, which dbt uses instead of its own, that answers yes for
-// the seed CONTINUO_FULL_REFRESH_RELATION names and asks dbt's own macro for
-// every other node.
-//
-//go:embed fullrefresh/should_full_refresh.sql
-var fullRefreshMacro string
-
-// fullRefreshScript is the Python script of the prepare and verify steps
-// around the load (see its docstring).
-//
-//go:embed fullrefresh/full_refresh.py
-var fullRefreshScript string
+// dbtProgram is continuo-dbt, the program continuo's dbt base image installs
+// on the PATH of a team's dbt image. It runs one dbt command of the team's
+// image in a copy of its project: it lays a fix's overlay over the copy or adds
+// continuo's full refresh macro, runs the command and checks the result. A
+// container that runs it runs one plain command, never a shell. An image
+// without it fails such a container as dbt_base_image_outdated (see
+// model.DbtBaseImageVersion).
+const dbtProgram = "continuo-dbt"
 
 // terminationLog is where the team container writes its termination message,
 // Kubernetes' default path, which the Job observation reads back.
 const terminationLog = "/dev/termination-log"
 
-// withFullRefreshMacro makes c, the team container of a seed's load that
-// overrides the seed's +full_refresh: false, drop and create the seed's table.
-// The container copies the project into its workdir emptyDir, writes the full
-// refresh macro into the copy (prepare), runs command, the team's own seed
-// command, there (load) and checks that dbt created the table (verify); see
-// fullRefreshCommand. A refusal of prepare or verify is written to the
-// container's termination message. projectDir is the relative --project-dir
-// command names, empty when it names none; relation is the seed's
-// <schema>.<table> and partialParsePath the project's resolved
-// partial_parse.msgpack path, whose directory is the project's target
-// directory, where dbt writes run_results.json.
-func withFullRefreshMacro(spec *corev1.PodSpec, command []string, projectDir, relation, partialParsePath string) {
+// withFullRefresh makes c, the team container of a seed's load that overrides
+// the seed's +full_refresh: false, drop and create the seed's table: it runs
+// continuo-dbt with the team's own seed command (see fullRefreshCommand), in
+// the workdir emptyDir. continuo-dbt writes a refusal to the container's
+// termination message. projectDir is the relative --project-dir command names,
+// empty when it names none; relation is the seed's <schema>.<table> and
+// partialParsePath the project's resolved partial_parse.msgpack path, whose
+// directory is the project's target directory, where dbt writes
+// run_results.json.
+func withFullRefresh(spec *corev1.PodSpec, command []string, projectDir, relation, partialParsePath string) {
 	c := &spec.Containers[0]
-	c.Command = []string{"sh", "-c", fullRefreshCommand(overlayWorkDir, command, projectDir)}
-	c.Env = append(c.Env, fullRefreshEnv(overlayWorkDir, relation, partialParsePath)...)
+	c.Command = fullRefreshCommand(overlayWorkDir, command, projectDir, relation)
+	c.Env = append(c.Env, corev1.EnvVar{Name: "DBT_TARGET_PATH", Value: targetPath(overlayWorkDir, partialParsePath)})
 	c.TerminationMessagePath = terminationLog
 	c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 	spec.Volumes = append(spec.Volumes, workdirVolume(c.Name))
 	c.VolumeMounts = append(c.VolumeMounts, workdirVolumeMount(c.Name))
 }
 
-// fullRefreshCommand returns the shell text of the team container of a load
-// that overrides the seed's full refresh setting, with work as the workdir: it
-// copies the project directory (the directory the shell starts in) to the same
-// absolute path under work, moves there, picks the image's python3 (or
-// python), runs the script's prepare step, then command, then the verify step.
-// prepare runs in projectDir, the relative --project-dir command names, so it
-// reads and changes the project dbt loads; in the copy itself when projectDir
-// is empty. Each step runs only when the one before it succeeded, so a load dbt
-// fails keeps dbt's exit code and verify never runs.
-func fullRefreshCommand(work string, command []string, projectDir string) string {
-	script := `"$py" -c "$CONTINUO_FULL_REFRESH_SCRIPT" `
-	prepare := script + "prepare"
+// fullRefreshCommand is the team container's command of a load that overrides
+// the seed's full refresh setting, with work as the workdir: continuo-dbt
+// copies the project directory (the image's working directory) to the same
+// absolute path under work, adds its full refresh macro for relation to the
+// project dbt loads (projectDir, the relative --project-dir command names, or
+// the copy itself), runs command in the copy and checks that dbt's run results
+// report CREATE for the seed.
+func fullRefreshCommand(work string, command []string, projectDir, relation string) []string {
+	argv := []string{dbtProgram, "--workdir", work, "--full-refresh", strings.ToLower(relation)}
 	if projectDir != "" {
-		prepare = "( cd " + shellQuote(projectDir) + " && " + prepare + " )"
+		argv = append(argv, "--project-dir", projectDir)
 	}
-	return copyProjectCommand(work) + ` && cd "` + work + `$PWD"` +
-		` && { py="$(command -v python3 || command -v python)" ||` +
-		` { echo "continuo full refresh: the image has no python3 or python on its PATH" >&2; exit 1; }; }` +
-		" && " + prepare +
-		" && " + shellJoin(command) +
-		" && " + script + "verify"
+	return append(append(argv, "--"), command...)
 }
 
-// fullRefreshEnv is the environment the steps read: the seed's relation, the
-// macro, the script and where verify reads dbt's run_results.json. dbt's
-// target directory is set (DBT_TARGET_PATH) to the copy's counterpart of the
-// project's target directory, the directory of partialParsePath, which the
-// copy holds with the hydrated parse cache: dbt writes its run results there
-// whatever the image sets (DBT_WRITE_JSON keeps them on), and a seed command
-// that names its own --target-path or --no-write-json is refused before the Job
-// is built (buildPodSpec).
-func fullRefreshEnv(work, relation, partialParsePath string) []corev1.EnvVar {
-	target := work + path.Dir(partialParsePath)
-	results, _ := json.Marshal([]string{target + "/run_results.json"})
-	return []corev1.EnvVar{
-		{Name: "DBT_TARGET_PATH", Value: target},
-		{Name: "DBT_WRITE_JSON", Value: "true"},
-		{Name: "CONTINUO_FULL_REFRESH_RELATION", Value: strings.ToLower(relation)},
-		{Name: "CONTINUO_FULL_REFRESH_MACRO", Value: fullRefreshMacro},
-		{Name: "CONTINUO_FULL_REFRESH_SCRIPT", Value: fullRefreshScript},
-		{Name: "CONTINUO_FULL_REFRESH_RUN_RESULTS", Value: string(results)},
-	}
+// overlayCommand is the team container's command of a seed build that lays a
+// fix's overlay over the project, with work as the workdir: continuo-dbt copies
+// the project directory to the same absolute path under work, lays the files
+// the overlay initContainer fetched into overlayDir over the copy, removes from
+// the copy each path overlayDeleteList names (when the fetcher wrote it), and
+// runs command in the copy.
+func overlayCommand(work string, command []string) []string {
+	argv := []string{dbtProgram, "--workdir", work, "--overlay", overlayDir, "--delete-list", overlayDeleteList, "--"}
+	return append(argv, command...)
+}
+
+// targetPath is dbt's target directory in the copy under work of the project
+// whose resolved partial_parse.msgpack path is partialParsePath: the copy holds
+// the hydrated parse cache there, and dbt writes its run results there whatever
+// the image sets, since a seed command that names its own --target-path or
+// --no-write-json is refused before the Job is built (buildPodSpec).
+func targetPath(work, partialParsePath string) string {
+	return work + path.Dir(partialParsePath)
 }

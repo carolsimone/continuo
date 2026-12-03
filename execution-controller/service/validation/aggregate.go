@@ -13,10 +13,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -208,7 +211,11 @@ func emitAggregateIfComplete(
 
 	perNode := make([]map[string]any, 0, len(results))
 	aggregate := "ok"
+	var details []string
 	for _, r := range results {
+		if f := r.Facts(); f.Reason == pkgmodel.FailureReasonDbtBaseImageOutdated && !slices.Contains(details, f.Message) {
+			details = append(details, f.Message)
+		}
 		node := map[string]any{
 			"node_id": r.NodeID(),
 			"status":  r.Outcome(),
@@ -237,7 +244,15 @@ func emitAggregateIfComplete(
 	// Every node of a leg came from one leg request, so they share its
 	// candidate schema and its tenant.
 	first := results[0]
-	body, err := json.Marshal(aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema))
+	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
+	if len(details) > 0 && cfg.mode == model.ModeSeedBuild {
+		// A team image whose dbt base image is too old failed before its
+		// container ran, so no log says why: the leg's error detail, which
+		// release-controller records on the release check, names the version
+		// to rebuild on.
+		result["error_detail"] = strings.Join(details, "; ")
+	}
+	body, err := json.Marshal(result)
 	if err != nil {
 		return fmt.Errorf("marshal aggregate payload: %w", err)
 	}
@@ -264,9 +279,10 @@ func emitAggregateIfComplete(
 // content is projected into release-controller's read model incrementally by
 // the "kind":"node" rows, so the terminal event does not re-carry it. The
 // seed-build leg uses release-controller's HandleSeedBuildResult contract
-// ({release_id, status, per_node, candidate_schema} — it reads only
-// release_id + status, the rest is symmetry) on its own dedicated stream, so it
-// carries no "kind" field. The compile leg shares the seed-build shape:
+// ({release_id, status, per_node, candidate_schema}, plus error_detail when a
+// team image's dbt base image is too old; it reads release_id, status,
+// per_node and error_detail) on its own dedicated stream, so it carries no
+// "kind" field. The compile leg shares the seed-build shape:
 // release-controller's HandleCompileResultInput reads release_id + status under
 // the "status" key, so compile MUST emit "status" (not "aggregate_status") —
 // otherwise the consumer decodes Status as "" and treats every compile (even a

@@ -282,6 +282,10 @@ type k8sJob struct {
 			Spec struct {
 				Containers []struct {
 					Command []string `json:"command"`
+					Env     []struct {
+						Name  string `json:"name"`
+						Value string `json:"value"`
+					} `json:"env"`
 				} `json:"containers"`
 			} `json:"spec"`
 		} `json:"template"`

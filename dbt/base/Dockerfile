@@ -20,12 +20,20 @@ COPY macros/ /project/macros/
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
+# continuo-dbt runs one dbt command in a copy of the project, laying a fix's
+# overlay over it or adding the full refresh macro and checking the result.
+# execution-controller runs it as the one plain command of those containers,
+# so an image built on an older base image, without it, fails those tasks with
+# dbt_base_image_outdated. An image on another base copies this one file.
+COPY --chmod=755 continuo-dbt /usr/local/bin/continuo-dbt
+
 # dbt needs to create target/ and logs/ under /project at run time; owning the
 # project directory itself lets the image run unprivileged. A project image
 # built FROM here copies its own project files in with a plain COPY, which
 # leaves those files root-owned — dbt reads them and writes its output beside
 # them, so nothing here requires a derived image to change how it copies.
-RUN useradd --uid 1000 --create-home dbt && chown -R dbt:dbt /project
-USER dbt
+# The user is named by number, so Kubernetes can check that it is not root.
+RUN useradd --uid 1000 --user-group --create-home dbt && chown -R 1000:1000 /project
+USER 1000:1000
 
 ENTRYPOINT ["/entrypoint.sh"]

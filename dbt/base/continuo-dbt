@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""continuo-dbt runs one dbt command of a team's dbt image in a copy of its project.
+
+continuo's dbt base image installs it at /usr/local/bin/continuo-dbt, and
+execution-controller runs it as the one plain command of a team container,
+never through a shell:
+
+  continuo-dbt --workdir DIR [--overlay DIR [--delete-list FILE]]
+               [--full-refresh RELATION [--project-dir DIR]] -- COMMAND [ARG...]
+
+It takes these steps, each only when the one before it succeeded:
+
+  copy          copies the project directory, the directory it starts in, to
+                the same absolute path under the workdir, so the user the
+                container runs as owns every file of the copy, whoever owns
+                the image's files.
+  overlay       --overlay lays the files of DIR (a fix's overlay) over the
+                copy; --delete-list removes from the copy each
+                project-relative path FILE lists, one per line, when FILE
+                exists. A listed path the copy does not hold is skipped.
+  full refresh  --full-refresh adds continuo's full refresh macro to the
+                project dbt loads (--project-dir, relative to the copy, or the
+                copy itself) for the seed whose <schema>.<table> RELATION
+                names: it stops when the project already defines a macro named
+                should_full_refresh, writes the macro into the project's first
+                macro path, and removes the run results a previous dbt command
+                left. COMMAND gets the relation in
+                CONTINUO_FULL_REFRESH_RELATION, which the macro reads, and
+                DBT_WRITE_JSON=true.
+  command       runs COMMAND in the copy, passing SIGTERM and SIGINT on to it.
+  check         --full-refresh then reads dbt's run_results.json (in
+                DBT_TARGET_PATH, else the project's target directory) and
+                requires the seed's result to report CREATE: dbt dropped and
+                created the table rather than inserting into it.
+
+Exit status: 0 when every step succeeded; COMMAND's own status when it failed
+(128 plus the signal's number when a signal ended it, 127 when it cannot be
+started); 3 when the full refresh step or the check refused, with
+"<failure_reason>: <message>" written to the container's termination message
+(CONTINUO_DBT_TERMINATION_LOG, default /dev/termination-log); 2 when it does
+not understand its arguments, with "dbt_base_image_outdated: <message>"
+written there, since only a continuo newer than the image's dbt base image
+asks for a step this program does not know; 1 when another step failed. The
+reasons are values of continuo's failure_reason vocabulary, which
+execution-controller reads back.
+
+It uses the standard library only, and PyYAML, which dbt installs, when it can
+import it. The python3 on the image's PATH need not be dbt's own interpreter,
+so without PyYAML it reads macro-paths from dbt_project.yml with a small
+reader of its own (a flow list, a block list or a single path). It runs on
+Python 3.8 and later.
+"""
+
+import argparse
+import json
+import logging
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+
+logger = logging.getLogger("continuo-dbt")
+
+MACRO_CONFLICT = "seed_full_refresh_macro_conflict"
+KEPT_TABLE = "seed_full_refresh_kept_table"
+OUTDATED = "dbt_base_image_outdated"
+FAILED_EXIT = 1
+USAGE_EXIT = 2
+REFUSED_EXIT = 3
+NOT_STARTED_EXIT = 127
+MACRO_FILE_STEM = "continuo_full_refresh"
+
+FULL_REFRESH_MACRO = """\
+{#- continuo's full refresh macro. continuo-dbt adds this file to a copy of
+    the project for one task: an operator's full refresh of a seed whose
+    +full_refresh: false keeps its table on every other load. It answers yes
+    for the seed whose relation CONTINUO_FULL_REFRESH_RELATION names
+    (<schema>.<table>, lower case), so dbt drops and creates the seed's table,
+    and asks dbt's own macro for every other node. -#}
+{% macro should_full_refresh() %}
+  {%- set relation = env_var('CONTINUO_FULL_REFRESH_RELATION', '') | lower -%}
+  {%- if relation and model is defined and model.resource_type == 'seed'
+        and (model.schema ~ '.' ~ model.alias) | lower == relation -%}
+    {{ return(true) }}
+  {%- endif -%}
+  {{ return(dbt.should_full_refresh()) }}
+{% endmacro %}
+"""
+
+_DEFINES_MACRO = re.compile(r"\{%-?\s*macro\s+should_full_refresh\s*\(")
+_JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
+_MACRO_PATHS_KEY = re.compile(r"^macro-paths\s*:\s*(.*?)\s*(?:#.*)?$")
+
+
+class Refused(Exception):
+    """A step refused, for reason, a value of the failure_reason vocabulary."""
+
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
+class Failed(Exception):
+    """A step failed for a reason no failure_reason value names."""
+
+
+def write_termination_message(reason, message):
+    path = os.environ.get("CONTINUO_DBT_TERMINATION_LOG", "/dev/termination-log")
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(reason + ": " + message)
+    except OSError as e:
+        logger.error("cannot write the termination message: %s", e)
+
+
+# ── the copy and the overlay ─────────────────────────────────────────────────
+
+
+def copy_project(workdir):
+    """Copies the working directory to the same absolute path under workdir and
+    returns the copy's path."""
+    source = os.getcwd()
+    copy = os.path.join(workdir, source.lstrip(os.sep))
+    shutil.copytree(source, copy, symlinks=True, dirs_exist_ok=True)
+    return copy
+
+
+def _replace_file(src, dst):
+    """Copies src to dst, replacing a file the copy holds there, a read-only one
+    included: the copy belongs to the user the container runs as."""
+    if os.path.lexists(dst) and not os.path.isdir(dst):
+        os.remove(dst)
+    return shutil.copy2(src, dst)
+
+
+def lay_overlay(overlay, copy):
+    if not os.path.isdir(overlay):
+        raise Failed("the overlay " + overlay + " is not a directory")
+    shutil.copytree(overlay, copy, symlinks=True, dirs_exist_ok=True, copy_function=_replace_file)
+
+
+def inside(root, relative):
+    """root joined with relative, or None when relative is absolute or climbs
+    out of root."""
+    if os.path.isabs(relative):
+        return None
+    joined = os.path.normpath(os.path.join(root, relative))
+    if joined != root and not joined.startswith(root + os.sep):
+        return None
+    return joined
+
+
+def remove_listed_paths(delete_list, copy):
+    """Removes from the copy each path delete_list names, one per line; a path
+    the copy does not hold is skipped, and a list that does not exist names
+    none."""
+    try:
+        with open(delete_list, encoding="utf-8") as f:
+            listed = f.read().split("\n")
+    except FileNotFoundError:
+        return
+    for line in listed:
+        if not line:
+            continue
+        target = inside(copy, line)
+        if target is None:
+            raise Failed("cannot remove " + line + " from the copy of the project: it is outside the project")
+        if os.path.isdir(target) and not os.path.islink(target):
+            raise Failed("cannot remove " + line + " from the copy of the project: it is a directory")
+        try:
+            os.remove(target)
+        except FileNotFoundError:
+            pass
+
+
+# ── the full refresh macro and the check ─────────────────────────────────────
+
+
+def _unquote(value):
+    return value.strip().strip("'\"").strip()
+
+
+def declared_macro_paths_without_yaml(text):
+    """The top-level macro-paths of dbt_project.yml text, read without PyYAML:
+    a flow list (macro-paths: ["a", "b"]), a block list of "- a" lines, or a
+    single path; None when the file declares none."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = _MACRO_PATHS_KEY.match(line)
+        if not m:
+            continue
+        value = m.group(1)
+        if value.startswith("["):
+            # A flow list may span several lines: read on until its "]".
+            following = iter(lines[i + 1:])
+            while "]" not in value:
+                nxt = next(following, None)
+                if nxt is None:
+                    break
+                value += " " + nxt.split(" #")[0].strip()
+            return [_unquote(p) for p in value.split("]")[0].lstrip("[").split(",")]
+        if value:
+            return [_unquote(value)]
+        items = []
+        for item in lines[i + 1:]:
+            stripped = item.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if not stripped.startswith("-"):
+                break
+            items.append(_unquote(stripped[1:].split(" #")[0]))
+        return items
+    return None
+
+
+def macro_paths(project):
+    """The macro paths the project's dbt_project.yml declares, ["macros"] when it
+    declares none."""
+    with open(os.path.join(project, "dbt_project.yml"), encoding="utf-8") as f:
+        text = f.read()
+    try:
+        import yaml
+    except ImportError:
+        logger.warning("PyYAML is not importable, so macro-paths is read without it")
+        declared = declared_macro_paths_without_yaml(text)
+    else:
+        loaded = yaml.safe_load(text)
+        declared = loaded.get("macro-paths") if isinstance(loaded, dict) else None
+    if isinstance(declared, str):
+        declared = [declared]
+    paths = [p for p in (declared or []) if isinstance(p, str) and p.strip()]
+    return paths or ["macros"]
+
+
+def files_defining_the_macro(project, paths):
+    """The project files under paths, relative to the project, that define a
+    macro named should_full_refresh outside a Jinja comment."""
+    found = []
+    for root in paths:
+        for directory, _, names in os.walk(os.path.join(project, root)):
+            for name in sorted(names):
+                if not name.endswith(".sql"):
+                    continue
+                path = os.path.join(directory, name)
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    if _DEFINES_MACRO.search(_JINJA_COMMENT.sub("", f.read())):
+                        found.append(os.path.relpath(path, project))
+    return sorted(found)
+
+
+def unused_macro_file(directory):
+    """The first of continuo_full_refresh.sql, continuo_full_refresh_1.sql, ...
+    that directory does not hold, so no project file is overwritten."""
+    candidate, n = os.path.join(directory, MACRO_FILE_STEM + ".sql"), 0
+    while os.path.exists(candidate):
+        n += 1
+        candidate = os.path.join(directory, MACRO_FILE_STEM + "_" + str(n) + ".sql")
+    return candidate
+
+
+def run_results_path(project):
+    """Where dbt writes run_results.json: in DBT_TARGET_PATH, resolved against
+    the project, else in the project's target directory."""
+    return os.path.join(project, os.environ.get("DBT_TARGET_PATH") or "target", "run_results.json")
+
+
+def add_full_refresh_macro(project):
+    paths = macro_paths(project)
+    found = files_defining_the_macro(project, paths)
+    if found:
+        raise Refused(MACRO_CONFLICT, "the project already defines a macro named should_full_refresh (" + ", ".join(found)
+                      + "), so continuo cannot add its full refresh macro; remove that macro, or set +full_refresh: true"
+                      + " on the seed")
+    directory = os.path.join(project, paths[0])
+    os.makedirs(directory, exist_ok=True)
+    with open(unused_macro_file(directory), "x", encoding="utf-8") as f:
+        f.write(FULL_REFRESH_MACRO)
+    try:
+        os.remove(run_results_path(project))
+    except FileNotFoundError:
+        pass
+
+
+def relations_by_node(manifest_path):
+    """The <schema>.<alias> of every node manifest.json holds, lower case, by unique_id."""
+    try:
+        with open(manifest_path, encoding="utf-8") as f:
+            nodes = json.load(f).get("nodes") or {}
+    except (OSError, ValueError):
+        return {}
+    return {uid: (str(n.get("schema", "")) + "." + str(n.get("alias") or n.get("name", ""))).lower()
+            for uid, n in nodes.items() if isinstance(n, dict)}
+
+
+def relation_of(result, relations):
+    """The <schema>.<table> a run result loaded, lower case: from its
+    relation_name when dbt states one, else from the manifest dbt wrote beside
+    the run results (dbt states no relation_name for a seed)."""
+    parts = [p.strip('"`[]') for p in (result.get("relation_name") or "").split(".")]
+    if len(parts) >= 2:
+        return ".".join(parts[-2:]).lower()
+    return relations.get(result.get("unique_id"), "")
+
+
+def check_table_created(project, relation):
+    path = run_results_path(project)
+    if not os.path.isfile(path):
+        raise Refused(KEPT_TABLE, "dbt wrote no run_results.json in " + os.path.dirname(path)
+                      + ", so continuo cannot tell whether it dropped the table of " + relation
+                      + "; check the table and the views below it, and that the seed command runs dbt with the"
+                      + " DBT_TARGET_PATH it is given")
+    with open(path, encoding="utf-8") as f:
+        results = json.load(f).get("results") or []
+    relations = relations_by_node(os.path.join(os.path.dirname(path), "manifest.json"))
+    seed = next((r for r in results
+                 if str(r.get("unique_id", "")).startswith("seed.") and relation_of(r, relations) == relation), None)
+    if seed is None:
+        raise Refused(KEPT_TABLE, "dbt's run results hold no result for the seed " + relation)
+    response = seed.get("adapter_response") or {}
+    code = str(response.get("code") or seed.get("message") or "").split(" ")[0].upper()
+    if code != "CREATE":
+        raise Refused(KEPT_TABLE, "dbt kept the table of " + relation + " and only inserted its rows ("
+                      + (code or "no code") + "): the full refresh macro did not reach dbt, so the table was not dropped")
+
+
+# ── the command ──────────────────────────────────────────────────────────────
+
+# The command once it runs. Until then a signal ends the program at once: as
+# the container's first process, it would otherwise ignore every signal it
+# does not handle.
+_child = None
+
+
+def _on_signal(signum, _frame):
+    if _child is None:
+        sys.exit(128 + signum)
+    if _child.poll() is None:
+        _child.send_signal(signum)
+
+
+def run_command(command, cwd, env):
+    """Runs command in cwd and returns its exit status, 128 plus the signal's
+    number when a signal ended it."""
+    global _child
+    try:
+        _child = subprocess.Popen(command, cwd=cwd, env=env)
+    except OSError as e:
+        logger.error("cannot run %s: %s", command[0], e)
+        return NOT_STARTED_EXIT
+    status = _child.wait()
+    return 128 - status if status < 0 else status
+
+
+# ── the arguments ────────────────────────────────────────────────────────────
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Refused(OUTDATED, "continuo-dbt does not understand its arguments (" + message
+                      + "), so the image's continuo-dbt is older than the continuo that runs it")
+
+
+def parse_args(argv):
+    parser = _Parser(prog="continuo-dbt", add_help=False)
+    if "--" not in argv:
+        parser.error("no -- before the command")
+    split = argv.index("--")
+    options, command = argv[:split], argv[split + 1:]
+    parser.add_argument("--workdir", required=True)
+    parser.add_argument("--overlay")
+    parser.add_argument("--delete-list")
+    parser.add_argument("--full-refresh", metavar="RELATION")
+    parser.add_argument("--project-dir", default="")
+    args = parser.parse_args(options)
+    if not command:
+        parser.error("no command after --")
+    if args.delete_list and not args.overlay:
+        parser.error("--delete-list without --overlay")
+    if args.project_dir and not args.full_refresh:
+        parser.error("--project-dir without --full-refresh")
+    return args, command
+
+
+def main(argv):
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, _on_signal)
+    try:
+        args, command = parse_args(argv)
+        if not os.path.isabs(args.workdir):
+            raise Failed("the workdir " + args.workdir + " is not an absolute path")
+        copy = copy_project(args.workdir)
+        if args.overlay:
+            lay_overlay(args.overlay, copy)
+            if args.delete_list:
+                remove_listed_paths(args.delete_list, copy)
+        env = dict(os.environ)
+        project = copy
+        relation = ""
+        if args.full_refresh:
+            project = inside(copy, args.project_dir or ".")
+            if project is None:
+                raise Failed("the project directory " + args.project_dir + " is outside the image's working directory")
+            relation = args.full_refresh.lower()
+            add_full_refresh_macro(project)
+            env["CONTINUO_FULL_REFRESH_RELATION"] = relation
+            env["DBT_WRITE_JSON"] = "true"
+        status = run_command(command, copy, env)
+        if status != 0:
+            return status
+        if relation:
+            check_table_created(project, relation)
+        return 0
+    except Refused as e:
+        write_termination_message(e.reason, str(e))
+        logger.error("%s", e)
+        return USAGE_EXIT if e.reason == OUTDATED else REFUSED_EXIT
+    except (Failed, OSError) as e:
+        logger.error("%s", e)
+        return FAILED_EXIT
+
+
+if __name__ == "__main__":
+    logging.basicConfig(stream=sys.stderr, format="continuo-dbt: %(message)s", level=logging.INFO)
+    sys.exit(main(sys.argv[1:]))

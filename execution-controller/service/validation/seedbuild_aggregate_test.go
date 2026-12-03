@@ -10,6 +10,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/stretchr/testify/assert"
@@ -304,4 +305,39 @@ func mustJSON(t *testing.T, v any) string {
 	raw, err := json.Marshal(v)
 	require.NoError(t, err)
 	return string(raw)
+}
+
+// A seed build whose team image has no continuo-dbt, or an older one, failed
+// before its container ran, so no log says why: the leg's result carries the
+// attempt's message, which names the dbt base image version to rebuild on, as
+// its error detail, once however many seeds failed so. A seed that failed any
+// other way adds no detail.
+func TestEmitSeedBuildAggregate_AnOutdatedBaseImageIsTheLegsErrorDetail(t *testing.T) {
+	msg := "the image has no continuo-dbt, the program of continuo's dbt base image that this task runs; rebuild the image on continuo-dbt-base v0.26.0 or later"
+	outdated := func(nodeID string) *model.Deployment {
+		dep := model.NewSeedBuildDeployment(command.ValidationDeployTask{TenantID: legTenant, ReleaseID: "rel", NodeID: nodeID,
+			CandidateSchema: "_candidate_rel", JobName: "seed-" + nodeID, NodeType: "dbt-seed", ImageTag: "t"}, nil, time.Now())
+		require.NoError(t, dep.Reserve())
+		require.NoError(t, dep.MarkStarted(time.Now()))
+		dep.Observe(model.AttemptFacts{Reason: pkgmodel.FailureReasonDbtBaseImageOutdated, Message: msg})
+		require.NoError(t, dep.RecordOutcome("failed", "", "", "", time.Now()))
+		return dep
+	}
+	outboxRepo := &captureOutbox{}
+	depRepo := &fakeDepRepo{results: []*model.Deployment{outdated("seed.a"), seedBuildDep(t, "rel", "seed.b", "failed"), outdated("seed.c")}}
+
+	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
+		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+
+	var body struct {
+		ErrorDetail string `json:"error_detail"`
+	}
+	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &body))
+	assert.Equal(t, msg, body.ErrorDetail)
+
+	outboxRepo = &captureOutbox{}
+	depRepo = &fakeDepRepo{results: []*model.Deployment{seedBuildDep(t, "rel", "seed.b", "failed")}}
+	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
+		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
+	assert.NotContains(t, string(legResultBody(t, outboxRepo.last)), "error_detail")
 }

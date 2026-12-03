@@ -2,7 +2,6 @@ package e2e
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,8 +33,9 @@ const (
 //     seed_table_2_view, a view below it. A run of the view builds it.
 //  2. A single-node full refresh of the seed plans the seed's task with
 //     operation run, the override and its plan reason, and a rebuild of the
-//     view. The seed's Job runs the team's own seed command between the
-//     prepare and verify steps of execution-controller's full refresh macro.
+//     view. The seed's Job runs one plain command, continuo-dbt from the
+//     team's image, around the team's own seed command, and its pod spec
+//     carries no macro.
 //  3. dbt drops the seed's table and creates it again (its oid changes), the
 //     cascade drops the view and the run rebuilds it (its oid changes too), and
 //     the view's outage closes.
@@ -103,11 +103,12 @@ func TestSeedFullRefresh_AnOperatorsFullRefreshOverridesAFalseSetting(t *testing
 	require.NoError(t, err)
 	require.NotEmpty(t, jobs.Items, "the seed's Job of run %s", refresh)
 	team := jobs.Items[0].Spec.Template.Spec.Containers[0]
-	script := strings.Join(team.Command, " ")
-	assert.Contains(t, script, `"$CONTINUO_FULL_REFRESH_SCRIPT" prepare`)
-	assert.Contains(t, script, "customname-dbt seed --select seed_table_2", "the team's own seed command, not seed_full_refresh")
-	assert.NotContains(t, script, "--full-refresh")
-	assert.Contains(t, script, `"$CONTINUO_FULL_REFRESH_SCRIPT" verify`)
+	assert.Equal(t, []string{"continuo-dbt", "--workdir", "/work", "--full-refresh", overriddenSeedKey,
+		"--", "customname-dbt", "seed", "--select", overriddenSeed}, team.Command,
+		"one plain command: continuo-dbt from the team's image around the team's own seed command, not seed_full_refresh")
+	for _, e := range team.Env {
+		assert.NotContains(t, e.Value, "should_full_refresh", "the pod spec carries no macro: %s", e.Name)
+	}
 
 	// ── 3. the warehouse ─────────────────────────────────────────────────────
 	assert.NotEqual(t, seedBefore, relationOID(t, ctx, clients, overriddenSeedKey), "dbt dropped %s and created it again", overriddenSeedKey)

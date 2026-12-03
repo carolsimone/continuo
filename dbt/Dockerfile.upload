@@ -10,7 +10,7 @@ ENTRYPOINT []
 WORKDIR /app
 
 # System-level install and the venv build need root; the image drops back to
-# the dbt user (inherited from dbt-base) once /app is owned by it.
+# dbt-base's user, 1000, once /app is owned by it.
 USER root
 RUN pip install --no-cache-dir uv
 
@@ -46,8 +46,8 @@ ENV DBT_TARGET_PATH=/app/dbt-output/target \
     DBT_SEND_ANONYMOUS_USAGE_STATS=false
 
 # pytest, dbt and dbt_upload write under /app (build/, dbt-output/,
-# .pytest_cache); hand the tree to the unprivileged dbt user and run as it.
-RUN chown -R dbt:dbt /app
-USER dbt
+# .pytest_cache); hand the tree to dbt-base's unprivileged user and run as it.
+RUN chown -R 1000:1000 /app
+USER 1000:1000
 
 CMD ["tail", "-f", "/dev/null"]
