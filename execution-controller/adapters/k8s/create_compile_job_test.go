@@ -171,7 +171,7 @@ func TestBuildCompilePodSpec_TheExtrasReadTheProjectTheCompileCommandNames(t *te
 }
 
 // The upload container reads the manifest from the scratch folder and stores
-// each node's compiled SQL beside the manifest, under compiled/.
+// each node's compiled code beside the manifest, under compiled/.
 func TestBuildCompilePodSpec_TheUploadReadsTheScratchFolder(t *testing.T) {
 	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
 	spec := compilePod(t, compileParams())
@@ -258,7 +258,8 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 		assert.Equal(t, slices.Concat(ctx.schema, target, []corev1.EnvVar{
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-log"},
 			{Name: "DBT_LOG_LEVEL_FILE", Value: "debug"},
-		}), rehearsal.Env, ctx.name)
+			{Name: "DBT_LOG_FILE_MAX_BYTES", Value: "0"},
+		}), rehearsal.Env, ctx.name, "the whole debug log stays in one dbt.log, which dbt would otherwise roll over at 10 MB")
 		assert.Equal(t, wantWarehouseEnvFrom(), rehearsal.EnvFrom, ctx.name)
 		assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(rehearsal), ctx.name)
 
@@ -342,7 +343,7 @@ func TestBesideManifest_ReplacesTheLastSegment(t *testing.T) {
 	assert.Equal(t, "s3://continuo/core/rel-1/compile-extras.json", got)
 }
 
-// A manifest URI that does not end in /manifest.json gives the compiled SQL no
+// A manifest URI that does not end in /manifest.json gives the compiled code no
 // place beside it, so the Job is never built.
 func TestBuildCompilePodSpec_RefusesAManifestURIThatNamesNoManifest(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")

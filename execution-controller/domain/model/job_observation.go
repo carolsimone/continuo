@@ -195,25 +195,14 @@ func (o JobObservation) Facts(now time.Time) AttemptFacts {
 	return f
 }
 
-// podFacts returns the facts one pod shows. A main container that failed
-// naming one of fullRefreshReasons on its termination message decides the
-// attempt's reason, and so does a container that ran continuo-dbt on an image
-// whose dbt base image is too old for it (outdatedBaseImage): the main
-// container, or the first init container that failed when the main container
-// never ran (the compile Job's team containers are init containers).
+// podFacts returns the facts one pod shows: the main container's end, or,
+// when the main container never ran, the end of the first init container that
+// failed (the compile Job's team containers are init containers), each read by
+// terminationFacts.
 func podFacts(p PodObservation) AttemptFacts {
 	f := AttemptFacts{StartedAt: p.Main.StartedAt, PodReason: p.Reason}
 	if p.Main.Terminated {
-		exit := p.Main.ExitCode
-		f.ExitCode, f.FinishedAt = &exit, p.Main.FinishedAt
-		f.TerminationReason = p.Main.TerminatedReason
-		f.Message = joinReason(p.Main.TerminatedReason, p.Main.TerminatedMessage)
-		if r, ok := fullRefreshReason(p.Main.TerminatedMessage); ok && exit != 0 {
-			f.Reason, f.Message = r, p.Main.TerminatedMessage
-		}
-		if msg, ok := outdatedBaseImage(p.Main); ok && exit != 0 {
-			f.Reason, f.Message = pkgmodel.FailureReasonDbtBaseImageOutdated, msg
-		}
+		terminationFacts(&f, p.Main)
 	}
 	for _, c := range p.Inits {
 		if !c.Terminated {
@@ -225,13 +214,7 @@ func podFacts(p PodObservation) AttemptFacts {
 		if c.ExitCode != 0 && f.FailedContainer == "" {
 			f.FailedContainer = c.Name
 			if !p.Main.Terminated {
-				exit := c.ExitCode
-				f.ExitCode, f.FinishedAt = &exit, c.FinishedAt
-				f.TerminationReason = c.TerminatedReason
-				f.Message = joinReason(c.TerminatedReason, c.TerminatedMessage)
-				if msg, ok := outdatedBaseImage(c); ok {
-					f.Reason, f.Message = pkgmodel.FailureReasonDbtBaseImageOutdated, msg
-				}
+				terminationFacts(&f, c)
 			}
 		}
 	}
@@ -242,6 +225,27 @@ func podFacts(p PodObservation) AttemptFacts {
 		f.Message = p.Message
 	}
 	return f
+}
+
+// terminationFacts sets f's exit code, end, termination reason and message
+// from c, the container whose end stands for the attempt's. A container that
+// failed naming one of fullRefreshReasons on its termination message decides
+// the attempt's reason, and so does one that ran continuo-dbt on an image
+// whose dbt base image is too old for it (outdatedBaseImage).
+func terminationFacts(f *AttemptFacts, c ContainerObservation) {
+	exit := c.ExitCode
+	f.ExitCode, f.FinishedAt = &exit, c.FinishedAt
+	f.TerminationReason = c.TerminatedReason
+	f.Message = joinReason(c.TerminatedReason, c.TerminatedMessage)
+	if exit == 0 {
+		return
+	}
+	if r, ok := fullRefreshReason(c.TerminatedMessage); ok {
+		f.Reason, f.Message = r, c.TerminatedMessage
+	}
+	if msg, ok := outdatedBaseImage(c); ok {
+		f.Reason, f.Message = pkgmodel.FailureReasonDbtBaseImageOutdated, msg
+	}
 }
 
 // parseCacheState reads the parse-cache init container's termination message:

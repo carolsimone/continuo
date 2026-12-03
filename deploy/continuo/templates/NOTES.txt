@@ -33,8 +33,9 @@ UPGRADE NOTES
   An overridden dbt-commands file whose run commands parse with other --vars,
   --target, --profile, --profiles-dir or --project-dir values than its compile
   command stops execution-controller from starting, and so does one whose
-  compile or parse command names --target-path: the compile Job gives dbt its
-  target path itself.
+  compile or parse command names --target-path, or whose parse command names
+  --partial-parse-file-path, --log-path, --log-level-file or
+  --log-file-max-bytes: the compile Job sets those itself.
 
   A validation.imageTag below v0.17.0 fails the render: a runner below v0.15.0
   knows neither the dependents check's op dependents_check nor build_from_prod,

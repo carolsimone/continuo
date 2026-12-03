@@ -145,7 +145,7 @@ func (c *K8sClient) CreateCompileJob(ctx context.Context, params ValidationJobPa
 // the fix proposes, never writing into the image's own project directory.
 //
 // The main container "upload" (the s3-sidecar image) reads the scratch folder
-// and stores the manifest, each node's compiled SQL under compiled/ beside
+// and stores the manifest, each node's compiled code under compiled/ beside
 // it, the compile extras and, when the parse-export leg ran, both parse
 // caches.
 //
@@ -304,15 +304,18 @@ func (b *compilePodBuilder) dbt(name string, argv []string, env []corev1.EnvVar)
 
 // parseExport adds the three containers of the parse-export leg in ctx: the
 // export, which runs argv with dbt's target path in the scratch folder; the
-// rehearsal, which runs argv again there with its debug log in a file; and the
-// check, which reads that log and the cache. env (DBT_TARGET_SCHEMA for the
+// rehearsal, which runs argv again there with its whole debug log in one
+// file; and the check, which reads that log and the cache. env (DBT_TARGET_SCHEMA for the
 // candidate context) comes first on both dbt containers.
 func (b *compilePodBuilder) parseExport(ctx compileleg.ParseContext, argv []string, env []corev1.EnvVar) {
 	target := append(append([]corev1.EnvVar{}, env...), corev1.EnvVar{Name: "DBT_TARGET_PATH", Value: parseTargetPath(ctx)})
 	b.dbt(compileleg.ParseContainer(ctx), argv, target)
 	b.dbt(compileleg.RehearsalContainer(ctx), argv, append(append([]corev1.EnvVar{}, target...),
 		corev1.EnvVar{Name: "DBT_LOG_PATH", Value: parseLogPath(ctx)},
-		corev1.EnvVar{Name: "DBT_LOG_LEVEL_FILE", Value: "debug"}))
+		corev1.EnvVar{Name: "DBT_LOG_LEVEL_FILE", Value: "debug"},
+		// No rollover: dbt would otherwise move the start of a long log, which
+		// holds the markers the check reads, into dbt.log.1 at 10 MB.
+		corev1.EnvVar{Name: "DBT_LOG_FILE_MAX_BYTES", Value: "0"}))
 	b.sidecar(corev1.Container{
 		Name:    compileleg.CheckContainer(ctx),
 		Command: []string{"python", "/parse_rehearsal_check.py"},

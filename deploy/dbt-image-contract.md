@@ -134,11 +134,16 @@ set to a scratch folder of the pod (`DBT_TARGET_PATH=/dbt-target/compile`, and
 A continuo-owned sidecar container in the same Job reads what dbt wrote there
 and uploads it: the manifest to
 `s3://<bucket>/<project>/<release-id>/manifest.json`, and each node's compiled
-code beside it under `compiled/<unique_id>.sql`. So the `compile` and `parse`
-commands must let dbt write where `DBT_TARGET_PATH` says: execution-controller
-refuses to boot on a dbt-commands file whose `compile` or `parse` command names
-`--target-path`. `compile.manifest_path` names your project's own target
-directory, where a run pod finds the parse cache.
+code beside it under `compiled/<unique_id>.sql`. The parse command runs twice,
+the second time with dbt's whole debug log in one file (`DBT_LOG_PATH`,
+`DBT_LOG_LEVEL_FILE=debug`, `DBT_LOG_FILE_MAX_BYTES=0`), which a continuo
+container reads. So your image's dbt must be dbt-core 1.5 or later, which reads
+those variables, and the `compile` and `parse` commands must let dbt write where
+they say: execution-controller refuses to boot on a dbt-commands file whose
+`compile` command names `--target-path`, or whose `parse` command names
+`--target-path`, `--partial-parse-file-path`, `--log-path`, `--log-level-file`
+or `--log-file-max-bytes`. `compile.manifest_path` names your project's own
+target directory, where a run pod finds the parse cache.
 
 ## What the compile Job needs from your image
 

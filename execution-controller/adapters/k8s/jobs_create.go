@@ -470,8 +470,9 @@ func (c *K8sClient) CreateSeedBuildJob(ctx context.Context, params ValidationJob
 // directory.
 // When p.DependentsCheck is set, the "dependents-check" initContainer runs last,
 // against the seed's production relation, in report mode whatever mode the
-// request names: the leg's result never depends on it, and the runner exits 0
-// in report mode by itself.
+// request names: the leg's result never depends on the check's findings, as
+// the runner exits 0 in report mode by itself, and only a crash below the
+// runner fails the leg.
 func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParsePath string) (corev1.PodSpec, error) {
 	if p.ImageTag == "" {
 		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from seed-build job params for project %s",

@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/carolsimone/continuo/pkg/seedreload"
-	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -115,13 +113,4 @@ func TestTheAdapterNamesNoShellProgram(t *testing.T) {
 		})
 	}
 	require.NotZero(t, parsed)
-}
-
-// seedLoadParams is the Job of a production load of the fx seed whose
-// dependents check runs in mode.
-func seedLoadParams(mode seedreload.DependentsCheckMode) JobParams {
-	p := seedJobParams()
-	p.DependentsCheck = &seedreload.DependentsCheck{Mode: mode, Family: warehouse.SchemaBound,
-		Relation: "analytics.seed_fx_rates_eur", Allowed: []string{"analytics.fx_rates_current"}}
-	return p
 }

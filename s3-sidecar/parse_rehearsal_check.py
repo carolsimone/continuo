@@ -47,7 +47,7 @@ NOT_SQL = " This is not a SQL error."
 MAX_QUOTED_LINES = 20
 
 
-def _setting(name):
+def _setting(name: str) -> str:
     value = os.environ.get(name)
     if not value:
         logger.error("missing required env var %s", name)
@@ -55,14 +55,14 @@ def _setting(name):
     return value
 
 
-def _partial_parse_lines(log):
+def _partial_parse_lines(log: str) -> list[str]:
     """The lines of log that mention partial parsing, at most MAX_QUOTED_LINES
     of them, without dbt's color codes."""
     lines = [line.replace("\x1b[0m", "").strip() for line in log.splitlines() if "partial pars" in line.lower()]
     return lines[:MAX_QUOTED_LINES]
 
 
-def check(context, cache_path, log_path):
+def check(context: str, cache_path: str, log_path: str) -> int:
     """The exit status of the parse-export leg in context, logging why it failed."""
     if not os.path.isfile(cache_path):
         logger.error(
@@ -99,7 +99,7 @@ def check(context, cache_path, log_path):
     return status
 
 
-def main():
+def main() -> int:
     context = _setting("PARSE_CONTEXT")
     cache_path = _setting("PARSE_CACHE_PATH")
     log_path = _setting("PARSE_REHEARSAL_LOG")

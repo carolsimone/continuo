@@ -582,7 +582,7 @@ def test_the_compile_jobs_upload_stores_each_nodes_compiled_code(s3, tmp_path, r
     assert models, "service-1 has no model to compile"
     for uid, node in models.items():
         key = prefix + uid + ".sql"
-        assert key in keys, f"no compiled SQL object for {uid}"
+        assert key in keys, f"no compiled code object for {uid}"
         written = (target / "compiled" / node["package_name"] / node["original_file_path"]).read_bytes()
         assert s3.get_object(Bucket=S3_BUCKET, Key=key)["Body"].read() == written, (
             f"the object of {uid} differs from the file dbt wrote for it")

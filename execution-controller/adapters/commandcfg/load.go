@@ -149,20 +149,39 @@ func validate(cfg *fileConfig) error {
 	return nil
 }
 
-// targetPathFlag is dbt's option naming the folder it writes its outputs to.
-const targetPathFlag = "--target-path"
+// The dbt options a command-line argument of the compile Job's commands may
+// not name, each with why: a command-line option wins over the variable the
+// compile Job sets in its place. compileJobScratch sends what dbt writes
+// outside the Job's scratch folder (DBT_TARGET_PATH), where the containers
+// that store the manifest and the parse cache read it; rehearsalLog changes
+// the rehearsal's debug log (DBT_LOG_PATH, DBT_LOG_LEVEL_FILE=debug,
+// DBT_LOG_FILE_MAX_BYTES=0), which the parse check reads.
+const (
+	compileJobScratch = "keeps dbt from writing into the compile Job's scratch folder (continuo gives dbt its target path in DBT_TARGET_PATH)"
+	rehearsalLog      = "keeps dbt from writing the rehearsal's debug log where the compile Job reads it (continuo sets DBT_LOG_PATH, DBT_LOG_LEVEL_FILE and DBT_LOG_FILE_MAX_BYTES)"
+)
 
-// refuseOwnTargetPath refuses the compile or parse argv at path when it names
-// --target-path ("--target-path DIR" or "--target-path=DIR"). The compile Job
-// gives dbt its target path in DBT_TARGET_PATH, a scratch folder the
-// containers that store the manifest and the parse cache read, and a
-// command-line option would win over it and send dbt's outputs where nothing
-// reads them.
-func refuseOwnTargetPath(path string, argv []string) error {
+// compileRefusedFlags are the options the compile argv may not name, and
+// parseRefusedFlags those of the parse argv, which the compile Job also runs
+// as the rehearsal and whose parse cache it reads.
+var (
+	compileRefusedFlags = map[string]string{"--target-path": compileJobScratch}
+	parseRefusedFlags   = map[string]string{
+		"--target-path":             compileJobScratch,
+		"--partial-parse-file-path": compileJobScratch,
+		"--log-path":                rehearsalLog,
+		"--log-level-file":          rehearsalLog,
+		"--log-file-max-bytes":      rehearsalLog,
+	}
+)
+
+// refuseFlags refuses the argv at path when it names one of refused, as
+// "--flag VALUE" or "--flag=VALUE".
+func refuseFlags(path string, argv []string, refused map[string]string) error {
 	for _, a := range argv {
-		if a == targetPathFlag || strings.HasPrefix(a, targetPathFlag+"=") {
-			return fmt.Errorf("%s: names %s, which keeps dbt from writing into the compile Job's scratch folder "+
-				"(continuo gives dbt its target path in DBT_TARGET_PATH); remove %s", path, targetPathFlag, targetPathFlag)
+		name, _, _ := strings.Cut(a, "=")
+		if why, ok := refused[name]; ok {
+			return fmt.Errorf("%s: names %s, which %s; remove %s", path, name, why, name)
 		}
 	}
 	return nil
@@ -205,7 +224,7 @@ func validateOpSet(path string, ops *opSet) error {
 			map[string]bool{}, nil); err != nil {
 			return err
 		}
-		if err := refuseOwnTargetPath(path+".parse", ops.Parse); err != nil {
+		if err := refuseFlags(path+".parse", ops.Parse, parseRefusedFlags); err != nil {
 			return err
 		}
 	}
@@ -214,7 +233,7 @@ func validateOpSet(path string, ops *opSet) error {
 			map[string]bool{}, nil); err != nil {
 			return err
 		}
-		if err := refuseOwnTargetPath(path+".compile.command", ops.Compile.Command); err != nil {
+		if err := refuseFlags(path+".compile.command", ops.Compile.Command, compileRefusedFlags); err != nil {
 			return err
 		}
 		mp := ops.Compile.ManifestPath

@@ -4,7 +4,8 @@ that execution-controller's compile Job (adapters/k8s/compile_job.go) and the
 s3-sidecar's parse_rehearsal_check.py hard-code. In each context the Job runs
 the project's parse command twice as a plain command, with dbt's target path in
 the same scratch folder (DBT_TARGET_PATH): the export, and the rehearsal, which
-also writes dbt's debug log to a file (DBT_LOG_PATH, DBT_LOG_LEVEL_FILE=debug).
+also writes dbt's whole debug log to one file (DBT_LOG_PATH,
+DBT_LOG_LEVEL_FILE=debug, DBT_LOG_FILE_MAX_BYTES=0).
 The check then reads that log for three markers:
 
   1. A second `dbt parse` into the same target path, with an unchanged env,
@@ -88,7 +89,7 @@ def _run_parse(project_dir, target_path, env, log_path=None):
     debug log goes to a file in DBT_LOG_PATH."""
     env = dict(env, DBT_TARGET_PATH=str(target_path))
     if log_path is not None:
-        env.update(DBT_LOG_PATH=str(log_path), DBT_LOG_LEVEL_FILE="debug")
+        env.update(DBT_LOG_PATH=str(log_path), DBT_LOG_LEVEL_FILE="debug", DBT_LOG_FILE_MAX_BYTES="0")
     return subprocess.run(
         ["dbt", "parse", "--profiles-dir", "."],
         cwd=str(project_dir),

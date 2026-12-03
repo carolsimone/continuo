@@ -231,6 +231,15 @@ func seedJobParams() JobParams {
 	}
 }
 
+// seedLoadParams is the Job of a production load of the fx seed whose
+// dependents check runs in mode.
+func seedLoadParams(mode seedreload.DependentsCheckMode) JobParams {
+	p := seedJobParams()
+	p.DependentsCheck = &seedreload.DependentsCheck{Mode: mode, Family: warehouse.SchemaBound,
+		Relation: "analytics.seed_fx_rates_eur", Allowed: []string{"analytics.fx_rates_current"}}
+	return p
+}
+
 func setDependentsCheckEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0")

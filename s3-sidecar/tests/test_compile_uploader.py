@@ -184,7 +184,7 @@ MANIFEST_WITH_CODE = {
 }
 
 
-def _with_compiled_sql(tmp_path, monkeypatch, manifest_doc):
+def _with_compiled_code(tmp_path, monkeypatch, manifest_doc):
     import json
     manifest = tmp_path / "manifest.json"
     manifest.write_text(json.dumps(manifest_doc))
@@ -201,7 +201,7 @@ def _uploads(fake):
 
 
 def test_main_stores_each_nodes_compiled_code_as_an_object_of_its_own(tmp_path, monkeypatch):
-    fake = _with_compiled_sql(tmp_path, monkeypatch, MANIFEST_WITH_CODE)
+    fake = _with_compiled_code(tmp_path, monkeypatch, MANIFEST_WITH_CODE)
 
     compile_uploader.main()
 
@@ -220,7 +220,7 @@ def test_main_stores_each_nodes_compiled_code_as_an_object_of_its_own(tmp_path, 
 
 
 def test_main_stores_compiled_code_as_utf8(tmp_path, monkeypatch):
-    fake = _with_compiled_sql(tmp_path, monkeypatch, {"nodes": {
+    fake = _with_compiled_code(tmp_path, monkeypatch, {"nodes": {
         "model.svc.café": {"resource_type": "model", "language": "sql", "compiled_code": "select 'é' as e"},
     }})
 
@@ -230,7 +230,7 @@ def test_main_stores_compiled_code_as_utf8(tmp_path, monkeypatch):
 
 
 def test_main_stores_no_compiled_code_without_a_prefix(tmp_path, monkeypatch):
-    fake = _with_compiled_sql(tmp_path, monkeypatch, MANIFEST_WITH_CODE)
+    fake = _with_compiled_code(tmp_path, monkeypatch, MANIFEST_WITH_CODE)
     monkeypatch.delenv("COMPILED_CODE_S3_PREFIX")
 
     compile_uploader.main()
@@ -239,7 +239,7 @@ def test_main_stores_no_compiled_code_without_a_prefix(tmp_path, monkeypatch):
 
 
 def test_main_refuses_a_unique_id_that_is_no_object_name(tmp_path, monkeypatch):
-    fake = _with_compiled_sql(tmp_path, monkeypatch, {"nodes": {
+    fake = _with_compiled_code(tmp_path, monkeypatch, {"nodes": {
         "model.svc/../x": {"resource_type": "model", "language": "sql", "compiled_code": "select 1"},
     }})
 
@@ -262,8 +262,8 @@ def test_main_refuses_a_manifest_it_cannot_read_as_json(tmp_path, monkeypatch):
     assert e.value.code == 5
 
 
-def test_main_fails_when_a_compiled_sql_upload_fails(tmp_path, monkeypatch):
-    fake = _with_compiled_sql(tmp_path, monkeypatch, MANIFEST_WITH_CODE)
+def test_main_fails_when_a_compiled_code_upload_fails(tmp_path, monkeypatch):
+    fake = _with_compiled_code(tmp_path, monkeypatch, MANIFEST_WITH_CODE)
 
     def put_object(**kwargs):
         if kwargs["Key"].endswith("model.svc.scores.py"):
@@ -274,3 +274,12 @@ def test_main_fails_when_a_compiled_sql_upload_fails(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as e:
         compile_uploader.main()
     assert e.value.code == 4
+
+
+def test_a_missing_setting_is_logged_under_the_callers_logger(monkeypatch, caplog):
+    monkeypatch.delenv("COMPILE_MANIFEST_PATH", raising=False)
+    with pytest.raises(SystemExit) as e:
+        compile_uploader.main()
+    assert e.value.code == 2
+    assert [(r.name, r.getMessage()) for r in caplog.records] == [
+        ("compile_uploader", "missing required env var COMPILE_MANIFEST_PATH")]

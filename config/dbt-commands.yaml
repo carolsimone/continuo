@@ -13,8 +13,10 @@
 # partial_parse_path — must live in the same directory as manifest_path, since the
 # execution-controller mounts the parse-cache volume at that directory in the team container),
 # parse (parse-export/rehearsal leg; no placeholders). The compile Job gives dbt its target
-# path in DBT_TARGET_PATH, a scratch folder of its own, so a compile or parse command that
-# names --target-path is a fatal boot error. full_refresh (optional)
+# path in DBT_TARGET_PATH and the rehearsal's debug log in DBT_LOG_PATH, so a compile command
+# that names --target-path, or a parse command that names --target-path,
+# --partial-parse-file-path, --log-path, --log-level-file or --log-file-max-bytes, is a
+# fatal boot error. full_refresh (optional)
 # rebuilds one dbt model from scratch, and seed_full_refresh (optional) rebuilds
 # one dbt seed from scratch; a block without one of them cannot full-refresh that
 # node kind. Both back only the explicit, operator-initiated single-node
