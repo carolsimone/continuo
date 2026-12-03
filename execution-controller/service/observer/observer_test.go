@@ -483,8 +483,9 @@ func TestErrorMessage_AnOutdatedBaseImageReportsTheVersionToRebuildOn(t *testing
 
 	assert.Equal(t, "dbt: Database Error", o.errorMessage(model.AttemptFacts{
 		Reason: pkgmodel.FailureReasonExitCode, LogMessage: "dbt: Database Error", Message: "Error"}))
-	assert.Equal(t, "the image's continuo-dbt is older than this task needs (...); rebuild the image on continuo-dbt-base v0.26.0 or later",
+	assert.Equal(t, "the image's continuo-dbt is older than this task needs (continuo-dbt does not understand its arguments (...)); "+
+		"rebuild the image on continuo-dbt-base v0.26.0 or later, or copy /usr/local/bin/continuo-dbt from that image into it",
 		o.errorMessage(model.AttemptFacts{Reason: pkgmodel.FailureReasonDbtBaseImageOutdated,
 			LogMessage: "continuo-dbt: continuo-dbt does not understand its arguments (...)",
-			Message:    "the image's continuo-dbt is older than this task needs (...); rebuild the image on continuo-dbt-base v0.26.0 or later"}))
+			Message:    "dbt_base_image_outdated: continuo-dbt does not understand its arguments (...)"}))
 }

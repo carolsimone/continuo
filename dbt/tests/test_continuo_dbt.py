@@ -262,6 +262,28 @@ def test_a_full_refresh_whose_dbt_wrote_no_run_results_is_refused_even_when_the_
     assert msg.startswith("seed_full_refresh_kept_table: dbt wrote no run_results.json"), msg
 
 
+@pytest.mark.parametrize("run_results", ["{not json", "[]", '{"results": {"seed": 1}}'],
+                         ids=["not JSON", "not an object", "results not a list"])
+def test_run_results_it_cannot_read_are_refused_as_a_kept_table(box, run_results):
+    script = 'mkdir -p "$DBT_TARGET_PATH" && printf %s \'' + run_results + '\' > "$DBT_TARGET_PATH/run_results.json"'
+
+    code, msg, out = full_refresh(box, script)
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_full_refresh_kept_table: dbt's run results cannot be read ("), msg
+
+
+def test_a_dbt_project_yml_it_cannot_read_stops_before_dbt(box):
+    write(box["project"], {"dbt_project.yml": "name: [finance\n"})
+
+    code, msg, out = full_refresh(box, fake_dbt_loading("CREATE"))
+
+    assert code == 1, out
+    assert "dbt_project.yml" in out and "cannot be read" in out
+    assert msg == ""
+    assert not ran(box)
+
+
 def test_a_full_refresh_whose_load_failed_keeps_dbts_exit_status_and_is_not_checked(box):
     code, msg, out = run(box, ["--full-refresh", "analytics.seed_fx_rates_eur"], env={"FAKE_EXIT": "1"})
 

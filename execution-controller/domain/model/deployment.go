@@ -423,14 +423,33 @@ func (d *Deployment) AwaitingResult() bool {
 // Observe adds what an observation shows of the attempt to its facts and
 // reports whether it added anything. A full refresh reason (fullRefreshReasons)
 // counts only for a production attempt whose dispatch overrides the seed's full
-// refresh setting.
+// refresh setting, and dbt_base_image_outdated only for an attempt whose team
+// container runs continuo-dbt (runsDbtProgram); otherwise the container's own
+// message stays, without the reason.
 func (d *Deployment) Observe(f AttemptFacts) bool {
 	if isFullRefreshReason(f.Reason) && (d.mode != ModeProduction || !d.command.OverridesFullRefreshSetting) {
+		f.Reason = ""
+	}
+	if f.Reason == pkgmodel.FailureReasonDbtBaseImageOutdated && !d.runsDbtProgram() {
 		f.Reason = ""
 	}
 	merged, changed := d.facts.Merge(f)
 	d.facts = merged
 	return changed
+}
+
+// runsDbtProgram reports whether the attempt's team container runs
+// continuo-dbt: a production attempt that overrides the seed's full refresh
+// setting, or a seed build that lays a fix's overlay over the project.
+func (d *Deployment) runsDbtProgram() bool {
+	switch d.mode {
+	case ModeProduction:
+		return d.command.OverridesFullRefreshSetting
+	case ModeSeedBuild:
+		return d.validationCmd.SourceOverlayURI != ""
+	default:
+		return false
+	}
 }
 
 // RecordProbes sets probes as the answers of the findings the attempt settles

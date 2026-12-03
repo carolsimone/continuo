@@ -221,15 +221,22 @@ def declared_macro_paths_without_yaml(text):
 def macro_paths(project):
     """The macro paths the project's dbt_project.yml declares, ["macros"] when it
     declares none."""
-    with open(os.path.join(project, "dbt_project.yml"), encoding="utf-8") as f:
-        text = f.read()
+    path = os.path.join(project, "dbt_project.yml")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, ValueError) as e:
+        raise Failed(path + " cannot be read (" + str(e) + ")") from e
     try:
         import yaml
     except ImportError:
         logger.warning("PyYAML is not importable, so macro-paths is read without it")
         declared = declared_macro_paths_without_yaml(text)
     else:
-        loaded = yaml.safe_load(text)
+        try:
+            loaded = yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            raise Failed(path + " cannot be read (it is not valid YAML: " + str(e).replace("\n", " ") + ")") from e
         declared = loaded.get("macro-paths") if isinstance(loaded, dict) else None
     if isinstance(declared, str):
         declared = [declared]
@@ -291,7 +298,9 @@ def relations_by_node(manifest_path):
     try:
         with open(manifest_path, encoding="utf-8") as f:
             nodes = json.load(f).get("nodes") or {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(nodes, dict):
         return {}
     return {uid: (str(n.get("schema", "")) + "." + str(n.get("alias") or n.get("name", ""))).lower()
             for uid, n in nodes.items() if isinstance(n, dict)}
@@ -301,7 +310,7 @@ def relation_of(result, relations):
     """The <schema>.<table> a run result loaded, lower case: from its
     relation_name when dbt states one, else from the manifest dbt wrote beside
     the run results (dbt states no relation_name for a seed)."""
-    parts = [p.strip('"`[]') for p in (result.get("relation_name") or "").split(".")]
+    parts = [p.strip('"`[]') for p in str(result.get("relation_name") or "").split(".")]
     if len(parts) >= 2:
         return ".".join(parts[-2:]).lower()
     return relations.get(result.get("unique_id"), "")
@@ -314,14 +323,20 @@ def check_table_created(project, relation):
                       + ", so continuo cannot tell whether it dropped the table of " + relation
                       + "; check the table and the views below it, and that the seed command runs dbt with the"
                       + " DBT_TARGET_PATH it is given")
-    with open(path, encoding="utf-8") as f:
-        results = json.load(f).get("results") or []
+    try:
+        with open(path, encoding="utf-8") as f:
+            results = json.load(f).get("results") or []
+        if not isinstance(results, list):
+            raise ValueError("its results are not a list")
+    except (OSError, ValueError, AttributeError) as e:
+        raise Refused(KEPT_TABLE, "dbt's run results cannot be read (" + str(e) + "), so continuo cannot tell whether"
+                      + " it dropped the table of " + relation + "; check the table and the views below it") from e
     relations = relations_by_node(os.path.join(os.path.dirname(path), "manifest.json"))
-    seed = next((r for r in results
-                 if str(r.get("unique_id", "")).startswith("seed.") and relation_of(r, relations) == relation), None)
+    seed = next((r for r in results if isinstance(r, dict) and str(r.get("unique_id", "")).startswith("seed.")
+                 and relation_of(r, relations) == relation), None)
     if seed is None:
         raise Refused(KEPT_TABLE, "dbt's run results hold no result for the seed " + relation)
-    response = seed.get("adapter_response") or {}
+    response = seed.get("adapter_response") if isinstance(seed.get("adapter_response"), dict) else {}
     code = str(response.get("code") or seed.get("message") or "").split(" ")[0].upper()
     if code != "CREATE":
         raise Refused(KEPT_TABLE, "dbt kept the table of " + relation + " and only inserted its rows ("

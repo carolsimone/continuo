@@ -308,23 +308,26 @@ func mustJSON(t *testing.T, v any) string {
 }
 
 // A seed build whose team image has no continuo-dbt, or an older one, failed
-// before its container ran, so no log says why: the leg's result carries the
-// attempt's message, which names the dbt base image version to rebuild on, as
-// its error detail, once however many seeds failed so. A seed that failed any
-// other way adds no detail.
+// with no log that names the dbt base image version to rebuild on: the leg's
+// result carries, as its error detail, that message with the seeds it concerns,
+// once however many seeds failed so, and names the seeds that failed another
+// way, so release-controller's record of the failure keeps them. A leg with no
+// such seed adds no detail.
 func TestEmitSeedBuildAggregate_AnOutdatedBaseImageIsTheLegsErrorDetail(t *testing.T) {
-	msg := "the image has no continuo-dbt, the program of continuo's dbt base image that this task runs; rebuild the image on continuo-dbt-base v0.26.0 or later"
 	outdated := func(nodeID string) *model.Deployment {
 		dep := model.NewSeedBuildDeployment(command.ValidationDeployTask{TenantID: legTenant, ReleaseID: "rel", NodeID: nodeID,
-			CandidateSchema: "_candidate_rel", JobName: "seed-" + nodeID, NodeType: "dbt-seed", ImageTag: "t"}, nil, time.Now())
+			CandidateSchema: "_candidate_rel", JobName: "seed-" + nodeID, NodeType: "dbt-seed", ImageTag: "t",
+			SourceOverlayURI: "s3://continuo/overlays/rel.tar.gz"}, nil, time.Now())
 		require.NoError(t, dep.Reserve())
 		require.NoError(t, dep.MarkStarted(time.Now()))
-		dep.Observe(model.AttemptFacts{Reason: pkgmodel.FailureReasonDbtBaseImageOutdated, Message: msg})
+		dep.Observe(model.AttemptFacts{Reason: pkgmodel.FailureReasonDbtBaseImageOutdated,
+			Message: `StartError: exec: "continuo-dbt": executable file not found in $PATH`})
 		require.NoError(t, dep.RecordOutcome("failed", "", "", "", time.Now()))
 		return dep
 	}
 	outboxRepo := &captureOutbox{}
-	depRepo := &fakeDepRepo{results: []*model.Deployment{outdated("seed.a"), seedBuildDep(t, "rel", "seed.b", "failed"), outdated("seed.c")}}
+	depRepo := &fakeDepRepo{results: []*model.Deployment{outdated("seed.c"), seedBuildDep(t, "rel", "seed.b", "failed"),
+		outdated("seed.a"), seedBuildDep(t, "rel", "seed.d", "ok")}}
 
 	require.NoError(t, validation.EmitSeedBuildAggregateIfComplete(
 		context.Background(), depRepo, outboxRepo, &fakeAggRepo{won: true}, "rel", time.Now()))
@@ -333,7 +336,9 @@ func TestEmitSeedBuildAggregate_AnOutdatedBaseImageIsTheLegsErrorDetail(t *testi
 		ErrorDetail string `json:"error_detail"`
 	}
 	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &body))
-	assert.Equal(t, msg, body.ErrorDetail)
+	assert.Equal(t, "seed.a, seed.c: the image has no continuo-dbt, the program of continuo's dbt base image that this task runs; "+
+		"rebuild the image on continuo-dbt-base v0.26.0 or later, or copy /usr/local/bin/continuo-dbt from that image into it "+
+		`(StartError: exec: "continuo-dbt": executable file not found in $PATH); seed.b: failed another way, see its log`, body.ErrorDetail)
 
 	outboxRepo = &captureOutbox{}
 	depRepo = &fakeDepRepo{results: []*model.Deployment{seedBuildDep(t, "rel", "seed.b", "failed")}}

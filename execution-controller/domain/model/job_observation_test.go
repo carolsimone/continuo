@@ -236,9 +236,9 @@ func TestDeployment_TakesAFullRefreshReasonOnlyWhenItsDispatchOverridesTheSettin
 
 // A team container that runs continuo-dbt on an image without it ends before it
 // starts, with the container runtime's StartError naming the program. The
-// attempt fails as dbt_base_image_outdated, never retried, with a message that
-// names the dbt base image version to rebuild on; any other StartError stays a
-// plain exit code.
+// attempt fails as dbt_base_image_outdated, never retried, and its message
+// names the dbt base image version to rebuild on, with the runtime's own words;
+// any other StartError stays a plain exit code.
 func TestJobObservation_FactsReadAnImageWithoutContinuoDbtAsAnOutdatedBaseImage(t *testing.T) {
 	for _, c := range []struct{ reason, msg string }{
 		{"StartError", `failed to create containerd task: failed to create shim task: OCI runtime create failed: runc create failed: ` +
@@ -253,15 +253,19 @@ func TestJobObservation_FactsReadAnImageWithoutContinuoDbtAsAnOutdatedBaseImage(
 		v := model.Classify(f)
 		assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, v.Reason, c.reason)
 		assert.Equal(t, pkgmodel.FailureClassInvalid, v.Reason.Class())
-		assert.Contains(t, f.Message, "the image has no continuo-dbt", c.reason)
-		assert.Contains(t, f.Message, "rebuild the image on continuo-dbt-base v0.26.0 or later", c.reason)
-		assert.Contains(t, f.Message, c.msg, "the runtime's own words stay")
+		msg, ok := f.OutdatedBaseImageMessage()
+		assert.True(t, ok)
+		assert.Contains(t, msg, "the image has no continuo-dbt", c.reason)
+		assert.Contains(t, msg, "rebuild the image on continuo-dbt-base v0.26.0 or later", c.reason)
+		assert.Contains(t, msg, c.msg, "the runtime's own words stay")
 	}
 
 	other := finished(model.PodFailed, 128, "StartError")
 	other.Main.TerminatedMessage = `exec: "customname-dbt": executable file not found in $PATH`
 	f := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{other}}.Facts(*at(60))
 	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(f).Reason, "the team's own command missing is the team's command")
+	_, ok := f.OutdatedBaseImageMessage()
+	assert.False(t, ok)
 }
 
 // A continuo-dbt older than the task needs does not understand its arguments
@@ -274,18 +278,43 @@ func TestJobObservation_FactsReadAnOlderContinuoDbtAsAnOutdatedBaseImage(t *test
 	f := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
 
 	assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, model.Classify(f).Reason)
-	assert.Contains(t, f.Message, "continuo-dbt does not understand its arguments (unrecognized arguments: --a-new-step)")
-	assert.Contains(t, f.Message, "rebuild the image on continuo-dbt-base v0.26.0 or later")
 	msg, ok := f.OutdatedBaseImageMessage()
 	assert.True(t, ok)
-	assert.Equal(t, f.Message, msg, "the message that names the version stands over the log's")
-	_, ok = model.AttemptFacts{Reason: pkgmodel.FailureReasonExitCode, Message: "Error"}.OutdatedBaseImageMessage()
-	assert.False(t, ok)
+	assert.Equal(t, "the image's continuo-dbt is older than this task needs (continuo-dbt does not understand its arguments "+
+		"(unrecognized arguments: --a-new-step)); rebuild the image on continuo-dbt-base v0.26.0 or later, or copy "+
+		"/usr/local/bin/continuo-dbt from that image into it", msg)
+}
 
-	for _, cmd := range []command.DeployTask{{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true}, {TaskID: "t", NodeType: "dbt-seed"}} {
-		d := model.NewDeployment(cmd, nil, *at(0))
-		d.Observe(f)
-		assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, model.Classify(d.Facts()).Reason,
-			"only continuo-dbt names the reason, whatever runs it")
+// Only a team container that runs continuo-dbt can lack it: a full refresh
+// that overrides the seed's setting and the seed build of a fix's release
+// check. Any other attempt whose container could not start keeps the runtime's
+// message as a plain exit code, even when the message happens to name the
+// program, as a path such as /app/continuo-dbt-demo would.
+func TestDeployment_TakesAnOutdatedBaseImageOnlyWhenItsContainerRunsContinuoDbt(t *testing.T) {
+	pod := finished(model.PodFailed, 128, "StartError")
+	pod.Main.TerminatedMessage = `exec: "continuo-dbt": executable file not found in $PATH`
+	facts := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{pod}}.Facts(*at(60))
+
+	runs := []*model.Deployment{
+		model.NewDeployment(command.DeployTask{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true}, nil, *at(0)),
+		model.NewSeedBuildDeployment(command.ValidationDeployTask{ReleaseID: "r", NodeID: "seed.a", NodeType: "dbt-seed",
+			SourceOverlayURI: "s3://continuo/overlays/r.tar.gz"}, nil, *at(0)),
+	}
+	for _, d := range runs {
+		d.Observe(facts)
+		assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, model.Classify(d.Facts()).Reason, d.Mode())
+	}
+
+	others := []*model.Deployment{
+		model.NewDeployment(command.DeployTask{TaskID: "t", NodeType: "dbt-seed"}, nil, *at(0)),
+		model.NewSeedBuildDeployment(command.ValidationDeployTask{ReleaseID: "r", NodeID: "seed.a", NodeType: "dbt-seed"}, nil, *at(0)),
+	}
+	for _, d := range others {
+		d.Observe(facts)
+		assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(d.Facts()).Reason, d.Mode())
+		assert.Equal(t, `StartError: exec: "continuo-dbt": executable file not found in $PATH`, d.Facts().Message,
+			"the runtime's own message stays")
+		_, ok := d.Facts().OutdatedBaseImageMessage()
+		assert.False(t, ok)
 	}
 }

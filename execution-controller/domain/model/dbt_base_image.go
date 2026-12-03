@@ -25,34 +25,40 @@ const DbtProgram = "continuo-dbt"
 // Docker's.
 var commandNotStartedReasons = map[string]bool{"StartError": true, "ContainerCannotRun": true}
 
-// outdatedBaseImage returns the message of a main container that ran
-// continuo-dbt on an image whose dbt base image is too old for it, and ok false
-// for any other container. Such an image has no continuo-dbt, so the runtime
-// could not start the container and names the program in its message, or has
-// an older continuo-dbt, which did not understand its arguments and named
-// dbt_base_image_outdated on the termination message.
+// outdatedBaseImage reports whether a main container shows that its image's
+// dbt base image is too old for continuo-dbt, with the container's own
+// message. Such an image has no continuo-dbt, so the runtime could not start
+// the container and names the program in its message, or has an older
+// continuo-dbt, which did not understand its arguments and named
+// dbt_base_image_outdated on the termination message. Only a container that
+// runs continuo-dbt counts (Deployment.Observe).
 func outdatedBaseImage(c ContainerObservation) (message string, ok bool) {
-	rebuild := "rebuild the image on continuo-dbt-base " + dbtBaseImageVersion + " or later, or copy /usr/local/bin/" +
-		DbtProgram + " from that image into it"
-	prefix := string(pkgmodel.FailureReasonDbtBaseImageOutdated) + ": "
 	switch {
 	case commandNotStartedReasons[c.TerminatedReason] && strings.Contains(c.TerminatedMessage, DbtProgram):
-		return "the image has no " + DbtProgram + ", the program of continuo's dbt base image that this task runs; " +
-			rebuild + " (" + joinReason(c.TerminatedReason, c.TerminatedMessage) + ")", true
-	case strings.HasPrefix(c.TerminatedMessage, prefix):
-		return "the image's " + DbtProgram + " is older than this task needs (" + strings.TrimPrefix(c.TerminatedMessage, prefix) +
-			"); " + rebuild, true
+		return joinReason(c.TerminatedReason, c.TerminatedMessage), true
+	case strings.HasPrefix(c.TerminatedMessage, outdatedPrefix):
+		return c.TerminatedMessage, true
 	}
 	return "", false
 }
 
+// outdatedPrefix starts the termination message an older continuo-dbt writes.
+const outdatedPrefix = string(pkgmodel.FailureReasonDbtBaseImageOutdated) + ": "
+
 // OutdatedBaseImageMessage returns the message of an attempt that failed
-// because its team image's dbt base image is too old, which names the version
-// to rebuild on, and ok false for any other attempt. No log of the attempt
-// says as much, so the message stands over the log's.
+// because its team image's dbt base image is too old: what was wrong, the
+// version to rebuild on and the container's own words. ok is false for any
+// other attempt. No log of the attempt names the version, so the message
+// stands over the log's.
 func (f AttemptFacts) OutdatedBaseImageMessage() (message string, ok bool) {
 	if f.Reason != pkgmodel.FailureReasonDbtBaseImageOutdated {
 		return "", false
 	}
-	return f.Message, true
+	rebuild := "rebuild the image on continuo-dbt-base " + dbtBaseImageVersion + " or later, or copy /usr/local/bin/" +
+		DbtProgram + " from that image into it"
+	if detail, older := strings.CutPrefix(f.Message, outdatedPrefix); older {
+		return "the image's " + DbtProgram + " is older than this task needs (" + detail + "); " + rebuild, true
+	}
+	return "the image has no " + DbtProgram + ", the program of continuo's dbt base image that this task runs; " +
+		rebuild + " (" + f.Message + ")", true
 }

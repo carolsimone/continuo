@@ -210,11 +210,7 @@ func emitAggregateIfComplete(
 
 	perNode := make([]map[string]any, 0, len(results))
 	aggregate := "ok"
-	var details []string
 	for _, r := range results {
-		if msg, ok := r.Facts().OutdatedBaseImageMessage(); ok && cfg.mode == model.ModeSeedBuild && !slices.Contains(details, msg) {
-			details = append(details, msg)
-		}
 		node := map[string]any{
 			"node_id": r.NodeID(),
 			"status":  r.Outcome(),
@@ -244,12 +240,8 @@ func emitAggregateIfComplete(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
-	if len(details) > 0 {
-		// A team image whose dbt base image is too old failed before its
-		// container ran, so no log says why: the leg's error detail, which
-		// release-controller records on the release check, names the version
-		// to rebuild on.
-		result["error_detail"] = strings.Join(details, "; ")
+	if detail := outdatedBaseImageDetail(results); detail != "" && cfg.mode == model.ModeSeedBuild {
+		result["error_detail"] = detail
 	}
 	body, err := json.Marshal(result)
 	if err != nil {
@@ -268,6 +260,40 @@ func emitAggregateIfComplete(
 		Payload:       payload,
 		StreamName:    cfg.streamName,
 	})
+}
+
+// outdatedBaseImageDetail is a seed-build leg's error detail when a seed's
+// team image has a dbt base image too old for continuo-dbt: no log of such a
+// seed names the version to rebuild on, so the detail, which release-controller
+// records on the release check in place of its own summary, gives each such
+// message once, after the seeds it concerns, then names the seeds that failed
+// another way. It is empty when no seed failed so. Seeds are named in sorted
+// order, whatever order results come in.
+func outdatedBaseImageDetail(results []*model.Deployment) string {
+	seedsByMessage := map[string][]string{}
+	var others []string
+	for _, r := range results {
+		switch msg, ok := r.Facts().OutdatedBaseImageMessage(); {
+		case ok:
+			seedsByMessage[msg] = append(seedsByMessage[msg], r.NodeID())
+		case r.Outcome() != "ok":
+			others = append(others, r.NodeID())
+		}
+	}
+	if len(seedsByMessage) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(seedsByMessage)+1)
+	for msg, seeds := range seedsByMessage {
+		slices.Sort(seeds)
+		parts = append(parts, strings.Join(seeds, ", ")+": "+msg)
+	}
+	slices.Sort(parts)
+	if len(others) > 0 {
+		slices.Sort(others)
+		parts = append(parts, strings.Join(others, ", ")+": failed another way, see its log")
+	}
+	return strings.Join(parts, "; ")
 }
 
 // aggregatePayload builds the leg-specific completion payload. The validation
