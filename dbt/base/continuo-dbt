@@ -369,8 +369,8 @@ TRINO_SEED_LOAD_MACRO = """\
   {%- set sql -%}
     select column_name, data_type
     from {{ relation.information_schema() }}.columns
-    where table_schema = '{{ relation.schema | lower }}'
-      and table_name = '{{ relation.identifier | lower }}'
+    where table_schema = '{{ relation.schema | lower | replace("'", "''") }}'
+      and table_name = '{{ relation.identifier | lower | replace("'", "''") }}'
     order by ordinal_position
   {%- endset -%}
   {%- set types = {} -%}
@@ -387,9 +387,9 @@ TRINO_SEED_LOAD_MACRO = """\
   {%- set sql -%}
     select comment
     from system.metadata.table_comments
-    where catalog_name = '{{ relation.database | lower }}'
-      and schema_name = '{{ relation.schema | lower }}'
-      and table_name = '{{ relation.identifier | lower }}'
+    where catalog_name = '{{ relation.database | lower | replace("'", "''") }}'
+      and schema_name = '{{ relation.schema | lower | replace("'", "''") }}'
+      and table_name = '{{ relation.identifier | lower | replace("'", "''") }}'
   {%- endset -%}
   {%- set rows = run_query(sql).rows -%}
   {%- if (rows | length) == 0 -%}

@@ -416,3 +416,19 @@ def test_a_load_gives_the_table_the_seeds_properties(project):
 
     assert stopped is None, f"{stopped} ({code}): {msg}"
     assert _query(f"SELECT value FROM iceberg.{project['schema']}.\"{SEED}$properties\" WHERE key = 'write.format.default'") == [["ORC"]]
+
+
+def test_a_seed_whose_alias_holds_an_apostrophe_loads_and_reloads(project):
+    # Trino quotes the alias as an identifier, and continuo's metadata queries
+    # name it inside string literals, so the apostrophe must be escaped there.
+    (project["root"] / "dbt_project.yml").write_text(PROJECT["dbt_project.yml"].replace(
+        "      +alias: fx_rates_eur\n", "      +alias: \"fx'rates\"\n"))
+    table = f"iceberg.{project['schema']}.\"fx'rates\""
+
+    for rows in ([(1, "usd", "1.20")], [(1, "usd", "1.20"), (2, "gbp", "0.80")]):
+        stopped, code, msg = _load(project, csv=_csv(rows))
+        assert stopped is None, f"{stopped} ({code}): {msg}"
+
+    assert sorted(tuple(r) for r in _query(f"SELECT id, currency FROM {table}")) == [(1, "usd"), (2, "gbp")]
+    assert _query(f"SELECT data_type FROM iceberg.information_schema.columns WHERE table_schema = '{project['schema']}'"
+                  f" AND table_name = 'fx''rates' AND column_name = 'id'") == [["integer"]], "the reload kept the types"
