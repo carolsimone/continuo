@@ -52,7 +52,13 @@ function noticeText(n: ReleaseNotice, warehouseCheckExpected: boolean): string {
   if (outside.length > 0) {
     const objects = outside.map((o) => `${o.object} (${o.kind}, owner ${o.owner})`).join(', ');
     sentences.push(`${outside.length} ${plural(outside.length, 'object outside continuo reads', 'objects outside continuo read')} the seed: ${objects}.`);
-    if (n.engine_family === 'late_binding') sentences.push('They may go stale; recreate them after the reload.');
+    // On a late_binding warehouse (Trino) continuo-dbt's seed load
+    // macro replaces the seed's table in one commit, so a view outside
+    // continuo keeps answering unless the load changes the columns it reads
+    // or their types (a full refresh takes dbt's types).
+    if (n.engine_family === 'late_binding') {
+      sentences.push("They keep working while the seed's columns and their types stay the same, since the load replaces the table in one commit; a change of its columns or their types can break them.");
+    }
   }
 
   if (n.prediction === 'stops') {

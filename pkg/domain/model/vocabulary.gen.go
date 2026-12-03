@@ -921,8 +921,16 @@ const (
 	FailureReasonSeedFullRefreshMacroConflict FailureReason = "seed_full_refresh_macro_conflict"
 	// FailureReasonSeedFullRefreshKeptTable — the task overrides the seed's full refresh setting, so dbt had to drop and create the seed's table, and dbt's run results show it kept the table and only inserted the rows.
 	FailureReasonSeedFullRefreshKeptTable FailureReason = "seed_full_refresh_kept_table"
-	// FailureReasonDbtBaseImageOutdated — the task runs continuo-dbt, the program of continuo's dbt base image (an operator's full refresh of a seed whose full refresh setting is false, or the seed build of a fix's release check), and the team's image has none, or one older than the task needs, so the image must be rebuilt on a newer dbt base image.
+	// FailureReasonDbtBaseImageOutdated — the task runs continuo-dbt, the program of continuo's dbt base image (an operator's full refresh of a seed whose full refresh setting is false, every seed load on Trino, or the seed build of a fix's release check), and the team's image has none, or one older than the task needs, so the image must be rebuilt on a newer dbt base image.
 	FailureReasonDbtBaseImageOutdated FailureReason = "dbt_base_image_outdated"
+	// FailureReasonSeedLoadMacroConflict — the task loads a seed on Trino and the project already defines a seed materialization for the trino adapter, or a macro continuo-dbt's seed load macro defines, so continuo-dbt cannot add the macro, which loads the seed without dropping its table; it stopped before dbt ran.
+	FailureReasonSeedLoadMacroConflict FailureReason = "seed_load_macro_conflict"
+	// FailureReasonSeedTableReplaceUnsupported — the task loads a seed on Trino and the catalog's connector cannot replace a table (CREATE OR REPLACE TABLE), which the seed load macro needs to load the seed without dropping its table; the load failed before it changed the table, and nothing falls back to dropping it.
+	FailureReasonSeedTableReplaceUnsupported FailureReason = "seed_table_replace_unsupported"
+	// FailureReasonSeedLoadMacroUnused — the task loads a seed on Trino and dbt's run results show a seed loaded without continuo-dbt's seed load macro (the seed command ran dbt on another copy of the project), so dbt-trino's own load ran, which drops the table and creates it again; or dbt left no run results it could read.
+	FailureReasonSeedLoadMacroUnused FailureReason = "seed_load_macro_unused"
+	// FailureReasonSeedLoadRefused — continuo-dbt stopped a seed's load on Trino before it changed the seed's table, on a condition no retry clears - an image whose DBT_PROJECT_DIR names no directory or one outside its working directory, a project whose macro-paths leave the working directory or hold a Jinja template, or one of the seed load macro's own refusals (a table whose columns information_schema does not list, a staging table it did not create, a change of the columns of a +full_refresh false seed, a value longer than its varchar(n) or char(n) column).
+	FailureReasonSeedLoadRefused FailureReason = "seed_load_refused"
 	// FailureReasonUnownedDependents — the dependents check found an object reading the seed outside the views the run rebuilds and the objects an operator named, on a warehouse where dropping the seed destroys it; nothing was dropped.
 	FailureReasonUnownedDependents FailureReason = "unowned_dependents"
 	// FailureReasonEngineMismatch — the validation image's engine adapter declares another drop family than the install's warehouse engine, so the dependents check cannot tell what a drop destroys; nothing was dropped.
@@ -960,6 +968,10 @@ func FailureReasons() []FailureReason {
 		FailureReasonSeedFullRefreshMacroConflict,
 		FailureReasonSeedFullRefreshKeptTable,
 		FailureReasonDbtBaseImageOutdated,
+		FailureReasonSeedLoadMacroConflict,
+		FailureReasonSeedTableReplaceUnsupported,
+		FailureReasonSeedLoadMacroUnused,
+		FailureReasonSeedLoadRefused,
 		FailureReasonUnownedDependents,
 		FailureReasonEngineMismatch,
 		FailureReasonSeedFullRefreshUndefined,
@@ -1014,6 +1026,14 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonSeedFullRefreshKeptTable:
 		return true
 	case FailureReasonDbtBaseImageOutdated:
+		return true
+	case FailureReasonSeedLoadMacroConflict:
+		return true
+	case FailureReasonSeedTableReplaceUnsupported:
+		return true
+	case FailureReasonSeedLoadMacroUnused:
+		return true
+	case FailureReasonSeedLoadRefused:
 		return true
 	case FailureReasonUnownedDependents:
 		return true
@@ -1075,6 +1095,14 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonSeedFullRefreshKeptTable:
 		return FailureClassInvalid
 	case FailureReasonDbtBaseImageOutdated:
+		return FailureClassInvalid
+	case FailureReasonSeedLoadMacroConflict:
+		return FailureClassInvalid
+	case FailureReasonSeedTableReplaceUnsupported:
+		return FailureClassInvalid
+	case FailureReasonSeedLoadMacroUnused:
+		return FailureClassInvalid
+	case FailureReasonSeedLoadRefused:
 		return FailureClassInvalid
 	case FailureReasonUnownedDependents:
 		return FailureClassInvalid

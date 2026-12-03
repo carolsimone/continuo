@@ -1,0 +1,15 @@
+[project]
+name = "trino-seed-load-tests"
+version = "0.1.0"
+description = "Runs continuo-dbt's seed load macro with dbt-trino against a real Trino"
+requires-python = ">=3.12"
+dependencies = [
+    # The dbt-trino the seed load macro was checked against; continuo does not
+    # pin a team's dbt-trino, so the macro relies on what dbt provides to a
+    # materialization.
+    "dbt-trino==1.12.0",
+    "pytest>=8.0.0",
+]
+
+[tool.uv]
+package = false

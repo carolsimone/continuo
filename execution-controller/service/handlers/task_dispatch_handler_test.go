@@ -88,7 +88,7 @@ func TestTaskDispatch_ALostInsertRaceResendsTheStoredReport(t *testing.T) {
 	u.Outbox = out
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, fakeResolver{}, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 	require.Len(t, out.created, 1, "exactly one report is written")
 	want, err := json.Marshal(serialization.ReportFromDomain(cmd, *winner.LastReport()))
@@ -146,7 +146,7 @@ func TestTaskDispatch_AnAcknowledgedAttemptsJobMissingFromTheCacheIsAdoptedFromA
 	u.Outbox = out
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 	assert.Equal(t, 1, live.reads)
 	stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
@@ -171,7 +171,7 @@ func TestTaskDispatch_AnAcknowledgedAttemptIsLostOnlyOnceALiveReadFindsNoJob(t *
 			u.Outbox = out
 			logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 			assert.Equal(t, 1, live.reads)
 			stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
@@ -198,7 +198,7 @@ func TestTaskDispatch_AnUnreadableJobLeavesAnAcknowledgedAttemptUnanswered(t *te
 	u.Outbox = out
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	err := handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New())
+	err := handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New())
 
 	require.Error(t, err)
 	assert.Equal(t, 1, live.reads)
@@ -217,7 +217,7 @@ func TestTaskDispatch_OnlyAnAttemptAboutToBeReportedLostIsReadLive(t *testing.T)
 	u.Outbox = &recordingOutbox{}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 	assert.Zero(t, live.reads)
 	assert.Equal(t, model.StatusPending, repo.stored[attemptKey(evt.TaskID.String(), 1)].Status())
@@ -237,7 +237,7 @@ func TestTaskDispatch_AnAcknowledgedAttemptWithAnUnfinishedPodIsNotReportedLost(
 	u.Outbox = out
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 1}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 	assert.Equal(t, 1, live.reads)
 	assert.Zero(t, repo.addAttempts, "nothing is stored")
@@ -260,7 +260,7 @@ func TestTaskDispatch_AFencedRunsAttemptWithAnUnfinishedPodIsLeftUnanswered(t *t
 	u.Outbox = out
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 1}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 	assert.Equal(t, 1, live.reads)
 	assert.Zero(t, repo.addAttempts, "nothing is stored")
@@ -280,7 +280,7 @@ func TestTaskDispatch_StoresTheDispatchsTenant(t *testing.T) {
 	u.Outbox = out
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, fakeResolver{}, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 	stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
 	require.NotNil(t, stored)
@@ -321,7 +321,7 @@ func TestTaskDispatchHandler_RefusesAFullRefreshWhoseBlockLacksTheCommand(t *tes
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox = out
 
-			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, undefined, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, undefined, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 			d := repo.stored[attemptKey(evt.TaskID.String(), evt.Attempt)]
 			require.NotNil(t, d)
@@ -358,7 +358,7 @@ func TestTaskDispatchHandler_QueuesAFullRefreshWhoseBlockDefinesTheCommand(t *te
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox = out
 
-			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, c.resolver, noStops{}, logger).Handle(context.Background(), u, c.evt, uuid.New()))
+			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, c.resolver, noStops{}, false, logger).Handle(context.Background(), u, c.evt, uuid.New()))
 
 			require.Len(t, out.created, 1)
 			assert.Equal(t, "queued", decodeReport(t, out.created[0])["status"])
@@ -392,7 +392,7 @@ func TestTaskDispatchHandler_AFullRefreshTheBlockNoLongerDefinesAdoptsItsSurvivi
 				u := newFakeUoW(repo, &recordingCancelledRepo{})
 				u.Outbox = out
 
-				require.NoError(t, handlers.NewTaskDispatchHandler(cache, live, undefined, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+				require.NoError(t, handlers.NewTaskDispatchHandler(cache, live, undefined, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 				stored := repo.stored[attemptKey(evt.TaskID.String(), evt.Attempt)]
 				require.NotNil(t, stored)
@@ -419,7 +419,7 @@ func TestTaskDispatchHandler_AFullRefreshTheBlockNoLongerDefinesAwaitsAnUnfinish
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 1}))
 	undefined := fakeResolver{blocks: map[string]bool{"finance/dbt-model": false}}
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, undefined, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, undefined, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
 	assert.Equal(t, 1, live.reads)
 	assert.Zero(t, repo.addAttempts, "nothing is stored")
@@ -447,7 +447,7 @@ func TestTaskDispatchHandler_AFullRefreshIsRefusedOnlyOnceALiveReadFindsNothingO
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox = out
 
-			err := handlers.NewTaskDispatchHandler(noJobs{}, c.live, undefined, noStops{}, logger).Handle(context.Background(), u, evt, uuid.New())
+			err := handlers.NewTaskDispatchHandler(noJobs{}, c.live, undefined, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New())
 
 			assert.Equal(t, 1, c.live.reads, "a live read confirms nothing of the attempt runs")
 			if c.wantErr {
@@ -463,6 +463,41 @@ func TestTaskDispatchHandler_AFullRefreshIsRefusedOnlyOnceALiveReadFindsNothingO
 			assert.Equal(t, pkgmodel.FailureReasonFullRefreshUndefined, d.Facts().Reason)
 			require.Len(t, out.created, 1)
 			assert.Equal(t, "full_refresh_undefined", decodeReport(t, out.created[0])["failure_reason"])
+		})
+	}
+}
+
+// On an install that gives seed tasks the seed load macro, a seed's load is
+// stored marked for it, so the Job built for the attempt, now or after a
+// restart, gets the macro; on any other install, or for a test of the seed,
+// it is stored unmarked.
+func TestTaskDispatchHandler_MarksASeedsLoadForTheSeedLoadMacroOfTheInstall(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		installed bool
+		operation pkgmodel.Operation
+		want      bool
+	}{
+		{"a load on an install with the macro", true, pkgmodel.OperationRun, true},
+		{"a full refresh on an install with the macro", true, pkgmodel.OperationFullRefresh, true},
+		{"a test on an install with the macro", true, pkgmodel.OperationTest, false},
+		{"a load on an install without it", false, pkgmodel.OperationRun, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			evt := acknowledgedDispatch()
+			evt.KnownStatus = pkgmodel.AttemptStatusDispatched
+			evt.NodeType, evt.Operation = string(pkgmodel.NodeTypeDbtSeed), string(c.operation)
+			repo := &stubDeploymentsRepo{}
+			u := newFakeUoW(repo, &recordingCancelledRepo{})
+			u.Outbox = &recordingOutbox{}
+			logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+
+			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, fakeResolver{}, noStops{}, c.installed, logger).
+				Handle(context.Background(), u, evt, uuid.New()))
+
+			stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
+			require.NotNil(t, stored)
+			assert.Equal(t, c.want, stored.Command().SeedLoadMacro)
 		})
 	}
 }

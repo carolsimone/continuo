@@ -37,7 +37,7 @@ specific dbt model or seed — for example an incremental model whose logic or
 columns changed, whose normal runs only insert new rows. Run
 "node full-refresh-preview" with the same arguments first, show the user the plan
 it prints, and ask for approval before running this command. The node's
-production table is dropped and rebuilt. Only this node runs; continuo does not run its
+production table is rebuilt from scratch (on Trino a seed's table is replaced, never dropped). Only this node runs; continuo does not run its
 upstream or downstream nodes. On Postgres, views that select from a model are
 dropped with it until their own models run again. Only dbt models and dbt seeds
 can be fully refreshed; snapshots, dbt tests and python nodes are rejected.
@@ -58,7 +58,15 @@ seed_full_refresh_macro_conflict when the project defines its own
 should_full_refresh macro, seed_full_refresh_kept_table when dbt kept the
 table anyway, and dbt_base_image_outdated when the project's image has no
 continuo-dbt, or an older one (the message names the dbt base image version to
-rebuild on). A project whose governing
+rebuild on). On Trino a seed's table is never dropped: continuo's seed load
+macro replaces it in one commit (the override's plan_reason ends "so the table
+is created again; on Trino every load replaces the table"), and the seed's task
+fails without a retry with failure_reason seed_load_macro_conflict when the
+project defines its own seed materialization for trino,
+seed_table_replace_unsupported when the seed's catalog cannot replace a table,
+seed_load_macro_unused when dbt loaded the seed without the macro, and
+seed_load_refused when continuo-dbt or the macro stopped the load before it
+changed the table. A project whose governing
 command block has no seed_full_refresh (seed) or full_refresh (model) makes the
 task fail with failure_reason seed_full_refresh_undefined or
 full_refresh_undefined before any container starts.

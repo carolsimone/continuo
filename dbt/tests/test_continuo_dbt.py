@@ -2,10 +2,12 @@
 one dbt command of a team's image, with a fake command in place of dbt.
 
 execution-controller runs it as the one plain command of a team container:
-the full refresh of a seed whose +full_refresh: false keeps its table, and the
-seed build of a fix's release check, which lays the fix's overlay over the
-project. test_full_refresh_macro.py runs the full refresh against a real dbt
-and Postgres.
+the full refresh of a seed whose +full_refresh: false keeps its table, every
+load of a seed on Trino (the seed load), and the seed build of a fix's release
+check, which lays the fix's overlay over the project.
+test_full_refresh_macro.py runs the full refresh against a real dbt and
+Postgres, and tests/trino-seed-load runs the seed load against a real dbt and
+Trino.
 
 The tests run the continuo-dbt on PATH (the dbt base image installs it at
 /usr/local/bin/continuo-dbt), or the file CONTINUO_DBT names:
@@ -34,6 +36,7 @@ FAKE = """#!/bin/sh
 pwd > "$FAKE_OUT/cwd"
 echo "${CONTINUO_FULL_REFRESH_RELATION-unset}" > "$FAKE_OUT/relation"
 echo "${DBT_WRITE_JSON-unset}" > "$FAKE_OUT/write_json"
+echo "${DBT_PROJECT_DIR-unset}" > "$FAKE_OUT/project_dir"
 echo "$*" > "$FAKE_OUT/args"
 [ -z "$FAKE_EXEC" ] || exec sh -c "$FAKE_EXEC"
 [ -z "$FAKE_SCRIPT" ] || sh -c "$FAKE_SCRIPT"
@@ -418,11 +421,263 @@ def test_the_macro_paths_are_read_without_pyyaml(box, project_file):
                           "should_full_refresh (shared/mine.sql)"), msg
 
 
+# ── the seed load ────────────────────────────────────────────────────────────
+
+SEED = "seed.finance.seed_fx_rates_eur"
+
+
+def fake_dbt_seed_loading(result, macros="macros"):
+    """FAKE_SCRIPT for a dbt that writes run results holding result for the
+    seed: with "message" and "_message" filled in as the seed load macro fills
+    them once its file is in the macros directory, as dbt-trino's own load
+    fills them otherwise."""
+    marked = dict(result, adapter_response=dict(result.get("adapter_response", {}),
+                                                _message="INSERT 2 (continuo seed load)"))
+    plain = dict(result, adapter_response=dict(result.get("adapter_response", {}), _message="INSERT 2"))
+
+    def results(r):
+        return json.dumps({"results": [dict(r, unique_id=SEED)]})
+
+    return ('mkdir -p "$DBT_TARGET_PATH" && if grep -rlq "materialization seed, adapter=\'trino\'" ' + macros
+            + "; then echo '" + results(marked) + "' > \"$DBT_TARGET_PATH/run_results.json\";"
+            + " else echo '" + results(plain) + "' > \"$DBT_TARGET_PATH/run_results.json\"; fi")
+
+
+def fake_dbt_failing(message):
+    """FAKE_SCRIPT for a dbt whose load of the seed failed with message, then
+    FAKE_EXIT 1."""
+    results = json.dumps({"results": [{"unique_id": SEED, "status": "error", "message": message,
+                                       "adapter_response": {}}]})
+    return 'mkdir -p "$DBT_TARGET_PATH" && cat > "$DBT_TARGET_PATH/run_results.json" <<\'EOF\'\n' + results + "\nEOF"
+
+
+def seed_load(box, script, extra=(), command=("dbt", "seed", "--select", "seed_fx_rates_eur"), python=None,
+              project_dir="", env=None):
+    target = copy_of(box) / project_dir / "target"
+    return run(box, ["--seed-load=trino", *extra], command=command, python=python,
+               env={"FAKE_SCRIPT": script, "DBT_TARGET_PATH": str(target), **(env or {})})
+
+
+def test_a_seed_load_loads_in_a_copy_that_holds_the_seed_load_macro(box):
+    write(box["project"], {"seeds/seed_fx_rates_eur.csv": "id\n1\n2\n", "target/run_results.json": '{"results":[]}'})
+
+    code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}))
+
+    assert code == 0, out + msg
+    assert msg == ""
+    macro = (copy_of(box) / "macros" / "continuo_seed_load.sql").read_text()
+    assert "{% materialization seed, adapter='trino' %}" in macro
+    assert "(continuo seed load)" in macro
+    assert (box["out"] / "write_json").read_text().strip() == "true"
+    assert (box["out"] / "relation").read_text().strip() == "unset", "a seed load alone adds no full refresh macro"
+    assert not (copy_of(box) / "macros" / "continuo_full_refresh.sql").exists()
+    assert not (box["project"] / "macros").exists(), "the image's project is never changed"
+
+
+def test_a_seed_loaded_without_the_macro_is_refused(box):
+    # dbt loaded the seed with dbt-trino's own load: the macro is not where
+    # this dbt reads macros.
+    code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}, macros="elsewhere"))
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_macro_unused: dbt loaded the seed " + SEED + " without continuo's seed load"
+                          " macro"), msg
+
+
+def test_a_seed_load_whose_dbt_wrote_no_run_results_is_refused(box):
+    write(box["project"], {"target/run_results.json": json.dumps({"results": []})})
+
+    code, msg, out = seed_load(box, "true")
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_macro_unused: dbt wrote no run_results.json in "), msg
+
+
+def test_run_results_it_cannot_read_are_refused_as_an_unused_macro(box):
+    code, msg, out = seed_load(box, 'mkdir -p "$DBT_TARGET_PATH" && echo "{not json" > "$DBT_TARGET_PATH/run_results.json"')
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_macro_unused: dbt's run results cannot be read ("), msg
+
+
+def test_a_load_whose_catalog_cannot_replace_a_table_names_it(box):
+    message = ('TrinoUserError(type=USER_ERROR, name=NOT_SUPPORTED, message="This connector does not support replacing'
+               ' tables", query_id=20261203_1)')
+
+    code, msg, out = seed_load(box, fake_dbt_failing(message), env={"FAKE_EXIT": "1"})
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_table_replace_unsupported: the catalog of " + SEED + " cannot replace a table"), msg
+
+
+def test_a_load_the_macro_refused_names_the_macros_reason(box):
+    message = ('Database Error in seed seed_fx_rates_eur (seeds/seed_fx_rates_eur.csv)\n  TrinoUserError(type=USER_ERROR,'
+               ' name=GENERIC_USER_ERROR, message="continuo seed load: a value of "code" is longer than 3 characters, the'
+               ' length of its varchar(3) column", query_id=20261203_2)')
+
+    code, msg, out = seed_load(box, fake_dbt_failing(message), env={"FAKE_EXIT": "1"})
+
+    assert code == REFUSED_EXIT, out
+    assert msg == ('seed_load_refused: a value of "code" is longer than 3 characters, the length of its varchar(3)'
+                   ' column'), msg
+
+
+def test_a_load_that_failed_for_another_reason_keeps_dbts_exit_status(box):
+    code, msg, out = seed_load(box, fake_dbt_failing("Database Error: connection refused"), env={"FAKE_EXIT": "1"})
+
+    assert code == 1, out
+    assert msg == "", "a failed load names no reason, so the task is retried like any failed load"
+
+
+@pytest.mark.parametrize("definition", [
+    "{% materialization seed, adapter='trino' %}{% endmaterialization %}",
+    "{%- materialization seed, supported_languages=['sql'], adapter=\"trino\" -%}{% endmaterialization %}",
+], ids=["adapter first", "adapter among other arguments"])
+def test_a_project_with_its_own_trino_seed_materialization_stops_before_dbt(box, definition):
+    write(box["project"], {"macros/loads/seed.sql": definition + "\n"})
+
+    code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}))
+
+    assert code == REFUSED_EXIT, out
+    assert msg == ("seed_load_macro_conflict: the project already defines a seed materialization for the trino adapter"
+                   " (macros/loads/seed.sql), so continuo cannot add its seed load macro, which loads the seed without"
+                   " dropping its table; remove it from the project: continuo loads every seed on Trino with its own")
+    assert not ran(box)
+
+
+def test_a_default_seed_materialization_is_no_conflict(box):
+    # dbt prefers a materialization for the adapter over one for every adapter,
+    # so the macro's takes the project's place.
+    write(box["project"], {"macros/seed.sql": "{% materialization seed, default %}{% endmaterialization %}\n",
+                           "macros/old.sql": "{# {% materialization seed, adapter='trino' %} #}\n"})
+
+    code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}))
+
+    assert code == 0, out + msg
+
+
+@pytest.mark.parametrize("project_file, named", [
+    ('name: finance\nmacro-paths: ["{{ env_var(\'MACROS\') }}"]\n', "{{ env_var('MACROS') }}"),
+    ('name: finance\nmacro-paths: ["../shared"]\n', "../shared"),
+    ('name: finance\nmacro-paths: ["/opt/macros"]\n', "/opt/macros"),
+], ids=["Jinja", "outside the copy", "absolute"])
+def test_a_macro_path_dbt_may_not_read_as_written_stops_the_seed_load_before_dbt(box, project_file, named):
+    write(box["project"], {"dbt_project.yml": project_file})
+
+    code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}))
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_refused: macro-paths names " + named), msg
+    assert not ran(box)
+
+
+def test_a_dbt_project_yml_it_cannot_read_refuses_the_seed_load_before_dbt(box):
+    pytest.importorskip("yaml")
+    write(box["project"], {"dbt_project.yml": "name: [finance\n"})
+
+    code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}), python=[sys.executable])
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_refused: "), msg
+    assert "dbt_project.yml" in msg and "cannot be read" in msg
+    assert not ran(box)
+
+
+def test_a_dbt_project_dir_inside_the_project_is_pointed_at_the_copy(box):
+    write(box["project"], {"dbt/dbt_project.yml": "name: finance\nprofile: default\n"})
+
+    code, msg, out = seed_load(box, "cd \"$DBT_PROJECT_DIR\" && " + fake_dbt_seed_loading({"status": "success"}),
+                               project_dir="dbt", env={"DBT_PROJECT_DIR": str(box["project"] / "dbt")})
+
+    assert code == 0, out + msg
+    assert (box["out"] / "project_dir").read_text().strip() == str(copy_of(box) / "dbt")
+    assert (copy_of(box) / "dbt" / "macros" / "continuo_seed_load.sql").is_file()
+
+
+@pytest.mark.parametrize("where, says", [
+    ("outside", "names a project outside the image's working directory"),
+    ("missing", "names no directory"),
+], ids=["outside the project", "no directory"])
+def test_a_dbt_project_dir_dbt_would_load_without_the_macro_stops_the_seed_load(box, where, says):
+    (box["tmp"] / "outside").mkdir()
+    project_dir = str(box["tmp"] / where)
+
+    code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}), env={"DBT_PROJECT_DIR": project_dir})
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_refused: DBT_PROJECT_DIR (" + project_dir + ") " + says), msg
+    assert not ran(box)
+
+
+def test_a_workdir_inside_the_project_stops_before_the_copy(box):
+    # A project directory of / holds every workdir: copying it would copy the
+    # copy into itself.
+    box["work"] = box["project"] / "work"
+
+    code, msg, out = seed_load(box, "true")
+
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_load_refused: the workdir " + str(box["work"]) + " is inside the image's working"
+                          " directory"), msg
+    assert not ran(box)
+    assert not box["work"].exists()
+
+    box["termination"].unlink()
+    code, msg, out = run(box, [])
+    assert code == 1, out
+    assert msg == ""
+    assert not ran(box)
+
+
+def test_a_full_refresh_on_trino_adds_both_macros_and_checks_both(box):
+    created = fake_dbt_seed_loading({"status": "success", "relation_name": '"w"."analytics"."seed_fx_rates_eur"',
+                                     "adapter_response": {"code": "CREATE"}})
+    target = copy_of(box) / "target"
+    options = ["--full-refresh=analytics.seed_fx_rates_eur", "--seed-load=trino"]
+
+    code, msg, out = run(box, options, env={"FAKE_SCRIPT": created, "DBT_TARGET_PATH": str(target)})
+
+    assert code == 0, out + msg
+    assert (copy_of(box) / "macros" / "continuo_full_refresh.sql").is_file()
+    assert (copy_of(box) / "macros" / "continuo_seed_load.sql").is_file()
+    assert (box["out"] / "relation").read_text().strip() == "analytics.seed_fx_rates_eur"
+
+    shutil.rmtree(box["work"])
+    inserted = fake_dbt_seed_loading({"status": "success", "relation_name": '"w"."analytics"."seed_fx_rates_eur"',
+                                      "adapter_response": {"code": "INSERT"}})
+    code, msg, out = run(box, options, env={"FAKE_SCRIPT": inserted, "DBT_TARGET_PATH": str(target)})
+    assert code == REFUSED_EXIT, out
+    assert msg.startswith("seed_full_refresh_kept_table: dbt kept the table of analytics.seed_fx_rates_eur"), msg
+
+
+def test_an_existing_file_of_the_seed_load_macros_name_is_kept(box):
+    write(box["project"], {"macros/continuo_seed_load.sql": "-- the team's own\n"})
+
+    code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}))
+
+    assert code == 0, out + msg
+    assert (copy_of(box) / "macros" / "continuo_seed_load.sql").read_text() == "-- the team's own\n"
+    assert "materialization seed" in (copy_of(box) / "macros" / "continuo_seed_load_1.sql").read_text()
+
+
+def test_a_seed_load_with_a_project_dir_writes_the_macro_into_that_project(box):
+    write(box["project"], {"dbt/dbt_project.yml": "name: finance\nprofile: default\n"})
+
+    code, msg, out = seed_load(box, "cd dbt && " + fake_dbt_seed_loading({"status": "success"}),
+                               extra=["--project-dir=dbt"], project_dir="dbt",
+                               command=("dbt", "seed", "--project-dir", "dbt"))
+
+    assert code == 0, out + msg
+    assert (copy_of(box) / "dbt" / "macros" / "continuo_seed_load.sql").is_file()
+
+
 # ── arguments ────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("options", [["--a-step-of-a-newer-continuo"], ["--full-refresh"], ["--full=analytics.fx"]],
-                         ids=["unknown option", "option without its value", "an abbreviation of an option"])
+@pytest.mark.parametrize("options", [["--a-step-of-a-newer-continuo"], ["--full-refresh"], ["--full=analytics.fx"],
+                                     ["--seed-load=duckdb"], ["--project-dir=dbt"]],
+                         ids=["unknown option", "option without its value", "an abbreviation of an option",
+                              "a seed load for an engine it does not know", "a project dir with no macro to add"])
 def test_arguments_it_does_not_understand_name_the_outdated_base_image(box, options):
     code, msg, out = run(box, options)
 

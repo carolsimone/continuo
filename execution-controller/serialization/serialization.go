@@ -37,6 +37,9 @@ type DeployTaskDTO struct {
 	// OverridesFullRefreshSetting is stored so a Job created or adopted after a
 	// restart still makes dbt drop the seed's table.
 	OverridesFullRefreshSetting bool `json:"overrides_full_refresh_setting,omitempty"`
+	// SeedLoadMacro is stored so a Job created or adopted after a restart
+	// loads the seed as the dispatch was accepted.
+	SeedLoadMacro bool `json:"seed_load_macro,omitempty"`
 }
 
 // DeployTaskFromDomain maps a domain command to its DTO.
@@ -59,6 +62,7 @@ func DeployTaskFromDomain(c command.DeployTask) DeployTaskDTO {
 		DependentsCheck: pkgevents.DependentsCheckOf(c.DependentsCheck),
 
 		OverridesFullRefreshSetting: c.OverridesFullRefreshSetting,
+		SeedLoadMacro:               c.SeedLoadMacro,
 	}
 }
 
@@ -82,6 +86,7 @@ func (d DeployTaskDTO) ToDomain() command.DeployTask {
 		DependentsCheck: d.DependentsCheck.ToDomain(),
 
 		OverridesFullRefreshSetting: d.OverridesFullRefreshSetting,
+		SeedLoadMacro:               d.SeedLoadMacro,
 	}
 }
 

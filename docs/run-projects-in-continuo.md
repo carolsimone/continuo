@@ -280,7 +280,52 @@ What a load does depends on your warehouse.
     remove it, or set `+full_refresh: true` on the seed), or dbt kept the table
     anyway (`seed_full_refresh_kept_table`, for example when your seed command
     does not pass the environment to dbt).
-- **Trino.** Every load creates the table again, whatever the setting says.
+- **Trino.** continuo loads every seed with its own seed load, in place of
+  dbt-trino's, which drops the table and creates it again on every load. Every
+  seed task runs your ordinary `seed` command through `continuo-dbt` in a copy
+  of your project to which the program adds one macro, a `seed`
+  materialization for the `trino` adapter. You change nothing in your
+  repository, but your image must ship `continuo-dbt`
+  ([dbt image contract](../deploy/dbt-image-contract.md)); without it, or with
+  an older one, every seed task fails `dbt_base_image_outdated` before it
+  touches the table. The load puts the CSV in a staging table beside the seed
+  (`<table>__continuo_load`) and then replaces the seed's table in one
+  statement, `CREATE OR REPLACE TABLE ... AS SELECT`. It never drops the table:
+  queries see the old rows or the new rows, never a missing or empty table,
+  and views on the seed keep working while its columns and their types stay
+  the same.
+  - A load that is not a full refresh keeps the table's columns and their
+    types, as on Postgres. A value that does not fit its column's type fails
+    the load, and the table keeps its rows.
+  - A full refresh, or the seed's first load, gives the table the CSV's
+    columns with the types dbt chooses: your `column_types`, else what dbt
+    infers from the CSV. A load whose CSV adds, removes or renames a column is
+    a full refresh. On a seed set to `+full_refresh: false` such a load fails
+    instead, and the table keeps its rows. A full refresh you ask for yourself
+    overrides `+full_refresh: false` on Trino too, through the same
+    `should_full_refresh` macro: the load replaces the table with the CSV's
+    columns and types.
+  - The seed's catalog must be one whose connector can replace a table, such as
+    Iceberg or Delta Lake. On any other the task fails without a retry
+    (`seed_table_replace_unsupported`), before it changes the table.
+  - A value longer than a `varchar(n)` or `char(n)` column fails the load; it
+    is never cut to fit.
+  - Your project must not define its own `seed` materialization for `trino`
+    (`seed_load_macro_conflict`, before dbt runs). Your seed command runs dbt in
+    the copy, so it must not name an absolute `--project-dir` or one outside
+    the image's working directory, its own `--target-path`, or
+    `--no-write-json`; such a command fails the task `malformed_dispatch`. A
+    command that runs dbt on another copy anyway fails the task after the load
+    (`seed_load_macro_unused`), since dbt-trino's own load ran. Your image's
+    working directory must be the dbt project's, not `/`, and a
+    `DBT_PROJECT_DIR` it sets must lie inside it, as must every path of the
+    project's `macro-paths`, written without Jinja; otherwise the task fails
+    `seed_load_refused` before dbt runs.
+  - A load the macro refuses on purpose (a column change of a
+    `+full_refresh: false` seed, a value too long for its column) fails
+    `seed_load_refused` without a retry.
+  - Do not name a table `<seed>__continuo_load`: continuo stages each load
+    there, and a table of that name it did not create stops the load.
 
 After a load that drops the table, continuo rebuilds what the drop took away.
 It does this in the same run, after the seed loads and in the order the views

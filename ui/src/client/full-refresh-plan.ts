@@ -73,16 +73,18 @@ export function planSteps(plan: RunPreview, schema: string, table: string): Plan
     }];
   }
   const steps: PlanStep[] = [];
+  // A late_binding warehouse (Trino) loads a seed with continuo's seed load
+  // macro, which replaces the table in one commit instead of dropping it.
+  const load = plan.drop_semantics === 'late_binding'
+    ? "Replace the table with the CSV's rows in one commit, never dropping it."
+    : 'Drop the table and load the CSV into a new one.';
   if (target.dependents_check_mode === '') {
     steps.push({ text: `Load the CSV into ${fqn}.` });
   } else {
     steps.push({ text: `Check what reads ${fqn}.` });
     steps.push(target.overrides_full_refresh_setting
-      ? {
-          text: 'Drop the table and load the CSV into a new one.',
-          detail: 'This seed sets +full_refresh: false. Your full refresh overrides it for this run only.',
-        }
-      : { text: 'Drop the table and load the CSV into a new one.' });
+      ? { text: load, detail: 'This seed sets +full_refresh: false. Your full refresh overrides it for this run only.' }
+      : { text: load });
   }
   const rebuilds = plan.tasks.filter(t => t.rebuild_seed_key !== '').map(t => `${t.schema_name}.${t.table_name}`);
   if (rebuilds.length > 0) {

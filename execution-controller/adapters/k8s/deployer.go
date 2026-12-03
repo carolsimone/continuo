@@ -80,6 +80,7 @@ func jobParamsFromSpec(spec deploy.JobSpec, nodeType pkg_model.NodeType, namespa
 		DependentsCheck: spec.DependentsCheck,
 
 		OverridesFullRefreshSetting: spec.OverridesFullRefreshSetting,
+		SeedLoadMacro:               spec.SeedLoadMacro,
 	}
 }
 

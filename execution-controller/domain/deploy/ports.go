@@ -62,8 +62,14 @@ type JobSpec struct {
 	// OverridesFullRefreshSetting is true when the seed's load overrides its
 	// +full_refresh: false for this task: the team container runs the plain
 	// seed command over a copy of the project that holds the full refresh
-	// macro, so dbt drops and re-creates the table. False on every other task.
+	// macro, so dbt creates the table again: on Postgres it drops it, on
+	// Trino the seed load macro replaces it. False on every other task.
 	OverridesFullRefreshSetting bool
+	// SeedLoadMacro is true when the team container runs the task's command
+	// over a copy of the project that holds the seed load macro, continuo's
+	// seed materialization for Trino, which loads the seed without dropping
+	// its table. False on every other task.
+	SeedLoadMacro bool
 }
 
 // ValidationJobSpec is the domain description of a single validation deploy.

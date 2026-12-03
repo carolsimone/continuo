@@ -423,11 +423,16 @@ func (d *Deployment) AwaitingResult() bool {
 // Observe adds what an observation shows of the attempt to its facts and
 // reports whether it added anything. A full refresh reason (fullRefreshReasons)
 // counts only for a production attempt whose dispatch overrides the seed's full
-// refresh setting, and dbt_base_image_outdated only for an attempt whose team
-// container runs continuo-dbt (runsDbtProgram); otherwise the container's own
-// message stays, without the reason.
+// refresh setting, a seed load macro reason (seedLoadMacroReasons) only for a
+// production attempt marked for the seed load macro, and
+// dbt_base_image_outdated only for an attempt whose team container runs
+// continuo-dbt (runsDbtProgram); otherwise the container's own message stays,
+// without the reason.
 func (d *Deployment) Observe(f AttemptFacts) bool {
 	if isFullRefreshReason(f.Reason) && (d.mode != ModeProduction || !d.command.OverridesFullRefreshSetting) {
+		f.Reason = ""
+	}
+	if isSeedLoadMacroReason(f.Reason) && (d.mode != ModeProduction || !d.command.SeedLoadMacro) {
 		f.Reason = ""
 	}
 	if f.Reason == pkgmodel.FailureReasonDbtBaseImageOutdated && !d.runsDbtProgram() {
@@ -440,11 +445,12 @@ func (d *Deployment) Observe(f AttemptFacts) bool {
 
 // runsDbtProgram reports whether the attempt's team container runs
 // continuo-dbt: a production attempt that overrides the seed's full refresh
-// setting, or a seed build that lays a fix's overlay over the project.
+// setting or is marked for the seed load macro, or a seed build that lays a
+// fix's overlay over the project.
 func (d *Deployment) runsDbtProgram() bool {
 	switch d.mode {
 	case ModeProduction:
-		return d.command.OverridesFullRefreshSetting
+		return d.command.OverridesFullRefreshSetting || d.command.SeedLoadMacro
 	case ModeSeedBuild:
 		return d.validationCmd.SourceOverlayURI != ""
 	default:

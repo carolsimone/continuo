@@ -955,8 +955,9 @@ func commandNamesFlag(argv []string, flag string) bool {
 // partial_parse.msgpack path, used only to derive the team container's mount
 // directory. When params carries a DependentsCheck, its init container (see
 // dependentsCheckInitContainer) runs last, after the hydrate. When params
-// overrides the seed's full refresh setting, the team container runs command
-// through continuo-dbt (withFullRefresh).
+// overrides the seed's full refresh setting or is marked for the seed load
+// macro, the team container runs command through continuo-dbt
+// (withLoadMacros).
 func buildPodSpec(params JobParams, command []string, partialParsePath string) (corev1.PodSpec, error) {
 	if params.ImageTag == "" {
 		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from job params for project %s",
@@ -1007,33 +1008,20 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 		spec.Containers[0].VolumeMounts = []corev1.VolumeMount{teamMount}
 	}
 
-	if params.OverridesFullRefreshSetting {
-		if params.DependentsCheck == nil {
-			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting without a dependents check naming its relation",
-				events.ErrPermanent, params.JobName)
+	if params.OverridesFullRefreshSetting || params.SeedLoadMacro {
+		macros := loadMacros{seedLoad: params.SeedLoadMacro}
+		if params.OverridesFullRefreshSetting {
+			if params.DependentsCheck == nil {
+				return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting without a dependents check naming its relation",
+					events.ErrPermanent, params.JobName)
+			}
+			macros.fullRefreshRelation = params.DependentsCheck.Relation
 		}
-		projectDir, _ := commandProjectDir(command)
-		if path.IsAbs(projectDir) {
-			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --project-dir %s, "+
-				"an absolute path the copy of the project that holds the full refresh macro does not replace; give the seed command a relative --project-dir or none",
-				events.ErrPermanent, params.JobName, projectDir)
+		projectDir, err := loadMacrosProjectDir(params, command)
+		if err != nil {
+			return corev1.PodSpec{}, err
 		}
-		if cleaned := path.Clean(projectDir); cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --project-dir %s, "+
-				"outside the image's working directory, which is the only directory copied with the full refresh macro; give the seed command a --project-dir inside it or none",
-				events.ErrPermanent, params.JobName, projectDir)
-		}
-		if commandNamesFlag(command, "--no-write-json") {
-			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --no-write-json, "+
-				"so dbt would write no run results to check that it dropped the table; remove --no-write-json from the seed command",
-				events.ErrPermanent, params.JobName)
-		}
-		if commandNamesFlag(command, "--target-path") {
-			return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting, and its seed command names --target-path, "+
-				"which sends dbt's run results where continuo cannot read them to check that dbt dropped the table; remove --target-path from the seed command",
-				events.ErrPermanent, params.JobName)
-		}
-		withFullRefresh(&spec, command, projectDir, params.DependentsCheck.Relation, partialParsePath)
+		withLoadMacros(&spec, command, projectDir, macros, partialParsePath)
 	}
 
 	// The dependents check runs after every other init container, so the gap
@@ -1047,6 +1035,40 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 	}
 
 	return spec, nil
+}
+
+// loadMacrosProjectDir returns the relative --project-dir of command, the seed
+// command of a load that continuo-dbt adds macros to (empty when it names
+// none), or a permanent error for a command continuo-dbt cannot honour: one
+// that names an absolute --project-dir, or one outside the image's working
+// directory, loads a project the copy holding the macros does not replace, and
+// one that names --no-write-json or its own --target-path leaves no run
+// results where continuo-dbt reads them.
+func loadMacrosProjectDir(params JobParams, command []string) (string, error) {
+	what := "loads its seed with the seed load macro"
+	if params.OverridesFullRefreshSetting {
+		what = "overrides the seed's full refresh setting"
+	}
+	projectDir, _ := commandProjectDir(command)
+	switch cleaned := path.Clean(projectDir); {
+	case path.IsAbs(projectDir):
+		return "", fmt.Errorf("%w: job %s %s, and its seed command names --project-dir %s, "+
+			"an absolute path the copy of the project that holds continuo's macros does not replace; give the seed command a relative --project-dir or none",
+			events.ErrPermanent, params.JobName, what, projectDir)
+	case cleaned == ".." || strings.HasPrefix(cleaned, "../"):
+		return "", fmt.Errorf("%w: job %s %s, and its seed command names --project-dir %s, "+
+			"outside the image's working directory, which is the only directory copied with continuo's macros; give the seed command a --project-dir inside it or none",
+			events.ErrPermanent, params.JobName, what, projectDir)
+	case commandNamesFlag(command, "--no-write-json"):
+		return "", fmt.Errorf("%w: job %s %s, and its seed command names --no-write-json, "+
+			"so dbt would write no run results to check how the load ended; remove --no-write-json from the seed command",
+			events.ErrPermanent, params.JobName, what)
+	case commandNamesFlag(command, "--target-path"):
+		return "", fmt.Errorf("%w: job %s %s, and its seed command names --target-path, "+
+			"which sends dbt's run results where continuo-dbt cannot read them to check how the load ended; remove --target-path from the seed command",
+			events.ErrPermanent, params.JobName, what)
+	}
+	return projectDir, nil
 }
 
 // pythonKindEnv is the env each python node type adds to its run pod on top of

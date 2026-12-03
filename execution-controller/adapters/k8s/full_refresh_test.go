@@ -123,12 +123,19 @@ func TestBuildPodSpec_TheOverrideWithoutADependentsCheckIsPermanent(t *testing.T
 var programFile = filepath.Join("..", "..", "..", "dbt", "base", "continuo-dbt")
 
 // fullRefreshRun runs, as the pod would, the team container's command of a load
-// that overrides the seed's full refresh setting, with the real continuo-dbt and
-// a fake dbt, in a project directory under a temporary root that stands in for
-// the image, with work in place of /work. projectDir is the relative
-// --project-dir seedCmd names (empty for none). It returns the exit status, the
-// termination message and the project's copy.
+// that overrides the seed's full refresh setting (loadMacrosRun).
 func fullRefreshRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string) (int, string, string) {
+	t.Helper()
+	return loadMacrosRun(t, project, dbt, seedCmd, projectDir, loadMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"})
+}
+
+// loadMacrosRun runs, as the pod would, the team container's command of a load
+// continuo-dbt adds macros to, with the real continuo-dbt and a fake dbt, in a
+// project directory under a temporary root that stands in for the image, with
+// work in place of /work. projectDir is the relative --project-dir seedCmd
+// names (empty for none). It returns the exit status, the termination message
+// and the project's copy.
+func loadMacrosRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string, macros loadMacros) (int, string, string) {
 	t.Helper()
 	// The program copies the physical working directory, so the root is
 	// physical too (macOS links /tmp to /private/tmp).
@@ -149,7 +156,7 @@ func fullRefreshRun(t *testing.T, project map[string]string, dbt string, seedCmd
 	termination := filepath.Join(root, "termination-log")
 
 	// argv[0] is looked up on the test's PATH, which bin, the image's PATH, is not on.
-	argv := fullRefreshCommand(work, seedCmd, projectDir, "analytics.seed_fx_rates_eur")
+	argv := loadMacrosCommand(work, seedCmd, projectDir, macros)
 	cmd := exec.Command(filepath.Join(bin, argv[0]), argv[1:]...) //nolint:gosec // G204: the command under test
 	cmd.Dir = proj
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -234,7 +241,9 @@ func TestContinuoDbt_NamesTheReasonsTheObservationReads(t *testing.T) {
 	program, err := os.ReadFile(programFile) //nolint:gosec // G304: a fixed path of this repository
 	require.NoError(t, err)
 	for _, r := range []pkg_model.FailureReason{pkg_model.FailureReasonSeedFullRefreshMacroConflict,
-		pkg_model.FailureReasonSeedFullRefreshKeptTable, pkg_model.FailureReasonDbtBaseImageOutdated} {
+		pkg_model.FailureReasonSeedFullRefreshKeptTable, pkg_model.FailureReasonDbtBaseImageOutdated,
+		pkg_model.FailureReasonSeedLoadMacroConflict, pkg_model.FailureReasonSeedTableReplaceUnsupported,
+		pkg_model.FailureReasonSeedLoadMacroUnused, pkg_model.FailureReasonSeedLoadRefused} {
 		assert.True(t, r.IsValid())
 		assert.Equal(t, pkg_model.FailureClassInvalid, r.Class(), r)
 		assert.Contains(t, string(program), `"`+string(r)+`"`, r)

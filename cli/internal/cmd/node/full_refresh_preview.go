@@ -104,7 +104,13 @@ func (p fullRefreshPlan) steps(schema, table string) []string {
 		out = append(out, "Load the CSV into "+fqn+".")
 	} else {
 		out = append(out, "Check what reads "+fqn+".")
+		// A late_binding warehouse (Trino) loads a seed with continuo's seed
+		// load macro, which replaces the table in one commit instead of
+		// dropping it.
 		load := "Drop the table and load the CSV into a new one."
+		if p.DropSemantics == "late_binding" {
+			load = "Replace the table with the CSV's rows in one commit, never dropping it."
+		}
 		if target.OverridesFullRefreshSetting {
 			load += "\n   This seed sets +full_refresh: false. Your full refresh overrides it for this run only."
 		}
@@ -165,7 +171,9 @@ drops the seed's table and loads the CSV into a new one, even when the seed sets
 (overrides_full_refresh_setting on the seed's task). Before the drop, its
 dependents check looks at what reads the seed (dependents_check_mode "check"
 stops the load on an object outside continuo that is not acknowledged, "report"
-only reports).
+only reports). On Trino (drop_semantics "late_binding") the seed's table is not
+dropped: continuo's seed load macro replaces it with the CSV's rows in one
+commit.
 
 When node full-refresh would refuse the request (a node the release does not
 hold, a node type that cannot be rebuilt from scratch, --acknowledge on a node

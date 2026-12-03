@@ -145,6 +145,25 @@ func TestFullRefreshPreview_HumanModeWritesTheSteps(t *testing.T) {
 	}
 }
 
+// On a late_binding warehouse (Trino) the seed load macro replaces the seed's
+// table in one commit, so the step says so instead of a drop, and a rebuilt
+// view may be stale rather than missing.
+func TestFullRefreshPreview_HumanModeSaysALateBindingLoadReplacesTheTable(t *testing.T) {
+	plan := seedPlan()
+	plan.DropSemantics = "late_binding"
+	plan.Tasks[0].DependentsCheckMode = "report"
+	fake := &fakeNodeRunController{previewResp: plan}
+
+	_, stderr, exit := runFullRefreshPreview(t, fake, &config.Config{Timeout: 2 * time.Second, Human: true},
+		[]string{"project-1", "analytics", "seed_table_1"})
+
+	require.Equal(t, 0, exit)
+	assert.Contains(t, stderr, "2. Replace the table with the CSV's rows in one commit, never dropping it.")
+	assert.Contains(t, stderr, "This seed sets +full_refresh: false. Your full refresh overrides it for this run only.")
+	assert.NotContains(t, stderr, "Drop the table")
+	assert.Contains(t, stderr, "It may be stale until its rebuild ends.")
+}
+
 // Human mode reads a model's full refresh as one step, and a refusal as the
 // reason the full refresh would be refused.
 func TestFullRefreshPreview_HumanModeReadsAModelAndARefusal(t *testing.T) {

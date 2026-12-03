@@ -52,6 +52,9 @@ var (
 		model.FailureReasonSeedFullRefreshUndefined,
 		model.FailureReasonFullRefreshUndefined,
 		model.FailureReasonSeedFullRefreshMacroConflict,
+		model.FailureReasonSeedLoadMacroConflict,
+		model.FailureReasonSeedTableReplaceUnsupported,
+		model.FailureReasonSeedLoadRefused,
 	}
 )
 
@@ -107,11 +110,11 @@ func NewRunMetrics(reg *pkgmetrics.Registry) *RunMetrics {
 		}, []string{"state"}),
 		seedReloads: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_seed_reloads_total",
-			Help: "Seed loads that drop the seed's table (a seed task with a dependents check) that ended, and seed loads the planner refused, by action (load, or full_refresh when the seed's task fully refreshed it) and outcome: loaded, stopped (its dependents check found an object the load would destroy, so nothing was dropped), refused (no command can apply the load, so it never started a container) or failed. A seed load that drops nothing is not counted.",
+			Help: "Seed loads that drop the seed's table, or on Trino replace it (a seed task with a dependents check) that ended, and seed loads the planner refused, by action (load, or full_refresh when the seed's task fully refreshed it) and outcome: loaded, stopped (a seed rule stopped it before it changed the seed's table: its dependents check found an object the load would destroy, the project defines a macro continuo adds, the seed's Trino catalog cannot replace a table, or continuo-dbt refused the seed load), refused (no command can apply the load, so it never started a container) or failed. A seed load that drops nothing is not counted.",
 		}, []string{"action", "outcome"}),
 		seedReloadStops: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_seed_reload_stops_total",
-			Help: "Tasks of a seed reload, a seed's load or a view's rebuild, that a seed rule stopped before they changed the warehouse, by failure reason: unowned_dependents, engine_mismatch, seed_full_refresh_disabled, seed_full_refresh_undefined, full_refresh_undefined or seed_full_refresh_macro_conflict.",
+			Help: "Tasks of a seed reload, a seed's load or a view's rebuild, that a seed rule stopped before they changed the warehouse, by failure reason: unowned_dependents, engine_mismatch, seed_full_refresh_disabled, seed_full_refresh_undefined, full_refresh_undefined, seed_full_refresh_macro_conflict, seed_load_macro_conflict, seed_table_replace_unsupported or seed_load_refused.",
 		}, []string{"reason"}),
 		viewOutageSeconds: prometheus.NewHistogram(prometheus.HistogramOpts{
 			Name:    "continuo_view_outage_seconds",
