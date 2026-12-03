@@ -137,7 +137,7 @@ and uploads it: the manifest to
 code beside it under `compiled/<unique_id>.sql`. The parse command runs twice,
 the second time with dbt's whole debug log in one file (`DBT_LOG_PATH`,
 `DBT_LOG_LEVEL_FILE=debug`, `DBT_LOG_FILE_MAX_BYTES=0`), which a continuo
-container reads. So your image's dbt must be dbt-core 1.5 or later, which reads
+container reads. So your image's dbt must be dbt-core 1.5.5 or later, which reads
 those variables, and the `compile` and `parse` commands must let dbt write where
 they say: execution-controller refuses to boot on a dbt-commands file whose
 `compile` command names `--target-path`, or whose `parse` command names

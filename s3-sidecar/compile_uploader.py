@@ -143,8 +143,8 @@ def _upload_compiled(s3, bucket: str, key_prefix: str, objects: list[CompiledObj
 
 
 def main() -> None:
-    path = s3_common.require_env("COMPILE_MANIFEST_PATH", caller="compile_uploader")
-    bucket, key = _parse_uri(s3_common.require_env("MANIFEST_S3_URI", caller="compile_uploader"), "MANIFEST_S3_URI")
+    path = s3_common.require_env("COMPILE_MANIFEST_PATH", logger=logger)
+    bucket, key = _parse_uri(s3_common.require_env("MANIFEST_S3_URI", logger=logger), "MANIFEST_S3_URI")
     body = _read(path)
 
     compiled = []

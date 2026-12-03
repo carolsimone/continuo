@@ -25,16 +25,12 @@ def parse_s3_uri(uri: str) -> tuple[str, str]:
     return bucket, key
 
 
-def require_env(name: str, *, caller: str) -> str:
-    """Return the value of env var *name*, or log an error and exit with code 2.
-
-    The error is logged under the logger named *caller* (e.g.
-    ``"compile_uploader"``), so the originating script is identifiable in pod
-    logs.
-    """
+def require_env(name: str, *, logger: logging.Logger) -> str:
+    """Return the value of env var *name*, or log an error on *logger*, the
+    calling script's, and exit with code 2."""
     value = os.environ.get(name)
     if not value:
-        logging.getLogger(caller).error("missing required env var %s", name)
+        logger.error("missing required env var %s", name)
         sys.exit(2)
     return value
 

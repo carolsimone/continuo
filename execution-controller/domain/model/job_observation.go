@@ -198,11 +198,17 @@ func (o JobObservation) Facts(now time.Time) AttemptFacts {
 // podFacts returns the facts one pod shows: the main container's end, or,
 // when the main container never ran, the end of the first init container that
 // failed (the compile Job's team containers are init containers), each read by
-// terminationFacts.
+// terminationFacts. A main container that failed naming one of
+// fullRefreshReasons on its termination message decides the attempt's reason.
 func podFacts(p PodObservation) AttemptFacts {
 	f := AttemptFacts{StartedAt: p.Main.StartedAt, PodReason: p.Reason}
 	if p.Main.Terminated {
 		terminationFacts(&f, p.Main)
+		// Only the main container runs the steps that name a full refresh
+		// reason; an outdated base image, read first, stands over one.
+		if r, ok := fullRefreshReason(p.Main.TerminatedMessage); ok && p.Main.ExitCode != 0 && f.Reason == "" {
+			f.Reason, f.Message = r, p.Main.TerminatedMessage
+		}
 	}
 	for _, c := range p.Inits {
 		if !c.Terminated {
@@ -229,21 +235,14 @@ func podFacts(p PodObservation) AttemptFacts {
 
 // terminationFacts sets f's exit code, end, termination reason and message
 // from c, the container whose end stands for the attempt's. A container that
-// failed naming one of fullRefreshReasons on its termination message decides
-// the attempt's reason, and so does one that ran continuo-dbt on an image
-// whose dbt base image is too old for it (outdatedBaseImage).
+// failed after running continuo-dbt on an image whose dbt base image is too
+// old for it (outdatedBaseImage) decides the attempt's reason.
 func terminationFacts(f *AttemptFacts, c ContainerObservation) {
 	exit := c.ExitCode
 	f.ExitCode, f.FinishedAt = &exit, c.FinishedAt
 	f.TerminationReason = c.TerminatedReason
 	f.Message = joinReason(c.TerminatedReason, c.TerminatedMessage)
-	if exit == 0 {
-		return
-	}
-	if r, ok := fullRefreshReason(c.TerminatedMessage); ok {
-		f.Reason, f.Message = r, c.TerminatedMessage
-	}
-	if msg, ok := outdatedBaseImage(c); ok {
+	if msg, ok := outdatedBaseImage(c); ok && exit != 0 {
 		f.Reason, f.Message = pkgmodel.FailureReasonDbtBaseImageOutdated, msg
 	}
 }

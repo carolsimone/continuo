@@ -305,8 +305,9 @@ func (b *compilePodBuilder) dbt(name string, argv []string, env []corev1.EnvVar)
 // parseExport adds the three containers of the parse-export leg in ctx: the
 // export, which runs argv with dbt's target path in the scratch folder; the
 // rehearsal, which runs argv again there with its whole debug log in one
-// file; and the check, which reads that log and the cache. env (DBT_TARGET_SCHEMA for the
-// candidate context) comes first on both dbt containers.
+// file; and the check, which reads that log and the cache. env
+// (DBT_TARGET_SCHEMA for the candidate context) comes first on both dbt
+// containers.
 func (b *compilePodBuilder) parseExport(ctx compileleg.ParseContext, argv []string, env []corev1.EnvVar) {
 	target := append(append([]corev1.EnvVar{}, env...), corev1.EnvVar{Name: "DBT_TARGET_PATH", Value: parseTargetPath(ctx)})
 	b.dbt(compileleg.ParseContainer(ctx), argv, target)

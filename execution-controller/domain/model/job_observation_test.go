@@ -451,3 +451,12 @@ func TestDeployment_AFixsCompileTakesAnOutdatedBaseImage(t *testing.T) {
 	_, ok := release.Facts().OutdatedBaseImageMessage()
 	assert.False(t, ok)
 }
+
+// Only the main container runs the steps that name a full refresh reason, so a
+// failed init container whose termination message happens to start with one
+// keeps its exit code.
+func TestJobObservation_AnInitContainerNeverNamesAFullRefreshReason(t *testing.T) {
+	obs := model.JobObservation{JobPresent: true, JobFailed: true, Pods: []model.PodObservation{
+		failedInit("dependents-check", 3, "Error", "seed_full_refresh_kept_table: not from continuo-dbt")}}
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, model.Classify(obs.Facts(*at(60))).Reason)
+}
