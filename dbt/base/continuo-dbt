@@ -80,6 +80,7 @@ Python 3.8 and later.
 """
 
 import argparse
+import collections
 import json
 import logging
 import os
@@ -445,9 +446,12 @@ TRINO_SEED_LOAD_MACRO = """\
 {% endmacro %}
 """
 
-# The definition of dbt's own should_full_refresh macro, which the full
-# refresh macro takes the place of (definitions' shape).
-SHOULD_FULL_REFRESH = ("macro", "should_full_refresh")
+# What a macro file defines: a macro (kind "macro", adapter "") or a
+# materialization for an adapter ("default" for every adapter).
+Definition = collections.namedtuple("Definition", "kind name adapter")
+# dbt's own should_full_refresh macro, which the full refresh macro takes the
+# place of.
+SHOULD_FULL_REFRESH = Definition("macro", "should_full_refresh", "")
 _MACRO_DEFINITION = re.compile(r"\{%-?\s*macro\s+(\w+)\s*\(")
 # dbt reads a materialization's arguments in any order, so the adapter is
 # looked for among all of them.
@@ -694,27 +698,26 @@ def checked_macro_paths(project, copy):
 
 
 def definitions(text):
-    """What a macro file defines, outside a Jinja comment: ("macro", name) for
-    each macro and ("materialization", name, adapter) for each
-    materialization, adapter "default" for one that names none."""
+    """The Definitions a macro file holds outside a Jinja comment: each macro,
+    and each materialization with the adapter it names ("default" when it
+    names none)."""
     text = _JINJA_COMMENT.sub("", text)
-    found = {("macro", m.group(1)) for m in _MACRO_DEFINITION.finditer(text)}
+    found = {Definition("macro", m.group(1), "") for m in _MACRO_DEFINITION.finditer(text)}
     for m in _MATERIALIZATION_DEFINITION.finditer(text):
         adapter = _ADAPTER_ARGUMENT.search(m.group(2))
-        found.add(("materialization", m.group(1), adapter.group(1) if adapter else "default"))
+        found.add(Definition("materialization", m.group(1), adapter.group(1) if adapter else "default"))
     return found
 
 
 def describe(definition):
-    if definition[0] == "macro":
-        return "a macro named " + definition[1]
-    return "a " + definition[1] + " materialization for the " + definition[2] + " adapter"
+    if definition.kind == "macro":
+        return "a macro named " + definition.name
+    return "a " + definition.name + " materialization for the " + definition.adapter + " adapter"
 
 
 def files_defining(project, paths, wanted):
-    """The project files under paths that define one of wanted (definitions'
-    tuples), relative to the project and sorted, by the definition they
-    define."""
+    """The project files under paths that define one of wanted (Definitions),
+    relative to the project and sorted, by the definition they define."""
     found = {}
     for root in paths:
         for directory, _, names in os.walk(os.path.join(project, root)):
@@ -821,14 +824,39 @@ def read_run_results(project):
     return path, results, relations_by_node(os.path.join(os.path.dirname(path), "manifest.json"))
 
 
+def checked_run_results(project, reason, whether, check):
+    """(the results and the relations by node) of dbt's run results, refused
+    for reason when dbt wrote none or they cannot be read, since continuo then
+    cannot tell whether what whether says happened; check names what the
+    operator should look at, or is empty."""
+    try:
+        path, results, relations = read_run_results(project)
+    except (OSError, ValueError, AttributeError) as e:
+        raise Refused(reason, "dbt's run results cannot be read (" + str(e) + "), so continuo cannot tell whether "
+                      + whether + ("; check " + check if check else "")) from e
+    if results is None:
+        raise Refused(reason, "dbt wrote no run_results.json in " + os.path.dirname(path) + ", so continuo cannot tell"
+                      + " whether " + whether + "; check " + (check + ", and " if check else "")
+                      + "that the seed command runs dbt with the DBT_TARGET_PATH it is given")
+    return results, relations
+
+
+def seed_results(results):
+    """The results of seeds among dbt's run results."""
+    return [r for r in results if isinstance(r, dict) and str(r.get("unique_id", "")).startswith("seed.")]
+
+
+def adapter_response(result):
+    """The adapter response of a run result, {} when it states none."""
+    response = result.get("adapter_response")
+    return response if isinstance(response, dict) else {}
+
+
 def unmarked_seed_load(results):
     """The unique_id of the first seed that loaded without the seed load
     macro's mark, or None."""
-    for r in results:
-        if not isinstance(r, dict) or not str(r.get("unique_id", "")).startswith("seed.") or r.get("status") != "success":
-            continue
-        response = r.get("adapter_response") if isinstance(r.get("adapter_response"), dict) else {}
-        if SEED_LOAD_MARK not in str(response.get("_message") or ""):
+    for r in seed_results(results):
+        if r.get("status") == "success" and SEED_LOAD_MARK not in str(adapter_response(r).get("_message") or ""):
             return str(r.get("unique_id"))
     return None
 
@@ -842,15 +870,7 @@ def refuse_unmarked(unique_id):
 
 def check_seed_load_macro_used(project):
     """Requires every seed dbt loaded to carry the seed load macro's mark."""
-    try:
-        path, results, _ = read_run_results(project)
-    except (OSError, ValueError, AttributeError) as e:
-        raise Refused(SEED_LOAD_MACRO_UNUSED, "dbt's run results cannot be read (" + str(e)
-                      + "), so continuo cannot tell whether its seed load macro loaded the seed") from e
-    if results is None:
-        raise Refused(SEED_LOAD_MACRO_UNUSED, "dbt wrote no run_results.json in " + os.path.dirname(path)
-                      + ", so continuo cannot tell whether its seed load macro loaded the seed; check that the seed"
-                      + " command runs dbt with the DBT_TARGET_PATH it is given")
+    results, _ = checked_run_results(project, SEED_LOAD_MACRO_UNUSED, "its seed load macro loaded the seed", "")
     unmarked = unmarked_seed_load(results)
     if unmarked is not None:
         refuse_unmarked(unmarked)
@@ -880,9 +900,7 @@ def explain_failed_seed_load(project):
     unmarked = unmarked_seed_load(results)
     if unmarked is not None:
         refuse_unmarked(unmarked)
-    for r in results:
-        if not isinstance(r, dict) or not str(r.get("unique_id", "")).startswith("seed."):
-            continue
+    for r in seed_results(results):
         message = str(r.get("message") or "")
         if REPLACE_UNSUPPORTED_MESSAGE in message.lower():
             relation = relation_of(r, relations) or str(r.get("unique_id"))
@@ -895,30 +913,19 @@ def explain_failed_seed_load(project):
 
 
 def check_table_created(project, relation):
-    path = run_results_path(project)
-    if not os.path.isfile(path):
-        raise Refused(KEPT_TABLE, "dbt wrote no run_results.json in " + os.path.dirname(path)
-                      + ", so continuo cannot tell whether it dropped the table of " + relation
-                      + "; check the table and the views below it, and that the seed command runs dbt with the"
-                      + " DBT_TARGET_PATH it is given")
-    try:
-        with open(path, encoding="utf-8") as f:
-            results = json.load(f).get("results") or []
-        if not isinstance(results, list):
-            raise ValueError("its results are not a list")
-    except (OSError, ValueError, AttributeError) as e:
-        raise Refused(KEPT_TABLE, "dbt's run results cannot be read (" + str(e) + "), so continuo cannot tell whether"
-                      + " it dropped the table of " + relation + "; check the table and the views below it") from e
-    relations = relations_by_node(os.path.join(os.path.dirname(path), "manifest.json"))
-    seed = next((r for r in results if isinstance(r, dict) and str(r.get("unique_id", "")).startswith("seed.")
-                 and relation_of(r, relations) == relation), None)
+    """Requires the result of the seed whose <schema>.<table> relation names to
+    report CREATE: dbt created the table again (on Postgres by dropping it, on
+    Trino by replacing it) rather than inserting into it."""
+    results, relations = checked_run_results(project, KEPT_TABLE, "it created the table of " + relation + " again",
+                                             "the table and the views below it")
+    seed = next((r for r in seed_results(results) if relation_of(r, relations) == relation), None)
     if seed is None:
         raise Refused(KEPT_TABLE, "dbt's run results hold no result for the seed " + relation)
-    response = seed.get("adapter_response") if isinstance(seed.get("adapter_response"), dict) else {}
-    code = str(response.get("code") or seed.get("message") or "").split(" ")[0].upper()
+    code = str(adapter_response(seed).get("code") or seed.get("message") or "").split(" ")[0].upper()
     if code != "CREATE":
         raise Refused(KEPT_TABLE, "dbt kept the table of " + relation + " and only inserted its rows ("
-                      + (code or "no code") + "): the full refresh macro did not reach dbt, so the table was not dropped")
+                      + (code or "no code") + "): the full refresh macro did not reach dbt, so the table was not"
+                      + " created again")
 
 
 # ── the command ──────────────────────────────────────────────────────────────

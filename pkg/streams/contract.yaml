@@ -797,7 +797,7 @@ vocabularies:
       - value: seed_load_refused
         const: SeedLoadRefused
         class: invalid
-        description: continuo-dbt stopped a seed's load on Trino before it changed the seed's table, on a condition no retry clears - an image whose DBT_PROJECT_DIR names no directory or one outside its working directory, a project whose macro-paths leave the working directory or hold a Jinja template, or one of the seed load macro's own refusals (a table whose columns information_schema does not list, a staging table it did not create, a change of the columns of a +full_refresh false seed, a value longer than its varchar(n) or char(n) column).
+        description: continuo-dbt stopped a seed's load on Trino before it changed the seed's table, on a condition no retry clears - an image whose working directory holds the workdir (a working directory of /), whose DBT_PROJECT_DIR names no directory or one outside its working directory, a project whose dbt_project.yml cannot be read or whose macro-paths leave the working directory or hold a Jinja template, or one of the seed load macro's own refusals (a table whose columns information_schema does not list, a staging table it did not create, a change of the columns of a +full_refresh false seed, a value longer than its varchar(n) or char(n) column).
       - value: unowned_dependents
         const: UnownedDependents
         class: invalid
