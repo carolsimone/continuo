@@ -824,20 +824,21 @@ def read_run_results(project):
     return path, results, relations_by_node(os.path.join(os.path.dirname(path), "manifest.json"))
 
 
-def checked_run_results(project, reason, whether, check):
+def checked_run_results(project, reason, what_happened, look_at):
     """(the results and the relations by node) of dbt's run results, refused
     for reason when dbt wrote none or they cannot be read, since continuo then
-    cannot tell whether what whether says happened; check names what the
-    operator should look at, or is empty."""
+    cannot tell what_happened; look_at names what the operator should check,
+    or is empty."""
+    look = "; check " + look_at if look_at else ""
     try:
         path, results, relations = read_run_results(project)
     except (OSError, ValueError, AttributeError) as e:
-        raise Refused(reason, "dbt's run results cannot be read (" + str(e) + "), so continuo cannot tell whether "
-                      + whether + ("; check " + check if check else "")) from e
+        raise Refused(reason, "dbt's run results cannot be read (" + str(e) + "), so continuo cannot tell "
+                      + what_happened + look) from e
     if results is None:
-        raise Refused(reason, "dbt wrote no run_results.json in " + os.path.dirname(path) + ", so continuo cannot tell"
-                      + " whether " + whether + "; check " + (check + ", and " if check else "")
-                      + "that the seed command runs dbt with the DBT_TARGET_PATH it is given")
+        raise Refused(reason, "dbt wrote no run_results.json in " + os.path.dirname(path) + ", so continuo cannot tell "
+                      + what_happened + (look + ", and" if look else "; check") + " that the seed command runs dbt"
+                      + " with the DBT_TARGET_PATH it is given")
     return results, relations
 
 
@@ -870,7 +871,7 @@ def refuse_unmarked(unique_id):
 
 def check_seed_load_macro_used(project):
     """Requires every seed dbt loaded to carry the seed load macro's mark."""
-    results, _ = checked_run_results(project, SEED_LOAD_MACRO_UNUSED, "its seed load macro loaded the seed", "")
+    results, _ = checked_run_results(project, SEED_LOAD_MACRO_UNUSED, "whether its seed load macro loaded the seed", "")
     unmarked = unmarked_seed_load(results)
     if unmarked is not None:
         refuse_unmarked(unmarked)
@@ -916,7 +917,7 @@ def check_table_created(project, relation):
     """Requires the result of the seed whose <schema>.<table> relation names to
     report CREATE: dbt created the table again (on Postgres by dropping it, on
     Trino by replacing it) rather than inserting into it."""
-    results, relations = checked_run_results(project, KEPT_TABLE, "it created the table of " + relation + " again",
+    results, relations = checked_run_results(project, KEPT_TABLE, "whether it created the table of " + relation + " again",
                                              "the table and the views below it")
     seed = next((r for r in seed_results(results) if relation_of(r, relations) == relation), None)
     if seed is None:

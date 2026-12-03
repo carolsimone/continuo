@@ -919,7 +919,7 @@ const (
 	FailureReasonSeedFullRefreshDisabled FailureReason = "seed_full_refresh_disabled"
 	// FailureReasonSeedFullRefreshMacroConflict — the task overrides the seed's full refresh setting and the project already defines a macro named should_full_refresh, so execution-controller cannot add its full refresh macro; the pod stopped before dbt ran.
 	FailureReasonSeedFullRefreshMacroConflict FailureReason = "seed_full_refresh_macro_conflict"
-	// FailureReasonSeedFullRefreshKeptTable — the task overrides the seed's full refresh setting, so dbt had to drop and create the seed's table, and dbt's run results show it kept the table and only inserted the rows.
+	// FailureReasonSeedFullRefreshKeptTable — the task overrides the seed's full refresh setting, so dbt had to create the seed's table again (on Postgres by dropping it, on Trino by replacing it), and dbt's run results show it kept the table and only inserted the rows.
 	FailureReasonSeedFullRefreshKeptTable FailureReason = "seed_full_refresh_kept_table"
 	// FailureReasonDbtBaseImageOutdated — the task runs continuo-dbt, the program of continuo's dbt base image (an operator's full refresh of a seed whose full refresh setting is false, every seed load on Trino, or the seed build of a fix's release check), and the team's image has none, or one older than the task needs, so the image must be rebuilt on a newer dbt base image.
 	FailureReasonDbtBaseImageOutdated FailureReason = "dbt_base_image_outdated"
