@@ -45,6 +45,7 @@ func validCmd() command.DeployTask {
 
 func validValidationCmd(releaseID, nodeID string) command.ValidationDeployTask {
 	return command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: releaseID, NodeID: nodeID,
 		ProjectName: "dbt", SchemaName: "public", TableName: "orders",
 		NodeType: "dbt-model", ImageTag: "sha-cand",
@@ -400,7 +401,7 @@ func countValidationCompletedOutbox(t *testing.T, db *sqlx.DB, releaseID string)
 	t.Helper()
 	var n int
 	require.NoError(t, db.QueryRow(
-		`SELECT count(*) FROM execution_outbox WHERE stream_name = $1 AND payload::jsonb->>'release_id' = $2 AND payload::jsonb->>'kind' = 'complete'`,
+		`SELECT count(*) FROM execution_outbox WHERE stream_name = $1 AND payload->'payload'->>'release_id' = $2 AND payload->'payload'->>'kind' = 'complete'`,
 		streams.ValidationResultV1, releaseID,
 	).Scan(&n))
 	return n
@@ -428,11 +429,13 @@ func TestDeploymentsRepository_ListValidationByRelease_And_BlockedPending(t *tes
 
 	const releaseID = "rel-listval"
 	root := command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: releaseID, NodeID: "a1", JobName: "ja1",
 		ProjectName: "s", SchemaName: "sc", TableName: "a1",
 		NodeType: "dbt-model", ImageTag: "t", CandidateSchema: "_candidate_rel",
 	}
 	child := command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: releaseID, NodeID: "a2", JobName: "ja2",
 		ProjectName: "s", SchemaName: "sc", TableName: "a2",
 		NodeType: "dbt-model", ImageTag: "t", CandidateSchema: "_candidate_rel",
@@ -460,6 +463,7 @@ func TestDeploymentsRepository_ListValidationByRelease_And_BlockedPending(t *tes
 
 func validSeedBuildCmd(releaseID, nodeID string) command.ValidationDeployTask {
 	return command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: releaseID, NodeID: nodeID,
 		ProjectName: "dbt", SchemaName: "public", TableName: nodeID,
 		NodeType: "dbt-seed", ImageTag: "sha-seed",
@@ -570,7 +574,7 @@ func countSeedBuildCompletedOutbox(t *testing.T, db *sqlx.DB, releaseID string) 
 	t.Helper()
 	var n int
 	require.NoError(t, db.QueryRow(
-		`SELECT count(*) FROM execution_outbox WHERE stream_name = $1 AND payload::jsonb->>'release_id' = $2`,
+		`SELECT count(*) FROM execution_outbox WHERE stream_name = $1 AND payload->'payload'->>'release_id' = $2`,
 		streams.SeedBuildCompletedV1, releaseID,
 	).Scan(&n))
 	return n
@@ -680,6 +684,7 @@ func TestMigration_DeploymentsHasFailedContainerColumn(t *testing.T) {
 
 func validCompileCmd(releaseID, nodeID string) command.ValidationDeployTask {
 	return command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: releaseID, NodeID: nodeID,
 		ProjectName: "dbt", ImageTag: "sha-compile",
 		JobName: "compile-" + nodeID, ManifestS3URI: "s3://bucket/" + releaseID + "/manifest.json",

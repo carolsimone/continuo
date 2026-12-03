@@ -43,6 +43,9 @@ type fixRow struct {
 	id          string
 	p           fix.Fix
 	verifyError string
+	// checkApproval is the person's answer to a try that waited for check
+	// approval, nil until AnswerCheckApproval records one.
+	checkApproval *fix.CheckApproval
 }
 
 func newData() *data {
@@ -58,7 +61,7 @@ func (d *data) clone() *data {
 	c := newData()
 	c.lastStepID = d.lastStepID
 	for _, row := range d.fixes {
-		c.fixes = append(c.fixes, &fixRow{id: row.id, p: cloneFix(row.p), verifyError: row.verifyError})
+		c.fixes = append(c.fixes, &fixRow{id: row.id, p: cloneFix(row.p), verifyError: row.verifyError, checkApproval: cloneCheckApproval(row.checkApproval)})
 	}
 	for _, e := range d.outbox {
 		entry := cloneOutboxEntry(*e)
@@ -108,6 +111,15 @@ func cloneTimePtr(t *time.Time) *time.Time {
 		return nil
 	}
 	c := *t
+	return &c
+}
+
+// cloneCheckApproval is a copy of a, nil for nil.
+func cloneCheckApproval(a *fix.CheckApproval) *fix.CheckApproval {
+	if a == nil {
+		return nil
+	}
+	c := *a
 	return &c
 }
 

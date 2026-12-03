@@ -21,6 +21,60 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// CheckApprovalAnswer is a person's answer to a fix that waits for check
+// approval.
+type CheckApprovalAnswer int32
+
+const (
+	CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_UNSPECIFIED CheckApprovalAnswer = 0
+	// RUN_CHECK runs the release check of the fix's drafts.
+	CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_RUN_CHECK CheckApprovalAnswer = 1
+	// REJECT rejects the release check: the drafts never run, and the
+	// remediation hands its nodes over with check_rejected.
+	CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_REJECT CheckApprovalAnswer = 2
+)
+
+// Enum value maps for CheckApprovalAnswer.
+var (
+	CheckApprovalAnswer_name = map[int32]string{
+		0: "CHECK_APPROVAL_ANSWER_UNSPECIFIED",
+		1: "CHECK_APPROVAL_ANSWER_RUN_CHECK",
+		2: "CHECK_APPROVAL_ANSWER_REJECT",
+	}
+	CheckApprovalAnswer_value = map[string]int32{
+		"CHECK_APPROVAL_ANSWER_UNSPECIFIED": 0,
+		"CHECK_APPROVAL_ANSWER_RUN_CHECK":   1,
+		"CHECK_APPROVAL_ANSWER_REJECT":      2,
+	}
+)
+
+func (x CheckApprovalAnswer) Enum() *CheckApprovalAnswer {
+	p := new(CheckApprovalAnswer)
+	*p = x
+	return p
+}
+
+func (x CheckApprovalAnswer) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CheckApprovalAnswer) Descriptor() protoreflect.EnumDescriptor {
+	return file_proto_remediation_v1_remediation_proto_enumTypes[0].Descriptor()
+}
+
+func (CheckApprovalAnswer) Type() protoreflect.EnumType {
+	return &file_proto_remediation_v1_remediation_proto_enumTypes[0]
+}
+
+func (x CheckApprovalAnswer) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use CheckApprovalAnswer.Descriptor instead.
+func (CheckApprovalAnswer) EnumDescriptor() ([]byte, []int) {
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{0}
+}
+
 // Fix is a read-only projection of a remediation fix row, including
 // all PR-lifecycle columns. Fields mirror fix.View (snake_case).
 type Fix struct {
@@ -99,7 +153,11 @@ type Fix struct {
 	// remediation settled at its end, the fixed nodes and the handed-over ones,
 	// one entry per node sorted by node_id. Empty on a try's row with no
 	// remediation id and on one with no approvers recorded.
-	Approvers     []*Approver `protobuf:"bytes,36,rep,name=approvers,proto3" json:"approvers,omitempty"`
+	Approvers []*Approver `protobuf:"bytes,36,rep,name=approvers,proto3" json:"approvers,omitempty"`
+	// check_approval is a person's answer to this try's check approval, kept
+	// whatever the try became; unset while nobody has answered and on a try
+	// that never waited for one.
+	CheckApproval *CheckApproval `protobuf:"bytes,37,opt,name=check_approval,json=checkApproval,proto3" json:"check_approval,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -386,6 +444,139 @@ func (x *Fix) GetApprovers() []*Approver {
 	return nil
 }
 
+func (x *Fix) GetCheckApproval() *CheckApproval {
+	if x != nil {
+		return x.CheckApproval
+	}
+	return nil
+}
+
+// CheckApproval is the answer recorded on a fix's check approval: what was
+// answered, who answered (empty when the caller knew no user) and when, as an
+// RFC3339-formatted timestamp string.
+type CheckApproval struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Answer        CheckApprovalAnswer    `protobuf:"varint,1,opt,name=answer,proto3,enum=remediation.v1.CheckApprovalAnswer" json:"answer,omitempty"`
+	AnsweredBy    string                 `protobuf:"bytes,2,opt,name=answered_by,json=answeredBy,proto3" json:"answered_by,omitempty"`
+	AnsweredAt    string                 `protobuf:"bytes,3,opt,name=answered_at,json=answeredAt,proto3" json:"answered_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckApproval) Reset() {
+	*x = CheckApproval{}
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckApproval) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckApproval) ProtoMessage() {}
+
+func (x *CheckApproval) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckApproval.ProtoReflect.Descriptor instead.
+func (*CheckApproval) Descriptor() ([]byte, []int) {
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *CheckApproval) GetAnswer() CheckApprovalAnswer {
+	if x != nil {
+		return x.Answer
+	}
+	return CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_UNSPECIFIED
+}
+
+func (x *CheckApproval) GetAnsweredBy() string {
+	if x != nil {
+		return x.AnsweredBy
+	}
+	return ""
+}
+
+func (x *CheckApproval) GetAnsweredAt() string {
+	if x != nil {
+		return x.AnsweredAt
+	}
+	return ""
+}
+
+// AnswerCheckApprovalRequest is a person's answer to the check approval of the
+// fix id.
+type AnswerCheckApprovalRequest struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Answer CheckApprovalAnswer    `protobuf:"varint,2,opt,name=answer,proto3,enum=remediation.v1.CheckApprovalAnswer" json:"answer,omitempty"`
+	// answered_by names who answered; empty when the caller knows no user.
+	AnsweredBy    string `protobuf:"bytes,3,opt,name=answered_by,json=answeredBy,proto3" json:"answered_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AnswerCheckApprovalRequest) Reset() {
+	*x = AnswerCheckApprovalRequest{}
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AnswerCheckApprovalRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AnswerCheckApprovalRequest) ProtoMessage() {}
+
+func (x *AnswerCheckApprovalRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AnswerCheckApprovalRequest.ProtoReflect.Descriptor instead.
+func (*AnswerCheckApprovalRequest) Descriptor() ([]byte, []int) {
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *AnswerCheckApprovalRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *AnswerCheckApprovalRequest) GetAnswer() CheckApprovalAnswer {
+	if x != nil {
+		return x.Answer
+	}
+	return CheckApprovalAnswer_CHECK_APPROVAL_ANSWER_UNSPECIFIED
+}
+
+func (x *AnswerCheckApprovalRequest) GetAnsweredBy() string {
+	if x != nil {
+		return x.AnsweredBy
+	}
+	return ""
+}
+
 // ListFixesRequest filters the fix list. Empty fields are ignored.
 type ListFixesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -400,7 +591,7 @@ type ListFixesRequest struct {
 
 func (x *ListFixesRequest) Reset() {
 	*x = ListFixesRequest{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[1]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -412,7 +603,7 @@ func (x *ListFixesRequest) String() string {
 func (*ListFixesRequest) ProtoMessage() {}
 
 func (x *ListFixesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[1]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -425,7 +616,7 @@ func (x *ListFixesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFixesRequest.ProtoReflect.Descriptor instead.
 func (*ListFixesRequest) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{1}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ListFixesRequest) GetStatus() string {
@@ -472,7 +663,7 @@ type ListFixesResponse struct {
 
 func (x *ListFixesResponse) Reset() {
 	*x = ListFixesResponse{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[2]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -484,7 +675,7 @@ func (x *ListFixesResponse) String() string {
 func (*ListFixesResponse) ProtoMessage() {}
 
 func (x *ListFixesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[2]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -497,7 +688,7 @@ func (x *ListFixesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListFixesResponse.ProtoReflect.Descriptor instead.
 func (*ListFixesResponse) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{2}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *ListFixesResponse) GetFixes() []*Fix {
@@ -516,7 +707,7 @@ type GetFixRequest struct {
 
 func (x *GetFixRequest) Reset() {
 	*x = GetFixRequest{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[3]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -528,7 +719,7 @@ func (x *GetFixRequest) String() string {
 func (*GetFixRequest) ProtoMessage() {}
 
 func (x *GetFixRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[3]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -541,7 +732,7 @@ func (x *GetFixRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFixRequest.ProtoReflect.Descriptor instead.
 func (*GetFixRequest) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{3}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *GetFixRequest) GetId() string {
@@ -564,7 +755,7 @@ type BeginPullRequestRequest struct {
 
 func (x *BeginPullRequestRequest) Reset() {
 	*x = BeginPullRequestRequest{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[4]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -576,7 +767,7 @@ func (x *BeginPullRequestRequest) String() string {
 func (*BeginPullRequestRequest) ProtoMessage() {}
 
 func (x *BeginPullRequestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[4]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -589,7 +780,7 @@ func (x *BeginPullRequestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginPullRequestRequest.ProtoReflect.Descriptor instead.
 func (*BeginPullRequestRequest) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{4}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BeginPullRequestRequest) GetId() string {
@@ -654,7 +845,7 @@ type BeginPullRequestResponse struct {
 
 func (x *BeginPullRequestResponse) Reset() {
 	*x = BeginPullRequestResponse{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[5]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -666,7 +857,7 @@ func (x *BeginPullRequestResponse) String() string {
 func (*BeginPullRequestResponse) ProtoMessage() {}
 
 func (x *BeginPullRequestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[5]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -679,7 +870,7 @@ func (x *BeginPullRequestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginPullRequestResponse.ProtoReflect.Descriptor instead.
 func (*BeginPullRequestResponse) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{5}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *BeginPullRequestResponse) GetFixId() string {
@@ -831,7 +1022,7 @@ type RecordPullRequestRequest struct {
 
 func (x *RecordPullRequestRequest) Reset() {
 	*x = RecordPullRequestRequest{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[6]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -843,7 +1034,7 @@ func (x *RecordPullRequestRequest) String() string {
 func (*RecordPullRequestRequest) ProtoMessage() {}
 
 func (x *RecordPullRequestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[6]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +1047,7 @@ func (x *RecordPullRequestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordPullRequestRequest.ProtoReflect.Descriptor instead.
 func (*RecordPullRequestRequest) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{6}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RecordPullRequestRequest) GetId() string {
@@ -902,7 +1093,7 @@ type RecordPullRequestResponse struct {
 
 func (x *RecordPullRequestResponse) Reset() {
 	*x = RecordPullRequestResponse{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[7]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -914,7 +1105,7 @@ func (x *RecordPullRequestResponse) String() string {
 func (*RecordPullRequestResponse) ProtoMessage() {}
 
 func (x *RecordPullRequestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[7]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -927,7 +1118,7 @@ func (x *RecordPullRequestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordPullRequestResponse.ProtoReflect.Descriptor instead.
 func (*RecordPullRequestResponse) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{7}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{9}
 }
 
 // FailPullRequestRequest identifies the claim whose pull request could not be opened.
@@ -949,7 +1140,7 @@ type FailPullRequestRequest struct {
 
 func (x *FailPullRequestRequest) Reset() {
 	*x = FailPullRequestRequest{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[8]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -961,7 +1152,7 @@ func (x *FailPullRequestRequest) String() string {
 func (*FailPullRequestRequest) ProtoMessage() {}
 
 func (x *FailPullRequestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[8]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -974,7 +1165,7 @@ func (x *FailPullRequestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailPullRequestRequest.ProtoReflect.Descriptor instead.
 func (*FailPullRequestRequest) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{8}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *FailPullRequestRequest) GetId() string {
@@ -1011,7 +1202,7 @@ type FailPullRequestResponse struct {
 
 func (x *FailPullRequestResponse) Reset() {
 	*x = FailPullRequestResponse{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[9]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1023,7 +1214,7 @@ func (x *FailPullRequestResponse) String() string {
 func (*FailPullRequestResponse) ProtoMessage() {}
 
 func (x *FailPullRequestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[9]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1036,7 +1227,7 @@ func (x *FailPullRequestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FailPullRequestResponse.ProtoReflect.Descriptor instead.
 func (*FailPullRequestResponse) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{9}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *FailPullRequestResponse) GetReleased() bool {
@@ -1065,7 +1256,7 @@ type FileEdit struct {
 
 func (x *FileEdit) Reset() {
 	*x = FileEdit{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[10]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1077,7 +1268,7 @@ func (x *FileEdit) String() string {
 func (*FileEdit) ProtoMessage() {}
 
 func (x *FileEdit) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[10]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1090,7 +1281,7 @@ func (x *FileEdit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileEdit.ProtoReflect.Descriptor instead.
 func (*FileEdit) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{10}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *FileEdit) GetPath() string {
@@ -1143,7 +1334,7 @@ type NodeOutcome struct {
 
 func (x *NodeOutcome) Reset() {
 	*x = NodeOutcome{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[11]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1155,7 +1346,7 @@ func (x *NodeOutcome) String() string {
 func (*NodeOutcome) ProtoMessage() {}
 
 func (x *NodeOutcome) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[11]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1168,7 +1359,7 @@ func (x *NodeOutcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeOutcome.ProtoReflect.Descriptor instead.
 func (*NodeOutcome) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{11}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *NodeOutcome) GetStatus() string {
@@ -1208,7 +1399,7 @@ type Approver struct {
 
 func (x *Approver) Reset() {
 	*x = Approver{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[12]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1220,7 +1411,7 @@ func (x *Approver) String() string {
 func (*Approver) ProtoMessage() {}
 
 func (x *Approver) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[12]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1233,7 +1424,7 @@ func (x *Approver) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Approver.ProtoReflect.Descriptor instead.
 func (*Approver) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{12}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Approver) GetNodeId() string {
@@ -1276,7 +1467,7 @@ type ReleaseCheck struct {
 
 func (x *ReleaseCheck) Reset() {
 	*x = ReleaseCheck{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[13]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1288,7 +1479,7 @@ func (x *ReleaseCheck) String() string {
 func (*ReleaseCheck) ProtoMessage() {}
 
 func (x *ReleaseCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[13]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1301,7 +1492,7 @@ func (x *ReleaseCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseCheck.ProtoReflect.Descriptor instead.
 func (*ReleaseCheck) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{13}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ReleaseCheck) GetProject() string {
@@ -1372,7 +1563,7 @@ type PullRequest struct {
 
 func (x *PullRequest) Reset() {
 	*x = PullRequest{}
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[14]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1384,7 +1575,7 @@ func (x *PullRequest) String() string {
 func (*PullRequest) ProtoMessage() {}
 
 func (x *PullRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[14]
+	mi := &file_proto_remediation_v1_remediation_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1397,7 +1588,7 @@ func (x *PullRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PullRequest.ProtoReflect.Descriptor instead.
 func (*PullRequest) Descriptor() ([]byte, []int) {
-	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{14}
+	return file_proto_remediation_v1_remediation_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PullRequest) GetProject() string {
@@ -1467,8 +1658,7 @@ var File_proto_remediation_v1_remediation_proto protoreflect.FileDescriptor
 
 const file_proto_remediation_v1_remediation_proto_rawDesc = "" +
 	"\n" +
-	"&proto/remediation/v1/remediation.proto\x12\x0eremediation.v1\"\xeb\n" +
-	"\n" +
+	"&proto/remediation/v1/remediation.proto\x12\x0eremediation.v1\"\xb1\v\n" +
 	"\x03Fix\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
 	"\x06source\x18\x02 \x01(\tR\x06source\x12\x1d\n" +
@@ -1515,10 +1705,22 @@ const file_proto_remediation_v1_remediation_proto_rawDesc = "" +
 	"\vpr_projects\x18\" \x03(\tR\n" +
 	"prProjects\x12\x1a\n" +
 	"\bprojects\x18# \x03(\tR\bprojects\x126\n" +
-	"\tapprovers\x18$ \x03(\v2\x18.remediation.v1.ApproverR\tapprovers\x1a\\\n" +
+	"\tapprovers\x18$ \x03(\v2\x18.remediation.v1.ApproverR\tapprovers\x12D\n" +
+	"\x0echeck_approval\x18% \x01(\v2\x1d.remediation.v1.CheckApprovalR\rcheckApproval\x1a\\\n" +
 	"\x11NodeOutcomesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x121\n" +
-	"\x05value\x18\x02 \x01(\v2\x1b.remediation.v1.NodeOutcomeR\x05value:\x028\x01\"\x94\x01\n" +
+	"\x05value\x18\x02 \x01(\v2\x1b.remediation.v1.NodeOutcomeR\x05value:\x028\x01\"\x8e\x01\n" +
+	"\rCheckApproval\x12;\n" +
+	"\x06answer\x18\x01 \x01(\x0e2#.remediation.v1.CheckApprovalAnswerR\x06answer\x12\x1f\n" +
+	"\vanswered_by\x18\x02 \x01(\tR\n" +
+	"answeredBy\x12\x1f\n" +
+	"\vanswered_at\x18\x03 \x01(\tR\n" +
+	"answeredAt\"\x8a\x01\n" +
+	"\x1aAnswerCheckApprovalRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12;\n" +
+	"\x06answer\x18\x02 \x01(\x0e2#.remediation.v1.CheckApprovalAnswerR\x06answer\x12\x1f\n" +
+	"\vanswered_by\x18\x03 \x01(\tR\n" +
+	"answeredBy\"\x94\x01\n" +
 	"\x10ListFixesRequest\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\x12\x19\n" +
 	"\bpr_state\x18\x02 \x01(\tR\aprState\x12\x14\n" +
@@ -1607,13 +1809,18 @@ const file_proto_remediation_v1_remediation_proto_rawDesc = "" +
 	"\fpr_opened_by\x18\b \x01(\tR\n" +
 	"prOpenedBy\x12 \n" +
 	"\fpr_closed_at\x18\t \x01(\tR\n" +
-	"prClosedAt2\xd7\x03\n" +
+	"prClosedAt*\x83\x01\n" +
+	"\x13CheckApprovalAnswer\x12%\n" +
+	"!CHECK_APPROVAL_ANSWER_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fCHECK_APPROVAL_ANSWER_RUN_CHECK\x10\x01\x12 \n" +
+	"\x1cCHECK_APPROVAL_ANSWER_REJECT\x10\x022\xaf\x04\n" +
 	"\x10RemediationFixes\x12P\n" +
 	"\tListFixes\x12 .remediation.v1.ListFixesRequest\x1a!.remediation.v1.ListFixesResponse\x12<\n" +
 	"\x06GetFix\x12\x1d.remediation.v1.GetFixRequest\x1a\x13.remediation.v1.Fix\x12e\n" +
 	"\x10BeginPullRequest\x12'.remediation.v1.BeginPullRequestRequest\x1a(.remediation.v1.BeginPullRequestResponse\x12h\n" +
 	"\x11RecordPullRequest\x12(.remediation.v1.RecordPullRequestRequest\x1a).remediation.v1.RecordPullRequestResponse\x12b\n" +
-	"\x0fFailPullRequest\x12&.remediation.v1.FailPullRequestRequest\x1a'.remediation.v1.FailPullRequestResponseBTZRgithub.com/carolsimone/continuo/agent-remediation/api/remediation/v1;remediationv1b\x06proto3"
+	"\x0fFailPullRequest\x12&.remediation.v1.FailPullRequestRequest\x1a'.remediation.v1.FailPullRequestResponse\x12V\n" +
+	"\x13AnswerCheckApproval\x12*.remediation.v1.AnswerCheckApprovalRequest\x1a\x13.remediation.v1.FixBTZRgithub.com/carolsimone/continuo/agent-remediation/api/remediation/v1;remediationv1b\x06proto3"
 
 var (
 	file_proto_remediation_v1_remediation_proto_rawDescOnce sync.Once
@@ -1627,50 +1834,59 @@ func file_proto_remediation_v1_remediation_proto_rawDescGZIP() []byte {
 	return file_proto_remediation_v1_remediation_proto_rawDescData
 }
 
-var file_proto_remediation_v1_remediation_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_proto_remediation_v1_remediation_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_proto_remediation_v1_remediation_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_proto_remediation_v1_remediation_proto_goTypes = []any{
-	(*Fix)(nil),                       // 0: remediation.v1.Fix
-	(*ListFixesRequest)(nil),          // 1: remediation.v1.ListFixesRequest
-	(*ListFixesResponse)(nil),         // 2: remediation.v1.ListFixesResponse
-	(*GetFixRequest)(nil),             // 3: remediation.v1.GetFixRequest
-	(*BeginPullRequestRequest)(nil),   // 4: remediation.v1.BeginPullRequestRequest
-	(*BeginPullRequestResponse)(nil),  // 5: remediation.v1.BeginPullRequestResponse
-	(*RecordPullRequestRequest)(nil),  // 6: remediation.v1.RecordPullRequestRequest
-	(*RecordPullRequestResponse)(nil), // 7: remediation.v1.RecordPullRequestResponse
-	(*FailPullRequestRequest)(nil),    // 8: remediation.v1.FailPullRequestRequest
-	(*FailPullRequestResponse)(nil),   // 9: remediation.v1.FailPullRequestResponse
-	(*FileEdit)(nil),                  // 10: remediation.v1.FileEdit
-	(*NodeOutcome)(nil),               // 11: remediation.v1.NodeOutcome
-	(*Approver)(nil),                  // 12: remediation.v1.Approver
-	(*ReleaseCheck)(nil),              // 13: remediation.v1.ReleaseCheck
-	(*PullRequest)(nil),               // 14: remediation.v1.PullRequest
-	nil,                               // 15: remediation.v1.Fix.NodeOutcomesEntry
+	(CheckApprovalAnswer)(0),           // 0: remediation.v1.CheckApprovalAnswer
+	(*Fix)(nil),                        // 1: remediation.v1.Fix
+	(*CheckApproval)(nil),              // 2: remediation.v1.CheckApproval
+	(*AnswerCheckApprovalRequest)(nil), // 3: remediation.v1.AnswerCheckApprovalRequest
+	(*ListFixesRequest)(nil),           // 4: remediation.v1.ListFixesRequest
+	(*ListFixesResponse)(nil),          // 5: remediation.v1.ListFixesResponse
+	(*GetFixRequest)(nil),              // 6: remediation.v1.GetFixRequest
+	(*BeginPullRequestRequest)(nil),    // 7: remediation.v1.BeginPullRequestRequest
+	(*BeginPullRequestResponse)(nil),   // 8: remediation.v1.BeginPullRequestResponse
+	(*RecordPullRequestRequest)(nil),   // 9: remediation.v1.RecordPullRequestRequest
+	(*RecordPullRequestResponse)(nil),  // 10: remediation.v1.RecordPullRequestResponse
+	(*FailPullRequestRequest)(nil),     // 11: remediation.v1.FailPullRequestRequest
+	(*FailPullRequestResponse)(nil),    // 12: remediation.v1.FailPullRequestResponse
+	(*FileEdit)(nil),                   // 13: remediation.v1.FileEdit
+	(*NodeOutcome)(nil),                // 14: remediation.v1.NodeOutcome
+	(*Approver)(nil),                   // 15: remediation.v1.Approver
+	(*ReleaseCheck)(nil),               // 16: remediation.v1.ReleaseCheck
+	(*PullRequest)(nil),                // 17: remediation.v1.PullRequest
+	nil,                                // 18: remediation.v1.Fix.NodeOutcomesEntry
 }
 var file_proto_remediation_v1_remediation_proto_depIdxs = []int32{
-	10, // 0: remediation.v1.Fix.edits:type_name -> remediation.v1.FileEdit
-	15, // 1: remediation.v1.Fix.node_outcomes:type_name -> remediation.v1.Fix.NodeOutcomesEntry
-	13, // 2: remediation.v1.Fix.release_checks:type_name -> remediation.v1.ReleaseCheck
-	14, // 3: remediation.v1.Fix.pull_requests:type_name -> remediation.v1.PullRequest
-	12, // 4: remediation.v1.Fix.approvers:type_name -> remediation.v1.Approver
-	0,  // 5: remediation.v1.ListFixesResponse.fixes:type_name -> remediation.v1.Fix
-	10, // 6: remediation.v1.BeginPullRequestResponse.edits:type_name -> remediation.v1.FileEdit
-	12, // 7: remediation.v1.BeginPullRequestResponse.approvers:type_name -> remediation.v1.Approver
-	11, // 8: remediation.v1.Fix.NodeOutcomesEntry.value:type_name -> remediation.v1.NodeOutcome
-	1,  // 9: remediation.v1.RemediationFixes.ListFixes:input_type -> remediation.v1.ListFixesRequest
-	3,  // 10: remediation.v1.RemediationFixes.GetFix:input_type -> remediation.v1.GetFixRequest
-	4,  // 11: remediation.v1.RemediationFixes.BeginPullRequest:input_type -> remediation.v1.BeginPullRequestRequest
-	6,  // 12: remediation.v1.RemediationFixes.RecordPullRequest:input_type -> remediation.v1.RecordPullRequestRequest
-	8,  // 13: remediation.v1.RemediationFixes.FailPullRequest:input_type -> remediation.v1.FailPullRequestRequest
-	2,  // 14: remediation.v1.RemediationFixes.ListFixes:output_type -> remediation.v1.ListFixesResponse
-	0,  // 15: remediation.v1.RemediationFixes.GetFix:output_type -> remediation.v1.Fix
-	5,  // 16: remediation.v1.RemediationFixes.BeginPullRequest:output_type -> remediation.v1.BeginPullRequestResponse
-	7,  // 17: remediation.v1.RemediationFixes.RecordPullRequest:output_type -> remediation.v1.RecordPullRequestResponse
-	9,  // 18: remediation.v1.RemediationFixes.FailPullRequest:output_type -> remediation.v1.FailPullRequestResponse
-	14, // [14:19] is the sub-list for method output_type
-	9,  // [9:14] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	13, // 0: remediation.v1.Fix.edits:type_name -> remediation.v1.FileEdit
+	18, // 1: remediation.v1.Fix.node_outcomes:type_name -> remediation.v1.Fix.NodeOutcomesEntry
+	16, // 2: remediation.v1.Fix.release_checks:type_name -> remediation.v1.ReleaseCheck
+	17, // 3: remediation.v1.Fix.pull_requests:type_name -> remediation.v1.PullRequest
+	15, // 4: remediation.v1.Fix.approvers:type_name -> remediation.v1.Approver
+	2,  // 5: remediation.v1.Fix.check_approval:type_name -> remediation.v1.CheckApproval
+	0,  // 6: remediation.v1.CheckApproval.answer:type_name -> remediation.v1.CheckApprovalAnswer
+	0,  // 7: remediation.v1.AnswerCheckApprovalRequest.answer:type_name -> remediation.v1.CheckApprovalAnswer
+	1,  // 8: remediation.v1.ListFixesResponse.fixes:type_name -> remediation.v1.Fix
+	13, // 9: remediation.v1.BeginPullRequestResponse.edits:type_name -> remediation.v1.FileEdit
+	15, // 10: remediation.v1.BeginPullRequestResponse.approvers:type_name -> remediation.v1.Approver
+	14, // 11: remediation.v1.Fix.NodeOutcomesEntry.value:type_name -> remediation.v1.NodeOutcome
+	4,  // 12: remediation.v1.RemediationFixes.ListFixes:input_type -> remediation.v1.ListFixesRequest
+	6,  // 13: remediation.v1.RemediationFixes.GetFix:input_type -> remediation.v1.GetFixRequest
+	7,  // 14: remediation.v1.RemediationFixes.BeginPullRequest:input_type -> remediation.v1.BeginPullRequestRequest
+	9,  // 15: remediation.v1.RemediationFixes.RecordPullRequest:input_type -> remediation.v1.RecordPullRequestRequest
+	11, // 16: remediation.v1.RemediationFixes.FailPullRequest:input_type -> remediation.v1.FailPullRequestRequest
+	3,  // 17: remediation.v1.RemediationFixes.AnswerCheckApproval:input_type -> remediation.v1.AnswerCheckApprovalRequest
+	5,  // 18: remediation.v1.RemediationFixes.ListFixes:output_type -> remediation.v1.ListFixesResponse
+	1,  // 19: remediation.v1.RemediationFixes.GetFix:output_type -> remediation.v1.Fix
+	8,  // 20: remediation.v1.RemediationFixes.BeginPullRequest:output_type -> remediation.v1.BeginPullRequestResponse
+	10, // 21: remediation.v1.RemediationFixes.RecordPullRequest:output_type -> remediation.v1.RecordPullRequestResponse
+	12, // 22: remediation.v1.RemediationFixes.FailPullRequest:output_type -> remediation.v1.FailPullRequestResponse
+	1,  // 23: remediation.v1.RemediationFixes.AnswerCheckApproval:output_type -> remediation.v1.Fix
+	18, // [18:24] is the sub-list for method output_type
+	12, // [12:18] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_proto_remediation_v1_remediation_proto_init() }
@@ -1683,13 +1899,14 @@ func file_proto_remediation_v1_remediation_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_remediation_v1_remediation_proto_rawDesc), len(file_proto_remediation_v1_remediation_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   16,
+			NumEnums:      1,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_proto_remediation_v1_remediation_proto_goTypes,
 		DependencyIndexes: file_proto_remediation_v1_remediation_proto_depIdxs,
+		EnumInfos:         file_proto_remediation_v1_remediation_proto_enumTypes,
 		MessageInfos:      file_proto_remediation_v1_remediation_proto_msgTypes,
 	}.Build()
 	File_proto_remediation_v1_remediation_proto = out.File

@@ -28,12 +28,53 @@ const (
 	// The gate poller polls the check and finalizes the try to 'proposed' (the
 	// fix verified) or 'failed' (with the check's error recorded as evidence for
 	// the next try).
-	StatusVerifying  Status = "verifying"
-	StatusProposed   Status = "proposed"
-	StatusSkipped    Status = "skipped"
-	StatusFailed     Status = "failed"
-	StatusHandedOver Status = "handed_over"
+	StatusVerifying Status = "verifying"
+	// StatusAwaitingApproval is the in-flight state of a try whose drafts passed
+	// every check while the install asks a person to approve a fix's release
+	// check before it runs (check approval). The row carries the drafts' edits,
+	// their diffs and the rationale, so the person sees what they approve, and
+	// no release check yet. The person's answer is recorded on the row
+	// (CheckApproval): Run the check moves it to StatusVerifying, and Reject
+	// fails it, each node the drafts cover handed over with check_rejected.
+	StatusAwaitingApproval Status = "awaiting_approval"
+	StatusProposed         Status = "proposed"
+	StatusSkipped          Status = "skipped"
+	StatusFailed           Status = "failed"
+	StatusHandedOver       Status = "handed_over"
 )
+
+// InFlight reports whether a try's row in this status has not reached its
+// end: the try is still generating its drafts, waiting for a person's check
+// approval or verifying them.
+func (s Status) InFlight() bool {
+	return s == StatusGenerating || s == StatusAwaitingApproval || s == StatusVerifying
+}
+
+// CheckAnswer is a person's answer to a try that waits for check approval.
+type CheckAnswer string
+
+const (
+	// CheckAnswerRun: run the release check of the try's drafts.
+	CheckAnswerRun CheckAnswer = "run"
+	// CheckAnswerReject: reject the release check; the drafts never run and the
+	// remediation ends.
+	CheckAnswerReject CheckAnswer = "reject"
+)
+
+// IsValid reports whether a is one of the two answers a person can give.
+func (a CheckAnswer) IsValid() bool {
+	return a == CheckAnswerRun || a == CheckAnswerReject
+}
+
+// CheckApproval is a person's answer to a try that waited for check approval:
+// what they answered, who answered (empty when the ui knows no user) and when.
+// It is recorded once on the try's row and kept there whatever the try
+// becomes, as the record of who let the drafts run or rejected them.
+type CheckApproval struct {
+	Answer     CheckAnswer
+	AnsweredBy string
+	AnsweredAt time.Time
+}
 
 // NoRemediationInFlightReason is the reason the startup sweep fails a try
 // row with it: a row in flight that belongs to no remediation, which nothing

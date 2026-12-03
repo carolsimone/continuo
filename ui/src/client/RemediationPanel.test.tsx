@@ -237,6 +237,7 @@ describe('RemediationPanel — status pills', () => {
     ['handed_over', 'pill-sm--failed'],
     ['skipped',    'pill-sm--skipped'],
     ['generating', 'pill-sm--pending'],
+    ['awaiting_approval', 'pill-sm--pending'],
   ])('renders the %s status as a %s pill in the Latest status column', async (status, cls) => {
     // source_resolved=false keeps a 'proposed' try from auto-expanding,
     // so the only status text on screen is the group row's.
@@ -465,6 +466,26 @@ describe('RemediationPanel — expanding a group and its tries', () => {
     const tryRow = screen.getByText('high').closest('tr')!;
     expect(tryRow).toHaveAttribute('role', 'button');
     expect(tryRow).toHaveAttribute('tabIndex', '0');
+  });
+});
+
+describe('RemediationPanel — a fix that waits for check approval', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockFetchNodeProjects.mockResolvedValue([]);
+  });
+
+  it('sends the person to the release page, where the check is approved', async () => {
+    mockFetch(/./, '');
+    mockFetchFixes.mockResolvedValue([makeFix({ status: 'awaiting_approval', release_id: 'rel-abc' })]);
+    renderPanelAsOperator();
+    await waitFor(() => screen.getByText('svc.schema.my_model'));
+    expandGroupByNodes('svc.schema.my_model');
+    openTryByConfidence();
+
+    const link = await screen.findByRole('link', { name: 'Approve its release check on the release page →' });
+    expect(link).toHaveAttribute('href', '/releases/rel-abc');
+    expect(screen.queryByRole('button', { name: 'Create PR' })).toBeNull();
   });
 });
 

@@ -22,17 +22,6 @@ import (
 
 var _ outbox.Renderer = (*OutboxPublisher)(nil)
 
-func TestRender_CandidateLegEventIsPayloadField(t *testing.T) {
-	p := NewOutboxPublisher(nil, nil)
-	values, err := p.Render(&outbox.Entry{ID: uuid.New(), EventType: validation.EventTypeValidationCompleted, Payload: []byte(`{"release_id":"r1"}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if values["payload"] != `{"release_id":"r1"}` {
-		t.Fatalf("values = %v", values)
-	}
-}
-
 func TestRender_DeadLetterRowOmitsOutboxEntryID(t *testing.T) {
 	p := NewOutboxPublisher(nil, nil)
 	values, err := p.Render(&outbox.Entry{
@@ -48,6 +37,7 @@ func TestRender_TypedEventsAreAcceptedByStringifyFields(t *testing.T) {
 	p := NewOutboxPublisher(nil, nil)
 	for _, entry := range []*outbox.Entry{
 		{ID: uuid.New(), EventType: event.EventTypeTaskStatusReport, Payload: storedRow(t, `{"run_id":"s1","task_id":"t1","attempt":0,"status":"running"}`)},
+		{ID: uuid.New(), EventType: validation.EventTypeCompileCompleted, Payload: storedRow(t, `{"release_id":"r1","status":"ok"}`)},
 	} {
 		values, err := p.Render(entry)
 		require.NoError(t, err)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -495,7 +497,9 @@ func (r *Runner) recordTry(ctx context.Context, u uow.UnitOfWork, run tryRun, tr
 // order, each committed on its own; a finding fails the try's fix row and the try,
 // like a gate that did not pass the fix, and the remediation's next try opens
 // in the drive's next step, or the failing set is handed over once the tries
-// are spent. Once every check passed, the drafts are submitted to the gate. The
+// are spent. Once every check passed, the drafts are submitted to the gate, or,
+// when the install asks a person to approve a fix's release check first, the
+// try waits for that check approval (awaitCheckApproval). The
 // checked drafts are rebuilt from the journal each time, and a failure to read
 // them back is counted on the runner's drafts row.
 func (r *Runner) finishTry(ctx context.Context, run tryRun) error {
@@ -515,6 +519,9 @@ func (r *Runner) finishTry(ctx context.Context, run tryRun) error {
 			return r.saveTry(ctx, u, *run.snap.Try, remediation.TryChecking, r.clock.Now().Add(tryCheckingTime))
 		})
 	}
+	if findings := r.scopeFindings(drafts); len(findings) > 0 {
+		return r.refuseOutOfScope(ctx, run, checked, findings)
+	}
 	for _, ref := range run.flow.AcrossClusters {
 		row, done := run.journal.done(flowCluster, string(ref.Name), flowDraft)
 		if !done {
@@ -525,6 +532,9 @@ func (r *Runner) finishTry(ctx context.Context, run tryRun) error {
 				return r.failTryOnFindings(ctx, u, run, checked, row.Step, row.Findings)
 			})
 		}
+	}
+	if r.d.ApproveBeforeCheck {
+		return r.awaitCheckApproval(ctx, run, checked)
 	}
 	return r.submitGate(ctx, run, checked)
 }
@@ -555,6 +565,48 @@ func (r *Runner) settleTry(ctx context.Context, run tryRun) error {
 	r.logger.Info("no cluster of the try produced an edit; the try is settled",
 		"remediation", run.snap.Remediation.ID, "release", run.trigger.ReleaseID, "try", run.snap.Try.Try, "status", p.Status)
 	return nil
+}
+
+// editScope is the edit scope of the trigger's repository, over the
+// repository paths of the install's projects.
+func (r *Runner) editScope() remediation.EditScope {
+	return remediation.NewEditScope(slices.Collect(maps.Values(r.d.Collab.ProjectRepoPaths)))
+}
+
+// scopeFindings is the finding edit_out_of_scope for each file outside the edit
+// scope that a checked draft's edits change, write or move away, with each
+// placeholder its path keeps written as words. Every pre-flight pass refuses
+// such an edit, so this finds one only in a checked draft whose stored
+// pre-flight row holds it, and keeps that draft from every release check.
+func (r *Runner) scopeFindings(drafts []step.ClusterDraft) []remediation.Finding {
+	scope := r.editScope()
+	var findings []remediation.Finding
+	for _, d := range drafts {
+		findings = append(findings, withTokenWords(scope.Findings(d.Draft))...)
+	}
+	return findings
+}
+
+// refuseOutOfScope commits a flow-level check row, edit_out_of_scope, holding
+// findings, and fails the try on them as a cross-cluster check that found
+// something does (failTryOnFindings), in one transaction, so no release check
+// runs a draft outside the edit scope and the next try's pre-flight holds its
+// drafts to the scope.
+func (r *Runner) refuseOutOfScope(ctx context.Context, run tryRun, checked []checkedCluster, findings []remediation.Finding) error {
+	row := r.newRow(run, flowCluster, remediation.FindingEditOutOfScope, string(step.KindCheck), flowDraft, run.flow.Revision)
+	var err error
+	if row.InputDigest, err = draftsDigest(draftsOf(checked)); err != nil {
+		return r.recordFailure(ctx, row, err)
+	}
+	res := remediation.CheckResult{Check: remediation.FindingEditOutOfScope, Findings: findings}
+	if row.Output, err = serialization.EncodeRecord(serialization.CheckRecord{Result: res}); err != nil {
+		return r.recordFailure(ctx, row, fmt.Errorf("encode the output of step %s: %w", row.Step, err))
+	}
+	row.Findings = findings
+	r.finish(&row)
+	return r.commitFlowStep(ctx, run, row, func(u uow.UnitOfWork) error {
+		return r.failTryOnFindings(ctx, u, run, checked, row.Step, findings)
+	})
 }
 
 // runCrossCheck runs one cross-cluster check over the drafts of the try's
@@ -634,7 +686,11 @@ func (r *Runner) failTryOnFindings(ctx context.Context, u uow.UnitOfWork, run tr
 // u's transaction. The members of each checked cluster whose draft has an edit,
 // the drafts the refusing check judged, fail for reason with
 // unverifiable_edits; every other node keeps how its cluster ended
-// (nodeOutcomes), such as a cluster handed over before any draft.
+// (nodeOutcomes), such as a cluster handed over before any draft. A try that
+// waited for check approval, whose drafts a person let run, keeps the drafts'
+// edits on its row (draftedTry) beside the person's answer, so the row still
+// shows what was approved; its rationale becomes the refusal reason, which
+// lastTry reads as why the try failed.
 func (r *Runner) recordRefusal(ctx context.Context, u uow.UnitOfWork, run tryRun, checked []checkedCluster, reason string) error {
 	outcomes := nodeOutcomes(run.snap.Clusters)
 	refused := fix.NodeOutcome{Status: fix.StatusFailed, Reason: reason, Code: pkg_model.HandoverReasonUnverifiableEdits}
@@ -643,11 +699,13 @@ func (r *Runner) recordRefusal(ctx context.Context, u uow.UnitOfWork, run tryRun
 			outcomes[m] = refused
 		}
 	}
-	return r.recordTry(ctx, u, run, run.snap.Try.Try, fix.Fix{
-		Status:       fix.StatusFailed,
-		NodeOutcomes: outcomes,
-		Rationale:    reason,
-	})
+	p := fix.Fix{Status: fix.StatusFailed}
+	if run.snap.Try.Status == remediation.TryAwaitingApproval {
+		p = draftedTry(run, checked, fix.StatusFailed, nil)
+	}
+	p.NodeOutcomes = outcomes
+	p.Rationale = reason
+	return r.recordTry(ctx, u, run, run.snap.Try.Try, p)
 }
 
 // findingsReason is the messages of findings joined by "; ", the way a failed

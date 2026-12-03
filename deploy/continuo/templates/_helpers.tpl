@@ -2501,6 +2501,17 @@ the render.
 {{- end -}}
 
 {{/*
+AGENT_REMEDIATION_APPROVE_BEFORE_CHECK for the shared ConfigMap: "true" or
+"false", from agentRemediation.approveBeforeCheck. A release without the key
+(for example after helm upgrade --reuse-values) renders "false"; the schema
+refuses a non-boolean value.
+*/ -}}
+{{- define "continuo.agentRemediation.approveBeforeCheck" -}}
+{{- $a := .Values.agentRemediation | default dict -}}
+{{- if and (hasKey $a "approveBeforeCheck") $a.approveBeforeCheck -}}true{{- else -}}false{{- end -}}
+{{- end -}}
+
+{{/*
 MAINTENANCE_ENABLED for the shared ConfigMap: "true" or "false". A release
 without a maintenance block (for example after helm upgrade --reuse-values)
 renders "false"; the schema refuses a non-boolean value.

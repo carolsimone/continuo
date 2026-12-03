@@ -48,14 +48,15 @@ func NewFixRepository(q Queryer, projectRepoPaths map[string]string) *FixReposit
 
 // CountTries returns the number of TERMINAL tries recorded for
 // one round of one release, the round's hand-over row left out.
-// In-flight rows — 'generating' (the model call has not resolved) and
+// In-flight rows — 'generating' (the model call has not resolved),
+// 'awaiting_approval' (a person has not answered the check approval) and
 // 'verifying' (a release check is still validating a proposed fix) — are
 // excluded so a try that has not yet concluded neither spends the flow's
 // tries nor shifts the try number on a redelivery.
 func (r *FixRepository) CountTries(ctx context.Context, releaseID string, round int) (int, error) {
 	const query = `SELECT count(*) FROM fix
 		WHERE release_id=$1 AND round=$2 AND try <> $3
-		  AND status NOT IN ('generating','verifying')`
+		  AND status NOT IN ('generating','awaiting_approval','verifying')`
 	var count int
 	if err := r.q.GetContext(ctx, &count, query, releaseID, round, fix.HandOverTry); err != nil {
 		return 0, fmt.Errorf("count tries: %w", err)
@@ -324,6 +325,22 @@ type fixRow struct {
 	PrOpenedAt          *time.Time     `db:"pr_opened_at"`
 	PrOpenedBy          string         `db:"pr_opened_by"`
 	PrClosedAt          *time.Time     `db:"pr_closed_at"`
+	CheckApproval       sql.NullString `db:"check_approval"`
+	CheckApprovalBy     sql.NullString `db:"check_approval_by"`
+	CheckApprovalAt     *time.Time     `db:"check_approval_at"`
+}
+
+// checkApproval is the answer the row records to its check approval, nil when
+// it records none.
+func (row fixRow) checkApproval() *fix.CheckApproval {
+	if !row.CheckApproval.Valid || row.CheckApprovalAt == nil {
+		return nil
+	}
+	return &fix.CheckApproval{
+		Answer:     fix.CheckAnswer(row.CheckApproval.String),
+		AnsweredBy: row.CheckApprovalBy.String,
+		AnsweredAt: *row.CheckApprovalAt,
+	}
 }
 
 // fileEditRow is the persistence DTO for one element of the file_edits JSONB
@@ -549,6 +566,7 @@ func (row fixRow) toView() fix.View {
 		ReleaseCheckID:      row.ReleaseCheckID,
 		Projects:            []string(row.Projects),
 		VerifyError:         row.VerifyError,
+		CheckApproval:       row.checkApproval(),
 		Confidence:          fix.Confidence(row.Confidence),
 		Rationale:           row.Rationale,
 		ProposedSQLURI:      row.ProposedSQLURI,
@@ -577,7 +595,8 @@ const fixColumns = `id, source, release_id, round, node_id, error_signature, try
 		       candidate_fix_sql_uri, candidate_fix_diff_uri, source_resolved,
 		       repo, commit_sha, file_path, file_edits, model, created_at,
 		       pr_url, pr_number, pr_state, pr_opened_at, pr_opened_by, pr_closed_at,
-		       resolved_node_ids, node_outcomes, release_checks, projects, remediation_id, approvers`
+		       resolved_node_ids, node_outcomes, release_checks, projects, remediation_id, approvers,
+		       check_approval, check_approval_by, check_approval_at`
 
 // claimRow is the persistence DTO for the BeginPR RETURNING projection.
 type claimRow struct {
@@ -731,8 +750,17 @@ func applyChildPRs(v *fix.View, prs []fix.PullRequest) {
 }
 
 // Get returns the full View for the given fix id.
-// Returns ErrNotFound if no row exists.
+// Returns ErrNotFound if no row exists or the id is not a UUID.
 func (r *FixRepository) Get(ctx context.Context, id string) (fix.View, error) {
+	// fix.id is a uuid column: an id that is not a UUID names no row. The
+	// query takes the parsed id in its canonical form, as AnswerCheckApproval
+	// does, so every form uuid.Parse reads (a urn:uuid: prefix among them)
+	// finds the row Postgres would otherwise refuse to cast.
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return fix.View{}, repository.ErrNotFound
+	}
+	id = parsed.String()
 	query := `SELECT ` + fixColumns + ` FROM fix WHERE id = $1`
 	var row fixRow
 	if err := r.q.GetContext(ctx, &row, query, id); err != nil {
@@ -1090,9 +1118,10 @@ func (r *FixRepository) RecordPROutcome(ctx context.Context, id, project string,
 	return n > 0, nil
 }
 
-// rewriteVerifyingOutcomes is the node_outcomes assignment that carries an
-// try's per-node outcomes along with the try itself: every node still
-// waiting on its release check takes the status the try just reached, while
+// rewriteVerifyingOutcomes is the node_outcomes assignment that carries a
+// try's per-node outcomes along with the try itself: every node still in the
+// status $2 (waiting on its release check, or on a person's check approval)
+// takes the status the try just reached, $3, while
 // a node the try had already settled — skipped, or failed while being
 // fixed — keeps the entry it was recorded with, since no release check
 // judged it.
@@ -1160,12 +1189,70 @@ func (r *FixRepository) MarkVerifyFailed(ctx context.Context, id, verifyErr stri
 	return n > 0, nil
 }
 
+// FailAwaitingApproval fails a row that waits for check approval, in one
+// UPDATE guarded by status 'awaiting_approval', as MarkVerifyFailed fails a
+// verifying row: the status and every node still awaiting become 'failed', and
+// reason becomes the verify error. hit reports whether the CAS fired.
+func (r *FixRepository) FailAwaitingApproval(ctx context.Context, id, reason string) (bool, error) {
+	res, err := r.q.ExecContext(ctx,
+		`UPDATE fix SET status=$3, verify_error=$4, `+rewriteVerifyingOutcomes+` WHERE id=$1 AND status=$2`,
+		id, fix.StatusAwaitingApproval, fix.StatusFailed, reason)
+	if err != nil {
+		return false, fmt.Errorf("fail the awaiting fix %s: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("fail the awaiting fix %s: rows affected: %w", id, err)
+	}
+	return n > 0, nil
+}
+
+// AnswerCheckApproval records a's answer in one UPDATE whose WHERE clause is
+// the whole compare-and-set: the row id, waiting for check approval with no
+// answer. An id that is not a UUID is ErrNotFound. When it changes no row, a
+// read tells a missing row (ErrNotFound) from one that no longer waits or was
+// answered already (hit false).
+func (r *FixRepository) AnswerCheckApproval(ctx context.Context, id string, a fix.CheckApproval) (bool, error) {
+	// fix.id is a uuid column: an id that is not a UUID names no row, and is
+	// told apart here so Postgres never sees a cast it would refuse. The
+	// queries take the parsed id in its canonical form, since uuid.Parse also
+	// reads forms Postgres refuses, such as a urn:uuid: prefix.
+	parsed, err := uuid.Parse(id)
+	if err != nil {
+		return false, repository.ErrNotFound
+	}
+	id = parsed.String()
+	res, err := r.q.ExecContext(ctx, `
+		UPDATE fix
+		   SET check_approval = $3, check_approval_by = $4, check_approval_at = $5
+		 WHERE id = $1 AND status = $2 AND check_approval IS NULL`,
+		id, string(fix.StatusAwaitingApproval), string(a.Answer), a.AnsweredBy, a.AnsweredAt)
+	if err != nil {
+		return false, fmt.Errorf("answer the check approval of fix %s: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("answer the check approval of fix %s: rows affected: %w", id, err)
+	}
+	if n > 0 {
+		return true, nil
+	}
+	var found bool
+	if err := r.q.GetContext(ctx, &found, `SELECT EXISTS (SELECT 1 FROM fix WHERE id = $1)`, id); err != nil {
+		return false, fmt.Errorf("read fix %s: %w", id, err)
+	}
+	if !found {
+		return false, repository.ErrNotFound
+	}
+	return false, nil
+}
+
 // ReopenFixRow moves the failed row of the remediation's try back to
 // status in one UPDATE whose WHERE clause is the whole check: the row's
 // remediation, try and failed status. The verify error is cleared.
 // Reopened generating, the rationale is cleared and node_outcomes undoes
-// FailGenerating's rewrite (reopenGeneratingOutcomes); reopened verifying,
-// node_outcomes is outcomes.
+// FailGenerating's rewrite (reopenGeneratingOutcomes); reopened
+// awaiting_approval or verifying, node_outcomes is outcomes.
 func (r *FixRepository) ReopenFixRow(ctx context.Context, remediationID uuid.UUID, try int, status fix.Status, outcomes map[string]fix.NodeOutcome) (bool, error) {
 	var (
 		res sql.Result
@@ -1181,7 +1268,7 @@ func (r *FixRepository) ReopenFixRow(ctx context.Context, remediationID uuid.UUI
 			   SET status = $3, verify_error = '', rationale = '', `+reopenGeneratingOutcomes+`
 			 WHERE remediation_id = $1 AND try = $2 AND status = $4`,
 			remediationID, try, string(fix.StatusGenerating), string(fix.StatusFailed))
-	case fix.StatusVerifying:
+	case fix.StatusAwaitingApproval, fix.StatusVerifying:
 		raw, merr := marshalNodeOutcomes(outcomes)
 		if merr != nil {
 			return false, fmt.Errorf("reopen try %d: %w", try, merr)
@@ -1190,9 +1277,9 @@ func (r *FixRepository) ReopenFixRow(ctx context.Context, remediationID uuid.UUI
 			UPDATE fix
 			   SET status = $3, verify_error = '', node_outcomes = $5
 			 WHERE remediation_id = $1 AND try = $2 AND status = $4`,
-			remediationID, try, string(fix.StatusVerifying), string(fix.StatusFailed), raw)
+			remediationID, try, string(status), string(fix.StatusFailed), raw)
 	default:
-		return false, fmt.Errorf("reopen try %d: status %q is not generating or verifying", try, status)
+		return false, fmt.Errorf("reopen try %d: status %q is not generating, awaiting_approval or verifying", try, status)
 	}
 	if err != nil {
 		return false, fmt.Errorf("reopen try %d: %w", try, err)

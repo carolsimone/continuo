@@ -167,6 +167,7 @@ func silentDispatcher(dep deploy.Deployer) *Dispatcher {
 
 func deployableValidation() command.ValidationDeployTask {
 	return command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: "rel_1", NodeID: "node_1", ProjectName: "dbt",
 		SchemaName: "public", TableName: "orders", NodeType: "dbt-model",
 		ImageTag: "sha-abc", JobName: "validate-public-orders",
@@ -247,6 +248,7 @@ func TestDispatcher_DispatchOne_ValidationMode_NotDeployable_SavesFailedBeforeGa
 
 	// A non-deployable validation row (empty command → IsDeployable() == false).
 	dep := model.NewValidationDeployment(command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: "rel_1", NodeID: "node_1",
 	}, nil, time.Now(), false)
 	require.False(t, dep.IsDeployable())
@@ -346,6 +348,7 @@ var _ repository.DeploymentRepository = (*chainDeploymentRepo)(nil)
 // the given upstreams; hasUpstreams seeds it blocked when ups is non-empty.
 func validationNodeFor(releaseID, nodeID string, ups ...string) *model.Deployment {
 	cmd := command.ValidationDeployTask{
+		TenantID:        "acme",
 		ReleaseID:       releaseID,
 		NodeID:          nodeID,
 		ProjectName:     "dbt",
@@ -369,6 +372,7 @@ func TestDispatcher_DispatchValidation_FailAtDispatch_SkipsDescendant_EmitsAggre
 
 	// A is not deployable (empty command); B is blocked downstream of A.
 	a := model.NewValidationDeployment(command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: "rel_1", NodeID: "node_a",
 	}, nil, time.Now(), false)
 	require.False(t, a.IsDeployable())
@@ -396,7 +400,7 @@ func TestDispatcher_DispatchValidation_FailAtDispatch_SkipsDescendant_EmitsAggre
 	assert.Equal(t, streams.ValidationResultV1, outboxRepo.created[2].StreamName)
 
 	var skipProjection map[string]any
-	require.NoError(t, json.Unmarshal(outboxRepo.created[1].Payload, &skipProjection))
+	require.NoError(t, json.Unmarshal(legRowBody(t, outboxRepo.created[1]), &skipProjection))
 	assert.Equal(t, "node_b", skipProjection["node_id"])
 	assert.Equal(t, "skipped", skipProjection["status"], "the skipped descendant projects status skipped")
 }
@@ -409,6 +413,16 @@ func TestDispatcher_DispatchValidation_FailAtDispatch_SkipsDescendant_EmitsAggre
 func emitAggregate(repo repository.DeploymentRepository, outboxRepo outbox.Repository, agg repository.ValidationAggregateRepository, releaseID string, now time.Time) error {
 	return validation.EmitValidationAggregateIfComplete(
 		context.Background(), repo, outboxRepo, agg, validation.DedupNamespace, releaseID, now)
+}
+
+// legRowBody returns the JSON body of a leg result row, which stores it under
+// the tenant of the leg's deployments.
+func legRowBody(t *testing.T, e *outbox.Entry) []byte {
+	t.Helper()
+	tenantID, body, err := outbox.UnwrapTenant(e.Payload)
+	require.NoError(t, err)
+	require.Equal(t, "acme", tenantID)
+	return body
 }
 
 func recordedResult(t *testing.T, nodeID, outcome, logURI string) *model.Deployment {
@@ -461,12 +475,12 @@ func TestMaybeEmit_EmitsAggregateOk_WhenAllOutcomesOk(t *testing.T) {
 		ReleaseID       string `json:"release_id"`
 		AggregateStatus string `json:"aggregate_status"`
 	}
-	require.NoError(t, json.Unmarshal(e.Payload, &payload))
+	require.NoError(t, json.Unmarshal(legRowBody(t, e), &payload))
 	assert.Equal(t, "rel_1", payload.ReleaseID)
 	assert.Equal(t, "ok", payload.AggregateStatus)
 
 	var raw map[string]any
-	require.NoError(t, json.Unmarshal(e.Payload, &raw))
+	require.NoError(t, json.Unmarshal(legRowBody(t, e), &raw))
 	_, present := raw["per_node_results"]
 	assert.False(t, present, "terminal event must not re-carry per-node content")
 }
@@ -488,7 +502,7 @@ func TestMaybeEmit_EmitsAggregateFailed_WhenAnyOutcomeFailed(t *testing.T) {
 	var payload struct {
 		AggregateStatus string `json:"aggregate_status"`
 	}
-	require.NoError(t, json.Unmarshal(outboxRepo.created[0].Payload, &payload))
+	require.NoError(t, json.Unmarshal(legRowBody(t, outboxRepo.created[0]), &payload))
 	assert.Equal(t, "failed", payload.AggregateStatus, "any failed node => aggregate failed")
 }
 
@@ -547,6 +561,7 @@ func TestMaybeEmit_LockErrorAbortsBeforeClaim(t *testing.T) {
 
 func deployableSeedBuild() command.ValidationDeployTask {
 	return command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: "rel_sb_1", NodeID: "seed_node_1", ProjectName: "dbt",
 		SchemaName: "public", TableName: "my_seed", NodeType: "dbt-seed",
 		ImageTag: "sha-sb1", JobName: "seed-build-public-my-seed",
@@ -617,6 +632,7 @@ func TestDispatcher_DispatchOne_SeedBuildMode_NotDeployable_SavesFailedBeforeGat
 
 	// Non-deployable seed-build row (empty command → IsDeployable() == false).
 	dep := model.NewSeedBuildDeployment(command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: "rel_sb_1", NodeID: "seed_node_1",
 	}, nil, time.Now())
 	require.False(t, dep.IsDeployable())
@@ -641,6 +657,7 @@ func TestDispatcher_DispatchOne_SeedBuildMode_NotDeployable_SavesFailedBeforeGat
 
 func deployableCompile() command.ValidationDeployTask {
 	return command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: "rel_c_1", NodeID: "compile_node_1", ProjectName: "dbt",
 		ImageTag: "sha-c1", JobName: "compile-dbt-rel-c-1",
 		ManifestS3URI: "s3://continuo/dbt/rel_c_1/manifest.json",
@@ -715,6 +732,7 @@ func TestDispatcher_DispatchOne_CompileMode_NotDeployable_SavesFailedBeforeGate(
 
 	// Non-deployable compile row (empty command → IsDeployable() == false).
 	dep := model.NewCompileDeployment(command.ValidationDeployTask{
+		TenantID:  "acme",
 		ReleaseID: "rel_c_1", NodeID: "compile_node_1",
 		// ImageTag intentionally empty → not deployable
 	}, nil, time.Now())

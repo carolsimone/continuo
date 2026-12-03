@@ -15,4 +15,5 @@ export const HANDOVER_TEXT: Record<HandoverReason, string> = {
   classifier_unhealable_parse: 'A fix cannot change this parse failure. Fix it in the repository.',
   no_repository: 'The release names no repository, so no fix can be opened.',
   unverifiable_edits: "The agent's edits could not be checked by a release. Fix it in the repository.",
+  check_rejected: 'A person rejected the release check of the fix, so the fix never ran. Fix it in the repository.',
 };

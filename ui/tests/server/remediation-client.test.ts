@@ -4,13 +4,14 @@ import path from 'path';
 import { createRemediationClient } from '../../src/server/clients/remediation-client';
 
 describe('createRemediationClient', () => {
-  it('constructs a client with all five promise-returning methods', () => {
+  it('constructs a client with all six promise-returning methods', () => {
     const client = createRemediationClient('localhost:50054');
     expect(typeof client.listFixes).toBe('function');
     expect(typeof client.getFix).toBe('function');
     expect(typeof client.beginPullRequest).toBe('function');
     expect(typeof client.recordPullRequest).toBe('function');
     expect(typeof client.failPullRequest).toBe('function');
+    expect(typeof client.answerCheckApproval).toBe('function');
   });
 });
 
@@ -62,6 +63,24 @@ describe('proto wire: remediation.proto', () => {
       { node_id: 's.a', owner: 'finance', source: 'bundle' },
       { node_id: 's.b', owner: '', source: 'none' },
     ]);
+  });
+
+  it('GetFix carries the answer to the check approval of the fix', () => {
+    const result = getFixRoundTrip({
+      id: 'p1',
+      status: 'awaiting_approval',
+      check_approval: { answer: 'CHECK_APPROVAL_ANSWER_RUN_CHECK', answered_by: 'alice', answered_at: '2026-12-02T10:00:00Z' },
+    });
+    expect(result.check_approval).toEqual({
+      answer: 'CHECK_APPROVAL_ANSWER_RUN_CHECK', answered_by: 'alice', answered_at: '2026-12-02T10:00:00Z',
+    });
+  });
+
+  it('AnswerCheckApproval sends the fix id, the answer and who answered', () => {
+    const method = (packageDefinition as Record<string, any>)['remediation.v1.RemediationFixes'].AnswerCheckApproval;
+    expect(method, 'missing rpc method: AnswerCheckApproval').toBeTruthy();
+    const buf: Buffer = method.requestSerialize({ id: 'p1', answer: 'CHECK_APPROVAL_ANSWER_REJECT', answered_by: 'alice' });
+    expect(method.requestDeserialize(buf)).toEqual({ id: 'p1', answer: 'CHECK_APPROVAL_ANSWER_REJECT', answered_by: 'alice' });
   });
 
   it('BeginPullRequest carries the approvers of the claim nodes', () => {

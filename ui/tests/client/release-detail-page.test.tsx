@@ -244,6 +244,39 @@ describe('ReleaseDetailPage — fix link polling', () => {
     expect(fixCallCount(fetchMock)).toBe(settled);
   });
 
+  it('keeps reading a fix that waits for check approval past the cap, slowly, so another person\'s answer shows', async () => {
+    // A fix whose drafts wait for a person's check approval may wait for
+    // hours, and another person (an operator in another tab) may answer it.
+    // The page keeps reading it, every 30 s past the cap, so its card and FIX
+    // cell follow the answer even for a viewer, who has no button to click.
+    vi.useFakeTimers();
+    const waiting = { ...FIX_G, id: 'f1', status: 'awaiting_approval', node_outcomes: { 'analytics.table_g': { status: 'awaiting_approval', reason: '', code: '' } } };
+    const fixes = { current: [waiting] as any[] };
+    const fetchMock = mockFetch(DETAIL_FAILED, fixes);
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderDetail();
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(190000); }); // past the 180s cap
+    expect(screen.getByText('Waiting for check approval')).toBeInTheDocument();
+    const atCap = fixCallCount(fetchMock);
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    const slow = fixCallCount(fetchMock) - atCap;
+    expect(slow).toBeGreaterThanOrEqual(1); // still reading the waiting fix
+    expect(slow).toBeLessThanOrEqual(3); // but slowly: about every 30 s, not every 5 s
+
+    // Another person rejects the check: the node's note follows on a later read.
+    fixes.current = [{
+      ...waiting, status: 'failed',
+      node_outcomes: { 'analytics.table_g': { status: 'failed', reason: 'bob rejected the release check of the fix', code: 'check_rejected' } },
+    }];
+    await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
+    await flush();
+    expect(screen.queryByText('Waiting for check approval')).not.toBeInTheDocument();
+    expect(screen.getByText(/A person rejected the release check of the fix/)).toBeInTheDocument();
+  });
+
   it('does not poll when the release has no failed nodes', async () => {
     vi.useFakeTimers();
     const fixes = { current: [] as any[] };

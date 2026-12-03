@@ -7,7 +7,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
-	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -707,10 +706,18 @@ func TestNewStoppedDeployment_IsDoneAndStopped(t *testing.T) {
 	assert.Nil(t, d.DeployedAt(), "no Job was created")
 }
 
-// A release leg is stored under the tenant release-controller stamps on the
-// events that request it, the install's default tenant.
-func TestReleaseLegTenantID_IsTheDefaultTenant(t *testing.T) {
-	assert.Equal(t, pkgevents.DefaultTenantID, model.ReleaseLegTenantID)
+// A release check leg's deployment is stored under the tenant of the leg
+// request it came from, whichever leg it is.
+func TestDeployment_ALegKeepsTheTenantOfItsRequest(t *testing.T) {
+	now := time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	cmd := command.ValidationDeployTask{TenantID: "acme", ReleaseID: "rel", NodeID: "seed.a", JobName: "seed-a", NodeType: "dbt-seed", ImageTag: "t"}
+	for _, d := range []*model.Deployment{
+		model.NewValidationDeployment(cmd, nil, now, false),
+		model.NewSeedBuildDeployment(cmd, nil, now),
+		model.NewCompileDeployment(cmd, nil, now),
+	} {
+		assert.Equal(t, "acme", d.TenantID(), "%s leg", d.Mode())
+	}
 }
 
 func TestDeployment_RunDurationNeedsAStartBeforeTheOutcome(t *testing.T) {

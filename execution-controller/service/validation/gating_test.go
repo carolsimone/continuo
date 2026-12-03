@@ -128,6 +128,7 @@ var _ repository.ValidationAggregateRepository = (*orderedAggRepo)(nil)
 func validationNode(t *testing.T, releaseID, nodeID string, status model.Status, ups ...string) *model.Deployment {
 	t.Helper()
 	cmd := command.ValidationDeployTask{
+		TenantID:        legTenant,
 		ReleaseID:       releaseID,
 		NodeID:          nodeID,
 		ProjectName:     "dbt",
@@ -274,7 +275,7 @@ func TestSettleNodeTerminal_EmitsPerNodeProjectionRow(t *testing.T) {
 		"per-node row does not share the terminal row's deterministic aggregate_id")
 
 	var p map[string]any
-	require.NoError(t, json.Unmarshal(outboxRepo.last.Payload, &p))
+	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &p))
 	assert.Equal(t, "node", p["kind"])
 	assert.Equal(t, "rel-1", p["release_id"])
 	assert.Equal(t, "node.a", p["node_id"])
@@ -300,7 +301,7 @@ func TestSettleNodeTerminal_PerNodeRowCarriesTheRunDuration(t *testing.T) {
 
 	require.NotNil(t, outboxRepo.last)
 	var p map[string]any
-	require.NoError(t, json.Unmarshal(outboxRepo.last.Payload, &p))
+	require.NoError(t, json.Unmarshal(legResultBody(t, outboxRepo.last), &p))
 	assert.Equal(t, "node.a", p["node_id"])
 	assert.Equal(t, float64(2000), p["duration_ms"])
 }
@@ -338,7 +339,7 @@ func TestSettleNodeTerminal_PerNodeRowOmitsAnUnmeasurableDuration(t *testing.T) 
 					continue
 				}
 				var p map[string]any
-				require.NoError(t, json.Unmarshal(e.Payload, &p))
+				require.NoError(t, json.Unmarshal(legResultBody(t, e), &p))
 				if p["node_id"] != tc.node.NodeID() {
 					continue
 				}
@@ -384,7 +385,7 @@ func TestSettleNodeTerminal_FailureEmitsSkippedProjectionForDescendants(t *testi
 		assert.False(t, seenAggIDs[e.AggregateID], "each per-node row gets its own distinct aggregate_id")
 		seenAggIDs[e.AggregateID] = true
 		var p map[string]any
-		require.NoError(t, json.Unmarshal(e.Payload, &p))
+		require.NoError(t, json.Unmarshal(legResultBody(t, e), &p))
 		assert.Equal(t, "node", p["kind"])
 		perNode[p["node_id"].(string)] = p
 	}
@@ -442,7 +443,7 @@ func TestSettleNodeTerminal_PerNodeUsesDistinctAggregateID(t *testing.T) {
 	for _, e := range outboxRepo.all {
 		assert.Equal(t, streams.ValidationResultV1, e.StreamName)
 		var p map[string]any
-		require.NoError(t, json.Unmarshal(e.Payload, &p))
+		require.NoError(t, json.Unmarshal(legResultBody(t, e), &p))
 		switch p["kind"] {
 		case "node":
 			nodeAggIDs = append(nodeAggIDs, e.AggregateID)

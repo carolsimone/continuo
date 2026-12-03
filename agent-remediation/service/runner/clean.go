@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/carolsimone/continuo/agent-remediation/domain/flow"
+	"github.com/carolsimone/continuo/agent-remediation/domain/prompt"
 	"github.com/carolsimone/continuo/agent-remediation/domain/remediation"
 	"github.com/carolsimone/continuo/agent-remediation/service/runner/step"
 	"github.com/carolsimone/continuo/pkg/sanitize"
@@ -19,7 +20,7 @@ import (
 // findingUnknownPlaceholder is the code of the finding the runner makes when a
 // draft holds placeholder text its Redactor never issued. It is also the name
 // the runner gives that rule's result in the pre-flight pass.
-const findingUnknownPlaceholder = "unknown_placeholder"
+const findingUnknownPlaceholder = remediation.FindingUnknownPlaceholder
 
 // leftoverPlaceholder matches what is left of a placeholder in any case,
 // closed or not, such as [REDACTED:email:1] or [redacted:email:1 with its
@@ -34,10 +35,12 @@ var leftoverPlaceholder = regexp.MustCompile(`(?i)\[redacted[a-z0-9:_-]*\]?`)
 type redaction struct {
 	redactor *sanitize.Redactor
 	evidence remediation.Evidence
-	failure  remediation.Failure
 	// findings are the cleaned findings of the draft before the cluster's,
 	// which a revision shows the model.
 	findings []remediation.Finding
+	// earlier are the cleaned findings of every draft before the cluster's,
+	// which the requests of those drafts may quote.
+	earlier []remediation.Finding
 }
 
 // redactionFor builds the redaction of the cluster's draft from ev, the raw
@@ -48,32 +51,75 @@ type redaction struct {
 func (r *Runner) redactionFor(run tryRun, c remediation.Cluster, ev remediation.Evidence) (redaction, error) {
 	red := redaction{redactor: sanitize.NewRedactor()}
 	red.evidence = cleanEvidence(ev, red.redactor)
-	f, ok := remediation.Get[remediation.Failure](red.evidence, remediation.KeyFailure)
-	if !ok {
+	if _, ok := remediation.Get[remediation.Failure](red.evidence, remediation.KeyFailure); !ok {
 		return red, fmt.Errorf("the evidence holds no %s", remediation.KeyFailure)
 	}
-	red.failure = f
 	for draft := 1; draft < c.Draft; draft++ {
 		pass, done := run.journal.done(c.Cluster, stepPreflight, draft)
 		if !done {
 			return red, fmt.Errorf("draft %d's pre-flight pass has no done row", draft)
 		}
 		red.findings = cleanValue(pass.Findings, red.redactor.Clean)
+		red.earlier = append(red.earlier, red.findings...)
 	}
 	return red, nil
 }
 
 // prompt returns in with the cleaned failure, evidence and findings of the
-// redaction. The previous draft's request and answer stay as the journal holds
-// them: the request was cleaned when it was sent and the answer holds the
-// model's placeholders, so cleaning either again would number its placeholders
-// as text of their own.
-func (red redaction) prompt(in step.PromptInput) step.PromptInput {
-	in.Failure, in.Evidence = red.failure, red.evidence
+// redaction, every text of evidence of the data class logs, as classOf tells
+// the class of each key, and every finding cut as a log the model may see
+// (remediation.ModelLog). The cut comes after the Redactor, so a key or a
+// token the cut splits is a placeholder by then, and every placeholder has the
+// number the Redactor gives the whole text, whatever the cut leaves out.
+//
+// The previous draft's request is not cleaned again, since cleaning it would
+// number its placeholders as text of their own, and neither is the answer,
+// which holds the model's placeholders. A request sent before the runner cut
+// logs holds a log whole, as the Redactor cleaned it then, which is the text
+// it cleans now; so every cleaned text the cut changes is replaced in the
+// request by its cut (cutSentLogs). A request sent with its logs cut holds no
+// such text and stays as it was sent.
+func (red redaction) prompt(in step.PromptInput, classOf func(remediation.EvidenceKey) (flow.DataClass, bool)) step.PromptInput {
+	in.Evidence = modelLogs(red.evidence, classOf)
+	in.Failure, _ = remediation.Get[remediation.Failure](in.Evidence, remediation.KeyFailure)
 	if in.Revision > 0 {
-		in.Findings = red.findings
+		in.Findings = cleanValue(red.findings, remediation.ModelLog)
+	}
+	if in.PreviousRequest != nil {
+		req := red.cutSentLogs(*in.PreviousRequest, classOf)
+		in.PreviousRequest = &req
 	}
 	return in
+}
+
+// cutSentLogs returns req with every cleaned text of evidence of the data
+// class logs, and of every earlier draft's findings, that the cut changes
+// replaced by its cut (remediation.ModelLog) wherever req's user text holds
+// it whole. The longest text is replaced first, so a text that holds another
+// is still whole when its turn comes.
+func (red redaction) cutSentLogs(req prompt.ProposeRequest, classOf func(remediation.EvidenceKey) (flow.DataClass, bool)) prompt.ProposeRequest {
+	var texts []string
+	collect := func(text string) string {
+		texts = append(texts, text)
+		return text
+	}
+	for _, k := range red.evidence.Keys() {
+		if class, ok := classOf(k); ok && class == flow.ClassLogs {
+			v, _ := remediation.Get[any](red.evidence, k)
+			cleanValue(v, collect)
+		}
+	}
+	cleanValue(red.earlier, collect)
+	slices.SortStableFunc(texts, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
+	for _, text := range texts {
+		if text == "" || !strings.Contains(req.User, text) {
+			continue
+		}
+		if cut := remediation.ModelLog(text); cut != text {
+			req.User = strings.ReplaceAll(req.User, text, cut)
+		}
+	}
+	return req
 }
 
 // cleanEvidence returns a copy of e in which every text is cleaned by r: every
@@ -86,6 +132,22 @@ func cleanEvidence(e remediation.Evidence, r *sanitize.Redactor) remediation.Evi
 	for _, k := range e.Keys() {
 		v, _ := remediation.Get[any](e, k)
 		out = out.With(k, cleanValue(v, r.Clean))
+	}
+	return out
+}
+
+// modelLogs returns a copy of e in which every text of a key of the data class
+// logs, as classOf tells the class of each key, is cut as a log the model may
+// see (remediation.ModelLog). The texts of every other key stay as they are.
+// e is never changed.
+func modelLogs(e remediation.Evidence, classOf func(remediation.EvidenceKey) (flow.DataClass, bool)) remediation.Evidence {
+	out := remediation.NewEvidence()
+	for _, k := range e.Keys() {
+		v, _ := remediation.Get[any](e, k)
+		if class, ok := classOf(k); ok && class == flow.ClassLogs {
+			v = cleanValue(v, remediation.ModelLog)
+		}
+		out = out.With(k, v)
 	}
 	return out
 }
@@ -119,8 +181,11 @@ var (
 //
 // A value is in a text when it occurs there as a whole token (shownIn).
 //
+// An edit outside the edit scope gets no finding of its own: the scope refuses it
+// whatever it holds, so the revision is told only that.
+//
 // Every other text of the draft is restored whole.
-func restoreDraft(d remediation.Draft, r *sanitize.Redactor, code []string) (remediation.Draft, []remediation.Finding) {
+func restoreDraft(d remediation.Draft, r *sanitize.Redactor, code []string, scope remediation.EditScope) (remediation.Draft, []remediation.Finding) {
 	restored := cleanValue(d, func(s string) string {
 		out, _ := r.Restore(s)
 		return out
@@ -139,15 +204,18 @@ func restoreDraft(d remediation.Draft, r *sanitize.Redactor, code []string) (rem
 		originals = append(originals, e.Original)
 	}
 	for i, e := range d.Edits {
-		unknownIn(e.Path, "")
-		path, refused := restoreShown(e.Path, r, inAny(code, originals))
+		path, refusedInPath := restoreShown(e.Path, r, inAny(code, originals))
 		restored.Edits[i].Path = path
-		for _, p := range refused {
+		content, refusedInContent := restoreShown(e.Content, r, inAny([]string{originals[i]}, code))
+		restored.Edits[i].Content = content
+		if !scope.Holds(restored.Edits[i]) {
+			continue
+		}
+		unknownIn(e.Path, "")
+		for _, p := range refusedInPath {
 			findings = append(findings, unknownFinding(placeholderFromALogInPath, p, ""))
 		}
-		content, refused := restoreShown(e.Content, r, inAny([]string{originals[i]}, code))
-		restored.Edits[i].Content = content
-		for _, p := range refused {
+		for _, p := range refusedInContent {
 			findings = append(findings, unknownFinding(placeholderFromALog, p, path))
 		}
 	}
@@ -272,8 +340,25 @@ const (
 // cleaning the finding for the next draft never takes it for a placeholder or
 // a secret and the model reads it as it was found.
 func unknownFinding(message, token, file string) remediation.Finding {
-	name := strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(token, "["), "]"), ":", " ")
-	return remediation.Finding{Code: findingUnknownPlaceholder, Message: fmt.Sprintf(message, name), File: file}
+	return remediation.Finding{Code: findingUnknownPlaceholder, Message: fmt.Sprintf(message, tokenWords(token)), File: file}
+}
+
+// tokenWords is a placeholder token written without its brackets and colons,
+// as a finding names it.
+func tokenWords(token string) string {
+	return strings.ReplaceAll(strings.TrimSuffix(strings.TrimPrefix(token, "["), "]"), ":", " ")
+}
+
+// withTokenWords returns fs with every placeholder token, or the remains of
+// one, that a message holds written as words (tokenWords), for findings that
+// quote a path or a text of the draft, which may keep a placeholder the runner
+// did not restore.
+func withTokenWords(fs []remediation.Finding) []remediation.Finding {
+	out := slices.Clone(fs)
+	for i := range out {
+		out[i].Message = leftoverPlaceholder.ReplaceAllStringFunc(out[i].Message, tokenWords)
+	}
+	return out
 }
 
 // codeTexts is every text of the evidence ev holds under a key of the data

@@ -8,9 +8,10 @@ import (
 )
 
 var legalTry = map[TryStatus][]TryStatus{
-	TryDrafting:  {TryChecking, TryFailed},
-	TryChecking:  {TryVerifying, TryFailed},
-	TryVerifying: {TryPassed, TryFailed},
+	TryDrafting:         {TryChecking, TryFailed},
+	TryChecking:         {TryAwaitingApproval, TryVerifying, TryFailed},
+	TryAwaitingApproval: {TryVerifying, TryFailed},
+	TryVerifying:        {TryPassed, TryFailed},
 }
 
 var legalCluster = map[ClusterStatus][]ClusterStatus{
@@ -31,7 +32,7 @@ var legalStep = map[StepStatus][]StepStatus{
 }
 
 func TestAllListsHoldEveryStatusOnce(t *testing.T) {
-	assert.ElementsMatch(t, []TryStatus{TryDrafting, TryChecking, TryVerifying, TryPassed, TryFailed}, AllTryStatuses())
+	assert.ElementsMatch(t, []TryStatus{TryDrafting, TryChecking, TryAwaitingApproval, TryVerifying, TryPassed, TryFailed}, AllTryStatuses())
 	assert.ElementsMatch(t,
 		[]ClusterStatus{ClusterGathering, ClusterProposing, ClusterPreflight, ClusterChecked, ClusterHandedOver, ClusterFellBack},
 		AllClusterStatuses())
@@ -44,6 +45,7 @@ func TestStatusValuesAreSnakeCase(t *testing.T) {
 	assert.Equal(t, "handed_over", string(ClusterHandedOver))
 	assert.Equal(t, "fell_back", string(ClusterFellBack))
 	assert.Equal(t, "preflight", string(ClusterPreflight))
+	assert.Equal(t, "awaiting_approval", string(TryAwaitingApproval))
 }
 
 func TestTryTransitions(t *testing.T) {

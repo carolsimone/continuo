@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -105,7 +107,7 @@ func TestRestoreDraft_PutsBackTheValuesOfTheCodeAndRefusesTheRest(t *testing.T) 
 			Original: shown,
 			Content:  "select '[redacted:email:1]', '[redacted:secret:1]', '[redacted:email:7]'",
 		}},
-	}, r, []string{"select 'ops@acme.com'"})
+	}, r, []string{"select 'ops@acme.com'"}, remediation.EditScope{})
 
 	assert.Equal(t, "select 'ops@acme.com'", d.Edits[0].Original)
 	assert.Equal(t, "select 'ops@acme.com', '[redacted:secret:1]', '[redacted:email:7]'", d.Edits[0].Content,
@@ -122,7 +124,7 @@ func TestRestoreDraft_AValueInTheEditsOriginalIsRestored(t *testing.T) {
 	r := sanitize.NewRedactor()
 	original := r.Clean("select 'ops@acme.com'")
 
-	d, findings := restoreDraft(remediation.Draft{Edits: []remediation.Edit{{Path: "a.sql", Original: original, Content: original + ", 2"}}}, r, nil)
+	d, findings := restoreDraft(remediation.Draft{Edits: []remediation.Edit{{Path: "a.sql", Original: original, Content: original + ", 2"}}}, r, nil, remediation.EditScope{})
 
 	assert.Equal(t, "select 'ops@acme.com', 2", d.Edits[0].Content)
 	assert.Empty(t, findings)
@@ -199,7 +201,7 @@ func TestRestoreDraft_AValueIsShownOnlyAsAWholeToken(t *testing.T) {
 
 			d, findings := restoreDraft(remediation.Draft{
 				Edits: []remediation.Edit{{Path: "a.sql", Content: "select '[redacted:secret:1]'"}},
-			}, r, []string{tc.code})
+			}, r, []string{tc.code}, remediation.EditScope{})
 
 			assert.Equal(t, tc.want, d.Edits[0].Content)
 			assert.Equal(t, tc.refused, len(findings) == 1)
@@ -216,7 +218,7 @@ func TestRestoreDraft_AValueSeenInALogThatIsAlsoATokenOfTheCodeIsRestored(t *tes
 	d, findings := restoreDraft(remediation.Draft{
 		Rationale: "the log said [redacted:secret:1]",
 		Edits:     []remediation.Edit{{Path: "a.sql", Content: "select [redacted:secret:1]"}},
-	}, r, []string{"select 1"})
+	}, r, []string{"select 1"}, remediation.EditScope{})
 
 	assert.Equal(t, "select 1", d.Edits[0].Content)
 	assert.Equal(t, "the log said 1", d.Rationale)
@@ -231,7 +233,7 @@ func TestRestoreDraft_APathGetsBackOnlyValuesOfTheCode(t *testing.T) {
 	d, findings := restoreDraft(remediation.Draft{Edits: []remediation.Edit{
 		{Path: "contracts/[redacted:secret:1].odcs.yaml", Content: "x: 1"},
 		{Path: "contracts/[redacted:email:1].odcs.yaml", Content: "y: 2"},
-	}}, r, []string{"owner: ops@acme.com"})
+	}}, r, []string{"owner: ops@acme.com"}, remediation.EditScope{})
 	require.Equal(t, "owner: [redacted:email:1]", shown)
 
 	assert.Equal(t, "contracts/[redacted:secret:1].odcs.yaml", d.Edits[0].Path, "a log's value never names a file")
@@ -261,4 +263,42 @@ func TestShownIn_MatchesAWholeToken(t *testing.T) {
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, shownIn(tc.text, tc.value), "%q in %q", tc.value, tc.text)
 	}
+}
+
+// rowLines is n rows of one table, one per line.
+func rowLines(n int, prefix string) string {
+	rows := make([]string, n)
+	for i := range rows {
+		rows[i] = fmt.Sprintf("| %s%d | anna | DE |", prefix, i)
+	}
+	return strings.Join(rows, "\n")
+}
+
+func TestCutSentLogs_CutsAnEarlierDraftsFindingSentWhole(t *testing.T) {
+	message := "the compile printed\n" + rowLines(30, "f")
+	red := redaction{
+		evidence: remediation.NewEvidence().With(remediation.KeyFailure, remediation.Failure{}),
+		earlier:  []remediation.Finding{{Code: "compiles", Message: message}},
+	}
+	req := prompt.ProposeRequest{User: "## What the checks found\n- compiles: " + message + "\n"}
+
+	got := red.cutSentLogs(req, NewRegistry(Collaborators{}).EvidenceClass)
+
+	assert.Equal(t, "## What the checks found\n- compiles: "+remediation.ModelLog(message)+"\n", got.User)
+}
+
+func TestCutSentLogs_CutsATextThatHoldsAnotherBeforeTheOther(t *testing.T) {
+	log := "LOG-START\n" + rowLines(30, "i") + "\nLOG-END"
+	message := "the compile printed\n" + log + "\nand then\n" + rowLines(30, "o")
+	red := redaction{
+		evidence: remediation.NewEvidence().
+			With(remediation.KeyDBTLog, remediation.Text(log)).
+			With(remediation.KeyFailure, remediation.Failure{}),
+		earlier: []remediation.Finding{{Code: "compiles", Message: message}},
+	}
+	req := prompt.ProposeRequest{User: "dbt error:\n```\n" + log + "\n```\n\n- compiles: " + message + "\n"}
+
+	got := red.cutSentLogs(req, NewRegistry(Collaborators{}).EvidenceClass)
+
+	assert.Equal(t, "dbt error:\n```\n"+remediation.ModelLog(log)+"\n```\n\n- compiles: "+remediation.ModelLog(message)+"\n", got.User)
 }

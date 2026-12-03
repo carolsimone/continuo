@@ -188,11 +188,101 @@ _Avoid_: patch, diff, source override
 A failure continuo leaves to a person, with the reason it could not fix it.
 _Avoid_: escalation, give-up
 
+### Running attempts on a worker
+
+**Worker connection**:
+The one long-lived, encrypted connection a worker opens to execution-controller. Intents travel down it, and progress, live output, files and exit records travel up.
+_Avoid_: line, tunnel, channel, session
+
+**Offline worker**:
+A worker that has no working connection now.
+_Avoid_: disconnected worker, down worker, lost worker
+
+**Worker's lease**:
+The record of which execution-controller instance holds a worker's connection, and until when.
+_Avoid_: lease (alone: the write lease and the backup lease are other things), owner record, lock
+
+**Epoch**:
+The number on a worker's lease that goes up each time another execution-controller instance takes it. An instance that holds an older number may no longer act for that worker.
+_Avoid_: generation, term, lease version
+
+**Registration token**:
+The token a worker shows the first time it connects, to get the certificate that names its tenant.
+_Avoid_: API key, join token, enrolment key
+
+**Start-up check**:
+One of the checks a worker runs before it takes work, such as whether it can reach the warehouse. Until every check passes, the worker is not ready.
+_Avoid_: health check, readiness probe, pre-flight (agent-remediation's checks of a draft)
+
+**Recipe**:
+The description of one Job that execution-controller writes and a worker follows: its containers, files, secret roles and time limits. It never holds a secret.
+_Avoid_: pod spec, job spec, template, manifest
+
+**Image digest**:
+The content hash that names one exact version of an image. A tag can be moved to other content; a digest cannot.
+_Avoid_: image hash, image ID, image tag
+
+**Secret role**:
+The name a recipe gives a secret it needs, such as `warehouse`. The worker turns it into the name of one of the tenant's own secrets.
+_Avoid_: secret name, credential, secret ref
+
+**Intent**:
+A numbered instruction from execution-controller to a worker: run an attempt, stop an attempt, stop a run, or report on an attempt. An intent that was never sent can be withdrawn.
+_Avoid_: command, order, request, message
+
+**Done up to N**:
+The highest intent number a worker has acted on. It has acted on every intent below it too.
+_Avoid_: offset, cursor, watermark, ack
+
+**Start-by time**:
+The latest moment a worker may start an attempt. After it, the worker refuses the attempt.
+_Avoid_: deadline (the latest moment a Job may still be running), expiry, start timeout
+
+**Refusal**:
+A worker's answer that it will not run a recipe, naming the rule the recipe breaks or why the worker cannot take work now.
+_Avoid_: rejection (the end of a candidate release that failed), denial, error
+
+**Exit record**:
+The one report a worker sends when an attempt has ended, saying in plain words how it ended. The worker seals it first: writes it once and never changes it.
+_Avoid_: result, final status, outcome
+
+**Stamp**:
+A short code a worker computes from a file its cluster produced, with a key only the worker holds. If anyone changes the file, the stamp no longer matches.
+_Avoid_: seal (an exit record is sealed), signature, checksum, hash
+
+**Live output**:
+The lines a running attempt's containers print, shown to users as they are printed.
+_Avoid_: live log, log stream, tail
+
+**Masking**:
+Replacing each secret value in the lines a Job prints, inside the Job's own pod, before a line leaves it.
+_Avoid_: redaction (the markers continuo puts over credentials and email addresses in text it already holds), scrubbing, sanitising
+
+**Customer bucket**:
+A tenant's own object storage, in its own cloud, where its worker keeps every full log.
+_Avoid_: log bucket, tenant bucket
+
+**Failed-log copy**:
+continuo's own copy of a failed attempt's full log, masked and with its row dumps cut, kept so remediation can learn from it.
+_Avoid_: error log, log excerpt (the short excerpt a failure precedent keeps), debug log
+
+**Row dump**:
+A long run of same-shaped lines in a log, such as the rows of a table a test printed.
+_Avoid_: table dump, row output
+
 ### Operating continuo
 
 **Component**:
 One of continuo's own programs, such as run-controller or catalog.
 _Avoid_: service, microservice
+
+**Worker**:
+The component that runs each attempt's Job in its own cluster and reports how the attempt ended. It is the only part of continuo that creates Jobs, and it runs beside execution-controller, in a customer's cluster or in continuo's own.
+_Avoid_: runner (the code in agent-remediation that drives a remediation), agent, executor
+
+**Control plane**:
+continuo's own components and their data, which decide what runs. One control plane serves many tenants; workers and their Jobs are the execution side.
+_Avoid_: backend, our side, platform
 
 **Tenant**:
 One organisation whose nodes, runs and releases continuo keeps apart from every other organisation's.

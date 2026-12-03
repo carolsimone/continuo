@@ -3,6 +3,7 @@ package redis
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -214,5 +215,60 @@ func TestRender_RetryRowThatCannotBeRenderedIsPermanent(t *testing.T) {
 				t.Fatalf("err = %v, want ErrPermanent", err)
 			}
 		})
+	}
+}
+
+// Each leg request row stores the leg's body alone and is published with an
+// envelope naming the default tenant, the tenant every leg runs for while
+// release-controller keeps no tenants, so execution-controller runs the leg's
+// Jobs for it.
+func TestRender_LegRequestRowCarriesTheDefaultTenant(t *testing.T) {
+	created := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	body := `{"release_id":"r1","mode":"validation"}`
+	for _, stream := range []string{streams.CompileRequestedV1, streams.SeedBuildRequestedV1, streams.ValidationRequestedV1} {
+		t.Run(stream, func(t *testing.T) {
+			entry := &pkgoutbox.Entry{ID: uuid.New(), EventType: "leg_requested", Payload: []byte(body), StreamName: stream, CreatedAt: created}
+			p := &releaseOutboxPublisher{}
+			values, err := p.Render(entry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := values["outbox_entry_id"]; ok {
+				t.Fatal("Render must not include outbox_entry_id")
+			}
+			fields, err := pkgoutbox.StringifyFields(values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			env, payload, err := pkgevents.DecodeReleaseLeg(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if env.TenantID != pkgevents.DefaultTenantID || env.EventID != entry.ID.String() || env.Producer != "release-controller" || !env.OccurredAt.Equal(created) {
+				t.Fatalf("envelope = %+v", env)
+			}
+			var got, want any
+			if err := json.Unmarshal(payload, &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(body), &want); err != nil {
+				t.Fatal(err)
+			}
+			if fmt.Sprint(got) != fmt.Sprint(want) {
+				t.Fatalf("payload = %s, want %s", payload, body)
+			}
+		})
+	}
+}
+
+// A leg request row whose body is not JSON can never be published, so it is a
+// permanent error.
+func TestRender_LegRequestRowThatIsNotJSONIsPermanent(t *testing.T) {
+	p := &releaseOutboxPublisher{}
+	_, err := p.Render(&pkgoutbox.Entry{
+		ID: uuid.New(), EventType: "compile_requested", StreamName: streams.CompileRequestedV1, Payload: []byte(`{`),
+	})
+	if !errors.Is(err, pkgevents.ErrPermanent) {
+		t.Fatalf("err = %v, want ErrPermanent", err)
 	}
 }

@@ -177,11 +177,12 @@ func (r *Runner) runContext(ctx context.Context, run tryRun, c remediation.Clust
 // runPrompt runs the cluster's prompt step through a model handle keyed by the
 // remediation, try, cluster and draft. The step is given the failure, the
 // evidence and, in a draft after the first, the findings of the draft before,
-// each cleaned by the Redactor of the cluster's draft (redactionFor), and the
-// draft before itself as the journal holds it (previousDraft). The prompt row
-// stores the request as sent and the draft as the model's answer gave it, both
-// holding placeholders. A decline ends the cluster with its members declined; a
-// draft moves it on to pre-flight.
+// each cleaned by the Redactor of the cluster's draft (redactionFor) and with
+// its logs cut (redaction.prompt), and the draft before itself as the journal
+// holds it (previousDraft). The prompt row stores the request as sent and the
+// draft as the model's answer gave it, both holding placeholders. A decline
+// ends the cluster with its members declined; a draft moves it on to
+// pre-flight.
 func (r *Runner) runPrompt(ctx context.Context, run tryRun, c remediation.Cluster, plan clusterPlan, f remediation.Failure, ev remediation.Evidence) error {
 	ps := plan.prompt
 	row := r.newRow(run, c.Cluster, string(ps.name), string(step.KindPrompt), c.Draft, ps.revision)
@@ -202,7 +203,7 @@ func (r *Runner) runPrompt(ctx context.Context, run tryRun, c remediation.Cluste
 			return r.recordFailure(ctx, row, fmt.Errorf("step %s: %w", ps.name, err))
 		}
 	}
-	in = red.prompt(in)
+	in = red.prompt(in, r.d.Registry.EvidenceClass)
 	m := newModel(r.d.LLM, run.snap.Remediation.ID, run.snap.Try.Try, c.Cluster, c.Draft, promptlog.Failure{
 		Source:    run.trigger.Source,
 		ReleaseID: run.trigger.ReleaseID,
@@ -279,14 +280,22 @@ func promptRecord(out step.PromptOutput, m *model) serialization.PromptRecord {
 // with the Redactor of the cluster's draft (redactionFor), then runs every
 // pre-flight check of the cluster's type on the restored draft, in file order,
 // in one pass over a fresh scratch checkout, and collects every finding. The
-// runner's own rule comes first in the pass, so no file can drop it: an edit
-// and the rationale get a value back only when the code the cluster was shown
-// or an edit's original holds it (restoreDraft). A placeholder in an edit
-// whose value came from a log or a check, a redaction marker an edit adds to
-// its file once the edit's original is known (markerFindings), and a
-// placeholder never shown in a path or the rationale are each the finding
-// unknown_placeholder. The pass's row stores the restored draft, with every
-// placeholder it did not restore left in it. Each check's row, the pass's own
+// runner's own two rules come first in the pass, so no file can drop them.
+// The first is the edit scope (remediation.EditScope, over the repository
+// paths of the install's projects): each file outside it that an edit changes,
+// writes or moves away (a CI file, a file that builds the project's image, a
+// dependency list, a connection profile or a file continuo reserves for its
+// release check) is the finding edit_out_of_scope, and the type's checks judge
+// only the edits inside it, and do not run when no edit is. The second
+// restores values: an edit and the rationale get a value back only when the
+// code the cluster was shown or an edit's original holds it (restoreDraft). A
+// placeholder in an edit whose value came from a log or a check, a redaction
+// marker an edit adds to its file inside the edit scope once the edit's
+// original is known (markerFindings; the pass's checkout never reads a file
+// outside the scope, whose edit is refused already), and a placeholder never
+// shown in a path or the rationale are each the finding unknown_placeholder.
+// The pass's row stores the restored draft, with every placeholder it did not
+// restore left in it. Each check's row, the pass's own
 // row and the cluster's end commit together, so a pass interrupted before its
 // commit runs again whole.
 //
@@ -310,20 +319,30 @@ func (r *Runner) runPreflight(ctx context.Context, run tryRun, c remediation.Clu
 	if err != nil {
 		return r.recordFailure(ctx, pass, err)
 	}
-	draft, placeholders := restoreDraft(draft, red.redactor, codeTexts(ev, r.d.Registry.EvidenceClass))
+	scope := r.editScope()
+	draft, placeholders := restoreDraft(draft, red.redactor, codeTexts(ev, r.d.Registry.EvidenceClass), scope)
 	draft = draft.KeepingFileConventions()
 	ev = ev.With(remediation.KeyDraft, draft)
 	if pass.InputDigest, err = serialization.InputDigest(ev, c.Draft); err != nil {
 		return r.recordFailure(ctx, pass, err)
 	}
+	outOfScope := withTokenWords(scope.Findings(draft))
+	judged := scope.Within(draft)
+	ev = ev.With(remediation.KeyDraft, judged)
 	scratch := step.NewScratch(r.d.Collab.Archive, r.d.Collab.Patcher, run.trigger.Repo, run.trigger.CommitSHA)
 	defer scratch.Close()
 
 	rows := make([]remediation.StepRun, 0, len(plan.preflight)+1)
-	results := make([]remediation.CheckResult, 0, len(plan.preflight)+1)
+	results := make([]remediation.CheckResult, 0, len(plan.preflight)+2)
 	var findings []remediation.Finding
-	for _, ps := range plan.preflight {
-		row, result, gathered, err := r.runCheck(ctx, run, c, f, ev, draft, scratch, ps)
+	checks := plan.preflight
+	if len(judged.Edits) == 0 && len(draft.Edits) > 0 {
+		// Every edit is outside the edit scope: the type's checks have nothing
+		// to judge, and the revision is told only which files it may not change.
+		checks = nil
+	}
+	for _, ps := range checks {
+		row, result, gathered, err := r.runCheck(ctx, run, c, f, ev, judged, scratch, ps)
 		if err != nil {
 			return r.recordFailure(ctx, row, err)
 		}
@@ -336,9 +355,12 @@ func (r *Runner) runPreflight(ctx context.Context, run tryRun, c remediation.Clu
 	}
 	scratch.Close()
 	draft = withOriginals(draft, scratch.Originals()).KeepingFileConventions()
-	placeholders = append(placeholders, markerFindings(draft, red.redactor)...)
-	results = append([]remediation.CheckResult{{Check: findingUnknownPlaceholder, Findings: placeholders}}, results...)
-	findings = append(slices.Clone(placeholders), findings...)
+	placeholders = append(placeholders, markerFindings(scope.Within(draft), red.redactor)...)
+	results = append([]remediation.CheckResult{
+		{Check: remediation.FindingEditOutOfScope, Findings: outOfScope},
+		{Check: findingUnknownPlaceholder, Findings: placeholders},
+	}, results...)
+	findings = slices.Concat(outOfScope, placeholders, findings)
 
 	next := c
 	var added []remediation.Cluster

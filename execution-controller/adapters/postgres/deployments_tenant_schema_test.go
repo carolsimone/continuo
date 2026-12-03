@@ -33,8 +33,9 @@ func TestExecutionSchema_DeploymentsHaveATenant(t *testing.T) {
 	assert.Nil(t, column.Default, "an insert must name its tenant")
 }
 
-// A production deployment is stored with the tenant of its command and read
-// back with it; a release leg is stored under the release-leg tenant.
+// A deployment is stored with the tenant of its command and read back with it:
+// a production attempt's from its dispatch, a release check leg's from its leg
+// request, whichever mode it is.
 func TestRepo_ADeploymentKeepsItsTenant(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -45,15 +46,36 @@ func TestRepo_ADeploymentKeepsItsTenant(t *testing.T) {
 	added, err := repo.AddAttempt(ctx, model.NewDeployment(cmd, nil, time.Now()))
 	require.NoError(t, err)
 	require.True(t, added)
-	leg := model.NewValidationDeployment(validValidationCmd("rel-"+uuid.NewString(), "node-1"), nil, time.Now(), false)
-	require.NoError(t, repo.Add(ctx, leg))
 
 	got, found, err := repo.LoadByTaskAttempt(ctx, cmd.TaskID, cmd.Attempt)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, "acme", got.TenantID())
 	assert.Equal(t, "acme", got.Command().TenantID)
-	var column string
-	require.NoError(t, db.Get(&column, `SELECT tenant_id FROM deployments WHERE id = $1`, leg.ID()))
-	assert.Equal(t, model.ReleaseLegTenantID, column)
+
+	releaseID := "rel-" + uuid.NewString()
+	legs := map[model.Mode]*model.Deployment{}
+	for _, mode := range []model.Mode{model.ModeValidation, model.ModeSeedBuild, model.ModeCompile} {
+		vcmd := validValidationCmd(releaseID, "node-"+string(mode))
+		vcmd.TenantID = "globex"
+		switch mode {
+		case model.ModeValidation:
+			legs[mode] = model.NewValidationDeployment(vcmd, nil, time.Now(), false)
+		case model.ModeSeedBuild:
+			legs[mode] = model.NewSeedBuildDeployment(vcmd, nil, time.Now())
+		case model.ModeCompile:
+			legs[mode] = model.NewCompileDeployment(vcmd, nil, time.Now())
+		}
+		require.NoError(t, repo.Add(ctx, legs[mode]))
+	}
+	for mode, leg := range legs {
+		var column string
+		require.NoError(t, db.Get(&column, `SELECT tenant_id FROM deployments WHERE id = $1`, leg.ID()))
+		assert.Equal(t, "globex", column, "%s leg's row", mode)
+
+		read, err := repo.GetByReleaseNode(ctx, releaseID, leg.ValidationCommand().NodeID, mode)
+		require.NoError(t, err)
+		assert.Equal(t, "globex", read.TenantID(), "%s leg read back", mode)
+		assert.Equal(t, "globex", read.ValidationCommand().TenantID, "%s leg's command read back", mode)
+	}
 }

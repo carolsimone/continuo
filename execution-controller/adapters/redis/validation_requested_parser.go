@@ -40,21 +40,22 @@ type validationRequestedNode struct {
 }
 
 // ParseValidationRequested translates a validation.requested:v1 XMessage into
-// a typed domain event. The wire format is a single "payload" field carrying
-// the JSON body (matching the outbox publisher); outbox_entry_id rides
-// alongside as provenance.
+// a typed domain event. The wire format is the JSON body in the "payload"
+// field beside an envelope whose tenant the event carries (matching the outbox
+// publisher); outbox_entry_id rides alongside as provenance. An entry whose
+// envelope names no tenant is an error.
 //
 // All errors are permanent (malformed input never becomes valid on retry); the
 // binding wraps them with events.ErrPermanent so the consumer ACKs rather than
 // redelivering forever.
 func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested, error) {
-	raw := stringField(msg.Values, "payload")
-	if raw == "" {
-		return events.ValidationRequested{}, fmt.Errorf("missing payload field")
+	tenantID, raw, err := legRequestBody(msg)
+	if err != nil {
+		return events.ValidationRequested{}, err
 	}
 
 	var dto validationRequestedDTO
-	if err := json.Unmarshal([]byte(raw), &dto); err != nil {
+	if err := json.Unmarshal(raw, &dto); err != nil {
 		return events.ValidationRequested{}, fmt.Errorf("unmarshal payload: %w", err)
 	}
 
@@ -128,6 +129,7 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 	}
 
 	return events.ValidationRequested{
+		TenantID:        tenantID,
 		OutboxEntryID:   outboxEntryID,
 		ReleaseID:       dto.ReleaseID,
 		Mode:            dto.Mode,

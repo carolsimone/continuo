@@ -70,11 +70,13 @@ func (s *Store) autocommit(fn func(*data) error) error {
 }
 
 // StoredFix is a fix row as stored: the fix with the id the
-// store gave it and the verify error the row recorded.
+// store gave it, the verify error the row recorded and the person's answer to
+// its check approval, nil when none was recorded.
 type StoredFix struct {
-	ID          string
-	Fix         fix.Fix
-	VerifyError string
+	ID            string
+	Fix           fix.Fix
+	VerifyError   string
+	CheckApproval *fix.CheckApproval
 }
 
 // read runs fn on the committed data under the store's lock.
@@ -89,7 +91,7 @@ func (s *Store) Fixes() []StoredFix {
 	return read(s, func(d *data) []StoredFix {
 		out := make([]StoredFix, 0, len(d.fixes))
 		for _, row := range d.fixes {
-			out = append(out, StoredFix{ID: row.id, Fix: cloneFix(row.p), VerifyError: row.verifyError})
+			out = append(out, StoredFix{ID: row.id, Fix: cloneFix(row.p), VerifyError: row.verifyError, CheckApproval: cloneCheckApproval(row.checkApproval)})
 		}
 		return out
 	})

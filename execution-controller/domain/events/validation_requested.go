@@ -61,7 +61,11 @@ type ValidationNode struct {
 //
 // NodeIDsInOrder lists the same dbt unique_ids as Nodes[].NodeID, in
 // topological order. The parser guarantees the two agree as a set.
+//
+// TenantID is the tenant of the request's envelope: the tenant the leg runs
+// for, which its deployments are stored under and its results published under.
 type ValidationRequested struct {
+	TenantID        string
 	OutboxEntryID   uuid.UUID
 	ReleaseID       string
 	Mode            string

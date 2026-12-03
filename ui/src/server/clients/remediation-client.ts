@@ -22,6 +22,7 @@ export interface RemediationClient {
   beginPullRequest: (request: any) => Promise<any>;
   recordPullRequest: (request: any) => Promise<any>;
   failPullRequest: (request: any) => Promise<any>;
+  answerCheckApproval: (request: any) => Promise<any>;
 }
 
 export function createRemediationClient(address: string): RemediationClient {
@@ -50,6 +51,10 @@ export function createRemediationClient(address: string): RemediationClient {
     failPullRequest: (request: any) =>
       new Promise((resolve, reject) =>
         stub.failPullRequest(request, (err: any, res: any) => (err ? reject(err) : resolve(res)))
+      ),
+    answerCheckApproval: (request: any) =>
+      new Promise((resolve, reject) =>
+        stub.answerCheckApproval(request, (err: any, res: any) => (err ? reject(err) : resolve(res)))
       ),
   };
 }

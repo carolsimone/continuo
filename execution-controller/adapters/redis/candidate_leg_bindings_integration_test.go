@@ -8,11 +8,13 @@ import (
 	"log/slog"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	ecredis "github.com/carolsimone/continuo/execution-controller/adapters/redis"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/messageprocessing"
 	"github.com/carolsimone/continuo/pkg/streams"
 	goredis "github.com/redis/go-redis/v9"
@@ -20,12 +22,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// payloadXMessage wraps body as the single "payload" field the release-leg streams carry.
+// legTenant is the tenant the leg requests of these tests name.
+const legTenant = "acme"
+
+// payloadXMessage builds a leg request entry as release-controller's relay
+// writes it: body as the "payload" field beside an envelope naming legTenant.
 func payloadXMessage(t *testing.T, msgID string, body map[string]any) goredis.XMessage {
 	t.Helper()
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
-	return goredis.XMessage{ID: msgID, Values: map[string]interface{}{"payload": string(raw)}}
+	fields, err := pkgevents.ReleaseLegFields("event-"+msgID, legTenant, "release-controller", time.Now(), raw)
+	require.NoError(t, err)
+	return goredis.XMessage{ID: msgID, Values: fields}
 }
 
 func TestSeedBuildRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
@@ -47,7 +55,8 @@ func TestSeedBuildRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 		"candidate_schema":  "_candidate_rel_seed_completed_1",
 	})))
 	assert.Equal(t, 1, countRows(t, db,
-		`SELECT COUNT(*) FROM deployments WHERE mode = 'seed_build' AND release_id = $1`, releaseID))
+		`SELECT COUNT(*) FROM deployments WHERE mode = 'seed_build' AND release_id = $1 AND tenant_id = $2`, releaseID, legTenant),
+		"the seed-build deployment is stored under the request's tenant")
 	assert.Equal(t, messageprocessing.StateCompleted, dedupState(t, db, streams.SeedBuildRequestedV1),
 		"the dedup row is marked completed in the handler's transaction")
 }
@@ -64,7 +73,8 @@ func TestCompileRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 		"release_id": releaseID, "project": "finance", "image_tag": "sha-compile", "bucket": "continuo",
 	})))
 	assert.Equal(t, 1, countRows(t, db,
-		`SELECT COUNT(*) FROM deployments WHERE mode = 'compile' AND release_id = $1`, releaseID))
+		`SELECT COUNT(*) FROM deployments WHERE mode = 'compile' AND release_id = $1 AND tenant_id = $2`, releaseID, legTenant),
+		"the compile deployment is stored under the request's tenant")
 	assert.Equal(t, messageprocessing.StateCompleted, dedupState(t, db, streams.CompileRequestedV1),
 		"the dedup row is marked completed in the handler's transaction")
 }
