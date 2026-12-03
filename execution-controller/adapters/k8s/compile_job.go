@@ -142,7 +142,10 @@ func (c *K8sClient) CreateCompileJob(ctx context.Context, params ValidationJobPa
 // continuo-dbt (overlayCommand), in a workdir emptyDir of its own: the
 // program copies the project there, lays the overlay over the copy and
 // removes the paths the fix removes, so every container works on the source
-// the fix proposes, never writing into the image's own project directory.
+// the fix proposes, never writing into the image's own project directory. The
+// pod then gets the continuo-dbt-setup init container first (withContinuoDbt),
+// which copies the program from continuo's own image, and each team-image
+// container runs it from continuo-bin.
 //
 // The main container "upload" (the s3-sidecar image) reads the scratch folder
 // and stores the manifest, each node's compiled code under compiled/ beside
@@ -242,6 +245,10 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 		}
 	}
 
+	if b.staged {
+		withContinuoDbt(&b.spec, b.teamContainers...)
+	}
+
 	b.spec.Containers = []corev1.Container{{
 		Name:            compileleg.UploadContainer,
 		Image:           s3SidecarImage(),
@@ -262,6 +269,8 @@ type compilePodBuilder struct {
 	// staged is true for a fix's release check: each team-image container
 	// works on a copy of the project with the fix's overlay laid over it.
 	staged bool
+	// teamContainers are the names of the team-image containers added so far.
+	teamContainers []string
 }
 
 // sidecar adds c as an init container of continuo's s3-sidecar image.
@@ -279,6 +288,7 @@ func (b *compilePodBuilder) team(c corev1.Container) {
 	c.Image = b.teamImage
 	c.ImagePullPolicy = corev1.PullIfNotPresent
 	c.SecurityContext = baseContainerSecurityContext()
+	b.teamContainers = append(b.teamContainers, c.Name)
 	if b.staged {
 		c.Command = overlayCommand(overlayWorkDir, c.Command)
 		if !mountsVolume(c, sharedVolumeMount().Name) {

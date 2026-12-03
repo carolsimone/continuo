@@ -103,6 +103,12 @@ func Load(v *pkgconfig.Validator) Config {
 	// os.Getenv; it is required here so a missing name fails at boot rather
 	// than failing every Job at dispatch time.
 	_ = v.Require("VALIDATION_WAREHOUSE_SECRET")
+	// The setup step of every dbt Job whose team container runs continuo-dbt
+	// copies the program from the image CONTINUO_DBT_IMAGE names (the chart
+	// sets it on the shared ConfigMap). The k8s adapter reads it through
+	// os.Getenv; no default image can be assumed, so a missing one fails at
+	// boot rather than creating Jobs whose pods cannot start.
+	_ = v.Require("CONTINUO_DBT_IMAGE")
 
 	requireJobS3SecretWithStaticKeys(v)
 

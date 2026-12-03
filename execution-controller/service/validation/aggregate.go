@@ -13,8 +13,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -240,12 +238,6 @@ func emitAggregateIfComplete(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
-	// Only an attempt whose team containers run continuo-dbt keeps the
-	// outdated base image reason (Deployment.Observe), so only a seed-build or
-	// a compile leg of a fix's release check gets a detail.
-	if detail := outdatedBaseImageDetail(results); detail != "" {
-		result["error_detail"] = detail
-	}
 	body, err := json.Marshal(result)
 	if err != nil {
 		return fmt.Errorf("marshal aggregate payload: %w", err)
@@ -265,59 +257,6 @@ func emitAggregateIfComplete(
 	})
 }
 
-// outdatedBaseImageDetail is the error detail of a seed-build or compile leg
-// when a node's team image has a dbt base image too old for continuo-dbt (a
-// seed of a fix's release check, or the project its compile builds): no log of
-// such a node names the version to rebuild on, so the detail, which
-// release-controller records on the release check in place of its own summary,
-// gives each such message once, after the nodes it concerns, then names the
-// nodes that failed another way. It is empty when no node failed so. Nodes are
-// named in sorted order, whatever order results come in, at most maxNamedNodes
-// at a time.
-func outdatedBaseImageDetail(results []*model.Deployment) string {
-	nodesByMessage := map[string][]string{}
-	var others []string
-	for _, r := range results {
-		switch msg, ok := r.Facts().OutdatedBaseImageMessage(); {
-		case ok:
-			nodesByMessage[msg] = append(nodesByMessage[msg], r.NodeID())
-		case r.Outcome() != "ok":
-			others = append(others, r.NodeID())
-		}
-	}
-	if len(nodesByMessage) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(nodesByMessage)+1)
-	for msg, nodes := range nodesByMessage {
-		parts = append(parts, nameNodes(nodes)+": "+msg)
-	}
-	slices.Sort(parts)
-	switch len(others) {
-	case 0:
-	case 1:
-		parts = append(parts, nameNodes(others)+": failed another way, see its log")
-	default:
-		parts = append(parts, nameNodes(others)+": failed another way, see their logs")
-	}
-	return strings.Join(parts, "; ")
-}
-
-// maxNamedNodes is how many nodes an error detail names before it counts the
-// rest, as release-controller's own summary of a failed seed build does.
-const maxNamedNodes = 5
-
-// nameNodes names nodes in sorted order, the first maxNamedNodes of them and
-// then how many more there are ("a, b, c, d, e and 2 more").
-func nameNodes(nodes []string) string {
-	slices.Sort(nodes)
-	named := strings.Join(nodes[:min(maxNamedNodes, len(nodes))], ", ")
-	if rest := len(nodes) - maxNamedNodes; rest > 0 {
-		named += fmt.Sprintf(" and %d more", rest)
-	}
-	return named
-}
-
 // aggregatePayload builds the leg-specific completion payload. The validation
 // leg shares its stream with the per-node projection (both publish to
 // validation.result:v1), so its payload carries "kind":"complete" to
@@ -326,10 +265,9 @@ func nameNodes(nodes []string) string {
 // content is projected into release-controller's read model incrementally by
 // the "kind":"node" rows, so the terminal event does not re-carry it. The
 // seed-build leg uses release-controller's HandleSeedBuildResult contract
-// ({release_id, status, per_node, candidate_schema}, plus error_detail when a
-// team image's dbt base image is too old; it reads release_id, status,
-// per_node and error_detail) on its own dedicated stream, so it carries no
-// "kind" field. The compile leg shares the seed-build shape:
+// ({release_id, status, per_node, candidate_schema}; it reads release_id,
+// status, per_node and an optional error_detail, which this payload leaves
+// out) on its own dedicated stream, so it carries no "kind" field. The compile leg shares the seed-build shape:
 // release-controller's HandleCompileResultInput reads release_id + status under
 // the "status" key, so compile MUST emit "status" (not "aggregate_status") —
 // otherwise the consumer decodes Status as "" and treats every compile (even a

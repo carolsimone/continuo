@@ -69,9 +69,25 @@ func setRequiredEnv(t *testing.T) {
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
 		"K8S_NAMESPACE": "ns", "VALIDATION_WAREHOUSE_SECRET": "sec",
+		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
 	} {
 		t.Setenv(k, v)
 	}
+}
+
+// A dbt Job's setup step copies continuo-dbt from CONTINUO_DBT_IMAGE, and no
+// image of continuo's own can be assumed, so execution-controller refuses to
+// start without it rather than create Jobs whose pods cannot start.
+func TestLoad_RequiresTheContinuoDbtImage(t *testing.T) {
+	setRequiredEnv(t)
+	v := &pkgconfig.Validator{}
+	Load(v)
+	require.Empty(t, v.Missing())
+
+	t.Setenv("CONTINUO_DBT_IMAGE", "")
+	v = &pkgconfig.Validator{}
+	Load(v)
+	assert.Equal(t, []string{"CONTINUO_DBT_IMAGE"}, v.Missing())
 }
 
 func TestLoad_MaxConcurrentJobs(t *testing.T) {
@@ -109,6 +125,7 @@ func TestLoad_UnionOfDispatchAndObserveSettings(t *testing.T) {
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
 		"K8S_NAMESPACE": "ns", "VALIDATION_WAREHOUSE_SECRET": "sec", "DB_SSLMODE": "require",
+		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
 	} {
 		t.Setenv(k, v)
 	}

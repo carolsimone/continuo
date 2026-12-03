@@ -29,11 +29,11 @@ The code a team releases as one unit. Its kind is dbt (a dbt project of nodes), 
 _Avoid_: service, repo, team repo, job
 
 **dbt base image**:
-The image continuo publishes, as `continuo-dbt-base`, for a project's dbt image to build on. It runs as a user named by number and ships continuo-dbt.
+The image the e2e project images build on, from `dbt/base`. It runs as a user named by number. continuo does not publish it: a team builds its own dbt image on any base.
 _Avoid_: dbt-base (alone), runtime image, team base
 
 **continuo-dbt**:
-The program of the dbt base image that runs one dbt command of a project's image in a copy of its project, as the container's one plain command: it lays a fix's overlay over the copy, or adds the full refresh macro and checks that dbt dropped and created the table.
+continuo's own program, in continuo's `continuo-dbt` image, that runs one dbt command of a project's image in a copy of its project, as the container's one plain command: it lays a fix's overlay over the copy, or adds the full refresh macro and checks that dbt dropped and created the table. A setup init container copies it into the pod, so a project's image holds none of it.
 _Avoid_: helper, wrapper, entrypoint script
 
 **Relation**:

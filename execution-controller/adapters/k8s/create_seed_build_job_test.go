@@ -90,8 +90,9 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	require.NoError(t, c.CreateSeedBuildJob(context.Background(), p))
 	spec := fetchJob(t, c, p.Namespace, p.JobName).Spec.Template.Spec
 
-	require.Len(t, spec.InitContainers, 1)
-	overlay := spec.InitContainers[0]
+	require.Equal(t, []string{"continuo-dbt-setup", "overlay"}, containerNames(spec.InitContainers),
+		"the setup step copies continuo-dbt from continuo's image, then the overlay is fetched")
+	overlay := spec.InitContainers[1]
 	assert.Equal(t, "overlay", overlay.Name)
 	assert.Equal(t, "carolsimone/s3-sidecar:latest", overlay.Image)
 	assert.Equal(t, []string{"python", "/overlay_fetcher.py"}, overlay.Command)
@@ -107,7 +108,7 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 
 	require.Len(t, spec.Containers, 1)
 	team := spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
+	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
 		"--delete-list=/shared/overlay-delete-paths", "--", "dbt", "seed", "--select", "fx"}, team.Command,
 		"one plain command: continuo-dbt runs the seed command against a copy that holds the overlay, never against the image's own project dir")
 
@@ -151,20 +152,20 @@ func TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist(t *testing.T) {
 	for i, ic := range spec.InitContainers {
 		names[i] = ic.Name
 	}
-	require.Equal(t, []string{"overlay", "hydrate-parse-cache"}, names,
+	require.Equal(t, []string{"continuo-dbt-setup", "overlay", "hydrate-parse-cache"}, names,
 		"the overlay must be laid down before the parse cache is hydrated")
 
 	volNames := make([]string, len(spec.Volumes))
 	for i, v := range spec.Volumes {
 		volNames[i] = v.Name
 	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache"}, volNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "continuo-bin"}, volNames)
 
 	mountNames := make([]string, len(spec.Containers[0].VolumeMounts))
 	for i, m := range spec.Containers[0].VolumeMounts {
 		mountNames[i] = m.Name
 	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache"}, mountNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "continuo-bin"}, mountNames)
 	assert.Equal(t, overlayCommand("/work", []string{"dbt", "seed", "--select", "fx"}), spec.Containers[0].Command)
 }
 
@@ -254,7 +255,7 @@ func TestBuildSeedBuildPodSpec_TheDependentsCheckRunsAfterEveryOtherInitContaine
 	for i, ic := range spec.InitContainers {
 		names[i] = ic.Name
 	}
-	assert.Equal(t, []string{"overlay", "hydrate-parse-cache", model.DependentsCheckContainer}, names)
+	assert.Equal(t, []string{"continuo-dbt-setup", "overlay", "hydrate-parse-cache", model.DependentsCheckContainer}, names)
 
 	spec, err = buildSeedBuildPodSpec(seedOverlayParams(), []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)

@@ -143,17 +143,6 @@ type file with rounds, naming the file and line, and remediation-check files
 refuses both.
 {{- end }}
 
-{{- if .Release.IsUpgrade }}
-
-BREAKING: a team's dbt image ships continuo-dbt. An operator's full refresh of
-a seed whose +full_refresh is false, and the seed build of a fix's release
-check, run continuo-dbt, the program of continuo's dbt base image, as their one
-command. Rebuild each dbt project image on
-ghcr.io/carolsimone/continuo-dbt-base:v0.26.0 or later (or copy
-/usr/local/bin/continuo-dbt from it), with a numeric user such as
-USER 1000:1000, and release the project again. Until then those two tasks fail
-dbt_base_image_outdated. See deploy/dbt-image-contract.md.
-{{- end }}
 
 {{- if .Release.IsUpgrade }}
 

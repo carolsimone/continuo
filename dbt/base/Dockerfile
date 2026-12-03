@@ -3,8 +3,9 @@ FROM python:3.12-slim
 # Pin dbt to the classic postgres-supporting line. An unpinned `pip install
 # dbt-postgres` now resolves to dbt Fusion, which dropped the postgres adapter,
 # breaking every dbt compile/run. These are the exact versions the e2e suite is
-# validated against. This image is the dbt project base inherited by every team
-# project image; it is run only for compile, seed-build, and scheduled dbt runs.
+# validated against. This image is the base the e2e project images
+# (dbt/projects) build on; a team builds its own image on any base, and
+# continuo asks nothing of it but a user named by number.
 # Validation nodes run in a separate minimal image (continuo-python-runtime-<engine>), not here.
 # dbt-adapters and dbt-common are pinned too: they hold dbt's built-in macros, which
 # a node's fingerprint leaves out, so an unpinned upgrade of either would change
@@ -19,13 +20,6 @@ COPY macros/ /project/macros/
 
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
-
-# continuo-dbt runs one dbt command in a copy of the project, laying a fix's
-# overlay over it or adding the full refresh macro and checking the result.
-# execution-controller runs it as the one plain command of those containers,
-# so an image built on an older base image, without it, fails those tasks with
-# dbt_base_image_outdated. An image on another base copies this one file.
-COPY --chmod=755 continuo-dbt /usr/local/bin/continuo-dbt
 
 # dbt needs to create target/ and logs/ under /project at run time; owning the
 # project directory itself lets the image run unprivileged. A project image

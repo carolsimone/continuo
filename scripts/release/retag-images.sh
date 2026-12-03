@@ -12,14 +12,13 @@ TAG="${2:?usage: retag-images.sh <commit-sha> <release-tag> <registry-owner>}"
 OWNER="${3:?usage: retag-images.sh <commit-sha> <release-tag> <registry-owner>}"
 
 # Keep in sync with the build-publish matrix in .github/workflows/deploy.yml —
-# the continuo-owned images every main push publishes as :<git-sha>. dbt-base
-# is continuo's dbt base image, which team dbt images build on, so each release
-# names the version a team rebuilds on (continuo-dbt-base:<release-tag>).
+# the continuo-owned images every main push publishes as :<git-sha>. dbt is
+# continuo-dbt, the program a dbt Job's setup step copies into the pod.
 services=(
   run-controller catalog execution-controller ui
   topology-controller release-controller agent-chat remediation
   agent-remediation dead-letter-controller egress-proxy migrations s3-sidecar
-  dbt-base
+  dbt
 )
 
 # Verify-all-then-retag: never leave a half-tagged release on a missing image.

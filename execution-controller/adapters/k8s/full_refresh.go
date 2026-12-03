@@ -4,7 +4,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -14,13 +13,12 @@ const terminationLog = "/dev/termination-log"
 
 // withFullRefresh makes c, the team container of a seed's load that overrides
 // the seed's +full_refresh: false, drop and create the seed's table: it runs
-// continuo-dbt (model.DbtProgram), the program of continuo's dbt base image,
-// as its one plain command around the team's own seed command (see
-// fullRefreshCommand), in the workdir emptyDir. continuo-dbt writes a refusal
-// to the container's termination message, and an image without it fails the
-// attempt dbt_base_image_outdated. projectDir is the relative --project-dir
-// command names, empty when it names none; relation is the seed's
-// <schema>.<table> and partialParsePath the project's resolved
+// continuo-dbt, which the setup step copies from continuo's image
+// (withContinuoDbt), as its one plain command around the team's own seed
+// command (see fullRefreshCommand), in the workdir emptyDir. continuo-dbt
+// writes a refusal to the container's termination message. projectDir is the
+// relative --project-dir command names, empty when it names none; relation is
+// the seed's <schema>.<table> and partialParsePath the project's resolved
 // partial_parse.msgpack path, whose directory is the project's target
 // directory, where dbt writes run_results.json.
 func withFullRefresh(spec *corev1.PodSpec, command []string, projectDir, relation, partialParsePath string) {
@@ -31,6 +29,7 @@ func withFullRefresh(spec *corev1.PodSpec, command []string, projectDir, relatio
 	c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 	spec.Volumes = append(spec.Volumes, workdirVolume(c.Name))
 	c.VolumeMounts = append(c.VolumeMounts, workdirVolumeMount(c.Name))
+	withContinuoDbt(spec, c.Name)
 }
 
 // fullRefreshCommand is the team container's command of a load that overrides
@@ -42,7 +41,7 @@ func withFullRefresh(spec *corev1.PodSpec, command []string, projectDir, relatio
 // names, or the copy itself), runs command in the copy and checks that dbt's
 // run results report CREATE for the seed.
 func fullRefreshCommand(work string, command []string, projectDir, relation string) []string {
-	argv := []string{model.DbtProgram, "--workdir=" + work, "--full-refresh=" + strings.ToLower(relation)}
+	argv := []string{continuoDbtPath, "--workdir=" + work, "--full-refresh=" + strings.ToLower(relation)}
 	if projectDir != "" {
 		argv = append(argv, "--project-dir="+projectDir)
 	}
@@ -56,7 +55,7 @@ func fullRefreshCommand(work string, command []string, projectDir, relation stri
 // the copy each path overlayDeleteList names (when the fetcher wrote it), and
 // runs command in the copy.
 func overlayCommand(work string, command []string) []string {
-	argv := []string{model.DbtProgram, "--workdir=" + work, "--overlay=" + overlayDir, "--delete-list=" + overlayDeleteList, "--"}
+	argv := []string{continuoDbtPath, "--workdir=" + work, "--overlay=" + overlayDir, "--delete-list=" + overlayDeleteList, "--"}
 	return append(argv, command...)
 }
 

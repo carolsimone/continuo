@@ -72,13 +72,8 @@ func (o *Observer) reportRunning(ctx context.Context, u uow.UnitOfWork, d *model
 }
 
 // errorMessage is the message a failed attempt reports: the log's (its result
-// block's message, else its tail), else what Kubernetes said. An image whose
-// dbt base image is too old reports AttemptFacts.OutdatedBaseImageMessage,
-// which names the version to rebuild on.
+// block's message, else its tail), else what Kubernetes said.
 func (o *Observer) errorMessage(f model.AttemptFacts) string {
-	if msg, ok := f.OutdatedBaseImageMessage(); ok {
-		return o.truncate(msg)
-	}
 	if f.LogMessage != "" {
 		return f.LogMessage
 	}

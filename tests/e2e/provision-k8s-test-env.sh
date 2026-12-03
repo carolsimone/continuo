@@ -38,6 +38,9 @@ log_info "Building dbt base image..."
 DOCKER_BUILDKIT=1 docker build -t dbt-base:latest dbt/base/ || { log_error "failed to build dbt-base"; exit 1; }
 log_info "Building s3-sidecar image..."
 DOCKER_BUILDKIT=1 docker build -t s3-sidecar:latest s3-sidecar/ || { log_error "failed to build s3-sidecar"; exit 1; }
+log_info "Building continuo-dbt image..."
+DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt \
+  --build-arg BASE_IMAGE=continuo-base:latest . || { log_error "failed to build continuo-dbt"; exit 1; }
 log_info "Pulling continuo-python-runtime (postgres) image..."
 docker pull ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0 \
   || { log_error "failed to pull continuo-python-runtime-postgres"; exit 1; }
@@ -49,6 +52,7 @@ kind load docker-image continuo-execution-controller:latest --name continuo || {
 }
 kind load docker-image dbt-base:latest --name continuo || { log_error "failed to load dbt-base into kind"; exit 1; }
 kind load docker-image s3-sidecar:latest --name continuo || { log_error "failed to load s3-sidecar into kind"; exit 1; }
+kind load docker-image continuo-dbt:latest --name continuo || { log_error "failed to load continuo-dbt into kind"; exit 1; }
 # The validation image is pulled, not built locally, so a plain `kind load
 # docker-image` fails on a containerd-backed image store — see
 # scripts/lib/common.sh:kind_load_pulled_image.
