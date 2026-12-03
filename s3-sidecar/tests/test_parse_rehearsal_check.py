@@ -84,3 +84,30 @@ def test_a_missing_setting_exits_2(tmp_path, monkeypatch, missing):
     with pytest.raises(SystemExit) as e:
         parse_rehearsal_check.main()
     assert e.value.code == 2
+
+
+# A parse command run under a umask stricter than 022 leaves dbt's files
+# readable only to the team image's user; the check, which runs as another
+# user, says so rather than that dbt wrote nothing.
+def test_an_unreadable_log_names_the_permission(tmp_path, monkeypatch, caplog):
+    import builtins
+    real_open = builtins.open
+    log_path = str(tmp_path / "parse-prod-log" / "dbt.log")
+
+    def deny(path, *args, **kwargs):
+        if str(path) == log_path:
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", deny)
+    assert _run(tmp_path, monkeypatch, log=CLEAN_HIT) == 47
+    assert "cannot read the rehearsal's debug log at " + log_path in caplog.text
+    assert "umask" in caplog.text
+
+
+def test_an_unreadable_cache_names_the_permission(tmp_path, monkeypatch, caplog):
+    cache = str(tmp_path / "parse-prod" / "partial_parse.msgpack")
+    monkeypatch.setattr(parse_rehearsal_check.os, "access", lambda path, mode: path != cache)
+    assert _run(tmp_path, monkeypatch, log=CLEAN_HIT) == 46
+    assert "cannot read the parse cache at " + cache in caplog.text
+    assert "umask" in caplog.text

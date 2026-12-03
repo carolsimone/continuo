@@ -523,6 +523,10 @@ fixes), which the table leaves out.
 The validation and compile Jobs write `<project>/<release>/compile-extras.json`
 beside the manifest they upload, so their key needs `s3:PutObject` on that key
 too. A key scoped to `*/manifest.json` alone fails the upload of the extras.
+The compile Job also stores each node's compiled code beside the manifest,
+under `<project>/<release>/compiled/` (`<unique_id>.sql`, `.py` for a Python
+model), so the key needs `s3:PutObject` on `<project>/<release>/compiled/*`
+as well; without it every compile leg fails `artifact_upload_failed`.
 
 topology-controller also reads `<project>/<release>/compile-extras.json` beside
 each dbt manifest. With your own bucket, grant it `s3:GetObject` there and

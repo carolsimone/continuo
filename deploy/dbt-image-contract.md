@@ -161,7 +161,14 @@ and library versions. So:
 - The script reads the dbt project the `compile` command reads: the
   command's own `--project-dir` when it has one (a relative one under the
   directory the command runs in), otherwise the directory the command runs in,
-  your image's `WORKDIR`. It reads `dbt_project.yml` and the seed files there.
+  your image's `WORKDIR`. It reads `dbt_project.yml` and the seed files there
+  as your image ships them (with a fix's files laid over them), not as the
+  `compile` container leaves them: install dbt packages and write seed files
+  when you build the image, never in the `compile` command.
+- Every command runs with the container runtime's umask (0022), and continuo's
+  containers that read what dbt wrote (the manifest, the parse cache, the
+  rehearsal's log) run as another user. A command that sets a stricter umask
+  leaves those files unreadable to them, and the compile leg fails.
 - Every run command (`run`, `seed`, `snapshot`, `seed_build`, `test`, `build`,
   and the optional `full_refresh` and `seed_full_refresh`) must parse with the
   same `--vars`, `--target`, `--profile`, `--profiles-dir` and `--project-dir`

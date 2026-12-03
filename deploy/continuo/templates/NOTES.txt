@@ -195,7 +195,7 @@ To run no backups, set catalog.backup.enabled=false.
 
 {{- if and .Release.IsUpgrade (not .Values.minio.enabled) }}
 
-With your own bucket (s3.*), three grants change:
+With your own bucket (s3.*), four grants change:
   * topology-controller now reads the contract bundle key before it writes it
     (tenants/<tenant>/topologies/<release>/contracts.json.gz, so a release
     that is redelivered never rewrites it). Grant its role s3:GetObject on
@@ -212,6 +212,10 @@ With your own bucket (s3.*), three grants change:
     and s3:ListBucket on the bucket for the prefixes tenants/ and each Python
     project's own, so a missing bundle reads as 404 (no fix is proposed for the
     node) and not 403 (the remediation retries and ends as a system failure).
+  * the compile Job stores each node's compiled code beside the manifest, under
+    <project>/<release>/compiled/. A Job key scoped by key needs s3:PutObject
+    on <project>/<release>/compiled/* too, or every compile leg fails
+    artifact_upload_failed.
 The chart's shared key already covers tenants/, so an install on the key the
 chart configures needs nothing. deploy/continuo/README.md, "S3 access", has
 the table.

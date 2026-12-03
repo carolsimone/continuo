@@ -21,7 +21,8 @@ pins against the dbt the base image installs:
   "skipping partial parsing"      the rehearsal used the cache and parsed nothing
 
 Exit status: 0 when the cache exists and the rehearsal used it; 46 when dbt
-wrote no cache; 47 when the rehearsal wrote no log; 43 when partial parsing is
+wrote no cache, or one this check cannot read; 47 when the rehearsal wrote no
+log, or one this check cannot read; 43 when partial parsing is
 disabled; 42 when the rehearsal re-parsed the project; 45 when the log shows
 no clean partial-parse hit for another reason; 2 when a setting is missing.
 Each failure logs what is wrong and the log lines that mention partial parsing.
@@ -44,6 +45,8 @@ NO_CLEAN_HIT_EXIT = 45
 USAGE_EXIT = 2
 
 NOT_SQL = " This is not a SQL error."
+UNREADABLE = ("the parse command left it readable only to its own user, as a umask stricter than 022 does, and "
+              "this check runs as another user.")
 MAX_QUOTED_LINES = 20
 
 
@@ -71,9 +74,17 @@ def check(context: str, cache_path: str, log_path: str) -> int:
             "--target-path of its own given directly or through a wrapper, leaves the run pods without a parse cache.%s",
             context, os.path.dirname(cache_path), NOT_SQL)
         return NO_CACHE_EXIT
+    if not os.access(cache_path, os.R_OK):
+        logger.error("continuo parse-export (%s): cannot read the parse cache at %s: %s%s",
+                     context, cache_path, UNREADABLE, NOT_SQL)
+        return NO_CACHE_EXIT
     try:
         with open(log_path, encoding="utf-8", errors="replace") as f:
             log = f.read()
+    except PermissionError:
+        logger.error("continuo parse-rehearsal FAILED (%s): cannot read the rehearsal's debug log at %s: %s%s",
+                     context, log_path, UNREADABLE, NOT_SQL)
+        return NO_LOG_EXIT
     except OSError as e:
         logger.error(
             "continuo parse-rehearsal FAILED (%s): dbt wrote no debug log at %s (%s), the log path continuo gives the "
