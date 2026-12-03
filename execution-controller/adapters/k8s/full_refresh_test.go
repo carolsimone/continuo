@@ -51,7 +51,7 @@ func TestBuildPodSpec_ALoadThatOverridesTheFullRefreshSettingRunsContinuoDbt(t *
 
 	assert.Equal(t, model.DependentsCheckContainer, spec.InitContainers[len(spec.InitContainers)-1].Name)
 	team := spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir", "/work", "--full-refresh", "analytics.seed_fx_rates_eur", "--",
+	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur", "--",
 		"customname-dbt", "seed", "--select", "seed_fx_rates_eur"}, team.Command)
 
 	env := teamEnv(team)
@@ -70,14 +70,15 @@ func TestBuildPodSpec_ALoadThatOverridesTheFullRefreshSettingRunsContinuoDbt(t *
 }
 
 // A seed command with a relative --project-dir loads that project, so
-// continuo-dbt adds the macro there.
+// continuo-dbt adds the macro there. Every option is written --option=value,
+// so a value that starts with "-" stays a value.
 func TestBuildPodSpec_TheOverrideNamesTheSeedCommandsProjectDir(t *testing.T) {
 	setDependentsCheckEnv(t)
 	seedCmd := []string{"dbt", "seed", "--project-dir=dbt", "--select", "seed_fx_rates_eur"}
 	spec, err := buildPodSpec(overridingSeedParams(), seedCmd, "/project/dbt/target/partial_parse.msgpack")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"continuo-dbt", "--workdir", "/work", "--full-refresh", "analytics.seed_fx_rates_eur",
-		"--project-dir", "dbt", "--", "dbt", "seed", "--project-dir=dbt", "--select", "seed_fx_rates_eur"}, spec.Containers[0].Command)
+	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur",
+		"--project-dir=dbt", "--", "dbt", "seed", "--project-dir=dbt", "--select", "seed_fx_rates_eur"}, spec.Containers[0].Command)
 }
 
 // A seed's load that overrides nothing runs the team's command as it is.
@@ -104,7 +105,7 @@ func TestDeploy_TheOverrideOfTheFullRefreshSettingReachesItsJob(t *testing.T) {
 	require.NoError(t, NewDeployer(client, "default", 0, 0).Deploy(t.Context(), spec))
 
 	team := fetchJob(t, client, "default", spec.JobName).Spec.Template.Spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir", "/work", "--full-refresh", "analytics.fx_rates_eur"}, team.Command[:5],
+	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--full-refresh=analytics.fx_rates_eur"}, team.Command[:3],
 		"the dependents check's relation, which an alias makes differ from the table name")
 }
 
@@ -143,7 +144,7 @@ func fullRefreshRun(t *testing.T, project map[string]string, dbt string, seedCmd
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "dbt"), []byte("#!/bin/sh\n"+dbt), 0o755)) //nolint:gosec // G306: the fake dbt must be executable
 	program, err := filepath.Abs(programFile)
 	require.NoError(t, err)
-	require.NoError(t, os.Symlink(program, filepath.Join(bin, dbtProgram)))
+	require.NoError(t, os.Symlink(program, filepath.Join(bin, model.DbtProgram)))
 	work := filepath.Join(root, "work")
 	termination := filepath.Join(root, "termination-log")
 
@@ -274,8 +275,8 @@ func TestBuildPodSpec_TheOverrideWithAProjectDirOutsideTheWorkdirIsPermanent(t *
 }
 
 // A seed command that names its own --target-path would send dbt's run
-// results where verify does not read them, so the Job of an override is never
-// built for it.
+// results where continuo-dbt does not read them, so the Job of an override is
+// never built for it.
 func TestBuildPodSpec_TheOverrideWithItsOwnTargetPathIsPermanent(t *testing.T) {
 	setDependentsCheckEnv(t)
 	for _, cmd := range [][]string{

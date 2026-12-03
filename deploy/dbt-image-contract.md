@@ -67,12 +67,12 @@ execution-controller runs `continuo-dbt` as the one plain command of two
 containers, never through a shell:
 
 - an operator's full refresh of a seed whose `+full_refresh` is false:
-  `continuo-dbt --workdir /work --full-refresh <schema>.<table> -- <your seed command>`.
+  `continuo-dbt --workdir=/work --full-refresh=<schema>.<table> -- <your seed command>`.
   It copies your project into a scratch folder, adds continuo's full refresh
   macro there, runs your `seed` command in the copy and checks that dbt
   dropped and created the table;
 - the seed build of a fix's release check:
-  `continuo-dbt --workdir /work --overlay /shared/overlay --delete-list /shared/overlay-delete-paths -- <your seed_build command>`.
+  `continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your seed_build command>`.
   It lays the fix's files over a copy of your project and runs your
   `seed_build` command there.
 

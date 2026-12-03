@@ -5,8 +5,11 @@ continuo's dbt base image installs it at /usr/local/bin/continuo-dbt, and
 execution-controller runs it as the one plain command of a team container,
 never through a shell:
 
-  continuo-dbt --workdir DIR [--overlay DIR [--delete-list FILE]]
-               [--full-refresh RELATION [--project-dir DIR]] -- COMMAND [ARG...]
+  continuo-dbt --workdir=DIR [--overlay=DIR [--delete-list=FILE]]
+               [--full-refresh=RELATION [--project-dir=DIR]] -- COMMAND [ARG...]
+
+execution-controller writes each option as --option=value, so a value that
+starts with "-" stays a value.
 
 It takes these steps, each only when the one before it succeeded:
 
@@ -141,7 +144,7 @@ def lay_overlay(overlay, copy):
     shutil.copytree(overlay, copy, symlinks=True, dirs_exist_ok=True, copy_function=_replace_file)
 
 
-def inside(root, relative):
+def path_within(root, relative):
     """root joined with relative, or None when relative is absolute or climbs
     out of root."""
     if os.path.isabs(relative):
@@ -164,7 +167,7 @@ def remove_listed_paths(delete_list, copy):
     for line in listed:
         if not line:
             continue
-        target = inside(copy, line)
+        target = path_within(copy, line)
         if target is None:
             raise Failed("cannot remove " + line + " from the copy of the project: it is outside the project")
         if os.path.isdir(target) and not os.path.islink(target):
@@ -363,7 +366,9 @@ class _Parser(argparse.ArgumentParser):
 
 
 def parse_args(argv):
-    parser = _Parser(prog="continuo-dbt", add_help=False)
+    # No abbreviations: an option a newer continuo adds must not be read as a
+    # shortening of one this program knows.
+    parser = _Parser(prog="continuo-dbt", add_help=False, allow_abbrev=False)
     if "--" not in argv:
         parser.error("no -- before the command")
     split = argv.index("--")
@@ -399,7 +404,7 @@ def main(argv):
         project = copy
         relation = ""
         if args.full_refresh:
-            project = inside(copy, args.project_dir or ".")
+            project = path_within(copy, args.project_dir or ".")
             if project is None:
                 raise Failed("the project directory " + args.project_dir + " is outside the image's working directory")
             relation = args.full_refresh.lower()

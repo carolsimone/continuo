@@ -103,7 +103,7 @@ func TestSeedFullRefresh_AnOperatorsFullRefreshOverridesAFalseSetting(t *testing
 	require.NoError(t, err)
 	require.NotEmpty(t, jobs.Items, "the seed's Job of run %s", refresh)
 	team := jobs.Items[0].Spec.Template.Spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir", "/work", "--full-refresh", overriddenSeedKey,
+	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--full-refresh=" + overriddenSeedKey,
 		"--", "customname-dbt", "seed", "--select", overriddenSeed}, team.Command,
 		"one plain command: continuo-dbt from the team's image around the team's own seed command, not seed_full_refresh")
 	for _, e := range team.Env {

@@ -107,8 +107,8 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 
 	require.Len(t, spec.Containers, 1)
 	team := spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir", "/work", "--overlay", "/shared/overlay",
-		"--delete-list", "/shared/overlay-delete-paths", "--", "dbt", "seed", "--select", "fx"}, team.Command,
+	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
+		"--delete-list=/shared/overlay-delete-paths", "--", "dbt", "seed", "--select", "fx"}, team.Command,
 		"one plain command: continuo-dbt runs the seed command against a copy that holds the overlay, never against the image's own project dir")
 
 	mounts := make([]string, len(team.VolumeMounts))

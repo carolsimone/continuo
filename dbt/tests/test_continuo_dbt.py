@@ -67,7 +67,7 @@ def write(root, files):
 
 def start(box, options, command=("dbt", "seed", "--select", "seed_fx_rates_eur"), env=None, python=None):
     """Starts continuo-dbt in the image's project with options, then -- and command."""
-    argv = [PROGRAM, "--workdir", str(box["work"]), *options, "--", *command]
+    argv = [PROGRAM, "--workdir=" + str(box["work"]), *options, "--", *command]
     if python:
         argv = [*python, *argv]
     full_env = dict(os.environ, PATH=str(box["bin"]) + os.pathsep + os.environ["PATH"], FAKE_OUT=str(box["out"]),
@@ -224,7 +224,7 @@ def fake_dbt_loading(code_word, macros="macros"):
 def full_refresh(box, script, extra=(), command=("dbt", "seed", "--select", "seed_fx_rates_eur"), python=None,
                  project_dir=""):
     target = copy_of(box) / project_dir / "target"
-    options = ["--full-refresh", "Analytics.Seed_Fx_Rates_EUR", *extra]
+    options = ["--full-refresh=Analytics.Seed_Fx_Rates_EUR", *extra]
     return run(box, options, command=command, env={"FAKE_SCRIPT": script, "DBT_TARGET_PATH": str(target)},
                python=python)
 
@@ -341,14 +341,24 @@ def test_the_macro_paths_are_read_without_pyyaml(box, project_file):
 # ── arguments ────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("options", [["--a-step-of-a-newer-continuo"], ["--full-refresh"]],
-                         ids=["unknown option", "option without its value"])
+@pytest.mark.parametrize("options", [["--a-step-of-a-newer-continuo"], ["--full-refresh"], ["--full=analytics.fx"]],
+                         ids=["unknown option", "option without its value", "an abbreviation of an option"])
 def test_arguments_it_does_not_understand_name_the_outdated_base_image(box, options):
     code, msg, out = run(box, options)
 
     assert code == USAGE_EXIT, out
     assert msg.startswith("dbt_base_image_outdated: continuo-dbt does not understand its arguments ("), msg
     assert not ran(box)
+
+
+def test_an_option_value_that_starts_with_a_dash_is_read_as_the_value(box):
+    write(box["project"], {"-dbt/dbt_project.yml": "name: finance\nprofile: default\n"})
+
+    code, msg, out = full_refresh(box, "cd ./-dbt && " + fake_dbt_loading("CREATE"), extra=["--project-dir=-dbt"],
+                                  project_dir="-dbt")
+
+    assert code == 0, out + msg
+    assert (copy_of(box) / "-dbt" / "macros" / "continuo_full_refresh.sql").is_file()
 
 
 def test_no_command_after_the_separator_is_a_usage_error(box):

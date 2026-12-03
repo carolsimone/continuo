@@ -276,6 +276,11 @@ func TestJobObservation_FactsReadAnOlderContinuoDbtAsAnOutdatedBaseImage(t *test
 	assert.Equal(t, pkgmodel.FailureReasonDbtBaseImageOutdated, model.Classify(f).Reason)
 	assert.Contains(t, f.Message, "continuo-dbt does not understand its arguments (unrecognized arguments: --a-new-step)")
 	assert.Contains(t, f.Message, "rebuild the image on continuo-dbt-base v0.26.0 or later")
+	msg, ok := f.OutdatedBaseImageMessage()
+	assert.True(t, ok)
+	assert.Equal(t, f.Message, msg, "the message that names the version stands over the log's")
+	_, ok = model.AttemptFacts{Reason: pkgmodel.FailureReasonExitCode, Message: "Error"}.OutdatedBaseImageMessage()
+	assert.False(t, ok)
 
 	for _, cmd := range []command.DeployTask{{TaskID: "t", NodeType: "dbt-seed", OverridesFullRefreshSetting: true}, {TaskID: "t", NodeType: "dbt-seed"}} {
 		d := model.NewDeployment(cmd, nil, *at(0))

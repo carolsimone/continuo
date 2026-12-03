@@ -19,7 +19,6 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
-	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -213,8 +212,8 @@ func emitAggregateIfComplete(
 	aggregate := "ok"
 	var details []string
 	for _, r := range results {
-		if f := r.Facts(); f.Reason == pkgmodel.FailureReasonDbtBaseImageOutdated && !slices.Contains(details, f.Message) {
-			details = append(details, f.Message)
+		if msg, ok := r.Facts().OutdatedBaseImageMessage(); ok && cfg.mode == model.ModeSeedBuild && !slices.Contains(details, msg) {
+			details = append(details, msg)
 		}
 		node := map[string]any{
 			"node_id": r.NodeID(),
@@ -245,7 +244,7 @@ func emitAggregateIfComplete(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
-	if len(details) > 0 && cfg.mode == model.ModeSeedBuild {
+	if len(details) > 0 {
 		// A team image whose dbt base image is too old failed before its
 		// container ran, so no log says why: the leg's error detail, which
 		// release-controller records on the release check, names the version

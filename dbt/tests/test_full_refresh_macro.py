@@ -119,7 +119,7 @@ def project(tmp_path):
         (root / name).write_text(body)
     env = dict(os.environ, FR_SCHEMA=schema)
     # The image points DBT_TARGET_PATH elsewhere; dbt here writes target/ in the
-    # project, where verify reads run_results.json.
+    # project.
     env.pop("DBT_TARGET_PATH", None)
     p = {"root": root, "schema": schema, "env": env, "tmp": tmp_path}
     _dbt(p, root, "seed")
@@ -138,7 +138,7 @@ def _dbt(p, cwd, *args, check=True):
 def _overridden_load(p, relation):
     """Runs continuo-dbt's full refresh of relation around the plain dbt seed, as
     the team container does. Returns (exit status, termination message, the
-    copy of the project dbt loaded)."""
+    copy of the project dbt loaded, continuo-dbt's and dbt's output)."""
     work = p["tmp"] / "work"
     if work.exists():
         shutil.rmtree(work)
@@ -146,7 +146,7 @@ def _overridden_load(p, relation):
     termination = p["tmp"] / "termination-log"
     termination.unlink(missing_ok=True)
     env = dict(p["env"], DBT_TARGET_PATH=str(copy / "target"), CONTINUO_DBT_TERMINATION_LOG=str(termination))
-    r = subprocess.run([PROGRAM, "--workdir", str(work), "--full-refresh", relation, "--",
+    r = subprocess.run([PROGRAM, "--workdir=" + str(work), "--full-refresh=" + relation, "--",
                         "dbt", "seed", "--profiles-dir", "."],
                        cwd=str(p["root"]), env=env, capture_output=True, text=True)
     msg = termination.read_text() if termination.exists() else ""
@@ -180,7 +180,7 @@ def test_a_plain_seed_of_a_false_seed_keeps_the_table(project):
 
 
 @pytest.mark.integration
-def test_the_macro_keeps_the_table_of_another_seed_and_verify_fails(project):
+def test_the_macro_keeps_the_table_of_another_seed_and_the_check_refuses(project):
     relation = f"{project['schema']}.fx_rates_eur"
     before = _oid(relation)
 

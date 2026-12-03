@@ -76,7 +76,10 @@ func (o *Observer) reportRunning(ctx context.Context, u uow.UnitOfWork, d *model
 // dbt base image is too old reports the message the observation made, which
 // names the version to rebuild on.
 func (o *Observer) errorMessage(f model.AttemptFacts) string {
-	if f.LogMessage != "" && f.Reason != pkgmodel.FailureReasonDbtBaseImageOutdated {
+	if msg, ok := f.OutdatedBaseImageMessage(); ok {
+		return o.truncate(msg)
+	}
+	if f.LogMessage != "" {
 		return f.LogMessage
 	}
 	return o.truncate(f.Message)
