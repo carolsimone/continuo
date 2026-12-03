@@ -169,7 +169,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	if err != nil {
 		return corev1.PodSpec{}, err
 	}
-	compiledSQLPrefix, err := besideManifest(p.ManifestS3URI, "compiled/")
+	compiledCodePrefix, err := besideManifest(p.ManifestS3URI, "compiled/")
 	if err != nil {
 		return corev1.PodSpec{}, err
 	}
@@ -190,7 +190,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 
 	if b.staged {
 		b.sidecar(corev1.Container{
-			Name:    "overlay",
+			Name:    compileleg.OverlayContainer,
 			Command: []string{"python", "/overlay_fetcher.py"},
 			Env: append([]corev1.EnvVar{
 				{Name: "SOURCE_OVERLAY_URI", Value: p.SourceOverlayURI},
@@ -201,7 +201,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 		})
 	}
 	b.sidecar(corev1.Container{
-		Name:         "extras-script",
+		Name:         compileleg.ExtrasScriptContainer,
 		Command:      []string{"cp", "/compile_extras.py", compileExtrasScript},
 		VolumeMounts: []corev1.VolumeMount{sharedVolumeMount()},
 	})
@@ -220,7 +220,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	uploadEnv := append([]corev1.EnvVar{
 		{Name: "COMPILE_MANIFEST_PATH", Value: compileManifest},
 		{Name: "MANIFEST_S3_URI", Value: p.ManifestS3URI},
-		{Name: "COMPILED_SQL_S3_PREFIX", Value: compiledSQLPrefix},
+		{Name: "COMPILED_CODE_S3_PREFIX", Value: compiledCodePrefix},
 		{Name: "COMPILE_EXTRAS_LOCAL_PATH", Value: compileExtrasOut},
 		{Name: "COMPILE_EXTRAS_S3_URI", Value: extrasURI},
 	}, s3CredEnvVars()...)

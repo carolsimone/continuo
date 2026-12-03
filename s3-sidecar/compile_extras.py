@@ -132,6 +132,9 @@ def main(argv: list[str] | None = None) -> int:
     if not os.path.isfile(project_file):
         logger.error("dbt project file %s does not exist", project_file)
         return 1
+    if not os.path.isfile(args.manifest):
+        logger.error("there is no manifest at %s: the compile command wrote it elsewhere or not at all", args.manifest)
+        return 1
     try:
         with open(args.manifest, "rb") as f:
             manifest = json.load(f)

@@ -19,9 +19,10 @@ import (
 // fails the init container and the pod never reaches dbt, and in report mode
 // the runner (continuo-python-runtime 0.17.0 and later, the chart's floor)
 // exits 0 by itself, so only a failure below its own code (a crash before it
-// starts, an out-of-memory kill) fails the container. The error wraps events.ErrPermanent when VALIDATION_IMAGE or
-// the warehouse Secret is not configured, or the relation does not split on
-// its first dot into a schema and a table.
+// starts, an out-of-memory kill) fails the container. The error wraps
+// events.ErrPermanent when VALIDATION_IMAGE or the warehouse Secret is not
+// configured, or the relation does not split on its first dot into a schema
+// and a table.
 func dependentsCheckInitContainer(p seedreload.DependentsCheck, nodeID string) (corev1.Container, error) {
 	image := os.Getenv("VALIDATION_IMAGE")
 	if image == "" {

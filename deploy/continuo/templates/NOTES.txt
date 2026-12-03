@@ -41,10 +41,10 @@ UPGRADE NOTES
   and one below v0.17.0 exits 2 in a report-mode dependents check it cannot
   run, which fails the seed's load. Re-pin it to v0.17.0 or later, or drop the
   override to track the chart's default (an upgrade with --reuse-values keeps
-  the earlier chart's default: use --reset-then-reuse-values). A components entry that sets VALIDATION_IMAGE to anything but
-  __VALIDATION_IMAGE__ fails the render too: set it back to
-  __VALIDATION_IMAGE__ and pin the image with validation.engine and
-  validation.imageTag.
+  the earlier chart's default: use --reset-then-reuse-values). A components
+  entry that sets VALIDATION_IMAGE to anything but __VALIDATION_IMAGE__ fails
+  the render too: set it back to __VALIDATION_IMAGE__ and pin the image with
+  validation.engine and validation.imageTag.
 
   A values file that overrides the whole components list gets neither
   release-controller's grpcPort and RELEASE_CONTROLLER_GRPC_PORT nor

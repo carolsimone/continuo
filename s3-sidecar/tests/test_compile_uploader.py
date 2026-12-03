@@ -190,7 +190,7 @@ def _with_compiled_sql(tmp_path, monkeypatch, manifest_doc):
     manifest.write_text(json.dumps(manifest_doc))
     monkeypatch.setenv("COMPILE_MANIFEST_PATH", str(manifest))
     monkeypatch.setenv("MANIFEST_S3_URI", "s3://continuo/svc/rel-1/manifest.json")
-    monkeypatch.setenv("COMPILED_SQL_S3_PREFIX", "s3://continuo/svc/rel-1/compiled/")
+    monkeypatch.setenv("COMPILED_CODE_S3_PREFIX", "s3://continuo/svc/rel-1/compiled/")
     fake = mock.MagicMock()
     monkeypatch.setattr(s3_common.boto3, "client", lambda *a, **k: fake)
     return fake
@@ -231,7 +231,7 @@ def test_main_stores_compiled_code_as_utf8(tmp_path, monkeypatch):
 
 def test_main_stores_no_compiled_code_without_a_prefix(tmp_path, monkeypatch):
     fake = _with_compiled_sql(tmp_path, monkeypatch, MANIFEST_WITH_CODE)
-    monkeypatch.delenv("COMPILED_SQL_S3_PREFIX")
+    monkeypatch.delenv("COMPILED_CODE_S3_PREFIX")
 
     compile_uploader.main()
 
@@ -254,7 +254,7 @@ def test_main_refuses_a_manifest_it_cannot_read_as_json(tmp_path, monkeypatch):
     manifest.write_text("{not json")
     monkeypatch.setenv("COMPILE_MANIFEST_PATH", str(manifest))
     monkeypatch.setenv("MANIFEST_S3_URI", "s3://continuo/svc/rel-1/manifest.json")
-    monkeypatch.setenv("COMPILED_SQL_S3_PREFIX", "s3://continuo/svc/rel-1/compiled/")
+    monkeypatch.setenv("COMPILED_CODE_S3_PREFIX", "s3://continuo/svc/rel-1/compiled/")
     monkeypatch.setattr(s3_common.boto3, "client", lambda *a, **k: mock.MagicMock())
 
     with pytest.raises(SystemExit) as e:

@@ -179,7 +179,7 @@ func TestBuildCompilePodSpec_TheUploadReadsTheScratchFolder(t *testing.T) {
 	assert.Equal(t, []string{"python", "/compile_uploader.py"}, upload.Command)
 	assert.Equal(t, "/dbt-target/compile/manifest.json", envOf(upload, "COMPILE_MANIFEST_PATH"))
 	assert.Equal(t, "s3://continuo/core/rel-1/manifest.json", envOf(upload, "MANIFEST_S3_URI"))
-	assert.Equal(t, "s3://continuo/core/rel-1/compiled/", envOf(upload, "COMPILED_SQL_S3_PREFIX"))
+	assert.Equal(t, "s3://continuo/core/rel-1/compiled/", envOf(upload, "COMPILED_CODE_S3_PREFIX"))
 	assert.Equal(t, "/shared/compile-extras.json", envOf(upload, "COMPILE_EXTRAS_LOCAL_PATH"))
 	assert.Equal(t, "s3://continuo/core/rel-1/compile-extras.json", envOf(upload, "COMPILE_EXTRAS_S3_URI"))
 	for _, e := range upload.Env {

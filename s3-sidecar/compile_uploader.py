@@ -9,7 +9,7 @@ release-controller reports as artifact_upload_failed.
 
   COMPILE_MANIFEST_PATH, MANIFEST_S3_URI
       the manifest.json dbt wrote, stored at <project>/<release_id>/manifest.json.
-  COMPILED_SQL_S3_PREFIX
+  COMPILED_CODE_S3_PREFIX
       when set, the folder (an s3:// URI ending in /) where each node's compiled
       code is stored as an object of its own, named for the node's unique_id:
       <unique_id>.sql, or <unique_id>.py for a Python model. The text is the
@@ -39,6 +39,7 @@ import logging
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from typing import NamedTuple
 
 import s3_common
 
@@ -64,11 +65,18 @@ def _read(path: str) -> bytes:
         sys.exit(3)
 
 
-def _put(s3, bucket: str, key: str, body: bytes, source: str) -> None:
+def _try_put(s3, bucket: str, key: str, body: bytes, source: str) -> str | None:
+    """Stores body at s3://bucket/key and returns None, or what failed."""
     try:
         s3.put_object(Bucket=bucket, Key=key, Body=body)
     except Exception as exc:  # noqa: BLE001 - any boto3 failure is terminal here
-        logger.error("S3 upload of %s to s3://%s/%s failed: %s", source, bucket, key, exc)
+        return f"S3 upload of {source} to s3://{bucket}/{key} failed: {exc}"
+    return None
+
+
+def _put(s3, bucket: str, key: str, body: bytes, source: str) -> None:
+    if failure := _try_put(s3, bucket, key, body, source):
+        logger.error("%s", failure)
         sys.exit(4)
     logger.info("uploaded %s -> s3://%s/%s", source, bucket, key)
 
@@ -84,16 +92,23 @@ def _upload_optional(s3, local_env: str, uri_env: str) -> None:
     _put(s3, bucket, key, _read(local), local)
 
 
+class CompiledObject(NamedTuple):
+    """The object that holds one node's compiled code."""
+    key: str
+    body: bytes
+    unique_id: str
+
+
 def _usable_unique_id(unique_id: str) -> bool:
-    """Whether unique_id can name an object in the compiled SQL folder: not
+    """Whether unique_id can name an object in the compiled code folder: not
     empty, no "/" and no control character."""
     return bool(unique_id) and "/" not in unique_id and all(ord(c) >= 32 for c in unique_id)
 
 
-def compiled_objects(manifest_body: bytes, key_prefix: str) -> list[tuple[str, bytes, str]]:
-    """The (key, body, unique_id) of each node of the manifest that holds
-    compiled code, its key under key_prefix. Exits 5 when the manifest is not a
-    JSON object of nodes or a unique_id cannot name an object."""
+def compiled_objects(manifest_body: bytes, key_prefix: str) -> list[CompiledObject]:
+    """The object of each node of the manifest that holds compiled code, its
+    key under key_prefix. Exits 5 when the manifest is not a JSON object of
+    nodes or a unique_id cannot name an object."""
     try:
         nodes = json.loads(manifest_body).get("nodes") or {}
         if not isinstance(nodes, dict):
@@ -110,19 +125,14 @@ def compiled_objects(manifest_body: bytes, key_prefix: str) -> list[tuple[str, b
             logger.error("the manifest names a node %r whose unique_id cannot name an object", unique_id)
             sys.exit(5)
         extension = ".py" if node.get("language") == "python" else ".sql"
-        objects.append((key_prefix + unique_id + extension, code.encode("utf-8"), unique_id))
+        objects.append(CompiledObject(key_prefix + unique_id + extension, code.encode("utf-8"), unique_id))
     return objects
 
 
-def _upload_compiled(s3, bucket: str, key_prefix: str, objects: list[tuple[str, bytes, str]]) -> None:
-    """Store every compiled object, UPLOADERS at a time; the first failure exits 4."""
-    def put(obj):
-        key, body, unique_id = obj
-        try:
-            s3.put_object(Bucket=bucket, Key=key, Body=body)
-        except Exception as exc:  # noqa: BLE001 - any boto3 failure is terminal here
-            return f"S3 upload of the compiled code of {unique_id} to s3://{bucket}/{key} failed: {exc}"
-        return None
+def _upload_compiled(s3, bucket: str, key_prefix: str, objects: list[CompiledObject]) -> None:
+    """Store every compiled object, UPLOADERS at a time; any failure exits 4."""
+    def put(obj: CompiledObject) -> str | None:
+        return _try_put(s3, bucket, obj.key, obj.body, "the compiled code of " + obj.unique_id)
 
     with ThreadPoolExecutor(max_workers=UPLOADERS) as pool:
         failures = [f for f in pool.map(put, objects) if f]
@@ -139,10 +149,10 @@ def main() -> None:
 
     compiled = []
     compiled_bucket = key_prefix = ""
-    if prefix := os.environ.get("COMPILED_SQL_S3_PREFIX", ""):
-        compiled_bucket, key_prefix = _parse_uri(prefix, "COMPILED_SQL_S3_PREFIX")
+    if prefix := os.environ.get("COMPILED_CODE_S3_PREFIX", ""):
+        compiled_bucket, key_prefix = _parse_uri(prefix, "COMPILED_CODE_S3_PREFIX")
         if not key_prefix.endswith("/"):
-            logger.error("invalid COMPILED_SQL_S3_PREFIX: %r does not end in /", prefix)
+            logger.error("invalid COMPILED_CODE_S3_PREFIX: %r does not end in /", prefix)
             sys.exit(2)
         compiled = compiled_objects(body, key_prefix)
 

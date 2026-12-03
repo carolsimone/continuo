@@ -547,7 +547,7 @@ def test_compile_uploader_lands_manifest_at_canonical_key(s3, tmp_path):
 def test_the_compile_jobs_upload_stores_each_nodes_compiled_code(s3, tmp_path, request):
     """The compile Job's steps as its containers run them: `dbt compile` as a
     plain command with its target path in DBT_TARGET_PATH, then the DEPLOYED
-    /compile_uploader.py with COMPILED_SQL_S3_PREFIX. Every model of the
+    /compile_uploader.py with COMPILED_CODE_S3_PREFIX. Every model of the
     project is stored under compiled/ as <unique_id>.sql, and each object holds
     exactly the file dbt wrote for the node under the target's compiled/
     folder."""
@@ -566,7 +566,7 @@ def test_the_compile_jobs_upload_stores_each_nodes_compiled_code(s3, tmp_path, r
         **os.environ,
         "COMPILE_MANIFEST_PATH": str(target / "manifest.json"),
         "MANIFEST_S3_URI": f"s3://{S3_BUCKET}/service-1/{release_id}/manifest.json",
-        "COMPILED_SQL_S3_PREFIX": f"s3://{S3_BUCKET}/{prefix}",
+        "COMPILED_CODE_S3_PREFIX": f"s3://{S3_BUCKET}/{prefix}",
         "S3_ENDPOINT_URL": S3_ENDPOINT,
         "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID", "minioadmin"),
         "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY", "minioadmin"),

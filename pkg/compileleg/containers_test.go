@@ -12,7 +12,7 @@ func TestIsParseContainer_TellsTheParseExportLegFromTheRestOfTheJob(t *testing.T
 			}
 		}
 	}
-	for _, name := range []string{CompileContainer, ExtrasContainer, UploadContainer, "overlay", "extras-script", ""} {
+	for _, name := range []string{OverlayContainer, ExtrasScriptContainer, CompileContainer, ExtrasContainer, UploadContainer, ""} {
 		if IsParseContainer(name) {
 			t.Errorf("%q is not a container of the parse-export leg", name)
 		}

@@ -18,6 +18,12 @@ const (
 )
 
 const (
+	// OverlayContainer fetches a fix's overlay, only in the compile Job of a
+	// fix's release check.
+	OverlayContainer = "overlay"
+	// ExtrasScriptContainer copies the compile extras script out of
+	// continuo's s3-sidecar image.
+	ExtrasScriptContainer = "extras-script"
 	// CompileContainer runs the project's compile command.
 	CompileContainer = "compile"
 	// ExtrasContainer writes the compile extras: what the manifest does not

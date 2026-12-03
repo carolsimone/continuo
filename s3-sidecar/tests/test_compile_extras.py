@@ -187,3 +187,16 @@ def test_main_reads_a_relative_project_dir_from_the_working_directory(tmp_path, 
                               "--project", "core", "--release-id", "rel-1", "--out", str(out)])
     assert rc == 0
     assert "seed.core.seed_users" in json.loads(out.read_text())["seeds"]
+
+
+# A compile command that wrote its manifest elsewhere (a target path of its
+# own, given directly or through a wrapper) leaves none where the script reads
+# it: the script says so, naming the path, rather than a bare FileNotFoundError.
+def test_main_names_a_manifest_the_compile_did_not_write(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(compile_extras, "_version", lambda dist: "1.0")
+    _manifest(tmp_path)
+    missing = tmp_path / "dbt-target" / "compile" / "manifest.json"
+    rc = compile_extras.main(["--manifest", str(missing), "--project-dir", str(tmp_path),
+                              "--project", "core", "--release-id", "rel-1", "--out", str(tmp_path / "x.json")])
+    assert rc == 1
+    assert f"there is no manifest at {missing}: the compile command wrote it elsewhere or not at all" in caplog.text

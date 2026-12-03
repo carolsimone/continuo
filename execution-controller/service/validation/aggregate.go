@@ -240,7 +240,10 @@ func emitAggregateIfComplete(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
-	if detail := outdatedBaseImageDetail(results); detail != "" && (cfg.mode == model.ModeSeedBuild || cfg.mode == model.ModeCompile) {
+	// Only an attempt whose team containers run continuo-dbt keeps the
+	// outdated base image reason (Deployment.Observe), so only a seed-build or
+	// a compile leg of a fix's release check gets a detail.
+	if detail := outdatedBaseImageDetail(results); detail != "" {
 		result["error_detail"] = detail
 	}
 	body, err := json.Marshal(result)
