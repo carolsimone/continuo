@@ -318,7 +318,8 @@ jobs:
 
       - name: Test s3-sidecar
         # Unit-test the continuo-owned sidecar scripts (compile_uploader,
-        # compile_extras, parse_cache_fetcher, s3_common) against boto3 and PyYAML in
+        # compile_extras, parse_cache_fetcher, parse_rehearsal_check,
+        # overlay_fetcher, s3_common) against boto3 and PyYAML in
         # the uv image. No committed uv.lock, so use ephemeral --with deps rather than
         # uv sync --frozen.
         run: |
@@ -454,8 +455,11 @@ jobs:
       - name: Isolate Docker client state
         uses: ./.github/actions/isolate-docker-state
 
+      - name: Build continuo-dbt
+        run: DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt .
+
       - name: Test the seed load macro against Trino
-        run: docker compose --profile trino-seed-load run --rm seed-load-tests
+        run: docker compose --profile trino-seed-load run --rm --build seed-load-tests
 
       - name: Trino logs
         if: failure()

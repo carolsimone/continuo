@@ -280,6 +280,10 @@ type k8sJob struct {
 		ActiveDeadlineSeconds *int64 `json:"activeDeadlineSeconds"`
 		Template              struct {
 			Spec struct {
+				InitContainers []struct {
+					Name    string   `json:"name"`
+					Command []string `json:"command"`
+				} `json:"initContainers"`
 				Containers []struct {
 					Command []string `json:"command"`
 					Env     []struct {

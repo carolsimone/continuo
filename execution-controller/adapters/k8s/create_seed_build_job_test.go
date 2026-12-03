@@ -90,8 +90,9 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	require.NoError(t, c.CreateSeedBuildJob(context.Background(), p))
 	spec := fetchJob(t, c, p.Namespace, p.JobName).Spec.Template.Spec
 
-	require.Len(t, spec.InitContainers, 1)
-	overlay := spec.InitContainers[0]
+	require.Equal(t, []string{"continuo-dbt-setup", "overlay"}, containerNames(spec.InitContainers),
+		"the setup step copies continuo-dbt from continuo's image, then the overlay is fetched")
+	overlay := spec.InitContainers[1]
 	assert.Equal(t, "overlay", overlay.Name)
 	assert.Equal(t, "carolsimone/s3-sidecar:latest", overlay.Image)
 	assert.Equal(t, []string{"python", "/overlay_fetcher.py"}, overlay.Command)
@@ -107,7 +108,7 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 
 	require.Len(t, spec.Containers, 1)
 	team := spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
+	assert.Equal(t, []string{"/continuo-bin/continuo-dbt", "--workdir=/work", "--overlay=/shared/overlay",
 		"--delete-list=/shared/overlay-delete-paths", "--", "dbt", "seed", "--select", "fx"}, team.Command,
 		"one plain command: continuo-dbt runs the seed command against a copy that holds the overlay, never against the image's own project dir")
 
@@ -136,22 +137,6 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	}
 }
 
-// expectedStagePrefix is the shell prologue every team-image command of the
-// compile Job carries when the Job runs under a source overlay. It stages the image's project
-// directory (the shell's starting directory) into the workdir emptyDir at the
-// same absolute path under /work, lays the proposed files over the copy,
-// removes from the copy each path /shared/overlay-delete-paths lists (when the
-// overlay initContainer wrote it), and moves the shell there — so the proposed
-// fix is never written into the image's own project directory, whoever owns
-// it.
-const expectedStagePrefix = `mkdir -p "/work${PWD%/*}" && cp -R "$PWD" "/work${PWD%/*}/" && ` +
-	`cp -R /shared/overlay/. "/work$PWD/" && ` +
-	`if [ -f /shared/overlay-delete-paths ]; then while IFS= read -r p || [ -n "$p" ]; do ` +
-	`[ -z "$p" ] || rm -f -- "/work$PWD/$p" ` +
-	`|| { echo "continuo overlay: cannot remove $p from the staged project" >&2; exit 1; }; ` +
-	`done < /shared/overlay-delete-paths; fi && ` +
-	`cd "/work$PWD" && `
-
 // TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist verifies that when both
 // the overlay and the parse-cache hydration apply, the overlay fetcher runs
 // first and both volumes/mounts survive — neither leg overwrites the other's
@@ -167,20 +152,20 @@ func TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist(t *testing.T) {
 	for i, ic := range spec.InitContainers {
 		names[i] = ic.Name
 	}
-	require.Equal(t, []string{"overlay", "hydrate-parse-cache"}, names,
+	require.Equal(t, []string{"continuo-dbt-setup", "overlay", "hydrate-parse-cache"}, names,
 		"the overlay must be laid down before the parse cache is hydrated")
 
 	volNames := make([]string, len(spec.Volumes))
 	for i, v := range spec.Volumes {
 		volNames[i] = v.Name
 	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache"}, volNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "continuo-bin"}, volNames)
 
 	mountNames := make([]string, len(spec.Containers[0].VolumeMounts))
 	for i, m := range spec.Containers[0].VolumeMounts {
 		mountNames[i] = m.Name
 	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache"}, mountNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "continuo-bin"}, mountNames)
 	assert.Equal(t, overlayCommand("/work", []string{"dbt", "seed", "--select", "fx"}), spec.Containers[0].Command)
 }
 
@@ -242,15 +227,18 @@ func TestBuildSeedBuildPodSpec_RunsAReportDependentsCheckAgainstProduction(t *te
 	assert.Contains(t, spec.Containers[0].Env, corev1.EnvVar{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_rel_1"})
 }
 
-// The seed-build leg never fails on its dependents check, whatever the request says.
-func TestBuildSeedBuildPodSpec_AReportDependentsCheckCannotFailThePod(t *testing.T) {
+// The seed-build leg runs its dependents check in report mode, whatever the
+// request says, and the runner exits 0 there by itself, so the container runs
+// it as its one plain command.
+func TestBuildSeedBuildPodSpec_RunsTheDependentsCheckInReportModeAsAPlainCommand(t *testing.T) {
 	setDependentsCheckEnv(t)
 	p := seedBuildParams()
 	p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound, Relation: "analytics.seed_fx_rates_eur"}
 	spec, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	pre := spec.InitContainers[len(spec.InitContainers)-1]
-	assert.Equal(t, []string{"sh", "-c", "continuo-runtime validation-op; exit 0"}, pre.Command)
+	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, pre.Command)
+	assert.Empty(t, pre.Args)
 	assert.Contains(t, pre.Env, corev1.EnvVar{Name: "DEPENDENTS_CHECK_MODE", Value: "report"})
 	assert.Equal(t, seedreload.CheckMode, p.DependentsCheck.Mode, "the request's own dependents check is left as it was")
 }
@@ -267,7 +255,7 @@ func TestBuildSeedBuildPodSpec_TheDependentsCheckRunsAfterEveryOtherInitContaine
 	for i, ic := range spec.InitContainers {
 		names[i] = ic.Name
 	}
-	assert.Equal(t, []string{"overlay", "hydrate-parse-cache", model.DependentsCheckContainer}, names)
+	assert.Equal(t, []string{"continuo-dbt-setup", "overlay", "hydrate-parse-cache", model.DependentsCheckContainer}, names)
 
 	spec, err = buildSeedBuildPodSpec(seedOverlayParams(), []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)

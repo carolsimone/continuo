@@ -7,8 +7,8 @@ execution-controller runs, in the team container of every seed task on Trino,
 load macro (and, for an operator's full refresh of a +full_refresh: false
 seed, the full refresh macro) to the copy, runs the seed command there and
 checks dbt's run results. These tests run the same command with the
-continuo-dbt the file CONTINUO_DBT names (dbt/base/continuo-dbt, mounted
-read-only) and dbt-trino's own `dbt seed`.
+continuo-dbt the file CONTINUO_DBT names (the tests' image copies it from
+continuo's continuo-dbt image) and dbt-trino's own `dbt seed`.
 
 Each test loads the fixture seed (relation <schema>.fx_rates_eur, an alias of
 the seed fx_rates) into an Iceberg schema of its own, builds a dbt view on it,
@@ -18,9 +18,10 @@ a load shows the load kept the table; Trino's query history shows that no
 statement dropped it.
 
 Run from the repository root, with the trino-seed-load profile of its
-docker-compose.yml:
+docker-compose.yml, once continuo-dbt:latest is built:
 
-  docker compose --profile trino-seed-load run --rm seed-load-tests
+  docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt .
+  docker compose --profile trino-seed-load run --rm --build seed-load-tests
 """
 import os
 import shutil
@@ -32,7 +33,7 @@ import uuid
 import pytest
 import trino
 
-PROGRAM = os.getenv("CONTINUO_DBT", "/continuo-dbt")
+PROGRAM = os.getenv("CONTINUO_DBT", "/usr/local/bin/continuo-dbt")
 REFUSED_EXIT = 3
 SEED = "fx_rates_eur"
 
@@ -92,7 +93,7 @@ def project(tmp_path):
     """The fixture project in tmp_path/image/project, in a schema of its own,
     its seed loaded once with the seed load macro, its dbt view built and a view
     outside dbt on the seed; the schema is dropped after."""
-    assert os.path.isfile(PROGRAM), f"{PROGRAM} is missing: mount dbt/base/continuo-dbt there"
+    assert os.path.isfile(PROGRAM), f"{PROGRAM} is missing: build the tests' image (tests/trino-seed-load/Dockerfile)"
     schema = "sl_" + uuid.uuid4().hex[:10]
     root = tmp_path / "image" / "project"
     for name, body in PROJECT.items():
@@ -138,7 +139,7 @@ def _load(p, *dbt_args, csv=None, full_refresh_relation=None, catalog=None):
     env = dict(p["env"], DBT_TARGET_PATH=str(target), CONTINUO_DBT_TERMINATION_LOG=str(termination))
     if catalog:
         env["FIXTURE_CATALOG"] = catalog
-    argv = ["python", PROGRAM, "--workdir=" + str(work), "--seed-load=trino"]
+    argv = [PROGRAM, "--workdir=" + str(work), "--seed-load=trino"]
     if full_refresh_relation:
         argv.append("--full-refresh=" + full_refresh_relation)
     argv += ["--", "dbt", "seed", *dbt_args, "--profiles-dir", "."]

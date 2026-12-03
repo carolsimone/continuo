@@ -1,6 +1,9 @@
 # Source the S3 I/O scripts and compile_extras.py from the already-built continuo-owned s3-sidecar
 # image (top-level s3-sidecar/) — single source of truth, no local copy under dbt/.
 FROM s3-sidecar:latest AS sidecar
+# continuo-dbt, continuo's own program, from the image a dbt Job's setup step
+# copies it from (execution-controller/Dockerfile.continuo-dbt).
+FROM continuo-dbt:latest AS program
 
 FROM dbt-base:latest
 
@@ -31,9 +34,13 @@ COPY tests/ ./tests/
 COPY --from=sidecar /s3_common.py /s3_common.py
 COPY --from=sidecar /compile_uploader.py /compile_uploader.py
 COPY --from=sidecar /parse_cache_fetcher.py /parse_cache_fetcher.py
+COPY --from=sidecar /parse_rehearsal_check.py /parse_rehearsal_check.py
 # compile_extras.py is not test-only: `dbt_upload load|upload` runs it with the
 # Python that runs dbt to write each project's compile-extras.json.
 COPY --from=sidecar /compile_extras.py /compile_extras.py
+# tests/test_continuo_dbt.py and tests/test_full_refresh_macro.py run the
+# continuo-dbt on PATH.
+COPY --from=program /continuo-dbt /usr/local/bin/continuo-dbt
 
 # docker-compose.yml mounts dbt/projects read-only at /app/projects, so a dbt
 # command run in a project directory (setup.sh's seed, a test's plain compile)

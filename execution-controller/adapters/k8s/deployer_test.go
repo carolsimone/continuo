@@ -213,10 +213,9 @@ func TestDeploySeedBuild_ThreadsSourceOverlayURI(t *testing.T) {
 	require.NoError(t, err)
 
 	spec := fetchJob(t, client, "default", "seedbuild-verify-fx").Spec.Template.Spec
-	require.Len(t, spec.InitContainers, 1)
-	assert.Equal(t, "overlay", spec.InitContainers[0].Name)
+	require.Equal(t, []string{"continuo-dbt-setup", "overlay"}, containerNames(spec.InitContainers))
 	assert.Equal(t, "s3://continuo/core/verify-rel-1-core-a1/source-overlay.tar.gz",
-		envOf(spec.InitContainers[0], "SOURCE_OVERLAY_URI"))
+		envOf(spec.InitContainers[1], "SOURCE_OVERLAY_URI"))
 }
 
 // TestJobParamsFromSpec_CarriesSecretRef verifies the run path threads the

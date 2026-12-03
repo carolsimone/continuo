@@ -13,8 +13,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -240,9 +238,6 @@ func emitAggregateIfComplete(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
-	if detail := outdatedBaseImageDetail(results); detail != "" && cfg.mode == model.ModeSeedBuild {
-		result["error_detail"] = detail
-	}
 	body, err := json.Marshal(result)
 	if err != nil {
 		return fmt.Errorf("marshal aggregate payload: %w", err)
@@ -262,57 +257,6 @@ func emitAggregateIfComplete(
 	})
 }
 
-// outdatedBaseImageDetail is a seed-build leg's error detail when a seed's
-// team image has a dbt base image too old for continuo-dbt: no log of such a
-// seed names the version to rebuild on, so the detail, which release-controller
-// records on the release check in place of its own summary, gives each such
-// message once, after the seeds it concerns, then names the seeds that failed
-// another way. It is empty when no seed failed so. Seeds are named in sorted
-// order, whatever order results come in, at most maxNamedSeeds at a time.
-func outdatedBaseImageDetail(results []*model.Deployment) string {
-	seedsByMessage := map[string][]string{}
-	var others []string
-	for _, r := range results {
-		switch msg, ok := r.Facts().OutdatedBaseImageMessage(); {
-		case ok:
-			seedsByMessage[msg] = append(seedsByMessage[msg], r.NodeID())
-		case r.Outcome() != "ok":
-			others = append(others, r.NodeID())
-		}
-	}
-	if len(seedsByMessage) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(seedsByMessage)+1)
-	for msg, seeds := range seedsByMessage {
-		parts = append(parts, nameSeeds(seeds)+": "+msg)
-	}
-	slices.Sort(parts)
-	switch len(others) {
-	case 0:
-	case 1:
-		parts = append(parts, nameSeeds(others)+": failed another way, see its log")
-	default:
-		parts = append(parts, nameSeeds(others)+": failed another way, see their logs")
-	}
-	return strings.Join(parts, "; ")
-}
-
-// maxNamedSeeds is how many seeds an error detail names before it counts the
-// rest, as release-controller's own summary of a failed seed build does.
-const maxNamedSeeds = 5
-
-// nameSeeds names seeds in sorted order, the first maxNamedSeeds of them and
-// then how many more there are ("a, b, c, d, e and 2 more").
-func nameSeeds(seeds []string) string {
-	slices.Sort(seeds)
-	named := strings.Join(seeds[:min(maxNamedSeeds, len(seeds))], ", ")
-	if rest := len(seeds) - maxNamedSeeds; rest > 0 {
-		named += fmt.Sprintf(" and %d more", rest)
-	}
-	return named
-}
-
 // aggregatePayload builds the leg-specific completion payload. The validation
 // leg shares its stream with the per-node projection (both publish to
 // validation.result:v1), so its payload carries "kind":"complete" to
@@ -321,10 +265,9 @@ func nameSeeds(seeds []string) string {
 // content is projected into release-controller's read model incrementally by
 // the "kind":"node" rows, so the terminal event does not re-carry it. The
 // seed-build leg uses release-controller's HandleSeedBuildResult contract
-// ({release_id, status, per_node, candidate_schema}, plus error_detail when a
-// team image's dbt base image is too old; it reads release_id, status,
-// per_node and error_detail) on its own dedicated stream, so it carries no
-// "kind" field. The compile leg shares the seed-build shape:
+// ({release_id, status, per_node, candidate_schema}; it reads release_id,
+// status, per_node and an optional error_detail, which this payload leaves
+// out) on its own dedicated stream, so it carries no "kind" field. The compile leg shares the seed-build shape:
 // release-controller's HandleCompileResultInput reads release_id + status under
 // the "status" key, so compile MUST emit "status" (not "aggregate_status") —
 // otherwise the consumer decodes Status as "" and treats every compile (even a

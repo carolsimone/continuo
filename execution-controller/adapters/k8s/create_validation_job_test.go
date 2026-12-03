@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"testing"
@@ -23,11 +24,20 @@ import (
 // package: validation pods now require both (the engine image is the SRE's choice, the
 // warehouse Secret is operator-owned), so success-path tests need not set them
 // individually. Tests exercising the missing-image / missing-secret paths override
-// them with t.Setenv.
+// them with t.Setenv. It also makes programDir, the folder builtProgram builds
+// continuo-dbt into, and removes it once the tests end.
 func TestMain(m *testing.M) {
 	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0")
 	os.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse-validation")
-	os.Exit(m.Run())
+	dir, err := os.MkdirTemp("", "continuo-dbt-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	programDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 func newValidationTestClient(objects ...*batchv1.Job) *K8sClient {

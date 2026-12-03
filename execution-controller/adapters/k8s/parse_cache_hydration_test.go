@@ -242,22 +242,21 @@ func TestWarehouseSecretEnvFromDriftGuard(t *testing.T) {
 
 	p := validationParams()
 	p.ManifestS3URI = "s3://bucket/svc/rel/manifest.json"
-	compileSpec, err := buildCompilePodSpec(p, []string{"dbt", "compile"}, "target/manifest.json",
-		[]string{"dbt", "parse"}, "target/partial_parse.msgpack")
+	compileSpec, err := buildCompilePodSpec(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.NoError(t, err)
-	require.Len(t, compileSpec.InitContainers, 4, "expected extras-script + compile + parse-prod + parse-candidate")
 
 	containers := map[string]corev1.Container{
 		"run team container":  runSpec.Containers[0],
 		"seed team container": seedSpec.Containers[0],
 	}
-	for _, c := range compileSpec.InitContainers {
-		if c.Name == "extras-script" {
-			continue // copies a script out of the s3-sidecar image, runs no dbt and gets no warehouse Secret
-		}
-		containers["compile initContainer "+c.Name] = c
+	for _, name := range []string{"compile", "parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"} {
+		containers["compile initContainer "+name] = containerNamed(t, compileSpec, name)
 	}
-	require.Len(t, containers, 5)
+	// The compile extras, the parse checks and the upload run no dbt and get no
+	// warehouse Secret.
+	for _, name := range []string{"extras-script", "compile-extras", "parse-prod-check", "parse-candidate-check", "upload"} {
+		assert.Empty(t, containerNamed(t, compileSpec, name).EnvFrom, name)
+	}
 	for label, ctr := range containers {
 		assert.Equal(t, want, ctr.EnvFrom, "%s: warehouse-Secret envFrom drift", label)
 		for _, e := range ctr.Env {

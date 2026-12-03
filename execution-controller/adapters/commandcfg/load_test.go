@@ -291,6 +291,53 @@ func TestLoad_ValidationErrors(t *testing.T) {
 			wantErr: "default.compile.manifest_path: placeholders are not allowed",
 		},
 		{
+			name:    "compile names its own target path",
+			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\", \"--target-path\", \"out\"]\n    manifest_path: \"/project/out/manifest.json\"",
+			wantErr: "default.compile.command: names --target-path, which keeps dbt from writing into the compile Job's scratch folder",
+		},
+		{
+			name: "compile names its own target path in the equals form",
+			yaml: completeDefault + `projects:
+  customname:
+    run:        ["dbt", "run", "--select", "{{ node }}"]
+    seed:       ["dbt", "seed", "--select", "{{ node }}"]
+    snapshot:   ["dbt", "snapshot", "--select", "{{ node }}"]
+    test:       ["dbt", "test", "--select", "{{ node }}"]
+    build:      ["dbt", "build", "--select", "{{ node }}"]
+    seed_build: ["dbt", "seed", "--select", "{{ node }}"]
+    parse:      ["dbt", "parse"]
+    compile:
+      command:       ["dbt", "compile", "--profiles-dir", "/project", "--target-path=out"]
+      manifest_path: "/project/out/manifest.json"
+`,
+			wantErr: "projects.customname.compile.command: names --target-path",
+		},
+		{
+			name:    "parse names its own log path",
+			yaml:    "default:\n  parse: [\"dbt\", \"parse\", \"--log-path\", \"logs\"]",
+			wantErr: "default.parse: names --log-path, which keeps dbt from writing the rehearsal's debug log where the compile Job reads it",
+		},
+		{
+			name:    "parse names its own file log level",
+			yaml:    "default:\n  parse: [\"dbt\", \"parse\", \"--log-level-file=info\"]",
+			wantErr: "default.parse: names --log-level-file, which keeps dbt from writing the rehearsal's debug log where the compile Job reads it",
+		},
+		{
+			name:    "parse names its own file log size",
+			yaml:    "default:\n  parse: [\"dbt\", \"parse\", \"--log-file-max-bytes\", \"1000\"]",
+			wantErr: "default.parse: names --log-file-max-bytes, which keeps dbt from writing the rehearsal's debug log where the compile Job reads it",
+		},
+		{
+			name:    "parse names its own parse cache path",
+			yaml:    "default:\n  parse: [\"dbt\", \"parse\", \"--partial-parse-file-path\", \"/tmp/pp.msgpack\"]",
+			wantErr: "default.parse: names --partial-parse-file-path, which keeps dbt from writing into the compile Job's scratch folder",
+		},
+		{
+			name:    "parse names its own target path",
+			yaml:    "default:\n  parse: [\"dbt\", \"parse\", \"--target-path\", \"out\"]",
+			wantErr: "default.parse: names --target-path, which keeps dbt from writing into the compile Job's scratch folder",
+		},
+		{
 			name:    "seed_build missing node placeholder",
 			yaml:    "default:\n  seed_build: [\"dbt\", \"seed\", \"--schema\", \"{{ target_schema }}\"]",
 			wantErr: "default.seed_build: missing required {{ node }} placeholder",

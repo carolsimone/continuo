@@ -58,51 +58,39 @@ Your image must therefore contain a working dbt project (or a wrapper that
 behaves like one) at the path your commands assume, with a `profiles.yml`
 that connects using the environment below.
 
-## continuo-dbt and the user your image runs as
+## The user your image runs as
 
-Your image must ship `continuo-dbt`, the program of continuo's dbt base image,
-on its `PATH`, run a `python3` (3.8 or later) the program can start with, and
-name its user by number, a number other than 0 (`USER 1000:1000`), so
-Kubernetes can check that the container is not root.
+Your image names its user by number, a number other than 0 (`USER 1000:1000`),
+so Kubernetes can check that the container is not root. That is all continuo
+asks of your image beyond your own dbt and your project: it needs nothing of
+continuo's, no program and no base image.
 
-execution-controller runs `continuo-dbt` as the one plain command of three
-containers, never through a shell:
+Some containers run `continuo-dbt`, continuo's own program, as their one plain
+command, never through a shell. It is a static program in continuo's own
+`continuo-dbt` image: an init container of that image copies it into the pod,
+at `/continuo-bin/continuo-dbt`, before your container starts, so your image
+needs neither the program nor a Python of continuo's. These containers run it:
 
 - an operator's full refresh of a seed whose `+full_refresh` is false:
-  `continuo-dbt --workdir=/work --full-refresh=<schema>.<table> -- <your seed command>`.
+  `/continuo-bin/continuo-dbt --workdir=/work --full-refresh=<schema>.<table> -- <your seed command>`.
   It copies your project into a scratch folder, adds continuo's full refresh
   macro there, runs your `seed` command in the copy and checks that dbt
   dropped and created the table;
 - every seed load on Trino:
-  `continuo-dbt --workdir=/work --seed-load=trino -- <your seed command>`
+  `/continuo-bin/continuo-dbt --workdir=/work --seed-load=trino -- <your seed command>`
   (with `--full-refresh=<schema>.<table>` too for an operator's full refresh of
   a seed whose `+full_refresh` is false). It adds continuo's seed load macro, a
   `seed` materialization for the `trino` adapter, to a copy of your project,
   runs your `seed` command there and checks that the macro loaded the seed;
-- the seed build of a fix's release check:
-  `continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your seed_build command>`.
+- the seed build and every team-image container of the compile Job of a fix's
+  release check:
+  `/continuo-bin/continuo-dbt --workdir=/work --overlay=/shared/overlay --delete-list=/shared/overlay-delete-paths -- <your command>`.
   It lays the fix's files over a copy of your project and runs your
-  `seed_build` command there.
+  `seed_build`, `compile` or `parse` command, or the compile extras script,
+  there.
 
-The simplest way to meet all three is to build on continuo's dbt base image,
-`ghcr.io/carolsimone/continuo-dbt-base:v0.26.0` or later (each continuo
-release publishes it under its own tag): it runs as user 1000 and installs the
-program at `/usr/local/bin/continuo-dbt`. An image on another base copies the
-one file and names its own numeric user:
-
-```dockerfile
-FROM python:3.12-slim
-# ... install dbt and copy your project into /project, as you do today ...
-WORKDIR /project
-COPY --from=ghcr.io/carolsimone/continuo-dbt-base:v0.26.0 /usr/local/bin/continuo-dbt /usr/local/bin/continuo-dbt
-RUN useradd --uid 1000 --user-group --create-home dbt && chown -R 1000:1000 /project
-USER 1000:1000
-```
-
-An image without `continuo-dbt`, or with one older than your continuo needs,
-fails those tasks as `dbt_base_image_outdated`, never retried, with a
-message naming the base image version to rebuild on. Every other task runs
-your commands as they are and does not need the program.
+It starts your command in that copy as your container's own process, so the
+command runs as your image would run it: your `dbt`, your Python, your user.
 
 ## Environment your container receives
 
@@ -132,29 +120,48 @@ Release legs (seed-build) receive `PROJECT_NAME`, `SCHEMA`, `TABLE_NAME`,
 `RELEASE_ID`, `NODE_ID`, and `DBT_TARGET_SCHEMA` (the candidate schema for
 the release check).
 
-Your image never receives S3 credentials. Compile-time manifest upload is
-performed by a continuo-owned sidecar container in the same Job (it reads
-the `manifest.json` your compile command produces and uploads it to
-`s3://<bucket>/<project>/<release-id>/manifest.json`); your only obligation
-is that the `compile` command writes the manifest to the path declared as
-`compile.manifest_path` in `dbt-commands.yaml`.
+Your image never receives S3 credentials. The compile Job runs your `compile`
+and `parse` commands as they are, as plain commands, with dbt's target path
+set to a scratch folder of the pod (`DBT_TARGET_PATH=/dbt-target/compile`, and
+`/dbt-target/parse-prod` or `/dbt-target/parse-candidate` for the parse cache).
+A continuo-owned sidecar container in the same Job reads what dbt wrote there
+and uploads it: the manifest to
+`s3://<bucket>/<project>/<release-id>/manifest.json`, and each node's compiled
+code beside it under `compiled/<unique_id>.sql`. The parse command runs twice,
+the second time with dbt's whole debug log in one file (`DBT_LOG_PATH`,
+`DBT_LOG_LEVEL_FILE=debug`, `DBT_LOG_FILE_MAX_BYTES=0`), which a continuo
+container reads. So your image's dbt must be dbt-core 1.5.5 or later, which reads
+those variables, and the `compile` and `parse` commands must let dbt write where
+they say: execution-controller refuses to boot on a dbt-commands file whose
+`compile` command names `--target-path`, or whose `parse` command names
+`--target-path`, `--partial-parse-file-path`, `--log-path`, `--log-level-file`
+or `--log-file-max-bytes`. `compile.manifest_path` names your project's own
+target directory, where a run pod finds the parse cache.
 
 ## What the compile Job needs from your image
 
 After `dbt compile`, the compile Job runs continuo's `compile_extras.py` with
-your image's `python3`, and the sidecar uploads the `compile-extras.json` it
-writes beside `manifest.json`. The file carries the inputs a node's code
-fingerprint needs and the manifest lacks: raw seed bytes and headers, the
-`flags:` block and library versions. So:
+your image's `python3`, in a container of your image of its own that gets no
+warehouse login, and the sidecar uploads the `compile-extras.json` it writes
+beside `manifest.json`. The file carries the inputs a node's code fingerprint
+needs and the manifest lacks: raw seed bytes and headers, the `flags:` block
+and library versions. So:
 
 - `python3` must be on the image's `PATH`, and must be the Python that runs
   dbt, so that it imports the same dbt packages your project uses. An image
-  without `python3` fails its compile.
+  without `python3` fails its compile: the container runtime cannot start the
+  `compile-extras` container.
 - The script reads the dbt project the `compile` command reads: the
   command's own `--project-dir` when it has one (a relative one under the
   directory the command runs in), otherwise the directory the command runs in,
-  your image's `WORKDIR`. It reads `dbt_project.yml` and the seed files there,
-  wherever `compile.manifest_path` puts the manifest.
+  your image's `WORKDIR`. It reads `dbt_project.yml` and the seed files there
+  as your image ships them (with a fix's files laid over them), not as the
+  `compile` container leaves them: install dbt packages and write seed files
+  when you build the image, never in the `compile` command.
+- Every command runs with the container runtime's umask (0022), and continuo's
+  containers that read what dbt wrote (the manifest, the parse cache, the
+  rehearsal's log) run as another user. A command that sets a stricter umask
+  leaves those files unreadable to them, and the compile leg fails.
 - Every run command (`run`, `seed`, `snapshot`, `seed_build`, `test`, `build`,
   and the optional `full_refresh` and `seed_full_refresh`) must parse with the
   same `--vars`, `--target`, `--profile`, `--profiles-dir` and `--project-dir`
@@ -213,14 +220,12 @@ env var for another purpose must rename one of the two.
 
 ## Base image
 
-`dbt/base` in this repo, published with each continuo release as
-`ghcr.io/carolsimone/continuo-dbt-base:<release tag>` (`FROM python:3.12-slim`), pins
+`dbt/base` in this repo (`FROM python:3.12-slim`) is the base the in-repo e2e
+fixture images build from; continuo does not publish it. It pins
 `dbt-core==1.12.0b1`, `dbt-postgres==1.10.0`, `dbt-adapters==1.24.5` and
 `dbt-common==1.39.0` (an unpinned install now resolves to dbt Fusion, which
 dropped the Postgres adapter; dbt-adapters and dbt-common hold dbt's built-in
 macros, which a node's code fingerprint leaves out, so an unpinned upgrade of
 either would change what runs with no change to any hash), bakes the
-macro above into `/project/macros/`, installs `continuo-dbt` at
-`/usr/local/bin/continuo-dbt`, runs as user 1000, and is what the in-repo e2e
-fixture images build from. Real team images may build from it or replicate its
-contract on any base, copying `continuo-dbt` from it as shown above.
+macro above into `/project/macros/` and runs as user 1000. A team image meets
+this contract on any base of its own.

@@ -32,15 +32,20 @@ UPGRADE NOTES
   The default validation image is now v0.17.0.
   An overridden dbt-commands file whose run commands parse with other --vars,
   --target, --profile, --profiles-dir or --project-dir values than its compile
-  command stops execution-controller from starting.
+  command stops execution-controller from starting, and so does one whose
+  compile or parse command names --target-path, or whose parse command names
+  --partial-parse-file-path, --log-path, --log-level-file or
+  --log-file-max-bytes: the compile Job sets those itself.
 
-  A validation.imageTag below v0.15.0 fails the render: that runner knows
-  neither the dependents check's op dependents_check nor build_from_prod.
-  Re-pin it to v0.15.0 or later, or drop the override to track the chart's
-  default. A components entry that sets VALIDATION_IMAGE to anything but
-  __VALIDATION_IMAGE__ fails the render too: set it back to
-  __VALIDATION_IMAGE__ and pin the image with validation.engine and
-  validation.imageTag.
+  A validation.imageTag below v0.17.0 fails the render: a runner below v0.15.0
+  knows neither the dependents check's op dependents_check nor build_from_prod,
+  and one below v0.17.0 exits 2 in a report-mode dependents check it cannot
+  run, which fails the seed's load. Re-pin it to v0.17.0 or later, or drop the
+  override to track the chart's default (an upgrade with --reuse-values keeps
+  the earlier chart's default: use --reset-then-reuse-values). A components
+  entry that sets VALIDATION_IMAGE to anything but __VALIDATION_IMAGE__ fails
+  the render too: set it back to __VALIDATION_IMAGE__ and pin the image with
+  validation.engine and validation.imageTag.
 
   A values file that overrides the whole components list gets neither
   release-controller's grpcPort and RELEASE_CONTROLLER_GRPC_PORT nor
@@ -138,17 +143,6 @@ type file with rounds, naming the file and line, and remediation-check files
 refuses both.
 {{- end }}
 
-{{- if .Release.IsUpgrade }}
-
-BREAKING: a team's dbt image ships continuo-dbt. An operator's full refresh of
-a seed whose +full_refresh is false, and the seed build of a fix's release
-check, run continuo-dbt, the program of continuo's dbt base image, as their one
-command. Rebuild each dbt project image on
-ghcr.io/carolsimone/continuo-dbt-base:v0.26.0 or later (or copy
-/usr/local/bin/continuo-dbt from it), with a numeric user such as
-USER 1000:1000, and release the project again. Until then those two tasks fail
-dbt_base_image_outdated. See deploy/dbt-image-contract.md.
-{{- end }}
 
 {{- if .Release.IsUpgrade }}
 
@@ -162,17 +156,6 @@ Before the upgrade, drop those five databases. Keep your warehouse. continuo_age
 Empty catalog's graph too, before the upgrade: catalog uses the default database of its Neo4j. With the bundled Neo4j, delete every node in batches (MATCH (n) CALL { WITH n DETACH DELETE n } IN TRANSACTIONS OF 10000 ROWS), or give Neo4j a new volume. With externalNeo4j, run that delete only when the database holds nothing but this install's catalog graph; otherwise point externalNeo4j.uri at a new, empty Neo4j and leave the old one alone. catalog reads no node an earlier version wrote, and its backups refuse a graph that holds one. A graph left behind keeps the old promotion sequence, so catalog ignores every bootstrap promotion until the count passes it.
 Empty continuo's own objects in the bucket too: delete every object under tenants/ (topologies and contract bundles, each tenant's contracts/live/ folder and its _index.json, catalog backups). Your CI's uploads under <project>/ stay. A live folder left behind keeps the old promotion sequence, and catalog serves its old contracts until a promotion passes it.
 After the upgrade, release every project again as a bootstrap release. Release each Python project with kind "python" (docs/contracts.md): the kind a Python project was released with before is refused as an unknown kind.
-{{- end }}
-
-{{- if eq (include "continuo.validation.refusesProductionSchemas" .) "false" }}
-
-The validation image is {{ include "continuo.validation.image" . }},
-older than continuo-python-runtime v0.17.0, so it
-does not refuse a production schema: a schema or validation Job given any
-schema name creates, drops and builds in it. An upgrade with --reuse-values,
-or with a copy of an earlier chart's values file, keeps the earlier chart's
-default tag. Set validation.imageTag=v0.17.0, or upgrade with
---reset-then-reuse-values.
 {{- end }}
 
 {{- if .Release.IsUpgrade }}
@@ -201,7 +184,7 @@ To run no backups, set catalog.backup.enabled=false.
 
 {{- if and .Release.IsUpgrade (not .Values.minio.enabled) }}
 
-With your own bucket (s3.*), three grants change:
+With your own bucket (s3.*), four grants change:
   * topology-controller now reads the contract bundle key before it writes it
     (tenants/<tenant>/topologies/<release>/contracts.json.gz, so a release
     that is redelivered never rewrites it). Grant its role s3:GetObject on
@@ -218,6 +201,10 @@ With your own bucket (s3.*), three grants change:
     and s3:ListBucket on the bucket for the prefixes tenants/ and each Python
     project's own, so a missing bundle reads as 404 (no fix is proposed for the
     node) and not 403 (the remediation retries and ends as a system failure).
+  * the compile Job stores each node's compiled code beside the manifest, under
+    <project>/<release>/compiled/. A Job key scoped by key needs s3:PutObject
+    on <project>/<release>/compiled/* too, or every compile leg fails
+    artifact_upload_failed.
 The chart's shared key already covers tenants/, so an install on the key the
 chart configures needs nothing. deploy/continuo/README.md, "S3 access", has
 the table.

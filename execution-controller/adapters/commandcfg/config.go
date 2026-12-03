@@ -11,7 +11,10 @@ package commandcfg
 import "regexp"
 
 // compileSpec is a compile override: the team's compile argv plus the
-// absolute path where their tool writes manifest.json.
+// absolute path of manifest.json in the project's own target directory. The
+// compile Job gives dbt a target path of its own (DBT_TARGET_PATH) and never
+// reads ManifestPath; its directory names the project's target directory,
+// where a run pod finds the parse cache when PartialParsePath is empty.
 type compileSpec struct {
 	Command      []string `yaml:"command"`
 	ManifestPath string   `yaml:"manifest_path"`

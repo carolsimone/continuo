@@ -424,11 +424,9 @@ func (d *Deployment) AwaitingResult() bool {
 // Observe adds what an observation shows of the attempt to its facts and
 // reports whether it added anything. A full refresh reason (fullRefreshReasons)
 // counts only for a production attempt whose dispatch overrides the seed's full
-// refresh setting, a seed load macro reason (seedLoadMacroReasons) only for a
-// production attempt marked for the seed load macro, and
-// dbt_base_image_outdated only for an attempt whose team container runs
-// continuo-dbt (runsDbtProgram); otherwise the container's own message stays,
-// without the reason.
+// refresh setting, and a seed load macro reason (seedLoadMacroReasons) only for
+// a production attempt marked for the seed load macro; otherwise the
+// container's own message stays, without the reason.
 func (d *Deployment) Observe(f AttemptFacts) bool {
 	if slices.Contains(fullRefreshReasons, f.Reason) && (d.mode != ModeProduction || !d.command.OverridesFullRefreshSetting) {
 		f.Reason = ""
@@ -436,27 +434,9 @@ func (d *Deployment) Observe(f AttemptFacts) bool {
 	if slices.Contains(seedLoadMacroReasons, f.Reason) && (d.mode != ModeProduction || !d.command.SeedLoadMacro) {
 		f.Reason = ""
 	}
-	if f.Reason == pkgmodel.FailureReasonDbtBaseImageOutdated && !d.runsDbtProgram() {
-		f.Reason = ""
-	}
 	merged, changed := d.facts.Merge(f)
 	d.facts = merged
 	return changed
-}
-
-// runsDbtProgram reports whether the attempt's team container runs
-// continuo-dbt: a production attempt that overrides the seed's full refresh
-// setting or is marked for the seed load macro, or a seed build that lays a
-// fix's overlay over the project.
-func (d *Deployment) runsDbtProgram() bool {
-	switch d.mode {
-	case ModeProduction:
-		return d.command.OverridesFullRefreshSetting || d.command.SeedLoadMacro
-	case ModeSeedBuild:
-		return d.validationCmd.SourceOverlayURI != ""
-	default:
-		return false
-	}
 }
 
 // RecordProbes sets probes as the answers of the findings the attempt settles
@@ -477,15 +457,9 @@ func (d *Deployment) RecordProbes(probes []seedreload.Probe) bool {
 // (a start error or the start timeout) and moves the starting or running
 // deployment to terminating, where it keeps its Job capacity until the attempt's pods
 // are gone. A terminating deployment stays as it is: the first reason stands.
-// dbt_base_image_outdated, a container the runtime could not create because
-// the image has no continuo-dbt, holds only for an attempt whose team container
-// runs it (runsDbtProgram); any other attempt ends create_container.
 func (d *Deployment) BeginTermination(reason pkgmodel.FailureReason, message string) error {
 	if d.status == StatusTerminating {
 		return nil
-	}
-	if reason == pkgmodel.FailureReasonDbtBaseImageOutdated && !d.runsDbtProgram() {
-		reason = pkgmodel.FailureReasonCreateContainer
 	}
 	if d.status != StatusStarting && d.status != StatusRunning {
 		return fmt.Errorf("deployment %s has no Job to end in status %q", d.id, d.status)

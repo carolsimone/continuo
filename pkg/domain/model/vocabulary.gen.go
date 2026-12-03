@@ -74,7 +74,7 @@ type RejectReason string
 const (
 	// RejectReasonCompileFailed — the release's dbt compile job failed on the project's own SQL.
 	RejectReasonCompileFailed RejectReason = "compile_failed"
-	// RejectReasonParseRehearsalFailed — the compile pod's parse or parse-candidate container failed, so the project does not re-parse under run-pod conditions; not a SQL error.
+	// RejectReasonParseRehearsalFailed — a container of the compile pod's parse-export leg failed (the export, the rehearsal or the check of a context), so the project does not re-parse under run-pod conditions; not a SQL error.
 	RejectReasonParseRehearsalFailed RejectReason = "parse_rehearsal_failed"
 	// RejectReasonArtifactUploadFailed — the compile pod could not publish its artifacts; continuo's own failure, which no change to the dbt project fixes.
 	RejectReasonArtifactUploadFailed RejectReason = "artifact_upload_failed"
@@ -921,8 +921,6 @@ const (
 	FailureReasonSeedFullRefreshMacroConflict FailureReason = "seed_full_refresh_macro_conflict"
 	// FailureReasonSeedFullRefreshKeptTable — the task overrides the seed's full refresh setting, so dbt had to create the seed's table again (on Postgres by dropping it, on Trino by replacing it), and dbt's run results show it kept the table and only inserted the rows.
 	FailureReasonSeedFullRefreshKeptTable FailureReason = "seed_full_refresh_kept_table"
-	// FailureReasonDbtBaseImageOutdated — the task runs continuo-dbt, the program of continuo's dbt base image (an operator's full refresh of a seed whose full refresh setting is false, every seed load on Trino, or the seed build of a fix's release check), and the team's image has none, or one older than the task needs, so the image must be rebuilt on a newer dbt base image.
-	FailureReasonDbtBaseImageOutdated FailureReason = "dbt_base_image_outdated"
 	// FailureReasonSeedLoadMacroConflict — the task loads a seed on Trino and the project already defines a seed materialization for the trino adapter, or a macro continuo-dbt's seed load macro defines, so continuo-dbt cannot add the macro, which loads the seed without dropping its table; it stopped before dbt ran.
 	FailureReasonSeedLoadMacroConflict FailureReason = "seed_load_macro_conflict"
 	// FailureReasonSeedTableReplaceUnsupported — the task loads a seed on Trino and the catalog's connector cannot replace a table (CREATE OR REPLACE TABLE), which the seed load macro needs to load the seed without dropping its table; the load failed before it changed the table, and nothing falls back to dropping it.
@@ -967,7 +965,6 @@ func FailureReasons() []FailureReason {
 		FailureReasonSeedFullRefreshDisabled,
 		FailureReasonSeedFullRefreshMacroConflict,
 		FailureReasonSeedFullRefreshKeptTable,
-		FailureReasonDbtBaseImageOutdated,
 		FailureReasonSeedLoadMacroConflict,
 		FailureReasonSeedTableReplaceUnsupported,
 		FailureReasonSeedLoadMacroUnused,
@@ -1024,8 +1021,6 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonSeedFullRefreshMacroConflict:
 		return true
 	case FailureReasonSeedFullRefreshKeptTable:
-		return true
-	case FailureReasonDbtBaseImageOutdated:
 		return true
 	case FailureReasonSeedLoadMacroConflict:
 		return true
@@ -1093,8 +1088,6 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonSeedFullRefreshMacroConflict:
 		return FailureClassInvalid
 	case FailureReasonSeedFullRefreshKeptTable:
-		return FailureClassInvalid
-	case FailureReasonDbtBaseImageOutdated:
 		return FailureClassInvalid
 	case FailureReasonSeedLoadMacroConflict:
 		return FailureClassInvalid

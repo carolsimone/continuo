@@ -60,22 +60,3 @@ func TestLastUserReadsTheUserTheImageRunsAs(t *testing.T) {
 		}
 	}
 }
-
-// dbtBaseImageVersionConst finds the dbt base image version execution-controller
-// names in the message of an image without continuo-dbt.
-var dbtBaseImageVersionConst = regexp.MustCompile(`(?m)^const dbtBaseImageVersion = "(v[0-9]+\.[0-9]+\.[0-9]+)"$`)
-
-// The dbt image contract and the chart's upgrade notes tell teams to build on
-// the dbt base image version execution-controller names when a team image has
-// no continuo-dbt, so a team reading any of them finds the same version.
-func TestTheDbtImageContractNamesTheBaseImageVersionExecutionControllerNames(t *testing.T) {
-	m := dbtBaseImageVersionConst.FindStringSubmatch(readRepoFile(t, "execution-controller", "domain", "model", "dbt_base_image.go"))
-	if m == nil {
-		t.Fatal("execution-controller/domain/model/dbt_base_image.go declares no dbtBaseImageVersion")
-	}
-	for _, doc := range [][]string{{"deploy", "dbt-image-contract.md"}, {"deploy", "continuo", "templates", "NOTES.txt"}} {
-		if !strings.Contains(readRepoFile(t, doc...), "continuo-dbt-base:"+m[1]) {
-			t.Errorf("%s does not name continuo-dbt-base:%s, the version execution-controller names", filepath.Join(doc...), m[1])
-		}
-	}
-}

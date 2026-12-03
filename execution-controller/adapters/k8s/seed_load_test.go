@@ -26,18 +26,21 @@ func trinoSeedParams() JobParams {
 }
 
 // The team container of a seed's load on Trino runs one plain command,
-// continuo-dbt from the team's image, which adds its seed load macro to a copy
-// of the project, runs the team's own seed command there and checks that the
-// macro loaded the seed. Nothing names a relation for a full refresh.
+// continuo-dbt, which the setup step copies from continuo's image: it adds its
+// seed load macro to a copy of the project, runs the team's own seed command
+// there and checks that the macro loaded the seed. Nothing names a relation
+// for a full refresh.
 func TestBuildPodSpec_ASeedLoadMarkedForTheSeedLoadMacroRunsContinuoDbt(t *testing.T) {
 	setDependentsCheckEnv(t)
+	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v1.2.3")
 	seedCmd := []string{"customname-dbt", "seed", "--select", "seed_fx_rates_eur"}
 	spec, err := buildPodSpec(trinoSeedParams(), seedCmd, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 
 	assert.Equal(t, model.DependentsCheckContainer, spec.InitContainers[len(spec.InitContainers)-1].Name)
+	assertContinuoDbtSetup(t, spec, "dbt-job")
 	team := spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--seed-load=trino", "--",
+	assert.Equal(t, []string{continuoDbtPath, "--workdir=/work", "--seed-load=trino", "--",
 		"customname-dbt", "seed", "--select", "seed_fx_rates_eur"}, team.Command)
 	assert.Equal(t, "/work/project/target", teamEnv(team)["DBT_TARGET_PATH"], "dbt writes its run results where continuo-dbt reads them")
 	assert.Equal(t, corev1.TerminationMessageReadFile, team.TerminationMessagePolicy)
@@ -61,7 +64,7 @@ func TestBuildPodSpec_AnOverrideOnTrinoGetsBothMacros(t *testing.T) {
 	p.OverridesFullRefreshSetting = true
 	spec, err := buildPodSpec(p, []string{"dbt", "seed", "--project-dir=dbt"}, "/project/dbt/target/partial_parse.msgpack")
 	require.NoError(t, err)
-	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur", "--seed-load=trino",
+	assert.Equal(t, []string{continuoDbtPath, "--workdir=/work", "--full-refresh=analytics.seed_fx_rates_eur", "--seed-load=trino",
 		"--project-dir=dbt", "--", "dbt", "seed", "--project-dir=dbt"}, spec.Containers[0].Command)
 }
 
@@ -94,7 +97,7 @@ func TestDeploy_TheSeedLoadMacroReachesItsJob(t *testing.T) {
 	require.NoError(t, NewDeployer(client, "default", 0, 0).Deploy(t.Context(), spec))
 
 	team := fetchJob(t, client, "default", spec.JobName).Spec.Template.Spec.Containers[0]
-	assert.Equal(t, []string{"continuo-dbt", "--workdir=/work", "--seed-load=trino", "--"}, team.Command[:4])
+	assert.Equal(t, []string{continuoDbtPath, "--workdir=/work", "--seed-load=trino", "--"}, team.Command[:4])
 }
 
 // trinoDbt writes run results for the seed as the seed load macro marks them

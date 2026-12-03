@@ -544,6 +544,52 @@ def test_compile_uploader_lands_manifest_at_canonical_key(s3, tmp_path):
 
 
 @pytest.mark.integration
+def test_the_compile_jobs_upload_stores_each_nodes_compiled_code(s3, tmp_path, request):
+    """The compile Job's steps as its containers run them: `dbt compile` as a
+    plain command with its target path in DBT_TARGET_PATH, then the DEPLOYED
+    /compile_uploader.py with COMPILED_CODE_S3_PREFIX. Every model of the
+    project is stored under compiled/ as <unique_id>.sql, and each object holds
+    exactly the file dbt wrote for the node under the target's compiled/
+    folder."""
+    project_dir = os.path.join(PROJECTS_DIR, "service-1")
+    target = tmp_path / "dbt-target" / "compile"
+    compiled = subprocess.run(
+        ["dbt", "compile", "--profiles-dir", "."],
+        cwd=project_dir, capture_output=True, text=True, env={**os.environ, "DBT_TARGET_PATH": str(target)},
+    )
+    assert compiled.returncode == 0, f"dbt compile failed:\n{compiled.stdout}\n{compiled.stderr}"
+    manifest = json.loads((target / "manifest.json").read_text())
+
+    release_id = "test-rel-compiled-sql"
+    prefix = f"service-1/{release_id}/compiled/"
+    env = {
+        **os.environ,
+        "COMPILE_MANIFEST_PATH": str(target / "manifest.json"),
+        "MANIFEST_S3_URI": f"s3://{S3_BUCKET}/service-1/{release_id}/manifest.json",
+        "COMPILED_CODE_S3_PREFIX": f"s3://{S3_BUCKET}/{prefix}",
+        "S3_ENDPOINT_URL": S3_ENDPOINT,
+        "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID", "minioadmin"),
+        "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY", "minioadmin"),
+        "AWS_DEFAULT_REGION": os.getenv("AWS_DEFAULT_REGION", "us-east-1"),
+    }
+    uploaded = subprocess.run([sys.executable, "/compile_uploader.py"], capture_output=True, text=True, env=env)
+    assert uploaded.returncode == 0, f"compile_uploader failed:\n{uploaded.stderr}"
+
+    stored = s3.list_objects_v2(Bucket=S3_BUCKET, Prefix=prefix).get("Contents", [])
+    request.addfinalizer(lambda: [s3.delete_object(Bucket=S3_BUCKET, Key=o["Key"]) for o in stored])
+    keys = {o["Key"] for o in stored}
+    models = {uid: node for uid, node in manifest["nodes"].items() if node["resource_type"] == "model"}
+    assert models, "service-1 has no model to compile"
+    for uid, node in models.items():
+        key = prefix + uid + ".sql"
+        assert key in keys, f"no compiled code object for {uid}"
+        written = (target / "compiled" / node["package_name"] / node["original_file_path"]).read_bytes()
+        assert s3.get_object(Bucket=S3_BUCKET, Key=key)["Body"].read() == written, (
+            f"the object of {uid} differs from the file dbt wrote for it")
+    assert not [k for k in keys if ".seed." in k or k.split("/")[-1].startswith("seed.")], "a seed has no compiled code"
+
+
+@pytest.mark.integration
 def test_load_uploads_compile_extras_beside_the_manifest(s3, request):
     """`load` compiles a project and uploads its compile-extras.json, written by
     /compile_extras.py with the Python that runs dbt, beside its manifest."""

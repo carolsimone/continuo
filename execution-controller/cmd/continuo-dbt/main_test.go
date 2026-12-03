@@ -1,0 +1,298 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// runAsProgram makes the test binary continuo-dbt itself when the tests start
+// it with this variable set, so they run the program as a pod does.
+const runAsProgram = "CONTINUO_DBT_TEST_RUN_AS_PROGRAM"
+
+func TestMain(m *testing.M) {
+	if os.Getenv(runAsProgram) == "1" {
+		os.Exit(run(os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+// fakeDbt records the directory it runs in, its arguments and the variables
+// continuo-dbt gives it, then runs FAKE_SCRIPT and exits FAKE_EXIT, or becomes
+// FAKE_EXEC.
+const fakeDbt = `#!/bin/sh
+pwd > "$FAKE_OUT/cwd"
+echo "${CONTINUO_FULL_REFRESH_RELATION-unset}" > "$FAKE_OUT/relation"
+echo "${DBT_WRITE_JSON-unset}" > "$FAKE_OUT/write_json"
+echo "$*" > "$FAKE_OUT/args"
+[ -z "$FAKE_EXEC" ] || exec sh -c "$FAKE_EXEC"
+[ -z "$FAKE_SCRIPT" ] || sh -c "$FAKE_SCRIPT"
+exit "${FAKE_EXIT:-0}"
+`
+
+// box is an image's project, a workdir, and a fake command named dbt on PATH.
+type box struct {
+	root, project, work, bin, out, termination string
+}
+
+func newBox(t *testing.T) box {
+	t.Helper()
+	root := t.TempDir()
+	b := box{root: root, project: filepath.Join(root, "image", "project"), work: filepath.Join(root, "work"),
+		bin: filepath.Join(root, "bin"), out: filepath.Join(root, "out"), termination: filepath.Join(root, "termination-log")}
+	writeFiles(t, b.project, map[string]string{"dbt_project.yml": "name: finance\nprofile: default\n"})
+	// The program copies the directory it starts in, as the system names it
+	// (macOS names /tmp /private/tmp).
+	resolved, err := filepath.EvalSymlinks(b.project)
+	require.NoError(t, err)
+	b.project = resolved
+	require.NoError(t, os.MkdirAll(b.bin, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(b.bin, "dbt"), []byte(fakeDbt), 0o700)) //nolint:gosec // G306: the fake dbt must be runnable
+	require.NoError(t, os.MkdirAll(b.out, 0o750))
+	return b
+}
+
+func (b box) copyOf() string { return filepath.Join(b.work, b.project) }
+
+// start starts continuo-dbt in the image's project with options, -- and command.
+func (b box) start(t *testing.T, options []string, command []string, env ...string) *exec.Cmd {
+	t.Helper()
+	self, err := os.Executable()
+	require.NoError(t, err)
+	argv := append(append([]string{"--workdir=" + b.work}, options...), "--")
+	cmd := exec.Command(self, append(argv, command...)...) //nolint:gosec // G204: the test binary, run as the program under test
+	cmd.Dir = b.project
+	cmd.Env = append(os.Environ(), runAsProgram+"=1", "PATH="+b.bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"FAKE_OUT="+b.out, "CONTINUO_DBT_TERMINATION_LOG="+b.termination, "DBT_TARGET_PATH=")
+	cmd.Env = append(cmd.Env, env...)
+	return cmd
+}
+
+// run runs continuo-dbt to its end: its exit status, termination message and output.
+func (b box) run(t *testing.T, options []string, command []string, env ...string) (int, string, string) {
+	t.Helper()
+	cmd := b.start(t, options, command, env...)
+	out, err := cmd.CombinedOutput()
+	code := 0
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		code = exit.ExitCode()
+	} else {
+		require.NoError(t, err)
+	}
+	msg, _ := os.ReadFile(b.termination)
+	return code, string(msg), string(out)
+}
+
+var seedCommand = []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}
+
+func TestRun_TheCommandRunsInACopyOfTheProjectWithTheCopyAsItsPwd(t *testing.T) {
+	b := newBox(t)
+	writeFiles(t, b.project, map[string]string{"seeds/seed_fx_rates_eur.csv": "id\n1\n"})
+
+	code, msg, out := b.run(t, nil, seedCommand)
+
+	require.Equal(t, 0, code, out)
+	assert.Empty(t, msg)
+	assert.Equal(t, b.copyOf(), strings.TrimSpace(readFile(t, filepath.Join(b.out, "cwd"))))
+	assert.Equal(t, "seed --select seed_fx_rates_eur", strings.TrimSpace(readFile(t, filepath.Join(b.out, "args"))))
+	assert.Equal(t, "unset", strings.TrimSpace(readFile(t, filepath.Join(b.out, "relation"))))
+
+	code, _, out = b.run(t, nil, []string{"env"}, "PWD="+b.project)
+	require.Equal(t, 0, code, out)
+	assert.Contains(t, strings.Split(out, "\n"), "PWD="+b.copyOf())
+}
+
+func TestRun_AFailedCommandKeepsItsExitStatusAndNamesNoReason(t *testing.T) {
+	b := newBox(t)
+	code, msg, out := b.run(t, nil, seedCommand, "FAKE_EXIT=5")
+	assert.Equal(t, 5, code, out)
+	assert.Empty(t, msg)
+}
+
+func TestRun_ACommandTheImageDoesNotHoldFailsWith127(t *testing.T) {
+	b := newBox(t)
+	code, _, out := b.run(t, nil, []string{"no-such-dbt", "seed"})
+	assert.Equal(t, 127, code, out)
+	assert.Contains(t, out, "no-such-dbt")
+}
+
+// A command named without a folder is found in PATH as the copy sees it: a
+// relative folder of PATH, an empty one included, is read from the copy, and
+// a file that is not executable is passed over for the next folder. A name
+// with a folder is read from the copy.
+func TestRun_ACommandIsFoundInPathFromTheCopy(t *testing.T) {
+	b := newBox(t)
+	writeFiles(t, b.project, map[string]string{"tools/run-dbt": "not a program\n", "wrappers/run-dbt": fakeDbt})
+	chmod(t, filepath.Join(b.project, "wrappers", "run-dbt"), 0o700)
+	path := "PATH=tools" + string(os.PathListSeparator) + "wrappers" + string(os.PathListSeparator) + os.Getenv("PATH")
+
+	for _, command := range [][]string{{"run-dbt", "seed"}, {"./wrappers/run-dbt", "seed"}} {
+		code, _, out := b.run(t, nil, command, path)
+		require.Equal(t, 0, code, "%v: %s", command, out)
+		assert.Equal(t, b.copyOf(), strings.TrimSpace(readFile(t, filepath.Join(b.out, "cwd"))), "%v", command)
+	}
+
+	writeFiles(t, b.project, map[string]string{"in-root": fakeDbt})
+	chmod(t, filepath.Join(b.project, "in-root"), 0o700)
+	code, _, out := b.run(t, nil, []string{"in-root", "seed"}, "PATH="+string(os.PathListSeparator)+os.Getenv("PATH"))
+	require.Equal(t, 0, code, "an empty folder of PATH is the copy: %s", out)
+}
+
+func TestRun_SigtermReachesTheCommand(t *testing.T) {
+	b := newBox(t)
+	script := `trap "echo stopped > $FAKE_OUT/term; exit 143" TERM; touch $FAKE_OUT/started; while :; do sleep 0.1; done`
+	cmd := b.start(t, nil, seedCommand, "FAKE_EXEC="+script)
+	require.NoError(t, cmd.Start())
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(filepath.Join(b.out, "started")); err == nil {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "the command never started")
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
+	err := cmd.Wait()
+
+	var exit *exec.ExitError
+	require.True(t, errors.As(err, &exit), "%v", err)
+	assert.Equal(t, 143, exit.ExitCode())
+	assert.Equal(t, "stopped", strings.TrimSpace(readFile(t, filepath.Join(b.out, "term"))))
+}
+
+func TestRun_AnOverlayIsLaidOverTheCopyAndTheListedPathsAreRemoved(t *testing.T) {
+	b := newBox(t)
+	writeFiles(t, b.project, map[string]string{"seeds/fx.csv": "id\n1\n", "models/old.sql": "select 1\n"})
+	overlay := filepath.Join(b.root, "shared", "overlay")
+	writeFiles(t, overlay, map[string]string{"seeds/fx.csv": "id\n1\n2\n"})
+	list := filepath.Join(b.root, "shared", "overlay-delete-paths")
+	require.NoError(t, os.WriteFile(list, []byte("models/old.sql\n"), 0o600))
+
+	code, _, out := b.run(t, []string{"--overlay", overlay, "--delete-list", list}, seedCommand)
+
+	require.Equal(t, 0, code, out)
+	assert.Equal(t, "id\n1\n2\n", readFile(t, filepath.Join(b.copyOf(), "seeds", "fx.csv")))
+	assert.NoFileExists(t, filepath.Join(b.copyOf(), "models", "old.sql"))
+	assert.FileExists(t, filepath.Join(b.project, "models", "old.sql"), "the image's project is never changed")
+}
+
+func TestRun_AStepThatFailsStopsBeforeTheCommandWithExit1(t *testing.T) {
+	b := newBox(t)
+	writeFiles(t, b.project, map[string]string{"models/kept.sql": "select 2\n"})
+	overlay := filepath.Join(b.root, "overlay")
+	require.NoError(t, os.MkdirAll(overlay, 0o750))
+	list := filepath.Join(b.root, "delete-paths")
+	require.NoError(t, os.WriteFile(list, []byte("models\n"), 0o600))
+
+	code, msg, out := b.run(t, []string{"--overlay=" + overlay, "--delete-list=" + list}, seedCommand)
+
+	assert.Equal(t, 1, code, out)
+	assert.Contains(t, out, "cannot remove models from the copy of the project: it is a directory")
+	assert.Empty(t, msg)
+	assert.NoFileExists(t, filepath.Join(b.out, "cwd"), "the command never ran")
+}
+
+// fakeDbtLoading is FAKE_SCRIPT for a dbt that writes run results for the seed
+// with codeWord once the macro is in the project's macros directory.
+func fakeDbtLoading(codeWord string) string {
+	results := `{"results": [{"unique_id": "seed.finance.seed_fx_rates_eur", "status": "success", ` +
+		`"relation_name": "\"warehouse\".\"analytics\".\"seed_fx_rates_eur\"", "adapter_response": {"code": "` + codeWord + `"}}]}`
+	return `grep -rlq CONTINUO_FULL_REFRESH_RELATION macros && mkdir -p "$DBT_TARGET_PATH" && echo '` + results + `' > "$DBT_TARGET_PATH/run_results.json"`
+}
+
+func TestRun_AFullRefreshLoadsInACopyThatHoldsTheMacro(t *testing.T) {
+	b := newBox(t)
+	target := "DBT_TARGET_PATH=" + filepath.Join(b.copyOf(), "target")
+
+	code, msg, out := b.run(t, []string{"--full-refresh=Analytics.Seed_Fx_Rates_EUR"}, seedCommand,
+		"FAKE_SCRIPT="+fakeDbtLoading("CREATE"), target)
+
+	require.Equal(t, 0, code, out)
+	assert.Empty(t, msg)
+	assert.Contains(t, readFile(t, filepath.Join(b.copyOf(), "macros", "continuo_full_refresh.sql")), "macro should_full_refresh()")
+	assert.Equal(t, "analytics.seed_fx_rates_eur", strings.TrimSpace(readFile(t, filepath.Join(b.out, "relation"))))
+	assert.Equal(t, "true", strings.TrimSpace(readFile(t, filepath.Join(b.out, "write_json"))))
+	assert.NoDirExists(t, filepath.Join(b.project, "macros"), "the image's project is never changed")
+}
+
+func TestRun_AFullRefreshWhoseDbtKeptTheTableIsRefusedOnTheTerminationMessage(t *testing.T) {
+	b := newBox(t)
+	code, msg, out := b.run(t, []string{"--full-refresh=analytics.seed_fx_rates_eur"}, seedCommand,
+		"FAKE_SCRIPT="+fakeDbtLoading("INSERT"), "DBT_TARGET_PATH="+filepath.Join(b.copyOf(), "target"))
+
+	assert.Equal(t, 3, code, out)
+	assert.True(t, strings.HasPrefix(msg, "seed_full_refresh_kept_table: dbt kept the table of analytics.seed_fx_rates_eur"), msg)
+}
+
+func TestRun_AFullRefreshWhoseLoadFailedKeepsDbtsExitStatusAndIsNotChecked(t *testing.T) {
+	b := newBox(t)
+	code, msg, out := b.run(t, []string{"--full-refresh", "analytics.seed_fx_rates_eur"}, seedCommand, "FAKE_EXIT=1")
+	assert.Equal(t, 1, code, out)
+	assert.Empty(t, msg)
+}
+
+func TestRun_AFullRefreshWithAProjectDirOutsideTheCopyFailsBeforeTheCommand(t *testing.T) {
+	b := newBox(t)
+	code, _, out := b.run(t, []string{"--full-refresh=analytics.fx", "--project-dir=../elsewhere"}, seedCommand)
+	assert.Equal(t, 1, code, out)
+	assert.Contains(t, out, "the project directory ../elsewhere is outside the image's working directory")
+	assert.NoFileExists(t, filepath.Join(b.out, "cwd"))
+}
+
+// Arguments the program does not understand exit 2 and say so on the
+// termination message, before anything is copied.
+func TestRun_ArgumentsItDoesNotUnderstandAreAUsageError(t *testing.T) {
+	b := newBox(t)
+	code, msg, out := b.run(t, []string{"--a-step-of-a-newer-continuo"}, seedCommand)
+	assert.Equal(t, 2, code, out)
+	assert.True(t, strings.HasPrefix(msg, "continuo-dbt does not understand its arguments ("), msg)
+	assert.NoDirExists(t, b.work)
+}
+
+func TestRun_ARelativeWorkdirFails(t *testing.T) {
+	b := newBox(t)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	cmd := exec.Command(self, "--workdir=work", "--", "dbt") //nolint:gosec // G204: the test binary, run as the program under test
+	cmd.Dir = b.project
+	cmd.Env = append(os.Environ(), runAsProgram+"=1", "CONTINUO_DBT_TERMINATION_LOG="+b.termination)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	require.True(t, errors.As(err, &exit))
+	assert.Equal(t, 1, exit.ExitCode())
+	assert.Contains(t, string(out), "the workdir work is not an absolute path")
+}
+
+// install copies the program to a path, readable and runnable by every user,
+// so a setup init container of continuo's image hands it to the team's
+// container in one plain command.
+func TestRun_InstallCopiesTheProgramRunnableByEveryUser(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "continuo-bin", "continuo-dbt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0o750))
+
+	assert.Equal(t, 0, run([]string{"install", dest}))
+
+	self, err := os.Executable()
+	require.NoError(t, err)
+	want, err := os.ReadFile(self) //nolint:gosec // G304: the test binary itself
+	require.NoError(t, err)
+	got, err := os.ReadFile(dest) //nolint:gosec // G304: the file the test just installed
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
+	assert.Equal(t, os.FileMode(0o755), modeOf(t, dest))
+}
+
+func TestRun_InstallNeedsExactlyOnePath(t *testing.T) {
+	assert.Equal(t, 2, run([]string{"install"}))
+	assert.Equal(t, 2, run([]string{"install", "/a", "/b"}))
+}

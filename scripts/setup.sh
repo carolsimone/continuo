@@ -80,6 +80,11 @@ echo "Building dbt base image..."
 DOCKER_BUILDKIT=1 docker build -t dbt-base:latest dbt/base/
 echo "Building s3-sidecar image..."
 DOCKER_BUILDKIT=1 docker build -t s3-sidecar:latest s3-sidecar/
+# continuo-dbt must exist before docker compose build too: dbt-compile-and-load
+# copies the program from it, and a dbt Job's setup step copies it into the pod.
+echo "Building continuo-dbt image..."
+DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt \
+    --build-arg BASE_IMAGE=continuo-base:latest .
 # The python e2e fixture: a domain image built the way a real domain repository
 # builds one — the published runtime base plus that project's contracts and
 # scripts. The e2e posts this exact tag as the release's image_tag, and the
@@ -180,6 +185,7 @@ done
 kind load docker-image continuo-execution-controller:latest --name ${CLUSTER_NAME}
 kind load docker-image dbt-base:latest --name ${CLUSTER_NAME}
 kind load docker-image s3-sidecar:latest --name ${CLUSTER_NAME}
+kind load docker-image continuo-dbt:latest --name ${CLUSTER_NAME}
 # Built locally from a pulled base, so a plain `kind load docker-image` works —
 # kind_load_pulled_image is only needed for images pulled directly.
 kind load docker-image "${PY_FIXTURE_IMAGE}" --name ${CLUSTER_NAME}
