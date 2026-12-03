@@ -48,6 +48,14 @@ func TestMacroPaths_ReadsAnchorsAliasesAndMergeKeys(t *testing.T) {
 		"merged":        {"base: &base {macro-paths: [merged]}\nproject:\n  <<: *base\n", []string{"macros"}},
 		"merged at top": {"base: &base\n  macro-paths: [merged]\n<<: *base\nname: finance\n", []string{"merged"}},
 		"explicit wins": {"base: &base\n  macro-paths: [merged]\nmacro-paths: [own]\n<<: *base\n", []string{"own"}},
+		"two merge keys, the later wins": {"a: &a {macro-paths: [first]}\nb: &b {name: x}\n<<: *a\n<<: *b\n",
+			[]string{"first"}},
+		"two merge keys, both set it": {"a: &a {macro-paths: [first]}\nb: &b {macro-paths: [second]}\n<<: *a\n<<: *b\n",
+			[]string{"second"}},
+		"a merge list, the earlier wins": {"a: &a {macro-paths: [first]}\nb: &b {macro-paths: [second]}\n<<: [*a, *b]\n",
+			[]string{"first"}},
+		"a merge inside a merge": {"a: &a {macro-paths: [deep]}\nb: &b {<<: *a}\n<<: *b\n", []string{"deep"}},
+		"keys of other types":    {"\"1\": a\n1: b\nmacro-paths: [custom_macros]\n", []string{"custom_macros"}},
 	} {
 		dir := t.TempDir()
 		writeFiles(t, dir, map[string]string{"dbt_project.yml": tc.file})
@@ -139,6 +147,19 @@ func TestAddFullRefreshMacro_FollowsAMacroPathThatIsASymlink(t *testing.T) {
 	var refused refusal
 	require.True(t, errors.As(err, &refused), "%v", err)
 	assert.Contains(t, refused.message, "(shared/mine.sql)")
+}
+
+// A symlink to a folder under a macro path is a folder, whatever its name,
+// and the search does not walk into it.
+func TestAddFullRefreshMacro_TakesASymlinkToAFolderForAFolder(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	writeFiles(t, root, map[string]string{"project/dbt_project.yml": "name: finance\n", "project/macros/a.sql": "-- a\n",
+		"elsewhere/mine.sql": "{% macro should_full_refresh() %}{% endmacro %}\n"})
+	require.NoError(t, os.Symlink(filepath.Join(root, "elsewhere"), filepath.Join(project, "macros", "linked.sql")))
+
+	require.NoError(t, addFullRefreshMacro(project))
+	assert.FileExists(t, filepath.Join(project, "macros", "continuo_full_refresh.sql"))
 }
 
 // A folder under a macro path that cannot be read is skipped, as dbt's own

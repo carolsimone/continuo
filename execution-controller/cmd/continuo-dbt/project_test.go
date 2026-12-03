@@ -58,10 +58,10 @@ func TestCopyProject_CopiesTheProjectToTheSameAbsolutePathUnderTheWorkdir(t *tes
 func TestCopyProject_KeepsTheSpecialModeBits(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
-	writeFiles(t, project, map[string]string{"bin/run": "#!/bin/sh\n", "bin/edited": "#!/bin/sh\n"})
+	writeFiles(t, project, map[string]string{"bin/run": "#!/bin/sh\n", "bin/edited": "#!/bin/sh\n", "shared/x.sql": "select 1\n"})
 	require.NoError(t, os.Chmod(filepath.Join(project, "bin", "run"), 0o755|os.ModeSetuid))
 	require.NoError(t, os.Chmod(filepath.Join(project, "bin", "edited"), 0o755|os.ModeSetuid))
-	require.NoError(t, os.Chmod(filepath.Join(project, "bin"), 0o755|os.ModeSticky))
+	require.NoError(t, os.Chmod(filepath.Join(project, "shared"), 0o755|os.ModeSticky))
 
 	projectCopy, err := copyProject(project, filepath.Join(root, "work"))
 	require.NoError(t, err)
@@ -69,7 +69,7 @@ func TestCopyProject_KeepsTheSpecialModeBits(t *testing.T) {
 	writeFiles(t, overlay, map[string]string{"bin/edited": "#!/bin/sh\nexit 0\n"})
 	require.NoError(t, layOverlay(overlay, projectCopy))
 
-	assert.Equal(t, os.ModeSticky, fullModeOf(t, filepath.Join(projectCopy, "bin"))&os.ModeSticky, "a copied directory")
+	assert.Equal(t, os.ModeSticky, fullModeOf(t, filepath.Join(projectCopy, "shared"))&os.ModeSticky, "a copied directory")
 	if fullModeOf(t, filepath.Join(project, "bin", "run"))&os.ModeSetuid == 0 {
 		t.Skip("this file system drops the setuid bit of a file, so the copy of one cannot be checked here")
 	}
@@ -118,6 +118,32 @@ func TestLayOverlay_ReplacesAndAddsFilesKeepingTheModeOfAFileItReplaces(t *testi
 	assert.Equal(t, os.FileMode(0o644), modeOf(t, filepath.Join(projectCopy, "bin", "new-helper")), "a new file keeps the overlay's mode")
 	assert.Equal(t, "id\n1\n2\n", readFile(t, filepath.Join(projectCopy, "seeds", "fx.csv")), "a read-only file is replaced")
 	assert.Equal(t, "select 1\n", readFile(t, filepath.Join(projectCopy, "models", "new", "m.sql")))
+}
+
+// Each directory of the copy the overlay lays files in, the copy itself
+// included, takes the mode of the overlay's directory once its files are in,
+// so a project whose image directory only its owner may read is writable where
+// the overlay wrote.
+func TestLayOverlay_GivesEachDirectoryItLaysTheOverlaysMode(t *testing.T) {
+	root := t.TempDir()
+	projectCopy := filepath.Join(root, "copy")
+	writeFiles(t, projectCopy, map[string]string{"models/a.sql": "select 1\n", "seeds/fx.csv": "id\n"})
+	overlay := filepath.Join(root, "overlay")
+	writeFiles(t, overlay, map[string]string{"models/a.sql": "select 2\n"})
+	require.NoError(t, os.Chmod(filepath.Join(overlay, "models"), 0o750))
+	require.NoError(t, os.Chmod(overlay, 0o755))
+	require.NoError(t, os.Chmod(filepath.Join(projectCopy, "seeds"), 0o555))
+	require.NoError(t, os.Chmod(projectCopy, 0o555))
+	t.Cleanup(func() {
+		_ = os.Chmod(projectCopy, 0o755)
+		_ = os.Chmod(filepath.Join(projectCopy, "seeds"), 0o755)
+	})
+
+	require.NoError(t, layOverlay(overlay, projectCopy))
+
+	assert.Equal(t, os.FileMode(0o755), modeOf(t, projectCopy), "the copy takes the overlay's mode")
+	assert.Equal(t, os.FileMode(0o750), modeOf(t, filepath.Join(projectCopy, "models")))
+	assert.Equal(t, os.FileMode(0o555), modeOf(t, filepath.Join(projectCopy, "seeds")), "a directory the overlay does not hold keeps its mode")
 }
 
 func TestLayOverlay_RefusesAFileWhereTheProjectHoldsADirectory(t *testing.T) {

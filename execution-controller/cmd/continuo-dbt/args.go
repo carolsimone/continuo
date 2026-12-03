@@ -16,6 +16,14 @@ type options struct {
 	command     []string
 }
 
+// fields maps each option the program knows to the field of o it sets.
+func (o *options) fields() map[string]*string {
+	return map[string]*string{
+		"--workdir": &o.workdir, "--overlay": &o.overlay, "--delete-list": &o.deleteList,
+		"--full-refresh": &o.fullRefresh, "--project-dir": &o.projectDir,
+	}
+}
+
 // parseArgs reads argv, without the program's name. Each option takes a value,
 // as --option=value or --option value (where a value that looksLikeAnOption is
 // no value); an option given twice keeps its last value, and --workdir= with
@@ -37,10 +45,7 @@ func parseArgs(argv []string) (options, error) {
 		return options{}, usageError{"no -- before the command"}
 	}
 	var o options
-	fields := map[string]*string{
-		"--workdir": &o.workdir, "--overlay": &o.overlay, "--delete-list": &o.deleteList,
-		"--full-refresh": &o.fullRefresh, "--project-dir": &o.projectDir,
-	}
+	fields := o.fields()
 	opts := argv[:split]
 	workdirGiven := false
 	for i := 0; i < len(opts); i++ {
@@ -73,13 +78,21 @@ func parseArgs(argv []string) (options, error) {
 	return o, nil
 }
 
-// negativeNumber is a word argparse reads as a negative number.
-var negativeNumber = regexp.MustCompile(`^-\d+$|^-\d*\.\d+$`)
+// negativeNumber is a word that writes a negative number, in the digits of any
+// script.
+var negativeNumber = regexp.MustCompile(`^-\p{Nd}+$|^-\p{Nd}*\.\p{Nd}+$`)
 
 // looksLikeAnOption reports whether arg, given after an option in the
-// --option value form, is an option rather than its value, as argparse reads
-// it: a word that starts with "-", other than "-" alone, a negative number or
-// a word with a space.
+// --option value form, is an option rather than its value: an option the
+// program knows, alone or with "=value", or else a word that starts with "-",
+// other than "-" alone, a negative number or a word with a space.
 func looksLikeAnOption(arg string) bool {
-	return strings.HasPrefix(arg, "-") && arg != "-" && !negativeNumber.MatchString(arg) && !strings.Contains(arg, " ")
+	if !strings.HasPrefix(arg, "-") || arg == "-" {
+		return false
+	}
+	name, _, _ := strings.Cut(arg, "=")
+	if _, known := (&options{}).fields()[name]; known {
+		return true
+	}
+	return !negativeNumber.MatchString(arg) && !strings.Contains(arg, " ")
 }

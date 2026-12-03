@@ -123,7 +123,10 @@ func removeIfPresent(p string) error {
 // every other one, once the rest is laid. A directory where the copy holds a
 // symlink to a directory inside the copy is laid through the symlink, as dbt
 // reads the project through it; one whose symlink leads outside the copy is
-// such a problem, so nothing beyond the copy changes.
+// such a problem, so nothing beyond the copy changes. Once every file is in,
+// each directory of the copy the overlay holds, the copy itself included,
+// takes the mode and modification time of the overlay's directory, deepest
+// first.
 func layOverlay(overlay, projectCopy string) error {
 	if info, err := os.Stat(overlay); err != nil || !info.IsDir() {
 		return fmt.Errorf("the overlay %s is not a directory", overlay)
@@ -132,7 +135,7 @@ func layOverlay(overlay, projectCopy string) error {
 	if err != nil {
 		return err
 	}
-	var problems []string
+	var problems, laidDirs []string
 	err = filepath.WalkDir(overlay, func(src string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -142,6 +145,7 @@ func layOverlay(overlay, projectCopy string) error {
 			return err
 		}
 		if rel == "." {
+			laidDirs = append(laidDirs, rel)
 			return nil
 		}
 		dst := filepath.Join(projectCopy, rel)
@@ -149,14 +153,14 @@ func layOverlay(overlay, projectCopy string) error {
 		present := statErr == nil
 		switch {
 		case d.IsDir():
-			if !present || existing.IsDir() {
-				return os.MkdirAll(dst, 0o755)
+			if present && !existing.IsDir() {
+				if problem := symlinkedDirectoryProblem(dst, base, existing); problem != "" {
+					problems = append(problems, filepath.ToSlash(rel)+" ("+problem+")")
+					return fs.SkipDir
+				}
 			}
-			if problem := symlinkedDirectoryProblem(dst, base, existing); problem != "" {
-				problems = append(problems, filepath.ToSlash(rel)+" ("+problem+")")
-				return fs.SkipDir
-			}
-			return nil
+			laidDirs = append(laidDirs, rel)
+			return os.MkdirAll(dst, 0o755)
 		case present && existing.IsDir():
 			return fmt.Errorf("the overlay holds a file at %s, where the project holds a directory", filepath.ToSlash(rel))
 		case d.Type()&fs.ModeSymlink != 0:
@@ -174,10 +178,28 @@ func layOverlay(overlay, projectCopy string) error {
 	if err != nil {
 		return err
 	}
+	for i := len(laidDirs) - 1; i >= 0; i-- {
+		if err := copyDirectoryMode(filepath.Join(overlay, laidDirs[i]), filepath.Join(projectCopy, laidDirs[i])); err != nil {
+			return err
+		}
+	}
 	if len(problems) > 0 {
 		return fmt.Errorf("cannot lay the overlay over the copy of the project: %s", strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// copyDirectoryMode gives the directory to the mode and modification time of
+// the directory from.
+func copyDirectoryMode(from, to string) error {
+	info, err := os.Stat(from)
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(to, permissions(info.Mode())); err != nil {
+		return err
+	}
+	return os.Chtimes(to, info.ModTime(), info.ModTime())
 }
 
 // symlinkedDirectoryProblem says why a directory of the overlay cannot be laid

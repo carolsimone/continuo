@@ -77,30 +77,36 @@ func addFullRefreshMacro(project string) error {
 }
 
 // macroPaths are the macro paths project's dbt_project.yml declares, a single
-// path or a list of them, and ["macros"] when it declares none.
+// path or a list of them, and ["macros"] when it declares none. Only the
+// macro-paths value is read, as dbt's YAML reader (PyYAML's safe load) gives it:
+// see mappingValue.
 func macroPaths(project string) ([]string, error) {
 	path := filepath.Join(project, "dbt_project.yml")
 	raw, err := os.ReadFile(path) //nolint:gosec // G304: the project's own dbt_project.yml
 	if err != nil {
 		return nil, fmt.Errorf("%s cannot be read (%w)", path, err)
 	}
-	var doc any
-	if err := decodeYAML(raw, &doc); err != nil {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("%s cannot be read (it is not valid YAML: %s)", path, strings.ReplaceAll(err.Error(), "\n", " "))
 	}
-	var declared []any
-	if m, ok := doc.(map[string]any); ok {
-		switch v := m["macro-paths"].(type) {
-		case string:
-			declared = []any{v}
-		case []any:
-			declared = v
+	var top *yaml.Node
+	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
+		top = doc.Content[0]
+	}
+	var declared []*yaml.Node
+	if v := withoutAlias(mappingValue(top, "macro-paths", 0)); v != nil {
+		switch v.Kind {
+		case yaml.ScalarNode:
+			declared = []*yaml.Node{v}
+		case yaml.SequenceNode:
+			declared = v.Content
 		}
 	}
 	var paths []string
 	for _, p := range declared {
-		if s, ok := p.(string); ok && strings.TrimSpace(s) != "" {
-			paths = append(paths, s)
+		if p = withoutAlias(p); p != nil && isString(p) && strings.TrimSpace(p.Value) != "" {
+			paths = append(paths, p.Value)
 		}
 	}
 	if len(paths) == 0 {
@@ -109,59 +115,65 @@ func macroPaths(project string) ([]string, error) {
 	return paths, nil
 }
 
-// decodeYAML decodes raw into out as dbt reads dbt_project.yml (PyYAML's safe
-// load): a key a mapping holds twice keeps its last value, where yaml.v3 alone
-// refuses the document.
-func decodeYAML(raw []byte, out any) error {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return err
-	}
-	if doc.Kind == 0 {
+// maxMergeDepth bounds how deep mappingValue follows merge keys into merged
+// mappings.
+const maxMergeDepth = 64
+
+// mappingValue is the value the mapping m holds for the string key name, as
+// PyYAML's safe load reads it: the last such key m holds, else the value its
+// merge keys (<<) give, where a later merge key wins over an earlier one and,
+// in one merge key's list, an earlier mapping wins over a later one. Nil when
+// m is no mapping or holds no such key.
+func mappingValue(m *yaml.Node, name string, depth int) *yaml.Node {
+	m = withoutAlias(m)
+	if m == nil || m.Kind != yaml.MappingNode || depth > maxMergeDepth {
 		return nil
 	}
-	keepLastOfEachKey(&doc, map[*yaml.Node]bool{})
-	return doc.Decode(out)
-}
-
-// keepLastOfEachKey drops from every mapping under n each key that the same
-// mapping holds again later, with its value.
-func keepLastOfEachKey(n *yaml.Node, seen map[*yaml.Node]bool) {
-	if n == nil || seen[n] {
-		return
+	var explicit *yaml.Node
+	var merges []*yaml.Node
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		key, value := m.Content[i], m.Content[i+1]
+		switch {
+		case key.Kind == yaml.ScalarNode && key.ShortTag() == "!!merge":
+			merges = append(merges, value)
+		case isString(key) && key.Value == name:
+			explicit = value
+		}
 	}
-	seen[n] = true
-	if n.Kind == yaml.MappingNode {
-		kept := make([]*yaml.Node, 0, len(n.Content))
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			if !heldAgainAfter(n.Content, i) {
-				kept = append(kept, n.Content[i], n.Content[i+1])
+	if explicit != nil {
+		return explicit
+	}
+	for i := len(merges) - 1; i >= 0; i-- {
+		merged := withoutAlias(merges[i])
+		sources := []*yaml.Node{merged}
+		if merged != nil && merged.Kind == yaml.SequenceNode {
+			sources = merged.Content
+		}
+		for _, source := range sources {
+			if v := mappingValue(source, name, depth+1); v != nil {
+				return v
 			}
 		}
-		n.Content = kept
 	}
-	for _, c := range n.Content {
-		keepLastOfEachKey(c, seen)
-	}
-	keepLastOfEachKey(n.Alias, seen)
+	return nil
 }
 
-// heldAgainAfter reports whether the mapping content holds the key at i again
-// at a later key position.
-func heldAgainAfter(content []*yaml.Node, i int) bool {
-	for j := i + 2; j+1 < len(content); j += 2 {
-		if content[j].Kind == content[i].Kind && content[j].Value == content[i].Value {
-			return true
-		}
+// withoutAlias is the node n stands for: the node an alias names, else n.
+func withoutAlias(n *yaml.Node) *yaml.Node {
+	for i := 0; n != nil && n.Kind == yaml.AliasNode && i <= maxMergeDepth; i++ {
+		n = n.Alias
 	}
-	return false
+	return n
 }
+
+// isString reports whether n is a scalar that YAML reads as a string.
+func isString(n *yaml.Node) bool { return n.Kind == yaml.ScalarNode && n.ShortTag() == "!!str" }
 
 // filesDefiningTheMacro are the .sql files under paths of project, relative to
 // project and sorted, that define a macro named should_full_refresh outside a
 // Jinja comment. A macro path that is a symlink is followed, as dbt follows
-// it; a symlink below it is not walked into, and a folder that cannot be read
-// is skipped.
+// it; a symlink to a folder below it is a folder, whatever its name, and is
+// not walked into, and a folder that cannot be read is skipped.
 func filesDefiningTheMacro(project string, paths []string) ([]string, error) {
 	var found []string
 	for _, root := range paths {
@@ -174,6 +186,11 @@ func filesDefiningTheMacro(project string, paths []string) ([]string, error) {
 				return nil
 			}
 			file := filepath.Join(dir, filepath.FromSlash(p))
+			if d.Type()&fs.ModeSymlink != 0 {
+				if info, err := os.Stat(file); err == nil && info.IsDir() {
+					return nil
+				}
+			}
 			body, err := os.ReadFile(file) //nolint:gosec // G304: a macro file of the project
 			if err != nil {
 				return err
