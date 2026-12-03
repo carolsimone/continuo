@@ -26,6 +26,37 @@ func TestMacroPaths_ReadsTheProjectsMacroPathsInEachYamlForm(t *testing.T) {
 	}
 }
 
+// dbt reads dbt_project.yml as PyYAML does: a key written twice keeps its
+// last value, at any depth, so continuo-dbt reads it the same way.
+func TestMacroPaths_KeepsTheLastValueOfAKeyWrittenTwice(t *testing.T) {
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{"dbt_project.yml": "name: finance\nmacro-paths: [old]\n" +
+		"seeds:\n  finance:\n    +schema: a\n    +schema: b\nmacro-paths: [custom_macros]\n"})
+	got, err := macroPaths(dir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"custom_macros"}, got)
+}
+
+// An anchor, an alias and a merge key read as dbt reads them, and an explicit
+// key wins over a merged one.
+func TestMacroPaths_ReadsAnchorsAliasesAndMergeKeys(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file string
+		want []string
+	}{
+		"alias":         {"shared: &paths [custom_macros]\nmacro-paths: *paths\n", []string{"custom_macros"}},
+		"merged":        {"base: &base {macro-paths: [merged]}\nproject:\n  <<: *base\n", []string{"macros"}},
+		"merged at top": {"base: &base\n  macro-paths: [merged]\n<<: *base\nname: finance\n", []string{"merged"}},
+		"explicit wins": {"base: &base\n  macro-paths: [merged]\nmacro-paths: [own]\n<<: *base\n", []string{"own"}},
+	} {
+		dir := t.TempDir()
+		writeFiles(t, dir, map[string]string{"dbt_project.yml": tc.file})
+		got, err := macroPaths(dir)
+		require.NoError(t, err, name)
+		assert.Equal(t, tc.want, got, name)
+	}
+}
+
 func TestMacroPaths_DefaultsToMacros(t *testing.T) {
 	for _, file := range []string{"name: finance\n", "name: finance\nmacro-paths: []\n", "name: finance\nmacro-paths: [\"\", 3]\n", "[]\n"} {
 		dir := t.TempDir()
@@ -95,6 +126,34 @@ func TestAddFullRefreshMacro_RefusesAProjectThatDefinesItsOwnShouldFullRefresh(t
 	assert.NoFileExists(t, filepath.Join(project, "macros", "continuo_full_refresh.sql"))
 }
 
+// dbt follows a macro path that is a symlink, so the search for the project's
+// own should_full_refresh follows it too, naming the file under the macro path.
+func TestAddFullRefreshMacro_FollowsAMacroPathThatIsASymlink(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	writeFiles(t, root, map[string]string{"project/dbt_project.yml": "macro-paths: [shared]\n",
+		"common/macros/mine.sql": "{% macro should_full_refresh() %}{% endmacro %}\n"})
+	require.NoError(t, os.Symlink(filepath.Join("..", "common", "macros"), filepath.Join(project, "shared")))
+
+	err := addFullRefreshMacro(project)
+	var refused refusal
+	require.True(t, errors.As(err, &refused), "%v", err)
+	assert.Contains(t, refused.message, "(shared/mine.sql)")
+}
+
+// A folder under a macro path that cannot be read is skipped, as dbt's own
+// search skips it.
+func TestAddFullRefreshMacro_SkipsAFolderItCannotRead(t *testing.T) {
+	project := t.TempDir()
+	writeFiles(t, project, map[string]string{"dbt_project.yml": "name: finance\n", "macros/locked/a.sql": "-- locked\n"})
+	locked := filepath.Join(project, "macros", "locked")
+	require.NoError(t, os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+	require.NoError(t, addFullRefreshMacro(project))
+	assert.FileExists(t, filepath.Join(project, "macros", "continuo_full_refresh.sql"))
+}
+
 // writeRunResults writes the run results dbt writes in project's target
 // directory, and a manifest beside them when manifest is not nil.
 func writeRunResults(t *testing.T, project string, results any, manifest any) {
@@ -129,6 +188,19 @@ func TestCheckTableCreated_ReadsTheRelationFromTheManifestWhenDbtStatesNone(t *t
 	t.Setenv("DBT_TARGET_PATH", "")
 	writeRunResults(t, project, map[string]any{"results": []any{seedResult("", "CREATE")}},
 		map[string]any{"nodes": map[string]any{"seed.finance.seed_fx_rates_eur": map[string]any{"schema": "Analytics", "alias": "Seed_FX_Rates_EUR"}}})
+	require.NoError(t, checkTableCreated(project, "analytics.seed_fx_rates_eur"))
+}
+
+// A manifest node of another shape than dbt writes is skipped, and the
+// relation of every other node is still read.
+func TestCheckTableCreated_SkipsAManifestNodeOfAnotherShape(t *testing.T) {
+	project := t.TempDir()
+	t.Setenv("DBT_TARGET_PATH", "")
+	writeRunResults(t, project, map[string]any{"results": []any{seedResult("", "CREATE")}},
+		map[string]any{"nodes": map[string]any{
+			"model.finance.odd":              map[string]any{"schema": 3, "alias": []any{"x"}},
+			"seed.finance.seed_fx_rates_eur": map[string]any{"schema": "analytics", "alias": "seed_fx_rates_eur"},
+		}})
 	require.NoError(t, checkTableCreated(project, "analytics.seed_fx_rates_eur"))
 }
 

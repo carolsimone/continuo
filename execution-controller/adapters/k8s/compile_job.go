@@ -143,7 +143,7 @@ func (c *K8sClient) CreateCompileJob(ctx context.Context, params ValidationJobPa
 // program copies the project there, lays the overlay over the copy and
 // removes the paths the fix removes, so every container works on the source
 // the fix proposes, never writing into the image's own project directory. The
-// pod then gets the continuo-dbt-setup init container first (withDbtProgram),
+// pod then gets the continuo-dbt-setup init container first (withContinuoDbt),
 // which copies the program from continuo's own image, and each team-image
 // container runs it from continuo-bin.
 //
@@ -246,7 +246,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	}
 
 	if b.staged {
-		withDbtProgram(&b.spec, b.teamContainers...)
+		withContinuoDbt(&b.spec, b.teamContainers...)
 	}
 
 	b.spec.Containers = []corev1.Container{{

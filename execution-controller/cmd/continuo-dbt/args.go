@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // options are the program's arguments: the options before the first "--", and
 // the command after it.
@@ -14,8 +17,9 @@ type options struct {
 }
 
 // parseArgs reads argv, without the program's name. Each option takes a value,
-// as --option=value or --option value; an option given twice keeps its last
-// value. Anything else before the first "--" (an unknown option, an
+// as --option=value or --option value (where a value that looksLikeAnOption is
+// no value); an option given twice keeps its last value, and --workdir= with
+// no value is given, empty. Anything else before the first "--" (an unknown option, an
 // abbreviation of a known one, an option without its value, a bare word) and
 // an empty command are a usageError, as are --delete-list without --overlay,
 // --project-dir without --full-refresh and no --workdir. No abbreviation is
@@ -38,6 +42,7 @@ func parseArgs(argv []string) (options, error) {
 		"--full-refresh": &o.fullRefresh, "--project-dir": &o.projectDir,
 	}
 	opts := argv[:split]
+	workdirGiven := false
 	for i := 0; i < len(opts); i++ {
 		name, value, inline := strings.Cut(opts[i], "=")
 		field, known := fields[name]
@@ -45,17 +50,18 @@ func parseArgs(argv []string) (options, error) {
 			return options{}, usageError{"unrecognized argument: " + opts[i]}
 		}
 		if !inline {
-			if i+1 >= len(opts) {
+			if i+1 >= len(opts) || looksLikeAnOption(opts[i+1]) {
 				return options{}, usageError{name + " expects a value"}
 			}
 			i++
 			value = opts[i]
 		}
 		*field = value
+		workdirGiven = workdirGiven || field == &o.workdir
 	}
 	o.command = argv[split+1:]
 	switch {
-	case o.workdir == "":
+	case !workdirGiven:
 		return options{}, usageError{"--workdir is required"}
 	case len(o.command) == 0:
 		return options{}, usageError{"no command after --"}
@@ -65,4 +71,15 @@ func parseArgs(argv []string) (options, error) {
 		return options{}, usageError{"--project-dir without --full-refresh"}
 	}
 	return o, nil
+}
+
+// negativeNumber is a word argparse reads as a negative number.
+var negativeNumber = regexp.MustCompile(`^-\d+$|^-\d*\.\d+$`)
+
+// looksLikeAnOption reports whether arg, given after an option in the
+// --option value form, is an option rather than its value, as argparse reads
+// it: a word that starts with "-", other than "-" alone, a negative number or
+// a word with a space.
+func looksLikeAnOption(arg string) bool {
+	return strings.HasPrefix(arg, "-") && arg != "-" && !negativeNumber.MatchString(arg) && !strings.Contains(arg, " ")
 }

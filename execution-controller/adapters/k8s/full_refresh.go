@@ -14,7 +14,7 @@ const terminationLog = "/dev/termination-log"
 // withFullRefresh makes c, the team container of a seed's load that overrides
 // the seed's +full_refresh: false, drop and create the seed's table: it runs
 // continuo-dbt, which the setup step copies from continuo's image
-// (withDbtProgram), as its one plain command around the team's own seed
+// (withContinuoDbt), as its one plain command around the team's own seed
 // command (see fullRefreshCommand), in the workdir emptyDir. continuo-dbt
 // writes a refusal to the container's termination message. projectDir is the
 // relative --project-dir command names, empty when it names none; relation is
@@ -29,7 +29,7 @@ func withFullRefresh(spec *corev1.PodSpec, command []string, projectDir, relatio
 	c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 	spec.Volumes = append(spec.Volumes, workdirVolume(c.Name))
 	c.VolumeMounts = append(c.VolumeMounts, workdirVolumeMount(c.Name))
-	withDbtProgram(spec, c.Name)
+	withContinuoDbt(spec, c.Name)
 }
 
 // fullRefreshCommand is the team container's command of a load that overrides
@@ -41,7 +41,7 @@ func withFullRefresh(spec *corev1.PodSpec, command []string, projectDir, relatio
 // names, or the copy itself), runs command in the copy and checks that dbt's
 // run results report CREATE for the seed.
 func fullRefreshCommand(work string, command []string, projectDir, relation string) []string {
-	argv := []string{dbtProgram, "--workdir=" + work, "--full-refresh=" + strings.ToLower(relation)}
+	argv := []string{continuoDbtPath, "--workdir=" + work, "--full-refresh=" + strings.ToLower(relation)}
 	if projectDir != "" {
 		argv = append(argv, "--project-dir="+projectDir)
 	}
@@ -55,7 +55,7 @@ func fullRefreshCommand(work string, command []string, projectDir, relation stri
 // the copy each path overlayDeleteList names (when the fetcher wrote it), and
 // runs command in the copy.
 func overlayCommand(work string, command []string) []string {
-	argv := []string{dbtProgram, "--workdir=" + work, "--overlay=" + overlayDir, "--delete-list=" + overlayDeleteList, "--"}
+	argv := []string{continuoDbtPath, "--workdir=" + work, "--overlay=" + overlayDir, "--delete-list=" + overlayDeleteList, "--"}
 	return append(argv, command...)
 }
 

@@ -78,6 +78,7 @@ func TestBuildValidationPodSpecBuildFromSQLHardening(t *testing.T) {
 }
 
 func TestBuildCompilePodSpecHardening(t *testing.T) {
+	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v1.2.3")
 	p := validationParams()
 	p.ManifestS3URI = "s3://bucket/svc/rel/manifest.json"
 	for _, overlay := range []string{"", "s3://bucket/svc/rel/source-overlay.tar.gz"} {
@@ -93,7 +94,7 @@ func TestBuildCompilePodSpecHardening(t *testing.T) {
 		// only.
 		require.NotEmpty(t, spec.InitContainers)
 		for _, c := range append(spec.InitContainers, spec.Containers...) {
-			if c.Image == s3SidecarImage() || c.Image == continuoDbtImage() {
+			if c.Image == s3SidecarImage() || c.Name == continuoDbtSetupContainer {
 				assertNonRoot(t, c.SecurityContext)
 				continue
 			}

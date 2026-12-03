@@ -463,7 +463,7 @@ func (c *K8sClient) CreateSeedBuildJob(ctx context.Context, params ValidationJob
 // plain command, so `dbt seed` loads the proposed CSV from a copy of the
 // project with the overlay laid over it and the listed paths removed, rather
 // than the checked-in one; the continuo-dbt-setup init container
-// (withDbtProgram) copies the program from continuo's own image first.
+// (withContinuoDbt) copies the program from continuo's own image first.
 // When S3_BUCKET is set, the pod also gets a hydrate-parse-cache initContainer
 // that pre-seeds the candidate-context partial-parse artifact (see
 // parseCacheInitContainer); partialParsePath is the project's resolved
@@ -541,7 +541,7 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 		spec.Containers[0].VolumeMounts = append(spec.Containers[0].VolumeMounts,
 			mount, workdirVolumeMount(teamContainer))
 		spec.Containers[0].Command = overlayCommand(overlayWorkDir, command)
-		withDbtProgram(&spec, teamContainer)
+		withContinuoDbt(&spec, teamContainer)
 	}
 
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {

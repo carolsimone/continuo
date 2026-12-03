@@ -29,9 +29,10 @@ COPY egress-proxy/go.mod egress-proxy/go.sum ./egress-proxy/
 # Download dependencies into an image layer keyed on the go.mod files.
 RUN go mod download
 
-COPY execution-controller/ ./execution-controller/
-COPY pkg/ ./pkg/
-COPY run-controller/ ./run-controller/
+# The program imports only pkg/domain/model, so only its own folder and that
+# package are copied: the image rebuilds only when either changes.
+COPY pkg/domain/model/ ./pkg/domain/model/
+COPY execution-controller/cmd/continuo-dbt/ ./execution-controller/cmd/continuo-dbt/
 
 # A static binary, for the team container's architecture, that needs nothing
 # from the image it runs in.

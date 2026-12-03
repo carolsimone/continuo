@@ -60,6 +60,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 )
@@ -116,7 +117,7 @@ func run(argv []string) int {
 	opts, err := parseArgs(argv)
 	if err != nil {
 		writeTerminationMessage(err.Error())
-		logger.Error(err.Error())
+		logger.Error("continuo-dbt stopped", "error", err)
 		return usageExit
 	}
 	status, err := runSteps(opts, relay)
@@ -124,10 +125,10 @@ func run(argv []string) int {
 	switch {
 	case errors.As(err, &refused):
 		writeTerminationMessage(refused.Error())
-		logger.Error(refused.Error())
+		logger.Error("continuo-dbt stopped", "error", refused)
 		return refusedExit
 	case err != nil:
-		logger.Error(err.Error())
+		logger.Error("continuo-dbt stopped", "error", err)
 		return failedExit
 	}
 	return status
@@ -144,40 +145,40 @@ func runSteps(opts options, relay *signalRelay) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("cannot read the working directory: %w", err)
 	}
-	copy, err := copyProject(cwd, opts.workdir)
+	projectCopy, err := copyProject(cwd, opts.workdir)
 	if err != nil {
 		return 0, err
 	}
 	if opts.overlay != "" {
-		if err := layOverlay(opts.overlay, copy); err != nil {
+		if err := layOverlay(opts.overlay, projectCopy); err != nil {
 			return 0, err
 		}
 		if opts.deleteList != "" {
-			if err := removeListedPaths(opts.deleteList, copy); err != nil {
+			if err := removeListedPaths(opts.deleteList, projectCopy); err != nil {
 				return 0, err
 			}
 		}
 	}
 	// PWD names the copy, as a shell's cd would set it, for a command that
 	// finds its project through PWD.
-	env := withEnv(os.Environ(), "PWD", copy)
-	project, relation := copy, ""
+	env := withEnv(os.Environ(), "PWD", projectCopy)
+	project, relation := projectCopy, ""
 	if opts.fullRefresh != "" {
 		dir := opts.projectDir
 		if dir == "" {
 			dir = "."
 		}
 		var ok bool
-		if project, ok = pathWithin(copy, dir); !ok {
+		if project, ok = pathWithin(projectCopy, dir); !ok {
 			return 0, fmt.Errorf("the project directory %s is outside the image's working directory", opts.projectDir)
 		}
-		relation = lower(opts.fullRefresh)
+		relation = strings.ToLower(opts.fullRefresh)
 		if err := addFullRefreshMacro(project); err != nil {
 			return 0, err
 		}
 		env = withEnv(withEnv(env, "CONTINUO_FULL_REFRESH_RELATION", relation), "DBT_WRITE_JSON", "true")
 	}
-	if status := relay.run(opts.command, copy, env); status != 0 {
+	if status := relay.run(opts.command, projectCopy, env); status != 0 {
 		return status, nil
 	}
 	if relation != "" {

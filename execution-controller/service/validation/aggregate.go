@@ -266,8 +266,8 @@ func emitAggregateIfComplete(
 // the "kind":"node" rows, so the terminal event does not re-carry it. The
 // seed-build leg uses release-controller's HandleSeedBuildResult contract
 // ({release_id, status, per_node, candidate_schema}; it reads release_id,
-// status and per_node) on its own dedicated stream, so it carries no "kind"
-// field. The compile leg shares the seed-build shape:
+// status, per_node and an optional error_detail, which this payload leaves
+// out) on its own dedicated stream, so it carries no "kind" field. The compile leg shares the seed-build shape:
 // release-controller's HandleCompileResultInput reads release_id + status under
 // the "status" key, so compile MUST emit "status" (not "aggregate_status") —
 // otherwise the consumer decodes Status as "" and treats every compile (even a

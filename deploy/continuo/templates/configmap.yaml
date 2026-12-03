@@ -44,6 +44,11 @@ data:
   JOB_TTL_SECONDS: {{ include "continuo.execution.jobTTLSeconds" . | quote }}
   K8S_CLIENT_QPS: {{ include "continuo.execution.kubeClientQPS" . | quote }}
   K8S_CLIENT_BURST: {{ include "continuo.execution.kubeClientBurst" . | quote }}
+  {{- /* The image the setup step of execution-controller's dbt Jobs copies
+         continuo-dbt from: continuo's continuo-dbt image at the chart's
+         version. On the shared ConfigMap, it reaches execution-controller
+         whatever components list an install keeps. */}}
+  CONTINUO_DBT_IMAGE: {{ include "continuo.image" (dict "root" . "name" "dbt") | quote }}
   {{- /* The Secret and keys execution-controller's Job pods read the S3 key
          pair from: names, not credentials. */}}
   {{- $jobS3 := include "continuo.execution.jobS3Secret" . | fromJson }}

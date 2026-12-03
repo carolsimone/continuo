@@ -25,6 +25,30 @@ func TestParseArgs_ReadsEachOptionInBothForms(t *testing.T) {
 		command: []string{"dbt", "seed", "--select", "fx"}}, got, "a value that starts with - stays a value")
 }
 
+// --workdir given with no value is a workdir that is not an absolute path,
+// which the copy step refuses, not a missing option.
+func TestParseArgs_AnEmptyWorkdirIsGiven(t *testing.T) {
+	got, err := parseArgs([]string{"--workdir=", "--", "dbt"})
+	require.NoError(t, err)
+	assert.Equal(t, "", got.workdir)
+}
+
+// In the --option value form, a value that looks like an option is not taken
+// as the value, as argparse reads it: "-" alone, a negative number and a word
+// with a space are values.
+func TestParseArgs_TheSeparateFormTakesNoValueThatLooksLikeAnOption(t *testing.T) {
+	for _, value := range []string{"-x", "--overlay=/o", "--"} {
+		_, err := parseArgs([]string{"--workdir", value, "--", "dbt"})
+		var usage usageError
+		assert.True(t, errors.As(err, &usage), "%q: %v", value, err)
+	}
+	for _, value := range []string{"-", "-1", "-0.5", "-a b"} {
+		got, err := parseArgs([]string{"--workdir=/work", "--full-refresh", value, "--", "dbt"})
+		require.NoError(t, err, "%q", value)
+		assert.Equal(t, value, got.fullRefresh)
+	}
+}
+
 // An option given twice keeps its last value, as the earlier program read it.
 func TestParseArgs_TheLastOfAnOptionGivenTwiceWins(t *testing.T) {
 	got, err := parseArgs([]string{"--workdir=/a", "--workdir", "/b", "--", "dbt"})

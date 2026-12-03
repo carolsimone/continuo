@@ -40,8 +40,6 @@ var (
 	jinjaComment    = regexp.MustCompile(`(?s)\{#.*?#\}`)
 )
 
-func lower(s string) string { return strings.ToLower(s) }
-
 // addFullRefreshMacro adds continuo's full refresh macro to project: it
 // refuses a project that already defines a macro named should_full_refresh,
 // writes the macro into the project's first macro path under a file name the
@@ -87,7 +85,7 @@ func macroPaths(project string) ([]string, error) {
 		return nil, fmt.Errorf("%s cannot be read (%w)", path, err)
 	}
 	var doc any
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	if err := decodeYAML(raw, &doc); err != nil {
 		return nil, fmt.Errorf("%s cannot be read (it is not valid YAML: %s)", path, strings.ReplaceAll(err.Error(), "\n", " "))
 	}
 	var declared []any
@@ -111,28 +109,77 @@ func macroPaths(project string) ([]string, error) {
 	return paths, nil
 }
 
+// decodeYAML decodes raw into out as dbt reads dbt_project.yml (PyYAML's safe
+// load): a key a mapping holds twice keeps its last value, where yaml.v3 alone
+// refuses the document.
+func decodeYAML(raw []byte, out any) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return err
+	}
+	if doc.Kind == 0 {
+		return nil
+	}
+	keepLastOfEachKey(&doc, map[*yaml.Node]bool{})
+	return doc.Decode(out)
+}
+
+// keepLastOfEachKey drops from every mapping under n each key that the same
+// mapping holds again later, with its value.
+func keepLastOfEachKey(n *yaml.Node, seen map[*yaml.Node]bool) {
+	if n == nil || seen[n] {
+		return
+	}
+	seen[n] = true
+	if n.Kind == yaml.MappingNode {
+		kept := make([]*yaml.Node, 0, len(n.Content))
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if !heldAgainAfter(n.Content, i) {
+				kept = append(kept, n.Content[i], n.Content[i+1])
+			}
+		}
+		n.Content = kept
+	}
+	for _, c := range n.Content {
+		keepLastOfEachKey(c, seen)
+	}
+	keepLastOfEachKey(n.Alias, seen)
+}
+
+// heldAgainAfter reports whether the mapping content holds the key at i again
+// at a later key position.
+func heldAgainAfter(content []*yaml.Node, i int) bool {
+	for j := i + 2; j+1 < len(content); j += 2 {
+		if content[j].Kind == content[i].Kind && content[j].Value == content[i].Value {
+			return true
+		}
+	}
+	return false
+}
+
 // filesDefiningTheMacro are the .sql files under paths of project, relative to
 // project and sorted, that define a macro named should_full_refresh outside a
-// Jinja comment.
+// Jinja comment. A macro path that is a symlink is followed, as dbt follows
+// it; a symlink below it is not walked into, and a folder that cannot be read
+// is skipped.
 func filesDefiningTheMacro(project string, paths []string) ([]string, error) {
 	var found []string
 	for _, root := range paths {
-		err := filepath.WalkDir(filepath.Join(project, root), func(p string, d fs.DirEntry, err error) error {
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
+		dir := filepath.Join(project, root)
+		err := fs.WalkDir(os.DirFS(dir), ".", func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
-				return err
+				return fs.SkipDir
 			}
 			if d.IsDir() || !strings.HasSuffix(d.Name(), ".sql") {
 				return nil
 			}
-			body, err := os.ReadFile(p) //nolint:gosec // G304: a macro file of the project
+			file := filepath.Join(dir, filepath.FromSlash(p))
+			body, err := os.ReadFile(file) //nolint:gosec // G304: a macro file of the project
 			if err != nil {
 				return err
 			}
 			if definesTheMacro.Match(jinjaComment.ReplaceAll(body, nil)) {
-				rel, err := filepath.Rel(project, p)
+				rel, err := filepath.Rel(project, file)
 				if err != nil {
 					return err
 				}
@@ -266,7 +313,7 @@ func (r runResult) relation(relations map[string]string) string {
 		for i, p := range parts {
 			parts[i] = strings.Trim(p, "\"`[]")
 		}
-		return lower(strings.Join(parts[len(parts)-2:], "."))
+		return strings.ToLower(strings.Join(parts[len(parts)-2:], "."))
 	}
 	return relations[r.UniqueID]
 }
@@ -286,29 +333,34 @@ func (r runResult) code() string {
 }
 
 // relationsByNode is the <schema>.<alias> of every node manifestPath holds,
-// lower case, by unique_id; empty when the manifest cannot be read.
+// lower case, by unique_id; empty when the manifest cannot be read. A node of
+// another shape than dbt writes is skipped.
 func relationsByNode(manifestPath string) map[string]string {
 	raw, err := os.ReadFile(manifestPath) //nolint:gosec // G304: the manifest dbt wrote
 	if err != nil {
 		return nil
 	}
 	var doc struct {
-		Nodes map[string]struct {
-			Schema string `json:"schema"`
-			Alias  string `json:"alias"`
-			Name   string `json:"name"`
-		} `json:"nodes"`
+		Nodes map[string]json.RawMessage `json:"nodes"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return nil
 	}
 	out := make(map[string]string, len(doc.Nodes))
-	for uid, n := range doc.Nodes {
+	for uid, rawNode := range doc.Nodes {
+		var n struct {
+			Schema string `json:"schema"`
+			Alias  string `json:"alias"`
+			Name   string `json:"name"`
+		}
+		if json.Unmarshal(rawNode, &n) != nil {
+			continue
+		}
 		table := n.Alias
 		if table == "" {
 			table = n.Name
 		}
-		out[uid] = lower(n.Schema + "." + table)
+		out[uid] = strings.ToLower(n.Schema + "." + table)
 	}
 	return out
 }

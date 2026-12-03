@@ -11,16 +11,16 @@ import (
 )
 
 // copyProject copies the directory source to the same absolute path under
-// workdir and returns the copy's path. Files keep their mode and modification
-// time, symlinks are copied as symlinks, and a directory gets its mode once its
+// workdir and returns the copy's path. Files keep their mode (permissions)
+// and modification time, symlinks are copied as symlinks, and a directory gets its mode once its
 // entries are in, so a directory only its owner may write is copied too. An
 // entry already in the copy is replaced.
 func copyProject(source, workdir string) (string, error) {
-	copy := filepath.Join(workdir, source)
-	if err := copyTree(source, copy); err != nil {
-		return "", fmt.Errorf("cannot copy the project to %s: %w", copy, err)
+	projectCopy := filepath.Join(workdir, source)
+	if err := copyTree(source, projectCopy); err != nil {
+		return "", fmt.Errorf("cannot copy the project to %s: %w", projectCopy, err)
 	}
-	return copy, nil
+	return projectCopy, nil
 }
 
 func copyTree(src, dst string) error {
@@ -41,7 +41,7 @@ func copyTree(src, dst string) error {
 			return err
 		}
 	}
-	return os.Chmod(dst, info.Mode().Perm())
+	return os.Chmod(dst, permissions(info.Mode()))
 }
 
 // copyEntry copies one entry of a directory, of type kind, from from to to.
@@ -73,7 +73,7 @@ func copyFile(from, to string) error {
 	if err := removeIfPresent(to); err != nil {
 		return err
 	}
-	if err := writeFileFrom(from, to, info.Mode().Perm()); err != nil {
+	if err := writeFileFrom(from, to, permissions(info.Mode())); err != nil {
 		return err
 	}
 	return os.Chtimes(to, info.ModTime(), info.ModTime())
@@ -100,6 +100,12 @@ func writeFileFrom(from, to string, mode fs.FileMode) error {
 	return os.Chmod(to, mode)
 }
 
+// permissions are the bits of mode a copy keeps: the permissions and the
+// setuid, setgid and sticky bits.
+func permissions(mode fs.FileMode) fs.FileMode {
+	return mode & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+}
+
 func removeIfPresent(p string) error {
 	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -114,13 +120,20 @@ func removeIfPresent(p string) error {
 // overlay's mode. A file where the copy holds a directory stops the overlay at
 // once, since the copy would no longer be the tree the fix proposes; a
 // directory where the copy holds a file is a problem the overlay names, with
-// every other one, once the rest is laid.
-func layOverlay(overlay, copy string) error {
+// every other one, once the rest is laid. A directory where the copy holds a
+// symlink to a directory inside the copy is laid through the symlink, as dbt
+// reads the project through it; one whose symlink leads outside the copy is
+// such a problem, so nothing beyond the copy changes.
+func layOverlay(overlay, projectCopy string) error {
 	if info, err := os.Stat(overlay); err != nil || !info.IsDir() {
 		return fmt.Errorf("the overlay %s is not a directory", overlay)
 	}
+	base, err := filepath.EvalSymlinks(projectCopy)
+	if err != nil {
+		return err
+	}
 	var problems []string
-	err := filepath.WalkDir(overlay, func(src string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(overlay, func(src string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -131,22 +144,25 @@ func layOverlay(overlay, copy string) error {
 		if rel == "." {
 			return nil
 		}
-		dst := filepath.Join(copy, rel)
+		dst := filepath.Join(projectCopy, rel)
 		existing, statErr := os.Lstat(dst)
 		present := statErr == nil
 		switch {
 		case d.IsDir():
-			if present && !existing.IsDir() {
-				problems = append(problems, filepath.ToSlash(rel)+" (the overlay holds a directory where the project holds a file)")
+			if !present || existing.IsDir() {
+				return os.MkdirAll(dst, 0o755)
+			}
+			if problem := symlinkedDirectoryProblem(dst, base, existing); problem != "" {
+				problems = append(problems, filepath.ToSlash(rel)+" ("+problem+")")
 				return fs.SkipDir
 			}
-			return os.MkdirAll(dst, 0o755)
+			return nil
 		case present && existing.IsDir():
 			return fmt.Errorf("the overlay holds a file at %s, where the project holds a directory", filepath.ToSlash(rel))
 		case d.Type()&fs.ModeSymlink != 0:
 			return copyEntry(src, dst, fs.ModeSymlink)
 		case present && existing.Mode().IsRegular():
-			mode := existing.Mode().Perm()
+			mode := permissions(existing.Mode())
 			if err := os.Remove(dst); err != nil {
 				return err
 			}
@@ -162,6 +178,28 @@ func layOverlay(overlay, copy string) error {
 		return fmt.Errorf("cannot lay the overlay over the copy of the project: %s", strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+// symlinkedDirectoryProblem says why a directory of the overlay cannot be laid
+// at dst, where the copy holds existing, which is not a directory: it is no
+// symlink to a directory, or its target is outside base, the copy's resolved
+// path. Empty means the overlay is laid through the symlink.
+func symlinkedDirectoryProblem(dst, base string, existing fs.FileInfo) string {
+	const notADirectory = "the overlay holds a directory where the project holds a file"
+	if existing.Mode()&fs.ModeSymlink == 0 {
+		return notADirectory
+	}
+	target, err := filepath.EvalSymlinks(dst)
+	if err != nil {
+		return notADirectory
+	}
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		return notADirectory
+	}
+	if target != base && !strings.HasPrefix(target, base+string(filepath.Separator)) {
+		return "the project's symlink there leads outside the project"
+	}
+	return ""
 }
 
 // pathWithin is root joined with relative, and ok false when relative is
@@ -180,7 +218,7 @@ func pathWithin(root, relative string) (string, bool) {
 // removeListedPaths removes from the copy each path deleteList names, one per
 // line. A path the copy does not hold is skipped, a list that does not exist
 // names none, and a path outside the copy, or a directory, stops it.
-func removeListedPaths(deleteList, copy string) error {
+func removeListedPaths(deleteList, projectCopy string) error {
 	raw, err := os.ReadFile(deleteList) //nolint:gosec // G304: the delete list the overlay fetcher wrote
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -192,7 +230,7 @@ func removeListedPaths(deleteList, copy string) error {
 		if line == "" {
 			continue
 		}
-		target, ok := pathWithin(copy, line)
+		target, ok := pathWithin(projectCopy, line)
 		if !ok {
 			return fmt.Errorf("cannot remove %s from the copy of the project: it is outside the project", line)
 		}

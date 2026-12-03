@@ -42,15 +42,46 @@ func TestCopyProject_CopiesTheProjectToTheSameAbsolutePathUnderTheWorkdir(t *tes
 	require.NoError(t, os.Symlink("fx.csv", filepath.Join(project, "seeds", "link.csv")))
 	work := filepath.Join(root, "work")
 
-	copy, err := copyProject(project, work)
+	projectCopy, err := copyProject(project, work)
 	require.NoError(t, err)
 
-	assert.Equal(t, filepath.Join(work, project), copy)
-	assert.Equal(t, "id\n1\n", readFile(t, filepath.Join(copy, "seeds", "fx.csv")))
-	assert.Equal(t, os.FileMode(0o444), modeOf(t, filepath.Join(copy, "seeds", "fx.csv")), "a file keeps its mode")
-	target, err := os.Readlink(filepath.Join(copy, "seeds", "link.csv"))
+	assert.Equal(t, filepath.Join(work, project), projectCopy)
+	assert.Equal(t, "id\n1\n", readFile(t, filepath.Join(projectCopy, "seeds", "fx.csv")))
+	assert.Equal(t, os.FileMode(0o444), modeOf(t, filepath.Join(projectCopy, "seeds", "fx.csv")), "a file keeps its mode")
+	target, err := os.Readlink(filepath.Join(projectCopy, "seeds", "link.csv"))
 	require.NoError(t, err)
 	assert.Equal(t, "fx.csv", target, "a symlink is copied as a symlink")
+}
+
+// The copy and the overlay keep a file's setuid, setgid and sticky bits with
+// its permissions.
+func TestCopyProject_KeepsTheSpecialModeBits(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	writeFiles(t, project, map[string]string{"bin/run": "#!/bin/sh\n", "bin/edited": "#!/bin/sh\n"})
+	require.NoError(t, os.Chmod(filepath.Join(project, "bin", "run"), 0o755|os.ModeSetuid))
+	require.NoError(t, os.Chmod(filepath.Join(project, "bin", "edited"), 0o755|os.ModeSetuid))
+	require.NoError(t, os.Chmod(filepath.Join(project, "bin"), 0o755|os.ModeSticky))
+
+	projectCopy, err := copyProject(project, filepath.Join(root, "work"))
+	require.NoError(t, err)
+	overlay := filepath.Join(root, "overlay")
+	writeFiles(t, overlay, map[string]string{"bin/edited": "#!/bin/sh\nexit 0\n"})
+	require.NoError(t, layOverlay(overlay, projectCopy))
+
+	assert.Equal(t, os.ModeSticky, fullModeOf(t, filepath.Join(projectCopy, "bin"))&os.ModeSticky, "a copied directory")
+	if fullModeOf(t, filepath.Join(project, "bin", "run"))&os.ModeSetuid == 0 {
+		t.Skip("this file system drops the setuid bit of a file, so the copy of one cannot be checked here")
+	}
+	assert.Equal(t, os.ModeSetuid, fullModeOf(t, filepath.Join(projectCopy, "bin", "run"))&os.ModeSetuid, "a copied file")
+	assert.Equal(t, os.ModeSetuid, fullModeOf(t, filepath.Join(projectCopy, "bin", "edited"))&os.ModeSetuid, "a file the overlay replaced")
+}
+
+func fullModeOf(t *testing.T, p string) os.FileMode {
+	t.Helper()
+	st, err := os.Lstat(p)
+	require.NoError(t, err)
+	return st.Mode()
 }
 
 // A directory of the image that only its owner may change (mode 0555) is
@@ -62,57 +93,80 @@ func TestCopyProject_CopiesIntoADirectoryWhoseModeForbidsWriting(t *testing.T) {
 	require.NoError(t, os.Chmod(filepath.Join(project, "locked"), 0o555))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(project, "locked"), 0o755) })
 
-	copy, err := copyProject(project, filepath.Join(root, "work"))
+	projectCopy, err := copyProject(project, filepath.Join(root, "work"))
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(copy, "locked"), 0o755) })
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(projectCopy, "locked"), 0o755) })
 
-	assert.Equal(t, "select 1\n", readFile(t, filepath.Join(copy, "locked", "a.sql")))
-	assert.Equal(t, os.FileMode(0o555), modeOf(t, filepath.Join(copy, "locked")))
+	assert.Equal(t, "select 1\n", readFile(t, filepath.Join(projectCopy, "locked", "a.sql")))
+	assert.Equal(t, os.FileMode(0o555), modeOf(t, filepath.Join(projectCopy, "locked")))
 }
 
 func TestLayOverlay_ReplacesAndAddsFilesKeepingTheModeOfAFileItReplaces(t *testing.T) {
 	root := t.TempDir()
-	copy := filepath.Join(root, "copy")
-	writeFiles(t, copy, map[string]string{"bin/run-seed": "#!/bin/sh\nexit 0\n", "seeds/fx.csv": "id\n1\n"})
-	require.NoError(t, os.Chmod(filepath.Join(copy, "bin", "run-seed"), 0o755))
-	require.NoError(t, os.Chmod(filepath.Join(copy, "seeds", "fx.csv"), 0o444))
+	projectCopy := filepath.Join(root, "copy")
+	writeFiles(t, projectCopy, map[string]string{"bin/run-seed": "#!/bin/sh\nexit 0\n", "seeds/fx.csv": "id\n1\n"})
+	require.NoError(t, os.Chmod(filepath.Join(projectCopy, "bin", "run-seed"), 0o755))
+	require.NoError(t, os.Chmod(filepath.Join(projectCopy, "seeds", "fx.csv"), 0o444))
 	overlay := filepath.Join(root, "overlay")
 	writeFiles(t, overlay, map[string]string{"bin/run-seed": "#!/bin/sh\nexit 0 # fixed\n", "bin/new-helper": "#!/bin/sh\n",
 		"seeds/fx.csv": "id\n1\n2\n", "models/new/m.sql": "select 1\n"})
 
-	require.NoError(t, layOverlay(overlay, copy))
+	require.NoError(t, layOverlay(overlay, projectCopy))
 
-	assert.Equal(t, "#!/bin/sh\nexit 0 # fixed\n", readFile(t, filepath.Join(copy, "bin", "run-seed")))
-	assert.Equal(t, os.FileMode(0o755), modeOf(t, filepath.Join(copy, "bin", "run-seed")), "a replaced file keeps its mode")
-	assert.Equal(t, os.FileMode(0o644), modeOf(t, filepath.Join(copy, "bin", "new-helper")), "a new file keeps the overlay's mode")
-	assert.Equal(t, "id\n1\n2\n", readFile(t, filepath.Join(copy, "seeds", "fx.csv")), "a read-only file is replaced")
-	assert.Equal(t, "select 1\n", readFile(t, filepath.Join(copy, "models", "new", "m.sql")))
+	assert.Equal(t, "#!/bin/sh\nexit 0 # fixed\n", readFile(t, filepath.Join(projectCopy, "bin", "run-seed")))
+	assert.Equal(t, os.FileMode(0o755), modeOf(t, filepath.Join(projectCopy, "bin", "run-seed")), "a replaced file keeps its mode")
+	assert.Equal(t, os.FileMode(0o644), modeOf(t, filepath.Join(projectCopy, "bin", "new-helper")), "a new file keeps the overlay's mode")
+	assert.Equal(t, "id\n1\n2\n", readFile(t, filepath.Join(projectCopy, "seeds", "fx.csv")), "a read-only file is replaced")
+	assert.Equal(t, "select 1\n", readFile(t, filepath.Join(projectCopy, "models", "new", "m.sql")))
 }
 
 func TestLayOverlay_RefusesAFileWhereTheProjectHoldsADirectory(t *testing.T) {
 	root := t.TempDir()
-	copy := filepath.Join(root, "copy")
-	writeFiles(t, copy, map[string]string{"seeds/fx/rates.csv": "id\n1\n"})
+	projectCopy := filepath.Join(root, "copy")
+	writeFiles(t, projectCopy, map[string]string{"seeds/fx/rates.csv": "id\n1\n"})
 	overlay := filepath.Join(root, "overlay")
 	writeFiles(t, overlay, map[string]string{"seeds/fx": "id\n2\n"})
 
-	err := layOverlay(overlay, copy)
+	err := layOverlay(overlay, projectCopy)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the overlay holds a file at seeds/fx, where the project holds a directory")
-	assert.NoFileExists(t, filepath.Join(copy, "seeds", "fx", "fx"))
+	assert.NoFileExists(t, filepath.Join(projectCopy, "seeds", "fx", "fx"))
 }
 
 func TestLayOverlay_RefusesADirectoryWhereTheProjectHoldsAFile(t *testing.T) {
 	root := t.TempDir()
-	copy := filepath.Join(root, "copy")
-	writeFiles(t, copy, map[string]string{"seeds/fx": "id\n1\n"})
+	projectCopy := filepath.Join(root, "copy")
+	writeFiles(t, projectCopy, map[string]string{"seeds/fx": "id\n1\n"})
 	overlay := filepath.Join(root, "overlay")
 	writeFiles(t, overlay, map[string]string{"seeds/fx/rates.csv": "id\n2\n"})
 
-	err := layOverlay(overlay, copy)
+	err := layOverlay(overlay, projectCopy)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot lay the overlay over the copy of the project")
 	assert.Contains(t, err.Error(), "seeds/fx")
+}
+
+// A directory of the overlay where the project holds a symlink to a directory
+// inside the project is laid through the symlink, as dbt reads the project
+// through it; a symlink that leads outside the copy is refused, since laying
+// files there would change files beyond the copy.
+func TestLayOverlay_LaysADirectoryThroughASymlinkInsideTheProjectOnly(t *testing.T) {
+	root := t.TempDir()
+	projectCopy := filepath.Join(root, "copy")
+	writeFiles(t, projectCopy, map[string]string{"shared_models/a.sql": "select 1\n"})
+	require.NoError(t, os.MkdirAll(filepath.Join(projectCopy, "models"), 0o755))
+	require.NoError(t, os.Symlink(filepath.Join("..", "shared_models"), filepath.Join(projectCopy, "models", "shared")))
+	writeFiles(t, root, map[string]string{"outside/b.sql": "select 2\n"})
+	require.NoError(t, os.Symlink(filepath.Join(root, "outside"), filepath.Join(projectCopy, "models", "elsewhere")))
+	overlay := filepath.Join(root, "overlay")
+	writeFiles(t, overlay, map[string]string{"models/shared/a.sql": "select 10\n", "models/elsewhere/b.sql": "select 20\n"})
+
+	err := layOverlay(overlay, projectCopy)
+
+	assert.Equal(t, "select 10\n", readFile(t, filepath.Join(projectCopy, "shared_models", "a.sql")), "laid through the symlink")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "models/elsewhere (the project's symlink there leads outside the project)")
+	assert.Equal(t, "select 2\n", readFile(t, filepath.Join(root, "outside", "b.sql")), "nothing outside the copy changes")
 }
 
 func TestLayOverlay_RefusesAnOverlayThatIsNoDirectory(t *testing.T) {
@@ -124,16 +178,16 @@ func TestLayOverlay_RefusesAnOverlayThatIsNoDirectory(t *testing.T) {
 
 func TestRemoveListedPaths_RemovesEachListedFileAndSkipsOneTheCopyDoesNotHold(t *testing.T) {
 	root := t.TempDir()
-	copy := filepath.Join(root, "copy")
-	writeFiles(t, copy, map[string]string{"models/old.sql": "select 1\n", "models/kept.sql": "select 2\n", "models/with space.sql": "x"})
+	projectCopy := filepath.Join(root, "copy")
+	writeFiles(t, projectCopy, map[string]string{"models/old.sql": "select 1\n", "models/kept.sql": "select 2\n", "models/with space.sql": "x"})
 	list := filepath.Join(root, "delete-paths")
 	require.NoError(t, os.WriteFile(list, []byte("models/old.sql\n\nmodels/with space.sql\nmodels/never_there.sql"), 0o644))
 
-	require.NoError(t, removeListedPaths(list, copy))
+	require.NoError(t, removeListedPaths(list, projectCopy))
 
-	assert.NoFileExists(t, filepath.Join(copy, "models", "old.sql"))
-	assert.NoFileExists(t, filepath.Join(copy, "models", "with space.sql"))
-	assert.FileExists(t, filepath.Join(copy, "models", "kept.sql"))
+	assert.NoFileExists(t, filepath.Join(projectCopy, "models", "old.sql"))
+	assert.NoFileExists(t, filepath.Join(projectCopy, "models", "with space.sql"))
+	assert.FileExists(t, filepath.Join(projectCopy, "models", "kept.sql"))
 }
 
 func TestRemoveListedPaths_ADeleteListThatDoesNotExistRemovesNothing(t *testing.T) {
@@ -150,13 +204,13 @@ func TestRemoveListedPaths_RefusesAPathItCannotRemove(t *testing.T) {
 		"/etc/passwd":    "it is outside the project",
 	} {
 		root := t.TempDir()
-		copy := filepath.Join(root, "copy")
-		writeFiles(t, copy, map[string]string{"models/kept.sql": "select 2\n"})
+		projectCopy := filepath.Join(root, "copy")
+		writeFiles(t, projectCopy, map[string]string{"models/kept.sql": "select 2\n"})
 		writeFiles(t, root, map[string]string{"outside.sql": "select 3\n"})
 		list := filepath.Join(root, "delete-paths")
 		require.NoError(t, os.WriteFile(list, []byte(listed+"\n"), 0o644))
 
-		err := removeListedPaths(list, copy)
+		err := removeListedPaths(list, projectCopy)
 		require.Error(t, err, listed)
 		assert.Equal(t, "cannot remove "+listed+" from the copy of the project: "+why, err.Error())
 		assert.FileExists(t, filepath.Join(root, "outside.sql"))

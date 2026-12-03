@@ -121,14 +121,14 @@ func TestBuildPodSpec_TheOverrideWithoutADependentsCheckIsPermanent(t *testing.T
 	require.ErrorIs(t, err, pkgevents.ErrPermanent)
 }
 
+// programDir is the folder builtProgram builds into; TestMain makes it and
+// removes it once the tests end.
+var programDir string
+
 // builtProgram builds continuo-dbt (cmd/continuo-dbt) once for the tests that
 // run the command execution-controller builds against the real program.
 var builtProgram = sync.OnceValues(func() (string, error) {
-	dir, err := os.MkdirTemp("", "continuo-dbt-")
-	if err != nil {
-		return "", err
-	}
-	out := filepath.Join(dir, "continuo-dbt")
+	out := filepath.Join(programDir, "continuo-dbt")
 	build := exec.Command("go", "build", "-o", out, "github.com/carolsimone/continuo/execution-controller/cmd/continuo-dbt")
 	if msg, err := build.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("go build continuo-dbt: %w: %s", err, msg)
