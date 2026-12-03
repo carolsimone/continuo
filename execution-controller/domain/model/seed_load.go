@@ -8,8 +8,9 @@ import (
 // termination message, as "<reason>: <message>", for a task whose team
 // container loads a seed with the seed load macro (a seed task on Trino): it
 // stopped before dbt (the project defines its own seed materialization for the
-// trino adapter), or it found after dbt that the catalog cannot replace a
-// table or that a seed loaded without the macro.
+// trino adapter, or a macro the seed load macro defines), or it found after
+// dbt that the catalog cannot replace a table, that a seed loaded without the
+// macro, or that a load dbt finished left no run results to tell.
 var seedLoadMacroReasons = []pkgmodel.FailureReason{
 	pkgmodel.FailureReasonSeedLoadMacroConflict,
 	pkgmodel.FailureReasonSeedTableReplaceUnsupported,

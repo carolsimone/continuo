@@ -276,7 +276,8 @@ What a load does depends on your warehouse.
     project already defines its own `should_full_refresh`
     (`seed_full_refresh_macro_conflict`; remove it, or set
     `+full_refresh: true` on the seed), dbt would not load the copy that holds
-    the macro (`seed_load_refused`: a `DBT_PROJECT_DIR` your image sets outside
+    the macro (`seed_load_refused`: an image whose working directory is `/`, a
+    `DBT_PROJECT_DIR` your image sets that names no directory or one outside
     its working directory, an unreadable `dbt_project.yml`, or a `macro-paths`
     entry outside that directory or written as Jinja), or dbt kept the table
     anyway (`seed_full_refresh_kept_table`, for example when your seed command

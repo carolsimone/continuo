@@ -387,22 +387,40 @@ func runResultsPath(project string) string {
 // cannot be read, since continuo then cannot tell whatHappened; lookAt names
 // what the operator should check, or is empty.
 func checkedRunResults(project string, reason pkgmodel.FailureReason, whatHappened, lookAt string) ([]runResult, map[string]string, error) {
-	path := runResultsPath(project)
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		message := "dbt wrote no run_results.json in " + filepath.Dir(path) + ", so continuo cannot tell " + whatHappened + "; check "
+	results, relations, err := loadRunResults(project)
+	if errors.Is(err, errNoRunResults) {
+		message := "dbt wrote no run_results.json in " + filepath.Dir(runResultsPath(project)) + ", so continuo cannot tell " +
+			whatHappened + "; check "
 		if lookAt != "" {
 			message += lookAt + ", and "
 		}
 		message += "that the seed command runs dbt with the DBT_TARGET_PATH it is given"
 		return nil, nil, refusal{reason, message}
 	}
-	results, err := readRunResults(path)
 	if err != nil {
 		message := "dbt's run results cannot be read (" + err.Error() + "), so continuo cannot tell " + whatHappened
 		if lookAt != "" {
 			message += "; check " + lookAt
 		}
 		return nil, nil, refusal{reason, message}
+	}
+	return results, relations, nil
+}
+
+// errNoRunResults is loadRunResults finding no run_results.json.
+var errNoRunResults = errors.New("dbt wrote no run_results.json")
+
+// loadRunResults are dbt's run results for project and the relations of the
+// manifest beside them; errNoRunResults when dbt wrote none, and the read's
+// error when they cannot be read.
+func loadRunResults(project string) ([]runResult, map[string]string, error) {
+	path := runResultsPath(project)
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, nil, errNoRunResults
+	}
+	results, err := readRunResults(path)
+	if err != nil {
+		return nil, nil, err
 	}
 	return results, relationsByNode(filepath.Join(filepath.Dir(path), "manifest.json")), nil
 }

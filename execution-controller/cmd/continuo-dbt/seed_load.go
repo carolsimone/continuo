@@ -185,9 +185,12 @@ func checkSeedLoadMacroUsed(project string) error {
 // cannot replace a table, or a load the macro refused before it changed the
 // table. It returns nil otherwise, and the program keeps dbt's exit status.
 func explainFailedSeedLoad(project string) error {
-	results, relations, err := checkedRunResults(project, seedLoadMacroUnused, "why the load failed", "")
+	results, relations, err := loadRunResults(project)
+	if errors.Is(err, errNoRunResults) {
+		return nil
+	}
 	if err != nil {
-		logger.Warn("cannot explain the failed load", "error", err)
+		logger.Warn("cannot read dbt's run results to explain the failed load", "error", err)
 		return nil
 	}
 	if unmarked := unmarkedSeedLoad(results); unmarked != "" {
