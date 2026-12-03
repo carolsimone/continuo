@@ -113,20 +113,28 @@ func planLoad(req Request) Load {
 	}
 
 	wantsFull := operator || columns
-	if req.Family == warehouse.LateBinding {
-		replaces := "on " + warehouse.DisplayName(req.Engine) + " every load replaces the table"
-		switch setting := req.Seed.FullRefresh; {
-		case setting != nil && !*setting && operator:
-			return Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
-				Reason: join(lead, "+full_refresh: false is overridden for this run, so the table is created again", replaces)}
-		case setting != nil && !*setting && columns:
-			return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
-				Reason: join(lead, "+full_refresh: false keeps the table, so no command can apply the change")}
-		case setting == nil && wantsFull:
-			return Load{Operation: model.OperationFullRefresh, DropsTable: true, Reason: join(lead, replaces, unvalidated(req))}
-		default:
-			return Load{Operation: model.OperationRun, DropsTable: true, Reason: join(lead, replaces, unvalidated(req))}
+	lateBinding := req.Family == warehouse.LateBinding
+	replaces := ""
+	if lateBinding {
+		replaces = "on " + warehouse.DisplayName(req.Engine) + " every load replaces the table"
+	}
+	switch setting := req.Seed.FullRefresh; {
+	case setting != nil && !*setting && operator:
+		overridden := "+full_refresh: false is overridden for this run, so the table is dropped and created again"
+		if lateBinding {
+			overridden = "+full_refresh: false is overridden for this run, so the table is created again"
 		}
+		return Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
+			Reason: join(lead, overridden, replaces)}
+	case setting != nil && !*setting && columns:
+		return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
+			Reason: join(lead, "+full_refresh: false keeps the table, so no command can apply the change")}
+	}
+	if lateBinding {
+		if req.Seed.FullRefresh == nil && wantsFull {
+			return Load{Operation: model.OperationFullRefresh, DropsTable: true, Reason: join(lead, replaces, unvalidated(req))}
+		}
+		return Load{Operation: model.OperationRun, DropsTable: true, Reason: join(lead, replaces, unvalidated(req))}
 	}
 
 	const recreates = "+full_refresh: true re-creates the table on every load"
@@ -135,12 +143,6 @@ func planLoad(req Request) Load {
 		return Load{Operation: model.OperationRun, DropsTable: true, Reason: recreates}
 	case setting != nil && *setting:
 		return Load{Operation: model.OperationRun, DropsTable: true, Reason: join(lead, recreates, unvalidated(req))}
-	case setting != nil && !*setting && operator:
-		return Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
-			Reason: join(lead, "+full_refresh: false is overridden for this run, so the table is dropped and created again")}
-	case setting != nil && !*setting && columns:
-		return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
-			Reason: join(lead, "+full_refresh: false keeps the table, so no command can apply the change")}
 	case !wantsFull:
 		return Load{Operation: model.OperationRun}
 	default:

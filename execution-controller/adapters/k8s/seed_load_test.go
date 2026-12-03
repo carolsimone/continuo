@@ -116,8 +116,8 @@ func trinoDbt() string {
 // The command execution-controller builds is the one continuo-dbt runs: the
 // load runs in a copy of the project that holds the seed load macro, and a
 // seed the macro loaded passes the check.
-func TestLoadMacrosCommand_ContinuoDbtLoadsInACopyThatHoldsTheSeedLoadMacro(t *testing.T) {
-	code, msg, copied := loadMacrosRun(t, plainProject, trinoDbt(), plainSeed, "", loadMacros{seedLoad: true})
+func TestSeedMacrosCommand_ContinuoDbtLoadsInACopyThatHoldsTheSeedLoadMacro(t *testing.T) {
+	code, msg, copied := seedMacrosRun(t, plainProject, trinoDbt(), plainSeed, "", seedMacros{seedLoad: true})
 	assert.Equal(t, 0, code, msg)
 	assert.Empty(t, msg)
 	assert.FileExists(t, copied+"/macros/continuo_seed_load.sql")
@@ -127,13 +127,13 @@ func TestLoadMacrosCommand_ContinuoDbtLoadsInACopyThatHoldsTheSeedLoadMacro(t *t
 // A load the catalog's connector refused because it cannot replace a table
 // names seed_table_replace_unsupported on the termination message, which the
 // observation reads back; nothing falls back to dropping the table.
-func TestLoadMacrosCommand_ALoadWhoseCatalogCannotReplaceATableNamesItsReason(t *testing.T) {
+func TestSeedMacrosCommand_ALoadWhoseCatalogCannotReplaceATableNamesItsReason(t *testing.T) {
 	results, _ := json.Marshal(map[string]any{"results": []map[string]any{{
 		"unique_id": "seed.finance.seed_fx_rates_eur", "status": "error", "adapter_response": map[string]any{},
 		"message": `TrinoUserError(type=USER_ERROR, name=NOT_SUPPORTED, message="This connector does not support replacing tables", query_id=q)`,
 	}}})
 	dbt := "mkdir -p \"$DBT_TARGET_PATH\" && printf '%s' '" + string(results) + "' > \"$DBT_TARGET_PATH/run_results.json\"; exit 1\n"
-	code, msg, _ := loadMacrosRun(t, plainProject, dbt, plainSeed, "", loadMacros{seedLoad: true})
+	code, msg, _ := seedMacrosRun(t, plainProject, dbt, plainSeed, "", seedMacros{seedLoad: true})
 	assert.Equal(t, 3, code)
 	assert.True(t, strings.HasPrefix(msg, string(pkg_model.FailureReasonSeedTableReplaceUnsupported)+": "), msg)
 }

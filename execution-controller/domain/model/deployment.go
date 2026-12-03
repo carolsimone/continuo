@@ -3,6 +3,7 @@ package model
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
@@ -429,10 +430,10 @@ func (d *Deployment) AwaitingResult() bool {
 // continuo-dbt (runsDbtProgram); otherwise the container's own message stays,
 // without the reason.
 func (d *Deployment) Observe(f AttemptFacts) bool {
-	if isFullRefreshReason(f.Reason) && (d.mode != ModeProduction || !d.command.OverridesFullRefreshSetting) {
+	if slices.Contains(fullRefreshReasons, f.Reason) && (d.mode != ModeProduction || !d.command.OverridesFullRefreshSetting) {
 		f.Reason = ""
 	}
-	if isSeedLoadMacroReason(f.Reason) && (d.mode != ModeProduction || !d.command.SeedLoadMacro) {
+	if slices.Contains(seedLoadMacroReasons, f.Reason) && (d.mode != ModeProduction || !d.command.SeedLoadMacro) {
 		f.Reason = ""
 	}
 	if f.Reason == pkgmodel.FailureReasonDbtBaseImageOutdated && !d.runsDbtProgram() {

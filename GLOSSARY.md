@@ -32,8 +32,12 @@ _Avoid_: service, repo, team repo, job
 The image continuo publishes, as `continuo-dbt-base`, for a project's dbt image to build on. It runs as a user named by number and ships continuo-dbt.
 _Avoid_: dbt-base (alone), runtime image, team base
 
+**Seed load macro**:
+The dbt seed materialization continuo-dbt adds, for every task that loads a seed on Trino, to a copy of the seed's project, so the load replaces the seed's table in one commit and never drops it.
+_Avoid_: Trino patch, seed hack, replace hook
+
 **continuo-dbt**:
-The program of the dbt base image that runs one dbt command of a project's image in a copy of its project, as the container's one plain command: it lays a fix's overlay over the copy, or adds the full refresh macro and checks that dbt dropped and created the table.
+The program of the dbt base image that runs one dbt command of a project's image in a copy of its project, as the container's one plain command: it lays a fix's overlay over the copy, or adds the full refresh macro or the seed load macro and checks dbt's run results.
 _Avoid_: helper, wrapper, entrypoint script
 
 **Relation**:
@@ -127,7 +131,7 @@ What a task does at its node: run it, test it, build it (run then test), or full
 _Avoid_: command, mode, action
 
 **Full refresh**:
-The operation that rebuilds a node's table from nothing instead of adding to it. For a seed it drops and reloads the table. An operator's full refresh of a seed drops the table even when the seed's full refresh setting is false.
+The operation that rebuilds a node's table from nothing instead of adding to it. For a seed it creates the table again: on Postgres it drops and reloads it, on Trino the seed load macro replaces it. An operator's full refresh of a seed creates the table again even when the seed's full refresh setting is false.
 _Avoid_: rebuild, reset, reload
 
 **Full refresh setting**:
@@ -147,11 +151,11 @@ Why an attempt failed, in the words that decide whether it is tried again: the t
 _Avoid_: error type, failure kind
 
 **Seed reload**:
-The load of a seed whose content changed. A load that drops the seed's table also takes away every view built on it, so the same run rebuilds them.
+The load of a seed whose content changed. A load that drops the seed's table also takes away every view built on it, and a load that replaces it can leave them stale, so the same run rebuilds them.
 _Avoid_: seed refresh, seed promotion
 
 **Dependents check**:
-The check, before a load drops a seed's table, that lists every object in the warehouse reading that table. It stops the load when an object continuo does not rebuild would break, unless an operator has acknowledged that object.
+The check, before a load drops or replaces a seed's table, that lists every object in the warehouse reading that table. On Postgres it stops the load when an object continuo does not rebuild would break, unless an operator has acknowledged that object; on Trino it only reports.
 _Avoid_: seed preflight, preflight, pre-flight
 
 **Rerun**:

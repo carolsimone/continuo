@@ -968,11 +968,13 @@ services:
       - ./tests/trino-seed-load/trino/jvm.config:/etc/trino/jvm.config:ro
       - ./tests/trino-seed-load/trino/config.properties:/etc/trino/config.properties:ro
       - ./tests/trino-seed-load/trino/catalog/iceberg.properties:/etc/trino/catalog/iceberg.properties:ro
+    # Trino answers about 15 s after it starts on a GitHub-hosted runner; 12
+    # tries 5 s apart give it four times that.
     healthcheck:
       test: ["CMD", "trino", "--execute", "SHOW SCHEMAS FROM iceberg"]
       interval: 5s
       timeout: 10s
-      retries: 60
+      retries: 12
 
   # Runs tests/trino-seed-load with the dbt-trino its lock file pins, over
   # dbt/base/continuo-dbt, the program of continuo's dbt base image that a

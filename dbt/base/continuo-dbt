@@ -270,8 +270,10 @@ TRINO_SEED_LOAD_MACRO = """\
   {#- Lower case, as Trino names the table, so a seed whose schema or alias
       config changes case still finds its own leftover staging table. -#}
   {%- set mark = ('continuo seed load: staging table of ' ~ target.schema ~ '.' ~ target.identifier) | lower -%}
-  {%- if adapter.get_relation(database=staging.database, schema=staging.schema, identifier=staging.identifier) is not none
-        and continuo_trino_seed_load_table_comment(staging) != mark -%}
+  {#- Read from the warehouse, not dbt's relation cache, which misses a table
+      created after the run started. -#}
+  {%- set staging_comment = continuo_trino_seed_load_table_comment(staging) -%}
+  {%- if staging_comment is not none and staging_comment != mark -%}
     {%- do exceptions.raise_compiler_error(
           "continuo seed load: " ~ staging.render() ~ " already exists and is not a staging table continuo created ("
           ~ "its comment is not '" ~ mark ~ "'), so the load of " ~ target.render()
@@ -378,7 +380,8 @@ TRINO_SEED_LOAD_MACRO = """\
 {% endmacro %}
 
 
-{#- The comment of relation, a table, or '' when it has none. -#}
+{#- The comment of relation, '' when it has none, or none when the warehouse
+    holds no table of that name. -#}
 {% macro continuo_trino_seed_load_table_comment(relation) %}
   {%- set sql -%}
     select comment
@@ -388,7 +391,10 @@ TRINO_SEED_LOAD_MACRO = """\
       and table_name = '{{ relation.identifier | lower }}'
   {%- endset -%}
   {%- set rows = run_query(sql).rows -%}
-  {{ return((rows[0][0] if (rows | length) > 0 and rows[0][0] is not none else '') | string) }}
+  {%- if (rows | length) == 0 -%}
+    {{ return(none) }}
+  {%- endif -%}
+  {{ return((rows[0][0] if rows[0][0] is not none else '') | string) }}
 {% endmacro %}
 
 
@@ -439,7 +445,9 @@ TRINO_SEED_LOAD_MACRO = """\
 {% endmacro %}
 """
 
-_DEFINES_MACRO = re.compile(r"\{%-?\s*macro\s+should_full_refresh\s*\(")
+# The definition of dbt's own should_full_refresh macro, which the full
+# refresh macro takes the place of (definitions' shape).
+SHOULD_FULL_REFRESH = ("macro", "should_full_refresh")
 _MACRO_DEFINITION = re.compile(r"\{%-?\s*macro\s+(\w+)\s*\(")
 # dbt reads a materialization's arguments in any order, so the adapter is
 # looked for among all of them.
@@ -462,6 +470,13 @@ class Refused(Exception):
 
 class Failed(Exception):
     """A step failed for a reason no failure_reason value names."""
+
+
+class Unloadable(Exception):
+    """A check before dbt found that dbt would not load the copy of the project
+    that holds continuo's macros. main refuses a seed load for it as
+    seed_load_refused, since dbt-trino's own load would drop the table, and
+    fails any other command."""
 
 
 def write_termination_message(reason, message):
@@ -625,69 +640,56 @@ def macro_paths(project):
     return paths or ["macros"]
 
 
-def refuse_load(seed_load, message):
-    """Stops the program before dbt: refused as seed_load_refused for a seed
-    load, which dbt-trino's own load would otherwise run, dropping the table,
-    and failed otherwise."""
-    if seed_load:
-        raise Refused(SEED_LOAD_REFUSED, message)
-    raise Failed(message)
-
-
-def check_workdir(source, workdir, seed_load):
+def check_workdir(source, workdir):
     """Stops the program when the workdir is inside the project directory
     source (a project directory of /), which a copy would copy into itself."""
     if os.path.commonpath([source, os.path.normpath(workdir)]) == source:
-        refuse_load(seed_load, "the workdir " + workdir + " is inside the image's working directory (" + source
-                    + "), so continuo cannot copy the project into it; set the image's WORKDIR to the dbt project's"
-                    + " directory")
+        raise Unloadable("the workdir " + workdir + " is inside the image's working directory (" + source
+                         + "), so continuo cannot copy the project into it; set the image's WORKDIR to the dbt"
+                         + " project's directory")
 
 
-def project_dbt_loads(source, copy, project_dir, env, seed_load):
+def project_dbt_loads(source, copy, project_dir, declared):
     """The directory in the copy of the project dbt loads: project_dir, the
-    relative --project-dir the command names; else the project DBT_PROJECT_DIR
-    names, which env then points at its place in the copy; else the copy."""
+    relative --project-dir the command names; else the place in the copy of the
+    project declared, the image's DBT_PROJECT_DIR, names; else the copy."""
     if project_dir:
         project = path_within(copy, project_dir)
         if project is None:
             raise Failed("the project directory " + project_dir + " is outside the image's working directory")
         return project
-    declared = env.get("DBT_PROJECT_DIR", "")
     if not declared:
         return copy
     resolved = os.path.normpath(os.path.join(source, declared))
     if not os.path.isdir(resolved):
-        refuse_load(seed_load, "DBT_PROJECT_DIR (" + declared + ") names no directory, so dbt would have no project to"
-                    + " load; point it at the dbt project's directory or unset it")
+        raise Unloadable("DBT_PROJECT_DIR (" + declared + ") names no directory, so dbt would have no project to load;"
+                         + " point it at the dbt project's directory or unset it")
     project = path_within(copy, os.path.relpath(resolved, source))
     if project is None:
-        refuse_load(seed_load, "DBT_PROJECT_DIR (" + declared + ") names a project outside the image's working directory ("
-                    + source + "), the only directory copied with continuo's macros, so dbt would load the seed without"
-                    + " them; point DBT_PROJECT_DIR inside that directory or unset it")
-    env["DBT_PROJECT_DIR"] = project
+        raise Unloadable("DBT_PROJECT_DIR (" + declared + ") names a project outside the image's working directory ("
+                         + source + "), the only directory copied with continuo's macros, so dbt would load the seed"
+                         + " without them; point DBT_PROJECT_DIR inside that directory or unset it")
     return project
 
 
-def checked_macro_paths(project, copy, seed_load):
+def checked_macro_paths(project, copy):
     """The project's macro paths, once each is one dbt reads as written and the
     copy holds."""
     try:
         paths = macro_paths(project)
     except Failed as e:
-        if not seed_load:
-            raise
-        raise Refused(SEED_LOAD_REFUSED, str(e) + ", so continuo cannot tell where the project keeps its macros") from e
+        raise Unloadable(str(e) + ", so continuo cannot tell where the project keeps its macros") from e
     templated = [p for p in paths if "{{" in p or "{%" in p]
     if templated:
-        refuse_load(seed_load, "macro-paths names " + ", ".join(templated) + ", which dbt renders as Jinja, so continuo"
-                    + " cannot tell which directory dbt reads its macros from; write the project's macro-paths as plain"
-                    + " paths")
+        raise Unloadable("macro-paths names " + ", ".join(templated) + ", which dbt renders as Jinja, so continuo cannot"
+                         + " tell which directory dbt reads its macros from; write the project's macro-paths as plain"
+                         + " paths")
     real_copy = os.path.realpath(copy)
     outside = [p for p in paths
                if os.path.commonpath([real_copy, os.path.realpath(os.path.join(project, p))]) != real_copy]
     if outside:
-        refuse_load(seed_load, "macro-paths names " + ", ".join(outside) + ", outside the image's working directory,"
-                    + " the only directory continuo copies to add its macros; keep the project's macros inside it")
+        raise Unloadable("macro-paths names " + ", ".join(outside) + ", outside the image's working directory, the only"
+                         + " directory continuo copies to add its macros; keep the project's macros inside it")
     return paths
 
 
@@ -709,46 +711,40 @@ def describe(definition):
     return "a " + definition[1] + " materialization for the " + definition[2] + " adapter"
 
 
-def project_macro_files(project, paths):
-    """The .sql files under the project's paths, sorted within each directory."""
+def files_defining(project, paths, wanted):
+    """The project files under paths that define one of wanted (definitions'
+    tuples), relative to the project and sorted, by the definition they
+    define."""
+    found = {}
     for root in paths:
         for directory, _, names in os.walk(os.path.join(project, root)):
-            for name in sorted(names):
-                if name.endswith(".sql"):
-                    yield os.path.join(directory, name)
-
-
-def check_seed_load_conflicts(project, paths):
-    """Stops the program when a project file defines what the seed load macro
-    defines: a seed materialization for the trino adapter (which dbt would
-    find twice in the root project), or a macro of the same name."""
-    wanted = definitions(TRINO_SEED_LOAD_MACRO)
-    defined = {}
-    for path in project_macro_files(project, paths):
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for d in definitions(f.read()) & wanted:
-                defined.setdefault(d, []).append(os.path.relpath(path, project))
-    for d in sorted(defined):
-        raise Refused(SEED_LOAD_MACRO_CONFLICT, "the project already defines " + describe(d) + " ("
-                      + ", ".join(sorted(defined[d])) + "), so continuo cannot add its seed load macro, which loads the"
-                      + " seed without dropping its table; remove it from the project: continuo loads every seed on"
-                      + " Trino with its own")
-
-
-def files_defining_the_macro(project, paths):
-    """The project files under paths, relative to the project, that define a
-    macro named should_full_refresh outside a Jinja comment."""
-    found = []
-    for root in paths:
-        for directory, _, names in os.walk(os.path.join(project, root)):
-            for name in sorted(names):
+            for name in names:
                 if not name.endswith(".sql"):
                     continue
                 path = os.path.join(directory, name)
                 with open(path, encoding="utf-8", errors="replace") as f:
-                    if _DEFINES_MACRO.search(_JINJA_COMMENT.sub("", f.read())):
-                        found.append(os.path.relpath(path, project))
-    return sorted(found)
+                    for d in definitions(f.read()) & wanted:
+                        found.setdefault(d, []).append(os.path.relpath(path, project))
+    return {d: sorted(files) for d, files in found.items()}
+
+
+def check_no_conflicts(project, paths, full_refresh, seed_load):
+    """Stops the program when a project file defines what a macro continuo adds
+    defines: should_full_refresh for the full refresh macro, and a seed
+    materialization for the trino adapter (which dbt would find twice in the
+    root project) or a macro of the same name for the seed load macro."""
+    if full_refresh:
+        found = files_defining(project, paths, {SHOULD_FULL_REFRESH}).get(SHOULD_FULL_REFRESH)
+        if found:
+            raise Refused(MACRO_CONFLICT, "the project already defines a macro named should_full_refresh ("
+                          + ", ".join(found) + "), so continuo cannot add its full refresh macro; remove that macro, or"
+                          + " set +full_refresh: true on the seed")
+    if seed_load:
+        for d, found in sorted(files_defining(project, paths, definitions(TRINO_SEED_LOAD_MACRO)).items()):
+            raise Refused(SEED_LOAD_MACRO_CONFLICT, "the project already defines " + describe(d) + " ("
+                          + ", ".join(found) + "), so continuo cannot add its seed load macro, which loads the seed"
+                          + " without dropping its table; remove it from the project: continuo loads every seed on"
+                          + " Trino with its own")
 
 
 def unused_macro_file(directory, stem):
@@ -771,17 +767,12 @@ def add_macros(project, copy, full_refresh, seed_load):
     """Adds the full refresh macro (full_refresh) and the seed load macro
     (seed_load) to the project, once no project file defines what either
     defines, and removes the run results a previous dbt command left."""
-    paths = checked_macro_paths(project, copy, seed_load)
+    paths = checked_macro_paths(project, copy)
+    check_no_conflicts(project, paths, full_refresh, seed_load)
     macros = []
     if full_refresh:
-        found = files_defining_the_macro(project, paths)
-        if found:
-            raise Refused(MACRO_CONFLICT, "the project already defines a macro named should_full_refresh ("
-                          + ", ".join(found) + "), so continuo cannot add its full refresh macro; remove that macro, or"
-                          + " set +full_refresh: true on the seed")
         macros.append((MACRO_FILE_STEM, FULL_REFRESH_MACRO))
     if seed_load:
-        check_seed_load_conflicts(project, paths)
         macros.append((SEED_LOAD_MACRO_FILE_STEM, TRINO_SEED_LOAD_MACRO))
     directory = os.path.join(project, paths[0])
     os.makedirs(directory, exist_ok=True)
@@ -994,13 +985,14 @@ def parse_args(argv):
 def main(argv):
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, _on_signal)
+    seed_load = False
     try:
         args, command = parse_args(argv)
         seed_load = args.seed_load is not None
         if not os.path.isabs(args.workdir):
             raise Failed("the workdir " + args.workdir + " is not an absolute path")
         source = os.getcwd()
-        check_workdir(source, args.workdir, seed_load)
+        check_workdir(source, args.workdir)
         copy = copy_project(args.workdir)
         if args.overlay:
             lay_overlay(args.overlay, copy)
@@ -1012,7 +1004,10 @@ def main(argv):
         project = copy
         relation = (args.full_refresh or "").lower()
         if relation or seed_load:
-            project = project_dbt_loads(source, copy, args.project_dir, env, seed_load)
+            declared = "" if args.project_dir else env.get("DBT_PROJECT_DIR", "")
+            project = project_dbt_loads(source, copy, args.project_dir, declared)
+            if declared:
+                env["DBT_PROJECT_DIR"] = project
             add_macros(project, copy, bool(relation), seed_load)
             env["DBT_WRITE_JSON"] = "true"
         if relation:
@@ -1031,6 +1026,12 @@ def main(argv):
         write_termination_message(e.reason, str(e))
         logger.error("%s", e)
         return USAGE_EXIT if e.reason == OUTDATED else REFUSED_EXIT
+    except Unloadable as e:
+        logger.error("%s", e)
+        if seed_load:
+            write_termination_message(SEED_LOAD_REFUSED, str(e))
+            return REFUSED_EXIT
+        return FAILED_EXIT
     except (Failed, OSError) as e:
         logger.error("%s", e)
         return FAILED_EXIT

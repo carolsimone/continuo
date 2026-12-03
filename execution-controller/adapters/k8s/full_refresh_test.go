@@ -123,19 +123,19 @@ func TestBuildPodSpec_TheOverrideWithoutADependentsCheckIsPermanent(t *testing.T
 var programFile = filepath.Join("..", "..", "..", "dbt", "base", "continuo-dbt")
 
 // fullRefreshRun runs, as the pod would, the team container's command of a load
-// that overrides the seed's full refresh setting (loadMacrosRun).
+// that overrides the seed's full refresh setting (seedMacrosRun).
 func fullRefreshRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string) (int, string, string) {
 	t.Helper()
-	return loadMacrosRun(t, project, dbt, seedCmd, projectDir, loadMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"})
+	return seedMacrosRun(t, project, dbt, seedCmd, projectDir, seedMacros{fullRefreshRelation: "analytics.seed_fx_rates_eur"})
 }
 
-// loadMacrosRun runs, as the pod would, the team container's command of a load
+// seedMacrosRun runs, as the pod would, the team container's command of a load
 // continuo-dbt adds macros to, with the real continuo-dbt and a fake dbt, in a
 // project directory under a temporary root that stands in for the image, with
 // work in place of /work. projectDir is the relative --project-dir seedCmd
 // names (empty for none). It returns the exit status, the termination message
 // and the project's copy.
-func loadMacrosRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string, macros loadMacros) (int, string, string) {
+func seedMacrosRun(t *testing.T, project map[string]string, dbt string, seedCmd []string, projectDir string, macros seedMacros) (int, string, string) {
 	t.Helper()
 	// The program copies the physical working directory, so the root is
 	// physical too (macOS links /tmp to /private/tmp).
@@ -156,7 +156,7 @@ func loadMacrosRun(t *testing.T, project map[string]string, dbt string, seedCmd 
 	termination := filepath.Join(root, "termination-log")
 
 	// argv[0] is looked up on the test's PATH, which bin, the image's PATH, is not on.
-	argv := loadMacrosCommand(work, seedCmd, projectDir, macros)
+	argv := seedMacrosCommand(work, seedCmd, projectDir, macros)
 	cmd := exec.Command(filepath.Join(bin, argv[0]), argv[1:]...) //nolint:gosec // G204: the command under test
 	cmd.Dir = proj
 	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),

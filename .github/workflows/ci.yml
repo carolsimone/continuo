@@ -444,7 +444,7 @@ jobs:
     # second JVM warehouse off the self-hosted box. The repository is public,
     # so the runner costs nothing.
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

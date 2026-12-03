@@ -203,10 +203,7 @@ func podFacts(p PodObservation) AttemptFacts {
 		f.ExitCode, f.FinishedAt = &exit, p.Main.FinishedAt
 		f.TerminationReason = p.Main.TerminatedReason
 		f.Message = joinReason(p.Main.TerminatedReason, p.Main.TerminatedMessage)
-		if r, ok := fullRefreshReason(p.Main.TerminatedMessage); ok && exit != 0 {
-			f.Reason, f.Message = r, p.Main.TerminatedMessage
-		}
-		if r, ok := seedLoadMacroReason(p.Main.TerminatedMessage); ok && exit != 0 {
+		if r, ok := namedReason(p.Main.TerminatedMessage, fullRefreshReasons, seedLoadMacroReasons); ok && exit != 0 {
 			f.Reason, f.Message = r, p.Main.TerminatedMessage
 		}
 		if msg, ok := outdatedBaseImage(p.Main); ok && exit != 0 {

@@ -597,16 +597,44 @@ def test_a_dbt_project_dir_inside_the_project_is_pointed_at_the_copy(box):
 @pytest.mark.parametrize("where, says", [
     ("outside", "names a project outside the image's working directory"),
     ("missing", "names no directory"),
-], ids=["outside the project", "no directory"])
+    ("image/project/../../outside", "names a project outside the image's working directory"),
+], ids=["outside the project", "no directory", "climbs out through .."])
 def test_a_dbt_project_dir_dbt_would_load_without_the_macro_stops_the_seed_load(box, where, says):
     (box["tmp"] / "outside").mkdir()
-    project_dir = str(box["tmp"] / where)
+    project_dir = str(box["tmp"]) + "/" + where
 
     code, msg, out = seed_load(box, fake_dbt_seed_loading({"status": "success"}), env={"DBT_PROJECT_DIR": project_dir})
 
     assert code == REFUSED_EXIT, out
     assert msg.startswith("seed_load_refused: DBT_PROJECT_DIR (" + project_dir + ") " + says), msg
     assert not ran(box)
+
+
+def test_a_full_refresh_alone_whose_dbt_project_dir_is_outside_fails_without_a_reason(box):
+    # The check is the seed load's as much as the full refresh's, but its
+    # reason names a seed load, so a full refresh alone fails as an exit code.
+    (box["tmp"] / "outside").mkdir()
+
+    code, msg, out = run(box, ["--full-refresh=analytics.seed_fx_rates_eur"],
+                         env={"DBT_PROJECT_DIR": str(box["tmp"] / "outside")})
+
+    assert code == 1, out
+    assert msg == ""
+    assert "names a project outside the image's working directory" in out
+    assert not ran(box)
+
+
+def test_a_macro_path_outside_the_project_but_inside_the_copy_is_kept(box):
+    # dbt loads the dbt/ project, whose macros live beside it in shared/: both
+    # are inside the image's working directory, which the copy holds.
+    write(box["project"], {"dbt/dbt_project.yml": 'name: finance\nmacro-paths: ["../shared"]\n'})
+
+    code, msg, out = seed_load(box, "cd dbt && " + fake_dbt_seed_loading({"status": "success"}, macros="../shared"),
+                               extra=["--project-dir=dbt"], project_dir="dbt",
+                               command=("dbt", "seed", "--project-dir", "dbt"))
+
+    assert code == 0, out + msg
+    assert (copy_of(box) / "shared" / "continuo_seed_load.sql").is_file()
 
 
 def test_a_workdir_inside_the_project_stops_before_the_copy(box):

@@ -43,10 +43,6 @@ _Avoid_: tombstone, cancel flag, block list
 The dbt macro continuo-dbt adds, for one task, to a copy of a seed's project, so that dbt creates the seed's table again when the task overrides the seed's full refresh setting: on Postgres dbt drops the table, on Trino the seed load macro replaces it.
 _Avoid_: overlay, patch, hook
 
-**Seed load macro**:
-The dbt seed materialization continuo-dbt adds, for every task that loads a seed on Trino, to a copy of the seed's project, so the load replaces the seed's table in one commit and never drops it.
-_Avoid_: Trino patch, seed hack, replace hook
-
 ### After a seed reload
 
 **View probe**:

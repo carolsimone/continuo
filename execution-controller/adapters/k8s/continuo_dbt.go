@@ -18,29 +18,30 @@ const terminationLog = "/dev/termination-log"
 // (execution-controller's config).
 const seedLoadEngine = "trino"
 
-// loadMacros are the macros continuo-dbt adds to a copy of a seed's project for
+// seedMacros are the macros continuo-dbt adds to a copy of a seed's project for
 // one task: the full refresh macro for fullRefreshRelation (the seed's
 // <schema>.<table>, for a load that overrides the seed's +full_refresh: false)
 // and the seed load macro (seedLoad, every load of a seed on Trino).
-type loadMacros struct {
+type seedMacros struct {
 	fullRefreshRelation string
 	seedLoad            bool
 }
 
-// withLoadMacros makes c, the team container of a seed's load, run continuo-dbt
+// withSeedMacros makes c, the team container of a seed's load, run continuo-dbt
 // (model.DbtProgram), the program of continuo's dbt base image, as its one
-// plain command around the team's own seed command (see loadMacrosCommand), in
-// the workdir emptyDir: with the full refresh macro dbt drops and creates the
-// seed's table, and with the seed load macro dbt-trino's load never drops it.
+// plain command around the team's own seed command (see seedMacrosCommand), in
+// the workdir emptyDir: with the full refresh macro dbt creates the seed's table
+// again (on Postgres it drops it), and with the seed load macro the load
+// replaces the table in one commit, never dropping it.
 // continuo-dbt writes a refusal to the container's termination message, and an
 // image without it fails the attempt dbt_base_image_outdated. projectDir is
 // the relative --project-dir command names, empty when it names none;
 // partialParsePath is the project's resolved partial_parse.msgpack path, whose
 // directory is the project's target directory, where dbt writes
 // run_results.json.
-func withLoadMacros(spec *corev1.PodSpec, command []string, projectDir string, macros loadMacros, partialParsePath string) {
+func withSeedMacros(spec *corev1.PodSpec, command []string, projectDir string, macros seedMacros, partialParsePath string) {
 	c := &spec.Containers[0]
-	c.Command = loadMacrosCommand(overlayWorkDir, command, projectDir, macros)
+	c.Command = seedMacrosCommand(overlayWorkDir, command, projectDir, macros)
 	c.Env = append(c.Env, corev1.EnvVar{Name: "DBT_TARGET_PATH", Value: targetPath(overlayWorkDir, partialParsePath)})
 	c.TerminationMessagePath = terminationLog
 	c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
@@ -48,7 +49,7 @@ func withLoadMacros(spec *corev1.PodSpec, command []string, projectDir string, m
 	c.VolumeMounts = append(c.VolumeMounts, workdirVolumeMount(c.Name))
 }
 
-// loadMacrosCommand is the team container's command of a seed's load that
+// seedMacrosCommand is the team container's command of a seed's load that
 // continuo-dbt adds macros to, with work as the workdir. Each option is
 // written --option=value, so a value that starts with "-" stays a value.
 // continuo-dbt copies the project directory (the image's working directory) to
@@ -56,7 +57,7 @@ func withLoadMacros(spec *corev1.PodSpec, command []string, projectDir string, m
 // (projectDir, the relative --project-dir command names, or the copy itself),
 // runs command in the copy and checks dbt's run results: the seed load macro's
 // mark on every seed it loaded, and CREATE for the seed of a full refresh.
-func loadMacrosCommand(work string, command []string, projectDir string, macros loadMacros) []string {
+func seedMacrosCommand(work string, command []string, projectDir string, macros seedMacros) []string {
 	argv := []string{model.DbtProgram, "--workdir=" + work}
 	if macros.fullRefreshRelation != "" {
 		argv = append(argv, "--full-refresh="+strings.ToLower(macros.fullRefreshRelation))
@@ -85,7 +86,7 @@ func overlayCommand(work string, command []string) []string {
 // whose resolved partial_parse.msgpack path is partialParsePath: the copy holds
 // the hydrated parse cache there, and dbt writes its run results there whatever
 // the image sets, since a seed command that names its own --target-path or
-// --no-write-json is refused before the Job is built (loadMacrosProjectDir).
+// --no-write-json is refused before the Job is built (seedCommandProjectDir).
 func targetPath(work, partialParsePath string) string {
 	return work + path.Dir(partialParsePath)
 }

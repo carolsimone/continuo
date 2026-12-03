@@ -957,7 +957,7 @@ func commandNamesFlag(argv []string, flag string) bool {
 // dependentsCheckInitContainer) runs last, after the hydrate. When params
 // overrides the seed's full refresh setting or is marked for the seed load
 // macro, the team container runs command through continuo-dbt
-// (withLoadMacros).
+// (withSeedMacros).
 func buildPodSpec(params JobParams, command []string, partialParsePath string) (corev1.PodSpec, error) {
 	if params.ImageTag == "" {
 		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from job params for project %s",
@@ -1009,7 +1009,7 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 	}
 
 	if params.OverridesFullRefreshSetting || params.SeedLoadMacro {
-		macros := loadMacros{seedLoad: params.SeedLoadMacro}
+		macros := seedMacros{seedLoad: params.SeedLoadMacro}
 		if params.OverridesFullRefreshSetting {
 			if params.DependentsCheck == nil {
 				return corev1.PodSpec{}, fmt.Errorf("%w: job %s overrides the seed's full refresh setting without a dependents check naming its relation",
@@ -1017,11 +1017,11 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 			}
 			macros.fullRefreshRelation = params.DependentsCheck.Relation
 		}
-		projectDir, err := loadMacrosProjectDir(params, command)
+		projectDir, err := seedCommandProjectDir(params, command)
 		if err != nil {
 			return corev1.PodSpec{}, err
 		}
-		withLoadMacros(&spec, command, projectDir, macros, partialParsePath)
+		withSeedMacros(&spec, command, projectDir, macros, partialParsePath)
 	}
 
 	// The dependents check runs after every other init container, so the gap
@@ -1037,14 +1037,14 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 	return spec, nil
 }
 
-// loadMacrosProjectDir returns the relative --project-dir of command, the seed
+// seedCommandProjectDir returns the relative --project-dir of command, the seed
 // command of a load that continuo-dbt adds macros to (empty when it names
 // none), or a permanent error for a command continuo-dbt cannot honour: one
 // that names an absolute --project-dir, or one outside the image's working
 // directory, loads a project the copy holding the macros does not replace, and
 // one that names --no-write-json or its own --target-path leaves no run
 // results where continuo-dbt reads them.
-func loadMacrosProjectDir(params JobParams, command []string) (string, error) {
+func seedCommandProjectDir(params JobParams, command []string) (string, error) {
 	what := "loads its seed with the seed load macro"
 	if params.OverridesFullRefreshSetting {
 		what = "overrides the seed's full refresh setting"

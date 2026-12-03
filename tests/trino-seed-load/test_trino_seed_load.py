@@ -126,6 +126,10 @@ def _load(p, *dbt_args, csv=None, full_refresh_relation=None, catalog=None):
         if d.exists():
             shutil.rmtree(d)
     shutil.copytree(p["root"], image)
+    # Run results a dbt command left in the project, such as the fixture's
+    # dbt run, would read as this load's: only dbt's own run of this load
+    # writes them.
+    (image / "target" / "run_results.json").unlink(missing_ok=True)
     if csv is not None:
         (image / "seeds" / "fx_rates.csv").write_text(csv)
     termination = p["tmp"] / "termination-log"
@@ -174,8 +178,11 @@ def _tables(p):
 def test_a_normal_load_keeps_the_table_and_both_views_read_the_new_rows(project):
     before = _snapshots(project)
     types = _types(project)
+    assert types["rate"] == "double"
 
-    stopped, code, msg = _load(project, csv=_csv([(1, "usd", "1.20"), (2, "gbp", "0.80"), (3, "chf", "0.95")]))
+    # Whole rates, which dbt alone would type integer: only a load that keeps
+    # the table's types leaves rate a double.
+    stopped, code, msg = _load(project, csv=_csv([(1, "usd", "1"), (2, "gbp", "2"), (3, "chf", "3")]))
 
     assert stopped is None, f"{stopped} ({code}): {msg}"
     assert _drops_of_the_seed(project) == []
@@ -305,7 +312,17 @@ def test_a_connector_that_cannot_replace_a_table_fails_with_its_reason(project):
         assert (stopped, code) == ("load", REFUSED_EXIT), msg
         assert msg.startswith(f"seed_table_replace_unsupported: the catalog of {memory_schema}.{SEED} cannot replace a table"), msg
         assert _query(f"SHOW TABLES FROM memory.{memory_schema}", catalog="memory") == [], "nothing was created or dropped"
+
+        # A seed table that already exists there, as after an upgrade, keeps its rows.
+        _query(f"CREATE TABLE memory.{memory_schema}.{SEED} AS SELECT * FROM (VALUES (1, 'usd', 1.1e0)) AS t(id, currency, rate)",
+               catalog="memory")
+        stopped, code, msg = _load(project, catalog="memory")
+
+        assert (stopped, code) == ("load", REFUSED_EXIT), msg
+        assert msg.startswith(f"seed_table_replace_unsupported: the catalog of {memory_schema}.{SEED} cannot replace a table"), msg
+        assert _query(f"SELECT id, currency FROM memory.{memory_schema}.{SEED}", catalog="memory") == [[1, "usd"]]
     finally:
+        _query(f"DROP TABLE IF EXISTS memory.{memory_schema}.{SEED}", catalog="memory")
         _query(f"DROP SCHEMA IF EXISTS memory.{memory_schema}", catalog="memory")
 
 
