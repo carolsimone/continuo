@@ -16,14 +16,21 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for name, body := range files {
 		p := filepath.Join(root, filepath.FromSlash(name))
-		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o755))
-		require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
 	}
+}
+
+// chmod sets the mode of p: each test sets the modes the copy and the overlay
+// must keep or give.
+func chmod(t *testing.T, p string, mode os.FileMode) {
+	t.Helper()
+	require.NoError(t, os.Chmod(p, mode)) //nolint:gosec // G302: the mode under test, on a file of the test's own temp folder
 }
 
 func readFile(t *testing.T, p string) string {
 	t.Helper()
-	b, err := os.ReadFile(p)
+	b, err := os.ReadFile(p) //nolint:gosec // G304: a file of the test's own temp folder
 	require.NoError(t, err)
 	return string(b)
 }
@@ -39,7 +46,7 @@ func TestCopyProject_CopiesTheProjectToTheSameAbsolutePathUnderTheWorkdir(t *tes
 	root := t.TempDir()
 	project := filepath.Join(root, "image", "project")
 	writeFiles(t, project, map[string]string{"dbt_project.yml": "name: finance\n", "seeds/fx.csv": "id\n1\n"})
-	require.NoError(t, os.Chmod(filepath.Join(project, "seeds", "fx.csv"), 0o444))
+	chmod(t, filepath.Join(project, "seeds", "fx.csv"), 0o444)
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	require.NoError(t, os.Symlink("fx.csv", filepath.Join(project, "seeds", "link.csv")))
 	work := filepath.Join(root, "work")
@@ -99,12 +106,12 @@ func TestCopyProject_CopiesIntoADirectoryWhoseModeForbidsWriting(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	writeFiles(t, project, map[string]string{"locked/a.sql": "select 1\n"})
-	require.NoError(t, os.Chmod(filepath.Join(project, "locked"), 0o555))
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(project, "locked"), 0o755) })
+	chmod(t, filepath.Join(project, "locked"), 0o555)
+	t.Cleanup(func() { chmod(t, filepath.Join(project, "locked"), 0o750) })
 
 	projectCopy, err := copyProject(project, filepath.Join(root, "work"))
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(projectCopy, "locked"), 0o755) })
+	t.Cleanup(func() { chmod(t, filepath.Join(projectCopy, "locked"), 0o750) })
 
 	assert.Equal(t, "select 1\n", readFile(t, filepath.Join(projectCopy, "locked", "a.sql")))
 	assert.Equal(t, os.FileMode(0o555), modeOf(t, filepath.Join(projectCopy, "locked")))
@@ -114,17 +121,18 @@ func TestLayOverlay_ReplacesAndAddsFilesKeepingTheModeOfAFileItReplaces(t *testi
 	root := t.TempDir()
 	projectCopy := filepath.Join(root, "copy")
 	writeFiles(t, projectCopy, map[string]string{"bin/run-seed": "#!/bin/sh\nexit 0\n", "seeds/fx.csv": "id\n1\n"})
-	require.NoError(t, os.Chmod(filepath.Join(projectCopy, "bin", "run-seed"), 0o755))
-	require.NoError(t, os.Chmod(filepath.Join(projectCopy, "seeds", "fx.csv"), 0o444))
+	chmod(t, filepath.Join(projectCopy, "bin", "run-seed"), 0o755)
+	chmod(t, filepath.Join(projectCopy, "seeds", "fx.csv"), 0o444)
 	overlay := filepath.Join(root, "overlay")
 	writeFiles(t, overlay, map[string]string{"bin/run-seed": "#!/bin/sh\nexit 0 # fixed\n", "bin/new-helper": "#!/bin/sh\n",
 		"seeds/fx.csv": "id\n1\n2\n", "models/new/m.sql": "select 1\n"})
+	chmod(t, filepath.Join(overlay, "bin", "new-helper"), 0o640)
 
 	require.NoError(t, layOverlay(overlay, projectCopy))
 
 	assert.Equal(t, "#!/bin/sh\nexit 0 # fixed\n", readFile(t, filepath.Join(projectCopy, "bin", "run-seed")))
 	assert.Equal(t, os.FileMode(0o755), modeOf(t, filepath.Join(projectCopy, "bin", "run-seed")), "a replaced file keeps its mode")
-	assert.Equal(t, os.FileMode(0o644), modeOf(t, filepath.Join(projectCopy, "bin", "new-helper")), "a new file keeps the overlay's mode")
+	assert.Equal(t, os.FileMode(0o640), modeOf(t, filepath.Join(projectCopy, "bin", "new-helper")), "a new file keeps the overlay's mode")
 	assert.Equal(t, "id\n1\n2\n", readFile(t, filepath.Join(projectCopy, "seeds", "fx.csv")), "a read-only file is replaced")
 	assert.Equal(t, "select 1\n", readFile(t, filepath.Join(projectCopy, "models", "new", "m.sql")))
 }
@@ -139,15 +147,15 @@ func TestLayOverlay_GivesEachDirectoryItLaysTheOverlaysMode(t *testing.T) {
 	writeFiles(t, projectCopy, map[string]string{"models/a.sql": "select 1\n", "seeds/fx.csv": "id\n"})
 	overlay := filepath.Join(root, "overlay")
 	writeFiles(t, overlay, map[string]string{"models/a.sql": "select 2\n"})
-	require.NoError(t, os.Chmod(filepath.Join(overlay, "models"), 0o750))
-	require.NoError(t, os.Chmod(overlay, 0o755))
+	chmod(t, filepath.Join(overlay, "models"), 0o750)
+	chmod(t, overlay, 0o755)
 	stamp := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	require.NoError(t, os.Chtimes(filepath.Join(overlay, "models"), stamp, stamp))
-	require.NoError(t, os.Chmod(filepath.Join(projectCopy, "seeds"), 0o555))
-	require.NoError(t, os.Chmod(projectCopy, 0o555))
+	chmod(t, filepath.Join(projectCopy, "seeds"), 0o555)
+	chmod(t, projectCopy, 0o555)
 	t.Cleanup(func() {
-		_ = os.Chmod(projectCopy, 0o755)
-		_ = os.Chmod(filepath.Join(projectCopy, "seeds"), 0o755)
+		chmod(t, projectCopy, 0o750)
+		chmod(t, filepath.Join(projectCopy, "seeds"), 0o750)
 	})
 
 	require.NoError(t, layOverlay(overlay, projectCopy))
@@ -194,7 +202,7 @@ func TestLayOverlay_LaysADirectoryThroughASymlinkInsideTheProjectOnly(t *testing
 	root := t.TempDir()
 	projectCopy := filepath.Join(root, "copy")
 	writeFiles(t, projectCopy, map[string]string{"shared_models/a.sql": "select 1\n"})
-	require.NoError(t, os.MkdirAll(filepath.Join(projectCopy, "models"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(projectCopy, "models"), 0o750))
 	require.NoError(t, os.Symlink(filepath.Join("..", "shared_models"), filepath.Join(projectCopy, "models", "shared")))
 	writeFiles(t, root, map[string]string{"outside/b.sql": "select 2\n"})
 	require.NoError(t, os.Symlink(filepath.Join(root, "outside"), filepath.Join(projectCopy, "models", "elsewhere")))
@@ -221,7 +229,7 @@ func TestRemoveListedPaths_RemovesEachListedFileAndSkipsOneTheCopyDoesNotHold(t 
 	projectCopy := filepath.Join(root, "copy")
 	writeFiles(t, projectCopy, map[string]string{"models/old.sql": "select 1\n", "models/kept.sql": "select 2\n", "models/with space.sql": "x"})
 	list := filepath.Join(root, "delete-paths")
-	require.NoError(t, os.WriteFile(list, []byte("models/old.sql\n\nmodels/with space.sql\nmodels/never_there.sql"), 0o644))
+	require.NoError(t, os.WriteFile(list, []byte("models/old.sql\n\nmodels/with space.sql\nmodels/never_there.sql"), 0o600))
 
 	require.NoError(t, removeListedPaths(list, projectCopy))
 
@@ -248,7 +256,7 @@ func TestRemoveListedPaths_RefusesAPathItCannotRemove(t *testing.T) {
 		writeFiles(t, projectCopy, map[string]string{"models/kept.sql": "select 2\n"})
 		writeFiles(t, root, map[string]string{"outside.sql": "select 3\n"})
 		list := filepath.Join(root, "delete-paths")
-		require.NoError(t, os.WriteFile(list, []byte(listed+"\n"), 0o644))
+		require.NoError(t, os.WriteFile(list, []byte(listed+"\n"), 0o600))
 
 		err := removeListedPaths(list, projectCopy)
 		require.Error(t, err, listed)

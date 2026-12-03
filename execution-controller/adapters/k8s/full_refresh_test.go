@@ -129,7 +129,7 @@ var programDir string
 // run the command execution-controller builds against the real program.
 var builtProgram = sync.OnceValues(func() (string, error) {
 	out := filepath.Join(programDir, "continuo-dbt")
-	build := exec.Command("go", "build", "-o", out, "github.com/carolsimone/continuo/execution-controller/cmd/continuo-dbt")
+	build := exec.Command("go", "build", "-o", out, "github.com/carolsimone/continuo/execution-controller/cmd/continuo-dbt") //nolint:gosec // G204: builds the program into the tests' own temp folder
 	if msg, err := build.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("go build continuo-dbt: %w: %s", err, msg)
 	}

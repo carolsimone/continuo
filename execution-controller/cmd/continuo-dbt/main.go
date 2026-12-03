@@ -244,5 +244,5 @@ func installTo(dest string) error {
 	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // G302: the program must be runnable by the team container's user
 		return err
 	}
-	return os.Rename(tmp, dest)
+	return os.Rename(tmp, dest) //nolint:gosec // G703: dest is the path execution-controller's setup container names
 }

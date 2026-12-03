@@ -54,9 +54,9 @@ func newBox(t *testing.T) box {
 	resolved, err := filepath.EvalSymlinks(b.project)
 	require.NoError(t, err)
 	b.project = resolved
-	require.NoError(t, os.MkdirAll(b.bin, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(b.bin, "dbt"), []byte(fakeDbt), 0o755))
-	require.NoError(t, os.MkdirAll(b.out, 0o755))
+	require.NoError(t, os.MkdirAll(b.bin, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(b.bin, "dbt"), []byte(fakeDbt), 0o700)) //nolint:gosec // G306: the fake dbt must be runnable
+	require.NoError(t, os.MkdirAll(b.out, 0o750))
 	return b
 }
 
@@ -132,7 +132,7 @@ func TestRun_ACommandTheImageDoesNotHoldFailsWith127(t *testing.T) {
 func TestRun_ACommandIsFoundInPathFromTheCopy(t *testing.T) {
 	b := newBox(t)
 	writeFiles(t, b.project, map[string]string{"tools/run-dbt": "not a program\n", "wrappers/run-dbt": fakeDbt})
-	require.NoError(t, os.Chmod(filepath.Join(b.project, "wrappers", "run-dbt"), 0o755))
+	chmod(t, filepath.Join(b.project, "wrappers", "run-dbt"), 0o700)
 	path := "PATH=tools" + string(os.PathListSeparator) + "wrappers" + string(os.PathListSeparator) + os.Getenv("PATH")
 
 	for _, command := range [][]string{{"run-dbt", "seed"}, {"./wrappers/run-dbt", "seed"}} {
@@ -142,7 +142,7 @@ func TestRun_ACommandIsFoundInPathFromTheCopy(t *testing.T) {
 	}
 
 	writeFiles(t, b.project, map[string]string{"in-root": fakeDbt})
-	require.NoError(t, os.Chmod(filepath.Join(b.project, "in-root"), 0o755))
+	chmod(t, filepath.Join(b.project, "in-root"), 0o700)
 	code, _, out := b.run(t, nil, []string{"in-root", "seed"}, "PATH="+string(os.PathListSeparator)+os.Getenv("PATH"))
 	require.Equal(t, 0, code, "an empty folder of PATH is the copy: %s", out)
 }
@@ -176,7 +176,7 @@ func TestRun_AnOverlayIsLaidOverTheCopyAndTheListedPathsAreRemoved(t *testing.T)
 	overlay := filepath.Join(b.root, "shared", "overlay")
 	writeFiles(t, overlay, map[string]string{"seeds/fx.csv": "id\n1\n2\n"})
 	list := filepath.Join(b.root, "shared", "overlay-delete-paths")
-	require.NoError(t, os.WriteFile(list, []byte("models/old.sql\n"), 0o644))
+	require.NoError(t, os.WriteFile(list, []byte("models/old.sql\n"), 0o600))
 
 	code, _, out := b.run(t, []string{"--overlay", overlay, "--delete-list", list}, seedCommand)
 
@@ -190,9 +190,9 @@ func TestRun_AStepThatFailsStopsBeforeTheCommandWithExit1(t *testing.T) {
 	b := newBox(t)
 	writeFiles(t, b.project, map[string]string{"models/kept.sql": "select 2\n"})
 	overlay := filepath.Join(b.root, "overlay")
-	require.NoError(t, os.MkdirAll(overlay, 0o755))
+	require.NoError(t, os.MkdirAll(overlay, 0o750))
 	list := filepath.Join(b.root, "delete-paths")
-	require.NoError(t, os.WriteFile(list, []byte("models\n"), 0o644))
+	require.NoError(t, os.WriteFile(list, []byte("models\n"), 0o600))
 
 	code, msg, out := b.run(t, []string{"--overlay=" + overlay, "--delete-list=" + list}, seedCommand)
 
@@ -278,7 +278,7 @@ func TestRun_ARelativeWorkdirFails(t *testing.T) {
 // container in one plain command.
 func TestRun_InstallCopiesTheProgramRunnableByEveryUser(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "continuo-bin", "continuo-dbt")
-	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0o777))
+	require.NoError(t, os.MkdirAll(filepath.Dir(dest), 0o750))
 
 	assert.Equal(t, 0, run([]string{"install", dest}))
 

@@ -29,7 +29,7 @@ func copyTree(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dst, 0o755); err != nil {
+	if err := os.MkdirAll(dst, 0o755); err != nil { //nolint:gosec // G301: the folder takes the project folder's permissions once its entries are in
 		return err
 	}
 	entries, err := os.ReadDir(src)
@@ -164,7 +164,7 @@ func layOverlay(overlay, projectCopy string) error {
 				}
 			}
 			laidDirs = append(laidDirs, rel)
-			return os.MkdirAll(dst, 0o755)
+			return os.MkdirAll(dst, 0o755) //nolint:gosec // G301: the folder takes the overlay folder's permissions once its files are in
 		case present && existing.IsDir():
 			return fmt.Errorf("the overlay holds a file at %s, where the project holds a directory", filepath.ToSlash(rel))
 		case d.Type()&fs.ModeSymlink != 0:

@@ -55,11 +55,12 @@ func parseArgs(argv []string) (options, error) {
 			return options{}, usageError{"unrecognized argument: " + opts[i]}
 		}
 		if !inline {
-			if i+1 >= len(opts) || looksLikeAnOption(opts[i+1]) {
+			rest := opts[i+1:]
+			if len(rest) == 0 || looksLikeAnOption(rest[0]) {
 				return options{}, usageError{name + " expects a value"}
 			}
+			value = rest[0]
 			i++
-			value = opts[i]
 		}
 		*field = value
 		workdirGiven = workdirGiven || field == &o.workdir

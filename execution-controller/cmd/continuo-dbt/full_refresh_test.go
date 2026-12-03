@@ -180,7 +180,7 @@ func TestAddFullRefreshMacro_SkipsAFolderItCannotRead(t *testing.T) {
 	writeFiles(t, project, map[string]string{"dbt_project.yml": "name: finance\n", "macros/locked/a.sql": "-- locked\n"})
 	locked := filepath.Join(project, "macros", "locked")
 	require.NoError(t, os.Chmod(locked, 0o000))
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+	t.Cleanup(func() { chmod(t, locked, 0o750) })
 
 	require.NoError(t, addFullRefreshMacro(project))
 	assert.FileExists(t, filepath.Join(project, "macros", "continuo_full_refresh.sql"))
@@ -241,8 +241,8 @@ func TestCheckTableCreated_ReadsTheRunResultsWhereDbtTargetPathSays(t *testing.T
 	target := filepath.Join(t.TempDir(), "target")
 	t.Setenv("DBT_TARGET_PATH", target)
 	raw, _ := json.Marshal(map[string]any{"results": []any{seedResult(`"w"."analytics"."seed_fx_rates_eur"`, "CREATE")}})
-	require.NoError(t, os.MkdirAll(target, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(target, "run_results.json"), raw, 0o644))
+	require.NoError(t, os.MkdirAll(target, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(target, "run_results.json"), raw, 0o600))
 	require.NoError(t, checkTableCreated(project, "analytics.seed_fx_rates_eur"))
 }
 

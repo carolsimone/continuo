@@ -59,7 +59,7 @@ func addFullRefreshMacro(project string) error {
 			"), so continuo cannot add its full refresh macro; remove that macro, or set +full_refresh: true on the seed"}
 	}
 	dir := filepath.Join(project, paths[0])
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: a macro path dbt reads, made as a shell's mkdir makes it
 		return err
 	}
 	f, err := os.OpenFile(unusedMacroFile(dir), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644) //nolint:gosec // G302,G304: a macro file of the copy, which dbt reads
