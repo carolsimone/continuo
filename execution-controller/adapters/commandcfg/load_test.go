@@ -338,6 +338,43 @@ func TestLoad_ValidationErrors(t *testing.T) {
 			wantErr: "default.parse: names --target-path, which keeps dbt from writing into the compile Job's scratch folder",
 		},
 		{
+			name:    "compile names its own log path",
+			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\", \"--log-path\", \"logs\"]\n    manifest_path: \"/project/target/manifest.json\"",
+			wantErr: "default.compile.command: names --log-path, which keeps dbt from writing into the compile Job's scratch folder",
+		},
+		{
+			name:    "run names its own target path",
+			yaml:    "default:\n  run: [\"dbt\", \"run\", \"--target-path\", \"out\", \"--select\", \"{{ node }}\"]",
+			wantErr: "default.run: names --target-path, which keeps dbt from writing only into the scratch folders of the Job's pod",
+		},
+		{
+			name:    "seed_full_refresh names its own log path",
+			yaml:    "default:\n  seed_full_refresh: [\"dbt\", \"seed\", \"--full-refresh\", \"--log-path=logs\", \"--select\", \"{{ node }}\"]",
+			wantErr: "default.seed_full_refresh: names --log-path, which keeps dbt from writing only into the scratch folders of the Job's pod",
+		},
+		{
+			name:    "seed_build names its own parse cache path",
+			yaml:    "default:\n  seed_build: [\"dbt\", \"seed\", \"--partial-parse-file-path\", \"/tmp/pp.msgpack\", \"--select\", \"{{ node }}\"]",
+			wantErr: "default.seed_build: names --partial-parse-file-path, which keeps dbt from writing only into the scratch folders of the Job's pod",
+		},
+		{
+			name: "a project's test names its own target path",
+			yaml: completeDefault + `projects:
+  customname:
+    run:        ["dbt", "run", "--select", "{{ node }}"]
+    seed:       ["dbt", "seed", "--select", "{{ node }}"]
+    snapshot:   ["dbt", "snapshot", "--select", "{{ node }}"]
+    test:       ["dbt", "test", "--select", "{{ node }}", "--target-path", "out"]
+    build:      ["dbt", "build", "--select", "{{ node }}"]
+    seed_build: ["dbt", "seed", "--select", "{{ node }}"]
+    parse:      ["dbt", "parse"]
+    compile:
+      command:       ["dbt", "compile", "--profiles-dir", "/project"]
+      manifest_path: "/project/target/manifest.json"
+`,
+			wantErr: "projects.customname.test: names --target-path",
+		},
+		{
 			name:    "seed_build missing node placeholder",
 			yaml:    "default:\n  seed_build: [\"dbt\", \"seed\", \"--schema\", \"{{ target_schema }}\"]",
 			wantErr: "default.seed_build: missing required {{ node }} placeholder",

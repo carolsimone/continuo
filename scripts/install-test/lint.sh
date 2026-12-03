@@ -128,6 +128,32 @@ python3 scripts/install-test/assert-port-env.py "${tmp}/defaults.yaml" .
 echo "--- run-controller and agent-remediation roll with Recreate (defaults)"
 python3 scripts/install-test/assert-recreate.py "${tmp}/defaults.yaml" run-controller agent-remediation
 
+# Every Job pod execution-controller creates runs under the Job ServiceAccount,
+# which holds no Kubernetes permission and mounts no token. Its name reaches
+# execution-controller as JOB_SERVICE_ACCOUNT, and it pulls with the top-level
+# imagePullSecrets unless execution.jobServiceAccount.imagePullSecrets replaces
+# them. Stored values that predate the key (an upgrade with --reuse-values)
+# still name the account the chart creates.
+echo "--- the Job ServiceAccount holds no permission and mounts no token"
+for entry in "${renders[@]}"; do
+  python3 scripts/install-test/assert-job-service-account.py "${tmp}/${entry%%:*}.yaml" continuo-job
+done
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
+  --set execution.jobServiceAccount.name=acme-jobs --set 'imagePullSecrets[0].name=registry-a' \
+  > "${tmp}/job-sa-named.yaml"
+python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-named.yaml" acme-jobs registry-a
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set 'imagePullSecrets[0].name=registry-a' \
+  --set 'execution.jobServiceAccount.imagePullSecrets[0].name=team-registry' > "${tmp}/job-sa-pull.yaml"
+python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-pull.yaml" continuo-job team-registry
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.jobServiceAccount=null \
+  > "${tmp}/job-sa-unset.yaml"
+python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-unset.yaml" continuo-job
+if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.jobServiceAccount.name=Not_A_Name \
+     > /dev/null 2> "${tmp}/job-sa.err"; then
+  echo "FAIL: an execution.jobServiceAccount.name that is not a Kubernetes name must fail the render"; exit 1
+fi
+grep -qF 'jobServiceAccount' "${tmp}/job-sa.err" || { echo "FAIL: unexpected error:"; cat "${tmp}/job-sa.err"; exit 1; }
+
 # Recreate leaves run-controller's Service with no endpoint until the new pod is
 # Ready, and every read of a run fails meanwhile, so that pod must turn Ready as
 # soon as it can serve.

@@ -459,6 +459,29 @@
             "accessKeyIdKey": {"type": "string", "description": "Key of the access key id in the named Secret; empty is AWS_ACCESS_KEY_ID."},
             "secretAccessKeyKey": {"type": "string", "description": "Key of the secret access key in the named Secret; empty is AWS_SECRET_ACCESS_KEY."}
           }
+        },
+        "jobServiceAccount": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The ServiceAccount every Job pod execution-controller creates runs under. The chart creates it with no Role or RoleBinding and with its token not mounted, and no Job pod mounts one. Reaches execution-controller as JOB_SERVICE_ACCOUNT.",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253,
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
+              "description": "The ServiceAccount's name, a Kubernetes name (lowercase letters, digits, '-' and '.'); unset is continuo-job."
+            },
+            "annotations": {
+              "type": "object",
+              "additionalProperties": {"type": "string"},
+              "description": "Annotations on the Job ServiceAccount."
+            },
+            "imagePullSecrets": {
+              "$ref": "#/definitions/imagePullSecrets",
+              "description": "When set, replaces the top-level imagePullSecrets on the Job ServiceAccount: the pull secrets Job pods pull team images and continuo's own images with."
+            }
+          }
         }
       }
     },

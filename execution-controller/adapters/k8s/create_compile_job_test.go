@@ -116,7 +116,10 @@ func TestCreateCompileJob_TheCompileContainerRunsTheCompileCommandAsItIs(t *test
 	assert.Equal(t, "carolsimone/core:abc123", compile.Image)
 	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, compile.Command)
 	assert.Empty(t, compile.Args)
-	assert.Equal(t, []corev1.EnvVar{{Name: "DBT_TARGET_PATH", Value: "/dbt-target/compile"}}, compile.Env)
+	assert.Equal(t, []corev1.EnvVar{
+		{Name: "DBT_TARGET_PATH", Value: "/dbt-target/compile"},
+		{Name: "DBT_LOG_PATH", Value: "/dbt-target/compile-log"},
+	}, compile.Env, "dbt writes its target and its log only into the scratch folder")
 	assert.Equal(t, wantWarehouseEnvFrom(), compile.EnvFrom)
 	assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(compile),
 		"without an overlay the compile container reads nothing another container wrote")
@@ -142,7 +145,7 @@ func TestBuildCompilePodSpec_TheCompileExtrasRunWithoutTheWarehouseLogin(t *test
 	assert.Empty(t, extras.EnvFrom, "the compile extras read files only and get no warehouse login")
 	assert.Empty(t, extras.Env)
 	assert.Equal(t, []string{"shared /shared", "dbt-target /dbt-target ro"}, mountsOf(extras))
-	assert.Equal(t, baseContainerSecurityContext(), extras.SecurityContext)
+	assert.Equal(t, baseProfile(), extras.SecurityContext)
 }
 
 // The extras read the project dbt compiled: the compile command's own
@@ -248,7 +251,9 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 		export := containerNamed(t, spec, "parse-"+ctx.name)
 		assert.Equal(t, "carolsimone/core:abc123", export.Image)
 		assert.Equal(t, []string{"dbt", "parse"}, export.Command)
-		assert.Equal(t, slices.Concat(ctx.schema, target), export.Env, ctx.name)
+		assert.Equal(t, slices.Concat(ctx.schema, target, []corev1.EnvVar{
+			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-log"},
+		}), export.Env, ctx.name)
 		assert.Equal(t, wantWarehouseEnvFrom(), export.EnvFrom, ctx.name)
 		assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(export), ctx.name)
 
@@ -256,10 +261,10 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 		assert.Equal(t, "carolsimone/core:abc123", rehearsal.Image)
 		assert.Equal(t, []string{"dbt", "parse"}, rehearsal.Command)
 		assert.Equal(t, slices.Concat(ctx.schema, target, []corev1.EnvVar{
-			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-log"},
 			{Name: "DBT_LOG_LEVEL_FILE", Value: "debug"},
 			{Name: "DBT_LOG_FILE_MAX_BYTES", Value: "0"},
-		}), rehearsal.Env, ctx.name, "the whole debug log stays in one dbt.log, which dbt would otherwise roll over at 10 MB")
+			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-rehearsal-log"},
+		}), rehearsal.Env, "%s: the whole debug log stays in one dbt.log, which dbt would otherwise roll over at 10 MB, in a folder no other container writes", ctx.name)
 		assert.Equal(t, wantWarehouseEnvFrom(), rehearsal.EnvFrom, ctx.name)
 		assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(rehearsal), ctx.name)
 
@@ -269,11 +274,11 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 		assert.Equal(t, []corev1.EnvVar{
 			{Name: "PARSE_CONTEXT", Value: ctx.name},
 			{Name: "PARSE_CACHE_PATH", Value: "/dbt-target/parse-" + ctx.name + "/partial_parse.msgpack"},
-			{Name: "PARSE_REHEARSAL_LOG", Value: "/dbt-target/parse-" + ctx.name + "-log/dbt.log"},
+			{Name: "PARSE_REHEARSAL_LOG", Value: "/dbt-target/parse-" + ctx.name + "-rehearsal-log/dbt.log"},
 		}, check.Env, ctx.name)
 		assert.Empty(t, check.EnvFrom, ctx.name)
 		assert.Equal(t, []string{"dbt-target /dbt-target ro"}, mountsOf(check), ctx.name)
-		assert.Equal(t, continuoImageSecurityContext(), check.SecurityContext, ctx.name)
+		assert.Equal(t, nonrootProfile(), check.SecurityContext, ctx.name)
 	}
 
 	upload := containerNamed(t, spec, "upload")

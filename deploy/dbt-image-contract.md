@@ -65,6 +65,25 @@ so Kubernetes can check that the container is not root. That is all continuo
 asks of your image beyond your own dbt and your project: it needs nothing of
 continuo's, no program and no base image.
 
+Every container of your image runs under Kubernetes' Restricted settings: as
+the user your image names (continuo never picks one), with `runAsNonRoot`,
+every capability dropped, no privilege escalation and the `RuntimeDefault`
+seccomp profile, in the working folder your image names. The kubelet refuses to
+start an image whose user is a name (`USER dbt`), which it cannot check is not
+root, or root (`USER 0`, or no `USER` at all). Every attempt of such an image
+then fails as `start` `image_user`, with a message that names the container and
+the user and says to name the user by number.
+
+Your container's root filesystem is read-only. dbt writes into two scratch
+folders the pod gives it, named in variables that win over the paths your image
+or `dbt_project.yml` sets: its target (`DBT_TARGET_PATH`, the directory of your
+project's `partial_parse.msgpack`, where continuo puts the release's parse
+cache, or the copy's under `continuo-dbt`) and its log (`DBT_LOG_PATH`). A
+command in the dbt-commands file that names `--target-path`, `--log-path` or
+`--partial-parse-file-path` would send dbt elsewhere, so execution-controller
+refuses to start on one. Your project may write nothing else inside the image
+while it runs.
+
 Some containers run `continuo-dbt`, continuo's own program, as their one plain
 command, never through a shell. It is a static program in continuo's own
 `continuo-dbt` image: an init container of that image copies it into the pod,

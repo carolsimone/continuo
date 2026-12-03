@@ -134,12 +134,14 @@ func probeJob(req ports.ProbeRequest, namespace string) (*batchv1.Job, error) {
 			{Name: "NODE_ID", Value: req.NodeID},
 		},
 		EnvFrom:         whFrom,
-		SecurityContext: continuoImageSecurityContext(),
+		SecurityContext: nonrootProfile(),
 	}
 	backoffLimit := int32(0)
 	ttl := probeJobTTL
 	deadline := int64(probeDeadline / time.Second)
 	labels := map[string]string{"app": probeAppLabel}
+	spec := jobPodSpec()
+	spec.Containers = []corev1.Container{container}
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: probeJobName(req.JobName), Namespace: namespace, Labels: labels},
 		Spec: batchv1.JobSpec{
@@ -148,11 +150,7 @@ func probeJob(req ports.ProbeRequest, namespace string) (*batchv1.Job, error) {
 			ActiveDeadlineSeconds:   &deadline,
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec: corev1.PodSpec{
-					RestartPolicy:   corev1.RestartPolicyNever,
-					SecurityContext: jobPodSecurityContext(),
-					Containers:      []corev1.Container{container},
-				},
+				Spec:       spec,
 			},
 		},
 	}, nil

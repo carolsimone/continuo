@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -144,29 +145,70 @@ func (o JobObservation) AwaitingStop() bool {
 // startErrors are the waiting reasons Kubernetes never resolves by itself,
 // with the failure reason each one ends the attempt with.
 var startErrors = map[string]pkgmodel.FailureReason{
-	"ErrImagePull":               pkgmodel.FailureReasonImagePull,
-	"ImagePullBackOff":           pkgmodel.FailureReasonImagePull,
-	"InvalidImageName":           pkgmodel.FailureReasonInvalidImage,
-	"CreateContainerConfigError": pkgmodel.FailureReasonMissingConfig,
-	createContainerError:         pkgmodel.FailureReasonCreateContainer,
+	"ErrImagePull":             pkgmodel.FailureReasonImagePull,
+	"ImagePullBackOff":         pkgmodel.FailureReasonImagePull,
+	"InvalidImageName":         pkgmodel.FailureReasonInvalidImage,
+	createContainerConfigError: pkgmodel.FailureReasonMissingConfig,
+	createContainerError:       pkgmodel.FailureReasonCreateContainer,
 }
 
 // createContainerError is the waiting reason of a container the runtime could
 // not create.
 const createContainerError = "CreateContainerError"
 
+// createContainerConfigError is the waiting reason of a container the kubelet
+// could not configure: a Secret or ConfigMap it reads is missing, or its
+// image's user cannot be run under runAsNonRoot (see imageUserMessage).
+const createContainerConfigError = "CreateContainerConfigError"
+
+// The kubelet's messages for an image it refuses under runAsNonRoot: one that
+// names its user by name, which it cannot check is not root, and one that runs
+// as root (user 0, or no user at all).
+const (
+	nonNumericUserPrefix = "container has runAsNonRoot and image has non-numeric user ("
+	nonNumericUserEnd    = "), cannot verify user is non-root"
+	rootUserPrefix       = "container has runAsNonRoot and image will run as root"
+)
+
 // StartError returns the failure reason of a container, init or main, waiting
-// on a start condition that never resolves by itself, with Kubernetes'
-// message; ok is false when there is none.
+// on a start condition that never resolves by itself, with its message:
+// Kubernetes' reason and message, after a plain sentence for an image whose
+// user Kubernetes cannot run as a user other than root (image_user). ok is
+// false when there is none.
 func (o JobObservation) StartError() (reason pkgmodel.FailureReason, message string, ok bool) {
 	for _, p := range o.Pods {
 		for _, c := range append(append([]ContainerObservation{}, p.Inits...), p.Main) {
-			if r, found := startErrors[c.WaitingReason]; found {
-				return r, joinReason(c.WaitingReason, c.WaitingMessage), true
+			r, found := startErrors[c.WaitingReason]
+			if !found {
+				continue
 			}
+			kubernetes := joinReason(c.WaitingReason, c.WaitingMessage)
+			if c.WaitingReason == createContainerConfigError {
+				if sentence, isUser := imageUserMessage(c); isUser {
+					return pkgmodel.FailureReasonImageUser, sentence + " (" + kubernetes + ")", true
+				}
+			}
+			return r, kubernetes, true
 		}
 	}
 	return "", "", false
+}
+
+// imageUserMessage returns what is wrong with the image of c, and how to fix
+// it, when the kubelet refused c because its image names its user by name or
+// runs as root; isUser is false for any other refusal.
+func imageUserMessage(c ContainerObservation) (sentence string, isUser bool) {
+	const fix = "a number other than 0, in the image (for example USER 1000)"
+	if rest, ok := strings.CutPrefix(c.WaitingMessage, nonNumericUserPrefix); ok {
+		if user, _, ok := strings.Cut(rest, nonNumericUserEnd); ok {
+			return fmt.Sprintf("the image of container %s names its user %q by name, so Kubernetes cannot check that it is not root: name the user by number, %s",
+				c.Name, user, fix), true
+		}
+	}
+	if strings.HasPrefix(c.WaitingMessage, rootUserPrefix) {
+		return fmt.Sprintf("the image of container %s runs as root (user 0, or no USER): name a user by number, %s", c.Name, fix), true
+	}
+	return "", false
 }
 
 // Facts returns the facts this observation shows; now dates a pod first seen

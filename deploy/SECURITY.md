@@ -15,9 +15,19 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
 - **Non-root, hardened containers.** Every chart-rendered workload runs
   `runAsNonRoot` with `seccompProfile: RuntimeDefault`,
   `allowPrivilegeEscalation: false`, `capabilities: drop: ["ALL"]`, and
-  `readOnlyRootFilesystem` wherever the workload tolerates it. The runtime
-  Jobs that execution-controller creates (dbt, validation, seed-build)
-  carry the same securityContext.
+  `readOnlyRootFilesystem` wherever the workload tolerates it.
+- **Job pods with no Kubernetes token, under the Restricted settings.** Every
+  Job pod execution-controller creates (a task's, a release check leg's, a
+  schema Job's, the view probe's) runs under the Job ServiceAccount
+  (`execution.jobServiceAccount`), which holds no Kubernetes permission and
+  mounts no token, and no Job pod mounts one. Every container carries
+  Kubernetes' Restricted settings (`runAsNonRoot`, `seccompProfile:
+  RuntimeDefault`, `allowPrivilegeEscalation: false`, `capabilities: drop:
+  ["ALL"]`) and starts in the working folder its image names. continuo's own
+  images run as uid 65532 with a read-only root filesystem; a team's image runs
+  as the user it names, which must be a number other than 0, with a read-only
+  root filesystem for dbt (whose target and log go to scratch folders) and a
+  writable one for a Python node.
 - **Default-deny NetworkPolicies** (`networkPolicy.enabled: true` by
   default) with allow rules derived from the real component graph. On
   policy-enforcing CNIs these are load-bearing — the CI install test
@@ -32,9 +42,10 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   passing kind install test in bundled and BYO modes.
 - **Least-privilege RBAC.** Every `components` entry runs under its own ServiceAccount.
   Only execution-controller's holds (namespace-scoped, minimal) Kubernetes
-  API access; every other one is bound to nothing. egress-proxy, the bundled
-  datastores, Dex and the chart's Jobs run as the namespace's `default`
-  ServiceAccount.
+  API access; every other one is bound to nothing, and so is the Job
+  ServiceAccount execution-controller's Job pods run under. egress-proxy, the
+  bundled datastores, Dex and the chart's own Jobs run as the namespace's
+  `default` ServiceAccount.
 - **Credentials as files.** With `credentials.delivery: file` the chart
   mounts each credential read-only under `/var/run/secrets/continuo` and sets
   `<VAR>_FILE`, so no credential is in a pod's environment;

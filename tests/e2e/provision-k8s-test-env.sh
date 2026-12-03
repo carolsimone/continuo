@@ -128,6 +128,15 @@ kubectl apply -f job-s3-secret.yaml || {
     exit 1
 }
 
+# Every Job pod runs under this ServiceAccount (JOB_SERVICE_ACCOUNT), which
+# holds no permission and mounts no token; a Job whose ServiceAccount is
+# missing gets no pod.
+log_info "Creating the Job ServiceAccount..."
+kubectl apply -f job-service-account.yaml || {
+    log_error "Failed to apply the Job ServiceAccount"
+    exit 1
+}
+
 # The start-timeout and dormant-node e2e tests apply the e2e-no-pods
 # ResourceQuota, which forbids every new pod in the namespace, and delete it
 # when they end. Delete one a killed test run left behind, or no pod could

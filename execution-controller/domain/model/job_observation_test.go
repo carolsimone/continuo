@@ -78,6 +78,52 @@ func TestJobObservation_StartError(t *testing.T) {
 	assert.False(t, ok, "a container still being created is not a start error")
 }
 
+// A container whose image names its user by name, or runs as root, cannot
+// start under runAsNonRoot: the kubelet refuses it with
+// CreateContainerConfigError. The attempt fails image_user, with a message
+// that says what is wrong with the image and how to fix it, and keeps
+// Kubernetes' own words for an operator.
+func TestJobObservation_StartError_AnImageUserKubernetesCannotCheckIsImageUser(t *testing.T) {
+	waiting := func(container, message string) model.JobObservation {
+		return model.JobObservation{JobPresent: true, Pods: []model.PodObservation{{Name: "p", Phase: model.PodPending,
+			Main: model.ContainerObservation{Name: container, WaitingReason: "CreateContainerConfigError", WaitingMessage: message}}}}
+	}
+	cases := []struct {
+		name      string
+		container string
+		message   string
+		want      string
+	}{
+		{
+			name:      "a user named by name",
+			container: "dbt-job",
+			message:   `container has runAsNonRoot and image has non-numeric user (dbt), cannot verify user is non-root (pod: "j-abc_default(1)", container: dbt-job)`,
+			want: `the image of container dbt-job names its user "dbt" by name, so Kubernetes cannot check that it is not root: ` +
+				`name the user by number, a number other than 0, in the image (for example USER 1000) ` +
+				`(CreateContainerConfigError: container has runAsNonRoot and image has non-numeric user (dbt), cannot verify user is non-root (pod: "j-abc_default(1)", container: dbt-job))`,
+		},
+		{
+			name:      "root",
+			container: "python-job",
+			message:   `container has runAsNonRoot and image will run as root (pod: "j-abc_default(1)", container: python-job)`,
+			want: `the image of container python-job runs as root (user 0, or no USER): ` +
+				`name a user by number, a number other than 0, in the image (for example USER 1000) ` +
+				`(CreateContainerConfigError: container has runAsNonRoot and image will run as root (pod: "j-abc_default(1)", container: python-job))`,
+		},
+	}
+	for _, c := range cases {
+		reason, msg, ok := waiting(c.container, c.message).StartError()
+		assert.True(t, ok, c.name)
+		assert.Equal(t, pkgmodel.FailureReasonImageUser, reason, c.name)
+		assert.Equal(t, c.want, msg, c.name)
+	}
+
+	reason, msg, ok := waiting("dbt-job", `secret "warehouse-conn" not found`).StartError()
+	assert.True(t, ok)
+	assert.Equal(t, pkgmodel.FailureReasonMissingConfig, reason, "a missing Secret stays missing_config")
+	assert.Equal(t, `CreateContainerConfigError: secret "warehouse-conn" not found`, msg)
+}
+
 func TestJobObservation_AwaitingStop(t *testing.T) {
 	deleting := running()
 	deleting.DeletingSince = at(20)

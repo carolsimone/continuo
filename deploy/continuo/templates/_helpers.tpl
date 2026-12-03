@@ -2194,6 +2194,21 @@ volumeMounts:
 {{- end -}}
 {{- end -}}
 
+{{- /* The Job ServiceAccount: the one every Job pod execution-controller
+     creates runs under (JOB_SERVICE_ACCOUNT), with its annotations and the
+     pull secrets it carries (execution.jobServiceAccount.imagePullSecrets when
+     set, else the top-level imagePullSecrets). The name defaults to
+     continuo-job, so an upgrade whose stored values predate the key
+     (--reuse-values) still names the account the chart creates. */}}
+{{- define "continuo.execution.jobServiceAccount" -}}
+{{- $cfg := dig "jobServiceAccount" dict (.Values.execution | default dict) | default dict -}}
+{{- $pullSecrets := .Values.imagePullSecrets | default list -}}
+{{- if hasKey $cfg "imagePullSecrets" -}}
+{{- $pullSecrets = $cfg.imagePullSecrets | default list -}}
+{{- end -}}
+{{- dict "name" ($cfg.name | default "continuo-job") "annotations" ($cfg.annotations | default dict) "imagePullSecrets" $pullSecrets | toJson -}}
+{{- end -}}
+
 {{- /* Dex's full config. Takes the client secret as a parameter so the
        deployment can hash the config with a placeholder (the generated
        secret differs between renders). */ -}}

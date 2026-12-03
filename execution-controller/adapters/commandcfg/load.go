@@ -149,30 +149,44 @@ func validate(cfg *fileConfig) error {
 	return nil
 }
 
-// The dbt options a command-line argument of the compile Job's commands may
-// not name, each with why: a command-line option wins over the variable the
-// compile Job sets in its place. scratchFolderReason is why an option that
-// sends what dbt writes outside the Job's scratch folder (DBT_TARGET_PATH),
-// where the containers that store the manifest and the parse cache read it,
-// is refused; rehearsalLogReason is why an option that changes the
-// rehearsal's debug log (DBT_LOG_PATH, DBT_LOG_LEVEL_FILE=debug,
-// DBT_LOG_FILE_MAX_BYTES=0), which the parse check reads, is refused.
+// The dbt options a command-line argument of a dbt command may not name, each
+// with why: a command-line option wins over the variable the Job's pod sets
+// in its place. scratchFolderReason is why an option that sends what dbt
+// writes outside the compile Job's scratch folder (DBT_TARGET_PATH,
+// DBT_LOG_PATH), where the containers that store the manifest and the parse
+// cache read it, is refused; rehearsalLogReason is why an option that changes
+// the rehearsal's debug log (DBT_LOG_PATH, DBT_LOG_LEVEL_FILE=debug,
+// DBT_LOG_FILE_MAX_BYTES=0), which the parse check reads, is refused; and
+// podScratchReason is why a node command (run, seed, snapshot, test, build,
+// full_refresh, seed_full_refresh, seed_build) may not name where dbt writes:
+// its pod runs dbt on a read-only root filesystem, with a scratch folder for
+// its target and one for its log.
 const (
-	scratchFolderReason = "keeps dbt from writing into the compile Job's scratch folder (continuo gives dbt its target path in DBT_TARGET_PATH)"
+	scratchFolderReason = "keeps dbt from writing into the compile Job's scratch folder (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
 	rehearsalLogReason  = "keeps dbt from writing the rehearsal's debug log where the compile Job reads it (continuo sets DBT_LOG_PATH, DBT_LOG_LEVEL_FILE and DBT_LOG_FILE_MAX_BYTES)"
+	podScratchReason    = "keeps dbt from writing only into the scratch folders of the Job's pod, whose root filesystem is read-only (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
 )
 
-// compileRefusedFlags are the options the compile argv may not name, and
+// compileRefusedFlags are the options the compile argv may not name,
 // parseRefusedFlags those of the parse argv, which the compile Job also runs
-// as the rehearsal and whose parse cache it reads.
+// as the rehearsal and whose parse cache it reads, and nodeRefusedFlags those
+// of every node command.
 var (
-	compileRefusedFlags = map[string]string{"--target-path": scratchFolderReason}
-	parseRefusedFlags   = map[string]string{
+	compileRefusedFlags = map[string]string{
+		"--target-path": scratchFolderReason,
+		"--log-path":    scratchFolderReason,
+	}
+	parseRefusedFlags = map[string]string{
 		"--target-path":             scratchFolderReason,
 		"--partial-parse-file-path": scratchFolderReason,
 		"--log-path":                rehearsalLogReason,
 		"--log-level-file":          rehearsalLogReason,
 		"--log-file-max-bytes":      rehearsalLogReason,
+	}
+	nodeRefusedFlags = map[string]string{
+		"--target-path":             podScratchReason,
+		"--partial-parse-file-path": podScratchReason,
+		"--log-path":                podScratchReason,
 	}
 )
 
@@ -213,10 +227,16 @@ func validateOpSet(path string, ops *opSet) error {
 			map[string]bool{"node": true}, []string{"node"}); err != nil {
 			return err
 		}
+		if err := refuseFlags(path+"."+op.name, op.argv, nodeRefusedFlags); err != nil {
+			return err
+		}
 	}
 	if ops.SeedBuild != nil {
 		if err := validateTemplate(path+".seed_build", ops.SeedBuild,
 			map[string]bool{"node": true, "target_schema": true}, []string{"node"}); err != nil {
+			return err
+		}
+		if err := refuseFlags(path+".seed_build", ops.SeedBuild, nodeRefusedFlags); err != nil {
 			return err
 		}
 	}
