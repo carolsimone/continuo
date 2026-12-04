@@ -17,6 +17,7 @@ COPY tests/e2e/go.mod tests/e2e/go.sum ./tests/e2e/
 COPY agent-remediation/go.mod agent-remediation/go.sum ./agent-remediation/
 COPY dead-letter-controller/go.mod dead-letter-controller/go.sum ./dead-letter-controller/
 COPY egress-proxy/go.mod egress-proxy/go.sum ./egress-proxy/
+COPY worker/go.mod worker/go.sum ./worker/
 
 # Layer 2: Drop the use-directives of modules this image does not build, so
 # `go build` does not need their source trees.
@@ -28,6 +29,7 @@ RUN go work edit -dropuse=./run-controller \
     && go work edit -dropuse=./remediation \
     && go work edit -dropuse=./agent-remediation \
     && go work edit -dropuse=./dead-letter-controller \
+    && go work edit -dropuse=./worker \
     && go work edit -dropuse=./tests/e2e
 
 # Layer 3: Download dependencies into an image layer keyed on the go.mod files.

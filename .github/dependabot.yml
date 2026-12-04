@@ -25,6 +25,7 @@ updates:
       - /remediation
       - /agent-remediation
       - /run-controller
+      - /worker
       - /tests/e2e
       - /tests/e2e/stub-github
       - /tests/e2e/stub-llm

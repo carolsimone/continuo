@@ -478,6 +478,32 @@ vocabularies:
         const: Trimmed
         description: the stream's retention cap removed an entry a consumer group had not finished; dead-letter-controller stored it before the trim.
 
+  - name: worker_connection_refusal
+    const: WorkerConnectionRefusal
+    description: Why execution-controller refused a worker's registration or its control stream. Travels as `reason` on the worker protocol's Refusal message (pkg/proto/worker/v1), which a worker logs and acts on.
+    values:
+      - value: token_refused
+        const: TokenRefused
+        description: the registration token matches no token execution-controller accepts.
+      - value: worker_id_invalid
+        const: WorkerIDInvalid
+        description: the worker id is not 1 to 63 lowercase letters, digits or '-', starting and ending with a letter or a digit.
+      - value: certificate_request_invalid
+        const: CertificateRequestInvalid
+        description: the certificate request does not parse, its signature does not verify, or its key is not an ECDSA P-256 or Ed25519 key.
+      - value: protocol_unsupported
+        const: ProtocolUnsupported
+        description: the worker speaks no protocol version execution-controller speaks; the refusal names the version to upgrade to.
+      - value: version_unsupported
+        const: VersionUnsupported
+        description: the worker's release is older than the minor version before execution-controller's, newer than execution-controller's, or no release while execution-controller runs one; the refusal names the version to upgrade to.
+      - value: hello_expected
+        const: HelloExpected
+        description: the first message of the control stream is not Hello.
+      - value: worker_mismatch
+        const: WorkerMismatch
+        description: Hello names another worker than the certificate of the connection.
+
   - name: node_runtime
     const: NodeRuntime
     description: The toolchain that builds a graph node, or external when nothing in continuo builds it.

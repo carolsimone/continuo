@@ -60,6 +60,14 @@ kubectl apply -f job-s3-secret.yaml || {
     exit 1
 }
 
+# The worker PKI (execution-controller-worker-pki) and the worker's two
+# Secrets; each one that exists is kept, as the chart keeps them.
+log_info "Applying the worker PKI and the worker's Secrets..."
+bash "${SCRIPT_DIR}/../../scripts/worker-pki.sh" apply "${SCRIPT_DIR}/../../compose/worker-pki" default || {
+    log_error "Failed to apply the worker's Secrets"
+    exit 1
+}
+
 # Every Job pod runs under this ServiceAccount (JOB_SERVICE_ACCOUNT), which
 # holds no permission and mounts no token; a Job whose ServiceAccount is
 # missing gets no pod.
@@ -76,9 +84,16 @@ envsubst < execution-controller-deployment.yaml | kubectl apply -f - || {
     exit 1
 }
 
+# Apply the worker, which connects to execution-controller's worker port.
+log_info "Deploying the worker..."
+kubectl apply -f worker-deployment.yaml || {
+    log_error "Failed to apply the worker manifest"
+    exit 1
+}
+
 # Step 4.5: Force rollout restart to use new images
 log_info "Restarting deployment to use new image..."
-kubectl rollout restart deployment/execution-controller -n default || {
+kubectl rollout restart deployment/execution-controller deployment/worker -n default || {
     log_error "Failed to restart deployment"
     exit 1
 }
@@ -95,6 +110,12 @@ kubectl rollout status deployment/execution-controller -n default --timeout=120s
     log_error "execution-controller rollout did not complete"
     log_info "Pod logs:"
     kubectl logs -l app=execution-controller -n default --tail=50 || true
+    exit 1
+}
+
+kubectl rollout status deployment/worker -n default --timeout=120s || {
+    log_error "worker rollout did not complete"
+    kubectl logs -l app=worker -n default --tail=50 || true
     exit 1
 }
 

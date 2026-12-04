@@ -94,6 +94,17 @@ class DeadLetterKind(StrEnum):
     TRIMMED = "trimmed"
 
 
+class WorkerConnectionRefusal(StrEnum):
+    """Why execution-controller refused a worker's registration or its control stream. Travels as `reason` on the worker protocol's Refusal message (pkg/proto/worker/v1), which a worker logs and acts on."""
+    TOKEN_REFUSED = "token_refused"
+    WORKER_ID_INVALID = "worker_id_invalid"
+    CERTIFICATE_REQUEST_INVALID = "certificate_request_invalid"
+    PROTOCOL_UNSUPPORTED = "protocol_unsupported"
+    VERSION_UNSUPPORTED = "version_unsupported"
+    HELLO_EXPECTED = "hello_expected"
+    WORKER_MISMATCH = "worker_mismatch"
+
+
 class NodeRuntime(StrEnum):
     """The toolchain that builds a graph node, or external when nothing in continuo builds it."""
     DBT = "dbt"

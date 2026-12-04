@@ -24,5 +24,12 @@ spec:
       port: {{ $svc.grpcPort }}
       targetPort: {{ $svc.grpcPort }}
     {{- end }}
+    {{- if eq $svc.name "execution-controller" }}
+    # The worker port: workers connect here with mutual TLS, which
+    # execution-controller ends itself.
+    - name: worker
+      port: {{ include "continuo.worker.port" $ }}
+      targetPort: {{ include "continuo.worker.port" $ }}
+    {{- end }}
 {{- end }}
 {{- end }}

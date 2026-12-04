@@ -327,6 +327,32 @@ spec:
               app.kubernetes.io/name: agent-chat
       ports:
         - port: 50056
+{{- if eq (include "continuo.worker.enabled" .) "true" }}
+---
+# The worker reaches execution-controller's worker port. No other pod is
+# admitted to it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "continuo.fullname" . }}-allow-execution-controller-worker-port
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "continuo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $instance }}
+      app.kubernetes.io/name: execution-controller
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $instance }}
+              app.kubernetes.io/name: worker
+      ports:
+        - port: {{ include "continuo.worker.port" . }}
+{{- end }}
 ---
 # Front door: ui accepts traffic from any source (ingress controller
 # namespaces vary per cluster; authentication is enforced in the app itself).

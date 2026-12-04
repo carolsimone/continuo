@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 )
 
@@ -46,6 +47,13 @@ const (
 	MaxK8sClientQPS       = 1000
 	MinK8sClientBurst     = 1
 	MaxK8sClientBurst     = 2000
+)
+
+// The worker port and the folder of the worker PKI when WORKER_GRPC_PORT and
+// WORKER_PKI_DIR are unset.
+const (
+	defaultWorkerGRPCPort = 50057
+	defaultWorkerPKIDir   = "/etc/continuo/worker-pki"
 )
 
 // Config holds every setting the component reads at boot.
@@ -93,6 +101,20 @@ type Config struct {
 
 	// MetricsPort is the port the Prometheus /metrics listener binds (METRICS_PORT).
 	MetricsPort int
+
+	// WorkerGRPCPort is the worker port (WORKER_GRPC_PORT), where workers
+	// register and hold their connections.
+	WorkerGRPCPort int
+	// WorkerPKIDir is the folder (WORKER_PKI_DIR) holding the worker
+	// certificate authority (ca.crt, ca.key), execution-controller's own
+	// certificate for the worker port (tls.crt, tls.key) and the standing
+	// registration token (token). The chart mounts its worker PKI Secret there.
+	WorkerPKIDir string
+	// Version is the continuo release this build belongs to (CONTINUO_VERSION,
+	// the chart's appVersion), empty for a build that is no release. A worker
+	// is taken only when it runs this release's minor version or the one
+	// before it; an empty Version checks only the protocol.
+	Version string
 
 	// SeedLoadMacro is true when the pod of every task that loads a seed gets
 	// the seed load macro (see seedLoadMacroEngines), as WAREHOUSE_ENGINE, the
@@ -163,6 +185,10 @@ func Load(v *pkgconfig.Validator) Config {
 		TaskTimeout: pkgconfig.LoadTaskTimeout(v),
 
 		MetricsPort: pkgconfig.LoadMetricsPort(v),
+
+		WorkerGRPCPort: wholeNumberInRange(v, "WORKER_GRPC_PORT", defaultWorkerGRPCPort, 1, 65535),
+		WorkerPKIDir:   pkgconfig.EnvOrDefault("WORKER_PKI_DIR", defaultWorkerPKIDir),
+		Version:        releaseVersion(v),
 
 		SeedLoadMacro: seedLoadMacroEngines[engine],
 	}
@@ -239,3 +265,15 @@ func wholeNumberInRange(v *pkgconfig.Validator, key string, fallback, lo, hi int
 }
 
 func envInt(key string, fallback int) int { return pkgconfig.EnvIntOrDefault(key, fallback) }
+
+// releaseVersion reads CONTINUO_VERSION: empty for a build that is no
+// release, otherwise an X.Y.Z release version. Any other value is recorded on
+// v, so a version the worker check cannot read stops the component instead of
+// turning the check off.
+func releaseVersion(v *pkgconfig.Validator) string {
+	raw := os.Getenv("CONTINUO_VERSION")
+	if raw != "" && !workerconn.IsRelease(raw) {
+		v.Add(fmt.Sprintf("CONTINUO_VERSION (invalid value %q: expected an X.Y.Z release version, or empty for a build that is no release)", raw))
+	}
+	return raw
+}

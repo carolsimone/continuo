@@ -35,6 +35,12 @@ docker build -f execution-controller/Dockerfile.dev -t continuo-execution-contro
   exit 1
 }
 
+log_info "Building worker image"
+docker build -f worker/Dockerfile.prod --build-arg BASE_IMAGE=continuo-base:latest -t continuo-worker:latest . || {
+  log_error "failed to build worker image"
+  exit 1
+}
+
 log_info "Building dbt base image..."
 DOCKER_BUILDKIT=1 docker build -t dbt-base:latest dbt/base/ || { log_error "failed to build dbt-base"; exit 1; }
 log_info "Building s3-sidecar image..."
@@ -55,13 +61,14 @@ log_info "Building the named-user e2e fixture image..."
 DOCKER_BUILDKIT=1 docker build -t "${NAMED_USER_IMAGE}" tests/e2e/fixtures/named-user/ \
   || { log_error "failed to build ${NAMED_USER_IMAGE}"; exit 1; }
 
-# execution-controller runs in kind as a Deployment, not as a Job, so its image
-# is loaded into the node directly.
-log_info "Loading controller image into kind..."
+# execution-controller and the worker run in kind as Deployments, not as Jobs,
+# so their images are loaded into the node directly.
+log_info "Loading the controller and worker images into kind..."
 kind load docker-image continuo-execution-controller:latest --name continuo || {
   log_error "Failed to load execution-controller image into kind"
   exit 1
 }
+kind load docker-image continuo-worker:latest --name continuo || { log_error "failed to load worker into kind"; exit 1; }
 
 # Build each dbt project image and tag it by its own content digest (never
 # :latest). The controller composes the dbt job image as
@@ -161,6 +168,14 @@ kubectl apply -f job-service-account.yaml || {
 log_info "Removing any e2e-no-pods ResourceQuota left behind..."
 kubectl delete resourcequota e2e-no-pods -n default --ignore-not-found=true
 
+# The worker PKI (execution-controller-worker-pki) and the worker's two
+# Secrets; each one that exists is kept, as the chart keeps them.
+log_info "Applying the worker PKI and the worker's Secrets..."
+bash "${REPO_ROOT}/scripts/worker-pki.sh" apply "${REPO_ROOT}/compose/worker-pki" default || {
+    log_error "Failed to apply the worker's Secrets"
+    exit 1
+}
+
 # Apply execution-controller
 log_info "Deploying execution-controller..."
 envsubst < execution-controller-deployment.yaml | kubectl apply -f - || {
@@ -168,9 +183,16 @@ envsubst < execution-controller-deployment.yaml | kubectl apply -f - || {
     exit 1
 }
 
-# Step 4.5: Force rollout restart to use the new image
-log_info "Restarting deployment to use new image..."
-kubectl rollout restart deployment/execution-controller -n default || {
+# Apply the worker, which connects to execution-controller's worker port.
+log_info "Deploying the worker..."
+kubectl apply -f worker-deployment.yaml || {
+    log_error "Failed to apply the worker manifest"
+    exit 1
+}
+
+# Step 4.5: Force rollout restart to use the new images
+log_info "Restarting deployments to use the new images..."
+kubectl rollout restart deployment/execution-controller deployment/worker -n default || {
     log_error "Failed to restart deployment"
     exit 1
 }
@@ -182,6 +204,12 @@ kubectl wait --for=condition=available --timeout=120s deployment/execution-contr
     log_error "execution-controller deployment did not become ready"
     log_info "Pod logs:"
     kubectl logs -l app=execution-controller -n default --tail=50 || true
+    exit 1
+}
+
+kubectl wait --for=condition=available --timeout=120s deployment/worker -n default || {
+    log_error "worker deployment did not become ready"
+    kubectl logs -l app=worker -n default --tail=50 || true
     exit 1
 }
 
