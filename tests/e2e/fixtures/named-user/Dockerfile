@@ -3,7 +3,8 @@
 # start its container. The e2e test
 # TestE2E_StartFailure_AnImageWhoseUserIsANameFailsToStart runs it as a python
 # node's image and expects every attempt to fail image_user. scripts/setup.sh
-# builds it as continuo-e2e-named-user:latest and loads it into kind. It builds
+# and tests/e2e/provision-k8s-test-env.sh build it as
+# continuo-e2e-named-user:latest and load it into kind. It builds
 # on continuo-dbt, the smallest image the e2e stack already holds (a static
 # program on scratch); its container never starts, so nothing in it runs.
 FROM continuo-dbt:latest

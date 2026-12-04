@@ -189,7 +189,7 @@ The E2E test uses a hybrid setup:
 - dbt project jobs (run as k8s Jobs, one per table)
 - Secret `continuo-job-s3` (`tests/e2e/k8s/job-s3-secret.yaml`, the MinIO keys), which `scripts/setup.sh`, `deploy-execution-controller.sh` and `provision-k8s-test-env.sh` apply: execution-controller's Job pods read their S3 keys from it by reference (`JOB_S3_SECRET_NAME`)
 - ServiceAccount `continuo-job` (`tests/e2e/k8s/job-service-account.yaml`), which the same three scripts apply: every Job pod runs under it (`JOB_SERVICE_ACCOUNT`), with no Role bound to it and its token not mounted
-- the image `continuo-e2e-named-user:latest` (`tests/e2e/fixtures/named-user/Dockerfile`, built on `continuo-dbt:latest` with `USER continuo`), which `scripts/setup.sh` builds and loads: its user is a name, so the kubelet refuses to start it
+- the image `continuo-e2e-named-user:latest` (`tests/e2e/fixtures/named-user/Dockerfile`, built on `continuo-dbt:latest` with `USER continuo`), which `scripts/setup.sh` and `provision-k8s-test-env.sh` build and load: its user is a name, so the kubelet refuses to start it
 
 The controller in kind connects to docker-compose services via docker bridge network (172.17.0.1).
 

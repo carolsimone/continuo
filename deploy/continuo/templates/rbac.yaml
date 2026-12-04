@@ -17,11 +17,11 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ $jobSA.name }}
+  name: {{ $jobSA.name | quote }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "continuo.labels" . | nindent 4 }}
-    app.kubernetes.io/name: {{ $jobSA.name }}
+    app.kubernetes.io/name: {{ $jobSA.name | quote }}
   {{- with $jobSA.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}

@@ -148,6 +148,10 @@ python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-pull.y
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.jobServiceAccount=null \
   > "${tmp}/job-sa-unset.yaml"
 python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-unset.yaml" continuo-job
+# A name YAML would read as a number stays a string: the chart quotes it.
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set-string execution.jobServiceAccount.name=123 \
+  > "${tmp}/job-sa-numeric.yaml"
+python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-numeric.yaml" 123
 if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.jobServiceAccount.name=Not_A_Name \
      > /dev/null 2> "${tmp}/job-sa.err"; then
   echo "FAIL: an execution.jobServiceAccount.name that is not a Kubernetes name must fail the render"; exit 1
@@ -389,10 +393,11 @@ for component in ui topology-controller; do
   deployment_env "$component" "${tmp}/defaults.yaml" | grep -qx 'REDIS_URL=redis://continuo-redis:6379' \
     || { echo "FAIL: ${component}'s REDIS_URL must be redis://continuo-redis:6379"; deployment_env "$component" "${tmp}/defaults.yaml"; exit 1; }
 done
-# Each component's pods pull with the image pull secrets of its own
-# ServiceAccount: none by default, the top-level imagePullSecrets on every
-# ServiceAccount, and a component's serviceAccount.imagePullSecrets in place of
-# them for that component.
+# Each component's pods, and every Job pod, pull with the image pull secrets of
+# their own ServiceAccount: none by default, the top-level imagePullSecrets on
+# every ServiceAccount (the ten components' and the Job ServiceAccount), and a
+# component's serviceAccount.imagePullSecrets in place of them for that
+# component.
 echo "--- imagePullSecrets on every ServiceAccount, replaced per component"
 # pull_secrets RENDER: one `<ServiceAccount> <secret,...>` line per
 # ServiceAccount, `-` for none.
@@ -409,8 +414,8 @@ PY
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set-json 'imagePullSecrets=[{"name":"registry-cred"}]' \
   > "${tmp}/pull-global.yaml"
 pull_global="$(pull_secrets "${tmp}/pull-global.yaml")"
-[ "$(grep -c ' registry-cred$' <<<"$pull_global")" = 10 ] && [ "$(wc -l <<<"$pull_global" | tr -d ' ')" = 10 ] \
-  || { echo "FAIL: imagePullSecrets must reach all ten ServiceAccounts:"; echo "$pull_global"; exit 1; }
+[ "$(grep -c ' registry-cred$' <<<"$pull_global")" = 11 ] && [ "$(wc -l <<<"$pull_global" | tr -d ' ')" = 11 ] \
+  || { echo "FAIL: imagePullSecrets must reach all eleven ServiceAccounts (ten components' and the Job ServiceAccount):"; echo "$pull_global"; exit 1; }
 # `components` is a list Helm replaces whole, so the override goes into a copy of
 # the company fixture's list, whose first entry is agent-chat.
 python3 - "${tmp}/company-pull.yaml" <<'PY'
