@@ -1,7 +1,7 @@
 import type { GraphEdge } from './types';
 import { projectOfNode } from './project-helpers';
 
-export function computeDepth(nodeIds: string[], edges: GraphEdge[]): Record<string, number> {
+export function computeDepth(nodeIds: readonly string[], edges: readonly GraphEdge[]): Record<string, number> {
   const known = new Set(nodeIds);
   const preds: Record<string, string[]> = {};
   for (const id of nodeIds) preds[id] = [];

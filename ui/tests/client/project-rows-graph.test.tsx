@@ -13,7 +13,8 @@ const COLORS = new Map([
   ['project-2', '#14b8a6'], ['project-3', '#84cc16'], ['project-py', '#d946ef'],
 ]);
 
-// The worked example of the spec: core@0 (users, orders) → finance@1 (costs,
+// core.users → core.orders → finance.revenue → core.margin, and finance.costs,
+// which only core.margin reads: core@0 (users, orders) → finance@1 (costs,
 // revenue) → core@2 (margin).
 const WORKED_NODES: GraphNode[] = [
   graphNode('core.a.users', 'dbt-seed'), graphNode('core.a.orders'), graphNode('finance.a.costs', 'dbt-seed'),
@@ -90,7 +91,7 @@ describe('ProjectRowsGraph, closed boxes', () => {
 
   it("labels each row with its project's colour dot and paints the box's left border in it", () => {
     const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
-    const dot = container.querySelector('.rows-label[data-row="finance"] .rows-label__dot') as HTMLElement;
+    const dot = container.querySelector('.rows-label[data-group="finance"] .rows-label__dot') as HTMLElement;
     expect(dot.style.background).toBe('rgb(245, 158, 11)');
     expect(closedBox(container, 'finance@1')!.style.borderLeftColor).toBe('rgb(245, 158, 11)');
   });
@@ -216,7 +217,7 @@ describe('ProjectRowsGraph, selection', () => {
     fireEvent.click(closedBox(container, 'finance@1')!);
     fireEvent.click(chip(container, 'finance.a.revenue')!);
     expect(onSelect).toHaveBeenLastCalledWith('finance.a.revenue');
-    expect(chip(container, 'finance.a.revenue')!.style.borderColor).toBe('rgb(99, 102, 241)');
+    expect(chip(container, 'finance.a.revenue')!.className).toContain('rows-chip--selected');
     fireEvent.click(chip(container, 'finance.a.revenue')!);
     expect(onSelect).toHaveBeenLastCalledWith(null);
   });
@@ -251,7 +252,7 @@ describe('ProjectRowsGraph, selection', () => {
     });
     expect(closedBox(container, 'core@2')).toBeNull();
     expect(openBox(container, 'core@3')).not.toBeNull();
-    expect(chip(container, 'core.a.margin')!.style.borderColor).toBe('rgb(99, 102, 241)');
+    expect(chip(container, 'core.a.margin')!.className).toContain('rows-chip--selected');
   });
 
   it('opens the box of a node selected elsewhere on the page, and never clears that selection on mount', () => {
@@ -260,7 +261,7 @@ describe('ProjectRowsGraph, selection', () => {
       nodes: WORKED_NODES, edges: WORKED_EDGES, initialSelection: 'finance.a.costs', onSelect,
     });
     expect(openBox(container, 'finance@1')).not.toBeNull();
-    expect(chip(container, 'finance.a.costs')!.style.borderColor).toBe('rgb(99, 102, 241)');
+    expect(chip(container, 'finance.a.costs')!.className).toContain('rows-chip--selected');
     expect(onSelect).not.toHaveBeenCalled();
   });
 
@@ -275,6 +276,33 @@ describe('ProjectRowsGraph, selection', () => {
     await waitFor(() => expect(scroll).toHaveBeenCalled());
     expect(scroll.mock.contexts[scroll.mock.contexts.length - 1]).toBe(chip(container, 'finance.analytics.ltv_per_user'));
     expect(resetButton()).not.toBeNull();
+  });
+
+  it('scrolls a match already on screen into view at once, and never again on a later poll', async () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const ext = graphNode('.raw.ad_spend', 'unknown-external');
+    const nodes = [ext, ...WORKED_NODES];
+    const edges = [edge('.raw.ad_spend', 'core.a.users'), ...WORKED_EDGES];
+    const { container, poll } = setup({ nodes, edges });
+
+    // A node in the read from outside row needs no box to open.
+    fireEvent.change(searchBox(container), { target: { value: 'ad_spend' } });
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.contexts[0]).toBe(chip(container, '.raw.ad_spend'));
+
+    poll({ nodes: nodes.map((n) => ({ ...n })), edges: edges.map((e) => ({ ...e })) });
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  it('scrolls to a second match inside a graph of one box', async () => {
+    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const nodes = [graphNode('core.a.first'), graphNode('core.a.second')];
+    const { container } = setup({ nodes, edges: [edge('core.a.first', 'core.a.second')] });
+    fireEvent.change(searchBox(container), { target: { value: 'first' } });
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    fireEvent.change(searchBox(container), { target: { value: 'second' } });
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(scroll.mock.contexts[1]).toBe(chip(container, 'core.a.second'));
   });
 
   it('takes the first match in id order, whatever order the nodes come in', () => {
@@ -307,13 +335,14 @@ describe('ProjectRowsGraph, selection', () => {
 describe('ProjectRowsGraph, focus roles', () => {
   it('marks closed boxes by what they hold for the selected node, and dims the rest', () => {
     const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, initialSelection: 'finance.a.revenue' });
-    expect(closedBox(container, 'core@0')!.className).toContain('rows-box--parent');
-    expect(closedBox(container, 'core@2')!.className).toContain('rows-box--child');
-    expect(arrow(container, 'core@0', 'finance.a.revenue')!.getAttribute('class')).toContain('rows-arrow--parent');
-    expect(arrow(container, 'finance.a.revenue', 'core@2')!.getAttribute('class')).toContain('rows-arrow--child');
+    expect(closedBox(container, 'core@0')!.className).toContain('rows-box--upstream');
+    expect(closedBox(container, 'core@2')!.className).toContain('rows-box--downstream');
+    expect(arrow(container, 'core@0', 'finance.a.revenue')!.getAttribute('class')).toContain('rows-arrow--upstream');
+    expect(arrow(container, 'finance.a.revenue', 'core@2')!.getAttribute('class')).toContain('rows-arrow--downstream');
     expect(arrow(container, 'finance.a.costs', 'core@2')!.getAttribute('class')).toContain('rows-arrow--dim');
     // costs shares the selected node's box but is not related to it.
-    expect(chip(container, 'finance.a.costs')!.style.opacity).toBe('0.2');
+    expect(chip(container, 'finance.a.costs')!.className).toContain('rows-chip--dim');
+    expect(chip(container, 'core.a.margin')).toBeNull();
   });
 
   it('reads "depends on" for a closed box that holds both kinds, and dims an unrelated one', () => {
@@ -325,7 +354,7 @@ describe('ProjectRowsGraph, focus roles', () => {
     ];
     const edges = [edge('a.s.p', '.raw.mid'), edge('.raw.mid', 'a.s.c'), edge('b.s.other', 'd.s.reader')];
     const { container } = setup({ nodes, edges, initialSelection: '.raw.mid' });
-    expect(closedBox(container, 'a@0')!.className).toContain('rows-box--parent');
+    expect(closedBox(container, 'a@0')!.className).toContain('rows-box--upstream');
     expect(closedBox(container, 'b@0')!.className).toContain('rows-box--dim');
     expect(closedBox(container, 'd@1')!.className).toContain('rows-box--dim');
   });
@@ -338,14 +367,15 @@ describe('ProjectRowsGraph, nodes of no schedule', () => {
 
   it('draws an unknown-external node as a grey chip with its external tag, in the read from outside row', () => {
     const { container } = setup({ nodes, edges });
-    const label = container.querySelector('.rows-label[data-row="outside"]');
+    const label = container.querySelector('.rows-label[data-outside]');
     expect(label?.textContent).toBe('read from outside');
     const c = chip(container, EXT)!;
     expect(c.textContent).toContain('raw.external_probe');
     expect(c.querySelector('.graph-node-chip--external')?.textContent).toBe('external');
     expect(c.querySelector('[data-node-type-icon]')).toBeNull();
-    expect(c.style.background).toBe('rgb(226, 232, 240)');
-    expect(c.style.borderTopStyle).toBe('solid');
+    expect(c.style.getPropertyValue('--chip-fill')).toBe('#e2e8f0');
+    expect(c.style.getPropertyValue('--chip-border')).toBe('#94a3b8');
+    expect(c.className).toBe('rows-chip');
     expect(c.getAttribute('title')).toBe('A table continuo reads and does not build. continuo does not know who builds it.');
     expect(arrow(container, EXT, 's@0')).not.toBeNull();
   });
@@ -353,14 +383,21 @@ describe('ProjectRowsGraph, nodes of no schedule', () => {
   it('selects an unknown-external node and marks the box it feeds as "required by"', () => {
     const { container } = setup({ nodes, edges });
     fireEvent.click(chip(container, EXT)!);
-    expect(chip(container, EXT)!.style.borderColor).toBe('rgb(99, 102, 241)');
-    expect(closedBox(container, 's@0')!.className).toContain('rows-box--child');
+    expect(chip(container, EXT)!.className).toContain('rows-chip--selected');
+    expect(closedBox(container, 's@0')!.className).toContain('rows-box--downstream');
     expect(closedBox(container, 't@1')!.className).toContain('rows-box--dim');
+  });
+
+  it('keeps the outside row apart from a project named outside', () => {
+    const { container } = setup({ nodes: [graphNode(EXT, 'unknown-external'), graphNode('outside.a.m')], edges: [edge(EXT, 'outside.a.m')] });
+    expect(Array.from(container.querySelectorAll('.rows-label'), (l) => l.textContent)).toEqual(['read from outside', 'outside']);
+    expect(container.querySelector('.rows-label[data-group="outside"] .rows-label__dot')).not.toBeNull();
+    expect(container.querySelector('.rows-label[data-outside] .rows-label__dot')).toBeNull();
   });
 
   it('has no outside row when the graph has no unknown-external node', () => {
     const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
-    expect(container.querySelector('.rows-label[data-row="outside"]')).toBeNull();
+    expect(container.querySelector('.rows-label[data-outside]')).toBeNull();
   });
 });
 
@@ -420,16 +457,17 @@ describe('ProjectRowsGraph, dormant nodes', () => {
   it('draws a dormant node light grey, solid, with its type icon, a dormant tag and ▶', () => {
     const { container } = setup({ nodes: [dormantNode(), READER], edges: EDGES });
     const c = chip(container, DORMANT_ID)!;
-    expect(c.style.background).toBe('rgb(241, 245, 249)');
-    expect(c.style.borderTopStyle).toBe('solid');
-    expect(c.style.borderTopColor).toBe('rgb(148, 163, 184)');
-    expect(c.style.color).toBe('rgb(71, 85, 105)');
+    expect(c.style.getPropertyValue('--chip-fill')).toBe('#f1f5f9');
+    expect(c.style.getPropertyValue('--chip-border')).toBe('#94a3b8');
+    expect(c.style.getPropertyValue('--chip-text')).toBe('#475569');
     expect(c.querySelector('[data-node-type-icon]')?.getAttribute('data-node-type-icon')).toBe('dbt');
     expect(c.querySelector('.rows-chip__name')?.textContent).toBe('dormant_m');
     expect(c.querySelector('.graph-node-chip--dormant')?.textContent).toBe('dormant');
     expect(runButton(container).textContent).toBe('▶');
-    // A node with a schedule carries no tag and no ▶.
+    // A node with a schedule carries no tag and no ▶, in the default text colour.
     const reader = chip(container, READER_ID)!;
+    expect(reader.style.getPropertyValue('--chip-fill')).toBe('#fff');
+    expect(reader.style.getPropertyValue('--chip-text')).toBe('');
     expect(reader.querySelector('.graph-node-chip')).toBeNull();
     expect(reader.querySelector('button')).toBeNull();
   });

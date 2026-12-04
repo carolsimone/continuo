@@ -368,8 +368,8 @@ a.pill-sm--waiting:hover { background: #e2e8f0; color: #334155; }
   flex-shrink: 0;
 }
 .graph-focus-dot--selected { background: #6366f1; }
-.graph-focus-dot--parent   { background: #a5b4fc; }
-.graph-focus-dot--child    { background: #86efac; }
+.graph-focus-dot--upstream   { background: #a5b4fc; }
+.graph-focus-dot--downstream { background: #86efac; }
 .graph-focus-dot--dim      { background: #e5e7eb; }
 
 /* python-csv mark: the Python logo with a table badge overlaid at its
@@ -412,12 +412,12 @@ a.pill-sm--waiting:hover { background: #e2e8f0; color: #334155; }
 .rows-arrows { position: absolute; top: 0; left: 0; pointer-events: none; }
 .rows-arrow { fill: none; stroke-width: 1.5; }
 .rows-arrow--base { stroke: #cbd5e1; }
-.rows-arrow--parent { stroke: #a5b4fc; stroke-width: 2; }
-.rows-arrow--child { stroke: #86efac; stroke-width: 2; }
+.rows-arrow--upstream { stroke: #a5b4fc; stroke-width: 2; }
+.rows-arrow--downstream { stroke: #86efac; stroke-width: 2; }
 .rows-arrow--dim { stroke: #e5e7eb; stroke-width: 1; opacity: 0.2; }
 .rows-arrowhead--base path { fill: #cbd5e1; }
-.rows-arrowhead--parent path { fill: #a5b4fc; }
-.rows-arrowhead--child path { fill: #86efac; }
+.rows-arrowhead--upstream path { fill: #a5b4fc; }
+.rows-arrowhead--downstream path { fill: #86efac; }
 .rows-arrowhead--dim path { fill: #e5e7eb; }
 
 /* A closed box: its left border in its project's colour (set inline), its
@@ -446,8 +446,8 @@ a.pill-sm--waiting:hover { background: #e2e8f0; color: #334155; }
 .rows-box__more { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rows-box__preview { font-size: 11.5px; color: #475569; }
 .rows-box__more { font-size: 11px; color: #94a3b8; }
-.rows-box--parent { box-shadow: 0 0 0 3px rgba(165, 180, 252, 0.7); }
-.rows-box--child { box-shadow: 0 0 0 3px rgba(134, 239, 172, 0.7); }
+.rows-box--upstream { box-shadow: 0 0 0 3px rgba(165, 180, 252, 0.7); }
+.rows-box--downstream { box-shadow: 0 0 0 3px rgba(134, 239, 172, 0.7); }
 .rows-box--dim { opacity: 0.2; }
 
 /* An open box: a frame in its project's colour around its chips, whose light
@@ -480,7 +480,10 @@ button.rows-open__header { cursor: pointer; }
 .rows-open__close { margin-left: auto; font-size: 11px; font-weight: 500; color: #64748b; }
 
 /* One node: its type icon and table name. nodeLookOf gives its fill, border
-   and text colour, and a focus role overrides them, both set inline. */
+   and text colour, which the view sets per node as --chip-fill, --chip-border
+   and --chip-text; a focus role class overrides them. The border is always
+   solid: a dashed border means a node outside the run on screen, and the
+   latest graph shows no run. */
 .rows-chip {
   position: absolute;
   box-sizing: border-box;
@@ -488,12 +491,18 @@ button.rows-open__header { cursor: pointer; }
   align-items: center;
   gap: 6px;
   padding: 0 8px;
+  background: var(--chip-fill);
+  border: 1.5px solid var(--chip-border);
   border-radius: 8px;
   font-size: 12px;
-  color: #1e293b;
+  color: var(--chip-text, #1e293b);
   cursor: pointer;
   transition: opacity 0.15s, box-shadow 0.15s;
 }
+.rows-chip--selected { background: #eef2ff; border-color: #6366f1; border-width: 2px; box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.25); }
+.rows-chip--upstream { background: #eef2ff; border-color: #a5b4fc; box-shadow: 0 0 0 2px rgba(165, 180, 252, 0.3); }
+.rows-chip--downstream { background: #f0fdf4; border-color: #86efac; box-shadow: 0 0 0 2px rgba(134, 239, 172, 0.3); }
+.rows-chip--dim { background: #fff; border-color: #e5e7eb; border-width: 1px; opacity: 0.2; }
 .rows-chip > svg,
 .rows-chip > .node-type-csv { flex-shrink: 0; }
 .rows-chip__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

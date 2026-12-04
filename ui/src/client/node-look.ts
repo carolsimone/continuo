@@ -2,26 +2,25 @@
 // its fill, border, label, the tag on its top border and its hover title. A
 // node type adds one entry to NODE_TYPE_LOOKS. The latest graph paints no run
 // status, so each look stands in for one.
-import type { CSSProperties } from 'react';
 import type { NodeType } from '../server/generated/vocabulary.gen';
 import { externalNodeName, parseNodeId } from './detail-page-helpers';
 import { dormantTitle } from './node-helpers';
 import type { GraphNode } from './types';
 
-// The tag on a chip's top border, naming a node of no schedule.
-export type NodeChipTag = 'external' | 'dormant';
+// The tag on a node's top border, naming a node of no schedule.
+export type NodeTag = 'external' | 'dormant';
 
 export interface NodeLook {
   fill: string;
   border: string;
   // The text colour, or null for the default.
   text: string | null;
-  // The node type whose family icon the chip shows, or null for none.
+  // The node type whose family icon the node shows, or null for none.
   iconType: string | null;
   label: string;
-  chip: NodeChipTag | null;
+  tag: NodeTag | null;
   title: string;
-  // Whether the chip carries the ▶ that runs the node by hand.
+  // Whether the node carries the ▶ that runs it by hand.
   runByHand: boolean;
 }
 
@@ -30,13 +29,19 @@ interface KindLook {
   border: string;
   icon: boolean;
   label: (node: GraphNode) => string;
-  chip: NodeChipTag | null;
+  tag: NodeTag | null;
   title: (node: GraphNode) => string;
   // Whether a dormant node of this kind takes the dormant look.
   takesDormantLook: boolean;
 }
 
-const tableName = (node: GraphNode) => parseNodeId(node.node_id).table_name || node.node_id;
+// A node's table name: everything after its project and schema, so a
+// versioned dbt model reads `<name>.v<version>`.
+export function tableNameOf(nodeId: string): string {
+  return parseNodeId(nodeId).table_name || nodeId;
+}
+
+const tableName = (node: GraphNode) => tableNameOf(node.node_id);
 
 // A node continuo builds: white, its type icon and its table name.
 const BUILT: KindLook = {
@@ -44,7 +49,7 @@ const BUILT: KindLook = {
   border: '#d1d5db',
   icon: true,
   label: tableName,
-  chip: null,
+  tag: null,
   title: tableName,
   takesDormantLook: true,
 };
@@ -56,7 +61,7 @@ const UNKNOWN_EXTERNAL: KindLook = {
   border: '#94a3b8',
   icon: false,
   label: (node) => externalNodeName(node.node_id),
-  chip: 'external',
+  tag: 'external',
   title: () => 'A table continuo reads and does not build. continuo does not know who builds it.',
   takesDormantLook: false,
 };
@@ -76,52 +81,19 @@ export const NODE_TYPE_LOOKS: Readonly<Record<NodeType, KindLook>> = {
 // kind's icon and label, light grey with muted text.
 const DORMANT = { fill: '#f1f5f9', border: '#94a3b8', text: '#475569' };
 
+// A node of an empty or unknown type looks like a built node with no icon.
 export function nodeLookOf(node: GraphNode): NodeLook {
-  const kind = (NODE_TYPE_LOOKS as Readonly<Record<string, KindLook>>)[node.node_type] ?? BUILT;
+  const known = Object.prototype.hasOwnProperty.call(NODE_TYPE_LOOKS, node.node_type);
+  const kind = known ? NODE_TYPE_LOOKS[node.node_type as NodeType] : BUILT;
   const dormant = kind.takesDormantLook && node.dormant;
   return {
     fill: dormant ? DORMANT.fill : kind.fill,
     border: dormant ? DORMANT.border : kind.border,
     text: dormant ? DORMANT.text : null,
-    iconType: kind.icon ? node.node_type : null,
+    iconType: known && kind.icon ? node.node_type : null,
     label: kind.label(node),
-    chip: dormant ? 'dormant' : kind.chip,
+    tag: dormant ? 'dormant' : kind.tag,
     title: dormant ? dormantTitle(node.last_run_at) : kind.title(node),
     runByHand: dormant,
   };
-}
-
-// The part a node plays for the selected node: the node itself, one it reads
-// directly (parent: "depends on"), one that reads it directly (child:
-// "required by"), or neither (dim). Null while no node is selected.
-export type FocusRole = 'selected' | 'parent' | 'child' | 'dim' | null;
-
-// A chip's colours: its look, which a focus role overrides. The border is
-// always solid: a dashed border means a node outside the run on screen, and
-// the latest graph shows no run.
-export function chipStyle(look: NodeLook, role: FocusRole): CSSProperties {
-  switch (role) {
-    case 'dim':
-      return { background: '#fff', borderColor: '#e5e7eb', borderWidth: '1px', borderStyle: 'solid', opacity: 0.2 };
-    case 'selected':
-      return {
-        background: '#eef2ff', borderColor: '#6366f1', borderWidth: '2px', borderStyle: 'solid',
-        boxShadow: '0 0 0 3px rgba(99, 102, 241, 0.25)',
-      };
-    case 'parent':
-      return {
-        background: '#eef2ff', borderColor: '#a5b4fc', borderWidth: '1.5px', borderStyle: 'solid',
-        boxShadow: '0 0 0 2px rgba(165, 180, 252, 0.3)',
-      };
-    case 'child':
-      return {
-        background: '#f0fdf4', borderColor: '#86efac', borderWidth: '1.5px', borderStyle: 'solid',
-        boxShadow: '0 0 0 2px rgba(134, 239, 172, 0.3)',
-      };
-    default:
-      return {
-        background: look.fill, borderColor: look.border, borderWidth: '1.5px', borderStyle: 'solid',
-        ...(look.text ? { color: look.text } : {}),
-      };
-  }
 }

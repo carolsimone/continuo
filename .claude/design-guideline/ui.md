@@ -540,7 +540,7 @@ Rules:
 - Each row: the service accent dot (`.nodes-group-dot`, colour from the
   page's own `buildServiceColors` map so a service is painted as
   everywhere else on the page, slate `#94a3b8` for a service the page
-  does not show — the sanctioned style exception, see Service accent
+  does not show — the sanctioned style exception, see Project accent
   colors), then the monospace identifier (`.preview-row__id`, ellipsised,
   with the full id in `title`). A muted `.preview-facts` line follows,
   its facts separated by `.preview-facts__sep` (`·`), never punctuation
@@ -952,12 +952,12 @@ Rules:
   tab shows the contract as YAML in `.log-block.contract-yaml`, which drops
   the margin, border and radius and scrolls past 480px.
 
-## Service accents and grouped rows
+## Project accents and grouped rows
 
-The run detail page groups both of its panels by service. Two patterns
-support this; reuse them for any future service-scoped surface.
+The run detail page groups both of its panels by project. Two patterns
+support this; reuse them for any future project-scoped surface.
 
-### Service accent colors
+### Project accent colors
 
 Each project gets a stable accent color from the fixed 8-color palette in
 `ui/src/client/project-helpers.ts` (`buildProjectColors`), assigned
@@ -994,8 +994,8 @@ involved. An empty or unknown `node_type` renders no icon.
 Rules:
 
 - The icon is an **identity cue for the tool that owns the node**, like the
-  service accent is for the service. It never conveys state; status keeps
-  the fill/border, the service accent keeps the left bar.
+  project accent is for the project. It never conveys state: status keeps
+  the fill/border, and the project accent keeps a project box's left bar.
 - It renders wherever a *single* node is shown: a node chip of the latest
   graph (`.rows-chip`, 14px), the graph focus legend title (12px), the node
   detail header (15px). An aggregate surface — a closed project box — never
@@ -1029,7 +1029,7 @@ other.
 {/* A node chip of the latest graph; nodeLookOf gives its colours, label, tag and title */}
 <div className="rows-chip" role="button" tabIndex={0}
      title="No schedule tag: you run it by hand. Last run 2h ago."
-     style={{ background: '#f1f5f9', borderColor: '#94a3b8', color: '#475569' }}>
+     style={{ '--chip-fill': '#f1f5f9', '--chip-border': '#94a3b8', '--chip-text': '#475569' }}>
   <NodeTypeIcon nodeType="dbt-model" />
   <span className="rows-chip__name">orders_backfill</span>
   <span className="graph-node-chip graph-node-chip--dormant">dormant</span>
@@ -1443,8 +1443,8 @@ pattern for any page that draws groups of nodes in the order the work runs.
         <span>6 nodes</span> <span className="rows-open__close">close ▴</span>
       </button>
     </div>
-    <div className="rows-chip" role="button" tabIndex={0} title="fx_transactions_eur"
-         style={{ left, top, width, height, ...chipStyle(look, role) }}>
+    <div className="rows-chip rows-chip--upstream" role="button" tabIndex={0} title="fx_transactions_eur"
+         style={{ left, top, width, height, '--chip-fill': '#fff', '--chip-border': '#d1d5db' }}>
       <NodeTypeIcon nodeType="dbt-model" />
       <span className="rows-chip__name">fx_transactions_eur</span>
     </div>
@@ -1476,9 +1476,13 @@ Rules:
   that box open with no close control.
 - **Chips.** A chip is one node: its type icon and table name, cut with an
   ellipsis. `nodeLookOf` (`node-look.ts`) gives its fill, border, text
-  colour, label, tag and hover title, set inline like an accent, since they
-  are resolved per node; a node type adds one entry there. A chip carries no
-  project accent: its row and box say the project.
+  colour, label, tag and hover title; a node type adds one entry there. The
+  colours are resolved per node, so the view sets them inline like an
+  accent, as the custom properties `--chip-fill`, `--chip-border` and
+  `--chip-text` that `.rows-chip` paints with. A focus role is a class
+  (`.rows-chip--selected`, `--upstream`, `--downstream`, `--dim`) that
+  overrides them. A chip carries no project accent: its row and box say the
+  project.
 - **Arrows.** Curves in one SVG layer under the boxes and chips, from the
   right side of their start to the left side of their end. An arrow ends at
   a chip, or at a closed box as a whole, and two arrows with the same ends
@@ -1486,9 +1490,9 @@ Rules:
   `read from outside` row above a first-column box), the arrow runs down.
 - **Focus roles.** A chip takes the roles every node has. A closed box that
   holds a direct upstream node of the selected node reads "depends on"
-  (`.rows-box--parent`, an indigo ring), one that holds a direct downstream
-  node "required by" (`.rows-box--child`, a green ring), one that holds both
-  "depends on", and every other closed box is dimmed. An arrow into the
+  (`.rows-box--upstream`, an indigo ring), one that holds a direct
+  downstream node "required by" (`.rows-box--downstream`, a green ring), one
+  that holds both "depends on", and every other closed box is dimmed. An arrow into the
   selected node takes the "depends on" colour, one out of it "required by",
   and every other arrow is dimmed. The focus legend counts nodes, not
   boxes.
@@ -1795,7 +1799,7 @@ Rules:
 
 - Tiles sort by service name so a service sits in the same spot on every
   release; the accent dot is the service's colour from `buildServiceColors`
-  (see Service accents), never a status hue.
+  (see Project accents), never a status hue.
 - Exactly one tile carries `--changed` and the `changed` chip: the service
   whose image is new in this run. The section sub-line says so and counts
   the rest as carried over, naming the kind of run the page shows

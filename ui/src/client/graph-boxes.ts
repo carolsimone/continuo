@@ -20,7 +20,9 @@
 //
 // Every edge between two boxes then goes to a box with a higher count, so the
 // boxes have no cycle. The topological order breaks ties by node id and every
-// list is sorted, so the result never depends on the order of the input.
+// list is sorted, so the result never depends on the order of the input. The
+// cost grows with nodes plus edges, times the logarithm of the nodes for the
+// ordered queue of ready nodes.
 import type { GraphEdge } from './types';
 
 export interface Box {
@@ -49,8 +51,9 @@ export interface BoxGraph {
 }
 
 export interface BuildBoxesOptions {
-  // Chooses which of the boxes that qualify for a merge merges first. The
-  // result does not depend on the choice; the default takes the first.
+  // Chooses which of the boxes that qualify for a merge, sorted by id, merges
+  // next. The result does not depend on the choice, which a property test
+  // holds by choosing at random; the default takes the first.
   pickMerge?: (candidates: string[]) => string;
 }
 
@@ -77,16 +80,7 @@ export function buildBoxes<N extends { node_id: string }>(
   for (const node of nodes) groups.set(node.node_id, groupOf(node));
   const ids = [...groups.keys()].sort(compareIds);
 
-  const pairKeys = new Set<string>();
-  const pairs: [string, string][] = [];
-  for (const e of edges) {
-    if (!groups.has(e.from_node_id) || !groups.has(e.to_node_id)) continue;
-    const key = `${e.from_node_id}\n${e.to_node_id}`;
-    if (pairKeys.has(key)) continue;
-    pairKeys.add(key);
-    pairs.push([e.from_node_id, e.to_node_id]);
-  }
-  pairs.sort((a, b) => compareIds(a[0], b[0]) || compareIds(a[1], b[1]));
+  const pairs = edgePairs(edges, groups);
 
   const readsFrom = new Map<string, string[]>(ids.map((id) => [id, []]));
   const readBy = new Map<string, string[]>(ids.map((id) => [id, []]));
@@ -112,7 +106,7 @@ export function buildBoxes<N extends { node_id: string }>(
     const id = order[i];
     const readers = readBy.get(id)!;
     if (groups.get(id) === null || count.get(id) !== 0 || readers.length === 0) continue;
-    count.set(id, Math.min(...readers.map((reader) => count.get(reader)! - switches(id, reader))));
+    count.set(id, readers.reduce((lowest, reader) => Math.min(lowest, count.get(reader)! - switches(id, reader)), Infinity));
   }
 
   const keyOf = new Map<string, BoxKey>();
@@ -150,6 +144,21 @@ export function buildBoxes<N extends { node_id: string }>(
   };
 }
 
+// The edges between nodes the graph holds, each [runs first, reads its
+// output] once, sorted.
+export function edgePairs(edges: readonly GraphEdge[], known: ReadonlyMap<string, unknown>): [string, string][] {
+  const seen = new Set<string>();
+  const pairs: [string, string][] = [];
+  for (const e of edges) {
+    if (!known.has(e.from_node_id) || !known.has(e.to_node_id)) continue;
+    const key = `${e.from_node_id}\n${e.to_node_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    pairs.push([e.from_node_id, e.to_node_id]);
+  }
+  return pairs.sort((a, b) => compareIds(a[0], b[0]) || compareIds(a[1], b[1]));
+}
+
 // Kahn's algorithm, taking the ready node with the smallest id each time.
 function topologicalOrder(
   ids: string[],
@@ -157,11 +166,10 @@ function topologicalOrder(
   readBy: Map<string, string[]>,
 ): string[] {
   const waiting = new Map(ids.map((id) => [id, readsFrom.get(id)!.length]));
-  const ready = ids.filter((id) => waiting.get(id) === 0);
+  const ready = new IdHeap();
+  for (const id of ids) if (waiting.get(id) === 0) ready.push(id);
   const order: string[] = [];
-  while (ready.length > 0) {
-    ready.sort(compareIds);
-    const id = ready.shift()!;
+  for (let id = ready.pop(); id !== undefined; id = ready.pop()) {
     order.push(id);
     for (const reader of readBy.get(id)!) {
       const left = waiting.get(reader)! - 1;
@@ -172,39 +180,101 @@ function topologicalOrder(
   return order;
 }
 
-// Applies the merge rule to the box key of every boxed node, in place.
+// A binary heap of ids that pops the smallest id first.
+class IdHeap {
+  private readonly items: string[] = [];
+
+  push(id: string): void {
+    const items = this.items;
+    items.push(id);
+    for (let i = items.length - 1; i > 0;) {
+      const parent = (i - 1) >> 1;
+      if (compareIds(items[parent], items[i]) <= 0) break;
+      [items[parent], items[i]] = [items[i], items[parent]];
+      i = parent;
+    }
+  }
+
+  pop(): string | undefined {
+    const items = this.items;
+    if (items.length === 0) return undefined;
+    const top = items[0];
+    const last = items.pop()!;
+    if (items.length > 0) {
+      items[0] = last;
+      for (let i = 0; ;) {
+        const left = 2 * i + 1;
+        const right = left + 1;
+        let smallest = i;
+        if (left < items.length && compareIds(items[left], items[smallest]) < 0) smallest = left;
+        if (right < items.length && compareIds(items[right], items[smallest]) < 0) smallest = right;
+        if (smallest === i) break;
+        [items[smallest], items[i]] = [items[i], items[smallest]];
+        i = smallest;
+      }
+    }
+    return top;
+  }
+}
+
+// Applies the merge rule to the box key of every boxed node, in place. Each
+// box knows the ends it feeds (boxes, or nodes in no box) and the boxes that
+// feed it. A merge re-points the boxes that fed the merged box to the box it
+// joined, and only those can start to qualify, so each merge touches only its
+// own neighbours.
 function mergeBoxes(
   keyOf: Map<string, BoxKey>,
   pairs: [string, string][],
   pickMerge: (candidates: string[]) => string,
 ): void {
-  for (;;) {
-    const keys = new Map<string, BoxKey>();
-    const targets = new Map<string, Set<string>>();
-    for (const [from, to] of pairs) {
-      const a = keyOf.get(from);
-      if (!a) continue;
-      const fromBox = boxIdOf(a);
-      const b = keyOf.get(to);
-      const toBox = b ? boxIdOf(b) : to;
-      if (fromBox === toBox) continue;
-      keys.set(fromBox, a);
-      if (b) keys.set(toBox, b);
-      const set = targets.get(fromBox);
-      if (set) set.add(toBox);
-      else targets.set(fromBox, new Set([toBox]));
+  const keys = new Map<string, BoxKey>();
+  for (const key of keyOf.values()) keys.set(boxIdOf(key), key);
+  const feeds = new Map<string, Set<string>>();
+  const fedBy = new Map<string, Set<string>>();
+  const setOf = (map: Map<string, Set<string>>, id: string) => {
+    let set = map.get(id);
+    if (!set) map.set(id, (set = new Set()));
+    return set;
+  };
+  for (const [from, to] of pairs) {
+    const a = keyOf.get(from);
+    if (!a) continue;
+    const b = keyOf.get(to);
+    const fromBox = boxIdOf(a);
+    const toEnd = b ? boxIdOf(b) : to;
+    if (fromBox === toEnd) continue;
+    setOf(feeds, fromBox).add(toEnd);
+    if (b) setOf(fedBy, toEnd).add(fromBox);
+  }
+  const qualifies = (boxId: string): boolean => {
+    const ends = feeds.get(boxId);
+    if (!ends || ends.size !== 1) return false;
+    const target = keys.get([...ends][0]);
+    return target !== undefined && target.group === keys.get(boxId)!.group;
+  };
+
+  const candidates = new Set([...feeds.keys()].filter(qualifies));
+  const mergedInto = new Map<string, string>();
+  while (candidates.size > 0) {
+    const merging = pickMerge([...candidates].sort(compareIds));
+    candidates.delete(merging);
+    const into = [...feeds.get(merging)!][0];
+    for (const source of fedBy.get(merging) ?? []) {
+      const ends = feeds.get(source)!;
+      ends.delete(merging);
+      ends.add(into);
+      setOf(fedBy, into).add(source);
+      if (qualifies(source)) candidates.add(source);
     }
-    const candidates = [...targets.entries()]
-      .filter(([fromBox, set]) => {
-        if (set.size !== 1) return false;
-        const target = keys.get([...set][0]);
-        return target !== undefined && target.group === keys.get(fromBox)!.group;
-      })
-      .map(([fromBox]) => fromBox)
-      .sort(compareIds);
-    if (candidates.length === 0) return;
-    const merging = pickMerge(candidates);
-    const into = keys.get([...targets.get(merging)!][0])!;
-    for (const [id, key] of keyOf) if (boxIdOf(key) === merging) keyOf.set(id, into);
+    fedBy.get(into)?.delete(merging);
+    feeds.delete(merging);
+    fedBy.delete(merging);
+    mergedInto.set(merging, into);
+  }
+
+  for (const [id, key] of keyOf) {
+    let boxId = boxIdOf(key);
+    while (mergedInto.has(boxId)) boxId = mergedInto.get(boxId)!;
+    keyOf.set(id, keys.get(boxId)!);
   }
 }

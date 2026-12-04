@@ -36,7 +36,7 @@ export default function LatestView({
     ? 'Failed to load the graph of the past run.'
     : 'Failed to load the dependency graph.';
 
-  const legendParentIds = selectedNodeId && activeGraph
+  const legendUpstreamIds = selectedNodeId && activeGraph
     ? new Set(activeGraph.edges.filter((e) => e.to_node_id === selectedNodeId).map((e) => e.from_node_id))
     : new Set<string>();
 
@@ -44,7 +44,7 @@ export default function LatestView({
     ? activeGraph.nodes.find((n) => n.node_id === selectedNodeId)?.node_type ?? ''
     : '';
 
-  const legendChildIds = selectedNodeId && activeGraph
+  const legendDownstreamIds = selectedNodeId && activeGraph
     ? new Set(activeGraph.edges.filter((e) => e.from_node_id === selectedNodeId).map((e) => e.to_node_id))
     : new Set<string>();
 
@@ -77,12 +77,12 @@ export default function LatestView({
                     <div className="graph-focus-dot graph-focus-dot--selected" /> Selected
                   </div>
                   <div className="graph-focus-legend-row">
-                    <div className="graph-focus-dot graph-focus-dot--parent" />
-                    Depends on ({legendParentIds.size})
+                    <div className="graph-focus-dot graph-focus-dot--upstream" />
+                    Depends on ({legendUpstreamIds.size})
                   </div>
                   <div className="graph-focus-legend-row">
-                    <div className="graph-focus-dot graph-focus-dot--child" />
-                    Required by ({legendChildIds.size})
+                    <div className="graph-focus-dot graph-focus-dot--downstream" />
+                    Required by ({legendDownstreamIds.size})
                   </div>
                   <div className="graph-focus-legend-row">
                     <div className="graph-focus-dot graph-focus-dot--dim" /> Unrelated

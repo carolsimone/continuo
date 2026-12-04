@@ -35,7 +35,8 @@ describe.each(KEYS)('buildBoxes, grouped by $name', ({ groupOf, id }) => {
     return { nodes, edges, idOf };
   }
 
-  // The worked example of the spec.
+  // core.users → core.orders → finance.revenue → core.margin, and
+  // finance.costs, which only core.margin reads.
   const WORKED: [string, string][] = [
     ['core', 'users'], ['core', 'orders'], ['finance', 'costs'], ['finance', 'revenue'], ['core', 'margin'],
   ];
@@ -91,7 +92,9 @@ describe.each(KEYS)('buildBoxes, grouped by $name', ({ groupOf, id }) => {
     expect(result.boxOf.get(idOf.get('d')!)).toBe('finance@3');
   });
 
-  it("gives the owner's sketch six boxes, with group C three times", () => {
+  // A → B → C, then C → B → C and C → A → C, with each step in a group of
+  // its own: six boxes, group C at the start, the middle and the end.
+  it('gives a graph that leaves group C and comes back to it twice six boxes', () => {
     const { nodes, edges } = graph(
       [['A', 'a0'], ['B', 'b1'], ['C', 'c2'], ['B', 'b3'], ['A', 'a3'], ['C', 'c4']],
       [['a0', 'b1'], ['b1', 'c2'], ['c2', 'b3'], ['b3', 'c4'], ['c2', 'a3'], ['a3', 'c4']],
@@ -144,6 +147,21 @@ describe.each(KEYS)('buildBoxes, grouped by $name', ({ groupOf, id }) => {
     ]);
   });
 
+  it('merges a box that feeds only one box of its group once another merge has joined its two targets', () => {
+    // core.x feeds core.a (at 3, through marketing.m) and core.b (at 5,
+    // through growth.g3 and ops.o4). core.a feeds only core.b, so it merges
+    // first; then core.x feeds only that box and merges too.
+    const { nodes, edges } = graph(
+      [['core', 'c0'], ['finance', 'f1'], ['core', 'x'], ['marketing', 'm'], ['core', 'a'],
+        ['growth', 'g3'], ['ops', 'o4'], ['core', 'b']],
+      [['c0', 'f1'], ['f1', 'x'], ['f1', 'm'], ['m', 'a'], ['x', 'a'], ['x', 'b'], ['a', 'b'],
+        ['m', 'g3'], ['g3', 'o4'], ['o4', 'b']],
+    );
+    expect(summary(buildBoxes(nodes, edges, groupOf))).toEqual([
+      'core@0: c0', 'finance@1: f1', 'marketing@2: m', 'growth@3: g3', 'ops@4: o4', 'core@5: x a b',
+    ]);
+  });
+
   it('leaves a box that feeds two boxes alone', () => {
     const { nodes, edges } = graph([...MERGE, ['finance', 'f3']], [...MERGE_EDGES, ['c2', 'f3']]);
     expect(summary(buildBoxes(nodes, edges, groupOf))).toEqual([
@@ -179,9 +197,9 @@ describe("buildBoxes on dev's daily graph", () => {
     'core@4: dbt_daily_kpis',
   ];
 
-  it('gives the 13 boxes of the spec', () => {
+  it('gives 13 boxes', () => {
     const result = buildBoxes(DAILY_NODES, DAILY_EDGES, byProject);
-    // The spec lists each box's nodes by table name.
+    // Each box's tables, sorted by name.
     const sorted = result.boxes.map((b) => {
       const tables = b.nodeIds.map((n) => n.split('.')[2]).sort();
       return `${b.id}: ${tables.join(' ')}`;
@@ -189,7 +207,7 @@ describe("buildBoxes on dev's daily graph", () => {
     expect(sorted).toEqual(BOXES);
   });
 
-  it('gives the 13 box arrows of the spec', () => {
+  it('gives 13 box arrows', () => {
     const result = buildBoxes(DAILY_NODES, DAILY_EDGES, byProject);
     expect(result.edges.map((e) => `${e.from} → ${e.to}`)).toEqual([
       'core@0 → core@2', 'core@0 → finance@1', 'core@2 → finance@3', 'core@2 → project-py@3',

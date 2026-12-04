@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NODE_TYPE_LOOKS, chipStyle, nodeLookOf } from '../../src/client/node-look';
+import { NODE_TYPE_LOOKS, nodeLookOf } from '../../src/client/node-look';
 import { NODE_TYPES } from '../../src/server/generated/vocabulary.gen';
 import type { GraphNode } from '../../src/client/types';
 
@@ -21,7 +21,7 @@ describe('nodeLookOf', () => {
         text: null,
         iconType: nodeType,
         label: 'orders',
-        chip: null,
+        tag: null,
         title: 'orders',
         runByHand: false,
       });
@@ -35,7 +35,7 @@ describe('nodeLookOf', () => {
       text: null,
       iconType: null,
       label: 'raw.external_probe',
-      chip: 'external',
+      tag: 'external',
       title: 'A table continuo reads and does not build. continuo does not know who builds it.',
       runByHand: false,
     });
@@ -49,7 +49,7 @@ describe('nodeLookOf', () => {
       text: '#475569',
       iconType: 'dbt-model',
       label: 'backfill',
-      chip: 'dormant',
+      tag: 'dormant',
       title: 'No schedule tag: you run it by hand. Last run: never.',
       runByHand: true,
     });
@@ -63,29 +63,18 @@ describe('nodeLookOf', () => {
 
   it('keeps the unknown-external look on an unknown-external node marked dormant', () => {
     const look = nodeLookOf(node('.raw.external_probe', 'unknown-external', { dormant: true }));
-    expect(look.chip).toBe('external');
+    expect(look.tag).toBe('external');
     expect(look.runByHand).toBe(false);
   });
 
-  it('draws a node of an empty or unknown type as a built node with no icon type of its own', () => {
-    expect(nodeLookOf(node('core.analytics.orders', '')).fill).toBe('#fff');
-    expect(nodeLookOf(node('core.analytics.orders', 'something-new')).label).toBe('orders');
-  });
-});
-
-describe('chipStyle', () => {
-  const plain = nodeLookOf(node('core.analytics.orders', 'dbt-model'));
-  const dormant = nodeLookOf(node('core.analytics.backfill', 'dbt-model', { dormant: true }));
-
-  it('paints a node with no focus role in its look, with a solid border', () => {
-    expect(chipStyle(plain, null)).toMatchObject({ background: '#fff', borderColor: '#d1d5db', borderStyle: 'solid' });
-    expect(chipStyle(dormant, null)).toMatchObject({ background: '#f1f5f9', borderColor: '#94a3b8', color: '#475569' });
+  it('draws a node of an empty or unknown type as a built node with no icon', () => {
+    for (const nodeType of ['', 'something-new']) {
+      const look = nodeLookOf(node('core.analytics.orders', nodeType));
+      expect(look).toMatchObject({ fill: '#fff', border: '#d1d5db', label: 'orders', iconType: null, tag: null });
+    }
   });
 
-  it('lets a focus role override the fill and the border', () => {
-    expect(chipStyle(dormant, 'selected')).toMatchObject({ background: '#eef2ff', borderColor: '#6366f1', borderWidth: '2px' });
-    expect(chipStyle(plain, 'parent')).toMatchObject({ background: '#eef2ff', borderColor: '#a5b4fc' });
-    expect(chipStyle(plain, 'child')).toMatchObject({ background: '#f0fdf4', borderColor: '#86efac' });
-    expect(chipStyle(dormant, 'dim')).toMatchObject({ background: '#fff', borderColor: '#e5e7eb', opacity: 0.2 });
+  it("names a versioned dbt model by everything after its project and schema", () => {
+    expect(nodeLookOf(node('core.analytics.orders.v2', 'dbt-model')).label).toBe('orders.v2');
   });
 });
