@@ -40,12 +40,12 @@ UPGRADE NOTES
   Every Job pod now runs under Kubernetes' Restricted settings and holds no
   Kubernetes token. A team's image must name its user by number, a number
   other than 0 (USER 1000:1000): an image whose user is a name (USER dbt) or
-  root (USER 0, or no USER) fails every attempt and release check leg as
-  start image_user. A team's dbt image runs on a read-only root filesystem,
-  with scratch folders for dbt's target and log, so a dbt-commands file whose
-  node commands name --target-path, --log-path or --partial-parse-file-path,
-  or whose compile command names --log-path, stops execution-controller from
-  starting. Job pods run under the ServiceAccount {{ (include "continuo.execution.jobServiceAccount" . | fromJson).name }}
+  root (USER 0, or no USER) fails every attempt as start image_user, and
+  every release check of its project fails without saying why. A team's dbt
+  image runs on a read-only root filesystem, with scratch folders for dbt's
+  target and log, so a dbt-commands file whose node commands name
+  --target-path, --log-path or --partial-parse-file-path, or whose compile
+  command names --log-path, stops execution-controller from starting. Job pods run under the ServiceAccount {{ (include "continuo.execution.jobServiceAccount" . | fromJson).name }}
   instead of the namespace's default one, and it holds no permission. Pull
   secrets or annotations your Job pods took from the default ServiceAccount
   go in execution.jobServiceAccount.

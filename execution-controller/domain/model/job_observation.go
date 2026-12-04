@@ -195,13 +195,13 @@ func (o JobObservation) StartError() (reason pkgmodel.FailureReason, message str
 }
 
 // StartTimeoutMessage says why an attempt that started no container within
-// timeout of its Job's creation ended: its pod started no container, or
-// Kubernetes created no pod for its Job at all, which happens when something
-// refuses the pod before it exists.
+// timeout of its Job's creation ended: its pod started no container, or its
+// Job had no pod at all, which happens when something keeps Kubernetes from
+// creating one.
 func (o JobObservation) StartTimeoutMessage(timeout time.Duration) string {
 	if len(o.Pods) == 0 {
-		return fmt.Sprintf("%s after the Job was created, Kubernetes had created no pod for it: "+
-			"a missing Job ServiceAccount, a ResourceQuota or an admission policy can refuse its pods", timeout)
+		return fmt.Sprintf("%s after the Job was created, the Job had no pod: "+
+			"a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one", timeout)
 	}
 	return fmt.Sprintf("no container of the pod had started %s after the Job was created", timeout)
 }
