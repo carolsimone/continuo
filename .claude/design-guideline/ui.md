@@ -1079,9 +1079,10 @@ Rules:
   was refused). The graph names no run by its id, and its poll can show the
   run an unanswered press made, as a later last run in the title, before the
   press's error appears, so a newer last run never makes the next press a new
-  one. The graph holds each dormant node's request id itself
-  (`RequestIdHolder`), so it survives the `▶` being unmounted with a closed
-  box and drawn again.
+  one. The schedule page holds each dormant node's request id
+  (`RequestIdHolder`, by node id, above the schedule boundary like Start
+  run's), so it survives the `▶` being unmounted with a closed box, or with
+  the graph while a past run loads, and drawn again.
 - A run that did not start says why in one `.info-strip--error`
   (`role="alert"`, since it appears away from the button pressed) between the
   search strip and the graph, naming the node (`Could not run
@@ -1511,7 +1512,8 @@ Rules:
   node opens its box and scrolls the graph's own area (never the page) to
   centre the node right of the label column, and closing the box of the
   selected node unselects it. `Reset layout` shows once a box is open;
-  it closes every box and scrolls back to the start.
+  it closes every box and scrolls back to the start, and focus it held
+  moves to the search box.
 - Nothing on the view is dragged or zoomed, and it has no minimap: it
   scrolls inside its card when it is larger than the card.
 

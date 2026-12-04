@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { settlesRequest, useActionRequestId, type ActionRequestId, type Observation } from './request-id';
 import type { NodeOperation } from '../server/shared/operation';
 
@@ -61,8 +61,8 @@ interface Options {
 export function useSingleNodeRun({ project, schema, table }: NodeRef, { operation, observed, onStarted, requestIds }: Options) {
   const [presses, setPresses] = useState<Readonly<Record<string, Press>>>({});
   const nextToken = useRef(0);
-  const ownRequestIds = useActionRequestId();
-  const ids = requestIds ?? ownRequestIds;
+  const { take: ownTake, renew: ownRenew } = useActionRequestId();
+  const ids = useMemo(() => requestIds ?? { take: ownTake, renew: ownRenew }, [requestIds, ownTake, ownRenew]);
 
   // The node the component shows now, which an answer compares with the node
   // its press was made for. Until a change of node commits, the component still

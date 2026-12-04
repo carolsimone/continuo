@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ProjectRowsGraph from '../../src/client/ProjectRowsGraph';
+import type { RequestIdHolder } from '../../src/client/request-id';
 import type { GraphEdge, GraphNode } from '../../src/client/types';
 import { DAILY_EDGES, DAILY_NODES } from './fixtures/daily-graph';
 import { edge, graphNode } from './fixtures/random-graph';
@@ -56,12 +57,15 @@ interface HarnessProps {
   edges: GraphEdge[];
   initialSelection?: string | null;
   onSelect?: (nodeId: string | null) => void;
+  // The dormant nodes' run request ids, which the schedule page holds.
+  runRequestIds?: Map<string, RequestIdHolder>;
 }
 
 // Holds the selection the way the schedule page does: a click reports the node
 // to the page, and the page hands the selection back to the view.
-function Harness({ nodes, edges, initialSelection = null, onSelect }: HarnessProps) {
+function Harness({ nodes, edges, initialSelection = null, onSelect, runRequestIds }: HarnessProps) {
   const [selected, setSelected] = useState<string | null>(initialSelection);
+  const [ownRunRequestIds] = useState(() => new Map<string, RequestIdHolder>());
   return (
     <ProjectRowsGraph
       graphNodes={nodes}
@@ -72,6 +76,7 @@ function Harness({ nodes, edges, initialSelection = null, onSelect }: HarnessPro
         setSelected(nodeId);
       }}
       projectColors={COLORS}
+      runRequestIds={runRequestIds ?? ownRunRequestIds}
     />
   );
 }
@@ -200,6 +205,15 @@ describe('ProjectRowsGraph, opening and closing', () => {
     expect(document.activeElement).toBe(openBox(container, 'finance@1')!.querySelector('.rows-open__header'));
     await user.keyboard('{Enter}');
     expect(document.activeElement).toBe(closedBox(container, 'finance@1'));
+  });
+
+  it('moves keyboard focus to the search box when Reset layout, which it removes, had it', async () => {
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
+    fireEvent.click(closedBox(container, 'core@0')!);
+    resetButton()!.focus();
+    await userEvent.setup().keyboard('{Enter}');
+    expect(resetButton()).toBeNull();
+    expect(document.activeElement).toBe(searchBox(container));
   });
 
   it('leaves focus in the search box when a search opens a box', () => {
@@ -611,6 +625,22 @@ describe('ProjectRowsGraph, dormant nodes', () => {
     fireEvent.click(closedBox(container, 's@0')!);
     fireEvent.click(runButton(container));
 
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].body.request_id).toBe(posts[0].body.request_id);
+  });
+
+  it("keeps a dormant node's unanswered request id when the graph is drawn again", async () => {
+    const posts = installRun(['timeout', { status: 200, body: { run_id: 'r1', schedule_name: 'single-node-run-1' } }]);
+    // The schedule page holds the ids, so they outlive the graph, which it
+    // unmounts while a past run loads.
+    const runRequestIds = new Map<string, RequestIdHolder>();
+    const first = setup({ nodes: [dormantNode(), READER], edges: EDGES, runRequestIds });
+    fireEvent.click(runButton(first.container));
+    await screen.findByText(/Could not run dormant_m/);
+    first.unmount();
+
+    const again = setup({ nodes: [dormantNode(), READER], edges: EDGES, runRequestIds });
+    fireEvent.click(runButton(again.container));
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1].body.request_id).toBe(posts[0].body.request_id);
   });

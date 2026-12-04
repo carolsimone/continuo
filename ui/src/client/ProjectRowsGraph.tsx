@@ -54,6 +54,10 @@ interface Props {
   selectedNodeId: string | null;
   onNodeSelect: (nodeId: string | null) => void;
   projectColors: Map<string, string>;
+  // Each dormant node's run request id, by node id. The schedule page holds
+  // the map, so the id of an unanswered press survives its ▶ being unmounted,
+  // with a closed box or with the whole view while a past run loads.
+  runRequestIds: Map<string, RequestIdHolder>;
 }
 
 // A schedule's latest graph as project rows: one row per project, the boxes of
@@ -62,7 +66,9 @@ interface Props {
 // place; its nodes are chips with the arrows between them. The view keeps its
 // own set of open boxes, which survives the poll; the selected node is the
 // page's.
-export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeId, onNodeSelect, projectColors }: Props) {
+export default function ProjectRowsGraph({
+  graphNodes, graphEdges, selectedNodeId, onNodeSelect, projectColors, runRequestIds,
+}: Props) {
   const boxGraph = useMemo(() => buildBoxes(graphNodes, graphEdges, groupOfNode), [graphNodes, graphEdges]);
   const nodeById = useMemo(() => new Map(graphNodes.map((n) => [n.node_id, n])), [graphNodes]);
   const sortedIds = useMemo(() => [...nodeById.keys()].sort(compareIds), [nodeById]);
@@ -85,14 +91,12 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
   // The box whose toggle had focus when it opened or closed: its other toggle
   // takes the focus once drawn, so a keyboard user keeps their place.
   const [focusBox, setFocusBox] = useState<string | null>(null);
-  // Each dormant node's run request id, held here so the id of an unanswered
-  // press survives its ▶ being unmounted with its box and drawn again.
-  const runRequestIds = useRef(new Map<string, RequestIdHolder>());
   const requestIdsOf = useCallback((nodeId: string) => {
-    let holder = runRequestIds.current.get(nodeId);
-    if (!holder) runRequestIds.current.set(nodeId, (holder = new RequestIdHolder()));
+    let holder = runRequestIds.get(nodeId);
+    if (!holder) runRequestIds.set(nodeId, (holder = new RequestIdHolder()));
     return holder;
-  }, []);
+  }, [runRequestIds]);
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
   // A box that no longer exists after a poll drops out of the open boxes, and
   // the box of the selected node opens and stays open.
@@ -199,7 +203,10 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
     if (selectedBox === boxId) onNodeSelect(null);
   };
 
-  const resetLayout = () => {
+  const resetLayout = (button: HTMLElement) => {
+    // The button goes once no box is open, so focus it held moves to the
+    // search box.
+    if (button === document.activeElement) searchRef.current?.focus();
     setOpenBoxes(new Set());
     if (selectedBox) onNodeSelect(null);
     scrollRef.current?.scrollTo({ left: 0, top: 0 });
@@ -235,6 +242,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
     <>
       <div className="graph-search-strip">
         <input
+          ref={searchRef}
           className="graph-search-input"
           placeholder="Search nodes…"
           value={searchQuery}
@@ -242,7 +250,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
         />
         {/* Offered once a box is open, the one thing on the view to undo. */}
         {openBoxes.size > 0 && !onlyBox && (
-          <button className="btn btn--secondary" onClick={resetLayout} type="button">
+          <button className="btn btn--secondary" onClick={(e) => resetLayout(e.currentTarget)} type="button">
             Reset layout
           </button>
         )}

@@ -12,9 +12,10 @@ export type RunErrorHandler = (nodeId: string, message: string | null) => void;
 // time, which the graph's poll may bring before the press's error, so the
 // operator has not seen it. A press therefore observes no run, and a repeated
 // press sends the first one's request id until the server has given its final
-// answer. The page holds that id (requestIds), so it survives the button
-// being unmounted with the box that held it and drawn again. The button is a
-// control of its own on the node: its press does not select the node.
+// answer. The schedule page holds that id (requestIds), so it survives the
+// button being unmounted, with its box or with the graph, and drawn again.
+// The button is a control of its own on the node: its press does not select
+// the node.
 export default function DormantRunButton({
   nodeId,
   requestIds,

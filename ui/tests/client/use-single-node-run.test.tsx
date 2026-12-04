@@ -134,3 +134,12 @@ describe('useSingleNodeRun — request id', () => {
     expect(ids[1]).toBe(ids[0]);
   });
 });
+
+describe('useSingleNodeRun — the press handler', () => {
+  it('keeps one postRun across renders of the same node', () => {
+    const view = renderOnTable('a');
+    const first = view.result.current.postRun;
+    view.rerender({ table: 'a' });
+    expect(view.result.current.postRun).toBe(first);
+  });
+});

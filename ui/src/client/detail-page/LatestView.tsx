@@ -4,6 +4,7 @@ import NodeTypeIcon, { isExternalNodeType } from '../NodeTypeIcon';
 import PastRunsPanel from '../PastRunsPanel';
 import ProjectRowsGraph from '../ProjectRowsGraph';
 import { externalNodeName, tableNameOf, type GraphState } from '../detail-page-helpers';
+import type { RequestIdHolder } from '../request-id';
 import type { ScheduleGraph } from '../types';
 
 // The latest layout, a topology-catalog view: the schedule's current
@@ -11,7 +12,7 @@ import type { ScheduleGraph } from '../types';
 // right, with no live run status to summarise.
 export default function LatestView({
   name, activeGraph, graphCardState, graphBadge, graphBadgeClass, selectedNodeId, selectedRunId, lastRunId,
-  projectColors, onNodeSelect, pastRuns,
+  projectColors, onNodeSelect, runRequestIds, pastRuns,
 }: {
   name: string | undefined;
   activeGraph: ScheduleGraph | null;
@@ -23,6 +24,7 @@ export default function LatestView({
   lastRunId: string | null | undefined;
   projectColors: Map<string, string>;
   onNodeSelect: (nodeId: string | null) => void;
+  runRequestIds: Map<string, RequestIdHolder>;
   pastRuns: ComponentProps<typeof PastRunsPanel>;
 }) {
   const navigate = useNavigate();
@@ -64,6 +66,7 @@ export default function LatestView({
                 selectedNodeId={selectedNodeId}
                 onNodeSelect={onNodeSelect}
                 projectColors={projectColors}
+                runRequestIds={runRequestIds}
               />
               {selectedNodeId && !selectedRunId && lastRunId && (
                 <div className="graph-focus-legend">
