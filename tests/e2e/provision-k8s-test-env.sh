@@ -47,6 +47,11 @@ DOCKER_BUILDKIT=1 docker build -t s3-sidecar:latest s3-sidecar/ || { log_error "
 log_info "Building continuo-dbt image..."
 DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt \
   --build-arg BASE_IMAGE=continuo-base:latest . || { log_error "failed to build continuo-dbt"; exit 1; }
+# The image whose user is a name, which the named-user e2e test runs as a python
+# node's image (built on continuo-dbt, so it builds after it).
+log_info "Building the named-user e2e fixture image..."
+DOCKER_BUILDKIT=1 docker build -t continuo-e2e-named-user:latest tests/e2e/fixtures/named-user/ \
+  || { log_error "failed to build continuo-e2e-named-user"; exit 1; }
 log_info "Pulling continuo-python-runtime (postgres) image..."
 docker pull ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0 \
   || { log_error "failed to pull continuo-python-runtime-postgres"; exit 1; }
@@ -60,6 +65,8 @@ kind load docker-image continuo-worker:latest --name continuo || { log_error "fa
 kind load docker-image dbt-base:latest --name continuo || { log_error "failed to load dbt-base into kind"; exit 1; }
 kind load docker-image s3-sidecar:latest --name continuo || { log_error "failed to load s3-sidecar into kind"; exit 1; }
 kind load docker-image continuo-dbt:latest --name continuo || { log_error "failed to load continuo-dbt into kind"; exit 1; }
+kind load docker-image continuo-e2e-named-user:latest --name continuo \
+  || { log_error "failed to load continuo-e2e-named-user into kind"; exit 1; }
 # The validation image is pulled, not built locally, so a plain `kind load
 # docker-image` fails on a containerd-backed image store — see
 # scripts/lib/common.sh:kind_load_pulled_image.
@@ -132,6 +139,15 @@ envsubst < validation-warehouse-secret.yaml | kubectl apply -f - || {
 log_info "Creating Job S3 Secret..."
 kubectl apply -f job-s3-secret.yaml || {
     log_error "Failed to apply Job S3 Secret"
+    exit 1
+}
+
+# Every Job pod runs under this ServiceAccount (JOB_SERVICE_ACCOUNT), which
+# holds no permission and mounts no token; a Job whose ServiceAccount is
+# missing gets no pod.
+log_info "Creating the Job ServiceAccount..."
+kubectl apply -f job-service-account.yaml || {
+    log_error "Failed to apply the Job ServiceAccount"
     exit 1
 }
 

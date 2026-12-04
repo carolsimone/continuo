@@ -555,6 +555,18 @@ execution:
     name: ""
     accessKeyIdKey: ""
     secretAccessKeyKey: ""
+  # The ServiceAccount every Job pod execution-controller creates runs under:
+  # task, validation, seed-build, compile, schema and view-probe Jobs. The chart
+  # creates it with no Role or RoleBinding, so it holds no Kubernetes
+  # permission, and with its token not mounted; no Job pod mounts one either.
+  # `name` reaches execution-controller as JOB_SERVICE_ACCOUNT, which it
+  # requires at boot. `annotations` go on the ServiceAccount, and
+  # `imagePullSecrets`, when set, replaces the top-level imagePullSecrets on
+  # it: the pull secrets Job pods pull team images and continuo's own images
+  # with.
+  jobServiceAccount:
+    name: continuo-job
+    annotations: {}
 
 # The worker: the component that runs continuo's Jobs. The chart installs one
 # beside execution-controller. It opens one connection to execution-controller's

@@ -212,6 +212,12 @@ spec:
             # deploy-execution-controller.sh and provision-k8s-test-env.sh apply.
             - name: JOB_S3_SECRET_NAME
               value: "continuo-job-s3"
+            # The ServiceAccount every Job pod runs under, which holds no
+            # permission and mounts no token: tests/e2e/k8s/job-service-account.yaml,
+            # which scripts/setup.sh, deploy-execution-controller.sh and
+            # provision-k8s-test-env.sh apply.
+            - name: JOB_SERVICE_ACCOUNT
+              value: "continuo-job"
             - name: HTTP_PORT
               value: "8084"
             - name: METRICS_PORT

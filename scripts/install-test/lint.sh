@@ -128,6 +128,56 @@ python3 scripts/install-test/assert-port-env.py "${tmp}/defaults.yaml" .
 echo "--- run-controller and agent-remediation roll with Recreate (defaults)"
 python3 scripts/install-test/assert-recreate.py "${tmp}/defaults.yaml" run-controller agent-remediation
 
+# Every Job pod execution-controller creates runs under the Job ServiceAccount,
+# which holds no Kubernetes permission and mounts no token. Its name reaches
+# execution-controller as JOB_SERVICE_ACCOUNT, and it pulls with the top-level
+# imagePullSecrets unless execution.jobServiceAccount.imagePullSecrets replaces
+# them. Stored values that predate the key (an upgrade with --reuse-values)
+# still name the account the chart creates.
+echo "--- the Job ServiceAccount holds no permission and mounts no token"
+for entry in "${renders[@]}"; do
+  python3 scripts/install-test/assert-job-service-account.py "${tmp}/${entry%%:*}.yaml" continuo-job
+done
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
+  --set execution.jobServiceAccount.name=acme-jobs --set 'imagePullSecrets[0].name=registry-a' \
+  > "${tmp}/job-sa-named.yaml"
+python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-named.yaml" acme-jobs registry-a
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set 'imagePullSecrets[0].name=registry-a' \
+  --set 'execution.jobServiceAccount.imagePullSecrets[0].name=team-registry' > "${tmp}/job-sa-pull.yaml"
+python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-pull.yaml" continuo-job team-registry
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.jobServiceAccount=null \
+  > "${tmp}/job-sa-unset.yaml"
+python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-unset.yaml" continuo-job
+# A name YAML would read as a number stays a string: the chart quotes it.
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set-string execution.jobServiceAccount.name=123 \
+  > "${tmp}/job-sa-numeric.yaml"
+python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-numeric.yaml" 123
+if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.jobServiceAccount.name=Not_A_Name \
+     > /dev/null 2> "${tmp}/job-sa.err"; then
+  echo "FAIL: an execution.jobServiceAccount.name that is not a Kubernetes name must fail the render"; exit 1
+fi
+grep -qF 'jobServiceAccount' "${tmp}/job-sa.err" || { echo "FAIL: unexpected error:"; cat "${tmp}/job-sa.err"; exit 1; }
+# The name is also the account's app.kubernetes.io/name label, whose value has
+# at most 63 characters, so a longer name must fail the render rather than the
+# apply.
+long_name="$(printf 'a%.0s' $(seq 1 64))"
+if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "execution.jobServiceAccount.name=${long_name}" \
+     > /dev/null 2> "${tmp}/job-sa-long.err"; then
+  echo "FAIL: an execution.jobServiceAccount.name longer than 63 characters must fail the render"; exit 1
+fi
+grep -qF 'jobServiceAccount' "${tmp}/job-sa-long.err" || { echo "FAIL: unexpected error:"; cat "${tmp}/job-sa-long.err"; exit 1; }
+# The chart creates the Job ServiceAccount itself, so its name may be neither
+# the namespace's default ServiceAccount nor an enabled component's, whose
+# RoleBinding Job pods would share.
+for taken in default execution-controller; do
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "execution.jobServiceAccount.name=${taken}" \
+       > /dev/null 2> "${tmp}/job-sa-taken.err"; then
+    echo "FAIL: execution.jobServiceAccount.name=${taken} must fail the render"; exit 1
+  fi
+  grep -qF "execution.jobServiceAccount.name=\"${taken}\"" "${tmp}/job-sa-taken.err" \
+    || { echo "FAIL: unexpected error:"; cat "${tmp}/job-sa-taken.err"; exit 1; }
+done
+
 # Recreate leaves run-controller's Service with no endpoint until the new pod is
 # Ready, and every read of a run fails meanwhile, so that pod must turn Ready as
 # soon as it can serve.
@@ -343,10 +393,11 @@ for component in ui topology-controller; do
   deployment_env "$component" "${tmp}/defaults.yaml" | grep -qx 'REDIS_URL=redis://continuo-redis:6379' \
     || { echo "FAIL: ${component}'s REDIS_URL must be redis://continuo-redis:6379"; deployment_env "$component" "${tmp}/defaults.yaml"; exit 1; }
 done
-# Each component's pods pull with the image pull secrets of its own
-# ServiceAccount: none by default, the top-level imagePullSecrets on every
-# ServiceAccount, and a component's serviceAccount.imagePullSecrets in place of
-# them for that component.
+# Each component's pods, and every Job pod, pull with the image pull secrets of
+# their own ServiceAccount: none by default, the top-level imagePullSecrets on
+# every ServiceAccount (the ten components' and the Job ServiceAccount), and a
+# component's serviceAccount.imagePullSecrets in place of them for that
+# component.
 echo "--- imagePullSecrets on every ServiceAccount, replaced per component"
 # pull_secrets RENDER: one `<ServiceAccount> <secret,...>` line per
 # ServiceAccount, `-` for none.
@@ -363,8 +414,8 @@ PY
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set-json 'imagePullSecrets=[{"name":"registry-cred"}]' \
   > "${tmp}/pull-global.yaml"
 pull_global="$(pull_secrets "${tmp}/pull-global.yaml")"
-[ "$(grep -c ' registry-cred$' <<<"$pull_global")" = 11 ] && [ "$(wc -l <<<"$pull_global" | tr -d ' ')" = 11 ] \
-  || { echo "FAIL: imagePullSecrets must reach all eleven ServiceAccounts (the ten components' and the worker's):"; echo "$pull_global"; exit 1; }
+[ "$(grep -c ' registry-cred$' <<<"$pull_global")" = 12 ] && [ "$(wc -l <<<"$pull_global" | tr -d ' ')" = 12 ] \
+  || { echo "FAIL: imagePullSecrets must reach all twelve ServiceAccounts (ten components', the Job ServiceAccount and the worker's):"; echo "$pull_global"; exit 1; }
 # `components` is a list Helm replaces whole, so the override goes into a copy of
 # the company fixture's list, whose first entry is agent-chat.
 python3 - "${tmp}/company-pull.yaml" <<'PY'

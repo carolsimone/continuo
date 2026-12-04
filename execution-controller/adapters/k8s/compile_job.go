@@ -48,9 +48,11 @@ func parseTargetPath(ctx compileleg.ParseContext) string {
 	return dbtTargetDir + "/parse-" + string(ctx)
 }
 
-// parseLogPath is the rehearsal's log path in ctx, where dbt writes its debug
-// log for the check container to read.
-func parseLogPath(ctx compileleg.ParseContext) string { return parseTargetPath(ctx) + "-log" }
+// dbtLogPath is the log path of the compile pod's dbt container named
+// container: a folder of its own in the scratch folder, so dbt writes no log
+// into the image and no two containers share one. The check container reads
+// the rehearsal's.
+func dbtLogPath(container string) string { return dbtTargetDir + "/" + container + "-log" }
 
 // CreateCompileJob builds and creates a mode=compile K8s Job (idempotent by
 // job name), whose pod buildCompilePodSpec lays out from the project's compile
@@ -134,9 +136,14 @@ func (c *K8sClient) CreateCompileJob(ctx context.Context, params ValidationJobPa
 //     DBT_TARGET_PATH=/dbt-target/parse-<ctx>, so dbt exports its parse cache
 //     there; "parse-<ctx>-rehearsal" runs parseArgv again, reading that cache
 //     as a run pod would, with its debug log in
-//     /dbt-target/parse-<ctx>-log/dbt.log; and "parse-<ctx>-check" (the
-//     s3-sidecar image) fails the pod when the cache is missing or the
+//     /dbt-target/parse-<ctx>-rehearsal-log/dbt.log; and "parse-<ctx>-check"
+//     (the s3-sidecar image) fails the pod when the cache is missing or the
 //     rehearsal's log shows that a run pod could not use it.
+//
+// Every dbt container writes its log into a folder of its own in the scratch
+// folder, /dbt-target/<container>-log (DBT_LOG_PATH), so each team-image
+// container writes only into scratch folders and runs on a read-only root
+// filesystem (baseProfile).
 //
 // Under a fix's overlay each team-image container runs its command through
 // continuo-dbt (overlayCommand), in a workdir emptyDir of its own: the
@@ -181,15 +188,9 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 		teamImage: teamImage,
 		whFrom:    whFrom,
 		staged:    p.SourceOverlayURI != "",
-		spec: corev1.PodSpec{
-			RestartPolicy:   corev1.RestartPolicyNever,
-			SecurityContext: jobPodSecurityContext(),
-			Volumes: []corev1.Volume{sharedEmptyDirVolume(), {
-				Name:         dbtTargetVolume,
-				VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-			}},
-		},
+		spec:      jobPodSpec(),
 	}
+	b.spec.Volumes = []corev1.Volume{sharedEmptyDirVolume(), emptyDirVolume(dbtTargetVolume)}
 
 	if b.staged {
 		b.sidecar(corev1.Container{
@@ -256,8 +257,9 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 		Command:         []string{"python", "/compile_uploader.py"},
 		Env:             uploadEnv,
 		VolumeMounts:    []corev1.VolumeMount{readOnly(sharedVolumeMount()), dbtTargetMount(true)},
-		SecurityContext: continuoImageSecurityContext(),
+		SecurityContext: nonrootProfile(),
 	}}
+	withTmps(&b.spec)
 	return b.spec, nil
 }
 
@@ -277,7 +279,7 @@ type compilePodBuilder struct {
 func (b *compilePodBuilder) sidecar(c corev1.Container) {
 	c.Image = s3SidecarImage()
 	c.ImagePullPolicy = validationImagePullPolicy()
-	c.SecurityContext = continuoImageSecurityContext()
+	c.SecurityContext = nonrootProfile()
 	b.spec.InitContainers = append(b.spec.InitContainers, c)
 }
 
@@ -287,7 +289,7 @@ func (b *compilePodBuilder) sidecar(c corev1.Container) {
 func (b *compilePodBuilder) team(c corev1.Container) {
 	c.Image = b.teamImage
 	c.ImagePullPolicy = corev1.PullIfNotPresent
-	c.SecurityContext = baseContainerSecurityContext()
+	c.SecurityContext = baseProfile()
 	b.teamContainers = append(b.teamContainers, c.Name)
 	if b.staged {
 		c.Command = overlayCommand(overlayWorkDir, c.Command)
@@ -301,12 +303,14 @@ func (b *compilePodBuilder) team(c corev1.Container) {
 }
 
 // dbt adds a team-image container named name that runs argv with the
-// warehouse login and env, writing into the scratch folder.
+// warehouse login and env, writing only into the scratch folder: its target
+// path (DBT_TARGET_PATH, which env names) and its log path (DBT_LOG_PATH, a
+// folder of its own, dbtLogPath).
 func (b *compilePodBuilder) dbt(name string, argv []string, env []corev1.EnvVar) {
 	b.team(corev1.Container{
 		Name:         name,
 		Command:      argv,
-		Env:          env,
+		Env:          append(append([]corev1.EnvVar{}, env...), corev1.EnvVar{Name: "DBT_LOG_PATH", Value: dbtLogPath(name)}),
 		EnvFrom:      b.whFrom,
 		VolumeMounts: []corev1.VolumeMount{dbtTargetMount(false)},
 	})
@@ -322,7 +326,6 @@ func (b *compilePodBuilder) parseExport(ctx compileleg.ParseContext, argv []stri
 	target := append(append([]corev1.EnvVar{}, env...), corev1.EnvVar{Name: "DBT_TARGET_PATH", Value: parseTargetPath(ctx)})
 	b.dbt(compileleg.ParseContainer(ctx), argv, target)
 	b.dbt(compileleg.RehearsalContainer(ctx), argv, append(append([]corev1.EnvVar{}, target...),
-		corev1.EnvVar{Name: "DBT_LOG_PATH", Value: parseLogPath(ctx)},
 		corev1.EnvVar{Name: "DBT_LOG_LEVEL_FILE", Value: "debug"},
 		// No rollover: dbt would otherwise move the start of a long log, which
 		// holds the markers the check reads, into dbt.log.1 at 10 MB.
@@ -333,7 +336,7 @@ func (b *compilePodBuilder) parseExport(ctx compileleg.ParseContext, argv []stri
 		Env: []corev1.EnvVar{
 			{Name: "PARSE_CONTEXT", Value: string(ctx)},
 			{Name: "PARSE_CACHE_PATH", Value: parseTargetPath(ctx) + "/" + partialParseFile},
-			{Name: "PARSE_REHEARSAL_LOG", Value: parseLogPath(ctx) + "/" + dbtLogFile},
+			{Name: "PARSE_REHEARSAL_LOG", Value: dbtLogPath(compileleg.RehearsalContainer(ctx)) + "/" + dbtLogFile},
 		},
 		VolumeMounts: []corev1.VolumeMount{dbtTargetMount(true)},
 	})

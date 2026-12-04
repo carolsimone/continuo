@@ -149,30 +149,77 @@ func validate(cfg *fileConfig) error {
 	return nil
 }
 
-// The dbt options a command-line argument of the compile Job's commands may
-// not name, each with why: a command-line option wins over the variable the
-// compile Job sets in its place. scratchFolderReason is why an option that
-// sends what dbt writes outside the Job's scratch folder (DBT_TARGET_PATH),
-// where the containers that store the manifest and the parse cache read it,
-// is refused; rehearsalLogReason is why an option that changes the
-// rehearsal's debug log (DBT_LOG_PATH, DBT_LOG_LEVEL_FILE=debug,
-// DBT_LOG_FILE_MAX_BYTES=0), which the parse check reads, is refused.
+// The dbt options a command-line argument of a dbt command may not name, each
+// with why: a command-line option wins over the variable the Job's pod sets
+// in its place. scratchFolderReason is why an option that sends what dbt
+// writes outside the compile Job's scratch folder (DBT_TARGET_PATH,
+// DBT_LOG_PATH), where the containers that store the manifest and the parse
+// cache read it, is refused; rehearsalLogReason is why an option that changes
+// the rehearsal's debug log (DBT_LOG_PATH, DBT_LOG_LEVEL_FILE=debug,
+// DBT_LOG_FILE_MAX_BYTES=0), which the parse check reads, is refused; and
+// podScratchReason is why a node command (run, seed, snapshot, test, build,
+// full_refresh, seed_full_refresh, seed_build) may not name where dbt writes:
+// its pod runs dbt on a read-only root filesystem, with a scratch folder for
+// its target and one for its log; and parseCacheReason is why a node command
+// may not name where dbt reads its parse cache: the pod puts the release's
+// parse cache in dbt's target folder, which dbt reads only when no
+// --partial-parse-file-path names another file.
 const (
-	scratchFolderReason = "keeps dbt from writing into the compile Job's scratch folder (continuo gives dbt its target path in DBT_TARGET_PATH)"
+	scratchFolderReason = "keeps dbt from writing into the compile Job's scratch folder (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
 	rehearsalLogReason  = "keeps dbt from writing the rehearsal's debug log where the compile Job reads it (continuo sets DBT_LOG_PATH, DBT_LOG_LEVEL_FILE and DBT_LOG_FILE_MAX_BYTES)"
+	podScratchReason    = "sends what dbt writes outside the scratch folders of the Job's pod, whose root filesystem is read-only (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
+	parseCacheReason    = "keeps dbt from reading the parse cache continuo puts in its target folder (DBT_TARGET_PATH)"
 )
 
-// compileRefusedFlags are the options the compile argv may not name, and
+// ReservedTargetDirs are the directories manifest_path may not sit in. A run or
+// seed-build pod mounts its dbt container's target folder, an emptyDir, at the
+// directory of manifest_path, and these are the root filesystem itself and the
+// folders the pod already mounts in that container: its /tmp, dbt's log folder
+// /dbt-logs, continuo-dbt's workdir /work and its program folder /continuo-bin,
+// and the shared folder /shared of a fix's overlay. The k8s adapter's tests
+// pin the set to the mounts of every Job pod it builds. Kubernetes refuses a
+// pod that mounts two volumes at one path.
+var ReservedTargetDirs = map[string]bool{
+	"/": true, "/tmp": true, "/dbt-logs": true, "/work": true, "/continuo-bin": true, "/shared": true,
+}
+
+// reservedMountDirs lists the folders of ReservedTargetDirs other than the
+// root, sorted and joined with ", ", for the message that refuses a
+// manifest_path in one of them.
+func reservedMountDirs() string {
+	dirs := make([]string, 0, len(ReservedTargetDirs))
+	for d := range ReservedTargetDirs {
+		if d != "/" {
+			dirs = append(dirs, d)
+		}
+	}
+	sort.Strings(dirs)
+	return strings.Join(dirs, ", ")
+}
+
+// compileRefusedFlags are the options the compile argv may not name,
 // parseRefusedFlags those of the parse argv, which the compile Job also runs
-// as the rehearsal and whose parse cache it reads.
+// as the rehearsal and whose parse cache it reads, and nodeRefusedFlags those
+// of every node command. The compile argv may name --partial-parse-file-path:
+// dbt reads a parse cache from that path but always writes its parse cache to
+// its target path (DBT_TARGET_PATH, the scratch folder), and the compile reads
+// no cache continuo hydrates.
 var (
-	compileRefusedFlags = map[string]string{"--target-path": scratchFolderReason}
-	parseRefusedFlags   = map[string]string{
+	compileRefusedFlags = map[string]string{
+		"--target-path": scratchFolderReason,
+		"--log-path":    scratchFolderReason,
+	}
+	parseRefusedFlags = map[string]string{
 		"--target-path":             scratchFolderReason,
 		"--partial-parse-file-path": scratchFolderReason,
 		"--log-path":                rehearsalLogReason,
 		"--log-level-file":          rehearsalLogReason,
 		"--log-file-max-bytes":      rehearsalLogReason,
+	}
+	nodeRefusedFlags = map[string]string{
+		"--target-path":             podScratchReason,
+		"--partial-parse-file-path": parseCacheReason,
+		"--log-path":                podScratchReason,
 	}
 )
 
@@ -213,10 +260,16 @@ func validateOpSet(path string, ops *opSet) error {
 			map[string]bool{"node": true}, []string{"node"}); err != nil {
 			return err
 		}
+		if err := refuseFlags(path+"."+op.name, op.argv, nodeRefusedFlags); err != nil {
+			return err
+		}
 	}
 	if ops.SeedBuild != nil {
 		if err := validateTemplate(path+".seed_build", ops.SeedBuild,
 			map[string]bool{"node": true, "target_schema": true}, []string{"node"}); err != nil {
+			return err
+		}
+		if err := refuseFlags(path+".seed_build", ops.SeedBuild, nodeRefusedFlags); err != nil {
 			return err
 		}
 	}
@@ -245,6 +298,11 @@ func validateOpSet(path string, ops *opSet) error {
 			return fmt.Errorf("%s.compile.manifest_path: placeholders are not allowed", path)
 		case !strings.HasPrefix(mp, "/"):
 			return fmt.Errorf("%s.compile.manifest_path: must be an absolute path, got %q", path, mp)
+		case ReservedTargetDirs[stdpath.Dir(mp)]:
+			return fmt.Errorf("%s.compile.manifest_path: its directory %q is the root or a folder the pod of a run or seed "+
+				"build already mounts (%s), where it cannot mount dbt's target "+
+				"folder; keep the manifest in a target directory of its own, such as /project/target/manifest.json",
+				path, stdpath.Dir(mp), reservedMountDirs())
 		}
 		if pp := ops.Compile.PartialParsePath; pp != "" {
 			switch {

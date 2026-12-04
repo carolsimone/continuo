@@ -51,6 +51,15 @@ bash "${SCRIPT_DIR}/../../scripts/worker-pki.sh" apply "${SCRIPT_DIR}/../../comp
     exit 1
 }
 
+# Every Job pod runs under this ServiceAccount (JOB_SERVICE_ACCOUNT), which
+# holds no permission and mounts no token; a Job whose ServiceAccount is
+# missing gets no pod.
+log_info "Applying the Job ServiceAccount..."
+kubectl apply -f job-service-account.yaml || {
+    log_error "Failed to apply the Job ServiceAccount"
+    exit 1
+}
+
 # Apply execution-controller
 log_info "Deploying execution-controller..."
 envsubst < execution-controller-deployment.yaml | kubectl apply -f - || {

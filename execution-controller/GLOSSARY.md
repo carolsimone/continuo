@@ -15,6 +15,18 @@ _Avoid_: image requirements, image spec
 The Kubernetes Job that runs one attempt, or one leg of a release check, from the project's image. Outside execution-controller, say the attempt.
 _Avoid_: deployment, workload, container
 
+**Job ServiceAccount**:
+The Kubernetes ServiceAccount every Job's pod runs under. It holds no permission, and no Job's pod mounts its token.
+_Avoid_: job identity, runner account
+
+**Security profile**:
+The settings a Job's container runs with beside Kubernetes' Restricted ones: `nonroot` for continuo's own images (user 65532, a read-only root filesystem), `base` for a team's image (the user the image names, a number other than 0, and a read-only root filesystem when every place it writes has a scratch folder).
+_Avoid_: security level, hardening mode
+
+**Scratch folder**:
+An empty folder of a Job's pod, gone when the pod ends, where a container writes while its root filesystem stays read-only. A dbt container gets one for its target and one for its log, and every container with a read-only root filesystem one at `/tmp`.
+_Avoid_: temp folder, tmp volume
+
 **Start timeout**:
 How long an attempt's Job may take to start its container before the attempt fails.
 _Avoid_: boot timeout, pending timeout

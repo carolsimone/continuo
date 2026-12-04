@@ -83,7 +83,9 @@ func TestBuildPodSpec_TheOverrideNamesTheSeedCommandsProjectDir(t *testing.T) {
 		"--project-dir=dbt", "--", "dbt", "seed", "--project-dir=dbt", "--select", "seed_fx_rates_eur"}, spec.Containers[0].Command)
 }
 
-// A seed's load that overrides nothing runs the team's command as it is.
+// A seed's load that overrides nothing runs the team's command as it is, with
+// dbt's target in the project's own target folder, the scratch folder that
+// holds the parse cache, rather than in a copy of the project.
 func TestBuildPodSpec_ALoadThatOverridesNothingRunsTheCommandAsItIs(t *testing.T) {
 	setDependentsCheckEnv(t)
 	p := overridingSeedParams()
@@ -91,8 +93,7 @@ func TestBuildPodSpec_ALoadThatOverridesNothingRunsTheCommandAsItIs(t *testing.T
 	spec, err := buildPodSpec(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, spec.Containers[0].Command)
-	_, ok := teamEnv(spec.Containers[0])["DBT_TARGET_PATH"]
-	assert.False(t, ok)
+	assert.Equal(t, "/project/target", teamEnv(spec.Containers[0])["DBT_TARGET_PATH"])
 }
 
 // The override a seed's dispatch carries reaches the Job the Deployer creates.

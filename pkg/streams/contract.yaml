@@ -764,6 +764,10 @@ vocabularies:
         const: CreateContainer
         class: start
         description: the container runtime could not create a container (CreateContainerError).
+      - value: image_user
+        const: ImageUser
+        class: start
+        description: "an image of the pod names its user by name, or runs as root (user 0, or no user), so Kubernetes cannot run it as a user other than root (CreateContainerConfigError under runAsNonRoot); the image must name a user by number other than 0."
       - value: start_timeout
         const: StartTimeout
         class: timeout

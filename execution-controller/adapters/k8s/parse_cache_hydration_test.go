@@ -64,6 +64,8 @@ func TestBuildPodSpec_HydratesProdParseCache(t *testing.T) {
 		{Name: "SCHEMA", Value: params.SchemaName},
 		{Name: "TABLE_NAME", Value: params.TableName},
 		{Name: "JOB_NAME", Value: params.JobName},
+		{Name: "DBT_TARGET_PATH", Value: "/project/target"},
+		{Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
 	}
 
 	spec, err := buildPodSpec(params, command, "/project/target/partial_parse.msgpack")
@@ -89,19 +91,9 @@ func TestBuildPodSpec_HydratesProdParseCache(t *testing.T) {
 		assert.False(t, present, "team container must not receive S3 credential %s", e.Name)
 	}
 
-	require.Len(t, spec.Volumes, 1)
-	vol := spec.Volumes[0]
-	assert.Equal(t, "parse-cache", vol.Name)
-	require.NotNil(t, vol.EmptyDir)
+	assertDbtScratch(t, spec)
 
-	require.Len(t, init.VolumeMounts, 1)
-	assert.Equal(t, "parse-cache", init.VolumeMounts[0].Name)
-	assert.Equal(t, "/parse-cache", init.VolumeMounts[0].MountPath)
-
-	require.Len(t, spec.Containers, 1)
-	require.Len(t, spec.Containers[0].VolumeMounts, 1)
-	assert.Equal(t, "parse-cache", spec.Containers[0].VolumeMounts[0].Name)
-	assert.Equal(t, "/project/target", spec.Containers[0].VolumeMounts[0].MountPath)
+	assert.Equal(t, []string{"parse-cache /parse-cache"}, mountsOf(init))
 
 	// The team container's command and env are those of a pod without the
 	// parse cache.
@@ -111,9 +103,23 @@ func TestBuildPodSpec_HydratesProdParseCache(t *testing.T) {
 		"dbt container attaches the warehouse Secret via envFrom")
 }
 
+// assertDbtScratch fails unless spec's dbt container has its scratch folders,
+// and only those besides its /tmp: the parse-cache emptyDir at the project's
+// target directory, where dbt writes its target and reads the parse cache,
+// and the dbt-logs emptyDir at /dbt-logs.
+func assertDbtScratch(t *testing.T, spec corev1.PodSpec) {
+	t.Helper()
+	assert.Equal(t, []string{"parse-cache", "dbt-logs"}, volumeNames(spec))
+	for _, v := range spec.Volumes {
+		assert.NotNil(t, v.EmptyDir, v.Name)
+	}
+	require.Len(t, spec.Containers, 1)
+	assert.Equal(t, []string{"parse-cache /project/target", "dbt-logs /dbt-logs"}, mountsOf(spec.Containers[0]))
+}
+
 // TestBuildPodSpec_NoHydrationWithoutBucket pins that with S3_BUCKET unset
-// (or empty) the spec is byte-identical to the pre-feature spec: no
-// initContainers, no volumes, no extra mounts.
+// (or empty) the pod has no init container: its dbt container keeps its
+// scratch folders, and its target folder starts empty.
 func TestBuildPodSpec_NoHydrationWithoutBucket(t *testing.T) {
 	t.Setenv("S3_BUCKET", "")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
@@ -128,9 +134,7 @@ func TestBuildPodSpec_NoHydrationWithoutBucket(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Empty(t, spec.InitContainers)
-	assert.Empty(t, spec.Volumes)
-	require.Len(t, spec.Containers, 1)
-	assert.Empty(t, spec.Containers[0].VolumeMounts)
+	assertDbtScratch(t, spec)
 }
 
 // TestBuildSeedBuildPodSpec_HydratesCandidateParseCache mirrors the prod test
@@ -161,6 +165,8 @@ func TestBuildSeedBuildPodSpec_HydratesCandidateParseCache(t *testing.T) {
 		{Name: "TABLE_NAME", Value: p.TableName},
 		{Name: "JOB_NAME", Value: p.JobName},
 		{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema},
+		{Name: "DBT_TARGET_PATH", Value: "/project/target"},
+		{Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
 	}
 
 	spec, err := buildSeedBuildPodSpec(p, command, "/project/target/partial_parse.msgpack")
@@ -186,14 +192,7 @@ func TestBuildSeedBuildPodSpec_HydratesCandidateParseCache(t *testing.T) {
 			"team container must not receive S3/AWS env var %s", name)
 	}
 
-	require.Len(t, spec.Volumes, 1)
-	assert.Equal(t, "parse-cache", spec.Volumes[0].Name)
-	require.NotNil(t, spec.Volumes[0].EmptyDir)
-
-	require.Len(t, spec.Containers, 1)
-	require.Len(t, spec.Containers[0].VolumeMounts, 1)
-	assert.Equal(t, "parse-cache", spec.Containers[0].VolumeMounts[0].Name)
-	assert.Equal(t, "/project/target", spec.Containers[0].VolumeMounts[0].MountPath)
+	assertDbtScratch(t, spec)
 
 	// The team container's command and env are those of a pod without the
 	// parse cache.
@@ -212,9 +211,7 @@ func TestBuildSeedBuildPodSpec_NoHydrationWithoutBucket(t *testing.T) {
 	spec, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	assert.Empty(t, spec.InitContainers)
-	assert.Empty(t, spec.Volumes)
-	require.Len(t, spec.Containers, 1)
-	assert.Empty(t, spec.Containers[0].VolumeMounts)
+	assertDbtScratch(t, spec)
 }
 
 // TestWarehouseSecretEnvFromDriftGuard pins the parity invariant: the compile

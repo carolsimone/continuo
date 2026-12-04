@@ -150,6 +150,12 @@ func Load(v *pkgconfig.Validator) Config {
 	// os.Getenv; no default image can be assumed, so a missing one fails at
 	// boot rather than creating Jobs whose pods cannot start.
 	_ = v.Require("CONTINUO_DBT_IMAGE")
+	// Every Job pod runs under the ServiceAccount JOB_SERVICE_ACCOUNT names
+	// (the chart, compose and the e2e manifests create it with no permissions,
+	// and no Job pod mounts its token). The k8s adapter reads it through
+	// os.Getenv; a pod that names none would run as the namespace's default
+	// account, so a missing name fails at boot.
+	_ = v.Require("JOB_SERVICE_ACCOUNT")
 
 	requireJobS3SecretWithStaticKeys(v)
 

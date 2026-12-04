@@ -70,7 +70,8 @@ func setRequiredEnv(t *testing.T) {
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
 		"K8S_NAMESPACE": "ns", "VALIDATION_WAREHOUSE_SECRET": "sec",
-		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"CONTINUO_DBT_IMAGE":  "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"JOB_SERVICE_ACCOUNT": "continuo-job",
 	} {
 		t.Setenv(k, v)
 	}
@@ -89,6 +90,23 @@ func TestLoad_RequiresTheContinuoDbtImage(t *testing.T) {
 	v = &pkgconfig.Validator{}
 	Load(v)
 	assert.Equal(t, []string{"CONTINUO_DBT_IMAGE"}, v.Missing())
+}
+
+// Every Job pod runs under the Job ServiceAccount JOB_SERVICE_ACCOUNT names,
+// the one with no permissions whose token no pod mounts. Kubernetes gives a
+// pod that names no ServiceAccount the namespace's default one, so
+// execution-controller refuses to start without the name rather than create
+// pods under an account it cannot vouch for.
+func TestLoad_RequiresTheJobServiceAccount(t *testing.T) {
+	setRequiredEnv(t)
+	v := &pkgconfig.Validator{}
+	Load(v)
+	require.Empty(t, v.Missing())
+
+	t.Setenv("JOB_SERVICE_ACCOUNT", "")
+	v = &pkgconfig.Validator{}
+	Load(v)
+	assert.Equal(t, []string{"JOB_SERVICE_ACCOUNT"}, v.Missing())
 }
 
 func TestLoad_MaxConcurrentJobs(t *testing.T) {
@@ -126,7 +144,8 @@ func TestLoad_UnionOfDispatchAndObserveSettings(t *testing.T) {
 		"POSTGRES_HOST": "h", "POSTGRES_DB": "d", "POSTGRES_USER": "u", "POSTGRES_PASSWORD": "pw",
 		"S3_ENDPOINT_URL": "http://minio:9000", "S3_BUCKET": "b", "AWS_DEFAULT_REGION": "us-east-1",
 		"K8S_NAMESPACE": "ns", "VALIDATION_WAREHOUSE_SECRET": "sec", "DB_SSLMODE": "require",
-		"CONTINUO_DBT_IMAGE": "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"CONTINUO_DBT_IMAGE":  "ghcr.io/carolsimone/continuo-dbt:v1.2.3",
+		"JOB_SERVICE_ACCOUNT": "continuo-job",
 	} {
 		t.Setenv(k, v)
 	}

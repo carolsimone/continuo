@@ -34,7 +34,7 @@ func withContinuoDbt(spec *corev1.PodSpec, containers ...string) {
 		ImagePullPolicy: validationImagePullPolicy(),
 		Command:         []string{continuoDbtInImage, "install", continuoDbtPath},
 		VolumeMounts:    []corev1.VolumeMount{{Name: continuoDbtVolume, MountPath: continuoDbtDir}},
-		SecurityContext: continuoImageSecurityContext(),
+		SecurityContext: nonrootProfile(),
 	}
 	spec.InitContainers = append([]corev1.Container{setup}, spec.InitContainers...)
 	spec.Volumes = append(spec.Volumes, corev1.Volume{
