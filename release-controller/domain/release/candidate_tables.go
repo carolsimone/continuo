@@ -5,6 +5,20 @@ import (
 	"strings"
 )
 
+// NodesByID indexes a topology's nodes by unique_id (Topology.ByID), so a
+// caller that looks up many nodes builds the index once.
+type NodesByID map[string]Node
+
+// ByID returns the topology's nodes indexed by unique_id; of two nodes sharing a
+// unique_id the later one is kept.
+func (t Topology) ByID() NodesByID {
+	byID := make(NodesByID, len(t))
+	for _, n := range t {
+		byID[n.UniqueID] = n
+	}
+	return byID
+}
+
 // CandidateTables is the table list the validation pod of node id is given: the
 // tables of the node's upstreams that the release check builds in the candidate
 // schema, each as a [schema, relation] pair split from the upstream's
@@ -21,12 +35,9 @@ import (
 //     production;
 //   - an upstream the topology does not hold.
 //
-// A node the topology does not hold gets an empty list.
-func CandidateTables(topo Topology, id string) [][2]string {
-	byID := make(map[string]Node, len(topo))
-	for _, n := range topo {
-		byID[n.UniqueID] = n
-	}
+// A node the index does not hold gets an empty list. The work grows with the
+// node's upstreams, not with the topology.
+func (byID NodesByID) CandidateTables(id string) [][2]string {
 	tables := [][2]string{}
 	node, ok := byID[id]
 	if !ok {

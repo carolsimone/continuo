@@ -82,3 +82,22 @@ def test_a_missing_or_malformed_setting_fails_the_job(tmp_path, monkeypatch, uri
         candidate_fetcher.main()
 
     assert exc.value.code == candidate_fetcher.EXIT_CONFIG
+
+
+def test_a_destination_that_cannot_be_written_fails_naming_it(tmp_path, monkeypatch):
+    blocker = tmp_path / "candidate"
+    blocker.write_text("a file where the folder should be")
+    dest = blocker / "compiled.sql"
+    term = tmp_path / "term"
+    monkeypatch.setenv("CANDIDATE_OBJECT_URI", URI)
+    monkeypatch.setenv("CANDIDATE_DEST", str(dest))
+    monkeypatch.setattr(candidate_fetcher, "TERMINATION_LOG", str(term))
+    _client(monkeypatch, lambda **_: {"Body": io.BytesIO(b"select 1")})
+
+    with pytest.raises(SystemExit) as exc:
+        candidate_fetcher.main()
+
+    assert exc.value.code == candidate_fetcher.EXIT_STAGE
+    message = term.read_text()
+    assert message.startswith("candidate_stage_failed: ")
+    assert str(dest) in message

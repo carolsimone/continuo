@@ -17,6 +17,8 @@ the attempt's failure carries:
   manifest ran before its compile Job stored each node's compiled SQL, so the
   message says to release the project again.
 - EXIT_FETCH (4): the object could not be read, `candidate_fetch_failed: ...`.
+- EXIT_STAGE (5): the object could not be written to CANDIDATE_DEST,
+  `candidate_stage_failed: ...`.
 """
 import logging
 import os
@@ -35,6 +37,7 @@ TERMINATION_LOG = os.environ.get("TERMINATION_LOG_PATH", "/dev/termination-log")
 EXIT_CONFIG = 2
 EXIT_MISSING = 3
 EXIT_FETCH = 4
+EXIT_STAGE = 5
 
 _MISSING_CODES = {"NoSuchKey", "404", "NotFound"}
 
@@ -69,9 +72,12 @@ def main() -> None:
         _fail(EXIT_FETCH, f"candidate_fetch_failed: cannot read {uri}: {exc}")
     except Exception as exc:  # noqa: BLE001 - every other read failure fails the Job the same way
         _fail(EXIT_FETCH, f"candidate_fetch_failed: cannot read {uri}: {exc}")
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    with open(dest, "wb") as f:
-        f.write(body)
+    try:
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "wb") as f:
+            f.write(body)
+    except OSError as exc:
+        _fail(EXIT_STAGE, f"candidate_stage_failed: cannot write {uri} to {dest}: {exc}")
     log.info("staged %s (%d bytes) at %s", uri, len(body), dest)
 
 

@@ -50,7 +50,7 @@ func TestCandidateTables_GivesEachCaseTheTableListThatRewritesItsSQLByteForByte(
 		if want == nil {
 			want = [][2]string{}
 		}
-		assert.Equal(t, want, release.CandidateTables(topo, c.UniqueID), "%s: %s", c.Release, c.UniqueID)
+		assert.Equal(t, want, topo.ByID().CandidateTables(c.UniqueID), "%s: %s", c.Release, c.UniqueID)
 	}
 }
 
@@ -64,7 +64,7 @@ func TestCandidateTables_NeverListsTheNodesOwnTable(t *testing.T) {
 		{UniqueID: "analytics.stg_orders", NodeType: "dbt-model", ResolvedRelationID: "analytics.stg_orders"},
 	}
 
-	assert.Equal(t, [][2]string{{"analytics", "stg_orders"}}, release.CandidateTables(topo, "analytics.orders"))
+	assert.Equal(t, [][2]string{{"analytics", "stg_orders"}}, topo.ByID().CandidateTables("analytics.orders"))
 }
 
 func TestCandidateTables_LeavesOutAnUnknownExternalTable(t *testing.T) {
@@ -75,7 +75,7 @@ func TestCandidateTables_LeavesOutAnUnknownExternalTable(t *testing.T) {
 		{UniqueID: "analytics.stg_orders", NodeType: "dbt-model", ResolvedRelationID: "analytics.stg_orders"},
 	}
 
-	assert.Equal(t, [][2]string{{"analytics", "stg_orders"}}, release.CandidateTables(topo, "analytics.orders"))
+	assert.Equal(t, [][2]string{{"analytics", "stg_orders"}}, topo.ByID().CandidateTables("analytics.orders"))
 }
 
 func TestCandidateTables_NamesTheTableAnAliasWrites(t *testing.T) {
@@ -86,9 +86,9 @@ func TestCandidateTables_NamesTheTableAnAliasWrites(t *testing.T) {
 			RelationName: "Customers_Tbl", ResolvedRelationID: "analytics.customers_tbl"},
 	}
 
-	assert.Equal(t, [][2]string{{"analytics", "customers_tbl"}}, release.CandidateTables(topo, "analytics.orders"))
+	assert.Equal(t, [][2]string{{"analytics", "customers_tbl"}}, topo.ByID().CandidateTables("analytics.orders"))
 }
 
 func TestCandidateTables_OfANodeTheTopologyDoesNotHoldIsEmpty(t *testing.T) {
-	assert.Equal(t, [][2]string{}, release.CandidateTables(release.Topology{}, "analytics.missing"))
+	assert.Equal(t, [][2]string{}, release.Topology{}.ByID().CandidateTables("analytics.missing"))
 }
