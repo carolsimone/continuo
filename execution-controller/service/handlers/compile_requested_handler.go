@@ -56,7 +56,7 @@ func (h *CompileRequestedHandler) Handle(
 	// compile.requested without candidate_schema disables the leg entirely.
 	if evt.CandidateSchema != "" {
 		cmd.CandidateSchema = evt.CandidateSchema
-		cmd.ParseProdS3URI = artifacts.ParseCacheProdURI(evt.Bucket, evt.Project, evt.ImageTag)
+		cmd.ParseProdS3URI = artifacts.ParseCacheProdURI(evt.Bucket, evt.Project, evt.ImageTag, evt.ImageDigest)
 		cmd.ParseCandidateS3URI = artifacts.ParseCacheCandidateURI(evt.Bucket, evt.Project, evt.ReleaseID)
 	}
 	var procID *uuid.UUID

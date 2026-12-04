@@ -652,7 +652,7 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
 		spec.InitContainers = append(spec.InitContainers,
-			parseCacheInitContainer(artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag)))
+			parseCacheInitContainer(artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag, params.ImageDigest)))
 	}
 
 	if params.OverridesFullRefreshSetting || params.SeedLoadMacro {

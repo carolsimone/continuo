@@ -8,12 +8,20 @@
 // service layer rather than domain.
 package artifacts
 
+import "strings"
+
 // ParseCacheProdURI is the canonical S3 URI of the prod-context partial-parse
-// artifact. Keyed by (project, image_tag), NOT release: production run Jobs
-// carry only ProjectName+ImageTag, and cache validity is a property of the
-// image + env, not of the release that first shipped the tag.
-func ParseCacheProdURI(bucket, project, imageTag string) string {
-	return "s3://" + bucket + "/" + project + "/parse-cache/" + imageTag + "/partial_parse.msgpack"
+// artifact. Keyed by (project, image), NOT release: cache validity is a
+// property of the image + env, not of the release that first shipped it. The
+// image is named by its digest when the release named one, written with "-"
+// for ":" (sha256-<hex>) so the key holds no colon, and by its tag otherwise,
+// so two images that share a tag never share a cache.
+func ParseCacheProdURI(bucket, project, imageTag, imageDigest string) string {
+	image := imageTag
+	if imageDigest != "" {
+		image = strings.ReplaceAll(imageDigest, ":", "-")
+	}
+	return "s3://" + bucket + "/" + project + "/parse-cache/" + image + "/partial_parse.msgpack"
 }
 
 // ParseCacheCandidateURI is the canonical S3 URI of the candidate-context

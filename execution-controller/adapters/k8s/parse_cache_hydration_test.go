@@ -77,7 +77,7 @@ func TestBuildPodSpec_HydratesProdParseCache(t *testing.T) {
 	assert.Equal(t, s3SidecarImage(), init.Image)
 	assert.Equal(t, []string{"python", "/parse_cache_fetcher.py"}, init.Command)
 
-	wantURI := artifacts.ParseCacheProdURI("continuo", "service-1", "abc123")
+	wantURI := artifacts.ParseCacheProdURI("continuo", "service-1", "abc123", "")
 	gotInitEnv := envVarsByName(init.Env)
 	assert.Equal(t, wantURI, gotInitEnv["PARSE_CACHE_S3_URI"])
 	assert.Equal(t, "/parse-cache/partial_parse.msgpack", gotInitEnv["PARSE_CACHE_DEST"])
@@ -120,6 +120,22 @@ func assertDbtScratch(t *testing.T, spec corev1.PodSpec) {
 // TestBuildPodSpec_NoHydrationWithoutBucket pins that with S3_BUCKET unset
 // (or empty) the pod has no init container: its dbt container keeps its
 // scratch folders, and its target folder starts empty.
+// A run of an image named by digest hydrates the parse cache the compile leg
+// stored for that digest, never another image's cache under the same tag.
+func TestBuildPodSpec_HydratesTheParseCacheOfTheImagesDigest(t *testing.T) {
+	t.Setenv("S3_BUCKET", "continuo")
+	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
+	params := JobParams{ProjectName: "service-1", ImageTag: "abc123", ImageDigest: "sha256:6553655365536553655365536553655365536553655365536553655365536553",
+		NodeType: pkg_model.NodeTypeDbtModel, TableName: "orders"}
+
+	spec, err := buildPodSpec(params, params.NodeType.Command(params.TableName), "/project/target/partial_parse.msgpack")
+	require.NoError(t, err)
+
+	require.Len(t, spec.InitContainers, 1)
+	assert.Equal(t, "s3://continuo/service-1/parse-cache/sha256-6553655365536553655365536553655365536553655365536553655365536553/partial_parse.msgpack",
+		envVarsByName(spec.InitContainers[0].Env)["PARSE_CACHE_S3_URI"])
+}
+
 func TestBuildPodSpec_NoHydrationWithoutBucket(t *testing.T) {
 	t.Setenv("S3_BUCKET", "")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
