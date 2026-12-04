@@ -345,12 +345,12 @@ func TestLoad_ValidationErrors(t *testing.T) {
 		{
 			name:    "run names its own target path",
 			yaml:    "default:\n  run: [\"dbt\", \"run\", \"--target-path\", \"out\", \"--select\", \"{{ node }}\"]",
-			wantErr: "default.run: names --target-path, which keeps dbt from writing only into the scratch folders of the Job's pod",
+			wantErr: "default.run: names --target-path, which sends what dbt writes outside the scratch folders of the Job's pod",
 		},
 		{
 			name:    "seed_full_refresh names its own log path",
 			yaml:    "default:\n  seed_full_refresh: [\"dbt\", \"seed\", \"--full-refresh\", \"--log-path=logs\", \"--select\", \"{{ node }}\"]",
-			wantErr: "default.seed_full_refresh: names --log-path, which keeps dbt from writing only into the scratch folders of the Job's pod",
+			wantErr: "default.seed_full_refresh: names --log-path, which sends what dbt writes outside the scratch folders of the Job's pod",
 		},
 		{
 			name:    "seed_build names its own parse cache path",

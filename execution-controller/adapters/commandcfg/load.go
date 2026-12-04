@@ -167,7 +167,7 @@ func validate(cfg *fileConfig) error {
 const (
 	scratchFolderReason = "keeps dbt from writing into the compile Job's scratch folder (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
 	rehearsalLogReason  = "keeps dbt from writing the rehearsal's debug log where the compile Job reads it (continuo sets DBT_LOG_PATH, DBT_LOG_LEVEL_FILE and DBT_LOG_FILE_MAX_BYTES)"
-	podScratchReason    = "keeps dbt from writing only into the scratch folders of the Job's pod, whose root filesystem is read-only (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
+	podScratchReason    = "sends what dbt writes outside the scratch folders of the Job's pod, whose root filesystem is read-only (continuo gives dbt its target path in DBT_TARGET_PATH and its log path in DBT_LOG_PATH)"
 	parseCacheReason    = "keeps dbt from reading the parse cache continuo puts in its target folder (DBT_TARGET_PATH)"
 )
 

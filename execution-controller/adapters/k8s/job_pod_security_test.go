@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 	psaapi "k8s.io/pod-security-admission/api"
 	"k8s.io/pod-security-admission/policy"
 )
@@ -349,4 +350,15 @@ func TestEveryReadOnlyContainerHasATmpOfItsOwn(t *testing.T) {
 		}
 	}
 	require.NotZero(t, checked)
+}
+
+// Every volume of every Job pod has a name Kubernetes accepts (a DNS-1123
+// label of at most 63 characters), so a volume named after its container, a
+// container's /tmp or workdir, never makes the API server refuse the Job.
+func TestEveryJobVolumeNameIsAKubernetesName(t *testing.T) {
+	for kind, spec := range jobPodSpecKinds(t) {
+		for _, v := range spec.Volumes {
+			assert.Empty(t, validation.IsDNS1123Label(v.Name), "%s: volume %q", kind, v.Name)
+		}
+	}
 }
