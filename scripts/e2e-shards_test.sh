@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Runs scripts/e2e-shards.py: durations reads top-level test times from go test
+# output, and plan puts every test in exactly one shard, balances the shards,
+# weighs a test with no recorded time as the median, and refuses input it
+# cannot plan.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/e2e-shards.py"
+fail=0
+pass(){ echo "ok - $1"; }
+miss(){ echo "NOT OK - $1"; fail=1; }
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "${tmp}"' EXIT
+
+# durations: a GitHub Actions log line keeps its step and time prefix, a
+# subtest is left out, and go test -json events are read as well.
+cat > "${tmp}/log.txt" <<'LOG'
+ci	Start ui + deploy + e2e	2026-12-04T19:13:42.1Z --- PASS: TestA (158.78s)
+ci	Start ui + deploy + e2e	2026-12-04T19:13:42.1Z --- FAIL: TestB (12.50s)
+ci	Start ui + deploy + e2e	2026-12-04T19:13:42.1Z     --- PASS: TestB/a_subtest (3.00s)
+=== RUN   TestC
+--- SKIP: TestC (0.00s)
+{"Action":"pass","Test":"TestD","Elapsed":7.5}
+{"Action":"pass","Test":"TestD/sub","Elapsed":1}
+{"Action":"output","Test":"TestE","Output":"--- PASS: TestE (2.00s)\n"}
+LOG
+got="$(python3 "$S" durations < "${tmp}/log.txt" 2>/dev/null)"
+want='{"TestA": 158.78, "TestB": 12.5, "TestC": 0.0, "TestD": 7.5}'
+norm="$(python3 -I -c 'import json,sys; print(json.dumps(json.loads(sys.stdin.read()), sort_keys=True))' <<<"$got" 2>&1)"
+if [ "$norm" = "$want" ]; then pass "durations reads top-level results only"; else miss "durations reads top-level results only (got '$norm')"; fi
+
+if ! python3 "$S" durations < /dev/null >/dev/null 2>&1; then pass "durations refuses input with no result"; else miss "durations refuses input with no result"; fi
+
+# plan: five tests listed the way go test -list prints them.
+printf 'TestA\nTestB\nTestC\nTestD\nTestNew\nok  \tgithub.com/x/e2e\t0.4s\n' > "${tmp}/list.txt"
+echo '{"TestA": 100, "TestB": 60, "TestC": 40, "TestD": 20, "TestGone": 5}' > "${tmp}/dur.json"
+
+out="$(python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/dur.json" --shards 2 2>"${tmp}/err.txt")"; rc=$?
+
+# Every listed test matches exactly one shard's -run pattern.
+cover="$(python3 -I -c '
+import json, re, sys
+m = json.loads(sys.argv[1])["include"]
+tests = ["TestA", "TestB", "TestC", "TestD", "TestNew"]
+bad = [t for t in tests if sum(bool(re.fullmatch(s["run"], t)) for s in m) != 1]
+extra = [t for t in ["TestAB", "TestGone", "TestA/sub"] if any(re.fullmatch(s["run"], t) for s in m)]
+print("ok" if not bad and not extra else "bad=%s extra=%s" % (bad, extra))
+' "$out" 2>&1)"
+if [ "$rc" -eq 0 ] && [ "$cover" = "ok" ]; then pass "plan puts every test in exactly one shard"; else miss "plan puts every test in exactly one shard (exit $rc, $cover)"; fi
+
+# Longest first, each to the lightest shard. TestNew weighs the median of the
+# listed tests' times (50), and TestGone, no longer listed, counts for nothing:
+# TestA(100) -> 1, TestB(60) -> 2, TestNew(50) -> 2, TestC(40) -> 1,
+# TestD(20) -> 2. Each shard keeps the suite's order.
+shape="$(python3 -I -c '
+import json, sys
+for s in json.loads(sys.argv[1])["include"]:
+    print(s["shard"], s["of"], s["tests"], s["seconds"], s["run"])
+' "$out" 2>&1)"
+want=$'1 2 2 140.0 ^(TestA|TestC)$\n2 2 3 130.0 ^(TestB|TestD|TestNew)$'
+if [ "$shape" = "$want" ]; then pass "plan balances longest first"; else miss "plan balances longest first (got '$shape')"; fi
+
+if grep -q "TestNew" "${tmp}/err.txt" && grep -q "50s" "${tmp}/err.txt"; then pass "plan warns about a test with no recorded time"; else miss "plan warns about a test with no recorded time ($(cat "${tmp}/err.txt"))"; fi
+
+again="$(python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/dur.json" --shards 2 2>/dev/null)"
+if [ "$again" = "$out" ]; then pass "plan is the same for the same input"; else miss "plan is the same for the same input"; fi
+
+# --reserve-first loads shard 1 before any test: TestA goes to shard 2.
+res="$(python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/dur.json" --shards 2 --reserve-first 1000 2>/dev/null \
+  | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["include"][1]["run"])' 2>&1)"
+if [ "$res" = '^(TestA|TestB|TestC|TestD|TestNew)$' ]; then pass "plan counts the first shard's reserved time"; else miss "plan counts the first shard's reserved time (got '$res')"; fi
+
+# More shards than tests: one shard per test, none empty.
+n="$(python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/dur.json" --shards 9 2>/dev/null \
+  | python3 -I -c 'import json,sys; m=json.load(sys.stdin)["include"]; print(len(m), min(s["tests"] for s in m), m[0]["of"])' 2>&1)"
+if [ "$n" = "5 1 5" ]; then pass "plan makes no empty shard"; else miss "plan makes no empty shard (got '$n')"; fi
+
+: > "${tmp}/empty.txt"
+python3 "$S" plan --tests "${tmp}/empty.txt" --durations "${tmp}/dur.json" --shards 2 >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then pass "plan refuses an empty test list"; else miss "plan refuses an empty test list (exit $rc)"; fi
+
+python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/dur.json" --shards 0 >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then pass "plan refuses zero shards"; else miss "plan refuses zero shards (exit $rc)"; fi
+
+echo '{}' > "${tmp}/none.json"
+w="$(python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/none.json" --shards 1 2>/dev/null \
+  | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["include"][0]["seconds"])' 2>&1)"
+if [ "$w" = "300.0" ]; then pass "plan weighs every test 60s when no time is recorded"; else miss "plan weighs every test 60s when no time is recorded (got '$w')"; fi
+
+exit "$fail"
