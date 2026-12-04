@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/carolsimone/continuo/execution-controller/adapters/commandcfg"
+	"github.com/carolsimone/continuo/pkg/parsecache"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -361,4 +363,29 @@ func TestEveryJobVolumeNameIsAKubernetesName(t *testing.T) {
 			assert.Empty(t, validation.IsDNS1123Label(v.Name), "%s: volume %q", kind, v.Name)
 		}
 	}
+}
+
+// A dbt-commands file whose compile.manifest_path sits in a folder the dbt
+// container of a run or seed-build pod already mounts, or at the root, is
+// refused at boot (commandcfg.ReservedTargetDirs): that pod mounts the target
+// folder at the manifest's directory, and Kubernetes refuses a pod that mounts
+// two volumes at one path.
+func TestEveryFolderTheDbtContainerMountsIsRefusedAsAManifestDirectory(t *testing.T) {
+	assert.True(t, commandcfg.ReservedTargetDirs["/"], "the root")
+	checked := 0
+	for kind, spec := range jobPodSpecKinds(t) {
+		for _, c := range allContainers(spec) {
+			if !mountsVolume(c, parseCacheVolume) || c.Name == parsecache.ContainerName {
+				continue
+			}
+			checked++
+			for _, m := range c.VolumeMounts {
+				if m.Name != parseCacheVolume {
+					assert.True(t, commandcfg.ReservedTargetDirs[m.MountPath],
+						"%s: container %s mounts %s, which manifest_path's directory may then be", kind, c.Name, m.MountPath)
+				}
+			}
+		}
+	}
+	require.NotZero(t, checked)
 }

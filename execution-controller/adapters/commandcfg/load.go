@@ -171,6 +171,18 @@ const (
 	parseCacheReason    = "keeps dbt from reading the parse cache continuo puts in its target folder (DBT_TARGET_PATH)"
 )
 
+// ReservedTargetDirs are the directories manifest_path may not sit in. A run or
+// seed-build pod mounts its dbt container's target folder, an emptyDir, at the
+// directory of manifest_path, and these are the root filesystem itself and the
+// folders the pod already mounts in that container: its /tmp, dbt's log folder
+// /dbt-logs, continuo-dbt's workdir /work and its program folder /continuo-bin,
+// and the shared folder /shared of a fix's overlay. The k8s adapter's tests
+// pin the set to the mounts of every Job pod it builds. Kubernetes refuses a
+// pod that mounts two volumes at one path.
+var ReservedTargetDirs = map[string]bool{
+	"/": true, "/tmp": true, "/dbt-logs": true, "/work": true, "/continuo-bin": true, "/shared": true,
+}
+
 // compileRefusedFlags are the options the compile argv may not name,
 // parseRefusedFlags those of the parse argv, which the compile Job also runs
 // as the rehearsal and whose parse cache it reads, and nodeRefusedFlags those
@@ -269,6 +281,10 @@ func validateOpSet(path string, ops *opSet) error {
 			return fmt.Errorf("%s.compile.manifest_path: placeholders are not allowed", path)
 		case !strings.HasPrefix(mp, "/"):
 			return fmt.Errorf("%s.compile.manifest_path: must be an absolute path, got %q", path, mp)
+		case ReservedTargetDirs[stdpath.Dir(mp)]:
+			return fmt.Errorf("%s.compile.manifest_path: its directory %q is the root or a folder the pod of a run or seed "+
+				"build already mounts (/tmp, /dbt-logs, /work, /continuo-bin, /shared), where it cannot mount dbt's target "+
+				"folder; keep the manifest in a target directory of its own, such as /project/target/manifest.json", path, stdpath.Dir(mp))
 		}
 		if pp := ops.Compile.PartialParsePath; pp != "" {
 			switch {

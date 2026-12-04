@@ -343,6 +343,16 @@ func TestLoad_ValidationErrors(t *testing.T) {
 			wantErr: "default.compile.command: names --log-path, which keeps dbt from writing into the compile Job's scratch folder",
 		},
 		{
+			name:    "manifest_path sits in the pod's /tmp",
+			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/tmp/manifest.json\"",
+			wantErr: `default.compile.manifest_path: its directory "/tmp" is the root or a folder the pod of a run or seed build already mounts`,
+		},
+		{
+			name:    "manifest_path sits at the root",
+			yaml:    "default:\n  compile:\n    command: [\"dbt\", \"compile\"]\n    manifest_path: \"/manifest.json\"",
+			wantErr: `default.compile.manifest_path: its directory "/" is the root or a folder the pod of a run or seed build already mounts`,
+		},
+		{
 			name:    "run names its own target path",
 			yaml:    "default:\n  run: [\"dbt\", \"run\", \"--target-path\", \"out\", \"--select\", \"{{ node }}\"]",
 			wantErr: "default.run: names --target-path, which sends what dbt writes outside the scratch folders of the Job's pod",
