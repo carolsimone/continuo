@@ -9,7 +9,7 @@
 #
 # area/e2e and area/docs go on a pull request whose every changed file is part
 # of the end-to-end harness (tests/) or documentation (docs/, README.md,
-# AGENTS.md, CONTRIBUTING.md). A pull request that also changes a service
+# any AGENTS.md, CONTRIBUTING.md). A pull request that also changes a service
 # carries that service's label instead, so these two do not mark every change
 # that ships with a test or a doc edit. Workflow and script changes carry no
 # area; their type label (ci/cd, chore) says what they are.
@@ -277,4 +277,4 @@ area/e2e:
 area/docs:
   - changed-files:
       - all-globs-to-all-files:
-          - '{docs/**,**/README.md,AGENTS.md,CONTRIBUTING.md}'
+          - '{docs/**,**/README.md,**/AGENTS.md,CONTRIBUTING.md}'

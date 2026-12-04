@@ -45,8 +45,8 @@ checks:
     # security effect on the manifest.
     - "sorted-keys"
     # execution-controller's entire job is dispatching dbt task execution as
-    # Kubernetes Jobs and watching them to a terminal state (see AGENTS.md
-    # component description) — create access to `batch/jobs` is the feature,
+    # Kubernetes Jobs and watching them to a terminal state (see
+    # execution-controller/AGENTS.md) — create access to `batch/jobs` is the feature,
     # not an oversight. Its Role is scoped to `jobs` create/get/list/watch/
     # delete and `pods`/`pods/log` get/list/watch; it has no direct `pods`
     # create verb.
@@ -75,8 +75,8 @@ checks:
     - "restart-policy"
     # allow-postgresql/allow-minio NetworkPolicies select ingress from
     # `app: dbt-job` — the label execution-controller stamps on the dbt Job
-    # pods it creates dynamically at runtime (see AGENTS.md execution-controller
-    # description). Those pods are never part of this chart's own rendered
+    # pods it creates dynamically at runtime (see
+    # execution-controller/AGENTS.md). Those pods are never part of this chart's own rendered
     # manifest, so kube-linter's static podSelector match always (correctly)
     # finds nothing; the rule is validated against the live cluster instead.
     - "dangling-networkpolicypeer-podselector"
