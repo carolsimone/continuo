@@ -230,7 +230,7 @@ func TestTheWorkerRegistersConnectsAndSendsHeartbeats(t *testing.T) {
 	assert.Equal(t, []uint32{1}, h.GetProtocolVersions())
 	assert.Equal(t, uint32(4), h.GetJobCapacity())
 	stored, _ := store.Load(context.Background())
-	need, why := stored.RegistrationNeeded(time.Now())
+	need, why := stored.RegistrationNeeded(time.Now(), "worker")
 	assert.False(t, need, why)
 }
 

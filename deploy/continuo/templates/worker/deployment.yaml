@@ -67,10 +67,10 @@ spec:
             - name: WORKER_REGISTRATION_SECRET
               value: {{ include "continuo.worker.registrationSecretName" . | quote }}
             - name: HTTP_PORT
-              value: "8097"
+              value: {{ include "continuo.worker.httpPort" . | quote }}
           ports:
             - name: http
-              containerPort: 8097
+              containerPort: {{ include "continuo.worker.httpPort" . }}
             - name: metrics
               containerPort: {{ include "continuo.metrics.port" . }}
           readinessProbe:

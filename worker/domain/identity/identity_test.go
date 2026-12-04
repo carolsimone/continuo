@@ -79,11 +79,27 @@ func TestRegistrationNeeded(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			need, reason := c.id.RegistrationNeeded(c.now)
+			need, reason := c.id.RegistrationNeeded(c.now, "worker")
 			assert.Equal(t, c.need, need)
 			if c.need {
 				assert.NotEmpty(t, reason)
 			}
 		})
 	}
+}
+
+// A worker whose configured id differs from the one its certificate names
+// registers again: execution-controller would refuse its Hello otherwise.
+func TestRegistrationNeededWhenTheWorkerIDChanged(t *testing.T) {
+	key, err := identity.NewKey()
+	require.NoError(t, err)
+	csr, err := identity.CertificateRequest(key, "worker")
+	require.NoError(t, err)
+	start := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	id := identity.Identity{Key: key, Certificate: sign(t, csr, start, start.Add(24*time.Hour))}
+
+	need, reason := id.RegistrationNeeded(start.Add(time.Hour), "worker-2")
+
+	assert.True(t, need)
+	assert.Contains(t, reason, "worker-2")
 }

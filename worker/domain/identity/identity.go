@@ -65,11 +65,11 @@ func parseKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
 	return key, nil
 }
 
-// RegistrationNeeded reports whether the worker must register before it
-// connects, and why: it has no usable key or certificate, the certificate is
-// not for the key, or a third or less of the certificate's validity is left
-// at now.
-func (i Identity) RegistrationNeeded(now time.Time) (bool, string) {
+// RegistrationNeeded reports whether the worker named workerID must register
+// before it connects, and why: it has no usable key or certificate, the
+// certificate is not for the key or names another worker, or a third or less
+// of the certificate's validity is left at now.
+func (i Identity) RegistrationNeeded(now time.Time, workerID string) (bool, string) {
 	if len(i.Key) == 0 {
 		return true, "the worker has no key"
 	}
@@ -95,6 +95,9 @@ func (i Identity) RegistrationNeeded(now time.Time) (bool, string) {
 	theirs, err := x509.MarshalPKIXPublicKey(cert.PublicKey)
 	if err != nil || !bytes.Equal(mine, theirs) {
 		return true, "the worker's certificate is not for its key"
+	}
+	if cert.Subject.CommonName != workerID {
+		return true, fmt.Sprintf("the worker's certificate names worker %q, and the worker is %q", cert.Subject.CommonName, workerID)
 	}
 	renewAt := cert.NotAfter.Add(-cert.NotAfter.Sub(cert.NotBefore) / 3)
 	if !now.Before(renewAt) {

@@ -42,7 +42,9 @@
       "llm.existingSecret" $v.llm.existingSecret
       "github.existingSecret" $v.github.existingSecret
       "validation.warehouseSecret" $v.validation.warehouseSecret
-      "ingress.tls.secretName" $v.ingress.tls.secretName -}}
+      "ingress.tls.secretName" $v.ingress.tls.secretName
+      "worker.pki.existingSecret" (dig "pki" "existingSecret" "" ($v.worker | default dict))
+      "worker.registration.existingSecret" (dig "registration" "existingSecret" "" ($v.worker | default dict)) -}}
 {{- range $key := keys $names | sortAlpha -}}
 {{- $name := get $names $key | default "" | toString -}}
 {{- if hasPrefix "continuo-api-" $name -}}
@@ -2252,6 +2254,9 @@ health port (8093).
 {{- fail (printf "metrics.port %d is component %s's httpPort or grpcPort; choose a free port" $port $svc.name) -}}
 {{- end -}}
 {{- end -}}
+{{- if eq $port (include "continuo.worker.port" . | int) -}}
+{{- fail (printf "metrics.port %d is execution-controller's worker port (worker.port); choose a free port" $port) -}}
+{{- end -}}
 {{- if and (eq (include "continuo.egress.proxyEnabled" .) "true") (has $port (list 3128 8093)) -}}
 {{- fail (printf "metrics.port %d is egress-proxy's proxy or health port; choose a free port" $port) -}}
 {{- end -}}
@@ -2572,7 +2577,7 @@ release upgraded with --reuse-values from a chart that had no worker block
 {{- with include "continuo.worker.pkiExistingSecret" . -}}
 {{- . -}}
 {{- else -}}
-{{- printf "%s-worker-pki" (include "continuo.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-pki") -}}
 {{- end -}}
 {{- end -}}
 
@@ -2580,12 +2585,30 @@ release upgraded with --reuse-values from a chart that had no worker block
 {{- with include "continuo.worker.registrationExistingSecret" . -}}
 {{- . -}}
 {{- else -}}
-{{- printf "%s-worker-registration" (include "continuo.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-registration") -}}
 {{- end -}}
 {{- end -}}
 
 {{- define "continuo.worker.identitySecretName" -}}
-{{- printf "%s-worker-identity" (include "continuo.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- include "continuo.worker.secretName" (dict "root" . "suffix" "worker-identity") -}}
+{{- end -}}
+
+{{/*
+<fullname>-<suffix>, with the fullname cut so the whole name fits 63
+characters and the suffix stays whole: the worker's Secrets keep distinct
+names however long the fullname is.
+*/}}
+{{- define "continuo.worker.secretName" -}}
+{{- $base := include "continuo.fullname" .root | trunc (int (sub 62 (len .suffix))) | trimSuffix "-" -}}
+{{- printf "%s-%s" $base .suffix -}}
+{{- end -}}
+
+{{/*
+The port of the worker's health server (HTTP_PORT): 8097, or 8098 when the
+metrics port is 8097, so the worker's two listeners never collide.
+*/}}
+{{- define "continuo.worker.httpPort" -}}
+{{- if eq (include "continuo.metrics.port" . | int) 8097 }}8098{{ else }}8097{{ end -}}
 {{- end -}}
 
 {{/* The folder execution-controller reads the worker PKI from. */}}

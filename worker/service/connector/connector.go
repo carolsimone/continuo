@@ -71,7 +71,8 @@ func WithSleep(f func(context.Context, time.Duration) error) Option {
 }
 
 // WithRegistrationCheck replaces the check of whether a stored identity must
-// register again (identity.Identity.RegistrationNeeded at the local time).
+// register again (identity.Identity.RegistrationNeeded at the local time,
+// for the configured worker id).
 func WithRegistrationCheck(f func(identity.Identity) (bool, string)) Option {
 	return func(c *Connector) { c.needsRegistration = f }
 }
@@ -86,7 +87,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
 		random: rand.Float64, sleep: sleepContext, now: time.Now}
-	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now()) }
+	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
 		o(c)
 	}
@@ -282,6 +283,21 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream) (bool, er
 		return false, ctx.Err()
 	}
 
+	// A sender goroutine makes every Send after Welcome, so a Send that blocks
+	// (an execution-controller that stopped reading) never keeps this loop
+	// from closing the stream at the silence limit; the deferred Close ends
+	// the blocked Send.
+	beats := make(chan protocol.Outgoing, 1)
+	sendErr := make(chan error, 1)
+	defer close(beats)
+	go func() {
+		for m := range beats {
+			if err := stream.Send(m); err != nil {
+				sendErr <- err
+				return
+			}
+		}
+	}()
 	ticker := time.NewTicker(c.cfg.Heartbeat)
 	defer ticker.Stop()
 	silence.Reset(c.cfg.Silence)
@@ -295,9 +311,13 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream) (bool, er
 		case err := <-recvErr:
 			return true, fmt.Errorf("the control stream ended: %w", err)
 		case <-ticker.C:
-			if err := stream.Send(protocol.Outgoing{Heartbeat: &protocol.Heartbeat{SentAt: c.now(), KubernetesAnswers: true}}); err != nil {
-				return true, fmt.Errorf("send a heartbeat: %w", err)
+			// A heartbeat still waiting for the sender is not queued twice.
+			select {
+			case beats <- protocol.Outgoing{Heartbeat: &protocol.Heartbeat{SentAt: c.now(), KubernetesAnswers: true}}:
+			default:
 			}
+		case err := <-sendErr:
+			return true, fmt.Errorf("send a heartbeat: %w", err)
 		case <-silence.C:
 			c.logger.Warn("execution-controller missed its heartbeats; closing the connection", "silent_for", c.cfg.Silence.String())
 			return true, fmt.Errorf("no message from execution-controller for %s", c.cfg.Silence)

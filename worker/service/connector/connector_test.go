@@ -48,6 +48,9 @@ func (staticRegistration) Load(context.Context) (ports.Registration, error) {
 // fakeStream plays one control stream from execution-controller's side: it
 // answers Hello with welcome, then delivers what the test pushes.
 type fakeStream struct {
+	// stuck makes every heartbeat's Send block until the stream closes, as
+	// when execution-controller stops reading.
+	stuck    bool
 	welcome  protocol.Welcome
 	sent     chan protocol.Outgoing
 	incoming chan protocol.Incoming
@@ -64,6 +67,10 @@ func (s *fakeStream) Send(m protocol.Outgoing) error {
 	case <-s.closed:
 		return io.EOF
 	default:
+	}
+	if s.stuck && m.Heartbeat != nil {
+		<-s.closed
+		return io.EOF
 	}
 	s.sent <- m
 	if m.Hello != nil {
@@ -376,4 +383,21 @@ func (s *syncBuffer) String() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.b.String()
+}
+
+// An execution-controller that stops reading blocks the worker's heartbeat
+// Send; the silence limit still closes the stream.
+func TestSilenceClosesAStreamWhoseSendIsStuck(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	s.stuck = true
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	select {
+	case <-s.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a blocked heartbeat Send kept the stream open past the silence limit")
+	}
 }

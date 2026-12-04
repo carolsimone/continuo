@@ -288,11 +288,26 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 }
 
 // converse exchanges heartbeats on an accepted control stream until it ends.
+// A sender goroutine makes every Send after Welcome, so a Send that blocks (a
+// worker that stopped reading and filled the stream's flow-control window)
+// never keeps this loop from closing the stream at the silence limit;
+// returning ends the stream, which ends the blocked Send.
 func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_AttemptsServer, log *slog.Logger,
 	msgs <-chan *workerv1.FromWorker, recvErr <-chan error, silence *time.Timer) error {
 	ticker := time.NewTicker(s.heartbeat)
 	defer ticker.Stop()
 	silence.Reset(s.silence)
+	beats := make(chan *workerv1.ToWorker, 1)
+	sendErr := make(chan error, 1)
+	defer close(beats)
+	go func() {
+		for m := range beats {
+			if err := stream.Send(m); err != nil {
+				sendErr <- err
+				return
+			}
+		}
+	}()
 	for {
 		select {
 		case m := <-msgs:
@@ -310,12 +325,16 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			}
 			return nil
 		case <-ticker.C:
-			if err := stream.Send(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
+			// A heartbeat still waiting for the sender is not queued twice.
+			select {
+			case beats <- &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
 				Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(s.sessions.Now())},
-			}}); err != nil {
-				log.Info("Worker connection closed", "error", err)
-				return nil
+			}}:
+			default:
 			}
+		case err := <-sendErr:
+			log.Info("Worker connection closed", "error", err)
+			return nil
 		case <-silence.C:
 			log.Warn("Worker missed its heartbeats; closing its connection", "silent_for", s.silence)
 			return nil
