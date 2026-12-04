@@ -32,7 +32,7 @@ func TestDeploy_ADbtTaskWithAnImageDigestRunsTheImageByDigest(t *testing.T) {
 	assert.Equal(t, "localhost:5001/service-1@"+teamDigest, containerNamed(t, pod, "dbt-job").Image)
 }
 
-// A task whose release named no digest runs the image by its tag, as before.
+// A task whose release named no digest runs the image by its tag.
 func TestDeploy_ADbtTaskWithoutAnImageDigestRunsTheImageByTag(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 	t.Setenv("DOCKERHUB_USERNAME", "localhost:5001")

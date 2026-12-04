@@ -14,10 +14,16 @@ func TestValidateImageDigest_AcceptsASha256DigestOf64LowercaseHexDigits(t *testi
 	}
 }
 
+// An empty digest names none, which a release may do.
+func TestValidateImageDigest_AcceptsNoDigest(t *testing.T) {
+	if err := model.ValidateImageDigest(""); err != nil {
+		t.Fatalf("ValidateImageDigest(\"\") = %v, want nil", err)
+	}
+}
+
 func TestValidateImageDigest_RefusesEveryOtherValue(t *testing.T) {
 	hex := strings.Repeat("0123456789abcdef", 4)
 	for _, digest := range []string{
-		"",
 		hex,                              // no algorithm
 		"sha256:" + hex[:63],             // one digit short
 		"sha256:" + hex + "0",            // one digit too many

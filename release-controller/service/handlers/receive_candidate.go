@@ -99,10 +99,8 @@ func (i ReceiveCandidateInput) validate() error {
 	if i.ImageTag == "" {
 		return errors.New("image_tag is required")
 	}
-	if i.ImageDigest != "" {
-		if err := model.ValidateImageDigest(i.ImageDigest); err != nil {
-			return err
-		}
+	if err := model.ValidateImageDigest(i.ImageDigest); err != nil {
+		return err
 	}
 	if i.Rebaseline && !i.Bootstrap {
 		return errors.New("rebaseline is accepted only together with bootstrap")

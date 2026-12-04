@@ -131,7 +131,7 @@ func TestAdvanceQueue_AssemblesEachProjectsImageDigest(t *testing.T) {
 	assert.Equal(t, "sha256:a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", compile.ImageDigest)
 }
 
-// A release without a digest asks for its compile leg by tag alone, as before.
+// A release without a digest asks for its compile leg by tag alone.
 func TestAdvanceQueue_ACompileRequestWithoutADigestNamesNone(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{

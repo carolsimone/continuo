@@ -84,10 +84,8 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 		case s.ImageTag == "":
 			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s) missing image_tag", i, s.UniqueID)
 		}
-		if s.ImageDigest != "" {
-			if err := pkg_model.ValidateImageDigest(s.ImageDigest); err != nil {
-				return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s): %w", i, s.UniqueID, err)
-			}
+		if err := pkg_model.ValidateImageDigest(s.ImageDigest); err != nil {
+			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s): %w", i, s.UniqueID, err)
 		}
 		nodeType, err := pkg_model.ParseNodeType(s.NodeType)
 		if err != nil {

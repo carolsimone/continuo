@@ -388,6 +388,9 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
 
 		verifySchedulerSucceeded(t, ctx, clients, runID)
+		// The release named the fixture image's digest, so the node's Job
+		// pulled its repository by that digest.
+		assertJobRunsImage(t, ctx, "run-id="+runID.String(), "python-job", recordedJobImage(t, pyFixtureSource).ByDigest)
 
 		var count int
 		require.NoError(t, clients.dbtDB.QueryRowContext(ctx,

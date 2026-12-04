@@ -54,10 +54,8 @@ func ParseCompileRequested(msg goredis.XMessage) (events.CompileRequested, error
 	case dto.Bucket == "":
 		return events.CompileRequested{}, fmt.Errorf("missing bucket")
 	}
-	if dto.ImageDigest != "" {
-		if err := pkg_model.ValidateImageDigest(dto.ImageDigest); err != nil {
-			return events.CompileRequested{}, err
-		}
+	if err := pkg_model.ValidateImageDigest(dto.ImageDigest); err != nil {
+		return events.CompileRequested{}, err
 	}
 
 	var outboxEntryID uuid.UUID

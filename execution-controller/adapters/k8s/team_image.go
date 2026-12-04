@@ -20,11 +20,11 @@ func dbtTeamImage(project, tag, digest string) (string, error) {
 	if user := os.Getenv("DOCKERHUB_USERNAME"); user != "" {
 		repository = user + "/" + repository
 	}
-	if digest == "" {
-		return repository + ":" + tag, nil
-	}
 	if err := pkg_model.ValidateImageDigest(digest); err != nil {
 		return "", fmt.Errorf("%w: %v (project %s)", events.ErrPermanent, err, project)
+	}
+	if digest == "" {
+		return repository + ":" + tag, nil
 	}
 	return repository + "@" + digest, nil
 }
@@ -36,11 +36,11 @@ func dbtTeamImage(project, tag, digest string) (string, error) {
 // or digest the reference carries. A digest that is not one is refused for
 // good.
 func pythonTeamImage(ref, digest string) (string, error) {
-	if digest == "" {
-		return ref, nil
-	}
 	if err := pkg_model.ValidateImageDigest(digest); err != nil {
 		return "", fmt.Errorf("%w: %v (image %s)", events.ErrPermanent, err, ref)
+	}
+	if digest == "" {
+		return ref, nil
 	}
 	return imageRepository(ref) + "@" + digest, nil
 }

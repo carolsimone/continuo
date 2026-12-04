@@ -179,7 +179,7 @@ def test_image_digests_are_parsed_when_present():
 ], ids=["absent", "null"])
 def test_absent_or_null_image_digests_parse_as_no_digest(payload):
     """A release-controller that names no digest leaves every image named by
-    its tag, as before digests existed."""
+    its tag."""
     assert parse_release_requested(_fields(payload), _DEFAULT_BUCKET).image_digests == {}
 
 
@@ -241,6 +241,9 @@ _MALFORMED_PAYLOADS = {
     }).encode()},
     "image_digests that is a list": {b"payload": json.dumps({
         "release_id": "x", "manifest_keys": [], "image_tags": {}, "image_digests": ["sha256:00"],
+    }).encode()},
+    "image_digests that is an empty list": {b"payload": json.dumps({
+        "release_id": "x", "manifest_keys": [], "image_tags": {}, "image_digests": [],
     }).encode()},
     "image_digests with a non-string digest": {b"payload": json.dumps({
         "release_id": "x", "manifest_keys": [], "image_tags": {}, "image_digests": {"s1": 7},

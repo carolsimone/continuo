@@ -82,30 +82,16 @@ def _manifest_request(entry: object) -> tuple[str, ManifestRequest]:
     )
 
 
-def _image_tags(raw: object) -> dict[str, str]:
-    """Validate image_tags: an object mapping each project name to the image
-    tag its nodes run in, both strings. Any other shape is a permanent
-    malformed-payload error."""
+def _project_strings(raw: object, field: str, value: str) -> dict[str, str]:
+    """Validate a map the release request keys by project: an object mapping
+    each project name to a string (its image tag in image_tags, its image
+    digest in image_digests). Any other shape is a permanent malformed-payload
+    error."""
     if not isinstance(raw, dict) or not all(
-        isinstance(project, str) and isinstance(tag, str) for project, tag in raw.items()
+        isinstance(project, str) and isinstance(item, str) for project, item in raw.items()
     ):
         raise PermanentMessageError(
-            f"{RELEASE_REQUESTED_V1} image_tags must be an object mapping project names to image tag strings"
-        )
-    return dict(raw)
-
-
-def _image_digests(raw: object) -> dict[str, str]:
-    """Validate image_digests: an object mapping a project name to the digest
-    of its image, both strings. Absent or null names no digest; any other shape
-    is a permanent malformed-payload error."""
-    if raw is None:
-        return {}
-    if not isinstance(raw, dict) or not all(
-        isinstance(project, str) and isinstance(digest, str) for project, digest in raw.items()
-    ):
-        raise PermanentMessageError(
-            f"{RELEASE_REQUESTED_V1} image_digests must be an object mapping project names to image digest strings"
+            f"{RELEASE_REQUESTED_V1} {field} must be an object mapping project names to {value} strings"
         )
     return dict(raw)
 
@@ -156,10 +142,13 @@ def parse_release_requested(fields: dict, default_bucket: str) -> ReleaseRequest
             f"{RELEASE_REQUESTED_V1} manifest_keys span multiple buckets: {set(buckets)}"
         )
     image_tags_raw = payload.get("image_tags")
+    image_digests_raw = payload.get("image_digests")
     return ReleaseRequested(
         release_id=release_id,
         requests=requests,
         bucket=buckets[0] if buckets else default_bucket,
-        image_tags=None if image_tags_raw is None else _image_tags(image_tags_raw),
-        image_digests=_image_digests(payload.get("image_digests")),
+        image_tags=None if image_tags_raw is None else _project_strings(image_tags_raw, "image_tags", "image tag"),
+        # An absent or null image_digests names no digest.
+        image_digests={} if image_digests_raw is None else _project_strings(
+            image_digests_raw, "image_digests", "image digest"),
     )

@@ -147,6 +147,7 @@ func DispatchProblem(cmd command.DeployTask, knownStatus pkgmodel.AttemptStatus)
 		return pkgmodel.FailureReasonInvalidNodeType, fmt.Sprintf("node type %q is never run", nodeType)
 	}
 	problem := ""
+	digestErr := pkgmodel.ValidateImageDigest(cmd.ImageDigest)
 	switch {
 	case knownStatus != pkgmodel.AttemptStatusDispatched && knownStatus != pkgmodel.AttemptStatusQueued &&
 		knownStatus != pkgmodel.AttemptStatusRunning:
@@ -156,8 +157,8 @@ func DispatchProblem(cmd command.DeployTask, knownStatus pkgmodel.AttemptStatus)
 			cmd.JobName, maxJobNameLen)
 	case cmd.ImageTag == "":
 		problem = "image_tag is empty"
-	case cmd.ImageDigest != "" && pkgmodel.ValidateImageDigest(cmd.ImageDigest) != nil:
-		problem = pkgmodel.ValidateImageDigest(cmd.ImageDigest).Error()
+	case digestErr != nil:
+		problem = digestErr.Error()
 	case cmd.TimeoutSeconds < 1:
 		problem = fmt.Sprintf("timeout_seconds %d is below 1", cmd.TimeoutSeconds)
 	case cmd.OverridesFullRefreshSetting && nodeType != pkgmodel.NodeTypeDbtSeed:

@@ -64,12 +64,16 @@ func recordedJobImage(t *testing.T, source string) jobImage {
 	return jobImage{}
 }
 
-// pyFixtureImage is the python e2e fixture's domain image (the probe target of
-// fixtures/py-probe), as a release names it in image_tag. It carries a tag of
-// its content, so no kind node runs an older image under it.
+// pyFixtureSource is the local image of the python e2e fixture's domain image
+// (the probe target of fixtures/py-probe), as the record names its source.
+const pyFixtureSource = "continuo-e2e-py-probe:latest"
+
+// pyFixtureImage is the python e2e fixture's domain image, as a release names
+// it in image_tag. It carries a tag of its content, so no kind node runs an
+// older image under it.
 func pyFixtureImage(t *testing.T) string {
 	t.Helper()
-	return recordedJobImage(t, "continuo-e2e-py-probe:latest").ByTag
+	return recordedJobImage(t, pyFixtureSource).ByTag
 }
 
 // pyMismatchImage is the py-probe fixture's mismatch target, which bakes a

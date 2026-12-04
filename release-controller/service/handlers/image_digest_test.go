@@ -77,7 +77,7 @@ func TestARelease_WithAnImageDigest_NamesItInEveryLegAndOnItsProductionPointer(t
 	assert.Equal(t, release.Image{Tag: "sha-fin", Digest: finDigest}, pointer.Image())
 }
 
-// A release without a digest asks for its legs by tag alone, as before: no
+// A release without a digest asks for its legs by tag alone: no
 // node names a digest and the map of digests is empty.
 func TestARelease_WithoutAnImageDigest_NamesNoneInItsLegs(t *testing.T) {
 	deps, store := releaseThroughSeedBuild(t, "rel-tag", "")

@@ -48,6 +48,7 @@ type ReceiveFixInput struct {
 }
 
 func (i ReceiveFixInput) validate() (release.ManifestKind, error) {
+	digestErr := model.ValidateImageDigest(i.ImageDigest)
 	switch {
 	case i.CheckID == "":
 		return "", fmt.Errorf("%w: check_id is required", ErrInvalidInput)
@@ -55,8 +56,8 @@ func (i ReceiveFixInput) validate() (release.ManifestKind, error) {
 		return "", fmt.Errorf("%w: project is required", ErrInvalidInput)
 	case i.ImageTag == "":
 		return "", fmt.Errorf("%w: image_tag is required", ErrInvalidInput)
-	case i.ImageDigest != "" && model.ValidateImageDigest(i.ImageDigest) != nil:
-		return "", fmt.Errorf("%w: %v", ErrInvalidInput, model.ValidateImageDigest(i.ImageDigest))
+	case digestErr != nil:
+		return "", fmt.Errorf("%w: %v", ErrInvalidInput, digestErr)
 	case i.Kind == "":
 		return "", fmt.Errorf("%w: kind is required (dbt or python)", ErrInvalidInput)
 	case i.VerifiesReleaseID == "":
