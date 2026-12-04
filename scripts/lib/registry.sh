@@ -117,7 +117,7 @@ REGISTRY_HOSTS_DIR="/etc/containerd/certs.d"
 # containerd. The config file is copied first, and put back (with containerd
 # restarted again) when containerd does not come back reading the folder.
 registry_enable_hosts_dir(){
-  local node=$1 config version table backup=/etc/containerd/config.toml.before-registry _
+  local node=$1 config version table answering backup=/etc/containerd/config.toml.before-registry _
   if registry_cri_reads_hosts_dir "$node"; then
     return 0
   fi
@@ -143,10 +143,22 @@ registry_enable_hosts_dir(){
     log_error "registry_enable_hosts_dir: could not set config_path on ${node} and restart its containerd"
     registry_restore_containerd_config "$node" "$backup"
     return 1; }
+  # `containerd config dump` reads the config file, not the running daemon, so
+  # it cannot tell whether containerd came back: crictl, which asks the
+  # daemon, must answer first.
+  answering=""
   for _ in $(seq 1 30); do
-    docker exec "$node" crictl info >/dev/null 2>&1 && break
+    if docker exec "$node" crictl info >/dev/null 2>&1; then
+      answering=1
+      break
+    fi
     sleep 1
   done
+  if [ -z "$answering" ]; then
+    log_error "registry_enable_hosts_dir: ${node}'s containerd does not answer 30s after its restart"
+    registry_restore_containerd_config "$node" "$backup"
+    return 1
+  fi
   if ! registry_cri_reads_hosts_dir "$node"; then
     log_error "registry_enable_hosts_dir: ${node}'s containerd still reads no hosts folder after its restart"
     registry_restore_containerd_config "$node" "$backup"

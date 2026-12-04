@@ -50,7 +50,7 @@ metadata:
     app: e2e-image-by-digest
 spec:
   backoffLimit: 0
-  activeDeadlineSeconds: 240
+  activeDeadlineSeconds: 180
   ttlSecondsAfterFinished: 300
   template:
     metadata:
@@ -71,6 +71,9 @@ spec:
 
 	// The Job ends succeeded or failed (backoffLimit 0), so the wait stops at
 	// whichever comes first rather than waiting out the deadline on a failure.
+	// A pod that cannot pull its image fails the Job only at its deadline
+	// (180 s), which the wait outlasts, so that failure reaches the pod
+	// description below instead of a bare timeout.
 	var status string
 	require.Eventually(t, func() bool {
 		out, err := exec.CommandContext(ctx, "kubectl", "get", "job", job, "-n", "default", //nolint:gosec // job is built above from a fixed prefix and a UUID

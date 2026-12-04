@@ -36,8 +36,8 @@ jobs:
     #
     # The `kind` label is REQUIRED, not decorative. This job runs scripts/setup.sh,
     # which creates a kind cluster named `continuo` — a fixed name — and whose
-    # existence check (setup.sh:47) *adopts* an existing cluster instead of
-    # failing. The runner box now has more than one agent, so without this label
+    # existence check (its `kind get clusters`) *adopts* an existing cluster
+    # instead of failing. The runner box now has more than one agent, so without this label
     # two PRs building at once land on two agents, the second adopts the first's
     # cluster and pushes its own images to the cluster's local registry, and
     # both runs report results that are quietly wrong. Only one agent on the

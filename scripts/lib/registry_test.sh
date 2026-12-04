@@ -34,12 +34,13 @@ RECORD="${STUB_DIR}/image-digests"
 #   RESTART_TAKES  1 when restarting a node's containerd applies its config
 #   CONTAINERD_CONFIG the node's /etc/containerd/config.toml
 #   CRICTL_RC      exit code of crictl pull on a node
+#   CRICTL_INFO_RC exit code of crictl info on a node (0: containerd answers)
 reset_stubs(){
   : >"$CALLS"
   rm -f "$RECORD" "${STUB_DIR}"/stdin-* "${STUB_DIR}"/append-* "${STUB_DIR}"/restarted-*
   REG_STATE=running REG_ON_KIND=1 REG_READY_RC=0 REG_DIGESTS=1
   REG_SHAPE="registry:3.1.2 127.0.0.1:5001"
-  PUSH_RC=0 PLATFORM_PUSH_RC=0 KIND_NODES="c-control-plane" CRICTL_RC=0
+  PUSH_RC=0 PLATFORM_PUSH_RC=0 KIND_NODES="c-control-plane" CRICTL_RC=0 CRICTL_INFO_RC=0
   HOSTS_DIR_ON=1 TRANSFER_DIR_ON=0 RESTART_TAKES=1 CONTAINERD_CONFIG="version = 2"
 }
 
@@ -72,6 +73,7 @@ docker(){
       fi
       case "$3 $4" in
         "crictl pull") return "$CRICTL_RC" ;;
+        "crictl info") return "$CRICTL_INFO_RC" ;;
         "containerd config")
           echo "    [plugins.'io.containerd.cri.v1.images'.registry]"
           if [ "$HOSTS_DIR_ON" = 1 ] || [ -e "${STUB_DIR}/restarted-$2" ]; then
@@ -216,6 +218,13 @@ reset_stubs; HOSTS_DIR_ON=0 CONTAINERD_CONFIG="version = 1"
 out="$(registry_attach_cluster c 2>&1)"; rc=$?
 assert "a config of an unknown version is refused" "[ $rc -ne 0 ]"
 assert "a config of an unknown version is not changed" "[ ! -e '${STUB_DIR}/append-c-control-plane' ]"
+
+reset_stubs; HOSTS_DIR_ON=0 CRICTL_INFO_RC=1
+out="$(registry_attach_cluster c 2>&1)"; rc=$?
+assert "attach fails when containerd does not answer after its restart" "[ $rc -ne 0 ]"
+assert "that failure says containerd does not answer" "[[ \"\$out\" == *'does not answer'* ]]"
+assert "a containerd that does not answer gets its config put back" \
+  "called 'docker exec c-control-plane cp /etc/containerd/config.toml.before-registry /etc/containerd/config.toml'"
 
 reset_stubs; HOSTS_DIR_ON=0 RESTART_TAKES=0
 out="$(registry_attach_cluster c 2>&1)"; rc=$?
