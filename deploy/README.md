@@ -182,7 +182,7 @@ All three routes live under `/api/v1` on the `ui`. Each takes
 | `GET /api/v1/live-release` | Which release production is serving: `{live_release_id, node_count, updated_at}`. An empty `live_release_id` means production has never been seeded. |
 
 **Submit body.** `release_id`, `project` and `image_tag` are required;
-`image_digest`, `bootstrap` and `rebaseline` (JSON booleans), `kind` (`dbt`, the default,
+`image_digest` (a string, below), `bootstrap` and `rebaseline` (JSON booleans), `kind` (`dbt`, the default,
 `python` or `ontology`), `repo` and `commit_sha` are optional. Any other field is a `400`.
 `image_digest` is the digest of the image `image_tag` names, as your registry
 reports it after the push (`sha256:` followed by 64 lowercase hex digits; for
