@@ -282,6 +282,12 @@ class ManifestNode:
     # a bool; None for a seed that does not set one and for every other node
     contract: NodeContract | None = None  # the node's ODCS contract; None for a
     # node that has none
+    manifest_unique_id: str = ""  # a dbt node's id in its project's manifest
+    # (dbt's own unique_id, e.g. model.shop.orders), which names its compiled
+    # code object; "" for a node that is not a dbt node
+    manifest_release_id: str = ""  # the release whose compile Job wrote the
+    # manifest a dbt node was read from, and its compiled code beside it; "" for
+    # a node that is not a dbt node, or when the source does not know it
 
     @property
     def seed_columns(self) -> list[dict[str, str]]:

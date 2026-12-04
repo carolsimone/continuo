@@ -24,7 +24,10 @@ _STRING_FIELDS = (
     "original_file_path", "schedule",
 )
 
-_OPTIONAL_STRING_FIELDS = ("secret_ref", "image_digest", "relation_name", "seed_columns_hash", "materialized")
+_OPTIONAL_STRING_FIELDS = (
+    "secret_ref", "image_digest", "relation_name", "seed_columns_hash", "materialized",
+    "manifest_unique_id", "manifest_release_id",
+)
 
 
 def topology_artifact_key(tenant_id: str, release_id: str) -> str:
@@ -37,7 +40,8 @@ def _artifact_node(node: Mapping) -> dict:
     document's zero values are: a key outside the artifact's node shape is
     dropped, a missing string is "", a missing test_count 0, missing or null
     upstreams an empty list (upstreams sorted), and an empty secret_ref,
-    image_digest, relation_name, seed_columns_hash or materialized, an unset full_refresh
+    image_digest, relation_name, seed_columns_hash, materialized,
+    manifest_unique_id or manifest_release_id, an unset full_refresh
     (anything but a bool), an empty seed_columns, or an undeclared
     timeout_seconds, is left out."""
     out = {name: str(node.get(name) or "") for name in _STRING_FIELDS}

@@ -72,6 +72,15 @@ type Node struct {
 	// SeedColumns are a seed's declared columns in declaration order; empty
 	// for every other node and for a seed that declares none.
 	SeedColumns []SeedColumn `json:"seed_columns,omitempty"`
+	// ManifestUniqueID is a dbt node's id in its project's manifest (dbt's own
+	// unique_id, such as model.shop.orders), which names the node's compiled
+	// code object; empty for a node that is not a dbt node.
+	ManifestUniqueID string `json:"manifest_unique_id,omitempty"`
+	// ManifestReleaseID is the release whose compile Job wrote the manifest a
+	// dbt node was read from, and its compiled code beside it: the release
+	// itself for its own project, an earlier release for a project the release
+	// reads from production. Empty for a node that is not a dbt node.
+	ManifestReleaseID string `json:"manifest_release_id,omitempty"`
 }
 
 // SeedColumn is one declared column of a seed; Type is empty when the seed
@@ -155,6 +164,12 @@ func CanonicalJSON(d Document) ([]byte, error) {
 		}
 		if n.FullRefresh != nil {
 			node["full_refresh"] = *n.FullRefresh
+		}
+		if n.ManifestUniqueID != "" {
+			node["manifest_unique_id"] = n.ManifestUniqueID
+		}
+		if n.ManifestReleaseID != "" {
+			node["manifest_release_id"] = n.ManifestReleaseID
 		}
 		if len(n.SeedColumns) > 0 {
 			columns := make([]map[string]any, len(n.SeedColumns))

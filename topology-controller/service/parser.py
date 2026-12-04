@@ -422,6 +422,7 @@ def parse_manifest(
     *,
     excluded: list[ExcludedModel] | None = None,
     declared_project: str = "",
+    manifest_release_id: str = "",
     validator: ContractValidator,
     progress: Callable[[], None] = _no_progress,
     timings: ReleaseTimings,
@@ -583,6 +584,8 @@ def parse_manifest(
                 path=facts.file_path,
                 source_sha256=generated.source_sha256,
             ),
+            manifest_unique_id=node_id,
+            manifest_release_id=manifest_release_id,
         )
         if resource_type == "model":
             manifest_node.test_count += len(ctx.unit_tests_by_node.get(node_id, ()))
@@ -648,6 +651,8 @@ def parse_manifest(
             compiled_hash=parts.compiled_hash,
             hashed_config=parts.hashed_config,
             code_unit_ids=sorted(parts.units),
+            manifest_unique_id=node_id,
+            manifest_release_id=manifest_release_id,
             identity=node_id,
         ))
     nodes.extend(test_nodes)

@@ -123,8 +123,10 @@ def _artifact_entry(node: ManifestNode) -> dict:
     unique_ids it reads. An optional key is present only when the node sets
     it: `image_digest` (a node whose project's image has a digest),
     `materialized` (every dbt node but a test), `full_refresh` (a seed that
-    configures one) and `seed_columns` (a seed whose compile extras list its
-    header)."""
+    configures one), `seed_columns` (a seed whose compile extras list its
+    header), and `manifest_unique_id` and `manifest_release_id` (every dbt node:
+    the node's id in its manifest and the release whose compile Job wrote that
+    manifest, which together name the node's compiled code object)."""
     entry = {
         "unique_id":           node.unique_id,
         "schema_name":         node.schema_name,
@@ -145,6 +147,10 @@ def _artifact_entry(node: ManifestNode) -> dict:
         entry["secret_ref"] = node.secret_ref
     if node.image_digest:
         entry["image_digest"] = node.image_digest
+    if node.manifest_unique_id:
+        entry["manifest_unique_id"] = node.manifest_unique_id
+    if node.manifest_release_id:
+        entry["manifest_release_id"] = node.manifest_release_id
     if node.timeout_seconds:
         entry["timeout_seconds"] = node.timeout_seconds
     if node.relation_name:
