@@ -13,8 +13,8 @@ from service.contracts_library import LIBRARY_VERSION, version_triple
 from service.release_timings import ReleaseOutcome
 from tests.fakes import (
     RecordingArtifactWriter,
+    build_handler,
     dbt_node,
-    python_handler,
     source_of,
 )
 from tests.odcs_fixtures import bundle_doc, bundle_file, bundle_node, demo_node, demo_nodes, demo_text, write_bundle
@@ -52,7 +52,7 @@ def test_an_invalid_contract_rejects_the_release_with_invalid_contract(tmp_path)
     source = source_of(bundle_file(
         tmp_path, [demo_node("demo_orders_csv"), KPIS_WITH_NUMERIC_12, demo_node("fx_eur_usd_rates")]))
 
-    timings = python_handler(source, publisher, artifact_writer=writer).handle(release_id="rel-1")
+    timings = build_handler(source, publisher, artifact_writer=writer).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_CONTRACT
@@ -73,7 +73,7 @@ def test_every_invalid_contract_of_a_manifest_is_named_on_the_one_publish(tmp_pa
     publisher = MagicMock()
     source = source_of(bundle_file(tmp_path, [CSV_WITH_SERVERS, KPIS_WITH_NUMERIC_12, demo_node("fx_eur_usd_rates")]))
 
-    python_handler(source, publisher).handle(release_id="rel-1")
+    build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_CONTRACT
@@ -92,7 +92,7 @@ def test_the_invalid_contracts_of_two_manifests_are_named_together(tmp_path):
         bundle_file(second, [CSV_WITH_SERVERS], declared_project="service-b", project="service-b"),
     )
 
-    python_handler(source, publisher).handle(release_id="rel-1")
+    build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["detail"] == "2 nodes failed to parse: analytics.demo_orders_csv, analytics.py_daily_kpis"
@@ -104,7 +104,7 @@ def test_a_bundle_whose_every_contract_is_invalid_names_them_and_is_not_empty(tm
     publisher = MagicMock()
     source = source_of(bundle_file(tmp_path, [KPIS_WITH_NUMERIC_12]))
 
-    python_handler(source, publisher).handle(release_id="rel-1")
+    build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_CONTRACT
@@ -120,7 +120,7 @@ def test_an_invalid_contract_and_an_invalid_sql_report_both_and_the_sql_wins(tmp
         bundle_file(tmp_path, [KPIS_WITH_NUMERIC_12, demo_node("fx_eur_usd_rates")]),
     )
 
-    python_handler(source, publisher).handle(release_id="rel-1")
+    build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_SQL
@@ -139,7 +139,7 @@ def test_the_valid_nodes_of_a_rejected_release_are_still_resolved(tmp_path):
         _dbt_manifest(tmp_path, broken_sql),
     )
 
-    python_handler(source, publisher).handle(release_id="rel-1")
+    build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert sorted(n.node_id for n in kwargs["failed_nodes"]) == ["analytics.py_daily_kpis", "test_schema.broken"]
@@ -149,7 +149,7 @@ def test_a_failed_release_counts_each_issue(tmp_path):
     publisher = MagicMock()
     source = source_of(bundle_file(tmp_path, [CSV_WITH_SERVERS, KPIS_WITH_NUMERIC_12, demo_node("fx_eur_usd_rates")]))
 
-    timings = python_handler(source, publisher).handle(release_id="rel-1")
+    timings = build_handler(source, publisher).handle(release_id="rel-1")
 
     assert timings.contract_failures == {("validate", "column_type"): 1, ("validate", "refused_field"): 1}
 
@@ -160,7 +160,7 @@ def test_a_bundle_the_install_cannot_read_reports_its_message_plain(tmp_path):
     newer = f"{major}.{minor + 1}.0"
     source = source_of(bundle_file(tmp_path, demo_nodes(), producer_contracts=newer))
 
-    python_handler(source, publisher).handle(release_id="rel-1")
+    build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_ARTIFACT
@@ -176,7 +176,7 @@ def test_any_other_unreadable_manifest_is_named_by_its_path_and_its_error(tmp_pa
     bad = tmp_path / "no_nodes.json"
     bad.write_text('{"metadata": {}}')
 
-    python_handler(source_of(ManifestFile(path=str(bad), image_tag="")), publisher).handle(release_id="rel-1")
+    build_handler(source_of(ManifestFile(path=str(bad), image_tag="")), publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_ARTIFACT
@@ -207,7 +207,7 @@ def test_the_failed_nodes_do_not_depend_on_the_order_of_the_manifests_or_of_the_
 
     for order in itertools.permutations(manifests):
         publisher = MagicMock()
-        python_handler(source_of(*order), publisher).handle(release_id="rel-1")
+        build_handler(source_of(*order), publisher).handle(release_id="rel-1")
         assert _failed_node_ids(publisher) == expected, [m.declared_project for m in order]
 
 
@@ -223,7 +223,7 @@ def test_failed_nodes_that_share_an_id_and_a_path_are_ordered_by_what_else_they_
 
     for order in (manifests, manifests[::-1]):
         publisher = MagicMock()
-        python_handler(source_of(*order), publisher).handle(release_id="rel-1")
+        build_handler(source_of(*order), publisher).handle(release_id="rel-1")
         assert _failed_node_ids(publisher) == [
             ("analytics.py_daily_kpis", "service-a"), ("analytics.py_daily_kpis", "service-b")]
 
@@ -262,7 +262,7 @@ def test_an_artifact_level_error_fails_the_release_with_no_failed_nodes(
     bad = artifact_error(tmp_path / "bad")
     publisher = MagicMock()
 
-    python_handler(source_of(*((bad, invalid) if artifact_error_first else (invalid, bad))), publisher).handle(
+    build_handler(source_of(*((bad, invalid) if artifact_error_first else (invalid, bad))), publisher).handle(
         release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
@@ -279,7 +279,7 @@ def test_a_python_node_whose_query_fails_to_resolve_is_named_by_its_contract_fil
         "from analytics.daily_transactions", "from daily_transactions")
     source = source_of(bundle_file(tmp_path, [bundle_node(KPIS_PATH, unqualified)]))
 
-    python_handler(source, publisher).handle(release_id="rel-1")
+    build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     [failed] = kwargs["failed_nodes"]

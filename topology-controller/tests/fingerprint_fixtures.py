@@ -100,35 +100,6 @@ def parse_and_resolve(name: str) -> ParsedArtifact:
     return parsed
 
 
-def candidate_sql_of(name: str, unique_id: str) -> str:
-    """The candidate SQL the dbt builder uploads for one node of a variant, for a
-    release whose id is rel-1, so the candidate schema is _candidate_rel_1."""
-    from config.config import _SYSTEM_RELATIONS
-    from service.candidate_artifacts import DbtSqlArtifactBuilder, RewriteContext
-    from service.release_timings import ReleaseTimings
-    from service.rewriter import candidate_schema_name
-    from tests.fakes import FakeClock, ScriptedMemoryProbe
-
-    parsed = parse_variant(name)
-    uploaded: dict[str, str] = {}
-
-    class _RecordingUploader:
-        def upload(self, release_id: str, unique_id: str, sql: str) -> str:
-            uploaded[unique_id] = sql
-            return ""
-
-    ctx = RewriteContext(
-        release_id="rel-1",
-        registry=NodeRegistry.of_nodes(parsed.nodes).to_lookup(),
-        candidate_schema=candidate_schema_name("rel-1"),
-        dialect="postgres",
-        system_relations=_SYSTEM_RELATIONS["postgres"],
-        timings=ReleaseTimings("rel-1", FakeClock(), ScriptedMemoryProbe(0)),
-    )
-    DbtSqlArtifactBuilder(_RecordingUploader()).build(node_of(parsed, unique_id), ctx)
-    return uploaded[unique_id]
-
-
 @cache
 def base_manifest_path() -> str:
     """The base variant's manifest, gunzipped once into a directory that is removed

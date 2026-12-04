@@ -1,7 +1,4 @@
 {
-  "candidate_sql": {
-    "test_schema.users": "SELECT 1 AS id"
-  },
   "code_bundle": {
     "contract_version": 1,
     "nodes": {
@@ -47,6 +44,7 @@
     {
       "content_hash": "sha256:eda8ff20befc94514f4d10984ae77119cbb8411e9a46f23db32a45460ccaa6bc",
       "image_tag": "registry.example/service-1:1",
+      "manifest_unique_id": "model.service-1.users",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/users.sql",

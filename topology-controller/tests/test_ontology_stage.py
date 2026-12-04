@@ -16,7 +16,7 @@ from domain.exceptions import InvalidCompiledSqlError
 from domain.model import FailedNode, ManifestFile, ManifestKind
 from service.release_timings import ReleaseTimings, Stage
 from streams_contract import RELEASE_PARSED_V1
-from tests.fakes import FakeClock, RecordingContractBundleWriter, ScriptedMemoryProbe, dbt_node, python_handler, source_of
+from tests.fakes import FakeClock, RecordingContractBundleWriter, ScriptedMemoryProbe, build_handler, dbt_node, source_of
 from tests.odcs_fixtures import bound_kpis_text, bundle_file, bundle_node, ontology_vector
 
 PATH = "contracts/py_daily_kpis.odcs.yaml"
@@ -58,7 +58,7 @@ def release(tmp_path, *, ontology_text: str | None, tables=("py_daily_kpis",), e
     files.extend(extra)
     publisher = publisher if publisher is not None else MagicMock()
     writer = writer if writer is not None else RecordingContractBundleWriter()
-    timings = python_handler(
+    timings = build_handler(
         source_of(*files), publisher, contract_bundle_writer=writer, ontology_enabled=enabled,
         progress=progress, clock=clock,
     ).handle(release_id="rel-1")

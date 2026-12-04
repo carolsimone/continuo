@@ -497,7 +497,7 @@ def test_node_carries_new_fields(tmp_path):
     assert shared == {}
 
 
-def test_parser_fills_dependency_and_candidate_sql_from_compiled_code(tmp_path):
+def test_parser_fills_dependency_sqls_and_compiled_code_from_compiled_code(tmp_path):
     node = _minimal_node(name="orders", schema="public", fqn=["svc", "orders"], owner="o", tags=["daily"])
     node["compiled_code"] = "select 1 as x"
     manifest = {"nodes": {"model.svc.orders": node}}
@@ -507,7 +507,7 @@ def test_parser_fills_dependency_and_candidate_sql_from_compiled_code(tmp_path):
 
     model = next(n for n in nodes if n.node_type == "dbt-model")
     assert model.dependency_sqls == ["select 1 as x"]
-    assert model.candidate_sql == "select 1 as x"
+    assert model.compiled_code == "select 1 as x"
 
 
 def test_parser_seed_yields_empty_dependency_sqls():
@@ -517,7 +517,7 @@ def test_parser_seed_yields_empty_dependency_sqls():
 
     seed = next(n for n in nodes if n.node_type == "dbt-seed")
     assert seed.dependency_sqls == []
-    assert seed.candidate_sql == ""
+    assert seed.compiled_code == ""
 
 
 def test_parse_reads_alias_when_present(tmp_path):

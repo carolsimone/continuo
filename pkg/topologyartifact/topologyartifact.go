@@ -258,19 +258,15 @@ func Decode(gz []byte, wantSHA256 string) (Document, error) {
 	return d, nil
 }
 
-// CandidateObjectKey is the S3 key of the object a node's validation Job
-// fetches: the compiled SQL rewritten to the candidate schema for a dbt node
-// (.sql), the validation spec for a python node (.json). topology-controller
-// writes these objects; a dbt seed has none, an unknown-external node has none, and
-// neither does a node type this build does not know, so all three return "".
+// CandidateObjectKey is the S3 key of the validation spec topology-controller
+// writes for a Python node, which the node's validation Job fetches. Every other
+// node returns "": a dbt node's validation Job reads the compiled SQL its
+// project's compile Job stored, and a dbt seed, an unknown-external node and a
+// node type this build does not know have no candidate object.
 func CandidateObjectKey(releaseID, uniqueID, nodeType string) string {
 	t := model.NodeType(nodeType)
-	if !t.IsValid() || t == model.NodeTypeDbtSeed || t.IsExternal() {
+	if !t.IsValid() || t.Runtime() != model.NodeRuntimePython {
 		return ""
 	}
-	ext := "sql"
-	if t.Runtime() == model.NodeRuntimePython {
-		ext = "json"
-	}
-	return fmt.Sprintf("candidate-sql/%s/candidate_%s.%s", releaseID, uniqueID, ext)
+	return fmt.Sprintf("candidate-sql/%s/candidate_%s.json", releaseID, uniqueID)
 }

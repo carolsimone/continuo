@@ -50,6 +50,14 @@ type Node struct {
 	FullRefresh *bool
 	// SeedColumns are a seed's declared columns in declaration order.
 	SeedColumns []SeedColumn
+	// ManifestUniqueID is a dbt node's id in its project's manifest (dbt's own
+	// unique_id), which names its compiled code object; empty for a node that
+	// is not a dbt node.
+	ManifestUniqueID string
+	// ManifestReleaseID is the release whose compile Job wrote the manifest a
+	// dbt node was read from, and its compiled code beside it; empty for a node
+	// that is not a dbt node.
+	ManifestReleaseID string
 }
 
 // SeedColumn is one declared column of a seed; Type is empty when the seed

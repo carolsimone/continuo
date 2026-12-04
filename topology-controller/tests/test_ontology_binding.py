@@ -12,7 +12,7 @@ from domain.exceptions import InvalidOntologyError
 from domain.model import ManifestFile, ManifestKind
 from service.ontology_binding import ReleaseOntology, load_release_ontology
 from service.release_timings import Stage
-from tests.fakes import RecordingContractBundleWriter, build_handler, make_uploader, source_of
+from tests.fakes import RecordingContractBundleWriter, build_handler, source_of
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -63,7 +63,7 @@ def handle(files, *, enabled, writer=None):
     publisher = MagicMock()
     bundle_writer = writer if writer is not None else RecordingContractBundleWriter()
     handler = build_handler(
-        source_of(*files), publisher, make_uploader(), contract_bundle_writer=bundle_writer,
+        source_of(*files), publisher, contract_bundle_writer=bundle_writer,
         ontology_enabled=enabled,
     )
     timings = handler.handle(release_id="rel-1")

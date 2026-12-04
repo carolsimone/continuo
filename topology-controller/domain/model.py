@@ -229,7 +229,8 @@ class ManifestNode:
     schedule_name: str
     criticality: str  # "REGULATORY" | "CORE" | "SECONDARY"
     dependency_sqls: list[str] = field(default_factory=list)
-    candidate_sql: str = ""
+    compiled_code: str = ""  # dbt's compiled code of the node, from its manifest entry;
+    # empty for a node with none (a seed, a python node)
     output_columns: list[dict] = field(default_factory=list)  # python nodes' declared
     # output shape ({name, type, nullable}); empty for dbt nodes
     node_type: NodeType = NodeType.DBT_MODEL
@@ -257,7 +258,7 @@ class ManifestNode:
     # which falls back to table_name). A python node has no alias concept, so
     # its parser sets this to its declared table_name directly.
     csv_source: str = ""  # the csv uri for python-csv nodes; empty otherwise —
-    # NOT schema-rewritten, it is a file location, not a warehouse reference.
+    # a file location, not a warehouse reference.
     secret_ref: str = ""  # the continuo-api-* Secret a python-api node's pod
     # receives as env vars; empty when the node names none.
     timeout_seconds: int | None = None  # the node's declared task timeout in
@@ -303,11 +304,11 @@ class ManifestNode:
         so each version is a node of its own: "<schema>.<name>.v<version>".
 
         The same string keys the topology entry, the code-bundle node map, and
-        the node's candidate-artifact S3 object, so it is derived in one place.
+        a python node's validation spec in S3, so it is derived in one place.
         It is lowercased because the warehouse lookups that resolve a reference
-        to this node already fold case (NodeRegistry.to_lookup and
-        service/rewriter.py), so two declarations differing only in case name
-        one relation and must not produce two identities. The declared
+        to this node already fold case (NodeRegistry.to_lookup), so two
+        declarations differing only in case name one relation and must not
+        produce two identities. The declared
         schema_name and table_name are left untouched — they render into SQL
         and DDL, where the declared spelling is what addresses the relation.
         For a dbt model, seed or snapshot it equals its contract's `id`: the

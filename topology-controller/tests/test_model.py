@@ -36,21 +36,21 @@ def test_manifest_node_defaults_criticality():
         schedule_name="daily",
         criticality="SECONDARY",
         dependency_sqls=["SELECT 1"],
-        candidate_sql="SELECT 1",
+        compiled_code="SELECT 1",
     )
     assert node.criticality == "SECONDARY"
     assert node.upstream_deps == []
 
 
-def test_manifest_node_carries_dependency_sqls_and_candidate_sql():
+def test_manifest_node_carries_dependency_sqls_and_compiled_code():
     node = ManifestNode(
         table_name="t", schema_name="s", project_name="svc", owner="o",
         schedule_name="daily", criticality="SECONDARY",
         dependency_sqls=["select * from s.up"],
-        candidate_sql="select * from s.up",
+        compiled_code="select * from s.up",
     )
     assert node.dependency_sqls == ["select * from s.up"]
-    assert node.candidate_sql == "select * from s.up"
+    assert node.compiled_code == "select * from s.up"
     assert not hasattr(node, "compiled_sql")
 
 

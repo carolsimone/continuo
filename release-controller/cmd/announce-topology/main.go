@@ -217,6 +217,8 @@ func readTopology(r io.Reader) (release.Topology, error) {
 			Materialized:       n.Materialized,
 			FullRefresh:        n.FullRefresh,
 			SeedColumns:        seedColumnsFromArtifact(n.SeedColumns),
+			ManifestUniqueID:   n.ManifestUniqueID,
+			ManifestReleaseID:  n.ManifestReleaseID,
 		})
 	}
 	// Catalog strips every dbt-test node before it applies a promotion, so
@@ -253,6 +255,8 @@ func fromTopology(topo release.Topology) []topologyartifact.Node {
 			Materialized:       n.Materialized,
 			FullRefresh:        n.FullRefresh,
 			SeedColumns:        seedColumnsToArtifact(n.SeedColumns),
+			ManifestUniqueID:   n.ManifestUniqueID,
+			ManifestReleaseID:  n.ManifestReleaseID,
 		})
 	}
 	return nodes

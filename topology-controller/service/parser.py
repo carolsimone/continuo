@@ -563,7 +563,7 @@ def parse_manifest(
             schedule_name=facts.schedule,
             criticality=facts.criticality,
             dependency_sqls=[node["compiled_code"]] if node.get("compiled_code") else [],
-            candidate_sql=node.get("compiled_code", ""),
+            compiled_code=node.get("compiled_code", ""),
             node_type=node_type,
             content_hash=parts.content_hash,
             image_tag=image_tag,
@@ -604,8 +604,8 @@ def parse_manifest(
 
     # Second pass: tests. Each attaches its count to the tracked node(s) it
     # tests, and — when it tests at least one tracked node — becomes a
-    # validation-only node of its own: its compiled SQL is bind-checked in
-    # the candidate schema like a model is built there, so a test that names
+    # validation-only node of its own: the release check bind-checks its
+    # compiled SQL as it builds a model, so a test that names
     # a column the release dropped rejects the release at its source. A test
     # carries no owner or schedule of its own and is never scheduled, so
     # neither is required of it.
@@ -638,7 +638,7 @@ def parse_manifest(
             schedule_name="",
             criticality="SECONDARY",
             dependency_sqls=[compiled] if compiled else [],
-            candidate_sql=compiled,
+            compiled_code=compiled,
             node_type=NodeType.DBT_TEST,
             content_hash=parts.content_hash,
             image_tag=image_tag,

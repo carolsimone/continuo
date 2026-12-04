@@ -14,7 +14,7 @@ from service import candidate_manifest_handler
 from service.contracts_library import LIBRARY_VERSION
 from service.manifest_parsers import ManifestParser
 from streams_contract import RELEASE_PARSED_V1
-from tests.fakes import build_handler, make_uploader, source_of
+from tests.fakes import build_handler, source_of
 
 _LONE_SURROGATE = "\ud800"
 
@@ -56,7 +56,7 @@ def _release_whose_parse_finds(tmp_path, monkeypatch, *failed: FailedNode):
     redis = MagicMock()
     source = source_of(ManifestFile(path=str(manifest), image_tag="", declared_project="service-1"))
 
-    build_handler(source, _publishing(redis), make_uploader()).handle(release_id="rel-1")
+    build_handler(source, _publishing(redis)).handle(release_id="rel-1")
 
     return _published(redis)
 
@@ -110,7 +110,7 @@ def test_a_declared_project_holding_unencodable_text_gets_a_rejection_not_a_retr
     source = source_of(ManifestFile(
         path=str(manifest), image_tag="", declared_project="project" + _LONE_SURROGATE))
 
-    build_handler(source, _publishing(redis), make_uploader()).handle(release_id="rel-1")
+    build_handler(source, _publishing(redis)).handle(release_id="rel-1")
 
     payload = _published(redis)
     assert (payload["status"], payload["failure_kind"], payload["failed_nodes"]) == ("failed", "invalid_artifact", [])
@@ -125,7 +125,7 @@ def test_the_quoted_part_of_an_unencodable_detail_is_capped(tmp_path):
     source = source_of(ManifestFile(
         path=str(manifest), image_tag="", declared_project=_LONE_SURROGATE + "s" * 5000))
 
-    build_handler(source, _publishing(redis), make_uploader()).handle(release_id="rel-1")
+    build_handler(source, _publishing(redis)).handle(release_id="rel-1")
 
     detail = _published(redis)["detail"]
     assert detail.startswith("release rel-1: the failure holds text UTF-8 cannot encode (")

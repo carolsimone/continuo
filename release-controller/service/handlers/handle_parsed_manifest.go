@@ -669,7 +669,9 @@ func releaseNotices(d *Deps, r *releasecheck.Check, candidate, prod release.Topo
 // build a candidate dbt job. upstream_node_ids lists the in-set upstreams (intra-
 // AND cross-project) that must succeed before this node can run its candidate
 // schema build. candidate_artifact_uri is derived from the check and the node
-// (candidateArtifactURI). Dispatch ordering is deterministic but NOT
+// (candidateArtifactURI), and candidate_tables lists the upstream tables the
+// node's validation pod reads from the candidate schema
+// (release.CandidateTables). Dispatch ordering is deterministic but NOT
 // topological; per-node execution sequencing is enforced at runtime by the
 // execution-controller's gating on upstream_node_ids, not by position in this list.
 func validationNodesInOrder(bucket, releaseID string, topo release.Topology, validationIDs []string, inSet, rebuiltFromCandidate map[string]bool) []map[string]any {
@@ -693,6 +695,7 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 			"image_tag":              n.ImageTag,
 			"upstream_node_ids":      release.InSetUpstreams(topo, id, inSet),
 			"candidate_artifact_uri": candidateArtifactURI(bucket, releaseID, n),
+			"candidate_tables":       release.CandidateTables(topo, id),
 			"validation_op":          string(op),
 			"prod_schema":            prodSchema,
 		}

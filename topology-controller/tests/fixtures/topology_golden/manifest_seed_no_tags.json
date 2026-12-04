@@ -1,7 +1,4 @@
 {
-  "candidate_sql": {
-    "public.my_seed": ""
-  },
   "code_bundle": {
     "contract_version": 1,
     "nodes": {
@@ -46,6 +43,7 @@
     {
       "content_hash": "sha256:3c6b49cef1126f973a430e45a5314cd50dc90db9b58b9bfe516849323d29abc7",
       "image_tag": "registry.example/service-1:1",
+      "manifest_unique_id": "seed.service_1.my_seed",
       "materialized": "seed",
       "node_type": "dbt-seed",
       "original_file_path": "seeds/my_seed.csv",

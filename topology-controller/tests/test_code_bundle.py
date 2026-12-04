@@ -8,7 +8,7 @@ def _mk(table="revenue", schema="analytics", **over):
     defaults = dict(
         table_name=table, schema_name=schema, project_name="service-a",
         owner="team-a", schedule_name="daily", criticality="SECONDARY",
-        candidate_sql="select 1", node_type="dbt-model",
+        compiled_code="select 1", node_type="dbt-model",
         raw_code="select 1 -- raw", config={"materialized": "table"},
         source_hash="s", shared_code_hash="m", config_hash="c",
         content_hash="sha256:x", code_unit_ids=["macro.svc.m1"],
@@ -34,7 +34,7 @@ def test_bundle_shape_and_keys():
 
 
 def test_seed_ships_empty_code():
-    seed = _mk(table="countries", node_type="dbt-seed", candidate_sql="", raw_code="",
+    seed = _mk(table="countries", node_type="dbt-seed", compiled_code="", raw_code="",
                code_unit_ids=[], shared_code_hash="")
     bundle = build_code_bundle("rel-1", [seed], {}, tests=[], provenance={})
     node = bundle["nodes"]["analytics.countries"]
@@ -66,7 +66,7 @@ def test_a_python_node_carries_its_projection_beside_its_raw_code_and_a_dbt_node
 
 def test_the_tests_map_carries_each_tracked_test_and_provenance_rides_beside():
     t = _mk(table="not_null_revenue_id", node_type="dbt-test", identity="test.svc.not_null_revenue_id.ab12",
-            candidate_sql="select id from analytics.revenue where id is null", compiled_hash="")
+            compiled_code="select id from analytics.revenue where id is null", compiled_hash="")
     prov = {"svc": {"dbt_version": "1.12.0b1", "image_tag": "abc", "packages": {}, "path_checksum_seeds": []}}
     bundle = build_code_bundle("rel-1", [], {}, tests=[t], provenance=prov)
     assert bundle["tests"]["test.svc.not_null_revenue_id.ab12"]["compiled_code"].startswith("select id")

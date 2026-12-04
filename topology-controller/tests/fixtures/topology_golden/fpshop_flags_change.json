@@ -1,34 +1,4 @@
 {
-  "candidate_sql": {
-    "fp_analytics.cap_dep": "SELECT id FROM \"continuo_dbt\".\"_candidate_rel_1\".\"OrdersCap\"",
-    "fp_analytics.cap_src": "SELECT id, amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.contracted": "SELECT id, CAST(amount AS DECIMAL(12, 2)) AS amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.dim_v.v1": "SELECT id FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.dim_v.v2": "SELECT id, amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.env_model": "SELECT id, 'eu' AS region FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.eph": "SELECT id, amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\" WHERE amount > 0",
-    "fp_analytics.fresh": "SELECT id, created_at FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.from_eph": "WITH __dbt__cte__eph AS (SELECT id, amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\" WHERE amount > 0) SELECT * FROM __dbt__cte__eph",
-    "fp_analytics.gov": "SELECT id FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.incr": "SELECT id, amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.macro_user": "SELECT 1 AS p, 2 AS q",
-    "fp_analytics.orders": "SELECT 1 AS id, 10 AS amount, 'ok  x' AS status, CURRENT_TIMESTAMP AS created_at",
-    "fp_analytics.orders_dep_1": "SELECT id, amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.orders_dep_2": "SELECT id, status FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.recent": "SELECT id, amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\" WHERE created_at >= CURRENT_DATE - 30",
-    "fp_analytics.seed_big": "",
-    "fp_analytics.seed_semi": "",
-    "fp_analytics.seed_users": "",
-    "fp_analytics.self_incr": "SELECT o.id, o.amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\" AS o LEFT JOIN \"continuo_dbt\".\"fp_analytics\".\"self_incr_tbl\" AS t ON t.id = o.id WHERE t.id IS NULL",
-    "fp_analytics.snap_a": "SELECT * FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.snap_b": "SELECT id, amount FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.snap_yml": "SELECT * FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "fp_analytics.src_model": "SELECT * FROM \"continuo_dbt\".\"raw\".\"events\"",
-    "fp_analytics.uses_dim": "SELECT * FROM \"continuo_dbt\".\"_candidate_rel_1\".\"dim_v_v1\"",
-    "fp_analytics.uses_udf": "SELECT id, \"continuo_dbt\".\"fp_analytics\".\"double_it\"(amount) AS doubled FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\"",
-    "test.fpshop.not_null_orders_created_at.e4dfb4cb11": "SELECT created_at FROM (SELECT * FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\" WHERE created_at > '2026-11-12 06:52:13.266473+00:00') AS dbt_subquery WHERE created_at IS NULL",
-    "test.fpshop.not_null_orders_id.84ef11d8fe": "SELECT id FROM \"continuo_dbt\".\"_candidate_rel_1\".\"orders\" WHERE id IS NULL"
-  },
   "code_bundle": {
     "contract_version": 1,
     "nodes": {
@@ -2078,6 +2048,7 @@
     {
       "content_hash": "sha256:301f90d0a2cc12b2f9f89e656b03ef24937a82437712911f3049d90ff1f43f6c",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.cap_dep",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/cap_dep.sql",
@@ -2095,6 +2066,7 @@
     {
       "content_hash": "sha256:1c9462cfa14f821996055bd89a47258cbe15c2930e6d028d2a579a785ed7ba06",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.cap_src",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/cap_src.sql",
@@ -2113,6 +2085,7 @@
     {
       "content_hash": "sha256:1f83cf0f80b880926eecab2fb843e30d86875626d3cce6505697405718ba685a",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.contracted",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/contracted.sql",
@@ -2130,6 +2103,7 @@
     {
       "content_hash": "sha256:aa1bcc90cb598eb0d66556416f7c411ccea6a696ad0ea25f31247176c1e2b103",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.dim_v.v1",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/dim_v_v1.sql",
@@ -2148,6 +2122,7 @@
     {
       "content_hash": "sha256:e22e8df8a3d9fbf00564ab974d1acafd11eec5b4dc9a462deeb05718b08eeec6",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.dim_v.v2",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/dim_v_v2.sql",
@@ -2166,6 +2141,7 @@
     {
       "content_hash": "sha256:c4862568899d2ba56e69b3f250387e3c98a11fd782bb89984b480d90a2b9a500",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.env_model",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/env_model.sql",
@@ -2183,6 +2159,7 @@
     {
       "content_hash": "sha256:7222073ca6a9fb7735611b46e578bbd909eced538604319f10bd6b29d80b47ee",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.eph",
       "materialized": "ephemeral",
       "node_type": "dbt-model",
       "original_file_path": "models/eph.sql",
@@ -2200,6 +2177,7 @@
     {
       "content_hash": "sha256:3898765a216f6d8ea381bd041e3e1988771882f5e18077b99656e91a7683aad9",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.fresh",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/fresh.sql",
@@ -2217,6 +2195,7 @@
     {
       "content_hash": "sha256:20f86404682b0838eb072f83b7d6dd0f311f0a1397c1480a00437a46426ef762",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.from_eph",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/from_eph.sql",
@@ -2235,6 +2214,7 @@
     {
       "content_hash": "sha256:c91d6e390873d58be2fdec89e35cb5261bad37e17f3113016eee5ba7b1a02567",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.gov",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/gov.sql",
@@ -2252,6 +2232,7 @@
     {
       "content_hash": "sha256:9ee8625ceb14730dc1e5d6964a958149e78bd59c65fa5302dd9add89c7f42797",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.incr",
       "materialized": "incremental",
       "node_type": "dbt-model",
       "original_file_path": "models/incr.sql",
@@ -2269,6 +2250,7 @@
     {
       "content_hash": "sha256:14343d8481ed5b6304d2c4f57c9612e227317ae1144d4e3d56c0a6546382cc68",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.macro_user",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/macro_user.sql",
@@ -2284,6 +2266,7 @@
     {
       "content_hash": "sha256:5073cdbe1cc4be903b4f8843572d507006262c1c8bace9c3889fdad397114513",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.orders",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/orders.sql",
@@ -2299,6 +2282,7 @@
     {
       "content_hash": "sha256:19de5f281954e6a3bfba1921cb28ec0712f9dfc8fe3ca5ebe71adf543fe333ad",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.orders_dep_1",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/orders_dep_1.sql",
@@ -2316,6 +2300,7 @@
     {
       "content_hash": "sha256:9ad3f1dffff680c01c7d4d54a00bc37806f3cef195b381c083e033237309d829",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.orders_dep_2",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/orders_dep_2.sql",
@@ -2333,6 +2318,7 @@
     {
       "content_hash": "sha256:26c60ee1544fb5426ed5b9b84ee7bb3b95d1609702665b6fc8c434bdc5f73c33",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.recent",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/recent.sql",
@@ -2350,6 +2336,7 @@
     {
       "content_hash": "sha256:58faa70465e60b83cad86130655a46a0cb3ab85516719a99058c0cc600ff76c2",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "seed.fpshop.seed_big",
       "materialized": "seed",
       "node_type": "dbt-seed",
       "original_file_path": "seeds/seed_big.csv",
@@ -2380,6 +2367,7 @@
     {
       "content_hash": "sha256:af740ae9e2b8098c31111d3f5897728a0a9cd8b65038fb16074e1dad245b6121",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "seed.fpshop.seed_semi",
       "materialized": "seed",
       "node_type": "dbt-seed",
       "original_file_path": "seeds/seed_semi.csv",
@@ -2406,6 +2394,7 @@
     {
       "content_hash": "sha256:d9ec44a21f6f8cc02edd3f521097f4025c45959834189f386970268fb840f749",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "seed.fpshop.seed_users",
       "materialized": "seed",
       "node_type": "dbt-seed",
       "original_file_path": "seeds/seed_users.csv",
@@ -2436,6 +2425,7 @@
     {
       "content_hash": "sha256:0d91d8e12d356498dcd0a97a77eb6cf5b1e789e2ce183a0c7fcd5ff65ef6b2cb",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.self_incr",
       "materialized": "incremental",
       "node_type": "dbt-model",
       "original_file_path": "models/self_incr.sql",
@@ -2454,6 +2444,7 @@
     {
       "content_hash": "sha256:9f2328f4bb0a0de4f507f030702b7f8d7052b9234c72d3f483eeff6755203a34",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "snapshot.fpshop.snap_a",
       "materialized": "snapshot",
       "node_type": "dbt-snapshot",
       "original_file_path": "snapshots/two.sql",
@@ -2471,6 +2462,7 @@
     {
       "content_hash": "sha256:eed565b6b599a26e4531fed43e206452a71568ce4f49a1ce65d5e0c69a009096",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "snapshot.fpshop.snap_b",
       "materialized": "snapshot",
       "node_type": "dbt-snapshot",
       "original_file_path": "snapshots/two.sql",
@@ -2488,6 +2480,7 @@
     {
       "content_hash": "sha256:f101b5f5d354c607210798528bde8dd9d9bdce66b825e51af8e6984c0b6f30f5",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "snapshot.fpshop.snap_yml",
       "materialized": "snapshot",
       "node_type": "dbt-snapshot",
       "original_file_path": "models/schema.yml",
@@ -2505,6 +2498,7 @@
     {
       "content_hash": "sha256:b2071d195aa00281dcfc21216fe4386b26dfc42d0c6d9e79894fff1af49913c6",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.src_model",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/src_model.sql",
@@ -2522,6 +2516,7 @@
     {
       "content_hash": "sha256:81dbd12528ebb21f70a3fe1a91e7a3a5e6525fc69e739ab020927e52f3a17676",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.uses_dim",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/uses_dim.sql",
@@ -2539,6 +2534,7 @@
     {
       "content_hash": "sha256:61b7b61b3c8461f4049ae31fb8f467acaa2e1a9a9c771b8fb09f4b6faca7622e",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "model.fpshop.uses_udf",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/uses_udf.sql",
@@ -2570,6 +2566,7 @@
     {
       "content_hash": "sha256:361d2f0ab868890228fec1a675c584bd2da583d74733f4c417346d7cc92a7fc0",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "test.fpshop.not_null_orders_created_at.e4dfb4cb11",
       "node_type": "dbt-test",
       "original_file_path": "models/schema.yml",
       "project_name": "fpshop",
@@ -2586,6 +2583,7 @@
     {
       "content_hash": "sha256:736f69cfb39d520fef8136c4966b8674aaf35438c63a74e6e784c8ede4e544cb",
       "image_tag": "registry.example/fpshop:1",
+      "manifest_unique_id": "test.fpshop.not_null_orders_id.84ef11d8fe",
       "node_type": "dbt-test",
       "original_file_path": "models/schema.yml",
       "project_name": "fpshop",

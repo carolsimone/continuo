@@ -1,10 +1,4 @@
 {
-  "candidate_sql": {
-    "public.my_seed": "",
-    "public.my_snapshot": "",
-    "public.orders": "SELECT id FROM \"_candidate_rel_1\".users",
-    "public.users": "SELECT 1 AS id"
-  },
   "code_bundle": {
     "contract_version": 1,
     "nodes": {
@@ -122,6 +116,7 @@
     {
       "content_hash": "sha256:3c6b49cef1126f973a430e45a5314cd50dc90db9b58b9bfe516849323d29abc7",
       "image_tag": "registry.example/service-1:1",
+      "manifest_unique_id": "seed.service_1.my_seed",
       "materialized": "seed",
       "node_type": "dbt-seed",
       "original_file_path": "seeds/my_seed.csv",
@@ -137,6 +132,7 @@
     {
       "content_hash": "sha256:ec3d8caa4a1514dd0d3199efda44076ea12969aa377f465420b737991e60c36a",
       "image_tag": "registry.example/service-1:1",
+      "manifest_unique_id": "snapshot.service_1.my_snapshot",
       "materialized": "snapshot",
       "node_type": "dbt-snapshot",
       "original_file_path": "snapshots/my_snapshot.sql",
@@ -152,6 +148,7 @@
     {
       "content_hash": "sha256:0e2627de0f7e2607ebd1e02f5b15571a7adf807b5f35a97cd2e17f8936d3e1df",
       "image_tag": "registry.example/service-1:1",
+      "manifest_unique_id": "model.service_1.orders",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/orders.sql",
@@ -169,6 +166,7 @@
     {
       "content_hash": "sha256:addd822a40ac7163970695a2a8935dff4b4eb3fc14a3677a91320d7d61fae2c5",
       "image_tag": "registry.example/service-1:1",
+      "manifest_unique_id": "model.service_1.users",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/users.sql",

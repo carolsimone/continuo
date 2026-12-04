@@ -17,7 +17,7 @@ of that thing, its key column is bound to `BenchRow.id` and every other column
 is `local`, so the ontology check has nothing to refuse. Without it the estate
 holds no ontology and no binding.
 
-The SQL is only parsed and rewritten, never run, so its cost depends on its
+The SQL is only parsed, never run, so its cost depends on its
 shape and size, not on what it means. Each manifest carries the macros of a
 real dbt project (`fixtures/macros.json.gz`), which is most of a real
 manifest's bytes.
@@ -103,7 +103,7 @@ class Estate:
 
     @property
     def dbt_nodes_with_sql(self) -> int:
-        """The dbt nodes that carry compiled SQL, so one candidate upload each."""
+        """The dbt nodes that carry compiled SQL, so one SQL to resolve each."""
         return self.models + self.tests
 
 

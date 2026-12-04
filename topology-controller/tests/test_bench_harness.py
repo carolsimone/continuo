@@ -285,7 +285,7 @@ def _line(rep, **stage_seconds):
 
 
 def test_compare_flags_a_stage_that_slowed_by_more_than_twenty_percent_per_node():
-    before = [_line(rep, resolve=0.600, rewrite=1.000) for rep in (1, 2, 3)]
-    after = [_line(rep, resolve=0.730, rewrite=1.190) for rep in (1, 2, 3)]
+    before = [_line(rep, resolve=0.600, candidate_upload=1.000) for rep in (1, 2, 3)]
+    after = [_line(rep, resolve=0.730, candidate_upload=1.190) for rep in (1, 2, 3)]
     rows = {row.stage: row for row in compare(before, after)}
-    assert rows["resolve"].slower and not rows["rewrite"].slower
+    assert rows["resolve"].slower and not rows["candidate_upload"].slower

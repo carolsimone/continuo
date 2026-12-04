@@ -132,7 +132,7 @@ def test_python_node_builder_builds_the_demo_node():
         schedule_name="daily",
         criticality="SECONDARY",
         dependency_sqls=["select id from analytics.table_b", "select a from analytics.table_a"],
-        candidate_sql="",
+        compiled_code="",
         output_columns=[{"name": "id", "type": "INTEGER", "nullable": False},
                         {"name": "amount", "type": "NUMERIC(10,2)", "nullable": True}],
         node_type=NodeType.PYTHON_NODE,
@@ -170,7 +170,7 @@ def test_the_content_hash_folds_the_two_producer_parts_with_the_projection_hash(
 def test_the_node_is_a_python_node_of_the_given_project_and_image():
     node = _build(_fields(), project="other-svc", image_tag="img:9")
     assert (node.runtime, node.project_name, node.image_tag) == (Runtime.PYTHON, "other-svc", "img:9")
-    assert (node.resolved_relation, node.candidate_sql, node.code_unit_ids) == ("table_test", "", [])
+    assert (node.resolved_relation, node.compiled_code, node.code_unit_ids) == ("table_test", "", [])
     assert node.original_file_path == "scripts/table_test.py"
     assert node.declared_columns == 2
 

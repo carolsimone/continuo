@@ -7,9 +7,8 @@ release-controller can name the object a node's validation Job reads.
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from domain.model import ManifestFile, Runtime
-from service.candidate_artifacts import DbtSqlArtifactBuilder, PythonSpecArtifactBuilder
-from tests.fakes import RecordingArtifactWriter, dispatch_handler, make_uploader, source_of
+from domain.model import ManifestFile
+from tests.fakes import RecordingArtifactWriter, build_handler, source_of
 from tests.odcs_fixtures import bundle_file, demo_nodes
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -18,13 +17,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 def _artifact_nodes(*files) -> dict[str, dict]:
     writer = RecordingArtifactWriter()
     publisher = MagicMock()
-    builders = {
-        Runtime.DBT: DbtSqlArtifactBuilder(make_uploader()),
-        Runtime.PYTHON: PythonSpecArtifactBuilder(make_uploader("s3://x.json")),
-    }
-    dispatch_handler(
-        source_of(*files), publisher, artifact_builders=builders, artifact_writer=writer,
-    ).handle(release_id="rel-2")
+    build_handler(source_of(*files), publisher, artifact_writer=writer).handle(release_id="rel-2")
     assert publisher.publish_ok.call_count == 1, publisher.publish_failed.call_args_list
     return {node["unique_id"]: node for node in writer.writes[0]["nodes"]}
 

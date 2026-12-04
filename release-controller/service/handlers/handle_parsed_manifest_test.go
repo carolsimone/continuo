@@ -1223,7 +1223,8 @@ func TestHandleParseOK_DerivesCandidateArtifactURIPerNode(t *testing.T) {
 	deps, store := seedToParsing(t, "rA", map[string]string{"svc-a": "sha-a"})
 
 	topo := release.Topology{
-		{UniqueID: "a1", ProjectName: "svc-a", NodeType: "dbt-model", ContentHash: "h_a1", ImageTag: "sha-a"},
+		{UniqueID: "a1", ProjectName: "svc-a", NodeType: "dbt-model", ContentHash: "h_a1", ImageTag: "sha-a",
+			ManifestUniqueID: "model.svc_a.a1", ManifestReleaseID: "rA"},
 		{UniqueID: "a2", ProjectName: "svc-a", NodeType: "python-node", ContentHash: "h_a2", ImageTag: "sha-a", UpstreamUniqueIDs: []string{"a1"}},
 	}
 	require.NoError(t, handlers.HandleParsedManifest(context.Background(), deps, handlers.HandleParsedManifestInput{
@@ -1245,7 +1246,7 @@ func TestHandleParseOK_DerivesCandidateArtifactURIPerNode(t *testing.T) {
 		got[n.UniqueID] = n.CandidateArtifactURI
 		op[n.UniqueID] = n.ValidationOp
 	}
-	assert.Equal(t, "s3://continuo/candidate-sql/rA/candidate_a1.sql", got["a1"])
+	assert.Equal(t, "s3://continuo/svc-a/rA/compiled/model.svc_a.a1.sql", got["a1"])
 	assert.Equal(t, "s3://continuo/candidate-sql/rA/candidate_a2.json", got["a2"])
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromSQL), op["a1"])
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromColumns), op["a2"])

@@ -26,21 +26,22 @@ def _run(estate, store, **kwargs):
     assert publisher.ok, publisher.failure
 
 
-def test_each_sql_is_parsed_twice_once_to_resolve_and_once_to_rewrite(monkeypatch):
+def test_each_sql_is_parsed_once_to_resolve_it(monkeypatch):
     estate = generate_estate(20, columns=4)
     parses = []
     real = sqlglot.parse_one
     monkeypatch.setattr(sqlglot, "parse_one", lambda sql, *a, **kw: parses.append(sql) or real(sql, *a, **kw))
     _run(estate, MemoryS3(estate.objects))
-    assert len(parses) == 2 * (estate.dbt_nodes_with_sql + estate.python_reads)
+    assert len(parses) == estate.dbt_nodes_with_sql + estate.python_reads
 
 
-def test_a_release_puts_one_object_per_node_with_sql_or_spec_plus_the_three_release_documents():
+def test_a_release_puts_one_spec_per_python_node_plus_the_three_release_documents():
     """The documents are the code bundle, the contract bundle and the topology artifact."""
     estate = generate_estate(20, columns=4)
+    assert estate.python_nodes
     store = MemoryS3(estate.objects)
     _run(estate, store)
-    assert store.puts == estate.dbt_nodes_with_sql + estate.python_nodes + 3
+    assert store.puts == estate.python_nodes + 3
 
 
 def test_progress_is_reported_after_every_manifest_and_every_node_of_every_per_node_stage(monkeypatch):
@@ -85,7 +86,9 @@ def test_progress_is_reported_after_a_node_that_fails_to_resolve(monkeypatch):
 
 
 def test_progress_is_reported_after_a_node_whose_build_fails():
-    estate = generate_estate(20, columns=4, python_share=0.0)
+    """The first put of the release is the spec of its first python node."""
+    estate = generate_estate(20, columns=4)
+    assert estate.python_nodes
     calls = []
     calls_when_the_put_failed = []
 

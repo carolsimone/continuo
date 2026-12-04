@@ -1,9 +1,4 @@
 {
-  "candidate_sql": {
-    "test_schema.orders": "SELECT * FROM \"_candidate_rel_1\".users",
-    "test_schema.summary": "SELECT * FROM test_schema.py_metrics",
-    "test_schema.users": "SELECT 1 AS id"
-  },
   "code_bundle": {
     "contract_version": 1,
     "nodes": {
@@ -111,6 +106,7 @@
     {
       "content_hash": "sha256:55ceac9b4f7f8902cc27398292e20b85400e66aba6545038bad673a208661cd0",
       "image_tag": "registry.example/service-2:1",
+      "manifest_unique_id": "model.service-2.orders",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/orders.sql",
@@ -142,6 +138,7 @@
     {
       "content_hash": "sha256:97b793d0c0c775c068880821b2f315ded67581d05a65ba9fe15e23eaf69482d1",
       "image_tag": "registry.example/service-4:1",
+      "manifest_unique_id": "model.service-4.summary",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/summary.sql",
@@ -159,6 +156,7 @@
     {
       "content_hash": "sha256:eda8ff20befc94514f4d10984ae77119cbb8411e9a46f23db32a45460ccaa6bc",
       "image_tag": "registry.example/service-1:1",
+      "manifest_unique_id": "model.service-1.users",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/users.sql",

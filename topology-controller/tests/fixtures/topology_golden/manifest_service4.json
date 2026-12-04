@@ -1,7 +1,4 @@
 {
-  "candidate_sql": {
-    "test_schema.summary": "SELECT * FROM test_schema.py_metrics"
-  },
   "code_bundle": {
     "contract_version": 1,
     "nodes": {
@@ -61,6 +58,7 @@
     {
       "content_hash": "sha256:97b793d0c0c775c068880821b2f315ded67581d05a65ba9fe15e23eaf69482d1",
       "image_tag": "registry.example/service-4:1",
+      "manifest_unique_id": "model.service-4.summary",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/summary.sql",

@@ -629,7 +629,8 @@ func seedToValidatingWithURIs(t *testing.T, releaseID string) (*handlers.Deps, *
 
 	topo := release.Topology{
 		{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{},
-			NodeType: "dbt-model", OriginalFilePath: "models/a.sql", ImageTag: "sha-a"},
+			NodeType: "dbt-model", OriginalFilePath: "models/a.sql", ImageTag: "sha-a",
+			ManifestUniqueID: "model.svc_a.a", ManifestReleaseID: releaseID},
 		{UniqueID: "b", ProjectName: "svc-a", UpstreamUniqueIDs: []string{"a"},
 			NodeType: "python-node", OriginalFilePath: "python/b.py", ImageTag: "sha-a"},
 	}
@@ -707,7 +708,7 @@ func TestHandleValidationResult_Rejected_CarriesCandidateArtifactURIAndProvenanc
 		byID[pn.NodeID] = pn.CandidateArtifactURI
 		runResultsByID[pn.NodeID] = pn.RunResultsURI
 	}
-	assert.Equal(t, "s3://continuo/candidate-sql/rA/candidate_a.sql", byID["a"],
+	assert.Equal(t, "s3://continuo/svc-a/rA/compiled/model.svc_a.a.sql", byID["a"],
 		"ok nodes must also carry candidate_artifact_uri (pointer, not inline content)")
 	assert.Equal(t, "s3://continuo/candidate-sql/rA/candidate_b.json", byID["b"],
 		"failing node must carry candidate_artifact_uri")

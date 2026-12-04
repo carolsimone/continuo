@@ -36,7 +36,7 @@ def _dbt_node() -> ManifestNode:
     return ManifestNode(
         table_name="revenue", schema_name="analytics", project_name="service-a",
         owner="team-a", schedule_name="daily", criticality="SECONDARY",
-        candidate_sql="select 1 as id from analytics.orders", node_type="dbt-model",
+        compiled_code="select 1 as id from analytics.orders", node_type="dbt-model",
         raw_code="select 1 as id from {{ ref('orders') }}",
         config={"materialized": "table", "meta": {"owner": "team-a"}},
         source_hash="s1", shared_code_hash="m1", config_hash="c1",

@@ -14,7 +14,6 @@ from tests.fakes import (
     build_handler,
     dbt_node,
     make_uploader,
-    python_handler,
     source_of,
     source_with_nodes,
 )
@@ -36,7 +35,7 @@ def _topology(source, **handler_options):
     """Run the handler on source and return the nodes of the topology artifact
     it wrote, by unique_id."""
     writer = RecordingArtifactWriter()
-    build_handler(source, MagicMock(), make_uploader(), artifact_writer=writer, **handler_options).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), artifact_writer=writer, **handler_options).handle(release_id="rel-1")
     return {n["unique_id"]: n for n in writer.nodes}
 
 
@@ -53,26 +52,11 @@ def test_the_probe_release_writes_one_unknown_external_node_and_two_edges(tmp_pa
     assert len(by_id) == 3
 
 
-def test_an_unknown_external_node_gets_no_candidate_object_and_no_bundle_entry(tmp_path):
-    uploader, bundle_uploader = make_uploader(), FakeBundleUploader()
-    build_handler(
-        _probe_release(tmp_path), MagicMock(), uploader, bundle_uploader=bundle_uploader,
-    ).handle(release_id="rel-1")
-    assert {c.kwargs["unique_id"] for c in uploader.upload.call_args_list} == {
-        "test_schema.probe_reads_source", "test_schema.probe_reads_raw_name",
-    }
+def test_an_unknown_external_node_gets_no_bundle_entry(tmp_path):
+    bundle_uploader = FakeBundleUploader()
+    build_handler(_probe_release(tmp_path), MagicMock(), bundle_uploader=bundle_uploader).handle(release_id="rel-1")
     ((_, bundle),) = bundle_uploader.uploads
     assert sorted(bundle["nodes"]) == ["test_schema.probe_reads_raw_name", "test_schema.probe_reads_source"]
-
-
-def test_a_reader_of_an_unknown_external_table_still_reads_it_where_it_is(tmp_path):
-    """An unknown-external node is not in the rewriter's lookup, so the candidate
-    schema never takes the table's place in a reader's SQL."""
-    uploader = make_uploader()
-    build_handler(_probe_release(tmp_path), MagicMock(), uploader).handle(release_id="rel-1")
-    for call in uploader.upload.call_args_list:
-        assert "external_probe" in call.kwargs["sql"]
-        assert "_candidate_rel_1" not in call.kwargs["sql"]
 
 
 def test_an_unknown_external_node_never_takes_an_image_tag(tmp_path):
@@ -89,7 +73,7 @@ def test_an_unknown_external_node_never_takes_an_image_digest(tmp_path):
 
 
 def test_the_release_counts_its_unknown_external_nodes_under_the_external_runtime(tmp_path):
-    timings = build_handler(_probe_release(tmp_path), MagicMock(), make_uploader()).handle(release_id="rel-1")
+    timings = build_handler(_probe_release(tmp_path), MagicMock()).handle(release_id="rel-1")
     assert timings.nodes == {"dbt": 2, "python": 0, "external": 1}
     assert timings.columns == {"dbt": 0, "python": 0, "external": 0}
 
@@ -98,7 +82,7 @@ def test_the_resolve_stage_times_the_unknown_external_step_in_its_one_run(tmp_pa
     """Making the unknown-external nodes is part of resolving: it adds no stage and no
     second run of the resolve stage."""
     timings = build_handler(
-        _probe_release(tmp_path), MagicMock(), make_uploader(), clock=FakeClock(step=1.0),
+        _probe_release(tmp_path), MagicMock(), clock=FakeClock(step=1.0),
     ).handle(release_id="rel-1")
     resolve = timings.stages[Stage.RESOLVE]
     assert (resolve.runs, resolve.seconds, resolve.counts) == (1, 1.0, {"nodes": 2})
@@ -142,23 +126,15 @@ def test_a_table_written_under_an_alias_is_no_unknown_external_node(tmp_path):
     assert sorted(_topology(source_with_nodes(tmp_path, reader, aliased))) == ["test_schema.orders_v2", "test_schema.reader"]
 
 
-def test_a_raw_read_of_an_aliased_models_declared_name_is_no_node_no_edge_and_no_redirect(tmp_path):
+def test_a_raw_read_of_an_aliased_models_declared_name_is_no_node_and_no_edge(tmp_path):
     """The model named orders_v2 whose alias is orders writes test_schema.orders.
     A raw read of test_schema.orders_v2 names that model's identity, not a
-    relation it writes: it makes no unknown-external node, no edge, and the reader's
-    candidate SQL keeps the name as written."""
+    relation it writes: it makes no unknown-external node and no edge."""
     reader = dbt_node("reader") | {"compiled_code": "SELECT * FROM test_schema.orders_v2"}
     aliased = dbt_node("orders_v2") | {"alias": "orders"}
-    writer, uploader = RecordingArtifactWriter(), make_uploader()
-    build_handler(
-        source_with_nodes(tmp_path, reader, aliased), MagicMock(), uploader, artifact_writer=writer,
-    ).handle(release_id="rel-1")
-    by_id = {n["unique_id"]: n for n in writer.nodes}
+    by_id = _topology(source_with_nodes(tmp_path, reader, aliased))
     assert sorted(by_id) == ["test_schema.orders_v2", "test_schema.reader"]
     assert by_id["test_schema.reader"]["upstream_unique_ids"] == []
-    sqls = {c.kwargs["unique_id"]: c.kwargs["sql"] for c in uploader.upload.call_args_list}
-    assert "test_schema.orders_v2" in sqls["test_schema.reader"]
-    assert "_candidate_rel_1" not in sqls["test_schema.reader"]
 
 
 def test_a_system_table_is_no_unknown_external_node(tmp_path):
@@ -210,7 +186,7 @@ def _trino_topology_bytes(tmp_path, compiled_code):
     writer = RecordingArtifactWriter()
     reader = dbt_node("reader") | {"compiled_code": compiled_code}
     build_handler(
-        source_with_nodes(tmp_path, reader), MagicMock(), make_uploader(), artifact_writer=writer,
+        source_with_nodes(tmp_path, reader), MagicMock(), artifact_writer=writer,
         dialect="trino", system_relations=_SYSTEM_RELATIONS["trino"],
     ).handle(release_id="rel-1")
     # The reader's content_hash folds its compiled SQL, which differs with the
@@ -246,7 +222,7 @@ def _trino_topology_with_a_node_building_runtime_nodes(tmp_path, compiled_code):
     reader = dbt_node("reader") | {"compiled_code": compiled_code}
     builder = dbt_node("nodes") | {"schema": "runtime"}
     build_handler(
-        source_with_nodes(tmp_path, reader, builder), MagicMock(), make_uploader(), artifact_writer=writer,
+        source_with_nodes(tmp_path, reader, builder), MagicMock(), artifact_writer=writer,
         dialect="trino", system_relations=_SYSTEM_RELATIONS["trino"],
     ).handle(release_id="rel-1")
     return {n["unique_id"]: n for n in writer.nodes}
@@ -278,67 +254,31 @@ def test_a_system_read_beside_a_real_read_of_a_built_table_gets_one_edge_to_the_
         assert by_id["test_schema.reader"]["upstream_unique_ids"] == ["runtime.nodes"]
 
 
-def _trino_candidate_sqls(tmp_path, **readers):
-    """The candidate SQL the handler uploads for each reader of a release on Trino
-    in which a node builds runtime.nodes, by the reader's name. readers maps a
-    reader's name to its compiled code."""
-    uploader = make_uploader()
-    nodes = [dbt_node(name) | {"compiled_code": sql} for name, sql in readers.items()]
-    builder = dbt_node("nodes") | {"schema": "runtime"}
-    build_handler(
-        source_with_nodes(tmp_path, builder, *nodes), MagicMock(), uploader,
-        dialect="trino", system_relations=_SYSTEM_RELATIONS["trino"],
-    ).handle(release_id="rel-1")
-    sqls = {c.kwargs["unique_id"]: c.kwargs["sql"] for c in uploader.upload.call_args_list}
-    return {name: sqls[f"test_schema.{name}"] for name in readers}
-
-
-def test_a_system_catalog_read_stays_on_the_system_catalog_while_a_real_read_goes_to_the_candidate_schema(tmp_path):
-    """A node builds runtime.nodes, so the registry knows ('runtime', 'nodes'). The
-    engine's own system.runtime.nodes is not that node: its candidate SQL names
-    the table where it is, while warehouse.runtime.nodes, which the node does
-    build, is redirected to the release's candidate schema."""
-    sqls = _trino_candidate_sqls(
-        tmp_path,
-        sys_reader="SELECT * FROM system.runtime.nodes",
-        real_reader="SELECT * FROM warehouse.runtime.nodes",
-    )
-    assert sqls["sys_reader"] == "SELECT * FROM system.runtime.nodes"
-    assert sqls["real_reader"] == 'SELECT * FROM warehouse."_candidate_rel_1".nodes'
-
-
-def test_a_system_read_beside_a_real_read_of_a_built_table_is_split_in_either_order(tmp_path):
-    for first, second in (("system", "warehouse"), ("warehouse", "system")):
-        sqls = _trino_candidate_sqls(
-            tmp_path,
-            mixed=f"SELECT * FROM {first}.runtime.nodes a JOIN {second}.runtime.nodes b ON 1 = 1",
-        )
-        sql = sqls["mixed"]
-        assert "system.runtime.nodes" in sql, sql
-        assert 'warehouse."_candidate_rel_1".nodes' in sql, sql
-        assert sql.count("_candidate_rel_1") == 1, sql
-
-
-def test_a_python_nodes_system_read_is_left_alone_in_its_uploaded_spec(tmp_path):
-    """The python builder rewrites each declared read with the same rule: a read
-    of the engine's system.runtime.nodes stays, one of the built
-    warehouse.runtime.nodes is redirected."""
+def test_a_python_nodes_spec_carries_its_declared_reads_exactly_as_written(tmp_path):
+    """The validation runtime points each read at the release's own tables
+    itself, so the spec carries every declared read query as the contract writes
+    it: a read of a table another node of the release builds, a read of the
+    engine's own system catalog and a read of an outside table alike, in the
+    order of their names."""
     builder = python_node("nodes", schema="runtime", reads={"one": "select 1 as id"})
     reader = python_node("reader", reads={
-        "a_system": "SELECT * FROM system.runtime.nodes",
-        "b_built": "SELECT * FROM warehouse.runtime.nodes",
+        "a_system": "select * from system.runtime.nodes",
+        "b_built": "SELECT n.id FROM warehouse.runtime.nodes AS n",
+        "c_outside": "select id from Raw.Outside_Table",
     })
     source = source_of(bundle_file(tmp_path, [builder, reader]))
     spec_uploader = make_uploader("s3://x.json")
-    python_handler(
+    build_handler(
         source, MagicMock(), spec_uploader=spec_uploader, dialect="trino",
         system_relations=_SYSTEM_RELATIONS["trino"],
     ).handle(release_id="rel-1")
     specs = {c.kwargs["unique_id"]: c.kwargs["spec"] for c in spec_uploader.upload.call_args_list}
     assert specs["test_schema.reader"]["reads"] == [
-        "SELECT * FROM system.runtime.nodes",
-        'SELECT * FROM warehouse."_candidate_rel_1".nodes',
+        "select * from system.runtime.nodes",
+        "SELECT n.id FROM warehouse.runtime.nodes AS n",
+        "select id from Raw.Outside_Table",
     ]
+    assert specs["runtime.nodes"]["reads"] == ["select 1 as id"]
 
 
 def test_a_dbt_test_reading_an_outside_table_makes_no_node_and_no_edge(tmp_path):
@@ -363,7 +303,7 @@ def test_a_dbt_test_reading_an_outside_table_makes_no_node_and_no_edge(tmp_path)
 def test_a_python_node_read_of_an_outside_table_makes_an_unknown_external_node(tmp_path):
     source = source_of(bundle_file(tmp_path, [python_node(reads={"ext": "select id from raw.ext"})]))
     writer, spec_uploader = RecordingArtifactWriter(), make_uploader("s3://x.json")
-    python_handler(source, MagicMock(), spec_uploader=spec_uploader, artifact_writer=writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), spec_uploader=spec_uploader, artifact_writer=writer).handle(release_id="rel-1")
     by_id = {n["unique_id"]: n for n in writer.nodes}
     assert sorted(by_id) == ["raw.ext", "test_schema.py_metrics"]
     assert by_id["raw.ext"]["node_type"] == "unknown-external"
@@ -382,7 +322,7 @@ def test_one_python_node_naming_a_table_two_ways_gets_one_unknown_external_node_
     })
     source = source_of(bundle_file(tmp_path, [node]))
     writer = RecordingArtifactWriter()
-    python_handler(
+    build_handler(
         source, MagicMock(), spec_uploader=make_uploader("s3://x.json"), artifact_writer=writer,
     ).handle(release_id="rel-1")
     by_id = {n["unique_id"]: n for n in writer.nodes}
@@ -394,7 +334,7 @@ def test_one_python_node_naming_a_table_two_ways_gets_one_unknown_external_node_
 def test_a_python_csv_node_makes_no_unknown_external_node(tmp_path):
     source = source_of(bundle_file(tmp_path, [python_node("py_metrics", kind="python-csv")]))
     writer = RecordingArtifactWriter()
-    python_handler(source, MagicMock(), artifact_writer=writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), artifact_writer=writer).handle(release_id="rel-1")
     assert [n["node_type"] for n in writer.nodes] == ["python-csv"]
     assert writer.nodes[0]["upstream_unique_ids"] == []
 
@@ -409,7 +349,7 @@ def test_a_release_with_a_failed_node_publishes_the_failure_and_no_unknown_exter
     reader = dbt_node("reader") | {"compiled_code": RAW_NAME_READ}
     publisher, writer = MagicMock(), RecordingArtifactWriter()
     build_handler(
-        source_with_nodes(tmp_path, broken, reader), publisher, make_uploader(), artifact_writer=writer,
+        source_with_nodes(tmp_path, broken, reader), publisher, artifact_writer=writer,
     ).handle(release_id="rel-1")
     publisher.publish_failed.assert_called_once()
     publisher.publish_ok.assert_not_called()
@@ -428,7 +368,7 @@ def test_the_same_release_always_writes_the_same_bytes(tmp_path):
     def written_bytes(*, reverse):
         writer = RecordingArtifactWriter()
         build_handler(
-            _probe_release(tmp_path, reverse=reverse), MagicMock(), make_uploader(), artifact_writer=writer,
+            _probe_release(tmp_path, reverse=reverse), MagicMock(), artifact_writer=writer,
         ).handle(release_id="rel-1")
         return canonical_topology_json(tenant_id="default", release_id="rel-1", nodes=writer.nodes)
 

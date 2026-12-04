@@ -23,7 +23,7 @@ def _node_entry(n: ManifestNode) -> dict:
     entry = {
         "runtime": n.runtime,
         "raw_code": n.raw_code,
-        "compiled_code": n.candidate_sql,
+        "compiled_code": n.compiled_code,
         "config": n.config,
         "source_hash": n.source_hash,
         "shared_code_hash": n.shared_code_hash,
@@ -41,7 +41,7 @@ def _node_entry(n: ManifestNode) -> dict:
 
 def _test_entry(t: ManifestNode) -> dict:
     return {
-        "compiled_code": t.candidate_sql,
+        "compiled_code": t.compiled_code,
         "source_hash": t.source_hash,
         "shared_code_hash": t.shared_code_hash,
         "config_hash": t.config_hash,

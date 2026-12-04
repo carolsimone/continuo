@@ -86,7 +86,7 @@ def test_a_table_a_dormant_model_writes_is_not_unknown_external():
 def test_an_unknown_external_node_carries_no_owner_criticality_or_sql():
     a = _model("reader")
     (n,) = unknown_external_nodes([a], {a.node_key: [_ref("raw.ext")]}, system=PG)
-    assert (n.owner, n.criticality, n.dependency_sqls, n.candidate_sql, n.raw_code, n.code_unit_ids) == ("", "", [], "", "", [])
+    assert (n.owner, n.criticality, n.dependency_sqls, n.compiled_code, n.raw_code, n.code_unit_ids) == ("", "", [], "", "", [])
     assert (n.table_name, n.schema_name) == ("ext", "raw")
 
 

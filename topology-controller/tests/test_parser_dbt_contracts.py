@@ -34,8 +34,6 @@ from tests.fakes import (
     ScriptedMemoryProbe,
     build_handler,
     dbt_node,
-    make_uploader,
-    python_handler,
     source_of,
 )
 from tests.odcs_fixtures import bundle_file, bundle_node, demo_node, demo_text
@@ -587,7 +585,7 @@ def test_a_library_defect_is_internal(tmp_path, monkeypatch, caplog):
     source = source_of(ManifestFile(path=_manifest(tmp_path, _node("orders")), declared_project="shop"))
 
     with caplog.at_level(logging.ERROR, logger="service.candidate_manifest_handler"):
-        timings = build_handler(source, publisher, make_uploader()).handle(release_id="rel-1")
+        timings = build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INTERNAL
@@ -919,7 +917,7 @@ def test_every_invalid_contract_and_sql_error_is_named_once(tmp_path):
         _dbt_file(tmp_path, "service-2.json", "service-2", _service_2_node("payments", tags="daily")),
     )
 
-    python_handler(source, publisher).handle(release_id="rel-1")
+    build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_SQL
@@ -937,10 +935,9 @@ def test_a_schema_with_capitals_keeps_its_spelling_in_the_topology_under_a_lower
     """A model declared in schema `Analytics` is the node `analytics.orders` whose schema is
     `Analytics`, the spelling dbt builds its relation under, so validation copies it from there.
     The compiled SQL of its readers, which dbt writes with the capitals, still names it: the
-    reader's edge resolves to it, its candidate SQL is redirected to the candidate schema like the
-    read of any known node, and the model's own read of its relation is left on production, as
-    dbt wrote it. Its contract's id and the reader's declared reads are lower case."""
-    publisher, uploader = MagicMock(), make_uploader()
+    reader's edge resolves to it, and the model's own read of its relation is no edge. Its
+    contract's id and the reader's declared reads are lower case."""
+    publisher = MagicMock()
     writer, bundle_writer = RecordingArtifactWriter(), RecordingContractBundleWriter()
     orders = dbt_node("orders") | {
         "schema": "Analytics", "compiled_code": 'SELECT MAX(id) AS id FROM "warehouse"."Analytics"."orders"'}
@@ -948,7 +945,7 @@ def test_a_schema_with_capitals_keeps_its_spelling_in_the_topology_under_a_lower
         "schema": "reporting", "compiled_code": 'SELECT id FROM "warehouse"."Analytics"."orders"'}
     source = source_of(_dbt_file(tmp_path, "service-1.json", "service-1", orders, daily_orders))
 
-    build_handler(source, publisher, uploader, artifact_writer=writer,
+    build_handler(source, publisher, artifact_writer=writer,
                   contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
@@ -959,11 +956,6 @@ def test_a_schema_with_capitals_keeps_its_spelling_in_the_topology_under_a_lower
         "Analytics", "analytics.orders")
     assert nodes["analytics.orders"]["upstream_unique_ids"] == []
     assert nodes["reporting.daily_orders"]["upstream_unique_ids"] == ["analytics.orders"]
-    candidate_sql = {call.kwargs["unique_id"]: call.kwargs["sql"] for call in uploader.upload.call_args_list}
-    assert candidate_sql == {
-        "analytics.orders": 'SELECT MAX(id) AS id FROM "warehouse"."Analytics"."orders"',
-        "reporting.daily_orders": 'SELECT id FROM "warehouse"."_candidate_rel_1"."orders"',
-    }
     contracts = bundle_writer.document["contracts"]
     assert sorted(contracts) == ["analytics.orders", "reporting.daily_orders"]
     assert contracts["analytics.orders"]["document"]["id"] == "analytics.orders"
@@ -985,7 +977,7 @@ def test_a_release_whose_relationships_test_names_a_left_out_stub_publishes_and_
     source = source_of(_dbt_file(tmp_path, "service-1.json", "service-1", orders, test))
 
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
-        build_handler(source, publisher, make_uploader(), contract_bundle_writer=bundle_writer).handle(
+        build_handler(source, publisher, contract_bundle_writer=bundle_writer).handle(
             release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
@@ -1001,7 +993,7 @@ def test_a_release_whose_relationships_targets_are_all_held_logs_no_such_line(tm
     source = source_of(_dbt_file(tmp_path, "service-1.json", "service-1", dbt_node("fine")))
 
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
-        build_handler(source, MagicMock(), make_uploader()).handle(release_id="rel-1")
+        build_handler(source, MagicMock()).handle(release_id="rel-1")
 
     assert [r for r in caplog.records if r.getMessage() == _RELATIONSHIPS_LINE] == []
 
@@ -1015,7 +1007,7 @@ def test_a_release_with_a_contract_whose_id_is_not_the_node_key_is_rejected_and_
     source = source_of(_dbt_file(
         tmp_path, "service-1.json", "service-1", dbt_node("Orders") | {"schema": "DATAΣ"}, dbt_node("fine")))
 
-    timings = build_handler(source, publisher, make_uploader(), bundle_uploader=code_bundle_uploader,
+    timings = build_handler(source, publisher, bundle_uploader=code_bundle_uploader,
                             artifact_writer=writer, contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
@@ -1046,7 +1038,7 @@ def test_two_dbt_nodes_with_one_contract_id_publish_with_neither_contract_in_the
         files = [_dbt_file(tmp_path, "service-1.json", "service-1", model, seed, dbt_node("fine"))]
 
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
-        build_handler(source_of(*files), publisher, make_uploader(), artifact_writer=writer,
+        build_handler(source_of(*files), publisher, artifact_writer=writer,
                       contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
@@ -1071,7 +1063,7 @@ def test_a_release_with_a_seed_whose_header_differs_from_its_declared_columns_is
         dbt_node("orders"),
         headers={"seed.service-1.seed_countries": ["code", "name"], "seed.service-1.seed_regions": ["id"]}))
 
-    timings = build_handler(source, publisher, make_uploader()).handle(release_id="rel-1")
+    timings = build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_CONTRACT
@@ -1099,7 +1091,7 @@ def test_a_release_whose_seeds_have_no_known_header_publishes_and_logs_their_cou
     )
 
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
-        build_handler(source, publisher, make_uploader()).handle(release_id="rel-1")
+        build_handler(source, publisher).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
     publisher.publish_ok.assert_called_once()
@@ -1114,7 +1106,7 @@ def test_a_release_whose_seeds_all_have_a_known_header_logs_no_unchecked_seeds(t
         headers={"seed.service-1.seed_a": ["x"]}))
 
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
-        build_handler(source, MagicMock(), make_uploader()).handle(release_id="rel-1")
+        build_handler(source, MagicMock()).handle(release_id="rel-1")
 
     assert [r for r in caplog.records if r.getMessage() == _UNCHECKED_SEEDS_LINE] == []
 
@@ -1155,7 +1147,7 @@ def test_a_seed_whose_extras_hold_text_utf8_cannot_encode_is_rejected_as_an_inva
     document["seeds"]["seed.service-1.seed_countries"]["column_types"] = column_types
     extras.write_text(json.dumps(document))
 
-    build_handler(source, _publishing(redis), make_uploader()).handle(release_id="rel-1")
+    build_handler(source, _publishing(redis)).handle(release_id="rel-1")
 
     payload = _published_rejection(redis)
     assert (payload["status"], payload["failure_kind"]) == ("failed", "invalid_artifact")
@@ -1178,7 +1170,7 @@ def test_a_node_whose_manifest_text_utf8_cannot_encode_is_rejected_as_an_invalid
     source = source_of(_dbt_file(tmp_path, "service-1.json", "service-1", seed, dbt_node("fine"),
                                  headers={"seed.service-1.seed_countries": ["code", "extra"]}))
 
-    build_handler(source, _publishing(redis), make_uploader()).handle(release_id="rel-1")
+    build_handler(source, _publishing(redis)).handle(release_id="rel-1")
 
     payload = _published_rejection(redis)
     assert (payload["status"], payload["failure_kind"]) == ("failed", "invalid_artifact")
@@ -1193,7 +1185,7 @@ def test_the_unchecked_seeds_of_two_manifests_of_one_project_are_added(tmp_path,
     )
 
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
-        build_handler(source, MagicMock(), make_uploader()).handle(release_id="rel-1")
+        build_handler(source, MagicMock()).handle(release_id="rel-1")
 
     (record,) = [r for r in caplog.records if r.getMessage() == _UNCHECKED_SEEDS_LINE]
     assert (record.seeds, record.projects) == (2, {"service-1": 2})
