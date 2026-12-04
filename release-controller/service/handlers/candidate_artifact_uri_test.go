@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/carolsimone/continuo/release-controller/domain/release"
@@ -35,5 +36,21 @@ func TestCandidateArtifactURI_FollowsTheNodeType(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s %s: got %q, want %q", tc.node.NodeType, tc.node.UniqueID, got, tc.want)
 		}
+	}
+}
+
+// The compile Job stores each node's compiled SQL in the compiled/ folder
+// beside the manifest it uploads (execution-controller's besideManifest), and
+// that manifest sits at CanonicalManifestKey. CompiledCodeKey must name the same
+// folder, so a node's validation reads the object its compile stored.
+func TestCompiledCodeKey_SitsInTheCompiledFolderBesideTheManifest(t *testing.T) {
+	manifest := CanonicalManifestKey("continuo", "svc", "rel-0", release.ManifestKindDbt)
+	folder, ok := strings.CutSuffix(manifest, "/manifest.json")
+	if !ok {
+		t.Fatalf("manifest key %q does not end in /manifest.json", manifest)
+	}
+	got := CompiledCodeKey("continuo", "svc", "rel-0", "model.svc.orders")
+	if want := folder + "/compiled/model.svc.orders.sql"; got != want {
+		t.Errorf("CompiledCodeKey = %q, want %q", got, want)
 	}
 }

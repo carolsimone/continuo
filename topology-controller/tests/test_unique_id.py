@@ -14,7 +14,7 @@ def _node(schema: str, table: str) -> ManifestNode:
 
 def test_unique_id_is_lowercase():
     """unique_id is the identity key and must match the case-insensitive
-    lookups in NodeRegistry.to_lookup() and service/rewriter.py."""
+    lookups in NodeRegistry.to_lookup()."""
     assert _node("Analytics", "Orders").unique_id == "analytics.orders"
 
 

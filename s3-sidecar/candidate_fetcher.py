@@ -21,6 +21,7 @@ the attempt's failure carries:
 import logging
 import os
 import sys
+from typing import NoReturn
 
 import botocore.exceptions
 
@@ -38,7 +39,7 @@ EXIT_FETCH = 4
 _MISSING_CODES = {"NoSuchKey", "404", "NotFound"}
 
 
-def _fail(code: int, message: str) -> None:
+def _fail(code: int, message: str) -> NoReturn:
     log.error("%s", message)
     try:
         with open(TERMINATION_LOG, "w") as f:
