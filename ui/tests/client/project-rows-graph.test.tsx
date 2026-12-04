@@ -34,6 +34,16 @@ const chip = (container: HTMLElement, id: string) =>
 const arrow = (container: HTMLElement, from: string, to: string) =>
   container.querySelector(`path.rows-arrow[data-from="${from}"][data-to="${to}"]`) as SVGPathElement | null;
 const searchBox = (container: HTMLElement) => container.querySelector('.graph-search-input') as HTMLInputElement;
+// Where the graph's own scroll area is scrolled to. jsdom lays nothing out, so
+// the area is 0 px wide and high and centring a chip scrolls to its centre.
+const scrolledTo = (container: HTMLElement) => {
+  const area = container.querySelector('.rows-scroll') as HTMLElement;
+  return { left: area.scrollLeft, top: area.scrollTop };
+};
+const centreOf = (el: HTMLElement) => ({
+  left: parseFloat(el.style.left) + parseFloat(el.style.width) / 2,
+  top: parseFloat(el.style.top) + parseFloat(el.style.height) / 2,
+});
 const resetButton = () => screen.queryByRole('button', { name: 'Reset layout' });
 
 interface HarnessProps {
@@ -77,6 +87,13 @@ afterEach(() => {
 });
 
 describe('ProjectRowsGraph, closed boxes', () => {
+  it('keeps the row labels in a column of their own, at the left of the scroll area', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    const column = container.querySelector('.rows-scroll .rows-stage > .rows-labels') as HTMLElement;
+    expect(column.querySelectorAll('.rows-label')).toHaveLength(7);
+    expect(parseFloat(column.style.width)).toBeGreaterThan(0);
+  });
+
   it("opens dev's daily graph as 13 closed boxes in 7 project rows", () => {
     const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
     expect(container.querySelectorAll('button.rows-box')).toHaveLength(13);
@@ -265,21 +282,20 @@ describe('ProjectRowsGraph, selection', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it('opens the box of a search match, selects it and scrolls it into view', async () => {
-    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+  it('opens the box of a search match, selects it and scrolls the graph to it, not the page', async () => {
+    const pageScroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     const onSelect = vi.fn();
     const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES, onSelect });
 
     fireEvent.change(searchBox(container), { target: { value: 'ltv_per' } });
     expect(onSelect).toHaveBeenLastCalledWith('finance.analytics.ltv_per_user');
     expect(openBox(container, 'finance@3')).not.toBeNull();
-    await waitFor(() => expect(scroll).toHaveBeenCalled());
-    expect(scroll.mock.contexts[scroll.mock.contexts.length - 1]).toBe(chip(container, 'finance.analytics.ltv_per_user'));
+    await waitFor(() => expect(scrolledTo(container)).toEqual(centreOf(chip(container, 'finance.analytics.ltv_per_user')!)));
+    expect(pageScroll).not.toHaveBeenCalled();
     expect(resetButton()).not.toBeNull();
   });
 
-  it('scrolls a match already on screen into view at once, and never again on a later poll', async () => {
-    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+  it('scrolls to a match already on screen at once, and never again on a later poll', async () => {
     const ext = graphNode('.raw.ad_spend', 'unknown-external');
     const nodes = [ext, ...WORKED_NODES];
     const edges = [edge('.raw.ad_spend', 'core.a.users'), ...WORKED_EDGES];
@@ -287,22 +303,32 @@ describe('ProjectRowsGraph, selection', () => {
 
     // A node in the read from outside row needs no box to open.
     fireEvent.change(searchBox(container), { target: { value: 'ad_spend' } });
-    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
-    expect(scroll.mock.contexts[0]).toBe(chip(container, '.raw.ad_spend'));
+    await waitFor(() => expect(scrolledTo(container)).toEqual(centreOf(chip(container, '.raw.ad_spend')!)));
 
+    const area = container.querySelector('.rows-scroll') as HTMLElement;
+    area.scrollLeft = 0;
+    area.scrollTop = 0;
     poll({ nodes: nodes.map((n) => ({ ...n })), edges: edges.map((e) => ({ ...e })) });
-    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(scrolledTo(container)).toEqual({ left: 0, top: 0 });
   });
 
   it('scrolls to a second match inside a graph of one box', async () => {
-    const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     const nodes = [graphNode('core.a.first'), graphNode('core.a.second')];
     const { container } = setup({ nodes, edges: [edge('core.a.first', 'core.a.second')] });
     fireEvent.change(searchBox(container), { target: { value: 'first' } });
-    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(scrolledTo(container)).toEqual(centreOf(chip(container, 'core.a.first')!)));
     fireEvent.change(searchBox(container), { target: { value: 'second' } });
-    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
-    expect(scroll.mock.contexts[1]).toBe(chip(container, 'core.a.second'));
+    await waitFor(() => expect(scrolledTo(container)).toEqual(centreOf(chip(container, 'core.a.second')!)));
+  });
+
+  it('scrolls the graph back to its start on Reset layout', () => {
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
+    fireEvent.click(closedBox(container, 'core@0')!);
+    const area = container.querySelector('.rows-scroll') as HTMLElement;
+    area.scrollLeft = 300;
+    area.scrollTop = 120;
+    fireEvent.click(resetButton()!);
+    expect(scrolledTo(container)).toEqual({ left: 0, top: 0 });
   });
 
   it('takes the first match in id order, whatever order the nodes come in', () => {
@@ -422,6 +448,15 @@ describe('ProjectRowsGraph, node chips', () => {
     const c = chip(container, 'core.a.a_rather_long_table_name')!;
     expect(c.querySelector('.rows-chip__name')?.textContent).toBe('a_rather_long_table_name');
     expect(c.getAttribute('title')).toBe('a_rather_long_table_name');
+  });
+
+  it('keeps the full name readable on a chip whose hover title says what the node is', () => {
+    const ext = '.raw_landing_zone.a_rather_long_external_table';
+    const nodes = [graphNode(ext, 'unknown-external'), graphNode('core.a.reader')];
+    const { container } = setup({ nodes, edges: [edge(ext, 'core.a.reader')] });
+    const c = chip(container, ext)!;
+    expect(c.getAttribute('title')).toBe('A table continuo reads and does not build. continuo does not know who builds it.');
+    expect(c.querySelector('.rows-chip__name')?.getAttribute('title')).toBe('raw_landing_zone.a_rather_long_external_table');
   });
 });
 

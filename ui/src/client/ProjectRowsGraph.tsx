@@ -106,15 +106,21 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
     [sortedIds, graphEdges, boxGraph, shownOpen],
   );
 
-  // Runs on the search that sets the target and on every layout, so a match
-  // whose chip is already on screen scrolls at once and one inside a box that
-  // opens scrolls once the box is drawn.
+  // Scrolls the graph's own area, never the page, so the chip of a search
+  // match is centred. It runs on the search that sets the target and on every
+  // layout, so a match whose chip is already on screen scrolls at once and one
+  // inside a box that opens scrolls once the box is laid out.
   useEffect(() => {
-    if (!scrollTarget) return;
-    const el = scrollRef.current?.querySelector(`[data-node-id="${CSS.escape(scrollTarget)}"]`);
-    if (!el) return;
+    const area = scrollRef.current;
+    const chip = scrollTarget ? layout.chips.find((c) => c.nodeId === scrollTarget) : undefined;
+    if (!area || !chip) return;
     setScrollTarget(null);
-    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' });
+    // One call for both axes: two smooth scrolls in a row would cancel the
+    // first.
+    area.scrollTo({
+      left: Math.max(0, chip.x + chip.width / 2 - area.clientWidth / 2),
+      top: Math.max(0, chip.y + chip.height / 2 - area.clientHeight / 2),
+    });
   }, [scrollTarget, layout]);
 
   // The selected node's direct upstream and downstream nodes.
@@ -170,10 +176,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
   const resetLayout = () => {
     setOpenBoxes(new Set());
     if (selectedBox) onNodeSelect(null);
-    if (scrollRef.current) {
-      scrollRef.current.scrollLeft = 0;
-      scrollRef.current.scrollTop = 0;
-    }
+    scrollRef.current?.scrollTo({ left: 0, top: 0 });
   };
 
   const search = (next: string) => {
@@ -228,19 +231,22 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
       <div className="rows-scroll" ref={scrollRef}>
         <div className="rows-stage" style={{ width: layout.width, height: layout.height }}>
           {layout.bands.map((b) => <div key={b.column} className="rows-band" style={rectStyle(b)} />)}
-          {layout.rows.map((row) => (
-            <div
-              key={rowKey(row.group)}
-              className={row.group === null ? 'rows-label rows-label--outside' : 'rows-label'}
-              {...(row.group === null ? { 'data-outside': '' } : { 'data-group': row.group })}
-              style={{ top: row.top, height: row.height, width: layout.labelWidth }}
-            >
-              {row.group !== null && (
-                <span className="rows-label__dot" style={{ background: projectColors.get(row.group) ?? NO_PROJECT_COLOR }} />
-              )}
-              <span className="rows-label__name">{row.label}</span>
-            </div>
-          ))}
+          {/* The label column stays at the left while the rows scroll sideways. */}
+          <div className="rows-labels" style={{ width: layout.labelWidth, height: layout.height }}>
+            {layout.rows.map((row) => (
+              <div
+                key={rowKey(row.group)}
+                className={row.group === null ? 'rows-label rows-label--outside' : 'rows-label'}
+                {...(row.group === null ? { 'data-outside': '' } : { 'data-group': row.group })}
+                style={{ top: row.top, height: row.height, width: layout.labelWidth }}
+              >
+                {row.group !== null && (
+                  <span className="rows-label__dot" style={{ background: projectColors.get(row.group) ?? NO_PROJECT_COLOR }} />
+                )}
+                <span className="rows-label__name">{row.label}</span>
+              </div>
+            ))}
+          </div>
           <svg className="rows-arrows" width={layout.width} height={layout.height} aria-hidden="true">
             <defs>
               {ARROW_TONES.map((tone) => (
@@ -389,7 +395,9 @@ function NodeChip({ rect, node, role, onSelect, onRunError }: {
       onKeyDown={onKeyDown}
     >
       {look.iconType && <NodeTypeIcon nodeType={look.iconType} />}
-      <span className="rows-chip__name">{look.label}</span>
+      {/* The name keeps its full text as its own title, since a dormant or
+          unknown-external chip's title says what the node is. */}
+      <span className="rows-chip__name" title={look.label}>{look.label}</span>
       {look.tag && <span className={`graph-node-chip graph-node-chip--${look.tag}`}>{look.tag}</span>}
       {look.runByHand && <DormantRunButton nodeId={node.node_id} onRunError={onRunError} />}
     </div>

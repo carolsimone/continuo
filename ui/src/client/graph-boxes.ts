@@ -146,7 +146,7 @@ export function buildBoxes<N extends { node_id: string }>(
 
 // The edges between nodes the graph holds, each [runs first, reads its
 // output] once, sorted.
-export function edgePairs(edges: readonly GraphEdge[], known: ReadonlyMap<string, unknown>): [string, string][] {
+export function edgePairs(edges: readonly GraphEdge[], known: { has(nodeId: string): boolean }): [string, string][] {
   const seen = new Set<string>();
   const pairs: [string, string][] = [];
   for (const e of edges) {

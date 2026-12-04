@@ -7,8 +7,8 @@ import { externalNodeName, parseNodeId, type GraphState } from '../detail-page-h
 import type { ScheduleGraph } from '../types';
 
 // The latest layout, a topology-catalog view: the schedule's current
-// dependency graph on the left, drawn as project rows, and its run history on
-// the right, with no live run status to summarise.
+// topology on the left, drawn as project rows, and its run history on the
+// right, with no live run status to summarise.
 export default function LatestView({
   name, activeGraph, graphCardState, graphBadge, graphBadgeClass, selectedNodeId, selectedRunId, lastRunId,
   projectColors, onNodeSelect, pastRuns,

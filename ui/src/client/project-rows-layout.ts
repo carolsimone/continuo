@@ -204,8 +204,7 @@ export function layoutProjectRows(
       return boxId !== undefined && !insides.has(boxId) ? boxId : nodeId;
     };
     const inOpenBox = (nodeId: string) => insides.has(graph.boxOf.get(nodeId) ?? '');
-    const known = new Map(nodeIds.map((id) => [id, true]));
-    for (const [from, to] of edgePairs(edges, known)) {
+    for (const [from, to] of edgePairs(edges, new Set(nodeIds))) {
       if (inOpenBox(from) || inOpenBox(to)) addArrow(endOf(from), endOf(to));
     }
   }

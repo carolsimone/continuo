@@ -16,6 +16,18 @@ function declarationOf(selector: string): string {
 }
 
 describe('project rows styles in styles.css', () => {
+  it('keeps the label column at the left while the rows scroll sideways', () => {
+    const labels = declarationOf('.rows-labels');
+    expect(labels).toContain('position: sticky;');
+    expect(labels).toContain('left: 0;');
+    expect(labels).toContain('background: #fff;');
+  });
+
+  it('scrolls the graph smoothly unless the reader asks for less motion', () => {
+    expect(declarationOf('.rows-scroll')).toContain('scroll-behavior: smooth;');
+    expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.rows-scroll \{ scroll-behavior: auto; \}/);
+  });
+
   it("paints a chip in its look's colours with a solid border", () => {
     const chip = declarationOf('.rows-chip');
     expect(chip).toContain('background: var(--chip-fill);');

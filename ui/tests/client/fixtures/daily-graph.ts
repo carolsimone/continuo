@@ -1,7 +1,7 @@
 import type { GraphEdge, GraphNode } from '../../../src/client/types';
 
-// Dev's `daily` schedule graph at promotion 14, read through the dev ui's API
-// on 2026-12-04: 46 nodes and 51 edges, every node in the schema `analytics`.
+// A schedule graph of 46 nodes and 51 edges across seven projects, every node
+// in the schema `analytics`: the `daily` schedule of the dev install.
 const NODE_TYPES: Record<string, string> = {
   'core.analytics.daily_transactions': 'dbt-model',
   'core.analytics.dbt_daily_kpis': 'dbt-model',

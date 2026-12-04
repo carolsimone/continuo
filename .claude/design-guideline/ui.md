@@ -538,7 +538,7 @@ Rules:
   `.preview-facts--summary` line directly under the header, never a
   second sub-line. A count that is zero is left out of the breakdown.
 - Each row: the service accent dot (`.nodes-group-dot`, colour from the
-  page's own `buildServiceColors` map so a service is painted as
+  page's own `buildProjectColors` map so a service is painted as
   everywhere else on the page, slate `#94a3b8` for a service the page
   does not show — the sanctioned style exception, see Project accent
   colors), then the monospace identifier (`.preview-row__id`, ellipsised,
@@ -1070,9 +1070,10 @@ Rules:
 - **The `▶` on a dormant node** (`.btn--icon`) starts a run of that node alone
   from the live release, as the node page's `Run this node` does
   (`useSingleNodeRun`), with no confirmation. Its press is its own: it does
-  not select the node (its click and keys stop at the button). A click elsewhere on the node selects it as on any node, and the
-  focus legend's `Open node detail →` opens its node page; an
-  unknown-external node has no node page.
+  not select the node (its click and keys stop at the button). A click
+  elsewhere on the node selects it as on any node, and the focus legend's
+  `Open node detail →` opens its node page; an unknown-external node has no
+  node page.
 - The press is one action: a press repeated after no answer sends the same
   request id until the server has given its final answer (the run started, or
   was refused). The graph names no run by its id, and its poll can show the
@@ -1426,7 +1427,7 @@ pattern for any page that draws groups of nodes in the order the work runs.
 <div className="rows-scroll">
   <div className="rows-stage" style={{ width, height }}>
     <div className="rows-band" style={{ left, top, width, height }} />
-    <div className="rows-label" data-row="core" style={{ top, height, width }}>
+    <div className="rows-label" data-group="core" style={{ top, height, width }}>
       <span className="rows-label__dot" style={{ background: accent }} />
       <span className="rows-label__name">core</span>
     </div>
@@ -1455,8 +1456,9 @@ pattern for any page that draws groups of nodes in the order the work runs.
 Rules:
 
 - **Rows.** One row per project, ordered by the project's earliest box (its
-  lowest switch count), then by name. The label column shows the project's
-  accent dot and name. When the graph has unknown-external nodes, a first
+  lowest switch count), then by name. The label column (`.rows-labels`)
+  shows the project's accent dot and name, and sticks to the left edge while
+  the rows scroll sideways. When the graph has unknown-external nodes, a first
   row, `read from outside`, holds them as chips in the first column.
 - **Columns.** One column per switch count, left to right in the order the
   work runs, with no header. Every second column has a `#f8fafc` band, so a
@@ -1475,7 +1477,7 @@ Rules:
   the arrows under it show. A graph whose nodes all fall into one box shows
   that box open with no close control.
 - **Chips.** A chip is one node: its type icon and table name, cut with an
-  ellipsis. `nodeLookOf` (`node-look.ts`) gives its fill, border, text
+  ellipsis, the name titled with its full text. `nodeLookOf` (`node-look.ts`) gives its fill, border, text
   colour, label, tag and hover title; a node type adds one entry there. The
   colours are resolved per node, so the view sets them inline like an
   accent, as the custom properties `--chip-fill`, `--chip-border` and
@@ -1492,13 +1494,14 @@ Rules:
   holds a direct upstream node of the selected node reads "depends on"
   (`.rows-box--upstream`, an indigo ring), one that holds a direct
   downstream node "required by" (`.rows-box--downstream`, a green ring), one
-  that holds both "depends on", and every other closed box is dimmed. An arrow into the
-  selected node takes the "depends on" colour, one out of it "required by",
-  and every other arrow is dimmed. The focus legend counts nodes, not
-  boxes.
+  that holds both "depends on", and every other closed box is dimmed. An
+  arrow into the selected node takes the "depends on" colour, one out of it
+  "required by", and every other arrow is dimmed. The focus legend counts
+  nodes, not boxes.
 - **Open boxes are user state.** They survive the poll, and a box that no
   longer exists drops out. The selected node's box opens, a search for a
-  node opens its box and scrolls the node into view, and closing the box of
+  node opens its box and scrolls the graph's own area (never the page) to
+  centre the node, and closing the box of
   the selected node unselects it. `Reset layout` shows once a box is open;
   it closes every box and scrolls back to the start.
 - Nothing on the view is dragged or zoomed, and it has no minimap: it
@@ -1798,7 +1801,7 @@ on click, so there is no hover state.
 Rules:
 
 - Tiles sort by service name so a service sits in the same spot on every
-  release; the accent dot is the service's colour from `buildServiceColors`
+  release; the accent dot is the service's colour from `buildProjectColors`
   (see Project accents), never a status hue.
 - Exactly one tile carries `--changed` and the `changed` chip: the service
   whose image is new in this run. The section sub-line says so and counts

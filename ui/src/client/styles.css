@@ -388,8 +388,18 @@ a.pill-sm--waiting:hover { background: #e2e8f0; color: #334155; }
    ProjectRowsGraph places every row label, band, box, chip and arrow at the
    pixel coordinates layoutProjectRows returns; these rules paint them. The
    view scrolls inside the graph card when it is larger than the card. */
-.rows-scroll { flex: 1; min-height: 0; overflow: auto; }
+.rows-scroll { flex: 1; min-height: 0; overflow: auto; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { .rows-scroll { scroll-behavior: auto; } }
 .rows-stage { position: relative; }
+/* The label column: it sticks to the left edge of the scroll area, above the
+   boxes and arrows that scroll under it. */
+.rows-labels {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #fff;
+  box-shadow: 1px 0 0 #f1f5f9;
+}
 .rows-band { position: absolute; background: #f8fafc; border-radius: 8px; }
 .rows-label {
   position: absolute;
