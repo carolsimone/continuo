@@ -27,7 +27,7 @@ import (
 // them with t.Setenv. It also makes programDir, the folder builtProgram builds
 // continuo-dbt into, and removes it once the tests end.
 func TestMain(m *testing.M) {
-	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0")
+	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0")
 	os.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse-validation")
 	dir, err := os.MkdirTemp("", "continuo-dbt-")
 	if err != nil {
@@ -67,7 +67,8 @@ func validationParams() ValidationJobParams {
 		NodeType:             pkg_model.NodeTypeDbtModel,
 		ImageTag:             "abc-1714300000",
 		CandidateSchema:      "_candidate_rel_123",
-		CandidateArtifactURI: "s3://continuo-artifacts/candidate-sql/rel123/svc.orders.sql",
+		CandidateArtifactURI: "s3://continuo-artifacts/service-1/rel123/compiled/model.service_1.orders.sql",
+		CandidateTables:      [][2]string{{"analytics", "stg_orders"}},
 		Namespace:            "default",
 		// ValidationOp/ProdSchema intentionally empty here -> defaults exercised.
 	}
@@ -88,33 +89,6 @@ func TestCreateValidationJob_SetsTTLSecondsAfterFinished(t *testing.T) {
 	assert.Equal(t, testJobTTLSeconds, *job.Spec.TTLSecondsAfterFinished)
 }
 
-func TestCreateValidationJob_BuildFromSql_SingleContainerFetchesOwnSQL(t *testing.T) {
-	t.Setenv("DOCKERHUB_USERNAME", "")
-	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-	c := newValidationTestClient()
-	p := validationParams() // op defaults to build_from_sql, CandidateArtifactURI set
-
-	require.NoError(t, c.CreateValidationJob(context.Background(), p))
-	spec := fetchJob(t, c, p.Namespace, p.JobName).Spec.Template.Spec
-
-	// No sidecar: one container, no init container, no shared emptyDir.
-	assert.Empty(t, spec.InitContainers, "validation must carry no fetch sidecar")
-	assert.Empty(t, volumeNames(spec), "validation needs no shared emptyDir, only its /tmp")
-	require.Len(t, spec.Containers, 1)
-
-	main := spec.Containers[0]
-	assert.Equal(t, "dbt-job", main.Name)
-	assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0", main.Image)
-	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, main.Command)
-	// The main container fetches its own SQL: it carries the URI + S3 creds.
-	assert.Equal(t, p.CandidateArtifactURI, envByName(spec, "CANDIDATE_SQL_URI"))
-	assert.Equal(t, "http://minio:9000", envByName(spec, "S3_ENDPOINT_URL"))
-	assertS3KeyFromJobSecret(t, main, "AWS_SECRET_ACCESS_KEY")
-	// CANDIDATE_SQL_PATH / the shared-file indirection is gone.
-	assert.Empty(t, envByName(spec, "CANDIDATE_SQL_PATH"), "no shared file: path env must be unset")
-}
-
 func TestCreateValidationJob_BuildsExpectedCommand_DbtSeed(t *testing.T) {
 	c := newValidationTestClient()
 	p := validationParams()
@@ -128,23 +102,6 @@ func TestCreateValidationJob_BuildsExpectedCommand_DbtSeed(t *testing.T) {
 	assert.Equal(t,
 		[]string{"continuo-runtime", "validation-op"},
 		job.Spec.Template.Spec.Containers[0].Command)
-}
-
-func TestCreateValidationJob_ForwardsS3CredsToMainContainer(t *testing.T) {
-	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
-
-	c := newValidationTestClient()
-	p := validationParams()
-	require.NoError(t, c.CreateValidationJob(context.Background(), p))
-	spec := fetchJob(t, c, p.Namespace, p.JobName).Spec.Template.Spec
-
-	assert.Equal(t, p.CandidateSchema, envByName(spec, "DBT_TARGET_SCHEMA"))
-	assert.Equal(t, "http://minio:9000", envByName(spec, "S3_ENDPOINT_URL"))
-	assertS3KeyFromJobSecret(t, spec.Containers[0], "AWS_ACCESS_KEY_ID")
-	assertS3KeyFromJobSecret(t, spec.Containers[0], "AWS_SECRET_ACCESS_KEY")
-	assert.Equal(t, "us-east-1", envByName(spec, "AWS_DEFAULT_REGION"))
 }
 
 func TestCreateValidationJob_LabelsCarryModeReleaseNodeIDs(t *testing.T) {
@@ -227,33 +184,6 @@ func envMap(env []corev1.EnvVar) map[string]string {
 	return m
 }
 
-// TestBuildValidationPodSpec_BuildFromColumns_SetsSpecURI verifies python-node
-// validation nodes (VALIDATION_OP=build_from_columns) get CANDIDATE_SPEC_URI +
-// S3 credentials on the main container — the runner's env contract for
-// fetching the published JSON validation spec — and never CANDIDATE_SQL_URI,
-// which belongs exclusively to build_from_sql.
-func TestBuildValidationPodSpec_BuildFromColumns_SetsSpecURI(t *testing.T) {
-	t.Setenv("VALIDATION_IMAGE", "ghcr.io/x/continuo-python-runtime-postgres:test")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
-	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-	p := ValidationJobParams{
-		JobName: "vj", ReleaseID: "r1", NodeID: "e2e_schema.py_probe",
-		ProjectName: "svc-py", SchemaName: "e2e_schema", TableName: "py_probe",
-		NodeType: pkg_model.NodeTypePythonNode, ImageTag: "img",
-		CandidateSchema: "cand_r1", ValidationOp: string(pkg_model.ValidationOpBuildFromColumns),
-		CandidateArtifactURI: "s3://b/candidate-sql/r1/candidate_e2e_schema.py_probe.json",
-		Namespace:            "ns",
-	}
-	spec, err := buildValidationPodSpec(p)
-	require.NoError(t, err)
-	env := envMap(spec.Containers[0].Env)
-	assert.Equal(t, "s3://b/candidate-sql/r1/candidate_e2e_schema.py_probe.json", env["CANDIDATE_SPEC_URI"])
-	_, hasSQLURI := env["CANDIDATE_SQL_URI"]
-	assert.False(t, hasSQLURI, "build_from_columns must not set CANDIDATE_SQL_URI")
-	assert.Equal(t, string(pkg_model.ValidationOpBuildFromColumns), env["VALIDATION_OP"])
-	assertS3KeyFromJobSecret(t, spec.Containers[0], "AWS_ACCESS_KEY_ID")
-}
-
 // TestBuildValidationPodSpec_BuildFromColumns_EmptyURIFailsPermanently mirrors
 // the build_from_sql empty-URI guard: a build_from_columns node with no
 // CandidateArtifactURI can never succeed, so it fails permanently with an
@@ -267,27 +197,6 @@ func TestBuildValidationPodSpec_BuildFromColumns_EmptyURIFailsPermanently(t *tes
 	require.Error(t, err)
 	assert.ErrorIs(t, err, events.ErrPermanent)
 	assert.Contains(t, err.Error(), "candidate_artifact_uri missing from build_from_columns")
-}
-
-// TestBuildValidationPodSpec_CheckBindsCarriesTheCandidateSQL verifies dbt-test
-// nodes (VALIDATION_OP=check_binds) get the same single-container, S3-fetch shape
-// as build_from_sql: CANDIDATE_SQL_URI + S3 credentials on the main container, no
-// CANDIDATE_SPEC_URI (that env belongs to build_from_columns).
-func TestBuildValidationPodSpec_CheckBindsCarriesTheCandidateSQL(t *testing.T) {
-	t.Setenv("AWS_ACCESS_KEY_ID", "test-key-id")
-	p := validationParams()
-	p.ValidationOp = string(pkg_model.ValidationOpCheckBinds)
-	p.NodeID = "test.service_2.not_null_tbind_amount_eur.a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8"
-	p.CandidateArtifactURI = "s3://b/candidate-sql/rel/candidate_test.sql"
-
-	spec, err := buildValidationPodSpec(p)
-	require.NoError(t, err)
-
-	env := envMap(spec.Containers[0].Env)
-	assert.Equal(t, string(pkg_model.ValidationOpCheckBinds), env["VALIDATION_OP"])
-	assert.Equal(t, "s3://b/candidate-sql/rel/candidate_test.sql", env["CANDIDATE_SQL_URI"])
-	assert.NotContains(t, env, "CANDIDATE_SPEC_URI")
-	assert.Len(t, spec.Containers, 1)
 }
 
 // TestBuildValidationPodSpec_CheckBindsRequiresTheArtifact mirrors the
@@ -546,4 +455,113 @@ func TestCreateValidationJob_UnknownOpErrors(t *testing.T) {
 	err := c.CreateValidationJob(context.Background(), p)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, events.ErrPermanent)
+}
+
+func mountAt(c corev1.Container, path string) (corev1.VolumeMount, bool) {
+	for _, m := range c.VolumeMounts {
+		if m.MountPath == path {
+			return m, true
+		}
+	}
+	return corev1.VolumeMount{}, false
+}
+
+// A dbt node's validation runs the node's compiled SQL as dbt wrote it. The
+// candidate-fetch init container (the s3-sidecar image) stages the file in the
+// candidate folder; the runtime container reads it there, read-only, with the
+// table list it points at the candidate schema, and holds no storage keys.
+func TestBuildValidationPodSpec_StagesTheNodesCompiledSQLForTheRuntime(t *testing.T) {
+	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
+	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
+	for _, op := range []pkg_model.ValidationOp{pkg_model.ValidationOpBuildFromSQL, pkg_model.ValidationOpCheckBinds} {
+		p := validationParams()
+		p.ValidationOp = string(op)
+
+		spec, err := buildValidationPodSpec(p)
+		require.NoError(t, err, op)
+
+		fetch := containerNamed(t, spec, "candidate-fetch")
+		assert.Equal(t, s3SidecarImage(), fetch.Image, op)
+		assert.Equal(t, []string{"python", "/candidate_fetcher.py"}, fetch.Command, op)
+		fetchEnv := envMap(fetch.Env)
+		assert.Equal(t, p.CandidateArtifactURI, fetchEnv["CANDIDATE_OBJECT_URI"], op)
+		assert.Equal(t, "/candidate/compiled.sql", fetchEnv["CANDIDATE_DEST"], op)
+		assertS3KeyFromJobSecret(t, fetch, "AWS_ACCESS_KEY_ID")
+		staged, ok := mountAt(fetch, "/candidate")
+		require.True(t, ok, op)
+		assert.False(t, staged.ReadOnly, op)
+
+		main := containerNamed(t, spec, "dbt-job")
+		env := envMap(main.Env)
+		assert.Equal(t, "/candidate/compiled.sql", env["CANDIDATE_SQL_PATH"], op)
+		assert.JSONEq(t, `[["analytics","stg_orders"]]`, env["CANDIDATE_TABLES"], op)
+		for _, gone := range []string{"CANDIDATE_SQL_URI", "CANDIDATE_SPEC_PATH", "S3_ENDPOINT_URL", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"} {
+			assert.NotContains(t, env, gone, op)
+		}
+		read, ok := mountAt(main, "/candidate")
+		require.True(t, ok, op)
+		assert.True(t, read.ReadOnly, op)
+		assert.Equal(t, staged.Name, read.Name, op)
+	}
+}
+
+// A node whose upstreams have no table in the candidate schema still gets the
+// list: an empty one, which the runtime requires.
+func TestBuildValidationPodSpec_GivesAnEmptyTableList(t *testing.T) {
+	p := validationParams()
+	p.CandidateTables = nil
+
+	spec, err := buildValidationPodSpec(p)
+	require.NoError(t, err)
+
+	assert.Equal(t, "[]", envMap(containerNamed(t, spec, "dbt-job").Env)["CANDIDATE_TABLES"])
+}
+
+// A Python node's validation reads its spec from the candidate folder too. Only
+// a python-csv node's runtime container keeps storage keys: it reads its CSV
+// file's header.
+func TestBuildValidationPodSpec_StagesAPythonNodesSpec(t *testing.T) {
+	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
+	for _, tc := range []struct {
+		nodeType pkg_model.NodeType
+		keys     bool
+	}{
+		{pkg_model.NodeTypePythonNode, false},
+		{pkg_model.NodeTypePythonApi, false},
+		{pkg_model.NodeTypePythonCsv, true},
+	} {
+		p := validationParams()
+		p.NodeType = tc.nodeType
+		p.ValidationOp = string(pkg_model.ValidationOpBuildFromColumns)
+		p.CandidateArtifactURI = "s3://b/candidate-sql/r1/candidate_e2e_schema.py_probe.json"
+
+		spec, err := buildValidationPodSpec(p)
+		require.NoError(t, err, tc.nodeType)
+
+		fetchEnv := envMap(containerNamed(t, spec, "candidate-fetch").Env)
+		assert.Equal(t, p.CandidateArtifactURI, fetchEnv["CANDIDATE_OBJECT_URI"], tc.nodeType)
+		assert.Equal(t, "/candidate/spec.json", fetchEnv["CANDIDATE_DEST"], tc.nodeType)
+
+		main := containerNamed(t, spec, "dbt-job")
+		env := envMap(main.Env)
+		assert.Equal(t, "/candidate/spec.json", env["CANDIDATE_SPEC_PATH"], tc.nodeType)
+		assert.JSONEq(t, `[["analytics","stg_orders"]]`, env["CANDIDATE_TABLES"], tc.nodeType)
+		assert.NotContains(t, env, "CANDIDATE_SPEC_URI", tc.nodeType)
+		assert.NotContains(t, env, "CANDIDATE_SQL_PATH", tc.nodeType)
+		_, hasKey := envVarByName(main, "AWS_ACCESS_KEY_ID")
+		assert.Equal(t, tc.keys, hasKey, tc.nodeType)
+	}
+}
+
+// A build from production reads no file: it has no init container.
+func TestBuildValidationPodSpec_BuildFromProdStagesNothing(t *testing.T) {
+	p := validationParams()
+	p.ValidationOp = string(pkg_model.ValidationOpBuildFromProd)
+	p.ProdSchema = "analytics"
+
+	spec, err := buildValidationPodSpec(p)
+	require.NoError(t, err)
+
+	assert.Empty(t, spec.InitContainers)
+	assert.NotContains(t, envMap(spec.Containers[0].Env), "CANDIDATE_TABLES")
 }

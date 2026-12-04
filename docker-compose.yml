@@ -189,7 +189,7 @@ services:
       # are <DOCKERHUB_USERNAME>/<project>:<image_tag>, the chart's
       # global.teamImagePrefix.
       - DOCKERHUB_USERNAME=localhost:5001
-      - VALIDATION_IMAGE=localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0
+      - VALIDATION_IMAGE=localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0
       # Warehouse credentials for validation pods come from this Secret (envFrom).
       - VALIDATION_WAREHOUSE_SECRET=continuo-warehouse-validation
       # Job pods read the S3 key pair from this Secret in the kind cluster

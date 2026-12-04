@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -181,6 +182,10 @@ type ValidationJobParams struct {
 
 	CandidateSchema      string
 	CandidateArtifactURI string
+	// CandidateTables are the [schema, relation] pairs of the node's upstream
+	// tables the release check built in the candidate schema; the validation
+	// runtime points each of them at the candidate schema in the node's SQL.
+	CandidateTables [][2]string
 
 	// ManifestS3URI is the S3 destination where the compile Job uploads the
 	// compiled manifest.json. Populated only for mode=compile Jobs.
@@ -283,13 +288,14 @@ func (c *K8sClient) CreateValidationJob(ctx context.Context, params ValidationJo
 // execution-controller's own DB. The dbt-running team containers attach this same Secret —
 // it is the single warehouse connection for validation and dbt jobs alike.
 //
-// build_from_sql nodes receive CANDIDATE_SQL_URI + S3 credentials directly on the
-// single main container; the runner fetches the compiled SQL from S3 itself. There
-// is no init container and no shared emptyDir for this path. build_from_prod nodes
-// have no candidate SQL and never touch S3, so they remain single-container with no
-// emptyDir and no S3 credentials. build_from_columns (python-nodes) receive
-// CANDIDATE_SPEC_URI + S3 credentials instead: the runner fetches the published
-// JSON validation spec (declared reads + output columns), not compiled SQL.
+// build_from_sql and check_binds nodes read the node's compiled SQL, as its
+// project's compile Job stored it, from CANDIDATE_SQL_PATH; build_from_columns
+// (Python) nodes read their validation spec from CANDIDATE_SPEC_PATH. The
+// candidate-fetch init container (the s3-sidecar image) stages the file in the
+// candidate folder, so the runtime container holds no storage keys for it, and
+// CANDIDATE_TABLES tells the runtime which upstream tables to point at the
+// candidate schema (stagedValidationPodSpec). build_from_prod nodes read no file:
+// they stay single-container with no storage keys.
 func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 	// VALIDATION_IMAGE names the engine's continuo-python-runtime-<engine> image; the SRE
 	// chooses the engine at deploy time (Helm/compose). execution-controller bakes in no
@@ -345,38 +351,84 @@ func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 		return validationPodSpec(mainContainer), nil
 
 	case pkg_model.ValidationOpBuildFromSQL, pkg_model.ValidationOpCheckBinds:
-		// The validation container fetches its own compiled SQL from S3 (boto3).
-		// build_from_sql builds it WITH NO DATA; check_binds — a dbt test's bind
-		// check — only EXPLAINs the SQL and creates nothing. Either way there is no
-		// sidecar and no shared emptyDir, and CandidateArtifactURI must be set:
-		// changed models, snapshots, and tests always carry one; nodes without
-		// candidate SQL (unchanged upstreams, seeds) use build_from_prod.
+		// The node's compiled SQL, as dbt wrote it, is staged in the candidate
+		// folder; the runtime points each table of CANDIDATE_TABLES at the
+		// candidate schema and runs it: build_from_sql builds it WITH NO DATA,
+		// check_binds (a dbt test's bind check) only EXPLAINs it. Changed models,
+		// snapshots and tests always carry an artifact; nodes without one
+		// (unchanged upstreams, seeds) use build_from_prod.
 		if p.CandidateArtifactURI == "" {
 			return corev1.PodSpec{}, fmt.Errorf("%w: candidate_artifact_uri missing from %s validation job params for node %s",
 				events.ErrPermanent, op, p.NodeID)
 		}
-		mainContainer.Env = append(mainContainer.Env, corev1.EnvVar{Name: "CANDIDATE_SQL_URI", Value: p.CandidateArtifactURI})
-		mainContainer.Env = append(mainContainer.Env, s3CredEnvVars()...)
-		return validationPodSpec(mainContainer), nil
+		return stagedValidationPodSpec(mainContainer, p, "CANDIDATE_SQL_PATH", candidateCompiledSQL)
 
 	case pkg_model.ValidationOpBuildFromColumns:
-		// Python nodes: the runner fetches the JSON validation spec (declared
-		// reads + output columns) from S3, bind-checks each read, and creates
-		// the empty typed table. CANDIDATE_SPEC_URI is the published runner's
-		// env contract for this op — CANDIDATE_SQL_URI belongs to
-		// build_from_sql and is never set here.
+		// Python nodes: the node's validation spec (declared reads and output
+		// columns) is staged in the candidate folder; the runtime points each
+		// read at the candidate schema, bind-checks it and creates the empty
+		// typed table. A python-csv node's runtime also reads its CSV file's
+		// header, so its container alone keeps the storage keys.
 		if p.CandidateArtifactURI == "" {
 			return corev1.PodSpec{}, fmt.Errorf("%w: candidate_artifact_uri missing from build_from_columns validation job params for node %s",
 				events.ErrPermanent, p.NodeID)
 		}
-		mainContainer.Env = append(mainContainer.Env, corev1.EnvVar{Name: "CANDIDATE_SPEC_URI", Value: p.CandidateArtifactURI})
-		mainContainer.Env = append(mainContainer.Env, s3CredEnvVars()...)
-		return validationPodSpec(mainContainer), nil
+		if p.NodeType == pkg_model.NodeTypePythonCsv {
+			mainContainer.Env = append(mainContainer.Env, s3CredEnvVars()...)
+		}
+		return stagedValidationPodSpec(mainContainer, p, "CANDIDATE_SPEC_PATH", candidateSpec)
 
 	default:
 		return corev1.PodSpec{}, fmt.Errorf("%w: unknown validation_op %q for node %s",
 			events.ErrPermanent, op, p.NodeID)
 	}
+}
+
+// The candidate folder of a validation Job: an emptyDir the candidate-fetch
+// init container writes the node's file into and the runtime container reads,
+// read-only.
+const (
+	candidateVolume      = "candidate"
+	candidateDir         = "/candidate"
+	candidateCompiledSQL = candidateDir + "/compiled.sql"
+	candidateSpec        = candidateDir + "/spec.json"
+)
+
+// stagedValidationPodSpec is the pod spec of a validation Job whose runtime
+// reads a staged file: the candidate-fetch init container (the s3-sidecar image,
+// with the storage keys) downloads p.CandidateArtifactURI to path, and the main
+// container gets path as pathEnv and the node's table list as CANDIDATE_TABLES.
+func stagedValidationPodSpec(main corev1.Container, p ValidationJobParams, pathEnv, path string) (corev1.PodSpec, error) {
+	tables := p.CandidateTables
+	if tables == nil {
+		tables = [][2]string{}
+	}
+	tablesJSON, err := json.Marshal(tables)
+	if err != nil {
+		return corev1.PodSpec{}, fmt.Errorf("%w: encode the candidate tables of node %s: %w", events.ErrPermanent, p.NodeID, err)
+	}
+	main.Env = append(main.Env,
+		corev1.EnvVar{Name: pathEnv, Value: path},
+		corev1.EnvVar{Name: "CANDIDATE_TABLES", Value: string(tablesJSON)},
+	)
+	main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: candidateVolume, MountPath: candidateDir, ReadOnly: true})
+	spec := jobPodSpec()
+	spec.Containers = []corev1.Container{main}
+	spec.InitContainers = []corev1.Container{{
+		Name:            "candidate-fetch",
+		Image:           s3SidecarImage(),
+		ImagePullPolicy: validationImagePullPolicy(),
+		Command:         []string{"python", "/candidate_fetcher.py"},
+		Env: append([]corev1.EnvVar{
+			{Name: "CANDIDATE_OBJECT_URI", Value: p.CandidateArtifactURI},
+			{Name: "CANDIDATE_DEST", Value: path},
+		}, s3CredEnvVars()...),
+		VolumeMounts:    []corev1.VolumeMount{{Name: candidateVolume, MountPath: candidateDir}},
+		SecurityContext: nonrootProfile(),
+	}}
+	spec.Volumes = append(spec.Volumes, emptyDirVolume(candidateVolume))
+	withTmps(&spec)
+	return spec, nil
 }
 
 // validationPodSpec is the pod spec of a validation Job: its one container.

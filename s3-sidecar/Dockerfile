@@ -13,6 +13,7 @@ COPY compile_uploader.py /compile_uploader.py
 COPY compile_extras.py /compile_extras.py
 COPY parse_cache_fetcher.py /parse_cache_fetcher.py
 COPY overlay_fetcher.py /overlay_fetcher.py
+COPY candidate_fetcher.py /candidate_fetcher.py
 COPY parse_rehearsal_check.py /parse_rehearsal_check.py
 
 RUN useradd --uid 65532 --no-create-home --shell /usr/sbin/nologin nonroot

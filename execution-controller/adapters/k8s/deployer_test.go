@@ -62,6 +62,7 @@ func TestDeployValidation_PythonNode_BuildsTheValidationPod(t *testing.T) {
 		CandidateSchema:      "candidate_rel123",
 		CandidateArtifactURI: "s3://continuo-artifacts/candidate-sql/rel123/svc-py.py_probe.json",
 		ValidationOp:         string(pkg_model.ValidationOpBuildFromColumns),
+		CandidateTables:      [][2]string{{"analytics", "upstream_a"}},
 	}
 
 	err := d.DeployValidation(context.Background(), spec)
@@ -69,8 +70,11 @@ func TestDeployValidation_PythonNode_BuildsTheValidationPod(t *testing.T) {
 
 	job := fetchJob(t, client, "default", "validate-py-rel123")
 	podSpec := job.Spec.Template.Spec
-	assert.Equal(t, "s3://continuo-artifacts/candidate-sql/rel123/svc-py.py_probe.json", envByName(podSpec, "CANDIDATE_SPEC_URI"),
+	assert.Equal(t, "s3://continuo-artifacts/candidate-sql/rel123/svc-py.py_probe.json",
+		envOf(containerNamed(t, podSpec, "candidate-fetch"), "CANDIDATE_OBJECT_URI"),
 		"the Job actually built for a python-node validation node, not a stub")
+	assert.Equal(t, candidateSpec, envByName(podSpec, "CANDIDATE_SPEC_PATH"))
+	assert.JSONEq(t, `[["analytics","upstream_a"]]`, envByName(podSpec, "CANDIDATE_TABLES"))
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromColumns), envByName(podSpec, "VALIDATION_OP"))
 }
 

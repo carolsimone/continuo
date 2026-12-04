@@ -21,13 +21,12 @@ import (
 // immediately.
 //
 // CandidateArtifactURI is an S3 URI (s3://bucket/key) pointing to the object
-// the node's validation Job must fetch to build the node as an empty table in
-// the candidate schema: for a dbt node the compiled SQL with every
-// schema-qualified reference already rewritten to the candidate schema, for a
-// python node the validation spec. Which shape it is follows from NodeType.
-// For model/snapshot nodes it is passed as the CANDIDATE_SQL_URI env var on
-// the validation Job's main container, which fetches the object directly from
-// S3 and builds an empty CTAS table without a dbt recompile. Empty for seed
+// the node's validation Job reads to build the node as an empty table in the
+// candidate schema: for a dbt node the compiled SQL its project's compile Job
+// stored, for a python node the validation spec. Which shape it is follows
+// from NodeType. The Job's candidate-fetch init container stages it for the
+// runtime container, which points each table of CandidateTables at the
+// candidate schema and builds the node without a dbt recompile. Empty for seed
 // nodes (unchanged seeds are built from prod; new/changed seeds are
 // pre-built).
 type ValidationNode struct {
@@ -39,6 +38,10 @@ type ValidationNode struct {
 	ImageTag             string
 	UpstreamNodeIDs      []string
 	CandidateArtifactURI string
+	// CandidateTables are the [schema, relation] pairs of the node's upstream
+	// tables the release check built in the candidate schema; the validation
+	// runtime points each of them at the candidate schema in the node's SQL.
+	CandidateTables [][2]string
 	// ValidationOp selects the runner operation for this node, a value of the
 	// validation_op vocabulary (pkg/domain/model.ValidationOp):
 	// build_from_sql, build_from_columns, check_binds or build_from_prod; an

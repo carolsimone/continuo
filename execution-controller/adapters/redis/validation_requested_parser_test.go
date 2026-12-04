@@ -17,7 +17,7 @@ import (
 // "payload" field of a validation.requested:v1 message (see
 // release-controller/service/handlers/handle_parsed_manifest.go). Per-node
 // identity is keyed by "unique_id". candidate_artifact_uri carries an S3 URI
-// pointing to the pre-rewritten compiled SQL for model/snapshot nodes.
+// pointing to the compiled SQL its compile Job stored for model/snapshot nodes.
 func validationPayload() map[string]any {
 	return map[string]any{
 		"release_id": "rel-123",
@@ -30,7 +30,8 @@ func validationPayload() map[string]any {
 				"schema_name":            "public",
 				"table_name":             "orders",
 				"image_tag":              "sha-abc",
-				"candidate_artifact_uri": "s3://continuo-artifacts/candidate-sql/rel-123/model.shop.orders.sql",
+				"candidate_artifact_uri": "s3://continuo-artifacts/shop/rel-123/compiled/model.shop.orders.sql",
+				"candidate_tables":       [][]string{{"public", "stg_orders"}},
 			},
 			{
 				"unique_id":    "model.shop.customers",
@@ -80,8 +81,10 @@ func TestParseValidationRequested_HappyPath(t *testing.T) {
 	assert.Equal(t, "orders", evt.Nodes[0].TableName)
 	assert.Equal(t, pkg_model.NodeTypeDbtModel, evt.Nodes[0].NodeType)
 	assert.Equal(t, "sha-abc", evt.Nodes[0].ImageTag)
-	assert.Equal(t, "s3://continuo-artifacts/candidate-sql/rel-123/model.shop.orders.sql", evt.Nodes[0].CandidateArtifactURI,
+	assert.Equal(t, "s3://continuo-artifacts/shop/rel-123/compiled/model.shop.orders.sql", evt.Nodes[0].CandidateArtifactURI,
 		"candidate_artifact_uri must round-trip from wire payload to ValidationNode")
+	assert.Equal(t, [][2]string{{"public", "stg_orders"}}, evt.Nodes[0].CandidateTables)
+	assert.Empty(t, evt.Nodes[1].CandidateTables)
 	assert.Equal(t, "model.shop.customers", evt.Nodes[1].NodeID)
 	assert.Equal(t, pkg_model.NodeTypeDbtSeed, evt.Nodes[1].NodeType)
 	assert.Empty(t, evt.Nodes[1].CandidateArtifactURI,
