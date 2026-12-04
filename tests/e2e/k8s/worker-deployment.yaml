@@ -69,7 +69,8 @@ spec:
         - name: worker
           image: continuo-worker:latest
           imagePullPolicy: IfNotPresent
-          command: ["/app/worker/bin/worker"]
+          # The worker's prod image (worker/Dockerfile.prod), which runs
+          # /usr/local/bin/worker as uid 65532.
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

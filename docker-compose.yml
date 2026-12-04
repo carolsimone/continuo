@@ -570,15 +570,19 @@ services:
   # The worker, for local development: it runs with a kubeconfig against the
   # kind cluster and connects to the compose execution-controller. Like
   # execution-controller here, its process is started by hand
-  # (`docker exec -d worker go run .`); the e2e suite runs both
-  # inside kind (tests/e2e/k8s). It reads its Secrets (worker-identity,
-  # worker-registration) from kind's default namespace, which scripts/setup.sh
-  # creates with scripts/worker-pki.sh.
+  # (`docker exec -d worker go run .`); the e2e suite runs the worker's prod
+  # image inside kind instead (tests/e2e/k8s). It reads its Secrets
+  # (worker-identity, worker-registration) from kind's default namespace,
+  # which scripts/setup.sh creates with scripts/worker-pki.sh. Behind the
+  # worker-dev profile, so a plain `docker compose build` or `up` (CI's
+  # included) neither builds nor starts it:
+  # `docker compose --profile worker-dev up -d worker`.
   worker:
+    profiles: ["worker-dev"]
     build:
       context: .
       dockerfile: worker/Dockerfile.dev
-    image: continuo-worker:latest
+    image: continuo-worker-dev:latest
     container_name: worker
     environment:
       - METRICS_PORT=9464

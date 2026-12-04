@@ -35,7 +35,7 @@ docker build -f execution-controller/Dockerfile.dev -t continuo-execution-contro
 }
 
 log_info "Building worker image"
-docker build -f worker/Dockerfile.dev -t continuo-worker:latest . || {
+docker build -f worker/Dockerfile.prod --build-arg BASE_IMAGE=continuo-base:latest -t continuo-worker:latest . || {
   log_error "failed to build worker image"
   exit 1
 }

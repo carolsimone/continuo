@@ -85,6 +85,11 @@ DOCKER_BUILDKIT=1 docker build -t s3-sidecar:latest s3-sidecar/
 echo "Building continuo-dbt image..."
 DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt \
     --build-arg BASE_IMAGE=continuo-base:latest .
+# The worker the e2e suite runs in kind: its prod image (a static binary on
+# alpine), as a customer's cluster runs it, so the cluster holds no Go
+# toolchain image for it.
+DOCKER_BUILDKIT=1 docker build -t continuo-worker:latest -f worker/Dockerfile.prod \
+    --build-arg BASE_IMAGE=continuo-base:latest .
 # The python e2e fixture: a domain image built the way a real domain repository
 # builds one — the published runtime base plus that project's contracts and
 # scripts. The e2e posts this exact tag as the release's image_tag, and the
