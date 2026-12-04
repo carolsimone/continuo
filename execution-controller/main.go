@@ -62,7 +62,9 @@ const schemaOpHandlerTimeout = k8s.SchemaOpJobTimeout + time.Minute
 const cancelledRunsSweepInterval = time.Hour
 
 // workerCertificateLifetime is how long a worker certificate execution-controller
-// signs stays valid. A worker registers again before its certificate expires.
+// signs stays valid. A worker registers again, before it connects, once a
+// third or less of its certificate's validity is left; a connection already
+// open stays open past the certificate's expiry.
 const workerCertificateLifetime = 24 * time.Hour
 
 // dbPool bounds the Postgres pool when DB_MAX_OPEN_CONNS / DB_MAX_IDLE_CONNS

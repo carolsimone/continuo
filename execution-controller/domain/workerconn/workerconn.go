@@ -135,11 +135,18 @@ type release struct {
 
 func (r release) String() string { return fmt.Sprintf("%d.%d.%d", r.major, r.minor, r.patch) }
 
-// parseRelease reads "X.Y.Z" or "vX.Y.Z", with an optional "-suffix" after
-// the patch number.
+// IsRelease reports whether version is an X.Y.Z release version, as
+// parseRelease reads it.
+func IsRelease(version string) bool {
+	_, ok := parseRelease(version)
+	return ok
+}
+
+// parseRelease reads "X.Y.Z" or "vX.Y.Z", with an optional "-pre-release" or
+// "+build" suffix after the patch number.
 func parseRelease(s string) (release, bool) {
 	s = strings.TrimPrefix(s, "v")
-	if i := strings.IndexByte(s, '-'); i >= 0 {
+	if i := strings.IndexAny(s, "-+"); i >= 0 {
 		s = s[:i]
 	}
 	parts := strings.Split(s, ".")

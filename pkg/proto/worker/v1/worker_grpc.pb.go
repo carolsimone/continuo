@@ -39,8 +39,11 @@ const (
 //
 // Every message holds its whole meaning in its own fields: a refusal is a
 // message (Refusal), never a gRPC status, so a later carrier can move the same
-// messages. The only gRPC status a worker meets is UNAUTHENTICATED, on a call
-// other than Register made without a worker certificate.
+// messages. A worker meets a gRPC status only for what no message can answer:
+// UNAUTHENTICATED on a call other than Register made without a worker
+// certificate, and INTERNAL (Register) or UNAVAILABLE (Attempts) when
+// execution-controller fails on its own side, which the worker answers by
+// connecting again.
 type WorkerConnectionClient interface {
 	// Register exchanges a registration token and a certificate request for a
 	// short-lived certificate that names the tenant and the worker. The worker
@@ -100,8 +103,11 @@ type WorkerConnection_AttemptsClient = grpc.BidiStreamingClient[FromWorker, ToWo
 //
 // Every message holds its whole meaning in its own fields: a refusal is a
 // message (Refusal), never a gRPC status, so a later carrier can move the same
-// messages. The only gRPC status a worker meets is UNAUTHENTICATED, on a call
-// other than Register made without a worker certificate.
+// messages. A worker meets a gRPC status only for what no message can answer:
+// UNAUTHENTICATED on a call other than Register made without a worker
+// certificate, and INTERNAL (Register) or UNAVAILABLE (Attempts) when
+// execution-controller fails on its own side, which the worker answers by
+// connecting again.
 type WorkerConnectionServer interface {
 	// Register exchanges a registration token and a certificate request for a
 	// short-lived certificate that names the tenant and the worker. The worker

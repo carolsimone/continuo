@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 )
 
@@ -181,7 +182,7 @@ func Load(v *pkgconfig.Validator) Config {
 
 		WorkerGRPCPort: wholeNumberInRange(v, "WORKER_GRPC_PORT", defaultWorkerGRPCPort, 1, 65535),
 		WorkerPKIDir:   pkgconfig.EnvOrDefault("WORKER_PKI_DIR", defaultWorkerPKIDir),
-		Version:        os.Getenv("CONTINUO_VERSION"),
+		Version:        releaseVersion(v),
 
 		SeedLoadMacro: seedLoadMacroEngines[engine],
 	}
@@ -258,3 +259,15 @@ func wholeNumberInRange(v *pkgconfig.Validator, key string, fallback, lo, hi int
 }
 
 func envInt(key string, fallback int) int { return pkgconfig.EnvIntOrDefault(key, fallback) }
+
+// releaseVersion reads CONTINUO_VERSION: empty for a build that is no
+// release, otherwise an X.Y.Z release version. Any other value is recorded on
+// v, so a version the worker check cannot read stops the component instead of
+// turning the check off.
+func releaseVersion(v *pkgconfig.Validator) string {
+	raw := os.Getenv("CONTINUO_VERSION")
+	if raw != "" && !workerconn.IsRelease(raw) {
+		v.Add(fmt.Sprintf("CONTINUO_VERSION (invalid value %q: expected an X.Y.Z release version, or empty for a build that is no release)", raw))
+	}
+	return raw
+}

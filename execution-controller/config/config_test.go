@@ -534,3 +534,24 @@ func TestLoad_WorkerPort(t *testing.T) {
 		assert.Contains(t, strings.Join(v.Missing(), " "), "WORKER_GRPC_PORT", bad)
 	}
 }
+
+// A CONTINUO_VERSION that is no X.Y.Z release stops the component, since the
+// worker check would otherwise read it as a build that is no release and
+// accept a worker of any version.
+func TestLoad_ContinuoVersionMustBeARelease(t *testing.T) {
+	t.Setenv("K8S_NAMESPACE", "ns")
+	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
+	t.Setenv("CONTINUO_DBT_IMAGE", "img")
+	for _, good := range []string{"", "0.27.0", "v0.27.0", "0.0.0-dev", "0.27.0+abc"} {
+		t.Setenv("CONTINUO_VERSION", good)
+		v := &pkgconfig.Validator{}
+		Load(v)
+		assert.NotContains(t, strings.Join(v.Missing(), " "), "CONTINUO_VERSION", good)
+	}
+	for _, bad := range []string{"dev", "0.27", "latest", "0.27.x"} {
+		t.Setenv("CONTINUO_VERSION", bad)
+		v := &pkgconfig.Validator{}
+		Load(v)
+		assert.Contains(t, strings.Join(v.Missing(), " "), "CONTINUO_VERSION", bad)
+	}
+}

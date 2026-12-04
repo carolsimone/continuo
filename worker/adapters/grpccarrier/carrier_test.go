@@ -20,6 +20,7 @@ import (
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
 	"github.com/carolsimone/continuo/worker/domain/identity"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
@@ -50,6 +51,7 @@ type fakeEC struct {
 	heartbeats      int
 	unauthenticated int // Attempts calls left to answer UNAUTHENTICATED
 	closeAfterHello bool
+	emptyWelcome    bool // answer Hello with a Welcome that holds no result
 	epoch           uint64
 }
 
@@ -129,8 +131,12 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 	f.mu.Lock()
 	f.hellos = append(f.hellos, first.GetHello())
 	f.epoch++
-	epoch, closeNow := f.epoch, f.closeAfterHello
+	epoch, closeNow, empty := f.epoch, f.closeAfterHello, f.emptyWelcome
 	f.mu.Unlock()
+	if empty {
+		_ = s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Welcome{Welcome: &workerv1.Welcome{}}})
+		return nil
+	}
 	if err := s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Welcome{Welcome: &workerv1.Welcome{
 		Result: &workerv1.Welcome_Accepted{Accepted: &workerv1.Accepted{Epoch: epoch, DoneUpTo: 5}}}}}); err != nil {
 		return nil
@@ -277,4 +283,31 @@ func TestARefusedCertificateMakesTheWorkerRegisterAgain(t *testing.T) {
 	require.Eventually(t, func() bool { _, h, _ := f.counts(); return h >= 1 }, 10*time.Second, 10*time.Millisecond)
 	regs, _, _ := f.counts()
 	assert.Equal(t, 2, regs)
+}
+
+// A Welcome that holds neither an acceptance nor a refusal is no acceptance:
+// the carrier passes it on as a message the worker does not know.
+func TestAWelcomeWithNoResultIsNoAcceptance(t *testing.T) {
+	f := startFakeEC(t)
+	f.emptyWelcome = true
+	carrier := grpccarrier.New(f.addr, "execution-controller")
+	key, err := identity.NewKey()
+	require.NoError(t, err)
+	csr, err := identity.CertificateRequest(key, "worker")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got, refusal, err := carrier.Register(ctx, f.caPEM, "worker", "tok", csr)
+	require.NoError(t, err)
+	require.Nil(t, refusal)
+
+	stream, err := carrier.Open(ctx, f.caPEM, identity.Identity{Key: key, Certificate: got.Certificate})
+	require.NoError(t, err)
+	defer stream.Close()
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}}}))
+	m, err := stream.Recv()
+
+	require.NoError(t, err)
+	assert.Nil(t, m.Welcome)
+	assert.Nil(t, m.Heartbeat)
 }

@@ -132,7 +132,6 @@ spec:
         # The ui reads its CI bindings once at boot; a changed binding must roll it.
         checksum/ci-auth: {{ include "continuo.ciAuth.json" $ | sha256sum }}
         {{- end }}
-
         {{- if and $servesMetrics (eq (include "continuo.metrics.podAnnotations" $) "true") }}
         prometheus.io/scrape: "true"
         prometheus.io/port: {{ include "continuo.metrics.port" $ | quote }}

@@ -32,7 +32,7 @@ var acme = workerconn.Identity{TenantID: "acme", WorkerID: "worker"}
 // one before it, whatever the patch.
 func TestJudgeHello_AcceptsItsOwnMinorAndTheOneBefore(t *testing.T) {
 	judge := workerconn.NewJudge("0.27.3", 1)
-	for _, v := range []string{"0.27.0", "0.27.3", "0.27.9", "0.26.0", "v0.26.4"} {
+	for _, v := range []string{"0.27.0", "0.27.3", "0.27.9", "0.26.0", "v0.26.4", "0.27.1-rc.1", "0.27.1+abc"} {
 		assert.Nil(t, judge.Hello(acme, hello(v, 1)), v)
 	}
 }

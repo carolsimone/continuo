@@ -164,6 +164,11 @@ func (s *stream) Recv() (protocol.Incoming, error) {
 			return protocol.Incoming{Welcome: &protocol.Welcome{Refusal: refusalFromProto(r)}}, nil
 		}
 		a := w.GetAccepted()
+		if a == nil {
+			// A Welcome that holds neither an acceptance nor a refusal is
+			// a message this worker does not know, never an acceptance.
+			return protocol.Incoming{}, nil
+		}
 		return protocol.Incoming{Welcome: &protocol.Welcome{Epoch: a.GetEpoch(), DoneUpTo: a.GetDoneUpTo()}}, nil
 	case m.GetHeartbeat() != nil:
 		return protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: m.GetHeartbeat().GetSentAt().AsTime()}}, nil
