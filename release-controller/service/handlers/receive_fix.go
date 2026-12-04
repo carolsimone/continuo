@@ -47,6 +47,11 @@ type ReceiveFixInput struct {
 	SourceOverlayURI string
 }
 
+// image is the image of the project the check verifies a fix of.
+func (i ReceiveFixInput) image() release.Image {
+	return release.Image{Tag: i.ImageTag, Digest: i.ImageDigest}
+}
+
 func (i ReceiveFixInput) validate() (release.ManifestKind, error) {
 	digestErr := model.ValidateImageDigest(i.ImageDigest)
 	switch {
@@ -105,7 +110,7 @@ func ReceiveFix(ctx context.Context, d *Deps, in ReceiveFixInput) error {
 		return fmt.Errorf("load check: %w", err)
 	}
 	if existing == nil {
-		r := releasecheck.NewFix(in.CheckID, in.Project, release.Image{Tag: in.ImageTag, Digest: in.ImageDigest}, in.VerifiesReleaseID, in.Round, in.Try, in.SourceOverlayURI, kind, d.Clock.Now())
+		r := releasecheck.NewFix(in.CheckID, in.Project, in.image(), in.VerifiesReleaseID, in.Round, in.Try, in.SourceOverlayURI, kind, d.Clock.Now())
 		inserted, err := u.ReleaseCheckRepo().Create(ctx, r)
 		if err != nil {
 			return fmt.Errorf("create fix's release check: %w", err)

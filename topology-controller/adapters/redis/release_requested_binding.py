@@ -82,7 +82,7 @@ def _manifest_request(entry: object) -> tuple[str, ManifestRequest]:
     )
 
 
-def _project_strings(raw: object, field: str, value: str) -> dict[str, str]:
+def _project_strings(raw: object, key: str, noun: str) -> dict[str, str]:
     """Validate a map the release request keys by project: an object mapping
     each project name to a string (its image tag in image_tags, its image
     digest in image_digests). Any other shape is a permanent malformed-payload
@@ -91,7 +91,7 @@ def _project_strings(raw: object, field: str, value: str) -> dict[str, str]:
         isinstance(project, str) and isinstance(item, str) for project, item in raw.items()
     ):
         raise PermanentMessageError(
-            f"{RELEASE_REQUESTED_V1} {field} must be an object mapping project names to {value} strings"
+            f"{RELEASE_REQUESTED_V1} {key} must be an object mapping project names to {noun} strings"
         )
     return dict(raw)
 

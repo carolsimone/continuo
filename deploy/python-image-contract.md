@@ -29,7 +29,7 @@ refused permanently, because `:latest` would make the code that actually ran
 unidentifiable from the release that promoted it.
 
 When the release also names the image's digest (`image_digest`, `sha256:`
-followed by 64 hex digits), the node's Job runs the repository the reference
+followed by 64 lowercase hex digits), the node's Job runs the repository the reference
 names by that digest (`<registry>/<image>@<digest>`), whatever tag the
 reference carries.
 

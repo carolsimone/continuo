@@ -172,8 +172,9 @@ class CandidateManifestHandler:
     with no image_tags at all fails the release as internal before anything is
     fetched. A project whose image has a digest in the request's image_digests
     gives it to each of its nodes too, so a Job runs the node's image by that
-    digest; a project without one leaves its nodes' digest empty. The registry is built in-memory solely for dependency resolution
-    and is not persisted anywhere.
+    digest; a project without one leaves its nodes' digest empty. The
+    registry is built in-memory solely for dependency resolution and is not
+    persisted anywhere.
 
     Each node's candidate artifact — the object its validation Job fetches to
     build it as an empty table — is built and uploaded by the artifact_builders

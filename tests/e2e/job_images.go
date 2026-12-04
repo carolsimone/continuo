@@ -28,17 +28,32 @@ func (i jobImage) Digest() string {
 	return digest
 }
 
+// recordedJobImages reads the record, keyed by each image's source; a
+// malformed line fails the test.
+func recordedJobImages(t *testing.T) map[string]jobImage {
+	t.Helper()
+	b, err := os.ReadFile(jobImagesFile)
+	require.NoError(t, err, "read %s: scripts/setup.sh or tests/e2e/provision-k8s-test-env.sh writes it", jobImagesFile)
+	images := map[string]jobImage{}
+	for _, line := range strings.Split(string(b), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		require.Len(t, fields, 3, "malformed line %q in %s", line, jobImagesFile)
+		images[fields[0]] = jobImage{ByTag: fields[1], ByDigest: fields[2]}
+	}
+	return images
+}
+
 // recordedJobImageByTag returns the record of the image the registry names
 // byTag, such as localhost:5001/continuo-e2e-py-probe:<tag>; ok is false when
 // the record holds no image of that name.
 func recordedJobImageByTag(t *testing.T, byTag string) (jobImage, bool) {
 	t.Helper()
-	b, err := os.ReadFile(jobImagesFile)
-	require.NoError(t, err, "read %s: scripts/setup.sh or tests/e2e/provision-k8s-test-env.sh writes it", jobImagesFile)
-	for _, line := range strings.Split(string(b), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 3 && !strings.HasPrefix(fields[0], "#") && fields[1] == byTag {
-			return jobImage{ByTag: fields[1], ByDigest: fields[2]}, true
+	for _, image := range recordedJobImages(t) {
+		if image.ByTag == byTag {
+			return image, true
 		}
 	}
 	return jobImage{}, false
@@ -48,20 +63,11 @@ func recordedJobImageByTag(t *testing.T, byTag string) (jobImage, bool) {
 // such as service-1:<tag> or continuo-e2e-py-probe:latest.
 func recordedJobImage(t *testing.T, source string) jobImage {
 	t.Helper()
-	b, err := os.ReadFile(jobImagesFile)
-	require.NoError(t, err, "read %s: scripts/setup.sh or tests/e2e/provision-k8s-test-env.sh writes it", jobImagesFile)
-	for _, line := range strings.Split(string(b), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
-			continue
-		}
-		require.Len(t, fields, 3, "malformed line %q in %s", line, jobImagesFile)
-		if fields[0] == source {
-			return jobImage{ByTag: fields[1], ByDigest: fields[2]}
-		}
+	image, ok := recordedJobImages(t)[source]
+	if !ok {
+		require.FailNowf(t, "image not recorded", "%s records no image %s: run tests/e2e/provision-k8s-test-env.sh", jobImagesFile, source)
 	}
-	require.FailNowf(t, "image not recorded", "%s records no image %s: run tests/e2e/provision-k8s-test-env.sh", jobImagesFile, source)
-	return jobImage{}
+	return image
 }
 
 // pyFixtureSource is the local image of the python e2e fixture's domain image

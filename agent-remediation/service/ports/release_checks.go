@@ -12,14 +12,13 @@ import (
 // belongs to: its round and its number in that round. Kind is the project's manifest kind, ManifestKindDbt or
 // ManifestKindPython — required, never defaulted. SourceOverlayURI is
 // the tarball of proposed source a dbt check lays over the project; a python check
-// is verified by its packaged odcs-bundle.json and carries none. ImageDigest
-// is the digest of the image ImageTag names, when the rejected release named
-// one, so the check's Jobs run the same image by digest.
+// is verified by its packaged odcs-bundle.json and carries none. Image is the
+// rejected release's image of the project, its tag and, when it has one, its
+// digest, so the check's Jobs run the same image.
 type ReleaseCheckRequest struct {
 	CheckID           string
 	Project           string
-	ImageTag          string
-	ImageDigest       string
+	Image             Image
 	Kind              string
 	VerifiesReleaseID string
 	Round             int

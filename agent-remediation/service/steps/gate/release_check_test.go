@@ -225,8 +225,8 @@ func TestSubmit_TheCheckCarriesTheReleasesImageDigest(t *testing.T) {
 	_, err := r.step.Submit(context.Background(), gateInput(dbtCluster()))
 	require.NoError(t, err)
 	require.Len(t, r.checks.submitted, 1)
-	assert.Equal(t, "tag-rel-1-sales", r.checks.submitted[0].ImageTag)
-	assert.Equal(t, "sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d", r.checks.submitted[0].ImageDigest)
+	assert.Equal(t, ports.Image{Tag: "tag-rel-1-sales", Digest: "sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"},
+		r.checks.submitted[0].Image)
 }
 
 func TestSubmit_DbtProjectSubmitsAnOverlayOfTheEditsContent(t *testing.T) {
@@ -242,7 +242,7 @@ func TestSubmit_DbtProjectSubmitsAnOverlayOfTheEditsContent(t *testing.T) {
 	assert.Equal(t, ports.ReleaseCheckRequest{
 		CheckID:           "verify-rel-1-sales-r1-t2",
 		Project:           "sales",
-		ImageTag:          "tag-rel-1-sales",
+		Image:             ports.Image{Tag: "tag-rel-1-sales"},
 		Kind:              "dbt",
 		VerifiesReleaseID: "rel-1",
 		Round:             1,
@@ -304,7 +304,7 @@ func TestReleaseCheck_UploadsAnODCSBundle(t *testing.T) {
 	assert.Equal(t, []ports.ReleaseCheckRequest{{
 		CheckID:           "verify-rel-1-ledger-r1-t2",
 		Project:           "ledger",
-		ImageTag:          "tag-rel-1-ledger",
+		Image:             ports.Image{Tag: "tag-rel-1-ledger"},
 		Kind:              "python",
 		VerifiesReleaseID: "rel-1",
 		Round:             1,

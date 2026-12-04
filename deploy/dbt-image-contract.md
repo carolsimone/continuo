@@ -20,7 +20,7 @@ feeds the prefix; with an empty prefix the reference is the bare
 there is no `:latest` fallback.
 
 When the release names the image's digest (`image_digest` on
-`POST /api/v1/releases`, `sha256:` followed by 64 hex digits), every Job of
+`POST /api/v1/releases`, `sha256:` followed by 64 lowercase hex digits), every Job of
 the release runs `<teamImagePrefix>/<project-name>@<digest>` instead: the
 compile and seed-build legs and every task of a run on the release. A digest
 names the image's content, so a tag pushed again after the release cannot

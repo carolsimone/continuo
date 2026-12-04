@@ -52,7 +52,7 @@ func TestSubmit_PostsTheReleaseCheckBody(t *testing.T) {
 	defer srv.Close()
 	g := NewGateway(srv.URL, &fakeEvidence{}, nil)
 	require.NoError(t, g.Submit(context.Background(), ports.ReleaseCheckRequest{
-		CheckID: "verify-rel-1-core-r2-t1", Project: "core", ImageTag: "img:1", Kind: ports.ManifestKindDbt,
+		CheckID: "verify-rel-1-core-r2-t1", Project: "core", Image: ports.Image{Tag: "img:1"}, Kind: ports.ManifestKindDbt,
 		VerifiesReleaseID: "rel-1", Round: 2, Try: 1, SourceOverlayURI: "s3://b/core/verify-rel-1-core-r2-t1/source-overlay.tar.gz",
 	}))
 	assert.Equal(t, map[string]any{
@@ -73,7 +73,7 @@ func TestSubmit_PostsTheImageDigest(t *testing.T) {
 	defer srv.Close()
 	g := NewGateway(srv.URL, &fakeEvidence{}, nil)
 	require.NoError(t, g.Submit(context.Background(), ports.ReleaseCheckRequest{
-		CheckID: "v", Project: "core", ImageTag: "img:1", ImageDigest: "sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+		CheckID: "v", Project: "core", Image: ports.Image{Tag: "img:1", Digest: "sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"},
 		Kind: ports.ManifestKindDbt, VerifiesReleaseID: "rel-1", Round: 1, Try: 1,
 	}))
 	assert.Equal(t, "img:1", got["image_tag"])
@@ -88,7 +88,7 @@ func TestSubmit_PythonOmitsTheOverlay(t *testing.T) {
 	}))
 	defer srv.Close()
 	g := NewGateway(srv.URL, &fakeEvidence{}, nil)
-	require.NoError(t, g.Submit(context.Background(), ports.ReleaseCheckRequest{CheckID: "v", Project: "py", ImageTag: "i", Kind: ports.ManifestKindPython, VerifiesReleaseID: "rel-1", Try: 2}))
+	require.NoError(t, g.Submit(context.Background(), ports.ReleaseCheckRequest{CheckID: "v", Project: "py", Image: ports.Image{Tag: "i"}, Kind: ports.ManifestKindPython, VerifiesReleaseID: "rel-1", Try: 2}))
 	_, has := got["source_overlay_uri"]
 	assert.False(t, has)
 }
@@ -98,7 +98,7 @@ func TestSubmit_PythonOmitsTheOverlay(t *testing.T) {
 // before any HTTP call is made.
 func TestSubmit_RequiresKind(t *testing.T) {
 	g := NewGateway("http://unused", &fakeEvidence{}, nil)
-	err := g.Submit(context.Background(), ports.ReleaseCheckRequest{CheckID: "v", Project: "s", ImageTag: "i", VerifiesReleaseID: "rel-1", Try: 1})
+	err := g.Submit(context.Background(), ports.ReleaseCheckRequest{CheckID: "v", Project: "s", Image: ports.Image{Tag: "i"}, VerifiesReleaseID: "rel-1", Try: 1})
 	require.ErrorContains(t, err, "kind is required")
 }
 
@@ -106,7 +106,7 @@ func TestSubmit_NonAcceptedStatusIsAnError(t *testing.T) {
 	srv := releaseServer(t, "/release-checks", http.StatusConflict, `run id already names a candidate`)
 	defer srv.Close()
 	g := NewGateway(srv.URL, &fakeEvidence{}, nil)
-	err := g.Submit(context.Background(), ports.ReleaseCheckRequest{CheckID: "v", Project: "s", ImageTag: "i", Kind: "dbt", VerifiesReleaseID: "rel-1", Try: 1})
+	err := g.Submit(context.Background(), ports.ReleaseCheckRequest{CheckID: "v", Project: "s", Image: ports.Image{Tag: "i"}, Kind: "dbt", VerifiesReleaseID: "rel-1", Try: 1})
 	require.ErrorContains(t, err, "status 409")
 }
 

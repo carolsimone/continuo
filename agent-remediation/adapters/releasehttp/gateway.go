@@ -66,7 +66,7 @@ func (g *Gateway) Submit(ctx context.Context, r ports.ReleaseCheckRequest) error
 		return fmt.Errorf("submit release check %s: kind is required", r.CheckID)
 	}
 	raw, err := json.Marshal(releaseCheckBody{
-		CheckID: r.CheckID, Project: r.Project, ImageTag: r.ImageTag, ImageDigest: r.ImageDigest, Kind: r.Kind,
+		CheckID: r.CheckID, Project: r.Project, ImageTag: r.Image.Tag, ImageDigest: r.Image.Digest, Kind: r.Kind,
 		VerifiesReleaseID: r.VerifiesReleaseID, Round: r.Round, Try: r.Try, SourceOverlayURI: r.SourceOverlayURI,
 	})
 	if err != nil {

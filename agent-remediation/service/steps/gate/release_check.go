@@ -213,8 +213,7 @@ func (g *ReleaseCheck) Submit(ctx context.Context, in step.GateInput) (step.Gate
 		if err := g.checks.Submit(ctx, ports.ReleaseCheckRequest{
 			CheckID:           r.checkID,
 			Project:           project,
-			ImageTag:          image.Tag,
-			ImageDigest:       image.Digest,
+			Image:             image,
 			Kind:              r.kind,
 			VerifiesReleaseID: t.ReleaseID,
 			Round:             t.Round,
