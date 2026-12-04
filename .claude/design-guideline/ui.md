@@ -130,6 +130,10 @@ Rules:
 - Scope the overrides to the mounted surface unless the user asked for
   more. Placement that silently outlives a reload is its own surprise.
 
+Opening a box on a schedule's latest graph is such a placement: the open
+boxes survive the poll, and `Reset layout` closes them (see "Project
+boxes").
+
 ## Buttons
 
 One class for the shape, three variants, two orthogonal states. A split
@@ -534,9 +538,9 @@ Rules:
   `.preview-facts--summary` line directly under the header, never a
   second sub-line. A count that is zero is left out of the breakdown.
 - Each row: the service accent dot (`.nodes-group-dot`, colour from the
-  page's own `buildServiceColors` map so a service is painted as
+  page's own `buildProjectColors` map so a service is painted as
   everywhere else on the page, slate `#94a3b8` for a service the page
-  does not show — the sanctioned style exception, see Service accent
+  does not show — the sanctioned style exception, see Project accent
   colors), then the monospace identifier (`.preview-row__id`, ellipsised,
   with the full id in `title`). A muted `.preview-facts` line follows,
   its facts separated by `.preview-facts__sep` (`·`), never punctuation
@@ -948,26 +952,26 @@ Rules:
   tab shows the contract as YAML in `.log-block.contract-yaml`, which drops
   the margin, border and radius and scrolls past 480px.
 
-## Service accents and grouped rows
+## Project accents and grouped rows
 
-The run detail page groups both of its panels by service. Two patterns
-support this; reuse them for any future service-scoped surface.
+The run detail page groups both of its panels by project. Two patterns
+support this; reuse them for any future project-scoped surface.
 
-### Service accent colors
+### Project accent colors
 
-Each service gets a stable accent color from the fixed 8-color palette in
-`ui/src/client/service-helpers.ts` (`buildServiceColors`), assigned
-by sorted service name so the same service is painted identically on every
+Each project gets a stable accent color from the fixed 8-color palette in
+`ui/src/client/project-helpers.ts` (`buildProjectColors`), assigned
+by sorted project name so the same project is painted identically on every
 surface in a view. Accents are identity cues, deliberately distinct from
 the status hues (indigo/green/red) — never use an accent to convey state,
 and never use a status hue as an identity accent.
 
 Accents render as a 10px rounded square dot (`.nodes-group-dot`,
-`.graph-project-vertex-dot`) and, on graph canvas nodes, as a 4–5px left
-border. Because the color is data-driven (resolved per service at runtime)
-it is applied via the `style` attribute; this is the sanctioned exception
-to the no-inline-style rule, matching the React Flow canvas whose node API
-only accepts style objects.
+`.rows-label__dot`) and, on a project box, as a 5px left border. Because
+the color is data-driven (resolved per project at runtime) it is applied
+via the `style` attribute; this is the sanctioned exception to the
+no-inline-style rule. A node chip's look on the latest graph is
+data-driven the same way (see "Project boxes").
 
 ### Node type icons
 
@@ -990,13 +994,13 @@ involved. An empty or unknown `node_type` renders no icon.
 Rules:
 
 - The icon is an **identity cue for the tool that owns the node**, like the
-  service accent is for the service. It never conveys state; status keeps
-  the fill/border, the service accent keeps the left bar.
-- It renders wherever a *single* node is shown: graph canvas node labels
-  (`.graph-node-label`, 14px), the graph focus legend title (12px), the node
-  detail header (15px). Aggregate surfaces — service vertices, the
-  minimap — never carry it: a mixed-family aggregate would lie, and the
-  minimap is too small to read it.
+  project accent is for the project. It never conveys state: status keeps
+  the fill/border, and the project accent keeps a project box's left bar.
+- It renders wherever a *single* node is shown: a node chip of the latest
+  graph (`.rows-chip`, 14px), the graph focus legend title (12px), the node
+  detail header (15px). An aggregate surface — a closed project box — never
+  carries it: a box holding dbt and Python nodes would claim to be one
+  tool.
 - The node detail header pairs the icon with the **exact** `node_type` in a
   neutral inline chip (`.info-strip--neutral .info-strip--inline`); the
   graph shows family only. A dormant node adds a `dormant` chip right after
@@ -1022,15 +1026,15 @@ the run rebuilds is one of its tasks, painted by the task's status like any
 other.
 
 ```jsx
-{/* React Flow's node wrapper, which takes the title through the node's domAttributes */}
-<div className="react-flow__node" title="No schedule tag: you run it by hand. Last run 2h ago.">
-  <div className="graph-node-label">
-    <NodeTypeIcon nodeType="dbt-model" />
-    <span>orders_backfill</span>
-    <span className="graph-node-chip graph-node-chip--dormant">dormant</span>
-    <button className="btn btn--secondary btn--icon nodrag" aria-label="Run orders_backfill"
-            title="Run orders_backfill by hand">▶</button>
-  </div>
+{/* A node chip of the latest graph; nodeLookOf gives its colours, label, tag and title */}
+<div className="rows-chip" role="button" tabIndex={0}
+     title="No schedule tag: you run it by hand. Last run 2h ago."
+     style={{ '--chip-fill': '#f1f5f9', '--chip-border': '#94a3b8', '--chip-text': '#475569' }}>
+  <NodeTypeIcon nodeType="dbt-model" />
+  <span className="rows-chip__name" title="orders_backfill">orders_backfill</span>
+  <span className="graph-node-chip graph-node-chip--dormant">dormant</span>
+  <button className="btn btn--secondary btn--icon" aria-label="Run orders_backfill"
+          title="Run orders_backfill by hand">▶</button>
 </div>
 ```
 
@@ -1056,29 +1060,32 @@ Rules:
   look stands in for any run status.
 - A focus role (selected, depends on, required by, unrelated) overrides the
   fill and border as on any node; the chip stays.
-- An unknown-external node has no service, so it never takes a service
-  accent; a dormant node takes its service's accent like any node.
-- The minimap paints each in its own fill. A skipped node shares the dormant
-  fill and keeps the minimap's plain grey.
+- An unknown-external node has no project, so it is in no project box: it
+  sits in the graph's `read from outside` row. A dormant node sits in its
+  project's box like any node, and its name in the box's hover title is
+  followed by `(dormant)`.
 - The dormant title's time is `formatRelative` of the node's latest run
   (`just now` under a minute), from `dormantTitle` (`node-helpers.ts`); the
   same text titles the `dormant` chip on the node page and the Nodes tab.
 - **The `▶` on a dormant node** (`.btn--icon`) starts a run of that node alone
   from the live release, as the node page's `Run this node` does
-  (`useSingleNodeRun`), with no confirmation. Its press is its own: it neither
-  selects nor drags the node (`nodrag`, and its click and keys stop at the
-  button). A click elsewhere on the node selects it as on any node, and the
-  focus legend's `Open node detail →` opens its node page; an
-  unknown-external node has no node page.
+  (`useSingleNodeRun`), with no confirmation. Its press is its own: it does
+  not select the node (its click and keys stop at the button). A click
+  elsewhere on the node selects it as on any node, and the focus legend's
+  `Open node detail →` opens its node page; an unknown-external node has no
+  node page.
 - The press is one action: a press repeated after no answer sends the same
   request id until the server has given its final answer (the run started, or
   was refused). The graph names no run by its id, and its poll can show the
   run an unanswered press made, as a later last run in the title, before the
   press's error appears, so a newer last run never makes the next press a new
-  one.
+  one. The schedule page holds each dormant node's request id
+  (`RequestIdHolder`, by node id, above the schedule boundary like Start
+  run's), so it survives the `▶` being unmounted with a closed box, or with
+  the graph while a past run loads, and drawn again.
 - A run that did not start says why in one `.info-strip--error`
   (`role="alert"`, since it appears away from the button pressed) between the
-  search strip and the canvas, naming the node (`Could not run
+  search strip and the graph, naming the node (`Could not run
   orders_backfill: …`). The next press of any `▶` clears it.
 
 ### Grouped table rows
@@ -1110,9 +1117,6 @@ Rules:
   skipped > succeeded > cancelled).
 - Node rows inside an expanded group keep the table's normal columns
   unchanged — grouping never alters row content.
-- Collapsed service vertices on the graph canvas mirror the header:
-  accent dot, service name, count pill (`.graph-project-vertex-*`), with the
-  vertex fill/border painted by rolled-up status.
 
 ### Nested child rows
 
@@ -1405,6 +1409,114 @@ Rules:
   needs the no-border treatment too, not just an auto-expanded one. Never
   put `border-bottom: none` on the card row itself; the card row's border is
   what separates one fix's card from the next fix's row.
+
+## Project boxes
+
+A schedule's latest graph (`ProjectRowsGraph`, `/schedule/<name>/latest`)
+draws its nodes as **project boxes** in **project rows**. Reuse this
+pattern for any page that draws groups of nodes in the order the work runs.
+
+- A box holds the nodes of one project that run in one stretch of the
+  flow, and a project gets a new box each time the flow leaves it and comes
+  back. `buildBoxes(nodes, edges, groupOf)` (`graph-boxes.ts`) decides the
+  boxes from the graph alone; `groupOf` returns the project, or null for an
+  unknown-external node, which is never boxed.
+- `layoutProjectRows` (`project-rows-layout.ts`) computes every position
+  (rows, columns, boxes, chips and arrow ends) from the boxes, the open
+  boxes and fixed sizes. Nothing is measured from the page, so the same
+  graph always gives the same picture.
+
+```jsx
+<div className="rows-scroll" style={{ scrollPaddingLeft: labelWidth }}>
+  <div className="rows-stage" style={{ width, height }}>
+    <div className="rows-band" style={{ left, top, width, height }} />
+    <div className="rows-labels" style={{ width: labelWidth, height }}>
+      <div className="rows-label" data-group="core" style={{ top, height }}>
+        <span className="rows-label__dot" style={{ background: accent }} />
+        <span className="rows-label__name">core</span>
+      </div>
+    </div>
+    <svg className="rows-arrows">
+      <path className="rows-arrow rows-arrow--base" d="M…" markerEnd="url(#rows-arrowhead-base)" />
+    </svg>
+    <button className="rows-box" aria-expanded={false} title={'seed_fx_transactions\nseed_users'}
+            style={{ left, top, width, height, borderLeftColor: accent }}>
+      <span className="rows-box__count">2 nodes</span>
+      <span className="rows-box__preview">seed_fx_transactions, seed_users</span>
+    </button>
+    <div className="rows-open" style={{ left, top, width, height, borderLeftColor: accent }}>
+      <button className="rows-open__header" aria-expanded>
+        <span>6 nodes</span> <span className="rows-open__close">close ▴</span>
+      </button>
+    </div>
+    <div className="rows-chip rows-chip--upstream" role="button" tabIndex={0} title="fx_transactions_eur"
+         style={{ left, top, width, height, '--chip-fill': '#fff', '--chip-border': '#d1d5db' }}>
+      <NodeTypeIcon nodeType="dbt-model" />
+      <span className="rows-chip__name" title="fx_transactions_eur">fx_transactions_eur</span>
+    </div>
+  </div>
+</div>
+```
+
+Rules:
+
+- **Rows.** One row per project, ordered by the project's earliest box (its
+  lowest switch count), then by name. The label column (`.rows-labels`)
+  shows the project's accent dot and name, and sticks to the left edge while
+  the rows scroll sideways. It is as wide as its longest name, up to 200 px,
+  so it never covers a narrow graph; a longer name is cut with an ellipsis
+  and titled with its full text. When the graph has unknown-external nodes, a first
+  row, `read from outside`, holds them as chips in the first column.
+- **Columns.** One column per switch count, left to right in the order the
+  work runs, with no header. Every second column has a `#f8fafc` band, so a
+  column reads as one step of the flow.
+- **Closed box.** Fixed width, its left border in the project's accent. It
+  shows `<n> nodes` (`1 node`), the table names of its first two nodes in
+  the order the work runs on one line cut with an ellipsis, then
+  `+<n> more` when it holds more. It does not repeat the project name, which
+  its row gives, and carries no node type icon and no status.
+- **Hover title.** A closed box's title lists up to 10 table names in id
+  order, a dormant node's followed by `(dormant)`, then `and <n> more`.
+- **Open box.** A click opens a box in its place: its column widens, its
+  row grows, and every other box keeps its row and column. The header shows
+  `<n> nodes` and `close ▴`; a click on it closes the box. A toggle that had
+  focus hands it to the box's other toggle, so a keyboard user keeps their
+  place. Its nodes are
+  chips in columns by their depth inside the box, and its light fill lets
+  the arrows under it show. A graph whose nodes all fall into one box shows
+  that box open with no close control.
+- **Chips.** A chip is one node: its type icon and table name, cut with an
+  ellipsis, the name titled with its full text. `nodeLookOf`
+  (`node-look.ts`) gives its fill, border, text colour, label, tag and hover
+  title; a node type adds one entry there. The colours are resolved per
+  node, so the view sets them inline like an accent, as the custom
+  properties `--chip-fill`, `--chip-border` and `--chip-text` that
+  `.rows-chip` paints with. A focus role is a class (`.rows-chip--selected`,
+  `--upstream`, `--downstream`, `--dim`) that overrides them. A chip carries
+  no project accent: its row and box say the project.
+- **Arrows.** Curves in one SVG layer under the boxes and chips, from the
+  right side of their start to the left side of their end. An arrow ends at
+  a chip, or at a closed box as a whole, and two arrows with the same ends
+  are drawn as one. When two ends have no room side by side (the
+  `read from outside` row above a first-column box), the arrow runs down.
+- **Focus roles.** A chip takes the roles every node has. A closed box that
+  holds a direct upstream node of the selected node reads "depends on"
+  (`.rows-box--upstream`, an indigo ring), one that holds a direct
+  downstream node "required by" (`.rows-box--downstream`, a green ring), one
+  that holds both "depends on", and every other closed box is dimmed. An
+  arrow into the selected node takes the "depends on" colour, one out of it
+  "required by", and every other arrow is dimmed. The focus legend counts
+  nodes, not boxes.
+- **Open boxes are user state.** They survive the poll, and a box that no
+  longer exists drops out. The selected node's box opens, a search for a
+  node opens its box and scrolls the graph's own area (never the page) to
+  centre the node right of the label column, and closing the box of the
+  selected node unselects it. `Reset layout` shows once a box is open;
+  it closes every box and scrolls back to the start, and focus a keyboard
+  press left on it moves to the search box (a click or tap leaves focus
+  alone, so no phone keyboard opens).
+- Nothing on the view is dragged or zoomed, and it has no minimap: it
+  scrolls inside its card when it is larger than the card.
 
 ## Run status bar and counts
 
@@ -1700,8 +1812,8 @@ on click, so there is no hover state.
 Rules:
 
 - Tiles sort by service name so a service sits in the same spot on every
-  release; the accent dot is the service's colour from `buildServiceColors`
-  (see Service accents), never a status hue.
+  release; the accent dot is the service's colour from `buildProjectColors`
+  (see Project accents), never a status hue.
 - Exactly one tile carries `--changed` and the `changed` chip: the service
   whose image is new in this run. The section sub-line says so and counts
   the rest as carried over, naming the kind of run the page shows

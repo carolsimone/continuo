@@ -1,18 +1,18 @@
 import type { ComponentProps } from 'react';
 import { useNavigate } from 'react-router';
-import { ReactFlowProvider } from '@xyflow/react';
-import GraphPanel from '../GraphPanel';
 import NodeTypeIcon, { isExternalNodeType } from '../NodeTypeIcon';
 import PastRunsPanel from '../PastRunsPanel';
-import { externalNodeName, parseNodeId, type GraphState } from '../detail-page-helpers';
+import ProjectRowsGraph from '../ProjectRowsGraph';
+import { externalNodeName, tableNameOf, type GraphState } from '../detail-page-helpers';
+import type { RequestIdHolder } from '../request-id';
 import type { ScheduleGraph } from '../types';
 
 // The latest layout, a topology-catalog view: the schedule's current
-// dependency graph on the left and its run history on the right, with no
-// live run status to summarise.
+// topology on the left, drawn as project rows, and its run history on the
+// right, with no live run status to summarise.
 export default function LatestView({
   name, activeGraph, graphCardState, graphBadge, graphBadgeClass, selectedNodeId, selectedRunId, lastRunId,
-  expandedProjects, projectColors, onNodeSelect, onProjectToggle, pastRuns,
+  projectColors, onNodeSelect, runRequestIds, pastRuns,
 }: {
   name: string | undefined;
   activeGraph: ScheduleGraph | null;
@@ -22,10 +22,9 @@ export default function LatestView({
   selectedNodeId: string | null;
   selectedRunId: string | null;
   lastRunId: string | null | undefined;
-  expandedProjects: Set<string>;
-  projectColors: ComponentProps<typeof GraphPanel>['projectColors'];
+  projectColors: Map<string, string>;
   onNodeSelect: (nodeId: string | null) => void;
-  onProjectToggle: (project: string) => void;
+  runRequestIds: Map<string, RequestIdHolder>;
   pastRuns: ComponentProps<typeof PastRunsPanel>;
 }) {
   const navigate = useNavigate();
@@ -39,7 +38,7 @@ export default function LatestView({
     ? 'Failed to load the graph of the past run.'
     : 'Failed to load the dependency graph.';
 
-  const legendParentIds = selectedNodeId && activeGraph
+  const legendUpstreamIds = selectedNodeId && activeGraph
     ? new Set(activeGraph.edges.filter((e) => e.to_node_id === selectedNodeId).map((e) => e.from_node_id))
     : new Set<string>();
 
@@ -47,7 +46,7 @@ export default function LatestView({
     ? activeGraph.nodes.find((n) => n.node_id === selectedNodeId)?.node_type ?? ''
     : '';
 
-  const legendChildIds = selectedNodeId && activeGraph
+  const legendDownstreamIds = selectedNodeId && activeGraph
     ? new Set(activeGraph.edges.filter((e) => e.from_node_id === selectedNodeId).map((e) => e.to_node_id))
     : new Set<string>();
 
@@ -61,38 +60,32 @@ export default function LatestView({
         <div className="graph-card-body">
           {graphCardState === 'ready' && activeGraph ? (
             <>
-              <ReactFlowProvider>
-                <GraphPanel
-                  graphNodes={activeGraph.nodes}
-                  graphEdges={activeGraph.edges}
-                  tasks={[]}
-                  selectedNodeId={selectedNodeId}
-                  onNodeClick={onNodeSelect}
-                  colorByStatus={false}
-                  projectView={false}
-                  expandedProjects={expandedProjects}
-                  onProjectClick={onProjectToggle}
-                  projectColors={projectColors}
-                />
-              </ReactFlowProvider>
+              <ProjectRowsGraph
+                graphNodes={activeGraph.nodes}
+                graphEdges={activeGraph.edges}
+                selectedNodeId={selectedNodeId}
+                onNodeSelect={onNodeSelect}
+                projectColors={projectColors}
+                runRequestIds={runRequestIds}
+              />
               {selectedNodeId && !selectedRunId && lastRunId && (
                 <div className="graph-focus-legend">
                   <div className="graph-focus-legend-title">
                     <NodeTypeIcon nodeType={selectedNodeType} size={12} />
                     {isExternalNodeType(selectedNodeType)
                       ? externalNodeName(selectedNodeId)
-                      : parseNodeId(selectedNodeId).table_name}
+                      : tableNameOf(selectedNodeId)}
                   </div>
                   <div className="graph-focus-legend-row">
                     <div className="graph-focus-dot graph-focus-dot--selected" /> Selected
                   </div>
                   <div className="graph-focus-legend-row">
-                    <div className="graph-focus-dot graph-focus-dot--parent" />
-                    Depends on ({legendParentIds.size})
+                    <div className="graph-focus-dot graph-focus-dot--upstream" />
+                    Depends on ({legendUpstreamIds.size})
                   </div>
                   <div className="graph-focus-legend-row">
-                    <div className="graph-focus-dot graph-focus-dot--child" />
-                    Required by ({legendChildIds.size})
+                    <div className="graph-focus-dot graph-focus-dot--downstream" />
+                    Required by ({legendDownstreamIds.size})
                   </div>
                   <div className="graph-focus-legend-row">
                     <div className="graph-focus-dot graph-focus-dot--dim" /> Unrelated

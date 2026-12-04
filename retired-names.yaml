@@ -509,7 +509,7 @@ names:
   # Schedule and topology group: a schedule's graph is its topology, never a
   # DAG. A GitHub Actions job graph keeps its own name in .github.
   - pattern: 'DAGs?|\w+DAG\w*|DAG\w+|[a-z]+Dag[A-Z]\w*|dag-[a-z][\w-]*|dag_\w+|\w+_dag'
-    use: topology, schedule (GraphPanel, runplan.WholeSchedule)
+    use: topology, schedule (ProjectRowsGraph, runplan.WholeSchedule)
     paths: [ui, docs, README.md, "**/AGENTS.md", SECURITY.md, deploy, cli, tests, run-controller, catalog, agent-chat, agent-remediation, topology-controller, release-controller, execution-controller, pkg, scripts, .claude/design-guideline]
   # Release group: what a past run ran on is its release, never a snapshot. A
   # dbt snapshot keeps its name.

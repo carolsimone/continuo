@@ -1,5 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { settlesRequest, useActionRequestId, type Observation } from './request-id';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { settlesRequest, useActionRequestId, type ActionRequestId, type Observation } from './request-id';
 import type { NodeOperation } from '../server/shared/operation';
 
 type SingleNodeRunState = 'idle' | 'loading' | 'success' | 'error';
@@ -29,6 +29,10 @@ interface Options {
   observed?: Observation;
   // Called once the server has started the run.
   onStarted?: () => void;
+  // The request id of the node's press, held by the caller when the id must
+  // outlive the component (a control the page unmounts and draws again);
+  // otherwise the hook holds its own.
+  requestIds?: Pick<ActionRequestId, 'take' | 'renew'>;
 }
 
 // useSingleNodeRun asks for a run of one node alone, through
@@ -54,10 +58,11 @@ interface Options {
 // does not call onStarted, whose reads are those of the node shown. An answer
 // renews only the request id its own press sent, so it never closes the
 // request of a press made since for another node.
-export function useSingleNodeRun({ project, schema, table }: NodeRef, { operation, observed, onStarted }: Options) {
+export function useSingleNodeRun({ project, schema, table }: NodeRef, { operation, observed, onStarted, requestIds }: Options) {
   const [presses, setPresses] = useState<Readonly<Record<string, Press>>>({});
   const nextToken = useRef(0);
-  const { take: takeRequestId, renew: renewRunRequestId } = useActionRequestId();
+  const { take: ownTake, renew: ownRenew } = useActionRequestId();
+  const ids = useMemo(() => requestIds ?? { take: ownTake, renew: ownRenew }, [requestIds, ownTake, ownRenew]);
 
   // The node the component shows now, which an answer compares with the node
   // its press was made for. Until a change of node commits, the component still
@@ -88,12 +93,12 @@ export function useSingleNodeRun({ project, schema, table }: NodeRef, { operatio
     try {
       const op = opOverride ?? operation;
       const asked = { ...body, operation: op === 'run' ? '' : op };
-      const requestId = takeRequestId(`${project}.${schema}.${table}|${JSON.stringify(asked)}`, observed);
+      const requestId = ids.take(`${project}.${schema}.${table}|${JSON.stringify(asked)}`, observed);
       const res = await fetch(
         `/api/nodes/${encodeURIComponent(project)}/${encodeURIComponent(schema)}/${encodeURIComponent(table)}/run`,
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...asked, request_id: requestId }) },
       );
-      if (settlesRequest(res)) renewRunRequestId(requestId);
+      if (settlesRequest(res)) ids.renew(requestId);
       if (res.ok) {
         settle('success', null);
         if (stillShown()) onStarted?.();
@@ -108,7 +113,7 @@ export function useSingleNodeRun({ project, schema, table }: NodeRef, { operatio
       settle('error', REQUEST_FAILED);
       return REQUEST_FAILED;
     }
-  }, [shownNode, project, schema, table, onStarted, operation, observed, takeRequestId, renewRunRequestId]);
+  }, [shownNode, project, schema, table, onStarted, operation, observed, ids]);
 
   return { runState, runError, postRun };
 }

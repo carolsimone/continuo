@@ -16,7 +16,7 @@ import {
   runActions,
 } from './detail-page-helpers';
 import { getDriftState } from './drift-helpers';
-import { useActionRequestId, type ActionRequestId } from './request-id';
+import { useActionRequestId, type ActionRequestId, type RequestIdHolder } from './request-id';
 import DetailActions from './detail-page/DetailActions';
 import DetailHeader from './detail-page/DetailHeader';
 import LatestView from './detail-page/LatestView';
@@ -41,17 +41,22 @@ interface DetailPageProps {
 // changes only the query string — a panel tab — keeps it. The Start run
 // button's request id is held here, above that boundary: a press that got no
 // answer and is repeated after the page left the schedule and came back
-// still sends the same id.
+// still sends the same id. So is each dormant node's run request id, by node
+// id, which the latest graph's ▶ sends.
 export default function DetailPage({ mode = 'run' }: DetailPageProps) {
   const { name } = useParams<{ name: string }>();
   const requestId = useActionRequestId();
-  return <ScheduleDetail key={name} name={name} mode={mode} requestId={requestId} />;
+  const [runRequestIds] = useState(() => new Map<string, RequestIdHolder>());
+  return (
+    <ScheduleDetail key={name} name={name} mode={mode} requestId={requestId} runRequestIds={runRequestIds} />
+  );
 }
 
-function ScheduleDetail({ name, mode, requestId }: {
+function ScheduleDetail({ name, mode, requestId, runRequestIds }: {
   name: string | undefined;
   mode: DetailMode;
   requestId: ActionRequestId;
+  runRequestIds: Map<string, RequestIdHolder>;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -220,10 +225,9 @@ function ScheduleDetail({ name, mode, requestId }: {
             selectedNodeId={tree.selectedNodeId}
             selectedRunId={selectedRunId}
             lastRunId={lastRunId}
-            expandedProjects={tree.effectiveExpandedProjects}
             projectColors={tree.projectColors}
             onNodeSelect={tree.handleNodeSelect}
-            onProjectToggle={tree.handleProjectToggle}
+            runRequestIds={runRequestIds}
             pastRuns={pastRuns}
           />
         ) : (
