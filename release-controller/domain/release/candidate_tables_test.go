@@ -12,8 +12,9 @@ import (
 )
 
 // candidateSQLCase is one case of testdata/candidate_sql_cases.json: a dbt node
-// of topology-controller's test releases, its upstreams in the topology and the
-// table list its validation pod is given. continuo-python-runtime holds a copy of
+// of topology-controller's test releases, or one read of a Python node, with
+// the node's upstreams in the topology and the table list its validation pod is
+// given. continuo-python-runtime holds a copy of
 // the same file and checks that, given the node's compiled SQL and that list, its
 // rewrite prints the SQL the case names byte for byte.
 type candidateSQLCase struct {

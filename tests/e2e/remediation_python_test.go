@@ -431,10 +431,10 @@ func pyRemediationBundle(t *testing.T, ctx context.Context, project string) []by
 }
 
 // ensureBindingRelation creates the relation a repaired contract reads from
-// and returns a cleanup that drops it. It lives outside the node registry, so
-// the candidate-schema rewriter passes it through verbatim and the validation
-// Job's bind check resolves it against the real warehouse — which is exactly
-// why it has to exist for a release check to pass.
+// and returns a cleanup that drops it. No node builds it, so it is on no
+// candidate table list, the validation pod reads it as written and the
+// validation Job's bind check resolves it against the real warehouse — which is
+// exactly why it has to exist for a release check to pass.
 //
 // The cleanup is returned for the caller to defer, so it runs when the test
 // function returns, while the warehouse pool is open: the cleanup setupClients

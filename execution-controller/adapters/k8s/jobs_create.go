@@ -358,7 +358,8 @@ func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 		// snapshots and tests always carry an artifact; nodes without one
 		// (unchanged upstreams, seeds) use build_from_prod.
 		if p.CandidateArtifactURI == "" {
-			return corev1.PodSpec{}, fmt.Errorf("%w: candidate_artifact_uri missing from %s validation job params for node %s",
+			return corev1.PodSpec{}, fmt.Errorf("%w: candidate_artifact_uri missing from %s validation job params for node %s: "+
+				"the release's topology does not say where the node's compiled SQL is; submit the release again",
 				events.ErrPermanent, op, p.NodeID)
 		}
 		return stagedValidationPodSpec(mainContainer, p, "CANDIDATE_SQL_PATH", candidateCompiledSQL)

@@ -492,6 +492,7 @@ func TestBuildValidationPodSpec_StagesTheNodesCompiledSQLForTheRuntime(t *testin
 		assert.False(t, staged.ReadOnly, op)
 
 		main := containerNamed(t, spec, "dbt-job")
+		assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0", main.Image, op)
 		env := envMap(main.Env)
 		assert.Equal(t, "/candidate/compiled.sql", env["CANDIDATE_SQL_PATH"], op)
 		assert.JSONEq(t, `[["analytics","stg_orders"]]`, env["CANDIDATE_TABLES"], op)
@@ -564,4 +565,20 @@ func TestBuildValidationPodSpec_BuildFromProdStagesNothing(t *testing.T) {
 
 	assert.Empty(t, spec.InitContainers)
 	assert.NotContains(t, envMap(spec.Containers[0].Env), "CANDIDATE_TABLES")
+}
+
+// A dbt node whose release's topology names no compiled SQL (a release a
+// topology-controller without the manifest ids parsed) can never be validated:
+// it fails permanently with a message that says to submit the release again.
+func TestBuildValidationPodSpec_ADbtNodeWithNoCompiledSQLSaysToSubmitTheReleaseAgain(t *testing.T) {
+	for _, op := range []pkg_model.ValidationOp{pkg_model.ValidationOpBuildFromSQL, pkg_model.ValidationOpCheckBinds} {
+		p := validationParams()
+		p.ValidationOp = string(op)
+		p.CandidateArtifactURI = ""
+
+		_, err := buildValidationPodSpec(p)
+
+		require.ErrorIs(t, err, events.ErrPermanent, op)
+		assert.Contains(t, err.Error(), "submit the release again", op)
+	}
 }

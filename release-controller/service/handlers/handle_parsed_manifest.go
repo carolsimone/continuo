@@ -302,8 +302,9 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	// schema before its dependents. Only scope seeds the downstream closure: a
 	// fix's context rebuilds are pulled in only where they land in this
 	// set as ancestors, never expanded to their own other descendants. The
-	// execution-controller builds each seed from compiled SQL whose schema-qualified refs are
-	// rewritten to the candidate schema, gated in dependency order.
+	// execution-controller builds each node in dependency order, and the
+	// validation pod reads each upstream table its candidate_tables lists from
+	// the candidate schema.
 	changedClosure := release.DescendantsClosure(topo, scope)
 	validationIDs := unionSorted(changedClosure, release.FullAncestorsClosure(topo, changedClosure))
 
