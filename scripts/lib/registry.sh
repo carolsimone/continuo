@@ -190,7 +190,8 @@ push_job_images(){
   tmp="${record}.tmp"
   printf '%s\n' \
     "# Each image a Job runs in kind, as scripts/lib/registry.sh pushed it to ${REGISTRY_HOST}." \
-    "# <source image> <image by tag> <image by digest>" >"$tmp"
+    "# <source image> <image by tag> <image by digest>" >"$tmp" || {
+    log_error "push_job_images: could not write ${tmp}"; rm -f "$tmp"; return 1; }
   docker pull "$VALIDATION_IMAGE_REF" || {
     log_error "push_job_images: could not pull ${VALIDATION_IMAGE_REF}"; rm -f "$tmp"; return 1; }
   for image in "$@" continuo-dbt:latest s3-sidecar:latest "$VALIDATION_IMAGE_REF"; do
@@ -202,7 +203,8 @@ push_job_images(){
     id="${id#sha256:}"
     registry_push "$tmp" "$source" "${source%:*}:${id:0:12}" || { rm -f "$tmp"; return 1; }
   done
-  mv "$tmp" "$record"
+  mv "$tmp" "$record" || {
+    log_error "push_job_images: could not move ${tmp} to ${record}"; rm -f "$tmp"; return 1; }
   log_info "recorded the digest of every Job image in ${record}"
 }
 
@@ -213,6 +215,8 @@ push_job_images(){
 # can take most of it; pulled here, the pod's own pull only checks the tag.
 registry_pull_on_cluster(){
   local cluster=$1 record=$2 nodes node source ref
+  [ -r "$record" ] || {
+    log_error "registry_pull_on_cluster: cannot read ${record}"; return 1; }
   nodes="$(kind get nodes --name "$cluster")" || nodes=""
   if [ -z "$nodes" ]; then
     log_error "registry_pull_on_cluster: kind cluster '${cluster}' has no nodes"
@@ -226,4 +230,15 @@ registry_pull_on_cluster(){
     done <"$record"
   done
   log_info "kind cluster '${cluster}' holds every image ${record} names"
+}
+
+# registry_check_record fails unless the record push_job_images writes is
+# there and names at least one image: the sign that scripts/setup.sh or
+# tests/e2e/provision-k8s-test-env.sh pushed every Job image to the registry.
+registry_check_record(){
+  local record=$1
+  if ! grep -qE '^[^#[:space:]]' "$record" 2>/dev/null; then
+    log_error "${record} names no Job image: run tests/e2e/provision-k8s-test-env.sh (or scripts/setup.sh) once, which starts the local registry, pushes every Job image to it and writes ${record}"
+    return 1
+  fi
 }

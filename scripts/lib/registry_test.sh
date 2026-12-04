@@ -231,6 +231,19 @@ push_job_images "$RECORD" service-1:t1 >/dev/null 2>&1; rc=$?
 assert "push_job_images fails when an image cannot be recorded" "[ $rc -ne 0 ]"
 assert "a failed push_job_images leaves no record" "[ ! -e '$RECORD' ]"
 
+reset_stubs
+mv(){ return 1; }
+out="$(push_job_images "$RECORD" service-1:t1 2>&1)"; rc=$?
+unset -f mv
+assert "push_job_images fails when it cannot move the record into place" "[ $rc -ne 0 ]"
+assert "the failure names the record" "[[ \"\$out\" == *'${RECORD}'* ]]"
+assert "a record that was not moved into place leaves nothing behind" "[ ! -e '$RECORD' ] && [ ! -e '${RECORD}.tmp' ]"
+
+reset_stubs
+out="$(push_job_images "${STUB_DIR}/no-such-folder/image-digests" service-1:t1 2>&1)"; rc=$?
+assert "push_job_images fails when it cannot write the record" "[ $rc -ne 0 ]"
+assert "a record it cannot write pushes nothing" "! called 'docker push'"
+
 # --- registry_pull_on_cluster ---------------------------------------------
 
 reset_stubs; KIND_NODES="c-control-plane c-worker"
@@ -256,6 +269,34 @@ assert "the failure names the image" "[[ \"\$out\" == *'localhost:5001/service-1
 reset_stubs; KIND_NODES=""
 registry_pull_on_cluster c "$RECORD" >/dev/null 2>&1; rc=$?
 assert "pull on a cluster with no nodes fails" "[ $rc -ne 0 ]"
+
+reset_stubs
+out="$(registry_pull_on_cluster c "${STUB_DIR}/no-record" 2>&1)"; rc=$?
+assert "pull fails when the record is missing" "[ $rc -ne 0 ]"
+assert "the missing record failure names the record" "[[ \"\$out\" == *'no-record'* ]]"
+assert "a missing record pulls nothing" "! called 'crictl pull'"
+
+# --- registry_check_record ------------------------------------------------
+
+reset_stubs
+out="$(registry_check_record "${STUB_DIR}/no-record" 2>&1)"; rc=$?
+assert "check fails when the record is missing" "[ $rc -ne 0 ]"
+assert "the missing record names the script that writes it" "[[ \"\$out\" == *'provision-k8s-test-env.sh'* ]]"
+
+reset_stubs
+printf '# header\n# <source image> <image by tag> <image by digest>\n' >"$RECORD"
+registry_check_record "$RECORD" >/dev/null 2>&1; rc=$?
+assert "check fails when the record names no image" "[ $rc -ne 0 ]"
+
+reset_stubs
+printf '# header\n\n   \n' >"$RECORD"
+registry_check_record "$RECORD" >/dev/null 2>&1; rc=$?
+assert "check fails when the record holds only comments and blank lines" "[ $rc -ne 0 ]"
+
+reset_stubs
+printf '# header\nservice-1:t localhost:5001/service-1:t localhost:5001/service-1@sha256:%064d\n' 0 >"$RECORD"
+registry_check_record "$RECORD" >/dev/null 2>&1; rc=$?
+assert "check passes for a record that names an image" "[ $rc -eq 0 ]"
 
 # --- a kind lane of the self-hosted runner (CI_HOST_IP) -------------------
 # Each lane's Docker daemon publishes on the lane's own 127.0.N.1, so the
@@ -297,6 +338,12 @@ for script in scripts/setup.sh tests/e2e/provision-k8s-test-env.sh; do
     assert "${script} calls ${step}" \
       "grep -qE '^[[:space:]]*${step}([[:space:]]|\$)' '${HERE}/../../${script}'"
   done
+done
+# deploy-execution-controller.sh runs on a kind cluster setup.sh or
+# provision-k8s-test-env.sh provisioned: it stops when they never did.
+for step in registry_check_record registry_start registry_attach_cluster registry_pull_on_cluster; do
+  assert "tests/e2e/deploy-execution-controller.sh calls ${step}" \
+    "grep -qE '^[[:space:]]*${step}([[:space:]]|\$)' '${HERE}/../../tests/e2e/deploy-execution-controller.sh'"
 done
 
 exit "$fail"

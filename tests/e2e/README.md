@@ -92,10 +92,13 @@ bash tests/e2e/start-components.sh
 # Start ui
 docker compose up -d ui
 
-# If any image changed since last run, rebuild it, push the Job images to the local
-# registry and reload execution-controller into kind:
+# If any image changed since last run, or the kind cluster has no local registry
+# yet (no tests/e2e/.image-digests), rebuild the images, push the Job images to
+# the local registry and reload execution-controller into kind:
 bash tests/e2e/provision-k8s-test-env.sh
-# Otherwise, if images are unchanged, just (re)deploy:
+# Otherwise, if images are unchanged, just (re)deploy. It stops, naming
+# provision-k8s-test-env.sh, when tests/e2e/.image-digests names no image or
+# the local registry no longer holds one of them:
 # bash tests/e2e/deploy-execution-controller.sh
 
 # Run the tests
@@ -144,7 +147,7 @@ covered by ui unit tests.
 | `scripts/setup.sh` | Full bootstrap: kind cluster + image builds + an empty local registry with every Job image + dbt manifests + dbt seeds + the outside table `e2e_raw.external_probe` + kubeconfig + compose up |
 | `tests/e2e/start-components.sh` | Starts Go component processes inside containers (`go run`), waits for HTTP health |
 | `tests/e2e/provision-k8s-test-env.sh` | Rebuilds controller, dbt and python fixture images, loads execution-controller into kind, pushes every Job image to the local registry, regenerates kubeconfig, deploys k8s manifests |
-| `tests/e2e/deploy-execution-controller.sh` | Deploys the pre-built execution-controller image already in kind (no rebuild); used by CI after `setup.sh` |
+| `tests/e2e/deploy-execution-controller.sh` | Deploys the pre-built execution-controller image already in kind (no rebuild), after checking that `tests/e2e/.image-digests` names the Job images, starting the local registry if it stopped, pointing the kind nodes at it and pulling every recorded image onto each node (it stops when the registry no longer holds one); used by CI after `setup.sh` |
 | `tests/e2e/cleanup-execution-controller.sh` | Removes the execution-controller Deployment from the kind cluster |
 
 ### How CI runs it
