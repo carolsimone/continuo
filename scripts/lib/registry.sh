@@ -97,17 +97,66 @@ registry_start(){
   return 1
 }
 
+# REGISTRY_HOSTS_DIR is the folder of containerd hosts files each kind node
+# reads; registry_attach_cluster writes localhost:5001's file there.
+REGISTRY_HOSTS_DIR="/etc/containerd/certs.d"
+
+# registry_enable_hosts_dir makes a kind node's containerd read
+# REGISTRY_HOSTS_DIR. containerd 2.2 and later read it when the CRI plugin's
+# config_path is empty, which is what kind's node images leave it; containerd
+# 2.1 (in kindest/node:v1.34.0) reads no hosts folder then. So a node whose
+# effective config does not name the folder gets the CRI plugin's registry
+# table, with config_path set to it, at the end of its config file, in the
+# key its config version uses, and containerd restarts to read it (running
+# containers keep running). A config that already declares that table is
+# refused rather than changed: a second table would stop containerd.
+registry_enable_hosts_dir(){
+  local node=$1 config version table _
+  if docker exec "$node" containerd config dump 2>/dev/null |
+      grep -qE "^[[:space:]]*config_path = ['\"]${REGISTRY_HOSTS_DIR}['\"]"; then
+    return 0
+  fi
+  config="$(docker exec "$node" cat /etc/containerd/config.toml)" || {
+    log_error "registry_enable_hosts_dir: could not read /etc/containerd/config.toml on ${node}"; return 1; }
+  version="$(printf '%s\n' "$config" | sed -nE 's/^version[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' | head -1)"
+  case "$version" in
+    2) table='plugins."io.containerd.grpc.v1.cri".registry' ;;
+    3) table="plugins.'io.containerd.cri.v1.images'.registry" ;;
+    *) log_error "registry_enable_hosts_dir: ${node}'s containerd config has version '${version}', not 2 or 3"; return 1 ;;
+  esac
+  if printf '%s\n' "$config" | grep -qF "[${table}]"; then
+    log_error "registry_enable_hosts_dir: ${node}'s containerd config already declares [${table}]: set its config_path to \"${REGISTRY_HOSTS_DIR}\""
+    return 1
+  fi
+  printf '\n[%s]\n  config_path = "%s"\n' "$table" "$REGISTRY_HOSTS_DIR" |
+    docker exec -i "$node" sh -c 'cat >> /etc/containerd/config.toml' &&
+    docker exec "$node" systemctl restart containerd || {
+    log_error "registry_enable_hosts_dir: could not set config_path on ${node} and restart its containerd"; return 1; }
+  for _ in $(seq 1 30); do
+    docker exec "$node" crictl info >/dev/null 2>&1 && break
+    sleep 1
+  done
+  if ! docker exec "$node" containerd config dump 2>/dev/null |
+      grep -qE "^[[:space:]]*config_path = ['\"]${REGISTRY_HOSTS_DIR}['\"]"; then
+    log_error "registry_enable_hosts_dir: ${node}'s containerd still reads no hosts folder after its restart"
+    return 1
+  fi
+  log_info "${node}'s containerd reads ${REGISTRY_HOSTS_DIR}"
+}
+
 # registry_attach_cluster makes every node of the kind cluster pull images
-# named localhost:5001/… from the registry container. containerd reads the
-# hosts file on each pull, so a running cluster needs no restart.
+# named localhost:5001/… from the registry container: each node reads the
+# hosts folder (registry_enable_hosts_dir) and gets localhost:5001's hosts
+# file, which containerd reads on each pull.
 registry_attach_cluster(){
-  local cluster=$1 dir="/etc/containerd/certs.d/${REGISTRY_HOST}" nodes node
+  local cluster=$1 dir="${REGISTRY_HOSTS_DIR}/${REGISTRY_HOST}" nodes node
   nodes="$(kind get nodes --name "$cluster")" || nodes=""
   if [ -z "$nodes" ]; then
     log_error "registry_attach_cluster: kind cluster '${cluster}' has no nodes"
     return 1
   fi
   for node in $nodes; do
+    registry_enable_hosts_dir "$node" || return 1
     if ! docker exec "$node" mkdir -p "$dir" ||
       ! printf '[host."http://%s:5000"]\n' "$REGISTRY_CONTAINER" |
         docker exec -i "$node" cp /dev/stdin "${dir}/hosts.toml"; then

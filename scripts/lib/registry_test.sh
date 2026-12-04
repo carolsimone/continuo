@@ -28,13 +28,17 @@ RECORD="${STUB_DIR}/image-digests"
 #   PUSH_RC        exit code of a plain docker push
 #   PLATFORM_PUSH_RC exit code of docker push --platform
 #   KIND_NODES     the nodes kind get nodes prints
+#   HOSTS_DIR_ON   1 when a node's containerd already reads /etc/containerd/certs.d
+#   RESTART_TAKES  1 when restarting a node's containerd applies its config
+#   CONTAINERD_CONFIG the node's /etc/containerd/config.toml
 #   CRICTL_RC      exit code of crictl pull on a node
 reset_stubs(){
   : >"$CALLS"
-  rm -f "$RECORD" "${STUB_DIR}"/stdin-*
+  rm -f "$RECORD" "${STUB_DIR}"/stdin-* "${STUB_DIR}"/append-* "${STUB_DIR}"/restarted-*
   REG_STATE=running REG_ON_KIND=1 REG_READY_RC=0 REG_DIGESTS=1
   REG_SHAPE="registry:3.1.2 127.0.0.1:5001"
   PUSH_RC=0 PLATFORM_PUSH_RC=0 KIND_NODES="c-control-plane" CRICTL_RC=0
+  HOSTS_DIR_ON=1 RESTART_TAKES=1 CONTAINERD_CONFIG="version = 2"
 }
 
 # The digest the registry reports for a manifest: 64 hex characters derived
@@ -55,10 +59,26 @@ docker(){
       # docker image inspect --format {{.Id}} <ref>
       digest_of "id-${*: -1}" ;;
     exec)
-      # docker exec -i <node> cp /dev/stdin <path>
-      [ "$2" = "-i" ] && cat >"${STUB_DIR}/stdin-$3"
-      # docker exec <node> crictl pull <ref>
-      [ "$3" = "crictl" ] && return "$CRICTL_RC" ;;
+      if [ "$2" = "-i" ]; then
+        case "$*" in
+          # docker exec -i <node> cp /dev/stdin <hosts.toml>
+          *hosts.toml*) cat >"${STUB_DIR}/stdin-$3" ;;
+          # docker exec -i <node> sh -c 'cat >> /etc/containerd/config.toml'
+          *config.toml*) cat >>"${STUB_DIR}/append-$3" ;;
+        esac
+        return 0
+      fi
+      case "$3 $4" in
+        "crictl pull") return "$CRICTL_RC" ;;
+        "containerd config")
+          if [ "$HOSTS_DIR_ON" = 1 ] || [ -e "${STUB_DIR}/restarted-$2" ]; then
+            echo "      config_path = '/etc/containerd/certs.d'"
+          else
+            echo "      config_path = ''"
+          fi ;;
+        "cat /etc/containerd/config.toml") printf '%s\n' "$CONTAINERD_CONFIG" ;;
+        "systemctl restart") [ "$RESTART_TAKES" = 1 ] && touch "${STUB_DIR}/restarted-$2" ;;
+      esac ;;
     rm) REG_STATE=absent REG_ON_KIND=0 ;;
     push)
       if [ "$2" = "--platform" ]; then return "$PLATFORM_PUSH_RC"; fi
@@ -145,6 +165,42 @@ reset_stubs; KIND_NODES=""
 out="$(registry_attach_cluster c 2>&1)"; rc=$?
 assert "attach fails for a cluster with no nodes" "[ $rc -ne 0 ]"
 assert "the failure names the cluster" "[[ \"\$out\" == *'c'* ]]"
+
+reset_stubs
+registry_attach_cluster c >/dev/null 2>&1
+assert "a node that reads the hosts folder is left as it is" "! called 'systemctl restart containerd'"
+assert "a node that reads the hosts folder gets no config" "[ ! -e '${STUB_DIR}/append-c-control-plane' ]"
+
+reset_stubs; HOSTS_DIR_ON=0 CONTAINERD_CONFIG=$'# explicitly use v2 config format\nversion = 2'
+registry_attach_cluster c >/dev/null 2>&1; rc=$?
+assert "a node that ignores the hosts folder is attached" "[ $rc -eq 0 ]"
+assert "a version 2 config gets the CRI plugin's hosts folder" \
+  "[ \"\$(cat '${STUB_DIR}/append-c-control-plane')\" = \"\$(printf '\\n[plugins.\"io.containerd.grpc.v1.cri\".registry]\\n  config_path = \"/etc/containerd/certs.d\"')\" ]"
+assert "containerd restarts to read it" "called 'docker exec c-control-plane systemctl restart containerd'"
+assert "the hosts.toml is written too" "[ -s '${STUB_DIR}/stdin-c-control-plane' ]"
+
+reset_stubs; HOSTS_DIR_ON=0 CONTAINERD_CONFIG="version = 3"
+registry_attach_cluster c >/dev/null 2>&1; rc=$?
+assert "a version 3 config is attached" "[ $rc -eq 0 ]"
+assert "a version 3 config gets the CRI images plugin's hosts folder" \
+  "grep -qF \"[plugins.'io.containerd.cri.v1.images'.registry]\" '${STUB_DIR}/append-c-control-plane'"
+
+reset_stubs; HOSTS_DIR_ON=0 CONTAINERD_CONFIG=$'version = 2\n[plugins."io.containerd.grpc.v1.cri".registry]\n  config_path = "/etc/other"'
+out="$(registry_attach_cluster c 2>&1)"; rc=$?
+assert "a config that already declares the registry table is refused" "[ $rc -ne 0 ]"
+assert "the refusal names the table" "[[ \"\$out\" == *'io.containerd.grpc.v1.cri'* ]]"
+assert "a refused config is not changed" "[ ! -e '${STUB_DIR}/append-c-control-plane' ]"
+assert "a refused config restarts nothing" "! called 'systemctl restart containerd'"
+
+reset_stubs; HOSTS_DIR_ON=0 CONTAINERD_CONFIG="version = 1"
+out="$(registry_attach_cluster c 2>&1)"; rc=$?
+assert "a config of an unknown version is refused" "[ $rc -ne 0 ]"
+assert "a config of an unknown version is not changed" "[ ! -e '${STUB_DIR}/append-c-control-plane' ]"
+
+reset_stubs; HOSTS_DIR_ON=0 RESTART_TAKES=0
+out="$(registry_attach_cluster c 2>&1)"; rc=$?
+assert "attach fails when containerd still ignores the hosts folder after the restart" "[ $rc -ne 0 ]"
+assert "that failure names the node" "[[ \"\$out\" == *'c-control-plane'* ]]"
 
 # --- registry_push --------------------------------------------------------
 
