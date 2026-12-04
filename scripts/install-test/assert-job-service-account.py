@@ -25,7 +25,7 @@ def main() -> int:
     if len(sys.argv) < 3:
         logger.error("usage: assert-job-service-account.py <rendered-manifest.yaml> <name> [<pull secret>...]")
         return 2
-    rendered, name, pull_secrets = sys.argv[1], sys.argv[2], sys.argv[3:]
+    rendered, name, want_pulls = sys.argv[1], sys.argv[2], sys.argv[3:]
     docs = [d for d in yaml.safe_load_all(pathlib.Path(rendered).read_text()) if d]
     failures = []
 
@@ -36,9 +36,12 @@ def main() -> int:
         account = accounts[0]
         if account.get("automountServiceAccountToken") is not False:
             failures.append(f"ServiceAccount {name} must set automountServiceAccountToken: false")
-        got = [s["name"] for s in account.get("imagePullSecrets") or []]
-        if got != pull_secrets:
-            failures.append(f"ServiceAccount {name} carries imagePullSecrets {got}, want {pull_secrets}")
+        # The names are compared, never logged: code scanning reads anything
+        # taken from imagePullSecrets as a secret.
+        got_pulls = [ref["name"] for ref in account.get("imagePullSecrets") or []]
+        if got_pulls != want_pulls:
+            failures.append(f"ServiceAccount {name} carries {len(got_pulls)} imagePullSecrets, not the {len(want_pulls)} "
+                            f"given in order (see its render in {rendered})")
 
     for binding in (d for d in docs if d.get("kind") in ("RoleBinding", "ClusterRoleBinding")):
         for subject in binding.get("subjects") or []:
