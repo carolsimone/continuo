@@ -181,20 +181,24 @@ services:
       - WAREHOUSE_ENGINE=postgres
       - LOG_TAIL_LINES=50
       - ERROR_MESSAGE_MAX_LENGTH=4096
-      # The validation image is a published external image; scripts/setup.sh
-      # side-loads it into the kind node cache, so validation pods must use the
-      # cached image. Production omits this and defaults to Always.
-      - VALIDATION_IMAGE_PULL_POLICY=IfNotPresent
-      - VALIDATION_IMAGE=ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0
+      # Every image a Job runs comes from the local registry kind pulls from
+      # (scripts/lib/registry.sh), which scripts/setup.sh fills.
+      # VALIDATION_IMAGE_PULL_POLICY is left unset, so continuo's own images are
+      # pulled with the production default, Always: a pod reads the tag from the
+      # registry again and runs the image the last setup pushed. Team dbt images
+      # are <DOCKERHUB_USERNAME>/<project>:<image_tag>, the chart's
+      # global.teamImagePrefix.
+      - DOCKERHUB_USERNAME=localhost:5001
+      - VALIDATION_IMAGE=localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0
       # Warehouse credentials for validation pods come from this Secret (envFrom).
       - VALIDATION_WAREHOUSE_SECRET=continuo-warehouse-validation
       # Job pods read the S3 key pair from this Secret in the kind cluster
       # (keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
       - JOB_S3_SECRET_NAME=continuo-job-s3
-      - S3_SIDECAR_IMAGE=s3-sidecar:latest
+      - S3_SIDECAR_IMAGE=localhost:5001/s3-sidecar:latest
       # The image a dbt Job's continuo-dbt-setup init container copies
-      # continuo-dbt from (built and loaded into kind by scripts/setup.sh).
-      - CONTINUO_DBT_IMAGE=continuo-dbt:latest
+      # continuo-dbt from.
+      - CONTINUO_DBT_IMAGE=localhost:5001/continuo-dbt:latest
       # dbt command dialect (per-project command templates for K8s Jobs)
       - DBT_COMMANDS_CONFIG_PATH=/etc/continuo/dbt-commands.yaml
       # S3: log/result uploads by this process, and credentials forwarded into

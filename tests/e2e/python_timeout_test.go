@@ -96,7 +96,7 @@ func TestE2E_PythonNodeTimeout_ReachesRunControllerThroughTheRuntimeCLI(t *testi
 	verifyK8sAvailable(t, ctx)
 	requireReleaseControllerHealthy(t, clients)
 
-	bundle := packBundleWithRuntime(t, ctx, pyFixtureImage, pyE2EProject, pyTimeoutFixture, pyTimeoutFixtureRoot)
+	bundle := packBundleWithRuntime(t, ctx, pyFixtureImage(t), pyE2EProject, pyTimeoutFixture, pyTimeoutFixtureRoot)
 	requireBundledTimeout(t, bundle, pyTimeoutContract, pyTimeoutMinutes)
 	requireBundledTimeout(t, bundle, pyNoTimeoutContract, 0)
 
@@ -177,7 +177,7 @@ func runRuntimeOverFixture(t *testing.T, ctx context.Context, image string, fixt
 	require.NoError(t, tw.Close())
 
 	argv := append([]string{"run", "--rm", "-i", "--entrypoint", "sh", image, "-c", script, "sh"}, args...)
-	cmd := exec.CommandContext(ctx, "docker", argv...) //nolint:gosec // fixed arguments; image, script and args are test constants
+	cmd := exec.CommandContext(ctx, "docker", argv...) //nolint:gosec // script and args are test constants; image is one setup recorded in .image-digests
 	cmd.Stdin = &archive
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

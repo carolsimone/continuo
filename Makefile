@@ -109,13 +109,15 @@ prune:
 	docker network prune -f
 	docker builder prune -f
 
-# Full reset: tears down compose (including volumes), deletes the kind cluster,
-# and runs a full Docker system prune. Use when disk is critically low or you
-# want a completely clean slate before re-running setup.sh.
+# Full reset: tears down compose (including volumes), deletes the kind cluster
+# and the local registry it pulls from, and runs a full Docker system prune.
+# Use when disk is critically low or you want a completely clean slate before
+# re-running setup.sh.
 .PHONY: nuke
 nuke:
 	$(DOCKER_COMPOSE) down --remove-orphans --volumes || true
 	kind delete cluster --name continuo || true
+	docker rm -f -v continuo-registry || true
 	docker system prune -af --volumes
 
 .PHONY: e2e-full
@@ -297,16 +299,19 @@ test-topology:
 #   deploy waits for. It runs the workflow's cancel step with a stub gh; its
 #   _test.sh runs it against edited copies of the workflow.
 # - check-validation-image-pin: the hand-maintained continuo-python-runtime
-#   image tag must not drift between the Makefile, setup/e2e scripts,
-#   docker-compose, the execution-controller Go test fixtures, and the chart's
-#   rendered default.
+#   image tag must not drift between the Makefile, scripts/lib/registry.sh
+#   (which pushes it to the local registry kind pulls from), docker-compose,
+#   the e2e Deployment, the execution-controller Go test fixtures, and the
+#   chart's rendered default; its _test.sh runs it against fixture trees.
+# - lib/registry_test.sh runs scripts/lib/registry.sh, the local registry the
+#   setup and e2e scripts push every Job image to, with stub docker, kind and
+#   curl: the registry and kind wiring, the digest read from the registry, the
+#   record of every image, the content tags of the python fixture images and
+#   the pull of every recorded image onto each kind node.
 # - check-agent-remediation-runtime-pin: the continuo-python-runtime PyPI pin
 #   in agent-remediation's Dockerfiles (the CLI it packages proposed fixes with)
 #   must equal the X.Y.Z continuo targets, so a lagging pin cannot reject node
 #   kinds the current runtime accepts and kill valid repairs before their release check.
-# - check-validation-image-sideload: the kind-provisioning scripts must not
-#   side-load the pulled validation image with a bare `kind load docker-image`,
-#   which fails on a containerd-backed image store.
 # - check-dev-dockerfile-nonroot: every Dockerfile.base / *.dev image that runs
 #   as root must be excluded under AVD-DS-0002 in .trivyignore.yaml (or set its
 #   own non-root USER), so a new or renamed dev image cannot silently resurface
@@ -379,10 +384,11 @@ guards:
 	bash scripts/check-closed-pr-ci-cancel.sh
 	bash scripts/check-closed-pr-ci-cancel_test.sh
 	bash scripts/check-validation-image-pin.sh
+	bash scripts/check-validation-image-pin_test.sh
+	bash scripts/lib/registry_test.sh
 	bash scripts/check-python-kind-parity.sh
 	bash scripts/check-agent-remediation-runtime-pin.sh
 	bash scripts/check-retired-node-kind.sh
-	bash scripts/check-validation-image-sideload.sh
 	bash scripts/check-dockerfile-main-build.sh
 	bash scripts/check-dev-dockerfile-nonroot.sh
 	bash scripts/check-standalone-modules.sh

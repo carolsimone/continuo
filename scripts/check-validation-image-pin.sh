@@ -6,8 +6,10 @@
 # (github.com/carolsimone/continuo-python-runtime) on its own release train, so
 # its version is a plain string, not something `go.mod`/`package.json`
 # resolve for us. That string is hand-maintained in every location that
-# side-loads or references it: the Makefile, the local/e2e cluster bootstrap
-# scripts, the e2e static Deployment fixture, docker-compose, the
+# pushes or references it: the Makefile, the library that pushes it to the
+# local registry kind pulls from (scripts/lib/registry.sh), the e2e static
+# Deployment fixture and docker-compose (both name the local registry's copy,
+# localhost:5001/<the published ref>), the
 # execution-controller Go test fixtures, the chart's own default (read by
 # rendering the chart, not by grepping values.yaml as text, since the actual
 # ref is composed from registry/prefix/engine/tag at template time), and the
@@ -64,6 +66,14 @@ extract_all_refs() {
   grep -oE "$REF_RE" "$1" 2>/dev/null
 }
 
+# Prints the first ref in $1 that names the local registry's copy of the
+# image (localhost:5001/<ref>), without that prefix. A bare ref is not
+# printed: execution-controller would pull it from ghcr.io instead of from the
+# registry kind pulls from, so the location counts as having no pin.
+extract_registry_copy_ref() {
+  grep -oE "localhost:5001/${REF_RE}" "$1" 2>/dev/null | head -1 | sed 's#^localhost:5001/##'
+}
+
 names=()
 refs=()
 fail=0
@@ -109,16 +119,13 @@ read_refs() {
 
 record "Makefile" "$(extract_all_refs "${REPO_ROOT}/Makefile" | head -1)"
 
-read_refs "${REPO_ROOT}/scripts/setup.sh" setup_refs
-record "scripts/setup.sh (docker pull)" "${setup_refs[0]:-}"
-record "scripts/setup.sh (kind load)" "${setup_refs[1]:-}"
+# scripts/setup.sh and tests/e2e/provision-k8s-test-env.sh pull and push the
+# image through push_job_images, which reads this one assignment.
+record "scripts/lib/registry.sh (VALIDATION_IMAGE_REF)" \
+  "$(grep -E '^VALIDATION_IMAGE_REF=' "${REPO_ROOT}/scripts/lib/registry.sh" 2>/dev/null | grep -oE "$REF_RE" | head -1)"
 
-read_refs "${REPO_ROOT}/tests/e2e/provision-k8s-test-env.sh" prov_refs
-record "tests/e2e/provision-k8s-test-env.sh (docker pull)" "${prov_refs[0]:-}"
-record "tests/e2e/provision-k8s-test-env.sh (kind load)" "${prov_refs[1]:-}"
-
-record "tests/e2e/k8s/execution-controller-deployment.yaml" \
-  "$(extract_all_refs "${REPO_ROOT}/tests/e2e/k8s/execution-controller-deployment.yaml" | head -1)"
+record "tests/e2e/k8s/execution-controller-deployment.yaml (localhost:5001/<ref>)" \
+  "$(extract_registry_copy_ref "${REPO_ROOT}/tests/e2e/k8s/execution-controller-deployment.yaml")"
 
 # The python-node e2e fixture is a project's image: it builds FROM the same
 # runtime image and packs its contracts with that image's runtime, so it pins
@@ -126,8 +133,8 @@ record "tests/e2e/k8s/execution-controller-deployment.yaml" \
 record "tests/e2e/fixtures/py-probe/Dockerfile (FROM)" \
   "$(extract_all_refs "${REPO_ROOT}/tests/e2e/fixtures/py-probe/Dockerfile" | head -1)"
 
-record "docker-compose.yml" \
-  "$(extract_all_refs "${REPO_ROOT}/docker-compose.yml" | head -1)"
+record "docker-compose.yml (localhost:5001/<ref>)" \
+  "$(extract_registry_copy_ref "${REPO_ROOT}/docker-compose.yml")"
 
 record "execution-controller/adapters/k8s/candidate_schema_lifecycle_test.go" \
   "$(extract_all_refs "${REPO_ROOT}/execution-controller/adapters/k8s/candidate_schema_lifecycle_test.go" | head -1)"

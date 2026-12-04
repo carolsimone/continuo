@@ -13,26 +13,23 @@ write_fixture() {
   local dir="$1" tag="$2"
   local ref="ghcr.io/carolsimone/continuo-python-runtime-postgres:${tag}"
 
-  mkdir -p "$dir/scripts" "$dir/tests/e2e" "$dir/tests/e2e/k8s" \
+  mkdir -p "$dir/scripts/lib" "$dir/tests/e2e" "$dir/tests/e2e/k8s" \
     "$dir/execution-controller/adapters/k8s" \
     "$dir/deploy/continuo/templates"
 
   printf 'validate:\n\t@docker pull %s\n' "$ref" > "$dir/Makefile"
 
-  printf '#!/usr/bin/env bash\ndocker pull %s\n...\nkind load docker-image %s --name continuo\n' \
-    "$ref" "$ref" > "$dir/scripts/setup.sh"
+  printf '#!/usr/bin/env bash\nREGISTRY_HOST="localhost:5001"\nVALIDATION_IMAGE_REF="%s"\n' \
+    "$ref" > "$dir/scripts/lib/registry.sh"
 
-  printf '#!/usr/bin/env bash\ndocker pull %s \\\n  --quiet\nkind load docker-image %s --name continuo || exit 1\n' \
-    "$ref" "$ref" > "$dir/tests/e2e/provision-k8s-test-env.sh"
-
-  printf -- '- name: VALIDATION_IMAGE\n  value: "%s"\n' "$ref" \
+  printf -- '- name: VALIDATION_IMAGE\n  value: "localhost:5001/%s"\n' "$ref" \
     > "$dir/tests/e2e/k8s/execution-controller-deployment.yaml"
 
   mkdir -p "$dir/tests/e2e/fixtures/py-probe"
   printf 'FROM %s\nCOPY contracts/ /app/contracts/\n' "$ref" \
     > "$dir/tests/e2e/fixtures/py-probe/Dockerfile"
 
-  printf 'services:\n  execution-controller:\n    environment:\n      - VALIDATION_IMAGE=%s\n' "$ref" \
+  printf 'services:\n  execution-controller:\n    environment:\n      - VALIDATION_IMAGE=localhost:5001/%s\n' "$ref" \
     > "$dir/docker-compose.yml"
 
   printf 'package k8s\n\nfunc TestX() { assertEqual("%s", c.Image) }\n' "$ref" \
@@ -80,6 +77,20 @@ out="$(bash "$G" "$tmp/drift" 2>&1)"; rc=$?
 assert "Makefile drift is caught" "[ $rc -ne 0 ]"
 assert "Makefile drift names the offending location" "[[ \"\$out\" == *Makefile* ]]"
 assert "Makefile drift is a DRIFT report, not a missing-ref report" "[[ \"\$out\" == *'PIN DRIFT'* ]]"
+
+# --- the image the local registry receives drifts ---------------------------
+write_fixture "$tmp/registry-drift" "v0.2.0"
+sed -i.bak 's/v0.2.0/v0.3.0/' "$tmp/registry-drift/scripts/lib/registry.sh"
+out="$(bash "$G" "$tmp/registry-drift" 2>&1)"; rc=$?
+assert "the pushed image drifting is caught" "[ $rc -ne 0 ]"
+assert "the pushed image drift names scripts/lib/registry.sh" "[[ \"\$out\" == *'scripts/lib/registry.sh'* ]]"
+
+# --- docker-compose names the published image, not the registry's copy -----
+write_fixture "$tmp/bare-compose" "v0.2.0"
+sed -i.bak 's#localhost:5001/##' "$tmp/bare-compose/docker-compose.yml"
+out="$(bash "$G" "$tmp/bare-compose" 2>&1)"; rc=$?
+assert "a bare ref in docker-compose.yml is caught" "[ $rc -ne 0 ]"
+assert "the bare ref failure names docker-compose.yml" "[[ \"\$out\" == *'docker-compose.yml'* ]]"
 
 # --- the python-node e2e fixture lags --------------------------------------
 # The case this location exists for: a runtime release moves every other pin

@@ -23,7 +23,8 @@ log_info "Docker bridge IP: ${DOCKER_BRIDGE_IP}"
 # Export for envsubst
 export DOCKER_BRIDGE_IP
 
-# Images are pre-built and loaded into kind by scripts/setup.sh
+# scripts/setup.sh built every image, loaded execution-controller's into kind
+# and pushed every Job image to the local registry (scripts/lib/registry.sh).
 log_info "Applying k8s manifests..."
 
 cd "${K8S_DIR}"

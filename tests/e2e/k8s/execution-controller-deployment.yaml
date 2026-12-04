@@ -170,25 +170,28 @@ spec:
               value: "50"
             - name: ERROR_MESSAGE_MAX_LENGTH
               value: "4096"
-            # provision-k8s-test-env.sh pulls the pinned validation image from
-            # ghcr.io and side-loads it into the kind node cache (kind load), so
-            # validation pods must use the cached image. PullAlways would fail
-            # with ErrImagePull here; production omits this and defaults to Always.
-            - name: VALIDATION_IMAGE_PULL_POLICY
-              value: "IfNotPresent"
+            # Every image a Job runs comes from the local registry kind pulls
+            # from (scripts/lib/registry.sh), which provision-k8s-test-env.sh and
+            # setup.sh fill. VALIDATION_IMAGE_PULL_POLICY is left unset, so
+            # continuo's own images are pulled with the production default,
+            # Always: a pod reads the tag from the registry again and runs the
+            # image the last setup pushed, not one an earlier run left on the node.
+            # Team dbt images are <DOCKERHUB_USERNAME>/<project>:<image_tag>,
+            # the chart's global.teamImagePrefix.
+            - name: DOCKERHUB_USERNAME
+              value: "localhost:5001"
             - name: VALIDATION_IMAGE
-              value: "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0"
+              value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0"
             # Names the Secret (created by provision-k8s-test-env.sh) whose keys the
             # validation pod receives via envFrom as its warehouse connection.
             - name: VALIDATION_WAREHOUSE_SECRET
               value: "continuo-warehouse-validation"
             - name: S3_SIDECAR_IMAGE
-              value: "s3-sidecar:latest"
+              value: "localhost:5001/s3-sidecar:latest"
             # The image a dbt Job's continuo-dbt-setup init container copies
-            # continuo-dbt from (built and loaded into kind by
-            # provision-k8s-test-env.sh).
+            # continuo-dbt from.
             - name: CONTINUO_DBT_IMAGE
-              value: "continuo-dbt:latest"
+              value: "localhost:5001/continuo-dbt:latest"
             - name: DBT_COMMANDS_CONFIG_PATH
               value: "/etc/continuo/dbt-commands.yaml"
             # S3 access forwarded into each validation/compile pod: the validation

@@ -11,8 +11,8 @@ import (
 
 // baselineImageTagsFile holds the per-project dbt image tags written by
 // provision-k8s-test-env.sh / setup.sh (bind-mounted at /app/tests/e2e). It is
-// immutable setup metadata — the content-addressed tag each dbt image is loaded
-// into kind under — in IMAGE_TAG_PER_PROJECT form:
+// immutable setup metadata — the tag each dbt image is pushed to the local
+// registry under — in IMAGE_TAG_PER_PROJECT form:
 // "service-1=<tag>,service-2=<tag>,service-3=<tag>".
 const baselineImageTagsFile = ".image-tags"
 

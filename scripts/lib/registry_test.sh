@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# Tests scripts/lib/registry.sh with docker, kind and curl replaced by shell
+# functions, so it needs neither Docker nor a kind cluster. Every stub call is
+# appended to $CALLS (a file, so a call made inside a command substitution is
+# logged too), and the stubs read their answers from the variables below.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${HERE}/common.sh"
+# registry.sh reads CI_HOST_IP when it is sourced; the tests below the lane
+# section expect a host with none.
+unset CI_HOST_IP
+source "${HERE}/registry.sh"
+
+fail=0
+assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; fi; }
+
+STUB_DIR="$(mktemp -d "${TMPDIR:-/tmp}/registry-test.XXXXXX")"
+trap 'rm -rf "$STUB_DIR"' EXIT
+CALLS="${STUB_DIR}/calls"
+RECORD="${STUB_DIR}/image-digests"
+
+# Stub answers.
+#   REG_STATE      absent | stopped | running: the registry container's state
+#   REG_ON_KIND    1 when the registry container is on the kind network
+#   REG_SHAPE      the registry container's image and published address
+#   REG_READY_RC   exit code of curl's GET of /v2/
+#   REG_DIGESTS    1 when the registry answers a manifest HEAD with a digest
+#   PUSH_RC        exit code of a plain docker push
+#   PLATFORM_PUSH_RC exit code of docker push --platform
+#   KIND_NODES     the nodes kind get nodes prints
+#   CRICTL_RC      exit code of crictl pull on a node
+reset_stubs(){
+  : >"$CALLS"
+  rm -f "$RECORD" "${STUB_DIR}"/stdin-*
+  REG_STATE=running REG_ON_KIND=1 REG_READY_RC=0 REG_DIGESTS=1
+  REG_SHAPE="registry:3.1.2 127.0.0.1:5001"
+  PUSH_RC=0 PLATFORM_PUSH_RC=0 KIND_NODES="c-control-plane" CRICTL_RC=0
+}
+
+# The digest the registry reports for a manifest: 64 hex characters derived
+# from the URL, so each repository and tag gets its own.
+digest_of(){ printf 'sha256:%064x' "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"; }
+
+docker(){
+  echo "docker $*" >>"$CALLS"
+  case "$1" in
+    inspect)
+      [ "$REG_STATE" = absent ] && return 1
+      case "$*" in
+        *State.Running*) [ "$REG_STATE" = running ] && echo true || echo false ;;
+        *Config.Image*) echo "$REG_SHAPE" ;;
+        *Networks*) [ "$REG_ON_KIND" = 1 ] && echo kind ;;
+      esac ;;
+    image)
+      # docker image inspect --format {{.Id}} <ref>
+      digest_of "id-${*: -1}" ;;
+    exec)
+      # docker exec -i <node> cp /dev/stdin <path>
+      [ "$2" = "-i" ] && cat >"${STUB_DIR}/stdin-$3"
+      # docker exec <node> crictl pull <ref>
+      [ "$3" = "crictl" ] && return "$CRICTL_RC" ;;
+    rm) REG_STATE=absent REG_ON_KIND=0 ;;
+    push)
+      if [ "$2" = "--platform" ]; then return "$PLATFORM_PUSH_RC"; fi
+      return "$PUSH_RC" ;;
+  esac
+  return 0
+}
+kind(){
+  echo "kind $*" >>"$CALLS"
+  [ "$1 $2" = "get nodes" ] && [ -n "$KIND_NODES" ] && printf '%s\n' $KIND_NODES
+  return 0
+}
+curl(){
+  echo "curl $*" >>"$CALLS"
+  local url="${*: -1}"
+  case "$url" in
+    */v2/) return "$REG_READY_RC" ;;
+    */manifests/*)
+      [ "$REG_DIGESTS" = 1 ] || { printf 'HTTP/1.1 404 Not Found\r\n\r\n'; return 22; }
+      printf 'HTTP/1.1 200 OK\r\ndocker-content-digest: %s\r\nContent-Length: 0\r\n\r\n' "$(digest_of "$url")" ;;
+  esac
+  return 0
+}
+sleep(){ :; }
+uname(){ echo "aarch64"; }
+called(){ grep -qF -- "$1" "$CALLS"; }
+count(){ grep -cF -- "$1" "$CALLS"; }
+
+# --- registry_start -------------------------------------------------------
+
+reset_stubs; REG_STATE=absent REG_ON_KIND=0
+registry_start >/dev/null 2>&1; rc=$?
+assert "start with no registry succeeds" "[ $rc -eq 0 ]"
+assert "start with no registry runs one on 127.0.0.1:5001" \
+  "called 'docker run -d --restart=always --name continuo-registry -p 127.0.0.1:5001:5000 registry:3.1.2'"
+assert "start puts the registry on the kind network" "called 'docker network connect kind continuo-registry'"
+assert "start waits until the registry answers" "called 'http://localhost:5001/v2/'"
+assert "start keeps an existing registry's images" "! called 'docker rm'"
+
+reset_stubs
+registry_start >/dev/null 2>&1; rc=$?
+assert "start with a running, connected registry succeeds" "[ $rc -eq 0 ]"
+assert "start with a running registry runs no second one" "! called 'docker run'"
+assert "start with a connected registry connects nothing" "! called 'docker network connect'"
+
+reset_stubs; REG_STATE=stopped
+registry_start >/dev/null 2>&1
+assert "start with a stopped registry starts it" "called 'docker start continuo-registry'"
+assert "start with a stopped registry runs no second one" "! called 'docker run'"
+
+reset_stubs
+registry_start fresh >/dev/null 2>&1
+assert "a fresh start removes the registry and its storage" "called 'docker rm -f -v continuo-registry'"
+assert "a fresh start runs a new registry" "called 'docker run -d --restart=always --name continuo-registry'"
+
+for shape in "registry:2 127.0.0.1:5001" "registry:3.1.2 0.0.0.0:5001" "registry:3.1.2 "; do
+  reset_stubs; REG_SHAPE="$shape"
+  registry_start >/dev/null 2>&1; rc=$?
+  assert "a registry container that is '${shape}' is removed" "called 'docker rm -f -v continuo-registry'"
+  assert "a registry container that is '${shape}' is run again" \
+    "[ $rc -eq 0 ] && called 'docker run -d --restart=always --name continuo-registry -p 127.0.0.1:5001:5000 registry:3.1.2'"
+done
+
+reset_stubs; REG_READY_RC=7
+out="$(registry_start 2>&1)"; rc=$?
+assert "start fails when the registry never answers" "[ $rc -ne 0 ]"
+assert "the failure names the registry address" "[[ \"\$out\" == *'localhost:5001'* ]]"
+
+# --- registry_attach_cluster ----------------------------------------------
+
+reset_stubs; KIND_NODES="c-control-plane c-worker"
+registry_attach_cluster c >/dev/null 2>&1; rc=$?
+assert "attach succeeds" "[ $rc -eq 0 ]"
+for node in c-control-plane c-worker; do
+  assert "attach creates the hosts folder on ${node}" \
+    "called 'docker exec ${node} mkdir -p /etc/containerd/certs.d/localhost:5001'"
+  assert "attach writes ${node}'s hosts.toml" \
+    "called 'docker exec -i ${node} cp /dev/stdin /etc/containerd/certs.d/localhost:5001/hosts.toml'"
+  assert "${node} pulls localhost:5001 from the registry container" \
+    "[ \"\$(cat '${STUB_DIR}/stdin-${node}')\" = '[host.\"http://continuo-registry:5000\"]' ]"
+done
+
+reset_stubs; KIND_NODES=""
+out="$(registry_attach_cluster c 2>&1)"; rc=$?
+assert "attach fails for a cluster with no nodes" "[ $rc -ne 0 ]"
+assert "the failure names the cluster" "[[ \"\$out\" == *'c'* ]]"
+
+# --- registry_push --------------------------------------------------------
+
+reset_stubs
+registry_push "$RECORD" service-1:abc >/dev/null 2>&1; rc=$?
+want_digest="$(digest_of 'http://localhost:5001/v2/service-1/manifests/abc')"
+assert "push succeeds" "[ $rc -eq 0 ]"
+assert "push tags the image for the registry" "called 'docker tag service-1:abc localhost:5001/service-1:abc'"
+assert "push pushes the registry tag" "called 'docker push localhost:5001/service-1:abc'"
+assert "push records source, image by tag and image by digest from the registry" \
+  "[ \"\$(cat '$RECORD')\" = 'service-1:abc localhost:5001/service-1:abc localhost:5001/service-1@${want_digest}' ]"
+assert "push never reads a digest from docker, which can name one the registry lacks" "! called 'RepoDigests'"
+
+reset_stubs
+registry_push "$RECORD" continuo-e2e-py-probe:latest continuo-e2e-py-probe:0123456789ab >/dev/null 2>&1
+assert "push under another path tags that path" \
+  "called 'docker tag continuo-e2e-py-probe:latest localhost:5001/continuo-e2e-py-probe:0123456789ab'"
+assert "push under another path records it" \
+  "[[ \"\$(cat '$RECORD')\" == 'continuo-e2e-py-probe:latest localhost:5001/continuo-e2e-py-probe:0123456789ab localhost:5001/continuo-e2e-py-probe@sha256:'* ]]"
+
+reset_stubs
+registry_push "$RECORD" ghcr.io/carolsimone/r:v1 >/dev/null 2>&1
+assert "a pulled image keeps its published name under the registry" \
+  "called 'docker push localhost:5001/ghcr.io/carolsimone/r:v1'"
+assert "its digest is read from its own repository" "called 'http://localhost:5001/v2/ghcr.io/carolsimone/r/manifests/v1'"
+
+reset_stubs; PUSH_RC=1
+registry_push "$RECORD" ghcr.io/carolsimone/r:v1 >/dev/null 2>&1; rc=$?
+assert "a failed plain push retries with the host platform" \
+  "called 'docker push --platform linux/arm64 localhost:5001/ghcr.io/carolsimone/r:v1'"
+assert "the platform push records the image" "[ $rc -eq 0 ] && [ -s '$RECORD' ]"
+
+reset_stubs; PUSH_RC=1 PLATFORM_PUSH_RC=1
+out="$(registry_push "$RECORD" service-1:abc 2>&1)"; rc=$?
+assert "push fails when both pushes fail" "[ $rc -ne 0 ]"
+assert "the failure names the image" "[[ \"\$out\" == *'localhost:5001/service-1:abc'* ]]"
+assert "a failed push records nothing" "[ ! -s '$RECORD' ]"
+
+reset_stubs; REG_DIGESTS=0
+out="$(registry_push "$RECORD" service-1:abc 2>&1)"; rc=$?
+assert "push fails when the registry names no digest" "[ $rc -ne 0 ]"
+assert "the missing digest failure names the image" "[[ \"\$out\" == *'localhost:5001/service-1:abc'* ]]"
+assert "an image without a digest is not recorded" "[ ! -s '$RECORD' ]"
+
+for pair in "x86_64:linux/amd64" "amd64:linux/amd64" "aarch64:linux/arm64" "arm64:linux/arm64"; do
+  arch="${pair%%:*}"; want="${pair##*:}"
+  reset_stubs; PUSH_RC=1
+  uname(){ echo "$arch"; }
+  registry_push "$RECORD" service-1:abc >/dev/null 2>&1
+  assert "host ${arch} pushes ${want}" "called 'docker push --platform ${want} '"
+done
+uname(){ echo "sparc64"; }
+reset_stubs; PUSH_RC=1
+out="$(registry_push "$RECORD" service-1:abc 2>&1)"; rc=$?
+assert "an unknown host architecture fails the platform push" "[ $rc -ne 0 ]"
+assert "the failure names the architecture" "[[ \"\$out\" == *sparc64* ]]"
+uname(){ echo "aarch64"; }
+
+# --- push_job_images ------------------------------------------------------
+
+runtime=ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0
+reset_stubs
+echo "stale line" >"$RECORD"
+push_job_images "$RECORD" service-1:t1 service-2:t2 >/dev/null 2>&1; rc=$?
+assert "push_job_images succeeds" "[ $rc -eq 0 ]"
+assert "the validation image is pulled before it is pushed" "called 'docker pull ${runtime}'"
+for src in service-1:t1 service-2:t2 continuo-dbt:latest s3-sidecar:latest "$runtime"; do
+  assert "${src} is pushed under its own name" "called 'docker push localhost:5001/${src}'"
+  assert "${src} is recorded" "grep -q '^${src} localhost:5001/${src} localhost:5001/' '$RECORD'"
+done
+for src in continuo-e2e-py-probe:latest continuo-e2e-py-probe:mismatch; do
+  id="$(digest_of "id-${src}")"; id="${id#sha256:}"
+  assert "${src} is pushed under its content tag" "called 'docker push localhost:5001/continuo-e2e-py-probe:${id:0:12}'"
+  assert "${src} is recorded under its content tag" \
+    "grep -q '^${src} localhost:5001/continuo-e2e-py-probe:${id:0:12} localhost:5001/continuo-e2e-py-probe@sha256:' '$RECORD'"
+done
+assert "the record holds one line per image after its header" "[ \"\$(grep -vc '^#' '$RECORD')\" -eq 7 ]"
+assert "the record replaces the earlier one" "! grep -q 'stale line' '$RECORD'"
+assert "the record's header names its columns" "grep -q '^# <source image> <image by tag> <image by digest>$' '$RECORD'"
+
+reset_stubs; REG_DIGESTS=0
+echo "stale line" >"$RECORD"
+push_job_images "$RECORD" service-1:t1 >/dev/null 2>&1; rc=$?
+assert "push_job_images fails when an image cannot be recorded" "[ $rc -ne 0 ]"
+assert "a failed push_job_images leaves no record" "[ ! -e '$RECORD' ]"
+
+# --- registry_pull_on_cluster ---------------------------------------------
+
+reset_stubs; KIND_NODES="c-control-plane c-worker"
+printf '%s\n' "# a comment" "# <source image> <image by tag> <image by digest>" \
+  "service-1:t1 localhost:5001/service-1:t1 localhost:5001/service-1@sha256:aa" \
+  "s3-sidecar:latest localhost:5001/s3-sidecar:latest localhost:5001/s3-sidecar@sha256:bb" >"$RECORD"
+registry_pull_on_cluster c "$RECORD" >/dev/null 2>&1; rc=$?
+assert "pull on the cluster succeeds" "[ $rc -eq 0 ]"
+for node in c-control-plane c-worker; do
+  for ref in localhost:5001/service-1:t1 localhost:5001/s3-sidecar:latest; do
+    assert "${node} pulls ${ref} by tag" "called 'docker exec ${node} crictl pull ${ref}'"
+  done
+done
+assert "pull on the cluster pulls each image once per node, and no comment line" \
+  "[ \"\$(count 'crictl pull')\" -eq 4 ]"
+
+reset_stubs; CRICTL_RC=1
+printf '%s\n' "service-1:t1 localhost:5001/service-1:t1 localhost:5001/service-1@sha256:aa" >"$RECORD"
+out="$(registry_pull_on_cluster c "$RECORD" 2>&1)"; rc=$?
+assert "pull on the cluster fails when a node cannot pull" "[ $rc -ne 0 ]"
+assert "the failure names the image" "[[ \"\$out\" == *'localhost:5001/service-1:t1'* ]]"
+
+reset_stubs; KIND_NODES=""
+registry_pull_on_cluster c "$RECORD" >/dev/null 2>&1; rc=$?
+assert "pull on a cluster with no nodes fails" "[ $rc -ne 0 ]"
+
+# --- a kind lane of the self-hosted runner (CI_HOST_IP) -------------------
+# Each lane's Docker daemon publishes on the lane's own 127.0.N.1, so the
+# registry is published and reached there, while every image keeps its
+# localhost:5001 name.
+CI_HOST_IP=127.0.2.1 source "${HERE}/registry.sh"
+reset_stubs; REG_STATE=absent REG_ON_KIND=0
+registry_start >/dev/null 2>&1; rc=$?
+assert "a lane's registry starts" "[ $rc -eq 0 ]"
+assert "a lane's registry is published on the lane's address" \
+  "called 'docker run -d --restart=always --name continuo-registry -p 127.0.2.1:5001:5000 registry:3.1.2'"
+assert "a lane's registry is waited for on the lane's address" "called 'http://127.0.2.1:5001/v2/'"
+
+reset_stubs; REG_SHAPE="registry:3.1.2 127.0.0.1:5001"
+registry_start >/dev/null 2>&1
+assert "a lane's registry published on 127.0.0.1 is run again on the lane's address" \
+  "called 'docker rm -f -v continuo-registry' && called '-p 127.0.2.1:5001:5000'"
+
+reset_stubs
+registry_push "$RECORD" service-1:abc >/dev/null 2>&1; rc=$?
+want_digest="$(digest_of 'http://127.0.2.1:5001/v2/service-1/manifests/abc')"
+assert "a lane's push succeeds" "[ $rc -eq 0 ]"
+assert "a lane's push tags the image with its registry name" "called 'docker tag service-1:abc localhost:5001/service-1:abc'"
+assert "a lane's push pushes through the lane's address" "called 'docker push 127.0.2.1:5001/service-1:abc'"
+assert "a lane's record names the image by its registry name" \
+  "[ \"\$(cat '$RECORD')\" = 'service-1:abc localhost:5001/service-1:abc localhost:5001/service-1@${want_digest}' ]"
+
+CI_HOST_IP=localhost source "${HERE}/registry.sh"
+assert "a CI_HOST_IP of localhost publishes on 127.0.0.1" \
+  "[ \"\$REGISTRY_BIND_IP\" = 127.0.0.1 ] && [ \"\$REGISTRY_PUSH_HOST\" = localhost:5001 ]"
+unset CI_HOST_IP
+source "${HERE}/registry.sh"
+
+# --- the two scripts that provision kind run every step -------------------
+# A script that stops calling a step leaves its Jobs without their images,
+# which the e2e would only show as ErrImagePull much later.
+for script in scripts/setup.sh tests/e2e/provision-k8s-test-env.sh; do
+  for step in registry_start registry_attach_cluster push_job_images registry_pull_on_cluster; do
+    assert "${script} calls ${step}" \
+      "grep -qE '^[[:space:]]*${step}([[:space:]]|\$)' '${HERE}/../../${script}'"
+  done
+done
+
+exit "$fail"
