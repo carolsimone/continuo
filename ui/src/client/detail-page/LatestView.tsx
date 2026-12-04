@@ -1,18 +1,17 @@
 import type { ComponentProps } from 'react';
 import { useNavigate } from 'react-router';
-import { ReactFlowProvider } from '@xyflow/react';
-import GraphPanel from '../GraphPanel';
 import NodeTypeIcon, { isExternalNodeType } from '../NodeTypeIcon';
 import PastRunsPanel from '../PastRunsPanel';
+import ProjectRowsGraph from '../ProjectRowsGraph';
 import { externalNodeName, parseNodeId, type GraphState } from '../detail-page-helpers';
 import type { ScheduleGraph } from '../types';
 
 // The latest layout, a topology-catalog view: the schedule's current
-// dependency graph on the left and its run history on the right, with no
-// live run status to summarise.
+// dependency graph on the left, drawn as project rows, and its run history on
+// the right, with no live run status to summarise.
 export default function LatestView({
   name, activeGraph, graphCardState, graphBadge, graphBadgeClass, selectedNodeId, selectedRunId, lastRunId,
-  expandedProjects, projectColors, onNodeSelect, onProjectToggle, pastRuns,
+  projectColors, onNodeSelect, pastRuns,
 }: {
   name: string | undefined;
   activeGraph: ScheduleGraph | null;
@@ -22,10 +21,8 @@ export default function LatestView({
   selectedNodeId: string | null;
   selectedRunId: string | null;
   lastRunId: string | null | undefined;
-  expandedProjects: Set<string>;
-  projectColors: ComponentProps<typeof GraphPanel>['projectColors'];
+  projectColors: Map<string, string>;
   onNodeSelect: (nodeId: string | null) => void;
-  onProjectToggle: (project: string) => void;
   pastRuns: ComponentProps<typeof PastRunsPanel>;
 }) {
   const navigate = useNavigate();
@@ -61,20 +58,13 @@ export default function LatestView({
         <div className="graph-card-body">
           {graphCardState === 'ready' && activeGraph ? (
             <>
-              <ReactFlowProvider>
-                <GraphPanel
-                  graphNodes={activeGraph.nodes}
-                  graphEdges={activeGraph.edges}
-                  tasks={[]}
-                  selectedNodeId={selectedNodeId}
-                  onNodeClick={onNodeSelect}
-                  colorByStatus={false}
-                  projectView={false}
-                  expandedProjects={expandedProjects}
-                  onProjectClick={onProjectToggle}
-                  projectColors={projectColors}
-                />
-              </ReactFlowProvider>
+              <ProjectRowsGraph
+                graphNodes={activeGraph.nodes}
+                graphEdges={activeGraph.edges}
+                selectedNodeId={selectedNodeId}
+                onNodeSelect={onNodeSelect}
+                projectColors={projectColors}
+              />
               {selectedNodeId && !selectedRunId && lastRunId && (
                 <div className="graph-focus-legend">
                   <div className="graph-focus-legend-title">

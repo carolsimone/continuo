@@ -2,9 +2,10 @@ import { useCallback, useMemo, useState } from 'react';
 import { buildProjectColors, listProjects, projectOfNode } from '../project-helpers';
 import type { ScheduleGraph, Task } from '../types';
 
-// The selected node and the expanded projects of the graph and the node
-// table, which share both. A graph with a single project always renders
-// expanded — a lone project vertex would carry no information.
+// The page's selected node, and the expanded projects of the run view's node
+// table. A run with a single project always renders expanded: a lone project
+// header would carry no information. The latest view's graph keeps its own
+// open boxes and shares only the selection.
 export function useProjectTree(activeGraph: ScheduleGraph | null, tasks: Task[]) {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
@@ -19,8 +20,8 @@ export function useProjectTree(activeGraph: ScheduleGraph | null, tasks: Task[])
     [projects, expandedProjects],
   );
 
-  // Selecting a node (graph click, table click, or search) also expands its
-  // project so the selection is visible in both panels.
+  // Selecting a node also expands its project in the node table, so the
+  // selection is visible there.
   const handleNodeSelect = useCallback((nodeId: string | null) => {
     setSelectedNodeId(nodeId);
     if (nodeId) {

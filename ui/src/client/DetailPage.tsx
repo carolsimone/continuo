@@ -220,10 +220,8 @@ function ScheduleDetail({ name, mode, requestId }: {
             selectedNodeId={tree.selectedNodeId}
             selectedRunId={selectedRunId}
             lastRunId={lastRunId}
-            expandedProjects={tree.effectiveExpandedProjects}
             projectColors={tree.projectColors}
             onNodeSelect={tree.handleNodeSelect}
-            onProjectToggle={tree.handleProjectToggle}
             pastRuns={pastRuns}
           />
         ) : (

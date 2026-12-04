@@ -1612,7 +1612,8 @@ describe('DetailPage — Run / Past runs tabs', () => {
     expect(container.querySelector('.detail-graph-card')).toBeNull();
     expect(container.querySelector('.graph-focus-legend')).toBeNull();
     // The Run tab defaults to the List view, so no graph is rendered there.
-    expect(container.querySelector('.react-flow')).toBeNull();
+    expect(container.querySelector('.rows-stage')).toBeNull();
+    expect(container.querySelector('.swim-node')).toBeNull();
   });
 });
 

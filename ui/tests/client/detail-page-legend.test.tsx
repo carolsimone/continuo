@@ -74,7 +74,7 @@ describe('DetailPage focus legend node type', () => {
     const { container, queryByRole } = renderLatest();
 
     await waitFor(() => {
-      expect(container.querySelector(`.react-flow__node[data-id="${CSV_NODE_ID}"]`)).not.toBeNull();
+      expect(container.querySelector(`.rows-chip[data-node-id="${CSV_NODE_ID}"]`)).not.toBeNull();
     });
 
     expect(queryByRole('link', { name: /open node detail/i })).toBeNull();
@@ -86,9 +86,9 @@ describe('DetailPage focus legend node type', () => {
     const { container } = renderLatest();
 
     await waitFor(() => {
-      expect(container.querySelector(`.react-flow__node[data-id="${CSV_NODE_ID}"]`)).not.toBeNull();
+      expect(container.querySelector(`.rows-chip[data-node-id="${CSV_NODE_ID}"]`)).not.toBeNull();
     });
-    fireEvent.click(container.querySelector(`.react-flow__node[data-id="${CSV_NODE_ID}"]`)!);
+    fireEvent.click(container.querySelector(`.rows-chip[data-node-id="${CSV_NODE_ID}"]`)!);
 
     await waitFor(() => {
       const legend = container.querySelector('.graph-focus-legend');
@@ -104,9 +104,9 @@ describe('DetailPage focus legend node type', () => {
     const { container, findByRole } = renderLatest();
 
     await waitFor(() => {
-      expect(container.querySelector(`.react-flow__node[data-id="${CSV_NODE_ID}"]`)).not.toBeNull();
+      expect(container.querySelector(`.rows-chip[data-node-id="${CSV_NODE_ID}"]`)).not.toBeNull();
     });
-    fireEvent.click(container.querySelector(`.react-flow__node[data-id="${CSV_NODE_ID}"]`)!);
+    fireEvent.click(container.querySelector(`.rows-chip[data-node-id="${CSV_NODE_ID}"]`)!);
 
     const link = await findByRole('link', { name: /open node detail/i });
     expect(link.getAttribute('href')).toBe(`/node/${CSV_NODE_ID}`);
@@ -133,9 +133,9 @@ describe('DetailPage focus legend for an unknown-external node', () => {
     vi.stubGlobal('fetch', mockFetchSequence(unknownExternalRoutes));
     const view = renderLatest();
     await waitFor(() => {
-      expect(view.container.querySelector(`.react-flow__node[data-id="${nodeId}"]`)).not.toBeNull();
+      expect(view.container.querySelector(`.rows-chip[data-node-id="${nodeId}"]`)).not.toBeNull();
     });
-    fireEvent.click(view.container.querySelector(`.react-flow__node[data-id="${nodeId}"]`)!);
+    fireEvent.click(view.container.querySelector(`.rows-chip[data-node-id="${nodeId}"]`)!);
     return view;
   }
 
@@ -152,14 +152,14 @@ describe('DetailPage focus legend for an unknown-external node', () => {
     expect(queryByRole('link', { name: /open node detail/i })).toBeNull();
   });
 
-  it('names the selected unknown-external node with its schema, as the canvas does', async () => {
+  it('names the selected unknown-external node with its schema, as its chip does', async () => {
     const { container } = await renderAndSelect(UNKNOWN_EXTERNAL_ID);
 
     await waitFor(() => {
       expect(container.querySelector('.graph-focus-legend-title')?.textContent).toBe('raw.external_probe');
     });
-    const canvasNode = container.querySelector(`.react-flow__node[data-id="${UNKNOWN_EXTERNAL_ID}"]`);
-    expect(canvasNode?.textContent).toContain('raw.external_probe');
+    const externalChip = container.querySelector(`.rows-chip[data-node-id="${UNKNOWN_EXTERNAL_ID}"]`);
+    expect(externalChip?.textContent).toContain('raw.external_probe');
   });
 
   it('still offers the link for an ordinary node of the same graph', async () => {
