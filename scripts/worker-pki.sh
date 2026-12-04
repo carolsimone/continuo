@@ -14,7 +14,8 @@
 #     Creates, in the current kubectl context, the Secrets of the worker
 #     connection, keeping each one that exists, as the chart does:
 #       execution-controller-worker-pki  the five files of <dir>
-#                                        (generated first when missing)
+#                                        (generated first when missing); a
+#                                        kept Secret is written into <dir>
 #       worker-registration              token and ca.crt, always taken from
 #                                        execution-controller-worker-pki
 #       worker-identity                  empty; the worker writes its key and
@@ -55,7 +56,16 @@ generate() {
 apply() {
   local dir=$1 ns=$2
   if kubectl get secret execution-controller-worker-pki -n "$ns" >/dev/null 2>&1; then
-    log_info "worker PKI: Secret execution-controller-worker-pki exists in ${ns}; kept"
+    # The compose execution-controller reads <dir> and the worker trusts the
+    # token and authority of the Secret, so <dir> is written from the kept
+    # Secret: both sides then hold the same set.
+    log_info "worker PKI: Secret execution-controller-worker-pki exists in ${ns}; kept, and written into ${dir}"
+    mkdir -p "$dir"
+    local f
+    for f in ca.crt ca.key tls.crt tls.key token; do
+      kubectl get secret execution-controller-worker-pki -n "$ns" -o "jsonpath={.data.${f//./\\.}}" | base64 -d > "$dir/$f"
+    done
+    chmod 600 "$dir/ca.key" "$dir/tls.key" "$dir/token"
   else
     generate "$dir"
     kubectl create secret generic execution-controller-worker-pki -n "$ns" \

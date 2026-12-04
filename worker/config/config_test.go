@@ -1,12 +1,16 @@
 package config_test
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func setRequired(t *testing.T) {
@@ -51,4 +55,42 @@ func TestLoad_RefusesABadAddressOrCapacity(t *testing.T) {
 	joined := strings.Join(v.Missing(), " ")
 	assert.Contains(t, joined, "EXECUTION_CONTROLLER_ADDR")
 	assert.Contains(t, joined, "WORKER_JOB_CAPACITY")
+}
+
+func TestLoad_RefusesAWorkerIDExecutionControllerWouldRefuse(t *testing.T) {
+	for _, bad := range []string{"Worker", "-worker", "work_er", strings.Repeat("a", 64)} {
+		setRequired(t)
+		t.Setenv("WORKER_ID", bad)
+		v := &pkgconfig.Validator{}
+		config.Load(v)
+		assert.Contains(t, strings.Join(v.Missing(), " "), "WORKER_ID", bad)
+	}
+}
+
+// The chart's worker.id pattern and worker.jobCapacity range are the ones the
+// worker accepts: a value the chart allowed but the worker refused would
+// render and then stop the worker at startup.
+func TestWorkerIDAndJobCapacityMatchTheChart(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
+	require.NoError(t, err)
+	var schema struct {
+		Properties struct {
+			Worker struct {
+				Properties struct {
+					ID struct {
+						Pattern string `json:"pattern"`
+					} `json:"id"`
+					JobCapacity struct {
+						Minimum int `json:"minimum"`
+						Maximum int `json:"maximum"`
+					} `json:"jobCapacity"`
+				} `json:"properties"`
+			} `json:"worker"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	w := schema.Properties.Worker.Properties
+	assert.Equal(t, config.WorkerIDPattern, w.ID.Pattern)
+	assert.Equal(t, 1, w.JobCapacity.Minimum)
+	assert.Equal(t, config.MaxJobCapacity, w.JobCapacity.Maximum)
 }

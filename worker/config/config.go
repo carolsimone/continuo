@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -19,8 +20,17 @@ const Name = "worker"
 const (
 	defaultWorkerID    = "worker"
 	defaultJobCapacity = 50
-	maxJobCapacity     = 10000
+	// MaxJobCapacity is the largest WORKER_JOB_CAPACITY, the chart's
+	// worker.jobCapacity maximum.
+	MaxJobCapacity = 10000
 )
+
+// WorkerIDPattern is what a worker id must match: 1 to 63 lowercase letters,
+// digits or '-', starting and ending with a letter or a digit, as
+// execution-controller requires and the chart's worker.id pattern states.
+const WorkerIDPattern = `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`
+
+var workerIDPattern = regexp.MustCompile(WorkerIDPattern)
 
 // Config is the worker's runtime configuration, read once at startup.
 type Config struct {
@@ -70,7 +80,7 @@ func Load(v *pkgconfig.Validator) Config {
 	return Config{
 		ExecutionControllerAddr:       addr,
 		ExecutionControllerServerName: serverName,
-		WorkerID:                      pkgconfig.EnvOrDefault("WORKER_ID", defaultWorkerID),
+		WorkerID:                      workerID(v),
 		Namespace:                     v.Require("K8S_NAMESPACE"),
 		IdentitySecret:                v.Require("WORKER_IDENTITY_SECRET"),
 		RegistrationSecret:            v.Require("WORKER_REGISTRATION_SECRET"),
@@ -82,16 +92,27 @@ func Load(v *pkgconfig.Validator) Config {
 	}
 }
 
+// workerID reads WORKER_ID, defaultWorkerID when unset. An id
+// execution-controller would refuse at registration stops the worker at
+// startup instead.
+func workerID(v *pkgconfig.Validator) string {
+	id := pkgconfig.EnvOrDefault("WORKER_ID", defaultWorkerID)
+	if !workerIDPattern.MatchString(id) {
+		v.Add(fmt.Sprintf("WORKER_ID (invalid value %q: expected 1 to 63 lowercase letters, digits or '-', starting and ending with a letter or a digit)", id))
+	}
+	return id
+}
+
 // jobCapacity reads WORKER_JOB_CAPACITY, a whole number from 1 to
-// maxJobCapacity; unset selects defaultJobCapacity.
+// MaxJobCapacity; unset selects defaultJobCapacity.
 func jobCapacity(v *pkgconfig.Validator) uint32 {
 	raw := os.Getenv("WORKER_JOB_CAPACITY")
 	if raw == "" {
 		return defaultJobCapacity
 	}
 	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > maxJobCapacity {
-		v.Add(fmt.Sprintf("WORKER_JOB_CAPACITY (invalid value %q: expected a whole number from 1 to %d)", raw, maxJobCapacity))
+	if err != nil || n < 1 || n > MaxJobCapacity {
+		v.Add(fmt.Sprintf("WORKER_JOB_CAPACITY (invalid value %q: expected a whole number from 1 to %d)", raw, MaxJobCapacity))
 		return defaultJobCapacity
 	}
 	return uint32(n)

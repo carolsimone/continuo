@@ -80,9 +80,10 @@ func (j Judge) Hello(id Identity, h Hello) *Refusal {
 		upgradeTo = j.own.String()
 	}
 	if !slices.Contains(h.ProtocolVersions, j.protocol) {
+		newer := len(h.ProtocolVersions) > 0 && slices.Min(h.ProtocolVersions) > j.protocol
 		return &Refusal{Reason: model.WorkerConnectionRefusalProtocolUnsupported, UpgradeTo: upgradeTo,
 			Message: fmt.Sprintf("the worker speaks protocol %s, and execution-controller speaks protocol %d%s",
-				joinVersions(h.ProtocolVersions), j.protocol, upgradeHint(upgradeTo))}
+				joinVersions(h.ProtocolVersions), j.protocol, upgradeHint(upgradeTo, newer))}
 	}
 	if !j.own.set {
 		return nil
@@ -95,14 +96,21 @@ func (j Judge) Hello(id Identity, h Hello) *Refusal {
 	if shown == "" {
 		shown = "a build that is no release"
 	}
+	newer := ok && (theirs.major > j.own.major || (theirs.major == j.own.major && theirs.minor > j.own.minor))
 	return &Refusal{Reason: model.WorkerConnectionRefusalVersionUnsupported, UpgradeTo: upgradeTo,
 		Message: fmt.Sprintf("the worker runs %s, and execution-controller %s accepts a worker of its own minor version or the one before it%s",
-			shown, upgradeTo, upgradeHint(upgradeTo))}
+			shown, upgradeTo, upgradeHint(upgradeTo, newer))}
 }
 
-func upgradeHint(version string) string {
+// upgradeHint tells a person how to settle a refusal: a worker older than
+// execution-controller is upgraded to version, and a worker newer than it
+// waits for execution-controller's upgrade or runs version instead.
+func upgradeHint(version string, workerNewer bool) string {
 	if version == "" {
 		return ""
+	}
+	if workerNewer {
+		return "; the worker is newer than execution-controller: upgrade execution-controller, or run the worker at " + version
 	}
 	return "; upgrade the worker to " + version
 }

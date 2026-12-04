@@ -50,6 +50,25 @@ func TestJudgeHello_RefusesAnOlderOrNewerReleaseNamingTheVersion(t *testing.T) {
 
 // A build that is no release (a dev image) accepts any worker release: only
 // the protocol is checked.
+// A worker newer than execution-controller (during an upgrade, a new worker
+// that reaches an execution-controller pod of the previous release) is not
+// told to "upgrade" to the older version: the message says
+// execution-controller is the older side.
+func TestJudgeHello_ANewerWorkerIsToldExecutionControllerIsOlder(t *testing.T) {
+	judge := workerconn.NewJudge("0.27.3", 1)
+	for _, h := range []workerconn.Hello{hello("0.28.0", 1), hello("1.0.0", 1), hello("0.27.3", 2, 3)} {
+		r := judge.Hello(acme, h)
+		require.NotNil(t, r, h.Version)
+		assert.NotContains(t, r.Message, "upgrade the worker to", h.Version)
+		assert.Contains(t, r.Message, "upgrade execution-controller", h.Version)
+	}
+	for _, h := range []workerconn.Hello{hello("0.25.9", 1), hello("", 1), hello("0.27.3", 0)} {
+		r := judge.Hello(acme, h)
+		require.NotNil(t, r, h.Version)
+		assert.Contains(t, r.Message, "upgrade the worker to 0.27.3", h.Version)
+	}
+}
+
 func TestJudgeHello_ADevBuildChecksOnlyTheProtocol(t *testing.T) {
 	judge := workerconn.NewJudge("", 1)
 	assert.Nil(t, judge.Hello(acme, hello("", 1)))

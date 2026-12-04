@@ -2640,3 +2640,14 @@ would collide with the worker the chart renders from the worker block.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+"true" when the components list holds an enabled execution-controller: the
+worker, its Secrets and its NetworkPolicy render only then, since the worker
+has nothing to connect to otherwise.
+*/}}
+{{- define "continuo.worker.enabled" -}}
+{{- $on := false -}}
+{{- range .Values.components }}{{ if and (eq .name "execution-controller") .enabled }}{{ $on = true }}{{ end }}{{ end -}}
+{{- $on -}}
+{{- end -}}
