@@ -1,0 +1,534 @@
+{
+ "_comment": "PROTOTYPE data: dev's daily schedule graph at promotion 14, read through the dev UI's API on 2026-12-04.",
+ "nodes": [
+  {
+   "node_id": "core.analytics.daily_transactions",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "core.analytics.dbt_daily_kpis",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "core.analytics.fx_corridor_monthly",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "core.analytics.read_order",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "core.analytics.read_order_v2",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "core.analytics.revenue_per_user",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "core.analytics.seed_card_transactions",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "core.analytics.seed_fx_transactions",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "core.analytics.seed_users",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "core.analytics.user_activity_monthly",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "finance.analytics.fx_transactions_eur",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "finance.analytics.ltv_cac_by_channel_cohort",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "finance.analytics.ltv_per_user",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "finance.analytics.operation_cost_per_user_view",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "finance.analytics.operational_cost_per_user",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "finance.analytics.operational_costs_monthly",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "finance.analytics.seed_fx_rates_eur",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "finance.analytics.seed_operational_costs",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "marketing.analytics.channel_spend_summary",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "marketing.analytics.fx_activity_by_channel",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "marketing.analytics.marketing_cost_per_user",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "marketing.analytics.marketing_spend_monthly",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "marketing.analytics.seed_marketing_spend",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "marketing.analytics.seed_user_acquisition",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-1.analytics.seed_table_1",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-1.analytics.seed_table_2",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-1.analytics.seed_table_3",
+   "node_type": "dbt-seed",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-1.analytics.table_a",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-1.analytics.table_aa",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-1.analytics.table_b",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-1.analytics.table_c",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-2.analytics.table_g",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-2.analytics.table_gg",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-2.analytics.table_h",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-2.analytics.table_new",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-2.analytics.table_new_squared",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-3.analytics.table_d",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-3.analytics.table_e",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-3.analytics.table_f",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-3.analytics.table_i",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-3.analytics.table_j",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-3.analytics.table_k",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-3.analytics.table_kv2",
+   "node_type": "dbt-model",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-py.analytics.demo_orders_csv",
+   "node_type": "python-csv",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-py.analytics.fx_eur_usd_rates",
+   "node_type": "python-api",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  },
+  {
+   "node_id": "project-py.analytics.py_daily_kpis",
+   "node_type": "python-node",
+   "schedule_name": "daily",
+   "dormant": false,
+   "last_run_at": null
+  }
+ ],
+ "edges": [
+  {
+   "from_node_id": "core.analytics.daily_transactions",
+   "to_node_id": "project-py.analytics.py_daily_kpis"
+  },
+  {
+   "from_node_id": "core.analytics.daily_transactions",
+   "to_node_id": "core.analytics.revenue_per_user"
+  },
+  {
+   "from_node_id": "core.analytics.daily_transactions",
+   "to_node_id": "core.analytics.user_activity_monthly"
+  },
+  {
+   "from_node_id": "project-py.analytics.demo_orders_csv",
+   "to_node_id": "core.analytics.read_order"
+  },
+  {
+   "from_node_id": "finance.analytics.fx_transactions_eur",
+   "to_node_id": "core.analytics.daily_transactions"
+  },
+  {
+   "from_node_id": "finance.analytics.fx_transactions_eur",
+   "to_node_id": "marketing.analytics.fx_activity_by_channel"
+  },
+  {
+   "from_node_id": "finance.analytics.fx_transactions_eur",
+   "to_node_id": "core.analytics.fx_corridor_monthly"
+  },
+  {
+   "from_node_id": "finance.analytics.ltv_per_user",
+   "to_node_id": "finance.analytics.ltv_cac_by_channel_cohort"
+  },
+  {
+   "from_node_id": "marketing.analytics.marketing_cost_per_user",
+   "to_node_id": "finance.analytics.ltv_per_user"
+  },
+  {
+   "from_node_id": "marketing.analytics.marketing_spend_monthly",
+   "to_node_id": "marketing.analytics.channel_spend_summary"
+  },
+  {
+   "from_node_id": "marketing.analytics.marketing_spend_monthly",
+   "to_node_id": "marketing.analytics.marketing_cost_per_user"
+  },
+  {
+   "from_node_id": "finance.analytics.operational_cost_per_user",
+   "to_node_id": "finance.analytics.ltv_per_user"
+  },
+  {
+   "from_node_id": "finance.analytics.operational_cost_per_user",
+   "to_node_id": "finance.analytics.operation_cost_per_user_view"
+  },
+  {
+   "from_node_id": "finance.analytics.operational_costs_monthly",
+   "to_node_id": "finance.analytics.operational_cost_per_user"
+  },
+  {
+   "from_node_id": "project-py.analytics.py_daily_kpis",
+   "to_node_id": "core.analytics.dbt_daily_kpis"
+  },
+  {
+   "from_node_id": "core.analytics.read_order",
+   "to_node_id": "core.analytics.read_order_v2"
+  },
+  {
+   "from_node_id": "core.analytics.revenue_per_user",
+   "to_node_id": "finance.analytics.ltv_per_user"
+  },
+  {
+   "from_node_id": "core.analytics.seed_card_transactions",
+   "to_node_id": "core.analytics.daily_transactions"
+  },
+  {
+   "from_node_id": "finance.analytics.seed_fx_rates_eur",
+   "to_node_id": "finance.analytics.fx_transactions_eur"
+  },
+  {
+   "from_node_id": "core.analytics.seed_fx_transactions",
+   "to_node_id": "finance.analytics.fx_transactions_eur"
+  },
+  {
+   "from_node_id": "marketing.analytics.seed_marketing_spend",
+   "to_node_id": "marketing.analytics.marketing_spend_monthly"
+  },
+  {
+   "from_node_id": "finance.analytics.seed_operational_costs",
+   "to_node_id": "finance.analytics.operational_costs_monthly"
+  },
+  {
+   "from_node_id": "project-1.analytics.seed_table_1",
+   "to_node_id": "project-1.analytics.table_a"
+  },
+  {
+   "from_node_id": "project-1.analytics.seed_table_2",
+   "to_node_id": "project-1.analytics.table_b"
+  },
+  {
+   "from_node_id": "project-1.analytics.seed_table_3",
+   "to_node_id": "project-1.analytics.table_c"
+  },
+  {
+   "from_node_id": "marketing.analytics.seed_user_acquisition",
+   "to_node_id": "marketing.analytics.fx_activity_by_channel"
+  },
+  {
+   "from_node_id": "marketing.analytics.seed_user_acquisition",
+   "to_node_id": "marketing.analytics.marketing_cost_per_user"
+  },
+  {
+   "from_node_id": "core.analytics.seed_users",
+   "to_node_id": "finance.analytics.operational_cost_per_user"
+  },
+  {
+   "from_node_id": "core.analytics.seed_users",
+   "to_node_id": "core.analytics.revenue_per_user"
+  },
+  {
+   "from_node_id": "core.analytics.seed_users",
+   "to_node_id": "core.analytics.user_activity_monthly"
+  },
+  {
+   "from_node_id": "project-1.analytics.table_a",
+   "to_node_id": "project-1.analytics.table_aa"
+  },
+  {
+   "from_node_id": "project-1.analytics.table_a",
+   "to_node_id": "project-3.analytics.table_d"
+  },
+  {
+   "from_node_id": "project-1.analytics.table_a",
+   "to_node_id": "project-3.analytics.table_f"
+  },
+  {
+   "from_node_id": "project-1.analytics.table_b",
+   "to_node_id": "project-3.analytics.table_d"
+  },
+  {
+   "from_node_id": "project-1.analytics.table_b",
+   "to_node_id": "project-3.analytics.table_e"
+  },
+  {
+   "from_node_id": "project-1.analytics.table_c",
+   "to_node_id": "project-3.analytics.table_e"
+  },
+  {
+   "from_node_id": "project-1.analytics.table_c",
+   "to_node_id": "project-3.analytics.table_f"
+  },
+  {
+   "from_node_id": "project-3.analytics.table_d",
+   "to_node_id": "project-2.analytics.table_g"
+  },
+  {
+   "from_node_id": "project-3.analytics.table_d",
+   "to_node_id": "project-2.analytics.table_gg"
+  },
+  {
+   "from_node_id": "project-3.analytics.table_e",
+   "to_node_id": "project-2.analytics.table_g"
+  },
+  {
+   "from_node_id": "project-3.analytics.table_e",
+   "to_node_id": "project-2.analytics.table_h"
+  },
+  {
+   "from_node_id": "project-3.analytics.table_e",
+   "to_node_id": "project-2.analytics.table_new"
+  },
+  {
+   "from_node_id": "project-3.analytics.table_f",
+   "to_node_id": "project-2.analytics.table_h"
+  },
+  {
+   "from_node_id": "project-2.analytics.table_g",
+   "to_node_id": "project-3.analytics.table_i"
+  },
+  {
+   "from_node_id": "project-2.analytics.table_g",
+   "to_node_id": "project-3.analytics.table_j"
+  },
+  {
+   "from_node_id": "project-2.analytics.table_h",
+   "to_node_id": "project-3.analytics.table_i"
+  },
+  {
+   "from_node_id": "project-2.analytics.table_h",
+   "to_node_id": "project-3.analytics.table_j"
+  },
+  {
+   "from_node_id": "project-3.analytics.table_j",
+   "to_node_id": "project-3.analytics.table_k"
+  },
+  {
+   "from_node_id": "project-3.analytics.table_k",
+   "to_node_id": "project-3.analytics.table_kv2"
+  },
+  {
+   "from_node_id": "project-2.analytics.table_new",
+   "to_node_id": "project-2.analytics.table_new_squared"
+  },
+  {
+   "from_node_id": "core.analytics.user_activity_monthly",
+   "to_node_id": "finance.analytics.ltv_cac_by_channel_cohort"
+  }
+ ],
+ "promotion_seq": 14
+}

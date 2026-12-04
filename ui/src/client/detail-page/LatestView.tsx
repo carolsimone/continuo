@@ -1,11 +1,24 @@
-import type { ComponentProps } from 'react';
-import { useNavigate } from 'react-router';
+import { useState, type ComponentProps } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 import { ReactFlowProvider } from '@xyflow/react';
 import GraphPanel from '../GraphPanel';
 import NodeTypeIcon, { isExternalNodeType } from '../NodeTypeIcon';
 import PastRunsPanel from '../PastRunsPanel';
 import { externalNodeName, parseNodeId, type GraphState } from '../detail-page-helpers';
 import type { ScheduleGraph } from '../types';
+// PROTOTYPE — throwaway: project box variants, switched by ?variant= in the dev server only.
+import PrototypeSwitcher, { PROTOTYPE_ENABLED } from '../PrototypeSwitcher.prototype';
+import VariantA from './prototype-boxes/VariantA.prototype';
+import VariantB from './prototype-boxes/VariantB.prototype';
+import VariantC from './prototype-boxes/VariantC.prototype';
+import './prototype-boxes/variants.prototype.css';
+
+const PROTOTYPE_VARIANTS = [
+  { key: 'A', name: 'Canvas boxes (the spec as written)' },
+  { key: 'B', name: 'Project rows' },
+  { key: 'C', name: 'Columns, arrows on focus' },
+  { key: 'today', name: 'Today: every node' },
+];
 
 // The latest layout, a topology-catalog view: the schedule's current
 // dependency graph on the left and its run history on the right, with no
@@ -29,6 +42,9 @@ export default function LatestView({
   pastRuns: ComponentProps<typeof PastRunsPanel>;
 }) {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const variant = PROTOTYPE_ENABLED ? (params.get('variant') ?? 'A') : 'today';
+  const [protoState, setProtoState] = useState('');
 
   const graphEmptyMessage = selectedRunId
     ? 'No graph is available for this run.'
@@ -61,20 +77,28 @@ export default function LatestView({
         <div className="graph-card-body">
           {graphCardState === 'ready' && activeGraph ? (
             <>
+              {variant === 'A' ? (
+                <ReactFlowProvider><VariantA nodes={activeGraph.nodes} edges={activeGraph.edges} colors={projectColors ?? new Map()} selectedNodeId={selectedNodeId} onNodeSelect={onNodeSelect} onState={setProtoState} /></ReactFlowProvider>
+              ) : variant === 'B' ? (
+                <VariantB nodes={activeGraph.nodes} edges={activeGraph.edges} colors={projectColors ?? new Map()} selectedNodeId={selectedNodeId} onNodeSelect={onNodeSelect} onState={setProtoState} />
+              ) : variant === 'C' ? (
+                <VariantC nodes={activeGraph.nodes} edges={activeGraph.edges} colors={projectColors ?? new Map()} selectedNodeId={selectedNodeId} onNodeSelect={onNodeSelect} onState={setProtoState} />
+              ) : (
               <ReactFlowProvider>
-                <GraphPanel
-                  graphNodes={activeGraph.nodes}
-                  graphEdges={activeGraph.edges}
-                  tasks={[]}
-                  selectedNodeId={selectedNodeId}
-                  onNodeClick={onNodeSelect}
-                  colorByStatus={false}
-                  projectView={false}
-                  expandedProjects={expandedProjects}
-                  onProjectClick={onProjectToggle}
-                  projectColors={projectColors}
-                />
-              </ReactFlowProvider>
+                  <GraphPanel
+                    graphNodes={activeGraph.nodes}
+                    graphEdges={activeGraph.edges}
+                    tasks={[]}
+                    selectedNodeId={selectedNodeId}
+                    onNodeClick={onNodeSelect}
+                    colorByStatus={false}
+                    projectView={false}
+                    expandedProjects={expandedProjects}
+                    onProjectClick={onProjectToggle}
+                    projectColors={projectColors}
+                  />
+                </ReactFlowProvider>
+              )}
               {selectedNodeId && !selectedRunId && lastRunId && (
                 <div className="graph-focus-legend">
                   <div className="graph-focus-legend-title">
@@ -149,6 +173,13 @@ export default function LatestView({
           <PastRunsPanel {...pastRuns} />
         </section>
       </div>
+      {PROTOTYPE_ENABLED && (
+        <PrototypeSwitcher
+          variants={PROTOTYPE_VARIANTS}
+          current={variant}
+          state={variant === 'today' ? `${activeGraph?.nodes.length ?? 0} nodes, every node drawn` : protoState}
+        />
+      )}
     </div>
   );
 }

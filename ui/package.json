@@ -12,7 +12,8 @@
     "test": "vitest run",
     "lint": "eslint src/",
     "knip": "knip --production",
-    "fmt": "prettier --write \"src/**/*.{ts,tsx,css}\""
+    "fmt": "prettier --write \"src/**/*.{ts,tsx,css}\"",
+    "prototype:boxes": "concurrently -k \"node src/client/detail-page/prototype-boxes/mock-api.prototype.mjs\" \"PORT=18099 vite --config vite.prototype.config.ts --port 5199 --strictPort\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1177.0",
