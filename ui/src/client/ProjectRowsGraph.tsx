@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import DormantRunButton, { type RunErrorHandler } from './DormantRunButton';
+import { RequestIdHolder } from './request-id';
 import NodeTypeIcon, { isExternalNodeType } from './NodeTypeIcon';
 import { tableNameOf } from './detail-page-helpers';
 import { buildBoxes, compareIds, type Box } from './graph-boxes';
@@ -81,6 +82,17 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // The node a search found, scrolled into view once its chip is drawn.
   const [scrollTarget, setScrollTarget] = useState<string | null>(null);
+  // The box whose toggle had focus when it opened or closed: its other toggle
+  // takes the focus once drawn, so a keyboard user keeps their place.
+  const [focusBox, setFocusBox] = useState<string | null>(null);
+  // Each dormant node's run request id, held here so the id of an unanswered
+  // press survives its ▶ being unmounted with its box and drawn again.
+  const runRequestIds = useRef(new Map<string, RequestIdHolder>());
+  const requestIdsOf = useCallback((nodeId: string) => {
+    let holder = runRequestIds.current.get(nodeId);
+    if (!holder) runRequestIds.current.set(nodeId, (holder = new RequestIdHolder()));
+    return holder;
+  }, []);
 
   // A box that no longer exists after a poll drops out of the open boxes, and
   // the box of the selected node opens and stays open.
@@ -124,6 +136,14 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
     });
   }, [scrollTarget, layout]);
 
+  useEffect(() => {
+    if (!focusBox) return;
+    setFocusBox(null);
+    const box = `[data-box-id="${CSS.escape(focusBox)}"]`;
+    const toggle = scrollRef.current?.querySelector<HTMLElement>(`button.rows-box${box}, .rows-open${box} button.rows-open__header`);
+    toggle?.focus();
+  }, [focusBox, layout]);
+
   // The selected node's direct upstream and downstream nodes.
   const { upstream, downstream } = useMemo(() => {
     const ups = new Set<string>();
@@ -164,6 +184,11 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
   };
 
   const openBox = (boxId: string) => setOpenBoxes((prev) => new Set(prev).add(boxId));
+  // A box's toggle hands its focus to the box's other toggle, which replaces it.
+  const toggleKeepingFocus = (boxId: string, toggle: HTMLElement, change: (boxId: string) => void) => {
+    if (toggle === document.activeElement) setFocusBox(boxId);
+    change(boxId);
+  };
   const closeBox = (boxId: string) => {
     setOpenBoxes((prev) => {
       const next = new Set(prev);
@@ -246,7 +271,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
                 {row.group !== null && (
                   <span className="rows-label__dot" style={{ background: projectColors.get(row.group) ?? UNKNOWN_PROJECT_ACCENT }} />
                 )}
-                <span className="rows-label__name">{row.label}</span>
+                <span className="rows-label__name" title={row.label}>{row.label}</span>
               </div>
             ))}
           </div>
@@ -286,7 +311,16 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
             const box = boxById.get(rect.boxId)!;
             const accent = projectColors.get(box.group) ?? UNKNOWN_PROJECT_ACCENT;
             return rect.open
-              ? <OpenBox key={rect.boxId} rect={rect} box={box} accent={accent} closable={!onlyBox} onClose={closeBox} />
+              ? (
+                <OpenBox
+                  key={rect.boxId}
+                  rect={rect}
+                  box={box}
+                  accent={accent}
+                  closable={!onlyBox}
+                  onClose={(toggle) => toggleKeepingFocus(box.id, toggle, closeBox)}
+                />
+              )
               : (
                 <ClosedBox
                   key={rect.boxId}
@@ -295,7 +329,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
                   accent={accent}
                   role={boxRole(box)}
                   title={boxTitle(box, nodeById)}
-                  onOpen={openBox}
+                  onOpen={(toggle) => toggleKeepingFocus(box.id, toggle, openBox)}
                 />
               );
           })}
@@ -306,6 +340,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
               node={nodeById.get(rect.nodeId)!}
               role={nodeRole(rect.nodeId)}
               onSelect={selectChip}
+              requestIdsOf={requestIdsOf}
               onRunError={handleRunError}
             />
           ))}
@@ -321,7 +356,7 @@ function ClosedBox({ rect, box, accent, role, title, onOpen }: {
   accent: string;
   role: FocusRole;
   title: string;
-  onOpen: (boxId: string) => void;
+  onOpen: (toggle: HTMLElement) => void;
 }) {
   const names = box.nodeIds.map(tableNameOf);
   return (
@@ -332,7 +367,7 @@ function ClosedBox({ rect, box, accent, role, title, onOpen }: {
       aria-expanded={false}
       title={title}
       style={{ ...rectStyle(rect), borderLeftColor: accent }}
-      onClick={() => onOpen(box.id)}
+      onClick={(e) => onOpen(e.currentTarget)}
     >
       <span className="rows-box__count">{nodesWord(names.length)}</span>
       <span className="rows-box__preview">{names.slice(0, 2).join(', ')}</span>
@@ -346,7 +381,7 @@ function OpenBox({ rect, box, accent, closable, onClose }: {
   box: Box;
   accent: string;
   closable: boolean;
-  onClose: (boxId: string) => void;
+  onClose: (toggle: HTMLElement) => void;
 }) {
   const count = nodesWord(box.nodeIds.length);
   return (
@@ -356,7 +391,7 @@ function OpenBox({ rect, box, accent, closable, onClose }: {
       style={{ ...rectStyle(rect), borderLeftColor: accent }}
     >
       {closable ? (
-        <button type="button" className="rows-open__header" aria-expanded onClick={() => onClose(box.id)}>
+        <button type="button" className="rows-open__header" aria-expanded onClick={(e) => onClose(e.currentTarget)}>
           <span>{count}</span> <span className="rows-open__close">close ▴</span>
         </button>
       ) : (
@@ -366,11 +401,12 @@ function OpenBox({ rect, box, accent, closable, onClose }: {
   );
 }
 
-function NodeChip({ rect, node, role, onSelect, onRunError }: {
+function NodeChip({ rect, node, role, onSelect, requestIdsOf, onRunError }: {
   rect: RowsChip;
   node: GraphNode;
   role: FocusRole;
   onSelect: (nodeId: string) => void;
+  requestIdsOf: (nodeId: string) => RequestIdHolder;
   onRunError: RunErrorHandler;
 }) {
   const look = nodeLookOf(node);
@@ -402,7 +438,9 @@ function NodeChip({ rect, node, role, onSelect, onRunError }: {
           unknown-external chip's title says what the node is. */}
       <span className="rows-chip__name" title={look.label}>{look.label}</span>
       {look.tag && <span className={`graph-node-chip graph-node-chip--${look.tag}`}>{look.tag}</span>}
-      {look.runByHand && <DormantRunButton nodeId={node.node_id} onRunError={onRunError} />}
+      {look.runByHand && (
+        <DormantRunButton nodeId={node.node_id} requestIds={requestIdsOf(node.node_id)} onRunError={onRunError} />
+      )}
     </div>
   );
 }

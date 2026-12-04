@@ -1079,7 +1079,9 @@ Rules:
   was refused). The graph names no run by its id, and its poll can show the
   run an unanswered press made, as a later last run in the title, before the
   press's error appears, so a newer last run never makes the next press a new
-  one.
+  one. The graph holds each dormant node's request id itself
+  (`RequestIdHolder`), so it survives the `▶` being unmounted with a closed
+  box and drawn again.
 - A run that did not start says why in one `.info-strip--error`
   (`role="alert"`, since it appears away from the button pressed) between the
   search strip and the graph, naming the node (`Could not run
@@ -1460,7 +1462,9 @@ Rules:
 - **Rows.** One row per project, ordered by the project's earliest box (its
   lowest switch count), then by name. The label column (`.rows-labels`)
   shows the project's accent dot and name, and sticks to the left edge while
-  the rows scroll sideways. When the graph has unknown-external nodes, a first
+  the rows scroll sideways. It is as wide as its longest name, up to 200 px,
+  so it never covers a narrow graph; a longer name is cut with an ellipsis
+  and titled with its full text. When the graph has unknown-external nodes, a first
   row, `read from outside`, holds them as chips in the first column.
 - **Columns.** One column per switch count, left to right in the order the
   work runs, with no header. Every second column has a `#f8fafc` band, so a
@@ -1474,7 +1478,9 @@ Rules:
   order, a dormant node's followed by `(dormant)`, then `and <n> more`.
 - **Open box.** A click opens a box in its place: its column widens, its
   row grows, and every other box keeps its row and column. The header shows
-  `<n> nodes` and `close ▴`; a click on it closes the box. Its nodes are
+  `<n> nodes` and `close ▴`; a click on it closes the box. A toggle that had
+  focus hands it to the box's other toggle, so a keyboard user keeps their
+  place. Its nodes are
   chips in columns by their depth inside the box, and its light fill lets
   the arrows under it show. A graph whose nodes all fall into one box shows
   that box open with no close control.

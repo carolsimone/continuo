@@ -12,6 +12,9 @@ export const ROWS_SIZES = {
   // The label column: a colour dot and the row's name, estimated from the
   // label's font (12.5px semibold) since nothing is measured.
   labelMinWidth: 132,
+  // The widest the sticky label column gets, so it never covers a narrow
+  // graph; a longer name is cut with an ellipsis.
+  labelMaxWidth: 200,
   labelCharWidth: 7.4,
   labelChromeWidth: 50,
   padTop: 16,
@@ -113,7 +116,10 @@ export function layoutProjectRows(
 
   const labels = [...(unboxedIds.length > 0 ? [OUTSIDE_LABEL] : []), ...groups];
   const longestLabel = labels.reduce((n, l) => Math.max(n, l.length), 0);
-  const labelWidth = Math.max(size.labelMinWidth, Math.ceil(size.labelChromeWidth + longestLabel * size.labelCharWidth));
+  const labelWidth = Math.min(
+    size.labelMaxWidth,
+    Math.max(size.labelMinWidth, Math.ceil(size.labelChromeWidth + longestLabel * size.labelCharWidth)),
+  );
 
   const columnLefts: number[] = [];
   let x = labelWidth;

@@ -67,30 +67,33 @@ function showsNewerRun(before: Observation, now: Observation): boolean {
   return typeof now === 'string' && before !== undefined && now !== before;
 }
 
-// useActionRequestId holds the request id of one user action. The id is
-// minted when the component mounts and kept across re-renders, so a retry
-// (the same press repeated after a timeout, or a dialog submitted again)
-// sends the id the first try sent. A component calls renew once the server
-// has given its final answer, so the next press sends a new id.
-export function useActionRequestId(): ActionRequestId {
-  const [id, setId] = useState(newRequestId);
-  const sent = useRef<Sent | null>(null);
-  if (sent.current === null) sent.current = { id, sent: false, fingerprint: '', observed: undefined };
+const unsent = (): Sent => ({ id: newRequestId(), sent: false, fingerprint: '', observed: undefined });
 
-  const renew = useCallback((answeredId?: string) => {
-    if (answeredId !== undefined && answeredId !== sent.current?.id) return;
-    const next = newRequestId();
-    sent.current = { id: next, sent: false, fingerprint: '', observed: undefined };
-    setId(next);
-  }, []);
+// RequestIdHolder holds the request id of one user action, with the take and
+// renew rules of ActionRequestId, outside any component. A page keeps one for
+// a control that it may unmount and draw again, so the id of an unanswered
+// press outlives the control.
+export class RequestIdHolder {
+  private sent: Sent = unsent();
 
-  const take = useCallback((fingerprint = '', observed?: Observation) => {
+  get id(): string {
+    return this.sent.id;
+  }
+
+  // Mints the id of the next action, as ActionRequestId.renew does, and
+  // reports whether it did.
+  renew(answeredId?: string): boolean {
+    if (answeredId !== undefined && answeredId !== this.sent.id) return false;
+    this.sent = unsent();
+    return true;
+  }
+
+  take(fingerprint = '', observed?: Observation): string {
     const now = observed === '' ? null : observed;
-    const cur = sent.current as Sent;
-    if (cur.sent && (cur.fingerprint !== fingerprint || showsNewerRun(cur.observed, now))) {
-      renew();
+    if (this.sent.sent && (this.sent.fingerprint !== fingerprint || showsNewerRun(this.sent.observed, now))) {
+      this.renew();
     }
-    const next = sent.current as Sent;
+    const next = this.sent;
     if (!next.sent) {
       next.sent = true;
       next.fingerprint = fingerprint;
@@ -99,7 +102,31 @@ export function useActionRequestId(): ActionRequestId {
       next.observed = now;
     }
     return next.id;
-  }, [renew]);
+  }
+}
+
+// useActionRequestId holds the request id of one user action. The id is
+// minted when the component mounts and kept across re-renders, so a retry
+// (the same press repeated after a timeout, or a dialog submitted again)
+// sends the id the first try sent. A component calls renew once the server
+// has given its final answer, so the next press sends a new id.
+export function useActionRequestId(): ActionRequestId {
+  const holder = useRef<RequestIdHolder | null>(null);
+  if (holder.current === null) holder.current = new RequestIdHolder();
+  const [id, setId] = useState(holder.current.id);
+
+  const renew = useCallback((answeredId?: string) => {
+    const h = holder.current as RequestIdHolder;
+    if (h.renew(answeredId)) setId(h.id);
+  }, []);
+
+  const take = useCallback((fingerprint = '', observed?: Observation) => {
+    const h = holder.current as RequestIdHolder;
+    const before = h.id;
+    const taken = h.take(fingerprint, observed);
+    if (taken !== before) setId(taken);
+    return taken;
+  }, []);
 
   return { id, renew, take };
 }

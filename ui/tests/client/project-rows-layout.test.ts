@@ -218,10 +218,13 @@ describe('layoutProjectRows, bands and size', () => {
     expect(l.bands[0].y + l.bands[0].height).toBe(lastRow.top + lastRow.height);
   });
 
-  it('widens the label column for a long project name', () => {
-    const long = 'a-very-long-project-name-indeed';
-    const short = layout([graphNode('a.s.x'), graphNode('b.s.y')], [edge('a.s.x', 'b.s.y')]);
-    const wide = layout([graphNode(`${long}.s.x`), graphNode('b.s.y')], [edge(`${long}.s.x`, 'b.s.y')]);
-    expect(wide.labelWidth).toBeGreaterThan(short.labelWidth);
+  it('widens the label column for a longer project name, up to a cap', () => {
+    const labelWidthOf = (project: string) =>
+      layout([graphNode(`${project}.s.x`), graphNode('b.s.y')], [edge(`${project}.s.x`, 'b.s.y')]).labelWidth;
+    expect(labelWidthOf('a-longer-project')).toBeGreaterThan(labelWidthOf('a'));
+    // A name of 50 characters is cut in a column no wider than the cap, so the
+    // sticky column never covers a narrow graph.
+    expect(labelWidthOf('p'.repeat(50))).toBe(ROWS_SIZES.labelMaxWidth);
+    expect(labelWidthOf('p'.repeat(20))).toBeLessThanOrEqual(ROWS_SIZES.labelMaxWidth);
   });
 });

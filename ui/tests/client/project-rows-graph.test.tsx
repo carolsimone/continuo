@@ -192,6 +192,24 @@ describe('ProjectRowsGraph, opening and closing', () => {
     expect(closedBox(container, 'finance@1')).not.toBeNull();
   });
 
+  it('keeps keyboard focus on a box as it opens and closes', async () => {
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
+    const user = userEvent.setup();
+    closedBox(container, 'finance@1')!.focus();
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(openBox(container, 'finance@1')!.querySelector('.rows-open__header'));
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(closedBox(container, 'finance@1'));
+  });
+
+  it('leaves focus in the search box when a search opens a box', () => {
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
+    searchBox(container).focus();
+    fireEvent.change(searchBox(container), { target: { value: 'reven' } });
+    expect(openBox(container, 'finance@1')).not.toBeNull();
+    expect(document.activeElement).toBe(searchBox(container));
+  });
+
   it('opens several boxes at once', () => {
     const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
     fireEvent.click(closedBox(container, 'core@0')!);
@@ -573,6 +591,26 @@ describe('ProjectRowsGraph, dormant nodes', () => {
     await screen.findByText(/Could not run dormant_m/);
     poll({ nodes: [dormantNode(new Date().toISOString()), { ...READER }] });
     fireEvent.click(runButton(container));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1].body.request_id).toBe(posts[0].body.request_id);
+  });
+
+  it("keeps a dormant node's unanswered request id when its box closes and opens again", async () => {
+    const posts = installRun(['timeout', { status: 200, body: { run_id: 'r1', schedule_name: 'single-node-run-1' } }]);
+    // Two boxes: the dormant node's s@0 and t@1, so s@0 can close.
+    const { container } = setup({
+      nodes: [dormantNode(), READER, graphNode('t.a.x')],
+      edges: [...EDGES, edge(READER_ID, 't.a.x')],
+    });
+    fireEvent.click(closedBox(container, 's@0')!);
+    fireEvent.click(runButton(container));
+    await screen.findByText(/Could not run dormant_m/);
+
+    fireEvent.click(openBox(container, 's@0')!.querySelector('.rows-open__header')!);
+    expect(chip(container, DORMANT_ID)).toBeNull();
+    fireEvent.click(closedBox(container, 's@0')!);
+    fireEvent.click(runButton(container));
+
     await waitFor(() => expect(posts).toHaveLength(2));
     expect(posts[1].body.request_id).toBe(posts[0].body.request_id);
   });
