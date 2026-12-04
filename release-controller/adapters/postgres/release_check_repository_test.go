@@ -78,7 +78,7 @@ func openTestDB(t *testing.T) *sqlx.DB {
 func TestReleaseCheckRepository_SaveAndGet(t *testing.T) {
 	db := openTestDB(t)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
-	r := releasecheck.NewCandidate("rA", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rA", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(context.Background(), r))
 
 	got, err := repo.Get(context.Background(), "rA")
@@ -101,10 +101,10 @@ func TestReleaseCheckRepository_SaveRejectsCrossKindIDCollision(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	cand := releasecheck.NewCandidate("rClash", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	cand := releasecheck.NewCandidate("rClash", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, cand))
 
-	verify := releasecheck.NewFix("rClash", "svc", "t", "rOrig", 1, 1, "", release.ManifestKindDbt, time.Unix(200, 0).UTC())
+	verify := releasecheck.NewFix("rClash", "svc", release.Image{Tag: "t"}, "rOrig", 1, 1, "", release.ManifestKindDbt, time.Unix(200, 0).UTC())
 	require.ErrorIs(t, repo.Save(ctx, verify), repository.ErrCheckKindConflict)
 
 	got, err := repo.Get(ctx, "rClash")
@@ -120,17 +120,17 @@ func TestReleaseCheckRepository_CreateInsertsOnlyAFreeID(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	first := releasecheck.NewCandidate("rCreate", "svc", "img:1", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	first := releasecheck.NewCandidate("rCreate", "svc", release.Image{Tag: "img:1"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	inserted, err := repo.Create(ctx, first)
 	require.NoError(t, err)
 	require.True(t, inserted)
 
-	second := releasecheck.NewCandidate("rCreate", "svc", "img:2", true, false, "acme/fork", "cafebabe", release.ManifestKindPython, time.Unix(200, 0).UTC())
+	second := releasecheck.NewCandidate("rCreate", "svc", release.Image{Tag: "img:2"}, true, false, "acme/fork", "cafebabe", release.ManifestKindPython, time.Unix(200, 0).UTC())
 	inserted, err = repo.Create(ctx, second)
 	require.NoError(t, err)
 	require.False(t, inserted)
 
-	verify := releasecheck.NewFix("rCreate", "svc", "img:3", "rOrig", 1, 1, "", release.ManifestKindDbt, time.Unix(300, 0).UTC())
+	verify := releasecheck.NewFix("rCreate", "svc", release.Image{Tag: "img:3"}, "rOrig", 1, 1, "", release.ManifestKindDbt, time.Unix(300, 0).UTC())
 	inserted, err = repo.Create(ctx, verify)
 	require.NoError(t, err)
 	require.False(t, inserted)
@@ -154,8 +154,9 @@ func TestReleaseCheckRepository_ManifestKindRoundTrips(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rel-kind", "svc-py", "img:1", false, false, "acme/py", "cafebabe",
+	r := releasecheck.NewCandidate("rel-kind", "svc-py", release.Image{Tag: "img:1"}, false, false, "acme/py", "cafebabe",
 		release.ManifestKindPython, time.Unix(100, 0).UTC())
+
 	require.NoError(t, repo.Save(ctx, r))
 
 	got, err := repo.Get(ctx, "rel-kind")
@@ -172,8 +173,9 @@ func TestReleaseCheckRepository_SavesAnOntologyCheck(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rel-ontology", "company-ontology", "img:1", false, false, "acme/ontology", "cafebabe",
+	r := releasecheck.NewCandidate("rel-ontology", "company-ontology", release.Image{Tag: "img:1"}, false, false, "acme/ontology", "cafebabe",
 		release.ManifestKindOntology, time.Unix(100, 0).UTC())
+
 	require.NoError(t, repo.Save(ctx, r))
 
 	got, err := repo.Get(ctx, "rel-ontology")
@@ -205,7 +207,7 @@ func TestReleaseCheckRepository_ActiveCandidateProjectsWithKind(t *testing.T) {
 		require.NoError(t, repo.Save(ctx, r))
 	}
 	candidate := func(id, project string, kind release.ManifestKind) *releasecheck.Check {
-		return releasecheck.NewCandidate(id, project, "img:1", false, false, "acme/x", "cafebabe", kind, now)
+		return releasecheck.NewCandidate(id, project, release.Image{Tag: "img:1"}, false, false, "acme/x", "cafebabe", kind, now)
 	}
 	queued := func(id, project string, kind release.ManifestKind) { save(candidate(id, project, kind)) }
 	ended := func(id, project string, kind release.ManifestKind) {
@@ -225,7 +227,7 @@ func TestReleaseCheckRepository_ActiveCandidateProjectsWithKind(t *testing.T) {
 	ended("r4", "ontology-ended", release.ManifestKindOntology)
 	queued("r5", "svc-dbt", release.ManifestKindDbt)
 	queued("r6", "svc-py", release.ManifestKindPython)
-	save(releasecheck.NewFix("v1", "ontology-verified", "img:1", "r0", 1, 1, "", release.ManifestKindOntology, now))
+	save(releasecheck.NewFix("v1", "ontology-verified", release.Image{Tag: "img:1"}, "r0", 1, 1, "", release.ManifestKindOntology, now))
 
 	got, err := repo.ActiveCandidateProjectsWithKind(ctx, release.ManifestKindOntology)
 	require.NoError(t, err)
@@ -249,9 +251,9 @@ func TestReleaseCheckRepository_BootstrapRoundTrips(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	boot := releasecheck.NewCandidate("r-boot", "svc-a", "sha-a", true, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	boot := releasecheck.NewCandidate("r-boot", "svc-a", release.Image{Tag: "sha-a"}, true, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, boot))
-	plain := releasecheck.NewCandidate("r-plain", "svc-a", "sha-a", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	plain := releasecheck.NewCandidate("r-plain", "svc-a", release.Image{Tag: "sha-a"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, plain))
 
 	gotBoot, err := repo.Get(ctx, "r-boot")
@@ -268,8 +270,8 @@ func TestReleaseCheckRepository_BootstrapRoundTrips(t *testing.T) {
 func TestReleaseCheckRepository_NextQueuedAndActive(t *testing.T) {
 	db := openTestDB(t)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
-	older := releasecheck.NewCandidate("rOLD", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
-	newer := releasecheck.NewCandidate("rNEW", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(200, 0).UTC())
+	older := releasecheck.NewCandidate("rOLD", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	newer := releasecheck.NewCandidate("rNEW", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(200, 0).UTC())
 	require.NoError(t, repo.Save(context.Background(), older))
 	require.NoError(t, repo.Save(context.Background(), newer))
 
@@ -292,7 +294,7 @@ func TestReleaseCheckRepository_ChangedProjectRoundTrips(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rCS", "service-x", "img-1", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rCS", "service-x", release.Image{Tag: "img-1"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, r))
 
 	got, err := repo.Get(ctx, "rCS")
@@ -302,21 +304,25 @@ func TestReleaseCheckRepository_ChangedProjectRoundTrips(t *testing.T) {
 	assert.Equal(t, map[string]string{"service-x": "img-1"}, got.ImageTags())
 }
 
-func TestReleaseCheckRepository_SetAssembledImageTagsRoundTrips(t *testing.T) {
+func TestReleaseCheckRepository_SetAssembledImagesRoundTrips(t *testing.T) {
 	db := openTestDB(t)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rIT", "svc-a", "tag-a", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rIT", "svc-a", release.Image{Tag: "tag-a", Digest: "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, r))
-
-	// Simulate AdvanceQueue overwriting image_tags with the assembled set.
-	r.SetAssembledImageTags(map[string]string{"svc-a": "tag-a", "svc-b": "tag-b"})
-	require.NoError(t, repo.Save(ctx, r))
-
 	got, err := repo.Get(ctx, "rIT")
 	require.NoError(t, err)
+	assert.Equal(t, release.Image{Tag: "tag-a", Digest: "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"}, got.Image("svc-a"), "the received image keeps its digest")
+
+	// Simulate AdvanceQueue overwriting the images with the assembled set.
+	r.SetAssembledImages(map[string]release.Image{"svc-a": {Tag: "tag-a", Digest: "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"}, "svc-b": {Tag: "tag-b"}})
+	require.NoError(t, repo.Save(ctx, r))
+
+	got, err = repo.Get(ctx, "rIT")
+	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"svc-a": "tag-a", "svc-b": "tag-b"}, got.ImageTags())
+	assert.Equal(t, map[string]string{"svc-a": "sha256:c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3"}, got.ImageDigests())
 }
 
 func TestReleaseCheckRepository_ListPaginatesNewestFirst(t *testing.T) {
@@ -324,7 +330,7 @@ func TestReleaseCheckRepository_ListPaginatesNewestFirst(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 	for i, id := range []string{"r1", "r2", "r3"} {
-		r := releasecheck.NewCandidate(id, "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(int64(100+i), 0).UTC())
+		r := releasecheck.NewCandidate(id, "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(int64(100+i), 0).UTC())
 		require.NoError(t, repo.Save(ctx, r))
 	}
 	page1, next, err := repo.List(ctx, repository.ListFilter{Limit: 2})
@@ -346,8 +352,8 @@ func TestReleaseCheckRepository_ListTiebreaksByCheckIDOnEqualTimestamp(t *testin
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 	ts := time.Unix(200, 0).UTC()
-	ra := releasecheck.NewCandidate("ra", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, ts)
-	rb := releasecheck.NewCandidate("rb", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, ts)
+	ra := releasecheck.NewCandidate("ra", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, ts)
+	rb := releasecheck.NewCandidate("rb", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, ts)
 	require.NoError(t, repo.Save(ctx, ra))
 	require.NoError(t, repo.Save(ctx, rb))
 
@@ -368,9 +374,9 @@ func TestReleaseCheckRepository_ListFiltersByStatus(t *testing.T) {
 	db := openTestDB(t)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
-	a := releasecheck.NewCandidate("ra", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	a := releasecheck.NewCandidate("ra", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, a))
-	b := releasecheck.NewCandidate("rb", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(101, 0).UTC())
+	b := releasecheck.NewCandidate("rb", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(101, 0).UTC())
 	require.NoError(t, b.TransitionToParsing(time.Unix(102, 0).UTC()))
 	require.NoError(t, b.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(103, 0).UTC()))
 	require.NoError(t, b.Fail("validation_failed", "", []string{"x"}, time.Unix(104, 0).UTC()))
@@ -387,7 +393,7 @@ func TestReleaseCheckRepository_PerNodeResultsRoundTrip(t *testing.T) {
 	db := openTestDB(t)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
-	r := releasecheck.NewCandidate("rp", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rp", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, r.TransitionToParsing(time.Unix(101, 0).UTC()))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(102, 0).UTC()))
 	r.RecordValidationResults([]releasecheck.NodeValidationResult{{NodeID: "a", Status: "failed", DBTLogURI: "k/a.log", DurationMS: 9}})
@@ -413,8 +419,9 @@ func TestReleaseCheckRepository_RoundTripsFailDetail(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rel-detail", "finance", "tag", false, false, "owner/repo", "abc123",
+	r := releasecheck.NewCandidate("rel-detail", "finance", release.Image{Tag: "tag"}, false, false, "owner/repo", "abc123",
 		release.ManifestKindDbt, time.Unix(100, 0).UTC())
+
 	require.NoError(t, r.TransitionToParsing(time.Unix(101, 0).UTC()))
 	require.NoError(t, r.Fail("duplicate_table",
 		"analytics.orders is produced by finance (models/orders.sql) and marketing (models/orders.sql)",
@@ -439,8 +446,9 @@ func TestReleaseCheckRepository_RoundTripsRoundAndPayload(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rel-remediation", "finance", "tag", false, false, "owner/repo", "abc123",
+	r := releasecheck.NewCandidate("rel-remediation", "finance", release.Image{Tag: "tag"}, false, false, "owner/repo", "abc123",
 		release.ManifestKindDbt, time.Unix(300, 0).UTC())
+
 	require.NoError(t, r.TransitionToParsing(time.Unix(301, 0).UTC()))
 	require.NoError(t, r.Fail("duplicate_table", "",
 		[]string{"analytics.orders"}, time.Unix(302, 0).UTC()))
@@ -458,8 +466,9 @@ func TestReleaseCheckRepository_RoundTripsRoundAndPayload(t *testing.T) {
 	assert.Equal(t, 2, got.Round())
 	assert.JSONEq(t, `{"release_id":"rel-x"}`, string(got.RejectionPayload()))
 
-	noPayload := releasecheck.NewCandidate("rel-no-payload", "finance", "tag", false, false, "owner/repo", "abc123",
+	noPayload := releasecheck.NewCandidate("rel-no-payload", "finance", release.Image{Tag: "tag"}, false, false, "owner/repo", "abc123",
 		release.ManifestKindDbt, time.Unix(310, 0).UTC())
+
 	require.NoError(t, noPayload.TransitionToParsing(time.Unix(311, 0).UTC()))
 	require.NoError(t, noPayload.Fail("invalid_artifact", "",
 		nil, time.Unix(312, 0).UTC()))
@@ -483,8 +492,9 @@ func TestReleaseCheckRepository_List_IncludesFailDetail(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rel-list-detail", "finance", "tag", false, false, "owner/repo", "abc123",
+	r := releasecheck.NewCandidate("rel-list-detail", "finance", release.Image{Tag: "tag"}, false, false, "owner/repo", "abc123",
 		release.ManifestKindDbt, time.Unix(200, 0).UTC())
+
 	require.NoError(t, r.TransitionToParsing(time.Unix(201, 0).UTC()))
 	require.NoError(t, r.Fail("duplicate_table",
 		"analytics.orders is produced by finance (models/orders.sql) and marketing (models/orders.sql)",
@@ -512,14 +522,14 @@ func TestReleaseCheckRepository_DeleteFinishedBeforeKeepsLiveRelease(t *testing.
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 	mkRejected := func(id string, ts int64) {
-		r := releasecheck.NewCandidate(id, "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(ts, 0).UTC())
+		r := releasecheck.NewCandidate(id, "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(ts, 0).UTC())
 		require.NoError(t, r.TransitionToParsing(time.Unix(ts+1, 0).UTC()))
 		require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(ts+2, 0).UTC()))
 		require.NoError(t, r.Fail("validation_failed", "", nil, time.Unix(ts+3, 0).UTC()))
 		require.NoError(t, repo.Save(ctx, r))
 	}
 	mkPromoted := func(id string, ts int64) {
-		r := releasecheck.NewCandidate(id, "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(ts, 0).UTC())
+		r := releasecheck.NewCandidate(id, "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(ts, 0).UTC())
 		require.NoError(t, r.TransitionToParsing(time.Unix(ts+1, 0).UTC()))
 		require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(ts+2, 0).UTC()))
 		require.NoError(t, r.Promote(time.Unix(ts+3, 0).UTC()))
@@ -528,7 +538,7 @@ func TestReleaseCheckRepository_DeleteFinishedBeforeKeepsLiveRelease(t *testing.
 	mkRejected("old-rejected", 100)
 	mkPromoted("old-promoted", 100)
 	mkRejected("old-keep", 100)
-	r := releasecheck.NewCandidate("received-young", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("received-young", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, r))
 
 	cutoff := time.Unix(1000, 0).UTC()
@@ -553,7 +563,7 @@ func TestReleaseCheckRepository_DeleteFinishedBeforeKeepsProductionPointerRefs(t
 	ctx := context.Background()
 
 	mkPromoted := func(id string, ts int64) {
-		r := releasecheck.NewCandidate(id, "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(ts, 0).UTC())
+		r := releasecheck.NewCandidate(id, "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(ts, 0).UTC())
 		require.NoError(t, r.TransitionToParsing(time.Unix(ts+1, 0).UTC()))
 		require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(ts+2, 0).UTC()))
 		require.NoError(t, r.Promote(time.Unix(ts+3, 0).UTC()))
@@ -564,7 +574,7 @@ func TestReleaseCheckRepository_DeleteFinishedBeforeKeepsProductionPointerRefs(t
 	mkPromoted("rel-pointed", 100)
 	mkPromoted("rel-unpointed", 100)
 	// svc-a still points at rel-pointed (its last promoted check).
-	require.NoError(t, pointerRepo.Upsert(ctx, release.NewProductionPointer("svc-a", "rel-pointed", "s3://a", "t1", release.ManifestKindDbt, time.Unix(100, 0).UTC())))
+	require.NoError(t, pointerRepo.Upsert(ctx, release.NewProductionPointer("svc-a", "rel-pointed", "s3://a", release.Image{Tag: "t1"}, release.ManifestKindDbt, time.Unix(100, 0).UTC())))
 
 	// Collect keep IDs from the production pointers (mirroring what the prune handler does).
 	pointers, err := pointerRepo.List(ctx)
@@ -593,7 +603,7 @@ func TestReleaseCheckRepository_DeleteFinishedBeforeEmptyKeepSlice(t *testing.T)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("old-prom", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("old-prom", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, r.TransitionToParsing(time.Unix(101, 0).UTC()))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(102, 0).UTC()))
 	require.NoError(t, r.Promote(time.Unix(103, 0).UTC()))
@@ -614,7 +624,7 @@ func TestReleaseCheckRepository_Load_ReturnsRow(t *testing.T) {
 	db := openTestDB(t)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
-	r := releasecheck.NewCandidate("rLoad", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rLoad", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, r))
 
 	tx, err := db.BeginTxx(ctx, nil)
@@ -653,7 +663,7 @@ func TestReleaseCheckRepository_Load_BlocksConcurrentLoad(t *testing.T) {
 	db := openTestDB(t)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
-	r := releasecheck.NewCandidate("rLock", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rLock", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, r))
 
 	tx1, err := db.BeginTxx(ctx, nil)
@@ -701,7 +711,7 @@ func TestReleaseCheckRepository_RoundTripsProvenance(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rPROV", "svc-a", "img-1", false, false, "acme/demo", "deadbeefcafe1234", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rPROV", "svc-a", release.Image{Tag: "img-1"}, false, false, "acme/demo", "deadbeefcafe1234", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	r.SetCodeBundleURI("s3://b/code-bundles/rPROV/bundle.json")
 	require.NoError(t, repo.Save(ctx, r))
 
@@ -715,7 +725,7 @@ func TestReleaseCheckRepository_RoundTripsProvenance(t *testing.T) {
 
 // TestReleaseCheckRepository_CodeBundleURIUpdatesAfterCreation verifies that
 // code_bundle_uri set via SetCodeBundleURI after the initial Save (the
-// SetAssembledImageTags-style mutable path — the URI is unknown at receive
+// SetAssembledImages-style mutable path — the URI is unknown at receive
 // time and only known once the parse result arrives) is persisted on a
 // second Save, unlike the truly immutable repo/commit_sha provenance fields.
 func TestReleaseCheckRepository_CodeBundleURIUpdatesAfterCreation(t *testing.T) {
@@ -723,7 +733,7 @@ func TestReleaseCheckRepository_CodeBundleURIUpdatesAfterCreation(t *testing.T) 
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rCBU", "svc-a", "img-1", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rCBU", "svc-a", release.Image{Tag: "img-1"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, r))
 
 	got, err := repo.Get(ctx, "rCBU")
@@ -747,7 +757,7 @@ func TestReleaseCheckRepository_DeleteFinishedBefore_DeletesCandidateSQLPrefixes
 	ctx := context.Background()
 
 	mkTerminal := func(id string, ts int64) {
-		r := releasecheck.NewCandidate(id, "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(ts, 0).UTC())
+		r := releasecheck.NewCandidate(id, "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(ts, 0).UTC())
 		require.NoError(t, r.TransitionToParsing(time.Unix(ts+1, 0).UTC()))
 		require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(ts+2, 0).UTC()))
 		require.NoError(t, r.Fail("validation_failed", "", nil, time.Unix(ts+3, 0).UTC()))
@@ -798,7 +808,7 @@ func TestReleaseCheckRepository_DeleteFinishedBefore_DeletesCandidateSQLPrefixes
 	})
 
 	t.Run("a promoted check keeps its topology artifact", func(t *testing.T) {
-		r := releasecheck.NewCandidate("prune-promoted", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(105, 0).UTC())
+		r := releasecheck.NewCandidate("prune-promoted", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(105, 0).UTC())
 		require.NoError(t, r.TransitionToParsing(time.Unix(106, 0).UTC()))
 		require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(107, 0).UTC()))
 		require.NoError(t, r.Promote(time.Unix(108, 0).UTC()))
@@ -818,8 +828,9 @@ func TestReleaseCheckRepository_StoresTheContractBundleAndTheLibraryVersion(t *t
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rCB", "svc-py", "img:1", false, false, "acme/py", "cafebabe",
+	r := releasecheck.NewCandidate("rCB", "svc-py", release.Image{Tag: "img:1"}, false, false, "acme/py", "cafebabe",
 		release.ManifestKindPython, time.Unix(100, 0).UTC())
+
 	require.NoError(t, repo.Save(ctx, r))
 
 	got, err := repo.Get(ctx, "rCB")
@@ -855,8 +866,9 @@ func TestReleaseCheckRepository_SavesAndLoadsTheParseTimings(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rPT", "svc", "img:1", false, false, "acme/demo", "cafebabe",
+	r := releasecheck.NewCandidate("rPT", "svc", release.Image{Tag: "img:1"}, false, false, "acme/demo", "cafebabe",
 		release.ManifestKindDbt, time.Unix(100, 0).UTC())
+
 	require.NoError(t, repo.Save(ctx, r))
 
 	got, err := repo.Get(ctx, "rPT")
@@ -928,8 +940,9 @@ func TestReleaseCheckRepository_TheParseTimingsKeepTheirPresenceThroughStorage(t
 		i++
 		id := fmt.Sprintf("rPR%d", i)
 		t.Run(name, func(t *testing.T) {
-			r := releasecheck.NewCandidate(id, "svc", "img:1", false, false, "acme/demo", "cafebabe",
+			r := releasecheck.NewCandidate(id, "svc", release.Image{Tag: "img:1"}, false, false, "acme/demo", "cafebabe",
 				release.ManifestKindDbt, time.Unix(100, 0).UTC())
+
 			r.SetParseTimings(tc.timings)
 			created, err := repo.Create(ctx, r)
 			require.NoError(t, err)
@@ -967,8 +980,9 @@ func TestReleaseCheckRepository_ARowWithOnlyOneDurationLoadsWithNeither(t *testi
 	for i, column := range []string{"parse_ms", "contracts_ms"} {
 		id := fmt.Sprintf("rPO%d", i)
 		t.Run(column+" NULL", func(t *testing.T) {
-			r := releasecheck.NewCandidate(id, "svc", "img:1", false, false, "acme/demo", "cafebabe",
+			r := releasecheck.NewCandidate(id, "svc", release.Image{Tag: "img:1"}, false, false, "acme/demo", "cafebabe",
 				release.ManifestKindDbt, time.Unix(100, 0).UTC())
+
 			r.SetParseTimings(release.NewParseTimings(310, 45, map[model.ContractFamily]int{"dbt": 2}))
 			created, err := repo.Create(ctx, r)
 			require.NoError(t, err)
@@ -993,19 +1007,19 @@ func TestReleaseCheckRepository_TheMigrationAcceptsPython(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(100, 0).UTC()
 
-	require.NoError(t, repo.Save(ctx, releasecheck.NewCandidate("rPy", "svc-py", "img:1", false, false, "acme/py", "cafebabe",
+	require.NoError(t, repo.Save(ctx, releasecheck.NewCandidate("rPy", "svc-py", release.Image{Tag: "img:1"}, false, false, "acme/py", "cafebabe",
 		release.ManifestKindPython, now)))
-	require.NoError(t, pointerRepo.Upsert(ctx, release.NewProductionPointer("svc-py", "rPy", "s3://b/svc-py/rPy/odcs-bundle.json", "img:1",
+	require.NoError(t, pointerRepo.Upsert(ctx, release.NewProductionPointer("svc-py", "rPy", "s3://b/svc-py/rPy/odcs-bundle.json", release.Image{Tag: "img:1"},
 		release.ManifestKindPython, now)))
 	pointer, err := pointerRepo.Get(ctx, "svc-py")
 	require.NoError(t, err)
 	require.NotNil(t, pointer)
 	assert.Equal(t, release.ManifestKindPython, pointer.ManifestKind())
 
-	err = repo.Save(ctx, releasecheck.NewCandidate("rOther", "svc-x", "img:1", false, false, "acme/x", "cafebabe",
+	err = repo.Save(ctx, releasecheck.NewCandidate("rOther", "svc-x", release.Image{Tag: "img:1"}, false, false, "acme/x", "cafebabe",
 		release.ManifestKind("other"), now))
 	require.Error(t, err, "release_checks refuses a kind outside dbt, python and ontology")
-	err = pointerRepo.Upsert(ctx, release.NewProductionPointer("svc-x", "rOther", "s3://b/svc-x/x", "img:1", release.ManifestKind("other"), now))
+	err = pointerRepo.Upsert(ctx, release.NewProductionPointer("svc-x", "rOther", "s3://b/svc-x/x", release.Image{Tag: "img:1"}, release.ManifestKind("other"), now))
 	require.Error(t, err, "production_pointers refuses a kind outside dbt, python and ontology")
 
 	for _, table := range []string{"release_checks", "production_pointers"} {
@@ -1025,10 +1039,10 @@ func TestDeleteFinishedBefore_DeletesTheContractBundleOfANeverPromotedCheck(t *t
 	ctx := context.Background()
 	cutoff := time.Unix(1000, 0).UTC()
 
-	rejected := releasecheck.NewCandidate("cb-rejected", "svc-py", "t", false, false, "acme/py", "deadbeef", release.ManifestKindPython, time.Unix(100, 0).UTC())
+	rejected := releasecheck.NewCandidate("cb-rejected", "svc-py", release.Image{Tag: "t"}, false, false, "acme/py", "deadbeef", release.ManifestKindPython, time.Unix(100, 0).UTC())
 	require.NoError(t, rejected.TransitionToParsing(time.Unix(101, 0).UTC()))
 	require.NoError(t, rejected.Fail("invalid_contract", "", nil, time.Unix(102, 0).UTC()))
-	promoted := releasecheck.NewCandidate("cb-promoted", "svc-py", "t", false, false, "acme/py", "deadbeef", release.ManifestKindPython, time.Unix(100, 0).UTC())
+	promoted := releasecheck.NewCandidate("cb-promoted", "svc-py", release.Image{Tag: "t"}, false, false, "acme/py", "deadbeef", release.ManifestKindPython, time.Unix(100, 0).UTC())
 	require.NoError(t, promoted.TransitionToParsing(time.Unix(101, 0).UTC()))
 	require.NoError(t, promoted.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(102, 0).UTC()))
 	require.NoError(t, promoted.Promote(time.Unix(103, 0).UTC()))
@@ -1055,10 +1069,11 @@ func TestReleaseCheckRepository_FixKindRoundTrips(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	fix := releasecheck.NewFix("r-verify", "svc-a", "img-1", "rel-orig", 2, 3,
+	fix := releasecheck.NewFix("r-verify", "svc-a", release.Image{Tag: "img-1"}, "rel-orig", 2, 3,
 		"s3://bucket/svc-a/r-verify/source-overlay.tar.gz", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+
 	require.NoError(t, repo.Save(ctx, fix))
-	candidate := releasecheck.NewCandidate("r-plain-candidate", "svc-a", "img-1", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	candidate := releasecheck.NewCandidate("r-plain-candidate", "svc-a", release.Image{Tag: "img-1"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, candidate))
 
 	gotFix, err := repo.Get(ctx, "r-verify")
@@ -1086,7 +1101,7 @@ func TestReleaseCheckRepository_DeleteFinishedBeforePrunesPassedFix(t *testing.T
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewFix("r-verify-passed", "svc", "t", "rel-orig", 1, 1, "", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewFix("r-verify-passed", "svc", release.Image{Tag: "t"}, "rel-orig", 1, 1, "", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, r.TransitionToParsing(time.Unix(101, 0).UTC()))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, nil, time.Unix(102, 0).UTC()))
 	require.NoError(t, r.Pass(time.Unix(103, 0).UTC()))
@@ -1106,9 +1121,9 @@ func TestReleaseCheckRepository_QueueInterleavesBothKindsByCreatedAt(t *testing.
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 	t0 := time.Now().UTC().Truncate(time.Millisecond)
-	require.NoError(t, repo.Save(ctx, releasecheck.NewCandidate("rel-a", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, t0)))
-	require.NoError(t, repo.Save(ctx, releasecheck.NewFix("verify-rel-a-core-r1-t1", "core", "img", "rel-a", 1, 1, "", release.ManifestKindDbt, t0.Add(time.Second))))
-	require.NoError(t, repo.Save(ctx, releasecheck.NewCandidate("rel-b", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, t0.Add(2*time.Second))))
+	require.NoError(t, repo.Save(ctx, releasecheck.NewCandidate("rel-a", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, t0)))
+	require.NoError(t, repo.Save(ctx, releasecheck.NewFix("verify-rel-a-core-r1-t1", "core", release.Image{Tag: "img"}, "rel-a", 1, 1, "", release.ManifestKindDbt, t0.Add(time.Second))))
+	require.NoError(t, repo.Save(ctx, releasecheck.NewCandidate("rel-b", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, t0.Add(2*time.Second))))
 
 	next, err := repo.NextQueued(ctx)
 	require.NoError(t, err)
@@ -1129,9 +1144,9 @@ func TestReleaseCheckRepository_ListFiltersByKindAndVerifiedRelease(t *testing.T
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 	t0 := time.Now().UTC().Truncate(time.Millisecond)
-	require.NoError(t, repo.Save(ctx, releasecheck.NewCandidate("rel-a", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, t0)))
-	require.NoError(t, repo.Save(ctx, releasecheck.NewFix("verify-rel-a-core-r1-t1", "core", "img", "rel-a", 1, 1, "", release.ManifestKindDbt, t0.Add(time.Second))))
-	require.NoError(t, repo.Save(ctx, releasecheck.NewFix("verify-rel-z-core-r1-t1", "core", "img", "rel-z", 1, 1, "", release.ManifestKindDbt, t0.Add(2*time.Second))))
+	require.NoError(t, repo.Save(ctx, releasecheck.NewCandidate("rel-a", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, t0)))
+	require.NoError(t, repo.Save(ctx, releasecheck.NewFix("verify-rel-a-core-r1-t1", "core", release.Image{Tag: "img"}, "rel-a", 1, 1, "", release.ManifestKindDbt, t0.Add(time.Second))))
+	require.NoError(t, repo.Save(ctx, releasecheck.NewFix("verify-rel-z-core-r1-t1", "core", release.Image{Tag: "img"}, "rel-z", 1, 1, "", release.ManifestKindDbt, t0.Add(2*time.Second))))
 
 	cand := releasecheck.KindCandidate
 	items, _, err := repo.List(ctx, repository.ListFilter{Kind: &cand})
@@ -1153,8 +1168,8 @@ func TestReleaseCheckRepository_NextQueuedOfKind(t *testing.T) {
 	db := openTestDB(t)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
-	cand := releasecheck.NewCandidate("rCAND", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
-	verify := releasecheck.NewFix("rVERIFY", "svc", "t", "rCAND", 1, 1, "", release.ManifestKindPython, time.Unix(200, 0).UTC())
+	cand := releasecheck.NewCandidate("rCAND", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	verify := releasecheck.NewFix("rVERIFY", "svc", release.Image{Tag: "t"}, "rCAND", 1, 1, "", release.ManifestKindPython, time.Unix(200, 0).UTC())
 	require.NoError(t, repo.Save(ctx, cand))
 	require.NoError(t, repo.Save(ctx, verify))
 
@@ -1184,7 +1199,7 @@ func TestReleaseCheckRepository_RoundTripsCandidateTopologyRef(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rRef", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rRef", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, r))
 	var uriIsNull bool
 	require.NoError(t, db.Get(&uriIsNull, `SELECT candidate_topology_uri IS NULL FROM release_checks WHERE check_id = 'rRef'`))
@@ -1208,7 +1223,7 @@ func TestReleaseCheckRepository_RebaselineRoundTrips(t *testing.T) {
 	db := openTestDB(t)
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
-	inserted, err := repo.Create(ctx, releasecheck.NewCandidate("r-rebase", "svc-a", "sha-a", true, true, "acme/demo", "deadbeef",
+	inserted, err := repo.Create(ctx, releasecheck.NewCandidate("r-rebase", "svc-a", release.Image{Tag: "sha-a"}, true, true, "acme/demo", "deadbeef",
 		release.ManifestKindDbt, time.Unix(100, 0).UTC()))
 	require.NoError(t, err)
 	require.True(t, inserted)
@@ -1238,7 +1253,7 @@ func TestReleaseCheckRepository_StoresAndReadsTheNotices(t *testing.T) {
 	repo := postgres.NewReleaseCheckRepository(db, nil)
 	ctx := context.Background()
 
-	r := releasecheck.NewCandidate("rNOTICES", "finance", "img-1", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	r := releasecheck.NewCandidate("rNOTICES", "finance", release.Image{Tag: "img-1"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC())
 	require.NoError(t, repo.Save(ctx, r))
 	got, err := repo.Get(ctx, "rNOTICES")
 	require.NoError(t, err)

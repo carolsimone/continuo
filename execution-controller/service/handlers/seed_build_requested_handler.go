@@ -49,6 +49,7 @@ func (h *SeedBuildRequestedHandler) Handle(
 			TableName:       s.TableName,
 			NodeType:        string(s.NodeType),
 			ImageTag:        s.ImageTag,
+			ImageDigest:     s.ImageDigest,
 			JobName:         BuildValidationJobName(evt.ReleaseID, s.NodeID),
 			CandidateSchema: evt.CandidateSchema,
 			// A fix's release check carries the overlay of proposed

@@ -156,6 +156,33 @@ def test_absent_or_null_image_tags_parse_as_none(payload):
     assert parse_release_requested(_fields(payload), _DEFAULT_BUCKET).image_tags is None
 
 
+def test_image_digests_are_parsed_when_present():
+    """A project whose release named its image's digest carries it beside its
+    tag; the handler joins it onto the project's nodes."""
+    digest = "sha256:" + "ab12" * 16
+    got = parse_release_requested(
+        _fields({
+            "release_id": "rel-1",
+            "manifest_keys": [],
+            "image_tags": {"service-1": "abc", "service-2": "def"},
+            "image_digests": {"service-1": digest},
+        }),
+        _DEFAULT_BUCKET,
+    )
+
+    assert got.image_digests == {"service-1": digest}
+
+
+@pytest.mark.parametrize("payload", [
+    {"release_id": "r", "manifest_keys": [], "image_tags": {}},
+    {"release_id": "r", "manifest_keys": [], "image_tags": {}, "image_digests": None},
+], ids=["absent", "null"])
+def test_absent_or_null_image_digests_parse_as_no_digest(payload):
+    """A release-controller that names no digest leaves every image named by
+    its tag, as before digests existed."""
+    assert parse_release_requested(_fields(payload), _DEFAULT_BUCKET).image_digests == {}
+
+
 def test_an_empty_image_tags_object_is_kept_as_an_empty_mapping():
     got = parse_release_requested(
         _fields({"release_id": "r", "manifest_keys": [], "image_tags": {}}), _DEFAULT_BUCKET,
@@ -211,6 +238,12 @@ _MALFORMED_PAYLOADS = {
     }).encode()},
     "image_tags with a non-string tag": {b"payload": json.dumps({
         "release_id": "x", "manifest_keys": [], "image_tags": {"s1": 7},
+    }).encode()},
+    "image_digests that is a list": {b"payload": json.dumps({
+        "release_id": "x", "manifest_keys": [], "image_tags": {}, "image_digests": ["sha256:00"],
+    }).encode()},
+    "image_digests with a non-string digest": {b"payload": json.dumps({
+        "release_id": "x", "manifest_keys": [], "image_tags": {}, "image_digests": {"s1": 7},
     }).encode()},
     "entries spanning buckets": {b"payload": json.dumps({
         "release_id": "x",
@@ -280,6 +313,7 @@ def test_the_payload_release_controller_writes_parses_into_a_release_requested()
         ],
         bucket="continuo",
         image_tags={"service-1": "0.16.0", "service-py": "0.16.0"},
+        image_digests={"service-1": "sha256:" + "3c9a" * 16},
     )
 
 
@@ -289,5 +323,5 @@ def test_the_empty_payload_release_controller_writes_parses_into_the_default_buc
     got = parse_release_requested(_fields(payload), _DEFAULT_BUCKET)
 
     assert got == ReleaseRequested(
-        release_id=payload["release_id"], requests=[], bucket=_DEFAULT_BUCKET, image_tags={},
+        release_id=payload["release_id"], requests=[], bucket=_DEFAULT_BUCKET, image_tags={}, image_digests={},
     )

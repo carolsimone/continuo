@@ -31,6 +31,7 @@ type seedBuildNodeDTO struct {
 	SchemaName  string `json:"schema_name"`
 	TableName   string `json:"table_name"`
 	ImageTag    string `json:"image_tag"`
+	ImageDigest string `json:"image_digest"`
 	// DependentsCheck is present only on a seed whose release noticed a reload.
 	DependentsCheck *pkgevents.DependentsCheck `json:"dependents_check,omitempty"`
 }
@@ -83,6 +84,11 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 		case s.ImageTag == "":
 			return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s) missing image_tag", i, s.UniqueID)
 		}
+		if s.ImageDigest != "" {
+			if err := pkg_model.ValidateImageDigest(s.ImageDigest); err != nil {
+				return events.SeedBuildRequested{}, fmt.Errorf("seed[%d] (%s): %w", i, s.UniqueID, err)
+			}
+		}
 		nodeType, err := pkg_model.ParseNodeType(s.NodeType)
 		if err != nil {
 			return events.SeedBuildRequested{},
@@ -100,6 +106,7 @@ func ParseSeedBuildRequested(msg goredis.XMessage) (events.SeedBuildRequested, e
 			TableName:       s.TableName,
 			NodeType:        nodeType,
 			ImageTag:        s.ImageTag,
+			ImageDigest:     s.ImageDigest,
 			DependentsCheck: s.DependentsCheck.ToDomain(),
 		})
 		seedIDSet[s.UniqueID] = struct{}{}

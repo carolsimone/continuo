@@ -81,6 +81,25 @@ func TestParseSeedBuildRequested_HappyPath(t *testing.T) {
 	assert.Equal(t, pkg_model.NodeTypeDbtSeed, evt.Seeds[1].NodeType)
 }
 
+// Each seed carries its image's digest when its release named one.
+func TestParseSeedBuildRequested_ReadsEachSeedsImageDigest(t *testing.T) {
+	p := seedBuildPayload()
+	p["seeds"].([]map[string]any)[0]["image_digest"] = "sha256:6553655365536553655365536553655365536553655365536553655365536553"
+	evt, err := ParseSeedBuildRequested(seedBuildMsg(t, p, ""))
+	require.NoError(t, err)
+	assert.Equal(t, "sha256:6553655365536553655365536553655365536553655365536553655365536553", evt.Seeds[0].ImageDigest)
+	assert.Empty(t, evt.Seeds[1].ImageDigest)
+}
+
+// A seed whose digest is not one can never run: the request is refused.
+func TestParseSeedBuildRequested_AMalformedImageDigestIsError(t *testing.T) {
+	p := seedBuildPayload()
+	p["seeds"].([]map[string]any)[1]["image_digest"] = "sha256:abc"
+	_, err := ParseSeedBuildRequested(seedBuildMsg(t, p, ""))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sha256:abc")
+}
+
 func TestParseSeedBuildRequested_OutboxEntryIDAbsentIsNilUUID(t *testing.T) {
 	msg := seedBuildMsg(t, seedBuildPayload(), "")
 	evt, err := ParseSeedBuildRequested(msg)

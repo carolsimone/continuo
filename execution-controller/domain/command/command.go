@@ -28,6 +28,10 @@ type DeployTask struct {
 	JobName      string
 	NodeType     string
 	ImageTag     string
+	// ImageDigest is the digest (sha256:<64 hex>) of the image ImageTag names,
+	// when the run's release named one: the Job runs the image by digest.
+	// Empty otherwise.
+	ImageDigest string
 	// SecretRef names the continuo-api-* Secret a python-api node's pod
 	// receives as env vars; empty for every other node.
 	SecretRef string
@@ -83,14 +87,17 @@ type ValidationDeployTask struct {
 	// TenantID is the tenant of the leg request the deployment came from; the
 	// leg's result is published under it. It is stored in the deployments
 	// row's tenant_id column, not in job_params.
-	TenantID             string
-	ReleaseID            string
-	NodeID               string
-	ProjectName          string
-	SchemaName           string
-	TableName            string
-	NodeType             string
-	ImageTag             string
+	TenantID    string
+	ReleaseID   string
+	NodeID      string
+	ProjectName string
+	SchemaName  string
+	TableName   string
+	NodeType    string
+	ImageTag    string
+	// ImageDigest is the digest of the team image, when the release named one:
+	// a compile or seed-build Job runs the team image by it. Empty otherwise.
+	ImageDigest          string
 	JobName              string
 	CandidateSchema      string
 	CandidateArtifactURI string
@@ -131,6 +138,7 @@ func (c DeployTask) ToJobSpec() deploy.JobSpec {
 		TableName:       c.TableName,
 		NodeType:        c.NodeType,
 		ImageTag:        c.ImageTag,
+		ImageDigest:     c.ImageDigest,
 		SecretRef:       c.SecretRef,
 		Operation:       c.Operation,
 		Attempt:         c.Attempt,
@@ -158,6 +166,7 @@ func (c ValidationDeployTask) ToValidationJobSpec() deploy.ValidationJobSpec {
 		TableName:            c.TableName,
 		NodeType:             c.NodeType,
 		ImageTag:             c.ImageTag,
+		ImageDigest:          c.ImageDigest,
 		CandidateSchema:      c.CandidateSchema,
 		CandidateArtifactURI: c.CandidateArtifactURI,
 		ValidationOp:         c.ValidationOp,

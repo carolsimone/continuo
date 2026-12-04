@@ -20,7 +20,7 @@ import (
 // or when a release is already in flight.
 //
 // The assembled manifest set (for all projects) is computed once here, before
-// the branch below, so both paths record the same SetAssembledImageTags map
+// the branch below, so both paths record the same SetAssembledImages map
 // and read the other projects' production pointers exactly once. Those
 // pointers can change as earlier-queued releases are promoted, so we must
 // read them at activation time to guarantee we see the live state.
@@ -142,9 +142,9 @@ func AdvanceQueue(ctx context.Context, d *Deps) error {
 	}
 
 	now := d.Clock.Now()
-	imageTag := next.ImageTags()[next.ChangedProject()]
+	image := next.Image(next.ChangedProject())
 	set := assembleFor(ctx, u, d.Logger, next, pointers, d.Bucket)
-	next.SetAssembledImageTags(set.ImageTags)
+	next.SetAssembledImages(set.Images)
 
 	if !next.ManifestKind().HasCompileLeg() {
 		// A release of any kind but dbt has no compile leg: CI uploaded its
@@ -158,7 +158,7 @@ func AdvanceQueue(ctx context.Context, d *Deps) error {
 		if err := u.ReleaseCheckRepo().Save(ctx, next); err != nil {
 			return fmt.Errorf("save release: %w", err)
 		}
-		if err := emitReleaseRequested(ctx, u, next.ID(), set.ManifestKeys, next.ImageTags()); err != nil {
+		if err := emitReleaseRequested(ctx, u, next, set.ManifestKeys); err != nil {
 			return err
 		}
 		if err := u.Commit(); err != nil {
@@ -179,6 +179,7 @@ func AdvanceQueue(ctx context.Context, d *Deps) error {
 		ReleaseID        string `json:"release_id"`
 		Project          string `json:"project"`
 		ImageTag         string `json:"image_tag"`
+		ImageDigest      string `json:"image_digest,omitempty"`
 		Bucket           string `json:"bucket"`
 		CandidateSchema  string `json:"candidate_schema"`
 		SourceOverlayURI string `json:"source_overlay_uri,omitempty"`
@@ -186,7 +187,8 @@ func AdvanceQueue(ctx context.Context, d *Deps) error {
 	payload, err := json.Marshal(compileRequestedPayload{
 		ReleaseID:        next.ID(),
 		Project:          next.ChangedProject(),
-		ImageTag:         imageTag,
+		ImageTag:         image.Tag,
+		ImageDigest:      image.Digest,
 		Bucket:           d.Bucket,
 		CandidateSchema:  CandidateSchemaFor(next.ID()),
 		SourceOverlayURI: next.SourceOverlayURI(),

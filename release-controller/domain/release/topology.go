@@ -27,9 +27,12 @@ type Node struct {
 	ContentHash        string
 	TestCount          int
 	ImageTag           string
-	UpstreamUniqueIDs  []string
-	Schedule           string
-	OriginalFilePath   string
+	// ImageDigest is the digest (sha256:<64 hex>) of the image ImageTag names,
+	// when the node's release named one; empty otherwise.
+	ImageDigest       string
+	UpstreamUniqueIDs []string
+	Schedule          string
+	OriginalFilePath  string
 	// SecretRef is the continuo-api-* Secret a python-api node's pod receives
 	// as env vars; empty for every other node.
 	SecretRef string

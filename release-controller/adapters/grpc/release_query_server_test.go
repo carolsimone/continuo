@@ -62,7 +62,7 @@ func designNotice() release.Notice {
 }
 
 func candidateWithNotices(id string, notices ...release.Notice) *releasecheck.Check {
-	r := releasecheck.NewCandidate(id, "finance", "tag", false, false, "o/r", "sha", release.ManifestKindDbt, time.Unix(1, 0).UTC())
+	r := releasecheck.NewCandidate(id, "finance", release.Image{Tag: "tag"}, false, false, "o/r", "sha", release.ManifestKindDbt, time.Unix(1, 0).UTC())
 	r.SetNotices(notices)
 	return r
 }
@@ -124,7 +124,7 @@ func TestGetReleaseNotices_ACandidateWithoutNoticesAnswersNone(t *testing.T) {
 }
 
 func TestGetReleaseNotices_Refusals(t *testing.T) {
-	fix := releasecheck.NewFix("verify-1", "finance", "tag", "rel-orig", 1, 1, "", release.ManifestKindDbt, time.Unix(1, 0).UTC())
+	fix := releasecheck.NewFix("verify-1", "finance", release.Image{Tag: "tag"}, "rel-orig", 1, 1, "", release.ManifestKindDbt, time.Unix(1, 0).UTC())
 	fix.SetNotices([]release.Notice{designNotice()})
 	c := startServer(t, fakeReleaseCheckRepo{checks: map[string]*releasecheck.Check{"verify-1": fix}, errID: "rel-broken"})
 	ctx := context.Background()

@@ -28,7 +28,7 @@ const SECOND_ONTOLOGY_CONFLICT = new RegExp(
   `^project ${GO_QUOTED} is the install's ontology: an install has one ontology project$`,
 );
 const SECOND_ONTOLOGY_CI_MESSAGE = 'an install has one ontology project';
-const SUBMIT_FIELDS = new Set(['release_id', 'project', 'image_tag', 'bootstrap', 'rebaseline', 'kind', 'repo', 'commit_sha']);
+const SUBMIT_FIELDS = new Set(['release_id', 'project', 'image_tag', 'image_digest', 'bootstrap', 'rebaseline', 'kind', 'repo', 'commit_sha']);
 const TERMINAL = new Set(['promoted', 'rejected', 'superseded']);
 // A release id is a single URL path segment and an object-key component
 // downstream, so the public API admits only this shape.
@@ -140,13 +140,15 @@ function parseSubmit(raw: unknown): { body: ReleaseSubmission } | { error: strin
   }
   if (o.bootstrap !== undefined && typeof o.bootstrap !== 'boolean') return { error: 'bootstrap must be a boolean' };
   if (o.rebaseline !== undefined && typeof o.rebaseline !== 'boolean') return { error: 'rebaseline must be a boolean' };
-  for (const k of ['kind', 'repo', 'commit_sha']) {
+  for (const k of ['image_digest', 'kind', 'repo', 'commit_sha']) {
     if (o[k] !== undefined && typeof o[k] !== 'string') return { error: `${k} must be a string` };
   }
   const body: ReleaseSubmission = { release_id: o.release_id as string, project: o.project as string, image_tag: o.image_tag as string };
   if (o.bootstrap !== undefined) body.bootstrap = o.bootstrap as boolean;
   if (o.rebaseline !== undefined) body.rebaseline = o.rebaseline as boolean;
-  for (const k of ['kind', 'repo', 'commit_sha'] as const) {
+  // release-controller checks an image_digest's form and answers 400 for one
+  // that is not sha256: followed by 64 lowercase hex digits.
+  for (const k of ['image_digest', 'kind', 'repo', 'commit_sha'] as const) {
     if (o[k] !== undefined) body[k] = o[k] as string;
   }
   return { body };

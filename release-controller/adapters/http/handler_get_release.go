@@ -22,6 +22,7 @@ func getReleaseResponse(rel *releasecheck.Check) map[string]any {
 		"failing_nodes":       rel.FailingNodes(),
 		"per_node_results":    serialization.NodeValidationResultsFromDomain(rel.PerNodeResults()),
 		"image_tags":          rel.ImageTags(),
+		"image_digests":       rel.ImageDigests(),
 		"bootstrap":           rel.IsBootstrap(),
 		"rebaseline":          rel.IsRebaseline(),
 		"repo":                rel.Repo(),

@@ -236,6 +236,7 @@ class ManifestNode:
     content_hash: str = ""  # sha256:-prefixed fold of the parts: a dbt node's
     # source_hash|shared_code_hash|config_hash|compiled_hash, a python node's first three
     image_tag: str = ""
+    image_digest: str = ""  # sha256:<64 hex> of the image, when the release named one
     original_file_path: str = ""  # dbt original_file_path (project-relative)
     test_count: int = 0  # number of dbt tests attached to this node
     upstream_deps: list[UpstreamDep] = field(default_factory=list)

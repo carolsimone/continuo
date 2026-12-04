@@ -3,7 +3,6 @@ package k8s
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 
 	validationmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -167,9 +166,9 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from compile job params for project %s",
 			events.ErrPermanent, p.ProjectName)
 	}
-	teamImage := p.ProjectName + ":" + p.ImageTag
-	if user := os.Getenv("DOCKERHUB_USERNAME"); user != "" {
-		teamImage = user + "/" + teamImage
+	teamImage, err := dbtTeamImage(p.ProjectName, p.ImageTag, p.ImageDigest)
+	if err != nil {
+		return corev1.PodSpec{}, err
 	}
 	whFrom, err := warehouseSecretEnvFrom("compile job for project " + p.ProjectName)
 	if err != nil {

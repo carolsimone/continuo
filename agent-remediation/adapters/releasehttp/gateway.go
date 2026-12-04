@@ -50,6 +50,7 @@ type releaseCheckBody struct {
 	CheckID           string `json:"check_id"`
 	Project           string `json:"project"`
 	ImageTag          string `json:"image_tag"`
+	ImageDigest       string `json:"image_digest,omitempty"`
 	Kind              string `json:"kind"`
 	VerifiesReleaseID string `json:"verifies_release_id"`
 	Round             int    `json:"round"`
@@ -65,7 +66,7 @@ func (g *Gateway) Submit(ctx context.Context, r ports.ReleaseCheckRequest) error
 		return fmt.Errorf("submit release check %s: kind is required", r.CheckID)
 	}
 	raw, err := json.Marshal(releaseCheckBody{
-		CheckID: r.CheckID, Project: r.Project, ImageTag: r.ImageTag, Kind: r.Kind,
+		CheckID: r.CheckID, Project: r.Project, ImageTag: r.ImageTag, ImageDigest: r.ImageDigest, Kind: r.Kind,
 		VerifiesReleaseID: r.VerifiesReleaseID, Round: r.Round, Try: r.Try, SourceOverlayURI: r.SourceOverlayURI,
 	})
 	if err != nil {
@@ -274,10 +275,11 @@ type releaseNodeResult struct {
 	RunResultsURI string `json:"run_results_uri"`
 }
 
-// releaseResponse mirrors GET /releases/{id}, narrowed to what ImageTag,
+// releaseResponse mirrors GET /releases/{id}, narrowed to what Image,
 // FailingNodes and ContractBundle read.
 type releaseResponse struct {
 	ImageTags            map[string]string   `json:"image_tags"`
+	ImageDigests         map[string]string   `json:"image_digests"`
 	ContractBundleURI    string              `json:"contract_bundle_uri"`
 	ContractBundleSHA256 string              `json:"contract_bundle_sha256"`
 	RejectReason         string              `json:"reject_reason"`
@@ -286,17 +288,19 @@ type releaseResponse struct {
 	PerNode              []releaseNodeResult `json:"per_node_results"`
 }
 
-// ImageTag returns image_tags[project] of the candidate release releaseID.
-func (g *Gateway) ImageTag(ctx context.Context, releaseID, project string) (string, error) {
+// Image returns image_tags[project] and image_digests[project] of the
+// candidate release releaseID; the digest is empty when the release named
+// none for the project.
+func (g *Gateway) Image(ctx context.Context, releaseID, project string) (ports.Image, error) {
 	rel, err := g.getRelease(ctx, releaseID)
 	if err != nil {
-		return "", err
+		return ports.Image{}, err
 	}
 	tag, ok := rel.ImageTags[project]
 	if !ok || tag == "" {
-		return "", fmt.Errorf("release %s has no image tag for project %q", releaseID, project)
+		return ports.Image{}, fmt.Errorf("release %s has no image tag for project %q", releaseID, project)
 	}
-	return tag, nil
+	return ports.Image{Tag: tag, Digest: rel.ImageDigests[project]}, nil
 }
 
 // ContractBundle returns contract_bundle_uri and contract_bundle_sha256 of the

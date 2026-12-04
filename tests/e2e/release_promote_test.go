@@ -144,7 +144,12 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	// 6b. topology-controller wrote the release's topology once, as an artifact;
 	//     the run references it by URI and checksum, and the artifact carries the
 	//     image tag the release was submitted with.
-	probeNode := assertCandidateTopologyArtifact(t, ctx, clients, releaseID, probeUniqueID, changedImageTag)
+	changedImage := recordedJobImage(t, changedProject+":"+changedImageTag)
+	probeNode := assertCandidateTopologyArtifact(t, ctx, clients, releaseID, probeUniqueID, changedImageTag, changedImage.Digest())
+
+	// 6c. The release named its image's digest, so its compile Job ran the
+	//     team image by that digest, not by its tag.
+	assertJobRunsImage(t, ctx, "mode=compile,release-id="+releaseID, "compile", changedImage.ByDigest)
 
 	// 7. Catalog must have swapped the Neo4j topology to this release.
 	//    The swap is asynchronous relative to promotion, so poll.
@@ -230,6 +235,9 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	firstRunID, firstScheduleName := startRelProbeRun(t, ctx, clients)
 	defer cleanupSingleNodeRun(t, ctx, clients, firstRunID, firstScheduleName)
 	verifySchedulerSucceeded(t, ctx, clients, firstRunID)
+	// The promoted release's node carries the digest, so the run's Job pulled
+	// the image by digest.
+	assertJobRunsImage(t, ctx, "run-id="+firstRunID.String(), "dbt-job", changedImage.ByDigest)
 	waitForParseCache(t, ctx, clients.runControllerDB, firstRunID, "hydrated", 3*time.Minute)
 	t.Log("✅ post-promote run hydrated from the parse cache")
 
@@ -893,30 +901,34 @@ func seedProductionPointers(t *testing.T, ctx context.Context, clients *testClie
 	for svc, si := range allProjects {
 		s3URI := canonicalManifestS3URI(svc, e2eBaselineReleaseID)
 		_, err := clients.releaseDB.ExecContext(ctx,
-			`INSERT INTO production_pointers (project_name, release_id, manifest_s3_key, image_tag, manifest_kind, updated_at)
-			 VALUES ($1, $2, $3, $4, 'dbt', now())
+			`INSERT INTO production_pointers (project_name, release_id, manifest_s3_key, image_tag, image_digest, manifest_kind, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, 'dbt', now())
 			 ON CONFLICT (project_name) DO UPDATE SET
 			   release_id = EXCLUDED.release_id,
 			   manifest_s3_key = EXCLUDED.manifest_s3_key,
 			   image_tag = EXCLUDED.image_tag,
+			   image_digest = EXCLUDED.image_digest,
 			   manifest_kind = EXCLUDED.manifest_kind,
 			   updated_at = EXCLUDED.updated_at`,
-			svc, e2eBaselineReleaseID, s3URI, si.imageTag)
+			svc, e2eBaselineReleaseID, s3URI, si.imageTag, recordedJobImage(t, svc+":"+si.imageTag).Digest())
 		require.NoError(t, err, "seed the production pointer of %s", svc)
 	}
 }
 
 // postRelease submits a dbt release through the public API as the CI pipeline
-// of the dbt fixture repository. When bootstrap is true the release promotes
-// without validation, covering the first-ever deploy scenario.
+// of the dbt fixture repository, with the digest the local registry recorded
+// for the project's image beside its tag, so every Job of the release runs the
+// image by digest. When bootstrap is true the release promotes without
+// validation, covering the first-ever deploy scenario.
 func postRelease(t *testing.T, clients *testClients, project, releaseID, imageTag string, bootstrap bool) {
 	t.Helper()
 	token := mintCIToken(t, e2eDbtRepositoryID, "carolsimone/continuo-demo", imageTag)
 	status, body := submitPublicRelease(t, clients, token, map[string]any{
-		"project":    project,
-		"release_id": releaseID,
-		"image_tag":  imageTag,
-		"bootstrap":  bootstrap,
+		"project":      project,
+		"release_id":   releaseID,
+		"image_tag":    imageTag,
+		"image_digest": recordedJobImage(t, project+":"+imageTag).Digest(),
+		"bootstrap":    bootstrap,
 	})
 	require.Equal(t, http.StatusAccepted, status, "POST /api/v1/releases: expected 202, got %d: %v", status, body)
 	t.Logf("POST /api/v1/releases accepted: %v", body)

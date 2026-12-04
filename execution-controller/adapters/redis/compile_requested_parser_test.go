@@ -44,6 +44,29 @@ func TestParseCompileRequested_HappyPath(t *testing.T) {
 	assert.Equal(t, "my-artifacts-bucket", evt.Bucket)
 }
 
+// A release whose project's image has a digest names it beside the tag; a
+// request without one names none.
+func TestParseCompileRequested_ReadsTheImageDigest(t *testing.T) {
+	p := compileRequestedPayload()
+	p["image_digest"] = "sha256:6553655365536553655365536553655365536553655365536553655365536553"
+	evt, err := ParseCompileRequested(compileRequestedMsg(t, p, ""))
+	require.NoError(t, err)
+	assert.Equal(t, "sha256:6553655365536553655365536553655365536553655365536553655365536553", evt.ImageDigest)
+
+	evt, err = ParseCompileRequested(compileRequestedMsg(t, compileRequestedPayload(), ""))
+	require.NoError(t, err)
+	assert.Empty(t, evt.ImageDigest)
+}
+
+// A digest that is not one can never name an image: the request is refused.
+func TestParseCompileRequested_AMalformedImageDigestIsError(t *testing.T) {
+	p := compileRequestedPayload()
+	p["image_digest"] = "sha256:abc"
+	_, err := ParseCompileRequested(compileRequestedMsg(t, p, ""))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sha256:abc")
+}
+
 func TestParseCompileRequested_OutboxEntryIDAbsentIsNilUUID(t *testing.T) {
 	msg := compileRequestedMsg(t, compileRequestedPayload(), "")
 	evt, err := ParseCompileRequested(msg)

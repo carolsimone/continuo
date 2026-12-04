@@ -81,6 +81,13 @@ def test_an_unknown_external_node_never_takes_an_image_tag(tmp_path):
     assert by_id["test_schema.probe_reads_source"]["image_tag"] == "registry/service-1:abc"
 
 
+def test_an_unknown_external_node_never_takes_an_image_digest(tmp_path):
+    digest = "sha256:" + "9f00" * 16
+    by_id = _topology(_probe_release(tmp_path), image_tags={"service-1": "abc"}, image_digests={"service-1": digest})
+    assert "image_digest" not in by_id["raw.external_probe"]
+    assert by_id["test_schema.probe_reads_source"]["image_digest"] == digest
+
+
 def test_the_release_counts_its_unknown_external_nodes_under_the_external_runtime(tmp_path):
     timings = build_handler(_probe_release(tmp_path), MagicMock(), make_uploader()).handle(release_id="rel-1")
     assert timings.nodes == {"dbt": 2, "python": 0, "external": 1}

@@ -53,8 +53,8 @@ func TestPruneFinishedChecks_IncludesProductionPointerReleaseIDs(t *testing.T) {
 	// the live release is rel-live
 	store.SeedLiveRelease(release.RehydrateLiveRelease("rel-live", release.TopologyRef{}, 0, now))
 	// production pointers point at different releases for each project
-	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rel-a", "s3://a", "t1", release.ManifestKindDbt, now))
-	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rel-b", "s3://b", "t2", release.ManifestKindDbt, now))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rel-a", "s3://a", release.Image{Tag: "t1"}, release.ManifestKindDbt, now))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rel-b", "s3://b", release.Image{Tag: "t2"}, release.ManifestKindDbt, now))
 
 	var captured *fakeReleaseCheckRepo
 	deps.NewUoW = func() uow.UnitOfWork {
@@ -103,7 +103,7 @@ func TestPruneFinishedChecks_DeduplicatesOverlappingIDs(t *testing.T) {
 	store := newFakeStore()
 	// The live release and a production pointer name the same release.
 	store.SeedLiveRelease(release.RehydrateLiveRelease("shared-1", release.TopologyRef{}, 0, now))
-	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "shared-1", "s3://a", "t1", release.ManifestKindDbt, now))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "shared-1", "s3://a", release.Image{Tag: "t1"}, release.ManifestKindDbt, now))
 
 	var captured *fakeReleaseCheckRepo
 	deps.NewUoW = func() uow.UnitOfWork {

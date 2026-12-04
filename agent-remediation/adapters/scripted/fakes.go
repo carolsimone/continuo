@@ -203,12 +203,13 @@ type release struct{ r conformance.Release }
 
 var _ ports.ReleaseReader = release{}
 
-// ImageTag returns the release's image tag of every project.
-func (r release) ImageTag(_ context.Context, releaseID, project string) (string, error) {
+// Image returns the release's image of every project: the fixture's image
+// tag, with no digest.
+func (r release) Image(_ context.Context, releaseID, project string) (ports.Image, error) {
 	if r.r.ImageTag == "" {
-		return "", fmt.Errorf("the fixture names no image tag for %s in release %s", project, releaseID)
+		return ports.Image{}, fmt.Errorf("the fixture names no image tag for %s in release %s", project, releaseID)
 	}
-	return r.r.ImageTag, nil
+	return ports.Image{Tag: r.r.ImageTag}, nil
 }
 
 // FailingNodes returns the release's failing nodes.

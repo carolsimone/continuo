@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -19,6 +20,28 @@ const jobImagesFile = ".image-digests"
 type jobImage struct {
 	ByTag    string // localhost:5001/<repository>:<tag>
 	ByDigest string // localhost:5001/<repository>@sha256:<hex>
+}
+
+// Digest returns the image's digest, sha256:<hex>: ByDigest after its "@".
+func (i jobImage) Digest() string {
+	_, digest, _ := strings.Cut(i.ByDigest, "@")
+	return digest
+}
+
+// recordedJobImageByTag returns the record of the image the registry names
+// byTag, such as localhost:5001/continuo-e2e-py-probe:<tag>; ok is false when
+// the record holds no image of that name.
+func recordedJobImageByTag(t *testing.T, byTag string) (jobImage, bool) {
+	t.Helper()
+	b, err := os.ReadFile(jobImagesFile)
+	require.NoError(t, err, "read %s: scripts/setup.sh or tests/e2e/provision-k8s-test-env.sh writes it", jobImagesFile)
+	for _, line := range strings.Split(string(b), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 3 && !strings.HasPrefix(fields[0], "#") && fields[1] == byTag {
+			return jobImage{ByTag: fields[1], ByDigest: fields[2]}, true
+		}
+	}
+	return jobImage{}, false
 }
 
 // recordedJobImage returns the registry's names of the local image source,
@@ -62,4 +85,36 @@ func pyMismatchImage(t *testing.T) string {
 func namedUserImage(t *testing.T) string {
 	t.Helper()
 	return recordedJobImage(t, "continuo-e2e-named-user:latest").ByTag
+}
+
+// assertJobRunsImage requires that the Job the label selector names (the
+// newest when several match) runs its container of the name given (a main or
+// an init container) from image.
+func assertJobRunsImage(t *testing.T, ctx context.Context, selector, container, image string) {
+	t.Helper()
+	jobs, err := getK8sJobs(ctx, selector)
+	require.NoError(t, err, "list the Jobs labelled %s", selector)
+	require.NotEmpty(t, jobs.Items, "no Job is labelled %s", selector)
+	job := jobs.Items[0]
+	for _, j := range jobs.Items[1:] {
+		if j.Metadata.CreationTimestamp.After(job.Metadata.CreationTimestamp) {
+			job = j
+		}
+	}
+	spec := job.Spec.Template.Spec
+	for _, c := range spec.Containers {
+		if c.Name == container {
+			require.Equal(t, image, c.Image, "Job %s runs container %s", job.Metadata.Name, container)
+			t.Logf("✅ Job %s runs %s from %s", job.Metadata.Name, container, c.Image)
+			return
+		}
+	}
+	for _, c := range spec.InitContainers {
+		if c.Name == container {
+			require.Equal(t, image, c.Image, "Job %s runs init container %s", job.Metadata.Name, container)
+			t.Logf("✅ Job %s runs %s from %s", job.Metadata.Name, container, c.Image)
+			return
+		}
+	}
+	require.FailNowf(t, "container missing", "Job %s has no container %s", job.Metadata.Name, container)
 }

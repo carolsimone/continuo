@@ -234,6 +234,7 @@ func handleSeedBuildOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releas
 		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, rebuiltFromCandidate),
 		"node_ids_in_order": validationIDs,
 		"image_tags":        r.ImageTags(),
+		"image_digests":     r.ImageDigests(),
 		"candidate_schema":  candidateSchema,
 		"dbt_flags":         []string{"--empty"},
 	})

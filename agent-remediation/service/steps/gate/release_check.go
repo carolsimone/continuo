@@ -202,17 +202,19 @@ func (g *ReleaseCheck) Submit(ctx context.Context, in step.GateInput) (step.Gate
 			}
 		}
 
-		// The trigger carries no image tag, so the failing release's own tag is
-		// read and reused: a release check never promotes, so it never
-		// reaches the path an image tag would otherwise drive.
-		imageTag, err := g.releases.ImageTag(ctx, t.ReleaseID, project)
+		// The trigger carries no image, so the failing release's own image
+		// (its tag and, when it has one, its digest) is read and reused: a
+		// release check never promotes, so it never reaches the path an image
+		// would otherwise drive.
+		image, err := g.releases.Image(ctx, t.ReleaseID, project)
 		if err != nil {
-			return step.GateVerdict{}, fmt.Errorf("read image tag of release %s for %s: %w", t.ReleaseID, project, err)
+			return step.GateVerdict{}, fmt.Errorf("read image of release %s for %s: %w", t.ReleaseID, project, err)
 		}
 		if err := g.checks.Submit(ctx, ports.ReleaseCheckRequest{
 			CheckID:           r.checkID,
 			Project:           project,
-			ImageTag:          imageTag,
+			ImageTag:          image.Tag,
+			ImageDigest:       image.Digest,
 			Kind:              r.kind,
 			VerifiesReleaseID: t.ReleaseID,
 			Round:             t.Round,

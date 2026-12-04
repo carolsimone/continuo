@@ -65,13 +65,16 @@ func (f *fakeEvidence) Fetch(_ context.Context, uri string) (string, error) {
 	return b, nil
 }
 
-type fakeReleases struct{ err error }
+type fakeReleases struct {
+	err     error
+	digests map[string]string
+}
 
-func (f fakeReleases) ImageTag(_ context.Context, releaseID, project string) (string, error) {
+func (f fakeReleases) Image(_ context.Context, releaseID, project string) (ports.Image, error) {
 	if f.err != nil {
-		return "", f.err
+		return ports.Image{}, f.err
 	}
-	return "tag-" + releaseID + "-" + project, nil
+	return ports.Image{Tag: "tag-" + releaseID + "-" + project, Digest: f.digests[project]}, nil
 }
 
 func (fakeReleases) FailingNodes(context.Context, string) (map[string]string, error) {
@@ -211,6 +214,19 @@ func TestMeta(t *testing.T) {
 	assert.Equal(t, []flow.Stage{flow.StageGate}, m.Stages)
 	assert.True(t, m.MayStandAsGateRun)
 	assert.Empty(t, m.Needs)
+}
+
+// The check of a fix runs the rejected release's image by digest when that
+// release named one: the request carries the digest beside the tag.
+func TestSubmit_TheCheckCarriesTheReleasesImageDigest(t *testing.T) {
+	r := newRig()
+	r.releases = fakeReleases{digests: map[string]string{"sales": "sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"}}
+	r.build()
+	_, err := r.step.Submit(context.Background(), gateInput(dbtCluster()))
+	require.NoError(t, err)
+	require.Len(t, r.checks.submitted, 1)
+	assert.Equal(t, "tag-rel-1-sales", r.checks.submitted[0].ImageTag)
+	assert.Equal(t, "sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d", r.checks.submitted[0].ImageDigest)
 }
 
 func TestSubmit_DbtProjectSubmitsAnOverlayOfTheEditsContent(t *testing.T) {

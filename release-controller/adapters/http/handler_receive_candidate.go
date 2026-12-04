@@ -18,6 +18,7 @@ type ReceiveCandidateRequest struct {
 	Project           string `json:"project"`
 	ReleaseID         string `json:"release_id"`
 	ImageTag          string `json:"image_tag"`
+	ImageDigest       string `json:"image_digest"`
 	Bootstrap         bool   `json:"bootstrap"`
 	Rebaseline        bool   `json:"rebaseline"`
 	Repo              string `json:"repo"`
@@ -33,6 +34,7 @@ func (b ReceiveCandidateRequest) toInput() handlers.ReceiveCandidateInput {
 		Project:           b.Project,
 		ReleaseID:         b.ReleaseID,
 		ImageTag:          b.ImageTag,
+		ImageDigest:       b.ImageDigest,
 		Bootstrap:         b.Bootstrap,
 		Rebaseline:        b.Rebaseline,
 		Repo:              b.Repo,

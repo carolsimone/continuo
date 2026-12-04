@@ -19,6 +19,13 @@ feeds the prefix; with an empty prefix the reference is the bare
 `<project-name>:<tag>` (side-loaded images). The tag is always explicit;
 there is no `:latest` fallback.
 
+When the release names the image's digest (`image_digest` on
+`POST /api/v1/releases`, `sha256:` followed by 64 hex digits), every Job of
+the release runs `<teamImagePrefix>/<project-name>@<digest>` instead: the
+compile and seed-build legs and every task of a run on the release. A digest
+names the image's content, so a tag pushed again after the release cannot
+change what runs.
+
 ## What your container must do
 
 The Job runs a command resolved from the chart's `dbt-commands.yaml`

@@ -162,6 +162,7 @@ func TestTopologyRepository_ReleaseNodesRoundTripsEveryColumnInKeyOrder(t *testi
 	rich := topology.NodeSpec{ //nolint:gosec // G101: continuo-api-* is a Secret name, not a value
 		UniqueID: "raw.ab", ProjectName: "svc-2", SchemaName: "raw", TableName: "ab", NodeType: "python-api",
 		TestCount: &three, ContentHash: "h-ab", ImageTag: "svc-2:7", SecretRef: "continuo-api-weather", ScheduleName: "hourly",
+		ImageDigest: "sha256:7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a7e1a",
 	}
 	eightHours := 28800
 	rich.TimeoutSeconds = &eightHours

@@ -11,24 +11,24 @@ import (
 )
 
 func TestNewCandidate_IsReceived(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc1", "sha-abc", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc1", release.Image{Tag: "sha-abc"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	assert.Equal(t, releasecheck.StatusReceived, r.Status())
 }
 
 func TestNewCandidate_InitialisesImageTags(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc1", "sha-abc", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc1", release.Image{Tag: "sha-abc"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	assert.Equal(t, map[string]string{"svc1": "sha-abc"}, r.ImageTags())
 	assert.Equal(t, "svc1", r.ChangedProject())
 }
 
 func TestCheck_TransitionReceivedToParsing(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	require.NoError(t, r.TransitionToParsing(time.Unix(1, 0)))
 	assert.Equal(t, releasecheck.StatusParsing, r.Status())
 }
 
 func TestCheck_TransitionParsingToValidating(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	require.NoError(t, r.TransitionToParsing(time.Unix(1, 0)))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, []string{"n"}, time.Unix(2, 0)))
 	assert.Equal(t, releasecheck.StatusValidating, r.Status())
@@ -36,7 +36,7 @@ func TestCheck_TransitionParsingToValidating(t *testing.T) {
 }
 
 func TestCheck_TransitionValidatingToPromoted(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	require.NoError(t, r.TransitionToParsing(time.Unix(1, 0)))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, []string{"n"}, time.Unix(2, 0)))
 	require.NoError(t, r.Promote(time.Unix(3, 0)))
@@ -44,7 +44,7 @@ func TestCheck_TransitionValidatingToPromoted(t *testing.T) {
 }
 
 func TestCheck_TransitionValidatingToRejected(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	require.NoError(t, r.TransitionToParsing(time.Unix(1, 0)))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, []string{"n"}, time.Unix(2, 0)))
 	require.NoError(t, r.Fail("validation_failed", "", []string{"n"}, time.Unix(3, 0)))
@@ -53,13 +53,13 @@ func TestCheck_TransitionValidatingToRejected(t *testing.T) {
 }
 
 func TestCheck_CannotSkipStates(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	assert.Error(t, r.TransitionToValidating(release.TopologyRef{}, []string{"n"}, time.Unix(1, 0)))
 	assert.Error(t, r.Promote(time.Unix(1, 0)))
 }
 
 func TestCheck_CannotDoublePromote(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	require.NoError(t, r.TransitionToParsing(time.Unix(1, 0)))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, []string{"n"}, time.Unix(2, 0)))
 	require.NoError(t, r.Promote(time.Unix(3, 0)))
@@ -67,7 +67,7 @@ func TestCheck_CannotDoublePromote(t *testing.T) {
 }
 
 func TestCheck_TransitionsAreRecorded(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	require.NoError(t, r.TransitionToParsing(time.Unix(1, 0)))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, []string{"n"}, time.Unix(2, 0)))
 	transitions := r.Transitions()
@@ -77,15 +77,14 @@ func TestCheck_TransitionsAreRecorded(t *testing.T) {
 	assert.Equal(t, releasecheck.StatusValidating, transitions[2].To)
 }
 
-func TestCheck_SetAssembledImageTags(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc-a", "tag-a", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
-	assembled := map[string]string{"svc-a": "tag-a", "svc-b": "tag-b"}
-	r.SetAssembledImageTags(assembled)
-	assert.Equal(t, assembled, r.ImageTags())
+func TestCheck_SetAssembledImages(t *testing.T) {
+	r := releasecheck.NewCandidate("sha-abc", "svc-a", release.Image{Tag: "tag-a"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r.SetAssembledImages(map[string]release.Image{"svc-a": {Tag: "tag-a"}, "svc-b": {Tag: "tag-b"}})
+	assert.Equal(t, map[string]string{"svc-a": "tag-a", "svc-b": "tag-b"}, r.ImageTags())
 }
 
 func TestRecordValidationResults_RetainedAcrossReject(t *testing.T) {
-	r := releasecheck.NewCandidate("rX", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(1, 0).UTC())
+	r := releasecheck.NewCandidate("rX", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(1, 0).UTC())
 	require.NoError(t, r.TransitionToParsing(time.Unix(2, 0).UTC()))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, []string{"a"}, time.Unix(3, 0).UTC()))
 
@@ -101,7 +100,7 @@ func TestRecordValidationResults_RetainedAcrossReject(t *testing.T) {
 }
 
 func TestRecordValidationResults_RetainedAcrossPromote(t *testing.T) {
-	r := releasecheck.NewCandidate("rY", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(1, 0).UTC())
+	r := releasecheck.NewCandidate("rY", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(1, 0).UTC())
 	require.NoError(t, r.TransitionToParsing(time.Unix(2, 0).UTC()))
 	require.NoError(t, r.TransitionToValidating(release.TopologyRef{}, []string{"a"}, time.Unix(3, 0).UTC()))
 	r.RecordValidationResults([]releasecheck.NodeValidationResult{{NodeID: "a", Status: "ok"}})
@@ -110,7 +109,7 @@ func TestRecordValidationResults_RetainedAcrossPromote(t *testing.T) {
 }
 
 func TestUpsertStageResult_AddsThenReplacesByStageAndNode(t *testing.T) {
-	r := releasecheck.NewCandidate("rel-1", "svc", "t", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0).UTC())
+	r := releasecheck.NewCandidate("rel-1", "svc", release.Image{Tag: "t"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0).UTC())
 	r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "a", Status: "ok"})
 	r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "b", Status: "failed"})
 	// Replace a's outcome; b and stage untouched.
@@ -129,7 +128,7 @@ func TestUpsertStageResult_AddsThenReplacesByStageAndNode(t *testing.T) {
 }
 
 func TestNewCandidate_CarriesProvenance(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc1", "sha-abc", false, false, "acme/demo", "deadbeefcafe", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc1", release.Image{Tag: "sha-abc"}, false, false, "acme/demo", "deadbeefcafe", release.ManifestKindDbt, time.Unix(0, 0))
 	assert.Equal(t, "acme/demo", r.Repo())
 	assert.Equal(t, "deadbeefcafe", r.CommitSHA())
 }
@@ -147,7 +146,7 @@ func TestCheck_RehydrateRoundTripsProvenance(t *testing.T) {
 }
 
 func TestCheck_SetCodeBundleURIRoundTrips(t *testing.T) {
-	r := releasecheck.NewCandidate("sha-abc", "svc1", "sha-abc", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("sha-abc", "svc1", release.Image{Tag: "sha-abc"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	assert.Equal(t, "", r.CodeBundleURI(), "unset code_bundle_uri defaults to empty")
 	r.SetCodeBundleURI("s3://b/code-bundles/r/bundle.json")
 	assert.Equal(t, "s3://b/code-bundles/r/bundle.json", r.CodeBundleURI())
@@ -170,7 +169,7 @@ var (
 
 func newReceivedCandidate(t *testing.T) *releasecheck.Check {
 	t.Helper()
-	return releasecheck.NewCandidate("sha-abc", "svc", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	return releasecheck.NewCandidate("sha-abc", "svc", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 }
 
 func newParsingCandidate(t *testing.T) *releasecheck.Check {
@@ -236,7 +235,7 @@ func TestTransitionToRejected_FromCompiling(t *testing.T) {
 }
 
 func TestTransitionToRejected_PersistsDetail(t *testing.T) {
-	r := releasecheck.NewCandidate("rel-1", "finance", "tag", false, false, "owner/repo", "abc123", release.ManifestKindDbt, time.Unix(1, 0))
+	r := releasecheck.NewCandidate("rel-1", "finance", release.Image{Tag: "tag"}, false, false, "owner/repo", "abc123", release.ManifestKindDbt, time.Unix(1, 0))
 	require.NoError(t, r.TransitionToParsing(time.Unix(2, 0)))
 
 	require.NoError(t, r.Fail(
@@ -254,7 +253,7 @@ func TestTransitionToRejected_PersistsDetail(t *testing.T) {
 }
 
 func TestRecordStageResults_ReplacesPerStage(t *testing.T) {
-	r := releasecheck.NewCandidate("rel-1", "core", "tag", false, false, "o/r", "sha", release.ManifestKindDbt, time.Now())
+	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "tag"}, false, false, "o/r", "sha", release.ManifestKindDbt, time.Now())
 	r.RecordStageResults("compile", []releasecheck.NodeValidationResult{
 		{Stage: "compile", NodeID: "core", Status: "failed", DBTLogURI: "s3://c.log"},
 	})
@@ -282,7 +281,7 @@ func TestRecordStageResults_ReplacesPerStage(t *testing.T) {
 
 func TestStartRound_IncrementsUpToCap(t *testing.T) {
 	now := time.Date(2026, 8, 27, 0, 0, 0, 0, time.UTC)
-	r := releasecheck.NewCandidate("rel-1", "finance", "abc", false, false, "o/r", "sha", release.ManifestKindDbt, now)
+	r := releasecheck.NewCandidate("rel-1", "finance", release.Image{Tag: "abc"}, false, false, "o/r", "sha", release.ManifestKindDbt, now)
 	require.NoError(t, r.TransitionToCompiling(now))
 	require.NoError(t, r.Fail("compile_failed", "", []string{"finance"}, now))
 	require.Equal(t, 1, r.Round())
@@ -302,7 +301,7 @@ func TestStartRound_IncrementsUpToCap(t *testing.T) {
 
 func TestStartRound_RequiresRejected(t *testing.T) {
 	now := time.Date(2026, 8, 27, 0, 0, 0, 0, time.UTC)
-	r := releasecheck.NewCandidate("rel-1", "finance", "abc", false, false, "o/r", "sha", release.ManifestKindDbt, now)
+	r := releasecheck.NewCandidate("rel-1", "finance", release.Image{Tag: "abc"}, false, false, "o/r", "sha", release.ManifestKindDbt, now)
 	_, err := r.StartRound(now)
 	require.ErrorIs(t, err, releasecheck.ErrNotRejected)
 }
@@ -317,10 +316,10 @@ func TestRehydrate_CarriesRoundAndPayload(t *testing.T) {
 func TestNewCandidate_BootstrapFlag(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 
-	plain := releasecheck.NewCandidate("r1", "svc-a", "sha-a", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
+	plain := releasecheck.NewCandidate("r1", "svc-a", release.Image{Tag: "sha-a"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
 	assert.False(t, plain.IsBootstrap())
 
-	boot := releasecheck.NewCandidate("r2", "svc-a", "sha-a", true, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
+	boot := releasecheck.NewCandidate("r2", "svc-a", release.Image{Tag: "sha-a"}, true, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
 	assert.True(t, boot.IsBootstrap())
 }
 

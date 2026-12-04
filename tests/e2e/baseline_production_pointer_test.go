@@ -27,12 +27,13 @@ func seedBaselineProductionPointers(t *testing.T, ctx context.Context, clients *
 	t.Helper()
 	for svc, tag := range baselineImageTags(t) {
 		_, err := clients.releaseDB.ExecContext(ctx,
-			`INSERT INTO production_pointers (project_name, release_id, manifest_s3_key, image_tag, manifest_kind, updated_at)
-			 VALUES ($1, $2, $3, $4, 'dbt', now())
+			`INSERT INTO production_pointers (project_name, release_id, manifest_s3_key, image_tag, image_digest, manifest_kind, updated_at)
+			 VALUES ($1, $2, $3, $4, $5, 'dbt', now())
 			 ON CONFLICT (project_name) DO UPDATE SET
 			   release_id = EXCLUDED.release_id, manifest_s3_key = EXCLUDED.manifest_s3_key,
-			   image_tag = EXCLUDED.image_tag, manifest_kind = EXCLUDED.manifest_kind, updated_at = EXCLUDED.updated_at`,
-			svc, e2eBaselineReleaseID, canonicalManifestS3URI(svc, e2eBaselineReleaseID), tag)
+			   image_tag = EXCLUDED.image_tag, image_digest = EXCLUDED.image_digest,
+			   manifest_kind = EXCLUDED.manifest_kind, updated_at = EXCLUDED.updated_at`,
+			svc, e2eBaselineReleaseID, canonicalManifestS3URI(svc, e2eBaselineReleaseID), tag, recordedJobImage(t, svc+":"+tag).Digest())
 		require.NoError(t, err, "seed the baseline production pointer of %s", svc)
 	}
 }

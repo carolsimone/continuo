@@ -6,7 +6,7 @@ message no redelivery can repair, which the consumer dead-letters at once.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from adapters.sources.s3_uri import parse_s3_uri
 from domain.model import ManifestKind, ManifestRequest
@@ -17,13 +17,15 @@ from streams_contract import RELEASE_REQUESTED_V1
 @dataclass(frozen=True)
 class ReleaseRequested:
     """A well-formed release.requested:v1 message: the release to parse, the
-    artifact to fetch for each project, the one bucket they all live in, and
-    the image tag each project's nodes run in. image_tags is None when the
-    message carries none."""
+    artifact to fetch for each project, the one bucket they all live in, the
+    image tag each project's nodes run in and, for a project whose image has
+    one, its digest. image_tags is None when the message carries none;
+    image_digests is empty when it names no digest."""
     release_id: str
     requests: list[ManifestRequest]
     bucket: str
     image_tags: dict[str, str] | None = None
+    image_digests: dict[str, str] = field(default_factory=dict)
 
 
 def _decode_field(fields: dict, name: str) -> str | None:
@@ -93,6 +95,21 @@ def _image_tags(raw: object) -> dict[str, str]:
     return dict(raw)
 
 
+def _image_digests(raw: object) -> dict[str, str]:
+    """Validate image_digests: an object mapping a project name to the digest
+    of its image, both strings. Absent or null names no digest; any other shape
+    is a permanent malformed-payload error."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not all(
+        isinstance(project, str) and isinstance(digest, str) for project, digest in raw.items()
+    ):
+        raise PermanentMessageError(
+            f"{RELEASE_REQUESTED_V1} image_digests must be an object mapping project names to image digest strings"
+        )
+    return dict(raw)
+
+
 def parse_release_requested(fields: dict, default_bucket: str) -> ReleaseRequested:
     """Decode the stream fields of a release.requested:v1 message.
 
@@ -144,4 +161,5 @@ def parse_release_requested(fields: dict, default_bucket: str) -> ReleaseRequest
         requests=requests,
         bucket=buckets[0] if buckets else default_bucket,
         image_tags=None if image_tags_raw is None else _image_tags(image_tags_raw),
+        image_digests=_image_digests(payload.get("image_digests")),
     )

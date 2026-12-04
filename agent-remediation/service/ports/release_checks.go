@@ -12,16 +12,26 @@ import (
 // belongs to: its round and its number in that round. Kind is the project's manifest kind, ManifestKindDbt or
 // ManifestKindPython — required, never defaulted. SourceOverlayURI is
 // the tarball of proposed source a dbt check lays over the project; a python check
-// is verified by its packaged odcs-bundle.json and carries none.
+// is verified by its packaged odcs-bundle.json and carries none. ImageDigest
+// is the digest of the image ImageTag names, when the rejected release named
+// one, so the check's Jobs run the same image by digest.
 type ReleaseCheckRequest struct {
 	CheckID           string
 	Project           string
 	ImageTag          string
+	ImageDigest       string
 	Kind              string
 	VerifiesReleaseID string
 	Round             int
 	Try               int
 	SourceOverlayURI  string
+}
+
+// Image is the image a project of a release runs in: its tag and, when the
+// release named one, its digest (sha256:<64 hex>).
+type Image struct {
+	Tag    string
+	Digest string
 }
 
 // Manifest kinds a release check request may carry.
@@ -67,16 +77,17 @@ type ContractBundleReader interface {
 }
 
 // ReleaseReader reads facts about a candidate release: where its contract
-// bundle is, the image tag its changed project was posted with, which the
-// release check of a fix to that project reuses verbatim (a fix's release check
-// never promotes, so the tag never reaches the path a promotion would drive), and
+// bundle is, the image (tag and digest) each of its projects was assembled
+// with, which the release check of a fix to that project reuses verbatim (a
+// fix's release check never promotes, so the image never reaches the path a
+// promotion would drive), and
 // the release's own failing validation nodes.
 type ReleaseReader interface {
 	ContractBundleReader
-	ImageTag(ctx context.Context, releaseID, project string) (string, error)
+	Image(ctx context.Context, releaseID, project string) (Image, error)
 	// FailingNodes returns the ORIGINAL candidate release's failing validation
 	// nodes: node_id -> error text, one entry per node that failed validation
 	// when that release was rejected. releaseID names the same failing
-	// release ImageTag reads, not a release check.
+	// release Image reads, not a release check.
 	FailingNodes(ctx context.Context, releaseID string) (map[string]string, error)
 }

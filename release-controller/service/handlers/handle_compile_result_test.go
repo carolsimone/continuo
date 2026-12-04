@@ -367,7 +367,7 @@ func TestHandleCompileResult_Failed_EmitsUniformRejected(t *testing.T) {
 // fix's release check instead of a candidate.
 func putCompilingFix(t *testing.T, store *fakeStore, deps *handlers.Deps, releaseID string) {
 	t.Helper()
-	store.SeedRelease(releasecheck.NewFix(releaseID, "svc-a", "sha-compile", "rel-1", 1, 1, "", release.ManifestKindDbt, deps.Clock.Now()))
+	store.SeedRelease(releasecheck.NewFix(releaseID, "svc-a", release.Image{Tag: "sha-compile"}, "rel-1", 1, 1, "", release.ManifestKindDbt, deps.Clock.Now()))
 	require.NoError(t, handlers.AdvanceQueue(ctx(t), deps))
 
 	r, err := store.GetRelease(releaseID)
@@ -407,7 +407,7 @@ func TestHandleCompileResult_Fix_Failed_NoReleaseRejected_FinishedEmitted(t *tes
 // candidate topology it writes.
 func TestHandleCompileResult_OKReleaseRequestedCarriesAssembledImageTags(t *testing.T) {
 	d, fakes := newTestDeps(t)
-	fakes.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOld", "s3://continuo/svc-b/rOld/manifest.json", "tag-b", release.ManifestKindDbt, time.Unix(0, 0)))
+	fakes.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOld", "s3://continuo/svc-b/rOld/manifest.json", release.Image{Tag: "tag-b"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	putCompilingRelease(t, fakes, d, "rel-c-tags")
 
 	require.NoError(t, handlers.HandleCompileResult(ctx(t), d, handlers.HandleCompileResultInput{

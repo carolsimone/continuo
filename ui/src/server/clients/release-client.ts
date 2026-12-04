@@ -3,6 +3,9 @@ export interface ReleaseSubmission {
   release_id: string;
   project: string;
   image_tag: string;
+  // The digest (sha256:<64 hex>) of the image image_tag names; every Job of
+  // the release then runs the image by digest.
+  image_digest?: string;
   bootstrap?: boolean;
   rebaseline?: boolean;
   kind?: string;

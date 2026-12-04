@@ -150,6 +150,26 @@ func TestSeedBuildRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 	}
 }
 
+// Each seed's deployment keeps its image's digest, so its Job runs the team
+// image by digest.
+func TestSeedBuildRequestedHandler_ThreadsEachSeedsImageDigest(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	evt := events.SeedBuildRequested{
+		ReleaseID: "rel-1", Mode: "seed_build", CandidateSchema: "_candidate_rel_1",
+		Seeds: []events.SeedBuildNode{
+			{NodeID: "seed.shop.country_codes", ProjectName: "shop", SchemaName: "public", TableName: "country_codes",
+				NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-seed1", ImageDigest: "sha256:6553655365536553655365536553655365536553655365536553655365536553"},
+		},
+		SeedIDsInOrder: []string{"seed.shop.country_codes"},
+	}
+
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger()).Handle(context.Background(), u, evt, uuid.Nil))
+
+	require.Len(t, depl.added, 1)
+	assert.Equal(t, "sha256:6553655365536553655365536553655365536553655365536553655365536553", depl.added[0].ValidationCommand().ImageDigest)
+}
+
 // Each seed's dependents check is stored on its deployment's command, so the Job
 // created for it runs the check.
 func TestSeedBuildRequestedHandler_StoresEachSeedsDependentsCheck(t *testing.T) {

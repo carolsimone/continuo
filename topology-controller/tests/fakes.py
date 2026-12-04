@@ -116,10 +116,11 @@ class FakeBundleUploader:
 def build_handler(source, publisher, uploader, bundle_uploader=None, dialect="postgres",
                   image_tags=None, artifact_writer=None, contract_bundle_writer=None,
                   system_relations=_SYSTEM_RELATIONS["postgres"], clock=None, memory=None,
-                  observer=None, validator=None, ontology_enabled=False) -> CandidateManifestHandler:
+                  observer=None, validator=None, ontology_enabled=False,
+                  image_digests=None) -> CandidateManifestHandler:
     """Build a handler pinned to the postgres dialect and its system relations,
     a fake bundle uploader, a recording artifact writer, a recording contract
-    bundle writer, an empty image-tag map, no release observer and the ontology
+    bundle writer, empty image-tag and image-digest maps, no release observer and the ontology
     switch off unless a test names otherwise. Outages are recognised by the
     consumer's own classifier.
 
@@ -138,6 +139,7 @@ def build_handler(source, publisher, uploader, bundle_uploader=None, dialect="po
         dialect=dialect,
         system_relations=system_relations,
         image_tags=image_tags if image_tags is not None else {},
+        image_digests=image_digests if image_digests is not None else {},
         is_infrastructure_error=is_infrastructure,
         clock=clock or FakeClock(),
         memory=memory or ScriptedMemoryProbe(0),
@@ -167,6 +169,7 @@ def dispatch_handler(source, publisher, artifact_builders=None, dialect="postgre
         dialect=dialect,
         system_relations=system_relations,
         image_tags={},
+        image_digests={},
         is_infrastructure_error=is_infrastructure,
         clock=clock or FakeClock(),
         memory=memory or ScriptedMemoryProbe(0),

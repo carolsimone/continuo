@@ -122,6 +122,7 @@ func TestDispatchProblem(t *testing.T) {
 		"no job name":          {func(c *command.DeployTask) { c.JobName = "" }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"a job name too long":  {func(c *command.DeployTask) { c.JobName = string(make([]byte, 64)) }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"no image":             {func(c *command.DeployTask) { c.ImageTag = "" }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
+		"a malformed digest":   {func(c *command.DeployTask) { c.ImageDigest = "sha256:abc" }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"no timeout":           {func(c *command.DeployTask) { c.TimeoutSeconds = 0 }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 		"unknown operation":    {func(c *command.DeployTask) { c.Operation = "seed_everything" }, pkgmodel.AttemptStatusDispatched, pkgmodel.FailureReasonMalformedDispatch},
 	} {
@@ -131,6 +132,14 @@ func TestDispatchProblem(t *testing.T) {
 		assert.Equal(t, c.want, reason, name)
 		assert.NotEmpty(t, message, name)
 	}
+}
+
+// A dispatch whose image has a digest runs.
+func TestDispatchProblem_AcceptsAnImageDigest(t *testing.T) {
+	cmd := validDispatch()
+	cmd.ImageDigest = "sha256:6553655365536553655365536553655365536553655365536553655365536553"
+	reason, message := DispatchProblem(cmd, pkgmodel.AttemptStatusDispatched)
+	assert.Empty(t, reason, message)
 }
 
 // An unknown-external node is a table nothing builds, so a dispatch that names one is

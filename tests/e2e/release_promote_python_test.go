@@ -539,19 +539,25 @@ func startPythonNodeRun(t *testing.T, ctx context.Context, clients *testClients,
 }
 
 // postPythonRelease submits a Python release through the public API as
-// the CI pipeline of the python fixture repository. When bootstrap is true the
+// the CI pipeline of the python fixture repository, with the digest the local
+// registry recorded for imageTag when it holds that image (a test that never
+// runs the image may name one the registry lacks). When bootstrap is true the
 // release promotes without validation.
 func postPythonRelease(t *testing.T, clients *testClients, project, releaseID, imageTag string, bootstrap bool) {
 	t.Helper()
 	token := mintCIToken(t, e2ePyRepositoryID, "carolsimone/continuo-py-demo", releaseID)
-	status, body := submitPublicRelease(t, clients, token, map[string]any{
+	body := map[string]any{
 		"project":    project,
 		"release_id": releaseID,
 		"image_tag":  imageTag,
 		"kind":       "python",
 		"bootstrap":  bootstrap,
-	})
-	require.Equal(t, http.StatusAccepted, status, "POST /api/v1/releases: expected 202, got %d: %v", status, body)
+	}
+	if image, ok := recordedJobImageByTag(t, imageTag); ok {
+		body["image_digest"] = image.Digest()
+	}
+	status, resp := submitPublicRelease(t, clients, token, body)
+	require.Equal(t, http.StatusAccepted, status, "POST /api/v1/releases: expected 202, got %d: %v", status, resp)
 }
 
 // putODCSBundle uploads bundle as project's odcs-bundle.json for releaseID,

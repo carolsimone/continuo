@@ -58,9 +58,9 @@ func TestAdvanceQueue_MaintenanceActivatesOnlyFixes(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
 	deps.Maintenance = true
-	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rProd", "s3://b/svc-a/rProd/manifest.json", "tag-a-prod", release.ManifestKindDbt, time.Unix(0, 0)))
-	store.SeedRelease(releasecheck.NewCandidate("rCand", "svc-a", "tag-c", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC()))
-	store.SeedRelease(releasecheck.NewFix("rVerify", "svc-b", "img:1", "rGone", 1, 1, "", release.ManifestKindPython, deps.Clock.Now()))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "rProd", "s3://b/svc-a/rProd/manifest.json", release.Image{Tag: "tag-a-prod"}, release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedRelease(releasecheck.NewCandidate("rCand", "svc-a", release.Image{Tag: "tag-c"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(100, 0).UTC()))
+	store.SeedRelease(releasecheck.NewFix("rVerify", "svc-b", release.Image{Tag: "img:1"}, "rGone", 1, 1, "", release.ManifestKindPython, deps.Clock.Now()))
 
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
@@ -78,8 +78,8 @@ func TestAdvanceQueue_CandidatesResumeInOrderAfterMaintenance(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
 	deps.Maintenance = true
-	store.SeedRelease(releasecheck.NewCandidate("rFirst", "svc-a", "t1", false, false, "acme/demo", "aaa", release.ManifestKindDbt, time.Unix(100, 0).UTC()))
-	store.SeedRelease(releasecheck.NewCandidate("rSecond", "svc-a", "t2", false, false, "acme/demo", "bbb", release.ManifestKindDbt, time.Unix(150, 0).UTC()))
+	store.SeedRelease(releasecheck.NewCandidate("rFirst", "svc-a", release.Image{Tag: "t1"}, false, false, "acme/demo", "aaa", release.ManifestKindDbt, time.Unix(100, 0).UTC()))
+	store.SeedRelease(releasecheck.NewCandidate("rSecond", "svc-a", release.Image{Tag: "t2"}, false, false, "acme/demo", "bbb", release.ManifestKindDbt, time.Unix(150, 0).UTC()))
 
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	first, _ := store.GetRelease("rFirst")

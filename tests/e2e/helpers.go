@@ -282,9 +282,12 @@ type k8sJob struct {
 			Spec struct {
 				InitContainers []struct {
 					Name    string   `json:"name"`
+					Image   string   `json:"image"`
 					Command []string `json:"command"`
 				} `json:"initContainers"`
 				Containers []struct {
+					Name    string   `json:"name"`
+					Image   string   `json:"image"`
 					Command []string `json:"command"`
 					Env     []struct {
 						Name  string `json:"name"`

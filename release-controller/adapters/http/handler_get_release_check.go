@@ -42,6 +42,7 @@ func releaseCheckResponse(r *releasecheck.Check) map[string]any {
 		"fail_detail":         r.FailDetail(),
 		"per_node_results":    serialization.NodeValidationResultsFromDomain(r.PerNodeResults()),
 		"image_tags":          r.ImageTags(),
+		"image_digests":       r.ImageDigests(),
 		"manifest_kind":       string(r.ManifestKind()),
 	}
 	addParseTimings(body, r.ParseTimings())

@@ -130,7 +130,8 @@ var jobNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 // reason when nothing does. An unknown-external node type stops it too: a table no node
 // builds is never run. A job_name that is not a DNS-1123 label of 1 to 63
 // characters stops it: Kubernetes can never read such a Job, so no lookup of
-// the attempt's Job could ever answer. The override of a seed's full refresh
+// the attempt's Job could ever answer. An image_digest that is not one stops
+// it: no image has that name. The override of a seed's full refresh
 // setting stops it on any node but a seed, on a seed without a dependents
 // check, which every load that drops the table carries, and on any operation
 // but run, since the override runs the plain seed command. A dependents check stops it unless it is
@@ -155,6 +156,8 @@ func DispatchProblem(cmd command.DeployTask, knownStatus pkgmodel.AttemptStatus)
 			cmd.JobName, maxJobNameLen)
 	case cmd.ImageTag == "":
 		problem = "image_tag is empty"
+	case cmd.ImageDigest != "" && pkgmodel.ValidateImageDigest(cmd.ImageDigest) != nil:
+		problem = pkgmodel.ValidateImageDigest(cmd.ImageDigest).Error()
 	case cmd.TimeoutSeconds < 1:
 		problem = fmt.Sprintf("timeout_seconds %d is below 1", cmd.TimeoutSeconds)
 	case cmd.OverridesFullRefreshSetting && nodeType != pkgmodel.NodeTypeDbtSeed:

@@ -80,7 +80,7 @@ def test_candidate_topology_carries_test_count(tmp_path):
         artifact_builders={Runtime.DBT: DbtSqlArtifactBuilder(uploader)},
         dialect="postgres",
         system_relations=_SYSTEM_RELATIONS["postgres"],
-        image_tags={},
+        image_tags={}, image_digests={},
         clock=FakeClock(), memory=ScriptedMemoryProbe(0), validator=ContractValidator(),
         ontology_enabled=False,
     )

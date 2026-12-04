@@ -17,12 +17,12 @@ var t0 = time.Date(2026, 9, 2, 10, 0, 0, 0, time.UTC)
 
 func candidate(t *testing.T) *releasecheck.Check {
 	t.Helper()
-	return releasecheck.NewCandidate("rel-1", "core", "img:1", false, false, "org/repo", "abc123", release.ManifestKindDbt, t0)
+	return releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1"}, false, false, "org/repo", "abc123", release.ManifestKindDbt, t0)
 }
 
 func fix(t *testing.T) *releasecheck.Check {
 	t.Helper()
-	return releasecheck.NewFix("verify-rel-1-core-r2-t1", "core", "img:1", "rel-1", 2, 1, "s3://b/core/verify-rel-1-core-r2-t1/source-overlay.tar.gz", release.ManifestKindDbt, t0)
+	return releasecheck.NewFix("verify-rel-1-core-r2-t1", "core", release.Image{Tag: "img:1"}, "rel-1", 2, 1, "s3://b/core/verify-rel-1-core-r2-t1/source-overlay.tar.gz", release.ManifestKindDbt, t0)
 }
 
 // validating drives r from received to validating with an empty topology, the
@@ -163,7 +163,7 @@ func TestRehydrate_BuildsTheRightKind(t *testing.T) {
 
 func candidateSubmission() releasecheck.CandidateSubmission {
 	return releasecheck.CandidateSubmission{
-		Project: "core", ImageTag: "img:1", Kind: release.ManifestKindDbt,
+		Project: "core", Image: release.Image{Tag: "img:1"}, Kind: release.ManifestKindDbt,
 		Bootstrap: false, Repo: "org/repo", CommitSHA: "abc123",
 	}
 }
@@ -174,8 +174,11 @@ func TestMatchesSubmission_SameFactsMatch(t *testing.T) {
 
 func TestMatchesSubmission_AnyDifferingFactDoesNotMatch(t *testing.T) {
 	for name, mutate := range map[string]func(*releasecheck.CandidateSubmission){
-		"project":    func(s *releasecheck.CandidateSubmission) { s.Project = "other" },
-		"image tag":  func(s *releasecheck.CandidateSubmission) { s.ImageTag = "img:2" },
+		"project":   func(s *releasecheck.CandidateSubmission) { s.Project = "other" },
+		"image tag": func(s *releasecheck.CandidateSubmission) { s.Image.Tag = "img:2" },
+		"image digest": func(s *releasecheck.CandidateSubmission) {
+			s.Image.Digest = "sha256:1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c"
+		},
 		"kind":       func(s *releasecheck.CandidateSubmission) { s.Kind = release.ManifestKindPython },
 		"bootstrap":  func(s *releasecheck.CandidateSubmission) { s.Bootstrap = true },
 		"repo":       func(s *releasecheck.CandidateSubmission) { s.Repo = "org/fork" },
@@ -189,13 +192,54 @@ func TestMatchesSubmission_AnyDifferingFactDoesNotMatch(t *testing.T) {
 	}
 }
 
-// Activation replaces the image-tag map with every project's tag; the
-// candidate still matches on the tag it holds for its own project.
-func TestMatchesSubmission_HoldsAfterActivationAssemblesImageTags(t *testing.T) {
+// Activation replaces the image map with every project's image; the
+// candidate still matches on the image it holds for its own project.
+func TestMatchesSubmission_HoldsAfterActivationAssemblesImages(t *testing.T) {
 	r := candidate(t)
-	r.SetAssembledImageTags(map[string]string{"core": "img:1", "billing": "img:9"})
+	r.SetAssembledImages(map[string]release.Image{"core": {Tag: "img:1"}, "billing": {Tag: "img:9"}})
 	require.NoError(t, r.TransitionToParsing(t0))
 	assert.True(t, r.MatchesSubmission(candidateSubmission()))
+}
+
+// A candidate whose release named its image's digest holds it beside the tag:
+// the digest is part of the release's facts.
+func TestNewCandidate_HoldsItsImagesDigest(t *testing.T) {
+	const digest = "sha256:1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c"
+	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1", Digest: digest},
+		false, false, "org/repo", "abc123", release.ManifestKindDbt, t0)
+
+	assert.Equal(t, map[string]string{"core": "img:1"}, r.ImageTags())
+	assert.Equal(t, map[string]string{"core": digest}, r.ImageDigests())
+	assert.Equal(t, release.Image{Tag: "img:1", Digest: digest}, r.Image("core"))
+
+	s := candidateSubmission()
+	s.Image.Digest = digest
+	assert.True(t, r.MatchesSubmission(s))
+	assert.False(t, r.MatchesSubmission(candidateSubmission()), "the same release without its digest is another release")
+}
+
+// Only a project whose image has a digest is named in ImageDigests.
+func TestCheck_ImageDigestsNamesOnlyTheProjectsWithADigest(t *testing.T) {
+	const digest = "sha256:1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c"
+	r := candidate(t)
+	assert.Equal(t, map[string]string{}, r.ImageDigests())
+
+	r.SetAssembledImages(map[string]release.Image{"core": {Tag: "img:1"}, "billing": {Tag: "img:9", Digest: digest}})
+	assert.Equal(t, map[string]string{"core": "img:1", "billing": "img:9"}, r.ImageTags())
+	assert.Equal(t, map[string]string{"billing": digest}, r.ImageDigests())
+}
+
+// A stored check reads back each project's image with its digest.
+func TestRehydrate_JoinsEachProjectsTagAndDigest(t *testing.T) {
+	const digest = "sha256:1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c1d2c"
+	r := releasecheck.Rehydrate(releasecheck.RehydrateInput{
+		ID: "rel-1", Kind: releasecheck.KindCandidate, Status: releasecheck.StatusReceived, ChangedProject: "core",
+		ImageTags:    map[string]string{"core": "img:1", "billing": "img:9"},
+		ImageDigests: map[string]string{"billing": digest},
+		CreatedAt:    t0, ManifestKind: release.ManifestKindDbt,
+	})
+	assert.Equal(t, release.Image{Tag: "img:1"}, r.Image("core"))
+	assert.Equal(t, release.Image{Tag: "img:9", Digest: digest}, r.Image("billing"))
 }
 
 func TestMatchesSubmission_AFixMatchesNoSubmission(t *testing.T) {
@@ -215,8 +259,8 @@ func TestCheck_CandidateTopologyRefRehydratesAndIsRecordedByTheTransition(t *tes
 }
 
 func TestMatchesSubmission_ComparesRebaseline(t *testing.T) {
-	r := releasecheck.NewCandidate("rel-1", "core", "abc", true, true, "o/r", "sha", release.ManifestKindDbt, time.Unix(100, 0).UTC())
-	same := releasecheck.CandidateSubmission{Project: "core", ImageTag: "abc", Kind: release.ManifestKindDbt, Bootstrap: true, Rebaseline: true, Repo: "o/r", CommitSHA: "sha"}
+	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "abc"}, true, true, "o/r", "sha", release.ManifestKindDbt, time.Unix(100, 0).UTC())
+	same := releasecheck.CandidateSubmission{Project: "core", Image: release.Image{Tag: "abc"}, Kind: release.ManifestKindDbt, Bootstrap: true, Rebaseline: true, Repo: "o/r", CommitSHA: "sha"}
 	assert.True(t, r.MatchesSubmission(same))
 	other := same
 	other.Rebaseline = false
@@ -224,7 +268,7 @@ func TestMatchesSubmission_ComparesRebaseline(t *testing.T) {
 }
 
 func TestCheck_NoticesRoundTripAndTakeTheWarehouseFindings(t *testing.T) {
-	r := releasecheck.NewCandidate("rel-n", "finance", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("rel-n", "finance", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	assert.Empty(t, r.Notices())
 	r.SetNotices([]release.Notice{
 		{Kind: "seed_reload", NodeID: "analytics.seed_a", EngineFamily: warehouse.SchemaBound, Prediction: "reloads"},
@@ -249,7 +293,7 @@ func TestCheck_NoticesRoundTripAndTakeTheWarehouseFindings(t *testing.T) {
 // SetNotices keeps its own copy, so findings applied to the check never change
 // the caller's slice.
 func TestCheck_SetNoticesCopiesTheSlice(t *testing.T) {
-	r := releasecheck.NewCandidate("rel-c", "finance", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	r := releasecheck.NewCandidate("rel-c", "finance", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	in := []release.Notice{{Kind: "seed_reload", NodeID: "analytics.seed_a", EngineFamily: warehouse.SchemaBound, Prediction: "reloads"}}
 	r.SetNotices(in)
 	require.True(t, r.ApplyWarehouseFindings("analytics.seed_a", seedreload.Findings{Checked: true, Completeness: "none"}))

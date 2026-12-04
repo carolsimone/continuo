@@ -38,19 +38,22 @@ const MaxDocumentBytes = 512 << 20
 // Node is one node of a release's topology. UniqueID is "<schema>.<table>",
 // lowercased, except for a dbt test, which keeps its dbt unique id.
 type Node struct {
-	UniqueID           string   `json:"unique_id"`
-	SchemaName         string   `json:"schema_name"`
-	TableName          string   `json:"table_name"`
-	ResolvedRelationID string   `json:"resolved_relation_id"`
-	ProjectName        string   `json:"project_name"`
-	NodeType           string   `json:"node_type"`
-	TestCount          int      `json:"test_count"`
-	ContentHash        string   `json:"content_hash"`
-	ImageTag           string   `json:"image_tag"`
-	OriginalFilePath   string   `json:"original_file_path"`
-	UpstreamUniqueIDs  []string `json:"upstream_unique_ids"`
-	Schedule           string   `json:"schedule"`
-	SecretRef          string   `json:"secret_ref,omitempty"`
+	UniqueID           string `json:"unique_id"`
+	SchemaName         string `json:"schema_name"`
+	TableName          string `json:"table_name"`
+	ResolvedRelationID string `json:"resolved_relation_id"`
+	ProjectName        string `json:"project_name"`
+	NodeType           string `json:"node_type"`
+	TestCount          int    `json:"test_count"`
+	ContentHash        string `json:"content_hash"`
+	ImageTag           string `json:"image_tag"`
+	// ImageDigest is the digest (sha256:<64 hex>) of the image ImageTag names,
+	// when the node's release named one; empty otherwise.
+	ImageDigest       string   `json:"image_digest,omitempty"`
+	OriginalFilePath  string   `json:"original_file_path"`
+	UpstreamUniqueIDs []string `json:"upstream_unique_ids"`
+	Schedule          string   `json:"schedule"`
+	SecretRef         string   `json:"secret_ref,omitempty"`
 	// RelationName is the relation the node writes, as declared, when it
 	// differs from TableName (an alias, or `<name>_v<n>` for a versioned
 	// model); empty otherwise.
@@ -104,7 +107,7 @@ func Key(tenantID, releaseID string) string {
 // CanonicalJSON renders d in the one byte form every writer produces: nodes
 // ordered by unique_id (a stable sort, so equal ids keep their input order),
 // each node's upstream ids sorted, object keys sorted, compact separators,
-// UTF-8 text without HTML escaping, secret_ref, relation_name and
+// UTF-8 text without HTML escaping, secret_ref, image_digest, relation_name,
 // seed_columns_hash and materialized omitted when empty, seed_columns omitted
 // when it holds no column, full_refresh omitted when nil, timeout_seconds
 // omitted when not above 0, schema_version set to SchemaVersion, no trailing newline.
@@ -134,6 +137,9 @@ func CanonicalJSON(d Document) ([]byte, error) {
 		}
 		if n.SecretRef != "" {
 			node["secret_ref"] = n.SecretRef
+		}
+		if n.ImageDigest != "" {
+			node["image_digest"] = n.ImageDigest
 		}
 		if n.RelationName != "" {
 			node["relation_name"] = n.RelationName

@@ -83,7 +83,7 @@ func TestHandleReceiveFix_RefusesOntologyWith400(t *testing.T) {
 func TestHandleReceiveFix_CandidateIDConflictIs409(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)
-	releases.releases["rel-9"] = releasecheck.NewCandidate("rel-9", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, now)
+	releases.releases["rel-9"] = releasecheck.NewCandidate("rel-9", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, now)
 
 	in := validFixInput()
 	in.CheckID = "rel-9"
@@ -95,7 +95,7 @@ func TestHandleReceiveFix_CandidateIDConflictIs409(t *testing.T) {
 func TestHandleReceiveCandidate_FixIDConflictIs409(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)
-	releases.releases["check-9"] = releasecheck.NewFix("check-9", "core", "img", "rel-0", 1, 1, "", release.ManifestKindDbt, now)
+	releases.releases["check-9"] = releasecheck.NewFix("check-9", "core", release.Image{Tag: "img"}, "rel-0", 1, 1, "", release.ManifestKindDbt, now)
 
 	body, _ := json.Marshal(ReceiveCandidateRequest{
 		Project: "core", ReleaseID: "check-9", ImageTag: "img", Repo: "org/r", CommitSHA: "sha",
@@ -138,6 +138,7 @@ func TestHandleReceiveCandidate_RefusesFixFieldsWith400(t *testing.T) {
 func TestHandleReceiveFix_StoresEveryWireFieldAsSent(t *testing.T) {
 	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
 	raw := `{"check_id":"verify-rel-7-core-r2-t3","project":"core","image_tag":"img:7","kind":"dbt",` +
+		`"image_digest":"sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7",` +
 		`"verifies_release_id":"rel-7","round":2,"try":3,"source_overlay_uri":"s3://b/core/overlay.tar.gz"}`
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/release-checks", strings.NewReader(raw))
@@ -151,6 +152,6 @@ func TestHandleReceiveFix_StoresEveryWireFieldAsSent(t *testing.T) {
 	assert.Equal(t, 2, stored.Round())
 	assert.Equal(t, 3, stored.Try())
 	assert.Equal(t, "s3://b/core/overlay.tar.gz", stored.SourceOverlayURI())
-	assert.Equal(t, "img:7", stored.ImageTags()["core"])
+	assert.Equal(t, release.Image{Tag: "img:7", Digest: "sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"}, stored.Image("core"))
 	assert.Equal(t, release.ManifestKindDbt, stored.ManifestKind())
 }

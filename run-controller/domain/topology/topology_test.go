@@ -49,6 +49,17 @@ func TestNewRelease_DropsTestsAndSortsNodesByKey(t *testing.T) {
 	}, rel.Nodes[1])
 }
 
+// A node keeps the image digest its release named beside the tag.
+func TestNewRelease_KeepsEachNodesImageDigest(t *testing.T) {
+	const digest = "sha256:51c951c951c951c951c951c951c951c951c951c951c951c951c951c951c951c9"
+	withDigest := spec("stg", "orders", "dbt-model")
+	withDigest.ImageDigest = digest
+	rel, err := topology.NewRelease("default", "rel-1", 1, "u", "s", []topology.NodeSpec{withDigest, spec("raw", "orders", "dbt-seed")})
+	require.NoError(t, err)
+	assert.Equal(t, "", rel.Nodes[0].ImageDigest)
+	assert.Equal(t, digest, rel.Nodes[1].ImageDigest)
+}
+
 // An upstream that names a dbt test or a node the release does not hold yields
 // no edge, and a repeated upstream yields one.
 func TestNewRelease_DerivesEdgesBetweenNonTestNodes(t *testing.T) {

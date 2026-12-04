@@ -17,6 +17,9 @@ type SeedBuildNode struct {
 	TableName   string
 	NodeType    pkg_model.NodeType // always NodeTypeDbtSeed
 	ImageTag    string
+	// ImageDigest is the digest of the seed's image when the release named
+	// one; the seed-build Job then runs the team image by it.
+	ImageDigest string
 	// DependentsCheck is the report-mode check the seed's pod runs against the
 	// production table it stands for, whose findings the leg's result
 	// returns; nil when the request asks for none.

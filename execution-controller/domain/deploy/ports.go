@@ -41,6 +41,10 @@ type JobSpec struct {
 	TableName    string
 	NodeType     string
 	ImageTag     string
+	// ImageDigest is the digest (sha256:<64 hex>) of the image ImageTag names,
+	// when the run's release named one: the Job then runs the image by digest.
+	// Empty otherwise.
+	ImageDigest string
 	// SecretRef names the continuo-api-* Secret a python-api node's pod
 	// receives as env vars; empty for every other node.
 	SecretRef string
@@ -79,14 +83,17 @@ type JobSpec struct {
 // JobSpec it carries no adapter concerns such as the namespace; NodeType stays
 // a string so the domain port does not depend on pkg_model.
 type ValidationJobSpec struct {
-	JobName              string
-	ReleaseID            string
-	NodeID               string
-	ProjectName          string
-	SchemaName           string
-	TableName            string
-	NodeType             string
-	ImageTag             string
+	JobName     string
+	ReleaseID   string
+	NodeID      string
+	ProjectName string
+	SchemaName  string
+	TableName   string
+	NodeType    string
+	ImageTag    string
+	// ImageDigest is the digest of the team image, when the release named one:
+	// a compile or seed-build Job runs the team image by it. Empty otherwise.
+	ImageDigest          string
 	CandidateSchema      string
 	CandidateArtifactURI string
 	ValidationOp         string

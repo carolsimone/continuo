@@ -262,7 +262,7 @@ func TestHandleValidationResult_AllOK_Promotes(t *testing.T) {
 	require.NotNil(t, pointer)
 	assert.Equal(t, "rA", pointer.ReleaseID())
 	assert.Equal(t, "s3://continuo/svc-a/rA/manifest.json", pointer.ManifestS3Key())
-	assert.Equal(t, "sha-a", pointer.ImageTag())
+	assert.Equal(t, release.Image{Tag: "sha-a"}, pointer.Image())
 }
 
 // seedToValidatingFix mirrors seedToValidating but seeds a
@@ -273,7 +273,7 @@ func seedToValidatingFix(t *testing.T, releaseID string) (*handlers.Deps, *fakeS
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 
-	store.SeedRelease(releasecheck.NewFix(releaseID, "svc-a", "sha-a", "", 1, 1, "", release.ManifestKindDbt, deps.Clock.Now()))
+	store.SeedRelease(releasecheck.NewFix(releaseID, "svc-a", release.Image{Tag: "sha-a"}, "", 1, 1, "", release.ManifestKindDbt, deps.Clock.Now()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
 		ReleaseID: releaseID, Status: "ok",
@@ -395,7 +395,7 @@ func TestHandleValidationResult_Fix_StopsAtPassed_NeverPromotes(t *testing.T) {
 func TestHandleValidationResult_FixPasses_NoReleaseEvents_FinishedEmitted(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	deps, store := newDeps(now)
-	r := releasecheck.NewFix("verify-rel-1-core-r2-t3", "core", "img", "rel-1", 2, 3, "", release.ManifestKindDbt, now)
+	r := releasecheck.NewFix("verify-rel-1-core-r2-t3", "core", release.Image{Tag: "img"}, "rel-1", 2, 3, "", release.ManifestKindDbt, now)
 	require.NoError(t, r.TransitionToParsing(now))
 	require.NoError(t, r.TransitionToValidating(store.storeTopology(r.ID(), release.Topology{{UniqueID: "model.core.orders", ProjectName: "core"}}), []string{"model.core.orders"}, now))
 	r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "model.core.orders", Status: "ok"})
@@ -432,7 +432,7 @@ func TestHandleValidationResult_FixPasses_NoReleaseEvents_FinishedEmitted(t *tes
 func TestHandleValidationResult_FixFails_NoReleaseRejected_FinishedEmitted(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	deps, store := newDeps(now)
-	r := releasecheck.NewFix("verify-rel-1-core-r1-t1", "core", "img", "rel-1", 1, 1, "", release.ManifestKindDbt, now)
+	r := releasecheck.NewFix("verify-rel-1-core-r1-t1", "core", release.Image{Tag: "img"}, "rel-1", 1, 1, "", release.ManifestKindDbt, now)
 	require.NoError(t, r.TransitionToParsing(now))
 	require.NoError(t, r.TransitionToValidating(store.storeTopology(r.ID(), release.Topology{{UniqueID: "model.core.orders", ProjectName: "core"}}), []string{"model.core.orders"}, now))
 	r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "model.core.orders", Status: "failed"})
@@ -456,7 +456,7 @@ func TestHandleValidationResult_FixFails_NoReleaseRejected_FinishedEmitted(t *te
 func TestHandleValidationResult_CandidatePromoted_EmitsFinishedToo(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	deps, store := newDeps(now)
-	r := releasecheck.NewCandidate("rel-1", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, now)
+	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, now)
 	require.NoError(t, r.TransitionToParsing(now))
 	require.NoError(t, r.TransitionToValidating(store.storeTopology(r.ID(), release.Topology{{UniqueID: "model.core.orders", ProjectName: "core"}}), []string{"model.core.orders"}, now))
 	r.UpsertStageResult("validation", releasecheck.NodeValidationResult{NodeID: "model.core.orders", Status: "ok"})

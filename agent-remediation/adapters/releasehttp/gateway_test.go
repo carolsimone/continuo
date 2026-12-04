@@ -62,6 +62,24 @@ func TestSubmit_PostsTheReleaseCheckBody(t *testing.T) {
 	}, got)
 }
 
+// A fix's release check of a release whose image has a digest posts it beside
+// the tag, so the check's Jobs run the image by digest.
+func TestSubmit_PostsTheImageDigest(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+	g := NewGateway(srv.URL, &fakeEvidence{}, nil)
+	require.NoError(t, g.Submit(context.Background(), ports.ReleaseCheckRequest{
+		CheckID: "v", Project: "core", ImageTag: "img:1", ImageDigest: "sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+		Kind: ports.ManifestKindDbt, VerifiesReleaseID: "rel-1", Round: 1, Try: 1,
+	}))
+	assert.Equal(t, "img:1", got["image_tag"])
+	assert.Equal(t, "sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d", got["image_digest"])
+}
+
 func TestSubmit_PythonOmitsTheOverlay(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -195,13 +213,27 @@ func TestStatus_FailedFallsBackWhenNoSentinelJSON(t *testing.T) {
 	assert.Equal(t, "validation_failed — 1 node failed", st.NodeErrors["model.core.orders"])
 }
 
-func TestImageTag_ReadsTheReleaseNotTheRun(t *testing.T) {
+func TestImage_ReadsTheReleaseNotTheRun(t *testing.T) {
 	srv := releaseServer(t, "/releases/rel-1", http.StatusOK, `{"release_id":"rel-1","image_tags":{"core":"img:9"}}`)
 	defer srv.Close()
 	g := NewGateway(srv.URL, &fakeEvidence{}, nil)
-	tag, err := g.ImageTag(context.Background(), "rel-1", "core")
+	image, err := g.Image(context.Background(), "rel-1", "core")
 	require.NoError(t, err)
-	assert.Equal(t, "img:9", tag)
+	assert.Equal(t, ports.Image{Tag: "img:9"}, image)
+}
+
+// A release whose project's image has a digest names it in image_digests.
+func TestImage_ReadsTheProjectsDigest(t *testing.T) {
+	srv := releaseServer(t, "/releases/rel-1", http.StatusOK,
+		`{"release_id":"rel-1","image_tags":{"core":"img:9","billing":"img:2"},"image_digests":{"core":"sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"}}`)
+	defer srv.Close()
+	g := NewGateway(srv.URL, &fakeEvidence{}, nil)
+	image, err := g.Image(context.Background(), "rel-1", "core")
+	require.NoError(t, err)
+	assert.Equal(t, ports.Image{Tag: "img:9", Digest: "sha256:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"}, image)
+	image, err = g.Image(context.Background(), "rel-1", "billing")
+	require.NoError(t, err)
+	assert.Equal(t, ports.Image{Tag: "img:2"}, image)
 }
 
 func TestFailingNodes_ReadsTheReleaseNotTheRun(t *testing.T) {

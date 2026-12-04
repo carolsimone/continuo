@@ -55,9 +55,9 @@ func TestAdvanceQueue_AQueuedOntologyCheckIsRejectedAtActivationWhileTheSwitchIs
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
 	require.False(t, deps.OntologyEnabled)
-	store.SeedRelease(releasecheck.NewCandidate("rOnt", "company-ontology", "img:1", false, false, "acme/ontology", "cafebabe",
+	store.SeedRelease(releasecheck.NewCandidate("rOnt", "company-ontology", release.Image{Tag: "img:1"}, false, false, "acme/ontology", "cafebabe",
 		release.ManifestKindOntology, deps.Clock.Now()))
-	store.SeedRelease(releasecheck.NewCandidate("rBehind", "svc-y", "img:2", false, false, "acme/demo", "deadbeef",
+	store.SeedRelease(releasecheck.NewCandidate("rBehind", "svc-y", release.Image{Tag: "img:2"}, false, false, "acme/demo", "deadbeef",
 		release.ManifestKindDbt, deps.Clock.Now().Add(time.Second)))
 
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
@@ -76,7 +76,7 @@ func TestAdvanceQueue_AQueuedOntologyCheckIsRejectedAtActivationWhileTheSwitchIs
 func TestHandleParsedManifest_AParsingOntologyCheckIsRejectedWhileTheSwitchIsOff(t *testing.T) {
 	deps, store := ontologyDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "prev", "s3://continuo/svc-a/prev/manifest.json", "sha-a",
+	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "prev", "s3://continuo/svc-a/prev/manifest.json", release.Image{Tag: "sha-a"},
 		release.ManifestKindDbt, time.Unix(0, 0)))
 	topo := release.Topology{
 		{UniqueID: "a", ProjectName: "svc-a", ContentHash: "h_a"},

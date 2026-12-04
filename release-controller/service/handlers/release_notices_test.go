@@ -24,14 +24,14 @@ func TestReleaseNotices_ARebaselineGetsNoNoticeAndNoDependentsCheck(t *testing.T
 	candidate, prod := release.Topology{candSeed, view}, release.Topology{prodSeed}
 	d := &Deps{Logger: slog.Default(), Family: warehouse.SchemaBound, Engine: "postgres"}
 
-	rebaseline := releasecheck.NewCandidate("rel-r", "finance", "tag", true, true, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	rebaseline := releasecheck.NewCandidate("rel-r", "finance", release.Image{Tag: "tag"}, true, true, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	notices, dependentsChecks := releaseNotices(d, rebaseline, candidate, prod)
 	require.NotNil(t, notices)
 	require.NotNil(t, dependentsChecks)
 	assert.Empty(t, notices)
 	assert.Empty(t, dependentsChecks)
 
-	bootstrap := releasecheck.NewCandidate("rel-b", "finance", "tag", true, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
+	bootstrap := releasecheck.NewCandidate("rel-b", "finance", release.Image{Tag: "tag"}, true, false, "acme/demo", "deadbeef", release.ManifestKindDbt, time.Unix(0, 0))
 	notices, dependentsChecks = releaseNotices(d, bootstrap, candidate, prod)
 	require.Len(t, notices, 1)
 	assert.True(t, notices[0].Unvalidated)
@@ -50,7 +50,7 @@ func TestReleaseNotices_AReleaseCheckGetsNoNoticeAndNoDependentsCheck(t *testing
 	var logBuf bytes.Buffer
 	d := &Deps{Logger: slog.New(slog.NewTextHandler(&logBuf, nil)), Family: warehouse.SchemaBound, Engine: "postgres"}
 
-	v := releasecheck.NewFix("verify-1", "finance", "tag", "rel-orig", 1, 1, "", release.ManifestKindDbt, time.Unix(0, 0))
+	v := releasecheck.NewFix("verify-1", "finance", release.Image{Tag: "tag"}, "rel-orig", 1, 1, "", release.ManifestKindDbt, time.Unix(0, 0))
 	notices, dependentsChecks := releaseNotices(d, v, release.Topology{candSeed, view}, release.Topology{prodSeed})
 	require.NotNil(t, notices)
 	require.NotNil(t, dependentsChecks)

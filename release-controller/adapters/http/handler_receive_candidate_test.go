@@ -39,6 +39,24 @@ func TestHandleReceiveCandidate_Accepted(t *testing.T) {
 	assert.NotNil(t, releases.releases["rel-1"])
 }
 
+// POST /releases takes the image's digest in image_digest and stores it beside
+// the tag; a digest that is not one is refused as the caller's mistake.
+func TestHandleReceiveCandidate_StoresTheImageDigestAndRefusesAMalformedOne(t *testing.T) {
+	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
+	srv := newTestServer(deps)
+
+	rec := postCandidateBody(srv, `{"project":"core","release_id":"rel-1","image_tag":"img:1",`+
+		`"image_digest":"sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7","repo":"org/r","commit_sha":"sha"}`)
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+	assert.Equal(t, release.Image{Tag: "img:1", Digest: "sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"}, releases.releases["rel-1"].Image("core"))
+
+	rec = postCandidateBody(srv, `{"project":"core","release_id":"rel-2","image_tag":"img:1",`+
+		`"image_digest":"img:1","repo":"org/r","commit_sha":"sha"}`)
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `image_digest "img:1" is not an image digest: sha256: followed by 64 lowercase hex digits`)
+	assert.Nil(t, releases.releases["rel-2"])
+}
+
 func postCandidateBody(srv *Server, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	srv.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader([]byte(body))))
@@ -123,7 +141,7 @@ func TestHandleReceiveCandidate_OntologyConflictsAre409(t *testing.T) {
 	t.Run("a second ontology project", func(t *testing.T) {
 		deps, releases := newRetryRemediationDeps(now)
 		deps.OntologyEnabled = true
-		seedProductionPointer(t, deps, release.NewProductionPointer("ontology-a", "rel-0", "s3://b/ontology-a/rel-0/ontology.yaml", "img:1",
+		seedProductionPointer(t, deps, release.NewProductionPointer("ontology-a", "rel-0", "s3://b/ontology-a/rel-0/ontology.yaml", release.Image{Tag: "img:1"},
 			release.ManifestKindOntology, now))
 		in := validCandidateInput()
 		in.Project, in.Kind = "ontology-b", "ontology"
@@ -138,7 +156,7 @@ func TestHandleReceiveCandidate_OntologyConflictsAre409(t *testing.T) {
 	t.Run("a dbt project released as the ontology", func(t *testing.T) {
 		deps, releases := newRetryRemediationDeps(now)
 		deps.OntologyEnabled = true
-		seedProductionPointer(t, deps, release.NewProductionPointer("core", "rel-0", "s3://b/core/rel-0/manifest.json", "img:1",
+		seedProductionPointer(t, deps, release.NewProductionPointer("core", "rel-0", "s3://b/core/rel-0/manifest.json", release.Image{Tag: "img:1"},
 			release.ManifestKindDbt, now))
 		in := validCandidateInput()
 		in.Kind = "ontology"
@@ -153,7 +171,7 @@ func TestHandleReceiveCandidate_OntologyConflictsAre409(t *testing.T) {
 	t.Run("the ontology project released as python", func(t *testing.T) {
 		deps, releases := newRetryRemediationDeps(now)
 		deps.OntologyEnabled = true
-		seedProductionPointer(t, deps, release.NewProductionPointer("core", "rel-0", "s3://b/core/rel-0/ontology.yaml", "img:1",
+		seedProductionPointer(t, deps, release.NewProductionPointer("core", "rel-0", "s3://b/core/rel-0/ontology.yaml", release.Image{Tag: "img:1"},
 			release.ManifestKindOntology, now))
 		in := validCandidateInput()
 		in.Kind = "python"
@@ -235,7 +253,7 @@ func TestHandleReceiveCandidate_ConflictingResubmitIs409(t *testing.T) {
 	rec := postCandidate(srv, in)
 
 	require.Equal(t, http.StatusConflict, rec.Code)
-	assert.Equal(t, "release id already names a different candidate: \"rel-1\" has a different project, image tag, kind, bootstrap or rebaseline flag, or source change\n", rec.Body.String())
+	assert.Equal(t, "release id already names a different candidate: \"rel-1\" has a different project, image tag or digest, kind, bootstrap or rebaseline flag, or source change\n", rec.Body.String())
 	assert.Equal(t, "img:1", releases.releases["rel-1"].ImageTags()["core"])
 }
 
@@ -244,8 +262,8 @@ func TestHandleReceiveCandidate_ConflictingResubmitIs409(t *testing.T) {
 func TestHandleReceiveCandidate_IdenticalResubmitOfAnAdvancedCandidateIs202(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)
-	r := releasecheck.NewCandidate("rel-1", "core", "img:1", false, false, "org/r", "sha", release.ManifestKindDbt, now)
-	r.SetAssembledImageTags(map[string]string{"core": "img:1", "billing": "img:9"})
+	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1"}, false, false, "org/r", "sha", release.ManifestKindDbt, now)
+	r.SetAssembledImages(map[string]release.Image{"core": {Tag: "img:1"}, "billing": {Tag: "img:9"}})
 	require.NoError(t, r.TransitionToParsing(now))
 	releases.releases["rel-1"] = r
 

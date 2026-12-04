@@ -121,7 +121,7 @@ func TestCheck_PrintsTheLiveTopology(t *testing.T) {
 func TestTopologyRoundTrip(t *testing.T) {
 	topo := release.Topology{{ //nolint:gosec // G101: SecretRef names a Kubernetes Secret; it is not a credential
 		UniqueID: "a", SchemaName: "s", TableName: "t", ResolvedRelationID: "s.t", ProjectName: "svc",
-		NodeType: "python-api", ContentHash: "h", TestCount: 2, ImageTag: "img",
+		NodeType: "python-api", ContentHash: "h", TestCount: 2, ImageTag: "img", ImageDigest: "sha256:9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a",
 		UpstreamUniqueIDs: []string{"b"}, Schedule: "daily", OriginalFilePath: "p.py", SecretRef: "continuo-api-x",
 		TimeoutSeconds: 7200, RelationName: "T_Rel", SeedColumnsHash: "sha256:e5a0",
 	}}
