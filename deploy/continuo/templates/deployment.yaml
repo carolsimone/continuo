@@ -307,7 +307,7 @@ spec:
           {{- $needsS3 := has $svc.name (include "continuo.s3.credentialComponents" $ | fromJsonArray) }}
           {{- $needsPostgres := hasKey (include "continuo.postgres.componentDatabases" $ | fromJson) $svc.name }}
           {{- $needsRedisLogin := and (has $svc.name (include "continuo.redis.clientComponents" $ | fromJsonArray)) (eq (include "continuo.redis.mode" $) "perComponent") }}
-          {{- if or $svc.secretEnv $svc.env $needsS3 $needsPostgres $needsRedisLogin (eq $svc.name "ui") $isAgent $companyFiles }}
+          {{- if or $svc.secretEnv $svc.env $needsS3 $needsPostgres $needsRedisLogin (eq $svc.name "ui") (eq $svc.name "execution-controller") $isAgent $companyFiles }}
           env:
             {{- /*
               Components that read or write object storage get their S3 credentials
@@ -347,6 +347,15 @@ spec:
                    the file is the ci-auth ConfigMap mounted below. */}}
             - name: CI_AUTH_CONFIG_PATH
               value: /app/ci-auth/ci-auth.json
+            {{- end }}
+            {{- if eq $svc.name "execution-controller" }}
+            {{- /* The worker port and the worker PKI, injected here rather than
+                   through execution-controller's `components` entry so an
+                   overridden or reused `components` list cannot drop them. */}}
+            - name: WORKER_GRPC_PORT
+              value: {{ include "continuo.worker.port" $ | quote }}
+            - name: WORKER_PKI_DIR
+              value: {{ include "continuo.worker.pkiDir" $ | quote }}
             {{- end }}
             {{- if $isAgent }}
             {{- with include "continuo.agent.env" $ | trim }}
@@ -413,7 +422,7 @@ spec:
             {{- end }}
           {{- end }}
           {{- end }}
-          {{- if or $svc.httpPort $svc.grpcPort $servesMetrics }}
+          {{- if or $svc.httpPort $svc.grpcPort $servesMetrics (eq $svc.name "execution-controller") }}
           ports:
             {{- if $svc.httpPort }}
             - name: http
@@ -426,6 +435,10 @@ spec:
             {{- if $servesMetrics }}
             - name: metrics
               containerPort: {{ include "continuo.metrics.port" $ }}
+            {{- end }}
+            {{- if eq $svc.name "execution-controller" }}
+            - name: worker
+              containerPort: {{ include "continuo.worker.port" $ }}
             {{- end }}
           {{- end }}
           {{- if $svc.httpPort }}
@@ -508,6 +521,11 @@ spec:
               mountPath: /app/ci-auth
               readOnly: true
           {{- end }}
+          {{- if eq $svc.name "execution-controller" }}
+            - name: worker-pki
+              mountPath: {{ include "continuo.worker.pkiDir" $ }}
+              readOnly: true
+          {{- end }}
           {{- if $projection }}
             - name: continuo-credentials
               mountPath: {{ include "continuo.credentialDir" $ }}
@@ -520,6 +538,11 @@ spec:
         - name: ci-auth
           configMap:
             name: {{ include "continuo.ciAuthConfigMapName" $ }}
+      {{- end }}
+      {{- if eq $svc.name "execution-controller" }}
+        - name: worker-pki
+          secret:
+            secretName: {{ include "continuo.worker.pkiSecretName" $ }}
       {{- end }}
       {{- if $projection }}
         {{- /* The Secret keys the pod reads as credential files, one file per

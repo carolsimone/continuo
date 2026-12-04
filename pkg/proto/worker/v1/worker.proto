@@ -1,0 +1,147 @@
+syntax = "proto3";
+
+package worker.v1;
+
+option go_package = "github.com/carolsimone/continuo/pkg/proto/worker/v1;workerv1";
+
+import "google/protobuf/timestamp.proto";
+
+// WorkerConnection is the connection a worker opens to execution-controller.
+//
+// The worker dials execution-controller's worker port with mutual TLS.
+// execution-controller ends the TLS itself and shows a certificate signed by
+// the install's worker certificate authority; the worker trusts only that
+// authority. Register is the one call execution-controller accepts from a
+// worker that shows no certificate; every other call needs the certificate
+// Register returned, and the tenant and the worker of a call are the ones
+// that certificate names. A message never names its own tenant.
+//
+// Every message holds its whole meaning in its own fields: a refusal is a
+// message (Refusal), never a gRPC status, so a later carrier can move the same
+// messages. A worker meets a gRPC status only for what no message can answer:
+// UNAUTHENTICATED on a call other than Register made without a worker
+// certificate, and INTERNAL (Register) or UNAVAILABLE (Attempts) when
+// execution-controller fails on its own side, which the worker answers by
+// connecting again.
+service WorkerConnection {
+  // Register exchanges a registration token and a certificate request for a
+  // short-lived certificate that names the tenant and the worker. The worker
+  // makes its own private key and keeps it; only the request leaves it.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+
+  // Attempts is the control stream. The worker opens it, sends Hello first and
+  // keeps it open; execution-controller answers Welcome or a refusal. After
+  // Welcome both sides send a Heartbeat every heartbeat interval, and either
+  // side closes the stream after three intervals without a message.
+  rpc Attempts(stream FromWorker) returns (stream ToWorker);
+}
+
+message RegisterRequest {
+  // The worker's id: lowercase letters, digits and '-', 1 to 63 characters,
+  // starting and ending with a letter or a digit.
+  string worker_id = 1;
+  // The registration token. On an open-source install it is the standing
+  // token the chart keeps in the worker's registration Secret.
+  string token = 2;
+  // A PEM-encoded PKCS #10 certificate request, signed by the worker's key.
+  bytes certificate_request = 3;
+}
+
+message RegisterResponse {
+  oneof result {
+    Registered registered = 1;
+    Refusal refusal = 2;
+  }
+}
+
+message Registered {
+  // The PEM-encoded certificate execution-controller signed for the worker.
+  bytes certificate = 1;
+  // The tenant the certificate names, which the token decided.
+  string tenant_id = 2;
+  // When the certificate stops being valid.
+  google.protobuf.Timestamp not_after = 3;
+}
+
+// Refusal says why execution-controller refused a call, in a word of the
+// worker_connection_refusal vocabulary (pkg/streams/contract.yaml), with a
+// sentence for a person.
+message Refusal {
+  string reason = 1;
+  string message = 2;
+  // The version the worker must upgrade to, set when the reason is
+  // protocol_unsupported or version_unsupported.
+  string upgrade_to = 3;
+}
+
+message FromWorker {
+  // The protocol version the worker speaks.
+  uint32 protocol = 1;
+  oneof body {
+    Hello hello = 2;
+    Heartbeat heartbeat = 6;
+  }
+}
+
+message ToWorker {
+  // The protocol version execution-controller speaks.
+  uint32 protocol = 1;
+  oneof body {
+    Welcome welcome = 2;
+    Heartbeat heartbeat = 6;
+  }
+}
+
+// Hello is the worker's first message on the control stream. It lists no
+// attempts: those travel after Welcome.
+message Hello {
+  // The worker's id; it must be the worker the certificate names.
+  string worker_id = 1;
+  // The worker's release version ("0.27.0"), empty for a build that is no
+  // release.
+  string version = 2;
+  // The protocol versions the worker can follow.
+  repeated uint32 protocol_versions = 3;
+  // The recipe versions the worker can follow.
+  repeated uint32 recipe_versions = 4;
+  // How many Jobs the worker offers to run at once.
+  uint32 job_capacity = 5;
+  // The highest intent number the worker has acted on; every lower one was
+  // acted on too.
+  uint64 done_up_to = 6;
+  // The results of the worker's start-up checks.
+  CheckResults checks = 7;
+}
+
+message CheckResults {
+  // True when every start-up check passed and the worker takes work.
+  bool ready = 1;
+  // The first start-up check that failed, empty when none did.
+  string failed_check = 2;
+}
+
+message Welcome {
+  oneof result {
+    Accepted accepted = 1;
+    Refusal refusal = 2;
+  }
+}
+
+message Accepted {
+  // The epoch of the worker's lease this connection holds. It goes up each
+  // time a connection takes the worker's lease.
+  uint64 epoch = 1;
+  // The last "done up to" execution-controller saved for the worker.
+  uint64 done_up_to = 2;
+}
+
+message Heartbeat {
+  // When the message was sent. From execution-controller it is the database's
+  // clock, from which the worker estimates its clock offset; from the worker,
+  // its own clock.
+  google.protobuf.Timestamp sent_at = 1;
+  // From the worker: how many Jobs it runs now.
+  uint32 running_jobs = 2;
+  // From the worker: whether its Kubernetes API answers.
+  bool kubernetes_answers = 3;
+}

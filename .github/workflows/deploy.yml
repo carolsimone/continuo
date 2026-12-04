@@ -83,6 +83,7 @@ jobs:
               - 'agent-remediation/**'
               - 'dead-letter-controller/**'
               - 'egress-proxy/**'
+              - 'worker/**'
               - 's3-sidecar/**'
               - 'dbt/base/**'
             run_controller:
@@ -145,6 +146,12 @@ jobs:
               - 'go.work.sum'
               - 'pkg/**'
               - 'egress-proxy/**'
+            worker:
+              - 'Dockerfile.base'
+              - 'go.work'
+              - 'go.work.sum'
+              - 'pkg/**'
+              - 'worker/**'
             migrations:
               - 'db/**'
             s3_sidecar:
@@ -173,6 +180,7 @@ jobs:
           AGENT_REMEDIATION_CHANGED: ${{ steps.filter.outputs.agent_remediation }}
           DEAD_LETTER_CONTROLLER_CHANGED: ${{ steps.filter.outputs.dead_letter_controller }}
           EGRESS_PROXY_CHANGED: ${{ steps.filter.outputs.egress_proxy }}
+          WORKER_CHANGED: ${{ steps.filter.outputs.worker }}
           MIGRATIONS_CHANGED: ${{ steps.filter.outputs.migrations }}
           S3_SIDECAR_CHANGED: ${{ steps.filter.outputs.s3_sidecar }}
           CONTINUO_DBT_CHANGED: ${{ steps.filter.outputs.continuo_dbt }}
@@ -190,6 +198,7 @@ jobs:
               --arg agent_remediation "$AGENT_REMEDIATION_CHANGED" \
               --arg dead_letter_controller "$DEAD_LETTER_CONTROLLER_CHANGED" \
               --arg egress_proxy "$EGRESS_PROXY_CHANGED" \
+              --arg worker "$WORKER_CHANGED" \
               --arg migrations "$MIGRATIONS_CHANGED" \
               --arg s3_sidecar "$S3_SIDECAR_CHANGED" \
               --arg continuo_dbt "$CONTINUO_DBT_CHANGED" \
@@ -206,6 +215,7 @@ jobs:
                   {image: "agent-remediation", changed: $agent_remediation, dockerfile: "agent-remediation/Dockerfile.prod", context: "."},
                   {image: "dead-letter-controller", changed: $dead_letter_controller, dockerfile: "dead-letter-controller/Dockerfile.prod", context: "."},
                   {image: "egress-proxy", changed: $egress_proxy, dockerfile: "egress-proxy/Dockerfile.prod", context: "."},
+                  {image: "worker", changed: $worker, dockerfile: "worker/Dockerfile.prod", context: "."},
                   {image: "migrations", changed: $migrations, dockerfile: "db/Dockerfile.migrate", context: "db"},
                   {image: "s3-sidecar", changed: $s3_sidecar, dockerfile: "s3-sidecar/Dockerfile", context: "s3-sidecar"},
                   {image: "dbt", changed: $continuo_dbt, dockerfile: "execution-controller/Dockerfile.continuo-dbt", context: "."}

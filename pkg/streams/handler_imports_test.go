@@ -38,6 +38,7 @@ var handlerDirs = []string{
 	"execution-controller/service/validation",
 	"execution-controller/service/observer",
 	"execution-controller/service/reports",
+	"execution-controller/service/workerconn",
 	"release-controller/service/handlers",
 	"agent-chat/service/chat",
 	"agent-chat/service/retention",
@@ -46,6 +47,7 @@ var handlerDirs = []string{
 	"dead-letter-controller/service/handlers",
 	"dead-letter-controller/service/trimmer",
 	"egress-proxy/service",
+	"worker/service",
 	// Every component's Unit-of-Work port. The interface is application
 	// vocabulary; the concrete *UnitOfWork that satisfies it belongs in
 	// adapters/postgres, so this package must not reach back into an adapter.

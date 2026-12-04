@@ -147,6 +147,16 @@ A pull request that stores a new field updates this list in the same pull reques
 |---|---|---|---|---|
 | `run_id`, `cancelled_at` | A run that was cancelled, so no Job of it starts | The replay horizon | execution-controller | execution-controller deletes it after the replay horizon |
 
+#### `worker_connections`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `worker_id` | A worker and the tenant its certificate names | For good | execution-controller | No delete path today |
+| `held_by_instance`, `epoch`, `valid_until` | The worker's lease: the execution-controller pod that holds its connection, how many times a connection took the lease, and until when the lease holds | For good; the holder and `valid_until` are cleared when the connection closes | execution-controller | No delete path today |
+| `connected_since`, `disconnected_since` | When the worker's current or last connection opened, and when it closed | For good | execution-controller | No delete path today |
+| `from_address` | The network address the worker's current or last connection came from (behind a proxy, the proxy's) | For good; each connection replaces it | execution-controller | No delete path today |
+| `done_up_to`, `ready`, `failed_check` | The highest intent the worker acted on, and the readiness and first failed start-up check it reported | For good | execution-controller | No delete path today |
+
 #### `validation_aggregates`
 
 | Field | What it is | How long it is kept | Who can read it | How it is deleted |
@@ -525,6 +535,7 @@ Each stream entry is one event between components. The entries are removed by de
 continuo also hands a tenant's data to places it does not keep:
 
 - **Kubernetes.** A finished Job and its pods, with their logs, stay in the cluster for `execution.jobTTLMinutes` (30 minutes) after they finish.
-- **Log lines.** The UI prints one audit line per sign-in, sign-out, change and refused action to its standard output, with the person's user id and email address. Every component prints log lines that name runs, nodes and releases. The install's log collection keeps them as long as it is set to.
+- **Kubernetes Secrets of the worker connection.** The worker keeps its private key and the certificate execution-controller signed for it (which names the tenant and the worker) in its identity Secret, `<release>-worker-identity`, and reads the registration token and the worker certificate authority from `<release>-worker-registration`; execution-controller reads the worker PKI, `<release>-worker-pki`. They stay until the release is uninstalled or an operator deletes them; the worker registers again when its identity Secret is emptied.
+- **Log lines.** The UI prints one audit line per sign-in, sign-out, change and refused action to its standard output, with the person's user id and email address. Every component prints log lines that name runs, nodes and releases. execution-controller prints a line when a worker registers, connects and disconnects, naming the tenant, the worker and the network address its connection came from. The install's log collection keeps them as long as it is set to.
 - **The model provider.** agent-chat sends each chat thread, and agent-remediation sends each prompt (code, contracts, error lines and log lines, cleaned with numbered markers), to the install's LLM provider.
 - **GitHub.** Create PR writes a fix's edited files to a branch of the tenant's repository and asks each node's owner to review.

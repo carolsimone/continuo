@@ -45,6 +45,7 @@ build-prod: build-base
 	DOCKER_BUILDKIT=1 docker build -t continuo-agent-remediation:prod -f agent-remediation/Dockerfile.prod .
 	DOCKER_BUILDKIT=1 docker build -t continuo-dead-letter-controller:prod -f dead-letter-controller/Dockerfile.prod .
 	DOCKER_BUILDKIT=1 docker build -t continuo-egress-proxy:prod -f egress-proxy/Dockerfile.prod .
+	DOCKER_BUILDKIT=1 docker build -t continuo-worker:prod -f worker/Dockerfile.prod .
 
 # Build one production component image
 .PHONY: build-prod-component
@@ -145,7 +146,7 @@ e2e-full:  ## Complete E2E test from a running docker-compose env (up -d + start
 
 # ── CI contract: SINGLE entrypoints used identically by local dev and CI jobs.
 GO_COMPONENTS := run-controller catalog execution-controller release-controller \
-               remediation agent-remediation agent-chat dead-letter-controller egress-proxy
+               remediation agent-remediation agent-chat dead-letter-controller egress-proxy worker
 # One-shot jobs the stack needs before the components: migrations runs every
 # Flyway migration and grants each component's login its rights; streams-init
 # creates every Redis stream and consumer group.
@@ -201,7 +202,7 @@ test-deps-down:
 # DB-backed tests at the local Postgres/Neo4j with the FULL per-component env. The
 # Task-1 baseline proved POSTGRES_HOST alone is NOT enough — pkgconfig.LoadPostgres
 # requires POSTGRES_DB/USER/PASSWORD and defaults DB_SSLMODE; each component that keeps
-# Postgres uses its own database continuo_<svc> (catalog and egress-proxy keep none, so
+# Postgres uses its own database continuo_<svc> (catalog, egress-proxy and worker keep none, so
 # their db is empty). Creds (continuo_svc/continuo) come from docker-compose.yml.
 # Includes -tags integration (closes the coverage gap). On macOS add
 # TESTCONTAINERS_RYUK_DISABLED=true; on CI Linux runners RYUK works, so omit it.
@@ -236,7 +237,7 @@ test-go: test-deps-up
 	    dead-letter-controller) db=continuo_dead_letter; \
 	      extra="REDIS_ADDR=$(CI_HOST_IP):$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \
 	    agent-remediation) db=continuo_agent_remediation;; agent-chat) db=continuo_agent_chat;; \
-	    egress-proxy) db=;; \
+	    egress-proxy|worker) db=;; \
 	    pkg) db=continuo_execution; pkgs=./...; \
 	      extra="REDIS_ADDR=$(CI_HOST_IP):$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \
 	    *) echo "unknown component $$s" >&2; exit 2;; \

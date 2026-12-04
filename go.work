@@ -12,4 +12,5 @@ use (
 	./remediation
 	./run-controller
 	./tests/e2e
+	./worker
 )

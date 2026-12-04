@@ -13,9 +13,9 @@ import (
 // execution database not yet migrated lacks: what each attempt showed
 // (deployments.facts), which attempt a deployment runs, the report last
 // emitted for it, the run a deployment belongs to, the tenant it was dispatched
-// under and the guard table keyed by cancelled run.
+// under, the guard table keyed by cancelled run and the workers' leases.
 var RequiredColumns = []string{"deployments.facts", "deployments.attempt", "deployments.last_report", "deployments.run_id",
-	"deployments.tenant_id", "cancelled_runs.run_id"}
+	"deployments.tenant_id", "cancelled_runs.run_id", "worker_connections.epoch"}
 
 // ErrSchemaNotReady reports an execution database that lacks a column the
 // running code reads.

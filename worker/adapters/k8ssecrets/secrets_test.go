@@ -1,0 +1,59 @@
+package k8ssecrets_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
+	"github.com/carolsimone/continuo/worker/domain/identity"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+func secret(name string, data map[string][]byte) *corev1.Secret {
+	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ns"}, Data: data}
+}
+
+// The identity Secret starts empty; a saved identity is what the next pod
+// loads, and the Secret's other keys stay.
+func TestIdentityIsKeptInTheIdentitySecret(t *testing.T) {
+	client := fake.NewClientset(secret("worker-identity", map[string][]byte{"note": []byte("kept")}))
+	s := k8ssecrets.New(client, "ns", "worker-identity", "worker-registration")
+	ctx := context.Background()
+
+	empty, err := s.Load(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, identity.Identity{}, empty)
+
+	require.NoError(t, s.Save(ctx, identity.Identity{Key: []byte("KEY"), Certificate: []byte("CERT")}))
+
+	got, err := k8ssecrets.New(client, "ns", "worker-identity", "worker-registration").Load(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, identity.Identity{Key: []byte("KEY"), Certificate: []byte("CERT")}, got)
+	sec, err := client.CoreV1().Secrets("ns").Get(ctx, "worker-identity", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []byte("kept"), sec.Data["note"])
+}
+
+func TestAMissingIdentitySecretIsAnErrorNamingIt(t *testing.T) {
+	s := k8ssecrets.New(fake.NewClientset(), "ns", "worker-identity", "worker-registration")
+	_, err := s.Load(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ns/worker-identity")
+}
+
+func TestTheRegistrationSecretGivesTheTokenAndTheAuthority(t *testing.T) {
+	client := fake.NewClientset(secret("worker-registration", map[string][]byte{"token": []byte("tok\n"), "ca.crt": []byte("CA")}))
+	reg, err := k8ssecrets.New(client, "ns", "worker-identity", "worker-registration").Registration().Load(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "tok", reg.Token)
+	assert.Equal(t, []byte("CA"), reg.CA)
+
+	client = fake.NewClientset(secret("worker-registration", map[string][]byte{"token": []byte(" ")}))
+	_, err = k8ssecrets.New(client, "ns", "worker-identity", "worker-registration").Registration().Load(context.Background())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no token and no ca.crt")
+}

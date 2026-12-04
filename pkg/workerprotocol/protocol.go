@@ -1,0 +1,42 @@
+// Package workerprotocol holds the numbers execution-controller and the worker
+// agree on for the worker connection (pkg/proto/worker/v1): the protocol and
+// recipe versions, the heartbeat rhythm and the gRPC limits both ends set.
+package workerprotocol
+
+import "time"
+
+// ProtocolVersion is the version of the worker protocol this build speaks.
+const ProtocolVersion uint32 = 1
+
+// RecipeVersion is the version of the recipe format this build writes or
+// follows.
+const RecipeVersion uint32 = 1
+
+// HeartbeatInterval is how often each side sends a Heartbeat on the control
+// stream once Welcome has been sent.
+const HeartbeatInterval = 15 * time.Second
+
+// MissedHeartbeats is how many heartbeat intervals without any message from
+// the other side make a side close the control stream.
+const MissedHeartbeats = 3
+
+// SilenceLimit is how long a side waits for any message before it closes the
+// control stream.
+const SilenceLimit = MissedHeartbeats * HeartbeatInterval
+
+// MaxMessageBytes bounds every message either side receives or sends on the
+// connection.
+const MaxMessageBytes = 4 << 20
+
+// KeepaliveTime is how long a side lets the HTTP/2 connection sit idle before
+// it pings, and KeepaliveTimeout how long it waits for the answer before it
+// closes the connection. The heartbeat is the protocol's own liveness check;
+// the ping finds a dead TCP connection under it.
+const (
+	KeepaliveTime    = 30 * time.Second
+	KeepaliveTimeout = 10 * time.Second
+)
+
+// KeepaliveMinTime is the shortest ping interval execution-controller allows a
+// worker; a worker pings no more often than KeepaliveTime.
+const KeepaliveMinTime = 20 * time.Second

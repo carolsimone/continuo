@@ -81,6 +81,11 @@ DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Do
 # Built on continuo-dbt, so it builds after it.
 echo "Building the named-user e2e fixture image..."
 DOCKER_BUILDKIT=1 docker build -t "${NAMED_USER_IMAGE}" tests/e2e/fixtures/named-user/
+# The worker the e2e suite runs in kind: its prod image (a static binary on
+# alpine), as a customer's cluster runs it, so the cluster holds no Go
+# toolchain image for it.
+DOCKER_BUILDKIT=1 docker build -t continuo-worker:latest -f worker/Dockerfile.prod \
+    --build-arg BASE_IMAGE=continuo-base:latest .
 # The python e2e fixture: a domain image built the way a real domain repository
 # builds one — the published runtime base plus that project's contracts and
 # scripts. The Dockerfile has two targets, and a build with no --target builds
@@ -166,10 +171,11 @@ fi
 # real cause.
 echo "Exporting kubeconfig for kind cluster '${CLUSTER_NAME}'..."
 kind export kubeconfig --name ${CLUSTER_NAME}
-# execution-controller runs in kind as a Deployment, not as a Job, so its image
-# is loaded into the node directly.
-echo "Loading execution-controller into kind..."
+# execution-controller and the worker run in kind as Deployments, not as Jobs,
+# so their images are loaded into the node directly.
+echo "Loading execution-controller and the worker into kind..."
 kind load docker-image continuo-execution-controller:latest --name "${CLUSTER_NAME}"
+kind load docker-image continuo-worker:latest --name "${CLUSTER_NAME}"
 # Every image a Job runs comes from the local registry, so it has a registry
 # digest (scripts/lib/registry.sh). This full setup starts the registry empty,
 # so its storage holds only this run's images. tests/e2e/.image-digests records
@@ -271,6 +277,15 @@ envsubst < tests/e2e/k8s/validation-warehouse-secret.yaml | kubectl apply -f - |
 echo "Creating Job S3 Secret..."
 kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml || {
   echo "Error: failed to create Job S3 Secret"; exit 1
+}
+
+# The worker PKI: the folder the compose execution-controller reads, and the
+# Secrets the worker reads in kind (the compose worker with its kubeconfig, and
+# the e2e worker in the cluster).
+echo "Creating the worker PKI and the worker's Secrets..."
+bash scripts/worker-pki.sh generate compose/worker-pki
+bash scripts/worker-pki.sh apply compose/worker-pki default || {
+  echo "Error: failed to create the worker's Secrets"; exit 1
 }
 
 # The ServiceAccount every Job pod runs under (JOB_SERVICE_ACCOUNT): no

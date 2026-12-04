@@ -1,0 +1,26 @@
+package repository
+
+import (
+	"context"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+)
+
+// WorkerConnectionRepository stores the workers' leases (worker_connections).
+// Every time it writes or returns is the database's clock.
+type WorkerConnectionRepository interface {
+	// Take gives the worker's lease to the connection t describes: it raises
+	// the epoch, names t's instance as the holder, records the connection's
+	// source address and readiness, and makes the lease valid for validFor.
+	// It returns the lease the connection now holds and the database's time.
+	Take(ctx context.Context, t workerconn.Taking, validFor time.Duration) (workerconn.Lease, time.Time, error)
+	// Renew makes every lease of held that instance still holds, at its
+	// epoch, valid for validFor more, in one statement, and returns the
+	// database's time. A lease another connection took since is left alone.
+	Renew(ctx context.Context, instance string, held []workerconn.Lease, validFor time.Duration) (time.Time, error)
+	// Release ends the lease l of instance after its connection closed: it
+	// clears the holder and valid_until and records when the connection
+	// closed. A lease another connection took since is left alone.
+	Release(ctx context.Context, instance string, l workerconn.Lease) error
+}

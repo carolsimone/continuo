@@ -414,8 +414,8 @@ PY
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set-json 'imagePullSecrets=[{"name":"registry-cred"}]' \
   > "${tmp}/pull-global.yaml"
 pull_global="$(pull_secrets "${tmp}/pull-global.yaml")"
-[ "$(grep -c ' registry-cred$' <<<"$pull_global")" = 11 ] && [ "$(wc -l <<<"$pull_global" | tr -d ' ')" = 11 ] \
-  || { echo "FAIL: imagePullSecrets must reach all eleven ServiceAccounts (ten components' and the Job ServiceAccount):"; echo "$pull_global"; exit 1; }
+[ "$(grep -c ' registry-cred$' <<<"$pull_global")" = 12 ] && [ "$(wc -l <<<"$pull_global" | tr -d ' ')" = 12 ] \
+  || { echo "FAIL: imagePullSecrets must reach all twelve ServiceAccounts (ten components', the Job ServiceAccount and the worker's):"; echo "$pull_global"; exit 1; }
 # `components` is a list Helm replaces whole, so the override goes into a copy of
 # the company fixture's list, whose first entry is agent-chat.
 python3 - "${tmp}/company-pull.yaml" <<'PY'
@@ -1298,6 +1298,18 @@ refuse_reserved continuo-api-prod
 refuse_reserved continuo --set fullnameOverride=continuo-api
 refuse_reserved continuo --set s3.existingSecret=continuo-api-s3
 refuse_reserved continuo --set validation.createWarehouseSecret=false --set validation.warehouseSecret=continuo-api-warehouse
+refuse_reserved continuo --set worker.pki.existingSecret=continuo-api-pki --set worker.registration.existingSecret=x
+refuse_reserved continuo --set worker.pki.existingSecret=x --set worker.registration.existingSecret=continuo-api-reg
+# The worker's three Secrets keep distinct names however long the fullname is.
+long_name=$(printf 'w%.0s' $(seq 1 60))
+worker_secrets=$(helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set fullnameOverride="$long_name" \
+  | python3 -c 'import sys,yaml; print("\n".join(sorted(d["metadata"]["name"] for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Secret" and "-worker-" in d["metadata"]["name"])))')
+[ "$(wc -l <<<"$worker_secrets" | tr -d " ")" = 3 ] && [ "$(sort -u <<<"$worker_secrets" | wc -l | tr -d " ")" = 3 ] \
+  && ! grep -qv -- '-worker-\(pki\|registration\|identity\)$' <<<"$worker_secrets" \
+  || { echo "FAIL: a 60-character fullname must keep three distinct worker Secret names ending in their suffixes:"; echo "$worker_secrets"; exit 1; }
+# The worker's health port moves off a metrics port of 8097.
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set metrics.port=8097 | grep -q 'containerPort: 8098' \
+  || { echo "FAIL: with metrics.port 8097 the worker's health server must move to 8098"; exit 1; }
 helm template continuo-apis "$CHART" --kube-version "$KUBE_VERSION" > /dev/null \
   || { echo "FAIL: release continuo-apis is outside the reserved prefix and must render"; exit 1; }
 
