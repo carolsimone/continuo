@@ -3,7 +3,7 @@
 // node type adds one entry to NODE_TYPE_LOOKS. The latest graph paints no run
 // status, so each look stands in for one.
 import type { NodeType } from '../server/generated/vocabulary.gen';
-import { externalNodeName, parseNodeId } from './detail-page-helpers';
+import { externalNodeName, tableNameOf } from './detail-page-helpers';
 import { dormantTitle } from './node-helpers';
 import type { GraphNode } from './types';
 
@@ -33,12 +33,6 @@ interface KindLook {
   title: (node: GraphNode) => string;
   // Whether a dormant node of this kind takes the dormant look.
   takesDormantLook: boolean;
-}
-
-// A node's table name: everything after its project and schema, so a
-// versioned dbt model reads `<name>.v<version>`.
-export function tableNameOf(nodeId: string): string {
-  return parseNodeId(nodeId).table_name || nodeId;
 }
 
 const tableName = (node: GraphNode) => tableNameOf(node.node_id);
@@ -86,14 +80,13 @@ export function nodeLookOf(node: GraphNode): NodeLook {
   const known = Object.prototype.hasOwnProperty.call(NODE_TYPE_LOOKS, node.node_type);
   const kind = known ? NODE_TYPE_LOOKS[node.node_type as NodeType] : BUILT;
   const dormant = kind.takesDormantLook && node.dormant;
+  const own = dormant
+    ? { ...DORMANT, tag: 'dormant' as const, title: dormantTitle(node.last_run_at) }
+    : { fill: kind.fill, border: kind.border, text: null, tag: kind.tag, title: kind.title(node) };
   return {
-    fill: dormant ? DORMANT.fill : kind.fill,
-    border: dormant ? DORMANT.border : kind.border,
-    text: dormant ? DORMANT.text : null,
+    ...own,
     iconType: known && kind.icon ? node.node_type : null,
     label: kind.label(node),
-    tag: dormant ? 'dormant' : kind.tag,
-    title: dormant ? dormantTitle(node.last_run_at) : kind.title(node),
     runByHand: dormant,
   };
 }

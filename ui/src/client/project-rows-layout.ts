@@ -98,9 +98,9 @@ export function layoutProjectRows(
   }
   const groups = [...firstCount.keys()].sort((a, b) => firstCount.get(a)! - firstCount.get(b)! || compareIds(a, b));
 
-  const insides = new Map<string, OpenInside>();
-  for (const box of graph.boxes) if (open.has(box.id)) insides.set(box.id, openInside(box, edges));
-  const boxSize = (box: Box) => insides.get(box.id) ?? { width: size.boxWidth, height: size.boxHeight };
+  const openLayouts = new Map<string, OpenBoxLayout>();
+  for (const box of graph.boxes) if (open.has(box.id)) openLayouts.set(box.id, openBoxLayout(box, edges));
+  const boxSize = (box: Box) => openLayouts.get(box.id) ?? { width: size.boxWidth, height: size.boxHeight };
 
   const columnCount = graph.boxes.reduce((n, b) => Math.max(n, b.switchCount + 1), unboxedIds.length > 0 ? 1 : 0);
   const columnWidths: number[] = Array.from(
@@ -167,7 +167,7 @@ export function layoutProjectRows(
   for (const box of graph.boxes) {
     const row = rowOf.get(box.group)!;
     const { width: boxWidth, height: boxHeight } = boxSize(box);
-    const inside = insides.get(box.id);
+    const inside = openLayouts.get(box.id);
     const rect: RowsBox = {
       boxId: box.id, open: inside !== undefined,
       x: columnLefts[box.switchCount], y: row.top + (row.height - boxHeight) / 2,
@@ -197,13 +197,13 @@ export function layoutProjectRows(
   const addArrow = (from: string, to: string) => {
     if (from !== to) ends.set(`${from}\n${to}`, [from, to]);
   };
-  for (const e of graph.edges) if (!insides.has(e.from) && !insides.has(e.to)) addArrow(e.from, e.to);
-  if (insides.size > 0) {
+  for (const e of graph.edges) if (!openLayouts.has(e.from) && !openLayouts.has(e.to)) addArrow(e.from, e.to);
+  if (openLayouts.size > 0) {
     const endOf = (nodeId: string): string => {
       const boxId = graph.boxOf.get(nodeId);
-      return boxId !== undefined && !insides.has(boxId) ? boxId : nodeId;
+      return boxId !== undefined && !openLayouts.has(boxId) ? boxId : nodeId;
     };
-    const inOpenBox = (nodeId: string) => insides.has(graph.boxOf.get(nodeId) ?? '');
+    const inOpenBox = (nodeId: string) => openLayouts.has(graph.boxOf.get(nodeId) ?? '');
     for (const [from, to] of edgePairs(edges, new Set(nodeIds))) {
       if (inOpenBox(from) || inOpenBox(to)) addArrow(endOf(from), endOf(to));
     }
@@ -219,7 +219,8 @@ function stackHeight(count: number): number {
   return count * ROWS_SIZES.chipHeight + Math.max(0, count - 1) * ROWS_SIZES.chipGapY;
 }
 
-interface OpenInside {
+// The inside of an open box: its size and where each of its chips goes.
+interface OpenBoxLayout {
   width: number;
   height: number;
   // Each chip's column inside the box and its offset below the header.
@@ -229,7 +230,7 @@ interface OpenInside {
 // A chip's column inside an open box is its depth there: the longest chain of
 // edges inside the box that leads to it. Each column keeps the box's order
 // and is centred in the box's height.
-function openInside(box: Box, edges: readonly GraphEdge[]): OpenInside {
+function openBoxLayout(box: Box, edges: readonly GraphEdge[]): OpenBoxLayout {
   const size = ROWS_SIZES;
   const depth = computeDepth(box.nodeIds, edges);
   const columns: string[][] = [];

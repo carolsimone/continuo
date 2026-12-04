@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 import NodeTypeIcon, { isExternalNodeType } from '../NodeTypeIcon';
 import PastRunsPanel from '../PastRunsPanel';
 import ProjectRowsGraph from '../ProjectRowsGraph';
-import { externalNodeName, parseNodeId, type GraphState } from '../detail-page-helpers';
+import { externalNodeName, tableNameOf, type GraphState } from '../detail-page-helpers';
 import type { ScheduleGraph } from '../types';
 
 // The latest layout, a topology-catalog view: the schedule's current
@@ -71,7 +71,7 @@ export default function LatestView({
                     <NodeTypeIcon nodeType={selectedNodeType} size={12} />
                     {isExternalNodeType(selectedNodeType)
                       ? externalNodeName(selectedNodeId)
-                      : parseNodeId(selectedNodeId).table_name}
+                      : tableNameOf(selectedNodeId)}
                   </div>
                   <div className="graph-focus-legend-row">
                     <div className="graph-focus-dot graph-focus-dot--selected" /> Selected

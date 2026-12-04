@@ -1031,7 +1031,7 @@ other.
      title="No schedule tag: you run it by hand. Last run 2h ago."
      style={{ '--chip-fill': '#f1f5f9', '--chip-border': '#94a3b8', '--chip-text': '#475569' }}>
   <NodeTypeIcon nodeType="dbt-model" />
-  <span className="rows-chip__name">orders_backfill</span>
+  <span className="rows-chip__name" title="orders_backfill">orders_backfill</span>
   <span className="graph-node-chip graph-node-chip--dormant">dormant</span>
   <button className="btn btn--secondary btn--icon" aria-label="Run orders_backfill"
           title="Run orders_backfill by hand">▶</button>
@@ -1424,13 +1424,15 @@ pattern for any page that draws groups of nodes in the order the work runs.
   graph always gives the same picture.
 
 ```jsx
-<div className="rows-scroll">
+<div className="rows-scroll" style={{ scrollPaddingLeft: labelWidth }}>
   <div className="rows-stage" style={{ width, height }}>
-    <div className="rows-band" style={{ left, top, width, height }} />
-    <div className="rows-label" data-group="core" style={{ top, height, width }}>
-      <span className="rows-label__dot" style={{ background: accent }} />
-      <span className="rows-label__name">core</span>
+    <div className="rows-labels" style={{ width: labelWidth, height }}>
+      <div className="rows-label" data-group="core" style={{ top, height }}>
+        <span className="rows-label__dot" style={{ background: accent }} />
+        <span className="rows-label__name">core</span>
+      </div>
     </div>
+    <div className="rows-band" style={{ left, top, width, height }} />
     <svg className="rows-arrows">
       <path className="rows-arrow rows-arrow--base" d="M…" markerEnd="url(#rows-arrowhead-base)" />
     </svg>
@@ -1447,7 +1449,7 @@ pattern for any page that draws groups of nodes in the order the work runs.
     <div className="rows-chip rows-chip--upstream" role="button" tabIndex={0} title="fx_transactions_eur"
          style={{ left, top, width, height, '--chip-fill': '#fff', '--chip-border': '#d1d5db' }}>
       <NodeTypeIcon nodeType="dbt-model" />
-      <span className="rows-chip__name">fx_transactions_eur</span>
+      <span className="rows-chip__name" title="fx_transactions_eur">fx_transactions_eur</span>
     </div>
   </div>
 </div>
@@ -1477,11 +1479,12 @@ Rules:
   the arrows under it show. A graph whose nodes all fall into one box shows
   that box open with no close control.
 - **Chips.** A chip is one node: its type icon and table name, cut with an
-  ellipsis, the name titled with its full text. `nodeLookOf` (`node-look.ts`) gives its fill, border, text
-  colour, label, tag and hover title; a node type adds one entry there. The
-  colours are resolved per node, so the view sets them inline like an
-  accent, as the custom properties `--chip-fill`, `--chip-border` and
-  `--chip-text` that `.rows-chip` paints with. A focus role is a class
+  ellipsis, the name titled with its full text. `nodeLookOf`
+  (`node-look.ts`) gives its fill, border, text colour, label, tag and hover
+  title; a node type adds one entry there. The colours are resolved per
+  node, so the view sets them inline like an accent, as the custom
+  properties `--chip-fill`, `--chip-border` and `--chip-text` that
+  `.rows-chip` paints with. A focus role is a class
   (`.rows-chip--selected`, `--upstream`, `--downstream`, `--dim`) that
   overrides them. A chip carries no project accent: its row and box say the
   project.
@@ -1501,8 +1504,8 @@ Rules:
 - **Open boxes are user state.** They survive the poll, and a box that no
   longer exists drops out. The selected node's box opens, a search for a
   node opens its box and scrolls the graph's own area (never the page) to
-  centre the node, and closing the box of
-  the selected node unselects it. `Reset layout` shows once a box is open;
+  centre the node right of the label column, and closing the box of the
+  selected node unselects it. `Reset layout` shows once a box is open;
   it closes every box and scrolls back to the start.
 - Nothing on the view is dragged or zoomed, and it has no minimap: it
   scrolls inside its card when it is larger than the card.

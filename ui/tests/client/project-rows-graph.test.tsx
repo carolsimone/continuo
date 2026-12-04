@@ -35,15 +35,20 @@ const arrow = (container: HTMLElement, from: string, to: string) =>
   container.querySelector(`path.rows-arrow[data-from="${from}"][data-to="${to}"]`) as SVGPathElement | null;
 const searchBox = (container: HTMLElement) => container.querySelector('.graph-search-input') as HTMLInputElement;
 // Where the graph's own scroll area is scrolled to. jsdom lays nothing out, so
-// the area is 0 px wide and high and centring a chip scrolls to its centre.
+// the area is 0 px wide and high.
 const scrolledTo = (container: HTMLElement) => {
   const area = container.querySelector('.rows-scroll') as HTMLElement;
   return { left: area.scrollLeft, top: area.scrollTop };
 };
-const centreOf = (el: HTMLElement) => ({
-  left: parseFloat(el.style.left) + parseFloat(el.style.width) / 2,
-  top: parseFloat(el.style.top) + parseFloat(el.style.height) / 2,
-});
+// Where centring a chip scrolls to: its centre in the part of the area right
+// of the label column, which stays on top at the left.
+const centreOf = (el: HTMLElement) => {
+  const labels = el.closest('.rows-stage')!.querySelector('.rows-labels') as HTMLElement;
+  return {
+    left: Math.max(0, parseFloat(el.style.left) + parseFloat(el.style.width) / 2 - parseFloat(labels.style.width) / 2),
+    top: parseFloat(el.style.top) + parseFloat(el.style.height) / 2,
+  };
+};
 const resetButton = () => screen.queryByRole('button', { name: 'Reset layout' });
 
 interface HarnessProps {
@@ -92,6 +97,9 @@ describe('ProjectRowsGraph, closed boxes', () => {
     const column = container.querySelector('.rows-scroll .rows-stage > .rows-labels') as HTMLElement;
     expect(column.querySelectorAll('.rows-label')).toHaveLength(7);
     expect(parseFloat(column.style.width)).toBeGreaterThan(0);
+    // Keyboard focus that scrolls the area keeps a box clear of the column.
+    const area = container.querySelector('.rows-scroll') as HTMLElement;
+    expect(area.style.scrollPaddingLeft).toBe(column.style.width);
   });
 
   it("opens dev's daily graph as 13 closed boxes in 7 project rows", () => {

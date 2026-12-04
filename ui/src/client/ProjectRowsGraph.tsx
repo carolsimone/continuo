@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import DormantRunButton, { type RunErrorHandler } from './DormantRunButton';
 import NodeTypeIcon, { isExternalNodeType } from './NodeTypeIcon';
+import { tableNameOf } from './detail-page-helpers';
 import { buildBoxes, compareIds, type Box } from './graph-boxes';
-import { nodeLookOf, tableNameOf } from './node-look';
-import { projectOfNode } from './project-helpers';
+import { nodeLookOf } from './node-look';
+import { NO_PROJECT_COLOR, projectOfNode } from './project-helpers';
 import { layoutProjectRows, type Rect, type RowsBox, type RowsChip } from './project-rows-layout';
 import type { GraphEdge, GraphNode } from './types';
 
@@ -14,7 +15,6 @@ const groupOfNode = (node: GraphNode): string | null =>
 
 const nodesWord = (n: number) => (n === 1 ? '1 node' : `${n} nodes`);
 const TITLE_NAMES = 10;
-const NO_PROJECT_COLOR = '#94a3b8';
 
 // The part a node or a closed box plays for the selected node: the node
 // itself, what it reads directly (upstream: "depends on"), what reads it
@@ -107,7 +107,8 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
   );
 
   // Scrolls the graph's own area, never the page, so the chip of a search
-  // match is centred. It runs on the search that sets the target and on every
+  // match is centred in the part of the area right of the label column, which
+  // stays on top at the left. It runs on the search that sets the target and on every
   // layout, so a match whose chip is already on screen scrolls at once and one
   // inside a box that opens scrolls once the box is laid out.
   useEffect(() => {
@@ -118,7 +119,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
     // One call for both axes: two smooth scrolls in a row would cancel the
     // first.
     area.scrollTo({
-      left: Math.max(0, chip.x + chip.width / 2 - area.clientWidth / 2),
+      left: Math.max(0, chip.x + chip.width / 2 - (area.clientWidth + layout.labelWidth) / 2),
       top: Math.max(0, chip.y + chip.height / 2 - area.clientHeight / 2),
     });
   }, [scrollTarget, layout]);
@@ -228,7 +229,9 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
         </div>
       )}
 
-      <div className="rows-scroll" ref={scrollRef}>
+      {/* The scroll padding keeps a box that keyboard focus scrolls to clear of
+          the label column. */}
+      <div className="rows-scroll" ref={scrollRef} style={{ scrollPaddingLeft: layout.labelWidth }}>
         <div className="rows-stage" style={{ width: layout.width, height: layout.height }}>
           {layout.bands.map((b) => <div key={b.column} className="rows-band" style={rectStyle(b)} />)}
           {/* The label column stays at the left while the rows scroll sideways. */}
@@ -238,7 +241,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
                 key={rowKey(row.group)}
                 className={row.group === null ? 'rows-label rows-label--outside' : 'rows-label'}
                 {...(row.group === null ? { 'data-outside': '' } : { 'data-group': row.group })}
-                style={{ top: row.top, height: row.height, width: layout.labelWidth }}
+                style={{ top: row.top, height: row.height }}
               >
                 {row.group !== null && (
                   <span className="rows-label__dot" style={{ background: projectColors.get(row.group) ?? NO_PROJECT_COLOR }} />

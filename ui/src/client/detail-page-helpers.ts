@@ -145,6 +145,12 @@ export function parseNodeId(nodeId: string): {
   return { project_name, schema_name, table_name: rest.join('.') };
 }
 
+// A node's table name: everything after its project and schema, so a
+// versioned dbt model reads `<name>.v<version>`.
+export function tableNameOf(nodeId: string): string {
+  return parseNodeId(nodeId).table_name || nodeId;
+}
+
 // externalNodeName is how the graph and its focus legend name an unknown-external
 // node: its schema and table, the only way to tell two such tables of the same
 // name apart.
