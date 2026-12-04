@@ -285,7 +285,7 @@ func TestBuildPodSpec_ASeedWithADependentsCheckRunsItLastBeforeDbt(t *testing.T)
 	}
 	assert.Equal(t, "continuo-warehouse-validation", last.EnvFrom[0].SecretRef.Name)
 	assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0", last.Image)
-	assert.Equal(t, continuoImageSecurityContext(), last.SecurityContext)
+	assert.Equal(t, nonrootProfile(), last.SecurityContext)
 	// The runner's exit code is the container's: a stop (1) or a bad input
 	// (2) fails the init container, so dbt never starts and nothing is dropped.
 	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, last.Command)

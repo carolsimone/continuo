@@ -21,11 +21,13 @@ COPY macros/ /project/macros/
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
-# dbt needs to create target/ and logs/ under /project at run time; owning the
-# project directory itself lets the image run unprivileged. A project image
-# built FROM here copies its own project files in with a plain COPY, which
-# leaves those files root-owned — dbt reads them and writes its output beside
-# them, so nothing here requires a derived image to change how it copies.
+# In a Job pod the root filesystem is read-only and dbt writes its target and
+# logs into the scratch folders the pod gives it (DBT_TARGET_PATH,
+# DBT_LOG_PATH). Run anywhere else (docker run), dbt creates target/ and logs/
+# under /project, so the image owns the project directory and runs
+# unprivileged. A project image built FROM here copies its own project files in
+# with a plain COPY, which leaves those files root-owned: dbt only reads them,
+# so nothing here requires a derived image to change how it copies.
 # The user is named by number, so Kubernetes can check that it is not root.
 RUN useradd --uid 1000 --user-group --create-home dbt && chown -R 1000:1000 /project
 USER 1000:1000

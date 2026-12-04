@@ -14,11 +14,19 @@
 # compile and parse commands as they are, with dbt's target path in
 # DBT_TARGET_PATH, a scratch folder of its own that the containers storing the
 # manifest and the parse cache read, and runs the parse command a second time
-# with dbt's debug log in DBT_LOG_PATH, which its parse check reads. A
+# with dbt's debug log in DBT_LOG_PATH, which its parse check reads. Every pod
+# runs the team's image on a read-only root filesystem, so dbt writes only into
+# scratch folders: its target (DBT_TARGET_PATH) and its log (DBT_LOG_PATH). A
 # command-line option wins over those variables, so execution-controller
-# refuses to start on a compile command that names --target-path, or a parse
-# command that names --target-path, --partial-parse-file-path, --log-path,
-# --log-level-file or --log-file-max-bytes.
+# refuses to start on a node command (run, seed, snapshot, test, build,
+# full_refresh, seed_full_refresh, seed_build) that names --target-path,
+# --log-path or --partial-parse-file-path, a compile command that names
+# --target-path or --log-path, or a parse command
+# that names --target-path, --partial-parse-file-path, --log-path,
+# --log-level-file or --log-file-max-bytes. A run pod mounts dbt's target
+# folder at the directory of compile.manifest_path, so it also refuses one
+# directly under / or a folder a run pod mounts itself (/tmp, /dbt-logs,
+# /work, /continuo-bin, /shared).
 #
 # seed is the plain load that every automatic, scheduled and promoted-release
 # seed load runs. What it does to the table depends on the warehouse. On

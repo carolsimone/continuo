@@ -901,6 +901,8 @@ const (
 	FailureReasonMissingConfig FailureReason = "missing_config"
 	// FailureReasonCreateContainer — the container runtime could not create a container (CreateContainerError).
 	FailureReasonCreateContainer FailureReason = "create_container"
+	// FailureReasonImageUser — an image of the pod names its user by name, or runs as root (user 0, or no user), so Kubernetes cannot run it as a user other than root (CreateContainerConfigError under runAsNonRoot); the image must name a user by number other than 0.
+	FailureReasonImageUser FailureReason = "image_user"
 	// FailureReasonStartTimeout — no container of the pod, init or main, had started when the start timeout expired.
 	FailureReasonStartTimeout FailureReason = "start_timeout"
 	// FailureReasonDeadlineExceeded — the Job ran past its active deadline and Kubernetes stopped it.
@@ -955,6 +957,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonInvalidImage,
 		FailureReasonMissingConfig,
 		FailureReasonCreateContainer,
+		FailureReasonImageUser,
 		FailureReasonStartTimeout,
 		FailureReasonDeadlineExceeded,
 		FailureReasonDbtNothingToDo,
@@ -1001,6 +1004,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonMissingConfig:
 		return true
 	case FailureReasonCreateContainer:
+		return true
+	case FailureReasonImageUser:
 		return true
 	case FailureReasonStartTimeout:
 		return true
@@ -1068,6 +1073,8 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonMissingConfig:
 		return FailureClassStart
 	case FailureReasonCreateContainer:
+		return FailureClassStart
+	case FailureReasonImageUser:
 		return FailureClassStart
 	case FailureReasonStartTimeout:
 		return FailureClassTimeout

@@ -11,6 +11,10 @@ PY_FIXTURE_IMAGE="continuo-e2e-py-probe:latest"
 # differs from the one its release carries, so the runtime harness refuses to
 # start it. The image-contract e2e test posts this exact string as its image_tag.
 PY_MISMATCH_IMAGE="continuo-e2e-py-probe:mismatch"
+# An image whose user is a name, not a number: the named-user e2e test posts
+# this exact string as a python node's image_tag and expects every attempt of it
+# to fail image_user.
+NAMED_USER_IMAGE="continuo-e2e-named-user:latest"
 KIND_VERSION="v0.30.0"
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
@@ -85,6 +89,9 @@ DOCKER_BUILDKIT=1 docker build -t s3-sidecar:latest s3-sidecar/
 echo "Building continuo-dbt image..."
 DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt \
     --build-arg BASE_IMAGE=continuo-base:latest .
+# Built on continuo-dbt, so it builds after it.
+echo "Building the named-user e2e fixture image..."
+DOCKER_BUILDKIT=1 docker build -t "${NAMED_USER_IMAGE}" tests/e2e/fixtures/named-user/
 # The python e2e fixture: a domain image built the way a real domain repository
 # builds one — the published runtime base plus that project's contracts and
 # scripts. The e2e posts this exact tag as the release's image_tag, and the
@@ -190,6 +197,7 @@ kind load docker-image continuo-dbt:latest --name ${CLUSTER_NAME}
 # kind_load_pulled_image is only needed for images pulled directly.
 kind load docker-image "${PY_FIXTURE_IMAGE}" --name ${CLUSTER_NAME}
 kind load docker-image "${PY_MISMATCH_IMAGE}" --name ${CLUSTER_NAME}
+kind load docker-image "${NAMED_USER_IMAGE}" --name ${CLUSTER_NAME}
 # The validation image is pulled, not built locally, so a plain `kind load
 # docker-image` fails on a containerd-backed image store — see
 # scripts/lib/common.sh:kind_load_pulled_image.
@@ -281,6 +289,14 @@ envsubst < tests/e2e/k8s/validation-warehouse-secret.yaml | kubectl apply -f - |
 echo "Creating Job S3 Secret..."
 kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml || {
   echo "Error: failed to create Job S3 Secret"; exit 1
+}
+
+# The ServiceAccount every Job pod runs under (JOB_SERVICE_ACCOUNT): no
+# permission, no token mounted. A Job whose ServiceAccount is missing gets no
+# pod, so its attempt ends at the start timeout.
+echo "Creating the Job ServiceAccount..."
+kubectl apply -f tests/e2e/k8s/job-service-account.yaml || {
+  echo "Error: failed to create the Job ServiceAccount"; exit 1
 }
 
 # Resolve the API server address reachable from inside docker containers

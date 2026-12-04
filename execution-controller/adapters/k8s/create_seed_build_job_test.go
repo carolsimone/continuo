@@ -100,8 +100,7 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	assert.Equal(t, "/shared/overlay", envOf(overlay, "OVERLAY_DEST"))
 	assert.Equal(t, "/shared/overlay-delete-paths", envOf(overlay, "OVERLAY_DELETE_LIST"),
 		"the delete list lies outside /shared/overlay, so staging never copies it into the project")
-	require.Len(t, overlay.VolumeMounts, 1)
-	assert.Equal(t, "shared", overlay.VolumeMounts[0].Name)
+	assert.Equal(t, []string{"shared /shared"}, mountsOf(overlay))
 	for _, e := range s3CredEnvVars() {
 		assert.Equal(t, e.Value, envOf(overlay, e.Name), "overlay container must forward s3CredEnvVars()")
 	}
@@ -155,29 +154,31 @@ func TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist(t *testing.T) {
 	require.Equal(t, []string{"continuo-dbt-setup", "overlay", "hydrate-parse-cache"}, names,
 		"the overlay must be laid down before the parse cache is hydrated")
 
-	volNames := make([]string, len(spec.Volumes))
-	for i, v := range spec.Volumes {
-		volNames[i] = v.Name
-	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "continuo-bin"}, volNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, volumeNames(spec))
 
-	mountNames := make([]string, len(spec.Containers[0].VolumeMounts))
-	for i, m := range spec.Containers[0].VolumeMounts {
-		mountNames[i] = m.Name
+	mountNames := []string{}
+	for _, m := range spec.Containers[0].VolumeMounts {
+		if !isTmpVolume(m.Name) {
+			mountNames = append(mountNames, m.Name)
+		}
 	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "continuo-bin"}, mountNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, mountNames)
 	assert.Equal(t, overlayCommand("/work", []string{"dbt", "seed", "--select", "fx"}), spec.Containers[0].Command)
+	assert.Equal(t, "/work/project/target", envOf(spec.Containers[0], "DBT_TARGET_PATH"),
+		"dbt writes its target into continuo-dbt's copy of the project, which holds the hydrated parse cache")
 }
 
-// seedPodSpecWithoutOverlayJSON is the seed-build PodSpec a production release
-// produced before the source-overlay feature existed, captured verbatim. A
-// release without an overlay must still produce exactly this: the overlay leg
-// is additive, never a rewrite of the ordinary seed Job.
-const seedPodSpecWithoutOverlayJSON = `{"containers":[{"name":"dbt-job","image":"carolsimone/core:abc123","command":["dbt","seed","--select","fx"],"envFrom":[{"secretRef":{"name":"wh-secret"}}],"env":[{"name":"RELEASE_ID","value":"rel-1"},{"name":"NODE_ID","value":"seed.core.fx"},{"name":"PROJECT_NAME","value":"core"},{"name":"SCHEMA","value":"analytics"},{"name":"TABLE_NAME","value":"fx"},{"name":"JOB_NAME","value":"seedbuild-fx"},{"name":"DBT_TARGET_SCHEMA","value":"_candidate_rel_1"}],"resources":{},"imagePullPolicy":"IfNotPresent","securityContext":{"capabilities":{"drop":["ALL"]},"allowPrivilegeEscalation":false}}],"restartPolicy":"Never","securityContext":{"seccompProfile":{"type":"RuntimeDefault"}}}`
+// seedPodSpecWithoutOverlayJSON is the seed-build PodSpec of a release without
+// a fix's source overlay, verbatim: the Job ServiceAccount with no token, the
+// Restricted settings, and the dbt container's scratch folders for its target,
+// its log and its temporary files. A fix's overlay is additive, never a rewrite of this ordinary
+// seed Job.
+const seedPodSpecWithoutOverlayJSON = `{"volumes":[{"name":"parse-cache","emptyDir":{}},{"name":"dbt-logs","emptyDir":{}},{"name":"tmp-dbt-job","emptyDir":{}}],"containers":[{"name":"dbt-job","image":"carolsimone/core:abc123","command":["dbt","seed","--select","fx"],"envFrom":[{"secretRef":{"name":"wh-secret"}}],"env":[{"name":"RELEASE_ID","value":"rel-1"},{"name":"NODE_ID","value":"seed.core.fx"},{"name":"PROJECT_NAME","value":"core"},{"name":"SCHEMA","value":"analytics"},{"name":"TABLE_NAME","value":"fx"},{"name":"JOB_NAME","value":"seedbuild-fx"},{"name":"DBT_TARGET_SCHEMA","value":"_candidate_rel_1"},{"name":"DBT_TARGET_PATH","value":"/project/target"},{"name":"DBT_LOG_PATH","value":"/dbt-logs"}],"resources":{},"volumeMounts":[{"name":"parse-cache","mountPath":"/project/target"},{"name":"dbt-logs","mountPath":"/dbt-logs"},{"name":"tmp-dbt-job","mountPath":"/tmp"}],"imagePullPolicy":"IfNotPresent","securityContext":{"capabilities":{"drop":["ALL"]},"runAsNonRoot":true,"readOnlyRootFilesystem":true,"allowPrivilegeEscalation":false,"seccompProfile":{"type":"RuntimeDefault"}}}],"restartPolicy":"Never","serviceAccountName":"continuo-job","automountServiceAccountToken":false,"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}}}`
 
 func TestBuildSeedBuildPodSpec_NoOverlayIsByteIdentical(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
+	t.Setenv("JOB_SERVICE_ACCOUNT", "continuo-job")
 	t.Setenv("S3_BUCKET", "")
 	p := ValidationJobParams{
 		JobName: "seedbuild-fx", ReleaseID: "rel-1", NodeID: "seed.core.fx",
@@ -185,7 +186,7 @@ func TestBuildSeedBuildPodSpec_NoOverlayIsByteIdentical(t *testing.T) {
 		NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "abc123",
 		CandidateSchema: "_candidate_rel_1", Namespace: "default",
 	}
-	spec, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed", "--select", "fx"}, "target/partial_parse.msgpack")
+	spec, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 
 	got, err := json.Marshal(spec)

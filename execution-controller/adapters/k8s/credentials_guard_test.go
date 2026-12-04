@@ -50,6 +50,8 @@ func jobPodSpecKinds(t *testing.T) map[string]corev1.PodSpec {
 	t.Setenv("AWS_ACCESS_KEY_ID", "plain-access-key")
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "plain-secret-key")
 	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
+	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v1.2.3")
+	t.Setenv("JOB_SERVICE_ACCOUNT", testJobServiceAccount)
 
 	specs := map[string]corev1.PodSpec{}
 	add := func(kind string, spec corev1.PodSpec, err error) {

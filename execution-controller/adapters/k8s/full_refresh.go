@@ -40,7 +40,7 @@ type seedMacros struct {
 func withSeedMacros(spec *corev1.PodSpec, command []string, projectDir string, macros seedMacros, partialParsePath string) {
 	c := &spec.Containers[0]
 	c.Command = seedMacrosCommand(overlayWorkDir, command, projectDir, macros)
-	c.Env = append(c.Env, corev1.EnvVar{Name: "DBT_TARGET_PATH", Value: targetPath(overlayWorkDir, partialParsePath)})
+	setEnv(c, "DBT_TARGET_PATH", targetPath(overlayWorkDir, partialParsePath))
 	c.TerminationMessagePath = terminationLog
 	c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 	spec.Volumes = append(spec.Volumes, workdirVolume(c.Name))
