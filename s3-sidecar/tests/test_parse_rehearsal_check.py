@@ -25,7 +25,7 @@ def _run(tmp_path, monkeypatch, *, cache=True, log=None, context="prod"):
     if cache:
         cache_path.parent.mkdir()
         cache_path.write_bytes(b"msgpack")
-    log_path = tmp_path / "parse-prod-log" / "dbt.log"
+    log_path = tmp_path / "parse-prod-rehearsal-log" / "dbt.log"
     if log is not None:
         log_path.parent.mkdir()
         log_path.write_text(log)
@@ -71,7 +71,7 @@ def test_a_rehearsal_with_no_clean_hit_fails_45(tmp_path, monkeypatch, caplog):
 
 def test_a_rehearsal_that_wrote_no_log_fails_47_naming_the_log_path(tmp_path, monkeypatch, caplog):
     assert _run(tmp_path, monkeypatch, log=None) == 47
-    assert str(tmp_path / "parse-prod-log" / "dbt.log") in caplog.text
+    assert str(tmp_path / "parse-prod-rehearsal-log" / "dbt.log") in caplog.text
     assert "--log-path" in caplog.text
 
 
@@ -92,7 +92,7 @@ def test_a_missing_setting_exits_2(tmp_path, monkeypatch, missing):
 def test_an_unreadable_log_names_the_permission(tmp_path, monkeypatch, caplog):
     import builtins
     real_open = builtins.open
-    log_path = str(tmp_path / "parse-prod-log" / "dbt.log")
+    log_path = str(tmp_path / "parse-prod-rehearsal-log" / "dbt.log")
 
     def deny(path, *args, **kwargs):
         if str(path) == log_path:

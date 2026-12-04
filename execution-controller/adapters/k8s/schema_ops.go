@@ -58,13 +58,12 @@ func buildSchemaOpPodSpec(op, candidateSchema string) (corev1.PodSpec, error) {
 		},
 		// Warehouse connection is operator-owned: the whole Secret lands as env.
 		EnvFrom:         whFrom,
-		SecurityContext: continuoImageSecurityContext(),
+		SecurityContext: nonrootProfile(),
 	}
-	return corev1.PodSpec{
-		RestartPolicy:   corev1.RestartPolicyNever,
-		SecurityContext: jobPodSecurityContext(),
-		Containers:      []corev1.Container{container},
-	}, nil
+	spec := jobPodSpec()
+	spec.Containers = []corev1.Container{container}
+	withTmps(&spec)
+	return spec, nil
 }
 
 // schemaOpJob wraps buildSchemaOpPodSpec in a one-shot Job. It carries a distinct

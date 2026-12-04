@@ -228,8 +228,7 @@ func (o *Observer) Process(ctx context.Context, jobName string) error {
 	if deployed := dep.DeployedAt(); deployed != nil && !obs.Started() && dep.Facts().StartedAt == nil {
 		waited := now.Sub(*deployed)
 		if waited >= o.cfg.StartTimeout {
-			return o.terminate(ctx, dep, obs, pkgmodel.FailureReasonStartTimeout,
-				fmt.Sprintf("no container of the pod had started %s after the Job was created", o.cfg.StartTimeout), now)
+			return o.terminate(ctx, dep, obs, pkgmodel.FailureReasonStartTimeout, obs.StartTimeoutMessage(o.cfg.StartTimeout), now)
 		}
 		o.deps.Queue.AddAfter(jobName, o.cfg.StartTimeout-waited)
 	}

@@ -54,7 +54,7 @@ func dependentsCheckInitContainer(p seedreload.DependentsCheck, nodeID string) (
 			{Name: "NODE_ID", Value: nodeID},
 		},
 		EnvFrom:         whFrom,
-		SecurityContext: continuoImageSecurityContext(),
+		SecurityContext: nonrootProfile(),
 	}, nil
 }
 

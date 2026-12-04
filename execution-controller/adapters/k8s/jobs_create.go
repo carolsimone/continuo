@@ -334,16 +334,12 @@ func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 		// Warehouse connection is operator-owned: the whole Secret lands as env.
 		EnvFrom: whFrom,
 	}
-	mainContainer.SecurityContext = continuoImageSecurityContext()
+	mainContainer.SecurityContext = nonrootProfile()
 
 	switch op {
 	case pkg_model.ValidationOpBuildFromProd:
 		// No candidate SQL, no S3, single container.
-		return corev1.PodSpec{
-			RestartPolicy:   corev1.RestartPolicyNever,
-			SecurityContext: jobPodSecurityContext(),
-			Containers:      []corev1.Container{mainContainer},
-		}, nil
+		return validationPodSpec(mainContainer), nil
 
 	case pkg_model.ValidationOpBuildFromSQL, pkg_model.ValidationOpCheckBinds:
 		// The validation container fetches its own compiled SQL from S3 (boto3).
@@ -358,11 +354,7 @@ func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 		}
 		mainContainer.Env = append(mainContainer.Env, corev1.EnvVar{Name: "CANDIDATE_SQL_URI", Value: p.CandidateArtifactURI})
 		mainContainer.Env = append(mainContainer.Env, s3CredEnvVars()...)
-		return corev1.PodSpec{
-			RestartPolicy:   corev1.RestartPolicyNever,
-			SecurityContext: jobPodSecurityContext(),
-			Containers:      []corev1.Container{mainContainer},
-		}, nil
+		return validationPodSpec(mainContainer), nil
 
 	case pkg_model.ValidationOpBuildFromColumns:
 		// Python nodes: the runner fetches the JSON validation spec (declared
@@ -376,16 +368,20 @@ func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 		}
 		mainContainer.Env = append(mainContainer.Env, corev1.EnvVar{Name: "CANDIDATE_SPEC_URI", Value: p.CandidateArtifactURI})
 		mainContainer.Env = append(mainContainer.Env, s3CredEnvVars()...)
-		return corev1.PodSpec{
-			RestartPolicy:   corev1.RestartPolicyNever,
-			SecurityContext: jobPodSecurityContext(),
-			Containers:      []corev1.Container{mainContainer},
-		}, nil
+		return validationPodSpec(mainContainer), nil
 
 	default:
 		return corev1.PodSpec{}, fmt.Errorf("%w: unknown validation_op %q for node %s",
 			events.ErrPermanent, op, p.NodeID)
 	}
+}
+
+// validationPodSpec is the pod spec of a validation Job: its one container.
+func validationPodSpec(main corev1.Container) corev1.PodSpec {
+	spec := jobPodSpec()
+	spec.Containers = []corev1.Container{main}
+	withTmps(&spec)
+	return spec
 }
 
 // CreateSeedBuildJob builds and creates a mode=seed_build K8s Job (idempotent
@@ -464,11 +460,12 @@ func (c *K8sClient) CreateSeedBuildJob(ctx context.Context, params ValidationJob
 // project with the overlay laid over it and the listed paths removed, rather
 // than the checked-in one; the continuo-dbt-setup init container
 // (withContinuoDbt) copies the program from continuo's own image first.
-// When S3_BUCKET is set, the pod also gets a hydrate-parse-cache initContainer
-// that pre-seeds the candidate-context partial-parse artifact (see
-// parseCacheInitContainer); partialParsePath is the project's resolved
-// partial_parse.msgpack path, used only to derive the team container's mount
-// directory.
+// The team container writes only into scratch folders (withDbtScratch): its
+// target folder at the directory of the project's partial_parse.msgpack
+// (partialParsePath), or, under an overlay, the target folder of continuo-dbt's
+// copy, and its log folder. When S3_BUCKET is set, the pod also gets a
+// hydrate-parse-cache initContainer that pre-seeds the target folder with the
+// candidate-context partial-parse artifact (see parseCacheInitContainer).
 // When p.DependentsCheck is set, the "dependents-check" initContainer runs last,
 // against the seed's production relation, in report mode whatever mode the
 // request names: the leg's result never depends on the check's findings, as
@@ -499,21 +496,17 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 		return corev1.PodSpec{}, err
 	}
 
-	spec := corev1.PodSpec{
-		RestartPolicy:   corev1.RestartPolicyNever,
-		SecurityContext: jobPodSecurityContext(),
-		Containers: []corev1.Container{
-			{
-				Name:            "dbt-job",
-				Image:           image,
-				ImagePullPolicy: corev1.PullIfNotPresent,
-				Command:         command,
-				Env:             envVars,
-				EnvFrom:         whFrom,
-				SecurityContext: baseContainerSecurityContext(),
-			},
-		},
-	}
+	spec := jobPodSpec()
+	spec.Containers = []corev1.Container{{
+		Name:            "dbt-job",
+		Image:           image,
+		ImagePullPolicy: corev1.PullIfNotPresent,
+		Command:         command,
+		Env:             envVars,
+		EnvFrom:         whFrom,
+		SecurityContext: baseProfile(),
+	}}
+	withDbtScratch(&spec, partialParsePath)
 
 	if p.SourceOverlayURI != "" {
 		// A fix's release check: the overlay fetcher lays
@@ -535,12 +528,13 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 				{Name: "OVERLAY_DELETE_LIST", Value: overlayDeleteList},
 			}, s3CredEnvVars()...),
 			VolumeMounts:    []corev1.VolumeMount{mount},
-			SecurityContext: continuoImageSecurityContext(),
+			SecurityContext: nonrootProfile(),
 		})
 		spec.Volumes = append(spec.Volumes, sharedEmptyDirVolume(), workdirVolume(teamContainer))
 		spec.Containers[0].VolumeMounts = append(spec.Containers[0].VolumeMounts,
 			mount, workdirVolumeMount(teamContainer))
 		spec.Containers[0].Command = overlayCommand(overlayWorkDir, command)
+		setEnv(&spec.Containers[0], "DBT_TARGET_PATH", targetPath(overlayWorkDir, partialParsePath))
 		withContinuoDbt(&spec, teamContainer)
 	}
 
@@ -549,11 +543,8 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 		// inside the image. Under a source overlay continuo-dbt's copy runs after
 		// this initContainer and copies that directory along with the rest of
 		// the project, so the hydrated artifact reaches the workdir too.
-		uri := artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID)
-		init, vol, teamMount := parseCacheInitContainer(uri, path.Dir(partialParsePath))
-		spec.InitContainers = append(spec.InitContainers, init)
-		spec.Volumes = append(spec.Volumes, vol)
-		spec.Containers[0].VolumeMounts = append(spec.Containers[0].VolumeMounts, teamMount)
+		spec.InitContainers = append(spec.InitContainers,
+			parseCacheInitContainer(artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID)))
 	}
 
 	if p.DependentsCheck != nil {
@@ -566,6 +557,7 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 		spec.InitContainers = append(spec.InitContainers, dependentsCheck)
 	}
 
+	withTmps(&spec)
 	return spec, nil
 }
 
@@ -607,11 +599,12 @@ func commandNamesFlag(argv []string, flag string) bool {
 // engine-native keys (POSTGRES_*, TRINO_*, ...).
 // Returns an error if ImageTag is empty — content-addressed tags must be explicit;
 // falling back to "latest" is intentionally refused.
-// When S3_BUCKET is set, the pod also gets a hydrate-parse-cache initContainer
-// that pre-seeds the prod-context partial-parse artifact (see
-// parseCacheInitContainer); partialParsePath is the project's resolved
-// partial_parse.msgpack path, used only to derive the team container's mount
-// directory. When params carries a DependentsCheck, its init container (see
+// The team container writes only into scratch folders (withDbtScratch): its
+// target folder at the directory of the project's partial_parse.msgpack
+// (partialParsePath) and its log folder. When S3_BUCKET is set, the pod also
+// gets a hydrate-parse-cache initContainer that pre-seeds the target folder
+// with the prod-context partial-parse artifact (see parseCacheInitContainer).
+// When params carries a DependentsCheck, its init container (see
 // dependentsCheckInitContainer) runs last, after the hydrate. When params
 // overrides the seed's full refresh setting or is marked for the seed load
 // macro, the team container runs command through continuo-dbt
@@ -642,28 +635,21 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 		return corev1.PodSpec{}, err
 	}
 
-	spec := corev1.PodSpec{
-		RestartPolicy:   corev1.RestartPolicyNever,
-		SecurityContext: jobPodSecurityContext(),
-		Containers: []corev1.Container{
-			{
-				Name:            "dbt-job",
-				Image:           image,
-				ImagePullPolicy: corev1.PullIfNotPresent,
-				Command:         command,
-				Env:             envVars,
-				EnvFrom:         whFrom,
-				SecurityContext: baseContainerSecurityContext(),
-			},
-		},
-	}
+	spec := jobPodSpec()
+	spec.Containers = []corev1.Container{{
+		Name:            "dbt-job",
+		Image:           image,
+		ImagePullPolicy: corev1.PullIfNotPresent,
+		Command:         command,
+		Env:             envVars,
+		EnvFrom:         whFrom,
+		SecurityContext: baseProfile(),
+	}}
+	withDbtScratch(&spec, partialParsePath)
 
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
-		uri := artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag)
-		init, vol, teamMount := parseCacheInitContainer(uri, path.Dir(partialParsePath))
-		spec.InitContainers = []corev1.Container{init}
-		spec.Volumes = []corev1.Volume{vol}
-		spec.Containers[0].VolumeMounts = []corev1.VolumeMount{teamMount}
+		spec.InitContainers = append(spec.InitContainers,
+			parseCacheInitContainer(artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag)))
 	}
 
 	if params.OverridesFullRefreshSetting || params.SeedLoadMacro {
@@ -692,6 +678,7 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 		spec.InitContainers = append(spec.InitContainers, dependentsCheck)
 	}
 
+	withTmps(&spec)
 	return spec, nil
 }
 
@@ -739,6 +726,10 @@ var pythonKindEnv = map[pkg_model.NodeType]func() []corev1.EnvVar{
 	pkg_model.NodeTypePythonCsv:  s3CredEnvVars,
 	pkg_model.NodeTypePythonApi:  func() []corev1.EnvVar { return nil },
 }
+
+// pythonJobContainer is the name of a Python node's container, the only one of
+// its run pod.
+const pythonJobContainer = "python-job"
 
 // buildPythonPodSpec constructs the PodSpec for a python-node run Job.
 //
@@ -821,20 +812,17 @@ func buildPythonPodSpec(p JobParams) (corev1.PodSpec, error) {
 		env = append(env, corev1.EnvVar{Name: "CONTENT_HASH", Value: p.ContentHash})
 	}
 
-	return corev1.PodSpec{
-		RestartPolicy:   corev1.RestartPolicyNever,
-		SecurityContext: jobPodSecurityContext(),
-		Containers: []corev1.Container{
-			{
-				Name:            "python-job",
-				Image:           p.ImageTag,
-				ImagePullPolicy: corev1.PullIfNotPresent,
-				Env:             env,
-				EnvFrom:         envFrom,
-				SecurityContext: baseContainerSecurityContext(),
-			},
-		},
-	}, nil
+	spec := jobPodSpec()
+	spec.Containers = []corev1.Container{{
+		Name:            pythonJobContainer,
+		Image:           p.ImageTag,
+		ImagePullPolicy: corev1.PullIfNotPresent,
+		Env:             env,
+		EnvFrom:         envFrom,
+		SecurityContext: baseProfileWritableRoot(),
+	}}
+	withTmps(&spec)
+	return spec, nil
 }
 
 // withAPISecret prepends the node's continuo-api-* Secret to the warehouse
@@ -842,7 +830,8 @@ func buildPythonPodSpec(p JobParams) (corev1.PodSpec, error) {
 // LAST one, so listing the warehouse Secret last keeps an API Secret from
 // overriding warehouse credentials; explicit Env (NODE_ID, ...) beats both.
 // The reference is not optional: a missing Secret leaves the pod in
-// CreateContainerConfigError, which checkUnrecoverableStartError fails.
+// CreateContainerConfigError, which the observer fails as missing_config
+// (JobObservation.StartError).
 func withAPISecret(p JobParams, warehouse []corev1.EnvFromSource) ([]corev1.EnvFromSource, error) {
 	if err := pkg_model.ValidateNodeSecretRef(p.NodeType, p.SecretRef); err != nil {
 		return nil, fmt.Errorf("%w: %s.%s: %v", events.ErrPermanent, p.SchemaName, p.TableName, err)
@@ -887,41 +876,91 @@ func s3SidecarImage() string {
 	return img
 }
 
-// jobPodSecurityContext returns the pod-level hardening applied to every
-// execution-controller-created Job pod: the runtime default seccomp profile.
-func jobPodSecurityContext() *corev1.PodSecurityContext {
-	return &corev1.PodSecurityContext{
-		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+// jobPodSpec returns the start of every Job pod spec the adapter builds: a pod
+// that never restarts, runs under the Job ServiceAccount (JOB_SERVICE_ACCOUNT,
+// which config.Load requires; the chart, compose and the e2e manifests create
+// it with no permissions) with no Kubernetes token mounted, and carries the
+// pod-level part of Kubernetes' Restricted settings: the RuntimeDefault
+// seccomp profile and a user that is not root. Each container then carries
+// the Restricted settings itself, through its profile (nonrootProfile,
+// baseProfile or baseProfileWritableRoot), and never sets its working folder,
+// so it starts in the one its image names.
+func jobPodSpec() corev1.PodSpec {
+	noToken, nonRoot := false, true
+	return corev1.PodSpec{
+		RestartPolicy:                corev1.RestartPolicyNever,
+		ServiceAccountName:           os.Getenv("JOB_SERVICE_ACCOUNT"),
+		AutomountServiceAccountToken: &noToken,
+		SecurityContext: &corev1.PodSecurityContext{
+			RunAsNonRoot:   &nonRoot,
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
 	}
 }
 
-// baseContainerSecurityContext hardens a container regardless of which image
-// it runs (team images included): no privilege escalation, no capabilities.
-// The container user is intentionally left to the image — team images choose
-// their own user (see the dbt image contract).
-func baseContainerSecurityContext() *corev1.SecurityContext {
-	no := false
+// restrictedSecurityContext returns Kubernetes' Restricted settings for one
+// container: every capability dropped, no privilege escalation, the
+// RuntimeDefault seccomp profile and a user that is not root (runAsNonRoot,
+// which the kubelet checks against the user the container runs as).
+func restrictedSecurityContext() *corev1.SecurityContext {
+	no, yes := false, true
 	return &corev1.SecurityContext{
 		AllowPrivilegeEscalation: &no,
 		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		RunAsNonRoot:             &yes,
+		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 	}
 }
 
-// continuoImageSecurityContext extends the base hardening with a forced
-// non-root user for containers running the continuo-python-runtime-<engine> and
-// s3-sidecar images. uid 65532 is a cross-repo contract, not a locally
-// observed fact: the s3-sidecar image is built in this repository, but
-// continuo-python-runtime-<engine> is built and released from
-// github.com/carolsimone/continuo-python-runtime, so this uid tracks that
-// repository's `useradd --uid` and changes there require a coordinated
-// change here.
-func continuoImageSecurityContext() *corev1.SecurityContext {
-	sc := baseContainerSecurityContext()
-	yes := true
-	uid := int64(65532)
-	sc.RunAsNonRoot = &yes
+// nonrootUID is the user continuo's own images run as. It is a cross-repo
+// contract, not a locally observed fact: the s3-sidecar and continuo-dbt
+// images are built in this repository, but continuo-python-runtime-<engine>
+// is built and released from github.com/carolsimone/continuo-python-runtime,
+// so this uid tracks that repository's `useradd --uid` and a change there
+// needs a coordinated change here.
+const nonrootUID = int64(65532)
+
+// nonrootProfile is the security profile of a container of one of continuo's
+// own images (continuo-python-runtime-<engine>, s3-sidecar, continuo-dbt):
+// the Restricted settings, user 65532 and a read-only root filesystem, since
+// each writes only into the pod's volumes and its termination message.
+func nonrootProfile() *corev1.SecurityContext {
+	sc := restrictedSecurityContext()
+	uid, readOnly := nonrootUID, true
 	sc.RunAsUser = &uid
+	sc.ReadOnlyRootFilesystem = &readOnly
 	return sc
+}
+
+// baseProfile is the security profile of a team-image container that has a
+// scratch folder for every place it writes (a dbt container's target and log
+// folders, the compile extras' shared folder): the Restricted settings and a
+// read-only root filesystem, as the user the image names. That user must be a
+// number other than 0: the kubelet refuses to start an image whose user is a
+// name, which it cannot check is not root, or root, and the attempt fails
+// image_user.
+func baseProfile() *corev1.SecurityContext {
+	sc := baseProfileWritableRoot()
+	readOnly := true
+	sc.ReadOnlyRootFilesystem = &readOnly
+	return sc
+}
+
+// baseProfileWritableRoot is baseProfile with a writable root filesystem, for
+// a team-image container whose code writes where it chooses: a Python node's.
+func baseProfileWritableRoot() *corev1.SecurityContext {
+	return restrictedSecurityContext()
+}
+
+// setEnv sets name to value in c's environment, replacing the value it holds.
+func setEnv(c *corev1.Container, name, value string) {
+	for i := range c.Env {
+		if c.Env[i].Name == name {
+			c.Env[i].Value, c.Env[i].ValueFrom = value, nil
+			return
+		}
+	}
+	c.Env = append(c.Env, corev1.EnvVar{Name: name, Value: value})
 }
 
 // s3CredEnvVars returns the S3 environment of a Job container: the endpoint
@@ -978,19 +1017,76 @@ func warehouseSecretEnvFrom(subject string) ([]corev1.EnvFromSource, error) {
 	}}, nil
 }
 
-// parseCacheInitContainer returns the s3-sidecar initContainer + emptyDir
-// volume + team-container mount that hydrate a dbt Job with the release-proven
-// partial-parse artifact. The fetcher NEVER fails the Job: a missing or
-// unfetchable artifact degrades to a full parse (logged + termination message
-// "degraded:<reason>", exit 0). targetDir is where the team's dbt looks for
-// partial_parse.msgpack (dirname of the resolved partial-parse path).
-func parseCacheInitContainer(cacheURI, targetDir string) (corev1.Container, corev1.Volume, corev1.VolumeMount) {
-	vol := corev1.Volume{
-		Name:         "parse-cache",
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+// The scratch folders of the dbt container of a task or seed-build pod
+// (withDbtScratch): parseCacheVolume is its target folder, which the
+// hydrate-parse-cache init container fills with the release-proven parse cache
+// first, and dbtLogsVolume, mounted at dbtLogsDir, its log folder.
+const (
+	parseCacheVolume = "parse-cache"
+	dbtLogsVolume    = "dbt-logs"
+	dbtLogsDir       = "/dbt-logs"
+)
+
+// withDbtScratch gives the dbt container of a task or seed-build pod (spec's
+// main container) a scratch folder for each place dbt writes, so it runs on a
+// read-only root filesystem: its target folder, the parse-cache emptyDir
+// mounted at the directory of the project's partial_parse.msgpack
+// (partialParsePath), where dbt reads the parse cache, and named to dbt by
+// DBT_TARGET_PATH; and its log folder, the dbt-logs emptyDir named by
+// DBT_LOG_PATH. Both variables win over the target and log paths the image or
+// the project sets, and a dbt command that names --target-path, --log-path or
+// --partial-parse-file-path is refused when execution-controller starts. A
+// container that runs continuo-dbt points DBT_TARGET_PATH at the target folder
+// of its copy of the project instead (withSeedMacros, the seed build of a
+// fix's release check), which the copy of the image's working directory holds,
+// the hydrated parse cache included. Like every read-only container, it also
+// gets a /tmp of its own (withTmps).
+func withDbtScratch(spec *corev1.PodSpec, partialParsePath string) {
+	c := &spec.Containers[0]
+	targetDir := path.Dir(partialParsePath)
+	spec.Volumes = append(spec.Volumes, emptyDirVolume(parseCacheVolume), emptyDirVolume(dbtLogsVolume))
+	c.VolumeMounts = append(c.VolumeMounts,
+		corev1.VolumeMount{Name: parseCacheVolume, MountPath: targetDir},
+		corev1.VolumeMount{Name: dbtLogsVolume, MountPath: dbtLogsDir})
+	setEnv(c, "DBT_TARGET_PATH", targetDir)
+	setEnv(c, "DBT_LOG_PATH", dbtLogsDir)
+}
+
+// tmpDir is where a container with a read-only root filesystem finds a
+// writable folder for temporary files, as programs expect of /tmp.
+const tmpDir = "/tmp"
+
+// withTmps gives every container of spec, init or main, that has a read-only
+// root filesystem a /tmp of its own: the tmp-<container> emptyDir, which no
+// other container mounts, so a library that writes a temporary file works and
+// no container hands another one a file through it. Every Job pod builder
+// calls it last, once each container has its profile.
+func withTmps(spec *corev1.PodSpec) {
+	for _, list := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+		for i := range list {
+			sc := list[i].SecurityContext
+			if sc == nil || sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem {
+				continue
+			}
+			name := "tmp-" + list[i].Name
+			spec.Volumes = append(spec.Volumes, emptyDirVolume(name))
+			list[i].VolumeMounts = append(list[i].VolumeMounts, corev1.VolumeMount{Name: name, MountPath: tmpDir})
+		}
 	}
-	teamMount := corev1.VolumeMount{Name: "parse-cache", MountPath: targetDir}
-	init := corev1.Container{
+}
+
+// emptyDirVolume returns the emptyDir volume named name.
+func emptyDirVolume(name string) corev1.Volume {
+	return corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}
+}
+
+// parseCacheInitContainer returns the s3-sidecar init container that fills the
+// parse-cache emptyDir (withDbtScratch), the dbt container's target folder,
+// with the release-proven partial-parse artifact at cacheURI. The fetcher
+// NEVER fails the Job: a missing or unfetchable artifact degrades to a full
+// parse (logged + termination message "degraded:<reason>", exit 0).
+func parseCacheInitContainer(cacheURI string) corev1.Container {
+	return corev1.Container{
 		Name:            parsecache.ContainerName,
 		Image:           s3SidecarImage(),
 		ImagePullPolicy: validationImagePullPolicy(),
@@ -999,10 +1095,9 @@ func parseCacheInitContainer(cacheURI, targetDir string) (corev1.Container, core
 			{Name: "PARSE_CACHE_S3_URI", Value: cacheURI},
 			{Name: "PARSE_CACHE_DEST", Value: "/parse-cache/partial_parse.msgpack"},
 		}, s3CredEnvVars()...),
-		VolumeMounts:    []corev1.VolumeMount{{Name: "parse-cache", MountPath: "/parse-cache"}},
-		SecurityContext: continuoImageSecurityContext(),
+		VolumeMounts:    []corev1.VolumeMount{{Name: parseCacheVolume, MountPath: "/parse-cache"}},
+		SecurityContext: nonrootProfile(),
 	}
-	return init, vol, teamMount
 }
 
 // overlayWorkDir is where a team-image container running under a source overlay

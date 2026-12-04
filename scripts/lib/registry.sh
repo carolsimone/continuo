@@ -43,6 +43,10 @@ fi
 # the one its release carries, so the runtime harness refuses to start it.
 PY_FIXTURE_IMAGE="continuo-e2e-py-probe:latest"
 PY_MISMATCH_IMAGE="continuo-e2e-py-probe:mismatch"
+# An image whose user is a name, not a number (tests/e2e/fixtures/named-user,
+# built on continuo-dbt): the named-user e2e test posts its recorded reference
+# as a python node's image_tag and expects every attempt to fail image_user.
+NAMED_USER_IMAGE="continuo-e2e-named-user:latest"
 # The validation image, published by continuo-python-runtime, pulled and
 # pushed by push_job_images.
 VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0"
@@ -266,7 +270,8 @@ registry_push(){
 # push_job_images pushes every image a Job of the e2e runs in kind and writes
 # the record file that tests and CI read: the given dbt project images,
 # continuo's own images (continuo-dbt, s3-sidecar and the validation image,
-# which is pulled first) and the python fixture images. The fixture images
+# which is pulled first) and the python fixture images (py-probe's two
+# targets and the named-user image). The fixture images
 # get a tag of their content, because execution-controller starts a python
 # node's image with pull policy IfNotPresent, and a kind node that kept an
 # older image under a reused tag would run it. The record is written only
@@ -285,7 +290,7 @@ push_job_images(){
   for image in "$@" continuo-dbt:latest s3-sidecar:latest "$VALIDATION_IMAGE_REF"; do
     registry_push "$tmp" "$image" || { rm -f "$tmp"; return 1; }
   done
-  for source in "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE"; do
+  for source in "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE"; do
     id="$(docker image inspect --format '{{.Id}}' "$source")" || {
       log_error "push_job_images: no local image ${source}"; rm -f "$tmp"; return 1; }
     id="${id#sha256:}"

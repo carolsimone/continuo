@@ -100,7 +100,7 @@ func TestCreateValidationJob_BuildFromSql_SingleContainerFetchesOwnSQL(t *testin
 
 	// No sidecar: one container, no init container, no shared emptyDir.
 	assert.Empty(t, spec.InitContainers, "validation must carry no fetch sidecar")
-	assert.Empty(t, spec.Volumes, "validation needs no shared emptyDir")
+	assert.Empty(t, volumeNames(spec), "validation needs no shared emptyDir, only its /tmp")
 	require.Len(t, spec.Containers, 1)
 
 	main := spec.Containers[0]
@@ -356,7 +356,7 @@ func TestCreateValidationJob_BuildFromProd_SingleContainerNoS3(t *testing.T) {
 	spec := fetchJob(t, c, p.Namespace, p.JobName).Spec.Template.Spec
 
 	assert.Empty(t, spec.InitContainers, "build_from_prod has no fetch init container")
-	assert.Empty(t, spec.Volumes, "build_from_prod needs no shared emptyDir")
+	assert.Empty(t, volumeNames(spec), "build_from_prod needs no shared emptyDir, only its /tmp")
 	require.Len(t, spec.Containers, 1)
 	assert.Equal(t, string(pkg_model.ValidationOpBuildFromProd), envByName(spec, "VALIDATION_OP"))
 	assert.Equal(t, "analytics", envByName(spec, "PROD_SCHEMA"))

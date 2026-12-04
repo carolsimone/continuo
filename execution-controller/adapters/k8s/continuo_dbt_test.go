@@ -22,7 +22,7 @@ func assertContinuoDbtSetup(t *testing.T, spec corev1.PodSpec, teams ...string) 
 	assert.Equal(t, []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"}, setup.Command)
 	assert.Equal(t, []string{"continuo-bin /continuo-bin"}, mountsOf(setup))
 	assert.Empty(t, setup.EnvFrom, "the setup step gets no warehouse login")
-	assert.Equal(t, continuoImageSecurityContext(), setup.SecurityContext)
+	assert.Equal(t, nonrootProfile(), setup.SecurityContext)
 	assert.Contains(t, volumeNames(spec), "continuo-bin")
 	for _, v := range spec.Volumes {
 		if v.Name == "continuo-bin" {

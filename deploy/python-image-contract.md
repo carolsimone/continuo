@@ -79,14 +79,21 @@ contract files and scripts travel inside the image itself.
 
 ## Run as a non-root user
 
-The Job's container drops every Linux capability and forbids privilege
-escalation, but it sets no uid — the user is left to your image, exactly as it
-is for dbt images. The runtime base already declares `USER 65532:65532`, so a
-plain image that only copies files inherits an unprivileged uid and needs no
-`USER` line of its own. The harness reads only the contracts and scripts baked
-into the image and writes solely to the warehouse, so that uid needs no
-ownership changes. The e2e fixture in this repository
-(`tests/e2e/fixtures/py-probe/Dockerfile`) is the worked example.
+The Job's container runs under Kubernetes' Restricted settings: it drops every
+Linux capability, forbids privilege escalation, carries the `RuntimeDefault`
+seccomp profile and `runAsNonRoot`, and starts in the working folder your image
+names. It sets no uid: the user is left to your image, exactly as it is for dbt
+images, and it must be a number other than 0, so Kubernetes can check that it is
+not root. The kubelet refuses to start an image whose user is a name, or root
+(user 0, or no `USER` at all), and every attempt of it fails as `start`
+`image_user`. The runtime base already declares `USER 65532:65532`, so a plain
+image that only copies files inherits an unprivileged uid and needs no `USER`
+line of its own; a `USER` line of your own names a number too. The harness
+reads only the contracts and scripts baked into the image and writes solely to
+the warehouse, so that uid needs no ownership changes. The root filesystem stays
+writable, since your code may write temporary files where it chooses. The e2e
+fixture in this repository (`tests/e2e/fixtures/py-probe/Dockerfile`) is the
+worked example.
 
 Because the base runs as non-root, a `RUN` step that installs packages cannot
 write to site-packages. Switch to root for the install and switch back, so the

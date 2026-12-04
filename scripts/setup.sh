@@ -78,6 +78,9 @@ DOCKER_BUILDKIT=1 docker build -t s3-sidecar:latest s3-sidecar/
 echo "Building continuo-dbt image..."
 DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt \
     --build-arg BASE_IMAGE=continuo-base:latest .
+# Built on continuo-dbt, so it builds after it.
+echo "Building the named-user e2e fixture image..."
+DOCKER_BUILDKIT=1 docker build -t "${NAMED_USER_IMAGE}" tests/e2e/fixtures/named-user/
 # The python e2e fixture: a domain image built the way a real domain repository
 # builds one — the published runtime base plus that project's contracts and
 # scripts. The Dockerfile has two targets, and a build with no --target builds
@@ -268,6 +271,14 @@ envsubst < tests/e2e/k8s/validation-warehouse-secret.yaml | kubectl apply -f - |
 echo "Creating Job S3 Secret..."
 kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml || {
   echo "Error: failed to create Job S3 Secret"; exit 1
+}
+
+# The ServiceAccount every Job pod runs under (JOB_SERVICE_ACCOUNT): no
+# permission, no token mounted. A Job whose ServiceAccount is missing gets no
+# pod, so its attempt ends at the start timeout.
+echo "Creating the Job ServiceAccount..."
+kubectl apply -f tests/e2e/k8s/job-service-account.yaml || {
+  echo "Error: failed to create the Job ServiceAccount"; exit 1
 }
 
 # Resolve the API server address reachable from inside docker containers

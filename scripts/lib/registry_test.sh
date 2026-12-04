@@ -295,13 +295,13 @@ for src in service-1:t1 service-2:t2 continuo-dbt:latest s3-sidecar:latest "$run
   assert "${src} is pushed under its own name" "called 'docker push localhost:5001/${src}'"
   assert "${src} is recorded" "grep -q '^${src} localhost:5001/${src} localhost:5001/' '$RECORD'"
 done
-for src in continuo-e2e-py-probe:latest continuo-e2e-py-probe:mismatch; do
-  id="$(digest_of "id-${src}")"; id="${id#sha256:}"
-  assert "${src} is pushed under its content tag" "called 'docker push localhost:5001/continuo-e2e-py-probe:${id:0:12}'"
+for src in continuo-e2e-py-probe:latest continuo-e2e-py-probe:mismatch continuo-e2e-named-user:latest; do
+  id="$(digest_of "id-${src}")"; id="${id#sha256:}"; repo="${src%:*}"
+  assert "${src} is pushed under its content tag" "called 'docker push localhost:5001/${repo}:${id:0:12}'"
   assert "${src} is recorded under its content tag" \
-    "grep -q '^${src} localhost:5001/continuo-e2e-py-probe:${id:0:12} localhost:5001/continuo-e2e-py-probe@sha256:' '$RECORD'"
+    "grep -q '^${src} localhost:5001/${repo}:${id:0:12} localhost:5001/${repo}@sha256:' '$RECORD'"
 done
-assert "the record holds one line per image after its header" "[ \"\$(grep -vc '^#' '$RECORD')\" -eq 7 ]"
+assert "the record holds one line per image after its header" "[ \"\$(grep -vc '^#' '$RECORD')\" -eq 8 ]"
 assert "the record replaces the earlier one" "! grep -q 'stale line' '$RECORD'"
 assert "the record's header names its columns" "grep -q '^# <source image> <image by tag> <image by digest>$' '$RECORD'"
 

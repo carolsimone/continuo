@@ -240,9 +240,9 @@ func TestBuildPythonPodSpec_Operations(t *testing.T) {
 }
 
 // TestBuildPythonPodSpec_SecurityContext verifies the domain image is hardened
-// like a team dbt image and NOT forced to a fixed uid: the runtime base is
-// python:3.14-slim with no USER directive, so forcing runAsUser would make
-// every domain image fail to start.
+// like a team dbt image and NOT forced to a fixed uid: the user is the one the
+// image names (the runtime base declares USER 65532:65532), which runAsNonRoot
+// requires to be a number other than 0.
 func TestBuildPythonPodSpec_SecurityContext(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 

@@ -55,3 +55,11 @@ func pyMismatchImage(t *testing.T) string {
 	t.Helper()
 	return recordedJobImage(t, "continuo-e2e-py-probe:mismatch").ByTag
 }
+
+// namedUserImage is the fixtures/named-user image, whose user is the name
+// "continuo", never a number, as a release names it in image_tag. It carries a
+// tag of its content, like the other python fixture images.
+func namedUserImage(t *testing.T) string {
+	t.Helper()
+	return recordedJobImage(t, "continuo-e2e-named-user:latest").ByTag
+}

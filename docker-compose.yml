@@ -195,6 +195,10 @@ services:
       # Job pods read the S3 key pair from this Secret in the kind cluster
       # (keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
       - JOB_S3_SECRET_NAME=continuo-job-s3
+      # Every Job pod runs under this ServiceAccount in the kind cluster, which
+      # holds no permission and mounts no token
+      # (tests/e2e/k8s/job-service-account.yaml, applied by scripts/setup.sh).
+      - JOB_SERVICE_ACCOUNT=continuo-job
       - S3_SIDECAR_IMAGE=localhost:5001/s3-sidecar:latest
       # The image a dbt Job's continuo-dbt-setup init container copies
       # continuo-dbt from.

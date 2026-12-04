@@ -49,6 +49,11 @@ DOCKER_BUILDKIT=1 docker build --target probe -t "${PY_FIXTURE_IMAGE}" tests/e2e
   || { log_error "failed to build ${PY_FIXTURE_IMAGE}"; exit 1; }
 DOCKER_BUILDKIT=1 docker build --target mismatch -t "${PY_MISMATCH_IMAGE}" tests/e2e/fixtures/py-probe/ \
   || { log_error "failed to build ${PY_MISMATCH_IMAGE}"; exit 1; }
+# The image whose user is a name, which the named-user e2e test runs as a
+# python node's image (built on continuo-dbt, so it builds after it).
+log_info "Building the named-user e2e fixture image..."
+DOCKER_BUILDKIT=1 docker build -t "${NAMED_USER_IMAGE}" tests/e2e/fixtures/named-user/ \
+  || { log_error "failed to build ${NAMED_USER_IMAGE}"; exit 1; }
 
 # execution-controller runs in kind as a Deployment, not as a Job, so its image
 # is loaded into the node directly.
@@ -137,6 +142,15 @@ envsubst < validation-warehouse-secret.yaml | kubectl apply -f - || {
 log_info "Creating Job S3 Secret..."
 kubectl apply -f job-s3-secret.yaml || {
     log_error "Failed to apply Job S3 Secret"
+    exit 1
+}
+
+# Every Job pod runs under this ServiceAccount (JOB_SERVICE_ACCOUNT), which
+# holds no permission and mounts no token; a Job whose ServiceAccount is
+# missing gets no pod.
+log_info "Creating the Job ServiceAccount..."
+kubectl apply -f job-service-account.yaml || {
+    log_error "Failed to apply the Job ServiceAccount"
     exit 1
 }
 

@@ -65,6 +65,31 @@ so Kubernetes can check that the container is not root. That is all continuo
 asks of your image beyond your own dbt and your project: it needs nothing of
 continuo's, no program and no base image.
 
+Every container of your image runs under Kubernetes' Restricted settings: as
+the user your image names (continuo never picks one), with `runAsNonRoot`,
+every capability dropped, no privilege escalation and the `RuntimeDefault`
+seccomp profile, in the working folder your image names. The kubelet refuses to
+start an image whose user is a name (`USER dbt`), which it cannot check is not
+root, or root (`USER 0`, or no `USER` at all). Every attempt of such an image
+then fails as `start` `image_user`, with a message that names the container and
+the user and says to name the user by number.
+
+Your container's root filesystem is read-only. dbt writes into two scratch
+folders the pod gives it, named in variables that win over the paths your image
+or `dbt_project.yml` sets: its target (`DBT_TARGET_PATH`, the directory of your
+project's `partial_parse.msgpack`, where continuo puts the release's parse
+cache, or the copy's under `continuo-dbt`) and its log (`DBT_LOG_PATH`). Your
+container also gets a `/tmp` of its own, an empty folder for temporary files.
+A command in the dbt-commands file that names `--target-path` or `--log-path`
+would send dbt's writes elsewhere, and one that names
+`--partial-parse-file-path` would make dbt read another parse cache than the
+release's, so execution-controller refuses to start on one. Your project may
+write nothing else inside the image while it runs, and that includes your
+image's home folder: a tool that caches files under `~` needs its cache moved
+to `/tmp` (for example `ENV XDG_CACHE_HOME=/tmp/.cache` in your image). dbt's
+own write there, its anonymous usage cookie (`.user.yml`), fails without
+stopping dbt.
+
 Some containers run `continuo-dbt`, continuo's own program, as their one plain
 command, never through a shell. It is a static program in continuo's own
 `continuo-dbt` image: an init container of that image copies it into the pod,
@@ -134,7 +159,7 @@ the second time with dbt's whole debug log in one file (`DBT_LOG_PATH`,
 container reads. So your image's dbt must be dbt-core 1.5.5 or later, which reads
 those variables, and the `compile` and `parse` commands must let dbt write where
 they say: execution-controller refuses to boot on a dbt-commands file whose
-`compile` command names `--target-path`, or whose `parse` command names
+`compile` command names `--target-path` or `--log-path`, or whose `parse` command names
 `--target-path`, `--partial-parse-file-path`, `--log-path`, `--log-level-file`
 or `--log-file-max-bytes`. `compile.manifest_path` names your project's own
 target directory, where a run pod finds the parse cache.
