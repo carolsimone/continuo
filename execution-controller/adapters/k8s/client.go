@@ -34,6 +34,9 @@ type JobParams struct {
 	Namespace    string
 	NodeType     pkg_model.NodeType
 	ImageTag     string
+	// ImageDigest is the digest of the image ImageTag names, when the run's
+	// release named one; the team container then runs the image by digest.
+	ImageDigest string
 	// SecretRef names the continuo-api-* Secret a python-api node's pod
 	// receives as env vars; empty for every other node.
 	SecretRef string

@@ -72,6 +72,7 @@ func artifactDoc(releaseID string) topologyartifact.Document {
 				ContentHash: "sha256:seed", ImageTag: "svc:1", Schedule: "daily", UpstreamUniqueIDs: []string{}},
 			{UniqueID: "stg.orders", SchemaName: "stg", TableName: "orders", ProjectName: "svc", NodeType: "dbt-model",
 				TestCount: 2, ContentHash: "sha256:model", ImageTag: "svc:1", Schedule: "hourly",
+				ImageDigest:    "sha256:ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11",
 				TimeoutSeconds: 7200, UpstreamUniqueIDs: []string{"raw.orders"}},
 		},
 	}
@@ -102,6 +103,7 @@ func TestTopologyArtifactReader_ReturnsTheArtifactAsNodeSpecs(t *testing.T) {
 	assert.Equal(t, topology.NodeSpec{
 		UniqueID: "stg.orders", ProjectName: "svc", SchemaName: "stg", TableName: "orders", NodeType: "dbt-model",
 		TestCount: &two, ContentHash: "sha256:model", ImageTag: "svc:1", ScheduleName: "hourly",
+		ImageDigest:    "sha256:ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11ce11",
 		TimeoutSeconds: &timeout, UpstreamUniqueIDs: []string{"raw.orders"},
 	}, art.Nodes[1])
 	assert.Nil(t, art.Nodes[0].TimeoutSeconds, "a node that declares no timeout has none")

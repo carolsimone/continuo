@@ -53,6 +53,35 @@ func TestCompileRequestedHandler_EnqueuesOneCompileDeployment(t *testing.T) {
 	)
 }
 
+// The compile deployment keeps the team image's digest, so its Job runs the
+// image by digest.
+func TestCompileRequestedHandler_ThreadsTheImageDigest(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	evt := events.CompileRequested{ReleaseID: "rel-1", Project: "finance", ImageTag: "sha-1",
+		ImageDigest: "sha256:6553655365536553655365536553655365536553655365536553655365536553", Bucket: "b"}
+
+	require.NoError(t, handlers.NewCompileRequestedHandler(discardLogger()).Handle(context.Background(), u, evt, uuid.Nil))
+
+	require.Len(t, depl.added, 1)
+	assert.Equal(t, "sha256:6553655365536553655365536553655365536553655365536553655365536553", depl.added[0].ValidationCommand().ImageDigest)
+}
+
+// The compile leg of a release that names its image's digest stores the
+// production parse cache under that digest, where runs of the image look.
+func TestCompileRequestedHandler_KeysTheProdParseCacheByTheImagesDigest(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+	evt := events.CompileRequested{ReleaseID: "rel-1", Project: "finance", ImageTag: "sha-1",
+		ImageDigest: "sha256:6553655365536553655365536553655365536553655365536553655365536553", Bucket: "b", CandidateSchema: "_candidate_rel_1"}
+
+	require.NoError(t, handlers.NewCompileRequestedHandler(discardLogger()).Handle(context.Background(), u, evt, uuid.Nil))
+
+	require.Len(t, depl.added, 1)
+	assert.Equal(t, "s3://b/finance/parse-cache/sha256-6553655365536553655365536553655365536553655365536553655365536553/partial_parse.msgpack",
+		depl.added[0].ValidationCommand().ParseProdS3URI)
+}
+
 func TestCompileRequestedHandler_MsgProcIDNilAllowed(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
@@ -110,7 +139,7 @@ func TestCompileRequestedHandler_ThreadsCandidateSchemaAndParseCacheURIs(t *test
 	cmd := depl.added[0].ValidationCommand()
 	assert.Equal(t, "_candidate_rel_parse_1", cmd.CandidateSchema)
 	assert.Equal(t,
-		artifacts.ParseCacheProdURI(evt.Bucket, evt.Project, evt.ImageTag),
+		artifacts.ParseCacheProdURI(evt.Bucket, evt.Project, evt.ImageTag, ""),
 		cmd.ParseProdS3URI,
 	)
 	assert.Equal(t,

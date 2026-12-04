@@ -17,15 +17,18 @@ import (
 // DeployTaskDTO is the JSON shape of command.DeployTask as stored in the
 // deployments.job_params JSONB column for a production deployment.
 type DeployTaskDTO struct {
-	TaskID         string `json:"task_id"`
-	RunID          string `json:"run_id"`
-	ScheduleName   string `json:"schedule_name"`
-	ProjectName    string `json:"project_name"`
-	SchemaName     string `json:"schema_name"`
-	TableName      string `json:"table_name"`
-	JobName        string `json:"job_name"`
-	NodeType       string `json:"node_type"`
-	ImageTag       string `json:"image_tag"`
+	TaskID       string `json:"task_id"`
+	RunID        string `json:"run_id"`
+	ScheduleName string `json:"schedule_name"`
+	ProjectName  string `json:"project_name"`
+	SchemaName   string `json:"schema_name"`
+	TableName    string `json:"table_name"`
+	JobName      string `json:"job_name"`
+	NodeType     string `json:"node_type"`
+	ImageTag     string `json:"image_tag"`
+	// ImageDigest is stored so a Job created or adopted after a restart still
+	// runs the image by digest.
+	ImageDigest    string `json:"image_digest,omitempty"`
 	SecretRef      string `json:"secret_ref,omitempty"`
 	Attempt        int    `json:"attempt"`
 	Operation      string `json:"operation"`
@@ -54,6 +57,7 @@ func DeployTaskFromDomain(c command.DeployTask) DeployTaskDTO {
 		JobName:         c.JobName,
 		NodeType:        c.NodeType,
 		ImageTag:        c.ImageTag,
+		ImageDigest:     c.ImageDigest,
 		SecretRef:       c.SecretRef,
 		Attempt:         c.Attempt,
 		Operation:       c.Operation,
@@ -78,6 +82,7 @@ func (d DeployTaskDTO) ToDomain() command.DeployTask {
 		JobName:         d.JobName,
 		NodeType:        d.NodeType,
 		ImageTag:        d.ImageTag,
+		ImageDigest:     d.ImageDigest,
 		SecretRef:       d.SecretRef,
 		Attempt:         d.Attempt,
 		Operation:       d.Operation,
@@ -101,6 +106,7 @@ type ValidationDeployTaskDTO struct {
 	TableName            string   `json:"table_name"`
 	NodeType             string   `json:"node_type"`
 	ImageTag             string   `json:"image_tag"`
+	ImageDigest          string   `json:"image_digest,omitempty"`
 	JobName              string   `json:"job_name"`
 	CandidateSchema      string   `json:"candidate_schema"`
 	CandidateArtifactURI string   `json:"candidate_artifact_uri"`
@@ -126,6 +132,7 @@ func ValidationDeployTaskFromDomain(c command.ValidationDeployTask) ValidationDe
 		TableName:            c.TableName,
 		NodeType:             c.NodeType,
 		ImageTag:             c.ImageTag,
+		ImageDigest:          c.ImageDigest,
 		JobName:              c.JobName,
 		CandidateSchema:      c.CandidateSchema,
 		CandidateArtifactURI: c.CandidateArtifactURI,
@@ -150,6 +157,7 @@ func (d ValidationDeployTaskDTO) ToDomain() command.ValidationDeployTask {
 		TableName:            d.TableName,
 		NodeType:             d.NodeType,
 		ImageTag:             d.ImageTag,
+		ImageDigest:          d.ImageDigest,
 		JobName:              d.JobName,
 		CandidateSchema:      d.CandidateSchema,
 		CandidateArtifactURI: d.CandidateArtifactURI,

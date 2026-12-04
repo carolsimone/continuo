@@ -27,10 +27,10 @@ func TestHandleListReleaseChecks_RequiresVerifiesParam(t *testing.T) {
 func TestHandleListReleaseChecks_ReturnsOnlyTheChecksOfTheGivenRelease(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)
-	releases.releases["verify-rel-1-r1-t1"] = releasecheck.NewFix("verify-rel-1-r1-t1", "core", "img", "rel-1", 1, 1, "", release.ManifestKindDbt, now)
-	releases.releases["verify-rel-1-r2-t1"] = releasecheck.NewFix("verify-rel-1-r2-t1", "core", "img", "rel-1", 2, 1, "", release.ManifestKindDbt, now.Add(time.Minute))
-	releases.releases["verify-rel-2-r1-t1"] = releasecheck.NewFix("verify-rel-2-r1-t1", "core", "img", "rel-2", 1, 1, "", release.ManifestKindDbt, now)
-	releases.releases["rel-1"] = releasecheck.NewCandidate("rel-1", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, now)
+	releases.releases["verify-rel-1-r1-t1"] = releasecheck.NewFix("verify-rel-1-r1-t1", "core", release.Image{Tag: "img"}, "rel-1", 1, 1, "", release.ManifestKindDbt, now)
+	releases.releases["verify-rel-1-r2-t1"] = releasecheck.NewFix("verify-rel-1-r2-t1", "core", release.Image{Tag: "img"}, "rel-1", 2, 1, "", release.ManifestKindDbt, now.Add(time.Minute))
+	releases.releases["verify-rel-2-r1-t1"] = releasecheck.NewFix("verify-rel-2-r1-t1", "core", release.Image{Tag: "img"}, "rel-2", 1, 1, "", release.ManifestKindDbt, now)
+	releases.releases["rel-1"] = releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, now)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/release-checks?verifies=rel-1", nil)

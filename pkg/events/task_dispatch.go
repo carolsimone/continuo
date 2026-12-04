@@ -18,21 +18,25 @@ const TaskDispatchSchemaVersion = 1
 // its Job has started its pod. No retry budget travels: run-controller decides every
 // retry.
 type TaskDispatch struct {
-	RunID          string              `json:"run_id"`
-	TaskID         string              `json:"task_id"`
-	Attempt        int32               `json:"attempt"`
-	KnownStatus    model.AttemptStatus `json:"known_status"`
-	ScheduleName   string              `json:"schedule_name"`
-	NodeKey        string              `json:"node_key"`
-	ProjectName    string              `json:"project_name"`
-	SchemaName     string              `json:"schema_name"`
-	TableName      string              `json:"table_name"`
-	NodeType       string              `json:"node_type"`
-	Operation      string              `json:"operation"`
-	ImageTag       string              `json:"image_tag"`
-	SecretRef      string              `json:"secret_ref"`
-	JobName        string              `json:"job_name"`
-	TimeoutSeconds int64               `json:"timeout_seconds"`
+	RunID        string              `json:"run_id"`
+	TaskID       string              `json:"task_id"`
+	Attempt      int32               `json:"attempt"`
+	KnownStatus  model.AttemptStatus `json:"known_status"`
+	ScheduleName string              `json:"schedule_name"`
+	NodeKey      string              `json:"node_key"`
+	ProjectName  string              `json:"project_name"`
+	SchemaName   string              `json:"schema_name"`
+	TableName    string              `json:"table_name"`
+	NodeType     string              `json:"node_type"`
+	Operation    string              `json:"operation"`
+	ImageTag     string              `json:"image_tag"`
+	// ImageDigest is the digest (sha256:<64 hex>) of the node's image in the
+	// run's release, when that release named one; execution-controller then
+	// runs the image by digest instead of by ImageTag. Absent when it named none.
+	ImageDigest    string `json:"image_digest,omitempty"`
+	SecretRef      string `json:"secret_ref"`
+	JobName        string `json:"job_name"`
+	TimeoutSeconds int64  `json:"timeout_seconds"`
 	// ContentHash is the node's content_hash in the run's release. A python node's
 	// harness recomputes it from what its image holds and refuses to run on a
 	// mismatch. Empty when run-controller holds none.

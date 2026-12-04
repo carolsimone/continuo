@@ -71,7 +71,7 @@ func TestReceiveCandidate_AcceptsOntologyWhileTheSwitchIsOn(t *testing.T) {
 func TestReceiveCandidate_RefusesASecondOntologyProject(t *testing.T) {
 	t.Run("another project holds it in its production pointer", func(t *testing.T) {
 		deps, store := ontologyDeps(time.Unix(100, 0).UTC())
-		store.SeedProductionPointer(release.NewProductionPointer("ontology-a", "rel-1", "s3://b/ontology-a/rel-1/ontology.yaml", "img:1",
+		store.SeedProductionPointer(release.NewProductionPointer("ontology-a", "rel-1", "s3://b/ontology-a/rel-1/ontology.yaml", release.Image{Tag: "img:1"},
 			release.ManifestKindOntology, time.Unix(0, 0)))
 
 		err := receiveOntology(deps, "rOnt", "ontology-b", "ontology")
@@ -96,8 +96,9 @@ func TestReceiveCandidate_RefusesASecondOntologyProject(t *testing.T) {
 
 	t.Run("a candidate check that ended does not count", func(t *testing.T) {
 		deps, store := ontologyDeps(time.Unix(100, 0).UTC())
-		ended := releasecheck.NewCandidate("rOntA", "ontology-a", "img:1", false, false, "acme/ontology", "cafebabe",
+		ended := releasecheck.NewCandidate("rOntA", "ontology-a", release.Image{Tag: "img:1"}, false, false, "acme/ontology", "cafebabe",
 			release.ManifestKindOntology, time.Unix(50, 0).UTC())
+
 		require.NoError(t, ended.Fail("invalid_contract", "", nil, time.Unix(60, 0).UTC()))
 		store.SeedRelease(ended)
 
@@ -106,7 +107,7 @@ func TestReceiveCandidate_RefusesASecondOntologyProject(t *testing.T) {
 
 	t.Run("a candidate check of another kind does not count", func(t *testing.T) {
 		deps, store := ontologyDeps(time.Unix(100, 0).UTC())
-		store.SeedRelease(releasecheck.NewCandidate("rDbt", "svc-dbt", "img:1", false, false, "acme/dbt", "cafebabe",
+		store.SeedRelease(releasecheck.NewCandidate("rDbt", "svc-dbt", release.Image{Tag: "img:1"}, false, false, "acme/dbt", "cafebabe",
 			release.ManifestKindDbt, time.Unix(50, 0).UTC()))
 
 		require.NoError(t, receiveOntology(deps, "rOnt", "company-ontology", "ontology"))
@@ -131,7 +132,7 @@ func TestReceiveCandidate_RefusesAKindChangeToOrFromOntology(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			deps, store := ontologyDeps(time.Unix(100, 0).UTC())
-			store.SeedProductionPointer(release.NewProductionPointer("svc", "rel-1", "s3://b/svc/rel-1/artifact", "img:1", tc.stored, time.Unix(0, 0)))
+			store.SeedProductionPointer(release.NewProductionPointer("svc", "rel-1", "s3://b/svc/rel-1/artifact", release.Image{Tag: "img:1"}, tc.stored, time.Unix(0, 0)))
 
 			err := receiveOntology(deps, "rKind", "svc", tc.submit)
 
@@ -151,9 +152,9 @@ func TestReceiveCandidate_RefusesAKindChangeToOrFromOntology(t *testing.T) {
 // and a dbt release for a dbt project is untouched.
 func TestReceiveCandidate_NodeKindsKeepWorkingNextToTheOntologyRules(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
-	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rel-1", "s3://b/svc-dbt/rel-1/manifest.json", "img:1",
+	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rel-1", "s3://b/svc-dbt/rel-1/manifest.json", release.Image{Tag: "img:1"},
 		release.ManifestKindDbt, time.Unix(0, 0)))
-	store.SeedProductionPointer(release.NewProductionPointer("svc-py", "rel-1", "s3://b/svc-py/rel-1/odcs-bundle.json", "img:1",
+	store.SeedProductionPointer(release.NewProductionPointer("svc-py", "rel-1", "s3://b/svc-py/rel-1/odcs-bundle.json", release.Image{Tag: "img:1"},
 		release.ManifestKindPython, time.Unix(0, 0)))
 
 	require.NoError(t, receiveOntology(deps, "rDbt", "svc-dbt", ""))
@@ -166,7 +167,7 @@ func TestReceiveCandidate_NodeKindsKeepWorkingNextToTheOntologyRules(t *testing.
 func TestReceiveCandidate_AcceptsTheSameOntologyProjectAgain(t *testing.T) {
 	t.Run("it holds the kind in its production pointer", func(t *testing.T) {
 		deps, store := ontologyDeps(time.Unix(100, 0).UTC())
-		store.SeedProductionPointer(release.NewProductionPointer("company-ontology", "rel-1", "s3://b/company-ontology/rel-1/ontology.yaml", "img:1",
+		store.SeedProductionPointer(release.NewProductionPointer("company-ontology", "rel-1", "s3://b/company-ontology/rel-1/ontology.yaml", release.Image{Tag: "img:1"},
 			release.ManifestKindOntology, time.Unix(0, 0)))
 
 		require.NoError(t, receiveOntology(deps, "rOnt2", "company-ontology", "ontology"))
@@ -190,7 +191,7 @@ func TestReceiveCandidate_AcceptsTheSameOntologyProjectAgain(t *testing.T) {
 func TestReceiveCandidate_ResubmittingAnOntologyReleaseStaysIdempotent(t *testing.T) {
 	deps, store := ontologyDeps(time.Unix(100, 0).UTC())
 	require.NoError(t, receiveOntology(deps, "rOnt", "ontology-b", "ontology"))
-	store.SeedProductionPointer(release.NewProductionPointer("ontology-a", "rel-1", "s3://b/ontology-a/rel-1/ontology.yaml", "img:1",
+	store.SeedProductionPointer(release.NewProductionPointer("ontology-a", "rel-1", "s3://b/ontology-a/rel-1/ontology.yaml", release.Image{Tag: "img:1"},
 		release.ManifestKindOntology, time.Unix(0, 0)))
 
 	require.NoError(t, receiveOntology(deps, "rOnt", "ontology-b", "ontology"))
@@ -222,7 +223,7 @@ func TestReceiveFix_RefusesOntology(t *testing.T) {
 func TestHandleParsedManifest_AnOntologyReleasePromotesWithNothingToValidate(t *testing.T) {
 	deps, store := ontologyDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "prev", "s3://continuo/svc-a/prev/manifest.json", "sha-a",
+	store.SeedProductionPointer(release.NewProductionPointer("svc-a", "prev", "s3://continuo/svc-a/prev/manifest.json", release.Image{Tag: "sha-a"},
 		release.ManifestKindDbt, time.Unix(0, 0)))
 	topo := release.Topology{
 		{UniqueID: "a", ProjectName: "svc-a", ContentHash: "h_a"},

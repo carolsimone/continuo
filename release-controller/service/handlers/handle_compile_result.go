@@ -170,11 +170,10 @@ func HandleCompileResult(ctx context.Context, d *Deps, in HandleCompileResultInp
 	}
 	set := assembleFor(ctx, u, d.Logger, r, pointers, d.Bucket)
 
-	// The image tags are the check's own assembled map (set at activation), not
-	// set.ImageTags: they are the image tags assembled at activation, and no
-	// promotion can have moved a pointer while this check held the queue's single
-	// active slot.
-	if err := emitReleaseRequested(ctx, u, in.ReleaseID, set.ManifestKeys, r.ImageTags()); err != nil {
+	// The images are the check's own, assembled at activation, not set.Images:
+	// no promotion can have moved a pointer while this check held the queue's
+	// single active slot.
+	if err := emitReleaseRequested(ctx, u, r, set.ManifestKeys); err != nil {
 		return err
 	}
 	if err := u.Commit(); err != nil {

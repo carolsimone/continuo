@@ -17,7 +17,7 @@ import (
 func TestHandleGetReleaseCheck_ReceivedShapeHasEmptyActivatedAt(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)
-	releases.releases["verify-1"] = releasecheck.NewFix("verify-1", "core", "img:1", "rel-1", 3, 2, "s3://b/o.tar.gz", release.ManifestKindDbt, now)
+	releases.releases["verify-1"] = releasecheck.NewFix("verify-1", "core", release.Image{Tag: "img:1"}, "rel-1", 3, 2, "s3://b/o.tar.gz", release.ManifestKindDbt, now)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/release-checks/verify-1", nil)
@@ -36,7 +36,7 @@ func TestHandleGetReleaseCheck_ReceivedShapeHasEmptyActivatedAt(t *testing.T) {
 	assert.NotEmpty(t, body["created_at"])
 	assert.Equal(t, "", body["activated_at"], "a check still in received has no activated_at")
 	assert.Equal(t, "", body["finished_at"], "a non-terminal check has no finished_at")
-	for _, key := range []string{"transitions", "validation_node_ids", "failing_nodes", "fail_reason", "fail_detail", "per_node_results", "image_tags"} {
+	for _, key := range []string{"transitions", "validation_node_ids", "failing_nodes", "fail_reason", "fail_detail", "per_node_results", "image_tags", "image_digests"} {
 		_, ok := body[key]
 		assert.True(t, ok, "response must carry %q", key)
 	}
@@ -45,7 +45,7 @@ func TestHandleGetReleaseCheck_ReceivedShapeHasEmptyActivatedAt(t *testing.T) {
 func TestHandleGetReleaseCheck_CandidateIDAnswers404(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)
-	releases.releases["rel-1"] = releasecheck.NewCandidate("rel-1", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, now)
+	releases.releases["rel-1"] = releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, now)
 
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/release-checks/rel-1", nil)

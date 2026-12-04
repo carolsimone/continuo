@@ -100,8 +100,8 @@ type fakeReleases struct {
 	releases []string
 }
 
-func (f *fakeReleases) ImageTag(context.Context, string, string) (string, error) {
-	return "", errors.New("not used")
+func (f *fakeReleases) Image(context.Context, string, string) (ports.Image, error) {
+	return ports.Image{}, errors.New("not used")
 }
 
 func (f *fakeReleases) FailingNodes(_ context.Context, releaseID string) (map[string]string, error) {

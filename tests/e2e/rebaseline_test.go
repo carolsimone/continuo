@@ -90,11 +90,12 @@ func TestE2E_RebaselineRelease_AdoptsSeedsAndValidatesNothing(t *testing.T) {
 
 	token := mintCIToken(t, e2eDbtRepositoryID, "carolsimone/continuo-demo", imageTag)
 	status, body := submitPublicRelease(t, clients, token, map[string]any{
-		"project":    rebaselineProject,
-		"release_id": releaseID,
-		"image_tag":  imageTag,
-		"bootstrap":  true,
-		"rebaseline": true,
+		"project":      rebaselineProject,
+		"release_id":   releaseID,
+		"image_tag":    imageTag,
+		"image_digest": recordedJobImage(t, rebaselineProject+":"+imageTag).Digest(),
+		"bootstrap":    true,
+		"rebaseline":   true,
 	})
 	require.Equal(t, http.StatusAccepted, status, "POST /api/v1/releases: expected 202, got %d: %v", status, body)
 

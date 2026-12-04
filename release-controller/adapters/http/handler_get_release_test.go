@@ -66,15 +66,36 @@ func TestGetReleaseResponse_IncludesProvenance(t *testing.T) {
 	assert.Equal(t, "acme/demo", decoded["repo"])
 	assert.Equal(t, "deadbeefcafe1234", decoded["commit_sha"])
 	// Guard the full response shape so an accidental field drop in the extracted
-	// helper is caught: 11 pre-existing keys plus repo + commit_sha +
-	// round + rebaseline + notices + continuo_contracts +
+	// helper is caught: 11 pre-existing keys plus image_digests + repo +
+	// commit_sha + round + rebaseline + notices + continuo_contracts +
 	// contract_bundle_uri + contract_bundle_sha256. There is no shadow key: a
 	// candidate response never carries one, since GET /releases/{id} only ever
 	// returns a candidate.
-	assert.Len(t, decoded, 20)
+	assert.Len(t, decoded, 21)
 	assert.Equal(t, "rPROV", decoded["release_id"])
 	_, hasShadow := decoded["shadow"]
 	assert.False(t, hasShadow, "a candidate response must not carry a shadow key")
+}
+
+// GET /releases/{id} names each project's image digest beside its tag, so
+// agent-remediation can run a fix's release check on the release's image.
+func TestGetReleaseResponse_NamesEachProjectsImageDigest(t *testing.T) {
+	rel := releasecheck.Rehydrate(releasecheck.RehydrateInput{
+		ID: "rD", Status: releasecheck.StatusRejected, ChangedProject: "core",
+		ImageTags:    map[string]string{"core": "img:1", "billing": "img:9"},
+		ImageDigests: map[string]string{"core": "sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"},
+	})
+
+	body, err := json.Marshal(getReleaseResponse(rel))
+	require.NoError(t, err)
+
+	var decoded struct {
+		ImageTags    map[string]string `json:"image_tags"`
+		ImageDigests map[string]string `json:"image_digests"`
+	}
+	require.NoError(t, json.Unmarshal(body, &decoded))
+	assert.Equal(t, map[string]string{"core": "img:1", "billing": "img:9"}, decoded.ImageTags)
+	assert.Equal(t, map[string]string{"core": "sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"}, decoded.ImageDigests)
 }
 
 // TestHandleGetRelease_FixIDAnswers404 verifies that GET
@@ -82,7 +103,7 @@ func TestGetReleaseResponse_IncludesProvenance(t *testing.T) {
 // is not a release and is read through GET /release-checks instead.
 func TestHandleGetRelease_FixIDAnswers404(t *testing.T) {
 	now := time.Unix(1, 0).UTC()
-	v := releasecheck.NewFix("verify-1", "finance", "tag", "rel-orig", 1, 1, "", release.ManifestKindDbt, now)
+	v := releasecheck.NewFix("verify-1", "finance", release.Image{Tag: "tag"}, "rel-orig", 1, 1, "", release.ManifestKindDbt, now)
 	deps, releases := newRetryRemediationDeps(now)
 	releases.releases["verify-1"] = v
 
@@ -94,8 +115,9 @@ func TestHandleGetRelease_FixIDAnswers404(t *testing.T) {
 }
 
 func TestGetReleaseResponse_IncludesRejectDetail(t *testing.T) {
-	r := releasecheck.NewCandidate("rel-1", "finance", "tag", false, false, "owner/repo", "abc123",
+	r := releasecheck.NewCandidate("rel-1", "finance", release.Image{Tag: "tag"}, false, false, "owner/repo", "abc123",
 		release.ManifestKindDbt, time.Unix(1, 0).UTC())
+
 	require.NoError(t, r.TransitionToParsing(time.Unix(2, 0).UTC()))
 	require.NoError(t, r.Fail("duplicate_table",
 		"analytics.orders is produced by finance (models/orders.sql) and marketing (models/orders.sql)",
@@ -153,9 +175,9 @@ func TestGetRelease_ReturnsTheNotices(t *testing.T) {
 	notices, _ := release.BuildNotices(candidate, release.Topology{prodSeed}, warehouse.SchemaBound, "postgres", false)
 
 	now := time.Unix(1, 0).UTC()
-	withNotices := releasecheck.NewCandidate("rel-notices", "finance", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
+	withNotices := releasecheck.NewCandidate("rel-notices", "finance", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
 	withNotices.SetNotices(notices)
-	without := releasecheck.NewCandidate("rel-none", "finance", "tag", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
+	without := releasecheck.NewCandidate("rel-none", "finance", release.Image{Tag: "tag"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
 	deps, releases := newRetryRemediationDeps(now)
 	releases.releases["rel-notices"] = withNotices
 	releases.releases["rel-none"] = without

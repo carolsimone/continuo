@@ -81,6 +81,13 @@ describe('POST /api/v1/releases', () => {
     expect(Object.keys((client.submitRelease as ReturnType<typeof vi.fn>).mock.calls[0][0]).sort()).toEqual(['image_tag', 'project', 'release_id']);
   });
 
+  it('forwards the image digest a pipeline sends beside the tag', async () => {
+    const client = fakeClient();
+    const res = await request(appAs(ci(), client)).post('/api/v1/releases').send({ ...body, image_digest: 'sha256:4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c' });
+    expect(res.status).toBe(202);
+    expect(client.submitRelease).toHaveBeenCalledWith(expect.objectContaining({ image_tag: 'abc', image_digest: 'sha256:4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c' }));
+  });
+
   it('refuses a body that names the project as service, naming project, and forwards the same body with project', async () => {
     const client = fakeClient();
     const app = appAs(operator, client);
@@ -156,6 +163,7 @@ describe('POST /api/v1/releases', () => {
     ['unknown field', { ...body, verifies_release_id: 'x' }, /unknown field/],
     ['missing project', { release_id: 'r', image_tag: 't' }, /project/],
     ['string bootstrap', { ...body, bootstrap: 'true' }, /bootstrap must be a boolean/],
+    ['numeric image_digest', { ...body, image_digest: 7 }, /image_digest must be a string/],
     ['array body', [body], /JSON object/],
   ])('400 on %s', async (_n, b, msg) => {
     const client = fakeClient();

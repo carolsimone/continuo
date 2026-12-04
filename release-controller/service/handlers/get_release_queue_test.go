@@ -22,10 +22,10 @@ func TestGetReleaseQueue_NothingActive(t *testing.T) {
 func TestGetReleaseQueue_ReportsTheActiveFix(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	deps, store := newDeps(now)
-	v := releasecheck.NewFix("verify-rel-1-core-r3-t2", "core", "img", "rel-1", 3, 2, "", release.ManifestKindDbt, now)
+	v := releasecheck.NewFix("verify-rel-1-core-r3-t2", "core", release.Image{Tag: "img"}, "rel-1", 3, 2, "", release.ManifestKindDbt, now)
 	require.NoError(t, v.TransitionToCompiling(now.Add(time.Minute)))
 	store.SeedRelease(v)
-	store.SeedRelease(releasecheck.NewCandidate("rel-2", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, now.Add(2*time.Minute)))
+	store.SeedRelease(releasecheck.NewCandidate("rel-2", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, now.Add(2*time.Minute)))
 
 	got, err := handlers.GetReleaseQueue(context.Background(), deps)
 	require.NoError(t, err)

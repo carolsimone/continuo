@@ -54,7 +54,7 @@ const checkColumns = `check_id, check_kind, status, image_tags, changed_project,
 	candidate_topology_uri, candidate_topology_sha256, candidate_node_count,
 	rebaseline, notices,
 	candidate_contract_bundle_uri, candidate_contract_bundle_sha256, continuo_contracts,
-	parse_ms, contracts_ms, contracts_by_family`
+	parse_ms, contracts_ms, contracts_by_family, image_digests`
 
 const activeStatuses = `('compiling','parsing','seed_building','validating')`
 
@@ -66,6 +66,7 @@ type checkRow struct {
 	CheckKind         string         `db:"check_kind"`
 	Status            string         `db:"status"`
 	ImageTagsJSON     []byte         `db:"image_tags"`
+	ImageDigestsJSON  []byte         `db:"image_digests"`
 	ChangedProject    string         `db:"changed_project"`
 	ValidationNodeIDs pq.StringArray `db:"validation_node_ids"`
 	FailReason        sql.NullString `db:"fail_reason"`
@@ -189,8 +190,9 @@ func (r *ReleaseCheckRepository) ActiveCandidateProjectsWithKind(ctx context.Con
 
 // Save upserts the check keyed on check_id. Immutable facts (kind, project,
 // created_at, manifest kind, provenance, fix facts) are written only
-// on INSERT; the ON CONFLICT clause updates the mutable ones. image_tags is
-// mutable because SetAssembledImageTags overwrites it at activation.
+// on INSERT; the ON CONFLICT clause updates the mutable ones. image_tags and
+// image_digests are mutable because SetAssembledImages overwrites them at
+// activation.
 // A check stores the reference to its topology artifact, never the topology.
 func (r *ReleaseCheckRepository) Save(ctx context.Context, check *releasecheck.Check) error {
 	args, err := encodeCheck(check)
@@ -204,10 +206,11 @@ func (r *ReleaseCheckRepository) Save(ctx context.Context, check *releasecheck.C
 	// beforehand.
 	res, err := r.q.ExecContext(ctx,
 		`INSERT INTO release_checks (`+checkColumns+`)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
 		 ON CONFLICT (check_id) DO UPDATE SET
 		   status = EXCLUDED.status,
 		   image_tags = EXCLUDED.image_tags,
+		   image_digests = EXCLUDED.image_digests,
 		   validation_node_ids = EXCLUDED.validation_node_ids,
 		   fail_reason = EXCLUDED.fail_reason,
 		   fail_detail = EXCLUDED.fail_detail,
@@ -250,7 +253,7 @@ func (r *ReleaseCheckRepository) Create(ctx context.Context, check *releasecheck
 	}
 	res, err := r.q.ExecContext(ctx,
 		`INSERT INTO release_checks (`+checkColumns+`)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)
 		 ON CONFLICT (check_id) DO NOTHING`,
 		args...)
 	if err != nil {
@@ -268,6 +271,10 @@ func encodeCheck(check *releasecheck.Check) ([]any, error) {
 	imageTagsJSON, err := json.Marshal(check.ImageTags())
 	if err != nil {
 		return nil, fmt.Errorf("marshal image_tags: %w", err)
+	}
+	imageDigestsJSON, err := json.Marshal(check.ImageDigests())
+	if err != nil {
+		return nil, fmt.Errorf("marshal image_digests: %w", err)
 	}
 	transitionsJSON, err := json.Marshal(serialization.TransitionsFromDomain(check.Transitions()))
 	if err != nil {
@@ -322,7 +329,7 @@ func encodeCheck(check *releasecheck.Check) ([]any, error) {
 		check.VerifiesReleaseID(), check.Try(), check.SourceOverlayURI(),
 		topologyURI, topologySHA256, nodeCount, check.IsRebaseline(), noticesJSON,
 		bundle.URI, bundle.SHA256, check.ContinuoContracts(),
-		parseMs, contractsMs, contractsByFamily,
+		parseMs, contractsMs, contractsByFamily, imageDigestsJSON,
 	}, nil
 }
 
@@ -331,6 +338,12 @@ func rowToCheck(row checkRow) (*releasecheck.Check, error) {
 	if len(row.ImageTagsJSON) > 0 {
 		if err := json.Unmarshal(row.ImageTagsJSON, &imageTags); err != nil {
 			return nil, fmt.Errorf("unmarshal image_tags: %w", err)
+		}
+	}
+	imageDigests := map[string]string{}
+	if len(row.ImageDigestsJSON) > 0 {
+		if err := json.Unmarshal(row.ImageDigestsJSON, &imageDigests); err != nil {
+			return nil, fmt.Errorf("unmarshal image_digests: %w", err)
 		}
 	}
 	var perNode []releasecheck.NodeValidationResult
@@ -374,6 +387,7 @@ func rowToCheck(row checkRow) (*releasecheck.Check, error) {
 		Kind:           releasecheck.Kind(row.CheckKind),
 		Status:         releasecheck.Status(row.Status),
 		ImageTags:      imageTags,
+		ImageDigests:   imageDigests,
 		ChangedProject: row.ChangedProject,
 		ManifestKind:   release.ManifestKind(row.ManifestKind),
 		CandidateTopology: release.TopologyRef{

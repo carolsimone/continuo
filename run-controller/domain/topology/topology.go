@@ -42,10 +42,13 @@ type NodeSpec struct {
 	// with an alias applied; empty when it is the node's own key.
 	ResolvedRelationID string
 	ImageTag           string
-	SecretRef          string
-	ScheduleName       string
-	TimeoutSeconds     *int
-	UpstreamUniqueIDs  []string
+	// ImageDigest is the digest (sha256:<64 hex>) of the image ImageTag names,
+	// when the release named one; empty otherwise.
+	ImageDigest       string
+	SecretRef         string
+	ScheduleName      string
+	TimeoutSeconds    *int
+	UpstreamUniqueIDs []string
 }
 
 // Node is one node as stored for a release. TestCount is nil when the number
@@ -67,9 +70,12 @@ type Node struct {
 	FullRefresh        *bool
 	ResolvedRelationID string
 	ImageTag           string
-	SecretRef          string
-	ScheduleName       string
-	TimeoutSeconds     *int
+	// ImageDigest is the NodeSpec field of the same name: every dispatch of a
+	// task of the node carries it, so its Job runs the image by digest.
+	ImageDigest    string
+	SecretRef      string
+	ScheduleName   string
+	TimeoutSeconds *int
 }
 
 // Relation returns the relation the node writes: its resolved relation, or its
@@ -157,6 +163,7 @@ func NewRelease(tenantID, releaseID string, seq int64, uri, sha256 string, specs
 			FullRefresh:        cloneFlag(s.FullRefresh),
 			ResolvedRelationID: s.ResolvedRelationID,
 			ImageTag:           s.ImageTag,
+			ImageDigest:        s.ImageDigest,
 			SecretRef:          s.SecretRef,
 			ScheduleName:       s.ScheduleName,
 			TimeoutSeconds:     cloneCount(s.TimeoutSeconds),

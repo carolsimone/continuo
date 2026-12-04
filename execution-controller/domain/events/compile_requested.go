@@ -19,7 +19,10 @@ type CompileRequested struct {
 	ReleaseID     string
 	Project       string
 	ImageTag      string
-	Bucket        string
+	// ImageDigest is the digest of the project's image when the release named
+	// one; the compile Job then runs the team image by it. Empty otherwise.
+	ImageDigest string
+	Bucket      string
 	// CandidateSchema is the release's candidate schema, echoed by
 	// release-controller for the parse-export leg of the compile Job. Absent on
 	// the wire (older messages) parses to empty, and the compile Job runs

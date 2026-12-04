@@ -27,7 +27,7 @@ func ParseTaskDispatch(msg goredis.XMessage) (events.TaskDispatch, error) {
 		TenantID: env.TenantID, RunID: uuid.MustParse(p.RunID), TaskID: uuid.MustParse(p.TaskID), Attempt: int(p.Attempt),
 		KnownStatus: p.KnownStatus, ScheduleName: p.ScheduleName,
 		ProjectName: p.ProjectName, SchemaName: p.SchemaName, TableName: p.TableName,
-		NodeType: p.NodeType, Operation: p.Operation, ImageTag: p.ImageTag, SecretRef: p.SecretRef,
+		NodeType: p.NodeType, Operation: p.Operation, ImageTag: p.ImageTag, ImageDigest: p.ImageDigest, SecretRef: p.SecretRef,
 		JobName: p.JobName, TimeoutSeconds: p.TimeoutSeconds, ContentHash: p.ContentHash,
 		DependentsCheck: p.DependentsCheck.ToDomain(), OverridesFullRefreshSetting: p.OverridesFullRefreshSetting,
 	}, nil

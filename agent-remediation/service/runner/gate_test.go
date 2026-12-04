@@ -265,7 +265,7 @@ func TestRunner_TheVerifyingRowCarriesTheTry(t *testing.T) {
 	checks := h.checks.requests()
 	require.Len(t, checks, 2)
 	assert.Equal(t, svcACheck1, checks[0].CheckID)
-	assert.Equal(t, "tag-svc-a", checks[0].ImageTag)
+	assert.Equal(t, ports.Image{Tag: "tag-svc-a"}, checks[0].Image)
 	assert.Equal(t, 1, checks[0].Try)
 	assert.NotEmpty(t, checks[0].SourceOverlayURI)
 	assert.Equal(t, svcBCheck1, checks[1].CheckID)

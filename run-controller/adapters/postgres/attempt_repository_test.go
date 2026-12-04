@@ -149,6 +149,27 @@ func TestAttemptRepository_LockQuestionCarriesTheAttemptsDispatch(t *testing.T) 
 	})
 }
 
+// A question about an attempt re-sends its dispatch with the image digest of
+// the node of its run's release.
+func TestAttemptRepository_LockQuestionCarriesTheNodesImageDigest(t *testing.T) {
+	const digest = "sha256:4a604a604a604a604a604a604a604a604a604a604a604a604a604a604a604a60"
+	ctx := context.Background()
+	db := newTestDB(t)
+	tenant := storeFailureSchedule(t, db)
+	_, err := db.Exec(`UPDATE topology_nodes SET image_digest = $2 WHERE tenant_id = $1 AND node_key = 'e2e_schema.ftable_a'`, tenant, digest)
+	require.NoError(t, err)
+	f := statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
+	f.report(t, "e2e_schema.ftable_a", 0, run.AttemptQueued, "")
+	f.makeDue(t)
+
+	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
+		q, found, err := u.Attempts().LockQuestion(ctx, f.keyOf("e2e_schema.ftable_a", 0))
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, digest, q.Node.ImageDigest)
+	})
+}
+
 // An attempt another transaction holds is skipped, not waited for.
 func TestAttemptRepository_LockQuestionSkipsAnAttemptAnotherTransactionHolds(t *testing.T) {
 	ctx := context.Background()

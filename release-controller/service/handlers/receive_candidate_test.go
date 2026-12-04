@@ -29,6 +29,30 @@ func TestReceiveCandidate_PersistsAsReceived(t *testing.T) {
 	assert.Equal(t, map[string]string{"service-1": "sha-abc"}, r.ImageTags())
 }
 
+// A release that names its image's digest stores it beside the tag.
+func TestReceiveCandidate_StoresTheImageDigest(t *testing.T) {
+	deps, store := newDeps(time.Unix(100, 0).UTC())
+	in := conflictBase()
+	in.ImageDigest = "sha256:2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
+	r, err := store.GetRelease("rel-1")
+	require.NoError(t, err)
+	assert.Equal(t, release.Image{Tag: "img:1", Digest: "sha256:2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f"}, r.Image("core"))
+}
+
+// A digest that is not sha256: followed by 64 lowercase hex digits is the
+// caller's mistake, refused before anything is stored.
+func TestReceiveCandidate_RefusesAMalformedImageDigest(t *testing.T) {
+	deps, store := newDeps(time.Unix(100, 0).UTC())
+	in := conflictBase()
+	in.ImageDigest = "sha256:ABC"
+	err := handlers.ReceiveCandidate(context.Background(), deps, in)
+	require.ErrorIs(t, err, handlers.ErrInvalidCandidate)
+	assert.ErrorContains(t, err, `image_digest "sha256:ABC" is not an image digest`)
+	_, gerr := store.GetRelease("rel-1")
+	assert.Error(t, gerr, "nothing is stored")
+}
+
 func TestReceiveCandidate_IsIdempotentOnReleaseID(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	input := handlers.ReceiveCandidateInput{
@@ -150,7 +174,7 @@ func TestReceiveCandidate_RejectsUnknownKind(t *testing.T) {
 func TestReceiveCandidate_ConflictsWithAFix(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, store := newDeps(now)
-	store.SeedRelease(releasecheck.NewFix("check-9", "core", "img", "rel-0", 1, 1, "", release.ManifestKindDbt, now))
+	store.SeedRelease(releasecheck.NewFix("check-9", "core", release.Image{Tag: "img"}, "rel-0", 1, 1, "", release.ManifestKindDbt, now))
 	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project: "core", ReleaseID: "check-9", ImageTag: "img", Repo: "acme/demo", CommitSHA: "deadbeef",
 	})
@@ -179,8 +203,11 @@ func conflictBase() handlers.ReceiveCandidateInput {
 // the new submission differs, and the stored candidate is left as it was.
 func TestReceiveCandidate_ConflictingResubmitWrapsErrReleaseIDConflict(t *testing.T) {
 	for name, mutate := range map[string]func(*handlers.ReceiveCandidateInput){
-		"project":    func(in *handlers.ReceiveCandidateInput) { in.Project = "billing" },
-		"image tag":  func(in *handlers.ReceiveCandidateInput) { in.ImageTag = "img:2" },
+		"project":   func(in *handlers.ReceiveCandidateInput) { in.Project = "billing" },
+		"image tag": func(in *handlers.ReceiveCandidateInput) { in.ImageTag = "img:2" },
+		"image digest": func(in *handlers.ReceiveCandidateInput) {
+			in.ImageDigest = "sha256:2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f"
+		},
 		"kind":       func(in *handlers.ReceiveCandidateInput) { in.Kind = "python" },
 		"bootstrap":  func(in *handlers.ReceiveCandidateInput) { in.Bootstrap = true },
 		"repo":       func(in *handlers.ReceiveCandidateInput) { in.Repo = "acme/fork" },
@@ -207,8 +234,8 @@ func TestReceiveCandidate_ConflictingResubmitWrapsErrReleaseIDConflict(t *testin
 func TestReceiveCandidate_IdenticalResubmitOfAnAdvancedCandidateIsANoOp(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, store := newDeps(now)
-	r := releasecheck.NewCandidate("rel-1", "core", "img:1", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
-	r.SetAssembledImageTags(map[string]string{"core": "img:1", "billing": "img:9"})
+	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
+	r.SetAssembledImages(map[string]release.Image{"core": {Tag: "img:1"}, "billing": {Tag: "img:9"}})
 	require.NoError(t, r.TransitionToParsing(now))
 	store.SeedRelease(r)
 
@@ -235,7 +262,7 @@ func TestReceiveCandidate_ExplicitDbtKindMatchesAnAbsentKind(t *testing.T) {
 func TestReceiveCandidate_LosingARaceToADifferentCandidateIsAConflict(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, store := newDeps(now)
-	store.RaceRelease(releasecheck.NewCandidate("rel-1", "core", "img:winner", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now))
+	store.RaceRelease(releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:winner"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now))
 
 	in := conflictBase()
 	in.ImageTag = "img:loser"
@@ -250,7 +277,7 @@ func TestReceiveCandidate_LosingARaceToADifferentCandidateIsAConflict(t *testing
 func TestReceiveCandidate_LosingARaceToTheSameCandidateIsANoOp(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, store := newDeps(now)
-	winner := releasecheck.NewCandidate("rel-1", "core", "img:1", false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
+	winner := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
 	store.RaceRelease(winner)
 
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, conflictBase()))
@@ -262,7 +289,7 @@ func TestReceiveCandidate_LosingARaceToTheSameCandidateIsANoOp(t *testing.T) {
 func TestReceiveCandidate_LosingARaceToAFixIsAKindConflict(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, store := newDeps(now)
-	store.RaceRelease(releasecheck.NewFix("rel-1", "core", "img:1", "rel-0", 1, 1, "", release.ManifestKindDbt, now))
+	store.RaceRelease(releasecheck.NewFix("rel-1", "core", release.Image{Tag: "img:1"}, "rel-0", 1, 1, "", release.ManifestKindDbt, now))
 	assert.ErrorIs(t, handlers.ReceiveCandidate(context.Background(), deps, conflictBase()), handlers.ErrCheckKindConflict)
 }
 

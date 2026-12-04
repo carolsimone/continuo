@@ -182,8 +182,15 @@ All three routes live under `/api/v1` on the `ui`. Each takes
 | `GET /api/v1/live-release` | Which release production is serving: `{live_release_id, node_count, updated_at}`. An empty `live_release_id` means production has never been seeded. |
 
 **Submit body.** `release_id`, `project` and `image_tag` are required;
-`bootstrap` and `rebaseline` (JSON booleans), `kind` (`dbt`, the default,
-`python` or `ontology`), `repo` and `commit_sha` are optional. Any other field is a `400`. `release_id` must
+`image_digest` (a string, below), `bootstrap` and `rebaseline` (JSON booleans), `kind` (`dbt`, the default,
+`python` or `ontology`), `repo` and `commit_sha` are optional. Any other field is a `400`.
+`image_digest` is the digest of the image `image_tag` names, as your registry
+reports it after the push (`sha256:` followed by 64 lowercase hex digits; for
+example `docker buildx build --push --metadata-file meta.json` writes it as
+`containerimage.digest`). With it, every Job of the release (its compile and
+seed-build legs, and every task of a run on it) pulls the image by digest,
+`<image>@sha256:…`, so a tag moved after the release cannot change what runs.
+Without it, Jobs pull the image by tag. A value of any other form is a `400`. `release_id` must
 match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`: it starts with a letter or digit and
 continues with letters, digits, `.`, `_` or `-`, at most 128 characters in all;
 anything else is a `400`. With a CI token, `repo` and `commit_sha` are taken from
@@ -198,9 +205,9 @@ reloaded ([below](#re-baseline-after-a-fingerprint-change)); it is accepted only
 with `"bootstrap": true`, otherwise a `400`, and a CI token needs
 `allowBootstrap` to send it. Submitting the same `release_id` again with the
 same body is idempotent and answers `202`; the same `release_id` with a
-different project, `image_tag`, `kind`, bootstrap flag, rebaseline flag, `repo`
-or `commit_sha` is a `409` `release_kind_conflict`, so use a fresh id for a new
-release.
+different project, `image_tag`, `image_digest`, `kind`, bootstrap flag,
+rebaseline flag, `repo` or `commit_sha` is a `409` `release_kind_conflict`, so
+use a fresh id for a new release.
 
 **Release read.** The answer carries `release_id`, `project`, `status`,
 `terminal` (`true` once the status is `promoted`, `rejected` or `superseded`),
@@ -224,13 +231,13 @@ one read every few seconds.
 
 | Status | `code` | Meaning |
 |---|---|---|
-| 400 | `bad_request` | Malformed JSON, an unknown or mistyped field, a missing required field, `rebaseline` without `"bootstrap": true`, a `release_id` outside the pattern above, or a `kind` other than `dbt`, `python` or `ontology`: the kind `ontology` is refused while the install's ontology switch is off (`contracts.ontology.enabled`). |
+| 400 | `bad_request` | Malformed JSON, an unknown or mistyped field, a missing required field, `rebaseline` without `"bootstrap": true`, a `release_id` outside the pattern above, an `image_digest` that is not `sha256:` followed by 64 lowercase hex digits, or a `kind` other than `dbt`, `python` or `ontology`: the kind `ontology` is refused while the install's ontology switch is off (`contracts.ontology.enabled`). |
 | 401 | `invalid_token` | The bearer token is malformed, expired, for the wrong audience, from an untrusted issuer, signed with an algorithm other than RS256, or valid for longer than one hour. The response carries `WWW-Authenticate: Bearer error="invalid_token"`. A request with no credential at all answers `401` with code `unauthenticated`. |
 | 403 | `forbidden` | The identity may not do this: a repository not bound to the project it submits, a repository bound to no project at all (on every route), a viewer submitting, or a CI token calling any other route. |
 | 403 | `claim_mismatch` | The body's `repo` or `commit_sha` differs from the token's. |
 | 403 | `bootstrap_not_allowed` | `"bootstrap": true` from a binding without `allowBootstrap`. |
 | 404 | `not_found` | No such release, a release of a project the CI token's repository is not bound to, or an id outside the `release_id` pattern. |
-| 409 | `release_kind_conflict` | The `release_id` already names a release with a different project, `image_tag`, `kind`, bootstrap flag, rebaseline flag, `repo` or `commit_sha`. It is also the answer to the two ontology conflicts: the kind `ontology` for a project while another project is the install's ontology, and a project that changes between the kind `ontology` and a node kind. The release service makes these checks. A person's `error` carries its message. A CI token gets `release id already exists with different content`, which names no other release, except for the two ontology conflicts. The kind change, whose message names only the caller's own project (`project "<name>" is released as kind "<kind>": a project cannot change between kind "ontology" and a node kind`), reaches a CI token as it is. The second ontology project reaches it as `an install has one ontology project`, with the other project's name left out. The kind-change refusal also applies when queued releases come up to run: the second of two queued releases that change a project between `ontology` and a node kind is not a 409 but ends `rejected` with the reason `invalid_artifact`, the same text as its `reject_detail`, and nothing is promoted. |
+| 409 | `release_kind_conflict` | The `release_id` already names a release with a different project, `image_tag`, `image_digest`, `kind`, bootstrap flag, rebaseline flag, `repo` or `commit_sha`. It is also the answer to the two ontology conflicts: the kind `ontology` for a project while another project is the install's ontology, and a project that changes between the kind `ontology` and a node kind. The release service makes these checks. A person's `error` carries its message. A CI token gets `release id already exists with different content`, which names no other release, except for the two ontology conflicts. The kind change, whose message names only the caller's own project (`project "<name>" is released as kind "<kind>": a project cannot change between kind "ontology" and a node kind`), reaches a CI token as it is. The second ontology project reaches it as `an install has one ontology project`, with the other project's name left out. The kind-change refusal also applies when queued releases come up to run: the second of two queued releases that change a project between `ontology` and a node kind is not a 409 but ends `rejected` with the reason `invalid_artifact`, the same text as its `reject_detail`, and nothing is promoted. |
 | 429 | `rate_limited` | More than 30 submits, or more than 300 reads (`GET /api/v1/releases/{id}` and `GET /api/v1/live-release` together), in a minute from one principal (a repository for CI, a user for a person), counted per `ui` pod. Submits and reads have separate budgets. |
 | 503 | `auth_unavailable` | The token's issuer could not be reached, its discovery document or signing keys could not be read, or its key set has no usable RS256 key, publishes a `kid` twice, or holds an RSA key shorter than 2048 bits; the dashboard keeps working. Retry. |
 | 503 | `upstream_unavailable` | release-controller is unreachable or failed. Retry; a submit is idempotent. |

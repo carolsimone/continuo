@@ -421,6 +421,26 @@ def test_main_hands_the_handler_the_requests_image_tags(monkeypatch, payload_tag
     assert captured["image_tags"] == handed
 
 
+@pytest.mark.parametrize("payload_digests, handed", [
+    ({"service-1": "sha256:" + "0c" * 32}, {"service-1": "sha256:" + "0c" * 32}),
+    (None, {}),
+], ids=["present", "absent"])
+def test_main_hands_the_handler_the_requests_image_digests(monkeypatch, payload_digests, handed):
+    _common_monkeypatches(monkeypatch)
+    captured = {}
+    monkeypatch.setattr(main, "S3Source", lambda **kw: SimpleNamespace(cleanup=lambda: None))
+    monkeypatch.setattr(main, "CandidateManifestHandler",
+                        lambda **kw: captured.update(kw) or SimpleNamespace(handle=lambda release_id: None))
+    main.main()
+    payload = {"release_id": "rel-1", "manifest_keys": [], "image_tags": {}}
+    if payload_digests is not None:
+        payload["image_digests"] = payload_digests
+
+    _RecordingConsumer.instances[0].message_handler({b"payload": json.dumps(payload).encode()})
+
+    assert captured["image_digests"] == handed
+
+
 def test_main_hands_each_handler_the_artifact_writer_and_the_outage_test(monkeypatch):
     """The handler writes the artifact through the composition root's writer and
     re-raises an S3 outage only when the consumer's own classifier calls it one."""

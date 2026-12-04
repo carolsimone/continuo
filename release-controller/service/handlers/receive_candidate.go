@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/maintenance"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
@@ -42,8 +43,8 @@ var ErrOntologyDisabled error = refusal{
 var ErrOntologyProjectConflict = errors.New("ontology project conflict")
 
 // ErrReleaseIDConflict marks a submission whose release id already names a
-// candidate with a different project, image tag, manifest kind, bootstrap
-// flag, rebaseline flag or source change. Callers answer it as a conflict, as they do
+// candidate with a different project, image tag or digest, manifest kind,
+// bootstrap flag, rebaseline flag or source change. Callers answer it as a conflict, as they do
 // ErrCheckKindConflict.
 var ErrReleaseIDConflict = errors.New("release id already names a different candidate")
 
@@ -61,7 +62,11 @@ type ReceiveCandidateInput struct {
 	Project   string
 	ReleaseID string
 	ImageTag  string
-	Bootstrap bool
+	// ImageDigest is optional: the digest (sha256:<64 hex>) of the image
+	// ImageTag names. When set, every Job of the release runs the project's
+	// image by digest; a malformed one is refused (HTTP 400).
+	ImageDigest string
+	Bootstrap   bool
 	// Rebaseline asks a bootstrap release to tell run-controller to record
 	// every live seed as loaded at its new hash instead of reloading it.
 	Rebaseline bool
@@ -94,6 +99,9 @@ func (i ReceiveCandidateInput) validate() error {
 	if i.ImageTag == "" {
 		return errors.New("image_tag is required")
 	}
+	if err := model.ValidateImageDigest(i.ImageDigest); err != nil {
+		return err
+	}
 	if i.Rebaseline && !i.Bootstrap {
 		return errors.New("rebaseline is accepted only together with bootstrap")
 	}
@@ -112,6 +120,11 @@ func (i ReceiveCandidateInput) validate() error {
 	return nil
 }
 
+// image is the changed project's image the submission names.
+func (i ReceiveCandidateInput) image() release.Image {
+	return release.Image{Tag: i.ImageTag, Digest: i.ImageDigest}
+}
+
 // manifestKind normalizes the optional wire kind: absent/empty means dbt.
 func (i ReceiveCandidateInput) manifestKind() (release.ManifestKind, error) {
 	if i.Kind == "" {
@@ -128,11 +141,11 @@ func resubmitOutcome(existing *releasecheck.Check, in ReceiveCandidateInput, kin
 		return fmt.Errorf("%w: %s is a %s", ErrCheckKindConflict, in.ReleaseID, existing.Kind())
 	}
 	submitted := releasecheck.CandidateSubmission{
-		Project: in.Project, ImageTag: in.ImageTag, Kind: kind,
+		Project: in.Project, Image: in.image(), Kind: kind,
 		Bootstrap: in.Bootstrap, Rebaseline: in.Rebaseline, Repo: in.Repo, CommitSHA: in.CommitSHA,
 	}
 	if !existing.MatchesSubmission(submitted) {
-		return fmt.Errorf("%w: %q has a different project, image tag, kind, bootstrap or rebaseline flag, or source change",
+		return fmt.Errorf("%w: %q has a different project, image tag or digest, kind, bootstrap or rebaseline flag, or source change",
 			ErrReleaseIDConflict, in.ReleaseID)
 	}
 	return nil
@@ -193,7 +206,7 @@ func ReceiveCandidate(ctx context.Context, d *Deps, in ReceiveCandidateInput) er
 		if err := refuseOntologyConflict(ctx, u, in.Project, kind); err != nil {
 			return err
 		}
-		r := releasecheck.NewCandidate(in.ReleaseID, in.Project, in.ImageTag, in.Bootstrap, in.Rebaseline, in.Repo, in.CommitSHA, kind, d.Clock.Now())
+		r := releasecheck.NewCandidate(in.ReleaseID, in.Project, in.image(), in.Bootstrap, in.Rebaseline, in.Repo, in.CommitSHA, kind, d.Clock.Now())
 		inserted, err := u.ReleaseCheckRepo().Create(ctx, r)
 		if err != nil {
 			return fmt.Errorf("create release: %w", err)

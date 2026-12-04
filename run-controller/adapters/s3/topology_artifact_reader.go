@@ -126,6 +126,7 @@ func artifactOf(doc topologyartifact.Document) ports.TopologyArtifact {
 			FullRefresh:        n.FullRefresh,
 			ResolvedRelationID: n.ResolvedRelationID,
 			ImageTag:           n.ImageTag,
+			ImageDigest:        n.ImageDigest,
 			SecretRef:          n.SecretRef,
 			ScheduleName:       n.Schedule,
 			TimeoutSeconds:     timeout,

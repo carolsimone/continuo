@@ -161,6 +161,58 @@ func TestDeployTaskDTO_RoundTripsContentHash(t *testing.T) {
 	}
 }
 
+// The image digest is stored in job_params, so a Job created after a restart
+// still runs the image by digest; a task without one stores none, and a row
+// stored without one reads back without one.
+func TestDeployTaskDTO_RoundTripsTheImageDigest(t *testing.T) {
+	const digest = "sha256:6553655365536553655365536553655365536553655365536553655365536553"
+	raw, err := json.Marshal(DeployTaskFromDomain(command.DeployTask{TaskID: "t", ImageDigest: digest}))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var back DeployTaskDTO
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got := back.ToDomain().ImageDigest; got != digest {
+		t.Fatalf("ImageDigest = %q after round trip of %s", got, raw)
+	}
+	raw, err = json.Marshal(DeployTaskFromDomain(command.DeployTask{TaskID: "t"}))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), "image_digest") {
+		t.Fatalf("an empty image_digest must be omitted, got %s", raw)
+	}
+}
+
+// A compile or seed-build leg stores the team image's digest in job_params, so
+// a Job created after a restart still runs the image by digest.
+func TestValidationDeployTaskDTO_RoundTripsTheImageDigest(t *testing.T) {
+	const digest = "sha256:6553655365536553655365536553655365536553655365536553655365536553"
+	raw, err := json.Marshal(ValidationDeployTaskFromDomain(command.ValidationDeployTask{JobName: "j", ImageDigest: digest}))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var back ValidationDeployTaskDTO
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got := back.ToDomain().ImageDigest; got != digest {
+		t.Fatalf("ImageDigest = %q after round trip of %s", got, raw)
+	}
+	if got := back.ToDomain().ToValidationJobSpec().ImageDigest; got != digest {
+		t.Fatalf("the Job spec's ImageDigest = %q", got)
+	}
+	raw, err = json.Marshal(ValidationDeployTaskFromDomain(command.ValidationDeployTask{JobName: "j"}))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Contains(string(raw), "image_digest") {
+		t.Fatalf("an empty image_digest must be omitted, got %s", raw)
+	}
+}
+
 // A seed's dependents check is stored in job_params as the dispatch carried it, so a
 // Job created or adopted after a restart still runs it. Its lists are stored
 // as arrays, `[]` when empty, and a task without a dependents check stores none.

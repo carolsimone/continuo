@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/domain/repository"
@@ -27,6 +28,9 @@ type ReceiveFixInput struct {
 	CheckID  string
 	Project  string
 	ImageTag string
+	// ImageDigest is the digest of the image ImageTag names, when the
+	// rejected release named one; the check's Jobs then run the image by it.
+	ImageDigest string
 	// Kind is the project's manifest kind: "dbt" or "python".
 	// Required: an absent kind is a caller bug, not a default.
 	Kind string
@@ -43,7 +47,13 @@ type ReceiveFixInput struct {
 	SourceOverlayURI string
 }
 
+// image is the image of the project the check verifies a fix of.
+func (i ReceiveFixInput) image() release.Image {
+	return release.Image{Tag: i.ImageTag, Digest: i.ImageDigest}
+}
+
 func (i ReceiveFixInput) validate() (release.ManifestKind, error) {
+	digestErr := model.ValidateImageDigest(i.ImageDigest)
 	switch {
 	case i.CheckID == "":
 		return "", fmt.Errorf("%w: check_id is required", ErrInvalidInput)
@@ -51,6 +61,8 @@ func (i ReceiveFixInput) validate() (release.ManifestKind, error) {
 		return "", fmt.Errorf("%w: project is required", ErrInvalidInput)
 	case i.ImageTag == "":
 		return "", fmt.Errorf("%w: image_tag is required", ErrInvalidInput)
+	case digestErr != nil:
+		return "", fmt.Errorf("%w: %v", ErrInvalidInput, digestErr)
 	case i.Kind == "":
 		return "", fmt.Errorf("%w: kind is required (dbt or python)", ErrInvalidInput)
 	case i.VerifiesReleaseID == "":
@@ -98,7 +110,7 @@ func ReceiveFix(ctx context.Context, d *Deps, in ReceiveFixInput) error {
 		return fmt.Errorf("load check: %w", err)
 	}
 	if existing == nil {
-		r := releasecheck.NewFix(in.CheckID, in.Project, in.ImageTag, in.VerifiesReleaseID, in.Round, in.Try, in.SourceOverlayURI, kind, d.Clock.Now())
+		r := releasecheck.NewFix(in.CheckID, in.Project, in.image(), in.VerifiesReleaseID, in.Round, in.Try, in.SourceOverlayURI, kind, d.Clock.Now())
 		inserted, err := u.ReleaseCheckRepo().Create(ctx, r)
 		if err != nil {
 			return fmt.Errorf("create fix's release check: %w", err)

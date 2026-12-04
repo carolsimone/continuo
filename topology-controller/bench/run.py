@@ -121,6 +121,7 @@ def build_handler(
         # dialect also picks the engine's system relations.
         system_relations=system_relations_for(dialect),
         image_tags=estate.image_tags,
+        image_digests={},
         is_infrastructure_error=lambda exc: False,
         clock=clock,
         memory=memory,

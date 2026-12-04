@@ -33,6 +33,18 @@ func TestReceiveFix_PersistsAReceivedFix(t *testing.T) {
 	assert.Equal(t, release.ManifestKindDbt, got.ManifestKind())
 }
 
+// A fix's release check runs the rejected release's image by its digest when
+// agent-remediation names one.
+func TestReceiveFix_StoresTheImageDigest(t *testing.T) {
+	deps, store := newDeps(time.Unix(1_700_000_000, 0).UTC())
+	in := validFix()
+	in.ImageDigest = "sha256:2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f"
+	require.NoError(t, handlers.ReceiveFix(context.Background(), deps, in))
+	got, err := store.GetRelease("verify-rel-1-core-r2-t1")
+	require.NoError(t, err)
+	assert.Equal(t, release.Image{Tag: "img:1", Digest: "sha256:2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f2e4f"}, got.Image("core"))
+}
+
 func TestReceiveFix_Validation(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	deps, _ := newDeps(now)
@@ -46,6 +58,7 @@ func TestReceiveFix_Validation(t *testing.T) {
 		"try below one":     func(in *handlers.ReceiveFixInput) { in.Try = 0 },
 		"round below one":   func(in *handlers.ReceiveFixInput) { in.Round = 0 },
 		"overlay on python": func(in *handlers.ReceiveFixInput) { in.Kind = "python" },
+		"bad image_digest":  func(in *handlers.ReceiveFixInput) { in.ImageDigest = "sha256:abc" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := validFix()
@@ -104,7 +117,7 @@ func TestReceiveFix_IdempotentOnCheckID_ConflictsWithACandidate(t *testing.T) {
 	deps, store := newDeps(now)
 	require.NoError(t, handlers.ReceiveFix(context.Background(), deps, validFix()))
 	require.NoError(t, handlers.ReceiveFix(context.Background(), deps, validFix()), "a redelivery is accepted")
-	store.SeedRelease(releasecheck.NewCandidate("rel-9", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, now))
+	store.SeedRelease(releasecheck.NewCandidate("rel-9", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, now))
 	in := validFix()
 	in.CheckID = "rel-9"
 	err := handlers.ReceiveFix(context.Background(), deps, in)
@@ -137,7 +150,7 @@ func TestReceiveFix_LosingARaceToAFixIsANoOp(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, store := newDeps(now)
 	in := validFix()
-	winner := releasecheck.NewFix(in.CheckID, in.Project, "img:winner", in.VerifiesReleaseID, in.Round, in.Try, in.SourceOverlayURI, release.ManifestKindDbt, now)
+	winner := releasecheck.NewFix(in.CheckID, in.Project, release.Image{Tag: "img:winner"}, in.VerifiesReleaseID, in.Round, in.Try, in.SourceOverlayURI, release.ManifestKindDbt, now)
 	store.RaceRelease(winner)
 
 	require.NoError(t, handlers.ReceiveFix(context.Background(), deps, in))
@@ -152,7 +165,7 @@ func TestReceiveFix_LosingARaceToACandidateIsAKindConflict(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, store := newDeps(now)
 	in := validFix()
-	winner := releasecheck.NewCandidate(in.CheckID, "core", "img:1", false, false, "org/r", "sha", release.ManifestKindDbt, now)
+	winner := releasecheck.NewCandidate(in.CheckID, "core", release.Image{Tag: "img:1"}, false, false, "org/r", "sha", release.ManifestKindDbt, now)
 	store.RaceRelease(winner)
 
 	err := handlers.ReceiveFix(context.Background(), deps, in)

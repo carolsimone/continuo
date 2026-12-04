@@ -386,6 +386,7 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 		"nodes":             validationNodesInOrder(d.Bucket, in.ReleaseID, topo, validationIDs, inSet, rebuiltFromCandidate),
 		"node_ids_in_order": validationIDs,
 		"image_tags":        r.ImageTags(),
+		"image_digests":     r.ImageDigests(),
 		"candidate_schema":  candidateSchema,
 		"dbt_flags":         []string{"--empty"},
 	})
@@ -533,6 +534,9 @@ func seedBuildNodesInOrder(topo release.Topology, seedIDs []string, dependentsCh
 			"table_name":   n.TableName,
 			"image_tag":    n.ImageTag,
 		}
+		if n.ImageDigest != "" {
+			seed["image_digest"] = n.ImageDigest
+		}
 		if p := dependentsChecks[id]; p != nil {
 			seed["dependents_check"] = events.DependentsCheckOf(p)
 		}
@@ -562,6 +566,7 @@ func emitSeedBuildRequested(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 		"mode":              "seed_build",
 		"candidate_schema":  candidateSchema,
 		"image_tags":        r.ImageTags(),
+		"image_digests":     r.ImageDigests(),
 		"seeds":             seedBuildNodesInOrder(topo, seedIDs, dependentsChecks),
 		"seed_ids_in_order": seedIDs,
 	}
@@ -693,6 +698,9 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 		}
 		if n.RelationName != "" {
 			node["relation_name"] = n.RelationName
+		}
+		if n.ImageDigest != "" {
+			node["image_digest"] = n.ImageDigest
 		}
 		out = append(out, node)
 	}

@@ -444,7 +444,11 @@ bare `<project>:<image_tag>`, and it launches them with
 with `kind load` is the one it runs, and nothing is ever pulled from a registry.
 Set `teamImagePrefix` to
 your Docker Hub or registry namespace when you move to a real cluster, and the
-same mechanism resolves `yourteam/core:v1` instead.
+same mechanism resolves `yourteam/core:v1` instead. Once your images live in a
+registry, send the digest the registry reports for the pushed image as
+`image_digest` beside `image_tag` (`"image_digest": "sha256:…"`): every Job of
+the release then runs `yourteam/core@sha256:…`, which a tag pushed again later
+cannot change.
 
 The tag `v1` is arbitrary — it just has to match what you send in the next
 chapter. Real CD systems use the commit SHA. (The python project's release

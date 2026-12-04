@@ -38,7 +38,8 @@ func (outage) HTTPStatusCode() int { return 503 }
 func sampleTopology() release.Topology {
 	return release.Topology{
 		{UniqueID: "svc.orders", SchemaName: "svc", TableName: "orders", ResolvedRelationID: "svc.orders", ProjectName: "svc",
-			NodeType: "dbt-model", TestCount: 2, ContentHash: "sha256:o", ImageTag: "img:1", OriginalFilePath: "models/orders.sql",
+			NodeType: "dbt-model", TestCount: 2, ContentHash: "sha256:o", ImageTag: "img:1", ImageDigest: "sha256:9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a",
+			OriginalFilePath:  "models/orders.sql",
 			UpstreamUniqueIDs: []string{"svc.customers"}, Schedule: "daily"},
 		{UniqueID: "svc.customers", SchemaName: "svc", TableName: "customers", ProjectName: "svc", NodeType: "dbt-seed",
 			ContentHash: "sha256:c", ImageTag: "img:1", UpstreamUniqueIDs: []string{}, Schedule: "daily"},

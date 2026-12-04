@@ -60,6 +60,21 @@ func TestParseTaskDispatch_ReadsTheGoldenEntry(t *testing.T) {
 }
 
 // An entry whose attempt cannot be read is dead-lettered.
+// A dispatch of a node whose release named its image's digest reaches the
+// deploy command with it, and the command's Job spec carries it.
+func TestParseTaskDispatch_ReadsTheImageDigest(t *testing.T) {
+	evt, err := ParseTaskDispatch(goldenDispatch(t, "task_dispatch_v1_image_digest.json"))
+	require.NoError(t, err)
+	const digest = "sha256:6553655365536553655365536553655365536553655365536553655365536553"
+	assert.Equal(t, digest, evt.ImageDigest)
+	assert.Equal(t, digest, evt.Command().ImageDigest)
+	assert.Equal(t, digest, evt.Command().ToJobSpec().ImageDigest)
+
+	plain, err := ParseTaskDispatch(fixtureDispatch(t))
+	require.NoError(t, err)
+	assert.Empty(t, plain.Command().ImageDigest)
+}
+
 func TestParseTaskDispatch_AnEntryWithoutItsAttemptIsPermanent(t *testing.T) {
 	msg := fixtureDispatch(t)
 	msg.Values["payload"] = `{"run_id":"7f3e1a2b-4c5d-4e6f-8a9b-0c1d2e3f4a5b","task_id":"3e8d7c6b-5a49-4382-9170-6f5e4d3c2b1a"}`

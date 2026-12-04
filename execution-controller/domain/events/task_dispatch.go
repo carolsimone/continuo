@@ -12,18 +12,21 @@ import (
 // Only RunID, TaskID and Attempt are known to be valid; the other fields are
 // as run-controller wrote them. TenantID is the tenant of the dispatch's envelope.
 type TaskDispatch struct {
-	TenantID       string
-	RunID          uuid.UUID
-	TaskID         uuid.UUID
-	Attempt        int
-	KnownStatus    pkgmodel.AttemptStatus
-	ScheduleName   string
-	ProjectName    string
-	SchemaName     string
-	TableName      string
-	NodeType       string
-	Operation      string
-	ImageTag       string
+	TenantID     string
+	RunID        uuid.UUID
+	TaskID       uuid.UUID
+	Attempt      int
+	KnownStatus  pkgmodel.AttemptStatus
+	ScheduleName string
+	ProjectName  string
+	SchemaName   string
+	TableName    string
+	NodeType     string
+	Operation    string
+	ImageTag     string
+	// ImageDigest is the digest of the node's image when the run's release
+	// named one; the Job then runs the image by digest. Empty otherwise.
+	ImageDigest    string
 	ContentHash    string
 	SecretRef      string
 	JobName        string
@@ -44,7 +47,7 @@ func (d TaskDispatch) Command() command.DeployTask {
 	return command.DeployTask{
 		TenantID: d.TenantID, TaskID: d.TaskID.String(), RunID: d.RunID.String(), ScheduleName: d.ScheduleName,
 		ProjectName: d.ProjectName, SchemaName: d.SchemaName, TableName: d.TableName, JobName: d.JobName,
-		NodeType: d.NodeType, ImageTag: d.ImageTag, SecretRef: d.SecretRef, Attempt: d.Attempt,
+		NodeType: d.NodeType, ImageTag: d.ImageTag, ImageDigest: d.ImageDigest, SecretRef: d.SecretRef, Attempt: d.Attempt,
 		Operation: d.Operation, TimeoutSeconds: d.TimeoutSeconds, ContentHash: d.ContentHash,
 		DependentsCheck: d.DependentsCheck, OverridesFullRefreshSetting: d.OverridesFullRefreshSetting,
 	}

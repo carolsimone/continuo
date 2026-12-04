@@ -27,7 +27,8 @@ var maintenanceComponents = []struct{ container, dir, health string }{
 }
 
 // setMaintenance restarts run-controller and release-controller with MAINTENANCE_ENABLED
-// set to on, in parallel, and waits until both answer their health checks. The
+// set to on, in parallel, and waits until both answer their health checks and
+// the UI reaches run-controller again. The
 // restart stops the running `go run` process; the relaunch inherits the
 // container's compose environment except for the overridden flag. Each
 // component's output goes to /tmp/<container>.log inside its container.
@@ -71,7 +72,28 @@ func setMaintenance(t *testing.T, ctx context.Context, on bool) {
 			return resp.StatusCode == http.StatusOK, nil
 		}, s.container+" did not become healthy after the maintenance restart")
 	}
+	waitForUIToReachRunController(t, ctx)
 	t.Logf("maintenance=%t restart took %s", on, time.Since(start).Round(time.Second))
+}
+
+// waitForUIToReachRunController waits until the UI's gRPC channel to
+// run-controller answers again. A restart drops that channel, and the client
+// reconnects with a backoff that a restart of about 20 seconds lets grow to
+// several seconds, so run-controller answering its health check does not mean
+// the UI reaches it yet. Every restart, the cleanup's included, returns only
+// once a read through that channel succeeds, so the next request a test sends
+// through the UI (the next test's included) never lands in the reconnect window.
+func waitForUIToReachRunController(t *testing.T, ctx context.Context) {
+	t.Helper()
+	probe := getEnv("UI_HTTP_BASE", "http://ui:8090") + "/api/runs?release_id=e2e-maintenance-reconnect-probe&limit=1"
+	pollUntil(t, ctx, 2*time.Minute, time.Second, func() (bool, error) {
+		resp, err := http.Get(probe) //nolint:gosec,noctx // fixed probe URL
+		if err != nil {
+			return false, nil
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode == http.StatusOK, nil
+	}, "the UI did not reach run-controller again after the maintenance restart")
 }
 
 // logComponentTails writes the last lines of each restarted component's

@@ -46,6 +46,7 @@ func (h *CompileRequestedHandler) Handle(
 		NodeID:           evt.Project,
 		ProjectName:      evt.Project,
 		ImageTag:         evt.ImageTag,
+		ImageDigest:      evt.ImageDigest,
 		JobName:          BuildValidationJobName(evt.ReleaseID, evt.Project),
 		ManifestS3URI:    artifacts.ManifestURI(evt.Bucket, evt.Project, evt.ReleaseID),
 		SourceOverlayURI: evt.SourceOverlayURI,
@@ -55,7 +56,7 @@ func (h *CompileRequestedHandler) Handle(
 	// compile.requested without candidate_schema disables the leg entirely.
 	if evt.CandidateSchema != "" {
 		cmd.CandidateSchema = evt.CandidateSchema
-		cmd.ParseProdS3URI = artifacts.ParseCacheProdURI(evt.Bucket, evt.Project, evt.ImageTag)
+		cmd.ParseProdS3URI = artifacts.ParseCacheProdURI(evt.Bucket, evt.Project, evt.ImageTag, evt.ImageDigest)
 		cmd.ParseCandidateS3URI = artifacts.ParseCacheCandidateURI(evt.Bucket, evt.Project, evt.ReleaseID)
 	}
 	var procID *uuid.UUID

@@ -26,7 +26,7 @@ func TestSeedProductionPointers_SeedsAllProjects(t *testing.T) {
 
 	// Snapshot with two projects: service-1 (2 nodes, tag t1) and service-2 (1 node, tag t2).
 	snap := buildProdSnapshot("rel-1",
-		release.Node{UniqueID: "n1", ProjectName: "service-1", ImageTag: "t1"},
+		release.Node{UniqueID: "n1", ProjectName: "service-1", ImageTag: "t1", ImageDigest: "sha256:d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"},
 		release.Node{UniqueID: "n2", ProjectName: "service-1", ImageTag: "t1-dup"}, // second node; first tag wins
 		release.Node{UniqueID: "n3", ProjectName: "service-2", ImageTag: "t2"},
 	)
@@ -48,13 +48,13 @@ func TestSeedProductionPointers_SeedsAllProjects(t *testing.T) {
 	assert.Equal(t, "service-1", pointer1.ProjectName())
 	assert.Equal(t, "rel-1", pointer1.ReleaseID())
 	assert.Equal(t, "s3://bucket/service-1/manifest.json", pointer1.ManifestS3Key())
-	assert.Equal(t, "t1", pointer1.ImageTag(), "first non-empty image tag among project nodes")
+	assert.Equal(t, release.Image{Tag: "t1", Digest: "sha256:d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"}, pointer1.Image(), "the image of the first project node with a tag, digest included")
 	assert.Equal(t, now, pointer1.UpdatedAt())
 
 	pointer2, err := repo.Get(context.Background(), "service-2")
 	require.NoError(t, err)
 	require.NotNil(t, pointer2)
-	assert.Equal(t, "t2", pointer2.ImageTag())
+	assert.Equal(t, release.Image{Tag: "t2"}, pointer2.Image())
 	assert.Equal(t, "s3://bucket/service-2/manifest.json", pointer2.ManifestS3Key())
 }
 
@@ -62,7 +62,7 @@ func TestSeedProductionPointers_MissingKeyReturnsError(t *testing.T) {
 	now := time.Unix(1_000_000, 0).UTC()
 
 	snap := buildProdSnapshot("rel-1",
-		release.Node{UniqueID: "n1", ProjectName: "service-1", ImageTag: "t1"},
+		release.Node{UniqueID: "n1", ProjectName: "service-1", ImageTag: "t1", ImageDigest: "sha256:d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"},
 		release.Node{UniqueID: "n2", ProjectName: "service-2", ImageTag: "t2"},
 	)
 	// existingKeys only covers service-1; service-2 is missing.
@@ -126,7 +126,7 @@ func TestSeedProductionPointers_IdempotentOnRerun(t *testing.T) {
 	now := time.Unix(1_000_000, 0).UTC()
 
 	snap := buildProdSnapshot("rel-1",
-		release.Node{UniqueID: "n1", ProjectName: "service-1", ImageTag: "t1"},
+		release.Node{UniqueID: "n1", ProjectName: "service-1", ImageTag: "t1", ImageDigest: "sha256:d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"},
 	)
 	existingKeys := map[string]string{"service-1": "s3://bucket/service-1/manifest.json"}
 

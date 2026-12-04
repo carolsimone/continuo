@@ -135,7 +135,7 @@ type Check struct {
 	id                string
 	kind              Kind
 	status            Status
-	imageTags         map[string]string
+	images            map[string]release.Image
 	changedProject    string
 	manifestKind      release.ManifestKind
 	candidateTopology release.TopologyRef
@@ -155,12 +155,12 @@ type Check struct {
 	fix               *Fix       // non-nil iff kind == KindFix
 }
 
-func newCheck(id string, kind Kind, project, imageTag string, manifestKind release.ManifestKind, now time.Time) *Check {
+func newCheck(id string, kind Kind, project string, image release.Image, manifestKind release.ManifestKind, now time.Time) *Check {
 	return &Check{
 		id:             id,
 		kind:           kind,
 		status:         StatusReceived,
-		imageTags:      map[string]string{project: imageTag},
+		images:         map[string]release.Image{project: image},
 		changedProject: project,
 		manifestKind:   manifestKind,
 		createdAt:      now,
@@ -169,14 +169,15 @@ func newCheck(id string, kind Kind, project, imageTag string, manifestKind relea
 }
 
 // NewCandidate creates a candidate release for a single-project delta.
-// imageTags starts with just the changed project's tag and is overwritten
-// with the full assembled map at activation (SetAssembledImageTags). repo
+// Its images start with just the changed project's image (its tag and, when
+// the release named one, its digest) and are overwritten with every project's
+// image at activation (SetAssembledImages). repo
 // (GitHub owner/name) and commitSHA record the source change; kind records
 // how the project's artifact is parsed. All three are immutable. rebaseline
 // marks a bootstrap that re-baselines fingerprints; it is valid only together
 // with bootstrap.
-func NewCandidate(id, project, imageTag string, bootstrap, rebaseline bool, repo, commitSHA string, kind release.ManifestKind, now time.Time) *Check {
-	r := newCheck(id, KindCandidate, project, imageTag, kind, now)
+func NewCandidate(id, project string, image release.Image, bootstrap, rebaseline bool, repo, commitSHA string, kind release.ManifestKind, now time.Time) *Check {
+	r := newCheck(id, KindCandidate, project, image, kind, now)
 	r.candidate = &Candidate{Repo: repo, CommitSHA: commitSHA, Bootstrap: bootstrap, Rebaseline: rebaseline, Round: 1}
 	return r
 }
@@ -186,16 +187,24 @@ func NewCandidate(id, project, imageTag string, bootstrap, rebaseline bool, repo
 // the round and number of the try it proves, and (for a dbt project) the
 // overlay of proposed source. It has no repository provenance and never
 // bootstraps.
-func NewFix(id, project, imageTag, verifiesReleaseID string, round, try int, sourceOverlayURI string, kind release.ManifestKind, now time.Time) *Check {
-	r := newCheck(id, KindFix, project, imageTag, kind, now)
+func NewFix(id, project string, image release.Image, verifiesReleaseID string, round, try int, sourceOverlayURI string, kind release.ManifestKind, now time.Time) *Check {
+	r := newCheck(id, KindFix, project, image, kind, now)
 	r.fix = &Fix{VerifiesReleaseID: verifiesReleaseID, Round: round, Try: try, SourceOverlayURI: sourceOverlayURI}
 	return r
 }
 
-func (r *Check) ID() string                                { return r.id }
-func (r *Check) Kind() Kind                                { return r.kind }
-func (r *Check) Status() Status                            { return r.status }
-func (r *Check) ImageTags() map[string]string              { return r.imageTags }
+func (r *Check) ID() string                   { return r.id }
+func (r *Check) Kind() Kind                   { return r.kind }
+func (r *Check) Status() Status               { return r.status }
+func (r *Check) ImageTags() map[string]string { return release.ImageTags(r.images) }
+
+// ImageDigests returns the digest of each project of the check whose image
+// has one; a project without a digest is absent.
+func (r *Check) ImageDigests() map[string]string { return release.ImageDigests(r.images) }
+
+// Image returns project's image in the check: its tag and, when it has one,
+// its digest. A project the check does not hold has the zero Image.
+func (r *Check) Image(project string) release.Image        { return r.images[project] }
 func (r *Check) ChangedProject() string                    { return r.changedProject }
 func (r *Check) ManifestKind() release.ManifestKind        { return r.manifestKind }
 func (r *Check) CodeBundleURI() string                     { return r.codeBundleURI }
@@ -297,12 +306,12 @@ func (r *Check) SourceOverlayURI() string {
 }
 
 // CandidateSubmission is what a team's CI states when it submits a candidate
-// release: the changed project, its image tag, how its artifact is parsed,
+// release: the changed project, its image (tag and digest), how its artifact is parsed,
 // whether it bootstraps production, whether that bootstrap re-baselines
 // fingerprints, and the source change it was built from.
 type CandidateSubmission struct {
 	Project    string
-	ImageTag   string
+	Image      release.Image
 	Kind       release.ManifestKind
 	Bootstrap  bool
 	Rebaseline bool
@@ -312,8 +321,9 @@ type CandidateSubmission struct {
 
 // MatchesSubmission reports whether s describes this candidate, so that a
 // release id submitted again names the same release rather than a different
-// one. The image tag compared is the one this check holds for its own changed
-// project, which activation keeps when it fills in every other project's tag;
+// one. The image compared, tag and digest, is the one this check holds for its
+// own changed project, which activation keeps when it fills in every other
+// project's image;
 // the answer therefore does not depend on how far the check has advanced. A
 // fix's release check matches no candidate submission.
 func (r *Check) MatchesSubmission(s CandidateSubmission) bool {
@@ -321,7 +331,7 @@ func (r *Check) MatchesSubmission(s CandidateSubmission) bool {
 		return false
 	}
 	return r.changedProject == s.Project &&
-		r.imageTags[r.changedProject] == s.ImageTag &&
+		r.images[r.changedProject] == s.Image &&
 		r.manifestKind == s.Kind &&
 		r.candidate.Bootstrap == s.Bootstrap &&
 		r.candidate.Rebaseline == s.Rebaseline &&
@@ -406,10 +416,10 @@ func (r *Check) SetRejectionPayload(p []byte) {
 	}
 }
 
-// SetAssembledImageTags replaces the image-tags map with the fully assembled
-// set built from every project's live production pointer, read at
-// activation so earlier-queued promotions are seen.
-func (r *Check) SetAssembledImageTags(tags map[string]string) { r.imageTags = tags }
+// SetAssembledImages replaces the check's images with the fully assembled set
+// built from every project's live production pointer, read at activation so
+// earlier-queued promotions are seen.
+func (r *Check) SetAssembledImages(images map[string]release.Image) { r.images = images }
 
 // RecordStageResults replaces all per-node results for the given stage,
 // leaving other stages intact. Idempotent across re-delivery of one leg's
@@ -588,10 +598,12 @@ func (r *Check) StartRound(now time.Time) (int, error) {
 // without re-running state-machine validation. Kind selects which of the
 // candidate-only or fix-only fields are read; the others are ignored.
 type RehydrateInput struct {
-	ID                string
-	Kind              Kind
-	Status            Status
-	ImageTags         map[string]string
+	ID        string
+	Kind      Kind
+	Status    Status
+	ImageTags map[string]string
+	// ImageDigests holds the digest of each project whose image has one.
+	ImageDigests      map[string]string
 	ChangedProject    string
 	ManifestKind      release.ManifestKind
 	CandidateTopology release.TopologyRef
@@ -631,7 +643,7 @@ func Rehydrate(in RehydrateInput) *Check {
 		id:                in.ID,
 		kind:              in.Kind,
 		status:            in.Status,
-		imageTags:         in.ImageTags,
+		images:            joinImages(in.ImageTags, in.ImageDigests),
 		changedProject:    in.ChangedProject,
 		manifestKind:      in.ManifestKind,
 		candidateTopology: in.CandidateTopology,
@@ -659,4 +671,13 @@ func Rehydrate(in RehydrateInput) *Check {
 		r.candidate = &Candidate{Repo: in.Repo, CommitSHA: in.CommitSHA, Bootstrap: in.Bootstrap, Rebaseline: in.Rebaseline, Round: round, RejectionPayload: in.RejectionPayload}
 	}
 	return r
+}
+
+// joinImages pairs each project's stored tag with its stored digest.
+func joinImages(tags, digests map[string]string) map[string]release.Image {
+	images := make(map[string]release.Image, len(tags))
+	for project, tag := range tags {
+		images[project] = release.Image{Tag: tag, Digest: digests[project]}
+	}
+	return images
 }

@@ -495,6 +495,25 @@ def test_every_node_runs_in_the_image_its_project_is_tagged_with():
     }
 
 
+def test_every_node_of_a_project_with_an_image_digest_carries_it():
+    """A project whose release named its image's digest gives it to each of its
+    nodes, beside the tag; a project without one leaves its nodes without it."""
+    digest = "sha256:" + "5e0d" * 16
+    source = _make_source_with_declared([
+        ("manifest_service1.json", "service-1"),
+        ("manifest_service2.json", "service-2"),
+    ])
+    writer = RecordingArtifactWriter()
+
+    build_handler(source, MagicMock(), make_uploader(), artifact_writer=writer, image_tags={
+        "service-1": "abc", "service-2": "def",
+    }, image_digests={"service-1": digest}).handle(release_id="rel-1")
+
+    assert {n["project_name"]: n.get("image_digest") for n in writer.nodes} == {
+        "service-1": digest, "service-2": None,
+    }
+
+
 def test_a_project_the_request_names_no_tag_for_keeps_an_empty_image_tag():
     source = _make_source_with_declared([
         ("manifest_service1.json", "service-1"),
@@ -524,7 +543,7 @@ def test_a_request_without_image_tags_fails_the_release_as_internal():
         artifact_builders={Runtime.DBT: DbtSqlArtifactBuilder(make_uploader())},
         dialect="postgres",
         system_relations=_SYSTEM_RELATIONS["postgres"],
-        image_tags=None,
+        image_tags=None, image_digests={},
         is_infrastructure_error=is_infrastructure,
         clock=FakeClock(),
         memory=ScriptedMemoryProbe(0),
@@ -1149,7 +1168,7 @@ def test_a_release_mixes_dbt_and_python_and_resolves_edges_in_both_directions(tm
         },
         dialect="postgres",
         system_relations=_SYSTEM_RELATIONS["postgres"],
-        image_tags={},
+        image_tags={}, image_digests={},
         is_infrastructure_error=is_infrastructure,
         clock=FakeClock(),
         memory=ScriptedMemoryProbe(0),
@@ -1198,7 +1217,7 @@ def test_a_python_node_rides_the_code_bundle_with_its_runtime_marker(tmp_path):
         },
         dialect="postgres",
         system_relations=_SYSTEM_RELATIONS["postgres"],
-        image_tags={},
+        image_tags={}, image_digests={},
         is_infrastructure_error=is_infrastructure,
         clock=FakeClock(),
         memory=ScriptedMemoryProbe(0),
@@ -1366,7 +1385,7 @@ def test_a_release_refused_before_any_contract_stage_publishes_valid_durations()
         source=_make_source("manifest_service1.json"), publisher=publisher, bundle_uploader=FakeBundleUploader(),
         artifact_writer=RecordingArtifactWriter(), contract_bundle_writer=RecordingContractBundleWriter(),
         artifact_builders={Runtime.DBT: DbtSqlArtifactBuilder(make_uploader())},
-        dialect="postgres", system_relations=_SYSTEM_RELATIONS["postgres"], image_tags=None,
+        dialect="postgres", system_relations=_SYSTEM_RELATIONS["postgres"], image_tags=None, image_digests={},
         is_infrastructure_error=is_infrastructure, clock=FakeClock(step=1.0), memory=ScriptedMemoryProbe(0),
         validator=ContractValidator(),
         ontology_enabled=False,

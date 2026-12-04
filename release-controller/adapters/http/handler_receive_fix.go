@@ -17,6 +17,7 @@ type ReceiveFixRequest struct {
 	CheckID           string `json:"check_id"`
 	Project           string `json:"project"`
 	ImageTag          string `json:"image_tag"`
+	ImageDigest       string `json:"image_digest"`
 	Kind              string `json:"kind"`
 	VerifiesReleaseID string `json:"verifies_release_id"`
 	Round             int    `json:"round"`
@@ -29,6 +30,7 @@ func (b ReceiveFixRequest) toInput() handlers.ReceiveFixInput {
 		CheckID:           b.CheckID,
 		Project:           b.Project,
 		ImageTag:          b.ImageTag,
+		ImageDigest:       b.ImageDigest,
 		Kind:              b.Kind,
 		VerifiesReleaseID: b.VerifiesReleaseID,
 		Round:             b.Round,

@@ -9,31 +9,32 @@ import (
 	"github.com/carolsimone/continuo/release-controller/service/uow"
 )
 
-// AssembledSet is the full manifest set for a single-project release.
+// AssembledSet is the full manifest set for a single-project release, with
+// the image (tag and digest) each project's nodes run in.
 type AssembledSet struct {
 	ManifestKeys []release.ManifestKey
-	ImageTags    map[string]string
+	Images       map[string]release.Image
 }
 
 // AssembleManifestSet builds the full manifest set for a single-project release:
 // the changed project's new manifest key + every OTHER project's stored pointer.
 // existing is the set of production pointers, read once by the caller.
 // The changed project's prior pointer (if present) is replaced, never duplicated.
-func AssembleManifestSet(existing []*release.ProductionPointer, bucket, changedProject, releaseID, imageTag string, changedKind release.ManifestKind) AssembledSet {
+func AssembleManifestSet(existing []*release.ProductionPointer, bucket, changedProject, releaseID string, image release.Image, changedKind release.ManifestKind) AssembledSet {
 	keys := []release.ManifestKey{{
 		Project: changedProject,
 		S3URI:   CanonicalManifestKey(bucket, changedProject, releaseID, changedKind),
 		Kind:    changedKind,
 	}}
-	tags := map[string]string{changedProject: imageTag}
+	images := map[string]release.Image{changedProject: image}
 	for _, pointer := range existing {
 		if pointer.ProjectName() == changedProject {
 			continue // replaced by the fresh delta
 		}
 		keys = append(keys, release.ManifestKey{Project: pointer.ProjectName(), S3URI: pointer.ManifestS3Key(), Kind: pointer.ManifestKind()})
-		tags[pointer.ProjectName()] = pointer.ImageTag()
+		images[pointer.ProjectName()] = pointer.Image()
 	}
-	return AssembledSet{ManifestKeys: keys, ImageTags: tags}
+	return AssembledSet{ManifestKeys: keys, Images: images}
 }
 
 // applyVerifiedReleaseOverride assembles the rejected release's changed project
@@ -50,7 +51,8 @@ func AssembleManifestSet(existing []*release.ProductionPointer, bucket, changedP
 //
 // The fix's release check therefore names the release it verifies, and that
 // release's own changed project is swapped to its candidate manifest key and
-// image tag. The original release is read once here; if it is gone, never
+// image, tag and digest together, so production's digest never names the
+// candidate's image. The original release is read once here; if it is gone, never
 // got far enough to have a candidate manifest, the set is left as assembled
 // (assembleFor) and the fix's release check runs against production — a
 // weaker check, but a running one.
@@ -81,8 +83,8 @@ func applyVerifiedReleaseOverride(set AssembledSet, bucket string, fix, original
 		set.ManifestKeys = append(set.ManifestKeys,
 			release.ManifestKey{Project: project, S3URI: key, Kind: original.ManifestKind()})
 	}
-	if tag := original.ImageTags()[project]; tag != "" {
-		set.ImageTags[project] = tag
+	if image := original.Image(project); image.Tag != "" {
+		set.Images[project] = image
 	}
 	return set
 }
@@ -97,8 +99,7 @@ func assembleFor(
 	ctx context.Context, u uow.UnitOfWork, logger *slog.Logger,
 	r *releasecheck.Check, pointers []*release.ProductionPointer, bucket string,
 ) AssembledSet {
-	imageTag := r.ImageTags()[r.ChangedProject()]
-	set := AssembleManifestSet(pointers, bucket, r.ChangedProject(), r.ID(), imageTag, r.ManifestKind())
+	set := AssembleManifestSet(pointers, bucket, r.ChangedProject(), r.ID(), r.Image(r.ChangedProject()), r.ManifestKind())
 	if r.Kind() == releasecheck.KindCandidate || r.VerifiesReleaseID() == "" {
 		return set
 	}

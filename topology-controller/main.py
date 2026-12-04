@@ -131,6 +131,7 @@ def main() -> None:
             dialect=dialect,
             system_relations=system_relations,
             image_tags=message.image_tags,
+            image_digests=message.image_digests,
             # An S3 write failure the consumer's classifier calls an outage
             # propagates, so the consumer pauses and redelivers instead of the
             # release being rejected.

@@ -32,7 +32,7 @@ func TestHandleGetReleaseQueue_NothingActiveIsNull(t *testing.T) {
 func TestHandleGetReleaseQueue_ActiveCandidate(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)
-	c := releasecheck.NewCandidate("rel-1", "core", "img", false, false, "org/r", "sha", release.ManifestKindDbt, now)
+	c := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img"}, false, false, "org/r", "sha", release.ManifestKindDbt, now)
 	require.NoError(t, c.TransitionToCompiling(now.Add(time.Minute)))
 	releases.releases["rel-1"] = c
 
@@ -58,7 +58,7 @@ func TestHandleGetReleaseQueue_ActiveCandidate(t *testing.T) {
 func TestHandleGetReleaseQueue_ActiveFixCarriesRoundTryAndVerifies(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)
-	v := releasecheck.NewFix("verify-1", "core", "img", "rel-1", 3, 2, "", release.ManifestKindDbt, now)
+	v := releasecheck.NewFix("verify-1", "core", release.Image{Tag: "img"}, "rel-1", 3, 2, "", release.ManifestKindDbt, now)
 	require.NoError(t, v.TransitionToCompiling(now.Add(time.Minute)))
 	releases.releases["verify-1"] = v
 

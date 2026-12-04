@@ -121,7 +121,8 @@ def _artifact_entry(node: ManifestNode) -> dict:
     """The topology artifact's entry for one node: its identity, the relation it
     stands for, the project and image that run it, its schedule and the
     unique_ids it reads. An optional key is present only when the node sets
-    it: `materialized` (every dbt node but a test), `full_refresh` (a seed that
+    it: `image_digest` (a node whose project's image has a digest),
+    `materialized` (every dbt node but a test), `full_refresh` (a seed that
     configures one) and `seed_columns` (a seed whose compile extras list its
     header)."""
     entry = {
@@ -142,6 +143,8 @@ def _artifact_entry(node: ManifestNode) -> dict:
     }
     if node.secret_ref:
         entry["secret_ref"] = node.secret_ref
+    if node.image_digest:
+        entry["image_digest"] = node.image_digest
     if node.timeout_seconds:
         entry["timeout_seconds"] = node.timeout_seconds
     if node.relation_name:
@@ -167,8 +170,11 @@ class CandidateManifestHandler:
     (image_tags), the map release-controller assembled when it activated the
     release; a project the map names no tag for keeps an empty tag. A request
     with no image_tags at all fails the release as internal before anything is
-    fetched. The registry is built in-memory solely for dependency resolution
-    and is not persisted anywhere.
+    fetched. A project whose image has a digest in the request's image_digests
+    gives it to each of its nodes too, so a Job runs the node's image by that
+    digest; a project without one leaves its nodes' digest empty. The
+    registry is built in-memory solely for dependency resolution and is not
+    persisted anywhere.
 
     Each node's candidate artifact — the object its validation Job fetches to
     build it as an empty table — is built and uploaded by the artifact_builders
@@ -354,6 +360,7 @@ class CandidateManifestHandler:
         dialect: str,
         system_relations: SystemRelations,
         image_tags: Mapping[str, str] | None,
+        image_digests: Mapping[str, str],
         is_infrastructure_error: Callable[[BaseException], bool],
         clock: ClockPort,
         memory: MemoryProbePort,
@@ -371,6 +378,7 @@ class CandidateManifestHandler:
         self._dialect = dialect
         self._system_relations = system_relations
         self._image_tags = image_tags
+        self._image_digests = image_digests
         self._is_infrastructure_error = is_infrastructure_error
         self._clock = clock
         self._memory = memory
@@ -524,6 +532,7 @@ class CandidateManifestHandler:
             for node in nodes:
                 node.code_unit_ids = [f"{namespace}:{uid}" for uid in node.code_unit_ids]
                 node.image_tag = self._image_tags.get(node.project_name, "")
+                node.image_digest = self._image_digests.get(node.project_name, "")
 
             if mf.declared_project:
                 # Validate that the manifest actually belongs to the declared project.

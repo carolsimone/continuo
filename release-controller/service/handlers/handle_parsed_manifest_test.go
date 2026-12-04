@@ -72,7 +72,7 @@ func seedToParsingBootstrap(t *testing.T, releaseID string, imageTags map[string
 		if s == changedSvc {
 			continue
 		}
-		store.SeedProductionPointer(release.NewProductionPointer(s, releaseID+"-prev", "s3://continuo/"+s+"/prev/manifest.json", tg, release.ManifestKindDbt, time.Unix(0, 0)))
+		store.SeedProductionPointer(release.NewProductionPointer(s, releaseID+"-prev", "s3://continuo/"+s+"/prev/manifest.json", release.Image{Tag: tg}, release.ManifestKindDbt, time.Unix(0, 0)))
 	}
 
 	in := handlers.ReceiveCandidateInput{
@@ -553,7 +553,7 @@ func seedToParsingFixWithOverlay(t *testing.T, releaseID string, imageTags map[s
 	}
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	store.SeedRelease(releasecheck.NewFix(releaseID, project, tag, "", 1, 1, overlayURI, release.ManifestKindDbt, deps.Clock.Now()))
+	store.SeedRelease(releasecheck.NewFix(releaseID, project, release.Image{Tag: tag}, "", 1, 1, overlayURI, release.ManifestKindDbt, deps.Clock.Now()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
 		ReleaseID: releaseID,
@@ -1164,7 +1164,7 @@ func TestHandleParseOK_CrossProjectUpstreamInCandidatePromotes(t *testing.T) {
 	// so AdvanceQueue assembles both image tags. Seed svc-b's production pointer BEFORE AdvanceQueue.
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", "sha-b", release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", release.Image{Tag: "sha-b"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", Repo: "acme/demo", CommitSHA: "deadbeef",
 	}))
@@ -1346,7 +1346,7 @@ func TestHandleParseOK_UnknownRelease_DropsWithoutPanic(t *testing.T) {
 func TestHandleParsedManifest_ImageTagsComeFromTheArtifact(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", "tag-beta", release.ManifestKindDbt, time.Unix(0, 0)))
+	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", release.Image{Tag: "tag-beta"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project: "svc-a", ReleaseID: "rA", ImageTag: "tag-alpha", Repo: "acme/demo", CommitSHA: "deadbeef",
 	}))
@@ -1415,7 +1415,7 @@ func TestHandleParsedManifest_Bootstrap_PromotesWithoutValidation(t *testing.T) 
 	require.NotNil(t, pointer)
 	assert.Equal(t, "rBoot", pointer.ReleaseID())
 	assert.Equal(t, "s3://continuo/svc-a/rBoot/manifest.json", pointer.ManifestS3Key())
-	assert.Equal(t, "sha-a", pointer.ImageTag())
+	assert.Equal(t, release.Image{Tag: "sha-a"}, pointer.Image())
 }
 
 // TestHandleParsedManifest_AssignsPerNodeValidationOp asserts the six

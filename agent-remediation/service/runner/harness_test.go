@@ -231,12 +231,12 @@ type noContracts struct{}
 
 func (noContracts) CurrentContract(context.Context, string) (string, error) { return "", nil }
 
-// fakeReleases reads the failing release's image tag of a project as
-// "tag-<project>".
+// fakeReleases reads the failing release's image of a project as the tag
+// "tag-<project>", with no digest.
 type fakeReleases struct{}
 
-func (fakeReleases) ImageTag(_ context.Context, _, project string) (string, error) {
-	return "tag-" + project, nil
+func (fakeReleases) Image(_ context.Context, _, project string) (ports.Image, error) {
+	return ports.Image{Tag: "tag-" + project}, nil
 }
 
 func (fakeReleases) FailingNodes(context.Context, string) (map[string]string, error) {

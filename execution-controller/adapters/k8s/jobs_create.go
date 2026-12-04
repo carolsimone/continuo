@@ -167,6 +167,9 @@ type ValidationJobParams struct {
 	TableName   string
 	NodeType    pkg_model.NodeType
 	ImageTag    string
+	// ImageDigest is the digest of the team image, when the release named
+	// one; a compile or seed-build Job runs the team image by it.
+	ImageDigest string
 
 	// ValidationOp selects the runner operation, a value of the validation_op
 	// vocabulary (pkg/domain/model.ValidationOp): build_from_sql,
@@ -477,9 +480,9 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 			events.ErrPermanent, p.ProjectName)
 	}
 
-	image := p.ProjectName + ":" + p.ImageTag
-	if user := os.Getenv("DOCKERHUB_USERNAME"); user != "" {
-		image = user + "/" + image
+	image, err := dbtTeamImage(p.ProjectName, p.ImageTag, p.ImageDigest)
+	if err != nil {
+		return corev1.PodSpec{}, err
 	}
 
 	envVars := []corev1.EnvVar{
@@ -615,9 +618,9 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 			events.ErrPermanent, params.ProjectName)
 	}
 
-	image := params.ProjectName + ":" + params.ImageTag
-	if user := os.Getenv("DOCKERHUB_USERNAME"); user != "" {
-		image = user + "/" + image
+	image, err := dbtTeamImage(params.ProjectName, params.ImageTag, params.ImageDigest)
+	if err != nil {
+		return corev1.PodSpec{}, err
 	}
 
 	envVars := []corev1.EnvVar{
@@ -649,7 +652,7 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
 		spec.InitContainers = append(spec.InitContainers,
-			parseCacheInitContainer(artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag)))
+			parseCacheInitContainer(artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag, params.ImageDigest)))
 	}
 
 	if params.OverridesFullRefreshSetting || params.SeedLoadMacro {
@@ -779,6 +782,11 @@ func buildPythonPodSpec(p JobParams) (corev1.PodSpec, error) {
 			events.ErrPermanent, p.ImageTag, p.SchemaName, p.TableName)
 	}
 
+	image, err := pythonTeamImage(p.ImageTag, p.ImageDigest)
+	if err != nil {
+		return corev1.PodSpec{}, err
+	}
+
 	whFrom, err := warehouseSecretEnvFrom("python job " + p.JobName)
 	if err != nil {
 		return corev1.PodSpec{}, err
@@ -815,7 +823,7 @@ func buildPythonPodSpec(p JobParams) (corev1.PodSpec, error) {
 	spec := jobPodSpec()
 	spec.Containers = []corev1.Container{{
 		Name:            pythonJobContainer,
-		Image:           p.ImageTag,
+		Image:           image,
 		ImagePullPolicy: corev1.PullIfNotPresent,
 		Env:             env,
 		EnvFrom:         envFrom,

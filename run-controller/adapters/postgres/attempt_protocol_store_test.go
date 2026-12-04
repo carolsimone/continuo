@@ -232,6 +232,34 @@ func TestTaskGraph_NodeReadsOneNodeOfTheRelease(t *testing.T) {
 	})
 }
 
+// A retry, and a task a success makes ready, run the image the node's release
+// named by digest: both reads carry the node's image digest.
+func TestTaskGraph_NodeReadsCarryTheNodesImageDigest(t *testing.T) {
+	const digest = "sha256:0d2b0d2b0d2b0d2b0d2b0d2b0d2b0d2b0d2b0d2b0d2b0d2b0d2b0d2b0d2b0d2b"
+	ctx := context.Background()
+	db := newTestDB(t)
+	tenant := storeFailureSchedule(t, db)
+	_, err := db.Exec(`UPDATE topology_nodes SET image_digest = $2 WHERE tenant_id = $1 AND node_key = 'e2e_schema.ftable_g'`, tenant, digest)
+	require.NoError(t, err)
+	r := startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)
+	setTaskStatus(t, db, r, "e2e_schema.ftable_a", run.TaskStatusSucceeded)
+
+	inGraphTx(t, db, tenant, func(g *postgres.TaskGraph) {
+		n, found, err := g.Node(ctx, "rel-1", "e2e_schema.ftable_g")
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, digest, n.ImageDigest)
+
+		got, err := g.ReadyCandidates(ctx, r.RunID(), "rel-1", "e2e_schema.ftable_a")
+		require.NoError(t, err)
+		digests := map[topology.NodeKey]string{}
+		for _, c := range got {
+			digests[c.Node.Key] = c.Node.ImageDigest
+		}
+		assert.Equal(t, map[topology.NodeKey]string{"e2e_schema.ftable_c": "", "e2e_schema.ftable_g": digest}, digests)
+	})
+}
+
 // A task a success makes ready is dispatched with its node's declared timeout.
 func TestTaskGraph_ReadyCandidatesCarryTheNodesTimeout(t *testing.T) {
 	ctx := context.Background()

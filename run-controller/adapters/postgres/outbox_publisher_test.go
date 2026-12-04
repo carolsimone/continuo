@@ -323,6 +323,32 @@ func TestTranslateRunEvent_DispatchCarriesTheNodesContentHash(t *testing.T) {
 	assert.Equal(t, "sha256:91d4c0", dispatch.ContentHash)
 }
 
+// A dispatch of a node whose release named its image's digest carries the
+// digest beside the tag, so execution-controller runs the image by digest; a
+// node without one sends none.
+func TestOutboxPublisher_RendersTheNodesImageDigest(t *testing.T) {
+	const digest = "sha256:3f9c3f9c3f9c3f9c3f9c3f9c3f9c3f9c3f9c3f9c3f9c3f9c3f9c3f9c3f9c3f9c"
+	dispatchOf := func(n topology.Node) pkgevents.TaskDispatch {
+		entry, skip, err := postgres.TranslateRunEventForTest(run.TaskDispatched{ID: uuid.New(), TenantID: "default",
+			ScheduleName: "daily", TaskID: uuid.New(), Node: n}, uuid.Nil)
+		require.NoError(t, err)
+		require.False(t, skip)
+		_, wire, err := pkgoutbox.UnwrapTenant(entry.Payload)
+		require.NoError(t, err)
+		var dispatch pkgevents.TaskDispatch
+		require.NoError(t, json.Unmarshal(wire, &dispatch))
+		return dispatch
+	}
+
+	withDigest := dispatchOf(topology.Node{Key: "analytics.orders", NodeType: "dbt-model", ImageTag: "v7", ImageDigest: digest})
+	assert.Equal(t, "v7", withDigest.ImageTag)
+	assert.Equal(t, digest, withDigest.ImageDigest)
+
+	byTag := dispatchOf(topology.Node{Key: "analytics.orders", NodeType: "dbt-model", ImageTag: "v7"})
+	assert.Equal(t, "v7", byTag.ImageTag)
+	assert.Empty(t, byTag.ImageDigest)
+}
+
 // A dispatch carries the task's plan reason and dependents check on the wire, in
 // the shape execution-controller reads; a refused task maps to no row.
 func TestOutboxPublisher_RendersPlanReasonAndDependentsCheck(t *testing.T) {

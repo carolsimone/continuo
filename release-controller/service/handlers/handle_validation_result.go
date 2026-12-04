@@ -198,10 +198,11 @@ func promoteToProduction(ctx context.Context, d *Deps, u uow.UnitOfWork, r *rele
 		changedProject,
 		releaseID,
 		CanonicalManifestKey(d.Bucket, changedProject, releaseID, r.ManifestKind()),
-		r.ImageTags()[changedProject],
+		r.Image(changedProject),
 		r.ManifestKind(),
 		now,
 	)
+
 	if err := u.ProductionPointerRepo().Upsert(ctx, pointer); err != nil {
 		return fmt.Errorf("upsert production pointer: %w", err)
 	}
