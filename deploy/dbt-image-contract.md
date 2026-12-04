@@ -84,7 +84,11 @@ A command in the dbt-commands file that names `--target-path` or `--log-path`
 would send dbt's writes elsewhere, and one that names
 `--partial-parse-file-path` would make dbt read another parse cache than the
 release's, so execution-controller refuses to start on one. Your project may
-write nothing else inside the image while it runs.
+write nothing else inside the image while it runs, and that includes your
+image's home folder: a tool that caches files under `~` needs its cache moved
+to `/tmp` (for example `ENV XDG_CACHE_HOME=/tmp/.cache` in your image). dbt's
+own write there, its anonymous usage cookie (`.user.yml`), fails without
+stopping dbt.
 
 Some containers run `continuo-dbt`, continuo's own program, as their one plain
 command, never through a shell. It is a static program in continuo's own

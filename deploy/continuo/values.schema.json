@@ -468,9 +468,9 @@
             "name": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 253,
+              "maxLength": 63,
               "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
-              "description": "The ServiceAccount's name, a Kubernetes name (lowercase letters, digits, '-' and '.'); unset is continuo-job."
+              "description": "The ServiceAccount's name, a Kubernetes name of at most 63 characters (lowercase letters, digits, '-' and '.'), since the chart also puts it in the account's app.kubernetes.io/name label; unset is continuo-job."
             },
             "annotations": {
               "type": "object",

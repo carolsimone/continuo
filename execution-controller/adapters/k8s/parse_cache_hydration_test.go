@@ -93,9 +93,7 @@ func TestBuildPodSpec_HydratesProdParseCache(t *testing.T) {
 
 	assertDbtScratch(t, spec)
 
-	require.Len(t, init.VolumeMounts, 1)
-	assert.Equal(t, "parse-cache", init.VolumeMounts[0].Name)
-	assert.Equal(t, "/parse-cache", init.VolumeMounts[0].MountPath)
+	assert.Equal(t, []string{"parse-cache /parse-cache"}, mountsOf(init))
 
 	// The team container's command and env are those of a pod without the
 	// parse cache.
@@ -106,22 +104,17 @@ func TestBuildPodSpec_HydratesProdParseCache(t *testing.T) {
 }
 
 // assertDbtScratch fails unless spec's dbt container has its scratch folders,
-// and only those: the parse-cache emptyDir at the project's target directory,
-// where dbt writes its target and reads the parse cache, the dbt-logs emptyDir
-// at /dbt-logs, and a /tmp of its own.
+// and only those besides its /tmp: the parse-cache emptyDir at the project's
+// target directory, where dbt writes its target and reads the parse cache,
+// and the dbt-logs emptyDir at /dbt-logs.
 func assertDbtScratch(t *testing.T, spec corev1.PodSpec) {
 	t.Helper()
-	require.Len(t, spec.Volumes, 3)
-	for i, name := range []string{"parse-cache", "dbt-logs", "tmp-dbt-job"} {
-		assert.Equal(t, name, spec.Volumes[i].Name)
-		assert.NotNil(t, spec.Volumes[i].EmptyDir, name)
+	assert.Equal(t, []string{"parse-cache", "dbt-logs"}, volumeNames(spec))
+	for _, v := range spec.Volumes {
+		assert.NotNil(t, v.EmptyDir, v.Name)
 	}
 	require.Len(t, spec.Containers, 1)
-	assert.Equal(t, []corev1.VolumeMount{
-		{Name: "parse-cache", MountPath: "/project/target"},
-		{Name: "dbt-logs", MountPath: "/dbt-logs"},
-		{Name: "tmp-dbt-job", MountPath: "/tmp"},
-	}, spec.Containers[0].VolumeMounts)
+	assert.Equal(t, []string{"parse-cache /project/target", "dbt-logs /dbt-logs"}, mountsOf(spec.Containers[0]))
 }
 
 // TestBuildPodSpec_NoHydrationWithoutBucket pins that with S3_BUCKET unset

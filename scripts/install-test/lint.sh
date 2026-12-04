@@ -153,6 +153,15 @@ if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set executio
   echo "FAIL: an execution.jobServiceAccount.name that is not a Kubernetes name must fail the render"; exit 1
 fi
 grep -qF 'jobServiceAccount' "${tmp}/job-sa.err" || { echo "FAIL: unexpected error:"; cat "${tmp}/job-sa.err"; exit 1; }
+# The name is also the account's app.kubernetes.io/name label, whose value has
+# at most 63 characters, so a longer name must fail the render rather than the
+# apply.
+long_name="$(printf 'a%.0s' $(seq 1 64))"
+if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "execution.jobServiceAccount.name=${long_name}" \
+     > /dev/null 2> "${tmp}/job-sa-long.err"; then
+  echo "FAIL: an execution.jobServiceAccount.name longer than 63 characters must fail the render"; exit 1
+fi
+grep -qF 'jobServiceAccount' "${tmp}/job-sa-long.err" || { echo "FAIL: unexpected error:"; cat "${tmp}/job-sa-long.err"; exit 1; }
 # The chart creates the Job ServiceAccount itself, so its name may be neither
 # the namespace's default ServiceAccount nor an enabled component's, whose
 # RoleBinding Job pods would share.

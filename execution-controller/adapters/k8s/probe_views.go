@@ -142,6 +142,7 @@ func probeJob(req ports.ProbeRequest, namespace string) (*batchv1.Job, error) {
 	labels := map[string]string{"app": probeAppLabel}
 	spec := jobPodSpec()
 	spec.Containers = []corev1.Container{container}
+	withTmps(&spec)
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{Name: probeJobName(req.JobName), Namespace: namespace, Labels: labels},
 		Spec: batchv1.JobSpec{

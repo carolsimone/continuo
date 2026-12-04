@@ -310,11 +310,11 @@ func TestNoJobContainerNamesAnEnvironmentVariableTwice(t *testing.T) {
 	}
 }
 
-// Every team-image container with a read-only root filesystem gets a /tmp of
-// its own, an emptyDir no other container mounts, so a library that writes a
-// temporary file (an adapter, Python's tempfile) works, and no container hands
-// another one a file through it.
-func TestEveryReadOnlyTeamContainerHasATmpOfItsOwn(t *testing.T) {
+// Every container with a read-only root filesystem, of continuo's images or a
+// team's, gets a /tmp of its own, an emptyDir no other container mounts, so a
+// library that writes a temporary file (an adapter, Python's tempfile) works,
+// and no container hands another one a file through it.
+func TestEveryReadOnlyContainerHasATmpOfItsOwn(t *testing.T) {
 	checked := 0
 	for kind, spec := range jobPodSpecKinds(t) {
 		emptyDirs := map[string]bool{}
@@ -329,7 +329,7 @@ func TestEveryReadOnlyTeamContainerHasATmpOfItsOwn(t *testing.T) {
 		}
 		for _, c := range allContainers(spec) {
 			readOnly := c.SecurityContext.ReadOnlyRootFilesystem != nil && *c.SecurityContext.ReadOnlyRootFilesystem
-			if slices.Contains(continuoImages(), c.Image) || !readOnly {
+			if !readOnly {
 				continue
 			}
 			checked++

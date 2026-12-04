@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/compileleg"
@@ -55,21 +56,33 @@ func containerNames(cs []corev1.Container) []string {
 }
 
 func volumeNames(spec corev1.PodSpec) []string {
-	names := make([]string, len(spec.Volumes))
-	for i, v := range spec.Volumes {
-		names[i] = v.Name
+	names := []string{}
+	for _, v := range spec.Volumes {
+		if !isTmpVolume(v.Name) {
+			names = append(names, v.Name)
+		}
 	}
 	return names
 }
 
-// mountsOf lists c's mounts as "<volume> <path>", with " ro" for a read-only one.
+// isTmpVolume reports whether volume is the /tmp of one container (withTmps).
+// The layout tests leave these out of the volumes and mounts they list, since
+// TestEveryReadOnlyContainerHasATmpOfItsOwn holds every container to its own.
+func isTmpVolume(volume string) bool { return strings.HasPrefix(volume, "tmp-") }
+
+// mountsOf lists c's mounts as "<volume> <path>", with " ro" for a read-only
+// one, leaving out its /tmp.
 func mountsOf(c corev1.Container) []string {
-	out := make([]string, len(c.VolumeMounts))
-	for i, m := range c.VolumeMounts {
-		out[i] = m.Name + " " + m.MountPath
-		if m.ReadOnly {
-			out[i] += " ro"
+	out := []string{}
+	for _, m := range c.VolumeMounts {
+		if isTmpVolume(m.Name) {
+			continue
 		}
+		mount := m.Name + " " + m.MountPath
+		if m.ReadOnly {
+			mount += " ro"
+		}
+		out = append(out, mount)
 	}
 	return out
 }
@@ -110,8 +123,7 @@ func TestCreateCompileJob_TheCompileContainerRunsTheCompileCommandAsItIs(t *test
 
 	assert.Equal(t, []string{"extras-script", "compile", "compile-extras"}, containerNames(spec.InitContainers))
 	assert.Equal(t, []string{"upload"}, containerNames(spec.Containers))
-	assert.Equal(t, []string{"shared", "dbt-target", "tmp-compile", "tmp-compile-extras"}, volumeNames(spec),
-		"each team container gets a /tmp of its own")
+	assert.Equal(t, []string{"shared", "dbt-target"}, volumeNames(spec))
 
 	compile := containerNamed(t, spec, "compile")
 	assert.Equal(t, "carolsimone/core:abc123", compile.Image)
@@ -122,7 +134,7 @@ func TestCreateCompileJob_TheCompileContainerRunsTheCompileCommandAsItIs(t *test
 		{Name: "DBT_LOG_PATH", Value: "/dbt-target/compile-log"},
 	}, compile.Env, "dbt writes its target and its log only into the scratch folder")
 	assert.Equal(t, wantWarehouseEnvFrom(), compile.EnvFrom)
-	assert.Equal(t, []string{"dbt-target /dbt-target", "tmp-compile /tmp"}, mountsOf(compile),
+	assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(compile),
 		"without an overlay the compile container reads nothing another container wrote")
 }
 
@@ -145,7 +157,7 @@ func TestBuildCompilePodSpec_TheCompileExtrasRunWithoutTheWarehouseLogin(t *test
 		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}, extras.Command)
 	assert.Empty(t, extras.EnvFrom, "the compile extras read files only and get no warehouse login")
 	assert.Empty(t, extras.Env)
-	assert.Equal(t, []string{"shared /shared", "dbt-target /dbt-target ro", "tmp-compile-extras /tmp"}, mountsOf(extras))
+	assert.Equal(t, []string{"shared /shared", "dbt-target /dbt-target ro"}, mountsOf(extras))
 	assert.Equal(t, baseProfile(), extras.SecurityContext)
 }
 
@@ -241,8 +253,7 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 	assert.Equal(t, []string{"extras-script", "compile", "compile-extras",
 		"parse-prod", "parse-prod-rehearsal", "parse-prod-check",
 		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"}, containerNames(spec.InitContainers))
-	assert.Equal(t, []string{"shared", "dbt-target", "tmp-compile", "tmp-compile-extras", "tmp-parse-prod", "tmp-parse-prod-rehearsal",
-		"tmp-parse-candidate", "tmp-parse-candidate-rehearsal"}, volumeNames(spec))
+	assert.Equal(t, []string{"shared", "dbt-target"}, volumeNames(spec))
 
 	schema := []corev1.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_rel_1"}}
 	for _, ctx := range []struct {
@@ -257,7 +268,7 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-log"},
 		}), export.Env, ctx.name)
 		assert.Equal(t, wantWarehouseEnvFrom(), export.EnvFrom, ctx.name)
-		assert.Equal(t, []string{"dbt-target /dbt-target", "tmp-parse-" + ctx.name + " /tmp"}, mountsOf(export), ctx.name)
+		assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(export), ctx.name)
 
 		rehearsal := containerNamed(t, spec, "parse-"+ctx.name+"-rehearsal")
 		assert.Equal(t, "carolsimone/core:abc123", rehearsal.Image)
@@ -268,7 +279,7 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-rehearsal-log"},
 		}), rehearsal.Env, "%s: the whole debug log stays in one dbt.log, which dbt would otherwise roll over at 10 MB, in a folder no other container writes", ctx.name)
 		assert.Equal(t, wantWarehouseEnvFrom(), rehearsal.EnvFrom, ctx.name)
-		assert.Equal(t, []string{"dbt-target /dbt-target", "tmp-parse-" + ctx.name + "-rehearsal /tmp"}, mountsOf(rehearsal), ctx.name)
+		assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(rehearsal), ctx.name)
 
 		check := containerNamed(t, spec, "parse-"+ctx.name+"-check")
 		assert.Equal(t, "carolsimone/s3-sidecar:latest", check.Image)
@@ -306,10 +317,10 @@ func TestBuildCompilePodSpec_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *
 		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"}, containerNames(spec.InitContainers))
 	wantVolumes := []string{"shared", "dbt-target"}
 	for _, name := range team {
-		wantVolumes = append(wantVolumes, "tmp-"+name, "workdir-"+name)
+		wantVolumes = append(wantVolumes, "workdir-"+name)
 	}
 	wantVolumes = append(wantVolumes, "continuo-bin")
-	assert.Equal(t, wantVolumes, volumeNames(spec), "each team container stages the project in a workdir of its own, with a /tmp of its own")
+	assert.Equal(t, wantVolumes, volumeNames(spec), "each team container stages the project in a workdir of its own")
 
 	overlay := containerNamed(t, spec, "overlay")
 	assert.Equal(t, "carolsimone/s3-sidecar:latest", overlay.Image)
@@ -333,9 +344,9 @@ func TestBuildCompilePodSpec_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *
 
 	for _, name := range team {
 		c := containerNamed(t, spec, name)
-		want := []string{"dbt-target /dbt-target", "tmp-" + name + " /tmp", "shared /shared ro", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
+		want := []string{"dbt-target /dbt-target", "shared /shared ro", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
 		if name == "compile-extras" {
-			want = []string{"shared /shared", "dbt-target /dbt-target ro", "tmp-" + name + " /tmp", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
+			want = []string{"shared /shared", "dbt-target /dbt-target ro", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
 		}
 		assert.Equal(t, want, mountsOf(c), name)
 	}

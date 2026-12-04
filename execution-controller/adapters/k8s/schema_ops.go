@@ -62,6 +62,7 @@ func buildSchemaOpPodSpec(op, candidateSchema string) (corev1.PodSpec, error) {
 	}
 	spec := jobPodSpec()
 	spec.Containers = []corev1.Container{container}
+	withTmps(&spec)
 	return spec, nil
 }
 

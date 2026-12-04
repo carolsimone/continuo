@@ -100,8 +100,7 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	assert.Equal(t, "/shared/overlay", envOf(overlay, "OVERLAY_DEST"))
 	assert.Equal(t, "/shared/overlay-delete-paths", envOf(overlay, "OVERLAY_DELETE_LIST"),
 		"the delete list lies outside /shared/overlay, so staging never copies it into the project")
-	require.Len(t, overlay.VolumeMounts, 1)
-	assert.Equal(t, "shared", overlay.VolumeMounts[0].Name)
+	assert.Equal(t, []string{"shared /shared"}, mountsOf(overlay))
 	for _, e := range s3CredEnvVars() {
 		assert.Equal(t, e.Value, envOf(overlay, e.Name), "overlay container must forward s3CredEnvVars()")
 	}
@@ -155,17 +154,15 @@ func TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist(t *testing.T) {
 	require.Equal(t, []string{"continuo-dbt-setup", "overlay", "hydrate-parse-cache"}, names,
 		"the overlay must be laid down before the parse cache is hydrated")
 
-	volNames := make([]string, len(spec.Volumes))
-	for i, v := range spec.Volumes {
-		volNames[i] = v.Name
-	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "tmp-dbt-job", "continuo-bin"}, volNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, volumeNames(spec))
 
-	mountNames := make([]string, len(spec.Containers[0].VolumeMounts))
-	for i, m := range spec.Containers[0].VolumeMounts {
-		mountNames[i] = m.Name
+	mountNames := []string{}
+	for _, m := range spec.Containers[0].VolumeMounts {
+		if !isTmpVolume(m.Name) {
+			mountNames = append(mountNames, m.Name)
+		}
 	}
-	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "tmp-dbt-job", "continuo-bin"}, mountNames)
+	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, mountNames)
 	assert.Equal(t, overlayCommand("/work", []string{"dbt", "seed", "--select", "fx"}), spec.Containers[0].Command)
 	assert.Equal(t, "/work/project/target", envOf(spec.Containers[0], "DBT_TARGET_PATH"),
 		"dbt writes its target into continuo-dbt's copy of the project, which holds the hydrated parse cache")

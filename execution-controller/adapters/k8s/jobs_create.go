@@ -380,6 +380,7 @@ func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 func validationPodSpec(main corev1.Container) corev1.PodSpec {
 	spec := jobPodSpec()
 	spec.Containers = []corev1.Container{main}
+	withTmps(&spec)
 	return spec
 }
 
@@ -556,6 +557,7 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 		spec.InitContainers = append(spec.InitContainers, dependentsCheck)
 	}
 
+	withTmps(&spec)
 	return spec, nil
 }
 
@@ -676,6 +678,7 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 		spec.InitContainers = append(spec.InitContainers, dependentsCheck)
 	}
 
+	withTmps(&spec)
 	return spec, nil
 }
 
@@ -818,6 +821,7 @@ func buildPythonPodSpec(p JobParams) (corev1.PodSpec, error) {
 		EnvFrom:         envFrom,
 		SecurityContext: baseProfileWritableRoot(),
 	}}
+	withTmps(&spec)
 	return spec, nil
 }
 
@@ -826,7 +830,8 @@ func buildPythonPodSpec(p JobParams) (corev1.PodSpec, error) {
 // LAST one, so listing the warehouse Secret last keeps an API Secret from
 // overriding warehouse credentials; explicit Env (NODE_ID, ...) beats both.
 // The reference is not optional: a missing Secret leaves the pod in
-// CreateContainerConfigError, which checkUnrecoverableStartError fails.
+// CreateContainerConfigError, which the observer fails as missing_config
+// (JobObservation.StartError).
 func withAPISecret(p JobParams, warehouse []corev1.EnvFromSource) ([]corev1.EnvFromSource, error) {
 	if err := pkg_model.ValidateNodeSecretRef(p.NodeType, p.SecretRef); err != nil {
 		return nil, fmt.Errorf("%w: %s.%s: %v", events.ErrPermanent, p.SchemaName, p.TableName, err)
@@ -1034,8 +1039,8 @@ const (
 // container that runs continuo-dbt points DBT_TARGET_PATH at the target folder
 // of its copy of the project instead (withSeedMacros, the seed build of a
 // fix's release check), which the copy of the image's working directory holds,
-// the hydrated parse cache included. The container also gets a /tmp of its own
-// (withTmp), for a library that writes a temporary file.
+// the hydrated parse cache included. Like every read-only container, it also
+// gets a /tmp of its own (withTmps).
 func withDbtScratch(spec *corev1.PodSpec, partialParsePath string) {
 	c := &spec.Containers[0]
 	targetDir := path.Dir(partialParsePath)
@@ -1045,21 +1050,29 @@ func withDbtScratch(spec *corev1.PodSpec, partialParsePath string) {
 		corev1.VolumeMount{Name: dbtLogsVolume, MountPath: dbtLogsDir})
 	setEnv(c, "DBT_TARGET_PATH", targetDir)
 	setEnv(c, "DBT_LOG_PATH", dbtLogsDir)
-	withTmp(spec, c)
 }
 
-// tmpDir is where a team-image container with a read-only root filesystem
-// finds a writable folder for temporary files, as programs expect of /tmp.
+// tmpDir is where a container with a read-only root filesystem finds a
+// writable folder for temporary files, as programs expect of /tmp.
 const tmpDir = "/tmp"
 
-// withTmp gives c, a container of spec, a /tmp of its own: the tmp-<name>
-// emptyDir, which no other container mounts, so a library that writes a
-// temporary file works on a read-only root filesystem and no container hands
-// another one a file through it.
-func withTmp(spec *corev1.PodSpec, c *corev1.Container) {
-	name := "tmp-" + c.Name
-	spec.Volumes = append(spec.Volumes, emptyDirVolume(name))
-	c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: name, MountPath: tmpDir})
+// withTmps gives every container of spec, init or main, that has a read-only
+// root filesystem a /tmp of its own: the tmp-<container> emptyDir, which no
+// other container mounts, so a library that writes a temporary file works and
+// no container hands another one a file through it. Every Job pod builder
+// calls it last, once each container has its profile.
+func withTmps(spec *corev1.PodSpec) {
+	for _, list := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
+		for i := range list {
+			sc := list[i].SecurityContext
+			if sc == nil || sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem {
+				continue
+			}
+			name := "tmp-" + list[i].Name
+			spec.Volumes = append(spec.Volumes, emptyDirVolume(name))
+			list[i].VolumeMounts = append(list[i].VolumeMounts, corev1.VolumeMount{Name: name, MountPath: tmpDir})
+		}
+	}
 }
 
 // emptyDirVolume returns the emptyDir volume named name.
