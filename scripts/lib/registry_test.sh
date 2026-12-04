@@ -29,6 +29,8 @@ RECORD="${STUB_DIR}/image-digests"
 #   PLATFORM_PUSH_RC exit code of docker push --platform
 #   KIND_NODES     the nodes kind get nodes prints
 #   HOSTS_DIR_ON   1 when a node's containerd already reads /etc/containerd/certs.d
+#   TRANSFER_DIR_ON 1 when the transfer plugin's config_path names
+#                  /etc/containerd/certs.d in a node's effective config
 #   RESTART_TAKES  1 when restarting a node's containerd applies its config
 #   CONTAINERD_CONFIG the node's /etc/containerd/config.toml
 #   CRICTL_RC      exit code of crictl pull on a node
@@ -38,7 +40,7 @@ reset_stubs(){
   REG_STATE=running REG_ON_KIND=1 REG_READY_RC=0 REG_DIGESTS=1
   REG_SHAPE="registry:3.1.2 127.0.0.1:5001"
   PUSH_RC=0 PLATFORM_PUSH_RC=0 KIND_NODES="c-control-plane" CRICTL_RC=0
-  HOSTS_DIR_ON=1 RESTART_TAKES=1 CONTAINERD_CONFIG="version = 2"
+  HOSTS_DIR_ON=1 TRANSFER_DIR_ON=0 RESTART_TAKES=1 CONTAINERD_CONFIG="version = 2"
 }
 
 # The digest the registry reports for a manifest: 64 hex characters derived
@@ -71,10 +73,17 @@ docker(){
       case "$3 $4" in
         "crictl pull") return "$CRICTL_RC" ;;
         "containerd config")
+          echo "    [plugins.'io.containerd.cri.v1.images'.registry]"
           if [ "$HOSTS_DIR_ON" = 1 ] || [ -e "${STUB_DIR}/restarted-$2" ]; then
             echo "      config_path = '/etc/containerd/certs.d'"
           else
             echo "      config_path = ''"
+          fi
+          echo "  [plugins.'io.containerd.transfer.v1.local']"
+          if [ "$TRANSFER_DIR_ON" = 1 ]; then
+            echo "    config_path = '/etc/containerd/certs.d'"
+          else
+            echo "    config_path = ''"
           fi ;;
         "cat /etc/containerd/config.toml") printf '%s\n' "$CONTAINERD_CONFIG" ;;
         "systemctl restart") [ "$RESTART_TAKES" = 1 ] && touch "${STUB_DIR}/restarted-$2" ;;
@@ -192,6 +201,17 @@ assert "the refusal names the table" "[[ \"\$out\" == *'io.containerd.grpc.v1.cr
 assert "a refused config is not changed" "[ ! -e '${STUB_DIR}/append-c-control-plane' ]"
 assert "a refused config restarts nothing" "! called 'systemctl restart containerd'"
 
+reset_stubs; HOSTS_DIR_ON=0 CONTAINERD_CONFIG=$'version = 3\n[plugins."io.containerd.cri.v1.images".registry]\n  config_path = "/etc/other"'
+out="$(registry_attach_cluster c 2>&1)"; rc=$?
+assert "a version 3 config that declares the registry table with double quotes is refused" "[ $rc -ne 0 ]"
+assert "a double-quoted registry table is not declared again" "[ ! -e '${STUB_DIR}/append-c-control-plane' ]"
+
+reset_stubs; HOSTS_DIR_ON=0 TRANSFER_DIR_ON=1 CONTAINERD_CONFIG="version = 2"
+registry_attach_cluster c >/dev/null 2>&1; rc=$?
+assert "a node whose transfer plugin alone names the hosts folder is attached" "[ $rc -eq 0 ]"
+assert "the transfer plugin's config_path does not stand for the CRI plugin's" \
+  "[ -s '${STUB_DIR}/append-c-control-plane' ] && called 'docker exec c-control-plane systemctl restart containerd'"
+
 reset_stubs; HOSTS_DIR_ON=0 CONTAINERD_CONFIG="version = 1"
 out="$(registry_attach_cluster c 2>&1)"; rc=$?
 assert "a config of an unknown version is refused" "[ $rc -ne 0 ]"
@@ -201,6 +221,10 @@ reset_stubs; HOSTS_DIR_ON=0 RESTART_TAKES=0
 out="$(registry_attach_cluster c 2>&1)"; rc=$?
 assert "attach fails when containerd still ignores the hosts folder after the restart" "[ $rc -ne 0 ]"
 assert "that failure names the node" "[[ \"\$out\" == *'c-control-plane'* ]]"
+assert "the config file is copied before it is changed" \
+  "called 'docker exec c-control-plane cp /etc/containerd/config.toml /etc/containerd/config.toml.before-registry'"
+assert "the copied config file is put back when containerd does not read the folder" \
+  "called 'docker exec c-control-plane cp /etc/containerd/config.toml.before-registry /etc/containerd/config.toml'"
 
 # --- registry_push --------------------------------------------------------
 

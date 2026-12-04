@@ -434,8 +434,15 @@ jobs:
         run: bash scripts/ci-disk-usage.sh "end of job, before tear down"
 
       - name: Tear down
+        # The local registry kind pulls Job images from (scripts/lib/registry.sh)
+        # is no compose service and runs with --restart=always, so it is removed
+        # with its storage here; otherwise it keeps a copy of every Job image on
+        # the self-hosted box, which ci-free-disk.sh cannot prune, until the next
+        # setup.sh starts it empty.
         if: always()
-        run: docker compose down --remove-orphans --volumes
+        run: |
+          docker compose down --remove-orphans --volumes
+          docker rm -f -v continuo-registry >/dev/null 2>&1 || true
 
   trino-seed-load:
     # Loads seeds with continuo-dbt's seed load macro, through dbt-trino

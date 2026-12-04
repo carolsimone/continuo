@@ -108,12 +108,13 @@ REGISTRY_HOSTS_DIR="/etc/containerd/certs.d"
 # effective config does not name the folder gets the CRI plugin's registry
 # table, with config_path set to it, at the end of its config file, in the
 # key its config version uses, and containerd restarts to read it (running
-# containers keep running). A config that already declares that table is
-# refused rather than changed: a second table would stop containerd.
+# containers keep running). A config that already declares that table, in
+# either quote style, is refused rather than changed: a second table would stop
+# containerd. The config file is copied first, and put back (with containerd
+# restarted again) when containerd does not come back reading the folder.
 registry_enable_hosts_dir(){
-  local node=$1 config version table _
-  if docker exec "$node" containerd config dump 2>/dev/null |
-      grep -qE "^[[:space:]]*config_path = ['\"]${REGISTRY_HOSTS_DIR}['\"]"; then
+  local node=$1 config version table backup=/etc/containerd/config.toml.before-registry _
+  if registry_cri_reads_hosts_dir "$node"; then
     return 0
   fi
   config="$(docker exec "$node" cat /etc/containerd/config.toml)" || {
@@ -124,24 +125,62 @@ registry_enable_hosts_dir(){
     3) table="plugins.'io.containerd.cri.v1.images'.registry" ;;
     *) log_error "registry_enable_hosts_dir: ${node}'s containerd config has version '${version}', not 2 or 3"; return 1 ;;
   esac
-  if printf '%s\n' "$config" | grep -qF "[${table}]"; then
+  # TOML names one key whether it is written with ' or ", so both are compared
+  # as ".
+  if printf '%s\n' "$config" | tr -d '[:blank:]' | tr "'" '"' | grep -qF "[${table//\'/\"}]"; then
     log_error "registry_enable_hosts_dir: ${node}'s containerd config already declares [${table}]: set its config_path to \"${REGISTRY_HOSTS_DIR}\""
     return 1
   fi
+  docker exec "$node" cp /etc/containerd/config.toml "$backup" || {
+    log_error "registry_enable_hosts_dir: could not copy /etc/containerd/config.toml to ${backup} on ${node}"; return 1; }
   printf '\n[%s]\n  config_path = "%s"\n' "$table" "$REGISTRY_HOSTS_DIR" |
     docker exec -i "$node" sh -c 'cat >> /etc/containerd/config.toml' &&
     docker exec "$node" systemctl restart containerd || {
-    log_error "registry_enable_hosts_dir: could not set config_path on ${node} and restart its containerd"; return 1; }
+    log_error "registry_enable_hosts_dir: could not set config_path on ${node} and restart its containerd"
+    registry_restore_containerd_config "$node" "$backup"
+    return 1; }
   for _ in $(seq 1 30); do
     docker exec "$node" crictl info >/dev/null 2>&1 && break
     sleep 1
   done
-  if ! docker exec "$node" containerd config dump 2>/dev/null |
-      grep -qE "^[[:space:]]*config_path = ['\"]${REGISTRY_HOSTS_DIR}['\"]"; then
+  if ! registry_cri_reads_hosts_dir "$node"; then
     log_error "registry_enable_hosts_dir: ${node}'s containerd still reads no hosts folder after its restart"
+    registry_restore_containerd_config "$node" "$backup"
     return 1
   fi
   log_info "${node}'s containerd reads ${REGISTRY_HOSTS_DIR}"
+}
+
+# registry_cri_reads_hosts_dir succeeds when the CRI plugin's registry table
+# of a kind node's effective containerd config sets config_path to
+# REGISTRY_HOSTS_DIR. Only that table counts: another plugin's config_path
+# (the transfer plugin has one) does not make the CRI plugin read the folder.
+registry_cri_reads_hosts_dir(){
+  docker exec "$1" containerd config dump 2>/dev/null | awk -v dir="$REGISTRY_HOSTS_DIR" '
+    /^[[:space:]]*\[/ {
+      header = $0; gsub(/[[:space:]]/, "", header); gsub(/\047/, "\"", header)
+      cri = (header == "[plugins.\"io.containerd.cri.v1.images\".registry]" ||
+             header == "[plugins.\"io.containerd.grpc.v1.cri\".registry]")
+      next
+    }
+    cri && $1 == "config_path" {
+      value = $0; sub(/^[^=]*=[[:space:]]*/, "", value); gsub(/[\047"[:space:]]/, "", value)
+      if (value == dir) found = 1
+    }
+    END { exit !found }'
+}
+
+# registry_restore_containerd_config puts back the containerd config file
+# registry_enable_hosts_dir copied, and restarts containerd to read it, so a
+# failed change does not leave the node with a config containerd refuses.
+registry_restore_containerd_config(){
+  local node=$1 backup=$2
+  if docker exec "$node" cp "$backup" /etc/containerd/config.toml &&
+    docker exec "$node" systemctl restart containerd; then
+    log_warn "registry_enable_hosts_dir: put back ${node}'s /etc/containerd/config.toml and restarted its containerd"
+  else
+    log_error "registry_enable_hosts_dir: could not put back ${node}'s /etc/containerd/config.toml from ${backup}"
+  fi
 }
 
 # registry_attach_cluster makes every node of the kind cluster pull images
