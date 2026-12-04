@@ -2,7 +2,7 @@ import { Fragment, useRef, useState, type MutableRefObject } from 'react';
 import type { Task, TaskAttempt, GraphEdge, DependentsCheck } from './types';
 import type { ProjectGroup } from './NodesPanel';
 import { intraProjectOrder } from './run-graph-helpers';
-import { NO_PROJECT_COLOR } from './project-helpers';
+import { UNKNOWN_PROJECT_ACCENT } from './project-helpers';
 import {
   attemptClassReason,
   attemptPillClass,
@@ -127,7 +127,7 @@ export default function NodeTableBody({
                     <span className="nodes-group-chevron">{isExpanded ? '▾' : '▸'}</span>
                     <span
                       className="nodes-group-dot"
-                      style={{ background: projectColors?.get(group.project) ?? NO_PROJECT_COLOR }}
+                      style={{ background: projectColors?.get(group.project) ?? UNKNOWN_PROJECT_ACCENT }}
                     />
                     <span className="nodes-group-name">{group.project}</span>
                     <span className="nodes-group-count">{group.tasks.length}</span>

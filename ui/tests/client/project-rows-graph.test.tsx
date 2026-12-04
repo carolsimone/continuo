@@ -329,6 +329,23 @@ describe('ProjectRowsGraph, selection', () => {
     await waitFor(() => expect(scrolledTo(container)).toEqual(centreOf(chip(container, 'core.a.second')!)));
   });
 
+  it('centres the match in the part of the area right of the label column', async () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    const area = container.querySelector('.rows-scroll') as HTMLElement;
+    Object.defineProperty(area, 'clientWidth', { configurable: true, value: 600 });
+    Object.defineProperty(area, 'clientHeight', { configurable: true, value: 400 });
+    fireEvent.change(searchBox(container), { target: { value: 'dbt_daily' } });
+
+    const c = chip(container, 'core.analytics.dbt_daily_kpis')!;
+    const labelWidth = parseFloat((container.querySelector('.rows-labels') as HTMLElement).style.width);
+    const centreX = parseFloat(c.style.left) + parseFloat(c.style.width) / 2;
+    const centreY = parseFloat(c.style.top) + parseFloat(c.style.height) / 2;
+    await waitFor(() => expect(scrolledTo(container)).toEqual({
+      left: centreX - (600 + labelWidth) / 2,
+      top: Math.max(0, centreY - 200),
+    }));
+  });
+
   it('scrolls the graph back to its start on Reset layout', () => {
     const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
     fireEvent.click(closedBox(container, 'core@0')!);

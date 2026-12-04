@@ -4,7 +4,7 @@ import NodeTypeIcon, { isExternalNodeType } from './NodeTypeIcon';
 import { tableNameOf } from './detail-page-helpers';
 import { buildBoxes, compareIds, type Box } from './graph-boxes';
 import { nodeLookOf } from './node-look';
-import { NO_PROJECT_COLOR, projectOfNode } from './project-helpers';
+import { UNKNOWN_PROJECT_ACCENT, projectOfNode } from './project-helpers';
 import { layoutProjectRows, type Rect, type RowsBox, type RowsChip } from './project-rows-layout';
 import type { GraphEdge, GraphNode } from './types';
 
@@ -108,9 +108,9 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
 
   // Scrolls the graph's own area, never the page, so the chip of a search
   // match is centred in the part of the area right of the label column, which
-  // stays on top at the left. It runs on the search that sets the target and on every
-  // layout, so a match whose chip is already on screen scrolls at once and one
-  // inside a box that opens scrolls once the box is laid out.
+  // stays on top at the left. It runs on the search that sets the target and
+  // on every layout, so a match whose chip is already on screen scrolls at
+  // once and one inside a box that opens scrolls once the box is laid out.
   useEffect(() => {
     const area = scrollRef.current;
     const chip = scrollTarget ? layout.chips.find((c) => c.nodeId === scrollTarget) : undefined;
@@ -229,8 +229,8 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
         </div>
       )}
 
-      {/* The scroll padding keeps a box that keyboard focus scrolls to clear of
-          the label column. */}
+      {/* The scroll padding keeps a box or chip that keyboard focus scrolls to
+          clear of the label column. */}
       <div className="rows-scroll" ref={scrollRef} style={{ scrollPaddingLeft: layout.labelWidth }}>
         <div className="rows-stage" style={{ width: layout.width, height: layout.height }}>
           {layout.bands.map((b) => <div key={b.column} className="rows-band" style={rectStyle(b)} />)}
@@ -244,7 +244,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
                 style={{ top: row.top, height: row.height }}
               >
                 {row.group !== null && (
-                  <span className="rows-label__dot" style={{ background: projectColors.get(row.group) ?? NO_PROJECT_COLOR }} />
+                  <span className="rows-label__dot" style={{ background: projectColors.get(row.group) ?? UNKNOWN_PROJECT_ACCENT }} />
                 )}
                 <span className="rows-label__name">{row.label}</span>
               </div>
@@ -284,7 +284,7 @@ export default function ProjectRowsGraph({ graphNodes, graphEdges, selectedNodeI
           </svg>
           {layout.boxes.map((rect) => {
             const box = boxById.get(rect.boxId)!;
-            const accent = projectColors.get(box.group) ?? NO_PROJECT_COLOR;
+            const accent = projectColors.get(box.group) ?? UNKNOWN_PROJECT_ACCENT;
             return rect.open
               ? <OpenBox key={rect.boxId} rect={rect} box={box} accent={accent} closable={!onlyBox} onClose={closeBox} />
               : (

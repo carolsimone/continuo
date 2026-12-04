@@ -1426,13 +1426,13 @@ pattern for any page that draws groups of nodes in the order the work runs.
 ```jsx
 <div className="rows-scroll" style={{ scrollPaddingLeft: labelWidth }}>
   <div className="rows-stage" style={{ width, height }}>
+    <div className="rows-band" style={{ left, top, width, height }} />
     <div className="rows-labels" style={{ width: labelWidth, height }}>
       <div className="rows-label" data-group="core" style={{ top, height }}>
         <span className="rows-label__dot" style={{ background: accent }} />
         <span className="rows-label__name">core</span>
       </div>
     </div>
-    <div className="rows-band" style={{ left, top, width, height }} />
     <svg className="rows-arrows">
       <path className="rows-arrow rows-arrow--base" d="M…" markerEnd="url(#rows-arrowhead-base)" />
     </svg>
@@ -1484,10 +1484,9 @@ Rules:
   title; a node type adds one entry there. The colours are resolved per
   node, so the view sets them inline like an accent, as the custom
   properties `--chip-fill`, `--chip-border` and `--chip-text` that
-  `.rows-chip` paints with. A focus role is a class
-  (`.rows-chip--selected`, `--upstream`, `--downstream`, `--dim`) that
-  overrides them. A chip carries no project accent: its row and box say the
-  project.
+  `.rows-chip` paints with. A focus role is a class (`.rows-chip--selected`,
+  `--upstream`, `--downstream`, `--dim`) that overrides them. A chip carries
+  no project accent: its row and box say the project.
 - **Arrows.** Curves in one SVG layer under the boxes and chips, from the
   right side of their start to the left side of their end. An arrow ends at
   a chip, or at a closed box as a whole, and two arrows with the same ends

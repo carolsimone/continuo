@@ -80,11 +80,11 @@ export function nodeLookOf(node: GraphNode): NodeLook {
   const known = Object.prototype.hasOwnProperty.call(NODE_TYPE_LOOKS, node.node_type);
   const kind = known ? NODE_TYPE_LOOKS[node.node_type as NodeType] : BUILT;
   const dormant = kind.takesDormantLook && node.dormant;
-  const own = dormant
-    ? { ...DORMANT, tag: 'dormant' as const, title: dormantTitle(node.last_run_at) }
+  const shown: Pick<NodeLook, 'fill' | 'border' | 'text' | 'tag' | 'title'> = dormant
+    ? { fill: DORMANT.fill, border: DORMANT.border, text: DORMANT.text, tag: 'dormant', title: dormantTitle(node.last_run_at) }
     : { fill: kind.fill, border: kind.border, text: null, tag: kind.tag, title: kind.title(node) };
   return {
-    ...own,
+    ...shown,
     iconType: known && kind.icon ? node.node_type : null,
     label: kind.label(node),
     runByHand: dormant,

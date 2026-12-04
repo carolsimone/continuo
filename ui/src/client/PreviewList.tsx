@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { NO_PROJECT_COLOR } from './project-helpers';
+import { UNKNOWN_PROJECT_ACCENT } from './project-helpers';
 
 // PreviewItem is one row of a read-only preview list: an identifier shown in
 // the monospace identifier style (title, when set, is the full id shown on
@@ -71,7 +71,7 @@ interface Props {
 // start collapsed.
 export default function PreviewList({ items, colors, groupAbove = PREVIEW_GROUP_ABOVE }: Props) {
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const accent = (project: string) => colors.get(project) ?? NO_PROJECT_COLOR;
+  const accent = (project: string) => colors.get(project) ?? UNKNOWN_PROJECT_ACCENT;
 
   if (items.length <= groupAbove) {
     return (

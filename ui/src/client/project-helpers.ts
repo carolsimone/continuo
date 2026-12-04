@@ -17,9 +17,9 @@ const PROJECT_PALETTE = [
   '#f97316', // orange
 ];
 
-// The accent of a project a palette does not hold: a neutral slate, never a
-// status hue.
-export const NO_PROJECT_COLOR = '#94a3b8';
+// The accent of a project a page's palette does not hold: a neutral slate,
+// never a status hue.
+export const UNKNOWN_PROJECT_ACCENT = '#94a3b8';
 
 export function listProjects(graphNodes: GraphNode[], tasks: Task[]): string[] {
   const projects = new Set<string>();
