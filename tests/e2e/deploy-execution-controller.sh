@@ -2,6 +2,7 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/registry.sh"
 
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,7 +24,23 @@ log_info "Docker bridge IP: ${DOCKER_BRIDGE_IP}"
 # Export for envsubst
 export DOCKER_BRIDGE_IP
 
-# Images are pre-built and loaded into kind by scripts/setup.sh
+# scripts/setup.sh or provision-k8s-test-env.sh built every image, loaded
+# execution-controller's into kind and pushed every Job image to the local
+# registry (scripts/lib/registry.sh). Without the record they write there is
+# nothing for the Jobs to pull, so the deploy stops. The registry is started
+# again if it stopped, and the kind nodes are pointed at it again, which a
+# recreated cluster needs. Every kind node then pulls each recorded image: a
+# registry that registry_start had to run again holds none of them, so the
+# deploy stops here instead of every Job failing on its pull, and a recreated
+# node gets the images before a Job's start timeout runs.
+registry_check_record "${SCRIPT_DIR}/.image-digests" || exit 1
+registry_start || exit 1
+registry_attach_cluster continuo || exit 1
+registry_pull_on_cluster continuo "${SCRIPT_DIR}/.image-digests" || {
+  log_error "the local registry does not hold every image ${SCRIPT_DIR}/.image-digests names: run tests/e2e/provision-k8s-test-env.sh, which pushes them again"
+  exit 1
+}
+
 log_info "Applying k8s manifests..."
 
 cd "${K8S_DIR}"

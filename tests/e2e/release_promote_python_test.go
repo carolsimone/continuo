@@ -38,11 +38,6 @@ const (
 	// the namespace the e2e Jobs run in, so its presence is under test control.
 	pyAPISecret = "continuo-api-probe"
 
-	// pyFixtureImage is the domain image scripts/setup.sh builds and side-loads
-	// into kind. The release posts it as image_tag and execution-controller runs it
-	// verbatim, so this string must match setup.sh's PY_FIXTURE_IMAGE.
-	pyFixtureImage = "continuo-e2e-py-probe:latest"
-
 	// pyCsvSourceKey is the S3 key the py_csv node's contract points at
 	// (s3://<e2eS3Bucket>/pyCsvSourceKey). Seeded from pyCsvFixtureData before
 	// the release posts, so both the validation runner's header-only fetch and
@@ -195,7 +190,7 @@ func encodeODCSBundle(t *testing.T, project string, imagePackages map[string]str
 // --image <image>` records in a bundle.
 func imagePackages(t *testing.T, ctx context.Context, image string) map[string]string {
 	t.Helper()
-	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--entrypoint", "continuo-runtime", image, "packages") //nolint:gosec // fixed arguments; the image is a test constant
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--entrypoint", "continuo-runtime", image, "packages") //nolint:gosec // fixed arguments; the image is one setup recorded in .image-digests
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	require.NoError(t, cmd.Run(), "continuo-runtime packages in %s (rebuild it with scripts/setup.sh): %s", image, stderr.String())
@@ -215,7 +210,7 @@ func pyFixtureBundle(t *testing.T, ctx context.Context, replace map[string]strin
 		require.Contains(t, contracts, p, "the fixture has no contract %s to replace", p)
 		contracts[p] = text
 	}
-	return buildODCSBundle(t, pyFixtureRepo, pyFixtureRoot, pyE2EProject, imagePackages(t, ctx, pyFixtureImage), contracts)
+	return buildODCSBundle(t, pyFixtureRepo, pyFixtureRoot, pyE2EProject, imagePackages(t, ctx, pyFixtureImage(t)), contracts)
 }
 
 // TestE2E_ReleasePromote_PythonContractSkipsCompileAndPromotes proves the
@@ -304,7 +299,7 @@ func promotePythonFixtureRelease(t *testing.T, ctx context.Context, clients *tes
 // promotePythonContractRelease drives pyE2EProject through a full release of
 // the given odcs-bundle.json: it seeds the baseline pointers, uploads the
 // bundle to S3 before the POST (the ordering a domain repository's CI must
-// honour), posts a Python release naming the side-loaded fixture image, checks the
+// honour), posts a Python release naming the fixture image from the local registry, checks the
 // validation request names exactly validationNodes, waits for promotion, and
 // waits for swapNode to appear in the swapped topology, each wait within its
 // ceiling in budget. It returns the release id and a cleanup the caller MUST
@@ -345,7 +340,7 @@ func promotePythonContractRelease(t *testing.T, ctx context.Context, clients *te
 	}
 
 	putODCSBundle(t, ctx, clients, pyE2EProject, releaseID, bundle)
-	postPythonRelease(t, clients, pyE2EProject, releaseID, pyFixtureImage, false)
+	postPythonRelease(t, clients, pyE2EProject, releaseID, pyFixtureImage(t), false)
 
 	assertValidationRequestedNodesWithin(t, ctx, validationTap, releaseID, validationNodes, budget.validationRequested)
 

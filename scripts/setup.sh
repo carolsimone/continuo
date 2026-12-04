@@ -3,21 +3,10 @@ set -eo pipefail
 
 CLUSTER_NAME="continuo"
 
-# Tag the python e2e fixture domain image is built and side-loaded under. The
-# e2e posts this exact string as a release's image_tag; execution-controller runs a
-# python-node node's image verbatim, so the two must agree.
-PY_FIXTURE_IMAGE="continuo-e2e-py-probe:latest"
-# The same fixture's mismatch target: it adds a node whose baked contract
-# differs from the one its release carries, so the runtime harness refuses to
-# start it. The image-contract e2e test posts this exact string as its image_tag.
-PY_MISMATCH_IMAGE="continuo-e2e-py-probe:mismatch"
-# An image whose user is a name, not a number: the named-user e2e test posts
-# this exact string as a python node's image_tag and expects every attempt of it
-# to fail image_user.
-NAMED_USER_IMAGE="continuo-e2e-named-user:latest"
 KIND_VERSION="v0.30.0"
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/registry.sh"
 
 # Ensure 'docker compose' plugin is available (macOS/Colima ships only the
 # standalone docker-compose binary; CI runners ship only the plugin).
@@ -99,14 +88,11 @@ DOCKER_BUILDKIT=1 docker build -t continuo-worker:latest -f worker/Dockerfile.pr
     --build-arg BASE_IMAGE=continuo-base:latest .
 # The python e2e fixture: a domain image built the way a real domain repository
 # builds one — the published runtime base plus that project's contracts and
-# scripts. The e2e posts this exact tag as the release's image_tag, and the
-# execution-controller runs it verbatim. The Dockerfile has two targets, and a
-# build with no --target builds the last one, so each build names its own.
+# scripts. The Dockerfile has two targets, and a build with no --target builds
+# the last one, so each build names its own.
 echo "Building python e2e fixture images..."
 DOCKER_BUILDKIT=1 docker build --target probe -t "${PY_FIXTURE_IMAGE}" tests/e2e/fixtures/py-probe/
 DOCKER_BUILDKIT=1 docker build --target mismatch -t "${PY_MISMATCH_IMAGE}" tests/e2e/fixtures/py-probe/
-echo "Pulling continuo-python-runtime (postgres) image..."
-docker pull ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0
 echo "Building service images (batched)..."
 # Build in small batches instead of all ~13 services at once. On a 2-CPU/7.75GB
 # CI runner, building everything in parallel thrashes memory and disk I/O so badly
@@ -135,7 +121,7 @@ done
 _build_batch
 echo "===== DIAG: all compose build batches complete ====="
 
-# Build dbt project images and load into KIND
+# Build dbt project images, which push_job_images pushes to the local registry
 
 IMAGE_TAG="$(git rev-parse --short HEAD)-$(date +%s)"
 echo "===== DIAG: IMAGE_TAG=${IMAGE_TAG} ====="
@@ -185,30 +171,26 @@ fi
 # real cause.
 echo "Exporting kubeconfig for kind cluster '${CLUSTER_NAME}'..."
 kind export kubeconfig --name ${CLUSTER_NAME}
-echo "Loading images into kind (sequential)..."
-# Load one image at a time. `kind load` imports a tarball into the node's
-# containerd, which is disk-write-bound; on a 2-CPU/7.75GB CI runner, loading
-# all images at once thrashes disk I/O and can stall the import. Sequential
-# loading keeps disk pressure bounded — the same reason the image build above
-# is batched.
+# execution-controller and the worker run in kind as Deployments, not as Jobs,
+# so their images are loaded into the node directly.
+echo "Loading execution-controller and the worker into kind..."
+kind load docker-image continuo-execution-controller:latest --name "${CLUSTER_NAME}"
+kind load docker-image continuo-worker:latest --name "${CLUSTER_NAME}"
+# Every image a Job runs comes from the local registry, so it has a registry
+# digest (scripts/lib/registry.sh). This full setup starts the registry empty,
+# so its storage holds only this run's images. tests/e2e/.image-digests records
+# each image by tag and by digest, and every kind node pulls each recorded image
+# now, so a Job's first pod does not spend its start timeout on the pull.
+echo "Pushing the Job images to the local registry..."
+registry_start fresh
+registry_attach_cluster "${CLUSTER_NAME}"
+JOB_IMAGES=()
 for project in "${DBT_PROJECTS[@]}"; do
-    kind load docker-image "${project}:${IMAGE_TAG}" --name "${CLUSTER_NAME}"
+    JOB_IMAGES+=("${project}:${IMAGE_TAG}")
 done
-kind load docker-image continuo-execution-controller:latest --name ${CLUSTER_NAME}
-kind load docker-image continuo-worker:latest --name ${CLUSTER_NAME}
-kind load docker-image dbt-base:latest --name ${CLUSTER_NAME}
-kind load docker-image s3-sidecar:latest --name ${CLUSTER_NAME}
-kind load docker-image continuo-dbt:latest --name ${CLUSTER_NAME}
-# Built locally from a pulled base, so a plain `kind load docker-image` works —
-# kind_load_pulled_image is only needed for images pulled directly.
-kind load docker-image "${PY_FIXTURE_IMAGE}" --name ${CLUSTER_NAME}
-kind load docker-image "${PY_MISMATCH_IMAGE}" --name ${CLUSTER_NAME}
-kind load docker-image "${NAMED_USER_IMAGE}" --name ${CLUSTER_NAME}
-# The validation image is pulled, not built locally, so a plain `kind load
-# docker-image` fails on a containerd-backed image store — see
-# scripts/lib/common.sh:kind_load_pulled_image.
-kind_load_pulled_image ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0 "${CLUSTER_NAME}"
-echo "✓ All images loaded into kind"
+push_job_images tests/e2e/.image-digests "${JOB_IMAGES[@]}"
+registry_pull_on_cluster "${CLUSTER_NAME}" tests/e2e/.image-digests
+echo "✓ Job images in the local registry, digests in tests/e2e/.image-digests"
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Compile dbt manifests and upload to MinIO S3 using the dbt-compile-and-load

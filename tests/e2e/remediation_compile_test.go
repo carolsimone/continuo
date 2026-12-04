@@ -58,12 +58,12 @@ import (
 // three real e2e projects (setup.sh compiles their manifests), so the failing
 // model cannot live in service-1/2/3. The scenario needs a DEDICATED fixture
 // project whose image is built with the malformed-Jinja model source documented
-// above and loaded into kind,
+// above and pushed to the local registry kind pulls from (scripts/lib/registry.sh),
 // whose image tag is reachable, and whose name is mapped in
 // tests/e2e/config/project_repos.yaml (so the agent resolves the repo
 // prefix). Until a cold-stack harness provisions that fixture and exports
 // COMPILE_FIXTURE_PROJECT / COMPILE_FIXTURE_IMAGE_TAG, this test skips so it
-// never destabilises the green suite. See task-7.1-report.md.
+// never destabilises the green suite.
 func TestE2E_Remediation_CompileFailureProposesFix(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -72,8 +72,8 @@ func TestE2E_Remediation_CompileFailureProposesFix(t *testing.T) {
 	fixtureProject := os.Getenv("COMPILE_FIXTURE_PROJECT")
 	if fixtureProject == "" {
 		t.Skip("COMPILE_FIXTURE_PROJECT not set — compile-failure fixture not provisioned " +
-			"in this harness; see .superpowers/sdd/task-7.1-report.md for the cold-stack " +
-			"enablement recipe (fixture dbt image + kind load + project_repos.yaml mapping); " +
+			"in this harness; enabling it needs a fixture dbt image pushed to the local registry " +
+			"and its project mapped in tests/e2e/config/project_repos.yaml; " +
 			"the fixture project must also be bound in tests/e2e/ci-auth.json under repository id " +
 			e2eDbtRepositoryID + " so postRelease can submit it through the public API")
 	}

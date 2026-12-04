@@ -2,6 +2,7 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/registry.sh"
 
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,39 +48,38 @@ DOCKER_BUILDKIT=1 docker build -t s3-sidecar:latest s3-sidecar/ || { log_error "
 log_info "Building continuo-dbt image..."
 DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt \
   --build-arg BASE_IMAGE=continuo-base:latest . || { log_error "failed to build continuo-dbt"; exit 1; }
-# The image whose user is a name, which the named-user e2e test runs as a python
-# node's image (built on continuo-dbt, so it builds after it).
+# The python e2e fixture images: the published runtime base plus the fixture's
+# contracts and scripts, one build per Dockerfile target.
+log_info "Building python e2e fixture images..."
+DOCKER_BUILDKIT=1 docker build --target probe -t "${PY_FIXTURE_IMAGE}" tests/e2e/fixtures/py-probe/ \
+  || { log_error "failed to build ${PY_FIXTURE_IMAGE}"; exit 1; }
+DOCKER_BUILDKIT=1 docker build --target mismatch -t "${PY_MISMATCH_IMAGE}" tests/e2e/fixtures/py-probe/ \
+  || { log_error "failed to build ${PY_MISMATCH_IMAGE}"; exit 1; }
+# The image whose user is a name, which the named-user e2e test runs as a
+# python node's image (built on continuo-dbt, so it builds after it).
 log_info "Building the named-user e2e fixture image..."
-DOCKER_BUILDKIT=1 docker build -t continuo-e2e-named-user:latest tests/e2e/fixtures/named-user/ \
-  || { log_error "failed to build continuo-e2e-named-user"; exit 1; }
-log_info "Pulling continuo-python-runtime (postgres) image..."
-docker pull ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0 \
-  || { log_error "failed to pull continuo-python-runtime-postgres"; exit 1; }
+DOCKER_BUILDKIT=1 docker build -t "${NAMED_USER_IMAGE}" tests/e2e/fixtures/named-user/ \
+  || { log_error "failed to build ${NAMED_USER_IMAGE}"; exit 1; }
 
-log_info "Loading controller image into kind..."
+# execution-controller and the worker run in kind as Deployments, not as Jobs,
+# so their images are loaded into the node directly.
+log_info "Loading the controller and worker images into kind..."
 kind load docker-image continuo-execution-controller:latest --name continuo || {
   log_error "Failed to load execution-controller image into kind"
   exit 1
 }
 kind load docker-image continuo-worker:latest --name continuo || { log_error "failed to load worker into kind"; exit 1; }
-kind load docker-image dbt-base:latest --name continuo || { log_error "failed to load dbt-base into kind"; exit 1; }
-kind load docker-image s3-sidecar:latest --name continuo || { log_error "failed to load s3-sidecar into kind"; exit 1; }
-kind load docker-image continuo-dbt:latest --name continuo || { log_error "failed to load continuo-dbt into kind"; exit 1; }
-kind load docker-image continuo-e2e-named-user:latest --name continuo \
-  || { log_error "failed to load continuo-e2e-named-user into kind"; exit 1; }
-# The validation image is pulled, not built locally, so a plain `kind load
-# docker-image` fails on a containerd-backed image store — see
-# scripts/lib/common.sh:kind_load_pulled_image.
-kind_load_pulled_image ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0 continuo || exit 1
 
-# Build each dbt project image, tag it by its own content digest (never :latest),
-# and load that tag into kind. The controller composes the dbt job image as
-# service-<n>:<image_tag>, so the kind image must be loaded under exactly the tag
-# the e2e seeds into the production pointers. The per-project tags are written to the
+# Build each dbt project image and tag it by its own content digest (never
+# :latest). The controller composes the dbt job image as
+# <DOCKERHUB_USERNAME>/service-<n>:<image_tag>, with DOCKERHUB_USERNAME the
+# local registry, so the registry must hold exactly the tag the e2e seeds into
+# the production pointers. The per-project tags are written to the
 # bind-mounted tests/e2e/.image-tags file (immutable setup metadata); the e2e
 # rebuilds the production pointers from it before each consumer.
-log_info "Building + loading dbt project images (content-hash tags)..."
+log_info "Building dbt project images (content-hash tags)..."
 DBT_PER_PROJECT=""
+JOB_IMAGES=()
 for project in service-1 service-2 service-3; do
   DOCKER_BUILDKIT=1 docker build -f "dbt/projects/${project}/Dockerfile.local" -t "${project}:build-tmp" "dbt/projects/${project}/" \
     || { log_error "failed to build ${project}"; exit 1; }
@@ -87,14 +87,24 @@ for project in service-1 service-2 service-3; do
   tag="${img_id#sha256:}"; tag="${tag:0:12}"
   docker tag "${project}:build-tmp" "${project}:${tag}"
   log_info "  ${project} -> ${project}:${tag}"
-  kind load docker-image "${project}:${tag}" --name continuo \
-    || { log_error "Failed to load ${project} into kind"; exit 1; }
+  JOB_IMAGES+=("${project}:${tag}")
   DBT_PER_PROJECT="${DBT_PER_PROJECT:+${DBT_PER_PROJECT},}${project}=${tag}"
 done
 printf '%s' "$DBT_PER_PROJECT" > "${REPO_ROOT}/tests/e2e/.image-tags"
 log_info "Wrote per-project image tags to tests/e2e/.image-tags: ${DBT_PER_PROJECT}"
 
-log_info "Images built and loaded successfully"
+# Every image a Job runs comes from the local registry, so it has a registry
+# digest (scripts/lib/registry.sh). The registry keeps the images an earlier
+# run pushed; tests/e2e/.image-digests records each image of this run by tag
+# and by digest, and every kind node pulls each recorded image now, so a Job's
+# first pod does not spend its start timeout on the pull.
+log_info "Pushing the Job images to the local registry..."
+registry_start || exit 1
+registry_attach_cluster continuo || exit 1
+push_job_images "${REPO_ROOT}/tests/e2e/.image-digests" "${JOB_IMAGES[@]}" || exit 1
+registry_pull_on_cluster continuo "${REPO_ROOT}/tests/e2e/.image-digests" || exit 1
+
+log_info "Images built, loaded and pushed successfully"
 
 # Regenerate kubeconfig with the current kind API server address so that
 # component containers can reach the cluster (bind-mounted from host).

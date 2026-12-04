@@ -1157,9 +1157,9 @@ func sharedVolumeMount() corev1.VolumeMount {
 // re-push is picked up on the next Job. When both images are pinned to a fixed
 // tag, PullAlways costs only a cheap digest check.
 //
-// e2e and local clusters side-load images directly into the node's image cache
-// and set VALIDATION_IMAGE_PULL_POLICY to IfNotPresent or Never so the cached
-// image is used instead of failing with ErrImagePull.
+// A cluster that has no registry to pull from, whose images are loaded straight
+// into the node's image cache, sets VALIDATION_IMAGE_PULL_POLICY to IfNotPresent
+// or Never so the cached image is used instead of failing with ErrImagePull.
 func validationImagePullPolicy() corev1.PullPolicy {
 	switch os.Getenv("VALIDATION_IMAGE_PULL_POLICY") {
 	case string(corev1.PullIfNotPresent):

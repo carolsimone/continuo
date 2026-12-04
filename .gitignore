@@ -69,8 +69,10 @@ docs/superpowers/*
 .rtk/*
 .venv
 
-# e2e per-service image tags (written by setup.sh / provision-k8s-test-env.sh)
+# e2e per-service image tags and the digest of every Job image (written by
+# setup.sh / provision-k8s-test-env.sh)
 tests/e2e/.image-tags
+tests/e2e/.image-digests*
 
 # Python bytecode / test cache (never commit)
 __pycache__/

@@ -151,7 +151,7 @@ func TestE2E_PythonRelease_IsPromotedAndPublished(t *testing.T) {
 	secondID := "e2e-py-" + uuid.NewString()[:8]
 	resetReleaseControllerQueue(t, ctx, clients)
 	putODCSBundle(t, ctx, clients, pyE2EProject, secondID, pyFixtureBundle(t, ctx, map[string]string{pyProbeContract: ownerChanged}))
-	postPythonRelease(t, clients, pyE2EProject, secondID, pyFixtureImage, false)
+	postPythonRelease(t, clients, pyE2EProject, secondID, pyFixtureImage(t), false)
 	waitForReleasePromoted(t, ctx, clients, secondID, 10*time.Minute)
 
 	detail := getReleaseJSON(t, clients, secondID)
@@ -208,7 +208,7 @@ func TestE2E_PythonRelease_AnInvalidContractIsRejected(t *testing.T) {
 
 	releaseID := "e2e-pyinv-" + uuid.NewString()[:8]
 	putODCSBundle(t, ctx, clients, pyE2EProject, releaseID, pyFixtureBundle(t, ctx, map[string]string{pyProbeContract: invalid}))
-	postPythonRelease(t, clients, pyE2EProject, releaseID, pyFixtureImage, false)
+	postPythonRelease(t, clients, pyE2EProject, releaseID, pyFixtureImage(t), false)
 	waitForReleaseRejected(t, ctx, clients, releaseID, 3*time.Minute)
 
 	detail := getReleaseJSON(t, clients, releaseID)
