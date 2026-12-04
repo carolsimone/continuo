@@ -36,12 +36,13 @@ jobs:
     #
     # The `kind` label is REQUIRED, not decorative. This job runs scripts/setup.sh,
     # which creates a kind cluster named `continuo` — a fixed name — and whose
-    # existence check (setup.sh:47) *adopts* an existing cluster instead of
-    # failing. The runner box now has more than one agent, so without this label
+    # existence check (its `kind get clusters`) *adopts* an existing cluster
+    # instead of failing. The runner box now has more than one agent, so without this label
     # two PRs building at once land on two agents, the second adopts the first's
-    # cluster and `kind load`s its own images into it, and both runs report
-    # results that are quietly wrong. Only one agent on the box carries `kind`,
-    # so requiring it makes GitHub's scheduler serialize these jobs.
+    # cluster and pushes its own images to the cluster's local registry, and
+    # both runs report results that are quietly wrong. Only one agent on the
+    # box carries `kind`, so requiring it makes GitHub's scheduler serialize
+    # these jobs.
     #
     # fromJSON is needed because a ternary cannot yield a YAML sequence.
     runs-on: ${{ (github.event.pull_request.head.repo.fork
@@ -244,11 +245,11 @@ jobs:
 
       - name: Set up infrastructure
         # COMPOSE_FILE merges docker-compose.ci.yml so docker compose build uses
-        # GHA layer cache. setup.sh builds images in small batches and loads them
-        # into kind sequentially, because building/loading everything at once
-        # thrashes the 2-CPU/7.75GB runner's memory and disk I/O badly enough to
-        # stall (observed: a single image export hung ~27 min). The batched path
-        # trades a few minutes of wall-clock for reliability.
+        # GHA layer cache. setup.sh builds images in small batches, because
+        # building everything at once thrashes the 2-CPU/7.75GB runner's memory
+        # and disk I/O badly enough to stall (observed: a single image export
+        # hung ~27 min). The batched path trades a few minutes of wall-clock for
+        # reliability.
         #
         # Hard cap via a process-GROUP watchdog. A plain `timeout` only kills the
         # foreground shell; setup.sh backgrounds `kind create &`, so on a hang the
@@ -433,8 +434,15 @@ jobs:
         run: bash scripts/ci-disk-usage.sh "end of job, before tear down"
 
       - name: Tear down
+        # The local registry kind pulls Job images from (scripts/lib/registry.sh)
+        # is no compose service and runs with --restart=always, so it is removed
+        # with its storage here; otherwise it keeps a copy of every Job image on
+        # the self-hosted box, which ci-free-disk.sh cannot prune, until the next
+        # setup.sh starts it empty.
         if: always()
-        run: docker compose down --remove-orphans --volumes
+        run: |
+          docker compose down --remove-orphans --volumes
+          docker rm -f -v continuo-registry >/dev/null 2>&1 || true
 
   trino-seed-load:
     # Loads seeds with continuo-dbt's seed load macro, through dbt-trino

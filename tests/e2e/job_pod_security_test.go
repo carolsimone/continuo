@@ -26,13 +26,9 @@ const (
 	// test inspects: a model that succeeds whenever its pod starts.
 	restrictedTable = "ftable_a"
 
-	// namedUserImage is the image scripts/setup.sh builds from
-	// tests/e2e/fixtures/named-user and loads into kind: its user is the name
-	// "continuo", never a number.
-	namedUserImage = "continuo-e2e-named-user:latest"
 	// namedUserTable is a python node the named-user test adds to the default
-	// topology. Its image is namedUserImage, so no attempt of it reaches a
-	// container and no project needs a script of it.
+	// topology. Its image is the named-user image (namedUserImage), so no
+	// attempt of it reaches a container and no project needs a script of it.
 	namedUserTable = "named_user_probe"
 	// namedUserSchedule is that node's schedule and nothing else's.
 	namedUserSchedule = "e2e-named-user"
@@ -239,7 +235,7 @@ func TestE2E_StartFailure_AnImageWhoseUserIsANameFailsToStart(t *testing.T) {
 		ResolvedRelationID: seedSchemaName + "." + namedUserTable,
 		ProjectName:        "svc-py-named-user-e2e",
 		NodeType:           string(model.NodeTypePythonNode),
-		ImageTag:           namedUserImage,
+		ImageTag:           namedUserImage(t),
 		Schedule:           namedUserSchedule,
 		UpstreamUniqueIDs:  []string{},
 	})

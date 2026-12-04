@@ -409,10 +409,10 @@ func TestCreateValidationJob_DefaultsToPullAlways(t *testing.T) {
 }
 
 // TestCreateValidationJob_PullPolicyOverride verifies that environments which
-// side-load images into the node cache and have no registry to pull from (the
-// kind-based e2e suite, local clusters) can set VALIDATION_IMAGE_PULL_POLICY to
-// IfNotPresent (or Never) so the locally-loaded image is used instead of an
-// ErrImagePull. Any unrecognized value falls back to the prod-safe PullAlways.
+// load images straight into the node cache and have no registry to pull from
+// can set VALIDATION_IMAGE_PULL_POLICY to IfNotPresent (or Never) so the
+// locally-loaded image is used instead of an ErrImagePull. Any unrecognized
+// value falls back to the prod-safe PullAlways.
 func TestCreateValidationJob_PullPolicyOverride(t *testing.T) {
 	cases := []struct {
 		env  string

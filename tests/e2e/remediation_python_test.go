@@ -407,7 +407,7 @@ func rejectPythonFixtureRelease(
 	cleanup := func() { clearPythonProductionPointer(t, context.Background(), clients) }
 
 	putODCSBundle(t, ctx, clients, project, releaseID, pyRemediationBundle(t, ctx, project))
-	postPythonRelease(t, clients, project, releaseID, pyFixtureImage, false)
+	postPythonRelease(t, clients, project, releaseID, pyFixtureImage(t), false)
 
 	waitForReleaseRejected(t, ctx, clients, releaseID, pyReleaseVerdictBudget)
 	return cleanup
@@ -426,7 +426,7 @@ func rejectPythonFixtureRelease(
 func pyRemediationBundle(t *testing.T, ctx context.Context, project string) []byte {
 	t.Helper()
 	root := path.Join(pyRemediationRepoRoot, "services", project)
-	return buildODCSBundle(t, pyRemediationRepo, root, project, imagePackages(t, ctx, pyFixtureImage),
+	return buildODCSBundle(t, pyRemediationRepo, root, project, imagePackages(t, ctx, pyFixtureImage(t)),
 		odcsContracts(t, pyRemediationRepo, root))
 }
 

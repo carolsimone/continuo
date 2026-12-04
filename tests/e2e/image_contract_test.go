@@ -25,9 +25,6 @@ const (
 	// pyMismatchProject is the python project whose release names the mismatch
 	// image. tests/e2e/ci-auth.json binds it to the python fixture repository.
 	pyMismatchProject = "svc-py-mismatch-e2e"
-	// pyMismatchImage is the py-probe fixture's mismatch target, which
-	// scripts/setup.sh builds and side-loads into kind under this exact tag.
-	pyMismatchImage = "continuo-e2e-py-probe:mismatch"
 	// pyMismatchUniqueID is the node both mismatch contracts declare, in
 	// schedule pyMismatchSchedule, and pyMismatchTable its table.
 	pyMismatchUniqueID = "e2e_schema.py_mismatch"
@@ -85,11 +82,12 @@ func TestE2E_PythonImageContractMismatch_FailsInvalid(t *testing.T) {
 		pyMismatchContract: {Data: pyMismatchReleasedContract},
 		pyMismatchScript:   {Data: script},
 	}
-	bundle := packBundleWithRuntime(t, ctx, pyMismatchImage, pyMismatchProject, repo, ".")
-	requireImageReproducesAnotherHash(t, ctx, repo)
+	image := pyMismatchImage(t)
+	bundle := packBundleWithRuntime(t, ctx, image, pyMismatchProject, repo, ".")
+	requireImageReproducesAnotherHash(t, ctx, image, repo)
 
 	releaseID := "e2e-pymm-" + uuid.NewString()[:8]
-	t.Logf("release_id=%s project=%s image=%s", releaseID, pyMismatchProject, pyMismatchImage)
+	t.Logf("release_id=%s project=%s image=%s", releaseID, pyMismatchProject, image)
 
 	// ── 2. a bootstrap release names the mismatch image and promotes ─────────
 	// Production keeps every dbt project live, so the release's topology holds
@@ -125,7 +123,7 @@ func TestE2E_PythonImageContractMismatch_FailsInvalid(t *testing.T) {
 			t.Logf("delete s3://%s/%s: %v", e2eS3Bucket, bundleKey, err)
 		}
 	}()
-	postPythonRelease(t, clients, pyMismatchProject, releaseID, pyMismatchImage, true)
+	postPythonRelease(t, clients, pyMismatchProject, releaseID, image, true)
 
 	waitForReleasePromoted(t, ctx, clients, releaseID, 10*time.Minute)
 	waitForTopologySwap(t, ctx, clients, releaseID, pyMismatchUniqueID, 2*time.Minute)
@@ -161,18 +159,18 @@ func TestE2E_PythonImageContractMismatch_FailsInvalid(t *testing.T) {
 // from the released contract in repo is not the one the mismatch image
 // computes from its baked contract. A failure means the two fixture contracts
 // no longer differ in meaning.
-func requireImageReproducesAnotherHash(t *testing.T, ctx context.Context, repo fstest.MapFS) {
+func requireImageReproducesAnotherHash(t *testing.T, ctx context.Context, image string, repo fstest.MapFS) {
 	t.Helper()
-	released := hashContractsWithRuntime(t, ctx, pyMismatchImage, repo, ".")[pyMismatchUniqueID]
+	released := hashContractsWithRuntime(t, ctx, image, repo, ".")[pyMismatchUniqueID]
 	require.NotEmpty(t, released, "the released contract declares %s", pyMismatchUniqueID)
 
-	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--entrypoint", "continuo-runtime", //nolint:gosec // fixed arguments; the image is a test constant
-		pyMismatchImage, "hash", "/app/contracts", "--repo-root", "/app", "--dialect", "postgres")
+	cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--entrypoint", "continuo-runtime", //nolint:gosec // fixed arguments; the image is the one setup recorded
+		image, "hash", "/app/contracts", "--repo-root", "/app", "--dialect", "postgres")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	require.NoError(t, cmd.Run(), "continuo-runtime hash in %s (rebuild it with scripts/setup.sh): %s", pyMismatchImage, stderr.String())
+	require.NoError(t, cmd.Run(), "continuo-runtime hash in %s (rebuild it with scripts/setup.sh): %s", image, stderr.String())
 	baked := parseRuntimeHashes(stdout.String())[pyMismatchUniqueID]
-	require.NotEmpty(t, baked, "%s's baked contracts declare %s: %s", pyMismatchImage, pyMismatchUniqueID, stdout.String())
+	require.NotEmpty(t, baked, "%s's baked contracts declare %s: %s", image, pyMismatchUniqueID, stdout.String())
 	require.NotEqual(t, released, baked,
 		"the mismatch image must compute another content_hash for %s than its release carries", pyMismatchUniqueID)
 	t.Logf("released content_hash %s, the mismatch image's %s", released, baked)
