@@ -183,10 +183,27 @@ var ReservedTargetDirs = map[string]bool{
 	"/": true, "/tmp": true, "/dbt-logs": true, "/work": true, "/continuo-bin": true, "/shared": true,
 }
 
+// reservedMountDirs lists the folders of ReservedTargetDirs other than the
+// root, sorted and joined with ", ", for the message that refuses a
+// manifest_path in one of them.
+func reservedMountDirs() string {
+	dirs := make([]string, 0, len(ReservedTargetDirs))
+	for d := range ReservedTargetDirs {
+		if d != "/" {
+			dirs = append(dirs, d)
+		}
+	}
+	sort.Strings(dirs)
+	return strings.Join(dirs, ", ")
+}
+
 // compileRefusedFlags are the options the compile argv may not name,
 // parseRefusedFlags those of the parse argv, which the compile Job also runs
 // as the rehearsal and whose parse cache it reads, and nodeRefusedFlags those
-// of every node command.
+// of every node command. The compile argv may name --partial-parse-file-path:
+// dbt reads a parse cache from that path but always writes its parse cache to
+// its target path (DBT_TARGET_PATH, the scratch folder), and the compile reads
+// no cache continuo hydrates.
 var (
 	compileRefusedFlags = map[string]string{
 		"--target-path": scratchFolderReason,
@@ -283,8 +300,9 @@ func validateOpSet(path string, ops *opSet) error {
 			return fmt.Errorf("%s.compile.manifest_path: must be an absolute path, got %q", path, mp)
 		case ReservedTargetDirs[stdpath.Dir(mp)]:
 			return fmt.Errorf("%s.compile.manifest_path: its directory %q is the root or a folder the pod of a run or seed "+
-				"build already mounts (/tmp, /dbt-logs, /work, /continuo-bin, /shared), where it cannot mount dbt's target "+
-				"folder; keep the manifest in a target directory of its own, such as /project/target/manifest.json", path, stdpath.Dir(mp))
+				"build already mounts (%s), where it cannot mount dbt's target "+
+				"folder; keep the manifest in a target directory of its own, such as /project/target/manifest.json",
+				path, stdpath.Dir(mp), reservedMountDirs())
 		}
 		if pp := ops.Compile.PartialParsePath; pp != "" {
 			switch {
