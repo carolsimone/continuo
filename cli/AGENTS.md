@@ -1,0 +1,41 @@
+# `cli/` — the `continuo` CLI
+One sentence per line, so git merges edits to different sentences.
+
+The `continuo` CLI is a standalone client of the system, intended primarily for the LLM chat to call.
+It is a separate Go module (`github.com/carolsimone/continuo/cli`), deliberately kept outside the parent `go.work`, and emits machine-readable JSON to stdout (human text to stderr).
+
+Hard constraint: the CLI may consume components **only through their public gRPC interfaces**.
+It must never import or reuse any backend internal implementation — no `run-controller/*`, `catalog/*`, `pkg/*`, or any domain/service/adapter package.
+Its only dependencies are cobra, grpc, protobuf, and the generated stubs of the public `.proto` contracts vendored under `cli/proto/`.
+New behavior composes public RPCs client-side; it does not reach into component internals, and even at gen-time the stubs are regenerated from the vendored `.proto` copy, never from a component's source tree.
+
+Every CLI command that starts a run, and `schedule cancel`, sends one UUID `request_id` per invocation (`CONTINUO_REQUEST_ID` when set, otherwise a fresh UUIDv4) to `run-controller`'s `run.v1.RunService`, and retries the command on `UNAVAILABLE` (not for maintenance mode) and `ABORTED` with the same id, so a lost response never starts a second run.
+`continuo schedule graph` reads the schedule graph from `RunService`, and its JSON carries the schedule name, its nodes (table, schema, project, node type and `dormant`) and its edges.
+`dormant` is true for a node continuo builds that belongs to no schedule.
+Only a run started by hand executes such a node, with one exception: a run whose load of a seed drops the seed's table rebuilds the dormant views and materialized views below that seed.
+`continuo node list` lists every node the live release builds, one that never ran included (`task_count` 0 and no `last_run_at`), each with its `node_type` and `dormant`, and `--dormant` lists only the dormant nodes.
+
+`schedule set-cron <name> <cron> <timezone> [description]`, `schedule remove-cron <name>`, `schedule pause <name>` and `schedule resume <name>` edit a schedule's cron through `UpsertSchedule` and `DeleteSchedule`.
+They are mutating, send no request id, and the client retries them on a plain `UNAVAILABLE` only and returns their `ABORTED` at once: with a version above 0 it is a stale version, which sending the same request again cannot settle, and with version 0 (a first cron) it means other edits saved first on each of the server's three tries, which sending it again can settle.
+`set-cron`, `pause` and `resume` read the schedule first (`ListSchedules`) and send the version they read: `pause` and `resume` exit 4 (`conflict`) when another edit saved in between, and `set-cron` reads again and saves once more before it does.
+All four exit 7 (`maintenance`) in maintenance mode.
+`schedule list` emits each schedule's `cron` (empty while it has none), `version` (0 while it has none), `has_cron`, `paused`, `next_fire_at`, `model_count` and `cron_words` beside its last run.
+
+The `run` group reads and acts on one run by id: `run show` (the run and the status, attempt, failure class and reason and node-lease wait of each task), `run graph`, `run attempts`, `run cancel`, `run rerun`, `run rebase-preview` and `run rebase`.
+`schedule runs` lists a schedule's completed runs, newest first.
+`schedule status <schedule-name>` prints the `run show` shape for the schedule's latest run, `{"run":{...},"tasks":[...]}`, and `{"run":null,"tasks":[]}` for a schedule that never ran.
+`run cancel`, `run rerun` and `run rebase` are mutating (the chat asks the user to approve each); `run cancel` cancels one run by id and sends no request id (a second cancel of it changes nothing).
+A rebase is two steps: `run rebase-preview` is read-only and prints the `release_id` of the live release with the counts of what would re-execute, and `run rebase` requires that `release_id` (its second positional, after the run id; `[with-changed-upstream]` is an optional third) and is refused with exit 4 (`conflict`) when the live release is no longer that one.
+
+`release notices <release-id>` reads a candidate release's seed reload notices from `release-controller`'s `release.v1.ReleaseQuery` (`CONTINUO_RELEASE_CONTROLLER_ADDR`, default `localhost:50056`); it is read-only.
+`node full-refresh` takes a repeatable `--acknowledge <schema>.<name>`, sent as `acknowledged_dependents`: an object outside continuo that a seed's full refresh may drop.
+The server refuses it on anything but a seed's full refresh (exit 2, `usage`).
+`node full-refresh-preview <project> <schema> <table> [source-run-id]`, with the same `--acknowledge` (a chat flag), is read-only: it prints, through `PreviewSingleNodeRun`, the plan `node full-refresh` with the same arguments would create (`tasks`, `refresh_on_schedule`, `drop_semantics`), and a run that would be refused as `refused` with the `refusal_code` `node full-refresh` would exit with, so the chat shows the plan before it asks the user to approve the full refresh.
+`node data-contract <unique_id>`, `node data-contract-history <unique_id> [limit]` and `node data-contract-diff <unique_id> <from> <to>` read a node's contract through catalog's `GetNodeDataContract`, `ListNodeDataContractVersions` and `GetNodeDataContractDiff`.
+`<unique_id>` is `<schema>.<table>`, and all three are read-only.
+
+LLM-friendliness is a requirement, not a nicety.
+The CLI is consumed primarily by an LLM, so it must be self-describing:
+- Every command MUST populate `Short`, a full `Long` (purpose phrased as user intent → arguments → stdout JSON shape → the `CLIError` codes / exit codes it can return), at least one `Example`, and a clear `Usage` on every flag. Machine-readable extras go in cobra `Annotations`: `output_schema` (success-payload field names + types) and `exit_codes`.
+- `continuo describe` emits a machine-readable catalog of every command, **derived** from the cobra tree (never a hand-maintained manifest). Adding a command means it appears in `describe` automatically; a test enforces that every command carries a non-empty `Long` and an `Example`, and that each `output_schema` matches the JSON the command actually emits.
+- The chat sets only the flags a command lists in its `chat_flags` cobra annotation (comma-separated names of its own string or string-array flags, which a test enforces); `describe` marks them `"chat": true`, and marks a flag that may be repeated `"repeated": true`. Every other value the chat passes is a positional argument, so an optional value the chat must reach is a bracketed positional or a chat flag.
