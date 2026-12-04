@@ -1512,8 +1512,9 @@ Rules:
   node opens its box and scrolls the graph's own area (never the page) to
   centre the node right of the label column, and closing the box of the
   selected node unselects it. `Reset layout` shows once a box is open;
-  it closes every box and scrolls back to the start, and focus it held
-  moves to the search box.
+  it closes every box and scrolls back to the start, and focus a keyboard
+  press left on it moves to the search box (a click or tap leaves focus
+  alone, so no phone keyboard opens).
 - Nothing on the view is dragged or zoomed, and it has no minimap: it
   scrolls inside its card when it is larger than the card.
 

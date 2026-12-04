@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { RunSummary } from './types';
 import {
@@ -46,9 +46,9 @@ interface DetailPageProps {
 export default function DetailPage({ mode = 'run' }: DetailPageProps) {
   const { name } = useParams<{ name: string }>();
   const requestId = useActionRequestId();
-  const runRequestIds = useRef(new Map<string, RequestIdHolder>());
+  const [runRequestIds] = useState(() => new Map<string, RequestIdHolder>());
   return (
-    <ScheduleDetail key={name} name={name} mode={mode} requestId={requestId} runRequestIds={runRequestIds.current} />
+    <ScheduleDetail key={name} name={name} mode={mode} requestId={requestId} runRequestIds={runRequestIds} />
   );
 }
 

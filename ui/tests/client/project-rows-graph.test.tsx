@@ -216,6 +216,15 @@ describe('ProjectRowsGraph, opening and closing', () => {
     expect(document.activeElement).toBe(searchBox(container));
   });
 
+  it('leaves focus alone when Reset layout is clicked or tapped', async () => {
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
+    fireEvent.click(closedBox(container, 'core@0')!);
+    await userEvent.setup().click(resetButton()!);
+    expect(resetButton()).toBeNull();
+    // A tap that focused the search box would open a phone's keyboard.
+    expect(document.activeElement).not.toBe(searchBox(container));
+  });
+
   it('leaves focus in the search box when a search opens a box', () => {
     const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
     searchBox(container).focus();

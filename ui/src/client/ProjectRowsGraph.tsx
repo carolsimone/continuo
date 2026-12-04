@@ -203,10 +203,13 @@ export default function ProjectRowsGraph({
     if (selectedBox === boxId) onNodeSelect(null);
   };
 
-  const resetLayout = (button: HTMLElement) => {
-    // The button goes once no box is open, so focus it held moves to the
-    // search box.
-    if (button === document.activeElement) searchRef.current?.focus();
+  // byKeyboard: the press came from Enter or Space (a click event with no
+  // pointer count).
+  const resetLayout = (button: HTMLElement, byKeyboard: boolean) => {
+    // The button goes once no box is open, so focus a keyboard press left on
+    // it moves to the search box. A click or tap leaves focus alone: focusing
+    // the search box would open a phone's keyboard.
+    if (byKeyboard && button === document.activeElement) searchRef.current?.focus();
     setOpenBoxes(new Set());
     if (selectedBox) onNodeSelect(null);
     scrollRef.current?.scrollTo({ left: 0, top: 0 });
@@ -250,7 +253,7 @@ export default function ProjectRowsGraph({
         />
         {/* Offered once a box is open, the one thing on the view to undo. */}
         {openBoxes.size > 0 && !onlyBox && (
-          <button className="btn btn--secondary" onClick={(e) => resetLayout(e.currentTarget)} type="button">
+          <button className="btn btn--secondary" onClick={(e) => resetLayout(e.currentTarget, e.detail === 0)} type="button">
             Reset layout
           </button>
         )}
