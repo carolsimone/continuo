@@ -52,7 +52,9 @@ type WorkerConnectionClient interface {
 	// Attempts is the control stream. The worker opens it, sends Hello first and
 	// keeps it open; execution-controller answers Welcome or a refusal. After
 	// Welcome both sides send a Heartbeat every heartbeat interval, and either
-	// side closes the stream after three intervals without a message.
+	// side closes the stream after three intervals without a message. The
+	// worker closes its stream before it opens a new one, so a worker holds at
+	// most one control stream at a time.
 	Attempts(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[FromWorker, ToWorker], error)
 }
 
@@ -116,7 +118,9 @@ type WorkerConnectionServer interface {
 	// Attempts is the control stream. The worker opens it, sends Hello first and
 	// keeps it open; execution-controller answers Welcome or a refusal. After
 	// Welcome both sides send a Heartbeat every heartbeat interval, and either
-	// side closes the stream after three intervals without a message.
+	// side closes the stream after three intervals without a message. The
+	// worker closes its stream before it opens a new one, so a worker holds at
+	// most one control stream at a time.
 	Attempts(grpc.BidiStreamingServer[FromWorker, ToWorker]) error
 	mustEmbedUnimplementedWorkerConnectionServer()
 }

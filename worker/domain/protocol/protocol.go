@@ -42,17 +42,49 @@ type Welcome struct {
 	Refusal  *Refusal
 }
 
+// Intent is one numbered piece of work execution-controller asks for, with
+// the epoch of the worker's lease held by the execution-controller instance
+// that sends it. This protocol version defines no kind of work yet.
+type Intent struct {
+	Number uint64
+	Epoch  uint64
+}
+
+// Leave asks the worker to close the control stream and connect again after
+// ReconnectAfter, for Reason, a word of the worker_leave_reason vocabulary.
+type Leave struct {
+	ReconnectAfter time.Duration
+	Reason         string
+}
+
+// Renew asks execution-controller for a new certificate on the control
+// stream: CertificateRequest is a PEM-encoded certificate request signed by
+// the worker's key.
+type Renew struct {
+	CertificateRequest []byte
+}
+
+// Certificate answers Renew: the new certificate, or a refusal.
+type Certificate struct {
+	Issued  *Registered
+	Refusal *Refusal
+}
+
 // Outgoing is one message from the worker: exactly one field is set.
 type Outgoing struct {
 	Hello     *Hello
 	Heartbeat *Heartbeat
+	Renew     *Renew
 }
 
 // Incoming is one message from execution-controller: exactly one field is
 // set, or none for a message this worker does not know.
 type Incoming struct {
-	Welcome   *Welcome
-	Heartbeat *Heartbeat
+	Welcome     *Welcome
+	Intent      *Intent
+	Heartbeat   *Heartbeat
+	Certificate *Certificate
+	Leave       *Leave
 }
 
 // Registered is the certificate a registration gave the worker, the tenant it

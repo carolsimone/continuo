@@ -30,6 +30,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -53,6 +54,10 @@ type fakeEC struct {
 	closeAfterHello bool
 	emptyWelcome    bool // answer Hello with a Welcome that holds no result
 	epoch           uint64
+	// afterWelcome is what the fake sends right after Welcome, in place of
+	// its heartbeat, and renewals the certificate requests it received.
+	afterWelcome []*workerv1.ToWorker
+	renewals     [][]byte
 }
 
 func startFakeEC(t *testing.T) *fakeEC {
@@ -131,7 +136,7 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 	f.mu.Lock()
 	f.hellos = append(f.hellos, first.GetHello())
 	f.epoch++
-	epoch, closeNow, empty := f.epoch, f.closeAfterHello, f.emptyWelcome
+	epoch, closeNow, empty, after := f.epoch, f.closeAfterHello, f.emptyWelcome, f.afterWelcome
 	f.mu.Unlock()
 	if empty {
 		_ = s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Welcome{Welcome: &workerv1.Welcome{}}})
@@ -144,17 +149,26 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 	if closeNow {
 		return nil
 	}
-	_ = s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.Now()}}})
+	if after != nil {
+		for _, m := range after {
+			_ = s.Send(m)
+		}
+	} else {
+		_ = s.Send(&workerv1.ToWorker{Protocol: 1, Body: &workerv1.ToWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.Now()}}})
+	}
 	for {
 		m, err := s.Recv()
 		if err != nil {
 			return nil
 		}
+		f.mu.Lock()
 		if m.GetHeartbeat() != nil {
-			f.mu.Lock()
 			f.heartbeats++
-			f.mu.Unlock()
 		}
+		if r := m.GetRenew(); r != nil {
+			f.renewals = append(f.renewals, r.GetCertificateRequest())
+		}
+		f.mu.Unlock()
 	}
 }
 
@@ -310,4 +324,68 @@ func TestAWelcomeWithNoResultIsNoAcceptance(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, m.Welcome)
 	assert.Nil(t, m.Heartbeat)
+}
+
+// openStream registers a worker with the fake and opens a control stream
+// with the certificate it got.
+func openStream(t *testing.T, f *fakeEC) (ports.Stream, []byte) {
+	t.Helper()
+	carrier := grpccarrier.New(f.addr, "execution-controller")
+	key, err := identity.NewKey()
+	require.NoError(t, err)
+	csr, err := identity.CertificateRequest(key, "worker")
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	got, refusal, err := carrier.Register(ctx, f.caPEM, "worker", "tok", csr)
+	require.NoError(t, err)
+	require.Nil(t, refusal)
+	stream, err := carrier.Open(ctx, f.caPEM, identity.Identity{Key: key, Certificate: got.Certificate})
+	require.NoError(t, err)
+	t.Cleanup(stream.Close)
+	return stream, csr
+}
+
+// An intent, a Leave and a renewed or refused certificate reach the worker
+// with every field, and the worker's certificate request reaches
+// execution-controller.
+func TestLeaseAndRenewalMessagesCrossTheCarrier(t *testing.T) {
+	f := startFakeEC(t)
+	notAfter := time.Now().Add(24 * time.Hour).Truncate(time.Second).UTC()
+	f.afterWelcome = []*workerv1.ToWorker{
+		{Protocol: 1, Body: &workerv1.ToWorker_Intent{Intent: &workerv1.Intent{Number: 7, Epoch: 3}}},
+		{Protocol: 1, Body: &workerv1.ToWorker_Leave{Leave: &workerv1.Leave{ReconnectAfter: durationpb.New(2 * time.Second), Reason: "shutdown"}}},
+		{Protocol: 1, Body: &workerv1.ToWorker_Certificate{Certificate: &workerv1.Certificate{Result: &workerv1.Certificate_Issued{
+			Issued: &workerv1.Registered{Certificate: []byte("pem"), TenantId: "default", NotAfter: timestamppb.New(notAfter)}}}}},
+		{Protocol: 1, Body: &workerv1.ToWorker_Certificate{Certificate: &workerv1.Certificate{Result: &workerv1.Certificate_Refusal{
+			Refusal: &workerv1.Refusal{Reason: "worker_removed", Message: "removed"}}}}},
+	}
+	stream, csr := openStream(t, f)
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}}}))
+	welcome, err := stream.Recv()
+	require.NoError(t, err)
+	require.NotNil(t, welcome.Welcome)
+
+	var got []protocol.Incoming
+	for range 4 {
+		m, err := stream.Recv()
+		require.NoError(t, err)
+		got = append(got, m)
+	}
+	require.NoError(t, stream.Send(protocol.Outgoing{Renew: &protocol.Renew{CertificateRequest: csr}}))
+
+	assert.Equal(t, &protocol.Intent{Number: 7, Epoch: 3}, got[0].Intent)
+	assert.Equal(t, &protocol.Leave{ReconnectAfter: 2 * time.Second, Reason: "shutdown"}, got[1].Leave)
+	require.NotNil(t, got[2].Certificate)
+	assert.Equal(t, &protocol.Registered{Certificate: []byte("pem"), TenantID: "default", NotAfter: notAfter}, got[2].Certificate.Issued)
+	require.NotNil(t, got[3].Certificate)
+	assert.Equal(t, &protocol.Refusal{Reason: "worker_removed", Message: "removed"}, got[3].Certificate.Refusal)
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.renewals) == 1
+	}, 10*time.Second, 10*time.Millisecond)
+	f.mu.Lock()
+	assert.Equal(t, csr, f.renewals[0])
+	f.mu.Unlock()
 }

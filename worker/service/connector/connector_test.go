@@ -50,7 +50,12 @@ func (staticRegistration) Load(context.Context) (ports.Registration, error) {
 type fakeStream struct {
 	// stuck makes every heartbeat's Send block until the stream closes, as
 	// when execution-controller stops reading.
-	stuck    bool
+	stuck bool
+	// beforeWelcome is what the stream delivers after Hello, ahead of
+	// Welcome.
+	beforeWelcome []protocol.Incoming
+	// onClose, when set, runs once when the worker closes the stream.
+	onClose  func()
 	welcome  protocol.Welcome
 	sent     chan protocol.Outgoing
 	incoming chan protocol.Incoming
@@ -74,6 +79,9 @@ func (s *fakeStream) Send(m protocol.Outgoing) error {
 	}
 	s.sent <- m
 	if m.Hello != nil {
+		for _, early := range s.beforeWelcome {
+			s.incoming <- early
+		}
 		w := s.welcome
 		s.incoming <- protocol.Incoming{Welcome: &w}
 	}
@@ -89,7 +97,14 @@ func (s *fakeStream) Recv() (protocol.Incoming, error) {
 	}
 }
 
-func (s *fakeStream) Close() { s.once.Do(func() { close(s.closed) }) }
+func (s *fakeStream) Close() {
+	s.once.Do(func() {
+		if s.onClose != nil {
+			s.onClose()
+		}
+		close(s.closed)
+	})
+}
 
 // fakeCarrier signs whatever it is asked to and hands out the streams the
 // test queued, one per Open.
@@ -102,6 +117,8 @@ type fakeCarrier struct {
 	streams       chan *fakeStream
 	openErrs      []error
 	shown         [][]byte
+	// onOpen, when set, runs at the start of every Open.
+	onOpen func()
 }
 
 func (c *fakeCarrier) Register(ctx context.Context, ca []byte, workerID, token string, csr []byte) (protocol.Registered, *protocol.Refusal, error) {
@@ -119,6 +136,9 @@ func (c *fakeCarrier) Register(ctx context.Context, ca []byte, workerID, token s
 }
 
 func (c *fakeCarrier) Open(ctx context.Context, _ []byte, id identity.Identity) (ports.Stream, error) {
+	if c.onOpen != nil {
+		c.onOpen()
+	}
 	c.mu.Lock()
 	c.shown = append(c.shown, id.Certificate)
 	if len(c.openErrs) > 0 {
@@ -156,19 +176,25 @@ func newHarness(t *testing.T, store *memoryStore, needs func(identity.Identity) 
 	return newHarnessLogging(t, store, needs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
-func newHarnessLogging(t *testing.T, store *memoryStore, needs func(identity.Identity) (bool, string), logger *slog.Logger) *harness {
+func newHarnessLogging(t *testing.T, store *memoryStore, needs func(identity.Identity) (bool, string), logger *slog.Logger, opts ...connector.Option) *harness {
 	t.Helper()
 	h := &harness{carrier: &fakeCarrier{streams: make(chan *fakeStream, 10)}, store: store, delays: make(chan time.Duration, 100)}
-	h.conn = connector.New(connector.Config{
-		WorkerID: "worker", Version: "0.27.0", JobCapacity: 8,
-		Heartbeat: 20 * time.Millisecond, Silence: 200 * time.Millisecond,
-	}, h.carrier, store, staticRegistration{}, logger,
+	base := []connector.Option{
 		connector.WithRandom(func() float64 { return 0 }),
 		connector.WithSleep(func(ctx context.Context, d time.Duration) error {
 			h.delays <- d
 			return ctx.Err()
 		}),
-		connector.WithRegistrationCheck(needs))
+	}
+	// A nil needs keeps the connector's own check of the identity.
+	if needs != nil {
+		base = append(base, connector.WithRegistrationCheck(needs))
+	}
+	opts = append(base, opts...)
+	h.conn = connector.New(connector.Config{
+		WorkerID: "worker", Version: "0.27.0", JobCapacity: 8,
+		Heartbeat: 20 * time.Millisecond, Silence: 200 * time.Millisecond,
+	}, h.carrier, store, staticRegistration{}, logger, opts...)
 	return h
 }
 

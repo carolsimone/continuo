@@ -103,6 +103,14 @@ class WorkerConnectionRefusal(StrEnum):
     VERSION_UNSUPPORTED = "version_unsupported"
     HELLO_EXPECTED = "hello_expected"
     WORKER_MISMATCH = "worker_mismatch"
+    WORKER_REMOVED = "worker_removed"
+    INSTANCE_BUSY = "instance_busy"
+
+
+class WorkerLeaveReason(StrEnum):
+    """Why an execution-controller instance sends a worker Leave, asking it to close its control stream and connect again after the delay Leave names. Travels as `reason` on the worker protocol's Leave message (pkg/proto/worker/v1), which a worker logs."""
+    SHUTDOWN = "shutdown"
+    CONNECTION_MAX_AGE = "connection_max_age"
 
 
 class NodeRuntime(StrEnum):

@@ -67,8 +67,9 @@ func parseKey(keyPEM []byte) (*ecdsa.PrivateKey, error) {
 
 // RegistrationNeeded reports whether the worker named workerID must register
 // before it connects, and why: it has no usable key or certificate, the
-// certificate is not for the key or names another worker, or a third or less
-// of the certificate's validity is left at now.
+// certificate is not for the key or names another worker, or the certificate
+// has expired at now. A certificate near its expiry is renewed on the
+// connection instead (RenewalDue).
 func (i Identity) RegistrationNeeded(now time.Time, workerID string) (bool, string) {
 	if len(i.Key) == 0 {
 		return true, "the worker has no key"
@@ -80,13 +81,9 @@ func (i Identity) RegistrationNeeded(now time.Time, workerID string) (bool, stri
 	if len(i.Certificate) == 0 {
 		return true, "the worker has no certificate"
 	}
-	block, _ := pem.Decode(i.Certificate)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return true, "the worker's certificate is no PEM-encoded CERTIFICATE"
-	}
-	cert, err := x509.ParseCertificate(block.Bytes)
+	cert, err := i.certificate()
 	if err != nil {
-		return true, "the worker's certificate cannot be read: " + err.Error()
+		return true, err.Error()
 	}
 	mine, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	if err != nil {
@@ -99,11 +96,35 @@ func (i Identity) RegistrationNeeded(now time.Time, workerID string) (bool, stri
 	if cert.Subject.CommonName != workerID {
 		return true, fmt.Sprintf("the worker's certificate names worker %q, and the worker is %q", cert.Subject.CommonName, workerID)
 	}
-	renewAt := cert.NotAfter.Add(-cert.NotAfter.Sub(cert.NotBefore) / 3)
-	if !now.Before(renewAt) {
-		return true, fmt.Sprintf("the worker's certificate expires at %s", cert.NotAfter.UTC().Format(time.RFC3339))
+	if !now.Before(cert.NotAfter) {
+		return true, fmt.Sprintf("the worker's certificate expired at %s", cert.NotAfter.UTC().Format(time.RFC3339))
 	}
 	return false, ""
+}
+
+// RenewalDue reports whether the certificate should be renewed on the
+// connection at now: a third or less of its validity is left, and it has not
+// expired. An identity whose certificate cannot be read has nothing to renew.
+func (i Identity) RenewalDue(now time.Time) bool {
+	cert, err := i.certificate()
+	if err != nil {
+		return false
+	}
+	renewAt := cert.NotAfter.Add(-cert.NotAfter.Sub(cert.NotBefore) / 3)
+	return !now.Before(renewAt) && now.Before(cert.NotAfter)
+}
+
+// certificate parses the PEM-encoded certificate.
+func (i Identity) certificate() (*x509.Certificate, error) {
+	block, _ := pem.Decode(i.Certificate)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("the worker's certificate is no PEM-encoded CERTIFICATE")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("the worker's certificate cannot be read: %w", err)
+	}
+	return cert, nil
 }
 
 // TLSCertificate returns the key and certificate as the pair the worker

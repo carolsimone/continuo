@@ -51,8 +51,9 @@ func TestARequestCarriesTheWorkersOwnKeyAndID(t *testing.T) {
 }
 
 // A worker registers when it has no key or no certificate, when its
-// certificate is not for its key, and once a third or less of its
-// certificate's validity is left; otherwise it keeps the identity it has.
+// certificate is not for its key, and once its certificate has expired;
+// otherwise it keeps the identity it has, and renews a certificate near its
+// expiry on the connection instead.
 func TestRegistrationNeeded(t *testing.T) {
 	key, err := identity.NewKey()
 	require.NoError(t, err)
@@ -69,8 +70,8 @@ func TestRegistrationNeeded(t *testing.T) {
 		need bool
 	}{
 		"fresh":           {identity.Identity{Key: key, Certificate: cert}, start.Add(time.Hour), false},
-		"two thirds used": {identity.Identity{Key: key, Certificate: cert}, start.Add(16*time.Hour + time.Second), true},
-		"expired":         {identity.Identity{Key: key, Certificate: cert}, start.Add(25 * time.Hour), true},
+		"two thirds used": {identity.Identity{Key: key, Certificate: cert}, start.Add(16*time.Hour + time.Second), false},
+		"expired":         {identity.Identity{Key: key, Certificate: cert}, start.Add(24 * time.Hour), true},
 		"no key":          {identity.Identity{Certificate: cert}, start.Add(time.Hour), true},
 		"no certificate":  {identity.Identity{Key: key}, start.Add(time.Hour), true},
 		"unreadable":      {identity.Identity{Key: key, Certificate: []byte("junk")}, start.Add(time.Hour), true},
@@ -102,4 +103,22 @@ func TestRegistrationNeededWhenTheWorkerIDChanged(t *testing.T) {
 
 	assert.True(t, need)
 	assert.Contains(t, reason, "worker-2")
+}
+
+// A certificate is renewed on the connection once a third or less of its
+// validity is left, and not before; an expired one is registered again
+// instead, and an identity with no readable certificate has nothing to renew.
+func TestRenewalDue(t *testing.T) {
+	key, err := identity.NewKey()
+	require.NoError(t, err)
+	csr, err := identity.CertificateRequest(key, "worker")
+	require.NoError(t, err)
+	start := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	id := identity.Identity{Key: key, Certificate: sign(t, csr, start, start.Add(24*time.Hour))}
+
+	assert.False(t, id.RenewalDue(start.Add(16*time.Hour-time.Second)))
+	assert.True(t, id.RenewalDue(start.Add(16*time.Hour)))
+	assert.True(t, id.RenewalDue(start.Add(24*time.Hour-time.Second)))
+	assert.False(t, id.RenewalDue(start.Add(24*time.Hour)), "an expired certificate is registered again, not renewed")
+	assert.False(t, identity.Identity{Key: key, Certificate: []byte("junk")}.RenewalDue(start))
 }
