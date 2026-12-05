@@ -351,8 +351,8 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			return false
 		}
 	}
-	renewal := renewal{id: id}
-	c.askRenewal(&renewal, queue)
+	renew := renewal{id: id}
+	c.askRenewal(&renew, queue)
 	ticker := time.NewTicker(c.cfg.Heartbeat)
 	defer ticker.Stop()
 	silence.Reset(c.cfg.Silence)
@@ -372,15 +372,15 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 					"reason", m.Leave.Reason, "reconnect_after", m.Leave.ReconnectAfter.String())
 				return true, leftError{reason: m.Leave.Reason, after: m.Leave.ReconnectAfter}
 			case m.Certificate != nil:
-				c.takeCertificate(ctx, &renewal, *m.Certificate)
+				c.takeCertificate(ctx, &renew, *m.Certificate)
 			}
 		case err := <-recvErr:
 			return true, fmt.Errorf("the control stream ended: %w", err)
 		case <-ticker.C:
 			queue(protocol.Outgoing{Heartbeat: &protocol.Heartbeat{SentAt: c.now(), KubernetesAnswers: true}})
-			c.askRenewal(&renewal, queue)
+			c.askRenewal(&renew, queue)
 		case err := <-sendErr:
-			return true, fmt.Errorf("send a heartbeat: %w", err)
+			return true, fmt.Errorf("send on the control stream: %w", err)
 		case <-silence.C:
 			c.logger.Warn("execution-controller missed its heartbeats; closing the connection", "silent_for", c.cfg.Silence.String())
 			return true, fmt.Errorf("no message from execution-controller for %s", c.cfg.Silence)
@@ -409,20 +409,25 @@ func (c *Connector) takeIntent(in protocol.Intent) error {
 }
 
 // renewal is the state of the certificate renewal of one connection: the
-// identity in use, whether a request waits for its answer, and whether
-// renewal stopped on this connection: execution-controller refused it, or the
-// request or the certificate could not be made or kept.
+// identity in use, when the request that waits for its answer was queued
+// (zero when none waits), and whether renewal stopped on this connection:
+// execution-controller refused it, or the request or the certificate could
+// not be made or kept.
 type renewal struct {
 	id      identity.Identity
-	asked   bool
+	askedAt time.Time
 	stopped bool
 }
 
 // askRenewal queues a certificate request, signed by the worker's key, once a
-// third or less of the certificate's validity is left, unless a request waits
-// for its answer or renewal stopped on this connection.
+// third or less of the certificate's validity is left, unless renewal stopped
+// on this connection or a request waits for its answer. A request with no
+// answer within the silence limit is asked again: execution-controller
+// answers nothing when it fails on its own side.
 func (c *Connector) askRenewal(r *renewal, queue func(protocol.Outgoing) bool) {
-	if r.asked || r.stopped || !r.id.RenewalDue(c.now()) {
+	now := c.now()
+	waiting := !r.askedAt.IsZero() && now.Sub(r.askedAt) < c.cfg.Silence
+	if waiting || r.stopped || !r.id.RenewalDue(now) {
 		return
 	}
 	csr, err := identity.CertificateRequest(r.id.Key, c.cfg.WorkerID)
@@ -432,7 +437,7 @@ func (c *Connector) askRenewal(r *renewal, queue func(protocol.Outgoing) bool) {
 		return
 	}
 	if queue(protocol.Outgoing{Renew: &protocol.Renew{CertificateRequest: csr}}) {
-		r.asked = true
+		r.askedAt = now
 		c.logger.Info("Renewing the worker's certificate on the connection")
 	}
 }
@@ -440,7 +445,7 @@ func (c *Connector) askRenewal(r *renewal, queue func(protocol.Outgoing) bool) {
 // takeCertificate keeps a renewed certificate beside the worker's key, or
 // logs a refused renewal, which is not asked again on this connection.
 func (c *Connector) takeCertificate(ctx context.Context, r *renewal, answer protocol.Certificate) {
-	r.asked = false
+	r.askedAt = time.Time{}
 	if answer.Refusal != nil {
 		r.stopped = true
 		c.logger.Warn("execution-controller refused to renew the worker's certificate",

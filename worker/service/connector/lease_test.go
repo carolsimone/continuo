@@ -136,7 +136,7 @@ func TestLeaveReconnectsAfterTheDelayItNames(t *testing.T) {
 }
 
 // The worker always closes its old connection before it opens a new one, so
-// a heartbeat on an old connection after a newer one took the worker's lease
+// a message on an old connection after a newer one took the worker's lease
 // can only come from a second process holding its key.
 func TestTheOldConnectionClosesBeforeANewOneOpens(t *testing.T) {
 	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
@@ -270,4 +270,46 @@ func TestAnExpiredWorkerRegistersAgainByItself(t *testing.T) {
 	got, _ := store.Load(context.Background())
 	assert.Equal(t, id.Key, got.Key)
 	assert.Equal(t, []byte("cert-1"), got.Certificate)
+}
+
+// A renewal that gets no answer within the silence limit is asked again on
+// the same connection: execution-controller answers nothing when it fails on
+// its own side.
+func TestARenewalWithNoAnswerIsAskedAgain(t *testing.T) {
+	now := time.Now()
+	h := newHarnessLogging(t, &memoryStore{id: selfSigned(t, "worker", now.Add(-20*time.Hour), now.Add(4*time.Hour))}, nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() { // execution-controller's heartbeats keep the connection open
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+				select {
+				case s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now()}}:
+				case <-stop:
+					return
+				}
+			}
+		}
+	}()
+
+	renews := 0
+	deadline := time.After(5 * time.Second)
+	for renews < 2 {
+		select {
+		case m := <-s.sent:
+			if m.Renew != nil {
+				renews++
+			}
+		case <-deadline:
+			t.Fatalf("the worker asked %d times, want a second ask after the silence limit", renews)
+		}
+	}
 }

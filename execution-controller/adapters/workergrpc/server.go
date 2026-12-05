@@ -497,8 +497,10 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				return nil
 			}
 		case <-leave:
+			// A stream watched for a takeover gets no Leave: the watch ends
+			// it, and Shutdown waits for it.
 			leave = nil
-			if leaving == nil && !sendLeave(model.WorkerLeaveReasonShutdown) {
+			if watch == nil && leaving == nil && !sendLeave(model.WorkerLeaveReasonShutdown) {
 				return nil
 			}
 		case <-leaving:

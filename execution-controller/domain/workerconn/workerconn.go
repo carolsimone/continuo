@@ -229,7 +229,6 @@ type Holder struct {
 // renewals keeps it.
 const LeaseDuration = workerprotocol.SilenceLimit
 
-
 // ConnectionMaxAge is the age at which an execution-controller instance asks
 // a connection to leave: between 100 and 120 minutes, at the point random
 // (in [0, 1)) picks, so connections taken together do not all end together.

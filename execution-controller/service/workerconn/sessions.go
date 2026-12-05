@@ -182,9 +182,8 @@ func (s *Sessions) Renew(ctx context.Context) error {
 
 // Run renews the held leases at once, then every heartbeat interval,
 // whenever the removal signal wakes and when Open asks for one more renewal,
-// until ctx ends. A failed renewal is
-// logged and tried again at the next interval: a lease lasts three
-// intervals.
+// until ctx ends. A failed renewal is logged and tried again at the next
+// interval: a lease lasts three intervals.
 func (s *Sessions) Run(ctx context.Context) error {
 	ticker := time.NewTicker(workerprotocol.HeartbeatInterval)
 	defer ticker.Stop()
