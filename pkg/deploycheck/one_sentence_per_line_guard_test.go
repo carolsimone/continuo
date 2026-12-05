@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // oneSentenceRule starts the line by which a file declares that each of its
@@ -34,16 +36,16 @@ func lowercaseNames(files []string) []string {
 
 // sentenceEndPattern matches a `.`, `?` or `!`, with any closing marks after
 // it (`)`, `"`, `'`, `*`, `_`), followed by spaces or tabs and the start of
-// the next sentence: a capital letter, a backtick or one of names as a whole
-// word (followed by neither a letter, a digit, `_` nor `-`), with any opening
-// marks before it (`*`, `_`, `(`, `"`, `'`, `[`). The submatch is that start,
-// its opening marks included.
+// the next sentence: a capital letter, a backtick or one of names, with any
+// opening marks before it (`*`, `_`, `(`, `"`, `'`, `[`). The first submatch
+// is that start, its opening marks included; the second is the name, which
+// starts a sentence only as a whole word (see wholeWordEnd).
 func sentenceEndPattern(names []string) *regexp.Regexp {
 	quoted := make([]string, len(names))
 	for i, n := range names {
 		quoted[i] = regexp.QuoteMeta(n)
 	}
-	return regexp.MustCompile("[.?!][)\"'*_]*[ \t]+([*_(\"'\\[]*(?:[A-Z`]|(?:" + strings.Join(quoted, "|") + ")(?:[^\\pL\\pN_-]|$)))")
+	return regexp.MustCompile("[.?!][)\"'*_]*[ \t]+([*_(\"'\\[]*(?:[A-Z`]|(" + strings.Join(quoted, "|") + ")))")
 }
 
 var (
@@ -171,9 +173,23 @@ func secondSentenceStarts(line string, sentenceEnd *regexp.Regexp) []int {
 		if abbreviationEnd.MatchString(prose[from : end+1]) {
 			continue
 		}
+		if m[4] >= 0 && !wholeWordEnd(prose, from+m[5]) {
+			continue
+		}
 		starts = append(starts, start)
 	}
 	return starts
+}
+
+// wholeWordEnd reports whether a word that ends at offset i of s ends there:
+// neither a letter, a digit, `_` nor `-` follows it. It reads the character
+// without consuming it, so a sentence end right after a name still counts.
+func wholeWordEnd(s string, i int) bool {
+	if i >= len(s) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(s[i:])
+	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-'
 }
 
 // maskInlineCode returns line with the text of each inline code span replaced
