@@ -181,16 +181,23 @@ All three routes live under `/api/v1` on the `ui`. Each takes
 | `GET /api/v1/releases/{id}` | Read a release (below). |
 | `GET /api/v1/live-release` | Which release production is serving: `{live_release_id, node_count, updated_at}`. An empty `live_release_id` means production has never been seeded. |
 
-**Submit body.** `release_id`, `project` and `image_tag` are required;
-`image_digest` (a string, below), `bootstrap` and `rebaseline` (JSON booleans), `kind` (`dbt`, the default,
+**Submit body.** `release_id`, `project` and `image_tag` are required, and so
+is `image_digest` (a string, below) for the kinds `dbt` and `python`;
+`bootstrap` and `rebaseline` (JSON booleans), `kind` (`dbt`, the default,
 `python` or `ontology`), `repo` and `commit_sha` are optional. Any other field is a `400`.
 `image_digest` is the digest of the image `image_tag` names, as your registry
 reports it after the push (`sha256:` followed by 64 lowercase hex digits; for
 example `docker buildx build --push --metadata-file meta.json` writes it as
-`containerimage.digest`). With it, every Job of the release (its compile and
-seed-build legs, and every task of a run on it) pulls the image by digest,
-`<image>@sha256:…`, so a tag moved after the release cannot change what runs.
-Without it, Jobs pull the image by tag. A value of any other form is a `400`. `release_id` must
+`containerimage.digest`). Every Job of the release (its compile and seed-build
+legs, every task of a run on it, and a fix's release check of it) pulls the
+image by that digest, `<image>@sha256:…`, so a tag moved after the release
+cannot change what runs. A release of a `dbt` or `python` project without it is
+a `400` that names the project (`invalid candidate: project "<name>" names its
+image without a digest: …`), and so is a value of any other form. A release of
+kind `ontology` runs no Job and needs none. An image loaded straight onto the
+cluster's nodes (`kind load`) has no digest a Job can pull it by: push it to a
+registry the cluster reaches. A release recorded before continuo required the
+digest runs its image by tag until its project releases again. `release_id` must
 match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`: it starts with a letter or digit and
 continues with letters, digits, `.`, `_` or `-`, at most 128 characters in all;
 anything else is a `400`. With a CI token, `repo` and `commit_sha` are taken from
@@ -231,7 +238,7 @@ one read every few seconds.
 
 | Status | `code` | Meaning |
 |---|---|---|
-| 400 | `bad_request` | Malformed JSON, an unknown or mistyped field, a missing required field, `rebaseline` without `"bootstrap": true`, a `release_id` outside the pattern above, an `image_digest` that is not `sha256:` followed by 64 lowercase hex digits, or a `kind` other than `dbt`, `python` or `ontology`: the kind `ontology` is refused while the install's ontology switch is off (`contracts.ontology.enabled`). |
+| 400 | `bad_request` | Malformed JSON, an unknown or mistyped field, a missing required field (`image_digest` included, for a `dbt` or `python` project), `rebaseline` without `"bootstrap": true`, a `release_id` outside the pattern above, an `image_digest` that is not `sha256:` followed by 64 lowercase hex digits, or a `kind` other than `dbt`, `python` or `ontology`: the kind `ontology` is refused while the install's ontology switch is off (`contracts.ontology.enabled`). |
 | 401 | `invalid_token` | The bearer token is malformed, expired, for the wrong audience, from an untrusted issuer, signed with an algorithm other than RS256, or valid for longer than one hour. The response carries `WWW-Authenticate: Bearer error="invalid_token"`. A request with no credential at all answers `401` with code `unauthenticated`. |
 | 403 | `forbidden` | The identity may not do this: a repository not bound to the project it submits, a repository bound to no project at all (on every route), a viewer submitting, or a CI token calling any other route. |
 | 403 | `claim_mismatch` | The body's `repo` or `commit_sha` differs from the token's. |

@@ -17,7 +17,10 @@ global:
   # (then the ref is <imageRepositoryPrefix>/continuo-<name>:<imageTag>).
   imageRegistry: ghcr.io
   imageRepositoryPrefix: carolsimone
-  # Empty string = use the chart appVersion (set by the release flow).
+  # Empty string = use the chart appVersion (set by the release flow). A
+  # published chart names each continuo image at that tag by its digest
+  # (files/image-digests.yaml, written by the release workflow); any other tag
+  # names the images by tag alone.
   imageTag: ""
   imagePullPolicy: IfNotPresent
 

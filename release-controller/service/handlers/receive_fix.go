@@ -28,8 +28,9 @@ type ReceiveFixInput struct {
 	CheckID  string
 	Project  string
 	ImageTag string
-	// ImageDigest is the digest of the image ImageTag names, when the
-	// rejected release named one; the check's Jobs then run the image by it.
+	// ImageDigest is the digest the rejected release recorded for the image
+	// ImageTag names; the check's Jobs run the image by it. Required: a check
+	// without it is refused (HTTP 400).
 	ImageDigest string
 	// Kind is the project's manifest kind: "dbt" or "python".
 	// Required: an absent kind is a caller bug, not a default.
@@ -84,6 +85,10 @@ func (i ReceiveFixInput) validate() (release.ManifestKind, error) {
 	}
 	if kind == release.ManifestKindPython && i.SourceOverlayURI != "" {
 		return "", fmt.Errorf("%w: source_overlay_uri is accepted only with kind dbt", ErrInvalidInput)
+	}
+	if err := i.image().RequireDigest(i.Project, kind); err != nil {
+		return "", fmt.Errorf("%w: %v: a fix's release check carries the digest release %s recorded for the project's image",
+			ErrInvalidInput, err, i.VerifiesReleaseID)
 	}
 	return kind, nil
 }

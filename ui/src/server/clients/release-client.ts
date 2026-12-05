@@ -4,7 +4,9 @@ export interface ReleaseSubmission {
   project: string;
   image_tag: string;
   // The digest (sha256:<64 hex>) of the image image_tag names; every Job of
-  // the release then runs the image by digest.
+  // the release runs the image by it. release-controller refuses a dbt or
+  // python release without one, and an ontology release, which runs no Job,
+  // may leave it out.
   image_digest?: string;
   bootstrap?: boolean;
   rebaseline?: boolean;

@@ -19,7 +19,7 @@ func TestIntegration_FailedValidationKeepsLiveReleaseUnchanged(t *testing.T) {
 
 	// Seed candidate through happy stages up to Validating
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "service-1", ReleaseID: "rFAIL", ImageTag: "sha-rFAIL",
+		Project: "service-1", ReleaseID: "rFAIL", ImageTag: "sha-rFAIL", ImageDigest: testImageDigest,
 		Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
 	}))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))

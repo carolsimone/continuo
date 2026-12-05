@@ -54,6 +54,18 @@ UPGRADE NOTES
   secrets or annotations your Job pods took from the default ServiceAccount
   go in execution.jobServiceAccount.
 
+  A release of a dbt or python project must now name its image's digest:
+  release-controller answers a release without image_digest with 400, naming
+  the project, and so it answers a fix's release check of a release that
+  names none. Have each project's CI send the digest its registry reported
+  for the pushed image (beside image_tag), and release each project once
+  after this upgrade; a dbt project's image first names its user by number
+  (above). A release recorded before the upgrade runs its image by tag until
+  its project releases again. Every continuo image this chart names now
+  carries its digest (<image>:<tag>@sha256:...): a mirror in your own
+  registry must copy each image whole, with every platform (docker buildx
+  imagetools create, crane copy), to keep the digest.
+
   A validation.imageTag below v0.18.0 fails the render: a runner below v0.15.0
   knows neither the dependents check's op dependents_check nor build_from_prod,
   one below v0.17.0 exits 2 in a report-mode dependents check it cannot run,

@@ -16,15 +16,19 @@ execution-controller composes your image reference as
 `<teamImagePrefix>/<project-name>:<IMAGE_TAG>` — e.g. Docker Hub user +
 repository named after the project. `global.teamImagePrefix` in the chart
 feeds the prefix; with an empty prefix the reference is the bare
-`<project-name>:<tag>` (side-loaded images). The tag is always explicit;
+`<project-name>:<tag>`. The tag is always explicit;
 there is no `:latest` fallback.
 
-When the release names the image's digest (`image_digest` on
-`POST /api/v1/releases`, `sha256:` followed by 64 lowercase hex digits), every Job of
-the release runs `<teamImagePrefix>/<project-name>@<digest>` instead: the
-compile and seed-build legs and every task of a run on the release. A digest
+The release names the image's digest too (`image_digest` on
+`POST /api/v1/releases`, `sha256:` followed by 64 lowercase hex digits, as your
+registry reports it after the push), and every Job of the release runs
+`<teamImagePrefix>/<project-name>@<digest>`: the compile and seed-build legs,
+every task of a run on the release and a fix's release check of it. A digest
 names the image's content, so a tag pushed again after the release cannot
-change what runs.
+change what runs. A release without it is refused (`400`), so the image must
+live in a registry the cluster pulls from: an image side-loaded onto the nodes
+has no digest a Job can pull it by. Only a release recorded before continuo
+required the digest runs its image by tag.
 
 ## What your container must do
 

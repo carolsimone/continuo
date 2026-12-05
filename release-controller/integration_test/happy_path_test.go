@@ -29,6 +29,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// testImageDigest is the image digest the tests' releases name: a release of a
+// project that runs its image must name one.
+const testImageDigest = "sha256:0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+
 func setup(t *testing.T) (*httpinfra.Server, *handlers.Deps, *sqlx.DB) {
 	t.Helper()
 	dsn := os.Getenv("RELEASE_TEST_PG_DSN")
@@ -62,11 +66,12 @@ func TestIntegration_HappyPath(t *testing.T) {
 
 	// 1. POST /releases
 	body, _ := json.Marshal(httpinfra.ReceiveCandidateRequest{
-		Project:   "service-1",
-		ReleaseID: "rA",
-		ImageTag:  "sha-rA",
-		Repo:      "acme/demo",
-		CommitSHA: "deadbeefcafe1234",
+		Project:     "service-1",
+		ReleaseID:   "rA",
+		ImageTag:    "sha-rA",
+		ImageDigest: testImageDigest,
+		Repo:        "acme/demo",
+		CommitSHA:   "deadbeefcafe1234",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader(body))
 	w := httptest.NewRecorder()

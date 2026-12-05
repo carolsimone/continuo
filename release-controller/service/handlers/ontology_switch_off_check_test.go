@@ -127,7 +127,7 @@ func TestNodeKindChecksAreUnaffectedByTheOntologySwitchBeingOff(t *testing.T) {
 		deps.Bucket = "b"
 		require.False(t, deps.OntologyEnabled)
 		require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-			Project: "svc-a", ReleaseID: "rDbt", ImageTag: "t", Repo: "acme/demo", CommitSHA: "deadbeef",
+			Project: "svc-a", ReleaseID: "rDbt", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 		}))
 
 		require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
@@ -140,7 +140,7 @@ func TestNodeKindChecksAreUnaffectedByTheOntologySwitchBeingOff(t *testing.T) {
 		deps.Bucket = "continuo"
 		require.False(t, deps.OntologyEnabled)
 		require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-			Project: "svc-py", ReleaseID: "rPy", ImageTag: "sha-py", Repo: "acme/demo", CommitSHA: "deadbeef",
+			Project: "svc-py", ReleaseID: "rPy", ImageTag: "sha-py", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 			Kind: "python", Bootstrap: true,
 		}))
 		require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))

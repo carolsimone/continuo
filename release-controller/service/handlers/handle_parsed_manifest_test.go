@@ -39,7 +39,7 @@ func seedToParsing(t *testing.T, releaseID string, imageTags map[string]string) 
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   project,
 		ReleaseID: releaseID,
-		ImageTag:  tag,
+		ImageTag:  tag, ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeef",
 	}))
@@ -78,7 +78,7 @@ func seedToParsingBootstrap(t *testing.T, releaseID string, imageTags map[string
 	in := handlers.ReceiveCandidateInput{
 		Project:   changedSvc,
 		ReleaseID: releaseID,
-		ImageTag:  changedTag,
+		ImageTag:  changedTag, ImageDigest: testImageDigest,
 		Bootstrap: true,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeef",
@@ -1166,7 +1166,7 @@ func TestHandleParseOK_CrossProjectUpstreamInCandidatePromotes(t *testing.T) {
 	deps.Bucket = "continuo"
 	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", release.Image{Tag: "sha-b"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 	}))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	// Simulate the compile leg completing (Compiling → Parsing).
@@ -1349,7 +1349,7 @@ func TestHandleParsedManifest_ImageTagsComeFromTheArtifact(t *testing.T) {
 	deps.Bucket = "continuo"
 	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", release.Image{Tag: "tag-beta"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "tag-alpha", Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "svc-a", ReleaseID: "rA", ImageTag: "tag-alpha", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 	}))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{ReleaseID: "rA", Status: "ok"}))
@@ -1416,7 +1416,7 @@ func TestHandleParsedManifest_Bootstrap_PromotesWithoutValidation(t *testing.T) 
 	require.NotNil(t, pointer)
 	assert.Equal(t, "rBoot", pointer.ReleaseID())
 	assert.Equal(t, "s3://continuo/svc-a/rBoot/manifest.json", pointer.ManifestS3Key())
-	assert.Equal(t, release.Image{Tag: "sha-a"}, pointer.Image())
+	assert.Equal(t, release.Image{Tag: "sha-a", Digest: testImageDigest}, pointer.Image())
 }
 
 // TestHandleParsedManifest_AssignsPerNodeValidationOp asserts the six

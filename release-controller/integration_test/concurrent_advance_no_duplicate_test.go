@@ -29,7 +29,7 @@ func TestIntegration_ConcurrentAdvance_PromotesAtMostOnce(t *testing.T) {
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "service-1",
 		ReleaseID: "rA",
-		ImageTag:  "sha-rA",
+		ImageTag:  "sha-rA", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeefcafe1234",
 	}))

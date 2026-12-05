@@ -121,6 +121,9 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 	checkID := releaseChecks[0].CheckID
 	require.NotEmpty(t, checkID)
 	assertReleaseQueueNamedFix(t, ctx, clients, checkID, batchVerifyBudget)
+	require.Equal(t, recordedJobImage(t, changedProject+":"+changedImageTag).Digest(),
+		releaseCheckImageDigests(t, ctx, clients, checkID)[changedProject],
+		"the fix's release check carries the digest of the release it fixes")
 
 	// 4. The release check rebuilds ybreak_up from the candidate (ok) and fails
 	//    the consumer that still reads the dropped column. Under a
@@ -137,6 +140,24 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 	require.Contains(t, failed.VerifyError, "ybreak_down",
 		"the recorded reason must name the node the release check failed; got %q", failed.VerifyError)
 	t.Logf("✅ release check %s failed the consumer-side fix: %s", checkID, failed.VerifyError)
+}
+
+// releaseCheckImageDigests reads the image digest of each project a release
+// check holds from release-controller.
+func releaseCheckImageDigests(t *testing.T, ctx context.Context, clients *testClients, checkID string) map[string]string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		fmt.Sprintf("%s/release-checks/%s", clients.releaseBase, checkID), nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var body struct {
+		ImageDigests map[string]string `json:"image_digests"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	return body.ImageDigests
 }
 
 // releaseCheckPerNodeStatus reads a release check's per-node validation

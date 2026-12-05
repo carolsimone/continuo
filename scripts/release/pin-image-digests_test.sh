@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Test for pin-image-digests.sh, the step of release.yml that records the digest
+# of every continuo image in the chart it publishes, and for the chart's image
+# helpers that read that record. A stub docker answers `buildx imagetools
+# inspect <ref> --format {{.Manifest.Digest}}` from $STUB_DIGESTS (lines of
+# "<ref> <digest>"), so no registry is touched. helm renders a copy of the real
+# chart.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/pin-image-digests.sh"; ROOT="$(cd "${HERE}/../.." && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/pin-image-digests_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
+assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
+
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$1 $2 $3" = "buildx imagetools inspect" ] || { echo "unexpected docker call: $*" >&2; exit 2; }
+[ "$5 $6" = "--format {{.Manifest.Digest}}" ] || { echo "unexpected format: $*" >&2; exit 2; }
+digest="$(awk -v ref="$4" '$1 == ref { print $2 }' "$STUB_DIGESTS")"
+[ -n "$digest" ] || { echo "ERROR: $4: not found" >&2; exit 1; }
+echo "$digest"
+STUB
+chmod +x "$tmp/bin/docker"
+
+images=()
+while read -r name; do images+=("$name"); done < <(grep -vE '^[[:space:]]*(#|$)' "${HERE}/continuo-images.txt")
+engines=(postgres trino)
+runtime_tag="$(helm template continuo "${ROOT}/deploy/continuo" | grep -oE 'continuo-python-runtime-postgres:[^"@ ]+' | head -1 | cut -d: -f2)"
+
+# digest_of N: a well-formed digest unique to N.
+digest_of(){ printf 'sha256:%064x' "$1"; }
+: > "$tmp/digests"
+i=1
+for name in "${images[@]}"; do
+  echo "ghcr.io/acme/continuo-${name}:v9.9.9 $(digest_of $i)" >> "$tmp/digests"; i=$((i + 1))
+done
+for eng in "${engines[@]}"; do
+  echo "ghcr.io/acme/continuo-python-runtime-${eng}:${runtime_tag} $(digest_of $i)" >> "$tmp/digests"; i=$((i + 1))
+done
+
+# fresh_chart: a copy of the real chart, its record of digests as the source tree has it.
+fresh_chart(){ rm -rf "$tmp/chart"; cp -R "${ROOT}/deploy/continuo" "$tmp/chart"; }
+pin(){ PATH="$tmp/bin:$PATH" STUB_DIGESTS="$1" bash "$S" "$tmp/chart" v9.9.9 acme >"$tmp/out" 2>&1; rc=$?; }
+render(){ helm template continuo "$tmp/chart" "$@" > "$tmp/render" 2>>"$tmp/out"; }
+record="$tmp/chart/files/image-digests.yaml"
+
+fresh_chart
+render
+assert "the source tree records no digest, so the chart names every continuo image by tag" \
+  "! grep -q '@sha256:' \"$tmp/render\" && grep -qE 'continuo-run-controller:0\.0\.0-dev\"' \"$tmp/render\""
+
+pin "$tmp/digests"
+assert "it records the digest of every image the release publishes" "[ $rc -eq 0 ] && \
+  grep -q 'run-controller:' \"$record\" && grep -q \"digest: $(digest_of 1)\" \"$record\" && \
+  [ \"\$(grep -c 'tag: v9.9.9' \"$record\")\" -eq ${#images[@]} ]"
+assert "it records the digest of each engine's runtime image at the chart's default tag" \
+  "[ \"\$(grep -c \"tag: ${runtime_tag}\" \"$record\")\" -eq ${#engines[@]} ] && grep -q 'python-runtime-trino:' \"$record\""
+
+render --set global.imageTag=v9.9.9
+assert "the chart names an image by the digest recorded for the tag it renders" \
+  "grep -q \"continuo-run-controller:v9.9.9@$(digest_of 1)\" \"$tmp/render\" && \
+   grep -q \"continuo-dbt:v9.9.9@\" \"$tmp/render\" && grep -q \"continuo-s3-sidecar:v9.9.9@\" \"$tmp/render\" && \
+   grep -qE \"continuo-python-runtime-postgres:${runtime_tag}@sha256:[0-9a-f]{64}\" \"$tmp/render\""
+
+render --set global.imageTag=v1.0.0 --set validation.imageTag=v0.18.1
+assert "an image at another tag than the recorded one is named by tag" \
+  "! grep -q '@sha256:' \"$tmp/render\" && grep -q 'continuo-run-controller:v1.0.0\"' \"$tmp/render\" && \
+   grep -q 'continuo-python-runtime-postgres:v0.18.1\"' \"$tmp/render\""
+
+render --set global.imageTag=v9.9.9 --set global.imageRegistry=registry.acme.com
+assert "a copy of the image in another registry keeps the digest" \
+  "grep -q \"registry.acme.com/carolsimone/continuo-run-controller:v9.9.9@$(digest_of 1)\" \"$tmp/render\""
+
+fresh_chart
+grep -v 'continuo-worker:' "$tmp/digests" > "$tmp/digests-no-worker"
+pin "$tmp/digests-no-worker"
+assert "an image the registry does not have fails the step and records nothing" \
+  "[ $rc -ne 0 ] && grep -q 'ghcr.io/acme/continuo-worker:v9.9.9' \"$tmp/out\" && cmp -s \"$record\" \"${ROOT}/deploy/continuo/files/image-digests.yaml\""
+
+fresh_chart
+sed 's/ sha256:.*/ sha256:short/' "$tmp/digests" > "$tmp/digests-bad"
+pin "$tmp/digests-bad"
+assert "a digest that is not one fails the step and records nothing" \
+  "[ $rc -ne 0 ] && grep -q 'sha256:short' \"$tmp/out\" && cmp -s \"$record\" \"${ROOT}/deploy/continuo/files/image-digests.yaml\""
+
+assert "release.yml pins the digests before it packages the chart" \
+  "awk '/pin-image-digests.sh/ { pin = NR } /helm package/ { pkg = NR } END { exit !(pin && pkg && pin < pkg) }' \"${ROOT}/.github/workflows/release.yml\""
+
+exit "$fail"

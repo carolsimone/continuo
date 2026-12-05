@@ -119,7 +119,7 @@ schema:
 	}})
 	putODCSBundle(t, ctx, clients, dupE2EProject, releaseID, bundle)
 
-	postPythonRelease(t, clients, dupE2EProject, releaseID, dupE2EImage, false)
+	postPythonReleaseWithDigest(t, clients, dupE2EProject, releaseID, dupE2EImage, dupE2EImageDigest, false)
 
 	waitForReleaseRejected(t, ctx, clients, releaseID, 3*time.Minute)
 
@@ -148,9 +148,13 @@ schema:
 // only for the duration of the test and is removed from the production pointers on cleanup.
 const dupE2EProject = "e2e-dup-collider"
 
-// dupE2EImage is an arbitrary tag: the release is rejected at parse time, so no
-// Job is ever created from it.
-const dupE2EImage = "e2e-dup:latest"
+// dupE2EImage and dupE2EImageDigest name an image no registry holds: the
+// release is rejected at parse time, so no Job is ever created from it, and the
+// digest only has to be well formed for the release to be accepted.
+const (
+	dupE2EImage       = "e2e-dup:latest"
+	dupE2EImageDigest = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+)
 
 // splitUniqueID splits "<schema>.<table>" into its two segments.
 func splitUniqueID(t *testing.T, uniqueID string) (schema, table string) {

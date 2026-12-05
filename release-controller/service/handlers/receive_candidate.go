@@ -49,7 +49,8 @@ var ErrOntologyProjectConflict = errors.New("ontology project conflict")
 var ErrReleaseIDConflict = errors.New("release id already names a different candidate")
 
 // ReceiveCandidateInput carries the fields required to register a new release
-// candidate. Project, ReleaseID, ImageTag, Repo, and CommitSHA are mandatory;
+// candidate. Project, ReleaseID, ImageTag, Repo, and CommitSHA are mandatory,
+// and so is ImageDigest for a project that runs its image;
 // Bootstrap is optional (defaults false) and, when true, promotes the release
 // without validation. Rebaseline is optional (defaults false), is accepted only
 // together with Bootstrap, and marks the release as one that re-baselines
@@ -62,9 +63,11 @@ type ReceiveCandidateInput struct {
 	Project   string
 	ReleaseID string
 	ImageTag  string
-	// ImageDigest is optional: the digest (sha256:<64 hex>) of the image
-	// ImageTag names. When set, every Job of the release runs the project's
-	// image by digest; a malformed one is refused (HTTP 400).
+	// ImageDigest is the digest (sha256:<64 hex>) of the image ImageTag names,
+	// and every Job of the release runs the project's image by it. It is
+	// required for the kinds dbt and python, whose nodes run in Jobs, and
+	// optional for an ontology, which runs none; a missing or malformed one
+	// is refused (HTTP 400).
 	ImageDigest string
 	Bootstrap   bool
 	// Rebaseline asks a bootstrap release to tell run-controller to record
@@ -111,11 +114,15 @@ func (i ReceiveCandidateInput) validate() error {
 	if i.CommitSHA == "" {
 		return errors.New("commit_sha is required")
 	}
-	if _, err := i.manifestKind(); err != nil {
+	kind, err := i.manifestKind()
+	if err != nil {
 		return err
 	}
 	if i.Shadow || i.SourceOverlayURI != "" || i.VerifiesReleaseID != "" {
 		return errors.New("shadow, source_overlay_uri and verifies_release_id are not accepted here; a fix's release check is posted to POST /release-checks")
+	}
+	if err := i.image().RequireDigest(i.Project, kind); err != nil {
+		return fmt.Errorf("%w: send image_digest, the digest (sha256:<64 hex>) your registry reported for the image image_tag names", err)
 	}
 	return nil
 }

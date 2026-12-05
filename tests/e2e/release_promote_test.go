@@ -920,21 +920,19 @@ func seedProductionPointers(t *testing.T, ctx context.Context, clients *testClie
 // postRelease submits a dbt release through the public API as the CI pipeline
 // of the dbt fixture repository, with the digest the local registry recorded
 // for the project's image beside its tag, so every Job of the release runs the
-// image by digest. An image the record does not hold (a fixture provisioned
-// outside scripts/lib/registry.sh, such as COMPILE_FIXTURE_PROJECT's) is
-// released by tag alone. When bootstrap is true the release promotes without
-// validation, covering the first-ever deploy scenario.
+// image by digest. A release without a digest is refused, so the image must be
+// one scripts/lib/registry.sh pushed and recorded. When bootstrap is true the
+// release promotes without validation, covering the first-ever deploy
+// scenario.
 func postRelease(t *testing.T, clients *testClients, project, releaseID, imageTag string, bootstrap bool) {
 	t.Helper()
 	token := mintCIToken(t, e2eDbtRepositoryID, "carolsimone/continuo-demo", imageTag)
 	release := map[string]any{
-		"project":    project,
-		"release_id": releaseID,
-		"image_tag":  imageTag,
-		"bootstrap":  bootstrap,
-	}
-	if image, ok := recordedJobImages(t)[project+":"+imageTag]; ok {
-		release["image_digest"] = image.Digest()
+		"project":      project,
+		"release_id":   releaseID,
+		"image_tag":    imageTag,
+		"image_digest": recordedJobImage(t, project+":"+imageTag).Digest(),
+		"bootstrap":    bootstrap,
 	}
 	status, body := submitPublicRelease(t, clients, token, release)
 	require.Equal(t, http.StatusAccepted, status, "POST /api/v1/releases: expected 202, got %d: %v", status, body)

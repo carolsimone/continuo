@@ -18,9 +18,20 @@ helm install continuo oci://ghcr.io/carolsimone/charts/continuo \
 ```
 
 No `--set global.imageTag` here: the published chart's `appVersion` is the
-release tag (`v<X.Y.Z>`), which pins every continuo image to that release.
+release tag (`v<X.Y.Z>`), and the published chart names every continuo image
+by its digest at that tag (`<image>:v<X.Y.Z>@sha256:…`), the validation runtime
+image of each engine at its default tag included, so a tag moved to other
+content cannot change what runs. The release workflow records those digests in
+the chart's `files/image-digests.yaml` before it packages the chart. An image
+rendered at another tag (a `global.imageTag` or `validation.imageTag` override)
+is named by that tag alone. A mirror of the images in your own registry
+(`global.imageRegistry`) keeps the digests only when it copies each image whole,
+with every platform, as `docker buildx imagetools create` and `crane copy` do;
+`docker pull` followed by `docker push` pushes one platform's image under
+another digest, which the pinned reference does not find.
 Repo-clone installs (the rest of this README) still pass `global.imageTag`
-explicitly, because the in-repo `appVersion` is a dev placeholder.
+explicitly, because the in-repo `appVersion` is a dev placeholder and the
+in-repo record of digests is empty, so they name every image by tag.
 
 ## 1. Quickstart (bundled everything)
 
@@ -262,13 +273,13 @@ Every container in this chart, bundled or not, gets:
 
 | Key | Purpose |
 |---|---|
-| `global.imageRegistry` / `global.imageRepositoryPrefix` / `global.imageTag` | Compose continuo-owned component image refs as `<registry>/<prefix>/continuo-<component>:<tag>`. Empty `imageTag` falls back to `Chart.appVersion`. Does not apply to the validation image — see `validation.engine` / `validation.imageTag` below. |
+| `global.imageRegistry` / `global.imageRepositoryPrefix` / `global.imageTag` | Compose continuo-owned component image refs as `<registry>/<prefix>/continuo-<component>:<tag>`, followed by `@<digest>` in a published chart when `<tag>` is the release tag (see the top of this README). Empty `imageTag` falls back to `Chart.appVersion`. Does not apply to the validation image — see `validation.engine` / `validation.imageTag` below. |
 | `global.deadLetterControllerGrpcAddr` | In-cluster gRPC address of dead-letter-controller's `DeadLetterService` (default `dead-letter-controller:50055`), set on agent-chat as `CONTINUO_DEAD_LETTER_ADDR` for the `continuo dlq` commands it runs. Set it, together with the component's `grpcPort`, only if you move the component. |
 | `global.releaseControllerGrpcAddr` | In-cluster gRPC address of release-controller's `ReleaseQuery` (default `release-controller:50056`), set on agent-chat as `CONTINUO_RELEASE_CONTROLLER_ADDR` for the `continuo release notices` command it runs. Set it, together with the component's `grpcPort`, only if you move the component. |
 | `global.env` | Names the install's environment (`ENV` on the shared ConfigMap, default `production`). No component reads it yet. |
 | `global.logLevel` | Level every Go component and topology-controller log at (`LOG_LEVEL` on the shared ConfigMap, default `INFO`): `DEBUG`, `INFO`, `WARN`, `WARNING` or `ERROR`, in any case. Rendering fails on any other value. ui's server log has no level. |
 | `global.teamImagePrefix` | Registry/namespace prefix execution-controller uses to compose per-team dbt images for compile/seed/scheduled Jobs (unrelated to `global.imageRepositoryPrefix`, which names continuo's own images). |
-| `validation.engine` / `validation.imageTag` | Select and pin the external `continuo-python-runtime-<engine>` image, composed as `<registry>/<prefix>/continuo-python-runtime-<engine>:<imageTag>` (one image ships both the python-node runtime and the validation runner). It ships from a separate repository (`github.com/carolsimone/continuo-python-runtime`) on its own release train, so `imageTag` (default `v0.18.0`) is versioned independently of `global.imageTag`/`appVersion` and must be non-empty. The engine is part of the image name, not the tag, leaving the tag position free for a digest. A plain tag is mutable — the publish workflow re-pushes `:vX.Y.Z` (and `:latest`) on every tag, so re-running a tag moves it under existing installs. For an immutable pin, set `imageTag` to `"vX.Y.Z@sha256:<digest>"`. If you mirror images into a private registry, mirror this ref explicitly — `global.imageTag`'s same-appVersion mirroring does not cover it. A tag below `v0.18.0` fails the render: continuo runs the dependents check (`dependents_check`) and `build_from_prod` on it, runs a report-mode dependents check as a plain command, which a runner below `v0.17.0` fails when it cannot run the check, and stages each changed node's compiled SQL or spec as a local file with the upstream tables to read from the candidate schema, which a runner below `v0.18.0` cannot read. The validation warehouse Secret's role must be able to list the objects that depend on a seed's table (the Postgres catalog) and, on Trino, read the views outside continuo that the probe checks; without it the dependents check reports the warehouse unreachable, or each probe as failed. |
+| `validation.engine` / `validation.imageTag` | Select and pin the external `continuo-python-runtime-<engine>` image, composed as `<registry>/<prefix>/continuo-python-runtime-<engine>:<imageTag>` (one image ships both the python-node runtime and the validation runner). It ships from a separate repository (`github.com/carolsimone/continuo-python-runtime`) on its own release train, so `imageTag` (default `v0.18.0`) is versioned independently of `global.imageTag`/`appVersion` and must be non-empty. The engine is part of the image name, not the tag, leaving the tag position free for a digest. A plain tag is mutable — the publish workflow re-pushes `:vX.Y.Z` (and `:latest`) on every tag, so re-running a tag moves it under existing installs. A published chart names the image of each engine at its default tag by digest; for an immutable pin of another tag, set `imageTag` to `"vX.Y.Z@sha256:<digest>"`. If you mirror images into a private registry, mirror this ref explicitly — `global.imageTag`'s same-appVersion mirroring does not cover it. A tag below `v0.18.0` fails the render: continuo runs the dependents check (`dependents_check`) and `build_from_prod` on it, runs a report-mode dependents check as a plain command, which a runner below `v0.17.0` fails when it cannot run the check, and stages each changed node's compiled SQL or spec as a local file with the upstream tables to read from the candidate schema, which a runner below `v0.18.0` cannot read. The validation warehouse Secret's role must be able to list the objects that depend on a seed's table (the Postgres catalog) and, on Trino, read the views outside continuo that the probe checks; without it the dependents check reports the warehouse unreachable, or each probe as failed. |
 | `global.storageClass` | Default `StorageClass` for every bundled datastore PVC (Persistent Volume Claim); each datastore's own `persistence.storageClass` overrides it. |
 | `postgresql.enabled` / `redis.enabled` / `neo4j.enabled` / `minio.enabled` / `dex.enabled` | Toggle the bundled quickstart instance of each datastore/identity-provider off to bring your own. |
 | `postgresql.auth.existingSecret` / `redis.auth.existingSecret` / `neo4j.auth.existingSecret` / `minio.auth.existingSecret` | Pre-created Secret for the *bundled* instance's credentials (see the reinstall table above for keys), instead of letting the chart generate one. Empty (default) = generate and keep stable across upgrades. |

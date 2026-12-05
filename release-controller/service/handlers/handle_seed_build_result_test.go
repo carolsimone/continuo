@@ -19,6 +19,10 @@ import (
 // --- helpers for seed-build result tests ---
 
 // newTestDeps returns a Deps and fakeStore wired for seed-build result tests.
+// testImageDigest is the image digest the tests' releases name: a release of a
+// project that runs its image must name one.
+const testImageDigest = "sha256:0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+
 func newTestDeps(t *testing.T) (*handlers.Deps, *fakeStore) {
 	t.Helper()
 	deps, store := newDeps(time.Unix(200, 0).UTC())
@@ -65,7 +69,7 @@ func putSeedBuildingRelease(t *testing.T, store *fakeStore, deps *handlers.Deps,
 	require.NoError(t, handlers.ReceiveCandidate(ctx(t), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc-fin",
 		ReleaseID: releaseID,
-		ImageTag:  "sha-fin",
+		ImageTag:  "sha-fin", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "cafebabe",
 	}))

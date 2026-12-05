@@ -45,6 +45,15 @@ func TestPublicAPI_Authorization(t *testing.T) {
 		require.Equal(t, "claim_mismatch", out["code"])
 	})
 
+	t.Run("a release without an image digest is 400 naming the project", func(t *testing.T) {
+		token := mintCIToken(t, e2eDbtRepositoryID, "carolsimone/continuo-demo", "abc")
+		status, out := submitPublicRelease(t, clients, token, body)
+		require.Equal(t, http.StatusBadRequest, status, "%v", out)
+		require.Equal(t, "bad_request", out["code"])
+		require.Equal(t, `invalid candidate: project "service-1" names its image without a digest: `+
+			"send image_digest, the digest (sha256:<64 hex>) your registry reported for the image image_tag names", out["error"])
+	})
+
 	t.Run("a garbage token is 401", func(t *testing.T) {
 		status, out := submitPublicRelease(t, clients, "garbage", body)
 		require.Equal(t, http.StatusUnauthorized, status)

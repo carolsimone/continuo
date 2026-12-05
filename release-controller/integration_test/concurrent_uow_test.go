@@ -27,7 +27,7 @@ func TestIntegration_ConcurrentReceiveAndAdvance_NoTxCollision(t *testing.T) {
 			errs <- handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 				Project:   "service-1",
 				ReleaseID: id,
-				ImageTag:  "sha-" + id,
+				ImageTag:  "sha-" + id, ImageDigest: testImageDigest,
 				Repo:      "acme/demo",
 				CommitSHA: "deadbeefcafe1234",
 			})
