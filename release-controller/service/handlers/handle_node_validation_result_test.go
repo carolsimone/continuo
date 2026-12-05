@@ -94,9 +94,7 @@ func TestHandleNodeValidationResult_StampsNodeTypeFromCandidateTopology(t *testi
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
 		ReleaseID: "rA", Status: "ok",

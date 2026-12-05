@@ -27,10 +27,9 @@ func TestIntegration_FIFO_SerializesConcurrentCandidates(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			id := fmt.Sprintf("r%02d", i)
-			_ = handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-				Project: "service-1", ReleaseID: id, ImageTag: "sha-" + id, ImageDigest: testImageDigest,
-				Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
-			})
+			in := validRelease()
+			in.ReleaseID = id
+			_ = handlers.ReceiveCandidate(context.Background(), deps, in)
 		}(i)
 	}
 	wg.Wait()

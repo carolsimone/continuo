@@ -18,9 +18,9 @@ import (
 func TestAdvanceQueue_NoActive_ActivatesToCompilingAndEmitsCompileRequested(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "my-bucket"
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "tag-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ImageTag = "tag-a"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	r, _ := store.GetRelease("rA")
@@ -68,9 +68,10 @@ func TestAdvanceQueue_OtherProjectsIncluded_ImageTagsAssembledOnRelease(t *testi
 	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/svc-b/rOLD1/manifest.json", release.Image{Tag: "tag-b-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	store.SeedProductionPointer(release.NewProductionPointer("svc-c", "rOLD2", "s3://bucket/svc-c/rOLD2/manifest.json", release.Image{Tag: "tag-c-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rNEW", ImageTag: "tag-a-new", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ReleaseID = "rNEW"
+	in.ImageTag = "tag-a-new"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	entries := outboxEntries(store)
@@ -111,10 +112,11 @@ func TestAdvanceQueue_AssemblesEachProjectsImageDigest(t *testing.T) {
 	store.SeedProductionPointer(release.NewProductionPointer("svc-c", "rOLD2", "s3://bucket/svc-c/rOLD2/manifest.json",
 		release.Image{Tag: "tag-c-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rNEW", ImageTag: "tag-a-new", ImageDigest: "sha256:a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
-		Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ReleaseID = "rNEW"
+	in.ImageTag = "tag-a-new"
+	in.ImageDigest = "sha256:a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	r, _ := store.GetRelease("rNEW")
@@ -150,9 +152,12 @@ func TestAdvanceQueue_ReleaseRequestedCarriesTheImageDigests(t *testing.T) {
 	deps.Bucket = "b"
 	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rOld", "s3://b/svc-dbt/rOld/manifest.json",
 		release.Image{Tag: "t-old", Digest: "sha256:b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"}, release.ManifestKindDbt, time.Unix(0, 0)))
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-py", ReleaseID: "rPy", ImageTag: "img:1", ImageDigest: testImageDigest, Kind: "python", Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.Project = "svc-py"
+	in.ReleaseID = "rPy"
+	in.ImageTag = "img:1"
+	in.Kind = "python"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	entries := outboxEntries(store)
@@ -177,9 +182,7 @@ func TestAdvanceQueue_ProdSeeded_UncoveredProject_BlocksActivation(t *testing.T)
 	}
 	seedProd(t, deps, store, "rProd", topology, time.Unix(0, 0).UTC())
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	// svc-b and svc-c are uncovered, so the release stays Received and nothing
@@ -204,9 +207,7 @@ func TestAdvanceQueue_ProdSeeded_AllProjectsCovered_Proceeds(t *testing.T) {
 	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/svc-b/rOLD1/manifest.json", release.Image{Tag: "tag-b-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 	store.SeedProductionPointer(release.NewProductionPointer("svc-c", "rOLD2", "s3://bucket/svc-c/rOLD2/manifest.json", release.Image{Tag: "tag-c-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	r, _ := store.GetRelease("rA")
@@ -231,9 +232,7 @@ func TestUncoveredProdProjects_IgnoresUnknownExternalNodes(t *testing.T) {
 	}, time.Unix(0, 0).UTC())
 	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "rOLD1", "s3://bucket/svc-b/rOLD1/manifest.json", release.Image{Tag: "tag-b-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	r, _ := store.GetRelease("rA")
@@ -252,9 +251,7 @@ func TestUncoveredProdProjects_StillBlocksOnAnUncoveredProjectBesideAnUnknownExt
 		{UniqueID: "b", ProjectName: "svc-b", NodeType: "dbt-model", UpstreamUniqueIDs: []string{"raw.orders"}},
 	}, time.Unix(0, 0).UTC())
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	r, _ := store.GetRelease("rA")
@@ -264,13 +261,11 @@ func TestUncoveredProdProjects_StillBlocksOnAnUncoveredProjectBesideAnUnknownExt
 func TestAdvanceQueue_ActiveExists_DoesNothing(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc", ReleaseID: "rA", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc", ReleaseID: "rB", ImageTag: "t2", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ReleaseID = "rB"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	rB, _ := store.GetRelease("rB")
 	assert.Equal(t, releasecheck.StatusReceived, rB.Status())
@@ -289,10 +284,12 @@ func TestAdvanceQueue_PythonRelease_SkipsCompile_EmitsReleaseRequested(t *testin
 	deps.Bucket = "b"
 	store.SeedProductionPointer(release.NewProductionPointer("svc-dbt", "rOld", "s3://b/svc-dbt/rOld/manifest.json", release.Image{Tag: "t-old"}, release.ManifestKindDbt, time.Unix(0, 0)))
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-py", ReleaseID: "rPy", ImageTag: "img:1", ImageDigest: testImageDigest, Repo: "acme/py", CommitSHA: "cafebabe",
-		Kind: "python",
-	}))
+	in := validRelease()
+	in.Project = "svc-py"
+	in.ReleaseID = "rPy"
+	in.ImageTag = "img:1"
+	in.Kind = "python"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	r, _ := store.GetRelease("rPy")
@@ -370,9 +367,9 @@ func TestAdvanceQueue_AnOntologyReleaseGoesStraightToParsing(t *testing.T) {
 func TestAdvanceQueue_DbtRelease_StillCompiles(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rDbt", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ReleaseID = "rDbt"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	r, _ := store.GetRelease("rDbt")
 	assert.Equal(t, releasecheck.StatusCompiling, r.Status())
@@ -384,12 +381,12 @@ func TestAdvanceQueue_DbtRelease_StillCompiles(t *testing.T) {
 func TestAdvanceQueue_PicksOldestFirst(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Bucket = "b"
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc", ReleaseID: "rOLD", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc", ReleaseID: "rNEW", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ReleaseID = "rOLD"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
+	in = validRelease()
+	in.ReleaseID = "rNEW"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	rOLD, _ := store.GetRelease("rOLD")
 	rNEW, _ := store.GetRelease("rNEW")

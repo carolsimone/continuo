@@ -17,9 +17,9 @@ import (
 func promoteCandidate(t *testing.T, deps *handlers.Deps, releaseID string, topo release.Topology) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: releaseID, ImageTag: "sha-" + releaseID, ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ReleaseID = releaseID
+	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, in))
 	require.NoError(t, handlers.AdvanceQueue(ctx, deps))
 	require.NoError(t, handlers.HandleCompileResult(ctx, deps, handlers.HandleCompileResultInput{ReleaseID: releaseID, Status: "ok"}))
 	ref, err := deps.Topologies.Write(ctx, releaseID, topo)
@@ -93,9 +93,10 @@ func TestPromote_BootstrapListsTheExactDiff(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 	ctx := context.Background()
-	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rBoot", ImageTag: "sha-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef", Bootstrap: true,
-	}))
+	in := validRelease()
+	in.ReleaseID = "rBoot"
+	in.Bootstrap = true
+	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, in))
 	require.NoError(t, handlers.AdvanceQueue(ctx, deps))
 	require.NoError(t, handlers.HandleCompileResult(ctx, deps, handlers.HandleCompileResultInput{ReleaseID: "rBoot", Status: "ok"}))
 	ref, err := deps.Topologies.Write(ctx, "rBoot", release.Topology{{UniqueID: "a", ProjectName: "svc-a", UpstreamUniqueIDs: []string{}}})
@@ -134,9 +135,10 @@ func TestPromoteToProduction_CarriesTheContractBundle(t *testing.T) {
 		deps, store := newDeps(time.Unix(100, 0).UTC())
 		deps.Bucket = "continuo"
 		ctx := context.Background()
-		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-			Project: "svc-a", ReleaseID: "rV", ImageTag: "sha-rV", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef", Kind: "python",
-		}))
+		in := validRelease()
+		in.ReleaseID = "rV"
+		in.Kind = "python"
+		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, in))
 		require.NoError(t, handlers.AdvanceQueue(ctx, deps))
 		require.NoError(t, handlers.HandleParsedManifest(ctx, deps, handlers.HandleParsedManifestInput{
 			ReleaseID: "rV", Status: "ok", TopologyRef: putTopology(t, deps, "rV", topo),

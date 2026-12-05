@@ -126,9 +126,9 @@ func TestNodeKindChecksAreUnaffectedByTheOntologySwitchBeingOff(t *testing.T) {
 		deps, store := newDeps(time.Unix(200, 0).UTC())
 		deps.Bucket = "b"
 		require.False(t, deps.OntologyEnabled)
-		require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-			Project: "svc-a", ReleaseID: "rDbt", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-		}))
+		in := validRelease()
+		in.ReleaseID = "rDbt"
+		require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 
 		require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
@@ -139,10 +139,12 @@ func TestNodeKindChecksAreUnaffectedByTheOntologySwitchBeingOff(t *testing.T) {
 		deps, store := newDeps(time.Unix(100, 0).UTC())
 		deps.Bucket = "continuo"
 		require.False(t, deps.OntologyEnabled)
-		require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-			Project: "svc-py", ReleaseID: "rPy", ImageTag: "sha-py", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-			Kind: "python", Bootstrap: true,
-		}))
+		in := validRelease()
+		in.Project = "svc-py"
+		in.ReleaseID = "rPy"
+		in.Kind = "python"
+		in.Bootstrap = true
+		require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 		require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 		require.Equal(t, releasecheck.StatusParsing, mustGetRelease(t, store, "rPy").Status())
 

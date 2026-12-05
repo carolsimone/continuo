@@ -3,15 +3,15 @@
 package integration_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/carolsimone/continuo/pkg/testdeps"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
+
+	"github.com/carolsimone/continuo/pkg/testdeps"
 
 	"github.com/carolsimone/continuo/pkg/liveness"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -28,10 +28,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// testImageDigest is the image digest the tests' releases name: a release of a
-// project that runs its image must name one.
-const testImageDigest = "sha256:0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
 
 func setup(t *testing.T) (*httpinfra.Server, *handlers.Deps, *sqlx.DB) {
 	t.Helper()
@@ -65,17 +61,7 @@ func TestIntegration_HappyPath(t *testing.T) {
 	defer db.Close()
 
 	// 1. POST /releases
-	body, _ := json.Marshal(httpinfra.ReceiveCandidateRequest{
-		Project:     "service-1",
-		ReleaseID:   "rA",
-		ImageTag:    "sha-rA",
-		ImageDigest: testImageDigest,
-		Repo:        "acme/demo",
-		CommitSHA:   "deadbeefcafe1234",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader(body))
-	w := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(w, req)
+	w := postRelease(srv, validRelease())
 	assert.Equal(t, http.StatusAccepted, w.Code)
 
 	// 2. Verify release is Compiling (AdvanceQueue ran on POST, promoting the
@@ -125,7 +111,7 @@ func TestIntegration_HappyPath(t *testing.T) {
 	assert.Equal(t, "ok", r.PerNodeResults()[0].Status)
 
 	// 5. GET /live-release
-	req = httptest.NewRequest(http.MethodGet, "/live-release", nil)
+	req := httptest.NewRequest(http.MethodGet, "/live-release", nil)
 	w = httptest.NewRecorder()
 	srv.Routes().ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)

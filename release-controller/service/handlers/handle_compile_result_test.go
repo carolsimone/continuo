@@ -28,13 +28,11 @@ func decodeJSON(t *testing.T, data []byte) map[string]any {
 // manifest_keys list.
 func putCompilingRelease(t *testing.T, store *fakeStore, deps *handlers.Deps, releaseID string) {
 	t.Helper()
-	require.NoError(t, handlers.ReceiveCandidate(ctx(t), deps, handlers.ReceiveCandidateInput{
-		Project:   "svc-a",
-		ReleaseID: releaseID,
-		ImageTag:  "sha-compile", ImageDigest: testImageDigest,
-		Repo:      "acme/demo",
-		CommitSHA: "cafebabe",
-	}))
+	in := validRelease()
+	in.ReleaseID = releaseID
+	in.ImageTag = "sha-compile"
+	in.CommitSHA = "cafebabe"
+	require.NoError(t, handlers.ReceiveCandidate(ctx(t), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(ctx(t), deps))
 
 	r, err := store.GetRelease(releaseID)

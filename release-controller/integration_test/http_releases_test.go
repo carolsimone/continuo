@@ -3,14 +3,12 @@
 package integration_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	httpinfra "github.com/carolsimone/continuo/release-controller/adapters/http"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/service/handlers"
 	"github.com/stretchr/testify/assert"
@@ -22,10 +20,9 @@ func TestIntegration_ListReleasesPaginated(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 	for _, id := range []string{"rh1", "rh2", "rh3"} {
-		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-			Project: "service-1", ReleaseID: id, ImageTag: "t", ImageDigest: testImageDigest,
-			Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
-		}))
+		in := validRelease()
+		in.ReleaseID = id
+		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, in))
 	}
 	req := httptest.NewRequest(http.MethodGet, "/releases?limit=2", nil)
 	w := httptest.NewRecorder()
@@ -49,10 +46,9 @@ func TestIntegration_ListReleasesLimitFallback(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 	for _, id := range []string{"rl1", "rl2", "rl3"} {
-		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-			Project: "service-1", ReleaseID: id, ImageTag: "t", ImageDigest: testImageDigest,
-			Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
-		}))
+		in := validRelease()
+		in.ReleaseID = id
+		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, in))
 	}
 	for _, limit := range []string{"abc", "0", "-1", "999"} {
 		req := httptest.NewRequest(http.MethodGet, "/releases?limit="+limit, nil)
@@ -74,10 +70,9 @@ func TestIntegration_GetReleaseIncludesPerNode(t *testing.T) {
 	ctx := context.Background()
 
 	// Drive through the full failure path so per_node_results are persisted.
-	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-		Project: "service-1", ReleaseID: "rd1", ImageTag: "t", ImageDigest: testImageDigest,
-		Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
-	}))
+	in := validRelease()
+	in.ReleaseID = "rd1"
+	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, in))
 	require.NoError(t, handlers.AdvanceQueue(ctx, deps))
 	require.NoError(t, handlers.HandleCompileResult(ctx, deps, handlers.HandleCompileResultInput{
 		ReleaseID: "rd1", Status: "ok",
@@ -120,21 +115,13 @@ func TestIntegration_PostReleases_UnknownKind_Returns400(t *testing.T) {
 	srv, deps, db := setup(t)
 	defer db.Close()
 
-	body, _ := json.Marshal(httpinfra.ReceiveCandidateRequest{
-		Project:   "svc-bad",
-		ReleaseID: "rBadKind",
-		ImageTag:  "t",
-		Repo:      "acme/demo",
-		CommitSHA: "deadbeefcafe1234",
-		Kind:      "r",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader(body))
-	w := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(w, req)
+	in := validRelease()
+	in.Kind = "r"
+	w := postRelease(srv, in)
 	require.Equal(t, http.StatusBadRequest, w.Code)
 	assert.Contains(t, w.Body.String(), "unknown manifest kind")
 
-	r, err := deps.NewUoW().ReleaseCheckRepo().Get(context.Background(), "rBadKind")
+	r, err := deps.NewUoW().ReleaseCheckRepo().Get(context.Background(), "rA")
 	require.NoError(t, err)
 	assert.Nil(t, r, "no release row should be persisted for a rejected kind")
 }
@@ -148,12 +135,10 @@ func TestIntegration_ReleaseCheckExposedOnItsOwnRoutesOnly(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 
-	require.NoError(t, handlers.ReceiveFix(ctx, deps, handlers.ReceiveFixInput{
-		CheckID: "verify-rv1", Project: "service-1", ImageTag: "t", ImageDigest: testImageDigest, Kind: "dbt",
-		VerifiesReleaseID: "rv1", Round: 1, Try: 1,
-	}))
+	check := validFixCheck()
+	require.NoError(t, handlers.ReceiveFix(ctx, deps, check))
 
-	req := httptest.NewRequest(http.MethodGet, "/release-checks/verify-rv1", nil)
+	req := httptest.NewRequest(http.MethodGet, "/release-checks/"+check.CheckID, nil)
 	w := httptest.NewRecorder()
 	srv.Routes().ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
@@ -161,7 +146,7 @@ func TestIntegration_ReleaseCheckExposedOnItsOwnRoutesOnly(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
 	assert.Equal(t, "received", got["status"])
 
-	req = httptest.NewRequest(http.MethodGet, "/releases/verify-rv1", nil)
+	req = httptest.NewRequest(http.MethodGet, "/releases/"+check.CheckID, nil)
 	w = httptest.NewRecorder()
 	srv.Routes().ServeHTTP(w, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
@@ -175,6 +160,6 @@ func TestIntegration_ReleaseCheckExposedOnItsOwnRoutesOnly(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
 	for _, rel := range list.Releases {
-		assert.NotEqual(t, "verify-rv1", rel["release_id"])
+		assert.NotEqual(t, check.CheckID, rel["release_id"])
 	}
 }

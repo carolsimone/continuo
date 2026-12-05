@@ -20,24 +20,13 @@ import (
 )
 
 func postCandidate(srv *Server, in ReceiveCandidateRequest) *httptest.ResponseRecorder {
-	body, _ := json.Marshal(in)
-	rec := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader(body)))
-	return rec
-}
-
-// testImageDigest is the image digest the tests' releases name: a release of a
-// project that runs its image must name one.
-const testImageDigest = "sha256:0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
-
-func validCandidateInput() ReceiveCandidateRequest {
-	return ReceiveCandidateRequest{Project: "core", ReleaseID: "rel-1", ImageTag: "img:1", ImageDigest: testImageDigest, Repo: "org/r", CommitSHA: "sha"}
+	return postJSON(srv, "/releases", in)
 }
 
 func TestHandleReceiveCandidate_Accepted(t *testing.T) {
 	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
 
-	rec := postCandidate(newTestServer(deps), validCandidateInput())
+	rec := postCandidate(newTestServer(deps), validRelease())
 
 	require.Equal(t, http.StatusAccepted, rec.Code)
 	assert.NotNil(t, releases.releases["rel-1"])
@@ -49,39 +38,37 @@ func TestHandleReceiveCandidate_StoresTheImageDigestAndRefusesAMalformedOne(t *t
 	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
 	srv := newTestServer(deps)
 
-	rec := postCandidateBody(srv, `{"project":"core","release_id":"rel-1","image_tag":"img:1",`+
-		`"image_digest":"sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7","repo":"org/r","commit_sha":"sha"}`)
+	body := wireFields(t, validRelease())
+	body["image_digest"] = "sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"
+	rec := postJSON(srv, "/releases", body)
 	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
 	assert.Equal(t, release.Image{Tag: "img:1", Digest: "sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"}, releases.releases["rel-1"].Image("core"))
 
-	rec = postCandidateBody(srv, `{"project":"core","release_id":"rel-2","image_tag":"img:1",`+
-		`"image_digest":"img:1","repo":"org/r","commit_sha":"sha"}`)
+	body = wireFields(t, validRelease())
+	body["release_id"], body["image_digest"] = "rel-2", "img:1"
+	rec = postJSON(srv, "/releases", body)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), `image_digest "img:1" is not an image digest: sha256: followed by 64 lowercase hex digits`)
 	assert.Nil(t, releases.releases["rel-2"])
-}
-
-func postCandidateBody(srv *Server, body string) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader([]byte(body))))
-	return rec
 }
 
 // A release names its project in the field project: a body that names it
 // only in a field called service is refused as a client error naming
 // project, and stores nothing, while the same body with project is accepted.
 func TestHandleReceiveCandidate_RequiresProjectAndRefusesABodyThatNamesOnlyService(t *testing.T) {
-	const rest = `"release_id":"rel-1","image_tag":"img:1","image_digest":"` + testImageDigest + `","repo":"org/r","commit_sha":"sha"`
+	namesService := wireFields(t, validRelease())
+	delete(namesService, "project")
+	namesService["service"] = "core"
 
 	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
-	rec := postCandidateBody(newTestServer(deps), `{"service":"core",`+rest+`}`)
+	rec := postJSON(newTestServer(deps), "/releases", namesService)
 
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "project is required")
 	assert.Empty(t, releases.releases)
 
 	deps, releases = newRetryRemediationDeps(time.Unix(100, 0).UTC())
-	rec = postCandidateBody(newTestServer(deps), `{"project":"core",`+rest+`}`)
+	rec = postJSON(newTestServer(deps), "/releases", wireFields(t, validRelease()))
 
 	require.Equal(t, http.StatusAccepted, rec.Code)
 	require.NotNil(t, releases.releases["rel-1"])
@@ -100,7 +87,7 @@ func TestHandleReceiveCandidate_ValidationFailureIs400(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
-			in := validCandidateInput()
+			in := validRelease()
 			tc.mutate(&in)
 
 			rec := postCandidate(newTestServer(deps), in)
@@ -116,7 +103,7 @@ func TestHandleReceiveCandidate_ValidationFailureIs400(t *testing.T) {
 // ontology as a client error whose body is the message, and stores nothing.
 func TestHandleReceiveCandidate_RefusesOntologyWhileTheSwitchIsOffWith400(t *testing.T) {
 	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
-	in := validCandidateInput()
+	in := validRelease()
 	in.Kind = "ontology"
 
 	rec := postCandidate(newTestServer(deps), in)
@@ -129,7 +116,7 @@ func TestHandleReceiveCandidate_RefusesOntologyWhileTheSwitchIsOffWith400(t *tes
 func TestHandleReceiveCandidate_AcceptsOntologyWhileTheSwitchIsOn(t *testing.T) {
 	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
 	deps.OntologyEnabled = true
-	in := validCandidateInput()
+	in := validRelease()
 	in.Kind = "ontology"
 
 	rec := postCandidate(newTestServer(deps), in)
@@ -147,7 +134,7 @@ func TestHandleReceiveCandidate_OntologyConflictsAre409(t *testing.T) {
 		deps.OntologyEnabled = true
 		seedProductionPointer(t, deps, release.NewProductionPointer("ontology-a", "rel-0", "s3://b/ontology-a/rel-0/ontology.yaml", release.Image{Tag: "img:1"},
 			release.ManifestKindOntology, now))
-		in := validCandidateInput()
+		in := validRelease()
 		in.Project, in.Kind = "ontology-b", "ontology"
 
 		rec := postCandidate(newTestServer(deps), in)
@@ -162,7 +149,7 @@ func TestHandleReceiveCandidate_OntologyConflictsAre409(t *testing.T) {
 		deps.OntologyEnabled = true
 		seedProductionPointer(t, deps, release.NewProductionPointer("core", "rel-0", "s3://b/core/rel-0/manifest.json", release.Image{Tag: "img:1"},
 			release.ManifestKindDbt, now))
-		in := validCandidateInput()
+		in := validRelease()
 		in.Kind = "ontology"
 
 		rec := postCandidate(newTestServer(deps), in)
@@ -177,7 +164,7 @@ func TestHandleReceiveCandidate_OntologyConflictsAre409(t *testing.T) {
 		deps.OntologyEnabled = true
 		seedProductionPointer(t, deps, release.NewProductionPointer("core", "rel-0", "s3://b/core/rel-0/ontology.yaml", release.Image{Tag: "img:1"},
 			release.ManifestKindOntology, now))
-		in := validCandidateInput()
+		in := validRelease()
 		in.Kind = "python"
 
 		rec := postCandidate(newTestServer(deps), in)
@@ -206,7 +193,7 @@ func TestHandleReceiveCandidate_StorageFailureIs500WithoutInternalText(t *testin
 	srv := NewServer(liveness.NewRegistry(), "0", slog.New(slog.NewTextHandler(&logged, nil)))
 	srv.ServeAPI(deps)
 
-	rec := postCandidate(srv, validCandidateInput())
+	rec := postCandidate(srv, validRelease())
 
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Equal(t, "internal error\n", rec.Body.String())
@@ -241,8 +228,8 @@ func TestHandleReceiveCandidate_IdenticalResubmitIs202(t *testing.T) {
 	deps, _ := newRetryRemediationDeps(time.Unix(100, 0).UTC())
 	srv := newTestServer(deps)
 
-	require.Equal(t, http.StatusAccepted, postCandidate(srv, validCandidateInput()).Code)
-	require.Equal(t, http.StatusAccepted, postCandidate(srv, validCandidateInput()).Code)
+	require.Equal(t, http.StatusAccepted, postCandidate(srv, validRelease()).Code)
+	require.Equal(t, http.StatusAccepted, postCandidate(srv, validRelease()).Code)
 }
 
 // A release id that already names a candidate with different facts is a
@@ -250,9 +237,9 @@ func TestHandleReceiveCandidate_IdenticalResubmitIs202(t *testing.T) {
 func TestHandleReceiveCandidate_ConflictingResubmitIs409(t *testing.T) {
 	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
 	srv := newTestServer(deps)
-	require.Equal(t, http.StatusAccepted, postCandidate(srv, validCandidateInput()).Code)
+	require.Equal(t, http.StatusAccepted, postCandidate(srv, validRelease()).Code)
 
-	in := validCandidateInput()
+	in := validRelease()
 	in.ImageTag = "img:2"
 	rec := postCandidate(srv, in)
 
@@ -271,14 +258,14 @@ func TestHandleReceiveCandidate_IdenticalResubmitOfAnAdvancedCandidateIs202(t *t
 	require.NoError(t, r.TransitionToParsing(now))
 	releases.releases["rel-1"] = r
 
-	rec := postCandidate(newTestServer(deps), validCandidateInput())
+	rec := postCandidate(newTestServer(deps), validRelease())
 
 	require.Equal(t, http.StatusAccepted, rec.Code)
 }
 
 func TestHandleReceiveCandidate_RebaselineWithoutBootstrapIs400(t *testing.T) {
 	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
-	in := validCandidateInput()
+	in := validRelease()
 	in.Rebaseline = true
 	rec := postCandidate(newTestServer(deps), in)
 	require.Equal(t, http.StatusBadRequest, rec.Code)
@@ -294,7 +281,7 @@ func TestHandleReceiveCandidate_RefusesAReleaseWithoutAnImageDigest(t *testing.T
 	for _, kind := range []string{"", "dbt", "python"} {
 		t.Run("kind "+kind, func(t *testing.T) {
 			deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
-			in := validCandidateInput()
+			in := validRelease()
 			in.ImageDigest = ""
 			in.Kind = kind
 
@@ -311,7 +298,7 @@ func TestHandleReceiveCandidate_RefusesAReleaseWithoutAnImageDigest(t *testing.T
 	t.Run("kind ontology", func(t *testing.T) {
 		deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
 		deps.OntologyEnabled = true
-		in := validCandidateInput()
+		in := validRelease()
 		in.ImageDigest = ""
 		in.Kind = "ontology"
 
