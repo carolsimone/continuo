@@ -73,7 +73,7 @@ func DefaultPacing() Pacing {
 	return Pacing{
 		Heartbeat: workerprotocol.HeartbeatInterval, Silence: workerprotocol.SilenceLimit,
 		TakeoverWatch: domain.TakeoverWatch, LeaveWindow: domain.LeaveWindow, LeaveGrace: domain.LeaveGrace,
-		MaxAge:          func() time.Duration { return domain.ConnectionMaxAge(rand.Float64()) },
+		MaxAge:          func() time.Duration { return domain.ConnectionMaxAge(rand.Float64()) }, //nolint:gosec // G404: the point only spreads connection ages, it guards nothing.
 		AcceptPerSecond: 50, AcceptBurst: 50,
 	}
 }
