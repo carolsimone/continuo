@@ -34,6 +34,14 @@ const (
 	seedReloadOutsideMatView = seedReloadOutsideSchema + ".seed_reader"
 )
 
+// seedReloadBuiltFromProdRelations are the production tables the release's
+// check builds empty from production: table_d joins table_a to table_b and
+// table_f joins table_a to table_c, both USING (id), so a table with one
+// `id integer` column is all each needs.
+var seedReloadBuiltFromProdRelations = []string{
+	seedSchemaName + ".table_b", seedSchemaName + ".table_c",
+}
+
 // seedReloadNotice is the part of one seed reload notice this test reads, in
 // the JSON shape both release-controller's GET /releases/{id} and
 // `continuo release notices` print.
@@ -98,6 +106,12 @@ func TestSeedReload_RebuildsTheViewAndStopsOnAViewContinuoDoesNotOwn(t *testing.
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
 	requireReleaseControllerHealthy(t, clients)
+
+	// The release changes seed_table_1, so its check rebuilds table_a and the
+	// tables that read it, table_d and table_f, from their code, and builds
+	// their other upstreams, table_b and table_c, from production.
+	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, seedReloadBuiltFromProdRelations)
+	defer dropBuiltFromProd()
 
 	releaseID := "e2e-seedreload-" + uuid.NewString()[:8]
 	t.Logf("release_id=%s project=%s", releaseID, seedReloadProject)

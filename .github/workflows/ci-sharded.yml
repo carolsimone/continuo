@@ -147,6 +147,16 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      - name: Keep the stack's host ports out of the ephemeral range
+        # The gRPC ports docker-compose.yml publishes (50051-50057) lie in
+        # Linux's ephemeral port range (32768-60999). An outgoing connection,
+        # or the host port kind picks for its API server, can hold one when
+        # compose publishes it, and the container fails with "address already
+        # in use". Reserved ports are never handed out as ephemeral ones.
+        run: |
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=50000-50099
+          sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports
+
       - name: Configure Docker for the stack
         # The containerd image store lets the docker driver export build
         # cache to GitHub Actions. When /mnt is a separate disk with more free

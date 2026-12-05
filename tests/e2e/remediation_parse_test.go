@@ -81,12 +81,12 @@ func TestE2E_Remediation_ParseFailureProposesFix(t *testing.T) {
 	clients := setupClients(t, ctx)
 
 	// The fix's release check builds its four unchanged upstream models from
-	// production (only ftable_e differs from the live release in that run, see
-	// ensureParseFixBuiltFromProdRelations), so those models must already exist in the
-	// warehouse before the release is posted. Deferred, so it runs when
-	// the test function returns, while the pool is open.
-	dropParseFixBuiltFromProdRelations := ensureParseFixBuiltFromProdRelations(t, ctx, clients)
-	defer dropParseFixBuiltFromProdRelations()
+	// production (only ftable_e differs from the live release in that run), so
+	// those models must already exist in the warehouse before the release is
+	// posted. Deferred, so it runs when the test function returns, while the
+	// pool is open.
+	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, ftableBuiltFromProdRelations)
+	defer dropBuiltFromProd()
 
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
@@ -253,74 +253,6 @@ func TestE2E_Remediation_ParseFailureProposesFix(t *testing.T) {
 	_ = json.NewDecoder(resp.Body).Decode(&refusal)
 	assert.NotEqual(t, "not_healable", refusal.Error, "invalid_sql must be a healable reason (status %d)", resp.StatusCode)
 	assert.Contains(t, []int{http.StatusAccepted, http.StatusConflict}, resp.StatusCode)
-}
-
-// parseFixBuiltFromProdRelations are the production relations this scenario's
-// fix's release check builds from production rather than from its code. Only ftable_e differs from
-// the live release in that run (every other node's manifest content is untouched),
-// so DescendantsClosure(topo, {ftable_e}) yields {ftable_e, ftable_f} as the
-// changed closure, and FullAncestorsClosure of that closure adds {ftable_a,
-// ftable_b, ftable_c, ftable_d} as buildable upstreams — release-controller's
-// RebuiltFromCandidateSet (release-controller/domain/release) puts only the
-// changed closure itself, {ftable_e, ftable_f}, into the build-from-candidate-SQL set.
-// Those four upstream models are validated but not rebuilt,
-// so the validation Job builds each straight from production instead
-// (VALIDATION_OP=build_from_prod: "CREATE TABLE <candidate>.<table> AS SELECT
-// * FROM <prod_schema>.<table> WHERE 1=0" — see
-// docs/arch/services/execution-controller.md). A cold stack has never promoted
-// a release, so the warehouse holds none of production's relations and the
-// build fails with "relation ... does not exist".
-//
-// Each is declared with a single `id integer` column because that is the
-// only output column these models select
-// (dbt/projects/service-3/models/ftable_c.sql: "SELECT a.id FROM
-// e2e_schema.ftable_a a LEFT JOIN e2e_schema.ftable_b b ON a.id = b.id";
-// dbt/projects/service-2/models/ftable_d.sql: "SELECT id FROM
-// e2e_schema.ftable_c"), and it satisfies every reader of the table built from production in
-// the candidate schema: the verified fix (stub-llm's parseFixContent, "SELECT
-// c.id FROM e2e_schema.ftable_c c") and ftable_f (
-// dbt/projects/service-3/models/ftable_f.sql: "SELECT d.id FROM
-// e2e_schema.ftable_d d LEFT JOIN e2e_schema.ftable_e e ON d.id = e.id") both
-// read only `.id` from either relation.
-var parseFixBuiltFromProdRelations = []string{
-	"e2e_schema.ftable_a", "e2e_schema.ftable_b", "e2e_schema.ftable_c", "e2e_schema.ftable_d",
-}
-
-// ensureParseFixBuiltFromProdRelations creates parseFixBuiltFromProdRelations in the
-// warehouse when they are not already there, and returns a cleanup that drops
-// only the ones this call created. A warm stack already has these from an
-// earlier promoted release, and the full suite's happy-path tests own that
-// production data — this must not drop a table it did not create.
-func ensureParseFixBuiltFromProdRelations(t *testing.T, ctx context.Context, clients *testClients) func() {
-	t.Helper()
-	_, err := clients.dbtDB.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS e2e_schema`)
-	require.NoError(t, err, "create e2e_schema")
-
-	var created []string
-	for _, rel := range parseFixBuiltFromProdRelations {
-		var exists bool
-		err := clients.dbtDB.GetContext(ctx, &exists, `SELECT to_regclass($1) IS NOT NULL`, rel)
-		require.NoError(t, err, "check existence of %s", rel)
-		if exists {
-			continue
-		}
-		_, err = clients.dbtDB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id integer)`, rel))
-		require.NoError(t, err, "create %s in the warehouse", rel)
-		created = append(created, rel)
-	}
-
-	return func() {
-		if len(created) == 0 {
-			return
-		}
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		for _, rel := range created {
-			if _, err := clients.dbtDB.ExecContext(cleanupCtx, fmt.Sprintf(`DROP TABLE IF EXISTS %s`, rel)); err != nil {
-				t.Errorf("cleanup: drop %s: %v", rel, err)
-			}
-		}
-	}
 }
 
 // parseFixRow captures the fix fields asserted for a parse-stage

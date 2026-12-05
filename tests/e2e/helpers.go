@@ -503,3 +503,59 @@ func queryFirstTaskImageTag(t *testing.T, db *sqlx.DB, scheduleID uuid.UUID) str
 		`SELECT image_tag FROM tasks WHERE run_id = $1 LIMIT 1`, scheduleID))
 	return imageTag
 }
+
+// ftableBuiltFromProdRelations are the production relations that the release
+// check of a release changing a reader of ftable_c (ftable_d, ftable_e,
+// ftable_k, ftable_u and the nodes below them) builds empty from production
+// rather than from its code (VALIDATION_OP=build_from_prod: "CREATE TABLE
+// <candidate>.<table> AS SELECT * FROM <prod_schema>.<table> WHERE 1=0"). A
+// stack that has never run the ftable_* schedules holds none of them, and the
+// release is rejected upstream_build_from_prod_failed instead of failing where
+// the test expects.
+//
+// Each is declared with a single `id integer` column because that is the only
+// column their readers select (dbt/projects/service-3/models/ftable_c.sql:
+// "SELECT a.id FROM e2e_schema.ftable_a a LEFT JOIN e2e_schema.ftable_b b ON
+// a.id = b.id"; ftable_d, ftable_e, ftable_k and ftable_u select c.id from
+// ftable_c; ftable_f reads d.id from ftable_d).
+var ftableBuiltFromProdRelations = []string{
+	"e2e_schema.ftable_a", "e2e_schema.ftable_b", "e2e_schema.ftable_c", "e2e_schema.ftable_d",
+}
+
+// ensureBuiltFromProdRelations creates each relation that is not already in the
+// warehouse as a table with one `id integer` column, so a release check that
+// builds it from production finds it, and returns a cleanup that drops only
+// the ones this call created. A stack where an earlier run built them keeps
+// that run's tables untouched. Call it before posting the release, and defer
+// the cleanup in the test function so it runs while the pool is open.
+func ensureBuiltFromProdRelations(t *testing.T, ctx context.Context, clients *testClients, relations []string) func() {
+	t.Helper()
+	_, err := clients.dbtDB.ExecContext(ctx, `CREATE SCHEMA IF NOT EXISTS e2e_schema`)
+	require.NoError(t, err, "create e2e_schema")
+
+	var created []string
+	for _, rel := range relations {
+		var exists bool
+		err := clients.dbtDB.GetContext(ctx, &exists, `SELECT to_regclass($1) IS NOT NULL`, rel)
+		require.NoError(t, err, "check existence of %s", rel)
+		if exists {
+			continue
+		}
+		_, err = clients.dbtDB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (id integer)`, rel))
+		require.NoError(t, err, "create %s in the warehouse", rel)
+		created = append(created, rel)
+	}
+
+	return func() {
+		if len(created) == 0 {
+			return
+		}
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		for _, rel := range created {
+			if _, err := clients.dbtDB.ExecContext(cleanupCtx, fmt.Sprintf(`DROP TABLE IF EXISTS %s`, rel)); err != nil {
+				t.Errorf("cleanup: drop %s: %v", rel, err)
+			}
+		}
+	}
+}

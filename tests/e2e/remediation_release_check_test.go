@@ -44,6 +44,11 @@ func TestE2E_FixReleaseCheck_FailsConsumerFixThatIgnoresChangedUpstream(t *testi
 
 	clients := setupClients(t, ctx)
 
+	// The release check builds ftable_c and its upstreams from production, so
+	// they must exist in the warehouse before the release is posted.
+	dropBuiltFromProd := ensureBuiltFromProdRelations(t, ctx, clients, ftableBuiltFromProdRelations)
+	defer dropBuiltFromProd()
+
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
 	requireReleaseControllerHealthy(t, clients)
