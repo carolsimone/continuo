@@ -17,21 +17,23 @@ The `Dockerfile` builds a small image with the binary at `/usr/local/bin/continu
 
 ## Connect
 
-The CLI calls four components over gRPC. On a local install, forward them to the default ports:
+The CLI calls four components over gRPC. The default addresses are the host ports the
+local compose stack (`docker-compose.yml`) publishes them on. On a Kubernetes install,
+forward them to the same local ports:
 
 ```bash
-kubectl -n continuo port-forward svc/run-controller 50051:50051 &
-kubectl -n continuo port-forward svc/catalog 50052:50052 &
-kubectl -n continuo port-forward svc/dead-letter-controller 50055:50055 &
-kubectl -n continuo port-forward svc/release-controller 50056:50056 &
+kubectl -n continuo port-forward svc/run-controller 20051:50051 &
+kubectl -n continuo port-forward svc/catalog 20052:50052 &
+kubectl -n continuo port-forward svc/dead-letter-controller 20055:50055 &
+kubectl -n continuo port-forward svc/release-controller 20056:50056 &
 ```
 
 | Flag | Environment variable | Default | What it sets |
 |---|---|---|---|
-| `--endpoint` | `CONTINUO_RUN_CONTROLLER_ADDR` | `localhost:50051` | run-controller: schedules, runs and nodes |
-| `--catalog-endpoint` | `CONTINUO_CATALOG_ADDR` | `localhost:50052` | catalog: code versions and failure precedents |
-| `--dead-letter-endpoint` | `CONTINUO_DEAD_LETTER_ADDR` | `localhost:50055` | dead-letter-controller: dead letters |
-| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | `localhost:50056` | release-controller: seed reload notices of a candidate release |
+| `--endpoint` | `CONTINUO_RUN_CONTROLLER_ADDR` | `localhost:20051` | run-controller: schedules, runs and nodes |
+| `--catalog-endpoint` | `CONTINUO_CATALOG_ADDR` | `localhost:20052` | catalog: code versions and failure precedents |
+| `--dead-letter-endpoint` | `CONTINUO_DEAD_LETTER_ADDR` | `localhost:20055` | dead-letter-controller: dead letters |
+| `--release-endpoint` | `CONTINUO_RELEASE_CONTROLLER_ADDR` | `localhost:20056` | release-controller: seed reload notices of a candidate release |
 | `--timeout` | `CONTINUO_TIMEOUT` | `10s` | Time limit for each call. A value that does not parse is ignored |
 | `--human` | | off | Prints one short line on stderr instead of JSON on stdout |
 

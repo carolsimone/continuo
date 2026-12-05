@@ -9,7 +9,7 @@ import (
 
 func TestResolve_DefaultsWhenEmpty(t *testing.T) {
 	cfg := Resolve(Inputs{})
-	assert.Equal(t, "localhost:50051", cfg.RunControllerEndpoint)
+	assert.Equal(t, "localhost:20051", cfg.RunControllerEndpoint)
 	assert.Equal(t, 10*time.Second, cfg.Timeout)
 	assert.False(t, cfg.Human)
 }
@@ -50,7 +50,7 @@ func TestResolve_ActorEmptyByDefault(t *testing.T) {
 }
 
 func TestResolve_DeadLetterEndpointPrecedence(t *testing.T) {
-	if got := Resolve(Inputs{}).DeadLetterEndpoint; got != "localhost:50055" {
+	if got := Resolve(Inputs{}).DeadLetterEndpoint; got != "localhost:20055" {
 		t.Fatalf("default = %q", got)
 	}
 	if got := Resolve(Inputs{EnvDeadLetterAddr: "env:1"}).DeadLetterEndpoint; got != "env:1" {
@@ -62,7 +62,7 @@ func TestResolve_DeadLetterEndpointPrecedence(t *testing.T) {
 }
 
 func TestResolve_ReleaseEndpoint(t *testing.T) {
-	if got := Resolve(Inputs{}).ReleaseControllerEndpoint; got != "localhost:50056" {
+	if got := Resolve(Inputs{}).ReleaseControllerEndpoint; got != "localhost:20056" {
 		t.Fatalf("default = %q", got)
 	}
 	if got := Resolve(Inputs{EnvReleaseControllerAddr: "env:1"}).ReleaseControllerEndpoint; got != "env:1" {

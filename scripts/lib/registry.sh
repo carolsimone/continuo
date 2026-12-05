@@ -21,20 +21,9 @@ REGISTRY_PORT=5001
 # The registry's name in every image reference: execution-controller's
 # settings, the record push_job_images writes and each kind node's hosts.toml.
 REGISTRY_HOST="localhost:${REGISTRY_PORT}"
-# The host address the registry is published on. On a kind lane of the
-# self-hosted runner, the lane's own Docker daemon publishes on the lane's
-# 127.0.N.1 (CI_HOST_IP), so two lanes never take the same host port;
-# everywhere else it is 127.0.0.1. REGISTRY_PUSH_HOST is where the host's
-# docker push and curl reach the registry.
-case "${CI_HOST_IP:-}" in
-  ''|localhost) REGISTRY_BIND_IP="127.0.0.1" ;;
-  *) REGISTRY_BIND_IP="$CI_HOST_IP" ;;
-esac
-if [ "$REGISTRY_BIND_IP" = "127.0.0.1" ]; then
-  REGISTRY_PUSH_HOST="$REGISTRY_HOST"
-else
-  REGISTRY_PUSH_HOST="${REGISTRY_BIND_IP}:${REGISTRY_PORT}"
-fi
+# The host address the registry is published on, so only this machine reaches
+# it.
+REGISTRY_BIND_IP="127.0.0.1"
 
 # The python e2e fixture images (tests/e2e/fixtures/py-probe), which
 # scripts/setup.sh and tests/e2e/provision-k8s-test-env.sh build. The e2e
@@ -93,11 +82,11 @@ registry_start(){
       log_error "registry_start: could not put ${REGISTRY_CONTAINER} on the kind network (create the kind cluster first)"; return 1; }
   fi
   for _ in $(seq 1 30); do
-    registry_curl -f -o /dev/null "http://${REGISTRY_PUSH_HOST}/v2/" 2>/dev/null && {
-      log_info "registry ${REGISTRY_CONTAINER} answers on ${REGISTRY_PUSH_HOST}"; return 0; }
+    registry_curl -f -o /dev/null "http://${REGISTRY_HOST}/v2/" 2>/dev/null && {
+      log_info "registry ${REGISTRY_CONTAINER} answers on ${REGISTRY_HOST}"; return 0; }
     sleep 1
   done
-  log_error "registry_start: ${REGISTRY_CONTAINER} does not answer on http://${REGISTRY_PUSH_HOST}/v2/ after 30s"
+  log_error "registry_start: ${REGISTRY_CONTAINER} does not answer on http://${REGISTRY_HOST}/v2/ after 30s"
   return 1
 }
 
@@ -237,7 +226,7 @@ registry_host_platform(){
 registry_digest(){
   local repository=$1 tag=$2 digest
   digest="$(registry_curl -I -H "Accept: ${REGISTRY_MANIFEST_ACCEPT}" \
-      "http://${REGISTRY_PUSH_HOST}/v2/${repository}/manifests/${tag}" 2>/dev/null |
+      "http://${REGISTRY_HOST}/v2/${repository}/manifests/${tag}" 2>/dev/null |
     tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" { print $2 }')"
   [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
   echo "$digest"
@@ -254,24 +243,18 @@ registry_digest(){
 # A Docker that refuses that push outright gets one more try with
 # `--platform`, which pushes the host platform's manifest.
 #
-# The image is tagged with its registry name, localhost:5001/<target>, which
-# the tests run it by, and pushed through REGISTRY_PUSH_HOST, under a tag of
-# that address when it is another one.
+# The image is tagged and pushed with its registry name,
+# localhost:5001/<target>, which the tests run it by.
 registry_push(){
-  local record=$1 source=$2 target=${3:-$2} ref push_ref platform digest
+  local record=$1 source=$2 target=${3:-$2} ref platform digest
   ref="${REGISTRY_HOST}/${target}"
-  push_ref="${REGISTRY_PUSH_HOST}/${target}"
   docker tag "$source" "$ref" || {
     log_error "registry_push: could not tag ${source} as ${ref}"; return 1; }
-  if [ "$push_ref" != "$ref" ]; then
-    docker tag "$source" "$push_ref" || {
-      log_error "registry_push: could not tag ${source} as ${push_ref}"; return 1; }
-  fi
-  if ! docker push "$push_ref"; then
+  if ! docker push "$ref"; then
     platform="$(registry_host_platform)" || return 1
-    log_warn "registry_push: 'docker push ${push_ref}' failed; trying the ${platform} manifest alone"
-    docker push --platform "$platform" "$push_ref" || {
-      log_error "registry_push: could not push ${push_ref}, with or without --platform ${platform} (a containerd image store needs Docker 28.0 or later for --platform)"
+    log_warn "registry_push: 'docker push ${ref}' failed; trying the ${platform} manifest alone"
+    docker push --platform "$platform" "$ref" || {
+      log_error "registry_push: could not push ${ref}, with or without --platform ${platform} (a containerd image store needs Docker 28.0 or later for --platform)"
       return 1; }
   fi
   digest="$(registry_digest "${target%:*}" "${target##*:}")" || {

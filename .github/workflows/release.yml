@@ -219,10 +219,9 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
         (needs.retag-images.result == 'success' &&
          needs.publish-chart.result == 'success'))
-    # The `kind` label is REQUIRED, not decorative — only one agent on the box
-    # carries it, so requiring it makes GitHub's scheduler serialize this
-    # against the other kind-creating jobs rather than letting two runs build
-    # clusters on the same box at once.
+    # The `kind` label picks a self-hosted box set up to create kind clusters.
+    # Each box runs one job at a time, so this job's cluster never shares a
+    # box with another job's.
     runs-on: [self-hosted, kind]
     timeout-minutes: 30
     env:

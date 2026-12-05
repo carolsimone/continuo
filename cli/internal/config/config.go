@@ -3,11 +3,14 @@ package config
 
 import "time"
 
+// The default endpoints are the host ports docker-compose.yml publishes each
+// component's gRPC port on, which are also the local ports the docs forward a
+// cluster's services to.
 const (
-	defaultRunControllerEndpoint = "localhost:50051"
-	defaultCatalogEndpoint       = "localhost:50052"
-	defaultDeadLetterEndpoint    = "localhost:50055"
-	defaultReleaseEndpoint       = "localhost:50056"
+	defaultRunControllerEndpoint = "localhost:20051"
+	defaultCatalogEndpoint       = "localhost:20052"
+	defaultDeadLetterEndpoint    = "localhost:20055"
+	defaultReleaseEndpoint       = "localhost:20056"
 	defaultTimeout               = 10 * time.Second
 )
 
