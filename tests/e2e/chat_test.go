@@ -19,6 +19,7 @@ package e2e
 // that name a schedule of the live release.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -163,6 +164,20 @@ func TestChat_ScheduleRunRequiresConfirmAndRuns(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
 	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	clients := setupClients(t, ctx)
+	defer func() {
+		cleanupTestData(t, ctx, clients, testScheduleName)
+	}()
+
+	// The chat starts testScheduleName, which run-controller knows only once a
+	// topology declaring it is live, and refuses while the schedule has an
+	// active run: announce the topology and clear the schedule's runs here.
+	cleanupTestData(t, ctx, clients, testScheduleName)
+	seedTopology(t, ctx, clients)
 
 	conn := dialChatWS(t)
 

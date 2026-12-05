@@ -1,0 +1,343 @@
+name: ci-sharded
+
+# The ci job of ci.yml split into jobs that run at the same time on
+# GitHub-hosted arm64 runners, which are free for this public repository and
+# run the same arm64 images as the self-hosted boxes:
+#   - checks: guards, lint and the tests that need no stack,
+#   - go-tests: make test-go, one job per group of components,
+#   - e2e: the e2e suite in shards, each shard on its own runner with its own
+#     stack (compose, kind, registry), since tests share and clean global
+#     state and cannot run side by side on one stack.
+# The ci-sharded job at the end fails unless every job above passed, so it can
+# stand as one required check.
+#
+# It runs on every pull request to main, beside ci.yml, and by hand. It is not
+# a required check: ci.yml's ci job still gates a merge. It takes no
+# self-hosted runner.
+#
+# Every shard builds the stack's images from scratch and writes no build
+# cache: the GitHub Actions cache holds 10 GB per repository, and the images'
+# layers would push out the caches main's deploy builds read.
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: "How many e2e shards to run"
+        required: false
+        default: "6"
+
+concurrency:
+  group: ci-sharded-${{ github.ref }}
+  cancel-in-progress: true
+
+# pull-requests: read lets dorny/paths-filter (in the provide-continuo-base
+# action) list a pull request's changed files.
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  DOCKER_BUILDKIT: "1"
+  # The builds resolve base tags that exist only in the daemon's own image
+  # store (continuo-base, dbt-base, s3-sidecar), which only the docker driver
+  # sees. See ci.yml.
+  BUILDX_BUILDER: default
+  SHARDS: ${{ github.event.inputs.shards || '6' }}
+  # Seconds of container tests (topology-controller, dbt, s3-sidecar,
+  # agent-remediation packaging) that shard 1 runs besides its e2e tests,
+  # measured on this workflow's runners (110 s).
+  SHARD_ONE_EXTRA_SECONDS: "120"
+  # Only docker-compose.yml: docker-compose.ci.yml adds build cache entries.
+  COMPOSE_FILE: docker-compose.yml
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/isolate-docker-state
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+      - name: Warm the standalone module cache
+        run: cd pkg && GOWORK=off go mod download
+      - name: Run guards
+        run: make guards
+      - name: Lint Go components
+        run: bash scripts/lint-go.sh --ci
+      - name: Test continuo CLI
+        run: make -C cli test test-integration
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+      - name: Test ui
+        working-directory: ui
+        run: npm ci && npm test
+      - name: Check ui for dead code
+        working-directory: ui
+        run: npm run knip
+
+  go-tests:
+    # make test-go runs the components one after another; the three groups
+    # below each take about four minutes on the self-hosted runner (pkg 3.6,
+    # catalog 3.3, the rest 4.2). Each job brings up its own data stores.
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - pkg
+          - catalog
+          - run-controller execution-controller release-controller remediation agent-remediation agent-chat dead-letter-controller egress-proxy worker
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/isolate-docker-state
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+      - uses: ./.github/actions/provide-continuo-base
+      - name: Test Go components
+        run: make test-go COMPONENT="${{ matrix.group }}"
+
+  plan:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+      - name: List the e2e tests
+        working-directory: tests/e2e
+        run: go test -list '.*' . > "${RUNNER_TEMP}/e2e-tests.txt"
+      - name: Plan the shards
+        id: plan
+        run: |
+          set -euo pipefail
+          matrix="$(python3 scripts/e2e-shards.py plan \
+            --tests "${RUNNER_TEMP}/e2e-tests.txt" \
+            --durations tests/e2e/durations.json \
+            --shards "${SHARDS}" \
+            --reserve-first "${SHARD_ONE_EXTRA_SECONDS}")"
+          echo "matrix=${matrix}" >> "$GITHUB_OUTPUT"
+
+  e2e:
+    needs: plan
+    name: e2e (${{ matrix.shard }}/${{ matrix.of }})
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      E2E_RUN: ${{ matrix.run }}
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h / /mnt 2>/dev/null || df -h /
+
+      - uses: actions/checkout@v7
+
+      - name: Keep the stack's host ports out of the ephemeral range
+        # The gRPC ports docker-compose.yml publishes (50051-50057) lie in
+        # Linux's ephemeral port range (32768-60999). An outgoing connection,
+        # or the host port kind picks for its API server, can hold one when
+        # compose publishes it, and the container fails with "address already
+        # in use". Reserved ports are never handed out as ephemeral ones.
+        run: |
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=50000-50099
+          sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports
+
+      - name: Configure Docker for the stack
+        # Turns on the containerd image store, with which the docker driver
+        # can also export build cache. When /mnt is a separate disk with more
+        # free space than /, Docker keeps its data there.
+        run: |
+          set -euo pipefail
+          cfg=/etc/docker/daemon.json
+          [ -s "$cfg" ] || echo '{}' | sudo tee "$cfg" >/dev/null
+          root_free=$(df --output=avail -B1 / | tail -1)
+          mnt_free=$(df --output=avail -B1 /mnt 2>/dev/null | tail -1 || echo 0)
+          mnt_dev=$(df --output=source /mnt 2>/dev/null | tail -1 || true)
+          root_dev=$(df --output=source / | tail -1)
+          data_root=""
+          if [ -n "$mnt_dev" ] && [ "$mnt_dev" != "$root_dev" ] && [ "${mnt_free:-0}" -gt "$root_free" ]; then
+            data_root=/mnt/docker
+            sudo mkdir -p "$data_root"
+          fi
+          sudo jq --arg dr "$data_root" \
+            '.features = ((.features // {}) + {"containerd-snapshotter": true}) | if $dr != "" then .["data-root"] = $dr else . end' \
+            "$cfg" | sudo tee "${cfg}.new" >/dev/null
+          sudo mv "${cfg}.new" "$cfg"
+          cat "$cfg"
+          sudo systemctl restart docker
+          docker info --format 'driver={{.Driver}} root={{.DockerRootDir}} status={{json .DriverStatus}}'
+
+      - name: Check host tools
+        # setup.sh installs kind itself; kubectl and envsubst it expects.
+        run: |
+          set -euo pipefail
+          if ! command -v kubectl >/dev/null; then
+            v=v1.34.0
+            curl -fsSLo kubectl "https://dl.k8s.io/release/${v}/bin/linux/arm64/kubectl"
+            echo "$(curl -fsSL "https://dl.k8s.io/release/${v}/bin/linux/arm64/kubectl.sha256")  kubectl" | sha256sum -c -
+            sudo install -m 0755 kubectl /usr/local/bin/kubectl && rm kubectl
+          fi
+          command -v envsubst >/dev/null || sudo apt-get install -y gettext-base
+          kubectl version --client
+
+      - uses: ./.github/actions/isolate-docker-state
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+
+      - uses: ./.github/actions/provide-continuo-base
+
+      - name: Set up infrastructure
+        # The same process-group watchdog as ci.yml: setup.sh backgrounds
+        # kind create, which a plain timeout would orphan.
+        timeout-minutes: 50
+        run: |
+          set -m
+          bash scripts/setup.sh &
+          setup_pid=$!
+          ( sleep 2700; echo "::error::Set up infrastructure exceeded 45m — killing process group"; \
+            kill -KILL -"$setup_pid" 2>/dev/null ) &
+          watchdog_pid=$!
+          set +e
+          wait "$setup_pid"; rc=$?
+          kill -KILL -"$watchdog_pid" 2>/dev/null
+          exit "$rc"
+
+      - name: Disk usage (after infrastructure)
+        run: bash scripts/ci-disk-usage.sh "after set up infrastructure"
+
+      - name: Wait for component containers
+        run: |
+          source scripts/lib/common.sh
+          for c in run-controller catalog execution-controller \
+                   topology-controller release-controller remediation agent-remediation agent-chat \
+                   dead-letter-controller egress-proxy; do
+            wait_for_container_running "$c"
+          done
+
+      - name: Test agent-remediation/adapters/packaging (in-container)
+        if: matrix.shard == 1
+        run: docker exec agent-remediation go test -tags integration -count=1 ./adapters/packaging/... -v
+
+      - name: Test topology-controller
+        if: matrix.shard == 1
+        run: docker exec topology-controller uv run pytest -v
+
+      - name: Test s3-sidecar
+        if: matrix.shard == 1
+        run: |
+          docker run --rm -v "$PWD/s3-sidecar:/app" -w /app \
+            ghcr.io/astral-sh/uv:python3.12-bookworm-slim \
+            sh -c "uv run --with boto3 --with pyyaml --with pytest pytest tests/ -v"
+
+      - name: Test dbt compile + S3 upload
+        if: matrix.shard == 1
+        run: |
+          docker exec \
+            -e AWS_ACCESS_KEY_ID=minioadmin \
+            -e AWS_SECRET_ACCESS_KEY=minioadmin \
+            -e AWS_DEFAULT_REGION=us-east-1 \
+            -e S3_ENDPOINT_URL=http://minio:9000 \
+            -e S3_BUCKET=continuo \
+            dbt-compile-and-load \
+            uv run --with pytest pytest tests/ -v
+
+      - name: Wait for streams-init
+        run: |
+          cid=$(docker compose ps -aq streams-init)
+          [ -n "$cid" ] && [ "$(docker wait "$cid")" = 0 ] \
+            || { echo "::error::streams-init did not exit 0"; docker compose logs streams-init; exit 1; }
+
+      - name: Start components for e2e
+        run: bash tests/e2e/start-components.sh
+
+      - name: Disk usage (before e2e)
+        run: bash scripts/ci-disk-usage.sh "before e2e"
+
+      - name: Start ui + deploy + e2e (shard ${{ matrix.shard }} of ${{ matrix.of }}, ${{ matrix.tests }} tests)
+        # The go test timeout covers the shard's planned time several times
+        # over and the suite's longest per-test ceiling (47m), so a wedged
+        # test fails with its own assertion.
+        timeout-minutes: 110
+        run: |
+          set -o pipefail
+          source scripts/lib/common.sh
+          # Two commands, not one && list: errexit ignores a failure on the
+          # left of &&, so a failed compose up would let the shard run on.
+          docker compose up -d ui
+          wait_for_http_host "http://localhost:8090/api/schedules"
+          bash tests/e2e/deploy-execution-controller.sh
+          docker exec -e UI_HTTP_BASE=http://ui:8090 catalog \
+            go test -v -timeout 100m -run "${E2E_RUN}" /app/tests/e2e/... | tee "${RUNNER_TEMP}/e2e.log"
+
+      - name: Record test durations
+        if: always()
+        run: |
+          python3 scripts/e2e-shards.py durations < "${RUNNER_TEMP}/e2e.log" > "${RUNNER_TEMP}/durations.json" \
+            || echo '{}' > "${RUNNER_TEMP}/durations.json"
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: e2e-durations-${{ matrix.shard }}
+          path: ${{ runner.temp }}/durations.json
+          retention-days: 14
+
+      - name: Cleanup execution-controller
+        if: always()
+        run: bash tests/e2e/cleanup-execution-controller.sh
+
+      - name: Disk usage (end of job)
+        if: always()
+        run: bash scripts/ci-disk-usage.sh "end of job"
+
+  ci-sharded:
+    # Fails unless every job above passed, so this one job can stand as the
+    # required check. It also merges the shards' test durations into one
+    # file, which refreshes tests/e2e/durations.json when copied over it.
+    needs: [checks, go-tests, e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: e2e-durations-*
+          path: durations
+      - name: Merge test durations
+        run: |
+          shopt -s nullglob
+          files=(durations/*/durations.json)
+          if [ "${#files[@]}" -gt 0 ]; then
+            jq -S -s 'add' "${files[@]}" > durations.json
+            echo "$(jq length durations.json) tests recorded"
+          else
+            echo '{}' > durations.json
+          fi
+      - uses: actions/upload-artifact@v6
+        with:
+          name: e2e-durations
+          path: durations.json
+          retention-days: 30
+      - name: Every job passed
+        run: |
+          echo "checks=${{ needs.checks.result }} go-tests=${{ needs.go-tests.result }} e2e=${{ needs.e2e.result }}"
+          [ "${{ needs.checks.result }}" = success ] \
+            && [ "${{ needs.go-tests.result }}" = success ] \
+            && [ "${{ needs.e2e.result }}" = success ]

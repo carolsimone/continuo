@@ -168,6 +168,25 @@ CI uses `deploy-execution-controller.sh` (not `provision-k8s-test-env.sh`) becau
 `setup.sh` already built every image, pushed the Job images to the local registry
 and loaded execution-controller into kind.
 
+### How ci-sharded runs it
+
+`.github/workflows/ci-sharded.yml` runs the same steps on six GitHub-hosted
+arm64 runners at once. Each runner builds its own stack and runs one shard of
+the suite, with `go test -run` naming that shard's tests. The `plan` job splits
+the tests with `scripts/e2e-shards.py`, using the time each test took in an
+earlier run (`tests/e2e/durations.json`), so every shard runs about as long. A
+test with no recorded time weighs the median. To refresh the times, download
+the `e2e-durations` artifact of a green ci-sharded run and copy its
+`durations.json` over `tests/e2e/durations.json`.
+
+A shard runs only some of the tests, in the suite's order, so a test cannot
+rely on what another test leaves behind. Each test sets up what it reads:
+- A test that posts a release whose check builds upstream nodes from
+  production calls `ensureBuiltFromProdRelations` (`helpers.go`) with those
+  tables. It creates each missing table and drops only the ones it created.
+- A test that starts a run of a schedule announces the topology first
+  (`seedTopology`).
+
 ## UI Dashboard
 
 After a successful test run the dashboard at **http://localhost:8090** shows live data:
