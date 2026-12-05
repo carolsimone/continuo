@@ -104,7 +104,9 @@ func TestOneSentencePerLine_MoreSpaceAndOpeningMarksStillStartASentence(t *testi
 			"It runs. (Then it stops.)\n" +
 			"It runs. [The docs](x) say so.\n" +
 			"It ends.” Then more.\n" +
-			"It ends. “Then” more.\n",
+			"It ends. “Then” more.\n" +
+			"It ends.’ Then more.\n" +
+			"It ends. ‘Then’ more.\n",
 	})
 	assertFindings(t, got,
 		`AGENTS.md:2: a second sentence starts at "It writes a table."; this file declares "One sentence per line", so give it a line of its own`,
@@ -113,7 +115,9 @@ func TestOneSentencePerLine_MoreSpaceAndOpeningMarksStillStartASentence(t *testi
 		`AGENTS.md:5: a second sentence starts at "(Then it stops.)"; this file declares "One sentence per line", so give it a line of its own`,
 		`AGENTS.md:6: a second sentence starts at "[The docs](x) say so."; this file declares "One sentence per line", so give it a line of its own`,
 		`AGENTS.md:7: a second sentence starts at "Then more."; this file declares "One sentence per line", so give it a line of its own`,
-		`AGENTS.md:8: a second sentence starts at "“Then” more."; this file declares "One sentence per line", so give it a line of its own`)
+		`AGENTS.md:8: a second sentence starts at "“Then” more."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:9: a second sentence starts at "Then more."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:10: a second sentence starts at "‘Then’ more."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
 func TestOneSentencePerLine_ASentenceMayOpenWithALowercaseName(t *testing.T) {
@@ -127,7 +131,8 @@ func TestOneSentencePerLine_ASentenceMayOpenWithALowercaseName(t *testing.T) {
 			"A run is stored, e.g. run-controller keeps it.\n" +
 			"It writes a row. continuous data is not a name.\n" +
 			"It writes a row. e2e is a folder, not a component.\n" +
-			"It reads it. catalog. Then it stops.\n",
+			"It reads it. catalog. Then it stops.\n" +
+			"It runs. “continuo” stops.\n",
 		"catalog/AGENTS.md":   "# catalog\n",
 		"tests/e2e/AGENTS.md": "# e2e\n",
 	})
@@ -138,7 +143,8 @@ func TestOneSentencePerLine_ASentenceMayOpenWithALowercaseName(t *testing.T) {
 		`run-controller/AGENTS.md:5: a second sentence starts at "continuo’s own copy is kept."; this file declares "One sentence per line", so give it a line of its own`,
 		`run-controller/AGENTS.md:6: a second sentence starts at "run-controller, catalog and others skip it."; this file declares "One sentence per line", so give it a line of its own`,
 		`run-controller/AGENTS.md:10: a second sentence starts at "catalog. Then it stops."; this file declares "One sentence per line", so give it a line of its own`,
-		`run-controller/AGENTS.md:10: a second sentence starts at "Then it stops."; this file declares "One sentence per line", so give it a line of its own`)
+		`run-controller/AGENTS.md:10: a second sentence starts at "Then it stops."; this file declares "One sentence per line", so give it a line of its own`,
+		`run-controller/AGENTS.md:11: a second sentence starts at "“continuo” stops."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
 func TestOneSentencePerLine_ANameThatStartsAnotherDoesNotHideIt(t *testing.T) {
@@ -188,10 +194,11 @@ func TestOneSentencePerLine_ListMarkerIsNoSentenceEnd(t *testing.T) {
 			"### 1.2. Setup\n" +
 			"## Step 1. Install\n" +
 			"> ## A quoted heading. With a dot\n" +
+			"> > ## A. B\n" +
 			"> 1. Step one. Step two.\n",
 	})
 	assertFindings(t, got,
-		`AGENTS.md:13: a second sentence starts at "Step two."; this file declares "One sentence per line", so give it a line of its own`)
+		`AGENTS.md:14: a second sentence starts at "Step two."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
 func TestOneSentencePerLine_ClosingMarksAfterTheEndStillEndIt(t *testing.T) {
