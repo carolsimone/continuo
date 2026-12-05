@@ -20,7 +20,7 @@ Closes #
 - [ ] `scripts/lint-go.sh --ci` passes (Go changes)
 - [ ] Full `npm test` and `npm run build` pass (ui changes)
 - [ ] `<component>/AGENTS.md` updated if a component's behavior changed
-- [ ] Architecture pack (`carolsimone/arch`, `continuo/architecture/`) updated and committed if a component's behavior changed
+- [ ] `docs/arch/` updated as `docs/arch/RULES.md` says, if a component's behavior changed
 - [ ] Chart changes also update `deploy/continuo/values.schema.json` and
       `deploy/continuo/CHANGELOG.md`
 - [ ] New Redis streams or consumer groups are declared in `pkg/streams/contract.yaml`

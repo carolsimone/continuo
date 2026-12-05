@@ -85,11 +85,10 @@ Treat each as a concrete check:
 
 5. **Doc currency.** If the diff changes what a component does, its
    `<component>/AGENTS.md` must change in the same diff; flag a behavioural
-   change whose component file is untouched. The architecture pack lives in
-   `/Users/simonecarolini/github/arch/continuo/architecture/` and follows its
-   `RULES.md`; the caller names the pack files the change updated. Flag a
-   behavioural change the pack does not describe, and pack text that is not
-   current state (PR or feature labels, "previously", "legacy").
+   change whose component file is untouched. The same holds for the files
+   under `docs/arch/**`, as `docs/arch/RULES.md` says: flag a behavioural
+   change they do not describe, and text in them that is not current state
+   (PR or feature labels, "previously", "legacy").
 
 # Report
 

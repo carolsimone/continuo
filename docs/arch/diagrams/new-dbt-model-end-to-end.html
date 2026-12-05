@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A New dbt Model, End to End</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: one reading column, one figure per question the reader asked.
+   Colour: slate with a teal bias. Teal marks the step being discussed, red a failure, amber a warning, green a pass. */
+:root {
+  --bg: #F4F7F7;
+  --surface: #FFFFFF;
+  --ink: #16212A;
+  --muted: #566872;
+  --line: #CFD9DC;
+  --line-strong: #9FB0B6;
+  --accent: #0E7C86;
+  --accent-soft: #E1F2F3;
+  --accent-ink: #0A5C64;
+  --bad: #B3372F;
+  --bad-soft: #FBE8E5;
+  --bad-ink: #9B2B24;
+  --good: #2F7D4F;
+  --good-soft: #E3F2E9;
+  --good-ink: #236140;
+  --warn: #B7791F;
+  --warn-soft: #FBF0DA;
+  --warn-ink: #7E500A;
+  --term-bg: #16212A;
+  --term-ink: #DCE8EA;
+  --term-bad: #FF9E96;
+  --term-dim: #8FA3AB;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-head: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0E1618;
+    --surface: #152124;
+    --ink: #E5EEF0;
+    --muted: #92A6AE;
+    --line: #2A3B41;
+    --line-strong: #4A6069;
+    --accent: #3CC3CF;
+    --accent-soft: #11363A;
+    --accent-ink: #7DD8E0;
+    --bad: #E8766D;
+    --bad-soft: #3A1F1D;
+    --bad-ink: #FF9E96;
+    --good: #62C48A;
+    --good-soft: #163021;
+    --good-ink: #8EDDAD;
+    --warn: #E0A84A;
+    --warn-soft: #3A2E14;
+    --warn-ink: #F0BE6A;
+    --term-bg: #0A1113;
+    --term-ink: #DCE8EA;
+    --term-bad: #FF9E96;
+    --term-dim: #7F949C;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0E1618;
+  --surface: #152124;
+  --ink: #E5EEF0;
+  --muted: #92A6AE;
+  --line: #2A3B41;
+  --line-strong: #4A6069;
+  --accent: #3CC3CF;
+  --accent-soft: #11363A;
+  --accent-ink: #7DD8E0;
+  --bad: #E8766D;
+  --bad-soft: #3A1F1D;
+  --bad-ink: #FF9E96;
+  --good: #62C48A;
+  --good-soft: #163021;
+  --good-ink: #8EDDAD;
+  --warn: #E0A84A;
+  --warn-soft: #3A2E14;
+  --warn-ink: #F0BE6A;
+  --term-bg: #0A1113;
+  --term-ink: #DCE8EA;
+  --term-bad: #FF9E96;
+  --term-dim: #7F949C;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 16px/1.55 var(--font-body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 64px;
+}
+.page { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 56px; }
+header { display: flex; flex-direction: column; gap: 12px; max-width: 760px; }
+h1 { font: 600 clamp(2.1rem, 5vw, 3.2rem)/1.05 var(--font-head); letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+h2 { font: 600 1.45rem/1.2 var(--font-head); margin: 0; text-wrap: balance; }
+p { margin: 0; max-width: 66ch; }
+.lead { font-size: 1.15rem; line-height: 1.5; }
+.meta { color: var(--muted); font-size: 0.85rem; letter-spacing: 0.02em; }
+section { display: flex; flex-direction: column; gap: 14px; }
+code { font: 500 0.88em var(--font-mono); background: var(--accent-soft); color: var(--accent-ink); padding: 0.1em 0.35em; border-radius: 4px; }
+figure { margin: 6px 0 0; display: flex; flex-direction: column; gap: 10px; }
+figcaption { color: var(--muted); font-size: 0.88rem; max-width: 80ch; }
+.fig { overflow-x: auto; }
+.dg { display: block; width: 100%; min-width: 780px; height: auto; }
+footer { color: var(--muted); font-size: 0.85rem; max-width: 80ch; border-top: 1px solid var(--line); padding-top: 16px; }
+
+/* SVG parts, styled from the page tokens so both themes work */
+.n      { fill: var(--surface);     stroke: var(--line-strong); stroke-width: 1.25; }
+.n-new  { fill: var(--accent-soft); stroke: var(--accent);      stroke-width: 1.5; }
+.n-bad  { fill: var(--bad-soft);    stroke: var(--bad);         stroke-width: 1.5; }
+.n-good { fill: var(--good-soft);   stroke: var(--good);        stroke-width: 1.5; }
+.n-warn { fill: var(--warn-soft);   stroke: var(--warn);        stroke-width: 1.5; }
+.term   { fill: var(--term-bg); stroke: var(--line-strong); stroke-width: 1; }
+.t   { fill: var(--ink);   font: 600 14px var(--font-body); }
+.t2  { fill: var(--ink);   font: 600 13px var(--font-body); }
+.s   { fill: var(--muted); font: 400 11.5px var(--font-body); }
+.eb  { fill: var(--muted); font: 600 10.5px var(--font-body); letter-spacing: 0.06em; }
+.m   { fill: var(--ink);   font: 500 12px var(--font-mono); }
+.tm  { fill: var(--term-ink);  font: 500 12px var(--font-mono); }
+.tm-bad { fill: var(--term-bad); font: 500 12px var(--font-mono); }
+.tm-dim { fill: var(--term-dim); font: 500 12px var(--font-mono); }
+.new { fill: var(--accent-ink); font: 500 12px var(--font-body); }
+.lab { fill: var(--muted); font: 500 11px var(--font-body); }
+.bad-t  { fill: var(--bad-ink);  font: 600 12px var(--font-body); }
+.warn-t { fill: var(--warn-ink); font: 600 12px var(--font-body); }
+.good-t { fill: var(--good-ink); font: 600 12px var(--font-body); }
+.ln      { stroke: var(--muted);  stroke-width: 1.5; fill: none; }
+.ln-bad  { stroke: var(--bad);    stroke-width: 1.5; fill: none; }
+.ln-good { stroke: var(--good);   stroke-width: 1.5; fill: none; }
+.dash    { stroke-dasharray: 5 4; }
+.life    { stroke: var(--line-strong); stroke-width: 1; stroke-dasharray: 3 5; fill: none; }
+.msg     { stroke: var(--ink);   stroke-width: 1.5; fill: none; }
+.msg-opt { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; fill: none; }
+.stream  { fill: var(--ink); font: 500 10.5px var(--font-mono); text-anchor: middle; paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.note    { fill: var(--muted); font: 400 11.5px var(--font-body); paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.note-new{ fill: var(--accent-ink); font: 500 11.5px var(--font-body); paint-order: stroke; stroke: var(--bg); stroke-width: 5px; stroke-linejoin: round; }
+.badge   { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.25; }
+.badge-t { fill: var(--ink); font: 600 11px var(--font-body); text-anchor: middle; }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <marker id="a-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--muted)"/></marker>
+    <marker id="a-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--ink)"/></marker>
+    <marker id="a-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--bad)"/></marker>
+    <marker id="a-good" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--good)"/></marker>
+  </defs>
+</svg>
+
+<div class="page">
+
+<header>
+  <span class="meta">continuo · what happens when a project adds a dbt model</span>
+  <h1>A New dbt Model, End to End</h1>
+  <p class="lead">You add a model to a project and open a pull request. This page follows it in three steps: the check in your CI, the call that hands it to continuo, and the path it takes through the platform until it runs on its schedule.</p>
+</header>
+
+<section>
+  <h2>What your CI checks</h2>
+  <p>The first CI step reads your project the way a release would. It fails the pull request on a mistake, so the mistake never becomes a release.</p>
+  <figure>
+    <div class="fig">
+    <svg class="dg" viewBox="0 0 1000 480" role="img" aria-label="A new model with its owner, tag and bindings goes through the CI of the project. Step 1 runs continuo-contracts dbt check, which reads the manifest that dbt parse writes, builds and checks each node's contract and, with an ontology file, checks the bindings. An error fails the pull request. Steps 2 to 4 build the image, post the release and poll until it is terminal.">
+      <text class="eb" x="300" y="12">ON EVERY PULL REQUEST</text>
+      <text class="eb" x="720" y="12">TO DEPLOY</text>
+      <g transform="translate(0,20)">
+        <rect class="n" x="10" y="0" width="200" height="190" rx="8"/>
+        <text class="t" x="26" y="26">In the dbt project</text>
+        <text class="s" x="26" y="44">what you add</text>
+        <text class="m" x="26" y="76">channel_roi.sql</text>
+        <text class="m" x="26" y="98">meta.owner: marketing</text>
+        <text class="m" x="26" y="120">tags: [daily]</text>
+        <text class="m" x="26" y="142">meta.continuo:</text>
+        <text class="m" x="26" y="162">  entity: Order</text>
+
+        <path class="ln" d="M210 95 H298" marker-end="url(#a-muted)"/>
+        <text class="lab" x="254" y="87" text-anchor="middle">pull request</text>
+
+        <rect class="n-new" x="300" y="0" width="360" height="330" rx="8"/>
+        <text class="t" x="316" y="26">1  Check the contracts</text>
+        <text class="m" x="316" y="50">continuo-contracts dbt check &lt;project&gt; \</text>
+        <text class="m" x="316" y="68">  --project &lt;name&gt; --ontology &lt;file&gt;</text>
+        <text class="s" x="316" y="98">reads the manifest that dbt parse writes, then for</text>
+        <text class="s" x="316" y="114">each model, seed and snapshot:</text>
+        <text class="s" x="316" y="136">• builds its contract from the node and its tests</text>
+        <text class="s" x="316" y="154">• checks it: ODCS v3.2.0 schema and continuo's rules</text>
+        <text class="s" x="316" y="172">• compares the project, the seed header, the hash</text>
+        <text class="s" x="316" y="190">• with an ontology file: fills it in, runs 4 rules</text>
+        <text class="eb" x="316" y="224">WHAT ONLY THE RELEASE DOES</text>
+        <text class="s" x="316" y="244">compiled SQL: dbt parse compiles nothing</text>
+        <text class="s" x="316" y="260">the other projects: duplicates, access, order, drift</text>
+        <text class="s" x="316" y="276">an ontology that differs from the file you pass</text>
+        <text class="bad-t" x="316" y="312">an error fails the pull request</text>
+
+        <rect class="n" x="720" y="0" width="270" height="90" rx="8"/>
+        <text class="t" x="736" y="26">2  Build and push the image</text>
+        <text class="s" x="736" y="48">the team's dbt image, with the project</text>
+        <text class="s" x="736" y="64">continuo compiles and runs this image</text>
+        <rect class="n" x="720" y="120" width="270" height="90" rx="8"/>
+        <text class="t" x="736" y="146">3  Post the release</text>
+        <text class="s" x="736" y="168">POST /api/v1/releases</text>
+        <text class="s" x="736" y="184">project, release id, image tag, commit</text>
+        <rect class="n" x="720" y="240" width="270" height="90" rx="8"/>
+        <text class="t" x="736" y="266">4  Poll until terminal</text>
+        <text class="s" x="736" y="288">GET /api/v1/releases/&lt;id&gt;</text>
+        <text class="s" x="736" y="304">promoted, rejected or superseded</text>
+
+        <path class="ln" d="M660 45 H718" marker-end="url(#a-muted)"/>
+        <path class="ln" d="M855 90 V118" marker-end="url(#a-muted)"/>
+        <path class="ln" d="M855 210 V238" marker-end="url(#a-muted)"/>
+
+        <rect class="term" x="10" y="360" width="650" height="84" rx="8"/>
+        <text class="eb" x="26" y="378" style="fill:var(--term-dim)">EXAMPLE OUTPUT OF STEP 1</text>
+        <text class="tm-dim" x="26" y="398">INFO LITE CHECK. Passing it does not guarantee the release creates the contracts.</text>
+        <text class="tm-bad" x="26" y="418">ERROR model.marketing.channel_roi: entity Orders is not a thing in the ontology</text>
+        <text class="tm-dim" x="26" y="436">exit status 1</text>
+      </g>
+    </svg>
+    </div>
+    <figcaption>The check is called the lite check because the release does more. With <code>--ontology</code> it reads the file you pass, for example the copy in your repository. The release reads the ontology the install runs, so the two can differ, and it sees every project where the check sees one.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>From your CI to continuo's front door</h2>
+  <p>Your CI sends one small request. It carries no manifest and no list of models. continuo compiles the project itself, in your image.</p>
+  <figure>
+    <div class="fig">
+    <svg class="dg" viewBox="0 0 1000 360" role="img" aria-label="The CD job of the project posts a release to the public API served by the ui, which checks that its token is bound to the project and forwards it to release-controller. release-controller stores the run as received and queues it. The CD job polls until the release is terminal.">
+      <rect class="n" x="10" y="20" width="190" height="140" rx="8"/>
+      <text class="t" x="26" y="46">Project CD</text>
+      <text class="s" x="26" y="66">a GitHub Actions job</text>
+      <text class="s" x="26" y="90">its token carries the</text>
+      <text class="s" x="26" y="106">repository and the commit</text>
+
+      <rect class="n" x="340" y="20" width="200" height="140" rx="8"/>
+      <text class="t" x="356" y="46">ui: public API</text>
+      <text class="s" x="356" y="66">/api/v1/releases</text>
+      <text class="s" x="356" y="90">checks that the token is</text>
+      <text class="s" x="356" y="106">bound to this project</text>
+
+      <rect class="n-new" x="680" y="20" width="210" height="140" rx="8"/>
+      <text class="t" x="696" y="46">release-controller</text>
+      <text class="s" x="696" y="66">the entry of every release</text>
+      <text class="s" x="696" y="90">stores the run as received</text>
+      <text class="s" x="696" y="106">and puts it in the queue</text>
+
+      <path class="msg" d="M200 60 H338" marker-end="url(#a-ink)"/>
+      <text class="stream" x="269" y="52">POST /api/v1/releases</text>
+      <path class="msg-opt" d="M338 94 H202" marker-end="url(#a-muted)"/>
+      <text class="lab" x="269" y="86" text-anchor="middle">202 received</text>
+      <path class="msg" d="M200 130 H338" marker-end="url(#a-ink)"/>
+      <text class="stream" x="269" y="122">GET …/&lt;id&gt;, repeated</text>
+
+      <path class="msg" d="M540 60 H678" marker-end="url(#a-ink)"/>
+      <text class="stream" x="609" y="52">POST /releases</text>
+      <path class="msg-opt" d="M678 94 H542" marker-end="url(#a-muted)"/>
+      <text class="lab" x="609" y="86" text-anchor="middle">202 received</text>
+
+      <rect class="n" x="10" y="200" width="390" height="150" rx="8"/>
+      <text class="eb" x="26" y="222">THE REQUEST BODY</text>
+      <text class="m" x="26" y="246">{ "release_id": "rel-marketing-v2",</text>
+      <text class="m" x="26" y="266">  "project": "marketing",</text>
+      <text class="m" x="26" y="286">  "image_tag": "v2",</text>
+      <text class="m" x="26" y="306">  "bootstrap": false,</text>
+      <text class="m" x="26" y="326">  "repo": "org/data-repo", "commit_sha": "…" }</text>
+
+      <rect class="n" x="430" y="200" width="290" height="150" rx="8"/>
+      <text class="eb" x="446" y="222">NOT IN THE REQUEST</text>
+      <text class="s" x="446" y="246">no manifest</text>
+      <text class="s" x="446" y="264">no list of models</text>
+      <text class="s" x="446" y="282">no graph of dependencies</text>
+      <text class="s" x="446" y="300">no upload to object storage</text>
+      <text class="t2" x="446" y="332">continuo works those out itself</text>
+    </svg>
+    </div>
+    <figcaption>One project, one image tag. The request body is the one the project guide shows for a release after the first (<code>bootstrap</code> is false); a GitHub Actions token supplies the repository and the commit, a personal token needs them in the body.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>Inside the platform</h2>
+  <p>After the front door, the release moves from component to component on Redis streams. Each arrow is one stream message, named as in <code>pkg/streams/contract.yaml</code>. release-controller keeps the state of the release, and the other components do one job each.</p>
+  <figure>
+    <div class="fig">
+    <svg class="dg" viewBox="0 0 1000 836" role="img" aria-label="Sequence of a dbt release: ui posts to release-controller, which asks execution-controller to compile in the team's image, then topology-controller to parse every manifest, then execution-controller to validate in a candidate schema. On promotion release-controller sends release.promoted to run-controller and catalog. run-controller later dispatches the model's first run to execution-controller.">
+      <!-- actors -->
+      <rect class="n" x="5" y="8" width="150" height="44" rx="8"/>
+      <text class="t2" x="80" y="28" text-anchor="middle">ui</text>
+      <text class="s" x="80" y="43" text-anchor="middle">public API</text>
+      <rect class="n-new" x="170" y="8" width="150" height="44" rx="8"/>
+      <text class="t2" x="245" y="28" text-anchor="middle">release-controller</text>
+      <text class="s" x="245" y="43" text-anchor="middle">state of the release</text>
+      <rect class="n" x="335" y="8" width="150" height="44" rx="8"/>
+      <text class="t2" x="410" y="28" text-anchor="middle">execution-controller</text>
+      <text class="s" x="410" y="43" text-anchor="middle">Kubernetes Jobs</text>
+      <rect class="n" x="500" y="8" width="150" height="44" rx="8"/>
+      <text class="t2" x="575" y="28" text-anchor="middle">topology-controller</text>
+      <text class="s" x="575" y="43" text-anchor="middle">parses, builds contracts</text>
+      <rect class="n" x="665" y="8" width="150" height="44" rx="8"/>
+      <text class="t2" x="740" y="28" text-anchor="middle">run-controller</text>
+      <text class="s" x="740" y="43" text-anchor="middle">schedules and runs</text>
+      <rect class="n" x="830" y="8" width="150" height="44" rx="8"/>
+      <text class="t2" x="905" y="28" text-anchor="middle">catalog</text>
+      <text class="s" x="905" y="43" text-anchor="middle">graph and contracts</text>
+
+      <path class="life" d="M80 52 V812"/>
+      <path class="life" d="M245 52 V812"/>
+      <path class="life" d="M410 52 V812"/>
+      <path class="life" d="M575 52 V812"/>
+      <path class="life" d="M740 52 V812"/>
+      <path class="life" d="M905 52 V812"/>
+
+      <!-- 1 -->
+      <circle class="badge" cx="20" cy="96" r="11"/><text class="badge-t" x="20" y="100">1</text>
+      <path class="msg" d="M80 96 H243" marker-end="url(#a-ink)"/>
+      <text class="stream" x="162" y="89">POST /releases</text>
+      <text class="note" x="259" y="100">intake: status received, queued behind other releases</text>
+      <!-- 2 -->
+      <circle class="badge" cx="20" cy="158" r="11"/><text class="badge-t" x="20" y="162">2</text>
+      <path class="msg" d="M245 158 H408" marker-end="url(#a-ink)"/>
+      <text class="stream" x="327" y="151">compile.requested:v1</text>
+      <text class="note" x="424" y="154">a Kubernetes Job in the team's image runs dbt compile,</text>
+      <text class="note" x="424" y="169">manifest.json goes to object storage</text>
+      <!-- 3 -->
+      <circle class="badge" cx="20" cy="220" r="11"/><text class="badge-t" x="20" y="224">3</text>
+      <path class="msg" d="M410 220 H247" marker-end="url(#a-ink)"/>
+      <text class="stream" x="327" y="213">compile.completed:v1</text>
+      <text class="note" x="424" y="224">status: compiling, then parsing</text>
+      <!-- 4 -->
+      <circle class="badge" cx="20" cy="282" r="11"/><text class="badge-t" x="20" y="286">4</text>
+      <path class="msg" d="M245 282 H573" marker-end="url(#a-ink)"/>
+      <text class="stream" x="410" y="275">release.requested:v1</text>
+      <text class="note" x="589" y="278">manifest set: this project's new manifest</text>
+      <text class="note" x="589" y="293">plus every other project's production manifest</text>
+      <!-- 5 -->
+      <circle class="badge" cx="20" cy="344" r="11"/><text class="badge-t" x="20" y="348">5</text>
+      <path class="msg" d="M575 344 H247" marker-end="url(#a-ink)"/>
+      <text class="stream" x="410" y="337">release.parsed:v1</text>
+      <text class="note" x="589" y="333">builds each node's ODCS contract, resolves edges (sqlglot)</text>
+      <text class="note" x="589" y="348">writes the topology, contract and code bundles to storage</text>
+      <text class="note-new" x="589" y="363">ontology stage: resolve and check, when the switch is on</text>
+      <!-- 6 -->
+      <circle class="badge" cx="20" cy="414" r="11"/><text class="badge-t" x="20" y="418">6</text>
+      <path class="msg-opt" d="M245 414 H408" marker-end="url(#a-muted)"/>
+      <text class="stream" x="327" y="407">seed.build.requested:v1</text>
+      <text class="note" x="424" y="418">only when the release changes seeds: builds them first</text>
+      <!-- 7 -->
+      <circle class="badge" cx="20" cy="476" r="11"/><text class="badge-t" x="20" y="480">7</text>
+      <path class="msg" d="M245 476 H408" marker-end="url(#a-ink)"/>
+      <text class="stream" x="327" y="469">validation.requested:v1</text>
+      <text class="note" x="424" y="472">candidate schema: builds the upstream tables empty from production,</text>
+      <text class="note" x="424" y="487">runs the new model and its topology there</text>
+      <!-- 8 -->
+      <circle class="badge" cx="20" cy="538" r="11"/><text class="badge-t" x="20" y="542">8</text>
+      <path class="msg" d="M410 538 H247" marker-end="url(#a-ink)"/>
+      <text class="stream" x="327" y="531">validation.result:v1</text>
+      <text class="note" x="424" y="542">every node passes: promote. A failure: reject</text>
+      <!-- 9 -->
+      <circle class="badge" cx="20" cy="600" r="11"/><text class="badge-t" x="20" y="604">9</text>
+      <path class="msg" d="M245 600 H738" marker-end="url(#a-ink)"/>
+      <text class="stream" x="492" y="593">release.promoted:v1</text>
+      <text class="note" x="754" y="604">topology copy, schedules</text>
+      <path class="msg" d="M245 652 H903" marker-end="url(#a-ink)"/>
+      <text class="stream" x="575" y="645">release.promoted:v1</text>
+      <text class="note" x="891" y="644" text-anchor="end">graph, versions, live contracts</text>
+      <!-- 10 -->
+      <circle class="badge" cx="20" cy="718" r="11"/><text class="badge-t" x="20" y="722">10</text>
+      <path class="msg" d="M740 718 H412" marker-end="url(#a-ink)"/>
+      <text class="stream" x="576" y="711">task.dispatch:v1</text>
+      <text class="note" x="754" y="714">when the schedule fires,</text>
+      <text class="note" x="754" y="729">the new model's first run</text>
+      <!-- 11 -->
+      <circle class="badge" cx="20" cy="780" r="11"/><text class="badge-t" x="20" y="784">11</text>
+      <path class="msg" d="M410 780 H738" marker-end="url(#a-ink)"/>
+      <text class="stream" x="574" y="773">task.status.updated:v1</text>
+      <text class="note" x="754" y="784">queued, running, succeeded</text>
+    </svg>
+    </div>
+    <figcaption>Steps 1 to 9 are the release, and the CD job sees them as the status walking received, compiling, parsing, validating, promoted. Steps 10 and 11 start when the schedule fires. The promotion message also goes to execution-controller, and the ui reads the state of every run from the components over gRPC and HTTP.</figcaption>
+  </figure>
+</section>
+
+<section>
+  <h2>If the release is rejected</h2>
+  <p>A failed check at any step ends the release as rejected and nothing is promoted. What happens next depends on the reason.</p>
+  <figure>
+    <div class="fig">
+    <svg class="dg" viewBox="0 0 1000 330" role="img" aria-label="release-controller rejects the release and sends release.rejected. remediation triages each failing node and drops the ones it has no workflow for. For the others it sends one batched trigger to agent-remediation, which proposes a verified fix. The ui shows the fix, a person approves the fix pull request, and the merge starts a new release.">
+      <rect class="n-bad" x="10" y="30" width="230" height="130" rx="8"/>
+      <text class="t" x="26" y="56">release-controller</text>
+      <text class="s" x="26" y="78">a parse, contract or validation</text>
+      <text class="s" x="26" y="94">check fails</text>
+      <text class="bad-t" x="26" y="122">status: rejected</text>
+      <text class="s" x="26" y="142">nothing is promoted</text>
+
+      <rect class="n" x="400" y="30" width="210" height="130" rx="8"/>
+      <text class="t" x="416" y="56">remediation</text>
+      <text class="s" x="416" y="78">triages each failing node</text>
+      <text class="bad-t" x="416" y="104">no workflow for it: dropped</text>
+      <text class="s" x="416" y="120">(invalid_contract is one)</text>
+      <text class="s" x="416" y="144">the rest: one batched trigger</text>
+
+      <rect class="n" x="780" y="30" width="210" height="130" rx="8"/>
+      <text class="t" x="796" y="56">agent-remediation</text>
+      <text class="s" x="796" y="78">groups the failing nodes</text>
+      <text class="s" x="796" y="94">an LLM proposes a fix</text>
+      <text class="s" x="796" y="110">a real release check</text>
+      <text class="s" x="796" y="126">checks it before it is offered</text>
+
+      <path class="ln-bad" d="M240 95 H398" marker-end="url(#a-bad)"/>
+      <text class="stream" x="319" y="87">release.rejected:v1</text>
+      <path class="ln" d="M610 95 H778" marker-end="url(#a-muted)"/>
+      <text class="stream" x="694" y="87">heal.triggered:v1</text>
+
+      <path class="ln" d="M885 160 V218" marker-end="url(#a-muted)"/>
+      <text class="stream" x="873" y="194" style="text-anchor:end">fix.proposed:v1</text>
+
+      <rect class="n" x="780" y="220" width="210" height="90" rx="8"/>
+      <text class="t" x="796" y="246">ui: the release page</text>
+      <text class="s" x="796" y="268">shows the proposed fix</text>
+      <text class="s" x="796" y="284">and who should review it</text>
+
+      <path class="ln" d="M780 265 H612" marker-end="url(#a-muted)"/>
+      <text class="lab" x="696" y="257" text-anchor="middle">Create PR</text>
+
+      <rect class="n" x="400" y="220" width="210" height="90" rx="8"/>
+      <text class="t" x="416" y="246">A person</text>
+      <text class="s" x="416" y="268">approves and opens</text>
+      <text class="s" x="416" y="284">the fix pull request</text>
+
+      <path class="ln" d="M400 265 H242" marker-end="url(#a-muted)"/>
+      <text class="lab" x="321" y="257" text-anchor="middle">merge</text>
+
+      <rect class="n-good" x="10" y="220" width="230" height="90" rx="8"/>
+      <text class="t" x="26" y="246">Back to the start</text>
+      <text class="s" x="26" y="268">the merged fix goes through</text>
+      <text class="s" x="26" y="284">your CI as a new release</text>
+    </svg>
+    </div>
+    <figcaption>A person approves every fix. Remediation has no workflow for an <code>invalid_contract</code> rejection, so no trigger is sent and the fix is yours to write.</figcaption>
+  </figure>
+</section>
+
+<footer>
+  Drawn from the project guide (<code>docs/run-projects-in-continuo.md</code>), the CI steps in <code>docs/contracts.md</code>, the dbt lite check in the continuo-contracts library, and the stream contract in <code>pkg/streams/contract.yaml</code>. The ontology notes apply when <code>contracts.ontology.enabled</code> is on.
+</footer>
+
+</div>
+</body>
+</html>

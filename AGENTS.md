@@ -93,9 +93,8 @@ The tests in `pkg/deploycheck/tenant_data_list_test.go` (run by `make guards`) f
 A pull request that adds or changes a user-facing feature adds or updates its row in the same pull request.
 
 # Architecture pack
-The architecture pack states what the whole system does today, in the present tense.
-It lives in the private repository `carolsimone/arch`, under `continuo/architecture/`; the local clone is `/Users/simonecarolini/github/arch`.
-Read `/Users/simonecarolini/github/arch/continuo/architecture/RULES.md` before you change code, and follow it before you finish: a change to what a component does, its interfaces, the data it owns, its streams, its calls or how it is deployed updates the pack in the same piece of work.
+`docs/arch/` states what the whole system does today, in the present tense.
+Read `docs/arch/RULES.md` before you change code, and follow it before you finish: a pull request that changes what a component does, its interfaces, the data it owns, its streams, its calls or how it is deployed updates `docs/arch/` in the same pull request.
 
 # Languages
 Components should be Go based, find `Dockerfile.dev` in the component folders if you need to know how to build them.
@@ -103,17 +102,17 @@ The exception is `topology-controller`, which is Python 3.14 and uses uv for dep
 All the other components should, more or less, use a similar stack but with different dependencies.
 Remove any dependency that is not needed.
 
-# Design, plans and decisions (external: `carolsimone/arch`)
-Design documents, implementation plans, and Architecture Decision Records (ADRs) live in the private repository `carolsimone/arch`, under `continuo/` (`design/`, `plans/`, `adr/`). That repository is the source of truth for the design and plans behind this system — the intent of a change and the decisions taken. Consult it before designing a change, and record the design/plan/ADR for new work there.
+# Design, plans and decisions (private)
+Design documents, implementation plans, and Architecture Decision Records (ADRs) live in the private GitHub repository `carolsimone/arch`, cloned at `/Users/simonecarolini/github/arch`. Every file of it this repository names is a path in that clone, under `/Users/simonecarolini/github/arch/continuo/` (`design/`, `plans/`, `adr/`). That repository is the source of truth for the design and plans behind this system — the intent of a change and the decisions taken. Consult it before designing a change, and record the design/plan/ADR for new work there.
 
-It is append-only and historical: a design or plan describes the system **as of its date**. It is authoritative for intent and decisions, not for current behaviour — verify any file-, function-, or line-level detail against the code before relying on it. Precedence, highest first: the code; tests, guards and CI; this file, each component's `AGENTS.md` and the architecture pack; then the design, plans and ADRs in `carolsimone/arch`.
+It is append-only and historical: a design or plan describes the system **as of its date**. It is authoritative for intent and decisions, not for current behaviour — verify any file-, function-, or line-level detail against the code before relying on it. Precedence, highest first: the code; tests, guards and CI; this file, each component's `AGENTS.md` and `docs/arch/`; then the designs, plans and ADRs.
 
 
 ## Agent skills
 
 ### Issue tracker
 
-Issues and specs are GitHub issues in `carolsimone/continuo`; designs, plans and ADRs are files in `carolsimone/arch` under `continuo/`. See `docs/agents/issue-tracker.md`.
+Issues and specs are GitHub issues in `carolsimone/continuo`; designs, plans and ADRs are files under `/Users/simonecarolini/github/arch/continuo/`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
@@ -121,7 +120,7 @@ The five default roles as GitHub labels: `needs-triage`, `needs-info`, `ready-fo
 
 ### Domain docs
 
-Multi-context: `GLOSSARY-MAP.md` lists the shared `GLOSSARY.md` at the root and one `GLOSSARY.md` per component; ADRs are in `carolsimone/arch` `continuo/adr/`. See `docs/agents/domain.md`.
+Multi-context: `GLOSSARY-MAP.md` lists the shared `GLOSSARY.md` at the root and one `GLOSSARY.md` per component; ADRs are in `/Users/simonecarolini/github/arch/continuo/adr/`. See `docs/agents/domain.md`.
 
 # Retired names
 `retired-names.yaml` at the repository root lists the names the glossary replaced. `TestNoRetiredNames` in `pkg/deploycheck` (run by `make guards`, so by CI on every pull request) fails when a tracked file holds one: code, UI copy, contracts, generated files, migrations or docs. Each failure reads `<file>:<line>: "<old name>" is a retired name; use "<glossary word>"`. Three places keep old names on purpose and are not checked: the `_Avoid_:` lines of every `GLOSSARY.md`, the released sections (`## [x.y.z]`, `## x.y.z`) of `deploy/continuo/CHANGELOG.md` and `docs/release-notes.md`, and the list itself.
@@ -205,6 +204,6 @@ credentials for it, are managed outside this repository.
 * As the very last step before finishing a branch and pushing the last commit it, LLM must:
   * only merge to main from a PR.
   * run e2e tests (read tests/e2e/README.md for how to do that).
-  * update the architecture pack as its `RULES.md` says.
+  * update `docs/arch/` as `docs/arch/RULES.md` says.
   * whenever you find edge cases on the logic and you solve the problem, let's build a proper test to avoid this issue will resurface again.
 * Comments in the code must be reflecting what the code does, not referring to PRs, deprecated features, or other irrelevant information. A new user reading the code must understand what the code does without having prior knowledge.

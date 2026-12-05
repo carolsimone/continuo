@@ -1,6 +1,6 @@
 # What continuo does
 
-This page lists every feature continuo has, one row per feature: what it does, who uses it, how to turn it on, where it is documented and the first version that has it. A `—` under Since marks a feature that no released version has. [`AGENTS.md`](../AGENTS.md) and each component's `AGENTS.md` hold the detail.
+This page lists every feature continuo has, one row per feature: what it does, who uses it, how to turn it on, where it is documented and the first version that has it. A `—` under Since marks a feature that no released version has. [`AGENTS.md`](../AGENTS.md) and `docs/arch/` hold the detail.
 
 ## Releases and release checks
 

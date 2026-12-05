@@ -58,8 +58,6 @@ dbt/projects/*/target/
 ui/.superpowers*
 docs/superpowers/*
 docs/future-dev/*
-# A local link to the architecture pack, which lives in the private arch repository.
-docs/arch
 
 # CLAUDE
 .claude/settings.json
