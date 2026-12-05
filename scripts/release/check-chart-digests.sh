@@ -44,8 +44,8 @@ for eng in $engines; do
     --set validation.createWarehouseSecret=false --set validation.warehouseSecret=warehouse >> "$tmp/render"
 done
 pattern="${PREFIX}/continuo-($(printf '%s\n' $names | paste -sd'|' -)|python-runtime-[a-z0-9-]+)[:@][^\"' ]*"
-refs="$(grep -oE "$pattern" "$tmp/render" | sort -u)"
-[ -n "$refs" ] || problems+=("the chart renders no continuo image under ${PREFIX}/")
+refs="$(grep -oE "$pattern" "$tmp/render" | sort -u || true)"
+[ -n "$refs" ] || problems+=("the chart renders no continuo image under ${PREFIX}/: its global.imageRepositoryPrefix names another owner")
 while read -r ref; do
   [ -n "$ref" ] || continue
   [[ "$ref" =~ @sha256:[0-9a-f]{64}$ ]] || problems+=("the chart names ${ref} without a digest")

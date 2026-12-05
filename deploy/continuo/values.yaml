@@ -14,7 +14,9 @@ global:
   # Continuo-owned images resolve to:
   #   <imageRegistry>/<imageRepositoryPrefix>/continuo-<name>:<imageTag>
   # imageRegistry may be "" for images side-loaded into the cluster
-  # (then the ref is <imageRepositoryPrefix>/continuo-<name>:<imageTag>).
+  # (then the ref is <imageRepositoryPrefix>/continuo-<name>:<imageTag>, by tag
+  # alone even in a published chart, since a side-loaded image has no registry
+  # digest).
   imageRegistry: ghcr.io
   imageRepositoryPrefix: carolsimone
   # Empty string = use the chart appVersion (set by the release flow). A

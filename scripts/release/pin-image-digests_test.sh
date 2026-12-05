@@ -74,6 +74,11 @@ render --set global.imageTag=v9.9.9 --set global.imageRegistry=registry.acme.com
 assert "a copy of the image in another registry keeps the digest" \
   "grep -q \"registry.acme.com/carolsimone/continuo-run-controller:v9.9.9@$(digest_of 1)\" \"$tmp/render\""
 
+render --set global.imageTag=v9.9.9 --set global.imageRegistry=
+assert "an image side-loaded onto the nodes (no registry) is named by tag, since it has no registry digest" \
+  "! grep -q '@sha256:' \"$tmp/render\" && grep -q '\"carolsimone/continuo-run-controller:v9.9.9\"' \"$tmp/render\" && \
+   grep -q 'carolsimone/continuo-python-runtime-postgres:${runtime_tag}\"' \"$tmp/render\""
+
 fresh_chart
 grep -v 'continuo-worker:' "$tmp/digests" > "$tmp/digests-no-worker"
 pin "$tmp/digests-no-worker"
@@ -85,6 +90,12 @@ sed 's/ sha256:.*/ sha256:short/' "$tmp/digests" > "$tmp/digests-bad"
 pin "$tmp/digests-bad"
 assert "a digest that is not one fails the step and records nothing" \
   "[ $rc -ne 0 ] && grep -q 'sha256:short' \"$tmp/out\" && cmp -s \"$record\" \"${ROOT}/deploy/continuo/files/image-digests.yaml\""
+
+fresh_chart
+sed -i.bak 's/\$supported := list "postgres" "trino"/$supported := (list "postgres" "trino")/' "$tmp/chart/templates/_helpers.tpl"
+pin "$tmp/digests"
+assert "a chart with no engine list it can read fails the step, saying so" \
+  "[ $rc -ne 0 ] && grep -q 'no supported engine list' \"$tmp/out\""
 
 matrix="$(grep -oE '\{image: "[a-z0-9-]+"' "${ROOT}/.github/workflows/deploy.yml" | cut -d'"' -f2 | sort)"
 assert "continuo-images.txt lists exactly the images deploy.yml's build-publish matrix publishes" \

@@ -83,7 +83,10 @@ app.kubernetes.io/name: {{ .name }}
      (scripts/release/pin-image-digests.sh), so a moved tag cannot change what
      runs; an image rendered at any other tag, such as a global.imageTag
      override, is named by that tag alone. A copy of the image in another
-     registry (global.imageRegistry) keeps the digest. Call:
+     registry (global.imageRegistry) keeps the digest. With no registry
+     (global.imageRegistry: "", images side-loaded onto the nodes) the image
+     is named by tag alone too: a side-loaded image has no registry digest a
+     node can match. Call:
      include "continuo.pinnedImage" (dict "root" $ "name" "run-controller" "tag" "v1.2.3") */}}
 {{- define "continuo.pinnedImage" -}}
 {{- $repo := printf "%s/continuo-%s" .root.Values.global.imageRepositoryPrefix .name -}}
@@ -92,7 +95,7 @@ app.kubernetes.io/name: {{ .name }}
 {{- end -}}
 {{- $recorded := (.root.Files.Get "files/image-digests.yaml" | fromYaml).images | default dict -}}
 {{- $pin := get $recorded .name | default dict -}}
-{{- if and $pin.digest (eq (toString $pin.tag) (toString .tag)) -}}
+{{- if and .root.Values.global.imageRegistry $pin.digest (eq (toString $pin.tag) (toString .tag)) -}}
 {{- printf "%s:%s@%s" $repo .tag $pin.digest -}}
 {{- else -}}
 {{- printf "%s:%s" $repo .tag -}}

@@ -49,6 +49,10 @@ check "$(package "python-runtime-${last_engine}")"
 assert "an engine's runtime image the record lacks fails the check, named" \
   "[ $rc -ne 0 ] && grep -q \"python-runtime-${last_engine}\" \"$tmp/out\""
 
+bash "$S" "$(package none)" acme >"$tmp/out" 2>&1; rc=$?
+assert "a chart whose images sit under another owner than the one given fails the check, saying so" \
+  "[ $rc -ne 0 ] && grep -q 'renders no continuo image under acme/' \"$tmp/out\""
+
 check "$(package all)"
 assert "the source tree's empty record fails the check" "[ $rc -ne 0 ] && grep -q 'continuo-run-controller' \"$tmp/out\""
 

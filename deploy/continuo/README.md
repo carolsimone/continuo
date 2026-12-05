@@ -23,8 +23,9 @@ by its digest at that tag (`<image>:v<X.Y.Z>@sha256:…`), the validation runtim
 image of each engine at its default tag included, so a tag moved to other
 content cannot change what runs. The release workflow records those digests in
 the chart's `files/image-digests.yaml` before it packages the chart. An image
-rendered at another tag (a `global.imageTag` or `validation.imageTag` override)
-is named by that tag alone. A mirror of the images in your own registry
+rendered at another tag (a `global.imageTag` or `validation.imageTag` override),
+or with no registry (`global.imageRegistry: ""`, images side-loaded onto the
+nodes, which have no registry digest), is named by that tag alone. A mirror of the images in your own registry
 (`global.imageRegistry`) keeps the digests only when it copies each image whole,
 with every platform, as `docker buildx imagetools create` and `crane copy` do;
 `docker pull` followed by `docker push` pushes one platform's image under
@@ -273,7 +274,7 @@ Every container in this chart, bundled or not, gets:
 
 | Key | Purpose |
 |---|---|
-| `global.imageRegistry` / `global.imageRepositoryPrefix` / `global.imageTag` | Compose continuo-owned component image refs as `<registry>/<prefix>/continuo-<component>:<tag>`, followed by `@<digest>` in a published chart when `<tag>` is the release tag (see the top of this README). Empty `imageTag` falls back to `Chart.appVersion`. Does not apply to the validation image — see `validation.engine` / `validation.imageTag` below. |
+| `global.imageRegistry` / `global.imageRepositoryPrefix` / `global.imageTag` | Compose continuo-owned component image refs as `<registry>/<prefix>/continuo-<component>:<tag>`, followed by `@<digest>` in a published chart when `<tag>` is the release tag and `imageRegistry` is set (see the top of this README). Empty `imageTag` falls back to `Chart.appVersion`. Does not apply to the validation image — see `validation.engine` / `validation.imageTag` below. |
 | `global.deadLetterControllerGrpcAddr` | In-cluster gRPC address of dead-letter-controller's `DeadLetterService` (default `dead-letter-controller:50055`), set on agent-chat as `CONTINUO_DEAD_LETTER_ADDR` for the `continuo dlq` commands it runs. Set it, together with the component's `grpcPort`, only if you move the component. |
 | `global.releaseControllerGrpcAddr` | In-cluster gRPC address of release-controller's `ReleaseQuery` (default `release-controller:50056`), set on agent-chat as `CONTINUO_RELEASE_CONTROLLER_ADDR` for the `continuo release notices` command it runs. Set it, together with the component's `grpcPort`, only if you move the component. |
 | `global.env` | Names the install's environment (`ENV` on the shared ConfigMap, default `production`). No component reads it yet. |

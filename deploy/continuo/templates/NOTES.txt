@@ -61,10 +61,11 @@ UPGRADE NOTES
   for the pushed image (beside image_tag), and release each project once
   after this upgrade; a dbt project's image first names its user by number
   (above). A release recorded before the upgrade runs its image by tag until
-  its project releases again. Every continuo image this chart names now
-  carries its digest (<image>:<tag>@sha256:...): a mirror in your own
-  registry must copy each image whole, with every platform (docker buildx
-  imagetools create, crane copy), to keep the digest.
+  its project releases again. Every continuo image this chart names from a
+  registry now carries its digest (<image>:<tag>@sha256:...): a mirror in
+  your own registry must copy each image whole, with every platform (docker
+  buildx imagetools create, crane copy), to keep the digest. With
+  global.imageRegistry "" (side-loaded images) images stay named by tag.
 
   A validation.imageTag below v0.18.0 fails the render: a runner below v0.15.0
   knows neither the dependents check's op dependents_check nor build_from_prod,
