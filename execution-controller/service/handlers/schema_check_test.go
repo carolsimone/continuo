@@ -81,3 +81,15 @@ func TestRequiredColumns_CoverTheRunColumns(t *testing.T) {
 		}
 	}
 }
+
+// The worker port reads the deny list and counts takeovers, so an execution
+// database without them stops execution-controller at startup instead of
+// failing every worker's connection.
+func TestRequiredColumns_CoverTheWorkerRemovalsAndTakeovers(t *testing.T) {
+	have := strings.Join(RequiredColumns, ",")
+	for _, col := range []string{"worker_removals.worker_id", "worker_connections.takeovers"} {
+		if !strings.Contains(have, col) {
+			t.Fatalf("RequiredColumns = %v, want %s", RequiredColumns, col)
+		}
+	}
+}
