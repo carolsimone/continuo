@@ -95,6 +95,41 @@ func TestOneSentencePerLine_AFenceClosesOnlyAtItsOwnKind(t *testing.T) {
 		`AGENTS.md:12: a second sentence starts at "Checked."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
+func TestOneSentencePerLine_MoreSpaceAndOpeningMarksStillStartASentence(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"It reads a stream.  It writes a table.\n" +
+			"It reads a stream.\tIt writes a table.\n" +
+			"Read it first. **Then** change it.\n" +
+			"It runs. (Then it stops.)\n" +
+			"It runs. [The docs](x) say so.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:2: a second sentence starts at "It writes a table."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:3: a second sentence starts at "It writes a table."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:4: a second sentence starts at "**Then** change it."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:5: a second sentence starts at "(Then it stops.)"; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:6: a second sentence starts at "[The docs](x) say so."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
+func TestOneSentencePerLine_FencesInListsAndQuotesAreCode(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"- A step:\n" +
+			"      ```sh\n" +
+			"      make guards. Then push.\n" +
+			"      ```\n" +
+			"> ```\n" +
+			"> Quoted code. Here.\n" +
+			"> ```\n" +
+			"```a``` is code. Then prose.\n" +
+			"Still prose. Checked.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:9: a second sentence starts at "Then prose."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:10: a second sentence starts at "Checked."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
 func TestOneSentencePerLine_ListMarkerIsNoSentenceEnd(t *testing.T) {
 	got := sentenceFindingsIn(t, map[string]string{
 		"AGENTS.md": declares +

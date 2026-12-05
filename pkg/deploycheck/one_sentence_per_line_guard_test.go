@@ -16,18 +16,22 @@ const snippetRunes = 60
 
 var (
 	// sentenceEnd is a `.`, `?` or `!`, with any closing marks after it
-	// (`)`, `"`, `'`, `*`, `_`), followed by a space and a capital letter or a
-	// backtick: the start of the next sentence. The submatch is that start.
-	sentenceEnd = regexp.MustCompile("[.?!][)\"'*_]* ([A-Z`])")
+	// (`)`, `"`, `'`, `*`, `_`), followed by spaces or tabs and a capital
+	// letter or a backtick, with any opening marks before it (`*`, `_`, `(`,
+	// `"`, `'`, `[`): the start of the next sentence. The submatch is that
+	// start, its opening marks included.
+	sentenceEnd = regexp.MustCompile("[.?!][)\"'*_]*[ \t]+([*_(\"'\\[]*[A-Z`])")
 	// abbreviationEnd is an abbreviation whose last dot ends the text before
 	// it, which therefore ends no sentence.
 	abbreviationEnd = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:e\.g|i\.e|etc|vs)\.$`)
 	// listMarker is the marker that opens a list item or a quote, with the
 	// indentation before it.
 	listMarker = regexp.MustCompile(`^\s*(?:[-*+>]|[0-9]+[.)])\s+`)
-	// codeFence is a line that opens or closes a fenced code block: a run of
-	// three or more backticks or tildes. The submatch is the run.
-	codeFence = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
+	// codeFence is a line that may open or close a fenced code block: a run
+	// of three or more backticks or tildes, after any indentation and quote
+	// markers, so a fence inside a list item or a quote counts. The
+	// submatches are the run and the rest of the line.
+	codeFence = regexp.MustCompile("^\\s*(?:>\\s*)*(`{3,}|~{3,})(.*)$")
 )
 
 // sentenceFinding is one line of a file that declares the rule and holds a
@@ -89,12 +93,13 @@ func scanForSecondSentences(file string, lines []string) []sentenceFinding {
 	for i, line := range lines {
 		if m := codeFence.FindStringSubmatch(line); m != nil {
 			switch {
-			case fence == "":
+			case fence == "" && opensFence(m[1], m[2]):
 				fence = m[1]
-			case closesFence(fence, m[1], m[2]):
+				continue
+			case fence != "" && closesFence(fence, m[1], m[2]):
 				fence = ""
+				continue
 			}
-			continue
 		}
 		if fence != "" {
 			continue
@@ -104,6 +109,13 @@ func scanForSecondSentences(file string, lines []string) []sentenceFinding {
 		}
 	}
 	return findings
+}
+
+// opensFence reports whether a fence line whose run is run and whose rest is
+// rest opens a block. A backtick run followed by another backtick is inline
+// code that starts the line, not a fence.
+func opensFence(run, rest string) bool {
+	return run[0] != '`' || !strings.Contains(rest, "`")
 }
 
 // closesFence reports whether a fence line whose run is run and whose rest is
