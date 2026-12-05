@@ -1,0 +1,36 @@
+name: Provide continuo-base image
+description: >
+  Puts continuo-base:latest in the Docker daemon's image store, where the
+  component builds resolve "FROM continuo-base:latest". A pull request that
+  changes Dockerfile.base is tested against its own base: the image is built
+  from the checkout. Any other pull request pulls the published image, and
+  builds from the checkout only when the pull fails. An event that is not a
+  pull request has no base to compare with, so it builds from the checkout.
+
+runs:
+  using: composite
+  steps:
+    - name: Detect Dockerfile.base changes
+      id: basefilter
+      if: github.event_name == 'pull_request'
+      uses: dorny/paths-filter@v4
+      with:
+        filters: |
+          base:
+            - 'Dockerfile.base'
+
+    - name: Build or pull continuo-base
+      shell: bash
+      env:
+        BUILD: ${{ github.event_name != 'pull_request' || steps.basefilter.outputs.base == 'true' }}
+        IMAGE: ghcr.io/${{ github.repository_owner }}/continuo-base:v1
+      run: |
+        if [ "$BUILD" = "true" ]; then
+          echo "Building continuo-base from this checkout's Dockerfile.base"
+          docker build --load -t continuo-base:latest -f Dockerfile.base .
+        elif docker pull "$IMAGE"; then
+          docker tag "$IMAGE" continuo-base:latest
+        else
+          echo "Pull of $IMAGE failed; building continuo-base from Dockerfile.base"
+          docker build --load -t continuo-base:latest -f Dockerfile.base .
+        fi

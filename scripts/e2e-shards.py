@@ -13,10 +13,11 @@ Two subcommands:
              and a durations file, and prints a GitHub Actions matrix:
              {"include": [{"shard": 1, "of": N, "run": "^(TestA|TestB)$",
              "tests": 2, "seconds": 123}, ...]}. Every listed test is in
-             exactly one shard. A test the durations file does not know weighs
-             the median of the known ones. Shards are filled longest test
-             first, each test going to the shard with the least time so far,
-             so the plan is the same for the same input.
+             exactly one shard, and every shard holds at least one test. A
+             test the durations file does not know weighs the median of the
+             known ones. Shards are filled longest test first, each test going
+             to the shard with the least time so far (the fewest tests on a
+             tie), so the plan is the same for the same input.
 
 stdout carries only the JSON result; diagnostics go to stderr.
 """
@@ -103,9 +104,22 @@ def plan(tests, durations, shards, reserve_first=0.0):
     loads[0] = float(reserve_first)
     members = [[] for _ in range(count)]
     for test in sorted(tests, key=lambda t: (-weight[t], t)):
-        target = min(range(count), key=lambda i: (loads[i], i))
+        target = min(range(count), key=lambda i: (loads[i], len(members[i]), i))
         members[target].append(test)
         loads[target] += weight[test]
+
+    # Every shard runs at least one test: a shard with none would build a whole
+    # stack and pass having run nothing. Filling by time leaves a shard empty
+    # when the first shard's reserved time outweighs the tests. Each empty
+    # shard takes the lightest test of the shard with the most tests, which
+    # holds at least two, since there are no more shards than tests.
+    for empty in [i for i in range(count) if not members[i]]:
+        donor = max(range(count), key=lambda i: (len(members[i]), loads[i], -i))
+        moved = min(members[donor], key=lambda t: (weight[t], t))
+        members[donor].remove(moved)
+        loads[donor] -= weight[moved]
+        members[empty].append(moved)
+        loads[empty] += weight[moved]
 
     order = {t: i for i, t in enumerate(tests)}
     return [
@@ -136,7 +150,10 @@ def matrix(shards):
 
 
 def check_cover(tests, shards):
-    """Raises if a test is in no shard's pattern or in more than one."""
+    """Raises if a shard has no test, or a test is in no shard's pattern or in more than one."""
+    for i, shard in enumerate(shards, start=1):
+        if not shard["tests"]:
+            raise AssertionError(f"shard {i} has no test")
     patterns = [re.compile(run_pattern(s["tests"])) for s in shards]
     for test in tests:
         hits = sum(1 for p in patterns if p.fullmatch(test))

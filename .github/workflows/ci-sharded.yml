@@ -33,8 +33,11 @@ concurrency:
   group: ci-sharded-${{ github.ref }}
   cancel-in-progress: true
 
+# pull-requests: read lets dorny/paths-filter (in the provide-continuo-base
+# action) list a pull request's changed files.
 permissions:
   contents: read
+  pull-requests: read
 
 env:
   DOCKER_BUILDKIT: "1"
@@ -97,13 +100,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
-      - name: Provide continuo-base image
-        run: |
-          if docker pull "ghcr.io/${{ github.repository_owner }}/continuo-base:v1"; then
-            docker tag "ghcr.io/${{ github.repository_owner }}/continuo-base:v1" continuo-base:latest
-          else
-            docker build --load -t continuo-base:latest -f Dockerfile.base .
-          fi
+      - uses: ./.github/actions/provide-continuo-base
       - name: Test Go components
         run: make test-go COMPONENT="${{ matrix.group }}"
 
@@ -204,13 +201,7 @@ jobs:
         with:
           go-version-file: go.work
 
-      - name: Provide continuo-base image
-        run: |
-          if docker pull "ghcr.io/${{ github.repository_owner }}/continuo-base:v1"; then
-            docker tag "ghcr.io/${{ github.repository_owner }}/continuo-base:v1" continuo-base:latest
-          else
-            docker build --load -t continuo-base:latest -f Dockerfile.base .
-          fi
+      - uses: ./.github/actions/provide-continuo-base
 
       - name: Set up infrastructure
         # The same process-group watchdog as ci.yml: setup.sh backgrounds
@@ -287,7 +278,10 @@ jobs:
         run: |
           set -o pipefail
           source scripts/lib/common.sh
-          docker compose up -d ui && wait_for_http_host "http://localhost:8090/api/schedules"
+          # Two commands, not one && list: errexit ignores a failure on the
+          # left of &&, so a failed compose up would let the shard run on.
+          docker compose up -d ui
+          wait_for_http_host "http://localhost:8090/api/schedules"
           bash tests/e2e/deploy-execution-controller.sh
           docker exec -e UI_HTTP_BASE=http://ui:8090 catalog \
             go test -v -timeout 100m -run "${E2E_RUN}" /app/tests/e2e/... | tee "${RUNNER_TEMP}/e2e.log"

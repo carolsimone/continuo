@@ -65,10 +65,38 @@ if grep -q "TestNew" "${tmp}/err.txt" && grep -q "50s" "${tmp}/err.txt"; then pa
 again="$(python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/dur.json" --shards 2 2>/dev/null)"
 if [ "$again" = "$out" ]; then pass "plan is the same for the same input"; else miss "plan is the same for the same input"; fi
 
-# --reserve-first loads shard 1 before any test: TestA goes to shard 2.
+# --reserve-first loads shard 1 before any test. A reserve larger than all the
+# tests would leave shard 1 with none, so it takes the lightest test, TestD,
+# from shard 2, and every other test goes to shard 2.
 res="$(python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/dur.json" --shards 2 --reserve-first 1000 2>/dev/null \
-  | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["include"][1]["run"])' 2>&1)"
-if [ "$res" = '^(TestA|TestB|TestC|TestD|TestNew)$' ]; then pass "plan counts the first shard's reserved time"; else miss "plan counts the first shard's reserved time (got '$res')"; fi
+  | python3 -I -c 'import json,sys; m=json.load(sys.stdin)["include"]; print(m[0]["run"], m[1]["run"])' 2>&1)"
+if [ "$res" = '^(TestD)$ ^(TestA|TestB|TestC|TestNew)$' ]; then pass "plan counts the first shard's reserved time and leaves it no empty"; else miss "plan counts the first shard's reserved time and leaves it no empty (got '$res')"; fi
+
+# Tests that all weigh nothing spread one per shard instead of all landing in
+# shard 1, so no shard builds a stack to run no test.
+printf 'TestP\nTestQ\nTestR\nTestS\n' > "${tmp}/zero-list.txt"
+echo '{"TestP": 0, "TestQ": 0, "TestR": 0, "TestS": 0}' > "${tmp}/zero.json"
+z="$(python3 "$S" plan --tests "${tmp}/zero-list.txt" --durations "${tmp}/zero.json" --shards 4 2>/dev/null \
+  | python3 -I -c 'import json,sys; print(" ".join(s["run"] for s in json.load(sys.stdin)["include"]))' 2>&1)"
+if [ "$z" = '^(TestP)$ ^(TestQ)$ ^(TestR)$ ^(TestS)$' ]; then pass "plan spreads tests that weigh nothing"; else miss "plan spreads tests that weigh nothing (got '$z')"; fi
+
+# No plan, whatever the reserve and the weights, has a shard with no test.
+empty="$(python3 -I - "$S" <<'PY' 2>&1
+import importlib.util, itertools, sys
+spec = importlib.util.spec_from_file_location("shards", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+bad = []
+for n_tests, weights, reserve in itertools.product(range(1, 8), ([0], [0, 5], [1, 100], [7]), (0, 50, 10_000)):
+    tests = [f"Test{i}" for i in range(n_tests)]
+    dur = {t: weights[i % len(weights)] for i, t in enumerate(tests)}
+    for shards in range(1, n_tests + 3):
+        plan = m.plan(tests, dur, shards, reserve)
+        if any(not s["tests"] for s in plan) or sorted(t for s in plan for t in s["tests"]) != sorted(tests):
+            bad.append((n_tests, weights, reserve, shards))
+print("ok" if not bad else f"bad: {bad[:3]}")
+PY
+)"
+if [ "$empty" = "ok" ]; then pass "plan never leaves a shard empty or drops a test"; else miss "plan never leaves a shard empty or drops a test ($empty)"; fi
 
 # More shards than tests: one shard per test, none empty.
 n="$(python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/dur.json" --shards 9 2>/dev/null \

@@ -420,7 +420,10 @@ jobs:
           source scripts/lib/common.sh
           # CI_HOST_IP is the lane's bind IP on the self-hosted runner (each kind
           # lane's own Docker daemon publishes there); unset on GitHub-hosted.
-          docker compose up -d ui && wait_for_http_host "http://${CI_HOST_IP:-localhost}:8090/api/schedules"
+          # Two commands, not one && list: errexit ignores a failure on the
+          # left of &&, so a failed compose up would let the suite run on.
+          docker compose up -d ui
+          wait_for_http_host "http://${CI_HOST_IP:-localhost}:8090/api/schedules"
           bash tests/e2e/deploy-execution-controller.sh
           docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -timeout 172m /app/tests/e2e/...
 
