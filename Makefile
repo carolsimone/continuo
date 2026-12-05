@@ -359,7 +359,9 @@ test-topology:
 #   minutes later with a connection-refused far from the cause.
 # - check-release-tag-trigger: release.yml's tag glob must not claim another
 #   workflow's tag family, which would run the product release workflow on a
-#   tag that has no release images behind it.
+#   tag that has no release images behind it. Its _test.sh runs it against
+#   fixture workflow folders: overlapping, too narrow and inline-array globs
+#   fail, and image tags under jobs: are not read as triggers.
 # - check-validation-image-pin: the hand-maintained continuo-python-runtime
 #   image tag must not drift between the Makefile, scripts/lib/registry.sh
 #   (which pushes it to the local registry kind pulls from), docker-compose,
@@ -370,19 +372,29 @@ test-topology:
 #   curl: the registry and kind wiring, the digest read from the registry, the
 #   record of every image, the content tags of the python fixture images and
 #   the pull of every recorded image onto each kind node.
+# - lib/common_test.sh runs scripts/lib/common.sh, the helpers the setup and
+#   e2e scripts share, with stub docker and curl: each helper is defined, and
+#   the TCP and HTTP waits retry the given probe, fail when it never answers
+#   and stop at its first success.
 # - check-agent-remediation-runtime-pin: the continuo-python-runtime PyPI pin
 #   in agent-remediation's Dockerfiles (the CLI it packages proposed fixes with)
 #   must equal the X.Y.Z continuo targets, so a lagging pin cannot reject node
 #   kinds the current runtime accepts and kill valid repairs before their release check.
+#   Its _test.sh runs it against fixture trees: a pin ahead of, behind or split
+#   from the target fails, and so does a Dockerfile that drops the pin.
 # - check-dev-dockerfile-nonroot: every Dockerfile.base / *.dev image that runs
 #   as root must be excluded under AVD-DS-0002 in .trivyignore.yaml (or set its
 #   own non-root USER), so a new or renamed dev image cannot silently resurface
-#   the Trivy DS002 advisory that list silences.
+#   the Trivy DS002 advisory that list silences. Its _test.sh runs it against
+#   fixture trees: an unlisted root image and a stale exclusion fail, and the
+#   message names the file.
 # - check-standalone-modules: a Go module that a production image builds
 #   outside go.work (pkg) must build in module mode with a
 #   read-only go.sum. Inside the workspace go.work.sum papers over a stale
 #   module go.sum, so the gap otherwise surfaces only as a failed image build
-#   in the deploy workflow on main, which skips the deploy job.
+#   in the deploy workflow on main, which skips the deploy job. Its _test.sh
+#   runs it against throwaway repositories: a missing go.sum entry fails, and
+#   so does a standalone build context MODULES does not list.
 # - check-generated-streams: every file gen-streams writes from
 #   pkg/streams/contract.yaml (Go, Python and TypeScript) must equal what the
 #   generator produces from the contract, so a contract edit cannot land
@@ -393,6 +405,10 @@ test-topology:
 # fixture repositories: an entry belongs under [Unreleased], a line added
 # under a released version fails unless the diff is that version's release
 # cut, and a merge of main after a cut cannot slip a bullet under it.
+# install-test/check-datastore-images-anon-pullable_test.sh runs the step of
+# install-test.yml that checks every datastore image pulls without a login,
+# against a stub helm and docker: a datastore image that cannot be pulled
+# fails it, and one of continuo's own component images is out of its scope.
 # release/open-site-bump-pr_test.sh runs the script that opens the site's
 # chart-pin pull request against a local bare repository and a stub gh: the
 # one-line edit, the branch, the commit's sign-off and trailers, the pull
@@ -400,6 +416,11 @@ test-topology:
 # release/wait-for-image-publish_test.sh runs the step of release.yml that waits
 # for deploy.yml to publish a tag's images against a stub gh, and checks that a
 # CHANGELOG-only release cut publishes them.
+# release/mirror-quickstart-images_test.sh runs the script the
+# mirror-quickstart-images workflow uses to copy the MinIO server and client
+# images into continuo's ghcr namespace, against a stub docker: both images are
+# copied at their source tag, a missing source copies nothing, and a
+# single-architecture copy fails.
 # check-dead-go_test.sh runs check-dead-go.sh with a stub go and deadcode: a
 # deadcode built by another Go is never used, and DEADCODE overrides the choice.
 # test-go-env_test.sh runs test-deps-up and test-go with a stub compose and go: the
@@ -452,22 +473,29 @@ guards:
 	bash scripts/check-docker-state-isolation_test.sh
 	bash scripts/check-kubeconfig-export.sh
 	bash scripts/check-release-tag-trigger.sh
+	bash scripts/check-release-tag-trigger_test.sh
 	bash scripts/check-validation-image-pin.sh
 	bash scripts/check-validation-image-pin_test.sh
 	bash scripts/lib/registry_test.sh
+	bash scripts/lib/common_test.sh
 	bash scripts/check-python-kind-parity.sh
 	bash scripts/check-agent-remediation-runtime-pin.sh
+	bash scripts/check-agent-remediation-runtime-pin_test.sh
 	bash scripts/check-retired-node-kind.sh
 	bash scripts/check-dockerfile-main-build.sh
 	bash scripts/check-dev-dockerfile-nonroot.sh
+	bash scripts/check-dev-dockerfile-nonroot_test.sh
 	bash scripts/check-standalone-modules.sh
+	bash scripts/check-standalone-modules_test.sh
 	bash scripts/check-generated-streams.sh
 	bash scripts/check-read-retention.sh
 	bash scripts/check-read-retention_test.sh
 	bash scripts/deploy/last-deployed-commit_test.sh
 	bash scripts/install-test/changelog-check_test.sh
+	bash scripts/install-test/check-datastore-images-anon-pullable_test.sh
 	bash scripts/release/open-site-bump-pr_test.sh
 	bash scripts/release/wait-for-image-publish_test.sh
+	bash scripts/release/mirror-quickstart-images_test.sh
 	bash scripts/pr-title-type_test.sh
 	bash scripts/sync-pr-type-labels_test.sh
 	bash scripts/ci-disk-usage_test.sh
