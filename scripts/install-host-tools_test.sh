@@ -22,10 +22,12 @@ stub "$tmp/stubs/curl" 'echo "curl ${!#}" >> "$STUB_LOG"
 if [ "$1" = -fsSLo ]; then echo binary > "$2"; else echo 0123abcd; fi'
 stub "$tmp/stubs/sha256sum" 'echo "sha256sum $*" >> "$STUB_LOG"; exit "${STUB_SHA_RC:-0}"'
 stub "$tmp/stubs/sudo" '"$@"'
-stub "$tmp/stubs/install" 'echo "install $*" >> "$STUB_LOG"; cp "$STUB_KUBECTL" "${!#}"'
+stub "$tmp/stubs/install" 'echo "install $*" >> "$STUB_LOG"; cp "$STUB_INSTALLED_KUBECTL" "${!#}"'
 stub "$tmp/stubs/apt-get" 'echo "apt-get $*" >> "$STUB_LOG"'
 stub "$tmp/opt/kubectl" 'if [ "$*" = "version --client -o json" ]; then printf "{\"clientVersion\":{\"gitVersion\":\"%s\"}}\n" "$STUB_KUBECTL_VERSION"; else echo "Client Version: $STUB_KUBECTL_VERSION"; fi'
 stub "$tmp/opt/envsubst" ':'
+# The kubectl the stub install writes reports the version the script downloads.
+stub "$tmp/opt/kubectl-installed" "if [ \"\$*\" = 'version --client -o json' ]; then echo '{\"clientVersion\":{\"gitVersion\":\"${KUBERNETES_VERSION}\"}}'; else echo 'Client Version: ${KUBERNETES_VERSION}'; fi"
 
 # run OS MACHINE KUBECTL_VERSION|- ENVSUBST(yes|no): exit code in $rc, calls in
 # $tmp/log. A kubectl version of - means no kubectl on the PATH.
@@ -35,7 +37,7 @@ run(){
   cp "$tmp/stubs/"* "$tmp/bin/"
   [ "$3" = - ] || cp "$tmp/opt/kubectl" "$tmp/bin/"
   [ "$4" = no ] || cp "$tmp/opt/envsubst" "$tmp/bin/"
-  PATH="$tmp/bin:$tmp/dest" STUB_LOG="$tmp/log" STUB_KUBECTL="$tmp/opt/kubectl" STUB_OS="$1" STUB_MACHINE="$2" STUB_KUBECTL_VERSION="$3" \
+  PATH="${STUB_PATH_HEAD:-$tmp/dest}:$tmp/bin" STUB_LOG="$tmp/log" STUB_INSTALLED_KUBECTL="$tmp/opt/kubectl-installed" STUB_OS="$1" STUB_MACHINE="$2" STUB_KUBECTL_VERSION="$3" \
     HOST_TOOLS_BIN_DIR="$tmp/dest" "$BASH" "$S" >"$tmp/out" 2>&1
   rc=$?
 }
@@ -59,6 +61,10 @@ assert "kubectl at the cluster's version is kept" "! called curl && ! called ins
 
 run Linux aarch64 v1.29.3 yes
 assert "kubectl at another version is replaced" "called 'curl ${url}/arm64/kubectl' && called 'install -m 0755'"
+
+# An older kubectl earlier on the PATH than the install folder still wins.
+STUB_PATH_HEAD="$tmp/elsewhere" run Linux aarch64 v1.29.3 yes
+assert "an older kubectl that stays first on the PATH fails the script" "[ $rc -ne 0 ] && grep -q 'is v1.29.3, not ${KUBERNETES_VERSION}' '$tmp/out'"
 
 STUB_SHA_RC=1 run Linux aarch64 - yes
 assert "a download that fails its sha256 check fails the script" "[ $rc -ne 0 ]"
