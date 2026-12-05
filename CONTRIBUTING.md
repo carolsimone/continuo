@@ -102,8 +102,9 @@ these are the ones that most often trip people up:
 - **Shared logic goes in `pkg/`.** Component-specific logic stays in the owning component.
 - **Python components use the standard `logging` module**, never `print`, except for
   machine-parsed stdout protocols.
-- **Component docs are part of the change.** If your pull request alters what a
-  component does, update its `<component>/AGENTS.md` in the same pull request.
+- **Docs are part of the change.** If your pull request alters what a component does,
+  update its `<component>/AGENTS.md` in the same pull request, and the architecture pack
+  in `carolsimone/arch` (see the root `AGENTS.md`) in the same piece of work.
 
 ## Before you open a pull request
 

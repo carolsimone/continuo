@@ -92,6 +92,11 @@ The tests in `pkg/deploycheck/tenant_data_list_test.go` (run by `make guards`) f
 
 A pull request that adds or changes a user-facing feature adds or updates its row in the same pull request.
 
+# Architecture pack
+The architecture pack states what the whole system does today, in the present tense.
+It lives in the private repository `carolsimone/arch`, under `continuo/architecture/`; the local clone is `/Users/simonecarolini/github/arch`.
+Read `/Users/simonecarolini/github/arch/continuo/architecture/RULES.md` before you change code, and follow it before you finish: a change to what a component does, its interfaces, the data it owns, its streams, its calls or how it is deployed updates the pack in the same piece of work.
+
 # Languages
 Components should be Go based, find `Dockerfile.dev` in the component folders if you need to know how to build them.
 The exception is `topology-controller`, which is Python 3.14 and uses uv for dependency management.
@@ -101,7 +106,7 @@ Remove any dependency that is not needed.
 # Design, plans and decisions (external: `carolsimone/arch`)
 Design documents, implementation plans, and Architecture Decision Records (ADRs) live in the private repository `carolsimone/arch`, under `continuo/` (`design/`, `plans/`, `adr/`). That repository is the source of truth for the design and plans behind this system — the intent of a change and the decisions taken. Consult it before designing a change, and record the design/plan/ADR for new work there.
 
-It is append-only and historical: a design or plan describes the system **as of its date**. It is authoritative for intent and decisions, not for current behaviour — verify any file-, function-, or line-level detail against the code before relying on it. Precedence, highest first: the code; tests, guards and CI; this file and each component's `AGENTS.md`; then the design, plans and ADRs in `carolsimone/arch`.
+It is append-only and historical: a design or plan describes the system **as of its date**. It is authoritative for intent and decisions, not for current behaviour — verify any file-, function-, or line-level detail against the code before relying on it. Precedence, highest first: the code; tests, guards and CI; this file, each component's `AGENTS.md` and the architecture pack; then the design, plans and ADRs in `carolsimone/arch`.
 
 
 ## Agent skills
@@ -200,5 +205,6 @@ credentials for it, are managed outside this repository.
 * As the very last step before finishing a branch and pushing the last commit it, LLM must:
   * only merge to main from a PR.
   * run e2e tests (read tests/e2e/README.md for how to do that).
+  * update the architecture pack as its `RULES.md` says.
   * whenever you find edge cases on the logic and you solve the problem, let's build a proper test to avoid this issue will resurface again.
 * Comments in the code must be reflecting what the code does, not referring to PRs, deprecated features, or other irrelevant information. A new user reading the code must understand what the code does without having prior knowledge.
