@@ -178,13 +178,22 @@ assert "a call that works resets the count of failures in a row" "[ $rc -eq 0 ]"
 scenario
 checks "$GREEN"
 PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/no/such/folder/handled" >"$tmp/out" 2>&1; rc=$?
-assert "a handled file that cannot be written is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot write' \"$tmp/out\""
+assert "a handled file that cannot be written is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot read or write' \"$tmp/out\""
 
 scenario
 checks "$GREEN"
 mkdir -p "$tmp/a-folder"
 PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/a-folder" >"$tmp/out" 2>&1; rc=$?
-assert "a handled path that is a folder is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot write' \"$tmp/out\""
+assert "a handled path that is a folder is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot read or write' \"$tmp/out\""
+
+if [ "$(id -u)" -ne 0 ]; then
+  scenario
+  checks "$GREEN"
+  : > "$tmp/unreadable"; chmod 000 "$tmp/unreadable"
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/unreadable" >"$tmp/out" 2>&1; rc=$?
+  chmod 600 "$tmp/unreadable"
+  assert "a handled file that cannot be read is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot read or write' \"$tmp/out\""
+fi
 
 : > "$tmp/log"
 bash "$S" >"$tmp/out" 2>&1; rc=$?

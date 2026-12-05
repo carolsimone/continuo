@@ -208,6 +208,38 @@ func TestOneSentencePerLine_InlineCodeMaySpanALineBreak(t *testing.T) {
 		`AGENTS.md:9: a second sentence starts at "Then`+"`"+` a second sentence."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
+func TestOneSentencePerLine_AnInlineCodeSpanStopsAtTheEndOfItsParagraph(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"An open `span\n" +
+			"> quoted. Then` a second sentence.\n" +
+			"\n" +
+			"An open `span\n" +
+			"# A heading\n" +
+			"heading. Then` a second sentence.\n" +
+			"\n" +
+			"An open `span\n" +
+			"```\n" +
+			"code\n" +
+			"```\n" +
+			"fence. Then` a second sentence.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:3: a second sentence starts at "Then`+"`"+` a second sentence."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:7: a second sentence starts at "Then`+"`"+` a second sentence."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:13: a second sentence starts at "Then`+"`"+` a second sentence."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
+func TestOneSentencePerLine_AnUnquotedLineContinuesTheQuotesParagraph(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"> Use `a\n" +
+			"b` here. Then `c` more.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:3: a second sentence starts at "Then `+"`c`"+` more."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
 func TestOneSentencePerLine_ListMarkerIsNoSentenceEnd(t *testing.T) {
 	got := sentenceFindingsIn(t, map[string]string{
 		"AGENTS.md": declares +

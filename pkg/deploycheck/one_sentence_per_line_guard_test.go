@@ -158,7 +158,9 @@ type proseLine struct {
 // lines and headings are not checked. A fenced block opened inside a quote
 // ends when its quote does, even with no closing fence. Every other line is
 // prose, grouped into paragraphs: a paragraph ends at a blank line, a fence, a
-// heading, a line that starts a list item or a change of quote depth. Inline
+// heading, a line that starts a list item or a line that opens a deeper quote;
+// a line with fewer quote markers continues the paragraph, as Markdown's lazy
+// continuation of a quote does. Inline
 // code is masked across the lines of one paragraph, so a code span may cross
 // a line break, as in Markdown.
 func proseLines(lines []string) []proseLine {
@@ -202,7 +204,7 @@ func proseLines(lines []string) []proseLine {
 			flush()
 			continue
 		}
-		if len(paragraph) > 0 && (listItemStart.MatchString(line) || depth != quoteDepth(lines[paragraph[len(paragraph)-1]])) {
+		if len(paragraph) > 0 && (listItemStart.MatchString(line) || depth > quoteDepth(lines[paragraph[len(paragraph)-1]])) {
 			flush()
 		}
 		paragraph = append(paragraph, i)

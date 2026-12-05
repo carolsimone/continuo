@@ -59,7 +59,7 @@ export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
 # refuse_handled: ends the script with exit code 2 because the handled file
 # cannot be read or written.
 refuse_handled() {
-  echo "cannot write the handled file ${HANDLED}" >&2
+  echo "cannot read or write the handled file ${HANDLED}" >&2
   exit 2
 }
 if [ -d "$HANDLED" ] || { [ -e "$HANDLED" ] && ! { [ -r "$HANDLED" ] && [ -w "$HANDLED" ]; }; } ||
