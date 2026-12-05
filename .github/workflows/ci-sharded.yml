@@ -418,7 +418,7 @@ jobs:
           name: e2e-durations
           path: durations.json
           retention-days: 30
-      - name: Every job passed
+      - name: Every job passed, or was skipped on a docs-only pull request
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: bash scripts/ci-sharded-gate.sh

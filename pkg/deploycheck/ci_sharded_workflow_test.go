@@ -1,6 +1,8 @@
 package deploycheck
 
 import (
+	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -30,6 +32,7 @@ func (n *jobNeeds) UnmarshalYAML(node *yaml.Node) error {
 type ciWorkflow struct {
 	Jobs map[string]struct {
 		Needs jobNeeds `yaml:"needs"`
+		If    string   `yaml:"if"`
 		Steps []struct {
 			Uses string            `yaml:"uses"`
 			With map[string]string `yaml:"with"`
@@ -117,5 +120,52 @@ func TestCIShardedFinalJobNeedsEveryJob(t *testing.T) {
 		if name != "ci-sharded" && !slices.Contains(final.Needs, name) {
 			t.Errorf("the ci-sharded job does not need %s", name)
 		}
+	}
+}
+
+// docsOnlySkip is the condition that skips a ci-sharded job on a docs-only
+// pull request.
+const docsOnlySkip = "needs.changes.outputs.docs-only != 'true'"
+
+// alwaysRunLine is the line of scripts/ci-sharded-gate.sh that names the jobs
+// a docs-only pull request still runs.
+var alwaysRunLine = regexp.MustCompile(`(?m)^ALWAYS_RUN='(\[[^']*\])'$`)
+
+// The final job's pass rule lets a docs-only pull request skip every job but
+// the gate script's ALWAYS_RUN, so ALWAYS_RUN must be exactly the jobs
+// ci-sharded.yml runs on such a pull request: the jobs with no docs-only
+// condition and no need on a job that has one. A job in ALWAYS_RUN that the
+// workflow skips would fail every docs-only pull request. A job that runs but
+// is missing from ALWAYS_RUN could be skipped, for example by a failed need,
+// and the gate would still pass.
+func TestCIShardedAlwaysRunJobsAreTheOnesDocsOnlyKeeps(t *testing.T) {
+	wf := readCIShardedWorkflow(t)
+	m := alwaysRunLine.FindStringSubmatch(readRepoFile(t, "scripts", "ci-sharded-gate.sh"))
+	if m == nil {
+		t.Fatal("scripts/ci-sharded-gate.sh has no ALWAYS_RUN='[...]' line")
+	}
+	var alwaysRun []string
+	if err := json.Unmarshal([]byte(m[1]), &alwaysRun); err != nil {
+		t.Fatalf("parse ALWAYS_RUN %s: %v", m[1], err)
+	}
+
+	var skipped func(job string) bool
+	skipped = func(job string) bool {
+		j := wf.Jobs[job]
+		if strings.Contains(j.If, docsOnlySkip) {
+			return true
+		}
+		return slices.ContainsFunc(j.Needs, skipped)
+	}
+	var runs []string
+	for name := range wf.Jobs {
+		if name != "ci-sharded" && !skipped(name) {
+			runs = append(runs, name)
+		}
+	}
+	slices.Sort(runs)
+	slices.Sort(alwaysRun)
+	if !slices.Equal(runs, alwaysRun) {
+		t.Errorf("a docs-only pull request runs the jobs %q of ci-sharded.yml, but ALWAYS_RUN in scripts/ci-sharded-gate.sh is %q", runs, alwaysRun)
 	}
 }

@@ -8,7 +8,12 @@
 #     `docs-only` output is "true"), the jobs that run on every pull request
 #     (changes and checks) succeeded, and each other job succeeded or was
 #     skipped.
-# Otherwise it prints an error naming each job that did not pass and exits 1.
+# Otherwise it exits 1 and prints an error that says why: NEEDS holds no jobs,
+# a job's result cannot be read, or the named jobs did not pass.
+#
+# TestCIShardedAlwaysRunJobsAreTheOnesDocsOnlyKeeps in pkg/deploycheck holds
+# ALWAYS_RUN to the jobs of ci-sharded.yml that a docs-only pull request does
+# not skip.
 set -uo pipefail
 
 # The jobs that run on a docs-only pull request too: checks runs make guards,
