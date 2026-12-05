@@ -153,20 +153,40 @@ covered by ui unit tests.
 ### How CI runs it
 
 `.github/workflows/ci-sharded.yml`, the one CI, runs the suite in six shards,
-each on a GitHub-hosted arm64 runner of its own that builds its own stack from
-a blank state. Each shard's `e2e` job runs:
+each on a GitHub-hosted arm64 runner of its own that brings up its own stack
+from a blank state.
 
-1. `bash scripts/setup.sh`, under `scripts/run-with-deadline.sh`, which kills
-   every process it started after 45 minutes
-2. `make wait-for-components`: every component container is running
-3. On the first shard only, `make test-containers`: the tests that run inside
+The stack's images are built once per run, by the `images` job: every image of
+the `e2e` group of `docker-bake.hcl` (the build services of
+`docker-compose.yml`, `continuo-dbt`, `s3-sidecar`, the worker, the e2e fixture
+images and the dbt project images), with `docker/bake-action`. It pushes each
+to `ghcr.io/<owner>/continuo-ci-images:<target>-run-<run id>` and keeps the
+build cache in `ghcr.io/<owner>/continuo-ci-cache:<target>`, so a run reuses
+the layers of the runs before it; it writes nothing to the GitHub Actions
+cache. It then deletes the images older than three days, and the cache
+versions a newer push left untagged three days ago or more
+(`scripts/ci-expire-images.sh`), so a shard re-run more than three days after
+its run finds no images and needs every job of the run re-run. A pull request
+from a fork gets a read-only token and pushes nothing: the `images` job leaves
+its outputs empty and each shard builds its own images in `setup.sh`.
+
+Each shard's `e2e` job runs:
+
+1. `bash scripts/ci-pull-images.sh <registry> <tag>`: pulls every image the
+   `images` job pushed and tags it with its local name (skipped on a fork's
+   pull request)
+2. `bash scripts/setup.sh` with `SKIP_IMAGE_BUILD=1` (no `SKIP_IMAGE_BUILD`
+   on a fork's pull request), under `scripts/run-with-deadline.sh`, which
+   kills every process it started after 45 minutes
+3. `make wait-for-components`: every component container is running
+4. On the first shard only, `make test-containers`: the tests that run inside
    the stack's containers (agent-remediation's packaging test,
    topology-controller, s3-sidecar and dbt)
-4. `bash tests/e2e/start-components.sh`
-5. `docker compose up -d ui`
-6. `bash tests/e2e/deploy-execution-controller.sh` (images pushed and loaded by setup.sh)
-7. `docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -timeout 100m -run '<the shard's tests>' /app/tests/e2e/...`
-8. `bash tests/e2e/cleanup-execution-controller.sh`
+5. `bash tests/e2e/start-components.sh`
+6. `docker compose up -d ui`
+7. `bash tests/e2e/deploy-execution-controller.sh` (images pushed and loaded by setup.sh)
+8. `docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -timeout 100m -run '<the shard's tests>' /app/tests/e2e/...`
+9. `bash tests/e2e/cleanup-execution-controller.sh`
 
 A pull request whose every changed file is documentation (`docs/**`, any
 `README.md` or `AGENTS.md`, `CONTRIBUTING.md`: the files of the `area/docs`
@@ -177,8 +197,21 @@ docs-only, `plan`, `go-tests`, `e2e`, `topology-controller-image` and
 a run started by hand run every job.
 
 CI uses `deploy-execution-controller.sh` (not `provision-k8s-test-env.sh`) because
-`setup.sh` already built every image, pushed the Job images to the local registry
+`setup.sh` already has every image, pushed the Job images to the local registry
 and loaded execution-controller into kind.
+
+`setup.sh` builds the images through `scripts/lib/stack-images.sh`: one
+`docker buildx bake` run of the `stack` group of `docker-bake.hcl` (the `e2e`
+group and the base images `continuo-base` and `dbt-base`), loaded into the
+image store under the names compose, kind and the local registry look up. An
+image built on another names it as a build context
+(`contexts = { continuo-base = "target:continuo-base" }`), so the bake run
+builds it first. The dbt project images are tagged `STACK_DBT_TAG`, which
+defaults to the commit and the time. With `SKIP_IMAGE_BUILD=1`, `setup.sh`
+builds nothing and fails, naming each one, when an image of the `e2e` group is
+not in the image store. `scripts/check-stack-images.sh` (`make guards`) fails
+when `docker-bake.hcl` leaves out a service `docker-compose.yml` builds, or
+tags one under another name than compose gives it.
 
 The `plan` job splits the tests with `scripts/e2e-shards.py`, using the time
 each test took in an earlier run (`tests/e2e/durations.json`), so every shard

@@ -9,10 +9,13 @@ name: ci-sharded
 #   - topology-controller-image: topology-controller's production image for
 #     both platforms, when topology-controller changes,
 #   - trino-seed-load: continuo-dbt's seed load macro against a real Trino,
+#   - images: every image of the e2e stack, built once and pushed to the
+#     GitHub Container Registry,
 #   - e2e: the e2e suite in shards, each shard on its own runner with its own
 #     stack (compose, kind, registry), since tests share and clean global
-#     state and cannot run side by side on one stack. The first shard also
-#     runs the tests that run inside the stack's containers.
+#     state and cannot run side by side on one stack. Each shard pulls the
+#     images job's images. The first shard also runs the tests that run inside
+#     the stack's containers.
 # The ci-sharded job at the end fails unless every job above passed, so it
 # stands as the one required check.
 #
@@ -26,9 +29,10 @@ name: ci-sharded
 # README's badge, which shows the latest run on the default branch, has a run
 # to show) and by hand. No job runs on a self-hosted runner.
 #
-# Every shard builds the stack's images from scratch and writes no build
-# cache: the GitHub Actions cache holds 10 GB per repository, and the images'
-# layers would push out the caches main's deploy builds read.
+# No job writes the GitHub Actions cache (TestCIShardedWritesNoActionsCache):
+# it holds 10 GB per repository, and the images' layers would push out the
+# caches main's deploy builds read. The images job keeps its build cache in
+# the GitHub Container Registry instead.
 on:
   pull_request:
     branches:
@@ -57,10 +61,11 @@ permissions:
 
 env:
   DOCKER_BUILDKIT: "1"
-  # The stack's builds resolve base tags that exist only in the daemon's own
-  # image store (continuo-base, dbt-base, s3-sidecar), which only the docker
-  # driver sees; a docker-container builder would look them up on docker.io.
-  # The environment variable applies to each job's own processes only.
+  # Builds that resolve a base tag from the daemon's own image store, such as
+  # trino-seed-load's FROM continuo-dbt:latest, need the docker driver; a
+  # docker-container builder would look the tag up on docker.io. A job that
+  # needs another builder names it on its build step. The environment variable
+  # applies to each job's own processes only.
   BUILDX_BUILDER: default
   SHARDS: ${{ github.event.inputs.shards || '6' }}
   # The name the first e2e shard's container tests are timed under, beside the
@@ -112,6 +117,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
+          cache: false
       - name: Warm the standalone module cache
         # make guards builds pkg in module mode with GOPROXY=off
         # (check-standalone-modules.sh) to catch go.sum drift, so pkg's
@@ -130,6 +136,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "20"
+          package-manager-cache: false
       - name: Test ui
         working-directory: ui
         run: npm ci && npm test
@@ -159,6 +166,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
+          cache: false
       - name: List the e2e tests
         working-directory: tests/e2e
         run: go test -list '.*' . > "${RUNNER_TEMP}/e2e-tests.txt"
@@ -186,6 +194,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
+          cache: false
       - uses: ./.github/actions/provide-continuo-base
       - name: Test Go components
         run: make test-go COMPONENT="${{ matrix.group }}"
@@ -224,6 +233,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
         with:
           use: false
+          cache-binary: false
       - name: Build the topology-controller prod image for both platforms
         if: steps.tc.outputs.build == 'true'
         uses: docker/build-push-action@v7
@@ -280,16 +290,118 @@ jobs:
         if: always()
         run: docker compose --profile trino-seed-load down --remove-orphans --volumes
 
+  images:
+    # Builds every image of docker-bake.hcl's e2e group (the build services of
+    # docker-compose.yml and the images a Job or the kind cluster runs) once
+    # per run, and pushes each to ghcr.io/<owner>/continuo-ci-images as
+    # <target>-run-<run id>, labelled with the run. The build cache is a
+    # registry cache too, ghcr.io/<owner>/continuo-ci-cache:<target>
+    # (mode=max). Every e2e shard pulls the images (scripts/ci-pull-images.sh).
+    #
+    # A pull request from a fork gets a read-only token and cannot push: this
+    # job then pushes nothing and leaves its outputs empty, and each shard
+    # builds its own images (scripts/setup.sh).
+    #
+    # Last, it deletes the images older than three days and the cache versions
+    # a newer push untagged three days ago or more
+    # (scripts/ci-expire-images.sh), so neither package grows without end. A
+    # job re-run more than three days after its run finds no images.
+    # Skipped on a docs-only pull request.
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    outputs:
+      registry: ${{ steps.refs.outputs.registry }}
+      tag: ${{ steps.refs.outputs.tag }}
+    steps:
+      - name: Name the images
+        # Image references are lowercase; the owner's name may not be.
+        id: refs
+        run: |
+          if [ "$PUSH" != true ]; then
+            echo "A pull request from a fork pushes no images; its e2e shards build their own."
+            exit 0
+          fi
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          {
+            echo "registry=ghcr.io/${owner}/continuo-ci-images"
+            echo "cache=ghcr.io/${owner}/continuo-ci-cache"
+            echo "tag=run-${GITHUB_RUN_ID}"
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.refs.outputs.tag != ''
+
+      - uses: ./.github/actions/free-disk-space
+        if: steps.refs.outputs.tag != ''
+
+      - uses: docker/login-action@v4
+        if: steps.refs.outputs.tag != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up a buildx builder for the stack's images
+        # The docker-container driver exports a registry cache. use: false
+        # leaves the default builder selected for every other step.
+        if: steps.refs.outputs.tag != ''
+        id: buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          use: false
+          cache-binary: false
+
+      - name: Build and push the stack's images
+        if: steps.refs.outputs.tag != ''
+        uses: docker/bake-action@v7
+        env:
+          STACK_REGISTRY: ${{ steps.refs.outputs.registry }}
+          STACK_TAG: ${{ steps.refs.outputs.tag }}
+          STACK_CACHE: ${{ steps.refs.outputs.cache }}
+        with:
+          builder: ${{ steps.buildx.outputs.name }}
+          source: .
+          files: |
+            docker-compose.yml
+            docker-bake.hcl
+          targets: e2e
+          push: true
+          provenance: false
+
+      - name: Expire old images
+        if: steps.refs.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          bash scripts/ci-expire-images.sh "${GITHUB_REPOSITORY_OWNER}" continuo-ci-images 3
+          bash scripts/ci-expire-images.sh "${GITHUB_REPOSITORY_OWNER}" continuo-ci-cache 3 --untagged-only
+
   e2e:
-    needs: plan
+    needs: [plan, images]
     name: e2e (${{ matrix.shard }}/${{ matrix.of }})
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
+    permissions:
+      contents: read
+      packages: read
     env:
       E2E_RUN: ${{ matrix.run }}
+      # The local tag of the dbt project images, the same in every shard and
+      # every re-run of one.
+      STACK_DBT_TAG: e2e-${{ github.run_id }}
+      # setup.sh builds no image when the images job pushed them.
+      SKIP_IMAGE_BUILD: ${{ needs.images.outputs.tag != '' && '1' || '' }}
     steps:
       - uses: actions/checkout@v7
 
@@ -305,12 +417,24 @@ jobs:
         # setup.sh installs kind itself; kubectl and envsubst it expects.
         run: bash scripts/install-host-tools.sh
 
-
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
+          cache: false
 
-      - uses: ./.github/actions/provide-continuo-base
+      - uses: docker/login-action@v4
+        if: needs.images.outputs.tag != ''
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull the stack's images
+        # Every image of docker-bake.hcl's e2e group, under the name setup.sh
+        # would have built it with. A shard of a fork's pull request builds
+        # them in setup.sh instead.
+        if: needs.images.outputs.tag != ''
+        run: bash scripts/ci-pull-images.sh "${{ needs.images.outputs.registry }}" "${{ needs.images.outputs.tag }}"
 
       - name: Set up infrastructure
         # setup.sh starts `kind create cluster` in the background, which a
@@ -393,7 +517,7 @@ jobs:
     # also merges the shards' test durations into one file, which refreshes
     # tests/e2e/durations.json when copied over it; a docs-only pull request
     # runs no shard and records none.
-    needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, e2e]
+    needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, images, e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

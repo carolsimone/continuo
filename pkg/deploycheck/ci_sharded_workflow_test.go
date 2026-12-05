@@ -27,17 +27,28 @@ func (n *jobNeeds) UnmarshalYAML(node *yaml.Node) error {
 	return node.Decode((*[]string)(n))
 }
 
-// ciWorkflow is the part of a workflow these tests read: each job's needs and
-// steps.
+// ciWorkflow is the part of a workflow these tests read: each job's needs,
+// condition, permissions, outputs, environment and steps.
 type ciWorkflow struct {
 	Jobs map[string]struct {
-		Needs jobNeeds `yaml:"needs"`
-		If    string   `yaml:"if"`
-		Steps []struct {
-			Uses string            `yaml:"uses"`
-			With map[string]string `yaml:"with"`
-		} `yaml:"steps"`
+		Needs       jobNeeds          `yaml:"needs"`
+		If          string            `yaml:"if"`
+		Permissions map[string]string `yaml:"permissions"`
+		Outputs     map[string]string `yaml:"outputs"`
+		Env         map[string]string `yaml:"env"`
+		Steps       []ciStep          `yaml:"steps"`
 	} `yaml:"jobs"`
+}
+
+// ciStep is the part of a workflow step these tests read.
+type ciStep struct {
+	ID   string            `yaml:"id"`
+	Name string            `yaml:"name"`
+	If   string            `yaml:"if"`
+	Uses string            `yaml:"uses"`
+	Run  string            `yaml:"run"`
+	With map[string]string `yaml:"with"`
+	Env  map[string]string `yaml:"env"`
 }
 
 // readCIShardedWorkflow parses .github/workflows/ci-sharded.yml.
