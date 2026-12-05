@@ -127,6 +127,10 @@ func TestCIShardedFinalJobNeedsEveryJob(t *testing.T) {
 // pull request.
 const docsOnlySkip = "needs.changes.outputs.docs-only != 'true'"
 
+// runsDespiteNeeds matches a job condition with a status function that runs
+// the job even when a job it needs was skipped or failed.
+var runsDespiteNeeds = regexp.MustCompile(`always\(\)|cancelled\(\)|failure\(\)`)
+
 // alwaysRunLine is the line of scripts/ci-sharded-gate.sh that names the jobs
 // a docs-only pull request still runs.
 var alwaysRunLine = regexp.MustCompile(`(?m)^ALWAYS_RUN='(\[[^']*\])'$`)
@@ -149,13 +153,16 @@ func TestCIShardedAlwaysRunJobsAreTheOnesDocsOnlyKeeps(t *testing.T) {
 		t.Fatalf("parse ALWAYS_RUN %s: %v", m[1], err)
 	}
 
+	// A job is skipped when its own condition is the docs-only one, or when a
+	// job it needs is skipped and its condition does not run it anyway (a
+	// status function such as always() does).
 	var skipped func(job string) bool
 	skipped = func(job string) bool {
 		j := wf.Jobs[job]
 		if strings.Contains(j.If, docsOnlySkip) {
 			return true
 		}
-		return slices.ContainsFunc(j.Needs, skipped)
+		return !runsDespiteNeeds.MatchString(j.If) && slices.ContainsFunc(j.Needs, skipped)
 	}
 	var runs []string
 	for name := range wf.Jobs {

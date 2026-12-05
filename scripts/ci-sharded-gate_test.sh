@@ -26,7 +26,10 @@ needs(){
   for arg in "$@"; do
     case "$arg" in
       docs=*) ctx="$(jq --arg v "${arg#docs=}" '.changes.outputs["docs-only"] = $v' <<<"$ctx")" ;;
-      *=*) ctx="$(jq --arg j "${arg%%=*}" --arg r "${arg#*=}" '.[$j].result = $r' <<<"$ctx")" ;;
+      *=*)
+        jq -e --arg j "${arg%%=*}" 'has($j)' <<<"$ctx" >/dev/null \
+          || { echo "${arg%%=*}" >> "$tmp/unknown-jobs"; }
+        ctx="$(jq --arg j "${arg%%=*}" --arg r "${arg#*=}" '.[$j].result = $r' <<<"$ctx")" ;;
     esac
   done
   printf '%s' "$ctx"
@@ -36,13 +39,14 @@ DOCS_SKIPS=(plan=skipped go-tests=skipped topology-controller-image=skipped trin
 
 # expect <pass|fail> <name> <needs json> [<text the output must hold>]
 expect(){
-  local want="$1" name="$2" ctx="$3" text="${4:-}" rc
+  local want="$1" name="$2" ctx="$3" text="${4:-}" rc verb=passes
+  [ "$want" = fail ] && verb=fails
   NEEDS="$ctx" bash "$G" > "$tmp/out" 2>&1; rc=$?
   if { [ "$want" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$want" = fail ] && [ "$rc" -eq 1 ]; }; then
-    if [ -z "$text" ] || grep -qF -- "$text" "$tmp/out"; then pass "${want}es: ${name}"; return; fi
-    miss "${want}es: ${name} (output lacks '${text}')"; return
+    if [ -z "$text" ] || grep -qF -- "$text" "$tmp/out"; then pass "${verb}: ${name}"; return; fi
+    miss "${verb}: ${name} (output lacks '${text}')"; return
   fi
-  miss "${want}es: ${name} (exit ${rc})"
+  miss "${verb}: ${name} (exit ${rc})"
 }
 
 expect pass 'every job succeeded on a code pull request' "$(needs docs=false)"
@@ -75,5 +79,10 @@ expect fail 'a code pull request, and checks is missing from the needs context' 
   "$(needs docs=false | jq 'del(.checks)')" '::error::these jobs did not pass: checks'
 
 expect pass 'prints each job and its result' "$(needs docs=true "${DOCS_SKIPS[@]}")" 'e2e=skipped'
+
+# A case that names a job ci-sharded does not have tests nothing.
+if [ -s "$tmp/unknown-jobs" ]; then
+  echo "NOT OK - every case names jobs of ci-sharded; unknown: $(sort -u "$tmp/unknown-jobs" | paste -sd ' ' -)"; fail=1
+fi
 
 exit "$fail"
