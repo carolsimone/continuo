@@ -192,6 +192,6 @@ It exits 2 when a file cannot be read.
 - Nothing else runs in the colima VM during a measurement: the benchmark shares
   its CPU, and any other load skews the numbers.
 - Results never gate. Nothing in CI reads them.
-- A named baseline goes to `carolsimone/arch` under
-  `continuo/design/<date>-topology-controller-baseline/`, with the raw JSON lines
+- A named baseline goes to
+  `/Users/simonecarolini/github/arch/continuo/design/<date>-topology-controller-baseline/`, with the raw JSON lines
   and a report.

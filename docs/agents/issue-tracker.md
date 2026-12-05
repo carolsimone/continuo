@@ -2,7 +2,7 @@
 
 Issues and specs for this repo live as GitHub issues in `carolsimone/continuo`. Use the `gh` CLI for all operations.
 
-Design documents, implementation plans and ADRs are not issues: they are files in `carolsimone/arch` under `continuo/` (see `docs/agents/domain.md`).
+Design documents, implementation plans and ADRs are not issues: they are files under `/Users/simonecarolini/github/arch/continuo/` (see `docs/agents/domain.md`).
 
 ## Conventions
 
