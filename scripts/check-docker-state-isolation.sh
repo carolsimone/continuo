@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# Fails if a workflow job that uses Docker keeps its Docker client state in
-# the runner user's ~/.docker instead of a directory of its own.
+# Fails if a workflow job that can run on a self-hosted runner uses Docker and
+# keeps its Docker client state in the runner user's ~/.docker instead of a
+# directory of its own.
+#
+# A job on a GitHub-hosted runner (runs-on is one ubuntu-*, windows-* or
+# macos-* label) gets a fresh machine of its own, so it needs no private
+# directory. Any other runs-on (self-hosted, a label list, an expression)
+# counts as self-hosted.
 #
 # On a self-hosted runner every job runs as the same OS user, so unless a job
 # points DOCKER_CONFIG at a private directory each job reads what the jobs
@@ -23,8 +29,8 @@ set -uo pipefail
 WORKFLOW_DIR="${1:-.github/workflows}"
 rc=0
 
-# Jobs touching Docker must isolate DOCKER_CONFIG, which .github/actions/
-# isolate-docker-state does.
+# Jobs that can run on a self-hosted runner and touch Docker must isolate
+# DOCKER_CONFIG, which .github/actions/isolate-docker-state does.
 while IFS= read -r violation; do
   echo "DOCKER STATE VIOLATION: ${violation}" >&2
   rc=1
@@ -40,7 +46,13 @@ done < <(
     /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
       if (job != "") flush()
       job = $0; sub(/^  /, "", job); sub(/:.*$/, "", job)
-      job_file = FILENAME; body = ""; next
+      job_file = FILENAME; body = ""; runs_on = ""; next
+    }
+    # The job-level runs-on: four spaces of indent. A value on the next lines
+    # (a YAML list) is left empty, which counts as self-hosted.
+    job != "" && /^    runs-on:/ {
+      runs_on = $0; sub(/^    runs-on:[[:space:]]*/, "", runs_on)
+      sub(/[[:space:]]+#.*$/, "", runs_on); gsub(/["\047]/, "", runs_on)
     }
     job != "" { body = body "\n" $0 }
     END { if (job != "") flush() }
@@ -49,8 +61,9 @@ done < <(
       uses_docker = (body ~ /docker\/(login|setup-buildx|build-push)-action/) \
                  || (body ~ /(^|[^-a-z])docker (build|buildx|compose|image|pull|push|run|tag)/)
       isolated = (body ~ /isolate-docker-state/) || (body ~ /DOCKER_CONFIG[:=]/)
-      if (uses_docker && !isolated)
-        printf "%s job \"%s\" uses Docker without a private DOCKER_CONFIG (add a `uses: ./.github/actions/isolate-docker-state` step after checkout)\n", job_file, job
+      github_hosted = (runs_on ~ /^(ubuntu|windows|macos)-[A-Za-z0-9.-]+$/)
+      if (uses_docker && !isolated && !github_hosted)
+        printf "%s job \"%s\" can run on a self-hosted runner and uses Docker without a private DOCKER_CONFIG (add a `uses: ./.github/actions/isolate-docker-state` step after checkout)\n", job_file, job
     }
   ' "$WORKFLOW_DIR"/*.yml
 )

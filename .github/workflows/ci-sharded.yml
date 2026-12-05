@@ -67,7 +67,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/isolate-docker-state
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
@@ -139,7 +138,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/isolate-docker-state
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
@@ -160,7 +158,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/isolate-docker-state
       - name: Detect topology-controller changes
         id: tcfilter
         if: github.event_name != 'workflow_dispatch'
@@ -220,9 +217,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Isolate Docker client state
-        uses: ./.github/actions/isolate-docker-state
-
       - name: Build continuo-dbt
         run: DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt .
 
@@ -262,7 +256,6 @@ jobs:
         # setup.sh installs kind itself; kubectl and envsubst it expects.
         run: bash scripts/install-host-tools.sh
 
-      - uses: ./.github/actions/isolate-docker-state
 
       - uses: actions/setup-go@v7
         with:

@@ -112,12 +112,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Isolate Docker client state
-        # Required by scripts/check-docker-state-isolation.sh: any job using
-        # Docker gets a private, empty DOCKER_CONFIG so it neither reads nor
-        # clobbers a sibling job's registry credentials on the shared runner.
-        # An empty config also makes the imagetools inspects below anonymous,
-        # which is exactly what this check needs.
+      - name: Use an empty Docker client config
+        # A private, empty DOCKER_CONFIG holds no registry credentials, so the
+        # imagetools inspects below are anonymous, which is what this check
+        # needs.
         uses: ./.github/actions/isolate-docker-state
 
       - name: Check datastore images are anonymously pullable
@@ -133,12 +131,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Isolate Docker client state
-        # Required by scripts/check-docker-state-isolation.sh: any job using
-        # Docker gets a private, empty DOCKER_CONFIG so it neither reads nor
-        # clobbers a sibling job's registry credentials on the shared runner.
-        uses: ./.github/actions/isolate-docker-state
 
       - name: Test the migrate job's login handling
         run: bash db/test/migrate-logins_test.sh
