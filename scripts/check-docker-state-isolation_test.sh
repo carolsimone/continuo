@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs scripts/check-docker-state-isolation.sh against fixture workflow
 # folders: a job that can run on a self-hosted runner and uses Docker needs a
-# private DOCKER_CONFIG, a job on a GitHub-hosted runner does not, a
+# private DOCKER_CONFIG, a job on a listed GitHub-hosted runner label does
+# not (a custom label that looks like one does), a
 # `docker buildx use` step fails, and ci-sharded.yml must pin BUILDX_BUILDER.
 # It also checks the repository's own workflows pass.
 set -uo pipefail
@@ -38,6 +39,12 @@ assert "an expression counts as self-hosted" "[ $rc -ne 0 ]"
 
 run "$(wf gh-bare ubuntu-24.04-arm "$docker_step")"
 assert "a GitHub-hosted job using Docker passes without isolation" "[ $rc -eq 0 ]"
+
+run "$(wf custom-label ubuntu-build "$docker_step")"
+assert "a single custom label that looks GitHub-hosted counts as self-hosted" "[ $rc -ne 0 ] && grep -q 'job \"build\" can run on a self-hosted runner' '$tmp/out'"
+
+run "$(wf custom-kind kind "$docker_step")"
+assert "a single custom label counts as self-hosted" "[ $rc -ne 0 ]"
 
 run "$(wf gh-quoted '"ubuntu-latest" # GitHub-hosted' "$docker_step")"
 assert "a quoted GitHub-hosted label with a comment passes" "[ $rc -eq 0 ]"
