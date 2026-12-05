@@ -8,7 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// labelerRules is the part of .github/labeler.yml the docs check reads: each
+// labelerRules is the part of .github/labeler.yml these tests read: each
 // label's changed-files rules.
 type labelerRules map[string][]struct {
 	ChangedFiles []map[string][]string `yaml:"changed-files"`
@@ -25,8 +25,8 @@ func (n *jobNeeds) UnmarshalYAML(node *yaml.Node) error {
 	return node.Decode((*[]string)(n))
 }
 
-// ciWorkflow is the part of a workflow the docs check reads: each job's needs
-// and steps.
+// ciWorkflow is the part of a workflow these tests read: each job's needs and
+// steps.
 type ciWorkflow struct {
 	Jobs map[string]struct {
 		Needs jobNeeds `yaml:"needs"`
@@ -35,6 +35,16 @@ type ciWorkflow struct {
 			With map[string]string `yaml:"with"`
 		} `yaml:"steps"`
 	} `yaml:"jobs"`
+}
+
+// readCIShardedWorkflow parses .github/workflows/ci-sharded.yml.
+func readCIShardedWorkflow(t *testing.T) ciWorkflow {
+	t.Helper()
+	var wf ciWorkflow
+	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "ci-sharded.yml")), &wf); err != nil {
+		t.Fatalf("parse ci-sharded.yml: %v", err)
+	}
+	return wf
 }
 
 // docsLabelGlobs returns the globs of the area/docs label, a brace list split
@@ -62,15 +72,10 @@ func docsLabelGlobs(t *testing.T) []string {
 
 // ci-sharded's changes job marks a pull request docs-only when every file it
 // changes is one the area/docs label counts as documentation. Its filter names
-// those files as separate negated patterns rather than the label's brace list:
-// dorny/paths-filter's picomatch does not let `**/` inside braces match no
-// folder, so `{**/README.md}` would miss the root README.md, which the
-// labeler's minimatch matches.
+// each item of the label's brace list as its own negated pattern; the job's
+// comment in ci-sharded.yml says why.
 func TestDocsOnlyFilterMatchesTheDocsLabel(t *testing.T) {
-	var wf ciWorkflow
-	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "ci-sharded.yml")), &wf); err != nil {
-		t.Fatalf("parse ci-sharded.yml: %v", err)
-	}
+	wf := readCIShardedWorkflow(t)
 	changes, ok := wf.Jobs["changes"]
 	if !ok {
 		t.Fatal("ci-sharded.yml has no changes job")
@@ -103,10 +108,7 @@ func TestDocsOnlyFilterMatchesTheDocsLabel(t *testing.T) {
 // The final ci-sharded job is the one required check, so it needs every other
 // job: a job it does not need could fail and the pull request still merge.
 func TestCIShardedFinalJobNeedsEveryJob(t *testing.T) {
-	var wf ciWorkflow
-	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "ci-sharded.yml")), &wf); err != nil {
-		t.Fatalf("parse ci-sharded.yml: %v", err)
-	}
+	wf := readCIShardedWorkflow(t)
 	final, ok := wf.Jobs["ci-sharded"]
 	if !ok {
 		t.Fatal("ci-sharded.yml has no ci-sharded job")

@@ -22,7 +22,10 @@ fi
 
 jq -r 'to_entries[] | "\(.key)=\(.value.result)"' <<<"$NEEDS"
 
-docs_only="$(jq -r '.changes.result == "success" and .changes.outputs["docs-only"] == "true"' <<<"$NEEDS")"
+if ! docs_only="$(jq -r '.changes.result == "success" and .changes.outputs["docs-only"] == "true"' <<<"$NEEDS")"; then
+  echo "::error::could not read the jobs' results from NEEDS"
+  exit 1
+fi
 if [ "$docs_only" = true ]; then
   echo "docs-only pull request: changes and checks must succeed, every other job may be skipped"
 fi
