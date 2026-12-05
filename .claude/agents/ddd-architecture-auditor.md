@@ -83,12 +83,12 @@ Treat each as a concrete check:
    `SELECT … FOR UPDATE`). Flag a `Get*` that locks for update, or a `Load*`
    that is a plain read.
 
-5. **Arch-doc currency.** If the diff changes component behavior, interfaces,
-   storage ownership, Redis flows, gRPC interactions, Kubernetes behavior, or
-   S3 usage, the relevant files under `docs/arch/**` must be updated in the same
-   change. Flag behavioral changes whose `docs/arch/**` counterparts are
-   untouched. (Arch docs describe current state only — no PR/feature labels or
-   "previously/legacy" wording; flag those too.)
+5. **Doc currency.** If the diff changes what a component does, its
+   `<component>/AGENTS.md` must change in the same diff; flag a behavioural
+   change whose component file is untouched. When the repository's main
+   checkout holds `docs/arch/RULES.md` (the parent folder of
+   `git rev-parse --path-format=absolute --git-common-dir`), check the change
+   against it too.
 
 # Report
 

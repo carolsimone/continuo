@@ -19,8 +19,7 @@ Closes #
 - [ ] Tests added or updated for the behavior changed
 - [ ] `scripts/lint-go.sh --ci` passes (Go changes)
 - [ ] Full `npm test` and `npm run build` pass (ui changes)
-- [ ] `docs/arch/*` updated if component behavior, interfaces, storage ownership, Redis
-      flows, gRPC surfaces, Kubernetes behavior, or S3 usage changed
+- [ ] `<component>/AGENTS.md` updated if a component's behavior changed
 - [ ] Chart changes also update `deploy/continuo/values.schema.json` and
       `deploy/continuo/CHANGELOG.md`
 - [ ] New Redis streams or consumer groups are declared in `pkg/streams/contract.yaml`

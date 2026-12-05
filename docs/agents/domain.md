@@ -11,7 +11,7 @@ Work from a local clone of `carolsimone/arch` (the owner's is `~/github/arch`). 
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/matt-domain-modeling` skill creates a component's `GLOSSARY.md`, or an ADR, when a term or a decision is actually settled.
 
-An ADR, design or plan describes the system as of its date. Precedence, highest first: the code; tests, guards and CI; `AGENTS.md` (the root's and each component's) and `docs/arch/`; then `carolsimone/arch`. Check any file, function or line detail against the code before you rely on it.
+An ADR, design or plan describes the system as of its date. Precedence, highest first: the code; tests, guards and CI; `AGENTS.md` (the root's and each component's); then `carolsimone/arch`. Check any file, function or line detail against the code before you rely on it.
 
 ## File structure
 

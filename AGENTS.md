@@ -88,19 +88,7 @@ The tests in `pkg/deploycheck/tenant_data_list_test.go` (run by `make guards`) f
 
 A pull request that adds or changes a user-facing feature adds or updates its row in the same pull request.
 
-# Architecture documentation
-The architecture pack under `docs/arch/` is part of the working agreement for this repository.
-Before completing any task that changes component behavior, interfaces, storage ownership, Redis flows, gRPC interactions, Kubernetes behavior, or S3 usage, the LLM must review and update the relevant files in `docs/arch/`.
-Do not consider a task complete until the architecture documentation has been reconciled with the implemented code changes.
-
-**Arch docs describe the system's current working only — present tense, self-contained.** They are held to the same standard as code comments (see the IMPORTANT rules below): a new reader with no prior knowledge must understand what the system does today from the text alone. So:
-- No references to past PRs, past edits, migrations-as-history, or a change ("previously", "used to", "was renamed from", "after the cutover", "we removed"). State what is true now. Describing a value that is *currently* absent is fine when it reads as current state ("the projection stores only X"), not as a change narrative.
-- No future/roadmap framing ("will be added later", "planned", "TODO"). Habitual/runtime "will" ("the reconciler emits once a release answers") is fine.
-- No cross-references that only resolve relative to an edit or another section's numbering — e.g. citing "Step 3a" outside the numbered flow that defines it. Name the mechanism (the function, the field) instead.
-- Deprecated/removed features are simply absent, not documented as history.
-
-**Mermaid sequence diagrams never carry a raw `;` or `#` in their text.** In a `sequenceDiagram`, `;` ends a statement like a newline does, so a `;` in a message, a `Note` or an `alt`/`else`/`opt`/`loop` label is a parse error and the whole diagram fails to render; a `#` there drops the rest of the line without an error. Separate clauses with `,` or `<br/>`. A quoted string that must keep one writes it as Mermaid's entity code: `#59;` for `;`, `#35;` for `#`.
-
+# Languages
 Components should be Go based, find `Dockerfile.dev` in the component folders if you need to know how to build them.
 The exception is `topology-controller`, which is Python 3.14 and uses uv for dependency management.
 All the other components should, more or less, use a similar stack but with different dependencies.
@@ -109,9 +97,8 @@ Remove any dependency that is not needed.
 # Design, plans and decisions (external: `carolsimone/arch`)
 Design documents, implementation plans, and Architecture Decision Records (ADRs) live in the private repository `carolsimone/arch`, under `continuo/` (`design/`, `plans/`, `adr/`). That repository is the source of truth for the design and plans behind this system — the intent of a change and the decisions taken. Consult it before designing a change, and record the design/plan/ADR for new work there.
 
-It is append-only and historical: a design or plan describes the system **as of its date**. It is authoritative for intent and decisions, not for current behaviour — verify any file-, function-, or line-level detail against the code before relying on it. Precedence, highest first: the code; tests, guards and CI; this file and the in-repo `docs/arch/` current-state pack; then the design, plans and ADRs in `carolsimone/arch`.
+It is append-only and historical: a design or plan describes the system **as of its date**. It is authoritative for intent and decisions, not for current behaviour — verify any file-, function-, or line-level detail against the code before relying on it. Precedence, highest first: the code; tests, guards and CI; this file and each component's `AGENTS.md`; then the design, plans and ADRs in `carolsimone/arch`.
 
-`docs/arch/` in this repository remains the present-tense, current-state architecture reference (gitignored, local to the main checkout). `carolsimone/arch` is the durable, shared record of design and decisions over time.
 
 ## Agent skills
 
@@ -209,6 +196,5 @@ credentials for it, are managed outside this repository.
 * As the very last step before finishing a branch and pushing the last commit it, LLM must:
   * only merge to main from a PR.
   * run e2e tests (read tests/e2e/README.md for how to do that).
-  * update `docs/arch/*` documentations.
   * whenever you find edge cases on the logic and you solve the problem, let's build a proper test to avoid this issue will resurface again.
 * Comments in the code must be reflecting what the code does, not referring to PRs, deprecated features, or other irrelevant information. A new user reading the code must understand what the code does without having prior knowledge.
