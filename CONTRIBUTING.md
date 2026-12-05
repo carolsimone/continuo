@@ -134,7 +134,7 @@ set by hand. [AGENTS.md](AGENTS.md) has the full mapping.
 
 ## What review looks for
 
-Review judges what no test can check. One rule comes from a fix that only a late review
+Review judges what no test can check. Each rule comes from a fix that only a late review
 caught:
 
 - **An identifier that changes is followed to every place it is a key.** When a change adds
@@ -142,6 +142,16 @@ caught:
   identifier is used as a key, a cache path, a storage path or a deduplication id, and say
   for each whether it must change too. An image tag, for example, also named the parse
   cache of that image.
+- **A documented mode keeps working.** When a change alters what the chart renders or what a
+  script does, list every mode the values comments and the docs describe (side-loaded
+  images with an empty `global.imageRegistry`, bring-your-own datastores, a component
+  turned off), and say for each whether its output still works. A published chart that
+  named every image by digest, for example, broke side-loaded images, which have no
+  registry digest.
+- **A check says why it fails.** A script that refuses something prints the reason, and
+  its test covers the case where what it looks for is absent and asserts that message.
+  Under `set -euo pipefail`, a `grep` inside `$(…)` that matches nothing ends the script
+  before it prints a word.
 
 ## Code of conduct
 

@@ -92,6 +92,8 @@ The tests in `pkg/deploycheck/tenant_data_list_test.go` (run by `make guards`) f
 
 A pull request that adds or changes a user-facing feature adds or updates its row in the same pull request.
 
+The guides that pin a chart version (`README.md`, `docs/instantiate-continuo.md`, `docs/run-projects-in-continuo.md`) describe that released chart, not `main`: a change they need lands in the docs-pin pull request of the release that ships it (defined under "Helm chart versioning"), while `deploy/` and `docs/arch/` describe `main`.
+
 # Architecture pack
 `docs/arch/` states what the whole system does today, in the present tense.
 Read `docs/arch/RULES.md` before you change code, and follow it before you finish: a pull request that changes what a component does, its interfaces, the data it owns, its streams, its calls or how it is deployed updates `docs/arch/` in the same pull request.
