@@ -42,9 +42,9 @@ func lowercaseNames(files []string) []string {
 }
 
 // sentenceEndPattern matches a `.`, `?` or `!`, with any closing marks after
-// it (`)`, `"`, `'`, `*`, `_`), followed by spaces or tabs and the start of
-// the next sentence: a capital letter, a backtick or one of names, with any
-// opening marks before it (`*`, `_`, `(`, `"`, `'`, `[`). The first submatch
+// it (`)`, `"`, `'`, `”`, `’`, `*`, `_`), followed by spaces or tabs and the
+// start of the next sentence: a capital letter, a backtick or one of names,
+// with any opening marks before it (`*`, `_`, `(`, `"`, `'`, `“`, `‘`, `[`). The first submatch
 // is that start, its opening marks included; the second is the name, which
 // starts a sentence only as a whole word (see wholeWordEnd).
 func sentenceEndPattern(names []string) *regexp.Regexp {
@@ -52,7 +52,7 @@ func sentenceEndPattern(names []string) *regexp.Regexp {
 	for i, n := range names {
 		quoted[i] = regexp.QuoteMeta(n)
 	}
-	return regexp.MustCompile("[.?!][)\"'*_]*[ \t]+([*_(\"'\\[]*(?:[A-Z`]|(" + strings.Join(quoted, "|") + ")))")
+	return regexp.MustCompile("[.?!][)\"'”’*_]*[ \t]+([*_(\"'“‘\\[]*(?:[A-Z`]|(" + strings.Join(quoted, "|") + ")))")
 }
 
 var (
@@ -63,9 +63,9 @@ var (
 	// indentation and every list and quote marker after it, so "> 1. ",
 	// ">1. " and "- 1. " open none.
 	listMarker = regexp.MustCompile(`^\s*(?:>\s*|(?:[-*+]|[0-9]+[.)])\s+)*`)
-	// heading is an ATX heading line, a title rather than prose, which the
-	// guard does not check.
-	heading = regexp.MustCompile(`^ {0,3}#{1,6}(?:\s|$)`)
+	// heading is an ATX heading line, in a quote too, a title rather than
+	// prose, which the guard does not check.
+	heading = regexp.MustCompile(`^ {0,3}(?:>\s*)*#{1,6}(?:\s|$)`)
 	// codeFence is a line that may open or close a fenced code block: a run
 	// of three or more backticks or tildes, after any indentation, quote
 	// markers and list marker, so a fence inside a list item or a quote
