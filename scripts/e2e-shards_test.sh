@@ -143,4 +143,68 @@ w="$(python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/none.json" 
   | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["include"][0]["seconds"])' 2>&1)"
 if [ "$w" = "300.0" ]; then pass "plan weighs every test 60s when no time is recorded"; else miss "plan weighs every test 60s when no time is recorded (got '$w')"; fi
 
+# refresh: the committed file plans the shards, a later run's times measure
+# them. Committed: four tests of 100s and 50s of container tests; TestNew has
+# no time anywhere and weighs the median. The committed plan puts TestB and
+# TestD in shard 1 (with the reserve) and TestA, TestC and TestNew in shard 2.
+# The fresh run measured TestA at 400s and the container tests at 60s, and
+# recorded no TestD: shard 1 runs 60+100+100 = 260s and shard 2
+# 400+100+100 = 600s, 131% apart. The refreshed times plan TestA alone in
+# shard 2 (400s) and the rest in shard 1 (60+4*100 = 460s).
+echo '{"TestA": 100, "TestB": 100, "TestC": 100, "TestD": 100, "TestGone": 5, "container-tests": 50}' > "${tmp}/committed.json"
+echo '{"TestA": 400, "TestB": 100, "TestC": 100, "TestGone": 7, "container-tests": 60}' > "${tmp}/fresh.json"
+refresh(){ python3 "$S" refresh --tests "${tmp}/list.txt" --durations "${tmp}/committed.json" --fresh "$1" \
+  --shards 2 --reserve-first-from container-tests --out "${tmp}/new.json" --body "${tmp}/body.md" "${@:2}"; }
+verdict="$(refresh "${tmp}/fresh.json" 2>"${tmp}/rerr.txt")"; rc=$?
+got="$(python3 -I -c '
+import json, sys
+v = json.loads(sys.argv[1])
+print(v["refresh"], v["margin"], v["current"]["seconds"], v["refreshed"]["seconds"], round(v["current"]["spread"], 3))
+' "$verdict" 2>&1)"
+if [ "$rc" -eq 0 ] && [ "$got" = "True 0.2 [260.0, 600.0] [460.0, 400.0] 1.308" ]; then pass "refresh proposes new times when the committed plan's shards drift apart"; else miss "refresh proposes new times when the committed plan's shards drift apart (exit $rc, got '$got', $(cat "${tmp}/rerr.txt"))"; fi
+
+# The refreshed file holds the fresh time of each listed test, the committed
+# time of a listed test the run did not record, the fresh reserve, and no test
+# that left the suite.
+got="$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' "${tmp}/new.json" 2>&1)"
+want='{"TestA": 400.0, "TestB": 100.0, "TestC": 100.0, "TestD": 100.0, "container-tests": 60.0}'
+if [ "$got" = "$want" ]; then pass "refresh writes fresh times, keeps unrecorded ones and drops gone tests"; else miss "refresh writes fresh times, keeps unrecorded ones and drops gone tests (got '$got')"; fi
+
+# The body names the drift, the margin and each shard's minutes before and after.
+if grep -q "131%" "${tmp}/body.md" && grep -q "20%" "${tmp}/body.md" \
+  && grep -qE '^\| 2 \| 3 tests, 10\.0 min \| 1 tests?, 6\.7 min \|$' "${tmp}/body.md"; then
+  pass "refresh writes a body with the drift and each shard's minutes"
+else
+  miss "refresh writes a body with the drift and each shard's minutes ($(cat "${tmp}/body.md" 2>&1))"
+fi
+
+# Times close to the committed ones: shard 1 runs 50+105+100 = 255s, shard 2
+# 100+95+100 = 295s, 16% apart, inside the 20% margin.
+echo '{"TestA": 100, "TestB": 105, "TestC": 95, "TestD": 100, "container-tests": 50}' > "${tmp}/close.json"
+got="$(refresh "${tmp}/close.json" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["refresh"])' 2>&1)"
+if [ "$got" = "False" ]; then pass "refresh proposes nothing while the shards stay inside the margin"; else miss "refresh proposes nothing while the shards stay inside the margin (got '$got')"; fi
+# The drifted run's 131% stays inside a 200% margin.
+got="$(refresh "${tmp}/fresh.json" --margin 2 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["refresh"])' 2>&1)"
+if [ "$got" = "False" ]; then pass "refresh honours --margin"; else miss "refresh honours --margin (got '$got')"; fi
+
+# One test outweighs the rest: the shards are far apart, but new times plan the
+# same shards, so a refresh would not shorten the slowest one.
+echo '{"TestA": 1000, "TestB": 100, "TestC": 100, "TestD": 100, "container-tests": 50}' > "${tmp}/committed.json"
+got="$(refresh "${tmp}/committed.json" 2>/dev/null | python3 -I -c '
+import json, sys
+v = json.load(sys.stdin)
+print(v["refresh"], v["current"]["spread"] > 0.2)' 2>&1)"
+if [ "$got" = "False True" ]; then pass "refresh proposes nothing that would not shorten the slowest shard"; else miss "refresh proposes nothing that would not shorten the slowest shard (got '$got')"; fi
+
+# A run that recorded none of the listed tests, a file that is no JSON object
+# and a negative margin are refused.
+echo '{"TestOther": 3}' > "${tmp}/unrelated.json"
+refresh "${tmp}/unrelated.json" >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then pass "refresh refuses a run that recorded no listed test"; else miss "refresh refuses a run that recorded no listed test (exit $rc)"; fi
+echo '[1, 2]' > "${tmp}/list.json"
+refresh "${tmp}/list.json" >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then pass "refresh refuses a durations file that is no JSON object"; else miss "refresh refuses a durations file that is no JSON object (exit $rc)"; fi
+refresh "${tmp}/fresh.json" --margin -0.1 >/dev/null 2>&1; rc=$?
+if [ "$rc" -eq 2 ]; then pass "refresh refuses a negative margin"; else miss "refresh refuses a negative margin (exit $rc)"; fi
+
 exit "$fail"

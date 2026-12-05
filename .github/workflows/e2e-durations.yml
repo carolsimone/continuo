@@ -1,0 +1,79 @@
+name: e2e-durations
+
+# Keeps tests/e2e/durations.json, the times ci-sharded's plan job splits the
+# e2e suite by, current. Each day it reads the times the latest green
+# ci-sharded run on main recorded and plans the shards with them
+# (scripts/refresh-e2e-durations.sh). When the shards the committed file plans
+# run more than the script's MARGIN (20%) apart, slowest against fastest, and
+# the recorded times plan a shorter slowest shard, it opens a pull request
+# that updates the file, from the branch ci/e2e-durations. It opens none while
+# one from that branch is open. The step summary shows both plans on every
+# run.
+#
+# The workflow's own token only reads: this repository does not let GitHub
+# Actions open pull requests, and a pull request opened with that token
+# starts no workflow, so the required checks would never run. The commit and
+# the pull request come from the e2e-durations GitHub App (secrets
+# E2E_DURATIONS_APP_ID and E2E_DURATIONS_APP_PRIVATE_KEY), whose token is
+# narrowed to contents and pull requests of this repository. The App is on no
+# ruleset's bypass list, so its pull request takes the same checks and merge
+# rules as any other. tests/e2e/README.md ("How CI runs it") says how
+# to create it. Without the secrets the job still plans, and fails only when a
+# pull request is needed.
+on:
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: e2e-durations
+  cancel-in-progress: false
+
+env:
+  # The name ci-sharded.yml records the first shard's container tests under
+  # (TestE2EDurationsReadsTheReserveCIShardedRecords).
+  SHARD_ONE_WORK: container-tests
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      # A step condition cannot read secrets, so the App's id comes through
+      # the environment.
+      E2E_DURATIONS_APP_ID: ${{ secrets.E2E_DURATIONS_APP_ID }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # git pushes with the App's token; a kept workflow token would be
+          # sent instead and refused.
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+
+      - name: Mint a token of the e2e-durations App
+        id: app
+        if: env.E2E_DURATIONS_APP_ID != ''
+        # Pinned to a commit SHA, not a tag: the token it mints can push
+        # branches and open pull requests. Bump deliberately after reviewing
+        # the diff.
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.E2E_DURATIONS_APP_ID }}
+          private-key: ${{ secrets.E2E_DURATIONS_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Refresh the durations when the shards drift apart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: bash scripts/refresh-e2e-durations.sh

@@ -455,7 +455,13 @@ test-topology:
 # started), ci-configure-docker_test.sh (the runner's Docker data folder and
 # image store) and install-host-tools_test.sh (kubectl at the kind cluster's
 # version, which every tracked mention of the kind node image must name).
-# e2e-shards_test.sh runs the planner that splits the e2e suite into shards.
+# e2e-shards_test.sh runs the planner that splits the e2e suite into shards,
+# and its refresh verdict: whether a run's times should replace the committed
+# ones. refresh-e2e-durations_test.sh runs the script the e2e-durations
+# workflow runs, against a stub gh and go and a local bare repository: a
+# balanced plan pushes nothing, a drifted one pushes one signed-off commit and
+# opens the pull request with the App's token, an open refresh pull request is
+# left alone, and a missing token, green run or shard artifact fails.
 # ci-sharded-gate_test.sh runs the pass rule of ci-sharded's final job: every
 # job succeeded, or on a docs-only pull request changes and checks succeeded
 # and the rest was skipped; anything else fails, and so does a NEEDS that holds
@@ -529,6 +535,7 @@ guards:
 	bash scripts/ci-targets_test.sh
 	bash scripts/sarif-rebase_test.sh
 	bash scripts/e2e-shards_test.sh
+	bash scripts/refresh-e2e-durations_test.sh
 	bash scripts/ci-sharded-gate_test.sh
 	cd pkg && go test ./...
 	cd pkg && go test -race ./lifecycle/...
