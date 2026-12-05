@@ -22,7 +22,9 @@ const snippetRunes = 60
 const brandName = "continuo"
 
 // lowercaseNames returns the names that open a sentence in lowercase: the
-// brand and each component, a top-level folder that holds an AGENTS.md.
+// brand and each component, a top-level folder that holds an AGENTS.md. They
+// come longest first, so the pattern's alternation tries a longer name before
+// a name that starts it ("dbt" before "db").
 func lowercaseNames(files []string) []string {
 	names := []string{brandName}
 	for _, f := range files {
@@ -30,7 +32,12 @@ func lowercaseNames(files []string) []string {
 			names = append(names, strings.TrimSuffix(dir, "/"))
 		}
 	}
-	sort.Strings(names)
+	sort.Slice(names, func(i, j int) bool {
+		if len(names[i]) != len(names[j]) {
+			return len(names[i]) > len(names[j])
+		}
+		return names[i] < names[j]
+	})
 	return names
 }
 

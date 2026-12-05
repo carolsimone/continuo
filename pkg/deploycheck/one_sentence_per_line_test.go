@@ -137,6 +137,15 @@ func TestOneSentencePerLine_ASentenceMayOpenWithALowercaseName(t *testing.T) {
 		`run-controller/AGENTS.md:10: a second sentence starts at "Then it stops."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
+func TestOneSentencePerLine_ANameThatStartsAnotherDoesNotHideIt(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"db/AGENTS.md":  declares + "It ends. dbt runs it.\n",
+		"dbt/AGENTS.md": "# dbt\n",
+	})
+	assertFindings(t, got,
+		`db/AGENTS.md:2: a second sentence starts at "dbt runs it."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
 func TestOneSentencePerLine_FencesInListsAndQuotesAreCode(t *testing.T) {
 	got := sentenceFindingsIn(t, map[string]string{
 		"AGENTS.md": declares +
