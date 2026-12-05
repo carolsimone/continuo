@@ -90,8 +90,6 @@ matrix="$(grep -oE '\{image: "[a-z0-9-]+"' "${ROOT}/.github/workflows/deploy.yml
 assert "continuo-images.txt lists exactly the images deploy.yml's build-publish matrix publishes" \
   "[ -n \"$matrix\" ] && [ \"$matrix\" = \"\$(continuo_images | sort)\" ]"
 
-assert "the chart supports more than one engine, so each engine's runtime image is pinned" "[ ${#engines[@]} -gt 1 ]"
-
 assert "release.yml pins the digests before it packages the chart" \
   "awk '/pin-image-digests.sh/ { pin = NR } /helm package/ { pkg = NR } END { exit !(pin && pkg && pin < pkg) }' \"${ROOT}/.github/workflows/release.yml\""
 

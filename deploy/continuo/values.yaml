@@ -39,9 +39,12 @@ global:
   logLevel: INFO
 
   # Registry/namespace prefix for per-team dbt images (execution-controller
-  # composes "<prefix>/<project>:<tag>" for compile/seed/scheduled Jobs).
+  # composes "<prefix>/<project>@<digest>" for compile/seed/scheduled Jobs, and
+  # "<prefix>/<project>:<tag>" for a stored release that names no digest).
   # Empty renders DOCKERHUB_USERNAME="", which execution-controller treats as
-  # unset, so team images resolve to bare names (side-loaded).
+  # unset, so team images resolve to bare names (Docker Hub's library). A
+  # release names its image's digest, so the image must sit in a registry the
+  # cluster pulls from.
   teamImagePrefix: ""
 
   runControllerGrpcAddr: run-controller:50051
