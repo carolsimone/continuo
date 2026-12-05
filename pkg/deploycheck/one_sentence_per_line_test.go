@@ -118,13 +118,20 @@ func TestOneSentencePerLine_ASentenceMayOpenWithALowercaseName(t *testing.T) {
 			"A check without a digest fails. run-controller refuses it.\n" +
 			"It reads the table. continuo never builds it.\n" +
 			"It reads the table. continuo's own copy is kept.\n" +
+			"It reads the table. continuo’s own copy is kept.\n" +
+			"Two read it. run-controller, catalog and others skip it.\n" +
 			"A run is stored, e.g. run-controller keeps it.\n" +
-			"It writes a row. continuous data is not a name.\n",
+			"It writes a row. continuous data is not a name.\n" +
+			"It writes a row. e2e is a folder, not a component.\n",
+		"catalog/AGENTS.md":   "# catalog\n",
+		"tests/e2e/AGENTS.md": "# e2e\n",
 	})
 	assertFindings(t, got,
 		`run-controller/AGENTS.md:2: a second sentence starts at "run-controller refuses it."; this file declares "One sentence per line", so give it a line of its own`,
 		`run-controller/AGENTS.md:3: a second sentence starts at "continuo never builds it."; this file declares "One sentence per line", so give it a line of its own`,
-		`run-controller/AGENTS.md:4: a second sentence starts at "continuo's own copy is kept."; this file declares "One sentence per line", so give it a line of its own`)
+		`run-controller/AGENTS.md:4: a second sentence starts at "continuo's own copy is kept."; this file declares "One sentence per line", so give it a line of its own`,
+		`run-controller/AGENTS.md:5: a second sentence starts at "continuo’s own copy is kept."; this file declares "One sentence per line", so give it a line of its own`,
+		`run-controller/AGENTS.md:6: a second sentence starts at "run-controller, catalog and others skip it."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
 func TestOneSentencePerLine_FencesInListsAndQuotesAreCode(t *testing.T) {

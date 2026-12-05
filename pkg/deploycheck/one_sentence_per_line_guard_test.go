@@ -34,15 +34,16 @@ func lowercaseNames(files []string) []string {
 
 // sentenceEndPattern matches a `.`, `?` or `!`, with any closing marks after
 // it (`)`, `"`, `'`, `*`, `_`), followed by spaces or tabs and the start of
-// the next sentence: a capital letter, a backtick or one of names followed by
-// a space or `'s`, with any opening marks before it (`*`, `_`, `(`, `"`, `'`,
-// `[`). The submatch is that start, its opening marks included.
+// the next sentence: a capital letter, a backtick or one of names as a whole
+// word (followed by neither a letter, a digit, `_` nor `-`), with any opening
+// marks before it (`*`, `_`, `(`, `"`, `'`, `[`). The submatch is that start,
+// its opening marks included.
 func sentenceEndPattern(names []string) *regexp.Regexp {
 	quoted := make([]string, len(names))
 	for i, n := range names {
 		quoted[i] = regexp.QuoteMeta(n)
 	}
-	return regexp.MustCompile("[.?!][)\"'*_]*[ \t]+([*_(\"'\\[]*(?:[A-Z`]|(?:" + strings.Join(quoted, "|") + ")(?:\\s|'s|’s)))")
+	return regexp.MustCompile("[.?!][)\"'*_]*[ \t]+([*_(\"'\\[]*(?:[A-Z`]|(?:" + strings.Join(quoted, "|") + ")(?:[^\\pL\\pN_-]|$)))")
 }
 
 var (
