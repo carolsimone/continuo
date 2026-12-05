@@ -233,4 +233,19 @@ python3 "$S" refresh --tests "${tmp}/empty.txt" --durations "${tmp}/committed.js
   --shards 2 --margin 0.2 --out "${tmp}/x.json" >/dev/null 2>"${tmp}/empty-list.txt"; rc=$?
 if [ "$rc" -eq 2 ] && grep -q "the test list is empty" "${tmp}/empty-list.txt"; then pass "refresh refuses an empty test list"; else miss "refresh refuses an empty test list (exit $rc, $(cat "${tmp}/empty-list.txt"))"; fi
 
+# Five equal tests in two shards always run 3 against 2, 50% apart. A run that
+# measured TestA one second longer plans a slowest shard of 300s instead of
+# 301s: too small a gain to be worth a pull request, which would otherwise
+# come back after every merge. A refresh must save at least 5% of the slowest
+# shard.
+printf 'TestA\nTestB\nTestC\nTestD\nTestE\n' > "${tmp}/five.txt"
+echo '{"TestA": 100, "TestB": 100, "TestC": 100, "TestD": 100, "TestE": 100}' > "${tmp}/five.json"
+echo '{"TestA": 101, "TestB": 100, "TestC": 100, "TestD": 100, "TestE": 100}' > "${tmp}/five-fresh.json"
+got="$(python3 "$S" refresh --tests "${tmp}/five.txt" --durations "${tmp}/five.json" --fresh "${tmp}/five-fresh.json" \
+  --shards 2 --margin 0.2 --out "${tmp}/x.json" 2>/dev/null | python3 -I -c '
+import json, sys
+v = json.load(sys.stdin)
+print(v["refresh"], v["current"]["slowest"], v["refreshed"]["slowest"])' 2>&1)"
+if [ "$got" = "False 301.0 300.0" ]; then pass "refresh proposes nothing for a gain under 5% of the slowest shard"; else miss "refresh proposes nothing for a gain under 5% of the slowest shard (got '$got')"; fi
+
 exit "$fail"

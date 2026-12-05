@@ -45,8 +45,8 @@ Four subcommands:
              shard's "seconds" and "tests", its "slowest" and "fastest" shard
              and their "spread" (slowest over fastest, minus one). refresh is
              true when the committed plan's spread is above --margin and the
-             refreshed plan's slowest shard is shorter than the committed
-             plan's. A spread is null when the fastest shard takes no time
+             refreshed plan's slowest shard is at least 5% (MIN_GAIN) shorter
+             than the committed plan's. A spread is null when the fastest shard takes no time
              and the slowest some. --body writes a Markdown summary of the
              two plans.
 
@@ -72,6 +72,10 @@ RESULT_LINE = re.compile(r"--- (?:PASS|FAIL|SKIP): (Test\w+) \(([0-9.]+)s\)")
 TEST_NAME = re.compile(r"^Test\w*$")
 # The weight of a test when the durations file knows no test at all.
 DEFAULT_SECONDS = 60.0
+# The share of the slowest shard a refresh must save to be proposed. Shards
+# that cannot be balanced (five equal tests in two shards) stay apart whatever
+# the times, and a smaller gain is run-to-run noise.
+MIN_GAIN = 0.05
 
 
 def parse_durations(lines):
@@ -333,7 +337,8 @@ def refresh(tests, committed, fresh, shards, margin, reserve_name=None):
     current = summary(current_plan, measure(current_plan, tests, new_times, new_reserve))
     refreshed = summary(refreshed_plan, measure(refreshed_plan, tests, new_times, new_reserve))
     verdict = {
-        "refresh": current["spread"] > margin and refreshed["slowest"] < current["slowest"],
+        "refresh": current["spread"] > margin
+        and refreshed["slowest"] <= current["slowest"] * (1 - MIN_GAIN),
         "margin": margin,
         "shards": len(current_plan),
         "current": current,

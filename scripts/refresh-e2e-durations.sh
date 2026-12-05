@@ -11,8 +11,8 @@
 # `scripts/e2e-shards.py refresh` whether the committed file still plans
 # shards that run about as long: it does not when, measured with the run's
 # times, the slowest shard runs more than MARGIN longer than the fastest and
-# the run's times plan a shorter slowest shard. The verdict's summary goes to
-# the step summary.
+# the run's times plan a slowest shard at least 5% shorter (MIN_GAIN in
+# e2e-shards.py). The verdict's summary goes to the step summary.
 #
 # When the file needs the run's times, and no pull request from BRANCH is
 # open, it commits the refreshed file on top of the checkout's HEAD as the

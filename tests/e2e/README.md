@@ -195,9 +195,10 @@ hand, it runs `scripts/refresh-e2e-durations.sh`:
   a push to main, and plans as many shards as that run had.
 - It measures, with those times, the shards the committed file plans.
 - When the slowest of them runs more than 20% longer than the fastest
-  (the script's `MARGIN`), and the new times plan a shorter slowest shard,
-  it opens the pull request `test(e2e): refresh the e2e test durations`
-  from the branch `ci/e2e-durations`.
+  (the script's `MARGIN`), and the new times plan a slowest shard at least
+  5% shorter (`MIN_GAIN` in `scripts/e2e-shards.py`), it opens the pull
+  request `test(e2e): refresh the e2e test durations` from the branch
+  `ci/e2e-durations`.
 - The refreshed file holds the run's time for every test the suite lists, the
   committed time of a test the run did not record, and no test the suite no
   longer has.
