@@ -306,12 +306,12 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
 
 // Every method of the service: the handler given for it, or one that logs the
 // call and answers UNIMPLEMENTED.
-function withUnimplemented(serviceName: string, service: grpc.ServiceDefinition, handlers: Record<string, Handler>) {
+function withUnimplemented(grpcService: string, service: grpc.ServiceDefinition, handlers: Record<string, Handler>) {
   const all: Record<string, Handler> = {};
   for (const method of Object.keys(service)) {
     all[method] = handlers[method] ?? ((_call, callback) => {
-      console.error(`[mock-backend] ${serviceName}.${method} is not mocked; answering UNIMPLEMENTED`);
-      callback({ code: grpc.status.UNIMPLEMENTED, details: `the mock does not serve ${serviceName}.${method}` });
+      console.error(`[mock-backend] ${grpcService}.${method} is not mocked; answering UNIMPLEMENTED`);
+      callback({ code: grpc.status.UNIMPLEMENTED, details: `the mock does not serve ${grpcService}.${method}` });
     });
   }
   return all;
