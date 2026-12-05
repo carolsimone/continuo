@@ -132,6 +132,10 @@ and `!` marks a breaking change. A CI check fails any other title, and a workflo
 the pull request from it and from the directories it changes, so there are no labels to
 set by hand. [AGENTS.md](AGENTS.md) has the full mapping.
 
+A pull request that changes only documentation (`docs/`, any `README.md` or `AGENTS.md`,
+`CONTRIBUTING.md`) runs the guards, lint and the tests that need no stack, and skips the
+Go tests and the e2e suite.
+
 ## What review looks for
 
 Review judges what no test can check. Each rule comes from a fix that only a late review

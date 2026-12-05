@@ -168,6 +168,14 @@ a blank state. Each shard's `e2e` job runs:
 7. `docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -timeout 100m -run '<the shard's tests>' /app/tests/e2e/...`
 8. `bash tests/e2e/cleanup-execution-controller.sh`
 
+A pull request whose every changed file is documentation (`docs/**`, any
+`README.md` or `AGENTS.md`, `CONTRIBUTING.md`: the files of the `area/docs`
+label in `.github/labeler.yml`) runs no shard. The `changes` job marks it
+docs-only, `plan`, `go-tests`, `e2e`, `topology-controller-image` and
+`trino-seed-load` are skipped, and the final `ci-sharded` job passes when
+`changes` and `checks` passed (`scripts/ci-sharded-gate.sh`). A push to main and
+a run started by hand run every job.
+
 CI uses `deploy-execution-controller.sh` (not `provision-k8s-test-env.sh`) because
 `setup.sh` already built every image, pushed the Job images to the local registry
 and loaded execution-controller into kind.

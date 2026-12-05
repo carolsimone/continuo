@@ -456,6 +456,10 @@ test-topology:
 # image store) and install-host-tools_test.sh (kubectl at the kind cluster's
 # version, which every tracked mention of the kind node image must name).
 # e2e-shards_test.sh runs the planner that splits the e2e suite into shards.
+# ci-sharded-gate_test.sh runs the pass rule of ci-sharded's final job: every
+# job succeeded, or on a docs-only pull request changes and checks succeeded
+# and the rest was skipped; anything else fails, and so does a NEEDS that holds
+# no jobs.
 #
 # The tests cover the two Go modules no other test target reaches: pkg (the
 # cross-cutting static guards, among them pkg/deploycheck's TestNoRetiredNames,
@@ -525,6 +529,7 @@ guards:
 	bash scripts/ci-targets_test.sh
 	bash scripts/sarif-rebase_test.sh
 	bash scripts/e2e-shards_test.sh
+	bash scripts/ci-sharded-gate_test.sh
 	cd pkg && go test ./...
 	cd pkg && go test -race ./lifecycle/...
 	cd tests/e2e/stub-llm && GOWORK=off go test ./...
