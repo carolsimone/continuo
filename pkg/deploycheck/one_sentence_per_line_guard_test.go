@@ -28,10 +28,10 @@ var (
 	// indentation before it.
 	listMarker = regexp.MustCompile(`^\s*(?:[-*+>]|[0-9]+[.)])\s+`)
 	// codeFence is a line that may open or close a fenced code block: a run
-	// of three or more backticks or tildes, after any indentation and quote
-	// markers, so a fence inside a list item or a quote counts. The
-	// submatches are the run and the rest of the line.
-	codeFence = regexp.MustCompile("^\\s*(?:>\\s*)*(`{3,}|~{3,})(.*)$")
+	// of three or more backticks or tildes, after any indentation, quote
+	// markers and list marker, so a fence inside a list item or a quote
+	// counts. The submatches are the run and the rest of the line.
+	codeFence = regexp.MustCompile("^\\s*(?:>\\s*)*(?:(?:[-*+]|[0-9]+[.)])\\s+)?(`{3,}|~{3,})(.*)$")
 )
 
 // sentenceFinding is one line of a file that declares the rule and holds a

@@ -122,12 +122,18 @@ func TestOneSentencePerLine_FencesInListsAndQuotesAreCode(t *testing.T) {
 			"> ```\n" +
 			"> Quoted code. Here.\n" +
 			"> ```\n" +
+			"- ```sh\n" +
+			"  make guards. Then push.\n" +
+			"  ```\n" +
+			"1. ~~~\n" +
+			"   Numbered code. Here.\n" +
+			"   ~~~\n" +
 			"```a``` is code. Then prose.\n" +
 			"Still prose. Checked.\n",
 	})
 	assertFindings(t, got,
-		`AGENTS.md:9: a second sentence starts at "Then prose."; this file declares "One sentence per line", so give it a line of its own`,
-		`AGENTS.md:10: a second sentence starts at "Checked."; this file declares "One sentence per line", so give it a line of its own`)
+		`AGENTS.md:15: a second sentence starts at "Then prose."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:16: a second sentence starts at "Checked."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
 func TestOneSentencePerLine_ListMarkerIsNoSentenceEnd(t *testing.T) {
