@@ -203,7 +203,8 @@ func (g *ReleaseCheck) Submit(ctx context.Context, in step.GateInput) (step.Gate
 		}
 
 		// The trigger carries no image, so the failing release's own image
-		// (its tag and its digest) is read and reused: a
+		// (its tag and, when it has one, its digest; release-controller
+		// refuses a check without a digest) is read and reused: a
 		// release check never promotes, so it never reaches the path an image
 		// would otherwise drive.
 		image, err := g.releases.Image(ctx, t.ReleaseID, project)

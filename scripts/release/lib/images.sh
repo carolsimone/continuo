@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # The images a continuo release publishes and pins, read from one place each.
 # retag-images.sh, pin-image-digests.sh, check-chart-digests.sh and their tests
 # source this file.
