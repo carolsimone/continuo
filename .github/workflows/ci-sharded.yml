@@ -2,6 +2,7 @@ name: ci-sharded
 
 # continuo's CI. Its jobs run at the same time on GitHub-hosted runners, which
 # are free for this public repository:
+#   - changes: whether the pull request changes only documentation,
 #   - checks: guards, lint and the tests that need no stack,
 #   - plan: the groups of go-tests and the shards of e2e,
 #   - go-tests: make test-go, one job per group of components,
@@ -14,6 +15,12 @@ name: ci-sharded
 #     runs the tests that run inside the stack's containers.
 # The ci-sharded job at the end fails unless every job above passed, so it
 # stands as the one required check.
+#
+# A pull request that changes only documentation runs changes and checks, and
+# skips every other job; the ci-sharded job then passes when those two passed
+# (scripts/ci-sharded-gate.sh). checks still runs because make guards reads
+# documentation (docs/tenant-data.md, the retired names, one sentence per
+# line).
 #
 # It runs on every pull request to main, on every push to main (so the
 # README's badge, which shows the latest run on the default branch, has a run
@@ -62,6 +69,35 @@ env:
   SHARD_ONE_WORK: container-tests
 
 jobs:
+  changes:
+    # docs-only is "true" on a pull request whose every changed file is
+    # documentation: the files the area/docs label of .github/labeler.yml
+    # names. A file is code when it matches ** and none of the negated
+    # patterns. They are four patterns, not the label's one brace list,
+    # because paths-filter's glob library does not let `**/` inside braces
+    # match no folder, so `{**/README.md}` would miss the root README.md.
+    # TestDocsOnlyFilterMatchesTheDocsLabel in pkg/deploycheck pins the
+    # patterns to the label. A push to main and a run started by hand run
+    # every job.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    outputs:
+      docs-only: ${{ github.event_name == 'pull_request' && steps.filter.outputs.code == 'false' }}
+    steps:
+      - name: Detect code changes
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v4
+        with:
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!**/README.md'
+              - '!**/AGENTS.md'
+              - '!CONTRIBUTING.md'
+
   checks:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
@@ -96,6 +132,9 @@ jobs:
         run: npm run knip
 
   plan:
+    # Skipped on a docs-only pull request, which skips go-tests and e2e too.
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     outputs:
@@ -153,7 +192,9 @@ jobs:
     # runtime stage only copies files, so neither half needs QEMU
     # (topology-controller/tests/test_prod_image_cross_build_guard.py). It
     # builds when topology-controller changes, and on every run started by
-    # hand.
+    # hand. It is skipped on a docs-only pull request.
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -210,7 +251,9 @@ jobs:
     # 1.12.0, into a real Trino 476 with an Iceberg catalog and a memory
     # catalog (the trino-seed-load profile of docker-compose.yml, and
     # tests/trino-seed-load). It needs only minio of the stack, so it runs on
-    # a runner of its own.
+    # a runner of its own. It is skipped on a docs-only pull request.
+    needs: changes
+    if: needs.changes.outputs.docs-only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -337,19 +380,29 @@ jobs:
         run: bash scripts/ci-disk-usage.sh "end of job"
 
   ci-sharded:
-    # Fails unless every job it needs passed, so this one job stands as the
-    # required check. It also merges the shards' test durations into one
-    # file, which refreshes tests/e2e/durations.json when copied over it.
-    needs: [checks, go-tests, topology-controller-image, trino-seed-load, e2e]
+    # Fails unless every job it needs passed, or, on a docs-only pull request,
+    # changes and checks passed and the rest was skipped
+    # (scripts/ci-sharded-gate.sh). This one job stands as the required check,
+    # so it needs every other job (TestCIShardedFinalJobNeedsEveryJob). It
+    # also merges the shards' test durations into one file, which refreshes
+    # tests/e2e/durations.json when copied over it; a docs-only pull request
+    # runs no shard and records none.
+    needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/ci-sharded-gate.sh
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@v7
+        if: needs.changes.outputs.docs-only != 'true'
         with:
           pattern: e2e-durations-*
           path: durations
       - name: Merge test durations
+        if: needs.changes.outputs.docs-only != 'true'
         run: |
           shopt -s nullglob
           files=(durations/*/durations.json)
@@ -360,6 +413,7 @@ jobs:
             echo '{}' > durations.json
           fi
       - uses: actions/upload-artifact@v6
+        if: needs.changes.outputs.docs-only != 'true'
         with:
           name: e2e-durations
           path: durations.json
@@ -367,6 +421,4 @@ jobs:
       - name: Every job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          jq -r 'to_entries[] | "\(.key)=\(.value.result)"' <<<"$NEEDS"
-          jq -e 'all(.[]; .result == "success")' <<<"$NEEDS" >/dev/null
+        run: bash scripts/ci-sharded-gate.sh
