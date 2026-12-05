@@ -434,6 +434,9 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	// took the lease; seen records whether a message arrived since.
 	var watch <-chan time.Time
 	seen := false
+	// lost reports whether the connection lost the lease to a newer one, so
+	// it sends nothing more.
+	lost := func() bool { return watch != nil }
 	sendLeave := func(reason model.WorkerLeaveReason) bool {
 		log.Info("Asking the worker to leave", "reason", string(reason), "reconnect_after", domain.LeaveReconnectAfter)
 		leaving = time.After(s.pacing.LeaveGrace)
@@ -445,14 +448,14 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 		select {
 		case m := <-msgs:
 			silence.Reset(s.pacing.Silence)
-			if watch != nil {
+			if lost() {
 				seen = true
 			}
 			switch {
 			case m.GetHeartbeat() != nil:
 				hb := m.GetHeartbeat()
 				log.Debug("Worker heartbeat", "running_jobs", hb.GetRunningJobs(), "kubernetes_answers", hb.GetKubernetesAnswers())
-			case m.GetRenew() != nil && watch == nil:
+			case m.GetRenew() != nil && !lost():
 				if !s.renew(ctx, log, id, m.GetRenew(), queue) {
 					return nil
 				}
@@ -467,7 +470,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			}
 			return nil
 		case <-ticker.C:
-			if watch == nil && !queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
+			if !lost() && !queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
 				Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(s.sessions.Now())},
 			}}) {
 				return nil
@@ -493,14 +496,14 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			}
 			return nil
 		case <-maxAge.C:
-			if watch == nil && leaving == nil && !sendLeave(model.WorkerLeaveReasonConnectionMaxAge) {
+			if !lost() && leaving == nil && !sendLeave(model.WorkerLeaveReasonConnectionMaxAge) {
 				return nil
 			}
 		case <-leave:
 			// A stream watched for a takeover gets no Leave: the watch ends
 			// it, and Shutdown waits for it.
 			leave = nil
-			if watch == nil && leaving == nil && !sendLeave(model.WorkerLeaveReasonShutdown) {
+			if !lost() && leaving == nil && !sendLeave(model.WorkerLeaveReasonShutdown) {
 				return nil
 			}
 		case <-leaving:
