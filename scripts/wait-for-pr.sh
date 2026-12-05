@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Waits on a pull request until its checks end or a review comment arrives that
+# is not handled yet, and says which.
+#
+# Each poll reads the checks (`gh pr checks --json`), then the comments of the
+# three places a reviewer writes: reviews with a body, inline comments and
+# conversation comments. An approval, a review with an empty body, is no comment
+# to handle. A comment is handled when its "<kind> <id>" line is in the handled
+# file; the caller appends that line once it has handled the comment, and the
+# line of every comment it posts itself. When the handled file does not exist,
+# the first poll writes into it every comment already there. Since the comments
+# are read after the checks, a comment that lands as the checks end is reported.
+#
+# Every passed or skipped check is green; a failed or cancelled check is red. A
+# pull request with no check yet, or any check still pending, is still waiting.
+#
+# A failed gh call is retried after RETRY_SECONDS; MAX_ERRORS failed calls in a
+# row end the wait. gh's stderr never reaches the output, except, when the wait
+# gives up, the first line of the last call's stderr that is not part of a hint
+# (a "hint:" line and the indented lines after it).
+#
+# Output, one line each:
+#   checks green: <n> passed, <n> skipped
+#   checks red: <check> (<fail|cancel>)          one line per red check
+#   new comment: <review|inline|conversation> <id> <url>
+#   gh failed <n> times in a row (last error: <first line>); giving up
+#
+# Exit codes:
+#   0  the checks are green
+#   1  a check is red
+#   2  usage error
+#   3  a comment that is not handled arrived (the checks may have ended too)
+#   4  gh failed MAX_ERRORS times in a row
+#
+# Usage: wait-for-pr.sh <pull-request-number> <handled-file>
+#   Run it inside a clone of the repository, with gh signed in; gh resolves
+#   {owner}/{repo} from the clone, or from GH_REPO.
+#
+# Environment (defaults in brackets; the tests set them):
+#   GH             the gh executable [gh]
+#   POLL_SECONDS   the pause between polls while checks are pending [120]
+#   RETRY_SECONDS  the pause before a failed gh call is tried again [15]
+#   MAX_ERRORS     failed gh calls in a row that end the wait [5]
+set -uo pipefail
+
+usage="usage: wait-for-pr.sh <pull-request-number> <handled-file>"
+if [ "$#" -ne 2 ] || ! [[ "$1" =~ ^[0-9]+$ ]]; then
+  echo "$usage" >&2
+  exit 2
+fi
+PR="$1"
+HANDLED="$2"
+GH="${GH:-gh}"
+POLL_SECONDS="${POLL_SECONDS:-120}"
+RETRY_SECONDS="${RETRY_SECONDS:-15}"
+MAX_ERRORS="${MAX_ERRORS:-5}"
+export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-pr.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+errfile="$work/err"
+errors=0
+
+# call OUT ARGS...: runs gh with ARGS until it answers, and writes its stdout
+# to OUT. Each failure is counted, and MAX_ERRORS in a row end the script with
+# exit code 4. `gh pr checks` exits 8 while a check is pending and 1 when one
+# failed, so for it an exit code of 1 or 8 with output is an answer too.
+call() {
+  local out="$1" rc
+  shift
+  while :; do
+    "$GH" "$@" >"$out" 2>"$errfile"
+    rc=$?
+    if [ "$rc" -eq 0 ] || { [ "$1" = pr ] && { [ "$rc" -eq 8 ] || [ "$rc" -eq 1 ]; } && [ -s "$out" ]; }; then
+      errors=0
+      return 0
+    fi
+    if [ "$1" = pr ] && grep -q "no checks reported" "$errfile"; then
+      errors=0
+      : >"$out"
+      return 0
+    fi
+    errors=$((errors + 1))
+    if [ "$errors" -ge "$MAX_ERRORS" ]; then
+      echo "gh failed ${errors} times in a row (last error: $(grep -m1 -v -e '^hint:' -e '^[[:space:]]' -e '^$' "$errfile")); giving up"
+      exit 4
+    fi
+    sleep "$RETRY_SECONDS"
+  done
+}
+
+# read_comments OUT: writes "<kind> <id> <url>" to OUT for every comment on
+# the pull request.
+read_comments() {
+  local r="repos/{owner}/{repo}"
+  call "$work/reviews" api --paginate "$r/pulls/$PR/reviews" --jq '.[] | select(.body != "") | "review \(.id) \(.html_url)"'
+  call "$work/inline" api --paginate "$r/pulls/$PR/comments" --jq '.[] | "inline \(.id) \(.html_url)"'
+  call "$work/conversation" api --paginate "$r/issues/$PR/comments" --jq '.[] | "conversation \(.id) \(.html_url)"'
+  cat "$work/reviews" "$work/inline" "$work/conversation" | grep . >"$1"
+}
+
+last=""
+while :; do
+  call "$work/checks" pr checks "$PR" --json name,bucket --jq '.[] | "\(.bucket)\t\(.name)"'
+  checks="$(grep . "$work/checks")"
+  read_comments "$work/comments"
+  found="$(cat "$work/comments")"
+
+  if [ ! -e "$HANDLED" ]; then
+    printf '%s\n' "$found" | awk 'NF { print $1, $2 }' > "$HANDLED"
+    found=""
+  fi
+  new="$(printf '%s\n' "$found" | awk -v handled="$HANDLED" '
+    BEGIN { while ((getline line < handled) > 0) { split(line, f, " "); seen[f[1] " " f[2]] = 1 } }
+    NF && !(($1 " " $2) in seen) { print }')"
+
+  state=waiting
+  pending=""
+  if [ -n "$checks" ]; then
+    red="$(printf '%s\n' "$checks" | awk -F '\t' '$1 == "fail" || $1 == "cancel" { print "checks red: " $2 " (" $1 ")" }')"
+    pending="$(printf '%s\n' "$checks" | awk -F '\t' '$1 != "pass" && $1 != "skipping" && $1 != "fail" && $1 != "cancel"' | grep -c .)"
+    if [ -n "$red" ]; then
+      state=red
+      printf '%s\n' "$red"
+    elif [ "$pending" -eq 0 ]; then
+      state=green
+      echo "checks green: $(printf '%s\n' "$checks" | grep -c '^pass') passed, $(printf '%s\n' "$checks" | grep -c '^skipping') skipped"
+    fi
+  fi
+
+  if [ -n "$new" ]; then
+    printf '%s\n' "$new" | sed 's/^/new comment: /'
+    exit 3
+  fi
+  case "$state" in
+    green) exit 0 ;;
+    red) exit 1 ;;
+  esac
+
+  summary="waiting: ${pending:-no} checks pending"
+  if [ "$summary" != "$last" ]; then
+    echo "$summary"
+    last="$summary"
+  fi
+  sleep "$POLL_SECONDS"
+done

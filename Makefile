@@ -444,6 +444,11 @@ test-topology:
 # titles are accepted and which labels each yields, and (against a stub gh)
 # the add and remove calls that keep a pull request's type labels equal to its
 # title.
+# wait-for-pr_test.sh runs wait-for-pr.sh, the wait on a pull request's checks
+# and new review comments, against a stub gh that prints gh's hint on every
+# call: green, red and pending checks, each kind of new comment, an approval
+# and a handled id that are not reported, a comment that lands as the checks
+# end, retried and exhausted gh failures, and no hint text in the output.
 # The scripts ci-sharded.yml runs, each against stub commands:
 # ci-disk-usage_test.sh (the disk report of each CI stage),
 # run-with-deadline_test.sh (the deadline that kills every process a step
@@ -512,6 +517,7 @@ guards:
 	bash scripts/release/mirror-quickstart-images_test.sh
 	bash scripts/pr-title-type_test.sh
 	bash scripts/sync-pr-type-labels_test.sh
+	bash scripts/wait-for-pr_test.sh
 	bash scripts/ci-disk-usage_test.sh
 	bash scripts/run-with-deadline_test.sh
 	bash scripts/ci-configure-docker_test.sh
