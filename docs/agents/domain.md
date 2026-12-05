@@ -7,7 +7,7 @@ How the engineering skills read continuo's domain documentation. Layout: multi-c
 - **`GLOSSARY-MAP.md`** at the repository root. It lists every context and where its `GLOSSARY.md` lives. Read the shared glossary (`GLOSSARY.md` at the root) and the glossary of each component you are about to work in.
 - **ADRs** in the private repository `carolsimone/arch`, under `continuo/adr/`: read the ones that touch the area you are about to work in. Each ADR's `Area:` line names the component or subsystem it covers. That area's design (`continuo/design/`) and plan (`continuo/plans/`) explain its intent.
 
-Work from a local clone of `carolsimone/arch` (the owner's is `~/github/arch`). Without one, read a file with `gh api repos/carolsimone/arch/contents/continuo/<path> --jq .content | base64 -d`.
+Work from a local clone of `carolsimone/arch`. Without one, read a file with `gh api repos/carolsimone/arch/contents/continuo/<path> --jq .content | base64 -d`.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/matt-domain-modeling` skill creates a component's `GLOSSARY.md`, or an ADR, when a term or a decision is actually settled.
 
@@ -32,7 +32,7 @@ A term goes in the shared `GLOSSARY.md` when more than one component uses it (re
 
 Use `continuo/adr/TEMPLATE-adr.md` in `carolsimone/arch`, not the skill's own format: a title, then `Date`, `Status`, `Product: continuo` and `Area` (the component or subsystem), then Context, Decision, Consequences and Notes. Name the file `YYYY-MM-DD-<the-decision-as-a-sentence>.md`, for example `2026-10-29-consumer-groups-follow-the-service-name.md`. ADRs have no numbers.
 
-In the `carolsimone/arch` clone, `git add` the exact file path, never a directory (the clone holds the owner's untracked drafts), and commit as `continuo: decision — <one-line summary>`. Don't push without asking.
+In the `carolsimone/arch` clone, `git add` the exact file path, never a directory, since a clone can hold untracked drafts, and commit as `continuo: decision — <one-line summary>`. Don't push without asking.
 
 An ADR is never rewritten. To reverse one, write a new ADR and set the old one's `Status` to `Superseded by <file>`; nothing else in it changes.
 
