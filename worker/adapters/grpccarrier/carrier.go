@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -139,7 +140,8 @@ func (s *stream) Send(m protocol.Outgoing) error {
 		out.Body = &workerv1.FromWorker_Hello{Hello: &workerv1.Hello{
 			WorkerId: h.WorkerID, Version: h.Version, ProtocolVersions: h.ProtocolVersions, RecipeVersions: h.RecipeVersions,
 			JobCapacity: h.JobCapacity, DoneUpTo: h.DoneUpTo,
-			Checks: &workerv1.CheckResults{Ready: h.Ready, FailedCheck: h.FailedCheck},
+			Checks: checksToProto(protocol.CheckResults{Ready: h.Ready, FailedCheck: h.FailedCheck,
+				ClockOffset: h.ClockOffset, ClockOffsetKnown: h.ClockOffsetKnown}),
 		}}
 	case m.Heartbeat != nil:
 		out.Body = &workerv1.FromWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{
@@ -148,10 +150,22 @@ func (s *stream) Send(m protocol.Outgoing) error {
 		}}
 	case m.Renew != nil:
 		out.Body = &workerv1.FromWorker_Renew{Renew: &workerv1.CertificateRequest{CertificateRequest: m.Renew.CertificateRequest}}
+	case m.Checks != nil:
+		out.Body = &workerv1.FromWorker_Checks{Checks: checksToProto(*m.Checks)}
 	default:
 		return errors.New("an empty message")
 	}
 	return classify(s.s.Send(out))
+}
+
+// checksToProto is c as the protocol carries it: the clock offset unset
+// while the worker has measured none.
+func checksToProto(c protocol.CheckResults) *workerv1.CheckResults {
+	out := &workerv1.CheckResults{Ready: c.Ready, FailedCheck: c.FailedCheck}
+	if c.ClockOffsetKnown {
+		out.ClockOffset = durationpb.New(c.ClockOffset)
+	}
+	return out
 }
 
 func (s *stream) Recv() (protocol.Incoming, error) {

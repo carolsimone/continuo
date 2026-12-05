@@ -6,6 +6,7 @@ import { createGrpcClient } from './clients/grpc-client';
 import { createGrpcGraphClient } from './clients/grpc-graph-client';
 import { createAgentClient } from './clients/agent-client';
 import { createRemediationClient } from './clients/remediation-client';
+import { createExecutionClient } from './clients/execution-client';
 import { resolveGithubAppPullRequestCreator } from './github/pull-request-creator';
 import { resolveGithubAppCommitAuthorResolver } from './github/commit-author';
 import { normalizePemPrivateKey } from './github/private-key';
@@ -26,6 +27,8 @@ const RUN_CONTROLLER_GRPC_ADDR = process.env.RUN_CONTROLLER_GRPC_ADDR || 'localh
 const CATALOG_GRPC_ADDR = process.env.CATALOG_GRPC_ADDR || 'localhost:20052';
 const AGENT_CHAT_GRPC_ADDR = process.env.AGENT_CHAT_GRPC_ADDR || 'localhost:20053';
 const REMEDIATION_GRPC_ADDR = process.env.REMEDIATION_GRPC_ADDR || 'localhost:20054';
+// execution-controller's internal port, which serves WorkerQuery.
+const EXECUTION_CONTROLLER_GRPC_ADDR = process.env.EXECUTION_CONTROLLER_GRPC_ADDR || 'localhost:20058';
 const CONFIG_FILE = process.env.CONFIG_FILE;
 const RELEASE_CONTROLLER_URL = process.env.RELEASE_CONTROLLER_URL || 'http://release-controller:8088';
 const CHAT_BRIDGE_ENABLED = process.env.CHAT_BRIDGE_ENABLED === 'true';
@@ -52,6 +55,7 @@ async function main() {
   const client = createGrpcClient(RUN_CONTROLLER_GRPC_ADDR);
   const graphClient = createGrpcGraphClient(CATALOG_GRPC_ADDR);
   const remediationClient = createRemediationClient(REMEDIATION_GRPC_ADDR);
+  const executionClient = createExecutionClient(EXECUTION_CONTROLLER_GRPC_ADDR);
 
   // Optional GitHub App integration for PR creation — disabled (not fatal)
   // when env vars are absent, since GitHub App credentials are not configured
@@ -75,7 +79,7 @@ async function main() {
   // sign, in which case the Author column simply stays empty.
   const commitAuthorResolver = resolveGithubAppCommitAuthorResolver(githubAppCfg);
 
-  const app = createApp(client, graphClient, auth.app, CONFIG_FILE, RELEASE_CONTROLLER_URL, CHAT_BRIDGE_ENABLED, remediationClient, prCreator, commitAuthorResolver, githubWebBaseUrl(GITHUB_API_BASE_URL), loadPublicUrl(process.env), maintenanceEnabled);
+  const app = createApp(client, graphClient, auth.app, CONFIG_FILE, RELEASE_CONTROLLER_URL, CHAT_BRIDGE_ENABLED, remediationClient, prCreator, commitAuthorResolver, githubWebBaseUrl(GITHUB_API_BASE_URL), loadPublicUrl(process.env), maintenanceEnabled, executionClient);
 
   if (process.env.NODE_ENV === 'production') {
     const staticDir = path.join(__dirname, '../dist');

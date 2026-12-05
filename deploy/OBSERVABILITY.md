@@ -81,6 +81,16 @@ Every series also carries a `component` label.
 | `continuo_attempts_awaiting_pod_stop` | gauge | none beyond `component` | `execution-controller` |
 | `continuo_attempts_stopped_total` | counter | none beyond `component` | `execution-controller` |
 | `continuo_fenced_jobs_deleted_total` | counter | `reason` (`fenced_run`, `ended_undeployed`) | `execution-controller` |
+| `continuo_worker_connected` | gauge | `tenant`, `worker` | `execution-controller` |
+| `continuo_worker_disconnects_total` | counter | `tenant`, `worker`, `reason` (`missed_heartbeats`, `worker_closed`, `shutdown`, `connection_max_age`, `worker_removed`, `stopped_reading`, `error`) | `execution-controller` |
+| `continuo_worker_offline_seconds` | histogram | `tenant`, `worker` | `execution-controller` |
+| `continuo_worker_lease_age_seconds` | gauge | `tenant`, `worker` | `execution-controller` |
+| `continuo_worker_takeovers_total` | counter | `tenant`, `worker` | `execution-controller` |
+| `continuo_worker_clock_offset_seconds` | gauge | `tenant`, `worker` | `execution-controller` |
+| `continuo_worker_connection_open` | gauge | none beyond `component` | `worker` |
+| `continuo_worker_connections_total` | counter | `result` (`welcomed`, `refused`, `failed`) | `worker` |
+| `continuo_worker_intents_taken_total` | counter | none beyond `component` | `worker` |
+| `continuo_worker_local_clock_offset_seconds` | gauge | none beyond `component` | `worker` |
 | `continuo_runs_stalled_total` | counter | none beyond `component` | `run-controller` |
 | `continuo_runs_cancelling` | gauge | none beyond `component` | `run-controller` |
 | `continuo_runs_cancelling_overdue` | gauge | none beyond `component` | `run-controller` |
@@ -125,6 +135,10 @@ Every series also carries a `component` label.
 | `go_*`, `process_*` | Go runtime and process collectors | none beyond `component` | every Go component |
 
 `continuo_topology_stage_duration_seconds` times each stage of a release's parse, `stage` being one of `download`, `dbt_parse`, `python_parse`, `registry`, `resolve`, `candidate_upload`, `code_bundle`, `contract_generation`, `contract_validation`, `canonical_hashing`, `ontology`, `contract_bundle`, `topology_artifact` and `publish`. `contract_generation` runs inside `dbt_parse`, because a dbt node's contract is generated from its manifest entry while the manifest is parsed. `contract_validation` runs inside `python_parse` and `dbt_parse`, because a contract is checked while its bundle or manifest is parsed. So the time of a parse includes the `contract_generation` and `contract_validation` time of the same parse: do not add them up. `canonical_hashing` stores and hashes every contract, and fills it in from the ontology when the ontology switch is on. `ontology` times the reading of the release's ontology file and the check of every stored contract against it, and runs only for a release with the switch on that carries an ontology. `contract_bundle` writes the release's contract bundle. The contract stages (`contract_generation`, `contract_validation`, `canonical_hashing`, `ontology` and `contract_bundle`) add up to the `contracts_ms` the release page shows. `continuo_topology_contract_failures_total` counts each part of a dbt manifest the contract generation cannot read (`generate`, reason `manifest_shape`), each issue of an invalid contract (`validate`), each column that a seed's CSV header and its declared columns do not both have (`validate`, reason `seed_header`), each table a contract cannot list as `<schema>.<table>` (`normalise`), each contract the library refused after its checks (`normalise`, `hash`) and each error the ontology check found, under the stage `ontology` with the rule that found it as the reason (`ontology` for the ontology file's own rule, then `contract`, `coverage`, `access`, `order`, `drift`, `quality` and `privacy`). `continuo_topology_validation_cache_total` counts the schema-check cache's lookups.
+
+`continuo_worker_*` with the labels `tenant` and `worker` describe each worker's connection to execution-controller. Every execution-controller instance reads them from its database at each scrape, so all instances export the same values, and a worker whose connection no instance holds shows as `0` on every one of them. Aggregate them with `max by (tenant, worker)`, as the example rules do. `continuo_worker_connected` is `1` while a connection holds the worker's lease and the lease is still valid. `continuo_worker_disconnects_total` counts each connection that ended, by why: `missed_heartbeats` (no message for 45 seconds), `worker_closed`, `shutdown` (the instance shut down, or asked the worker to leave for it), `connection_max_age` (the instance asked the worker to leave after about 2 hours, which is normal), `worker_removed`, `stopped_reading` (the worker left messages unread) or `error`. A connection that a newer connection of the same worker replaced is not counted. `continuo_worker_offline_seconds` records how long each spell without a working connection lasted, when the worker connects again. `continuo_worker_lease_age_seconds` is the time since the worker's lease was last renewed: it stays under 15 seconds while the worker is connected and grows while it is not. `continuo_worker_takeovers_total` counts connections that kept sending messages after a newer connection took the worker's lease, which means two processes hold the worker's key. `continuo_worker_clock_offset_seconds` is the worker's clock minus the database's clock, as the worker last reported it, and is absent until it reports one.
+
+The `worker` component serves its own series, for the company that runs the worker. `continuo_worker_connection_open` is `1` while it holds a connection execution-controller welcomed. `continuo_worker_connections_total` counts its connections by result: `welcomed`, `refused` (execution-controller answered a refusal, which the worker's log names) or `failed` (not opened, or ended before Welcome). `continuo_worker_intents_taken_total` counts the intents it took. `continuo_worker_local_clock_offset_seconds` is the clock offset it measured, absent until its first heartbeat from execution-controller.
 
 `continuo_seed_reloads_total` counts the seed loads that drop the seed's table (on Trino, that replace it), when they end, and the seed loads the planner refused before they started. A seed load that drops nothing is not counted.
 
@@ -287,6 +301,25 @@ groups:
           severity: warning
         annotations:
           summary: "A remediation stopped ({{ $labels.reason }}) and waits for a redrive of its dead-lettered trigger: continuo dlq"
+      - alert: WorkerOffline
+        expr: max by (tenant, worker) (continuo_worker_connected) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Worker {{ $labels.worker }} of tenant {{ $labels.tenant }} has had no connection to execution-controller for 2 minutes"
+      - alert: WorkerFlapping
+        expr: sum by (tenant, worker) (max by (tenant, worker, reason) (increase(continuo_worker_disconnects_total[1h]))) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker {{ $labels.worker }} of tenant {{ $labels.tenant }} lost its connection {{ $value | humanize }} times in the last hour"
+      - alert: WorkerTakenOver
+        expr: max by (tenant, worker) (increase(continuo_worker_takeovers_total[10m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Two processes hold the key of worker {{ $labels.worker }} of tenant {{ $labels.tenant }}: a stolen key or a second copy of the worker"
       - alert: TopologyStageNearLivenessBudget
         expr: |
           sum by (stage) (increase(continuo_topology_stage_duration_seconds_bucket{le="+Inf", stage!~"resolve|candidate_upload|contract_generation|contract_validation|canonical_hashing|ontology"}[30m]))
@@ -298,7 +331,7 @@ groups:
           summary: "topology-controller's {{ $labels.stage }} stage took over 30 s; liveness restarts the pod about 80 s after its last heartbeat"
 ```
 
-`RemediationHasNoType` fires when a failing node of a rejected release was handed over with the reason `no_type`, so no fix was tried for it. Either no remediation type matches the node, and someone should add a type file that does, or the node is a dbt test, which is never a fix target and is handed over this way whichever types exist. The release page says which. `RemediationSystemFailure` fires when a remediation stopped because the runner could go no further, which leaves the release's failing nodes unattended until the dead-lettered trigger is redriven. The `or` in `ContinuoJobFailed` keeps the alert firing with the Job's name if the labels aren't exported. `CatalogBackupStale` applies only with `catalog.backup.enabled`. `CatalogLiveContractWriteFailed` fires when the object store refuses a write of the live contracts folder. That usually means catalog's role lacks one of the grants in the chart README's "S3 access" table. catalog retries the promotion until the folder is written. A rewrite that cannot read `_index.json` (not JSON, or another `schema_version`) writes nothing and logs an error naming the key: delete that `_index.json`, and the next rewrite puts every file again. `TopologyStageNearLivenessBudget` leaves out `resolve`, `rewrite`, `candidate_upload`, `contract_generation`, `contract_validation` and `canonical_hashing`: these per-node stages refresh the heartbeat after every node or contract, so their summed time says nothing about it. `dbt_parse` refreshes the heartbeat after every contract of a model, seed or snapshot and once more when the manifest's parse ends, and `python_parse` of a Python project after every contract. So the rule is a coarse near-budget heuristic over a stage's total time in one release. Python bucket labels are written `30.0`, not `30`.
+`WorkerOffline` fires when no execution-controller instance has held the worker's connection for 2 minutes, which rides out a reconnect during a rolling update of execution-controller. execution-controller's log names the worker's source address when its connection opens and closes, and the worker page in the ui shows when it disconnected. `WorkerFlapping` counts disconnects of every reason, `connection_max_age` included, which happens about once every 2 hours. `WorkerTakenOver` fires on any takeover. execution-controller's log line `Worker taken over` names the source addresses of both connections. `RemediationHasNoType` fires when a failing node of a rejected release was handed over with the reason `no_type`, so no fix was tried for it. Either no remediation type matches the node, and someone should add a type file that does, or the node is a dbt test, which is never a fix target and is handed over this way whichever types exist. The release page says which. `RemediationSystemFailure` fires when a remediation stopped because the runner could go no further, which leaves the release's failing nodes unattended until the dead-lettered trigger is redriven. The `or` in `ContinuoJobFailed` keeps the alert firing with the Job's name if the labels aren't exported. `CatalogBackupStale` applies only with `catalog.backup.enabled`. `CatalogLiveContractWriteFailed` fires when the object store refuses a write of the live contracts folder. That usually means catalog's role lacks one of the grants in the chart README's "S3 access" table. catalog retries the promotion until the folder is written. A rewrite that cannot read `_index.json` (not JSON, or another `schema_version`) writes nothing and logs an error naming the key: delete that `_index.json`, and the next rewrite puts every file again. `TopologyStageNearLivenessBudget` leaves out `resolve`, `rewrite`, `candidate_upload`, `contract_generation`, `contract_validation` and `canonical_hashing`: these per-node stages refresh the heartbeat after every node or contract, so their summed time says nothing about it. `dbt_parse` refreshes the heartbeat after every contract of a model, seed or snapshot and once more when the manifest's parse ends, and `python_parse` of a Python project after every contract. So the rule is a coarse near-budget heuristic over a stage's total time in one release. Python bucket labels are written `30.0`, not `30`.
 
 ## Datadog
 

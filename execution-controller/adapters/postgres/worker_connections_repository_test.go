@@ -114,7 +114,7 @@ func TestWorkerConnections_ReleaseClearsTheLeaseOfItsOwnEpochOnly(t *testing.T) 
 	first, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
 
-	require.NoError(t, repo.Release(ctx, "ec-1", first))
+	require.NoError(t, repo.Release(ctx, "ec-1", first, workerconn.DisconnectWorkerClosed))
 
 	row := readLease(t, db, acmeWorker)
 	assert.Nil(t, row.HeldBy)
@@ -125,7 +125,7 @@ func TestWorkerConnections_ReleaseClearsTheLeaseOfItsOwnEpochOnly(t *testing.T) 
 	second, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2"}, time.Minute)
 	require.NoError(t, err)
 	assert.Nil(t, readLease(t, db, acmeWorker).DisconnectedSince, "a new connection clears disconnected_since")
-	require.NoError(t, repo.Release(ctx, "ec-1", first), "releasing a superseded lease is no error")
+	require.NoError(t, repo.Release(ctx, "ec-1", first, workerconn.DisconnectWorkerClosed), "releasing a superseded lease is no error")
 	row = readLease(t, db, acmeWorker)
 	require.NotNil(t, row.HeldBy)
 	assert.Equal(t, "ec-2", *row.HeldBy)
@@ -147,7 +147,7 @@ func TestWorkerConnections_TakeRefusesARemovedWorker(t *testing.T) {
 	repo := postgres.NewWorkerConnectionRepository(db)
 	first, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
-	require.NoError(t, repo.Release(ctx, "ec-1", first))
+	require.NoError(t, repo.Release(ctx, "ec-1", first, workerconn.DisconnectWorkerClosed))
 	removeWorker(t, db, acmeWorker)
 
 	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2"}, time.Minute)
@@ -222,4 +222,244 @@ func TestWorkerConnections_CountTakeoverReturnsTheNewHolder(t *testing.T) {
 	var takeovers int64
 	require.NoError(t, db.Get(&takeovers, `SELECT takeovers FROM worker_connections WHERE tenant_id = 'acme' AND worker_id = 'worker'`))
 	assert.Equal(t, int64(2), takeovers)
+}
+
+// A connection that takes the lease records the worker's version and clock
+// offset from Hello and when the lease was taken; a renewal moves that time
+// on, and a release keeps it, so the lease's age keeps growing while the
+// worker has no connection.
+func TestWorkerConnections_TakeRecordsVersionClockAndRenewal(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+
+	lease, dbNow, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1", Version: "0.27.0",
+		ClockOffset: workerconn.ClockOffset{Seconds: 2.5, Known: true}}, time.Minute)
+	require.NoError(t, err)
+
+	statuses, readAt, err := repo.Statuses(ctx)
+	require.NoError(t, err)
+	require.Len(t, statuses, 1)
+	s := statuses[0]
+	assert.Equal(t, acmeWorker, s.Identity)
+	assert.True(t, s.Connected)
+	assert.Equal(t, "ec-1", s.Instance)
+	assert.Equal(t, "0.27.0", s.Version)
+	assert.Equal(t, workerconn.ClockOffset{Seconds: 2.5, Known: true}, s.ClockOffset)
+	assert.WithinDuration(t, dbNow, s.RenewedAt, time.Second)
+	assert.False(t, readAt.Before(dbNow))
+
+	_, err = db.Exec(`UPDATE worker_connections SET renewed_at = renewed_at - interval '30 seconds'`)
+	require.NoError(t, err)
+	renewedNow, _, err := repo.Renew(ctx, "ec-1", []workerconn.Lease{lease}, time.Minute)
+	require.NoError(t, err)
+	statuses, _, err = repo.Statuses(ctx)
+	require.NoError(t, err)
+	assert.WithinDuration(t, renewedNow, statuses[0].RenewedAt, time.Second, "a renewal moves renewed_at on")
+
+	require.NoError(t, repo.Release(ctx, "ec-1", lease, workerconn.DisconnectWorkerClosed))
+	statuses, _, err = repo.Statuses(ctx)
+	require.NoError(t, err)
+	assert.False(t, statuses[0].Connected)
+	assert.Empty(t, statuses[0].Instance)
+	assert.WithinDuration(t, renewedNow, statuses[0].RenewedAt, time.Second, "a release keeps renewed_at")
+	assert.False(t, statuses[0].DisconnectedSince.IsZero())
+
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2"}, time.Minute)
+	require.NoError(t, err)
+	statuses, _, err = repo.Statuses(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, workerconn.ClockOffset{}, statuses[0].ClockOffset, "a Hello with no offset clears the old one")
+	assert.Empty(t, statuses[0].Version, "a build that is no release names no version")
+}
+
+// A lease whose holder stopped renewing it is no working connection, though
+// it names a holder.
+func TestWorkerConnections_StatusesShowAnExpiredLeaseAsDisconnected(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	_, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE worker_connections SET valid_until = now() - interval '1 second'`)
+	require.NoError(t, err)
+
+	statuses, _, err := repo.Statuses(ctx)
+
+	require.NoError(t, err)
+	require.Len(t, statuses, 1)
+	assert.False(t, statuses[0].Connected)
+	assert.Equal(t, "ec-1", statuses[0].Instance)
+	assert.True(t, statuses[0].DisconnectedSince.IsZero())
+}
+
+// A release counts one disconnect for its reason, only when the instance still
+// held the lease at its epoch: a connection a newer one replaced counts none.
+func TestWorkerConnections_ReleaseCountsTheDisconnectOfAHeldLeaseOnly(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	first, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, repo.Release(ctx, "ec-1", first, workerconn.DisconnectMissedHeartbeats))
+	second, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, repo.Release(ctx, "ec-1", second, workerconn.DisconnectMissedHeartbeats))
+	third, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2"}, time.Minute)
+	require.NoError(t, err)
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, repo.Release(ctx, "ec-2", third, workerconn.DisconnectError), "a superseded lease is no error")
+
+	statuses, _, err := repo.Statuses(ctx)
+
+	require.NoError(t, err)
+	assert.Equal(t, map[workerconn.DisconnectReason]uint64{workerconn.DisconnectMissedHeartbeats: 2}, statuses[0].Disconnects)
+}
+
+// A connection that takes the lease of a worker with no working connection
+// records how long it was offline: since its last connection closed, or since
+// a lease nobody renewed ran out. Taking a lease another connection still
+// holds, and a worker's first connection, records nothing.
+func TestWorkerConnections_TakeRecordsTheOfflineSpellThatEnds(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	first, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2"}, time.Minute)
+	require.NoError(t, err)
+	statuses, _, err := repo.Statuses(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, statuses[0].OfflineSpells, "neither a first connection nor a takeover of a live lease is a spell")
+	_ = first
+
+	// Closed 100 seconds ago: a spell in the 120-second bucket.
+	_, err = db.Exec(`UPDATE worker_connections SET held_by_instance = NULL, valid_until = NULL,
+		disconnected_since = now() - interval '100 seconds'`)
+	require.NoError(t, err)
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+	// The holder stopped renewing; the lease ran out 3 seconds ago: a spell in
+	// the 5-second bucket.
+	_, err = db.Exec(`UPDATE worker_connections SET valid_until = now() - interval '3 seconds'`)
+	require.NoError(t, err)
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2"}, time.Minute)
+	require.NoError(t, err)
+	// Offline for two days: past every bound.
+	_, err = db.Exec(`UPDATE worker_connections SET held_by_instance = NULL, valid_until = NULL,
+		disconnected_since = now() - interval '2 days'`)
+	require.NoError(t, err)
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+
+	statuses, _, err = repo.Statuses(ctx)
+
+	require.NoError(t, err)
+	h := workerconn.OfflineHistogram(statuses[0].OfflineSpells, workerconn.OfflineSpellBounds)
+	assert.Equal(t, uint64(3), h.Count)
+	assert.InDelta(t, 100+3+2*86400, h.Sum, 2)
+	assert.Equal(t, uint64(0), h.Cumulative[1])
+	assert.Equal(t, uint64(1), h.Cumulative[5])
+	assert.Equal(t, uint64(1), h.Cumulative[60])
+	assert.Equal(t, uint64(2), h.Cumulative[120])
+	assert.Equal(t, uint64(2), h.Cumulative[86400])
+}
+
+// A check report from the connection that holds the lease updates the
+// worker's readiness and clock offset; one from a connection a newer one
+// replaced changes nothing.
+func TestWorkerConnections_ReportUpdatesTheHeldLeaseOnly(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	first, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1", Ready: true}, time.Minute)
+	require.NoError(t, err)
+
+	require.NoError(t, repo.Report(ctx, "ec-1", first, workerconn.CheckReport{
+		Ready: false, FailedCheck: "warehouse", ClockOffset: workerconn.ClockOffset{Seconds: -12.25, Known: true}}))
+
+	statuses, _, err := repo.Statuses(ctx)
+	require.NoError(t, err)
+	assert.False(t, statuses[0].Ready)
+	assert.Equal(t, "warehouse", statuses[0].FailedCheck)
+	assert.Equal(t, workerconn.ClockOffset{Seconds: -12.25, Known: true}, statuses[0].ClockOffset)
+
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2", Ready: true}, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, repo.Report(ctx, "ec-1", first, workerconn.CheckReport{
+		ClockOffset: workerconn.ClockOffset{Seconds: 99, Known: true}}))
+	statuses, _, err = repo.Statuses(ctx)
+	require.NoError(t, err)
+	assert.True(t, statuses[0].Ready)
+	assert.Equal(t, workerconn.ClockOffset{}, statuses[0].ClockOffset)
+}
+
+// Statuses lists every worker, ordered by tenant and worker, with its
+// takeovers.
+func TestWorkerConnections_StatusesListEveryWorkerInOrder(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	for _, id := range []workerconn.Identity{{TenantID: "globex", WorkerID: "b"}, acmeWorker, {TenantID: "globex", WorkerID: "a"}} {
+		_, _, err := repo.Take(ctx, workerconn.Taking{Identity: id, Instance: "ec-1", FromAddress: "10.0.0.1:1"}, time.Minute)
+		require.NoError(t, err)
+	}
+	_, err := repo.CountTakeover(ctx, acmeWorker)
+	require.NoError(t, err)
+
+	statuses, _, err := repo.Statuses(ctx)
+
+	require.NoError(t, err)
+	require.Len(t, statuses, 3)
+	assert.Equal(t, acmeWorker, statuses[0].Identity)
+	assert.Equal(t, uint64(1), statuses[0].Takeovers)
+	assert.Equal(t, "10.0.0.1:1", statuses[0].FromAddress)
+	assert.Equal(t, workerconn.Identity{TenantID: "globex", WorkerID: "a"}, statuses[1].Identity)
+	assert.Equal(t, workerconn.Identity{TenantID: "globex", WorkerID: "b"}, statuses[2].Identity)
+	assert.Equal(t, uint64(0), statuses[1].Takeovers)
+	assert.False(t, statuses[0].ConnectedSince.IsZero())
+}
+
+// Two connections of an offline worker that take its lease at once end one
+// offline spell, not two: the second waits for the first's lock and then
+// finds the lease held.
+func TestWorkerConnections_TwoTakesAtOnceRecordOneSpell(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	for round := range 20 {
+		_, err := db.Exec(`TRUNCATE worker_offline_spells`)
+		require.NoError(t, err)
+		_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+		require.NoError(t, err)
+		_, err = db.Exec(`UPDATE worker_connections SET held_by_instance = NULL, valid_until = NULL,
+			disconnected_since = now() - interval '10 seconds'`)
+		require.NoError(t, err)
+
+		start := make(chan struct{})
+		errs := make(chan error, 2)
+		for _, instance := range []string{"ec-1", "ec-2"} {
+			go func() {
+				<-start
+				_, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: instance}, time.Minute)
+				errs <- err
+			}()
+		}
+		close(start)
+		require.NoError(t, <-errs)
+		require.NoError(t, <-errs)
+
+		statuses, _, err := repo.Statuses(ctx)
+		require.NoError(t, err)
+		h := workerconn.OfflineHistogram(statuses[0].OfflineSpells, workerconn.OfflineSpellBounds)
+		require.Equal(t, uint64(1), h.Count, "round %d", round)
+	}
 }

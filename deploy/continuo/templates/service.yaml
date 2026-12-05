@@ -30,6 +30,10 @@ spec:
     - name: worker
       port: {{ include "continuo.worker.port" $ }}
       targetPort: {{ include "continuo.worker.port" $ }}
+    # The internal port: the ui reads the workers' connections here.
+    - name: internal
+      port: {{ include "continuo.execution.internalPort" $ }}
+      targetPort: {{ include "continuo.execution.internalPort" $ }}
     {{- end }}
 {{- end }}
 {{- end }}

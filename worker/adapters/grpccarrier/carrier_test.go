@@ -58,6 +58,7 @@ type fakeEC struct {
 	// its heartbeat, and renewals the certificate requests it received.
 	afterWelcome []*workerv1.ToWorker
 	renewals     [][]byte
+	checks       []*workerv1.CheckResults
 }
 
 func startFakeEC(t *testing.T) *fakeEC {
@@ -167,6 +168,9 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 		}
 		if r := m.GetRenew(); r != nil {
 			f.renewals = append(f.renewals, r.GetCertificateRequest())
+		}
+		if c := m.GetChecks(); c != nil {
+			f.checks = append(f.checks, c)
 		}
 		f.mu.Unlock()
 	}
@@ -388,4 +392,34 @@ func TestLeaseAndRenewalMessagesCrossTheCarrier(t *testing.T) {
 	f.mu.Lock()
 	assert.Equal(t, csr, f.renewals[0])
 	f.mu.Unlock()
+}
+
+// The clock offset reaches execution-controller in Hello, unset while the
+// worker has measured none, and in a check results message after Welcome.
+func TestTheClockOffsetCrossesTheCarrier(t *testing.T) {
+	f := startFakeEC(t)
+	stream, _ := openStream(t, f)
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1},
+		Ready: true, ClockOffset: -1500 * time.Millisecond, ClockOffsetKnown: true}}))
+	_, err := stream.Recv()
+	require.NoError(t, err)
+
+	require.NoError(t, stream.Send(protocol.Outgoing{Checks: &protocol.CheckResults{Ready: false, FailedCheck: "clock",
+		ClockOffset: 12 * time.Second, ClockOffsetKnown: true}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Checks: &protocol.CheckResults{Ready: true}}))
+
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.checks) == 2
+	}, 10*time.Second, 10*time.Millisecond)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	hello := f.hellos[0].GetChecks()
+	assert.True(t, hello.GetReady())
+	assert.Equal(t, -1500*time.Millisecond, hello.GetClockOffset().AsDuration())
+	assert.False(t, f.checks[0].GetReady())
+	assert.Equal(t, "clock", f.checks[0].GetFailedCheck())
+	assert.Equal(t, 12*time.Second, f.checks[0].GetClockOffset().AsDuration())
+	assert.Nil(t, f.checks[1].GetClockOffset(), "an offset not measured yet is unset")
 }

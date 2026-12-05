@@ -1,0 +1,34 @@
+import { describe, it, expect } from 'vitest';
+import { clockOffsetText, clockOffsetOff, versionText } from '../../src/client/worker-helpers';
+
+describe('clockOffsetText', () => {
+  it('says how far ahead or behind continuo the worker clock is, with one decimal', () => {
+    expect(clockOffsetText(2.14)).toBe('2.1 s ahead of continuo');
+    expect(clockOffsetText(-0.44)).toBe('0.4 s behind continuo');
+  });
+
+  it('says in step under 0.05 s either way', () => {
+    expect(clockOffsetText(0.049)).toBe('in step with continuo');
+    expect(clockOffsetText(-0.02)).toBe('in step with continuo');
+  });
+
+  it('says not reported yet for a worker that has not reported one', () => {
+    expect(clockOffsetText(null)).toBe('not reported yet');
+  });
+});
+
+describe('clockOffsetOff', () => {
+  it('is true only past 10 s either way, where the worker refuses work', () => {
+    expect(clockOffsetOff(10)).toBe(false);
+    expect(clockOffsetOff(10.1)).toBe(true);
+    expect(clockOffsetOff(-12)).toBe(true);
+    expect(clockOffsetOff(null)).toBe(false);
+  });
+});
+
+describe('versionText', () => {
+  it('names the version, or a build that is no release', () => {
+    expect(versionText('0.27.0')).toBe('0.27.0');
+    expect(versionText('')).toBe('not a release build');
+  });
+});

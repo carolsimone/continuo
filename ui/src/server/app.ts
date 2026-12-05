@@ -15,11 +15,13 @@ import { createV1Router } from './routes/v1';
 import { createReleaseChecksRouter } from './routes/release-checks';
 import { createReleaseQueueRouter } from './routes/release-queue';
 import { createRemediationRouter } from './routes/remediation';
+import { createWorkersRouter } from './routes/workers';
 import { createReleaseClient } from './clients/release-client';
 import { maintenanceGate } from './maintenance';
 import { getLogObject } from './clients/s3';
 import type { AppAuth } from './auth/types';
 import type { RemediationClient } from './clients/remediation-client';
+import type { ExecutionClient } from './clients/execution-client';
 import type { PullRequestCreator } from './github/pull-request-creator';
 import type { CommitAuthorResolver } from './github/commit-author';
 
@@ -36,6 +38,7 @@ export function createApp(
   githubWebBaseUrl?: string,
   publicUrl?: string,
   maintenanceEnabled = false,
+  executionClient?: ExecutionClient,
 ) {
   const app = express();
   app.use(express.json());
@@ -70,6 +73,10 @@ export function createApp(
   app.use('/api/release-queue', createReleaseQueueRouter(releaseClient));
   if (remediationClient) {
     app.use('/api/remediation', createRemediationRouter(remediationClient, prCreator, getLogObject, publicUrl));
+  }
+
+  if (executionClient) {
+    app.use('/api/workers', createWorkersRouter(executionClient));
   }
 
   app.use(auth.errorHandler);

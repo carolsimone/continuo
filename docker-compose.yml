@@ -224,9 +224,12 @@ services:
       # scripts/setup.sh writes with scripts/worker-pki.sh.
       - WORKER_GRPC_PORT=50057
       - WORKER_PKI_DIR=/etc/continuo/worker-pki
+      # The internal port, where the ui reads the workers' connections.
+      - INTERNAL_GRPC_PORT=50058
     ports:
       - "8084:8084"   # Health check HTTP
       - "20057:50057" # Worker port
+      - "20058:50058" # Internal port
     volumes:
       - ./run-controller:/app/run-controller
       - ./execution-controller:/app/execution-controller
@@ -786,6 +789,7 @@ services:
       - AGENT_CHAT_GRPC_ADDR=agent-chat:50053
       - CHAT_BRIDGE_ENABLED=true
       - REMEDIATION_GRPC_ADDR=agent-remediation:50054
+      - EXECUTION_CONTROLLER_GRPC_ADDR=execution-controller:50058
       - GITHUB_APP_ID=1
       - GITHUB_APP_PRIVATE_KEY=${GITHUB_APP_PRIVATE_KEY:-}
       - GITHUB_APP_INSTALLATION_ID=1

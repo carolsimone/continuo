@@ -1347,19 +1347,21 @@ sequenceDiagram
   EC->>EC: check token (default tenant), id and request
   EC-->>W: Registered(certificate naming tenant and worker, valid 24 h)
   W->>K: update identity Secret (tls.key, tls.crt)
-  W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to)
+  W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection)
   EC->>EC: Judge: worker matches the certificate, protocol 1, same minor version or the one before
-  EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, from_address
+  EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
   PG-->>EC: epoch, done_up_to, now()
   EC-->>W: Welcome(epoch, done up to)
   loop every 15 s
     EC-->>W: Heartbeat(database clock)
     W->>EC: Heartbeat(running Jobs, Kubernetes answers)
-    EC->>PG: renew every lease ec-1 holds, one statement
+    EC->>PG: renew every lease ec-1 holds, one statement (valid_until and renewed_at)
   end
+  W->>EC: CheckResults(ready, clock offset), at the first offset it measures and when it moves by 1 s or more
+  EC->>PG: write ready and clock_offset_seconds at the lease's epoch and instance
   Note over W,EC: 45 s without a message closes the stream on either side
   W--xEC: the stream closes (pod stopped, network)
-  EC->>PG: release the lease at its epoch: held_by_instance and valid_until NULL, disconnected_since now()
+  EC->>PG: release the lease at its epoch: held_by_instance and valid_until NULL, disconnected_since now(),<br/>and worker_disconnects + 1 for why it ended (worker_closed here)
   Note over W: connects again after 0.5 to 1 s, the step doubling to 60 s while connections fail
 ```
 
@@ -1368,6 +1370,7 @@ sequenceDiagram
 - A restarted worker pod finds its key and certificate in the identity Secret and connects without registering, taking the lease at the next epoch.
 - Once a third or less of its certificate's validity is left, the worker sends a certificate request on the control stream and keeps the certificate execution-controller answers with; an expired certificate makes it register again.
 - Every 100 to 120 minutes, and when the instance shuts down (spread over a few seconds), execution-controller sends Leave; the worker closes the stream and connects again after the delay Leave names, perhaps to another instance.
+- A connection counts one disconnect for why it ended (`missed_heartbeats`, `worker_closed`, `shutdown`, `connection_max_age`, `worker_removed`, `stopped_reading` or `error`; once Leave was sent, the Leave's reason), only when the release finds the lease still held at its epoch, so a connection a newer one replaced counts none. Every execution-controller instance exports these rows as the workers' metrics, and the ui's workers page reads them through the internal port.
 - A worker removed by a row in `worker_removals` loses its connection within moments, through the insert's notification, and its next connection, registration and renewal are refused `worker_removed`.
 
 ## 16. The Worker's Lease Moves to a Newer Connection

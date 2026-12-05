@@ -2307,6 +2307,9 @@ health port (8093).
 {{- if eq $port (include "continuo.worker.port" . | int) -}}
 {{- fail (printf "metrics.port %d is execution-controller's worker port (worker.port); choose a free port" $port) -}}
 {{- end -}}
+{{- if eq $port (include "continuo.execution.internalPort" . | int) -}}
+{{- fail (printf "metrics.port %d is execution-controller's internal port (execution.internalGrpcPort); choose a free port" $port) -}}
+{{- end -}}
 {{- if and (eq (include "continuo.egress.proxyEnabled" .) "true") (has $port (list 3128 8093)) -}}
 {{- fail (printf "metrics.port %d is egress-proxy's proxy or health port; choose a free port" $port) -}}
 {{- end -}}
@@ -2605,6 +2608,20 @@ release upgraded with --reuse-values from a chart that had no worker block
 */}}
 {{- define "continuo.worker.port" -}}
 {{- dig "port" 50057 (.Values.worker | default dict) -}}
+{{- end -}}
+
+{{/*
+execution-controller's internal port, which the ui reads, with the default
+values.yaml gives it, so a release upgraded with --reuse-values from a chart
+that had no such value still renders. It fails the render when it is the
+worker port.
+*/}}
+{{- define "continuo.execution.internalPort" -}}
+{{- $port := dig "internalGrpcPort" 50058 (.Values.execution | default dict) | int -}}
+{{- if eq $port (include "continuo.worker.port" . | int) -}}
+{{- fail (printf "execution.internalGrpcPort %d is execution-controller's worker port (worker.port); choose a free port" $port) -}}
+{{- end -}}
+{{- $port -}}
 {{- end -}}
 
 {{- define "continuo.worker.id" -}}

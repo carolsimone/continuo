@@ -118,6 +118,8 @@ spec:
               name: metrics
             - containerPort: 50057
               name: worker
+            - containerPort: 50058
+              name: internal
           env:
             - name: REDIS_HOST
               value: "${DOCKER_BRIDGE_IP}"
@@ -231,6 +233,8 @@ spec:
             # scripts/worker-pki.sh creates (execution-controller-worker-pki).
             - name: WORKER_GRPC_PORT
               value: "50057"
+            - name: INTERNAL_GRPC_PORT
+              value: "50058"
             - name: WORKER_PKI_DIR
               value: "/etc/continuo/worker-pki"
           readinessProbe:
@@ -277,4 +281,7 @@ spec:
     - port: 50057
       targetPort: 50057
       name: worker
+    - port: 50058
+      targetPort: 50058
+      name: internal
   type: ClusterIP

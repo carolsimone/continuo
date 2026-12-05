@@ -16,6 +16,7 @@ import (
 // workerConnectionsExecutor is the subset of *sqlx.DB the repository uses.
 type workerConnectionsExecutor interface {
 	ExecContext(ctx context.Context, query string, args ...interface{}) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...interface{}) *sql.Row
 }
 
@@ -34,25 +35,61 @@ var _ repository.WorkerConnectionRepository = (*workerConnectionRepository)(nil)
 func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taking, validFor time.Duration) (workerconn.Lease, time.Time, error) {
 	var epoch, doneUpTo int64
 	var dbNow time.Time
-	// A removed worker's row yields nothing to insert, so the statement
-	// neither inserts nor updates, and returns no row.
+	// offline locks the worker's row when it has no working connection and
+	// reads since when: its last connection closed, or its lease ran out.
+	// taken reads offline, so offline locks the row before taken updates it
+	// (a row the same statement already updated is one FOR UPDATE skips), and
+	// a connection that waited on another's lock finds the lease held and
+	// records no spell. The spell that ends now is added to its histogram
+	// bucket only when the lease is taken. A removed worker's row yields
+	// nothing to insert, so the statement neither inserts nor updates, and
+	// returns no row.
 	err := r.exec.QueryRowContext(ctx, `
-		INSERT INTO worker_connections AS w (tenant_id, worker_id, held_by_instance, epoch, connected_since,
-		                                     disconnected_since, from_address, valid_until, ready, failed_check)
-		SELECT $1::varchar, $2::varchar, $3::text, 1, now(), NULL::timestamptz, NULLIF($4::text, ''),
-		       now() + make_interval(secs => $5), $6::boolean, NULLIF($7::text, '')
-		 WHERE NOT EXISTS (SELECT 1 FROM worker_removals r WHERE r.tenant_id = $1::varchar AND r.worker_id = $2::varchar)
-		ON CONFLICT (tenant_id, worker_id) DO UPDATE SET
-		    held_by_instance   = EXCLUDED.held_by_instance,
-		    epoch              = w.epoch + 1,
-		    connected_since    = now(),
-		    disconnected_since = NULL,
-		    from_address       = EXCLUDED.from_address,
-		    valid_until        = EXCLUDED.valid_until,
-		    ready              = EXCLUDED.ready,
-		    failed_check       = EXCLUDED.failed_check
-		RETURNING w.epoch, w.done_up_to, now()`,
+		WITH offline AS (
+		    SELECT coalesce(disconnected_since, valid_until) AS since
+		      FROM worker_connections
+		     WHERE tenant_id = $1::varchar AND worker_id = $2::varchar
+		       AND (valid_until IS NULL OR valid_until <= now())
+		       FOR UPDATE
+		), taken AS (
+		    INSERT INTO worker_connections AS w (tenant_id, worker_id, held_by_instance, epoch, connected_since,
+		                                         disconnected_since, from_address, valid_until, ready, failed_check,
+		                                         version, clock_offset_seconds, renewed_at)
+		    SELECT $1::varchar, $2::varchar, $3::text, 1, now(), NULL::timestamptz, NULLIF($4::text, ''),
+		           now() + make_interval(secs => $5), $6::boolean, NULLIF($7::text, ''),
+		           NULLIF($8::text, ''), $9::double precision, now()
+		      FROM (SELECT 1) AS one LEFT JOIN offline ON true
+		     WHERE NOT EXISTS (SELECT 1 FROM worker_removals r WHERE r.tenant_id = $1::varchar AND r.worker_id = $2::varchar)
+		    ON CONFLICT (tenant_id, worker_id) DO UPDATE SET
+		        held_by_instance     = EXCLUDED.held_by_instance,
+		        epoch                = w.epoch + 1,
+		        connected_since      = now(),
+		        disconnected_since   = NULL,
+		        from_address         = EXCLUDED.from_address,
+		        valid_until          = EXCLUDED.valid_until,
+		        ready                = EXCLUDED.ready,
+		        failed_check         = EXCLUDED.failed_check,
+		        version              = EXCLUDED.version,
+		        clock_offset_seconds = EXCLUDED.clock_offset_seconds,
+		        renewed_at           = EXCLUDED.renewed_at
+		    RETURNING w.epoch, w.done_up_to
+		), spell AS (
+		    SELECT greatest(extract(epoch FROM now() - since)::double precision, 0) AS seconds
+		      FROM offline
+		     WHERE since IS NOT NULL AND EXISTS (SELECT 1 FROM taken)
+		), recorded AS (
+		    INSERT INTO worker_offline_spells AS o (tenant_id, worker_id, upper_bound, spells, seconds)
+		    SELECT $1::varchar, $2::varchar,
+		           coalesce((SELECT min(b) FROM unnest($10::double precision[]) b WHERE b >= spell.seconds), 'Infinity'),
+		           1, spell.seconds
+		      FROM spell
+		    ON CONFLICT (tenant_id, worker_id, upper_bound) DO UPDATE SET
+		        spells  = o.spells + 1,
+		        seconds = o.seconds + EXCLUDED.seconds
+		)
+		SELECT epoch, done_up_to, now() FROM taken`,
 		t.TenantID, t.WorkerID, t.Instance, t.FromAddress, validFor.Seconds(), t.Ready, t.FailedCheck,
+		t.Version, clockOffsetParam(t.ClockOffset), pq.Array(workerconn.OfflineSpellBounds),
 	).Scan(&epoch, &doneUpTo, &dbNow)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workerconn.Lease{}, time.Time{}, fmt.Errorf("take the lease of worker %s/%s: %w", t.TenantID, t.WorkerID, workerconn.ErrWorkerRemoved)
@@ -64,6 +101,12 @@ func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taki
 		return workerconn.Lease{}, time.Time{}, fmt.Errorf("the lease of worker %s/%s holds a negative epoch or done_up_to", t.TenantID, t.WorkerID)
 	}
 	return workerconn.Lease{Identity: t.Identity, Epoch: uint64(epoch), DoneUpTo: uint64(doneUpTo)}, dbNow, nil //nolint:gosec // G115: both checked non-negative above
+}
+
+// clockOffsetParam is a clock offset as the nullable column stores it: NULL
+// while the worker has reported none.
+func clockOffsetParam(o workerconn.ClockOffset) sql.NullFloat64 {
+	return sql.NullFloat64{Float64: o.Seconds, Valid: o.Known}
 }
 
 // epochParam returns a lease's epoch as the bigint the column stores. An epoch
@@ -94,7 +137,7 @@ func (r *workerConnectionRepository) Renew(ctx context.Context, instance string,
 		    SELECT * FROM unnest($2::text[], $3::text[], $4::bigint[]) WITH ORDINALITY AS h(tenant_id, worker_id, epoch, at)
 		), renewed AS (
 		    UPDATE worker_connections w
-		       SET valid_until = now() + make_interval(secs => $5)
+		       SET valid_until = now() + make_interval(secs => $5), renewed_at = now()
 		      FROM h
 		     WHERE w.tenant_id = h.tenant_id AND w.worker_id = h.worker_id AND w.epoch = h.epoch
 		       AND w.held_by_instance = $1
@@ -126,14 +169,32 @@ func (r *workerConnectionRepository) Renew(ctx context.Context, instance string,
 	return dbNow, lost, nil
 }
 
-func (r *workerConnectionRepository) Release(ctx context.Context, instance string, l workerconn.Lease) error {
+func (r *workerConnectionRepository) Release(ctx context.Context, instance string, l workerconn.Lease, reason workerconn.DisconnectReason) error {
 	_, err := r.exec.ExecContext(ctx, `
-		UPDATE worker_connections
-		   SET held_by_instance = NULL, valid_until = NULL, disconnected_since = now()
-		 WHERE tenant_id = $1 AND worker_id = $2 AND epoch = $3 AND held_by_instance = $4`,
-		l.TenantID, l.WorkerID, epochParam(l.Epoch), instance)
+		WITH released AS (
+		    UPDATE worker_connections
+		       SET held_by_instance = NULL, valid_until = NULL, disconnected_since = now()
+		     WHERE tenant_id = $1 AND worker_id = $2 AND epoch = $3 AND held_by_instance = $4
+		    RETURNING tenant_id, worker_id
+		)
+		INSERT INTO worker_disconnects AS d (tenant_id, worker_id, reason, total)
+		SELECT tenant_id, worker_id, $5, 1 FROM released
+		ON CONFLICT (tenant_id, worker_id, reason) DO UPDATE SET total = d.total + 1`,
+		l.TenantID, l.WorkerID, epochParam(l.Epoch), instance, string(reason))
 	if err != nil {
 		return fmt.Errorf("release the lease of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
+	}
+	return nil
+}
+
+func (r *workerConnectionRepository) Report(ctx context.Context, instance string, l workerconn.Lease, rep workerconn.CheckReport) error {
+	_, err := r.exec.ExecContext(ctx, `
+		UPDATE worker_connections
+		   SET ready = $5, failed_check = NULLIF($6, ''), clock_offset_seconds = $7
+		 WHERE tenant_id = $1 AND worker_id = $2 AND epoch = $3 AND held_by_instance = $4`,
+		l.TenantID, l.WorkerID, epochParam(l.Epoch), instance, rep.Ready, rep.FailedCheck, clockOffsetParam(rep.ClockOffset))
+	if err != nil {
+		return fmt.Errorf("record the checks of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
 	}
 	return nil
 }
@@ -161,4 +222,109 @@ func (r *workerConnectionRepository) Removed(ctx context.Context, id workerconn.
 		return false, fmt.Errorf("read whether worker %s/%s was removed: %w", id.TenantID, id.WorkerID, err)
 	}
 	return removed, nil
+}
+
+func (r *workerConnectionRepository) Statuses(ctx context.Context) ([]workerconn.Status, time.Time, error) {
+	rows, err := r.exec.QueryContext(ctx, `
+		SELECT tenant_id, worker_id, held_by_instance IS NOT NULL AND valid_until > now(),
+		       coalesce(held_by_instance, ''), connected_since, disconnected_since, coalesce(from_address, ''),
+		       coalesce(version, ''), clock_offset_seconds, renewed_at, ready, coalesce(failed_check, ''), takeovers
+		  FROM worker_connections
+		 ORDER BY tenant_id, worker_id`)
+	if err != nil {
+		return nil, time.Time{}, fmt.Errorf("read the workers' leases: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var statuses []workerconn.Status
+	at := map[workerconn.Identity]int{}
+	for rows.Next() {
+		var s workerconn.Status
+		var connectedSince, disconnectedSince, renewedAt sql.NullTime
+		var offset sql.NullFloat64
+		var takeovers int64
+		if err := rows.Scan(&s.TenantID, &s.WorkerID, &s.Connected, &s.Instance, &connectedSince, &disconnectedSince,
+			&s.FromAddress, &s.Version, &offset, &renewedAt, &s.Ready, &s.FailedCheck, &takeovers); err != nil {
+			return nil, time.Time{}, fmt.Errorf("read a worker's lease: %w", err)
+		}
+		s.ConnectedSince, s.DisconnectedSince, s.RenewedAt = connectedSince.Time, disconnectedSince.Time, renewedAt.Time
+		s.ClockOffset = workerconn.ClockOffset{Seconds: offset.Float64, Known: offset.Valid}
+		s.Takeovers = uint64(max(takeovers, 0)) //nolint:gosec // G115: clamped non-negative
+		at[s.Identity] = len(statuses)
+		statuses = append(statuses, s)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, time.Time{}, fmt.Errorf("read the workers' leases: %w", err)
+	}
+	if err := r.addDisconnects(ctx, statuses, at); err != nil {
+		return nil, time.Time{}, err
+	}
+	if err := r.addOfflineSpells(ctx, statuses, at); err != nil {
+		return nil, time.Time{}, err
+	}
+	// The time is read after the leases, so no renewal they show is later
+	// than it and no lease's age comes out negative.
+	var dbNow time.Time
+	if err := r.exec.QueryRowContext(ctx, `SELECT now()`).Scan(&dbNow); err != nil {
+		return nil, time.Time{}, fmt.Errorf("read the database's time: %w", err)
+	}
+	return statuses, dbNow, nil
+}
+
+// addDisconnects adds each worker's disconnect counts to its status.
+func (r *workerConnectionRepository) addDisconnects(ctx context.Context, statuses []workerconn.Status, at map[workerconn.Identity]int) error {
+	rows, err := r.exec.QueryContext(ctx, `SELECT tenant_id, worker_id, reason, total FROM worker_disconnects`)
+	if err != nil {
+		return fmt.Errorf("read the workers' disconnects: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id workerconn.Identity
+		var reason string
+		var total int64
+		if err := rows.Scan(&id.TenantID, &id.WorkerID, &reason, &total); err != nil {
+			return fmt.Errorf("read a worker's disconnects: %w", err)
+		}
+		i, ok := at[id]
+		if !ok {
+			continue
+		}
+		if statuses[i].Disconnects == nil {
+			statuses[i].Disconnects = map[workerconn.DisconnectReason]uint64{}
+		}
+		statuses[i].Disconnects[workerconn.DisconnectReason(reason)] = uint64(max(total, 0)) //nolint:gosec // G115: clamped non-negative
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read the workers' disconnects: %w", err)
+	}
+	return nil
+}
+
+// addOfflineSpells adds each worker's stored offline-spell buckets to its
+// status, in ascending bound order.
+func (r *workerConnectionRepository) addOfflineSpells(ctx context.Context, statuses []workerconn.Status, at map[workerconn.Identity]int) error {
+	rows, err := r.exec.QueryContext(ctx, `
+		SELECT tenant_id, worker_id, upper_bound, spells, seconds FROM worker_offline_spells
+		 ORDER BY tenant_id, worker_id, upper_bound`)
+	if err != nil {
+		return fmt.Errorf("read the workers' offline spells: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id workerconn.Identity
+		var b workerconn.OfflineBucket
+		var spells int64
+		if err := rows.Scan(&id.TenantID, &id.WorkerID, &b.UpperBound, &spells, &b.Seconds); err != nil {
+			return fmt.Errorf("read a worker's offline spells: %w", err)
+		}
+		i, ok := at[id]
+		if !ok {
+			continue
+		}
+		b.Spells = uint64(max(spells, 0)) //nolint:gosec // G115: clamped non-negative
+		statuses[i].OfflineSpells = append(statuses[i].OfflineSpells, b)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read the workers' offline spells: %w", err)
+	}
+	return nil
 }

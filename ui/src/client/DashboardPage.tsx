@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { ScheduleSummary, SchedulesResponse, ScheduleTopologySummary, TopologyListResponse } from './types';
 import SchedulerCard from './SchedulerCard';
 import ScheduleTile from './ScheduleTile';
@@ -107,7 +108,12 @@ export default function DashboardPage() {
     <div className="page">
       <PageHeader
         brandAsTitle
-        actions={<span className={`live-badge live-badge--${liveState}`}>● {liveLabel}</span>}
+        actions={
+          <>
+            <Link className="btn btn--secondary" to="/workers">Workers</Link>
+            <span className={`live-badge live-badge--${liveState}`}>● {liveLabel}</span>
+          </>
+        }
       />
       <main className="page-content page-content--readable">
         <Tabs param="tab" defaultSlug="runs" tabs={tabSpecs} />

@@ -6,6 +6,7 @@ import { buildAuth } from '../../src/server/auth';
 import { createGrpcClient } from '../../src/server/clients/grpc-client';
 import { createGrpcGraphClient } from '../../src/server/clients/grpc-graph-client';
 import { createRemediationClient } from '../../src/server/clients/remediation-client';
+import { createExecutionClient } from '../../src/server/clients/execution-client';
 import { startMockBackend, type MockBackend } from '../../dev/mock-backend';
 import { buildMockState, MOCK_RELEASE_ID, type MockState } from '../../dev/mock-scenarios';
 import { EXTERNAL_INTO_ONE_BOX_GRAPH } from '../client/fixtures/schedule-graphs';
@@ -20,6 +21,7 @@ beforeAll(async () => {
   state = buildMockState(Date.parse('2026-12-05T12:00:00Z'));
   backend = await startMockBackend(state, {
     runController: 'localhost:0', remediation: 'localhost:0', catalog: 'localhost:0', releaseController: 'localhost:0',
+    execution: 'localhost:0',
   });
   const auth = await buildAuth({ mode: 'dev' });
   app = createApp(
@@ -30,6 +32,12 @@ beforeAll(async () => {
     `http://localhost:${backend.ports.releaseController}`,
     false,
     createRemediationClient(`localhost:${backend.ports.remediation}`),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    false,
+    createExecutionClient(`localhost:${backend.ports.execution}`),
   );
 });
 
@@ -54,6 +62,22 @@ describe('the mock of the ui API', () => {
       ['large', 'succeeded', false, 491],
       ['ad-hoc', '', false, 2],
     ]);
+  });
+
+  it('serves the workers page: a connected worker, a disconnected one and one whose lease ran out', async () => {
+    const res = await request(app).get('/api/workers');
+    expect(res.status).toBe(200);
+    expect(res.body.read_at).toBe('2026-12-05T12:00:00.000Z');
+    const rows = res.body.workers.map((w: any) => [
+      w.tenant_id, w.worker_id, w.connected, w.disconnected_since, w.clock_offset_seconds, w.takeovers,
+    ]);
+    expect(rows).toEqual([
+      ['acme', 'analytics', true, null, 0.4, 0],
+      ['acme', 'finance', false, '2026-12-05T11:20:00.000Z', null, 0],
+      ['globex', 'warehouse', false, null, -12.3, 1],
+    ]);
+    expect(res.body.workers[0].version).toBe('0.27.0');
+    expect(res.body.workers[0].held_by_instance).toBe('execution-controller-0');
   });
 
   it('serves a schedule graph in the execution order of its fixture', async () => {

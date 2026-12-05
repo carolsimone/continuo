@@ -15,6 +15,22 @@ type Hello struct {
 	DoneUpTo         uint64
 	Ready            bool
 	FailedCheck      string
+	// ClockOffset is the worker's clock minus execution-controller's database
+	// clock, as the worker last measured it, on this connection or an earlier
+	// one; ClockOffsetKnown is false until it has measured one.
+	ClockOffset      time.Duration
+	ClockOffsetKnown bool
+}
+
+// CheckResults is what the worker reports about itself after Welcome
+// whenever it changes from what it last told the connection: its readiness,
+// the first start-up check that failed, and its clock offset (its clock
+// minus execution-controller's database clock).
+type CheckResults struct {
+	Ready            bool
+	FailedCheck      string
+	ClockOffset      time.Duration
+	ClockOffsetKnown bool
 }
 
 // Heartbeat is sent by each side every heartbeat interval. From
@@ -75,6 +91,7 @@ type Outgoing struct {
 	Hello     *Hello
 	Heartbeat *Heartbeat
 	Renew     *Renew
+	Checks    *CheckResults
 }
 
 // Incoming is one message from execution-controller: exactly one field is

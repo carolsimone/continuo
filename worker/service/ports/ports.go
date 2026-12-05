@@ -6,6 +6,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -41,6 +42,23 @@ type IdentityStore interface {
 	// Load returns the stored identity, empty when none is stored yet.
 	Load(ctx context.Context) (identity.Identity, error)
 	Save(ctx context.Context, id identity.Identity) error
+}
+
+// Observer hears what the worker's connection does, for the worker's own
+// metrics.
+type Observer interface {
+	// Connection tells how one connection ended up: "welcomed",
+	// "refused" (execution-controller answered a refusal) or "failed" (it
+	// could not be opened, or ended before Welcome).
+	Connection(result string)
+	// ConnectionOpen tells that a welcomed connection opened (true) or
+	// closed (false).
+	ConnectionOpen(open bool)
+	// IntentTaken tells that the worker took an intent at a current epoch.
+	IntentTaken()
+	// ClockOffset tells the clock offset the worker measured: its clock
+	// minus execution-controller's database clock.
+	ClockOffset(d time.Duration)
 }
 
 // Registration is what the worker needs to register and to trust

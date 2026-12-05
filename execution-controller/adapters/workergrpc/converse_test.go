@@ -39,7 +39,13 @@ func (takeAll) Take(_ context.Context, t domain.Taking, _ time.Duration) (domain
 func (takeAll) Renew(context.Context, string, []domain.Lease, time.Duration) (time.Time, []domain.LostLease, error) {
 	return time.Now(), nil, nil
 }
-func (takeAll) Release(context.Context, string, domain.Lease) error { return nil }
+func (takeAll) Release(context.Context, string, domain.Lease, domain.DisconnectReason) error {
+	return nil
+}
+func (takeAll) Report(context.Context, string, domain.Lease, domain.CheckReport) error { return nil }
+func (takeAll) Statuses(context.Context) ([]domain.Status, time.Time, error) {
+	return nil, time.Now(), nil
+}
 func (takeAll) CountTakeover(context.Context, domain.Identity) (domain.Holder, error) {
 	return domain.Holder{}, nil
 }
@@ -62,15 +68,15 @@ func TestAStreamWhoseSendIsStuckCloses(t *testing.T) {
 	defer close(stream.release)
 	silence := time.NewTimer(s.pacing.Silence)
 
-	done := make(chan struct{})
+	done := make(chan domain.DisconnectReason, 1)
 	go func() {
-		_ = s.converse(stream.ctx, stream, logger, conn, &leaver{leave: make(chan struct{})},
+		done <- s.converse(stream.ctx, stream, logger, conn, &leaver{leave: make(chan struct{})},
 			make(chan *workerv1.FromWorker), make(chan error), silence)
-		close(done)
 	}()
 
 	select {
-	case <-done:
+	case reason := <-done:
+		require.Equal(t, domain.DisconnectStoppedReading, reason, "the worker stopped reading its heartbeats")
 	case <-time.After(5 * time.Second):
 		t.Fatal("a blocked Send kept the stream open")
 	}
