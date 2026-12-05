@@ -22,3 +22,14 @@ A combined request GitHub refuses is retried for each owner alone, the body is r
 A node page has History and Data contract tabs (`?tab=data-contract`): the current data contract's published YAML, its versions (`same as version N` on a revert) and the diff of two, through `GET /api/nodes/:project/:schema/:table/data-contract` and `.../data-contract/diff?from=&to=`.
 A node with no data contract (a dbt test or an `unknown-external` table) says `This node has no data contract.
 A dbt test and an unknown-external table have none.` The public release status carries `continuo_contracts`.
+
+## Visual checks
+Any ui change follows `.claude/design-guideline/ui.md`.
+`npm run dev:mock` serves the real page against a mock of the ui's API, so a visual check needs none of the rest of continuo: open http://localhost:5180.
+It starts three processes: `dev/mock-api.ts`, fake gRPC services of run-controller (`RunService`), agent-remediation (`RemediationFixes`) and catalog (`CatalogQuery`) on ports 20151, 20154 and 20152; the real ui server (`src/server/index.ts`, `AUTH_MODE=dev`) on port 18090, which dials them; and vite on port 5180 with `vite.mock.config.ts`.
+The fake services (`dev/mock-backend.ts`) answer from `dev/mock-scenarios.ts` in the messages the real services send, so the page gets the answers the real ui server builds, empty ones included.
+They serve the reads of the dashboard's Runs, Nodes and Topology tabs and of the schedule page; every other gRPC method answers UNIMPLEMENTED and logs `[mock-backend] <service>.<method> is not mocked`, so a write (a start, a cancel, a cron edit) shows an error, and release-controller is not reachable, so the Releases tab and the release pages show one too.
+Each schedule is one case: `daily` (dev's 46-node graph, 12 past runs, one failed and one cancelled), `hourly` (a live run, one task on its second attempt), `crm` (an unknown-external table feeding two nodes of one box), `orders` (two dormant nodes, one that never ran), `billing` (a graph of one box), `large` (500 nodes across eight projects) and `ad-hoc` (no cron and no run: the empty answers).
+The graphs are the test fixtures of `tests/client/fixtures/schedule-graphs.ts`, which `tests/client/graph-boxes.test.ts` holds to their cases, and `tests/dev/mock-backend.test.ts` reads the mock through the real ui server.
+A new case is a graph in `schedule-graphs.ts`, a test in `graph-boxes.test.ts` that holds it to its case, and a schedule in `SPECS` of `dev/mock-scenarios.ts`.
+vite watches files by polling, so it sees an edit in a sandboxed session, where macOS file events do not reach it; the ui server (`tsx watch`) and the fake services do not, so in such a session restart `npm run dev:mock` after an edit under `src/server/` or `dev/`.

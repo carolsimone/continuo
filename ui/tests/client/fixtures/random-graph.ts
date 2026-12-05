@@ -59,3 +59,35 @@ export function randomTopology(random: () => number): { nodes: GraphNode[]; edge
   ];
   return { nodes: shuffled(nodes, random), edges: shuffled(edges, random) };
 }
+
+const LARGE_PROJECTS = ['core', 'finance', 'marketing', 'sales', 'ops', 'risk', 'growth', 'support'];
+
+// A topology of nodeCount built nodes shaped like a real install's: eight
+// projects, a seed for each of the first 15% of the nodes, and every later
+// node reading one to three of the 60 nodes built just before it, mostly in
+// its first upstream's project. One node in 50 is dormant, and six
+// unknown-external tables each feed two nodes. Node ids are
+// `<project>.analytics.t<index>`, the index padded to three digits.
+export function largeTopology(random: () => number, nodeCount: number): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const seedCount = Math.ceil(nodeCount * 0.15);
+  const ids: string[] = [];
+  const nodes: GraphNode[] = [];
+  const edges: GraphEdge[] = [];
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random() * items.length)];
+  for (let i = 0; i < nodeCount; i++) {
+    const window = ids.slice(Math.max(0, i - 60));
+    const upstreams = i < seedCount ? [] : [...new Set(Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick(window)))];
+    const project = upstreams.length > 0 && random() < 0.7 ? upstreams[0].split('.')[0] : pick(LARGE_PROJECTS);
+    const id = `${project}.analytics.t${String(i).padStart(3, '0')}`;
+    ids.push(id);
+    nodes.push(graphNode(id, i < seedCount ? 'dbt-seed' : 'dbt-model', i >= seedCount && i % 50 === 25));
+    for (const upstream of upstreams) edges.push(edge(upstream, id));
+  }
+  const readers = ids.slice(seedCount);
+  for (let k = 0; k < 6; k++) {
+    const external = `.raw.source_${k}`;
+    nodes.push(graphNode(external, 'unknown-external'));
+    for (const reader of new Set([pick(readers), pick(readers)])) edges.push(edge(external, reader));
+  }
+  return { nodes, edges };
+}
