@@ -24,9 +24,10 @@ var (
 	// abbreviationEnd is an abbreviation whose last dot ends the text before
 	// it, which therefore ends no sentence.
 	abbreviationEnd = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:e\.g|i\.e|etc|vs)\.$`)
-	// listMarker is the marker that opens a list item or a quote, with the
-	// indentation before it.
-	listMarker = regexp.MustCompile(`^\s*(?:[-*+>]|[0-9]+[.)])\s+`)
+	// listMarker is what opens a line before its first sentence: the
+	// indentation, a heading's hashes and every list and quote marker after
+	// them, so "> 1. ", "- 1. " and "## 1. " open none.
+	listMarker = regexp.MustCompile(`^\s*(?:#{1,6}\s+)?(?:(?:[-*+>]|[0-9]+[.)])\s+)*`)
 	// codeFence is a line that may open or close a fenced code block: a run
 	// of three or more backticks or tildes, after any indentation, quote
 	// markers and list marker, so a fence inside a list item or a quote

@@ -142,7 +142,10 @@ func TestOneSentencePerLine_ListMarkerIsNoSentenceEnd(t *testing.T) {
 			"1. Write the file.\n" +
 			"  12. Run the check.\n" +
 			"- A bullet.\n" +
-			"> A quote.\n",
+			"> A quote.\n" +
+			"> 1. A numbered step in a quote.\n" +
+			"- 1. A nested step.\n" +
+			"## 1. Overview\n",
 	})
 	assertFindings(t, got)
 }
