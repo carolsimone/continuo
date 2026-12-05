@@ -125,8 +125,11 @@ replace the committed ones, so the e2e shards run about as long again.
 EOF
 
 push_url="${PUSH_URL:-https://x-access-token:${PR_TOKEN}@github.com/${REPO}.git}"
-git push -q --force "$push_url" "HEAD:refs/heads/${BRANCH}" 2>"${work}/push.err" \
-  || { sed "s/${PR_TOKEN}/***/g" "${work}/push.err" >&2; die "could not push ${BRANCH}"; }
+if ! git push -q --force "$push_url" "HEAD:refs/heads/${BRANCH}" 2>"${work}/push.err"; then
+  push_err="$(cat "${work}/push.err")"
+  printf '%s\n' "${push_err//"$PR_TOKEN"/***}" >&2
+  die "could not push ${BRANCH}"
+fi
 
 {
   cat "${work}/summary.md"

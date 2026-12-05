@@ -123,6 +123,14 @@ assert "the pull request is opened with the App's token" "grep -q '^GH_TOKEN=app
 assert "reads use the workflow's token" "grep -q '^GH_TOKEN=read-token gh run list' '$tmp/log'"
 assert "the token never reaches the output" "! grep -q app-token '$tmp/out' '$tmp/err'"
 
+# A push that fails shows git's error with the token masked.
+new_repo
+remote_ok="$remote"; remote="$tmp/no-such-app-token-repo.git"
+run "$tmp/drifted.json"
+assert "a failed push fails" "[ $rc -eq 1 ] && grep -q 'could not push' '$tmp/err'"
+assert "a failed push masks the token in git's error" "grep -q 'no-such-\*\*\*-repo' '$tmp/err' && ! grep -q app-token '$tmp/err'"
+remote="$remote_ok"
+
 # A stale branch with no open pull request is replaced.
 git -C "$checkout" commit -q --allow-empty -m stale
 git -C "$checkout" push -q -f "$remote" "HEAD:refs/heads/$B"

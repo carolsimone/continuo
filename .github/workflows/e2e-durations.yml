@@ -7,8 +7,8 @@ name: e2e-durations
 # run more than the script's MARGIN (20%) apart, slowest against fastest, and
 # the recorded times plan a shorter slowest shard, it opens a pull request
 # that updates the file, from the branch ci/e2e-durations. It opens none while
-# one from that branch is open. The step summary shows both plans on every
-# run.
+# one from that branch is open. The step summary of every run that gets as far
+# as planning shows both plans.
 #
 # The workflow's own token only reads: this repository does not let GitHub
 # Actions open pull requests, and a pull request opened with that token

@@ -46,7 +46,9 @@ Four subcommands:
              and their "spread" (slowest over fastest, minus one). refresh is
              true when the committed plan's spread is above --margin and the
              refreshed plan's slowest shard is shorter than the committed
-             plan's. --body writes a Markdown summary of the two plans.
+             plan's. A spread is null when the fastest shard takes no time
+             and the slowest some. --body writes a Markdown summary of the
+             two plans.
 
 durations, plan and refresh print only their JSON result on stdout, and time
 only the command's own output; diagnostics go to stderr.
@@ -223,10 +225,24 @@ def check_cover(tests, shards):
             raise AssertionError(f"{test} matches {hits} shard patterns, not 1")
 
 
+def read_test_list(path):
+    """Returns the test names in the file at path, or raises ValueError."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return parse_test_list(f)
+    except OSError as err:
+        raise ValueError(f"cannot read {path}: {err.strerror}") from None
+
+
 def read_durations(path):
     """Returns the {test: seconds} object of the JSON file at path, or raises ValueError."""
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except OSError as err:
+        raise ValueError(f"cannot read {path}: {err.strerror}") from None
+    except json.JSONDecodeError as err:
+        raise ValueError(f"{path} is not JSON: {err}") from None
     if not isinstance(data, dict):
         raise ValueError(f"{path} holds no JSON object of test times")
     try:
@@ -284,6 +300,18 @@ def summary(shards, seconds):
         "fastest": min(seconds),
         "spread": spread_of(seconds),
     }
+
+
+def jsonable(verdict):
+    """Returns the verdict with an infinite spread written as null, since
+    standard JSON has no infinity."""
+    out = dict(verdict)
+    for key in ("current", "refreshed"):
+        plan_summary = dict(out[key])
+        if math.isinf(plan_summary["spread"]):
+            plan_summary["spread"] = None
+        out[key] = plan_summary
+    return out
 
 
 def refresh(tests, committed, fresh, shards, margin, reserve_name=None):
@@ -362,10 +390,12 @@ def main(argv):
     t.add_argument("--name", required=True, help="the name to record the seconds under")
     t.add_argument("--out", required=True, help="the JSON file to write")
     t.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
-    p = sub.add_parser("plan", help="print a GitHub Actions matrix of shards")
-    p.add_argument("--tests", required=True, help="file with the output of go test -list '.*'")
-    p.add_argument("--durations", required=True, help="JSON file of {test: seconds}")
-    p.add_argument("--shards", required=True, type=int, help="how many shards to make")
+    # The inputs plan and refresh share.
+    planning = argparse.ArgumentParser(add_help=False)
+    planning.add_argument("--tests", required=True, help="file with the output of go test -list '.*'")
+    planning.add_argument("--durations", required=True, help="the committed JSON file of {test: seconds}")
+    planning.add_argument("--shards", required=True, type=int, help="how many shards to make")
+    p = sub.add_parser("plan", parents=[planning], help="print a GitHub Actions matrix of shards")
     reserve = p.add_mutually_exclusive_group()
     reserve.add_argument(
         "--reserve-first",
@@ -378,11 +408,8 @@ def main(argv):
         metavar="NAME",
         help="the name the durations file records the first shard's other work under",
     )
-    r = sub.add_parser("refresh", help="decide whether a run's times should replace the committed ones")
-    r.add_argument("--tests", required=True, help="file with the output of go test -list '.*'")
-    r.add_argument("--durations", required=True, help="the committed JSON file of {test: seconds}")
+    r = sub.add_parser("refresh", parents=[planning], help="decide whether a run's times should replace the committed ones")
     r.add_argument("--fresh", required=True, help="the JSON file of {test: seconds} a later run recorded")
-    r.add_argument("--shards", required=True, type=int, help="how many shards the plan makes")
     r.add_argument("--reserve-first-from", metavar="NAME", help="the name the first shard's other work is recorded under")
     r.add_argument("--margin", type=float, default=0.2, help="the spread above which the times are refreshed")
     r.add_argument("--out", required=True, help="the refreshed JSON file to write")
@@ -390,13 +417,12 @@ def main(argv):
     args = parser.parse_args(argv)
 
     if args.subcommand == "refresh":
-        with open(args.tests, encoding="utf-8") as f:
-            tests = parse_test_list(f)
         try:
+            tests = read_test_list(args.tests)
             committed = read_durations(args.durations)
             fresh = read_durations(args.fresh)
             verdict, merged = refresh(tests, committed, fresh, args.shards, args.margin, args.reserve_first_from)
-        except (ValueError, json.JSONDecodeError) as err:
+        except ValueError as err:
             log.error("%s", err)
             return 2
         with open(args.out, "w", encoding="utf-8") as f:
@@ -411,7 +437,7 @@ def main(argv):
             percent(verdict["refreshed"]["spread"]),
             verdict["refresh"],
         )
-        print(json.dumps(verdict))
+        print(json.dumps(jsonable(verdict), allow_nan=False))
         return 0
 
     if args.subcommand == "durations":
@@ -429,14 +455,16 @@ def main(argv):
             return 2
         return time_command(args.name, args.out, cmd)
 
-    with open(args.tests, encoding="utf-8") as f:
-        tests = parse_test_list(f)
-    with open(args.durations, encoding="utf-8") as f:
-        durations = {k: float(v) for k, v in json.load(f).items()}
+    try:
+        tests = read_test_list(args.tests)
+        durations = read_durations(args.durations)
+    except ValueError as err:
+        log.error("%s", err)
+        return 2
     reserve_first = args.reserve_first
     if args.reserve_first_from:
         if args.reserve_first_from in durations:
-            reserve_first = durations.pop(args.reserve_first_from)
+            durations, reserve_first = split_reserve(durations, args.reserve_first_from)
         else:
             log.warning("the durations file records no %s; the first shard reserves no time", args.reserve_first_from)
     try:
