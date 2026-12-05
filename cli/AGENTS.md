@@ -36,6 +36,9 @@ The server refuses it on anything but a seed's full refresh (exit 2, `usage`).
 
 LLM-friendliness is a requirement, not a nicety.
 The CLI is consumed primarily by an LLM, so it must be self-describing:
-- Every command MUST populate `Short`, a full `Long` (purpose phrased as user intent → arguments → stdout JSON shape → the `CLIError` codes / exit codes it can return), at least one `Example`, and a clear `Usage` on every flag. Machine-readable extras go in cobra `Annotations`: `output_schema` (success-payload field names + types) and `exit_codes`.
-- `continuo describe` emits a machine-readable catalog of every command, **derived** from the cobra tree (never a hand-maintained manifest). Adding a command means it appears in `describe` automatically; a test enforces that every command carries a non-empty `Long` and an `Example`, and that each `output_schema` matches the JSON the command actually emits.
-- The chat sets only the flags a command lists in its `chat_flags` cobra annotation (comma-separated names of its own string or string-array flags, which a test enforces); `describe` marks them `"chat": true`, and marks a flag that may be repeated `"repeated": true`. Every other value the chat passes is a positional argument, so an optional value the chat must reach is a bracketed positional or a chat flag.
+- Every command MUST populate `Short`, a full `Long` (purpose phrased as user intent → arguments → stdout JSON shape → the `CLIError` codes / exit codes it can return), at least one `Example`, and a clear `Usage` on every flag.
+  Machine-readable extras go in cobra `Annotations`: `output_schema` (success-payload field names + types) and `exit_codes`.
+- `continuo describe` emits a machine-readable catalog of every command, **derived** from the cobra tree (never a hand-maintained manifest).
+  Adding a command means it appears in `describe` automatically; a test enforces that every command carries a non-empty `Long` and an `Example`, and that each `output_schema` matches the JSON the command actually emits.
+- The chat sets only the flags a command lists in its `chat_flags` cobra annotation (comma-separated names of its own string or string-array flags, which a test enforces); `describe` marks them `"chat": true`, and marks a flag that may be repeated `"repeated": true`.
+  Every other value the chat passes is a positional argument, so an optional value the chat must reach is a bracketed positional or a chat flag.

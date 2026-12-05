@@ -1,0 +1,109 @@
+package deploycheck
+
+import (
+	"testing"
+)
+
+// declares is the first line of a file that declares the rule.
+const declares = "One sentence per line, so git merges edits to different sentences.\n"
+
+// sentenceFindingsIn runs the guard over a repository holding files and
+// returns each finding as the line the test reports.
+func sentenceFindingsIn(t *testing.T, files map[string]string) []string {
+	t.Helper()
+	found, err := checkOneSentencePerLine(trackedRepo(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, f := range found {
+		lines = append(lines, f.String())
+	}
+	return lines
+}
+
+func TestOneSentencePerLine_TwoSentencesOnALineFailNamingFileLineAndRule(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"svc/AGENTS.md": declares + "# svc\nThe service reads a stream. It writes a table.\nIt keeps one line.\n",
+	})
+	assertFindings(t, got,
+		`svc/AGENTS.md:3: a second sentence starts at "It writes a table."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
+func TestOneSentencePerLine_EverySentenceEndOfALineIsNamed(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares + "Is it read? Yes! `go test` runs it.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:2: a second sentence starts at "Yes! `+"`go test`"+` runs it."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:2: a second sentence starts at "`+"`go test`"+` runs it."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
+func TestOneSentencePerLine_FileThatDoesNotDeclareTheRuleIsNotChecked(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"README.md":       "The service reads a stream. It writes a table.\n",
+		"docs/STYLE.md":   "Write one sentence per line. Keep it short.\n",
+		"svc/AGENTS.md":   "Prose that says One sentence per line mid-line. It is no declaration.\n",
+		"svc/notes.txt":   "First. Second.\n",
+		"other/AGENTS.md": declares + "One sentence.\n",
+	})
+	assertFindings(t, got)
+}
+
+func TestOneSentencePerLine_AbbreviationsDoNotEndASentence(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"Some stores, e.g. Postgres, keep rows.\n" +
+			"A key names a table, i.e. A table of the run.\n" +
+			"Runs, tasks, etc. Are stored.\n" +
+			"Push vs. Pull is a choice, e.g. `go vet` first.\n",
+	})
+	assertFindings(t, got)
+}
+
+func TestOneSentencePerLine_CodeInBackticksDoesNotEndASentence(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"Run `make guards. Then CI` before you push.\n" +
+			"A span of two backticks ``a `b. C` d`` stays code.\n" +
+			"```sh\n" +
+			"make guards. Then push.\n" +
+			"```\n" +
+			"~~~\n" +
+			"First. Second.\n" +
+			"~~~\n",
+	})
+	assertFindings(t, got)
+}
+
+func TestOneSentencePerLine_ListMarkerIsNoSentenceEnd(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"1. Write the file.\n" +
+			"  12. Run the check.\n" +
+			"- A bullet.\n" +
+			"> A quote.\n",
+	})
+	assertFindings(t, got)
+}
+
+func TestOneSentencePerLine_ClosingMarksAfterTheEndStillEndIt(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares + "**Read it first.** Then change it.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:2: a second sentence starts at "Then change it."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
+// Every tracked file that declares "One sentence per line" keeps it: no line
+// holds a second sentence. A failure names the file, the line and where the
+// second sentence starts.
+func TestOneSentencePerLine(t *testing.T) {
+	findings, err := checkOneSentencePerLine(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range findings {
+		t.Error(f)
+	}
+}

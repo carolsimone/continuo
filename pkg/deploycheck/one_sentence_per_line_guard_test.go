@@ -1,0 +1,167 @@
+package deploycheck
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// oneSentenceRule starts the line by which a file declares that each of its
+// lines holds one sentence. Only a line that starts with it declares the rule;
+// the phrase in the middle of a line does not.
+const oneSentenceRule = "One sentence per line"
+
+// snippetRunes is how much of the second sentence a finding quotes.
+const snippetRunes = 60
+
+var (
+	// sentenceEnd is a `.`, `?` or `!`, with any closing marks after it
+	// (`)`, `"`, `'`, `*`, `_`), followed by a space and a capital letter or a
+	// backtick: the start of the next sentence. The submatch is that start.
+	sentenceEnd = regexp.MustCompile("[.?!][)\"'*_]* ([A-Z`])")
+	// abbreviationEnd is an abbreviation whose last dot ends the text before
+	// it, which therefore ends no sentence.
+	abbreviationEnd = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:e\.g|i\.e|etc|vs)\.$`)
+	// listMarker is the marker that opens a list item or a quote, with the
+	// indentation before it.
+	listMarker = regexp.MustCompile(`^\s*(?:[-*+>]|[0-9]+[.)])\s+`)
+	// codeFence opens or closes a fenced code block.
+	codeFence = regexp.MustCompile("^\\s*(?:```|~~~)")
+)
+
+// sentenceFinding is one line of a file that declares the rule and holds a
+// second sentence. Next is the line from where that sentence starts.
+type sentenceFinding struct {
+	File string
+	Line int
+	Next string
+}
+
+func (f sentenceFinding) String() string {
+	next := f.Next
+	if r := []rune(next); len(r) > snippetRunes {
+		next = string(r[:snippetRunes]) + "…"
+	}
+	return fmt.Sprintf("%s:%d: a second sentence starts at %q; this file declares %q, so give it a line of its own",
+		f.File, f.Line, next, oneSentenceRule)
+}
+
+// checkOneSentencePerLine returns every place a line of a tracked file under
+// root starts a second sentence, for each file that declares
+// oneSentenceRule, in file and line order.
+func checkOneSentencePerLine(root string) ([]sentenceFinding, error) {
+	files, err := trackedFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	var findings []sentenceFinding
+	for _, f := range files {
+		content, ok, err := readTrackedFile(root, f)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		lines := strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")
+		if declaresOneSentencePerLine(lines) {
+			findings = append(findings, scanForSecondSentences(f, lines)...)
+		}
+	}
+	return findings, nil
+}
+
+func declaresOneSentencePerLine(lines []string) bool {
+	for _, l := range lines {
+		if strings.HasPrefix(l, oneSentenceRule) {
+			return true
+		}
+	}
+	return false
+}
+
+// scanForSecondSentences returns a finding for each sentence that starts
+// after another on the same line, outside fenced code blocks.
+func scanForSecondSentences(file string, lines []string) []sentenceFinding {
+	var findings []sentenceFinding
+	fenced := false
+	for i, line := range lines {
+		if codeFence.MatchString(line) {
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			continue
+		}
+		for _, start := range secondSentenceStarts(line) {
+			findings = append(findings, sentenceFinding{File: file, Line: i + 1, Next: line[start:]})
+		}
+	}
+	return findings
+}
+
+// secondSentenceStarts returns the byte offset in line of each sentence that
+// starts after another. A list or quote marker opens no sentence, the text of
+// inline code ends none, and neither does an abbreviation.
+func secondSentenceStarts(line string) []int {
+	prose := maskInlineCode(line)
+	from := 0
+	if m := listMarker.FindStringIndex(prose); m != nil {
+		from = m[1]
+	}
+	var starts []int
+	for _, m := range sentenceEnd.FindAllStringSubmatchIndex(prose[from:], -1) {
+		end, start := from+m[0], from+m[2]
+		if abbreviationEnd.MatchString(prose[from : end+1]) {
+			continue
+		}
+		starts = append(starts, start)
+	}
+	return starts
+}
+
+// maskInlineCode returns line with the text of each inline code span replaced
+// by `x`, byte for byte, so offsets stay those of line. A span opens with a
+// run of backticks and closes at the next run of the same length; a run that
+// never closes is left as it is.
+func maskInlineCode(line string) string {
+	b := []byte(line)
+	for i := 0; i < len(b); {
+		if b[i] != '`' {
+			i++
+			continue
+		}
+		open := backtickRun(b, i)
+		closeAt := -1
+		for j := i + open; j < len(b); {
+			if b[j] != '`' {
+				j++
+				continue
+			}
+			n := backtickRun(b, j)
+			if n == open {
+				closeAt = j
+				break
+			}
+			j += n
+		}
+		if closeAt < 0 {
+			i += open
+			continue
+		}
+		for k := i + open; k < closeAt; k++ {
+			b[k] = 'x'
+		}
+		i = closeAt + open
+	}
+	return string(b)
+}
+
+// backtickRun is the length of the run of backticks that starts at b[i].
+func backtickRun(b []byte, i int) int {
+	n := 0
+	for i+n < len(b) && b[i+n] == '`' {
+		n++
+	}
+	return n
+}
