@@ -1,12 +1,8 @@
-.PHONY: build dev install test lint fmt clean sync-proto
+.PHONY: build install test lint fmt clean sync-proto
 
 # Build Docker image
 build:
 	docker build -t continuo-ui:dev .
-
-# Run in development mode (Vite + Express, requires npm install first)
-dev:
-	npm run dev
 
 # Install dependencies
 install:
