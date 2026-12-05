@@ -84,13 +84,27 @@ func TestDocsOnlyFilterMatchesTheDocsLabel(t *testing.T) {
 		t.Fatal("ci-sharded.yml has no changes job")
 	}
 	var with map[string]string
+	checkedOut := false
 	for _, step := range changes.Steps {
+		if strings.HasPrefix(step.Uses, "actions/checkout@") {
+			checkedOut = true
+		}
 		if strings.HasPrefix(step.Uses, "dorny/paths-filter@") {
 			with = step.With
+			if !checkedOut {
+				t.Error("the changes job runs dorny/paths-filter before actions/checkout: its git diff needs the commit this run tests")
+			}
 		}
 	}
 	if with == nil {
 		t.Fatal("ci-sharded.yml's changes job has no dorny/paths-filter step")
+	}
+	// With a token, paths-filter lists a pull request's files through the API:
+	// the live pull request rather than the commit this run tests, and at most
+	// 3,000 files. An empty token makes it diff the event's base commit against
+	// the checked-out merge commit.
+	if token, ok := with["token"]; !ok || token != "" {
+		t.Errorf("the changes filter's token is %q (set: %v), want it set to '': only a git diff of this run's commit sees every changed file", token, ok)
 	}
 	if got := with["predicate-quantifier"]; got != "every" {
 		t.Errorf("the changes filter's predicate-quantifier is %q, want every: a file is code only when it matches ** and none of the docs patterns", got)

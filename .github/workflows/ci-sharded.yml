@@ -77,18 +77,24 @@ jobs:
     # because paths-filter's glob library does not let `**/` inside braces
     # match no folder, so `{**/README.md}` would miss the root README.md.
     # TestDocsOnlyFilterMatchesTheDocsLabel in pkg/deploycheck pins the
-    # patterns to the label. A push to main and a run started by hand run
-    # every job.
+    # patterns to the label. The filter diffs the pull request's base commit
+    # against the merge commit this run checked out (token: ''), so the
+    # verdict is about the commit this run tests, and sees every changed file;
+    # through the API it would read the live pull request, and at most 3,000
+    # files. A push to main and a run started by hand run every job.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     outputs:
       docs-only: ${{ github.event_name == 'pull_request' && steps.filter.outputs.code == 'false' }}
     steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
       - name: Detect code changes
         id: filter
         if: github.event_name == 'pull_request'
         uses: dorny/paths-filter@v4
         with:
+          token: ''
           predicate-quantifier: every
           filters: |
             code:
