@@ -34,10 +34,10 @@ func TestIntegration_ConcurrentFirstSubmissionsOfOneIDHaveOneWinner(t *testing.T
 			go func(i int, tag string) {
 				defer wg.Done()
 				<-start
-				errs[i] = handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-					Project: "service-1", ReleaseID: "race-1", ImageTag: tag, ImageDigest: testImageDigest,
-					Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
-				})
+				in := validRelease()
+				in.ReleaseID = "race-1"
+				in.ImageTag = tag
+				errs[i] = handlers.ReceiveCandidate(context.Background(), deps, in)
 			}(i, tag)
 		}
 		close(start)

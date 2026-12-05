@@ -29,9 +29,11 @@ func kindChangeText(project string, stored release.ManifestKind) string {
 
 // receiveOntology submits a candidate of the given kind for project.
 func receiveOntology(deps *handlers.Deps, releaseID, project, kind string) error {
-	return handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: project, ReleaseID: releaseID, ImageTag: "img:1", ImageDigest: testImageDigest, Repo: "acme/ontology", CommitSHA: "cafebabe", Kind: kind,
-	})
+	in := validRelease()
+	in.Project = project
+	in.ReleaseID = releaseID
+	in.Kind = kind
+	return handlers.ReceiveCandidate(context.Background(), deps, in)
 }
 
 func ontologyDeps(now time.Time) (*handlers.Deps, *fakeStore) {
@@ -203,14 +205,14 @@ func TestReceiveFix_RefusesOntology(t *testing.T) {
 			deps, store := newDeps(time.Unix(100, 0).UTC())
 			deps.OntologyEnabled = enabled
 
-			err := handlers.ReceiveFix(context.Background(), deps, handlers.ReceiveFixInput{
-				CheckID: "v1", Project: "company-ontology", ImageTag: "img:1", Kind: "ontology",
-				VerifiesReleaseID: "rel-0", Round: 1, Try: 1,
-			})
+			in := validFixCheck()
+			in.Project = "company-ontology"
+			in.Kind = "ontology"
+			err := handlers.ReceiveFix(context.Background(), deps, in)
 
 			require.ErrorIs(t, err, handlers.ErrInvalidInput, "the refusal is answered as a client error")
 			assert.EqualError(t, err, fixText)
-			_, getErr := store.GetRelease("v1")
+			_, getErr := store.GetRelease(in.CheckID)
 			assert.Error(t, getErr, "a refused fix's release check is not stored")
 		})
 	}

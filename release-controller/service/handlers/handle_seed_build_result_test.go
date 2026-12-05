@@ -19,10 +19,6 @@ import (
 // --- helpers for seed-build result tests ---
 
 // newTestDeps returns a Deps and fakeStore wired for seed-build result tests.
-// testImageDigest is the image digest the tests' releases name: a release of a
-// project that runs its image must name one.
-const testImageDigest = "sha256:0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
-
 func newTestDeps(t *testing.T) (*handlers.Deps, *fakeStore) {
 	t.Helper()
 	deps, store := newDeps(time.Unix(200, 0).UTC())
@@ -66,13 +62,12 @@ func topoSeedOnly() release.Topology {
 func putSeedBuildingRelease(t *testing.T, store *fakeStore, deps *handlers.Deps, releaseID string, topo release.Topology) {
 	t.Helper()
 
-	require.NoError(t, handlers.ReceiveCandidate(ctx(t), deps, handlers.ReceiveCandidateInput{
-		Project:   "svc-fin",
-		ReleaseID: releaseID,
-		ImageTag:  "sha-fin", ImageDigest: testImageDigest,
-		Repo:      "acme/demo",
-		CommitSHA: "cafebabe",
-	}))
+	in := validRelease()
+	in.Project = "svc-fin"
+	in.ReleaseID = releaseID
+	in.ImageTag = "sha-fin"
+	in.CommitSHA = "cafebabe"
+	require.NoError(t, handlers.ReceiveCandidate(ctx(t), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(ctx(t), deps))
 
 	// Simulate the compile leg completing successfully (Compiling → Parsing).

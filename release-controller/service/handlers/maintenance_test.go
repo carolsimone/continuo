@@ -19,9 +19,7 @@ import (
 func TestReceiveCandidate_RefusedDuringMaintenance(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())
 	deps.Maintenance = true
-	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "tag-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	})
+	err := handlers.ReceiveCandidate(context.Background(), deps, validRelease())
 	require.True(t, errors.Is(err, maintenance.ErrActive), "%v", err)
 	_, getErr := store.GetRelease("rA")
 	assert.Error(t, getErr, "a refused release is not stored") // the fake store answers "not found" with an error

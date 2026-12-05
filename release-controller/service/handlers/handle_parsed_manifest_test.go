@@ -36,13 +36,11 @@ func seedToParsing(t *testing.T, releaseID string, imageTags map[string]string) 
 	}
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project:   project,
-		ReleaseID: releaseID,
-		ImageTag:  tag, ImageDigest: testImageDigest,
-		Repo:      "acme/demo",
-		CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.Project = project
+	in.ReleaseID = releaseID
+	in.ImageTag = tag
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	// Simulate the compile leg completing (Compiling → Parsing).
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
@@ -75,14 +73,11 @@ func seedToParsingBootstrap(t *testing.T, releaseID string, imageTags map[string
 		store.SeedProductionPointer(release.NewProductionPointer(s, releaseID+"-prev", "s3://continuo/"+s+"/prev/manifest.json", release.Image{Tag: tg}, release.ManifestKindDbt, time.Unix(0, 0)))
 	}
 
-	in := handlers.ReceiveCandidateInput{
-		Project:   changedSvc,
-		ReleaseID: releaseID,
-		ImageTag:  changedTag, ImageDigest: testImageDigest,
-		Bootstrap: true,
-		Repo:      "acme/demo",
-		CommitSHA: "deadbeef",
-	}
+	in := validRelease()
+	in.Project = changedSvc
+	in.ReleaseID = releaseID
+	in.ImageTag = changedTag
+	in.Bootstrap = true
 	for _, opt := range opts {
 		opt(&in)
 	}
@@ -1165,9 +1160,7 @@ func TestHandleParseOK_CrossProjectUpstreamInCandidatePromotes(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", release.Image{Tag: "sha-b"}, release.ManifestKindDbt, time.Unix(0, 0)))
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	// Simulate the compile leg completing (Compiling → Parsing).
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
@@ -1348,9 +1341,9 @@ func TestHandleParsedManifest_ImageTagsComeFromTheArtifact(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 	store.SeedProductionPointer(release.NewProductionPointer("svc-b", "prev", "s3://continuo/svc-b/prev/manifest.json", release.Image{Tag: "tag-beta"}, release.ManifestKindDbt, time.Unix(0, 0)))
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "tag-alpha", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ImageTag = "tag-alpha"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{ReleaseID: "rA", Status: "ok"}))
 	seedProd(t, deps, store, "prev", release.Topology{

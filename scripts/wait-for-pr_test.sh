@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# Test for wait-for-pr.sh. A stub gh answers each kind of call from the next
+# line of its own file under $STUB ("checks", "reviews", "inline",
+# "conversation"), repeating the last line once the file runs out, and applies
+# the real --jq filter with jq, so no network is touched. A line "fail" makes
+# the call fail, and every call prints gh's hint text on stderr. Like gh, `pr
+# checks` exits 1 when a check failed and 8 while one is pending, and a line
+# "none" answers as gh does for a pull request with no checks.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/wait-for-pr.sh"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-pr_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
+assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
+
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "gh $*" >> "$STUB_LOG"
+# hint: the shape of gh's hint, a "hint:" line and indented lines, on stderr.
+hint(){
+  printf '%s\n' "hint: HINT if you need to wait for this pull request, use this instead of polling:" \
+    "    HINT gh event listen --resource x" "  - HINT line 3" "  - HINT line 4" \
+    "  - HINT line 5" "  - HINT line 6" "  - HINT line 7" "  - HINT line 8" >&2
+}
+# next FILE: prints FILE's next unread line, repeating the last one once it runs out.
+next(){
+  local count="$1.count" n
+  n="$(cat "$count" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$count"
+  sed -n "${n}p" "$1" | grep . || tail -n 1 "$1"
+}
+filter=""
+for ((i = 1; i <= $#; i++)); do
+  if [ "${!i}" = "--jq" ]; then j=$((i + 1)); filter="${!j}"; fi
+done
+case "$*" in
+  "pr checks 7 "*) kind=checks ;;
+  "api --paginate repos/{owner}/{repo}/pulls/7/reviews "*) kind=reviews ;;
+  "api --paginate repos/{owner}/{repo}/pulls/7/comments "*) kind=inline ;;
+  "api --paginate repos/{owner}/{repo}/issues/7/comments "*) kind=conversation ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+line="$(next "$STUB/$kind")"
+hint
+[ "$line" != fail ] || { echo "GraphQL: Something went wrong"; hint; exit 1; } >&2
+[ "$line" != none ] || { echo "no checks reported on the 'feature' branch" >&2; exit 1; }
+printf '%s' "$line" | jq -r "$filter"
+if [ "$kind" = checks ]; then
+  if printf '%s' "$line" | jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' >/dev/null; then exit 1; fi
+  if printf '%s' "$line" | jq -e 'any(.[]; .bucket == "pending")' >/dev/null; then exit 8; fi
+fi
+STUB
+chmod +x "$tmp/bin/gh"
+
+PENDING='[{"name":"go-tests","bucket":"pass"},{"name":"e2e (1/6)","bucket":"pending"}]'
+GREEN='[{"name":"go-tests","bucket":"pass"},{"name":"e2e (1/6)","bucket":"pass"},{"name":"deploy","bucket":"skipping"}]'
+FAILED='[{"name":"go-tests","bucket":"fail"},{"name":"e2e (1/6)","bucket":"pass"}]'
+CANCELLED='[{"name":"go-tests","bucket":"pass"},{"name":"e2e (2/6)","bucket":"cancel"}]'
+NONE=none
+
+# scenario: resets the stub; then checks/reviews/inline/conversation LINE... set
+# the answers of each kind of call. A kind left unset answers an empty list.
+scenario(){
+  rm -rf "$tmp/stub"; mkdir -p "$tmp/stub"
+  for kind in checks reviews inline conversation; do echo '[]' > "$tmp/stub/$kind"; done
+  rm -f "$tmp/handled"
+}
+checks(){ printf '%s\n' "$@" > "$tmp/stub/checks"; }
+reviews(){ printf '%s\n' "$@" > "$tmp/stub/reviews"; }
+inline(){ printf '%s\n' "$@" > "$tmp/stub/inline"; }
+conversation(){ printf '%s\n' "$@" > "$tmp/stub/conversation"; }
+review(){ printf '{"id":%s,"body":"%s","html_url":"https://x/r%s"}' "$1" "$2" "$1"; }
+comment(){ printf '{"id":%s,"body":"a finding","html_url":"https://x/c%s"}' "$1" "$1"; }
+
+# wait_for: runs the script on pull request 7; exit code in $rc. A script that
+# never ends is killed, which fails the scenario's assertions.
+wait_for(){
+  : > "$tmp/log"
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" \
+    POLL_SECONDS=0 RETRY_SECONDS=0 MAX_ERRORS="${MAX_ERRORS:-3}" bash "$S" 7 "$tmp/handled" >"$tmp/out" 2>&1 &
+  local pid=$!
+  ( sleep 20; kill "$pid" ) >/dev/null 2>&1 &
+  local watchdog=$!
+  wait "$pid"
+  rc=$?
+  kill "$watchdog" 2>/dev/null
+  wait "$watchdog" 2>/dev/null
+}
+# shellcheck disable=SC2329 # called inside assert's eval
+polls(){ grep -c '^gh pr checks' "$tmp/log"; }
+
+scenario
+checks "$PENDING" "$PENDING" "$GREEN"
+wait_for
+assert "every check passed or skipped ends the wait green" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -q '^checks green' \"$tmp/out\""
+
+scenario
+checks "$NONE" "$GREEN"
+wait_for
+assert "a pull request with no checks yet is still waiting" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && grep -qx 'waiting: no checks yet' \"$tmp/out\""
+
+scenario
+checks '[]' "$PENDING" "$GREEN"
+wait_for
+assert "an empty list of checks is still waiting" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -qx 'waiting: 1 checks pending' \"$tmp/out\""
+
+scenario
+checks "$PENDING" "$FAILED"
+wait_for
+assert "a failed check ends the wait red, naming the check" "[ $rc -eq 1 ] && grep -q '^checks red: go-tests (fail)' \"$tmp/out\""
+
+scenario
+checks "$CANCELLED"
+wait_for
+assert "a cancelled check ends the wait red, naming the check" "[ $rc -eq 1 ] && grep -q '^checks red: e2e (2/6) (cancel)' \"$tmp/out\" && ! grep -q 'go-tests' \"$tmp/out\""
+
+scenario
+checks "$PENDING"
+reviews '[]' '[]' "[$(review 11 'Two findings')]"
+wait_for
+assert "a new review with a body ends the wait, naming its kind and id" "[ $rc -eq 3 ] && grep -q '^new comment: review 11 https://x/r11' \"$tmp/out\""
+
+scenario
+checks "$PENDING"
+inline '[]' "[$(comment 21)]"
+wait_for
+assert "a new inline comment ends the wait, naming its kind and id" "[ $rc -eq 3 ] && grep -q '^new comment: inline 21 ' \"$tmp/out\""
+
+scenario
+checks "$PENDING"
+conversation '[]' "[$(comment 31)]"
+wait_for
+assert "a new conversation comment ends the wait, naming its kind and id" "[ $rc -eq 3 ] && grep -q '^new comment: conversation 31 ' \"$tmp/out\""
+
+scenario
+checks "$PENDING" "$GREEN"
+reviews '[]' "[$(review 12 '')]"
+wait_for
+assert "an approval with no body is no comment to handle" "[ $rc -eq 0 ] && ! grep -q 'new comment' \"$tmp/out\""
+
+scenario
+printf '%s\n' 'inline 22' 'review 13' > "$tmp/handled"
+checks "$PENDING" "$PENDING" "$GREEN"
+inline '[]' "[$(comment 22)]"
+reviews '[]' '[]' "[$(review 13 'Handled')]"
+wait_for
+assert "an id in the handled file is not reported" "[ $rc -eq 0 ] && ! grep -q 'new comment' \"$tmp/out\""
+
+scenario
+checks "$PENDING" "$GREEN"
+inline "[$(comment 23)]"
+conversation "[$(comment 32)]"
+wait_for
+assert "the first run records the comments already there as handled" "[ $rc -eq 0 ] && grep -qx 'inline 23' \"$tmp/handled\" && grep -qx 'conversation 32' \"$tmp/handled\" && ! grep -q 'new comment' \"$tmp/out\""
+
+scenario
+checks "$PENDING" "$GREEN"
+inline '[]' "[$(comment 24)]"
+wait_for
+assert "a comment that arrives as the checks end is reported" "[ $rc -eq 3 ] && grep -q '^new comment: inline 24 ' \"$tmp/out\" && grep -q '^checks green' \"$tmp/out\""
+
+scenario
+checks "$PENDING" fail fail "$GREEN"
+reviews '[]' fail '[]'
+wait_for
+assert "a failed gh call is retried" "[ $rc -eq 0 ] && grep -q '^checks green' \"$tmp/out\""
+assert "gh's hint text never reaches the output" "! grep -q 'HINT' \"$tmp/out\""
+
+scenario
+checks "$PENDING" fail fail fail
+MAX_ERRORS=3 wait_for
+assert "failures in a row past the limit end the wait with their own exit code" "[ $rc -eq 4 ] && grep -q '^gh failed 3 times in a row' \"$tmp/out\" && grep -q 'GraphQL: Something went wrong' \"$tmp/out\" && ! grep -q 'HINT' \"$tmp/out\""
+
+scenario
+checks "$PENDING" fail fail "$PENDING" fail fail "$GREEN"
+MAX_ERRORS=3 wait_for
+assert "a call that works resets the count of failures in a row" "[ $rc -eq 0 ]"
+
+scenario
+checks "$GREEN"
+PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/no/such/folder/handled" >"$tmp/out" 2>&1; rc=$?
+assert "a handled file that cannot be written is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot read or write' \"$tmp/out\""
+
+scenario
+checks "$GREEN"
+mkdir -p "$tmp/a-folder"
+PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/a-folder" >"$tmp/out" 2>&1; rc=$?
+assert "a handled path that is a folder is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot read or write' \"$tmp/out\""
+
+if [ "$(id -u)" -ne 0 ]; then
+  scenario
+  checks "$GREEN"
+  : > "$tmp/unreadable"; chmod 000 "$tmp/unreadable"
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/unreadable" >"$tmp/out" 2>&1; rc=$?
+  chmod 600 "$tmp/unreadable"
+  assert "a handled file that cannot be read is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot read or write' \"$tmp/out\""
+fi
+
+: > "$tmp/log"
+bash "$S" >"$tmp/out" 2>&1; rc=$?
+assert "a call without its arguments is a usage error" "[ $rc -eq 2 ] && grep -q '^usage:' \"$tmp/out\""
+
+exit "$fail"

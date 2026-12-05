@@ -3,15 +3,12 @@
 package integration_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/streams"
-	httpinfra "github.com/carolsimone/continuo/release-controller/adapters/http"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/stretchr/testify/assert"
@@ -26,18 +23,11 @@ func TestIntegration_PythonRelease_SkipsCompileLeg(t *testing.T) {
 	srv, deps, db := setup(t)
 	defer db.Close()
 
-	body, _ := json.Marshal(httpinfra.ReceiveCandidateRequest{
-		Project:     "svc-py",
-		ReleaseID:   "it-py-1",
-		ImageTag:    "img",
-		ImageDigest: testImageDigest,
-		Repo:        "acme/py",
-		CommitSHA:   "cafebabe",
-		Kind:        "python",
-	})
-	req := httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader(body))
-	w := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(w, req)
+	in := validRelease()
+	in.Project = "svc-py"
+	in.ReleaseID = "it-py-1"
+	in.Kind = "python"
+	w := postRelease(srv, in)
 	require.Equal(t, http.StatusAccepted, w.Code)
 
 	r, err := deps.NewUoW().ReleaseCheckRepo().Get(context.Background(), "it-py-1")

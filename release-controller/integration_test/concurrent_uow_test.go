@@ -23,14 +23,9 @@ func TestIntegration_ConcurrentReceiveAndAdvance_NoTxCollision(t *testing.T) {
 		wg.Add(2)
 		go func(i int) {
 			defer wg.Done()
-			id := "r" + string(rune('A'+i))
-			errs <- handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-				Project:   "service-1",
-				ReleaseID: id,
-				ImageTag:  "sha-" + id, ImageDigest: testImageDigest,
-				Repo:      "acme/demo",
-				CommitSHA: "deadbeefcafe1234",
-			})
+			in := validRelease()
+			in.ReleaseID = "r" + string(rune('A'+i))
+			errs <- handlers.ReceiveCandidate(context.Background(), deps, in)
 		}(i)
 		go func() {
 			defer wg.Done()

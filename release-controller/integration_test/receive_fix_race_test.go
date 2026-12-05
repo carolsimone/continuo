@@ -58,10 +58,10 @@ func TestIntegration_ConcurrentFirstFixSubmissionsOfOneIDHaveOneWinner(t *testin
 				defer wg.Done()
 				<-start
 				ctx := context.WithValue(context.Background(), submitterKey{}, tag)
-				errs[i] = handlers.ReceiveFix(ctx, deps, handlers.ReceiveFixInput{
-					CheckID: "verify-race-1", Project: "service-1", ImageTag: tag, ImageDigest: testImageDigest, Kind: "dbt",
-					VerifiesReleaseID: "rel-0", Round: 1, Try: 1,
-				})
+				in := validFixCheck()
+				in.CheckID = "verify-race-1"
+				in.ImageTag = tag
+				errs[i] = handlers.ReceiveFix(ctx, deps, in)
 			}(i, tag)
 		}
 		close(start)

@@ -13,6 +13,17 @@ import (
 // retired-names.yaml and each of files (path → content), all tracked.
 func fixtureRepo(t *testing.T, list string, files map[string]string) string {
 	t.Helper()
+	all := map[string]string{retiredNamesFile: list}
+	for rel, content := range files {
+		all[rel] = content
+	}
+	return trackedRepo(t, all)
+}
+
+// trackedRepo builds a throwaway git repository holding each of files
+// (path → content), all tracked.
+func trackedRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
 	dir := t.TempDir()
 	write := func(rel, content string) {
 		full := filepath.Join(dir, filepath.FromSlash(rel))
@@ -23,7 +34,6 @@ func fixtureRepo(t *testing.T, list string, files map[string]string) string {
 			t.Fatal(err)
 		}
 	}
-	write(retiredNamesFile, list)
 	for rel, content := range files {
 		write(rel, content)
 	}

@@ -16,8 +16,10 @@ func TestMaintenance_ReleaseIntakeAndRetryAnswer503(t *testing.T) {
 	deps, _ := newRetryRemediationDeps(time.Date(2026, 10, 7, 0, 0, 0, 0, time.UTC))
 	deps.Maintenance = true
 	srv := newTestServer(deps)
+	releaseBody, err := json.Marshal(validRelease())
+	require.NoError(t, err)
 	for _, tc := range []struct{ method, path, body string }{
-		{http.MethodPost, "/releases", `{"project":"svc","release_id":"r1","image_tag":"t","repo":"o/r","commit_sha":"s"}`},
+		{http.MethodPost, "/releases", string(releaseBody)},
 		{http.MethodPost, "/releases/r1/retry-remediation", ``},
 	} {
 		t.Run(tc.path, func(t *testing.T) {

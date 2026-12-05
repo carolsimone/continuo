@@ -42,13 +42,9 @@ func seedToValidating(t *testing.T, releaseID string) (*handlers.Deps, *fakeStor
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project:   "svc-a",
-		ReleaseID: releaseID,
-		ImageTag:  "sha-a", ImageDigest: testImageDigest,
-		Repo:      "acme/demo",
-		CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ReleaseID = releaseID
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	// Simulate the compile leg completing (Compiling → Parsing).
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
@@ -486,14 +482,11 @@ func seedToValidatingPython(t *testing.T, releaseID string) (*handlers.Deps, *fa
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project:   "svc-py",
-		ReleaseID: releaseID,
-		ImageTag:  "sha-py", ImageDigest: testImageDigest,
-		Repo:      "acme/demo",
-		CommitSHA: "deadbeef",
-		Kind:      "python",
-	}))
+	in := validRelease()
+	in.Project = "svc-py"
+	in.ReleaseID = releaseID
+	in.Kind = "python"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 
 	topo := release.Topology{
@@ -614,13 +607,9 @@ func seedToValidatingWithURIs(t *testing.T, releaseID string) (*handlers.Deps, *
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project:   "svc-a",
-		ReleaseID: releaseID,
-		ImageTag:  "sha-a", ImageDigest: testImageDigest,
-		Repo:      "acme/demo",
-		CommitSHA: "deadbeef",
-	}))
+	in := validRelease()
+	in.ReleaseID = releaseID
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	// Simulate the compile leg completing (Compiling → Parsing).
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
@@ -815,13 +804,7 @@ func TestHandleValidationResult_Promote_StampsChangedAndProvenance(t *testing.T)
 		{UniqueID: "b", ProjectName: "svc-a", ContentHash: "old", UpstreamUniqueIDs: []string{"a"}},
 	}, time.Unix(50, 0).UTC())
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project:   "svc-a",
-		ReleaseID: "rA",
-		ImageTag:  "sha-a", ImageDigest: testImageDigest,
-		Repo:      "acme/demo",
-		CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
 		ReleaseID: "rA", Status: "ok",
@@ -867,9 +850,7 @@ func TestHandleValidationResult_Promote_TestNeverChangedButKeptInLiveRelease(t *
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
 		ReleaseID: "rA", Status: "ok",
@@ -1050,9 +1031,7 @@ func TestHandleValidationResult_Promote_EmitsCodeBundleURIAndBootstrap(t *testin
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	deps.Bucket = "continuo"
 
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
 		ReleaseID: "rA", Status: "ok",

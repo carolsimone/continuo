@@ -22,14 +22,10 @@ func TestIntegration_ParseRejection_AdvancesQueuedRelease(t *testing.T) {
 	defer db.Close()
 
 	// Post two candidates.
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "service-1", ReleaseID: "rA", ImageTag: "sha-rA", ImageDigest: testImageDigest,
-		Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
-	}))
-	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "service-1", ReleaseID: "rB", ImageTag: "sha-rB", ImageDigest: testImageDigest,
-		Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, validRelease()))
+	in := validRelease()
+	in.ReleaseID = "rB"
+	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, in))
 
 	// Advance: rA becomes Compiling; rB stays Received.
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))

@@ -444,6 +444,11 @@ test-topology:
 # titles are accepted and which labels each yields, and (against a stub gh)
 # the add and remove calls that keep a pull request's type labels equal to its
 # title.
+# wait-for-pr_test.sh runs wait-for-pr.sh, the wait on a pull request's checks
+# and new review comments, against a stub gh that prints gh's hint on every
+# call: green, red and pending checks, each kind of new comment, an approval
+# and a handled id that are not reported, a comment that lands as the checks
+# end, retried and exhausted gh failures, and no hint text in the output.
 # The scripts ci-sharded.yml runs, each against stub commands:
 # ci-disk-usage_test.sh (the disk report of each CI stage),
 # run-with-deadline_test.sh (the deadline that kills every process a step
@@ -454,7 +459,9 @@ test-topology:
 #
 # The tests cover the two Go modules no other test target reaches: pkg (the
 # cross-cutting static guards, among them pkg/deploycheck's TestNoRetiredNames,
-# which fails on a name retired-names.yaml lists in any tracked file) and
+# which fails on a name retired-names.yaml lists in any tracked file, and
+# TestOneSentencePerLine, which fails on a line that starts a second sentence
+# in a file that declares "One sentence per line") and
 # tests/e2e/stub-llm (the canned model the remediation e2e scenarios read as
 # an LLM's answers, whose tests run against the real contract fixtures on
 # disk). GOWORK=off because stub-llm sits under
@@ -510,6 +517,7 @@ guards:
 	bash scripts/release/mirror-quickstart-images_test.sh
 	bash scripts/pr-title-type_test.sh
 	bash scripts/sync-pr-type-labels_test.sh
+	bash scripts/wait-for-pr_test.sh
 	bash scripts/ci-disk-usage_test.sh
 	bash scripts/run-with-deadline_test.sh
 	bash scripts/ci-configure-docker_test.sh

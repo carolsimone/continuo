@@ -5,6 +5,8 @@ Read it before you change or review the component.
 A pull request that changes what a component does updates the component's file in the same pull request: every statement the change makes false, and every interface, setting, stored field, message or failure it adds or removes.
 A pull request that adds a component adds its file.
 A pull request whose component files no longer match the code is unfinished, whatever its tests say.
+A file that declares "One sentence per line" (a line that starts with those words, as each component's `AGENTS.md` does) keeps it: `TestOneSentencePerLine` in `pkg/deploycheck` (run by `make guards`) fails a line of such a file that starts a second sentence, naming the file, the line and where the second sentence starts.
+A sentence ends at `.`, `?` or `!`, with any closing `)`, `"`, `'`, `”`, `’`, `*` or `_`, followed by spaces or tabs and a capital letter, a backtick, or the whole word `continuo` or the name of a top-level folder that holds an `AGENTS.md` (each component's), which an opening `*`, `_`, `(`, `"`, `'`, `“`, `‘` or `[` may precede; the abbreviations `e.g.`, `i.e.`, `etc.` and `vs.`, inline code (a span may cross the line breaks of one paragraph), fenced code blocks (in a list item or a quote too, a quoted one ending with its quote) and the list and quote markers that open a line, nested ones included, end none; a heading line, in a quote too, is not checked.
 
 ## Go components (10)
 * `run-controller` — owns runs, tasks, schedules and a copy of every promoted topology, and serves `run.v1.RunService`.

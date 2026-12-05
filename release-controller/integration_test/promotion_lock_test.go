@@ -112,9 +112,7 @@ func TestIntegration_PromoteToProduction_SerializesUnderTheReleaseQueueLock(t *t
 	ctx := context.Background()
 
 	// Drive a candidate to Validating on a fresh install.
-	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-		Project: "service-1", ReleaseID: "rA", ImageTag: "sha-rA", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
-	}))
+	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, validRelease()))
 	require.NoError(t, handlers.AdvanceQueue(ctx, deps))
 	require.NoError(t, handlers.HandleCompileResult(ctx, deps, handlers.HandleCompileResultInput{ReleaseID: "rA", Status: "ok"}))
 	require.NoError(t, handlers.HandleParsedManifest(ctx, deps, handlers.HandleParsedManifestInput{

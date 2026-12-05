@@ -3,16 +3,13 @@
 package integration_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/streams"
-	httpinfra "github.com/carolsimone/continuo/release-controller/adapters/http"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/service/handlers"
@@ -20,17 +17,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func postRelease(srv *httpinfra.Server, in httpinfra.ReceiveCandidateRequest) *httptest.ResponseRecorder {
-	body, _ := json.Marshal(in)
-	rec := httptest.NewRecorder()
-	srv.Routes().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader(body)))
-	return rec
-}
-
-func ontologyRequest(releaseID, project string) httpinfra.ReceiveCandidateRequest {
-	return httpinfra.ReceiveCandidateRequest{
-		Project: project, ReleaseID: releaseID, ImageTag: "img", Repo: "acme/ontology", CommitSHA: "cafebabe", Kind: "ontology",
-	}
+// ontologyRequest is a release of the kind ontology for project.
+func ontologyRequest(releaseID, project string) handlers.ReceiveCandidateInput {
+	in := validRelease()
+	in.Project = project
+	in.ReleaseID = releaseID
+	in.Kind = "ontology"
+	return in
 }
 
 // With the switch on, the ontology project releases through the whole path
@@ -87,9 +80,10 @@ func TestIntegration_OntologyRelease_PromotesWithNoNodes(t *testing.T) {
 	require.Equal(t, http.StatusConflict, other.Code)
 	assert.Equal(t, "project \"company-ontology\" is the install's ontology: an install has one ontology project\n", other.Body.String())
 
-	asDbt := postRelease(srv, httpinfra.ReceiveCandidateRequest{
-		Project: "company-ontology", ReleaseID: "it-ont-3", ImageTag: "img", ImageDigest: testImageDigest, Repo: "acme/ontology", CommitSHA: "cafebabe",
-	})
+	dbt := validRelease()
+	dbt.Project = "company-ontology"
+	dbt.ReleaseID = "it-ont-3"
+	asDbt := postRelease(srv, dbt)
 	require.Equal(t, http.StatusConflict, asDbt.Code)
 	assert.Equal(t, "project \"company-ontology\" is released as kind \"ontology\": a project cannot change between kind \"ontology\" and a node kind\n", asDbt.Body.String())
 
@@ -119,10 +113,7 @@ func TestIntegration_ConcurrentOntologySubmissionsOfTwoProjectsHaveOneWinner(t *
 			go func(i int, project string) {
 				defer wg.Done()
 				<-start
-				errs[i] = handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-					Project: project, ReleaseID: "race-" + project, ImageTag: "img:1",
-					Repo: "acme/ontology", CommitSHA: "deadbeefcafe1234", Kind: "ontology",
-				})
+				errs[i] = handlers.ReceiveCandidate(context.Background(), deps, ontologyRequest("race-"+project, project))
 			}(i, project)
 		}
 		close(start)
