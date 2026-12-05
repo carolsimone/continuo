@@ -25,8 +25,9 @@ var (
 	// listMarker is the marker that opens a list item or a quote, with the
 	// indentation before it.
 	listMarker = regexp.MustCompile(`^\s*(?:[-*+>]|[0-9]+[.)])\s+`)
-	// codeFence opens or closes a fenced code block.
-	codeFence = regexp.MustCompile("^\\s*(?:```|~~~)")
+	// codeFence is a line that opens or closes a fenced code block: a run of
+	// three or more backticks or tildes. The submatch is the run.
+	codeFence = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
 )
 
 // sentenceFinding is one line of a file that declares the rule and holds a
@@ -84,13 +85,18 @@ func declaresOneSentencePerLine(lines []string) bool {
 // after another on the same line, outside fenced code blocks.
 func scanForSecondSentences(file string, lines []string) []sentenceFinding {
 	var findings []sentenceFinding
-	fenced := false
+	fence := ""
 	for i, line := range lines {
-		if codeFence.MatchString(line) {
-			fenced = !fenced
+		if m := codeFence.FindStringSubmatch(line); m != nil {
+			switch {
+			case fence == "":
+				fence = m[1]
+			case closesFence(fence, m[1], m[2]):
+				fence = ""
+			}
 			continue
 		}
-		if fenced {
+		if fence != "" {
 			continue
 		}
 		for _, start := range secondSentenceStarts(line) {
@@ -98,6 +104,13 @@ func scanForSecondSentences(file string, lines []string) []sentenceFinding {
 		}
 	}
 	return findings
+}
+
+// closesFence reports whether a fence line whose run is run and whose rest is
+// rest closes the block that open opened: a run of the same character, at
+// least as long, with nothing but spaces after it.
+func closesFence(open, run, rest string) bool {
+	return run[0] == open[0] && len(run) >= len(open) && strings.TrimSpace(rest) == ""
 }
 
 // secondSentenceStarts returns the byte offset in line of each sentence that

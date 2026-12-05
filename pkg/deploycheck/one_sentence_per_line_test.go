@@ -76,6 +76,25 @@ func TestOneSentencePerLine_CodeInBackticksDoesNotEndASentence(t *testing.T) {
 	assertFindings(t, got)
 }
 
+func TestOneSentencePerLine_AFenceClosesOnlyAtItsOwnKind(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"~~~md\n" +
+			"```\n" +
+			"Still code. Not prose.\n" +
+			"~~~\n" +
+			"````md\n" +
+			"```sh\n" +
+			"Code. Too.\n" +
+			"```\n" +
+			"More code. Here.\n" +
+			"````\n" +
+			"Prose again. Checked.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:12: a second sentence starts at "Checked."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
 func TestOneSentencePerLine_ListMarkerIsNoSentenceEnd(t *testing.T) {
 	got := sentenceFindingsIn(t, map[string]string{
 		"AGENTS.md": declares +

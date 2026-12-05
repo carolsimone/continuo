@@ -204,7 +204,7 @@ func TestHandleReceiveCandidate_StorageFailureIs500WithoutInternalText(t *testin
 // The request DTO decodes the same wire field names the application input is
 // built from, so the POST /releases body format is pinned here.
 func TestReceiveCandidateRequest_DecodesEveryWireField(t *testing.T) {
-	raw := `{"project":"core","release_id":"rel-1","image_tag":"img:1","bootstrap":true,"rebaseline":true,` +
+	raw := `{"project":"core","release_id":"rel-1","image_tag":"img:1","image_digest":"` + testImageDigest + `","bootstrap":true,"rebaseline":true,` +
 		`"repo":"org/r","commit_sha":"sha","kind":"python","shadow":true,` +
 		`"source_overlay_uri":"s3://x","verifies_release_id":"rel-0"}`
 	var body ReceiveCandidateRequest
@@ -213,6 +213,7 @@ func TestReceiveCandidateRequest_DecodesEveryWireField(t *testing.T) {
 	assert.Equal(t, "core", in.Project)
 	assert.Equal(t, "rel-1", in.ReleaseID)
 	assert.Equal(t, "img:1", in.ImageTag)
+	assert.Equal(t, testImageDigest, in.ImageDigest)
 	assert.True(t, in.Bootstrap)
 	assert.True(t, in.Rebaseline)
 	assert.Equal(t, "org/r", in.Repo)

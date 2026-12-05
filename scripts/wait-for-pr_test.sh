@@ -3,7 +3,9 @@
 # line of its own file under $STUB ("checks", "reviews", "inline",
 # "conversation"), repeating the last line once the file runs out, and applies
 # the real --jq filter with jq, so no network is touched. A line "fail" makes
-# the call fail, and every call prints gh's hint text on stderr.
+# the call fail, and every call prints gh's hint text on stderr. Like gh, `pr
+# checks` exits 1 when a check failed and 8 while one is pending, and a line
+# "none" answers as gh does for a pull request with no checks.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/wait-for-pr.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-pr_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -40,9 +42,11 @@ esac
 line="$(next "$STUB/$kind")"
 hint
 [ "$line" != fail ] || { echo "GraphQL: Something went wrong"; hint; exit 1; } >&2
+[ "$line" != none ] || { echo "no checks reported on the 'feature' branch" >&2; exit 1; }
 printf '%s' "$line" | jq -r "$filter"
-if [ "$kind" = checks ] && printf '%s' "$line" | jq -e 'any(.[]; .bucket == "pending")' >/dev/null; then
-  exit 8
+if [ "$kind" = checks ]; then
+  if printf '%s' "$line" | jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' >/dev/null; then exit 1; fi
+  if printf '%s' "$line" | jq -e 'any(.[]; .bucket == "pending")' >/dev/null; then exit 8; fi
 fi
 STUB
 chmod +x "$tmp/bin/gh"
@@ -51,7 +55,7 @@ PENDING='[{"name":"go-tests","bucket":"pass"},{"name":"e2e (1/6)","bucket":"pend
 GREEN='[{"name":"go-tests","bucket":"pass"},{"name":"e2e (1/6)","bucket":"pass"},{"name":"deploy","bucket":"skipping"}]'
 FAILED='[{"name":"go-tests","bucket":"fail"},{"name":"e2e (1/6)","bucket":"pass"}]'
 CANCELLED='[{"name":"go-tests","bucket":"pass"},{"name":"e2e (2/6)","bucket":"cancel"}]'
-NONE='[]'
+NONE=none
 
 # scenario: resets the stub; then checks/reviews/inline/conversation LINE... set
 # the answers of each kind of call. A kind left unset answers an empty list.
@@ -92,7 +96,12 @@ assert "every check passed or skipped ends the wait green" "[ $rc -eq 0 ] && [ \
 scenario
 checks "$NONE" "$GREEN"
 wait_for
-assert "a pull request with no checks yet is still waiting" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ]"
+assert "a pull request with no checks yet is still waiting" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && grep -qx 'waiting: no checks yet' \"$tmp/out\""
+
+scenario
+checks '[]' "$PENDING" "$GREEN"
+wait_for
+assert "an empty list of checks is still waiting" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -qx 'waiting: 1 checks pending' \"$tmp/out\""
 
 scenario
 checks "$PENDING" "$FAILED"
@@ -165,6 +174,11 @@ scenario
 checks "$PENDING" fail fail "$PENDING" fail fail "$GREEN"
 MAX_ERRORS=3 wait_for
 assert "a call that works resets the count of failures in a row" "[ $rc -eq 0 ]"
+
+scenario
+checks "$GREEN"
+PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/no/such/folder/handled" >"$tmp/out" 2>&1; rc=$?
+assert "a handled file that cannot be written is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot write' \"$tmp/out\""
 
 : > "$tmp/log"
 bash "$S" >"$tmp/out" 2>&1; rc=$?

@@ -23,12 +23,13 @@
 #   checks green: <n> passed, <n> skipped
 #   checks red: <check> (<fail|cancel>)          one line per red check
 #   new comment: <review|inline|conversation> <id> <url>
+#   waiting: <n> checks pending | waiting: no checks yet   when the state changes
 #   gh failed <n> times in a row (last error: <first line>); giving up
 #
 # Exit codes:
 #   0  the checks are green
 #   1  a check is red
-#   2  usage error
+#   2  usage error, or a handled file that cannot be written
 #   3  a comment that is not handled arrived (the checks may have ended too)
 #   4  gh failed MAX_ERRORS times in a row
 #
@@ -55,6 +56,10 @@ POLL_SECONDS="${POLL_SECONDS:-120}"
 RETRY_SECONDS="${RETRY_SECONDS:-15}"
 MAX_ERRORS="${MAX_ERRORS:-5}"
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
+if { [ -e "$HANDLED" ] && ! [ -w "$HANDLED" ]; } || { ! [ -e "$HANDLED" ] && ! [ -w "$(dirname "$HANDLED")" ]; }; then
+  echo "cannot write the handled file ${HANDLED}" >&2
+  exit 2
+fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-pr.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -64,14 +69,17 @@ errors=0
 # call OUT ARGS...: runs gh with ARGS until it answers, and writes its stdout
 # to OUT. Each failure is counted, and MAX_ERRORS in a row end the script with
 # exit code 4. `gh pr checks` exits 8 while a check is pending and 1 when one
-# failed, so for it an exit code of 1 or 8 with output is an answer too.
+# failed, so for it an exit code of 1 or 8 is an answer too when every line of
+# its output is a check ("<bucket><tab><name>"); a pull request with no checks
+# yet makes it fail with "no checks reported", which is an empty answer.
 call() {
   local out="$1" rc
   shift
   while :; do
     "$GH" "$@" >"$out" 2>"$errfile"
     rc=$?
-    if [ "$rc" -eq 0 ] || { [ "$1" = pr ] && { [ "$rc" -eq 8 ] || [ "$rc" -eq 1 ]; } && [ -s "$out" ]; }; then
+    if [ "$rc" -eq 0 ] || { [ "$1" = pr ] && { [ "$rc" -eq 8 ] || [ "$rc" -eq 1 ]; } && [ -s "$out" ] &&
+      ! grep -qvE $'^(pass|fail|pending|skipping|cancel)\t' "$out"; }; then
       errors=0
       return 0
     fi
@@ -137,7 +145,10 @@ while :; do
     red) exit 1 ;;
   esac
 
-  summary="waiting: ${pending:-no} checks pending"
+  summary="waiting: no checks yet"
+  if [ -n "$checks" ]; then
+    summary="waiting: ${pending} checks pending"
+  fi
   if [ "$summary" != "$last" ]; then
     echo "$summary"
     last="$summary"
