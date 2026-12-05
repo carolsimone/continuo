@@ -64,6 +64,12 @@ var (
 	// indentation and every list and quote marker after it, so "> 1. ",
 	// ">1. " and "- 1. " open none.
 	listMarker = regexp.MustCompile(`^\s*(?:>\s*|(?:[-*+]|[0-9]+[.)])\s+)*`)
+	// quotePrefix is the indentation and quote markers that open a line.
+	quotePrefix = regexp.MustCompile(`^\s*(?:>\s*)*`)
+	// listItemStart is a line that starts a list item, in a quote too.
+	listItemStart = regexp.MustCompile(`^\s*(?:>\s*)*(?:[-*+]|[0-9]+[.)])\s+`)
+	// blankLine is a line with nothing but spaces and quote markers.
+	blankLine = regexp.MustCompile(`^[\s>]*$`)
 	// heading is an ATX heading line, in a quote too, a title rather than
 	// prose, which the guard does not check.
 	heading = regexp.MustCompile(`^ {0,3}(?:>\s*)*#{1,6}(?:\s|$)`)
@@ -127,29 +133,87 @@ func declaresOneSentencePerLine(lines []string) bool {
 }
 
 // scanForSecondSentences returns a finding for each sentence that starts
-// after another on the same line, outside fenced code blocks and headings.
+// after another on the same line of the prose (see proseLines).
 func scanForSecondSentences(file string, lines []string, sentenceEnd *regexp.Regexp) []sentenceFinding {
 	var findings []sentenceFinding
-	fence := ""
+	for i, p := range proseLines(lines) {
+		if !p.checked {
+			continue
+		}
+		for _, start := range secondSentenceStarts(p.masked, sentenceEnd) {
+			findings = append(findings, sentenceFinding{File: file, Line: i + 1, Next: lines[i][start:]})
+		}
+	}
+	return findings
+}
+
+// proseLine is one line as the guard reads it: whether it is prose to check,
+// and its text with the text of inline code masked (see maskInlineCode).
+type proseLine struct {
+	checked bool
+	masked  string
+}
+
+// proseLines reads lines as the guard checks them. Fenced code blocks, fence
+// lines and headings are not checked. A fenced block opened inside a quote
+// ends when its quote does, even with no closing fence. Every other line is
+// prose, grouped into paragraphs: a paragraph ends at a blank line, a fence, a
+// heading, a line that starts a list item or a change of quote depth. Inline
+// code is masked across the lines of one paragraph, so a code span may cross
+// a line break, as in Markdown.
+func proseLines(lines []string) []proseLine {
+	out := make([]proseLine, len(lines))
+	fence, fenceDepth := "", 0
+	var paragraph []int
+	flush := func() {
+		if len(paragraph) == 0 {
+			return
+		}
+		texts := make([]string, len(paragraph))
+		for k, i := range paragraph {
+			texts[k] = lines[i]
+		}
+		masked := strings.Split(maskInlineCode(strings.Join(texts, "\n")), "\n")
+		for k, i := range paragraph {
+			out[i] = proseLine{checked: true, masked: masked[k]}
+		}
+		paragraph = nil
+	}
 	for i, line := range lines {
+		depth := quoteDepth(line)
+		if fence != "" && depth < fenceDepth {
+			fence = ""
+		}
 		if m := codeFence.FindStringSubmatch(line); m != nil {
 			switch {
 			case fence == "" && opensFence(m[1], m[2]):
-				fence = m[1]
+				flush()
+				fence, fenceDepth = m[1], depth
 				continue
 			case fence != "" && closesFence(fence, m[1], m[2]):
 				fence = ""
 				continue
 			}
 		}
-		if fence != "" || heading.MatchString(line) {
+		if fence != "" {
 			continue
 		}
-		for _, start := range secondSentenceStarts(line, sentenceEnd) {
-			findings = append(findings, sentenceFinding{File: file, Line: i + 1, Next: line[start:]})
+		if heading.MatchString(line) || blankLine.MatchString(line) {
+			flush()
+			continue
 		}
+		if len(paragraph) > 0 && (listItemStart.MatchString(line) || depth != quoteDepth(lines[paragraph[len(paragraph)-1]])) {
+			flush()
+		}
+		paragraph = append(paragraph, i)
 	}
-	return findings
+	flush()
+	return out
+}
+
+// quoteDepth is the number of quote markers that open line.
+func quoteDepth(line string) int {
+	return strings.Count(quotePrefix.FindString(line), ">")
 }
 
 // opensFence reports whether a fence line whose run is run and whose rest is
@@ -166,11 +230,10 @@ func closesFence(open, run, rest string) bool {
 	return run[0] == open[0] && len(run) >= len(open) && strings.TrimSpace(rest) == ""
 }
 
-// secondSentenceStarts returns the byte offset in line of each sentence that
-// starts after another. A list or quote marker opens no sentence, the text of
-// inline code ends none, and neither does an abbreviation.
-func secondSentenceStarts(line string, sentenceEnd *regexp.Regexp) []int {
-	prose := maskInlineCode(line)
+// secondSentenceStarts returns the byte offset in prose, a line with its
+// inline code masked, of each sentence that starts after another. A list or
+// quote marker opens no sentence, and neither does an abbreviation.
+func secondSentenceStarts(prose string, sentenceEnd *regexp.Regexp) []int {
 	from := 0
 	if m := listMarker.FindStringIndex(prose); m != nil {
 		from = m[1]
@@ -200,12 +263,12 @@ func wholeWordEnd(s string, i int) bool {
 	return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-'
 }
 
-// maskInlineCode returns line with the text of each inline code span replaced
-// by `x`, byte for byte, so offsets stay those of line. A span opens with a
-// run of backticks and closes at the next run of the same length; a run that
-// never closes is left as it is.
-func maskInlineCode(line string) string {
-	b := []byte(line)
+// maskInlineCode returns text with the text of each inline code span
+// replaced by `x`, byte for byte and line breaks kept, so offsets and lines
+// stay those of text. A span opens with a run of backticks and closes at the
+// next run of the same length; a run that never closes is left as it is.
+func maskInlineCode(text string) string {
+	b := []byte(text)
 	for i := 0; i < len(b); {
 		if b[i] != '`' {
 			i++
@@ -230,7 +293,9 @@ func maskInlineCode(line string) string {
 			continue
 		}
 		for k := i + open; k < closeAt; k++ {
-			b[k] = 'x'
+			if b[k] != '\n' {
+				b[k] = 'x'
+			}
 		}
 		i = closeAt + open
 	}

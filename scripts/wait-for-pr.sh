@@ -29,7 +29,7 @@
 # Exit codes:
 #   0  the checks are green
 #   1  a check is red
-#   2  usage error, or a handled file that cannot be written
+#   2  usage error, or a handled file that cannot be read or written (a folder too)
 #   3  a comment that is not handled arrived (the checks may have ended too)
 #   4  gh failed MAX_ERRORS times in a row
 #
@@ -56,9 +56,15 @@ POLL_SECONDS="${POLL_SECONDS:-120}"
 RETRY_SECONDS="${RETRY_SECONDS:-15}"
 MAX_ERRORS="${MAX_ERRORS:-5}"
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
-if { [ -e "$HANDLED" ] && ! [ -w "$HANDLED" ]; } || { ! [ -e "$HANDLED" ] && ! [ -w "$(dirname "$HANDLED")" ]; }; then
+# refuse_handled: ends the script with exit code 2 because the handled file
+# cannot be read or written.
+refuse_handled() {
   echo "cannot write the handled file ${HANDLED}" >&2
   exit 2
+}
+if [ -d "$HANDLED" ] || { [ -e "$HANDLED" ] && ! { [ -r "$HANDLED" ] && [ -w "$HANDLED" ]; }; } ||
+  { ! [ -e "$HANDLED" ] && ! [ -w "$(dirname "$HANDLED")" ]; }; then
+  refuse_handled
 fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-pr.XXXXXX")"
@@ -115,12 +121,13 @@ while :; do
   found="$(cat "$work/comments")"
 
   if [ ! -e "$HANDLED" ]; then
-    printf '%s\n' "$found" | awk 'NF { print $1, $2 }' > "$HANDLED"
+    printf '%s\n' "$found" | awk 'NF { print $1, $2 }' > "$HANDLED" || refuse_handled
     found=""
   fi
   new="$(printf '%s\n' "$found" | awk -v handled="$HANDLED" '
-    BEGIN { while ((getline line < handled) > 0) { split(line, f, " "); seen[f[1] " " f[2]] = 1 } }
-    NF && !(($1 " " $2) in seen) { print }')"
+    BEGIN { while ((status = (getline line < handled)) > 0) { split(line, f, " "); seen[f[1] " " f[2]] = 1 }
+            if (status < 0) exit 2 }
+    NF && !(($1 " " $2) in seen) { print }')" || refuse_handled
 
   state=waiting
   pending=""

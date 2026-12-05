@@ -180,6 +180,34 @@ func TestOneSentencePerLine_FencesInListsAndQuotesAreCode(t *testing.T) {
 		`AGENTS.md:16: a second sentence starts at "Checked."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
+func TestOneSentencePerLine_AQuotedFenceEndsWithItsQuote(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"> ```\n" +
+			"> Quoted code. Here.\n" +
+			"Prose after the quote. Checked.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:4: a second sentence starts at "Checked."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
+func TestOneSentencePerLine_InlineCodeMaySpanALineBreak(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"Run `make\n" +
+			"guards. Then` before you push.\n" +
+			"\n" +
+			"- An item with `an open\n" +
+			"- item. Then` a second sentence.\n" +
+			"A paragraph with `an open\n" +
+			"\n" +
+			"span. Then` a second sentence.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:6: a second sentence starts at "Then`+"`"+` a second sentence."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:9: a second sentence starts at "Then`+"`"+` a second sentence."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
 func TestOneSentencePerLine_ListMarkerIsNoSentenceEnd(t *testing.T) {
 	got := sentenceFindingsIn(t, map[string]string{
 		"AGENTS.md": declares +

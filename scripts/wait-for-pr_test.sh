@@ -180,6 +180,12 @@ checks "$GREEN"
 PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/no/such/folder/handled" >"$tmp/out" 2>&1; rc=$?
 assert "a handled file that cannot be written is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot write' \"$tmp/out\""
 
+scenario
+checks "$GREEN"
+mkdir -p "$tmp/a-folder"
+PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/a-folder" >"$tmp/out" 2>&1; rc=$?
+assert "a handled path that is a folder is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot write' \"$tmp/out\""
+
 : > "$tmp/log"
 bash "$S" >"$tmp/out" 2>&1; rc=$?
 assert "a call without its arguments is a usage error" "[ $rc -eq 2 ] && grep -q '^usage:' \"$tmp/out\""
