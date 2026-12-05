@@ -4,7 +4,7 @@
 # network is touched.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/sync-pr-type-labels.sh"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; fail=0
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/sync-pr-type-labels_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; echo "    calls: $(tr '\n' ';' < "$tmp/log")"; fail=1; fi; }
 
 mkdir -p "$tmp/bin"

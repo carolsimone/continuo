@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; G="${HERE}/check-read-retention.sh"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; fail=0
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-read-retention_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; fi; }
 
 rule() { printf '            {"ID": "%s", "Filter": {"Prefix": "%s"}, "Status": "Enabled", "Expiration": {"Days": 30}}\n' "$1" "$2"; }

@@ -6,7 +6,7 @@
 # BASE_SHA set to the base commit.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; fail=0
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/changelog-check_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; [ -f "$out" ] && sed 's/^/    /' "$out"; fi; }
 
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t

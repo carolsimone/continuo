@@ -4,7 +4,7 @@
 # the repository itself must pass.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; G="${HERE}/check-component-names.sh"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; fail=0
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-component-names_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 n=0
 assert(){ if eval "$2"; then echo "PASS - $1"; else echo "FAIL - $1"; fail=1; fi; }
 

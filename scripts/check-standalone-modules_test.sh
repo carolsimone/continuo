@@ -2,7 +2,7 @@
 # Exercises scripts/check-standalone-modules.sh against throwaway repos.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-standalone-modules_test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 # make_repo <dir> <pkg-import-line> <go.sum-content> <extra-context>

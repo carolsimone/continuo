@@ -46,7 +46,7 @@ if ! "$GH" release view "v${version}" --repo "$CHART_REPO" >/dev/null 2>&1; then
   die "${CHART_REPO} has no release v${version}; run this once release.yml has published it"
 fi
 
-work="$(mktemp -d)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/open-site-bump-pr.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 site="${work}/site"
 "$GH" repo clone "$SITE_REPO" "$site" >/dev/null

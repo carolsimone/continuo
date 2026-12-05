@@ -52,7 +52,7 @@ for dir in $(go list -m -f '{{.Dir}}' | sed "s#^${repo_root}/##"); do
   )
 done
 
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-dead-go.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 "$bin" "${mains[@]}" | sed -E 's#^([^:]+):[0-9]+:[0-9]+: unreachable func: #\1: #' | sort >"$tmp/raw"

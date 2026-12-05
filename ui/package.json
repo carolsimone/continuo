@@ -10,7 +10,6 @@
     "build": "npm run build:client && npm run build:server",
     "start": "NODE_ENV=production node dist-server/index.js",
     "test": "vitest run",
-    "lint": "eslint src/",
     "knip": "knip --production",
     "fmt": "prettier --write \"src/**/*.{ts,tsx,css}\""
   },
@@ -44,7 +43,6 @@
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^4.7.0",
     "concurrently": "^8.2.2",
-    "eslint": "^8.57.0",
     "jsdom": "^29.1.1",
     "knip": "6.48.0",
     "prettier": "^3.10.1",

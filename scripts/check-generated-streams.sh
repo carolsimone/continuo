@@ -23,7 +23,7 @@ generated=(
   ui/src/server/generated/vocabulary.gen.ts
 )
 
-snap="$(mktemp -d)"
+snap="$(mktemp -d "${TMPDIR:-/tmp}/check-generated-streams.XXXXXX")"
 restore() {
   for f in "${generated[@]}"; do
     if [ -e "${snap}/${f}" ]; then cp -p "${snap}/${f}" "$f"; fi

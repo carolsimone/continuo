@@ -115,8 +115,7 @@ make security-scan          # govulncheck, gitleaks, Trivy
 ```
 
 For `ui`: run the **full** `npm test` (tests live in both `src/client/` and
-`tests/`, so a scoped run hides failures) and `npm run build`. There is no ESLint config
-in this project, so `npm run lint` is expected to fail — ignore it.
+`tests/`, so a scoped run hides failures) and `npm run build`.
 
 If you change the Helm chart under `deploy/continuo/`, you must also update
 `deploy/continuo/values.schema.json`, add an entry to `deploy/continuo/CHANGELOG.md`
@@ -129,6 +128,17 @@ for example `fix(run-controller): stop double-dispatching a retried task`. The t
 and `!` marks a breaking change. A CI check fails any other title, and a workflow labels
 the pull request from it and from the directories it changes, so there are no labels to
 set by hand. [AGENTS.md](AGENTS.md) has the full mapping.
+
+## What review looks for
+
+Review judges what no test can check. One rule comes from a fix that only a late review
+caught:
+
+- **An identifier that changes is followed to every place it is a key.** When a change adds
+  or replaces an identifier (an id, a tag, a digest, a name), list every place the old
+  identifier is used as a key, a cache path, a storage path or a deduplication id, and say
+  for each whether it must change too. An image tag, for example, also named the parse
+  cache of that image.
 
 ## Code of conduct
 

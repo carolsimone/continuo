@@ -27,7 +27,7 @@ YAML
   printf 'FROM base\nUSER 65532:65532\n'            > "$dir/svc-a/Dockerfile.prod"
 }
 
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-dev-dockerfile-nonroot_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 
 # 1. Fully-covered tree passes.
 write_fixture "$tmp/ok"
