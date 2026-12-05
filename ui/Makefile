@@ -1,4 +1,4 @@
-.PHONY: build install test lint fmt clean sync-proto
+.PHONY: build install test fmt clean sync-proto
 
 # Build Docker image
 build:
@@ -11,10 +11,6 @@ install:
 # Run tests
 test:
 	npm test
-
-# Run linter
-lint:
-	npm run lint
 
 # Format code
 fmt:
