@@ -370,9 +370,10 @@ test-topology:
 #   curl: the registry and kind wiring, the digest read from the registry, the
 #   record of every image, the content tags of the python fixture images and
 #   the pull of every recorded image onto each kind node.
-# - lib/common_test.sh sources scripts/lib/common.sh, the helpers the setup and
-#   e2e scripts share: each helper is defined, and the TCP and HTTP waits fail
-#   fast on a missing container and a closed port.
+# - lib/common_test.sh runs scripts/lib/common.sh, the helpers the setup and
+#   e2e scripts share, with stub docker and curl: each helper is defined, and
+#   the TCP and HTTP waits retry the given probe, fail when it never answers
+#   and stop at its first success.
 # - check-agent-remediation-runtime-pin: the continuo-python-runtime PyPI pin
 #   in agent-remediation's Dockerfiles (the CLI it packages proposed fixes with)
 #   must equal the X.Y.Z continuo targets, so a lagging pin cannot reject node
