@@ -42,7 +42,7 @@ renders=(
   "redis-shared:scripts/install-test/values-redis-shared.yaml"
 )
 
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/lint.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 for entry in "${renders[@]}"; do

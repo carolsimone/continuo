@@ -176,7 +176,7 @@ if grep -F 'gh run cancel' "$WF" | grep -vqF 'gh run cancel "$id"'; then
 fi
 
 # --- the cancel step against fixture runs ----------------------------------------
-stub="$(mktemp -d)"
+stub="$(mktemp -d "${TMPDIR:-/tmp}/check-closed-pr-ci-cancel.XXXXXX")"
 trap 'rm -rf "$stub"' EXIT
 cancel_step "$WF" > "$stub/step.sh"
 if ! grep -q 'gh run list' "$stub/step.sh"; then

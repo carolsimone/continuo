@@ -2,7 +2,7 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; G="${HERE}/check-closed-pr-ci-cancel.sh"
 REAL="${HERE}/../.github/workflows/cancel-closed-pr-ci.yml"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; fail=0
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-closed-pr-ci-cancel_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; fi; }
 
 # variant NAME SED-ARGS...: the real workflow with one edit, checked by the

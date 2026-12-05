@@ -31,7 +31,7 @@ else
 EOF
 fi
 
-tmp_key="$(mktemp)"
+tmp_key="$(mktemp "${TMPDIR:-/tmp}/ensure-dev-env.XXXXXX")"
 trap 'rm -f "${tmp_key}"' EXIT
 
 openssl genrsa -out "${tmp_key}" 2048 2>/dev/null

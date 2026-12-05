@@ -8,7 +8,7 @@ fail=0
 pass(){ echo "ok - $1"; }
 miss(){ echo "NOT OK - $1"; fail=1; }
 
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/sarif-rebase_test.XXXXXX")"
 trap 'rm -rf "${tmp}"' EXIT
 
 # One result at the module's go.mod, with the call path govulncheck reports

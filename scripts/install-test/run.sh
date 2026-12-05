@@ -286,7 +286,7 @@ require_object() {
 if [ "$(egress_values_off)" = off ]; then
   log_info "this install's values set egress.enabled=false or networkPolicy.enabled=false: skipping the egress enforcement check"
 else
-  manifest="$(mktemp)"
+  manifest="$(mktemp "${TMPDIR:-/tmp}/run.XXXXXX")"
   helm get manifest "$RELEASE" -n "$NS" > "$manifest"
   rendered NetworkPolicy "${RELEASE}-agents-egress" \
     || { log_error "egress and networkPolicy are on, but the release renders no ${RELEASE}-agents-egress NetworkPolicy"; exit 1; }

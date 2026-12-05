@@ -9,7 +9,7 @@ fail=0
 pass(){ echo "ok - $1"; }
 miss(){ echo "NOT OK - $1"; fail=1; }
 
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/e2e-shards_test.XXXXXX")"
 trap 'rm -rf "${tmp}"' EXIT
 
 # durations: a GitHub Actions log line keeps its step and time prefix, a
