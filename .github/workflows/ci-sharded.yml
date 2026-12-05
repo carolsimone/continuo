@@ -11,13 +11,17 @@ name: ci-sharded
 # The ci-sharded job at the end fails unless every job above passed, so it can
 # stand as one required check.
 #
-# It runs on a push to a ci-proto/ branch and by hand, never on a pull
-# request, so it changes nothing about the checks main requires and takes no
+# It runs on every pull request to main, beside ci.yml, and by hand. It is not
+# a required check: ci.yml's ci job still gates a merge. It takes no
 # self-hosted runner.
+#
+# Every shard builds the stack's images from scratch and writes no build
+# cache: the GitHub Actions cache holds 10 GB per repository, and the images'
+# layers would push out the caches main's deploy builds read.
 on:
-  push:
+  pull_request:
     branches:
-      - "ci-proto/**"
+      - main
   workflow_dispatch:
     inputs:
       shards:
@@ -41,8 +45,10 @@ env:
   SHARDS: ${{ github.event.inputs.shards || '6' }}
   # Seconds of container tests (topology-controller, dbt, s3-sidecar,
   # agent-remediation packaging) that shard 1 runs besides its e2e tests,
-  # measured on the self-hosted runner.
-  SHARD_ONE_EXTRA_SECONDS: "400"
+  # measured on this workflow's runners (110 s).
+  SHARD_ONE_EXTRA_SECONDS: "120"
+  # Only docker-compose.yml: docker-compose.ci.yml adds build cache entries.
+  COMPOSE_FILE: docker-compose.yml
 
 jobs:
   checks:
@@ -133,10 +139,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
-    # Only the first shard writes the GitHub Actions build cache; the others
-    # read it. Six runners writing one cache scope at once would race.
     env:
-      COMPOSE_FILE: ${{ matrix.shard == 1 && 'docker-compose.yml:docker-compose.ci.yml' || 'docker-compose.yml:docker-compose.ci-readonly.yml' }}
       E2E_RUN: ${{ matrix.run }}
     steps:
       - name: Free disk space
@@ -158,9 +161,9 @@ jobs:
           sysctl net.ipv4.ip_local_port_range net.ipv4.ip_local_reserved_ports
 
       - name: Configure Docker for the stack
-        # The containerd image store lets the docker driver export build
-        # cache to GitHub Actions. When /mnt is a separate disk with more free
-        # space than /, Docker keeps its data there.
+        # Turns on the containerd image store, with which the docker driver
+        # can also export build cache. When /mnt is a separate disk with more
+        # free space than /, Docker keeps its data there.
         run: |
           set -euo pipefail
           cfg=/etc/docker/daemon.json
@@ -200,21 +203,6 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
-
-      - name: Write the read-only build cache override
-        # docker-compose.ci.yml without its cache_to entries.
-        run: sed '/cache_to:/,+1d' docker-compose.ci.yml > docker-compose.ci-readonly.yml
-
-      - name: Pass the Actions cache to docker builds
-        # BuildKit's type=gha cache takes its address and token from these
-        # variables, which a run step does not see unless a step exports them.
-        # Without them docker-compose.ci.yml's cache entries have no effect.
-        uses: actions/github-script@v8
-        with:
-          script: |
-            for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
-              if (process.env[name]) core.exportVariable(name, process.env[name]);
-            }
 
       - name: Provide continuo-base image
         run: |
@@ -326,16 +314,13 @@ jobs:
         run: bash scripts/ci-disk-usage.sh "end of job"
 
   ci-sharded:
-    # The one check to require: it fails unless every job above passed. It
-    # also merges the shards' test durations into one file, which refreshes
-    # tests/e2e/durations.json when copied over it.
+    # Fails unless every job above passed, so this one job can stand as the
+    # required check. It also merges the shards' test durations into one
+    # file, which refreshes tests/e2e/durations.json when copied over it.
     needs: [checks, go-tests, e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
     steps:
       - uses: actions/download-artifact@v7
         with:
@@ -356,10 +341,6 @@ jobs:
           name: e2e-durations
           path: durations.json
           retention-days: 30
-      - name: Show build cache usage
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/${{ github.repository }}/actions/cache/usage" || true
       - name: Every job passed
         run: |
           echo "checks=${{ needs.checks.result }} go-tests=${{ needs.go-tests.result }} e2e=${{ needs.e2e.result }}"
