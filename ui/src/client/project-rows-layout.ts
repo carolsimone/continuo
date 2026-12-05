@@ -89,6 +89,9 @@ export function layoutProjectRows(
   edges: readonly GraphEdge[],
   graph: BoxGraph,
   open: ReadonlySet<string>,
+  // PROTOTYPE (#1042 follow-up, ?arrows=gutter): a gutter left of column 0
+  // that arrows from the `read from outside` row run down through.
+  gutter = false,
 ): RowsLayout {
   const size = ROWS_SIZES;
   const unboxedIds = nodeIds.filter((id) => !graph.boxOf.has(id)).sort(compareIds);
@@ -122,7 +125,8 @@ export function layoutProjectRows(
   );
 
   const columnLefts: number[] = [];
-  let x = labelWidth;
+  const gutterWidth = gutter && unboxedIds.length > 0 ? PROTO_GUTTER : 0;
+  let x = labelWidth + gutterWidth;
   for (const width of columnWidths) {
     columnLefts.push(x);
     x += width + size.columnGap;
@@ -216,7 +220,12 @@ export function layoutProjectRows(
   }
   const arrows: RowsArrow[] = [...ends.values()]
     .sort((a, b) => compareIds(a[0], b[0]) || compareIds(a[1], b[1]))
-    .map(([from, to]) => ({ from, to, path: arrowPath(rectOf.get(from)!, rectOf.get(to)!) }));
+    .map(([from, to]) => ({
+      from, to,
+      path: gutterWidth > 0 && unboxedIds.includes(from)
+        ? outsideArrowPath(rectOf.get(from)!, rectOf.get(to)!, labelWidth)
+        : arrowPath(rectOf.get(from)!, rectOf.get(to)!),
+    }));
 
   return { width, height, labelWidth, rows, bands, boxes, chips, arrows };
 }
@@ -272,4 +281,21 @@ function arrowPath(from: Rect, to: Rect): string {
   const ey = down ? to.y : to.y + to.height;
   const dy = Math.max(20, Math.abs(ey - sy) / 2) * (down ? 1 : -1);
   return `M${sx},${sy} C${sx},${sy + dy} ${ex},${ey - dy} ${ex},${ey}`;
+}
+
+// PROTOTYPE (#1042 follow-up): the gutter's width, and the path of an arrow
+// from a `read from outside` chip. With room side by side it is the usual
+// curve. Without, it leaves the chip's left side, runs down the gutter, and
+// enters the target from its left, so every target gets its own arrowhead and
+// no arrow passes behind another chip.
+const PROTO_GUTTER = 36;
+function outsideArrowPath(from: Rect, to: Rect, labelWidth: number): string {
+  if (to.x - (from.x + from.width) >= ROWS_SIZES.minArrowRun) return arrowPath(from, to);
+  const r = 8;
+  const gx = labelWidth + 12;
+  const sx = from.x;
+  const sy = from.y + from.height / 2;
+  const ex = to.x;
+  const ey = to.y + Math.min(to.height / 2, 16);
+  return `M${sx},${sy} H${gx + r} Q${gx},${sy} ${gx},${sy + r} V${ey - r} Q${gx},${ey} ${gx + r},${ey} H${ex}`;
 }

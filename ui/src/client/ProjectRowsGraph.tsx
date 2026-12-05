@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+// PROTOTYPE — throwaway (#1042 follow-up).
+import { useAxis } from './PrototypeAxes.prototype';
+import { ARROWS_AXIS } from './detail-page/prototype-followup/axes.prototype';
 import DormantRunButton, { type RunErrorHandler } from './DormantRunButton';
 import { RequestIdHolder } from './request-id';
 import NodeTypeIcon, { isExternalNodeType } from './NodeTypeIcon';
@@ -68,7 +71,9 @@ interface Props {
 // page's.
 export default function ProjectRowsGraph({
   graphNodes, graphEdges, selectedNodeId, onNodeSelect, projectColors, runRequestIds,
-}: Props) {
+  legendSlot,
+}: Props & { legendSlot?: ReactNode }) {
+  const protoArrows = useAxis(ARROWS_AXIS);
   const boxGraph = useMemo(() => buildBoxes(graphNodes, graphEdges, groupOfNode), [graphNodes, graphEdges]);
   const nodeById = useMemo(() => new Map(graphNodes.map((n) => [n.node_id, n])), [graphNodes]);
   const sortedIds = useMemo(() => [...nodeById.keys()].sort(compareIds), [nodeById]);
@@ -118,8 +123,8 @@ export default function ProjectRowsGraph({
   }, [openBoxes, selectedBox, onlyBox]);
 
   const layout = useMemo(
-    () => layoutProjectRows(sortedIds, graphEdges, boxGraph, shownOpen),
-    [sortedIds, graphEdges, boxGraph, shownOpen],
+    () => layoutProjectRows(sortedIds, graphEdges, boxGraph, shownOpen, protoArrows === 'gutter'),
+    [sortedIds, graphEdges, boxGraph, shownOpen, protoArrows],
   );
 
   // Scrolls the graph's own area, never the page, so the chip of a search
@@ -258,6 +263,8 @@ export default function ProjectRowsGraph({
           </button>
         )}
       </div>
+
+      {legendSlot}
 
       {runError && (
         <div className="info-strip info-strip--error graph-run-error" role="alert">
