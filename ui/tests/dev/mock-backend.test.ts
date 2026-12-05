@@ -7,7 +7,7 @@ import { createGrpcClient } from '../../src/server/clients/grpc-client';
 import { createGrpcGraphClient } from '../../src/server/clients/grpc-graph-client';
 import { createRemediationClient } from '../../src/server/clients/remediation-client';
 import { startMockBackend, type MockBackend } from '../../dev/mock-backend';
-import { buildMockState, type MockState } from '../../dev/mock-scenarios';
+import { buildMockState, MOCK_RELEASE_ID, type MockState } from '../../dev/mock-scenarios';
 import { EXTERNAL_INTO_ONE_BOX_GRAPH } from '../client/fixtures/schedule-graphs';
 
 // The mock of the ui's API, read the way `npm run dev:mock` reads it: the
@@ -18,14 +18,16 @@ let state: MockState;
 
 beforeAll(async () => {
   state = buildMockState(Date.parse('2026-12-05T12:00:00Z'));
-  backend = await startMockBackend(state, { runController: 'localhost:0', remediation: 'localhost:0', catalog: 'localhost:0' });
+  backend = await startMockBackend(state, {
+    runController: 'localhost:0', remediation: 'localhost:0', catalog: 'localhost:0', releaseController: 'localhost:0',
+  });
   const auth = await buildAuth({ mode: 'dev' });
   app = createApp(
     createGrpcClient(`localhost:${backend.ports.runController}`),
     createGrpcGraphClient(`localhost:${backend.ports.catalog}`),
     auth.app,
     'config/cancel-config.json',
-    'http://127.0.0.1:9',
+    `http://localhost:${backend.ports.releaseController}`,
     false,
     createRemediationClient(`localhost:${backend.ports.remediation}`),
   );
@@ -143,5 +145,41 @@ describe('the mock of the ui API', () => {
       .send({ request_id: '5d21c0de-0000-4000-8000-000000000001' });
     expect(res.status).toBeGreaterThanOrEqual(500);
     expect(res.body.error).toMatch(/does not serve RunService.StartRun/);
+  });
+
+  it('serves the Nodes and Remediation filters: every project and table name', async () => {
+    const projects = await request(app).get('/api/nodes/projects');
+    expect(projects.body.projects).toContain('crm');
+    expect(projects.body.projects).not.toContain('');
+    const names = await request(app).get('/api/nodes/names?project=billing');
+    expect(names.body.names).toEqual(['invoices', 'mrr_daily', 'seed_plans', 'subscriptions']);
+  });
+
+  it('serves a node page: its runs, its type and no data contract', async () => {
+    const runs = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/runs');
+    expect(runs.body.tasks.map((t: any) => t.task_status)).toEqual(['succeeded', 'succeeded']);
+    expect(runs.body.outage).toBeNull();
+    const meta = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/meta');
+    expect(meta.body).toMatchObject({ node_type: 'dbt-model', inactive: false });
+    const contract = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/data-contract');
+    expect(contract.body).toEqual({ contract: null, versions: [] });
+  });
+
+  it('serves the Releases tab and the release page of the live release', async () => {
+    const list = await request(app).get('/api/releases');
+    expect(list.status).toBe(200);
+    expect(list.body.releases.map((r: any) => [r.release_id, r.status])).toEqual([[MOCK_RELEASE_ID, 'promoted']]);
+    const live = await request(app).get('/api/live-release');
+    expect(live.body.live_release_id).toBe(MOCK_RELEASE_ID);
+    const queue = await request(app).get('/api/release-queue');
+    expect(queue.body).toEqual({ active: null });
+    const detail = await request(app).get(`/api/releases/${MOCK_RELEASE_ID}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({ release_id: MOCK_RELEASE_ID, status: 'promoted', round: 1 });
+    const checks = await request(app).get(`/api/releases/${MOCK_RELEASE_ID}/release-checks`);
+    expect(checks.status).toBe(200);
+    const seedRuns = await request(app).get(`/api/runs?release_id=${MOCK_RELEASE_ID}&kind=promote_seed`);
+    expect(seedRuns.body).toEqual({ total_count: 0, runs: [] });
+    expect((await request(app).get('/api/releases/rel-unknown')).status).toBe(404);
   });
 });

@@ -1,20 +1,21 @@
-// A fake of the gRPC services the ui server calls: run-controller's
-// RunService, agent-remediation's RemediationFixes and catalog's CatalogQuery.
+// A fake of the services the ui server calls: run-controller's RunService,
+// agent-remediation's RemediationFixes and catalog's CatalogQuery over gRPC,
+// and release-controller over HTTP (mock-release-controller.ts).
 // It answers from the mock state (mock-scenarios.ts) in the messages the real
 // services send, so the ui server runs unchanged against it and the page gets
-// the answers the real server builds. RunService answers the reads of the
-// dashboard and the schedule page, RemediationFixes lists no fix, and every
+// the answers the real server builds. They answer the reads of every
+// dashboard tab, the schedule page, the node page and the release page; every
 // other method answers UNIMPLEMENTED and is logged.
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import path from 'node:path';
 import type { GraphEdge } from '../src/client/types';
-import type { MockRun, MockSchedule, MockState } from './mock-scenarios';
+import { allNodes, MOCK_RELEASE_ID, type MockRun, type MockSchedule, type MockState, type MockTask } from './mock-scenarios';
+import { startMockReleaseController } from './mock-release-controller';
 
 type Handler = grpc.handleUnaryCall<any, any>;
 
-// The release every mock run executes on, and its promotion.
-const RELEASE_ID = 'rel-mock-0014';
+// The promotion of the release every mock run executes on.
 const PROMOTION_SEQ = 14;
 
 function loadService(protoFile: string, ...name: string[]): grpc.ServiceDefinition {
@@ -58,6 +59,13 @@ function page<T>(items: T[], pageSize: number, pageOffset: number, defaultSize: 
   return items.slice(pageOffset, pageOffset + size);
 }
 
+// The tasks of one node across every mock run, newest run first.
+function tasksOfNode(state: MockState, nodeId: string): { run: MockRun; task: MockTask }[] {
+  return [...state.runs.values()]
+    .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())
+    .flatMap((run) => run.tasks.filter((t) => t.node_id === nodeId).map((task) => ({ run, task })));
+}
+
 const builtNodes = (s: MockSchedule) => s.graph.nodes.filter((n) => n.node_type !== 'unknown-external' && !n.dormant);
 const isActive = (run: MockRun) => run.completed_at === null;
 const jobName = (nodeId: string) => nodeId.replace(/[._]/g, '-').toLowerCase();
@@ -86,7 +94,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
     operation: 'run',
     status: run.status,
     failure_reason: '',
-    release_id: RELEASE_ID,
+    release_id: MOCK_RELEASE_ID,
     promotion_seq: String(PROMOTION_SEQ),
     initiated_by: '',
     created_at: timestamp(run.created_at),
@@ -158,7 +166,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
           completed_at: rfc3339(r.completed_at),
           failure_reason: '',
           kind: 'cron',
-          release_id: RELEASE_ID,
+          release_id: MOCK_RELEASE_ID,
         })),
         total_count: completed.length,
       });
@@ -264,13 +272,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
     // mock runs; search matches a table name, as run-controller's does.
     ListNodes: (call, callback) => {
       const { search, project_name, dormant_only, limit, offset } = call.request;
-      const nodes = new Map<string, { node_type: string; dormant: boolean }>();
-      for (const s of state.schedules) {
-        for (const n of s.graph.nodes) {
-          if (n.node_type !== 'unknown-external') nodes.set(n.node_id, { node_type: n.node_type, dormant: n.dormant });
-        }
-      }
-      const runs = [...state.runs.values()].sort((a, b) => b.created_at.getTime() - a.created_at.getTime());
+      const nodes = allNodes(state);
       const listed = [...nodes]
         .filter(([id, n]) => {
           const { project_name: project, table_name } = splitNodeId(id);
@@ -279,7 +281,7 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
         .sort(([a], [b]) => (a < b ? -1 : 1));
       callback(null, {
         nodes: page(listed, limit, offset, 50).map(([id, n]) => {
-          const tasks = runs.flatMap((r) => r.tasks.filter((t) => t.node_id === id).map((t) => ({ run: r, task: t })));
+          const tasks = tasksOfNode(state, id);
           const done = tasks.filter(({ task }) => task.status === 'succeeded' || task.status === 'failed');
           const ok = done.filter(({ task }) => task.status === 'succeeded').length;
           return {
@@ -301,6 +303,74 @@ function runServiceHandlers(state: MockState): Record<string, Handler> {
         total_count: listed.length,
       });
     },
+
+    ListNodeProjects: (_call, callback) => {
+      const projects = new Set([...allNodes(state).keys()].map((id) => splitNodeId(id).project_name));
+      callback(null, { project_names: [...projects].sort() });
+    },
+
+    ListNodeNames: (call, callback) => {
+      const names = new Set(
+        [...allNodes(state).keys()]
+          .map(splitNodeId)
+          .filter((n) => !call.request.project_name || n.project_name === call.request.project_name)
+          .map((n) => n.table_name),
+      );
+      callback(null, { table_names: [...names].sort() });
+    },
+
+    // A node's tasks across the mock runs, newest first. Every mock task runs
+    // its node, so a test or build history is empty.
+    ListNodeTasks: (call, callback) => {
+      const { project_name, schema_name, table_name, limit, operation } = call.request;
+      const nodeId = `${project_name}.${schema_name}.${table_name}`;
+      const tasks = operation && operation !== 'run' ? [] : tasksOfNode(state, nodeId);
+      callback(null, {
+        tasks: page(tasks, limit, 0, 50).map(({ run, task }) => {
+          const last = task.attempts[task.attempts.length - 1];
+          return {
+            run_id: run.run_id,
+            schedule_name: run.schedule_name,
+            kind: 'cron',
+            run_status: run.status,
+            task_id: task.task_id,
+            task_status: task.status,
+            attempt: Math.max(0, task.attempts.length - 1),
+            image_tag: 'mock-1',
+            created_at: rfc3339(run.created_at),
+            started_at: rfc3339(task.attempts[0]?.started_at),
+            completed_at: rfc3339(last?.finished_at),
+            error_message: last?.error_message ?? '',
+            log_s3_key: '',
+            operation: 'run',
+            run_results_uri: '',
+            content_hash: '',
+            failure_class: last?.failure_class ?? '',
+            failure_reason: last?.failure_reason ?? '',
+            wait_reason: '',
+            waiting_on_run_id: '',
+            waiting_since: '',
+            blocking_objects: [],
+          };
+        }),
+        outage: null,
+      });
+    },
+  };
+}
+
+// catalog's reads of a node page: the node's type, and no data contract (no
+// mock node has one).
+function catalogHandlers(state: MockState): Record<string, Handler> {
+  return {
+    GetNode: (call, callback) => {
+      const { project_name, schema_name, table_name } = call.request;
+      const node = allNodes(state).get(`${project_name}.${schema_name}.${table_name}`);
+      if (!node) return callback({ code: grpc.status.NOT_FOUND, details: 'node not found' });
+      callback(null, { node_type: node.node_type, test_count: 0, test_count_known: false, inactive: false });
+    },
+    GetNodeDataContract: (_call, callback) => callback({ code: grpc.status.NOT_FOUND, details: 'no data contract' }),
+    ListNodeDataContractVersions: (_call, callback) => callback(null, { versions: [] }),
   };
 }
 
@@ -321,11 +391,12 @@ export interface MockBackendAddresses {
   runController: string;
   remediation: string;
   catalog: string;
+  releaseController: string;
 }
 
 export interface MockBackend {
   // The port each service listens on, as bound.
-  ports: { runController: number; remediation: number; catalog: number };
+  ports: { runController: number; remediation: number; catalog: number; releaseController: number };
   stop: () => void;
 }
 
@@ -338,8 +409,8 @@ async function serve(address: string, add: (server: grpc.Server) => void): Promi
   return { server, port };
 }
 
-// Starts the three fake services, each on its own address; port 0 picks a
-// free port.
+// Starts the four fake services, each on its own host:port address; port 0
+// picks a free port.
 export async function startMockBackend(state: MockState, addresses: MockBackendAddresses): Promise<MockBackend> {
   const runService = loadService('run.proto', 'run', 'v1', 'RunService');
   const remediationService = loadService('remediation/v1/remediation.proto', 'remediation', 'v1', 'RemediationFixes');
@@ -352,12 +423,15 @@ export async function startMockBackend(state: MockState, addresses: MockBackendA
       ListFixes: (_call, callback) => callback(null, { fixes: [] }),
     })));
   const catalog = await serve(addresses.catalog, (s) =>
-    s.addService(catalogService, withUnimplemented('CatalogQuery', catalogService, {})));
+    s.addService(catalogService, withUnimplemented('CatalogQuery', catalogService, catalogHandlers(state))));
+
+  const releaseController = await startMockReleaseController(state, addresses.releaseController);
 
   return {
-    ports: { runController: run.port, remediation: remediation.port, catalog: catalog.port },
+    ports: { runController: run.port, remediation: remediation.port, catalog: catalog.port, releaseController: releaseController.port },
     stop: () => {
       for (const { server } of [run, remediation, catalog]) server.forceShutdown();
+      releaseController.server.close();
     },
   };
 }

@@ -17,6 +17,9 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+// The release every mock run executes on, which is the live release.
+export const MOCK_RELEASE_ID = 'rel-mock-0014';
+
 export interface MockAttempt {
   attempt: number;
   status: AttemptStatus;
@@ -60,6 +63,8 @@ export interface MockSchedule {
 }
 
 export interface MockState {
+  // The moment the state was built, which every mock time counts back from.
+  builtAt: Date;
   schedules: MockSchedule[];
   runs: Map<string, MockRun>;
 }
@@ -274,5 +279,17 @@ export function buildMockState(now: number = Date.now()): MockState {
       runs: scheduleRuns,
     };
   });
-  return { schedules, runs };
+  return { builtAt: new Date(now), schedules, runs };
+}
+
+// Every node continuo builds across the schedules (every node but the
+// unknown-external tables), by node id.
+export function allNodes(state: MockState): Map<string, { node_type: string; dormant: boolean }> {
+  const nodes = new Map<string, { node_type: string; dormant: boolean }>();
+  for (const s of state.schedules) {
+    for (const n of s.graph.nodes) {
+      if (n.node_type !== 'unknown-external') nodes.set(n.node_id, { node_type: n.node_type, dormant: n.dormant });
+    }
+  }
+  return nodes;
 }
