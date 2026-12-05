@@ -112,6 +112,21 @@ func TestOneSentencePerLine_MoreSpaceAndOpeningMarksStillStartASentence(t *testi
 		`AGENTS.md:6: a second sentence starts at "[The docs](x) say so."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
+func TestOneSentencePerLine_ASentenceMayOpenWithALowercaseName(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"run-controller/AGENTS.md": declares +
+			"A check without a digest fails. run-controller refuses it.\n" +
+			"It reads the table. continuo never builds it.\n" +
+			"It reads the table. continuo's own copy is kept.\n" +
+			"A run is stored, e.g. run-controller keeps it.\n" +
+			"It writes a row. continuous data is not a name.\n",
+	})
+	assertFindings(t, got,
+		`run-controller/AGENTS.md:2: a second sentence starts at "run-controller refuses it."; this file declares "One sentence per line", so give it a line of its own`,
+		`run-controller/AGENTS.md:3: a second sentence starts at "continuo never builds it."; this file declares "One sentence per line", so give it a line of its own`,
+		`run-controller/AGENTS.md:4: a second sentence starts at "continuo's own copy is kept."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
 func TestOneSentencePerLine_FencesInListsAndQuotesAreCode(t *testing.T) {
 	got := sentenceFindingsIn(t, map[string]string{
 		"AGENTS.md": declares +

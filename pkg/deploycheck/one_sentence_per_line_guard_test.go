@@ -2,7 +2,9 @@ package deploycheck
 
 import (
 	"fmt"
+	"path"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -14,13 +16,36 @@ const oneSentenceRule = "One sentence per line"
 // snippetRunes is how much of the second sentence a finding quotes.
 const snippetRunes = 60
 
+// brandName is the product's name, lowercase even when it opens a sentence.
+const brandName = "continuo"
+
+// lowercaseNames returns the names that open a sentence in lowercase: the
+// brand and each component, a top-level folder that holds an AGENTS.md.
+func lowercaseNames(files []string) []string {
+	names := []string{brandName}
+	for _, f := range files {
+		if dir, base := path.Split(f); base == "AGENTS.md" && dir != "" && !strings.Contains(strings.TrimSuffix(dir, "/"), "/") {
+			names = append(names, strings.TrimSuffix(dir, "/"))
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+// sentenceEndPattern matches a `.`, `?` or `!`, with any closing marks after
+// it (`)`, `"`, `'`, `*`, `_`), followed by spaces or tabs and the start of
+// the next sentence: a capital letter, a backtick or one of names followed by
+// a space or `'s`, with any opening marks before it (`*`, `_`, `(`, `"`, `'`,
+// `[`). The submatch is that start, its opening marks included.
+func sentenceEndPattern(names []string) *regexp.Regexp {
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = regexp.QuoteMeta(n)
+	}
+	return regexp.MustCompile("[.?!][)\"'*_]*[ \t]+([*_(\"'\\[]*(?:[A-Z`]|(?:" + strings.Join(quoted, "|") + ")(?:\\s|'s|’s)))")
+}
+
 var (
-	// sentenceEnd is a `.`, `?` or `!`, with any closing marks after it
-	// (`)`, `"`, `'`, `*`, `_`), followed by spaces or tabs and a capital
-	// letter or a backtick, with any opening marks before it (`*`, `_`, `(`,
-	// `"`, `'`, `[`): the start of the next sentence. The submatch is that
-	// start, its opening marks included.
-	sentenceEnd = regexp.MustCompile("[.?!][)\"'*_]*[ \t]+([*_(\"'\\[]*[A-Z`])")
 	// abbreviationEnd is an abbreviation whose last dot ends the text before
 	// it, which therefore ends no sentence.
 	abbreviationEnd = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:e\.g|i\.e|etc|vs)\.$`)
@@ -63,6 +88,7 @@ func checkOneSentencePerLine(root string) ([]sentenceFinding, error) {
 	if err != nil {
 		return nil, err
 	}
+	sentenceEnd := sentenceEndPattern(lowercaseNames(files))
 	var findings []sentenceFinding
 	for _, f := range files {
 		content, ok, err := readTrackedFile(root, f)
@@ -74,7 +100,7 @@ func checkOneSentencePerLine(root string) ([]sentenceFinding, error) {
 		}
 		lines := strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")
 		if declaresOneSentencePerLine(lines) {
-			findings = append(findings, scanForSecondSentences(f, lines)...)
+			findings = append(findings, scanForSecondSentences(f, lines, sentenceEnd)...)
 		}
 	}
 	return findings, nil
@@ -90,8 +116,8 @@ func declaresOneSentencePerLine(lines []string) bool {
 }
 
 // scanForSecondSentences returns a finding for each sentence that starts
-// after another on the same line, outside fenced code blocks.
-func scanForSecondSentences(file string, lines []string) []sentenceFinding {
+// after another on the same line, outside fenced code blocks and headings.
+func scanForSecondSentences(file string, lines []string, sentenceEnd *regexp.Regexp) []sentenceFinding {
 	var findings []sentenceFinding
 	fence := ""
 	for i, line := range lines {
@@ -108,7 +134,7 @@ func scanForSecondSentences(file string, lines []string) []sentenceFinding {
 		if fence != "" || heading.MatchString(line) {
 			continue
 		}
-		for _, start := range secondSentenceStarts(line) {
+		for _, start := range secondSentenceStarts(line, sentenceEnd) {
 			findings = append(findings, sentenceFinding{File: file, Line: i + 1, Next: line[start:]})
 		}
 	}
@@ -132,7 +158,7 @@ func closesFence(open, run, rest string) bool {
 // secondSentenceStarts returns the byte offset in line of each sentence that
 // starts after another. A list or quote marker opens no sentence, the text of
 // inline code ends none, and neither does an abbreviation.
-func secondSentenceStarts(line string) []int {
+func secondSentenceStarts(line string, sentenceEnd *regexp.Regexp) []int {
 	prose := maskInlineCode(line)
 	from := 0
 	if m := listMarker.FindStringIndex(prose); m != nil {
