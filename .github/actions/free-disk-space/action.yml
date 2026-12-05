@@ -1,0 +1,16 @@
+name: Free disk space
+description: >
+  Removes the tools a GitHub-hosted Ubuntu runner ships and continuo's CI never
+  uses (the Android SDK, .NET, Haskell, Boost and CodeQL), about 20 GB, before
+  any Docker work, then prints how full the disks are. The rest of the tool
+  cache stays, since actions/setup-go and actions/setup-node read it.
+
+runs:
+  using: composite
+  steps:
+    - name: Remove unused runner tools
+      shell: bash
+      run: |
+        sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+          /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+        df -h / /mnt 2>/dev/null || df -h /

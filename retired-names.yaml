@@ -160,7 +160,6 @@ names:
       - "deploy/dbt-image-contract.md"
       - "deploy/python-image-contract.md"
       - "deploy/redis-acl-rules.acl"
-      - "docker-compose.ci.yml"
       - "docker-compose.yml"
       - "docs"
       - "execution-controller/adapters"

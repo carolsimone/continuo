@@ -674,7 +674,7 @@ pods, answering ui/Dex endpoints, and a catalog backup that reaches the bucket
 and shows on catalog's `/metrics`. Install jobs also add a CI-only
 low-CPU-request values override so the chart fits the runner's 2 vCPUs. PR
 installs use the latest published main-branch images, so they prove the
-install path; the e2e suite in `ci.yml` proves the code. The kind cluster
+install path; the e2e suite in `ci-sharded.yml` proves the code. The kind cluster
 these jobs create enforces `NetworkPolicy`, so the chart's default-deny and
 allow policies are exercised here, not just rendered — the BYO fixture
 datastores need their own explicit ingress-allow policies because the chart's

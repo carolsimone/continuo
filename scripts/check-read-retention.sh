@@ -7,10 +7,10 @@
 # release-controller's retention deletes them, and never for a release that is
 # still the live release or that a production pointer names.
 #
-# Usage: check-read-retention.sh [compose-file...]   (default: the repo's compose files)
+# Usage: check-read-retention.sh [compose-file...]   (default: docker-compose.yml)
 set -uo pipefail
 cd "$(dirname "$0")/.."
-if [ "$#" -eq 0 ]; then set -- docker-compose.yml docker-compose.ci.yml; fi
+if [ "$#" -eq 0 ]; then set -- docker-compose.yml; fi
 rc=0
 for f in "$@"; do
   [ -f "$f" ] || continue

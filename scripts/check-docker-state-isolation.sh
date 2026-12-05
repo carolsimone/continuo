@@ -1,24 +1,23 @@
 #!/usr/bin/env bash
-# Fails if a workflow job shares Docker client state with jobs running
-# concurrently on the same machine.
+# Fails if a workflow job that uses Docker keeps its Docker client state in
+# the runner user's ~/.docker instead of a directory of its own.
 #
-# Both self-hosted runner agents execute as the same OS user, so unless a job
-# points DOCKER_CONFIG at a private directory they all read and write one
-# ~/.docker. Two things live there that concurrent jobs then clobber:
+# On a self-hosted runner every job runs as the same OS user, so unless a job
+# points DOCKER_CONFIG at a private directory each job reads what the jobs
+# before it left in one ~/.docker. Two things live there:
 #
-#   * buildx/current — the selected builder. A sibling job's
-#     `docker buildx create --use` (every setup-buildx-action does this)
-#     redirects an in-flight build onto a docker-container builder, which is
-#     isolated from the daemon's image store; a locally-built base tag such as
+#   * buildx/current — the selected builder. Another job's
+#     `docker buildx create --use` (every setup-buildx-action does this) moves
+#     builds onto a docker-container builder, which is isolated from the
+#     daemon's image store; a locally-built base tag such as
 #     `FROM continuo-base:latest` then resolves against docker.io and fails
 #     with "pull access denied".
-#   * config.json — registry credentials. docker/login-action's post step logs
-#     out, dropping the auth entry a concurrent push still needs, which fails
-#     with "failed to fetch anonymous token".
+#   * config.json — registry credentials, which another job's
+#     docker/login-action writes and its post step removes.
 #
 # Selecting the builder with a `docker buildx use` step does not fix the first
-# case: it writes the same shared pointer and loses the next race. Only the
-# per-process BUILDX_BUILDER environment variable is immune.
+# case: it writes the same shared pointer. Only the per-process BUILDX_BUILDER
+# environment variable is private to the job.
 set -uo pipefail
 
 WORKFLOW_DIR="${1:-.github/workflows}"
@@ -63,10 +62,10 @@ if grep -rnE '^[^#]*docker buildx use' "$WORKFLOW_DIR"/*.yml >/dev/null 2>&1; th
   rc=1
 fi
 
-# The CI job builds images FROM local-only tags (continuo-base, dbt-base,
+# The CI builds images FROM local-only tags (continuo-base, dbt-base,
 # s3-sidecar), which only the docker driver can resolve.
-if ! grep -qE '^\s*BUILDX_BUILDER:\s*default\s*$' "$WORKFLOW_DIR/ci.yml"; then
-  echo "DOCKER STATE VIOLATION: ${WORKFLOW_DIR}/ci.yml must pin BUILDX_BUILDER: default — its builds resolve local-only base tags from the daemon image store" >&2
+if ! grep -qE '^\s*BUILDX_BUILDER:\s*default\s*$' "$WORKFLOW_DIR/ci-sharded.yml"; then
+  echo "DOCKER STATE VIOLATION: ${WORKFLOW_DIR}/ci-sharded.yml must pin BUILDX_BUILDER: default — its builds resolve local-only base tags from the daemon image store" >&2
   rc=1
 fi
 

@@ -1,9 +1,8 @@
 name: security
 
-# Deliberately separate from ci.yml. The CI job runs on a single self-hosted
-# runner and takes ~55 minutes because it builds images and stands up kind; these
-# scans need neither, so putting them here keeps them off the shared runner and
-# gives fast, independent feedback.
+# Deliberately separate from ci-sharded.yml, whose e2e jobs build images and
+# stand up kind; these scans need neither, so they run here and give fast,
+# independent feedback.
 on:
   pull_request:
     branches:

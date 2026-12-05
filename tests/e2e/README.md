@@ -152,32 +152,38 @@ covered by ui unit tests.
 
 ### How CI runs it
 
-CI mirrors the blank-state flow above:
+`.github/workflows/ci-sharded.yml`, the one CI, runs the suite in six shards,
+each on a GitHub-hosted arm64 runner of its own that builds its own stack from
+a blank state. Each shard's `e2e` job runs:
 
-1. `bash scripts/setup.sh` (with `CI=true` set automatically by GitHub Actions)
-2. Wait for containers to be running
-3. Build + start `run-controller` and `catalog` binaries (gRPC health check)
-4. Run per-component unit tests
-5. Build + start `topology-controller`
-6. `docker compose up -d ui`
-7. `bash tests/e2e/deploy-execution-controller.sh` (images pushed and loaded by setup.sh)
-8. `docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -timeout 172m /app/tests/e2e/...`
-9. `bash tests/e2e/cleanup-execution-controller.sh`
+1. `bash scripts/setup.sh`, under `scripts/run-with-deadline.sh`, which kills
+   every process it started after 45 minutes
+2. `make wait-for-components`: every component container is running
+3. On the first shard only, `make test-containers`: the tests that run inside
+   the stack's containers (agent-remediation's packaging test,
+   topology-controller, s3-sidecar and dbt)
+4. `bash tests/e2e/start-components.sh`
+5. `docker compose up -d ui`
+6. `bash tests/e2e/deploy-execution-controller.sh` (images pushed and loaded by setup.sh)
+7. `docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -timeout 100m -run '<the shard's tests>' /app/tests/e2e/...`
+8. `bash tests/e2e/cleanup-execution-controller.sh`
 
 CI uses `deploy-execution-controller.sh` (not `provision-k8s-test-env.sh`) because
 `setup.sh` already built every image, pushed the Job images to the local registry
 and loaded execution-controller into kind.
 
-### How ci-sharded runs it
+The `plan` job splits the tests with `scripts/e2e-shards.py`, using the time
+each test took in an earlier run (`tests/e2e/durations.json`), so every shard
+runs about as long. A test with no recorded time weighs the median. The first
+shard's container tests are recorded there too, under `container-tests`, and
+the plan gives that shard less e2e time to make up for them. To refresh the
+times, download the `e2e-durations` artifact of a green ci-sharded run and copy
+its `durations.json` over `tests/e2e/durations.json`.
 
-`.github/workflows/ci-sharded.yml` runs the same steps on six GitHub-hosted
-arm64 runners at once. Each runner builds its own stack and runs one shard of
-the suite, with `go test -run` naming that shard's tests. The `plan` job splits
-the tests with `scripts/e2e-shards.py`, using the time each test took in an
-earlier run (`tests/e2e/durations.json`), so every shard runs about as long. A
-test with no recorded time weighs the median. To refresh the times, download
-the `e2e-durations` artifact of a green ci-sharded run and copy its
-`durations.json` over `tests/e2e/durations.json`.
+Timeouts: each shard's `go test -timeout` is 100 minutes, which covers the
+shard's planned time several times over and the suite's longest per-test
+context ceiling (47 minutes, the seed reload test), so a wedged test fails
+with its own assertion. The step around it allows 110 minutes, the job 150.
 
 A shard runs only some of the tests, in the suite's order, so a test cannot
 rely on what another test leaves behind. Each test sets up what it reads:
@@ -222,7 +228,7 @@ The controller in kind connects to docker-compose services via docker bridge net
 
 kind pulls every image a Job runs from a local registry, so each image has a registry digest and a Job can name it `image@sha256:…`. `scripts/lib/registry.sh` holds the steps, and `scripts/setup.sh` and `tests/e2e/provision-k8s-test-env.sh` run them:
 
-- **The registry** is the container `continuo-registry` (`registry:3.1.2`), on the `kind` Docker network. On the host it answers on `localhost:5001`, where `docker push` reaches it; on a kind lane of the self-hosted runner, whose Docker daemon publishes on the lane's own `CI_HOST_IP` (127.0.N.1), it is published and pushed to on `<CI_HOST_IP>:5001`, so two lanes never take the same host port, and every image keeps its `localhost:5001/…` name. `setup.sh` starts it empty, so its storage holds only that run's images; `provision-k8s-test-env.sh` starts it when it is not running and keeps what it holds. `make nuke` removes it.
+- **The registry** is the container `continuo-registry` (`registry:3.1.2`), on the `kind` Docker network. It is published on the host at `127.0.0.1:5001`, where `docker push` reaches it as `localhost:5001`. `setup.sh` starts it empty, so its storage holds only that run's images; `provision-k8s-test-env.sh` starts it when it is not running and keeps what it holds. `make nuke` removes it.
 - **kind pulls from it.** Each kind node gets `/etc/containerd/certs.d/localhost:5001/hosts.toml`, which sends `localhost:5001` to `http://continuo-registry:5000`. So one reference, such as `localhost:5001/service-1:<tag>`, works for the host's push and for the node's pull. containerd 2.1, in `kindest/node:v1.34.0`, reads that folder only when its CRI plugin's `config_path` names it, so a node whose containerd does not read it gets that setting at the end of `/etc/containerd/config.toml` and containerd restarts once; a node config that already declares the CRI registry table is refused instead, naming the setting to add.
 - **What is pushed:** the dbt project images (`localhost:5001/service-<n>:<tag>`), continuo's images that run as Jobs (`continuo-dbt`, `s3-sidecar`, and the validation image under its published name, `localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:<version>`), and the python fixture images under a tag of their content (`localhost:5001/continuo-e2e-py-probe:<12 hex>`, `localhost:5001/continuo-e2e-named-user:<12 hex>`). execution-controller's own image is not a Job image: it is loaded into the node with `kind load`.
 - **Pulled onto the node.** Once pushed, `registry_pull_on_cluster` pulls every recorded image by tag onto each kind node (`crictl pull`, from the registry), so a Job's first pod does not spend its 60 s start timeout (`JOB_START_TIMEOUT_SECONDS`) pulling and unpacking an image.
@@ -365,17 +371,18 @@ The failure model `ftable_e` runs in the `service-2` Docker image but JOINs `pub
 
 - Happy path: ~1 minute
 - Failure path: ~1 minute (3 attempts, each retry dispatched at once)
-- Whole suite: about 70 minutes in the CI e2e job for every test but the seed reload test, which
+- Whole suite, run in one go: about 70 minutes for every test but the seed reload test, which
   adds an estimated 20 to 30 minutes (a release, a 60 s seed reconcile pass and three seed loads).
-  The job starts the stack cold and measures the whole suite on every run.
-- Timeout: 172 minutes for the whole `tests/e2e/...` package (`go test -timeout`).
+  `tests/e2e/durations.json` holds each test's time from the last refresh.
+- Timeout: 172 minutes for the whole `tests/e2e/...` package (`go test -timeout`) when it runs
+  in one go, as `make e2e` and `make e2e-test` run it.
   Derived, not measured: the two longest per-test context ceilings (47m for
   the seed reload test, 40m for the remediation parse test) wedging in one
   run, plus 85m for the rest of the suite (a healthy cold run of it takes about
   70m). Every per-test context has to be
   able to fire before the package timeout, or a wedge prints a goroutine dump
-  instead of a named assertion. `.github/workflows/ci.yml` uses the same value
-  and allows 187 `timeout-minutes` around it.
+  instead of a named assertion. CI runs a shard of the suite at a time, with
+  its own timeout (see "How CI runs it").
 
 ## Troubleshooting
 

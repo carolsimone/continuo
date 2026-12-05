@@ -20,10 +20,12 @@ import { loadMaintenance } from './maintenance';
 import { readSecret } from './secrets';
 
 const PORT = parseInt(process.env.PORT || '8090', 10);
-const RUN_CONTROLLER_GRPC_ADDR = process.env.RUN_CONTROLLER_GRPC_ADDR || 'localhost:50051';
-const CATALOG_GRPC_ADDR = process.env.CATALOG_GRPC_ADDR || 'localhost:50052';
-const AGENT_CHAT_GRPC_ADDR = process.env.AGENT_CHAT_GRPC_ADDR || 'localhost:50053';
-const REMEDIATION_GRPC_ADDR = process.env.REMEDIATION_GRPC_ADDR || 'localhost:50054';
+// The default gRPC addresses are the host ports docker-compose.yml publishes
+// each component on, for a ui server run on the host beside the compose stack.
+const RUN_CONTROLLER_GRPC_ADDR = process.env.RUN_CONTROLLER_GRPC_ADDR || 'localhost:20051';
+const CATALOG_GRPC_ADDR = process.env.CATALOG_GRPC_ADDR || 'localhost:20052';
+const AGENT_CHAT_GRPC_ADDR = process.env.AGENT_CHAT_GRPC_ADDR || 'localhost:20053';
+const REMEDIATION_GRPC_ADDR = process.env.REMEDIATION_GRPC_ADDR || 'localhost:20054';
 const CONFIG_FILE = process.env.CONFIG_FILE;
 const RELEASE_CONTROLLER_URL = process.env.RELEASE_CONTROLLER_URL || 'http://release-controller:8088';
 const CHAT_BRIDGE_ENABLED = process.env.CHAT_BRIDGE_ENABLED === 'true';

@@ -2,7 +2,7 @@
 # Fails if the CI workflow re-implements build/run logic inline instead of calling
 # Make targets / scripts. Keeps local and CI on the same primitives.
 set -uo pipefail
-CI_FILE="${1:-.github/workflows/ci.yml}"
+CI_FILE="${1:-.github/workflows/ci-sharded.yml}"
 patterns=(
   'docker exec .*go build|inline Go build (use a Make target / start-components.sh)'
   'go run main\.go|inline component start (use start_go_component)'

@@ -7,7 +7,7 @@ name: install-test
 # Runs on PRs that touch the chart or this harness, and as a callable gate
 # for the release workflow (which passes the release image tag). PR runs
 # install the latest published main-branch images from ghcr — this proves the
-# install path; ci.yml's e2e suite proves the code.
+# install path; ci-sharded.yml's e2e suite proves the code.
 #
 # Always GitHub-hosted: needs no repo secrets (the ghcr images are public),
 # so it is fork-safe and never routes to the self-hosted box.

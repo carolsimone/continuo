@@ -6,9 +6,6 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${HERE}/common.sh"
-# registry.sh reads CI_HOST_IP when it is sourced; the tests below the lane
-# section expect a host with none.
-unset CI_HOST_IP
 source "${HERE}/registry.sh"
 
 fail=0
@@ -386,38 +383,6 @@ reset_stubs
 printf '# header\nservice-1:t localhost:5001/service-1:t localhost:5001/service-1@sha256:%064d\n' 0 >"$RECORD"
 registry_check_record "$RECORD" >/dev/null 2>&1; rc=$?
 assert "check passes for a record that names an image" "[ $rc -eq 0 ]"
-
-# --- a kind lane of the self-hosted runner (CI_HOST_IP) -------------------
-# Each lane's Docker daemon publishes on the lane's own 127.0.N.1, so the
-# registry is published and reached there, while every image keeps its
-# localhost:5001 name.
-CI_HOST_IP=127.0.2.1 source "${HERE}/registry.sh"
-reset_stubs; REG_STATE=absent REG_ON_KIND=0
-registry_start >/dev/null 2>&1; rc=$?
-assert "a lane's registry starts" "[ $rc -eq 0 ]"
-assert "a lane's registry is published on the lane's address" \
-  "called 'docker run -d --restart=always --name continuo-registry -p 127.0.2.1:5001:5000 registry:3.1.2'"
-assert "a lane's registry is waited for on the lane's address" "called 'http://127.0.2.1:5001/v2/'"
-
-reset_stubs; REG_SHAPE="registry:3.1.2 127.0.0.1:5001"
-registry_start >/dev/null 2>&1
-assert "a lane's registry published on 127.0.0.1 is run again on the lane's address" \
-  "called 'docker rm -f -v continuo-registry' && called '-p 127.0.2.1:5001:5000'"
-
-reset_stubs
-registry_push "$RECORD" service-1:abc >/dev/null 2>&1; rc=$?
-want_digest="$(digest_of 'http://127.0.2.1:5001/v2/service-1/manifests/abc')"
-assert "a lane's push succeeds" "[ $rc -eq 0 ]"
-assert "a lane's push tags the image with its registry name" "called 'docker tag service-1:abc localhost:5001/service-1:abc'"
-assert "a lane's push pushes through the lane's address" "called 'docker push 127.0.2.1:5001/service-1:abc'"
-assert "a lane's record names the image by its registry name" \
-  "[ \"\$(cat '$RECORD')\" = 'service-1:abc localhost:5001/service-1:abc localhost:5001/service-1@${want_digest}' ]"
-
-CI_HOST_IP=localhost source "${HERE}/registry.sh"
-assert "a CI_HOST_IP of localhost publishes on 127.0.0.1" \
-  "[ \"\$REGISTRY_BIND_IP\" = 127.0.0.1 ] && [ \"\$REGISTRY_PUSH_HOST\" = localhost:5001 ]"
-unset CI_HOST_IP
-source "${HERE}/registry.sh"
 
 # --- the two scripts that provision kind run every step -------------------
 # A script that stops calling a step leaves its Jobs without their images,
