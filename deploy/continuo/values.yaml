@@ -14,10 +14,15 @@ global:
   # Continuo-owned images resolve to:
   #   <imageRegistry>/<imageRepositoryPrefix>/continuo-<name>:<imageTag>
   # imageRegistry may be "" for images side-loaded into the cluster
-  # (then the ref is <imageRepositoryPrefix>/continuo-<name>:<imageTag>).
+  # (then the ref is <imageRepositoryPrefix>/continuo-<name>:<imageTag>, by tag
+  # alone even in a published chart, since a side-loaded image has no registry
+  # digest).
   imageRegistry: ghcr.io
   imageRepositoryPrefix: carolsimone
-  # Empty string = use the chart appVersion (set by the release flow).
+  # Empty string = use the chart appVersion (set by the release flow). A
+  # published chart names each continuo image at that tag by its digest
+  # (files/image-digests.yaml, written by the release workflow); any other tag
+  # names the images by tag alone.
   imageTag: ""
   imagePullPolicy: IfNotPresent
 
@@ -36,9 +41,12 @@ global:
   logLevel: INFO
 
   # Registry/namespace prefix for per-team dbt images (execution-controller
-  # composes "<prefix>/<project>:<tag>" for compile/seed/scheduled Jobs).
+  # composes "<prefix>/<project>@<digest>" for compile/seed/scheduled Jobs, and
+  # "<prefix>/<project>:<tag>" for a stored release that names no digest).
   # Empty renders DOCKERHUB_USERNAME="", which execution-controller treats as
-  # unset, so team images resolve to bare names (side-loaded).
+  # unset, so team images resolve to bare names (Docker Hub's library). A
+  # release names its image's digest, so the image must sit in a registry the
+  # cluster pulls from.
   teamImagePrefix: ""
 
   runControllerGrpcAddr: run-controller:50051

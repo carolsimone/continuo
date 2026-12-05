@@ -6,6 +6,7 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
+	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
 	"github.com/carolsimone/continuo/release-controller/service/handlers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,16 +30,14 @@ func decodeLegRequest(t *testing.T, payload []byte) legRequest {
 	return p
 }
 
-// releaseThroughSeedBuild takes a release of svc-fin, with the image digest
-// given (none when empty), from intake to its seed-build leg on a topology
-// whose nodes carry what topology-controller joins onto them.
+// releaseThroughSeedBuild takes a stored release of svc-fin, with the image
+// digest given (none when empty), from the queue to its seed-build leg on a
+// topology whose nodes carry what topology-controller joins onto them.
 func releaseThroughSeedBuild(t *testing.T, releaseID, digest string) (*handlers.Deps, *fakeStore) {
 	t.Helper()
 	deps, store := newTestDeps(t)
-	require.NoError(t, handlers.ReceiveCandidate(ctx(t), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-fin", ReleaseID: releaseID, ImageTag: "sha-fin", ImageDigest: digest,
-		Repo: "acme/demo", CommitSHA: "cafebabe",
-	}))
+	store.SeedRelease(releasecheck.NewCandidate(releaseID, "svc-fin", release.Image{Tag: "sha-fin", Digest: digest},
+		false, false, "acme/demo", "cafebabe", release.ManifestKindDbt, deps.Clock.Now()))
 	require.NoError(t, handlers.AdvanceQueue(ctx(t), deps))
 	require.NoError(t, handlers.HandleCompileResult(ctx(t), deps, handlers.HandleCompileResultInput{ReleaseID: releaseID, Status: "ok"}))
 	topo := topoSeedPlusModel()
@@ -77,8 +76,9 @@ func TestARelease_WithAnImageDigest_NamesItInEveryLegAndOnItsProductionPointer(t
 	assert.Equal(t, release.Image{Tag: "sha-fin", Digest: finDigest}, pointer.Image())
 }
 
-// A release without a digest asks for its legs by tag alone: no
-// node names a digest and the map of digests is empty.
+// A stored release that names no digest asks for
+// its legs by tag alone: no node names a digest and the map of digests is
+// empty.
 func TestARelease_WithoutAnImageDigest_NamesNoneInItsLegs(t *testing.T) {
 	deps, store := releaseThroughSeedBuild(t, "rel-tag", "")
 

@@ -73,6 +73,7 @@ func TestE2E_Remediation_CompileFailureProposesFix(t *testing.T) {
 	if fixtureProject == "" {
 		t.Skip("COMPILE_FIXTURE_PROJECT not set — compile-failure fixture not provisioned " +
 			"in this harness; enabling it needs a fixture dbt image pushed to the local registry " +
+			"and recorded by scripts/lib/registry.sh (postRelease sends the recorded digest), " +
 			"and its project mapped in tests/e2e/config/project_repos.yaml; " +
 			"the fixture project must also be bound in tests/e2e/ci-auth.json under repository id " +
 			e2eDbtRepositoryID + " so postRelease can submit it through the public API")

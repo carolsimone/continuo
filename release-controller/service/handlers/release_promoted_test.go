@@ -18,7 +18,7 @@ func promoteCandidate(t *testing.T, deps *handlers.Deps, releaseID string, topo 
 	t.Helper()
 	ctx := context.Background()
 	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: releaseID, ImageTag: "sha-" + releaseID, Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "svc-a", ReleaseID: releaseID, ImageTag: "sha-" + releaseID, ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 	}))
 	require.NoError(t, handlers.AdvanceQueue(ctx, deps))
 	require.NoError(t, handlers.HandleCompileResult(ctx, deps, handlers.HandleCompileResultInput{ReleaseID: releaseID, Status: "ok"}))
@@ -94,7 +94,7 @@ func TestPromote_BootstrapListsTheExactDiff(t *testing.T) {
 	deps.Bucket = "continuo"
 	ctx := context.Background()
 	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rBoot", ImageTag: "sha-a", Repo: "acme/demo", CommitSHA: "deadbeef", Bootstrap: true,
+		Project: "svc-a", ReleaseID: "rBoot", ImageTag: "sha-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef", Bootstrap: true,
 	}))
 	require.NoError(t, handlers.AdvanceQueue(ctx, deps))
 	require.NoError(t, handlers.HandleCompileResult(ctx, deps, handlers.HandleCompileResultInput{ReleaseID: "rBoot", Status: "ok"}))
@@ -135,7 +135,7 @@ func TestPromoteToProduction_CarriesTheContractBundle(t *testing.T) {
 		deps.Bucket = "continuo"
 		ctx := context.Background()
 		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-			Project: "svc-a", ReleaseID: "rV", ImageTag: "sha-rV", Repo: "acme/demo", CommitSHA: "deadbeef", Kind: "python",
+			Project: "svc-a", ReleaseID: "rV", ImageTag: "sha-rV", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef", Kind: "python",
 		}))
 		require.NoError(t, handlers.AdvanceQueue(ctx, deps))
 		require.NoError(t, handlers.HandleParsedManifest(ctx, deps, handlers.HandleParsedManifestInput{

@@ -45,7 +45,7 @@ func seedToValidating(t *testing.T, releaseID string) (*handlers.Deps, *fakeStor
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc-a",
 		ReleaseID: releaseID,
-		ImageTag:  "sha-a",
+		ImageTag:  "sha-a", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeef",
 	}))
@@ -262,7 +262,7 @@ func TestHandleValidationResult_AllOK_Promotes(t *testing.T) {
 	require.NotNil(t, pointer)
 	assert.Equal(t, "rA", pointer.ReleaseID())
 	assert.Equal(t, "s3://continuo/svc-a/rA/manifest.json", pointer.ManifestS3Key())
-	assert.Equal(t, release.Image{Tag: "sha-a"}, pointer.Image())
+	assert.Equal(t, release.Image{Tag: "sha-a", Digest: testImageDigest}, pointer.Image())
 }
 
 // seedToValidatingFix mirrors seedToValidating but seeds a
@@ -489,7 +489,7 @@ func seedToValidatingPython(t *testing.T, releaseID string) (*handlers.Deps, *fa
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc-py",
 		ReleaseID: releaseID,
-		ImageTag:  "sha-py",
+		ImageTag:  "sha-py", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeef",
 		Kind:      "python",
@@ -617,7 +617,7 @@ func seedToValidatingWithURIs(t *testing.T, releaseID string) (*handlers.Deps, *
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc-a",
 		ReleaseID: releaseID,
-		ImageTag:  "sha-a",
+		ImageTag:  "sha-a", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeef",
 	}))
@@ -818,7 +818,7 @@ func TestHandleValidationResult_Promote_StampsChangedAndProvenance(t *testing.T)
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc-a",
 		ReleaseID: "rA",
-		ImageTag:  "sha-a",
+		ImageTag:  "sha-a", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeef",
 	}))
@@ -868,7 +868,7 @@ func TestHandleValidationResult_Promote_TestNeverChangedButKeptInLiveRelease(t *
 	deps.Bucket = "continuo"
 
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 	}))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{
@@ -1051,7 +1051,7 @@ func TestHandleValidationResult_Promote_EmitsCodeBundleURIAndBootstrap(t *testin
 	deps.Bucket = "continuo"
 
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "svc-a", ReleaseID: "rA", ImageTag: "sha-a", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 	}))
 	require.NoError(t, handlers.AdvanceQueue(context.Background(), deps))
 	require.NoError(t, handlers.HandleCompileResult(context.Background(), deps, handlers.HandleCompileResultInput{

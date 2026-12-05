@@ -416,6 +416,16 @@ test-topology:
 # release/wait-for-image-publish_test.sh runs the step of release.yml that waits
 # for deploy.yml to publish a tag's images against a stub gh, and checks that a
 # CHANGELOG-only release cut publishes them.
+# release/pin-image-digests_test.sh runs the step of release.yml that records
+# the digest of every continuo image in the chart it publishes, against a stub
+# docker and a copy of the chart: the record, the chart naming each image by the
+# digest recorded for the tag it renders and by tag at any other, a missing
+# image or a malformed digest that records nothing, and continuo-images.txt
+# naming exactly the images deploy.yml's build-publish matrix publishes.
+# release/check-chart-digests_test.sh runs the step of release.yml that refuses
+# to push a chart naming a continuo image without its digest, against packaged
+# copies of the chart: a complete record passes, and an image or an engine's
+# runtime image the record lacks fails, named.
 # release/mirror-quickstart-images_test.sh runs the script the
 # mirror-quickstart-images workflow uses to copy the MinIO server and client
 # images into continuo's ghcr namespace, against a stub docker: both images are
@@ -495,6 +505,8 @@ guards:
 	bash scripts/install-test/check-datastore-images-anon-pullable_test.sh
 	bash scripts/release/open-site-bump-pr_test.sh
 	bash scripts/release/wait-for-image-publish_test.sh
+	bash scripts/release/pin-image-digests_test.sh
+	bash scripts/release/check-chart-digests_test.sh
 	bash scripts/release/mirror-quickstart-images_test.sh
 	bash scripts/pr-title-type_test.sh
 	bash scripts/sync-pr-type-labels_test.sh

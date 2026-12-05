@@ -30,6 +30,12 @@ func (k ManifestKind) HasCompileLeg() bool {
 	return k == ManifestKindDbt
 }
 
+// RunsImage reports whether a project of the kind runs its image in Jobs. A dbt
+// or python project does; an ontology has no node and runs no Job.
+func (k ManifestKind) RunsImage() bool {
+	return k == ManifestKindDbt || k == ManifestKindPython
+}
+
 // ParseManifestKind validates a raw kind string from a new release or a
 // fix's release check. Empty is rejected: the absent-means-dbt defaulting is an
 // API-boundary concern; domain objects never hold an empty kind.

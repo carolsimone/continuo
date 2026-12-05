@@ -12,10 +12,14 @@ name: release
 #   3. install-test  — the reusable kind install gate, run against the
 #                      freshly tagged images. A failing install blocks the
 #                      chart publish.
-#   4. publish-chart — helm package with version=X.Y.Z / appVersion=vX.Y.Z
-#                      (appVersion is the chart's default image tag, so the
-#                      published chart pins every image to this release) and
-#                      push to oci://ghcr.io/<owner>/charts.
+#   4. publish-chart — record the digest of every continuo image in the chart
+#                      (pin-image-digests.sh), helm package with
+#                      version=X.Y.Z / appVersion=vX.Y.Z (appVersion is the
+#                      chart's default image tag, so the published chart names
+#                      every image as :vX.Y.Z@sha256:…), check that the package
+#                      names every continuo image by digest
+#                      (check-chart-digests.sh) and push it to
+#                      oci://ghcr.io/<owner>/charts.
 
 on:
   push:
@@ -169,18 +173,43 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Isolate Docker client state
+        # Without this, a concurrent job's docker/login-action post step logs out
+        # and the digest lookups below lose their ghcr credentials mid-flight.
+        uses: ./.github/actions/isolate-docker-state
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Log in to GitHub Container Registry (helm)
         env:
           HELM_USER: ${{ github.actor }}
           HELM_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: helm registry login ghcr.io -u "$HELM_USER" --password-stdin <<< "$HELM_PASSWORD"
 
-      - name: Package and push chart
+      - name: Record the digest of every continuo image in the chart
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: bash scripts/release/pin-image-digests.sh deploy/continuo "$GITHUB_REF_NAME" "$OWNER"
+
+      - name: Package the chart and check it names every continuo image by digest
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
           helm package deploy/continuo --version "${VERSION}" --app-version "${GITHUB_REF_NAME}"
-          helm push "continuo-${VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"
+          bash scripts/release/check-chart-digests.sh "continuo-${VERSION}.tgz" "$OWNER"
+
+      - name: Push the chart
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: helm push "continuo-${VERSION}.tgz" "oci://ghcr.io/${OWNER}/charts"
 
       - name: Verify the published chart pulls back
         env:

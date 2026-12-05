@@ -31,7 +31,7 @@ func putCompilingRelease(t *testing.T, store *fakeStore, deps *handlers.Deps, re
 	require.NoError(t, handlers.ReceiveCandidate(ctx(t), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc-a",
 		ReleaseID: releaseID,
-		ImageTag:  "sha-compile",
+		ImageTag:  "sha-compile", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "cafebabe",
 	}))

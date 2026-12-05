@@ -126,7 +126,9 @@ whose repository matches no binding is refused on every route, including
 
 The workflow requests a token whose audience is the same origin continuo expects,
 then submits the release and polls it to a terminal status. This example
-releases a dbt project, so it sends only the three required fields. `kind`
+releases a dbt project, so it sends only the four required fields: `release_id`,
+`project`, `image_tag` and `image_digest`, the digest the job's build step
+reported for the image it pushed. `kind`
 names how continuo reads the project's artifact: `dbt` (the default when absent),
 `python` (a Python project's `odcs-bundle.json`, see
 [Python contracts](../docs/contracts.md)) or `ontology` (the install's company
@@ -147,7 +149,12 @@ jobs:
       # The origin of auth.publicUrl: scheme://host[:port], no path, no trailing slash.
       CONTINUO_URL: https://continuo.example.com
     steps:
+      # A build step that pushes <teamImagePrefix>/core:<short sha>, such as
+      # docker/build-push-action with id: build, whose output digest is the
+      # image's digest (sha256:<64 hex>), goes here.
       - name: Submit release to continuo
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           token() {
             curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
@@ -156,8 +163,8 @@ jobs:
           RELEASE_ID="rel-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}"
           curl --fail-with-body -sS -X POST "$CONTINUO_URL/api/v1/releases" \
             -H "Authorization: Bearer $(token)" -H 'content-type: application/json' \
-            -d "$(jq -n --arg id "$RELEASE_ID" --arg tag "${GITHUB_SHA::7}" \
-                  '{release_id:$id, project:"core", image_tag:$tag}')"
+            -d "$(jq -n --arg id "$RELEASE_ID" --arg tag "${GITHUB_SHA::7}" --arg digest "$IMAGE_DIGEST" \
+                  '{release_id:$id, project:"core", image_tag:$tag, image_digest:$digest}')"
           for _ in $(seq 1 300); do              # 300 polls x 10 s = 50 minutes
             s=$(curl -sS -H "Authorization: Bearer $(token)" \
                   "$CONTINUO_URL/api/v1/releases/$RELEASE_ID") || s='{}'
@@ -181,16 +188,23 @@ All three routes live under `/api/v1` on the `ui`. Each takes
 | `GET /api/v1/releases/{id}` | Read a release (below). |
 | `GET /api/v1/live-release` | Which release production is serving: `{live_release_id, node_count, updated_at}`. An empty `live_release_id` means production has never been seeded. |
 
-**Submit body.** `release_id`, `project` and `image_tag` are required;
-`image_digest` (a string, below), `bootstrap` and `rebaseline` (JSON booleans), `kind` (`dbt`, the default,
+**Submit body.** `release_id`, `project` and `image_tag` are required, and so
+is `image_digest` (a string, below) for the kinds `dbt` and `python`;
+`bootstrap` and `rebaseline` (JSON booleans), `kind` (`dbt`, the default,
 `python` or `ontology`), `repo` and `commit_sha` are optional. Any other field is a `400`.
 `image_digest` is the digest of the image `image_tag` names, as your registry
 reports it after the push (`sha256:` followed by 64 lowercase hex digits; for
 example `docker buildx build --push --metadata-file meta.json` writes it as
-`containerimage.digest`). With it, every Job of the release (its compile and
-seed-build legs, and every task of a run on it) pulls the image by digest,
-`<image>@sha256:…`, so a tag moved after the release cannot change what runs.
-Without it, Jobs pull the image by tag. A value of any other form is a `400`. `release_id` must
+`containerimage.digest`). Every Job of the release (its compile and seed-build
+legs, every task of a run on it, and a fix's release check of it) pulls the
+image by that digest, `<image>@sha256:…`, so a tag moved after the release
+cannot change what runs. A release of a `dbt` or `python` project without it is
+a `400` that names the project (`invalid candidate: project "<name>" names its
+image without a digest: …`), and so is a value of any other form. A release of
+kind `ontology` runs no Job and needs none. An image loaded straight onto the
+cluster's nodes (`kind load`) has no digest a Job can pull it by: push it to a
+registry the cluster reaches. A stored release that names no digest runs its image by tag until its
+project releases again. `release_id` must
 match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`: it starts with a letter or digit and
 continues with letters, digits, `.`, `_` or `-`, at most 128 characters in all;
 anything else is a `400`. With a CI token, `repo` and `commit_sha` are taken from
@@ -231,7 +245,7 @@ one read every few seconds.
 
 | Status | `code` | Meaning |
 |---|---|---|
-| 400 | `bad_request` | Malformed JSON, an unknown or mistyped field, a missing required field, `rebaseline` without `"bootstrap": true`, a `release_id` outside the pattern above, an `image_digest` that is not `sha256:` followed by 64 lowercase hex digits, or a `kind` other than `dbt`, `python` or `ontology`: the kind `ontology` is refused while the install's ontology switch is off (`contracts.ontology.enabled`). |
+| 400 | `bad_request` | Malformed JSON, an unknown or mistyped field, a missing required field (`image_digest` included, for a `dbt` or `python` project), `rebaseline` without `"bootstrap": true`, a `release_id` outside the pattern above, an `image_digest` that is not `sha256:` followed by 64 lowercase hex digits, or a `kind` other than `dbt`, `python` or `ontology`: the kind `ontology` is refused while the install's ontology switch is off (`contracts.ontology.enabled`). |
 | 401 | `invalid_token` | The bearer token is malformed, expired, for the wrong audience, from an untrusted issuer, signed with an algorithm other than RS256, or valid for longer than one hour. The response carries `WWW-Authenticate: Bearer error="invalid_token"`. A request with no credential at all answers `401` with code `unauthenticated`. |
 | 403 | `forbidden` | The identity may not do this: a repository not bound to the project it submits, a repository bound to no project at all (on every route), a viewer submitting, or a CI token calling any other route. |
 | 403 | `claim_mismatch` | The body's `repo` or `commit_sha` differs from the token's. |
@@ -268,13 +282,14 @@ Before you start:
    ends: an ordinary release inside the window validates a large set of nodes
    and reloads every seed.
 2. **Upgrade continuo.**
-3. **Release each dbt project** with its current `image_tag` and both flags.
+3. **Release each dbt project** with its current `image_tag`, the image's
+   `image_digest` and both flags.
    The pipeline that posts these releases needs `allowBootstrap: true` on its CI
    binding. `repo` and `commit_sha` (the full SHA) are required for a call with
    your own token, as in the CI example above:
 
    ```json
-   {"release_id":"rel-rebase-finance-1","project":"finance","image_tag":"cddbcbc","bootstrap":true,"rebaseline":true,"repo":"carolsimone/continuo-demo","commit_sha":"cddbcbc981380257edf435e2a0627246e9908129"}
+   {"release_id":"rel-rebase-finance-1","project":"finance","image_tag":"cddbcbc","image_digest":"sha256:<64 hex>","bootstrap":true,"rebaseline":true,"repo":"carolsimone/continuo-demo","commit_sha":"cddbcbc981380257edf435e2a0627246e9908129"}
    ```
 
 4. **Release each Python project.** Build its image on
@@ -343,7 +358,7 @@ and the password. A release posted with a person's token must carry `repo` and
 ```bash
 curl -s -X POST http://localhost:8090/api/v1/releases \
   -H "Authorization: Bearer $TOKEN" -H 'content-type: application/json' \
-  -d '{"release_id":"rel-core-v1","project":"core","image_tag":"v1","repo":"<owner>/<repo>","commit_sha":"<sha>"}'
+  -d '{"release_id":"rel-core-v1","project":"core","image_tag":"v1","image_digest":"sha256:<64 hex>","repo":"<owner>/<repo>","commit_sha":"<sha>"}'
 ```
 
 With your own IdP, the token is an ID token it issues for the `ui`'s client id;

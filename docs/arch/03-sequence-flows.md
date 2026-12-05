@@ -594,9 +594,9 @@ sequenceDiagram
   participant RM as remediation
 
   Note over CI,RC: Phase 1 — submit (one project per release)
-  CI->>UI: POST /api/v1/releases {project, release_id, image_tag, image_digest?, bootstrap?, rebaseline?} (bearer: GitHub Actions OIDC token, Flow 11c)
-  UI->>RC: POST /releases {project, release_id, image_tag, image_digest?, bootstrap?, rebaseline?, repo, commit_sha}
-  Note over RC: create Received release for this project (idempotent on release_id)<br/>FIFO queue advance → Compiling<br/>record changed_project, its image (image_tag, image_digest when sent), repo, commit_sha<br/>release_controller_outbox INSERT for compile.requested:v1
+  CI->>UI: POST /api/v1/releases {project, release_id, image_tag, image_digest, bootstrap?, rebaseline?} (bearer: GitHub Actions OIDC token, Flow 11c)
+  UI->>RC: POST /releases {project, release_id, image_tag, image_digest, bootstrap?, rebaseline?, repo, commit_sha}
+  Note over RC: create Received release for this project (idempotent on release_id)<br/>FIFO queue advance → Compiling<br/>refuse a dbt or python release without image_digest (400, naming the project)<br/>record changed_project, its image (image_tag, image_digest), repo, commit_sha<br/>release_controller_outbox INSERT for compile.requested:v1
   RC->>R: publish compile.requested:v1 {release_id, project, image_tag, image_digest?, bucket, candidate_schema}<br/>(envelope tenant_id = default, the tenant every leg runs for)
 
   Note over EC,RC: Phase 1b — compile (changed project's manifest is compiled first)
@@ -812,7 +812,7 @@ sequenceDiagram
       RA->>S3: PutObject {project}/{check_id}/source-overlay.tar.gz<br/>(proposed files, keyed relative to the project root)
     end
     RA->>RC: GET /releases/{original_id} (image tag and digest for the project)
-    RA->>RC: POST /release-checks { check_id, project, image_tag, image_digest?, kind,<br/>verifies_release_id=original_id, round, try,<br/>source_overlay_uri (dbt only) }
+    RA->>RC: POST /release-checks { check_id, project, image_tag, image_digest, kind,<br/>verifies_release_id=original_id, round, try,<br/>source_overlay_uri (dbt only) }
     RC-->>RA: 202 { check_id, status: "received" }
   end
   Note over RA: ONE fix(status=verifying) with resolved_node_ids, node_outcomes,<br/>release_checks[] (one {project, kind, check_id, phase, activated_at, error} per check)<br/>and file_edits[]. The try waits on the gate

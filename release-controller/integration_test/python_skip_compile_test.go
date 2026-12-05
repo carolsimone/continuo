@@ -27,12 +27,13 @@ func TestIntegration_PythonRelease_SkipsCompileLeg(t *testing.T) {
 	defer db.Close()
 
 	body, _ := json.Marshal(httpinfra.ReceiveCandidateRequest{
-		Project:   "svc-py",
-		ReleaseID: "it-py-1",
-		ImageTag:  "img",
-		Repo:      "acme/py",
-		CommitSHA: "cafebabe",
-		Kind:      "python",
+		Project:     "svc-py",
+		ReleaseID:   "it-py-1",
+		ImageTag:    "img",
+		ImageDigest: testImageDigest,
+		Repo:        "acme/py",
+		CommitSHA:   "cafebabe",
+		Kind:        "python",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader(body))
 	w := httptest.NewRecorder()

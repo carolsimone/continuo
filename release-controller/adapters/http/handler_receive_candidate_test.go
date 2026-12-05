@@ -26,8 +26,12 @@ func postCandidate(srv *Server, in ReceiveCandidateRequest) *httptest.ResponseRe
 	return rec
 }
 
+// testImageDigest is the image digest the tests' releases name: a release of a
+// project that runs its image must name one.
+const testImageDigest = "sha256:0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+
 func validCandidateInput() ReceiveCandidateRequest {
-	return ReceiveCandidateRequest{Project: "core", ReleaseID: "rel-1", ImageTag: "img:1", Repo: "org/r", CommitSHA: "sha"}
+	return ReceiveCandidateRequest{Project: "core", ReleaseID: "rel-1", ImageTag: "img:1", ImageDigest: testImageDigest, Repo: "org/r", CommitSHA: "sha"}
 }
 
 func TestHandleReceiveCandidate_Accepted(t *testing.T) {
@@ -67,7 +71,7 @@ func postCandidateBody(srv *Server, body string) *httptest.ResponseRecorder {
 // only in a field called service is refused as a client error naming
 // project, and stores nothing, while the same body with project is accepted.
 func TestHandleReceiveCandidate_RequiresProjectAndRefusesABodyThatNamesOnlyService(t *testing.T) {
-	const rest = `"release_id":"rel-1","image_tag":"img:1","repo":"org/r","commit_sha":"sha"`
+	const rest = `"release_id":"rel-1","image_tag":"img:1","image_digest":"` + testImageDigest + `","repo":"org/r","commit_sha":"sha"`
 
 	deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
 	rec := postCandidateBody(newTestServer(deps), `{"service":"core",`+rest+`}`)
@@ -262,8 +266,8 @@ func TestHandleReceiveCandidate_ConflictingResubmitIs409(t *testing.T) {
 func TestHandleReceiveCandidate_IdenticalResubmitOfAnAdvancedCandidateIs202(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, releases := newRetryRemediationDeps(now)
-	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1"}, false, false, "org/r", "sha", release.ManifestKindDbt, now)
-	r.SetAssembledImages(map[string]release.Image{"core": {Tag: "img:1"}, "billing": {Tag: "img:9"}})
+	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1", Digest: testImageDigest}, false, false, "org/r", "sha", release.ManifestKindDbt, now)
+	r.SetAssembledImages(map[string]release.Image{"core": {Tag: "img:1", Digest: testImageDigest}, "billing": {Tag: "img:9"}})
 	require.NoError(t, r.TransitionToParsing(now))
 	releases.releases["rel-1"] = r
 
@@ -280,4 +284,40 @@ func TestHandleReceiveCandidate_RebaselineWithoutBootstrapIs400(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "rebaseline is accepted only together with bootstrap")
 	assert.Empty(t, releases.releases)
+}
+
+// A release of a project whose nodes run in Jobs (kind dbt or python) must name
+// its image's digest: POST /releases answers one without it with HTTP 400,
+// naming the project, and stores nothing. An ontology runs no Job, so its
+// release is accepted without one.
+func TestHandleReceiveCandidate_RefusesAReleaseWithoutAnImageDigest(t *testing.T) {
+	for _, kind := range []string{"", "dbt", "python"} {
+		t.Run("kind "+kind, func(t *testing.T) {
+			deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
+			in := validCandidateInput()
+			in.ImageDigest = ""
+			in.Kind = kind
+
+			rec := postCandidate(newTestServer(deps), in)
+
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			assert.Equal(t, "invalid candidate: project \"core\" names its image without a digest: "+
+				"send image_digest, the digest (sha256:<64 hex>) your registry reported for the image image_tag names\n",
+				rec.Body.String())
+			assert.Nil(t, releases.releases["rel-1"])
+		})
+	}
+
+	t.Run("kind ontology", func(t *testing.T) {
+		deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
+		deps.OntologyEnabled = true
+		in := validCandidateInput()
+		in.ImageDigest = ""
+		in.Kind = "ontology"
+
+		rec := postCandidate(newTestServer(deps), in)
+
+		require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+		assert.NotNil(t, releases.releases["rel-1"])
+	})
 }

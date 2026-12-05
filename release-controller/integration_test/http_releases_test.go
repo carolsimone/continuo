@@ -23,7 +23,7 @@ func TestIntegration_ListReleasesPaginated(t *testing.T) {
 	ctx := context.Background()
 	for _, id := range []string{"rh1", "rh2", "rh3"} {
 		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-			Project: "service-1", ReleaseID: id, ImageTag: "t",
+			Project: "service-1", ReleaseID: id, ImageTag: "t", ImageDigest: testImageDigest,
 			Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
 		}))
 	}
@@ -50,7 +50,7 @@ func TestIntegration_ListReleasesLimitFallback(t *testing.T) {
 	ctx := context.Background()
 	for _, id := range []string{"rl1", "rl2", "rl3"} {
 		require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-			Project: "service-1", ReleaseID: id, ImageTag: "t",
+			Project: "service-1", ReleaseID: id, ImageTag: "t", ImageDigest: testImageDigest,
 			Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
 		}))
 	}
@@ -75,7 +75,7 @@ func TestIntegration_GetReleaseIncludesPerNode(t *testing.T) {
 
 	// Drive through the full failure path so per_node_results are persisted.
 	require.NoError(t, handlers.ReceiveCandidate(ctx, deps, handlers.ReceiveCandidateInput{
-		Project: "service-1", ReleaseID: "rd1", ImageTag: "t",
+		Project: "service-1", ReleaseID: "rd1", ImageTag: "t", ImageDigest: testImageDigest,
 		Repo: "acme/demo", CommitSHA: "deadbeefcafe1234",
 	}))
 	require.NoError(t, handlers.AdvanceQueue(ctx, deps))
@@ -149,7 +149,7 @@ func TestIntegration_ReleaseCheckExposedOnItsOwnRoutesOnly(t *testing.T) {
 	ctx := context.Background()
 
 	require.NoError(t, handlers.ReceiveFix(ctx, deps, handlers.ReceiveFixInput{
-		CheckID: "verify-rv1", Project: "service-1", ImageTag: "t", Kind: "dbt",
+		CheckID: "verify-rv1", Project: "service-1", ImageTag: "t", ImageDigest: testImageDigest, Kind: "dbt",
 		VerifiesReleaseID: "rv1", Round: 1, Try: 1,
 	}))
 

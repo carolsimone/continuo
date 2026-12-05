@@ -30,7 +30,7 @@ func kindChangeText(project string, stored release.ManifestKind) string {
 // receiveOntology submits a candidate of the given kind for project.
 func receiveOntology(deps *handlers.Deps, releaseID, project, kind string) error {
 	return handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: project, ReleaseID: releaseID, ImageTag: "img:1", Repo: "acme/ontology", CommitSHA: "cafebabe", Kind: kind,
+		Project: project, ReleaseID: releaseID, ImageTag: "img:1", ImageDigest: testImageDigest, Repo: "acme/ontology", CommitSHA: "cafebabe", Kind: kind,
 	})
 }
 

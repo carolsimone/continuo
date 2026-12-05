@@ -14,7 +14,7 @@ import (
 
 func validFix() handlers.ReceiveFixInput {
 	return handlers.ReceiveFixInput{
-		CheckID: "verify-rel-1-core-r2-t1", Project: "core", ImageTag: "img:1", Kind: "dbt",
+		CheckID: "verify-rel-1-core-r2-t1", Project: "core", ImageTag: "img:1", ImageDigest: testImageDigest, Kind: "dbt",
 		VerifiesReleaseID: "rel-1", Round: 2, Try: 1, SourceOverlayURI: "s3://b/core/verify-rel-1-core-r2-t1/source-overlay.tar.gz",
 	}
 }
@@ -127,7 +127,7 @@ func TestReceiveFix_IdempotentOnCheckID_ConflictsWithACandidate(t *testing.T) {
 func TestReceiveCandidate_RefusesFixFields(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0).UTC()
 	deps, _ := newDeps(now)
-	base := handlers.ReceiveCandidateInput{Project: "core", ReleaseID: "rel-1", ImageTag: "img", Repo: "org/r", CommitSHA: "sha"}
+	base := handlers.ReceiveCandidateInput{Project: "core", ReleaseID: "rel-1", ImageTag: "img", ImageDigest: testImageDigest, Repo: "org/r", CommitSHA: "sha"}
 	for name, mutate := range map[string]func(*handlers.ReceiveCandidateInput){
 		"shadow":              func(in *handlers.ReceiveCandidateInput) { in.Shadow = true },
 		"source_overlay_uri":  func(in *handlers.ReceiveCandidateInput) { in.SourceOverlayURI = "s3://x" },

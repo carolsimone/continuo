@@ -88,7 +88,7 @@ func TestIntegration_OntologyRelease_PromotesWithNoNodes(t *testing.T) {
 	assert.Equal(t, "project \"company-ontology\" is the install's ontology: an install has one ontology project\n", other.Body.String())
 
 	asDbt := postRelease(srv, httpinfra.ReceiveCandidateRequest{
-		Project: "company-ontology", ReleaseID: "it-ont-3", ImageTag: "img", Repo: "acme/ontology", CommitSHA: "cafebabe",
+		Project: "company-ontology", ReleaseID: "it-ont-3", ImageTag: "img", ImageDigest: testImageDigest, Repo: "acme/ontology", CommitSHA: "cafebabe",
 	})
 	require.Equal(t, http.StatusConflict, asDbt.Code)
 	assert.Equal(t, "project \"company-ontology\" is released as kind \"ontology\": a project cannot change between kind \"ontology\" and a node kind\n", asDbt.Body.String())

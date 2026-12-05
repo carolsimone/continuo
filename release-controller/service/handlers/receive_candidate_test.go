@@ -17,7 +17,7 @@ func TestReceiveCandidate_PersistsAsReceived(t *testing.T) {
 	input := handlers.ReceiveCandidateInput{
 		Project:   "service-1",
 		ReleaseID: "sha-abc",
-		ImageTag:  "sha-abc",
+		ImageTag:  "sha-abc", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeef",
 	}
@@ -58,7 +58,7 @@ func TestReceiveCandidate_IsIdempotentOnReleaseID(t *testing.T) {
 	input := handlers.ReceiveCandidateInput{
 		Project:   "svc",
 		ReleaseID: "sha-abc",
-		ImageTag:  "sha-abc",
+		ImageTag:  "sha-abc", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeef",
 	}
@@ -74,7 +74,7 @@ func TestReceiveCandidate_RejectsEmptyReleaseID(t *testing.T) {
 	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc",
 		ReleaseID: "",
-		ImageTag:  "t",
+		ImageTag:  "t", ImageDigest: testImageDigest,
 	})
 	assert.Error(t, err)
 }
@@ -84,7 +84,7 @@ func TestReceiveCandidate_RejectsEmptyProject(t *testing.T) {
 	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "",
 		ReleaseID: "sha-abc",
-		ImageTag:  "t",
+		ImageTag:  "t", ImageDigest: testImageDigest,
 	})
 	assert.Error(t, err)
 }
@@ -94,7 +94,7 @@ func TestReceiveCandidate_RejectsEmptyImageTag(t *testing.T) {
 	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc",
 		ReleaseID: "sha-abc",
-		ImageTag:  "",
+		ImageTag:  "", ImageDigest: testImageDigest,
 	})
 	assert.Error(t, err)
 }
@@ -104,7 +104,7 @@ func TestReceiveCandidate_PersistsBootstrapFlag(t *testing.T) {
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc-a",
 		ReleaseID: "rBoot",
-		ImageTag:  "sha-a",
+		ImageTag:  "sha-a", ImageDigest: testImageDigest,
 		Bootstrap: true,
 		Repo:      "acme/demo",
 		CommitSHA: "deadbeef",
@@ -119,7 +119,7 @@ func TestReceiveCandidate_RejectsEmptyRepo(t *testing.T) {
 	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc",
 		ReleaseID: "sha-abc",
-		ImageTag:  "t",
+		ImageTag:  "t", ImageDigest: testImageDigest,
 		Repo:      "",
 		CommitSHA: "deadbeef",
 	})
@@ -131,7 +131,7 @@ func TestReceiveCandidate_RejectsEmptyCommitSHA(t *testing.T) {
 	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
 		Project:   "svc",
 		ReleaseID: "sha-abc",
-		ImageTag:  "t",
+		ImageTag:  "t", ImageDigest: testImageDigest,
 		Repo:      "acme/demo",
 		CommitSHA: "",
 	})
@@ -141,7 +141,7 @@ func TestReceiveCandidate_RejectsEmptyCommitSHA(t *testing.T) {
 func TestReceiveCandidate_DefaultsAbsentKindToDbt(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc", ReleaseID: "rK1", ImageTag: "t", Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "svc", ReleaseID: "rK1", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 	}))
 	r, err := store.GetRelease("rK1")
 	require.NoError(t, err)
@@ -151,7 +151,7 @@ func TestReceiveCandidate_DefaultsAbsentKindToDbt(t *testing.T) {
 func TestReceiveCandidate_PersistsPythonKind(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc", ReleaseID: "rK2", ImageTag: "t", Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "svc", ReleaseID: "rK2", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 		Kind: "python",
 	}))
 	r, err := store.GetRelease("rK2")
@@ -162,7 +162,7 @@ func TestReceiveCandidate_PersistsPythonKind(t *testing.T) {
 func TestReceiveCandidate_RejectsUnknownKind(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc", ReleaseID: "rK3", ImageTag: "t", Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "svc", ReleaseID: "rK3", ImageTag: "t", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 		Kind: "r",
 	})
 	require.Error(t, err)
@@ -176,7 +176,7 @@ func TestReceiveCandidate_ConflictsWithAFix(t *testing.T) {
 	deps, store := newDeps(now)
 	store.SeedRelease(releasecheck.NewFix("check-9", "core", release.Image{Tag: "img"}, "rel-0", 1, 1, "", release.ManifestKindDbt, now))
 	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "core", ReleaseID: "check-9", ImageTag: "img", Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "core", ReleaseID: "check-9", ImageTag: "img", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 	})
 	assert.ErrorIs(t, err, handlers.ErrCheckKindConflict)
 }
@@ -195,7 +195,7 @@ func TestReceiveCandidate_ValidationErrorsWrapErrInvalidCandidate(t *testing.T) 
 
 func conflictBase() handlers.ReceiveCandidateInput {
 	return handlers.ReceiveCandidateInput{
-		Project: "core", ReleaseID: "rel-1", ImageTag: "img:1", Repo: "acme/demo", CommitSHA: "deadbeef",
+		Project: "core", ReleaseID: "rel-1", ImageTag: "img:1", ImageDigest: testImageDigest, Repo: "acme/demo", CommitSHA: "deadbeef",
 	}
 }
 
@@ -234,8 +234,8 @@ func TestReceiveCandidate_ConflictingResubmitWrapsErrReleaseIDConflict(t *testin
 func TestReceiveCandidate_IdenticalResubmitOfAnAdvancedCandidateIsANoOp(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, store := newDeps(now)
-	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
-	r.SetAssembledImages(map[string]release.Image{"core": {Tag: "img:1"}, "billing": {Tag: "img:9"}})
+	r := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1", Digest: testImageDigest}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
+	r.SetAssembledImages(map[string]release.Image{"core": {Tag: "img:1", Digest: testImageDigest}, "billing": {Tag: "img:9"}})
 	require.NoError(t, r.TransitionToParsing(now))
 	store.SeedRelease(r)
 
@@ -277,7 +277,7 @@ func TestReceiveCandidate_LosingARaceToADifferentCandidateIsAConflict(t *testing
 func TestReceiveCandidate_LosingARaceToTheSameCandidateIsANoOp(t *testing.T) {
 	now := time.Unix(100, 0).UTC()
 	deps, store := newDeps(now)
-	winner := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1"}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
+	winner := releasecheck.NewCandidate("rel-1", "core", release.Image{Tag: "img:1", Digest: testImageDigest}, false, false, "acme/demo", "deadbeef", release.ManifestKindDbt, now)
 	store.RaceRelease(winner)
 
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, conflictBase()))
@@ -296,7 +296,7 @@ func TestReceiveCandidate_LosingARaceToAFixIsAKindConflict(t *testing.T) {
 func TestReceiveCandidate_RefusesRebaselineWithoutBootstrap(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	err := handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc", ReleaseID: "rRebase", ImageTag: "t", Rebaseline: true, Repo: "acme/demo", CommitSHA: "deadbeef"})
+		Project: "svc", ReleaseID: "rRebase", ImageTag: "t", ImageDigest: testImageDigest, Rebaseline: true, Repo: "acme/demo", CommitSHA: "deadbeef"})
 	require.ErrorIs(t, err, handlers.ErrInvalidCandidate)
 	assert.Contains(t, err.Error(), "rebaseline is accepted only together with bootstrap")
 	_, getErr := store.GetRelease("rRebase")
@@ -306,7 +306,7 @@ func TestReceiveCandidate_RefusesRebaselineWithoutBootstrap(t *testing.T) {
 func TestReceiveCandidate_StoresRebaselineWithBootstrap(t *testing.T) {
 	deps, store := newDeps(time.Unix(100, 0).UTC())
 	require.NoError(t, handlers.ReceiveCandidate(context.Background(), deps, handlers.ReceiveCandidateInput{
-		Project: "svc", ReleaseID: "rRebase", ImageTag: "t", Bootstrap: true, Rebaseline: true, Repo: "acme/demo", CommitSHA: "deadbeef"}))
+		Project: "svc", ReleaseID: "rRebase", ImageTag: "t", ImageDigest: testImageDigest, Bootstrap: true, Rebaseline: true, Repo: "acme/demo", CommitSHA: "deadbeef"}))
 	r, err := store.GetRelease("rRebase")
 	require.NoError(t, err)
 	assert.True(t, r.IsBootstrap())

@@ -72,10 +72,33 @@ app.kubernetes.io/name: {{ .name }}
 {{/* Continuo-owned image ref. Call: include "continuo.image" (dict "root" $ "name" "run-controller") */}}
 {{- define "continuo.image" -}}
 {{- $tag := default .root.Chart.AppVersion .root.Values.global.imageTag -}}
+{{- include "continuo.pinnedImage" (dict "root" .root "name" .name "tag" $tag) -}}
+{{- end -}}
+
+{{/* The reference of the continuo image continuo-<name> at tag:
+     <registry>/<prefix>/continuo-<name>:<tag>, followed by @<digest> when
+     files/image-digests.yaml records a digest of the image for exactly that
+     tag. A published chart carries a digest for each continuo image, which the
+     release workflow writes at the release's tag
+     (scripts/release/pin-image-digests.sh), so a moved tag cannot change what
+     runs; an image rendered at any other tag, such as a global.imageTag
+     override, is named by that tag alone. A copy of the image in another
+     registry (global.imageRegistry) keeps the digest. With no registry
+     (global.imageRegistry: "", images side-loaded onto the nodes) the image
+     is named by tag alone too: a side-loaded image has no registry digest a
+     node can match. Call:
+     include "continuo.pinnedImage" (dict "root" $ "name" "run-controller" "tag" "v1.2.3") */}}
+{{- define "continuo.pinnedImage" -}}
+{{- $repo := printf "%s/continuo-%s" .root.Values.global.imageRepositoryPrefix .name -}}
 {{- if .root.Values.global.imageRegistry -}}
-{{- printf "%s/%s/continuo-%s:%s" .root.Values.global.imageRegistry .root.Values.global.imageRepositoryPrefix .name $tag -}}
+{{- $repo = printf "%s/%s" .root.Values.global.imageRegistry $repo -}}
+{{- end -}}
+{{- $recorded := (.root.Files.Get "files/image-digests.yaml" | fromYaml).images | default dict -}}
+{{- $pin := get $recorded .name | default dict -}}
+{{- if and .root.Values.global.imageRegistry $pin.digest (eq (toString $pin.tag) (toString .tag)) -}}
+{{- printf "%s:%s@%s" $repo .tag $pin.digest -}}
 {{- else -}}
-{{- printf "%s/continuo-%s:%s" .root.Values.global.imageRepositoryPrefix .name $tag -}}
+{{- printf "%s:%s" $repo .tag -}}
 {{- end -}}
 {{- end -}}
 
@@ -159,11 +182,7 @@ app.kubernetes.io/name: {{ .name }}
 {{- else -}}
 {{- $tag = "v0.18.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
 {{- end -}}
-{{- if .Values.global.imageRegistry -}}
-{{- printf "%s/%s/continuo-python-runtime-%s:%s" .Values.global.imageRegistry .Values.global.imageRepositoryPrefix $eng $tag -}}
-{{- else -}}
-{{- printf "%s/continuo-python-runtime-%s:%s" .Values.global.imageRepositoryPrefix $eng $tag -}}
-{{- end -}}
+{{- include "continuo.pinnedImage" (dict "root" . "name" (printf "python-runtime-%s" $eng) "tag" $tag) -}}
 {{- end -}}
 
 {{/* Name of the validation warehouse Secret execution-controller attaches via envFrom.

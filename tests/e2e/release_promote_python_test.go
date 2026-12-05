@@ -543,21 +543,28 @@ func startPythonNodeRun(t *testing.T, ctx context.Context, clients *testClients,
 
 // postPythonRelease submits a Python release through the public API as
 // the CI pipeline of the python fixture repository, with the digest the local
-// registry recorded for imageTag when it holds that image (a test that never
-// runs the image may name one the registry lacks). When bootstrap is true the
-// release promotes without validation.
+// registry recorded for imageTag. A release without a digest is refused, so
+// the image must be one scripts/lib/registry.sh pushed and recorded. When
+// bootstrap is true the release promotes without validation.
 func postPythonRelease(t *testing.T, clients *testClients, project, releaseID, imageTag string, bootstrap bool) {
+	t.Helper()
+	image, ok := recordedJobImageByTag(t, imageTag)
+	require.True(t, ok, "%s records no image %s: run tests/e2e/provision-k8s-test-env.sh", jobImagesFile, imageTag)
+	postPythonReleaseWithDigest(t, clients, project, releaseID, imageTag, image.Digest(), bootstrap)
+}
+
+// postPythonReleaseWithDigest submits a Python release as postPythonRelease
+// does, naming imageDigest as its image's digest.
+func postPythonReleaseWithDigest(t *testing.T, clients *testClients, project, releaseID, imageTag, imageDigest string, bootstrap bool) {
 	t.Helper()
 	token := mintCIToken(t, e2ePyRepositoryID, "carolsimone/continuo-py-demo", releaseID)
 	body := map[string]any{
-		"project":    project,
-		"release_id": releaseID,
-		"image_tag":  imageTag,
-		"kind":       "python",
-		"bootstrap":  bootstrap,
-	}
-	if image, ok := recordedJobImageByTag(t, imageTag); ok {
-		body["image_digest"] = image.Digest()
+		"project":      project,
+		"release_id":   releaseID,
+		"image_tag":    imageTag,
+		"image_digest": imageDigest,
+		"kind":         "python",
+		"bootstrap":    bootstrap,
 	}
 	status, resp := submitPublicRelease(t, clients, token, body)
 	require.Equal(t, http.StatusAccepted, status, "POST /api/v1/releases: expected 202, got %d: %v", status, resp)

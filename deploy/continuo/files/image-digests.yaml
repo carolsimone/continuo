@@ -1,0 +1,15 @@
+# The digest of each continuo image a published chart names, keyed by the
+# image's name after "continuo-", with the tag the digest was recorded for:
+#
+#   images:
+#     run-controller:
+#       tag: v0.26.0
+#       digest: sha256:<64 hex>
+#
+# The release workflow writes it before it packages the chart
+# (scripts/release/pin-image-digests.sh), and the chart then names each image
+# as <image>:<tag>@<digest>. An image rendered at another tag than the one
+# recorded (global.imageTag, validation.imageTag) is named by that tag alone.
+# In the source tree the record is empty, so a chart installed from a checkout
+# names every image by tag.
+images: {}

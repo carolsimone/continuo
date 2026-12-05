@@ -17,7 +17,7 @@ import (
 
 func validFixInput() ReceiveFixRequest {
 	return ReceiveFixRequest{
-		CheckID: "verify-rel-1-core-r1-t1", Project: "core", ImageTag: "img:1", Kind: "dbt",
+		CheckID: "verify-rel-1-core-r1-t1", Project: "core", ImageTag: "img:1", ImageDigest: testImageDigest, Kind: "dbt",
 		VerifiesReleaseID: "rel-1", Round: 1, Try: 1, SourceOverlayURI: "s3://b/core/verify-rel-1-core-r1-t1/source-overlay.tar.gz",
 	}
 }
@@ -98,7 +98,7 @@ func TestHandleReceiveCandidate_FixIDConflictIs409(t *testing.T) {
 	releases.releases["check-9"] = releasecheck.NewFix("check-9", "core", release.Image{Tag: "img"}, "rel-0", 1, 1, "", release.ManifestKindDbt, now)
 
 	body, _ := json.Marshal(ReceiveCandidateRequest{
-		Project: "core", ReleaseID: "check-9", ImageTag: "img", Repo: "org/r", CommitSHA: "sha",
+		Project: "core", ReleaseID: "check-9", ImageTag: "img", ImageDigest: testImageDigest, Repo: "org/r", CommitSHA: "sha",
 	})
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/releases", bytes.NewReader(body))
@@ -154,4 +154,32 @@ func TestHandleReceiveFix_StoresEveryWireFieldAsSent(t *testing.T) {
 	assert.Equal(t, "s3://b/core/overlay.tar.gz", stored.SourceOverlayURI())
 	assert.Equal(t, release.Image{Tag: "img:7", Digest: "sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"}, stored.Image("core"))
 	assert.Equal(t, release.ManifestKindDbt, stored.ManifestKind())
+}
+
+// A fix's release check carries the digest of the release it fixes: POST
+// /release-checks answers one without it with HTTP 400, naming the project and
+// that release, and stores nothing; one with it is accepted.
+func TestHandleReceiveFix_RefusesACheckWithoutAnImageDigest(t *testing.T) {
+	for _, kind := range []string{"dbt", "python"} {
+		t.Run("kind "+kind, func(t *testing.T) {
+			deps, releases := newRetryRemediationDeps(time.Unix(100, 0).UTC())
+			in := validFixInput()
+			in.Kind = kind
+			in.SourceOverlayURI = ""
+			in.ImageDigest = ""
+
+			rec := postReleaseCheck(newTestServer(deps), in)
+
+			require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+			assert.Equal(t, "invalid input: project \"core\" names its image without a digest: "+
+				"a fix's release check carries the digest release rel-1 recorded for the project's image\n",
+				rec.Body.String())
+			assert.Nil(t, releases.releases["verify-rel-1-core-r1-t1"])
+
+			in.ImageDigest = "sha256:e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7"
+			rec = postReleaseCheck(newTestServer(deps), in)
+			require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+			assert.NotNil(t, releases.releases["verify-rel-1-core-r1-t1"])
+		})
+	}
 }
