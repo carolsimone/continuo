@@ -2,6 +2,7 @@ package workerconn_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -97,4 +98,21 @@ func TestJudgeHello_RefusesAHelloForAnotherWorker(t *testing.T) {
 	r := judge.Hello(acme, h)
 	require.NotNil(t, r)
 	assert.Equal(t, model.WorkerConnectionRefusalWorkerMismatch, r.Reason)
+}
+
+// A connection lives at most about 2 hours: between 100 and 120 minutes,
+// spread at random, so connections taken together do not all end together.
+func TestConnectionMaxAgeIsAboutTwoHoursWithASpread(t *testing.T) {
+	assert.Equal(t, 100*time.Minute, workerconn.ConnectionMaxAge(0))
+	assert.Equal(t, 110*time.Minute, workerconn.ConnectionMaxAge(0.5))
+	assert.Less(t, workerconn.ConnectionMaxAge(0.999999), 120*time.Minute)
+}
+
+// A shutting-down instance spreads its Leaves evenly over the window: the
+// first goes at once, and the last one window/n before its end.
+func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
+	assert.Equal(t, []time.Duration{0, 2 * time.Second, 4 * time.Second, 6 * time.Second, 8 * time.Second},
+		workerconn.LeaveOffsets(5, 10*time.Second))
+	assert.Empty(t, workerconn.LeaveOffsets(0, 10*time.Second))
+	assert.Equal(t, []time.Duration{0, 0}, workerconn.LeaveOffsets(2, 0))
 }

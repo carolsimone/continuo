@@ -15,6 +15,8 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,13 +39,42 @@ import (
 
 const token = "standing-token"
 
-// harness is execution-controller's worker port, served on a real gRPC
-// connection over TLS, with its leases in Postgres.
+// harness is one execution-controller instance's worker port, served on a
+// real gRPC connection over TLS, with its leases in Postgres.
 type harness struct {
 	db       *sqlx.DB
 	addr     string
 	caPool   *x509.CertPool
 	instance string
+	sessions *workerconn.Sessions
+	server   *workergrpc.Server
+	logs     *syncBuffer
+}
+
+// workerPKI is the worker certificate authority and the server TLS settings
+// every instance of one test shares.
+type workerPKI struct {
+	authority *pki.Authority
+	tls       *tls.Config
+	pool      *x509.CertPool
+}
+
+// syncBuffer collects log lines written from several goroutines.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 func newCA(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey, []byte, []byte) {
@@ -77,20 +108,35 @@ func serverCert(t *testing.T, ca *x509.Certificate, caKey *ecdsa.PrivateKey) ([]
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 }
 
-func start(t *testing.T, version string, opts ...workergrpc.Option) *harness {
+func newWorkerPKI(t *testing.T) workerPKI {
 	t.Helper()
-	db, cleanup := ectest.SetupPostgres(t)
-	t.Cleanup(cleanup)
 	ca, caKey, caPEM, caKeyPEM := newCA(t)
 	certPEM, keyPEM := serverCert(t, ca, caKey)
 	authority, err := pki.LoadAuthority(caPEM, caKeyPEM)
 	require.NoError(t, err)
 	tlsCfg, err := pki.ServerTLS(certPEM, keyPEM, caPEM)
 	require.NoError(t, err)
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	sessions := workerconn.NewSessions(postgres.NewWorkerConnectionRepository(db), domain.NewJudge(version, 1), "ec-test", logger)
-	registrar := workerconn.NewRegistrar(pki.NewStandingToken(token, "default"), authority, time.Hour)
-	srv, err := workergrpc.NewServer("127.0.0.1:0", tlsCfg, registrar, sessions, logger, opts...)
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	return workerPKI{authority: authority, tls: tlsCfg, pool: pool}
+}
+
+func start(t *testing.T, version string, opts ...workergrpc.Option) *harness {
+	t.Helper()
+	db, cleanup := ectest.SetupPostgres(t)
+	t.Cleanup(cleanup)
+	return serve(t, db, newWorkerPKI(t), "ec-test", version, nil, opts...)
+}
+
+// serve starts the worker port of the instance named instance on db.
+func serve(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option, opts ...workergrpc.Option) *harness {
+	t.Helper()
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	repo := postgres.NewWorkerConnectionRepository(db)
+	sessions := workerconn.NewSessions(repo, domain.NewJudge(version, 1), instance, logger, sessionOpts...)
+	registrar := workerconn.NewRegistrar(pki.NewStandingToken(token, "default"), p.authority, repo, time.Hour)
+	srv, err := workergrpc.NewServer("127.0.0.1:0", p.tls, registrar, sessions, logger, opts...)
 	require.NoError(t, err)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() {
@@ -100,9 +146,8 @@ func start(t *testing.T, version string, opts ...workergrpc.Option) *harness {
 	})
 	_, port, err := net.SplitHostPort(srv.Addr())
 	require.NoError(t, err)
-	pool := x509.NewCertPool()
-	pool.AddCert(ca)
-	return &harness{db: db, addr: "127.0.0.1:" + port, caPool: pool, instance: "ec-test"}
+	return &harness{db: db, addr: "127.0.0.1:" + port, caPool: p.pool, instance: instance,
+		sessions: sessions, server: srv, logs: logs}
 }
 
 // dial opens a connection that trusts the worker certificate authority and
@@ -280,6 +325,15 @@ func TestAClosedConnectionClearsTheLease(t *testing.T) {
 		r := h.lease(t, "worker")
 		return r.HeldBy == nil && r.ValidUntil == nil && r.DisconnectedSince != nil
 	}, 5*time.Second, 50*time.Millisecond)
+	// The connection's source address is logged when it opens and when it
+	// closes.
+	from := *h.lease(t, "worker").FromAddress
+	require.Eventually(t, func() bool { return strings.Contains(h.logs.String(), "Worker connection closed") }, 5*time.Second, 20*time.Millisecond)
+	for _, line := range strings.Split(h.logs.String(), "\n") {
+		if strings.Contains(line, "Worker connected") || strings.Contains(line, "Worker connection closed") {
+			assert.Contains(t, line, "from="+from)
+		}
+	}
 }
 
 // execution-controller sends heartbeats that carry the database's clock, and

@@ -40,6 +40,10 @@ const OutboxTable = "execution_outbox"
 // waker listens on it.
 const DeploymentsChannel = "deployments"
 
+// WorkerRemovalsChannel is the Postgres notification channel the
+// worker_removals table's trigger notifies when a removal commits.
+const WorkerRemovalsChannel = "worker_removals"
+
 func (u *PostgresUnitOfWork) OutboxRepo() pkgoutbox.Repository {
 	if u.tx != nil {
 		return pkgoutbox.NewPostgresRepository(u.tx, OutboxTable, u.logger)

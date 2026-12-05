@@ -91,7 +91,7 @@ func TestWorkerConnections_RenewMovesOnlyTheLeasesTheInstanceStillHolds(t *testi
 	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: globex, Instance: "ec-2"}, time.Second)
 	require.NoError(t, err)
 
-	dbNow, err := repo.Renew(ctx, "ec-1", []workerconn.Lease{a, g}, time.Minute)
+	dbNow, _, err := repo.Renew(ctx, "ec-1", []workerconn.Lease{a, g}, time.Minute)
 
 	require.NoError(t, err)
 	assert.WithinDuration(t, dbNow.Add(time.Minute), *readLease(t, db, acmeWorker).ValidUntil, time.Second)
@@ -99,7 +99,7 @@ func TestWorkerConnections_RenewMovesOnlyTheLeasesTheInstanceStillHolds(t *testi
 	assert.Equal(t, "ec-2", *taken.HeldBy)
 	assert.WithinDuration(t, dbNow.Add(time.Second), *taken.ValidUntil, 2*time.Second, "the newer holder's lease is not moved")
 
-	dbNow2, err := repo.Renew(ctx, "ec-1", nil, time.Minute)
+	dbNow2, _, err := repo.Renew(ctx, "ec-1", nil, time.Minute)
 	require.NoError(t, err, "renewing nothing still reads the database's clock")
 	assert.False(t, dbNow2.Before(dbNow))
 }
@@ -130,4 +130,96 @@ func TestWorkerConnections_ReleaseClearsTheLeaseOfItsOwnEpochOnly(t *testing.T) 
 	require.NotNil(t, row.HeldBy)
 	assert.Equal(t, "ec-2", *row.HeldBy)
 	assert.Equal(t, int64(second.Epoch), row.Epoch)
+}
+
+func removeWorker(t *testing.T, db *sqlx.DB, id workerconn.Identity) {
+	t.Helper()
+	_, err := db.Exec(`INSERT INTO worker_removals (tenant_id, worker_id) VALUES ($1, $2)`, id.TenantID, id.WorkerID)
+	require.NoError(t, err)
+}
+
+// A removed worker's connection takes no lease: Take is ErrWorkerRemoved and
+// leaves the worker's row as it was.
+func TestWorkerConnections_TakeRefusesARemovedWorker(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	first, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+	require.NoError(t, repo.Release(ctx, "ec-1", first))
+	removeWorker(t, db, acmeWorker)
+
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2"}, time.Minute)
+
+	assert.ErrorIs(t, err, workerconn.ErrWorkerRemoved)
+	row := readLease(t, db, acmeWorker)
+	assert.Nil(t, row.HeldBy)
+	assert.Equal(t, int64(1), row.Epoch)
+
+	removed, err := repo.Removed(ctx, acmeWorker)
+	require.NoError(t, err)
+	assert.True(t, removed)
+	removed, err = repo.Removed(ctx, workerconn.Identity{TenantID: "acme", WorkerID: "other"})
+	require.NoError(t, err)
+	assert.False(t, removed)
+}
+
+// Renew reports every lease it did not renew and why: a newer connection
+// took it, or the worker was removed, whose lease is not renewed even while
+// this instance still holds it.
+func TestWorkerConnections_RenewReportsTheLeasesItLost(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	globex := workerconn.Identity{TenantID: "globex", WorkerID: "worker"}
+	initech := workerconn.Identity{TenantID: "initech", WorkerID: "worker"}
+	a, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Second)
+	require.NoError(t, err)
+	g, _, err := repo.Take(ctx, workerconn.Taking{Identity: globex, Instance: "ec-1"}, time.Second)
+	require.NoError(t, err)
+	i, _, err := repo.Take(ctx, workerconn.Taking{Identity: initech, Instance: "ec-1"}, time.Second)
+	require.NoError(t, err)
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: globex, Instance: "ec-2"}, time.Second)
+	require.NoError(t, err)
+	removeWorker(t, db, initech)
+
+	dbNow, lost, err := repo.Renew(ctx, "ec-1", []workerconn.Lease{a, g, i}, time.Minute)
+
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []workerconn.LostLease{
+		{Lease: g, Loss: workerconn.LossTaken},
+		{Lease: i, Loss: workerconn.LossRemoved},
+	}, lost)
+	assert.WithinDuration(t, dbNow.Add(time.Minute), *readLease(t, db, acmeWorker).ValidUntil, time.Second)
+	assert.WithinDuration(t, dbNow.Add(time.Second), *readLease(t, db, initech).ValidUntil, 2*time.Second,
+		"a removed worker's lease is not renewed")
+
+	_, lost, err = repo.Renew(ctx, "ec-1", nil, time.Minute)
+	require.NoError(t, err)
+	assert.Empty(t, lost)
+}
+
+// The instance that held an older connection counts a takeover on the
+// worker's row and reads who holds the lease now.
+func TestWorkerConnections_CountTakeoverReturnsTheNewHolder(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	_, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1", FromAddress: "10.0.0.7:1"}, time.Minute)
+	require.NoError(t, err)
+	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2", FromAddress: "203.0.113.9:2"}, time.Minute)
+	require.NoError(t, err)
+
+	holder, err := repo.CountTakeover(ctx, acmeWorker)
+
+	require.NoError(t, err)
+	assert.Equal(t, workerconn.Holder{Instance: "ec-2", FromAddress: "203.0.113.9:2", Epoch: 2}, holder)
+	_, err = repo.CountTakeover(ctx, acmeWorker)
+	require.NoError(t, err)
+	var takeovers int64
+	require.NoError(t, db.Get(&takeovers, `SELECT takeovers FROM worker_connections WHERE tenant_id = 'acme' AND worker_id = 'worker'`))
+	assert.Equal(t, int64(2), takeovers)
 }

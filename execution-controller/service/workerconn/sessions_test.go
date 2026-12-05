@@ -3,6 +3,7 @@ package workerconn_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -24,6 +25,8 @@ type leases struct {
 	rows     map[domain.Identity]*leaseRow
 	renewals [][]domain.Lease
 	failTake error
+	// removed holds the workers on the deny list.
+	removed map[domain.Identity]bool
 }
 
 type leaseRow struct {
@@ -45,6 +48,9 @@ func (l *leases) Take(_ context.Context, t domain.Taking, validFor time.Duration
 	if l.failTake != nil {
 		return domain.Lease{}, time.Time{}, l.failTake
 	}
+	if l.removed[t.Identity] {
+		return domain.Lease{}, time.Time{}, fmt.Errorf("take: %w", domain.ErrWorkerRemoved)
+	}
 	r := l.rows[t.Identity]
 	if r == nil {
 		r = &leaseRow{}
@@ -54,16 +60,39 @@ func (l *leases) Take(_ context.Context, t domain.Taking, validFor time.Duration
 	return domain.Lease{Identity: t.Identity, Epoch: r.epoch, DoneUpTo: r.doneUpTo}, l.dbNow, nil
 }
 
-func (l *leases) Renew(_ context.Context, instance string, held []domain.Lease, validFor time.Duration) (time.Time, error) {
+func (l *leases) Renew(_ context.Context, instance string, held []domain.Lease, validFor time.Duration) (time.Time, []domain.LostLease, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.renewals = append(l.renewals, append([]domain.Lease(nil), held...))
+	var lost []domain.LostLease
 	for _, h := range held {
-		if r := l.rows[h.Identity]; r != nil && r.heldBy == instance && r.epoch == h.Epoch {
+		r := l.rows[h.Identity]
+		switch {
+		case l.removed[h.Identity]:
+			lost = append(lost, domain.LostLease{Lease: h, Loss: domain.LossRemoved})
+		case r != nil && r.heldBy == instance && r.epoch == h.Epoch:
 			r.validUntil = l.dbNow.Add(validFor)
+		default:
+			lost = append(lost, domain.LostLease{Lease: h, Loss: domain.LossTaken})
 		}
 	}
-	return l.dbNow, nil
+	return l.dbNow, lost, nil
+}
+
+func (l *leases) CountTakeover(context.Context, domain.Identity) (domain.Holder, error) {
+	return domain.Holder{}, nil
+}
+
+func (l *leases) Removed(_ context.Context, id domain.Identity) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.removed[id], nil
+}
+
+func (l *leases) renewalCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.renewals)
 }
 
 func (l *leases) Release(_ context.Context, instance string, lease domain.Lease) error {
@@ -101,11 +130,11 @@ func TestOpen_TakesTheLeaseAndReturnsItsEpochAndSavedDoneUpTo(t *testing.T) {
 	repo.rows[acme] = &leaseRow{epoch: 4, doneUpTo: 12}
 	s := newSessions(repo)
 
-	lease, refusal, err := s.Open(context.Background(), acme, helloOf(acme), "10.0.0.7:4000")
+	conn, refusal, err := s.Open(context.Background(), acme, helloOf(acme), "10.0.0.7:4000")
 
 	require.NoError(t, err)
 	assert.Nil(t, refusal)
-	assert.Equal(t, domain.Lease{Identity: acme, Epoch: 5, DoneUpTo: 12}, lease)
+	assert.Equal(t, domain.Lease{Identity: acme, Epoch: 5, DoneUpTo: 12}, conn.Lease)
 	row := repo.row(acme)
 	assert.Equal(t, "ec-1", row.heldBy)
 	assert.Equal(t, "10.0.0.7:4000", row.from)
@@ -153,14 +182,15 @@ func TestRenew_RenewsEveryHeldLeaseInOneCallAndStopsAfterClose(t *testing.T) {
 	require.NoError(t, s.Renew(ctx))
 
 	require.Len(t, repo.renewals, 2)
-	assert.ElementsMatch(t, []domain.Lease{a, g}, repo.renewals[0])
-	assert.Equal(t, []domain.Lease{g}, repo.renewals[1])
+	assert.ElementsMatch(t, []domain.Lease{a.Lease, g.Lease}, repo.renewals[0])
+	assert.Equal(t, []domain.Lease{g.Lease}, repo.renewals[1])
 	assert.Empty(t, repo.row(acme).heldBy, "the closed connection's lease is released")
 }
 
 // A worker that reconnects to the same instance before the instance saw its
-// old connection close holds the newer lease; closing the old connection
-// leaves the newer one held and renewed.
+// old connection close holds the newer lease, and the old connection learns
+// at once that it lost it; closing the old connection leaves the newer one
+// held and renewed.
 func TestClose_OfAnOlderConnectionLeavesTheNewerLeaseHeld(t *testing.T) {
 	repo := newLeases()
 	s := newSessions(repo)
@@ -169,12 +199,13 @@ func TestClose_OfAnOlderConnectionLeavesTheNewerLeaseHeld(t *testing.T) {
 	require.NoError(t, err)
 	newer, _, err := s.Open(ctx, acme, helloOf(acme), "")
 	require.NoError(t, err)
+	assert.Equal(t, domain.LossTaken, lossOf(t, old))
 
 	require.NoError(t, s.Close(ctx, old))
 	require.NoError(t, s.Renew(ctx))
 
 	assert.Equal(t, "ec-1", repo.row(acme).heldBy)
-	assert.Equal(t, []domain.Lease{newer}, repo.renewals[0])
+	assert.Equal(t, []domain.Lease{newer.Lease}, repo.renewals[0])
 }
 
 // The time execution-controller sends in its heartbeat is the database's
@@ -203,16 +234,23 @@ func (s *scriptedTakes) Take(_ context.Context, t domain.Taking, _ time.Duration
 	return domain.Lease{Identity: t.Identity, Epoch: e}, time.Time{}, nil
 }
 
-func (s *scriptedTakes) Renew(_ context.Context, _ string, held []domain.Lease, _ time.Duration) (time.Time, error) {
+func (s *scriptedTakes) Renew(_ context.Context, _ string, held []domain.Lease, _ time.Duration) (time.Time, []domain.LostLease, error) {
 	s.renewals = append(s.renewals, append([]domain.Lease(nil), held...))
-	return time.Time{}, nil
+	return time.Time{}, nil, nil
 }
 
 func (s *scriptedTakes) Release(context.Context, string, domain.Lease) error { return nil }
 
+func (s *scriptedTakes) CountTakeover(context.Context, domain.Identity) (domain.Holder, error) {
+	return domain.Holder{}, nil
+}
+
+func (s *scriptedTakes) Removed(context.Context, domain.Identity) (bool, error) { return false, nil }
+
 // Two connections of one worker that take its lease at once may come back in
 // either order; the instance renews the higher epoch, the one the database
-// holds, even when the lower one comes back last.
+// holds, even when the lower one comes back last, and the connection of the
+// lower one learns at once that it lost the lease.
 func TestOpen_KeepsTheHigherEpochWhenTakesReturnOutOfOrder(t *testing.T) {
 	repo := &scriptedTakes{epochs: []uint64{6, 5}}
 	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet())
@@ -221,10 +259,120 @@ func TestOpen_KeepsTheHigherEpochWhenTakesReturnOutOfOrder(t *testing.T) {
 	require.NoError(t, err)
 	older, _, err := s.Open(ctx, acme, helloOf(acme), "")
 	require.NoError(t, err)
+	assert.Equal(t, domain.LossTaken, lossOf(t, older))
 
 	require.NoError(t, s.Renew(ctx))
 	require.NoError(t, s.Close(ctx, older))
 	require.NoError(t, s.Renew(ctx))
 
-	assert.Equal(t, [][]domain.Lease{{newer}, {newer}}, repo.renewals)
+	assert.Equal(t, [][]domain.Lease{{newer.Lease}, {newer.Lease}}, repo.renewals)
+	select {
+	case loss := <-newer.Lost():
+		t.Fatalf("the connection that holds the lease was told it lost it (%s)", loss)
+	default:
+	}
+}
+
+// lossOf returns the loss conn was told of, failing when none arrives.
+func lossOf(t *testing.T, conn *workerconn.Connection) domain.Loss {
+	t.Helper()
+	select {
+	case loss := <-conn.Lost():
+		return loss
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection was never told it lost the worker's lease")
+	}
+	return ""
+}
+
+// A removed worker's connection takes no lease: it is refused as removed.
+func TestOpen_ARemovedWorkerIsRefused(t *testing.T) {
+	repo := newLeases()
+	repo.removed = map[domain.Identity]bool{acme: true}
+	s := newSessions(repo)
+
+	conn, refusal, err := s.Open(context.Background(), acme, helloOf(acme), "")
+
+	require.NoError(t, err)
+	assert.Nil(t, conn)
+	require.NotNil(t, refusal)
+	assert.Equal(t, model.WorkerConnectionRefusalWorkerRemoved, refusal.Reason)
+}
+
+// A renewal that finds a lease taken by a newer connection, or a worker
+// removed, tells that connection why it lost the lease, and renews it no
+// more; the other leases stay held.
+func TestRenew_TellsEachConnectionThatLostItsLeaseWhy(t *testing.T) {
+	repo := newLeases()
+	s := newSessions(repo)
+	ctx := context.Background()
+	a, _, err := s.Open(ctx, acme, helloOf(acme), "")
+	require.NoError(t, err)
+	g, _, err := s.Open(ctx, globex, helloOf(globex), "")
+	require.NoError(t, err)
+	initech := domain.Identity{TenantID: "initech", WorkerID: "worker"}
+	i, _, err := s.Open(ctx, initech, helloOf(initech), "")
+	require.NoError(t, err)
+	repo.mu.Lock()
+	repo.rows[globex].heldBy, repo.rows[globex].epoch = "ec-2", g.Lease.Epoch+1
+	repo.removed = map[domain.Identity]bool{initech: true}
+	repo.mu.Unlock()
+
+	require.NoError(t, s.Renew(ctx))
+	require.NoError(t, s.Renew(ctx))
+
+	assert.Equal(t, domain.LossTaken, lossOf(t, g))
+	assert.Equal(t, domain.LossRemoved, lossOf(t, i))
+	select {
+	case loss := <-a.Lost():
+		t.Fatalf("a lease still held was reported lost (%s)", loss)
+	default:
+	}
+	assert.Equal(t, []domain.Lease{a.Lease}, repo.renewals[1])
+}
+
+// signal is a removal signal the test fires by hand.
+type signal chan struct{}
+
+func (s signal) Wake() <-chan struct{} { return s }
+
+// A removal signal renews the held leases at once, so a removed worker's
+// connection ends within moments, not at the next heartbeat interval.
+func TestRun_ARemovalSignalRenewsAtOnce(t *testing.T) {
+	repo := newLeases()
+	removals := make(signal, 1)
+	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet(), workerconn.WithRemovalSignal(removals))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	require.Eventually(t, func() bool { return repo.renewalCount() == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	removals <- struct{}{}
+
+	require.Eventually(t, func() bool { return repo.renewalCount() == 2 }, 5*time.Second, 5*time.Millisecond)
+}
+
+// An instance takes at most as many new connections as its limit allows;
+// one that waits for the limit longer than it may is refused as busy, and
+// takes no lease.
+func TestOpen_AnInstanceLimitsTheConnectionsItAccepts(t *testing.T) {
+	repo := newLeases()
+	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet(),
+		workerconn.WithAcceptLimit(1, 1, 20*time.Millisecond))
+	ctx := context.Background()
+
+	_, refusal, err := s.Open(ctx, acme, helloOf(acme), "")
+	require.NoError(t, err)
+	require.Nil(t, refusal)
+	conn, refusal, err := s.Open(ctx, globex, helloOf(globex), "")
+
+	require.NoError(t, err)
+	assert.Nil(t, conn)
+	require.NotNil(t, refusal)
+	assert.Equal(t, model.WorkerConnectionRefusalInstanceBusy, refusal.Reason)
+	repo.mu.Lock()
+	_, took := repo.rows[globex]
+	repo.mu.Unlock()
+	assert.False(t, took)
 }
