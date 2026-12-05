@@ -51,19 +51,20 @@ func (takeAll) Removed(context.Context, domain.Identity) (bool, error) { return 
 func TestAStreamWhoseSendIsStuckCloses(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	sessions := workerconn.NewSessions(takeAll{}, domain.NewJudge("", 1), "ec-test", logger)
-	s := &Server{logger: logger, heartbeat: 10 * time.Millisecond, silence: 200 * time.Millisecond,
-		maxAge: func() time.Duration { return time.Hour }, stopping: make(chan struct{}), sessions: sessions}
+	pacing := DefaultPacing()
+	pacing.Heartbeat, pacing.Silence = 10*time.Millisecond, 200*time.Millisecond
+	s := &Server{logger: logger, pacing: pacing, stopping: make(chan struct{}), sessions: sessions}
 	id := domain.Identity{TenantID: "default", WorkerID: "worker"}
 	conn, refusal, err := sessions.Open(context.Background(), id, domain.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}}, "")
 	require.NoError(t, err)
 	require.Nil(t, refusal)
 	stream := &stuckStream{ctx: context.Background(), release: make(chan struct{})}
 	defer close(stream.release)
-	silence := time.NewTimer(s.silence)
+	silence := time.NewTimer(s.pacing.Silence)
 
 	done := make(chan struct{})
 	go func() {
-		_ = s.converse(stream.ctx, stream, logger, id, conn, &leaver{leave: make(chan struct{})},
+		_ = s.converse(stream.ctx, stream, logger, conn, &leaver{leave: make(chan struct{})},
 			make(chan *workerv1.FromWorker), make(chan error), silence)
 		close(done)
 	}()

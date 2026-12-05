@@ -28,7 +28,7 @@ type WorkerConnectionRepository interface {
 	// closed. A lease another connection took since is left alone.
 	Release(ctx context.Context, instance string, l workerconn.Lease) error
 	// CountTakeover counts one takeover on the worker's row, a connection
-	// that kept sending heartbeats after a newer one took the worker's lease,
+	// that kept sending messages and stayed open after a newer one took the worker's lease,
 	// and returns who holds the lease now.
 	CountTakeover(ctx context.Context, id workerconn.Identity) (workerconn.Holder, error)
 	WorkerRemovalRepository

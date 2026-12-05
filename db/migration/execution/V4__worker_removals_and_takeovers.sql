@@ -18,10 +18,10 @@ COMMENT ON COLUMN worker_removals.tenant_id IS 'the tenant of the removed worker
 COMMENT ON COLUMN worker_removals.worker_id IS 'the id of the removed worker';
 COMMENT ON COLUMN worker_removals.removed_at IS 'when the worker was removed';
 
--- A takeover: a connection kept sending heartbeats after a newer connection
+-- A takeover: a connection kept sending messages after a newer connection
 -- took the worker's lease, so two processes hold the worker's key. The
 -- execution-controller instance that held the older connection counts it.
 ALTER TABLE worker_connections ADD COLUMN takeovers bigint DEFAULT 0 NOT NULL;
 ALTER TABLE worker_connections ADD CONSTRAINT worker_connections_takeovers_check CHECK (takeovers >= 0);
 
-COMMENT ON COLUMN worker_connections.takeovers IS 'how many times a connection of the worker kept sending heartbeats after a newer connection took its lease: two processes hold the worker''s key';
+COMMENT ON COLUMN worker_connections.takeovers IS 'how many times a connection of the worker kept sending messages, and stayed open, after a newer connection took its lease: two processes hold the worker''s key';

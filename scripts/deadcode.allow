@@ -22,8 +22,7 @@
 ^pkg/redis/streamconsumer\.go: With(ReclaimMinIdle|WorkerPool)$
 ^pkg/config/(llm|loglevel)\.go: Accepted
 ^run-controller/domain/aggregate/run/status\.go: RunStatuses$
-^execution-controller/adapters/workergrpc/server\.go: With(Heartbeat|TakeoverWatch|Leave|MaxConnectionAge)$
-^execution-controller/service/workerconn/sessions\.go: With(LocalClock|AcceptLimit)$
+^execution-controller/service/workerconn/sessions\.go: WithLocalClock$
 ^worker/service/connector/connector\.go: With(Random|Sleep|RegistrationCheck)$
 # Interface-conformance and fmt.Stringer methods deadcode cannot see being used.
 ^run-controller/domain/runplan/rebase\.go: Rebase\.Select$

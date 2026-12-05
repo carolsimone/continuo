@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -99,7 +100,7 @@ func beat(ctx context.Context, stream workerv1.WorkerConnection_AttemptsClient) 
 
 // twoInstances serves two execution-controller instances, ec-a and ec-b, on
 // one database, sharing one worker certificate authority.
-func twoInstances(t *testing.T, opts ...workergrpc.Option) (*harness, *harness) {
+func twoInstances(t *testing.T, opts ...func(*workergrpc.Pacing)) (*harness, *harness) {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
@@ -110,9 +111,9 @@ func twoInstances(t *testing.T, opts ...workergrpc.Option) (*harness, *harness) 
 // Two connections of one worker: the newer one, on another instance, holds
 // the worker's lease; the older instance's renewal fails, and it closes its
 // connection without counting a takeover, since that connection sent nothing
-// more (K11).
+// more.
 func TestTheNewerConnectionHoldsTheLeaseAndTheOlderInstanceCloses(t *testing.T) {
-	a, b := twoInstances(t, workergrpc.WithTakeoverWatch(300*time.Millisecond))
+	a, b := twoInstances(t, takeoverWatch(300*time.Millisecond))
 	cert := a.register(t, "worker")
 	older, _, first := a.connect(t, cert, "worker")
 	_, _, second := b.connect(t, cert, "worker")
@@ -132,9 +133,9 @@ func TestTheNewerConnectionHoldsTheLeaseAndTheOlderInstanceCloses(t *testing.T) 
 // A connection that keeps sending heartbeats after a newer connection took
 // the worker's lease means two processes hold the worker's key: the older
 // instance counts a takeover and logs both connections' source addresses
-// (K41).
+//.
 func TestAHeartbeatOnTheOlderConnectionAfterATakeoverIsCounted(t *testing.T) {
-	a, b := twoInstances(t, workergrpc.WithTakeoverWatch(500*time.Millisecond))
+	a, b := twoInstances(t, takeoverWatch(500*time.Millisecond))
 	cert := a.register(t, "worker")
 	older, cancelOlder, _ := a.connect(t, cert, "worker")
 	oldFrom := *a.lease(t, "worker").FromAddress
@@ -159,7 +160,7 @@ func TestAHeartbeatOnTheOlderConnectionAfterATakeoverIsCounted(t *testing.T) {
 // A normal reconnect closes the old connection before the new one opens, so
 // it is no takeover.
 func TestANormalReconnectIsNoTakeover(t *testing.T) {
-	a, b := twoInstances(t, workergrpc.WithTakeoverWatch(300*time.Millisecond))
+	a, b := twoInstances(t, takeoverWatch(300*time.Millisecond))
 	cert := a.register(t, "worker")
 	_, cancelOlder, _ := a.connect(t, cert, "worker")
 	cancelOlder()
@@ -169,6 +170,28 @@ func TestANormalReconnectIsNoTakeover(t *testing.T) {
 	require.NoError(t, a.sessions.Renew(context.Background()))
 	time.Sleep(500 * time.Millisecond)
 
+	assert.Zero(t, a.takeovers(t, "worker"))
+	assert.NotContains(t, a.logs.String(), "taken over")
+}
+
+// A message that was already on its way when a newer connection took the
+// lease, followed by the old connection closing, is no takeover: only a
+// connection still open at the end of the watch counts.
+func TestAMessageInFlightBeforeTheOldConnectionClosesIsNoTakeover(t *testing.T) {
+	a, b := twoInstances(t, takeoverWatch(time.Second))
+	cert := a.register(t, "worker")
+	older, cancelOlder, _ := a.connect(t, cert, "worker")
+	_, _, _ = b.connect(t, cert, "worker")
+	require.NoError(t, a.sessions.Renew(context.Background()))
+	require.Eventually(t, func() bool { return strings.Contains(a.logs.String(), "watching this connection for a takeover") },
+		5*time.Second, 10*time.Millisecond)
+
+	require.NoError(t, older.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{}}}))
+	time.Sleep(100 * time.Millisecond)
+	cancelOlder()
+
+	require.Eventually(t, func() bool { return strings.Contains(a.logs.String(), "Worker connection closed") }, 5*time.Second, 20*time.Millisecond)
+	time.Sleep(1200 * time.Millisecond)
 	assert.Zero(t, a.takeovers(t, "worker"))
 	assert.NotContains(t, a.logs.String(), "taken over")
 }
@@ -217,7 +240,7 @@ func TestARemovedWorkersConnectionClosesAtOnceAndItIsRefused(t *testing.T) {
 // before the worker connects again; once the worker closes it, the lease is
 // released.
 func TestAConnectionAtItsMaxAgeGetsLeave(t *testing.T) {
-	h := start(t, "", workergrpc.WithMaxConnectionAge(func() time.Duration { return 200 * time.Millisecond }))
+	h := start(t, "", maxAge(200 * time.Millisecond))
 	cert := h.register(t, "worker")
 	stream, cancel, _ := h.connect(t, cert, "worker")
 
@@ -235,8 +258,8 @@ func TestAConnectionAtItsMaxAgeGetsLeave(t *testing.T) {
 // A worker that does not leave after Leave has its connection closed after
 // the leave grace.
 func TestAWorkerThatDoesNotLeaveIsClosed(t *testing.T) {
-	h := start(t, "", workergrpc.WithMaxConnectionAge(func() time.Duration { return 100 * time.Millisecond }),
-		workergrpc.WithLeave(time.Second, 300*time.Millisecond))
+	h := start(t, "", maxAge(100 * time.Millisecond),
+		leaveAfter(time.Second, 300*time.Millisecond))
 	cert := h.register(t, "worker")
 	stream, _, _ := h.connect(t, cert, "worker")
 
@@ -249,7 +272,7 @@ func TestAWorkerThatDoesNotLeaveIsClosed(t *testing.T) {
 // A shutting-down instance sends Leave to its workers spread over its leave
 // window, not all at once.
 func TestShutdownSpreadsLeaveOverTime(t *testing.T) {
-	h := start(t, "", workergrpc.WithLeave(600*time.Millisecond, 2*time.Second))
+	h := start(t, "", leaveAfter(600*time.Millisecond, 2*time.Second))
 	var mu sync.Mutex
 	var arrivals []time.Time
 	var wg sync.WaitGroup

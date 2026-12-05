@@ -108,6 +108,24 @@ func serverCert(t *testing.T, ca *x509.Certificate, caKey *ecdsa.PrivateKey) ([]
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 }
 
+// heartbeat, takeoverWatch, leaveAfter and maxAge shorten the worker port's
+// pacing for a test.
+func heartbeat(interval, silence time.Duration) func(*workergrpc.Pacing) {
+	return func(p *workergrpc.Pacing) { p.Heartbeat, p.Silence = interval, silence }
+}
+
+func takeoverWatch(d time.Duration) func(*workergrpc.Pacing) {
+	return func(p *workergrpc.Pacing) { p.TakeoverWatch = d }
+}
+
+func leaveAfter(window, grace time.Duration) func(*workergrpc.Pacing) {
+	return func(p *workergrpc.Pacing) { p.LeaveWindow, p.LeaveGrace = window, grace }
+}
+
+func maxAge(d time.Duration) func(*workergrpc.Pacing) {
+	return func(p *workergrpc.Pacing) { p.MaxAge = func() time.Duration { return d } }
+}
+
 func newWorkerPKI(t *testing.T) workerPKI {
 	t.Helper()
 	ca, caKey, caPEM, caKeyPEM := newCA(t)
@@ -121,7 +139,7 @@ func newWorkerPKI(t *testing.T) workerPKI {
 	return workerPKI{authority: authority, tls: tlsCfg, pool: pool}
 }
 
-func start(t *testing.T, version string, opts ...workergrpc.Option) *harness {
+func start(t *testing.T, version string, opts ...func(*workergrpc.Pacing)) *harness {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
@@ -129,14 +147,18 @@ func start(t *testing.T, version string, opts ...workergrpc.Option) *harness {
 }
 
 // serve starts the worker port of the instance named instance on db.
-func serve(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option, opts ...workergrpc.Option) *harness {
+func serve(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option, opts ...func(*workergrpc.Pacing)) *harness {
 	t.Helper()
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewWorkerConnectionRepository(db)
 	sessions := workerconn.NewSessions(repo, domain.NewJudge(version, 1), instance, logger, sessionOpts...)
 	registrar := workerconn.NewRegistrar(pki.NewStandingToken(token, "default"), p.authority, repo, time.Hour)
-	srv, err := workergrpc.NewServer("127.0.0.1:0", p.tls, registrar, sessions, logger, opts...)
+	pacing := workergrpc.DefaultPacing()
+	for _, o := range opts {
+		o(&pacing)
+	}
+	srv, err := workergrpc.NewServer("127.0.0.1:0", p.tls, registrar, sessions, pacing, logger)
 	require.NoError(t, err)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() {
@@ -339,7 +361,7 @@ func TestAClosedConnectionClearsTheLease(t *testing.T) {
 // execution-controller sends heartbeats that carry the database's clock, and
 // closes a connection that stays silent for three heartbeat intervals.
 func TestHeartbeatsCarryTheDatabaseClockAndSilenceClosesTheConnection(t *testing.T) {
-	h := start(t, "", workergrpc.WithHeartbeat(100*time.Millisecond, 300*time.Millisecond))
+	h := start(t, "", heartbeat(100*time.Millisecond, 300*time.Millisecond))
 	cert := h.register(t, "worker")
 	stream, err := h.dial(t, cert).Attempts(context.Background())
 	require.NoError(t, err)
@@ -366,7 +388,7 @@ func TestHeartbeatsCarryTheDatabaseClockAndSilenceClosesTheConnection(t *testing
 
 // A worker that keeps sending heartbeats keeps its connection.
 func TestHeartbeatsKeepTheConnection(t *testing.T) {
-	h := start(t, "", workergrpc.WithHeartbeat(100*time.Millisecond, 300*time.Millisecond))
+	h := start(t, "", heartbeat(100*time.Millisecond, 300*time.Millisecond))
 	cert := h.register(t, "worker")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -353,26 +353,55 @@ func TestRun_ARemovalSignalRenewsAtOnce(t *testing.T) {
 	require.Eventually(t, func() bool { return repo.renewalCount() == 2 }, 5*time.Second, 5*time.Millisecond)
 }
 
-// An instance takes at most as many new connections as its limit allows;
-// one that waits for the limit longer than it may is refused as busy, and
-// takes no lease.
-func TestOpen_AnInstanceLimitsTheConnectionsItAccepts(t *testing.T) {
-	repo := newLeases()
-	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet(),
-		workerconn.WithAcceptLimit(1, 1, 20*time.Millisecond))
-	ctx := context.Background()
+// blockingTake is a lease store whose Take waits until the test releases it,
+// so a renewal can run while a connection takes its lease.
+type blockingTake struct {
+	*leases
+	taking  chan struct{}
+	release chan struct{}
+}
 
-	_, refusal, err := s.Open(ctx, acme, helloOf(acme), "")
-	require.NoError(t, err)
-	require.Nil(t, refusal)
-	conn, refusal, err := s.Open(ctx, globex, helloOf(globex), "")
+func (b *blockingTake) Take(ctx context.Context, t domain.Taking, validFor time.Duration) (domain.Lease, time.Time, error) {
+	close(b.taking)
+	<-b.release
+	return b.leases.Take(ctx, t, validFor)
+}
 
-	require.NoError(t, err)
-	assert.Nil(t, conn)
-	require.NotNil(t, refusal)
-	assert.Equal(t, model.WorkerConnectionRefusalInstanceBusy, refusal.Reason)
+// A worker removed while its connection takes the lease: the renewal that
+// acts on the removal runs before the connection is held, so it cannot see
+// it. Run renews once more at once when the connection is held, so the
+// connection learns of the removal within moments, not at the next heartbeat
+// interval.
+func TestOpen_AConnectionTakenWhileARenewalRanIsRenewedAgainAtOnce(t *testing.T) {
+	repo := &blockingTake{leases: newLeases(), taking: make(chan struct{}), release: make(chan struct{})}
+	removals := make(signal, 1)
+	s := workerconn.NewSessions(repo, domain.NewJudge("0.27.0", 1), "ec-1", quiet(), workerconn.WithRemovalSignal(removals))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	require.Eventually(t, func() bool { return repo.renewalCount() == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	opened := make(chan *workerconn.Connection, 1)
+	go func() {
+		conn, _, err := s.Open(ctx, acme, helloOf(acme), "")
+		assert.NoError(t, err)
+		opened <- conn
+	}()
+	<-repo.taking
 	repo.mu.Lock()
-	_, took := repo.rows[globex]
+	repo.removed = map[domain.Identity]bool{acme: true}
 	repo.mu.Unlock()
-	assert.False(t, took)
+	removals <- struct{}{}
+	require.Eventually(t, func() bool { return repo.renewalCount() == 2 }, 5*time.Second, 5*time.Millisecond)
+	repo.mu.Lock()
+	repo.removed = nil // Take runs as if the removal committed after it
+	repo.mu.Unlock()
+	close(repo.release)
+	conn := <-opened
+	repo.mu.Lock()
+	repo.removed = map[domain.Identity]bool{acme: true}
+	repo.mu.Unlock()
+
+	assert.Equal(t, domain.LossRemoved, lossOf(t, conn))
 }

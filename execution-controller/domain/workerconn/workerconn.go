@@ -191,6 +191,12 @@ type Lease struct {
 // signed.
 var ErrWorkerRemoved = errors.New("the worker was removed")
 
+// RemovedRefusal is the refusal of the removed worker id names.
+func RemovedRefusal(id Identity) *Refusal {
+	return &Refusal{Reason: model.WorkerConnectionRefusalWorkerRemoved,
+		Message: fmt.Sprintf("worker %s of tenant %s was removed", id.WorkerID, id.TenantID)}
+}
+
 // Loss is why a connection lost the worker's lease.
 type Loss string
 
@@ -223,17 +229,6 @@ type Holder struct {
 // renewals keeps it.
 const LeaseDuration = workerprotocol.SilenceLimit
 
-// AcceptPerSecond and AcceptBurst limit how many new connections one
-// execution-controller instance accepts: AcceptPerSecond on average, with
-// bursts of AcceptBurst, so a burst of reconnects after an instance stops
-// cannot overload the instances that remain. A connection waits at most
-// AcceptWait for its turn, well inside the time a worker waits for Welcome,
-// and is then refused as busy.
-const (
-	AcceptPerSecond = 50
-	AcceptBurst     = 50
-	AcceptWait      = 30 * time.Second
-)
 
 // ConnectionMaxAge is the age at which an execution-controller instance asks
 // a connection to leave: between 100 and 120 minutes, at the point random
@@ -269,8 +264,9 @@ func LeaveOffsets(n int, window time.Duration) []time.Duration {
 }
 
 // TakeoverWatch is how long a connection that lost the worker's lease to a
-// newer connection stays open to watch for a takeover: a heartbeat interval
-// and a third. The worker closes its old connection before it opens a new
+// newer connection stays open, sending nothing, to watch for a takeover: a
+// heartbeat interval and a third, so a live worker's next heartbeat arrives
+// in it. The worker closes its old connection before it opens a new
 // one, so an old connection that still sends a message in that time, and is
 // still open when it ends, belongs to a second process holding the worker's
 // key. A connection whose messages were only waiting to be read when the

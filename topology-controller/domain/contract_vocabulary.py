@@ -104,7 +104,6 @@ class WorkerConnectionRefusal(StrEnum):
     HELLO_EXPECTED = "hello_expected"
     WORKER_MISMATCH = "worker_mismatch"
     WORKER_REMOVED = "worker_removed"
-    INSTANCE_BUSY = "instance_busy"
 
 
 class WorkerLeaveReason(StrEnum):

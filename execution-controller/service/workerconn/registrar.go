@@ -77,8 +77,7 @@ func (g *Registrar) sign(ctx context.Context, id domain.Identity, csr []byte) (R
 		return Registered{}, nil, err
 	}
 	if removed {
-		return Registered{}, &domain.Refusal{Reason: model.WorkerConnectionRefusalWorkerRemoved,
-			Message: fmt.Sprintf("worker %s of tenant %s was removed", id.WorkerID, id.TenantID)}, nil
+		return Registered{}, domain.RemovedRefusal(id), nil
 	}
 	cert, notAfter, err := g.signer.Sign(csr, id, g.lifetime)
 	if errors.Is(err, ports.ErrCertificateRequestInvalid) {

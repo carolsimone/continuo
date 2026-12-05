@@ -460,8 +460,6 @@ const (
 	WorkerConnectionRefusalWorkerMismatch WorkerConnectionRefusal = "worker_mismatch"
 	// WorkerConnectionRefusalWorkerRemoved — the worker is on the deny list (worker_removals), so its registration, its connection and its certificate renewal are refused.
 	WorkerConnectionRefusalWorkerRemoved WorkerConnectionRefusal = "worker_removed"
-	// WorkerConnectionRefusalInstanceBusy — the execution-controller instance accepted as many new connections as it takes in the last moments; the worker connects again after its growing wait.
-	WorkerConnectionRefusalInstanceBusy WorkerConnectionRefusal = "instance_busy"
 )
 
 // WorkerConnectionRefusals returns every value in contract.yaml declaration order.
@@ -475,7 +473,6 @@ func WorkerConnectionRefusals() []WorkerConnectionRefusal {
 		WorkerConnectionRefusalHelloExpected,
 		WorkerConnectionRefusalWorkerMismatch,
 		WorkerConnectionRefusalWorkerRemoved,
-		WorkerConnectionRefusalInstanceBusy,
 	}
 }
 
@@ -497,8 +494,6 @@ func (v WorkerConnectionRefusal) IsValid() bool {
 	case WorkerConnectionRefusalWorkerMismatch:
 		return true
 	case WorkerConnectionRefusalWorkerRemoved:
-		return true
-	case WorkerConnectionRefusalInstanceBusy:
 		return true
 	}
 	return false

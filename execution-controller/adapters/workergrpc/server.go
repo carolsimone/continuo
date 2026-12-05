@@ -33,15 +33,50 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// releaseTimeout bounds the write that releases a worker's lease after its
+// writeTimeout bounds the write that releases a worker's lease after its
 // connection closed, and the write that counts a takeover; the connection's
 // own context may have ended by then.
-const releaseTimeout = 10 * time.Second
+const writeTimeout = 10 * time.Second
 
 // sendQueue is how many messages may wait for a control stream's sender. A
 // worker that leaves that many unread has stopped reading, and its connection
 // is closed.
 const sendQueue = 8
+
+// Pacing is how the worker port paces its connections.
+type Pacing struct {
+	// Heartbeat is how often a control stream gets a heartbeat, and Silence
+	// how long a stream may stay without a message before it is closed.
+	Heartbeat, Silence time.Duration
+	// TakeoverWatch is how long a connection that lost the worker's lease to
+	// a newer one stays open to watch for a takeover.
+	TakeoverWatch time.Duration
+	// LeaveWindow is the window Shutdown spreads its Leaves over, and
+	// LeaveGrace how long a connection that got Leave may stay open.
+	LeaveWindow, LeaveGrace time.Duration
+	// MaxAge picks each connection's maximum age.
+	MaxAge func() time.Duration
+	// AcceptPerSecond and AcceptBurst limit how many new TCP connections the
+	// worker port accepts: AcceptPerSecond on average, in bursts of
+	// AcceptBurst. A connection over the limit waits in the listen queue,
+	// before its TLS handshake.
+	AcceptPerSecond float64
+	AcceptBurst     int
+}
+
+// DefaultPacing is the pacing of a running execution-controller: the
+// protocol's heartbeat rhythm, the domain's takeover watch, Leave window and
+// grace, a maximum age picked by domain.ConnectionMaxAge, and at most 50 new
+// connections a second, in bursts of 50, so a burst of reconnects after an
+// instance stops cannot overload the instances that remain.
+func DefaultPacing() Pacing {
+	return Pacing{
+		Heartbeat: workerprotocol.HeartbeatInterval, Silence: workerprotocol.SilenceLimit,
+		TakeoverWatch: domain.TakeoverWatch, LeaveWindow: domain.LeaveWindow, LeaveGrace: domain.LeaveGrace,
+		MaxAge:          func() time.Duration { return domain.ConnectionMaxAge(rand.Float64()) },
+		AcceptPerSecond: 50, AcceptBurst: 50,
+	}
+}
 
 // Server serves the worker port. Start blocks serving the listener and
 // Shutdown sends Leave to every control stream, spread over a window, and
@@ -54,13 +89,7 @@ type Server struct {
 	registrar  *workerconn.Registrar
 	sessions   *workerconn.Sessions
 	logger     *slog.Logger
-
-	heartbeat     time.Duration
-	silence       time.Duration
-	takeoverWatch time.Duration
-	leaveWindow   time.Duration
-	leaveGrace    time.Duration
-	maxAge        func() time.Duration
+	pacing     Pacing
 
 	stopping chan struct{}
 	stopOnce sync.Once
@@ -80,47 +109,17 @@ type leaver struct {
 
 func (l *leaver) ask() { l.once.Do(func() { close(l.leave) }) }
 
-// Option changes how NewServer builds a Server.
-type Option func(*Server)
-
-// WithHeartbeat replaces the heartbeat interval and the silence after which
-// the server closes a control stream (workerprotocol.HeartbeatInterval and
-// workerprotocol.SilenceLimit).
-func WithHeartbeat(interval, silence time.Duration) Option {
-	return func(s *Server) { s.heartbeat, s.silence = interval, silence }
-}
-
-// WithTakeoverWatch replaces how long a connection that lost the worker's
-// lease to a newer one stays open to watch for a takeover
-// (domain.TakeoverWatch).
-func WithTakeoverWatch(d time.Duration) Option { return func(s *Server) { s.takeoverWatch = d } }
-
-// WithLeave replaces the window Shutdown spreads its Leaves over and how long
-// a connection that got Leave may stay open (domain.LeaveWindow and
-// domain.LeaveGrace).
-func WithLeave(window, grace time.Duration) Option {
-	return func(s *Server) { s.leaveWindow, s.leaveGrace = window, grace }
-}
-
-// WithMaxConnectionAge replaces how each connection's maximum age is picked
-// (domain.ConnectionMaxAge with a random point).
-func WithMaxConnectionAge(age func() time.Duration) Option { return func(s *Server) { s.maxAge = age } }
-
 // NewServer listens on the TCP address addr (":50057"; port 0 picks a free
-// one) with the TLS settings tlsConfig and returns a server ready to Start.
-func NewServer(addr string, tlsConfig *tls.Config, registrar *workerconn.Registrar, sessions *workerconn.Sessions, logger *slog.Logger, opts ...Option) (*Server, error) {
+// one) with the TLS settings tlsConfig, accepting new connections at the rate
+// pacing allows, and returns a server ready to Start.
+func NewServer(addr string, tlsConfig *tls.Config, registrar *workerconn.Registrar, sessions *workerconn.Sessions, pacing Pacing, logger *slog.Logger) (*Server, error) {
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen on the worker port: %w", err)
 	}
-	s := &Server{listener: lis, registrar: registrar, sessions: sessions, logger: logger,
-		heartbeat: workerprotocol.HeartbeatInterval, silence: workerprotocol.SilenceLimit,
-		takeoverWatch: domain.TakeoverWatch, leaveWindow: domain.LeaveWindow, leaveGrace: domain.LeaveGrace,
-		maxAge:   func() time.Duration { return domain.ConnectionMaxAge(rand.Float64()) },
+	s := &Server{listener: newLimitedListener(lis, pacing.AcceptPerSecond, pacing.AcceptBurst),
+		registrar: registrar, sessions: sessions, logger: logger, pacing: pacing,
 		stopping: make(chan struct{}), live: map[*leaver]struct{}{}}
-	for _, o := range opts {
-		o(s)
-	}
 	s.grpcServer = grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
 		grpc.MaxRecvMsgSize(workerprotocol.MaxMessageBytes),
@@ -166,7 +165,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	rand.Shuffle(len(streams), func(i, j int) { streams[i], streams[j] = streams[j], streams[i] })
-	window := s.leaveWindow
+	window := s.pacing.LeaveWindow
 	if deadline, ok := ctx.Deadline(); ok {
 		window = max(min(window, time.Until(deadline)/2), 0)
 	}
@@ -311,7 +310,7 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 		}
 	}()
 
-	silence := time.NewTimer(s.silence)
+	silence := time.NewTimer(s.pacing.Silence)
 	defer silence.Stop()
 	var first *workerv1.FromWorker
 	select {
@@ -320,7 +319,7 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 		log.Info("Worker left before Hello", "error", err)
 		return nil
 	case <-silence.C:
-		log.Warn("Worker sent no Hello", "waited", s.silence)
+		log.Warn("Worker sent no Hello", "waited", s.pacing.Silence)
 		return nil
 	case <-s.stopping:
 		return nil
@@ -341,7 +340,7 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 	}
 	lease := conn.Lease
 	defer func() {
-		releaseCtx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
+		releaseCtx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		defer cancel()
 		if err := s.sessions.Close(releaseCtx, conn); err != nil {
 			log.Error("Releasing the worker's lease failed", "epoch", lease.Epoch, "error", err)
@@ -360,7 +359,7 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 	l := s.track()
 	defer s.untrack(l)
 
-	return s.converse(ctx, stream, log.With("epoch", lease.Epoch), id, conn, l, msgs, recvErr, silence)
+	return s.converse(ctx, stream, log.With("epoch", lease.Epoch), conn, l, msgs, recvErr, silence)
 }
 
 // track adds a control stream past Welcome to the streams Shutdown asks to
@@ -392,18 +391,21 @@ func (s *Server) untrack(l *leaver) {
 // worker; for a lease a newer connection took, after watching the stream for
 // the takeover watch, and when a message arrived in that time and the stream
 // is still open, it counts a takeover and logs both connections' source
-// addresses.
+// addresses. Once the lease is lost the stream sends nothing more: no
+// heartbeat, no certificate and no intent, since another connection holds
+// the lease.
 //
 // A sender goroutine makes every Send after Welcome, so a Send that blocks (a
 // worker that stopped reading and filled the stream's flow-control window)
 // never keeps this loop from closing the stream; returning ends the stream,
 // which ends the blocked Send.
 func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_AttemptsServer, log *slog.Logger,
-	id domain.Identity, conn *workerconn.Connection, l *leaver,
+	conn *workerconn.Connection, l *leaver,
 	msgs <-chan *workerv1.FromWorker, recvErr <-chan error, silence *time.Timer) error {
-	ticker := time.NewTicker(s.heartbeat)
+	id := conn.Lease.Identity
+	ticker := time.NewTicker(s.pacing.Heartbeat)
 	defer ticker.Stop()
-	silence.Reset(s.silence)
+	silence.Reset(s.pacing.Silence)
 	out := make(chan *workerv1.ToWorker, sendQueue)
 	sendErr := make(chan error, 1)
 	defer close(out)
@@ -424,7 +426,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			return false
 		}
 	}
-	maxAge := time.NewTimer(s.maxAge())
+	maxAge := time.NewTimer(s.pacing.MaxAge())
 	defer maxAge.Stop()
 	leave := l.leave
 	var leaving <-chan time.Time
@@ -434,7 +436,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	seen := false
 	sendLeave := func(reason model.WorkerLeaveReason) bool {
 		log.Info("Asking the worker to leave", "reason", string(reason), "reconnect_after", domain.LeaveReconnectAfter)
-		leaving = time.After(s.leaveGrace)
+		leaving = time.After(s.pacing.LeaveGrace)
 		return queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Leave{Leave: &workerv1.Leave{
 			ReconnectAfter: durationpb.New(domain.LeaveReconnectAfter), Reason: string(reason),
 		}}})
@@ -442,7 +444,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	for {
 		select {
 		case m := <-msgs:
-			silence.Reset(s.silence)
+			silence.Reset(s.pacing.Silence)
 			if watch != nil {
 				seen = true
 			}
@@ -474,15 +476,15 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			log.Info("Worker connection closed", "error", err)
 			return nil
 		case <-silence.C:
-			log.Warn("Worker missed its heartbeats; closing its connection", "silent_for", s.silence)
+			log.Warn("Worker missed its heartbeats; closing its connection", "silent_for", s.pacing.Silence)
 			return nil
 		case loss := <-conn.Lost():
 			if loss == domain.LossRemoved {
 				log.Warn("Worker removed; closing its connection")
 				return nil
 			}
-			log.Info("A newer connection took the worker's lease; watching this connection for a takeover", "watch", s.takeoverWatch)
-			watch = time.After(s.takeoverWatch)
+			log.Info("A newer connection took the worker's lease; watching this connection for a takeover", "watch", s.pacing.TakeoverWatch)
+			watch = time.After(s.pacing.TakeoverWatch)
 		case <-watch:
 			if seen {
 				s.countTakeover(log, id)
@@ -500,7 +502,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				return nil
 			}
 		case <-leaving:
-			log.Info("Closing the worker connection: the worker did not leave", "waited", s.leaveGrace)
+			log.Info("Closing the worker connection: the worker did not leave", "waited", s.pacing.LeaveGrace)
 			return nil
 		case <-ctx.Done():
 			log.Info("Worker connection closed")
@@ -535,7 +537,7 @@ func (s *Server) renew(ctx context.Context, log *slog.Logger, id domain.Identity
 // countTakeover counts a takeover of the worker id names and logs the source
 // addresses of both connections: this one (in log) and the newer one.
 func (s *Server) countTakeover(log *slog.Logger, id domain.Identity) {
-	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 	defer cancel()
 	holder, err := s.sessions.CountTakeover(ctx, id)
 	if err != nil {

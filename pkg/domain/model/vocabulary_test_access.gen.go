@@ -16,7 +16,7 @@ func VocabularyValuesForTest() map[string][]string {
 		"ContractFamily": {"dbt", "python"},
 		"RemediationSource": {"validation", "compile", "seed_build", "duplicate_table", "parse"},
 		"DeadLetterKind": {"permanent", "transient_exhausted", "trimmed"},
-		"WorkerConnectionRefusal": {"token_refused", "worker_id_invalid", "certificate_request_invalid", "protocol_unsupported", "version_unsupported", "hello_expected", "worker_mismatch", "worker_removed", "instance_busy"},
+		"WorkerConnectionRefusal": {"token_refused", "worker_id_invalid", "certificate_request_invalid", "protocol_unsupported", "version_unsupported", "hello_expected", "worker_mismatch", "worker_removed"},
 		"WorkerLeaveReason": {"shutdown", "connection_max_age"},
 		"NodeRuntime": {"dbt", "python", "external"},
 		"NodeType": {"dbt-model", "dbt-seed", "dbt-snapshot", "python-node", "python-csv", "python-api", "dbt-test", "unknown-external"},

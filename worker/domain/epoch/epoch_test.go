@@ -9,7 +9,7 @@ import (
 )
 
 // The guard keeps the highest epoch it has seen, from Welcome and from
-// intents, and refuses a message with an older one (K40).
+// intents, and refuses a message with an older one.
 func TestAMessageWithAnOlderEpochIsRefused(t *testing.T) {
 	var g epoch.Guard
 	require.NoError(t, g.Welcome(5))
@@ -38,7 +38,7 @@ func TestTheHighestEpochOutlivesAConnection(t *testing.T) {
 }
 
 // Before Welcome the worker knows no epoch for the connection, so an intent
-// is refused whatever epoch it carries (K65), and it raises nothing.
+// is refused whatever epoch it carries, and it raises nothing.
 func TestAnIntentBeforeWelcomeIsRefused(t *testing.T) {
 	var g epoch.Guard
 	require.NoError(t, g.Welcome(2))

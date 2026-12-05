@@ -410,24 +410,25 @@ func (c *Connector) takeIntent(in protocol.Intent) error {
 
 // renewal is the state of the certificate renewal of one connection: the
 // identity in use, whether a request waits for its answer, and whether
-// execution-controller refused one.
+// renewal stopped on this connection: execution-controller refused it, or the
+// request or the certificate could not be made or kept.
 type renewal struct {
 	id      identity.Identity
 	asked   bool
-	refused bool
+	stopped bool
 }
 
 // askRenewal queues a certificate request, signed by the worker's key, once a
 // third or less of the certificate's validity is left, unless a request waits
-// for its answer or execution-controller refused one on this connection.
+// for its answer or renewal stopped on this connection.
 func (c *Connector) askRenewal(r *renewal, queue func(protocol.Outgoing) bool) {
-	if r.asked || r.refused || !r.id.RenewalDue(c.now()) {
+	if r.asked || r.stopped || !r.id.RenewalDue(c.now()) {
 		return
 	}
 	csr, err := identity.CertificateRequest(r.id.Key, c.cfg.WorkerID)
 	if err != nil {
 		c.logger.Error("Cannot make the certificate request to renew the worker's certificate", "error", err)
-		r.refused = true
+		r.stopped = true
 		return
 	}
 	if queue(protocol.Outgoing{Renew: &protocol.Renew{CertificateRequest: csr}}) {
@@ -441,7 +442,7 @@ func (c *Connector) askRenewal(r *renewal, queue func(protocol.Outgoing) bool) {
 func (c *Connector) takeCertificate(ctx context.Context, r *renewal, answer protocol.Certificate) {
 	r.asked = false
 	if answer.Refusal != nil {
-		r.refused = true
+		r.stopped = true
 		c.logger.Warn("execution-controller refused to renew the worker's certificate",
 			"reason", answer.Refusal.Reason, "message", answer.Refusal.Message)
 		return
@@ -451,7 +452,7 @@ func (c *Connector) takeCertificate(ctx context.Context, r *renewal, answer prot
 	}
 	renewed := identity.Identity{Key: r.id.Key, Certificate: answer.Issued.Certificate}
 	if err := c.identities.Save(ctx, renewed); err != nil {
-		r.refused = true
+		r.stopped = true
 		c.logger.Error("Cannot keep the worker's renewed certificate", "error", err)
 		return
 	}

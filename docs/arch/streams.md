@@ -425,10 +425,9 @@ stream:
   execution-controller refused a worker's registration, control stream or
   certificate renewal: `token_refused`, `worker_id_invalid`,
   `certificate_request_invalid`, `protocol_unsupported`, `version_unsupported`,
-  `hello_expected`, `worker_mismatch`, `worker_removed` (the worker is on the
-  deny list, `worker_removals`) and `instance_busy` (the instance accepted as
-  many new connections as its limit allows). It travels as `reason` on the
-  `Refusal` message.
+  `hello_expected`, `worker_mismatch` and `worker_removed` (the worker is on
+  the deny list, `worker_removals`). It travels as `reason` on the `Refusal`
+  message.
 - **`worker_leave_reason`** (`model.WorkerLeaveReason`) — why an
   execution-controller instance asked a worker to leave: `shutdown` or
   `connection_max_age`. It travels as `reason` on the `Leave` message.

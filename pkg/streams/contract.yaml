@@ -506,9 +506,6 @@ vocabularies:
       - value: worker_removed
         const: WorkerRemoved
         description: the worker is on the deny list (worker_removals), so its registration, its connection and its certificate renewal are refused.
-      - value: instance_busy
-        const: InstanceBusy
-        description: the execution-controller instance accepted as many new connections as it takes in the last moments; the worker connects again after its growing wait.
 
   - name: worker_leave_reason
     const: WorkerLeaveReason

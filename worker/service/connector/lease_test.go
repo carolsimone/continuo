@@ -32,7 +32,7 @@ func waitClosed(t *testing.T, s *fakeStream, why string) {
 }
 
 // An intent whose epoch is older than the Welcome of its connection is not
-// acted on: the worker logs it and closes the connection (K40).
+// acted on: the worker logs it and closes the connection.
 func TestAnIntentWithAnOlderEpochClosesItsConnection(t *testing.T) {
 	logs := &syncBuffer{}
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(logs, nil)))
@@ -50,7 +50,7 @@ func TestAnIntentWithAnOlderEpochClosesItsConnection(t *testing.T) {
 }
 
 // The highest epoch outlives the connection: a later Welcome older than an
-// epoch seen before is refused, and the connection closes (K40).
+// epoch seen before is refused, and the connection closes.
 func TestAWelcomeOlderThanAnEpochSeenBeforeClosesItsConnection(t *testing.T) {
 	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
 	first := newFakeStream(protocol.Welcome{Epoch: 5})
@@ -94,7 +94,7 @@ func TestAnIntentAtTheCurrentEpochKeepsItsConnection(t *testing.T) {
 
 // Before Welcome the worker knows no epoch for the connection, so an intent
 // that arrives first is not acted on: the worker logs it and closes the
-// connection, and sends no heartbeat on it (K65).
+// connection, and sends no heartbeat on it.
 func TestAnIntentBeforeWelcomeClosesItsConnection(t *testing.T) {
 	logs := &syncBuffer{}
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(logs, nil)))
@@ -137,7 +137,7 @@ func TestLeaveReconnectsAfterTheDelayItNames(t *testing.T) {
 
 // The worker always closes its old connection before it opens a new one, so
 // a heartbeat on an old connection after a newer one took the worker's lease
-// can only come from a second process holding its key (K41).
+// can only come from a second process holding its key.
 func TestTheOldConnectionClosesBeforeANewOneOpens(t *testing.T) {
 	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
 	var mu sync.Mutex
