@@ -419,8 +419,9 @@ test-topology:
 # release/pin-image-digests_test.sh runs the step of release.yml that records
 # the digest of every continuo image in the chart it publishes, against a stub
 # docker and a copy of the chart: the record, the chart naming each image by the
-# digest recorded for the tag it renders and by tag at any other, and a missing
-# image or a malformed digest that records nothing.
+# digest recorded for the tag it renders and by tag at any other, a missing
+# image or a malformed digest that records nothing, and continuo-images.txt
+# naming exactly the images deploy.yml's build-publish matrix publishes.
 # release/check-chart-digests_test.sh runs the step of release.yml that refuses
 # to push a chart naming a continuo image without its digest, against packaged
 # copies of the chart: a complete record passes, and an image or an engine's

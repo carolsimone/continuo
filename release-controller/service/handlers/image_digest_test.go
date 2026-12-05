@@ -31,9 +31,8 @@ func decodeLegRequest(t *testing.T, payload []byte) legRequest {
 }
 
 // releaseThroughSeedBuild takes a stored release of svc-fin, with the image
-// digest given (none when empty, as for a release stored before digests were
-// required), from the queue to its seed-build leg on a topology
-// whose nodes carry what topology-controller joins onto them.
+// digest given (none when empty), from the queue to its seed-build leg on a
+// topology whose nodes carry what topology-controller joins onto them.
 func releaseThroughSeedBuild(t *testing.T, releaseID, digest string) (*handlers.Deps, *fakeStore) {
 	t.Helper()
 	deps, store := newTestDeps(t)
@@ -77,7 +76,7 @@ func TestARelease_WithAnImageDigest_NamesItInEveryLegAndOnItsProductionPointer(t
 	assert.Equal(t, release.Image{Tag: "sha-fin", Digest: finDigest}, pointer.Image())
 }
 
-// A release stored without a digest, before digests were required, asks for
+// A stored release that names no digest asks for
 // its legs by tag alone: no node names a digest and the map of digests is
 // empty.
 func TestARelease_WithoutAnImageDigest_NamesNoneInItsLegs(t *testing.T) {

@@ -291,6 +291,7 @@ Your pipeline does these steps, in this order.
        "release_id": "rel-py-v1",
        "project": "project-py",
        "image_tag": "project-py:v1",
+       "image_digest": "sha256:<the digest your registry reported for project-py:v1>",
        "kind": "python",
        "repo": "<your-username>/continuo-demo-docs",
        "commit_sha": "<sha>"

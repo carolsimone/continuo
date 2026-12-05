@@ -1,8 +1,8 @@
 # The images continuo builds and every release publishes, each as
-# ghcr.io/<owner>/continuo-<name>. Keep in sync with the build-publish matrix in
+# ghcr.io/<owner>/continuo-<name>: the images of the build-publish matrix in
 # .github/workflows/deploy.yml, which publishes each as :<git-sha> on every main
-# push. dbt is continuo-dbt, the program a dbt Job's setup step copies into the
-# pod.
+# push (pin-image-digests_test.sh fails when the two lists differ). dbt is
+# continuo-dbt, the program a dbt Job's setup step copies into the pod.
 #
 # retag-images.sh retags each of them to the release tag,
 # pin-image-digests.sh records each one's digest in the chart a release

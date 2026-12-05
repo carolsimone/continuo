@@ -9,9 +9,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/check-chart-dig
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-chart-digests_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
 
+# shellcheck source=lib/images.sh
+source "${HERE}/lib/images.sh"
 images=()
-while read -r name; do images+=("$name"); done < <(grep -vE '^[[:space:]]*(#|$)' "${HERE}/continuo-images.txt")
-runtime_tag="$(helm template continuo "${ROOT}/deploy/continuo" | grep -oE 'continuo-python-runtime-postgres:[^"@ ]+' | head -1 | cut -d: -f2)"
+while read -r name; do images+=("$name"); done < <(continuo_images)
+engines=()
+while read -r eng; do engines+=("$eng"); done < <(supported_engines "${ROOT}/deploy/continuo")
+runtime_tag="$(default_runtime_tag "${ROOT}/deploy/continuo")"
 
 # package SKIP: packages a copy of the chart at app version v9.9.9 whose record
 # holds a digest for every image but SKIP, and prints the package's path.
@@ -24,7 +28,7 @@ package(){
       for name in "${images[@]}"; do
         [ "$name" = "$skip" ] || printf '  %s:\n    tag: v9.9.9\n    digest: sha256:%064x\n' "$name" "$i"; i=$((i + 1))
       done
-      for eng in postgres trino; do
+      for eng in "${engines[@]}"; do
         [ "python-runtime-${eng}" = "$skip" ] || printf '  python-runtime-%s:\n    tag: %s\n    digest: sha256:%064x\n' "$eng" "$runtime_tag" "$i"; i=$((i + 1))
       done
     } > "$tmp/chart/files/image-digests.yaml"
@@ -40,9 +44,10 @@ assert "a chart that names every continuo image by digest passes" "[ $rc -eq 0 ]
 check "$(package worker)"
 assert "an image the record lacks fails the check, named" "[ $rc -ne 0 ] && grep -q 'continuo-worker' \"$tmp/out\""
 
-check "$(package python-runtime-trino)"
+last_engine="${engines[${#engines[@]}-1]}"
+check "$(package "python-runtime-${last_engine}")"
 assert "an engine's runtime image the record lacks fails the check, named" \
-  "[ $rc -ne 0 ] && grep -q 'python-runtime-trino' \"$tmp/out\""
+  "[ $rc -ne 0 ] && grep -q \"python-runtime-${last_engine}\" \"$tmp/out\""
 
 check "$(package all)"
 assert "the source tree's empty record fails the check" "[ $rc -ne 0 ] && grep -q 'continuo-run-controller' \"$tmp/out\""

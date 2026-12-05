@@ -17,7 +17,9 @@
 #
 # It looks up every digest before it writes anything, and fails, recording
 # nothing, when an image is missing or its digest is not sha256:<64 hex>.
-# Requires docker with buildx; the images are public, so no login is needed.
+# Requires docker with buildx and read access to the images: release.yml logs
+# in to ghcr first, so a lookup is neither rate-limited nor refused for an
+# image of a private fork.
 #
 # Usage: pin-image-digests.sh <chart-dir> <release-tag> <registry-owner>
 set -euo pipefail
@@ -26,18 +28,17 @@ usage="usage: pin-image-digests.sh <chart-dir> <release-tag> <registry-owner>"
 CHART="${1:?$usage}"
 TAG="${2:?$usage}"
 OWNER="${3:?$usage}"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/images.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/images.sh"
 
-engines="$(grep -oE '\$supported := list( "[a-z0-9-]+")+' "${CHART}/templates/_helpers.tpl" | grep -oE '"[a-z0-9-]+"' | tr -d '"')"
-[ -n "$engines" ] || { echo "ERROR: no supported engine list (\$supported := list ...) in ${CHART}/templates/_helpers.tpl" >&2; exit 1; }
-runtime_tag="$(helm template continuo "$CHART" | grep -oE 'continuo-python-runtime-[a-z0-9-]+:[^"@ ]+' | head -1 | cut -d: -f2)"
-[ -n "$runtime_tag" ] || { echo "ERROR: the chart's default render names no continuo-python-runtime image" >&2; exit 1; }
+engines="$(supported_engines "$CHART")"
+runtime_tag="$(default_runtime_tag "$CHART")"
 
 # Each line: <name> <tag>.
 pins=""
 while read -r name; do
   pins="${pins}${name} ${TAG}"$'\n'
-done < <(grep -vE '^[[:space:]]*(#|$)' "${HERE}/continuo-images.txt")
+done < <(continuo_images)
 for eng in $engines; do
   pins="${pins}python-runtime-${eng} ${runtime_tag}"$'\n'
 done

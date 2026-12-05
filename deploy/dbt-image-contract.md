@@ -27,8 +27,7 @@ every task of a run on the release and a fix's release check of it. A digest
 names the image's content, so a tag pushed again after the release cannot
 change what runs. A release without it is refused (`400`), so the image must
 live in a registry the cluster pulls from: an image side-loaded onto the nodes
-has no digest a Job can pull it by. Only a release recorded before continuo
-required the digest runs its image by tag.
+has no digest a Job can pull it by. Only a stored release that names no digest runs its image by tag.
 
 ## What your container must do
 

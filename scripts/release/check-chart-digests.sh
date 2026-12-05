@@ -9,7 +9,10 @@
 # an image of continuo-images.txt or to a continuo-python-runtime-<engine> image
 # lacks @sha256:<64 hex>. It also fails when the package's record
 # (files/image-digests.yaml) lacks an image of continuo-images.txt, so an image
-# no default render names is covered too.
+# no default render names is covered too. The quickstart datastore images are
+# not continuo's own: like every datastore image, the MinIO server and client
+# that continuo mirrors into its namespace (continuo-minio, continuo-mc) are
+# named by the tag their values set, and this check leaves them out.
 #
 # Usage: check-chart-digests.sh <chart.tgz> <image-repository-prefix>
 #   <image-repository-prefix> is the chart's global.imageRepositoryPrefix
@@ -19,14 +22,15 @@ set -euo pipefail
 usage="usage: check-chart-digests.sh <chart.tgz> <image-repository-prefix>"
 PACKAGE="${1:?$usage}"
 PREFIX="${2:?$usage}"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/images.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/images.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-chart-digests.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 tar -xzf "$PACKAGE" -C "$tmp"
 chart="$tmp/continuo"
-names="$(grep -vE '^[[:space:]]*(#|$)' "${HERE}/continuo-images.txt")"
-engines="$(grep -oE '\$supported := list( "[a-z0-9-]+")+' "${chart}/templates/_helpers.tpl" | grep -oE '"[a-z0-9-]+"' | tr -d '"')"
+names="$(continuo_images)"
+engines="$(supported_engines "$chart")"
 
 problems=()
 for name in $names; do

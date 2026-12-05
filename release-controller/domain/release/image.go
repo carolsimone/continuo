@@ -6,8 +6,8 @@ import "fmt"
 // (sha256:<64 hex>). A Job runs the image by digest when it has one and by tag
 // otherwise, so the two always travel together. A release or a fix's release
 // check of a project that runs its image always names the digest
-// (RequireDigest); a production pointer recorded before digests were required
-// may still hold a tag alone.
+// (RequireDigest); a stored production pointer or release check may still hold
+// a tag alone.
 type Image struct {
 	Tag    string
 	Digest string

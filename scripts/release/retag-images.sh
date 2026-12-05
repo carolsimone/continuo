@@ -13,9 +13,10 @@ OWNER="${3:?usage: retag-images.sh <commit-sha> <release-tag> <registry-owner>}"
 
 # The continuo-owned images every main push publishes as :<git-sha>, listed
 # once in continuo-images.txt.
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/images.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/images.sh"
 services=()
-while read -r svc; do services+=("$svc"); done < <(grep -vE '^[[:space:]]*(#|$)' "${HERE}/continuo-images.txt")
+while read -r svc; do services+=("$svc"); done < <(continuo_images)
 
 # Verify-all-then-retag: never leave a half-tagged release on a missing image.
 missing=()

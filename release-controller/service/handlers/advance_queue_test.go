@@ -131,7 +131,7 @@ func TestAdvanceQueue_AssemblesEachProjectsImageDigest(t *testing.T) {
 	assert.Equal(t, "sha256:a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0", compile.ImageDigest)
 }
 
-// A release stored without a digest, before digests were required, asks for
+// A stored release that names no digest asks for
 // its compile leg by tag alone.
 func TestAdvanceQueue_ACompileRequestWithoutADigestNamesNone(t *testing.T) {
 	deps, store := newDeps(time.Unix(200, 0).UTC())

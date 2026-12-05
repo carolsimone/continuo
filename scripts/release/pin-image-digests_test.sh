@@ -22,10 +22,13 @@ echo "$digest"
 STUB
 chmod +x "$tmp/bin/docker"
 
+# shellcheck source=lib/images.sh
+source "${HERE}/lib/images.sh"
 images=()
-while read -r name; do images+=("$name"); done < <(grep -vE '^[[:space:]]*(#|$)' "${HERE}/continuo-images.txt")
-engines=(postgres trino)
-runtime_tag="$(helm template continuo "${ROOT}/deploy/continuo" | grep -oE 'continuo-python-runtime-postgres:[^"@ ]+' | head -1 | cut -d: -f2)"
+while read -r name; do images+=("$name"); done < <(continuo_images)
+engines=()
+while read -r eng; do engines+=("$eng"); done < <(supported_engines "${ROOT}/deploy/continuo")
+runtime_tag="$(default_runtime_tag "${ROOT}/deploy/continuo")"
 
 # digest_of N: a well-formed digest unique to N.
 digest_of(){ printf 'sha256:%064x' "$1"; }
@@ -54,7 +57,7 @@ assert "it records the digest of every image the release publishes" "[ $rc -eq 0
   grep -q 'run-controller:' \"$record\" && grep -q \"digest: $(digest_of 1)\" \"$record\" && \
   [ \"\$(grep -c 'tag: v9.9.9' \"$record\")\" -eq ${#images[@]} ]"
 assert "it records the digest of each engine's runtime image at the chart's default tag" \
-  "[ \"\$(grep -c \"tag: ${runtime_tag}\" \"$record\")\" -eq ${#engines[@]} ] && grep -q 'python-runtime-trino:' \"$record\""
+  "[ \"\$(grep -c \"tag: ${runtime_tag}\" \"$record\")\" -eq ${#engines[@]} ] && grep -q \"python-runtime-${engines[${#engines[@]}-1]}:\" \"$record\""
 
 render --set global.imageTag=v9.9.9
 assert "the chart names an image by the digest recorded for the tag it renders" \
@@ -82,6 +85,12 @@ sed 's/ sha256:.*/ sha256:short/' "$tmp/digests" > "$tmp/digests-bad"
 pin "$tmp/digests-bad"
 assert "a digest that is not one fails the step and records nothing" \
   "[ $rc -ne 0 ] && grep -q 'sha256:short' \"$tmp/out\" && cmp -s \"$record\" \"${ROOT}/deploy/continuo/files/image-digests.yaml\""
+
+matrix="$(grep -oE '\{image: "[a-z0-9-]+"' "${ROOT}/.github/workflows/deploy.yml" | cut -d'"' -f2 | sort)"
+assert "continuo-images.txt lists exactly the images deploy.yml's build-publish matrix publishes" \
+  "[ -n \"$matrix\" ] && [ \"$matrix\" = \"\$(continuo_images | sort)\" ]"
+
+assert "the chart supports more than one engine, so each engine's runtime image is pinned" "[ ${#engines[@]} -gt 1 ]"
 
 assert "release.yml pins the digests before it packages the chart" \
   "awk '/pin-image-digests.sh/ { pin = NR } /helm package/ { pkg = NR } END { exit !(pin && pkg && pin < pkg) }' \"${ROOT}/.github/workflows/release.yml\""
