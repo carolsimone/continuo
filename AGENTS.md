@@ -1,6 +1,10 @@
 # Structure
 This is a monorepo with multiple components.
-Each component keeps its behaviour, rules and contracts in `<component>/AGENTS.md`: read it before you change or review that component, and update it in the same pull request when the behaviour changes.
+Each component keeps its behaviour, rules and contracts in `<component>/AGENTS.md`, and that file is always current: it states what the component does now, in the present tense.
+Read it before you change or review the component.
+A pull request that changes what a component does updates the component's file in the same pull request: every statement the change makes false, and every interface, setting, stored field, message or failure it adds or removes.
+A pull request that adds a component adds its file.
+A pull request whose component files no longer match the code is unfinished, whatever its tests say.
 
 ## Go components (10)
 * `run-controller` — owns runs, tasks, schedules and a copy of every promoted topology, and serves `run.v1.RunService`.
