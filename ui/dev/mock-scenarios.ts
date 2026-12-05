@@ -1,0 +1,295 @@
+// The schedules, runs, tasks and attempts the mock of the ui's API serves.
+// Every graph comes from the test fixtures, so the mock and the tests show the
+// same cases. Times are relative to the moment the state is built, so a live
+// run always reads as started a few minutes ago.
+import type { GraphEdge, GraphNode, ScheduleGraph } from '../src/client/types';
+import type { AttemptStatus, RunStatus, TaskStatus } from '../src/server/generated/vocabulary.gen';
+import {
+  DAILY_GRAPH,
+  DORMANT_NODE_GRAPH,
+  EXTERNAL_INTO_ONE_BOX_GRAPH,
+  LARGE_GRAPH,
+  ONE_BOX_GRAPH,
+} from '../tests/client/fixtures/schedule-graphs';
+import { edge, graphNode } from '../tests/client/fixtures/random-graph';
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+// The release every mock run executes on, which is the live release.
+export const MOCK_RELEASE_ID = 'rel-mock-0014';
+
+export interface MockAttempt {
+  attempt: number;
+  status: AttemptStatus;
+  failure_class: string;
+  failure_reason: string;
+  started_at: Date;
+  finished_at: Date | null;
+  error_message: string;
+}
+
+export interface MockTask {
+  task_id: string;
+  node_id: string;
+  node_type: string;
+  status: TaskStatus;
+  attempts: MockAttempt[];
+}
+
+export interface MockRun {
+  run_id: string;
+  schedule_name: string;
+  status: RunStatus;
+  created_at: Date;
+  completed_at: Date | null;
+  // One task per node the run builds, in the order the work runs.
+  tasks: MockTask[];
+  // The edges between the run's nodes, in execution order.
+  edges: GraphEdge[];
+}
+
+export interface MockSchedule {
+  schedule_name: string;
+  cron: string;
+  cron_words: string;
+  timezone: string;
+  description: string;
+  next_fire_at: Date | null;
+  graph: ScheduleGraph;
+  // Newest first; an active run, when there is one, comes first.
+  runs: MockRun[];
+}
+
+export interface MockState {
+  // The moment the state was built, which every mock time counts back from.
+  builtAt: Date;
+  schedules: MockSchedule[];
+  runs: Map<string, MockRun>;
+}
+
+// The plan of one run: its status, how long ago it started and how long it
+// took (null while it runs). buildRun gives each task its status from it:
+// - succeeded: every task succeeded.
+// - failed: the node halfway through the order failed, every node downstream
+//   of it was skipped, and the rest succeeded.
+// - cancelled: the first half of the order succeeded, the rest was cancelled.
+// - running: the first 40% of the order succeeded, the next three run (the
+//   first of them on its second attempt), and the rest wait.
+interface RunPlan {
+  status: 'succeeded' | 'failed' | 'cancelled' | 'running';
+  ageMs: number;
+  durationMs: number | null;
+}
+
+const succeeded = (ageMs: number): RunPlan => ({ status: 'succeeded', ageMs, durationMs: 8 * MINUTE });
+const failed = (ageMs: number): RunPlan => ({ status: 'failed', ageMs, durationMs: 5 * MINUTE });
+const cancelled = (ageMs: number): RunPlan => ({ status: 'cancelled', ageMs, durationMs: 3 * MINUTE });
+const live = (): RunPlan => ({ status: 'running', ageMs: 4 * MINUTE, durationMs: null });
+
+// The nodes a run builds: every node of the graph but the unknown-external
+// tables and the dormant nodes, in topological order with ties broken by id.
+function builtOrder(graph: ScheduleGraph): { order: string[]; types: Map<string, string>; edges: GraphEdge[] } {
+  const built = graph.nodes.filter((n) => n.node_type !== 'unknown-external' && !n.dormant);
+  const types = new Map(built.map((n) => [n.node_id, n.node_type]));
+  const edges = graph.edges.filter((e) => types.has(e.from_node_id) && types.has(e.to_node_id));
+  const inDegree = new Map([...types.keys()].map((id) => [id, 0]));
+  for (const e of edges) inDegree.set(e.to_node_id, inDegree.get(e.to_node_id)! + 1);
+  const ready = [...inDegree].filter(([, d]) => d === 0).map(([id]) => id).sort();
+  const order: string[] = [];
+  while (ready.length > 0) {
+    const id = ready.shift()!;
+    order.push(id);
+    for (const e of edges) {
+      if (e.from_node_id !== id) continue;
+      const left = inDegree.get(e.to_node_id)! - 1;
+      inDegree.set(e.to_node_id, left);
+      if (left === 0) {
+        ready.push(e.to_node_id);
+        ready.sort();
+      }
+    }
+  }
+  return { order, types, edges };
+}
+
+function downstreamOf(start: string, edges: GraphEdge[]): Set<string> {
+  const found = new Set<string>();
+  const queue = [start];
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    for (const e of edges) {
+      if (e.from_node_id === id && !found.has(e.to_node_id)) {
+        found.add(e.to_node_id);
+        queue.push(e.to_node_id);
+      }
+    }
+  }
+  return found;
+}
+
+// A run time in seconds between 20 and 140 that stays the same for a node.
+function secondsFor(nodeId: string): number {
+  let h = 0;
+  for (const c of nodeId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return 20 + (h % 120);
+}
+
+// A UUID that names one schedule's run, or one task of it: run-controller's ids
+// are UUIDs, and the mock's look the same.
+function mockUuid(kind: 'run' | 'task', scheduleIndex: number, runNumber: number, taskIndex = 0): string {
+  const pad = (n: number, width: number) => String(n).padStart(width, '0');
+  return `${kind === 'run' ? 'a0' : 'b0'}${pad(scheduleIndex, 6)}-${pad(runNumber, 4)}-4000-8000-${pad(taskIndex, 12)}`;
+}
+
+function buildRun(scheduleName: string, scheduleIndex: number, runNumber: number, graph: ScheduleGraph, plan: RunPlan, now: number): MockRun {
+  const { order, types, edges } = builtOrder(graph);
+  const runId = mockUuid('run', scheduleIndex, runNumber);
+  const created = new Date(now - plan.ageMs);
+  const half = Math.floor(order.length / 2);
+  const failing = plan.status === 'failed' ? order[half] : undefined;
+  const skipped = failing ? downstreamOf(failing, edges) : new Set<string>();
+  const liveDone = Math.floor(order.length * 0.4);
+
+  const tasks = order.map((nodeId, i): MockTask => {
+    let status: TaskStatus;
+    if (plan.status === 'running') status = i < liveDone ? 'succeeded' : i < liveDone + 3 ? 'running' : 'pending';
+    else if (plan.status === 'cancelled') status = i < half ? 'succeeded' : 'cancelled';
+    else if (nodeId === failing) status = 'failed';
+    else status = skipped.has(nodeId) ? 'skipped' : 'succeeded';
+
+    const started = new Date(created.getTime() + i * 5_000);
+    const finished = new Date(started.getTime() + secondsFor(nodeId) * 1000);
+    const attempts: MockAttempt[] = [];
+    if (status === 'succeeded') {
+      attempts.push({ attempt: 0, status: 'succeeded', failure_class: '', failure_reason: '', started_at: started, finished_at: finished, error_message: '' });
+    } else if (status === 'failed') {
+      attempts.push({
+        attempt: 0, status: 'failed', failure_class: 'task', failure_reason: 'exit_code', started_at: started, finished_at: finished,
+        error_message: `Database Error in model ${nodeId.split('.')[2]}: relation "analytics.missing_input" does not exist`,
+      });
+    } else if (status === 'running' && i === liveDone) {
+      // The first running task is on its second attempt: the first ran out of memory.
+      attempts.push({ attempt: 0, status: 'failed', failure_class: 'resource', failure_reason: 'oom_killed', started_at: started, finished_at: finished, error_message: 'container ran out of memory' });
+      attempts.push({ attempt: 1, status: 'running', failure_class: '', failure_reason: '', started_at: finished, finished_at: null, error_message: '' });
+    } else if (status === 'running') {
+      attempts.push({ attempt: 0, status: 'running', failure_class: '', failure_reason: '', started_at: started, finished_at: null, error_message: '' });
+    }
+    return { task_id: mockUuid('task', scheduleIndex, runNumber, i), node_id: nodeId, node_type: types.get(nodeId)!, status, attempts };
+  });
+
+  return {
+    run_id: runId,
+    schedule_name: scheduleName,
+    status: plan.status,
+    created_at: created,
+    completed_at: plan.durationMs === null ? null : new Date(created.getTime() + plan.durationMs),
+    tasks,
+    edges,
+  };
+}
+
+// The graph with each node that belongs to a schedule put in this one.
+function ownedBy(scheduleName: string, graph: ScheduleGraph): ScheduleGraph {
+  const own = (n: GraphNode): GraphNode =>
+    n.dormant || n.node_type === 'unknown-external' ? { ...n, schedule_name: '' } : { ...n, schedule_name: scheduleName };
+  return { nodes: graph.nodes.map(own), edges: graph.edges, promotion_seq: 14 };
+}
+
+interface ScheduleSpec {
+  name: string;
+  cron: string;
+  cron_words: string;
+  timezone: string;
+  description: string;
+  graph: ScheduleGraph;
+  plans: RunPlan[];
+}
+
+// A schedule with no cron that never ran: its runs list, its cron and its last
+// run are the empty answers.
+const AD_HOC_GRAPH: ScheduleGraph = {
+  nodes: [graphNode('exports.analytics.partner_export'), graphNode('exports.analytics.partner_export_checks')],
+  edges: [edge('exports.analytics.partner_export', 'exports.analytics.partner_export_checks')],
+};
+
+const SPECS: ScheduleSpec[] = [
+  {
+    name: 'daily', cron: '0 6 * * *', cron_words: 'At 06:00', timezone: 'Europe/Berlin',
+    description: "Dev's daily schedule: past runs, one failed and one cancelled",
+    graph: DAILY_GRAPH,
+    plans: Array.from({ length: 12 }, (_, k) =>
+      k === 3 ? failed((k + 1) * DAY) : k === 7 ? cancelled((k + 1) * DAY) : succeeded((k + 1) * DAY)),
+  },
+  {
+    name: 'hourly', cron: '0 * * * *', cron_words: 'At minute 0', timezone: 'UTC',
+    description: 'A live run, one task on its second attempt',
+    graph: DAILY_GRAPH,
+    plans: [live(), succeeded(HOUR), succeeded(2 * HOUR), failed(3 * HOUR)],
+  },
+  {
+    name: 'crm', cron: '30 5 * * *', cron_words: 'At 05:30', timezone: 'Europe/Berlin',
+    description: 'An unknown-external table feeding two nodes of one box',
+    graph: EXTERNAL_INTO_ONE_BOX_GRAPH,
+    plans: [succeeded(DAY), succeeded(2 * DAY)],
+  },
+  {
+    name: 'orders', cron: '0 3 * * 1', cron_words: 'At 03:00, only on Monday', timezone: 'Europe/Berlin',
+    description: 'Two dormant upstreams, one that never ran',
+    graph: DORMANT_NODE_GRAPH,
+    plans: [succeeded(2 * DAY)],
+  },
+  {
+    name: 'billing', cron: '15 * * * *', cron_words: 'At minute 15', timezone: 'UTC',
+    description: 'A graph of one box',
+    graph: ONE_BOX_GRAPH,
+    plans: [succeeded(HOUR), succeeded(2 * HOUR)],
+  },
+  {
+    name: 'large', cron: '0 2 * * *', cron_words: 'At 02:00', timezone: 'Europe/Berlin',
+    description: '500 nodes across eight projects',
+    graph: LARGE_GRAPH,
+    plans: [succeeded(DAY)],
+  },
+  {
+    name: 'ad-hoc', cron: '', cron_words: '', timezone: '', description: '',
+    graph: AD_HOC_GRAPH,
+    plans: [],
+  },
+];
+
+export function buildMockState(now: number = Date.now()): MockState {
+  const runs = new Map<string, MockRun>();
+  const schedules = SPECS.map((spec, scheduleIndex): MockSchedule => {
+    const graph = ownedBy(spec.name, spec.graph);
+    const scheduleRuns = spec.plans.map((plan, k) => {
+      const run = buildRun(spec.name, scheduleIndex, spec.plans.length - k, graph, plan, now);
+      runs.set(run.run_id, run);
+      return run;
+    });
+    return {
+      schedule_name: spec.name,
+      cron: spec.cron,
+      cron_words: spec.cron_words,
+      timezone: spec.timezone,
+      description: spec.description,
+      next_fire_at: spec.cron ? new Date(Math.ceil(now / HOUR) * HOUR) : null,
+      graph,
+      runs: scheduleRuns,
+    };
+  });
+  return { builtAt: new Date(now), schedules, runs };
+}
+
+// Every node continuo builds across the schedules (every node but the
+// unknown-external tables), by node id.
+export function allNodes(state: MockState): Map<string, { node_type: string; dormant: boolean }> {
+  const nodes = new Map<string, { node_type: string; dormant: boolean }>();
+  for (const s of state.schedules) {
+    for (const n of s.graph.nodes) {
+      if (n.node_type !== 'unknown-external') nodes.set(n.node_id, { node_type: n.node_type, dormant: n.dormant });
+    }
+  }
+  return nodes;
+}

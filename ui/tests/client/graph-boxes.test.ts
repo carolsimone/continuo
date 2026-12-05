@@ -3,6 +3,7 @@ import { buildBoxes, type BoxGraph } from '../../src/client/graph-boxes';
 import type { GraphEdge, GraphNode } from '../../src/client/types';
 import { DAILY_EDGES, DAILY_NODES } from './fixtures/daily-graph';
 import { edge, graphNode, randomTopology, seededRandom, shuffled } from './fixtures/random-graph';
+import { DORMANT_NODE_GRAPH, EXTERNAL_INTO_ONE_BOX_GRAPH, LARGE_GRAPH, ONE_BOX_GRAPH } from './fixtures/schedule-graphs';
 
 // The latest view groups by project, the first part of a node id, and boxes
 // no unknown-external node.
@@ -289,5 +290,41 @@ describe('buildBoxes on random topologies with no cycle', () => {
       expect(buildBoxes(shuffled(nodes, random), shuffled(edges, random), byProject), `seed ${seed}`)
         .toEqual(expected);
     }
+  });
+});
+
+// The schedule graphs the mock of the ui's API serves each show one case of
+// the latest view; these tests hold each graph to its case.
+describe('buildBoxes, on the mock schedule graphs', () => {
+  it('puts both readers of the unknown-external table in one box, with one arrow into it', () => {
+    const { nodes, edges } = EXTERNAL_INTO_ONE_BOX_GRAPH;
+    const result = buildBoxes(nodes, edges, byProject);
+    expect(result.boxOf.get('crm.analytics.accounts_clean')).toBe('crm@0');
+    expect(result.boxOf.get('crm.analytics.contacts_clean')).toBe('crm@0');
+    expect(result.edges.filter((e) => e.from === '.raw.crm_accounts')).toEqual([{ from: '.raw.crm_accounts', to: 'crm@0' }]);
+  });
+
+  it('boxes each dormant node with the nodes of its project', () => {
+    const { nodes, edges } = DORMANT_NODE_GRAPH;
+    const dormant = nodes.filter((n) => n.dormant);
+    expect(dormant.map((n) => n.last_run_at)).toEqual(['2026-11-30T09:12:00Z', null]);
+    const result = buildBoxes(nodes, edges, byProject);
+    expect(result.boxes.map((b) => b.id)).toEqual(['orders@0']);
+  });
+
+  it('makes one box of the one-box graph', () => {
+    const { nodes, edges } = ONE_BOX_GRAPH;
+    expect(buildBoxes(nodes, edges, byProject).boxes).toHaveLength(1);
+  });
+
+  it('boxes every built node of the large graph, of eight projects, with dormant and unknown-external nodes', () => {
+    const { nodes, edges } = LARGE_GRAPH;
+    const built = nodes.filter((n) => n.node_type !== 'unknown-external');
+    expect(built).toHaveLength(500);
+    expect(nodes.some((n) => n.dormant)).toBe(true);
+    expect(new Set(built.map((n) => n.node_id.split('.')[0])).size).toBe(8);
+    const result = buildBoxes(nodes, edges, byProject);
+    expect(built.every((n) => result.boxOf.has(n.node_id))).toBe(true);
+    expect(result.boxes.length).toBeGreaterThan(8);
   });
 });

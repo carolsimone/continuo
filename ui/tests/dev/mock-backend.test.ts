@@ -1,0 +1,185 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import type { Express } from 'express';
+import { createApp } from '../../src/server/app';
+import { buildAuth } from '../../src/server/auth';
+import { createGrpcClient } from '../../src/server/clients/grpc-client';
+import { createGrpcGraphClient } from '../../src/server/clients/grpc-graph-client';
+import { createRemediationClient } from '../../src/server/clients/remediation-client';
+import { startMockBackend, type MockBackend } from '../../dev/mock-backend';
+import { buildMockState, MOCK_RELEASE_ID, type MockState } from '../../dev/mock-scenarios';
+import { EXTERNAL_INTO_ONE_BOX_GRAPH } from '../client/fixtures/schedule-graphs';
+
+// The mock of the ui's API, read the way `npm run dev:mock` reads it: the
+// real ui server, over real gRPC clients, against the fake services.
+let backend: MockBackend;
+let app: Express;
+let state: MockState;
+
+beforeAll(async () => {
+  state = buildMockState(Date.parse('2026-12-05T12:00:00Z'));
+  backend = await startMockBackend(state, {
+    runController: 'localhost:0', remediation: 'localhost:0', catalog: 'localhost:0', releaseController: 'localhost:0',
+  });
+  const auth = await buildAuth({ mode: 'dev' });
+  app = createApp(
+    createGrpcClient(`localhost:${backend.ports.runController}`),
+    createGrpcGraphClient(`localhost:${backend.ports.catalog}`),
+    auth.app,
+    'config/cancel-config.json',
+    `http://localhost:${backend.ports.releaseController}`,
+    false,
+    createRemediationClient(`localhost:${backend.ports.remediation}`),
+  );
+});
+
+afterAll(() => backend.stop());
+
+const runIdOf = async (name: string): Promise<string> => {
+  const res = await request(app).get('/api/schedules');
+  return res.body.schedules.find((s: any) => s.schedule_name === name).last_run_id;
+};
+
+describe('the mock of the ui API', () => {
+  it('lists every schedule case, with its last run', async () => {
+    const res = await request(app).get('/api/schedules');
+    expect(res.status).toBe(200);
+    const rows = res.body.schedules.map((s: any) => [s.schedule_name, s.last_run_status, s.has_active_run, s.model_count]);
+    expect(rows).toEqual([
+      ['daily', 'succeeded', false, 46],
+      ['hourly', 'running', true, 46],
+      ['crm', 'succeeded', false, 4],
+      ['orders', 'succeeded', false, 3],
+      ['billing', 'succeeded', false, 4],
+      ['large', 'succeeded', false, 491],
+      ['ad-hoc', '', false, 2],
+    ]);
+  });
+
+  it('serves a schedule graph in the execution order of its fixture', async () => {
+    const res = await request(app).get('/api/schedules/crm/graph');
+    expect(res.status).toBe(200);
+    expect(res.body.edges).toEqual(EXTERNAL_INTO_ONE_BOX_GRAPH.edges);
+    expect(res.body.nodes.map((n: any) => [n.node_id, n.schedule_name])).toEqual([
+      ['.raw.crm_accounts', ''],
+      ['crm.analytics.accounts_clean', 'crm'],
+      ['crm.analytics.contacts_clean', 'crm'],
+      ['crm.analytics.pipeline_daily', 'crm'],
+      ['finance.analytics.bookings_monthly', 'crm'],
+    ]);
+  });
+
+  it('marks the dormant nodes, with the last run of the one that ran', async () => {
+    const res = await request(app).get('/api/schedules/orders/graph');
+    const dormant = res.body.nodes.filter((n: any) => n.dormant).map((n: any) => [n.node_id, n.last_run_at]);
+    expect(dormant).toEqual([
+      ['orders.analytics.orders_backfill', '2026-11-30T09:12:00Z'],
+      ['orders.analytics.legacy_customers', null],
+    ]);
+  });
+
+  it('pages the past runs of daily, newest first, one failed and one cancelled', async () => {
+    const first = await request(app).get('/api/schedules/daily/runs?limit=10&offset=0');
+    expect(first.body.total_count).toBe(12);
+    expect(first.body.runs).toHaveLength(10);
+    const created = first.body.runs.map((r: any) => r.created_at);
+    expect([...created].sort().reverse()).toEqual(created);
+    const statuses = first.body.runs.map((r: any) => r.status);
+    expect(statuses.filter((s: string) => s === 'failed')).toHaveLength(1);
+    expect(statuses.filter((s: string) => s === 'cancelled')).toHaveLength(1);
+    const second = await request(app).get('/api/schedules/daily/runs?limit=10&offset=10');
+    expect(second.body.runs).toHaveLength(2);
+  });
+
+  it('skips every node downstream of the failed node of a failed run', async () => {
+    const runs = await request(app).get('/api/schedules/daily/runs?limit=10&offset=0');
+    const failedRun = runs.body.runs.find((r: any) => r.status === 'failed');
+    const graph = await request(app).get(`/api/runs/${failedRun.run_id}/graph`);
+    const statusOf = new Map(graph.body.nodes.map((n: any) => [n.node_id, n.status]));
+    const failedNode = graph.body.nodes.find((n: any) => n.status === 'failed').node_id;
+    const readers = graph.body.edges.filter((e: any) => e.from_node_id === failedNode).map((e: any) => e.to_node_id);
+    expect(readers.length).toBeGreaterThan(0);
+    expect(readers.every((id: string) => statusOf.get(id) === 'skipped')).toBe(true);
+  });
+
+  it('serves the live run of hourly with its tasks and a retried attempt', async () => {
+    const runId = await runIdOf('hourly');
+    const run = await request(app).get(`/api/runs/${runId}`);
+    expect(run.body).toMatchObject({ run_id: runId, status: 'running', completed_at: null });
+    const tasks = await request(app).get(`/api/runs/${runId}/tasks?limit=200&offset=0`);
+    expect(tasks.body.total_count).toBe(46);
+    const counts = tasks.body.tasks.reduce((acc: Record<string, number>, t: any) => ({ ...acc, [t.status]: (acc[t.status] ?? 0) + 1 }), {});
+    expect(counts).toEqual({ succeeded: 18, running: 3, pending: 25 });
+    const attempts = await request(app).get(`/api/runs/${runId}/attempts?limit=200&offset=0`);
+    expect(attempts.body.attempts.filter((a: any) => a.failure_reason === 'oom_killed')).toHaveLength(1);
+  });
+
+  it('answers the empty reads of a schedule that never ran', async () => {
+    const schedules = await request(app).get('/api/schedules');
+    expect(schedules.body.schedules.find((s: any) => s.schedule_name === 'ad-hoc')).toMatchObject({
+      cron: '', version: 0, next_fire_at: null, last_run_at: null, last_run_id: null,
+    });
+    const runs = await request(app).get('/api/schedules/ad-hoc/runs?limit=10&offset=0');
+    expect(runs.body).toEqual({ runs: [], total_count: 0 });
+  });
+
+  it('serves the dashboard reads: topology tiles, the node count and no open fix', async () => {
+    const topology = await request(app).get('/api/topology/schedules');
+    expect(topology.body.schedules).toHaveLength(7);
+    expect(topology.body.dormant_node_count).toBeGreaterThan(2);
+    const nodes = await request(app).get('/api/nodes?limit=1');
+    expect(nodes.body.nodes).toHaveLength(1);
+    expect(nodes.body.total_count).toBe(561);
+    const fixes = await request(app).get('/api/remediation/fixes?pr_state=open');
+    expect(fixes.body).toEqual({ fixes: [] });
+  });
+
+  it('refuses a run id that is no UUID and answers 404 for one of no run, as run-controller does', async () => {
+    expect((await request(app).get('/api/runs/not-a-uuid')).status).toBe(400);
+    expect((await request(app).get('/api/runs/00000000-0000-4000-8000-000000000000')).status).toBe(404);
+  });
+
+  it('answers a method it does not mock with an error, not with made-up data', async () => {
+    const res = await request(app)
+      .post('/api/schedules/daily/manual-run')
+      .send({ request_id: '5d21c0de-0000-4000-8000-000000000001' });
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(res.body.error).toMatch(/does not serve RunService.StartRun/);
+  });
+
+  it('serves the Nodes and Remediation filters: every project and table name', async () => {
+    const projects = await request(app).get('/api/nodes/projects');
+    expect(projects.body.projects).toContain('crm');
+    expect(projects.body.projects).not.toContain('');
+    const names = await request(app).get('/api/nodes/names?project=billing');
+    expect(names.body.names).toEqual(['invoices', 'mrr_daily', 'seed_plans', 'subscriptions']);
+  });
+
+  it('serves a node page: its runs, its type and no data contract', async () => {
+    const runs = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/runs');
+    expect(runs.body.tasks.map((t: any) => t.task_status)).toEqual(['succeeded', 'succeeded']);
+    expect(runs.body.outage).toBeNull();
+    const meta = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/meta');
+    expect(meta.body).toMatchObject({ node_type: 'dbt-model', inactive: false });
+    const contract = await request(app).get('/api/nodes/crm/analytics/pipeline_daily/data-contract');
+    expect(contract.body).toEqual({ contract: null, versions: [] });
+  });
+
+  it('serves the Releases tab and the release page of the live release', async () => {
+    const list = await request(app).get('/api/releases');
+    expect(list.status).toBe(200);
+    expect(list.body.releases.map((r: any) => [r.release_id, r.status])).toEqual([[MOCK_RELEASE_ID, 'promoted']]);
+    const live = await request(app).get('/api/live-release');
+    expect(live.body.live_release_id).toBe(MOCK_RELEASE_ID);
+    const queue = await request(app).get('/api/release-queue');
+    expect(queue.body).toEqual({ active: null });
+    const detail = await request(app).get(`/api/releases/${MOCK_RELEASE_ID}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({ release_id: MOCK_RELEASE_ID, status: 'promoted', round: 1 });
+    const checks = await request(app).get(`/api/releases/${MOCK_RELEASE_ID}/release-checks`);
+    expect(checks.status).toBe(200);
+    const seedRuns = await request(app).get(`/api/runs?release_id=${MOCK_RELEASE_ID}&kind=promote_seed`);
+    expect(seedRuns.body).toEqual({ total_count: 0, runs: [] });
+    expect((await request(app).get('/api/releases/rel-unknown')).status).toBe(404);
+  });
+});
