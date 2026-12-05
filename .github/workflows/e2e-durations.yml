@@ -4,7 +4,7 @@ name: e2e-durations
 # e2e suite by, current. Each day it reads the times the latest green
 # ci-sharded run on main recorded and plans the shards with them
 # (scripts/refresh-e2e-durations.sh). When the shards the committed file plans
-# run more than the script's MARGIN (20%) apart, slowest against fastest, and
+# run more than the script's MARGIN apart, slowest against fastest, and
 # the recorded times plan a shorter slowest shard, it opens a pull request
 # that updates the file, from the branch ci/e2e-durations. It opens none while
 # one from that branch is open. The step summary of every run that gets as far
@@ -50,6 +50,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # The refresh commit goes on top of this checkout, so a run started
+          # by hand from another branch still starts from the default branch.
+          ref: ${{ github.event.repository.default_branch }}
           # git pushes with the App's token; a kept workflow token would be
           # sent instead and refused.
           persist-credentials: false

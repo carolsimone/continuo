@@ -318,6 +318,8 @@ def refresh(tests, committed, fresh, shards, margin, reserve_name=None):
     """Returns (the verdict, the refreshed durations file)."""
     if margin < 0:
         raise ValueError("the margin must not be negative")
+    if not tests:
+        raise ValueError("the test list is empty")
     if not any(t in fresh for t in tests):
         raise ValueError("the run recorded no time for any listed test")
     merged = refreshed_durations(tests, committed, fresh, reserve_name)

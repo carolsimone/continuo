@@ -179,4 +179,10 @@ assert "a re-run shard counts once" "[ $rc -eq 0 ] && grep -q '^| 2 |' '$tmp/sum
 STUB_ARTIFACTS="e2e-durations e2e-durations-1 e2e-durations-2 e2e-durations-3" run "$tmp/close.json"
 assert "the shard count comes from the run's artifacts" "[ $rc -eq 0 ] && grep -q '^| 3 |' '$tmp/summary'"
 
+# tests/e2e/README.md states the margin in percent; it must be the script's MARGIN.
+margin="$(sed -nE 's/^MARGIN="\$\{MARGIN:-([0-9.]+)\}"$/\1/p' "$S")"
+pct="$(python3 -I -c 'import sys; print(round(float(sys.argv[1]) * 100))' "$margin" 2>/dev/null)"
+assert "the README states the script's margin ($margin)" \
+  "[ -n '$pct' ] && tr -s '\n ' ' ' < '${HERE}/../tests/e2e/README.md' | grep -q 'more than ${pct}% longer than the fastest (the script.s \`MARGIN\`)'"
+
 exit "$fail"

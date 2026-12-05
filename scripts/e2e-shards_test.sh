@@ -229,4 +229,8 @@ if [ "$rc" -eq 2 ] && grep -q absent.json "${tmp}/absent.txt" && ! grep -q Trace
 python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/list.json" --shards 2 >/dev/null 2>"${tmp}/planlist.txt"; rc=$?
 if [ "$rc" -eq 2 ] && grep -q "no JSON object" "${tmp}/planlist.txt"; then pass "plan refuses a durations file that is no JSON object"; else miss "plan refuses a durations file that is no JSON object (exit $rc, $(cat "${tmp}/planlist.txt"))"; fi
 
+python3 "$S" refresh --tests "${tmp}/empty.txt" --durations "${tmp}/committed.json" --fresh "${tmp}/fresh.json" \
+  --shards 2 --margin 0.2 --out "${tmp}/x.json" >/dev/null 2>"${tmp}/empty-list.txt"; rc=$?
+if [ "$rc" -eq 2 ] && grep -q "the test list is empty" "${tmp}/empty-list.txt"; then pass "refresh refuses an empty test list"; else miss "refresh refuses an empty test list (exit $rc, $(cat "${tmp}/empty-list.txt"))"; fi
+
 exit "$fail"

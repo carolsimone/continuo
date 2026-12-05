@@ -93,6 +93,13 @@ func TestE2EDurationsWritesOnlyWithTheAppToken(t *testing.T) {
 			if step.With["persist-credentials"] != "false" {
 				t.Errorf("e2e-durations.yml's checkout sets persist-credentials %q, want false", step.With["persist-credentials"])
 			}
+			// The refresh commit goes on top of the checkout, so a run
+			// started by hand from another branch must still start from
+			// the default branch, or that branch's commits would ride
+			// along in the pull request.
+			if want := "${{ github.event.repository.default_branch }}"; step.With["ref"] != want {
+				t.Errorf("e2e-durations.yml's checkout has ref %q, want %q", step.With["ref"], want)
+			}
 		case strings.HasPrefix(step.Uses, "actions/create-github-app-token@"):
 			appStep = step.ID
 			if step.With["app-id"] != "${{ secrets.E2E_DURATIONS_APP_ID }}" || step.With["private-key"] != "${{ secrets.E2E_DURATIONS_APP_PRIVATE_KEY }}" {
