@@ -348,8 +348,10 @@ test-topology:
 # - check-ci-alignment: ci-sharded.yml must call shared scripts / Make targets,
 #   never re-implement build/run/wait logic (or these guards) inline. Its
 #   _test.sh runs it against fixture workflows.
-# - check-docker-state-isolation: a workflow job that uses Docker must keep its
-#   ~/.docker (builder pointer, registry credentials) private to the job.
+# - check-docker-state-isolation: a workflow job that can run on a self-hosted
+#   runner and uses Docker must keep its ~/.docker (builder pointer, registry
+#   credentials) private to the job; a GitHub-hosted job runs on a machine of
+#   its own. Its _test.sh runs it against fixture workflows.
 # - check-kubeconfig-export: setup.sh must not reach a kubectl call without
 #   exporting the kind cluster's kubeconfig. Only `kind create cluster` writes
 #   that context, so an export left inside the create-only branch strands the
@@ -447,6 +449,7 @@ guards:
 	bash scripts/check-ci-alignment.sh
 	bash scripts/check-ci-alignment_test.sh
 	bash scripts/check-docker-state-isolation.sh
+	bash scripts/check-docker-state-isolation_test.sh
 	bash scripts/check-kubeconfig-export.sh
 	bash scripts/check-release-tag-trigger.sh
 	bash scripts/check-validation-image-pin.sh

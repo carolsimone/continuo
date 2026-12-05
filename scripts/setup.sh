@@ -95,10 +95,10 @@ echo "Building python e2e fixture images..."
 DOCKER_BUILDKIT=1 docker build --target probe -t "${PY_FIXTURE_IMAGE}" tests/e2e/fixtures/py-probe/
 DOCKER_BUILDKIT=1 docker build --target mismatch -t "${PY_MISMATCH_IMAGE}" tests/e2e/fixtures/py-probe/
 echo "Building service images (batched)..."
-# Build in small batches instead of all ~13 services at once. On a 2-CPU/7.75GB
-# CI runner, building everything in parallel thrashes memory and disk I/O so badly
-# that layer export stalls (observed: one image export hung ~27 min). Batches of
-# BUILD_BATCH (default 2, ≈ the runner's CPU count) keep memory/disk in budget.
+# Build in small batches instead of all ~13 services at once. On a small machine
+# (seen on a 2-CPU, 7.75 GB runner), building everything in parallel thrashes
+# memory and disk I/O so badly that layer export stalls (one image export hung
+# ~27 min). Batches of BUILD_BATCH (default 2) keep memory and disk in budget.
 # The buildable service list is derived from the compose config, so it tracks
 # docker-compose.yml.
 # Portable array build (macOS bash 3.2 has no `mapfile`).
