@@ -9,6 +9,7 @@ package workerv1
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	durationpb "google.golang.org/protobuf/types/known/durationpb"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
@@ -305,6 +306,7 @@ type FromWorker struct {
 	//
 	//	*FromWorker_Hello
 	//	*FromWorker_Heartbeat
+	//	*FromWorker_Renew
 	Body          isFromWorker_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -372,6 +374,15 @@ func (x *FromWorker) GetHeartbeat() *Heartbeat {
 	return nil
 }
 
+func (x *FromWorker) GetRenew() *CertificateRequest {
+	if x != nil {
+		if x, ok := x.Body.(*FromWorker_Renew); ok {
+			return x.Renew
+		}
+	}
+	return nil
+}
+
 type isFromWorker_Body interface {
 	isFromWorker_Body()
 }
@@ -384,9 +395,15 @@ type FromWorker_Heartbeat struct {
 	Heartbeat *Heartbeat `protobuf:"bytes,6,opt,name=heartbeat,proto3,oneof"`
 }
 
+type FromWorker_Renew struct {
+	Renew *CertificateRequest `protobuf:"bytes,7,opt,name=renew,proto3,oneof"`
+}
+
 func (*FromWorker_Hello) isFromWorker_Body() {}
 
 func (*FromWorker_Heartbeat) isFromWorker_Body() {}
+
+func (*FromWorker_Renew) isFromWorker_Body() {}
 
 type ToWorker struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -395,7 +412,10 @@ type ToWorker struct {
 	// Types that are valid to be assigned to Body:
 	//
 	//	*ToWorker_Welcome
+	//	*ToWorker_Intent
 	//	*ToWorker_Heartbeat
+	//	*ToWorker_Certificate
+	//	*ToWorker_Leave
 	Body          isToWorker_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -454,10 +474,37 @@ func (x *ToWorker) GetWelcome() *Welcome {
 	return nil
 }
 
+func (x *ToWorker) GetIntent() *Intent {
+	if x != nil {
+		if x, ok := x.Body.(*ToWorker_Intent); ok {
+			return x.Intent
+		}
+	}
+	return nil
+}
+
 func (x *ToWorker) GetHeartbeat() *Heartbeat {
 	if x != nil {
 		if x, ok := x.Body.(*ToWorker_Heartbeat); ok {
 			return x.Heartbeat
+		}
+	}
+	return nil
+}
+
+func (x *ToWorker) GetCertificate() *Certificate {
+	if x != nil {
+		if x, ok := x.Body.(*ToWorker_Certificate); ok {
+			return x.Certificate
+		}
+	}
+	return nil
+}
+
+func (x *ToWorker) GetLeave() *Leave {
+	if x != nil {
+		if x, ok := x.Body.(*ToWorker_Leave); ok {
+			return x.Leave
 		}
 	}
 	return nil
@@ -471,13 +518,31 @@ type ToWorker_Welcome struct {
 	Welcome *Welcome `protobuf:"bytes,2,opt,name=welcome,proto3,oneof"`
 }
 
+type ToWorker_Intent struct {
+	Intent *Intent `protobuf:"bytes,3,opt,name=intent,proto3,oneof"`
+}
+
 type ToWorker_Heartbeat struct {
 	Heartbeat *Heartbeat `protobuf:"bytes,6,opt,name=heartbeat,proto3,oneof"`
 }
 
+type ToWorker_Certificate struct {
+	Certificate *Certificate `protobuf:"bytes,7,opt,name=certificate,proto3,oneof"`
+}
+
+type ToWorker_Leave struct {
+	Leave *Leave `protobuf:"bytes,8,opt,name=leave,proto3,oneof"`
+}
+
 func (*ToWorker_Welcome) isToWorker_Body() {}
 
+func (*ToWorker_Intent) isToWorker_Body() {}
+
 func (*ToWorker_Heartbeat) isToWorker_Body() {}
+
+func (*ToWorker_Certificate) isToWorker_Body() {}
+
+func (*ToWorker_Leave) isToWorker_Body() {}
 
 // Hello is the worker's first message on the control stream. It lists no
 // attempts: those travel after Welcome.
@@ -721,7 +786,9 @@ func (*Welcome_Refusal) isWelcome_Result() {}
 type Accepted struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The epoch of the worker's lease this connection holds. It goes up each
-	// time a connection takes the worker's lease.
+	// time a connection takes the worker's lease. The worker keeps the highest
+	// epoch it has seen and closes a connection whose Welcome or intent carries
+	// an older one.
 	Epoch uint64 `protobuf:"varint,1,opt,name=epoch,proto3" json:"epoch,omitempty"`
 	// The last "done up to" execution-controller saved for the worker.
 	DoneUpTo      uint64 `protobuf:"varint,2,opt,name=done_up_to,json=doneUpTo,proto3" json:"done_up_to,omitempty"`
@@ -838,11 +905,263 @@ func (x *Heartbeat) GetKubernetesAnswers() bool {
 	return false
 }
 
+// Intent is one numbered piece of work execution-controller asks the worker
+// to do, sent by the execution-controller instance that holds the worker's
+// lease. The worker acts on an intent only after Welcome, and only when its
+// epoch is not older than the highest epoch the worker has seen; otherwise it
+// logs it, does not act on it or count it in "done up to", and closes the
+// connection that carried it. Fields 2 to 5 are kept for the kinds of work an
+// intent asks for; this protocol version defines none yet.
+type Intent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The intent's number: intents of one worker are numbered from 1, without
+	// gaps, in the order the worker acts on them.
+	Number uint64 `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	// The epoch of the worker's lease held by the execution-controller instance
+	// that sends the intent.
+	Epoch         uint64 `protobuf:"varint,6,opt,name=epoch,proto3" json:"epoch,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Intent) Reset() {
+	*x = Intent{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Intent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Intent) ProtoMessage() {}
+
+func (x *Intent) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Intent.ProtoReflect.Descriptor instead.
+func (*Intent) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *Intent) GetNumber() uint64 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *Intent) GetEpoch() uint64 {
+	if x != nil {
+		return x.Epoch
+	}
+	return 0
+}
+
+// Leave tells the worker to close the control stream and connect again after
+// reconnect_after: the execution-controller instance is shutting down, or the
+// connection reached its maximum age.
+type Leave struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// How long the worker waits before it connects again.
+	ReconnectAfter *durationpb.Duration `protobuf:"bytes,1,opt,name=reconnect_after,json=reconnectAfter,proto3" json:"reconnect_after,omitempty"`
+	// Why the worker is asked to leave, a word of the worker_leave_reason
+	// vocabulary (pkg/streams/contract.yaml).
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Leave) Reset() {
+	*x = Leave{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Leave) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Leave) ProtoMessage() {}
+
+func (x *Leave) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Leave.ProtoReflect.Descriptor instead.
+func (*Leave) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *Leave) GetReconnectAfter() *durationpb.Duration {
+	if x != nil {
+		return x.ReconnectAfter
+	}
+	return nil
+}
+
+func (x *Leave) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+// CertificateRequest asks for a new certificate on the control stream, before
+// the worker's certificate expires. The certificate names the tenant and the
+// worker of the connection's certificate, never ones the request names.
+type CertificateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A PEM-encoded PKCS #10 certificate request, signed by the worker's key.
+	CertificateRequest []byte `protobuf:"bytes,1,opt,name=certificate_request,json=certificateRequest,proto3" json:"certificate_request,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *CertificateRequest) Reset() {
+	*x = CertificateRequest{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CertificateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CertificateRequest) ProtoMessage() {}
+
+func (x *CertificateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CertificateRequest.ProtoReflect.Descriptor instead.
+func (*CertificateRequest) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *CertificateRequest) GetCertificateRequest() []byte {
+	if x != nil {
+		return x.CertificateRequest
+	}
+	return nil
+}
+
+// Certificate answers a CertificateRequest: the new certificate, or a refusal.
+type Certificate struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Result:
+	//
+	//	*Certificate_Issued
+	//	*Certificate_Refusal
+	Result        isCertificate_Result `protobuf_oneof:"result"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Certificate) Reset() {
+	*x = Certificate{}
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Certificate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Certificate) ProtoMessage() {}
+
+func (x *Certificate) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_worker_v1_worker_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Certificate.ProtoReflect.Descriptor instead.
+func (*Certificate) Descriptor() ([]byte, []int) {
+	return file_proto_worker_v1_worker_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *Certificate) GetResult() isCertificate_Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *Certificate) GetIssued() *Registered {
+	if x != nil {
+		if x, ok := x.Result.(*Certificate_Issued); ok {
+			return x.Issued
+		}
+	}
+	return nil
+}
+
+func (x *Certificate) GetRefusal() *Refusal {
+	if x != nil {
+		if x, ok := x.Result.(*Certificate_Refusal); ok {
+			return x.Refusal
+		}
+	}
+	return nil
+}
+
+type isCertificate_Result interface {
+	isCertificate_Result()
+}
+
+type Certificate_Issued struct {
+	Issued *Registered `protobuf:"bytes,1,opt,name=issued,proto3,oneof"`
+}
+
+type Certificate_Refusal struct {
+	Refusal *Refusal `protobuf:"bytes,2,opt,name=refusal,proto3,oneof"`
+}
+
+func (*Certificate_Issued) isCertificate_Result() {}
+
+func (*Certificate_Refusal) isCertificate_Result() {}
+
 var File_proto_worker_v1_worker_proto protoreflect.FileDescriptor
 
 const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
-	"\x1cproto/worker/v1/worker.proto\x12\tworker.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"u\n" +
+	"\x1cproto/worker/v1/worker.proto\x12\tworker.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"u\n" +
 	"\x0fRegisterRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12/\n" +
@@ -862,17 +1181,21 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1d\n" +
 	"\n" +
-	"upgrade_to\x18\x03 \x01(\tR\tupgradeTo\"\x90\x01\n" +
+	"upgrade_to\x18\x03 \x01(\tR\tupgradeTo\"\xc7\x01\n" +
 	"\n" +
 	"FromWorker\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12(\n" +
 	"\x05hello\x18\x02 \x01(\v2\x10.worker.v1.HelloH\x00R\x05hello\x124\n" +
-	"\theartbeat\x18\x06 \x01(\v2\x14.worker.v1.HeartbeatH\x00R\theartbeatB\x06\n" +
-	"\x04body\"\x94\x01\n" +
+	"\theartbeat\x18\x06 \x01(\v2\x14.worker.v1.HeartbeatH\x00R\theartbeat\x125\n" +
+	"\x05renew\x18\a \x01(\v2\x1d.worker.v1.CertificateRequestH\x00R\x05renewB\x06\n" +
+	"\x04body\"\xa7\x02\n" +
 	"\bToWorker\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12.\n" +
-	"\awelcome\x18\x02 \x01(\v2\x12.worker.v1.WelcomeH\x00R\awelcome\x124\n" +
-	"\theartbeat\x18\x06 \x01(\v2\x14.worker.v1.HeartbeatH\x00R\theartbeatB\x06\n" +
+	"\awelcome\x18\x02 \x01(\v2\x12.worker.v1.WelcomeH\x00R\awelcome\x12+\n" +
+	"\x06intent\x18\x03 \x01(\v2\x11.worker.v1.IntentH\x00R\x06intent\x124\n" +
+	"\theartbeat\x18\x06 \x01(\v2\x14.worker.v1.HeartbeatH\x00R\theartbeat\x12:\n" +
+	"\vcertificate\x18\a \x01(\v2\x16.worker.v1.CertificateH\x00R\vcertificate\x12(\n" +
+	"\x05leave\x18\b \x01(\v2\x10.worker.v1.LeaveH\x00R\x05leaveB\x06\n" +
 	"\x04body\"\x86\x02\n" +
 	"\x05Hello\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x18\n" +
@@ -897,7 +1220,19 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\tHeartbeat\x123\n" +
 	"\asent_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x06sentAt\x12!\n" +
 	"\frunning_jobs\x18\x02 \x01(\rR\vrunningJobs\x12-\n" +
-	"\x12kubernetes_answers\x18\x03 \x01(\bR\x11kubernetesAnswers2\x93\x01\n" +
+	"\x12kubernetes_answers\x18\x03 \x01(\bR\x11kubernetesAnswers\"6\n" +
+	"\x06Intent\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x04R\x06number\x12\x14\n" +
+	"\x05epoch\x18\x06 \x01(\x04R\x05epoch\"c\n" +
+	"\x05Leave\x12B\n" +
+	"\x0freconnect_after\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x0ereconnectAfter\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"E\n" +
+	"\x12CertificateRequest\x12/\n" +
+	"\x13certificate_request\x18\x01 \x01(\fR\x12certificateRequest\"x\n" +
+	"\vCertificate\x12/\n" +
+	"\x06issued\x18\x01 \x01(\v2\x15.worker.v1.RegisteredH\x00R\x06issued\x12.\n" +
+	"\arefusal\x18\x02 \x01(\v2\x12.worker.v1.RefusalH\x00R\arefusalB\b\n" +
+	"\x06result2\x93\x01\n" +
 	"\x10WorkerConnection\x12C\n" +
 	"\bRegister\x12\x1a.worker.v1.RegisterRequest\x1a\x1b.worker.v1.RegisterResponse\x12:\n" +
 	"\bAttempts\x12\x15.worker.v1.FromWorker\x1a\x13.worker.v1.ToWorker(\x010\x01B>Z<github.com/carolsimone/continuo/pkg/proto/worker/v1;workerv1b\x06proto3"
@@ -914,7 +1249,7 @@ func file_proto_worker_v1_worker_proto_rawDescGZIP() []byte {
 	return file_proto_worker_v1_worker_proto_rawDescData
 }
 
-var file_proto_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_proto_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_proto_worker_v1_worker_proto_goTypes = []any{
 	(*RegisterRequest)(nil),       // 0: worker.v1.RegisterRequest
 	(*RegisterResponse)(nil),      // 1: worker.v1.RegisterResponse
@@ -927,29 +1262,41 @@ var file_proto_worker_v1_worker_proto_goTypes = []any{
 	(*Welcome)(nil),               // 8: worker.v1.Welcome
 	(*Accepted)(nil),              // 9: worker.v1.Accepted
 	(*Heartbeat)(nil),             // 10: worker.v1.Heartbeat
-	(*timestamppb.Timestamp)(nil), // 11: google.protobuf.Timestamp
+	(*Intent)(nil),                // 11: worker.v1.Intent
+	(*Leave)(nil),                 // 12: worker.v1.Leave
+	(*CertificateRequest)(nil),    // 13: worker.v1.CertificateRequest
+	(*Certificate)(nil),           // 14: worker.v1.Certificate
+	(*timestamppb.Timestamp)(nil), // 15: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 16: google.protobuf.Duration
 }
 var file_proto_worker_v1_worker_proto_depIdxs = []int32{
 	2,  // 0: worker.v1.RegisterResponse.registered:type_name -> worker.v1.Registered
 	3,  // 1: worker.v1.RegisterResponse.refusal:type_name -> worker.v1.Refusal
-	11, // 2: worker.v1.Registered.not_after:type_name -> google.protobuf.Timestamp
+	15, // 2: worker.v1.Registered.not_after:type_name -> google.protobuf.Timestamp
 	6,  // 3: worker.v1.FromWorker.hello:type_name -> worker.v1.Hello
 	10, // 4: worker.v1.FromWorker.heartbeat:type_name -> worker.v1.Heartbeat
-	8,  // 5: worker.v1.ToWorker.welcome:type_name -> worker.v1.Welcome
-	10, // 6: worker.v1.ToWorker.heartbeat:type_name -> worker.v1.Heartbeat
-	7,  // 7: worker.v1.Hello.checks:type_name -> worker.v1.CheckResults
-	9,  // 8: worker.v1.Welcome.accepted:type_name -> worker.v1.Accepted
-	3,  // 9: worker.v1.Welcome.refusal:type_name -> worker.v1.Refusal
-	11, // 10: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	0,  // 11: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
-	4,  // 12: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
-	1,  // 13: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
-	5,  // 14: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
-	13, // [13:15] is the sub-list for method output_type
-	11, // [11:13] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	13, // 5: worker.v1.FromWorker.renew:type_name -> worker.v1.CertificateRequest
+	8,  // 6: worker.v1.ToWorker.welcome:type_name -> worker.v1.Welcome
+	11, // 7: worker.v1.ToWorker.intent:type_name -> worker.v1.Intent
+	10, // 8: worker.v1.ToWorker.heartbeat:type_name -> worker.v1.Heartbeat
+	14, // 9: worker.v1.ToWorker.certificate:type_name -> worker.v1.Certificate
+	12, // 10: worker.v1.ToWorker.leave:type_name -> worker.v1.Leave
+	7,  // 11: worker.v1.Hello.checks:type_name -> worker.v1.CheckResults
+	9,  // 12: worker.v1.Welcome.accepted:type_name -> worker.v1.Accepted
+	3,  // 13: worker.v1.Welcome.refusal:type_name -> worker.v1.Refusal
+	15, // 14: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	16, // 15: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
+	2,  // 16: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
+	3,  // 17: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
+	0,  // 18: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
+	4,  // 19: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
+	1,  // 20: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
+	5,  // 21: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
+	20, // [20:22] is the sub-list for method output_type
+	18, // [18:20] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_proto_worker_v1_worker_proto_init() }
@@ -964,14 +1311,22 @@ func file_proto_worker_v1_worker_proto_init() {
 	file_proto_worker_v1_worker_proto_msgTypes[4].OneofWrappers = []any{
 		(*FromWorker_Hello)(nil),
 		(*FromWorker_Heartbeat)(nil),
+		(*FromWorker_Renew)(nil),
 	}
 	file_proto_worker_v1_worker_proto_msgTypes[5].OneofWrappers = []any{
 		(*ToWorker_Welcome)(nil),
+		(*ToWorker_Intent)(nil),
 		(*ToWorker_Heartbeat)(nil),
+		(*ToWorker_Certificate)(nil),
+		(*ToWorker_Leave)(nil),
 	}
 	file_proto_worker_v1_worker_proto_msgTypes[8].OneofWrappers = []any{
 		(*Welcome_Accepted)(nil),
 		(*Welcome_Refusal)(nil),
+	}
+	file_proto_worker_v1_worker_proto_msgTypes[14].OneofWrappers = []any{
+		(*Certificate_Issued)(nil),
+		(*Certificate_Refusal)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -979,7 +1334,7 @@ func file_proto_worker_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_worker_v1_worker_proto_rawDesc), len(file_proto_worker_v1_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   11,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -134,3 +134,56 @@ func TestE2E_Worker_RegistersConnectsAndKeepsItsIdentity(t *testing.T) {
 	require.NoError(t, err, out)
 	waitForWorkerConnected(t, ctx, clients, reconnected.Epoch, 3*time.Minute)
 }
+
+// TestE2E_Worker_ARemovedWorkerIsCutOffUntilLetBackIn proves removing a
+// worker on the running stack:
+//
+//	the worker is connected → a row in worker_removals names it → the
+//	notification makes the execution-controller instance that holds its
+//	connection close it within seconds, and the worker's reconnects are
+//	refused, so its lease stays unheld
+//	→ the row is deleted → the worker connects again at a higher epoch.
+func TestE2E_Worker_ARemovedWorkerIsCutOffUntilLetBackIn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	clients := setupClients(t, ctx)
+	verifyK8sAvailable(t, ctx)
+	letBackIn := func(ctx context.Context) error {
+		_, err := clients.executionDB.ExecContext(ctx, `DELETE FROM worker_removals WHERE tenant_id = 'default' AND worker_id = 'worker'`)
+		return err
+	}
+	t.Cleanup(func() {
+		if err := letBackIn(context.Background()); err != nil {
+			t.Logf("let the worker back in: %v", err)
+		}
+	})
+
+	waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
+	_, err := clients.executionDB.ExecContext(ctx, `INSERT INTO worker_removals (tenant_id, worker_id) VALUES ('default', 'worker')`)
+	require.NoError(t, err)
+
+	// The notification closes the connection within seconds; the renewal
+	// every 15 seconds would take longer than the 10 seconds allowed here.
+	var last workerLease
+	pollUntilDescribed(t, ctx, 10*time.Second, 200*time.Millisecond, func() (bool, error) {
+		l, err := readWorkerLease(ctx, clients)
+		last = l
+		return err == nil && !l.HeldBy.Valid, err
+	}, func() string { return "the removed worker's connection stayed open: " + last.String() })
+	// The worker connects again within about a second, and each connection
+	// is refused, so the lease stays unheld and its epoch does not move.
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		l, err := readWorkerLease(ctx, clients)
+		require.NoError(t, err)
+		require.False(t, l.HeldBy.Valid, "a removed worker took its lease again: %s", l)
+		require.Equal(t, last.Epoch, l.Epoch, "a removed worker's refused connection raised the epoch")
+		time.Sleep(time.Second)
+	}
+
+	require.NoError(t, letBackIn(ctx))
+	waitForWorkerConnected(t, ctx, clients, last.Epoch, 3*time.Minute)
+}

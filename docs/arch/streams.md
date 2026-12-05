@@ -418,6 +418,20 @@ each contract of a release's contract bundle (`pkg/contractbundle`), the key of
 topology-controller's `ContractFamily` is the generated enum, and the ui reads
 the generated `ContractFamily` type.
 
+Two vocabularies travel on the worker protocol (`pkg/proto/worker/v1`), not on a
+stream:
+
+- **`worker_connection_refusal`** (`model.WorkerConnectionRefusal`) — why
+  execution-controller refused a worker's registration, control stream or
+  certificate renewal: `token_refused`, `worker_id_invalid`,
+  `certificate_request_invalid`, `protocol_unsupported`, `version_unsupported`,
+  `hello_expected`, `worker_mismatch` and `worker_removed` (the worker is on
+  the deny list, `worker_removals`). It travels as `reason` on the `Refusal`
+  message.
+- **`worker_leave_reason`** (`model.WorkerLeaveReason`) — why an
+  execution-controller instance asked a worker to leave: `shutdown` or
+  `connection_max_age`. It travels as `reason` on the `Leave` message.
+
 Beyond `healable` and `class`, a value may carry `runtime`, `full_refresh` and
 `secret_ref` (on `node_type`), `single_node_only` and `default` (on
 `operation`, the default being the value a message that names none stands for),

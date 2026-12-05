@@ -1366,6 +1366,42 @@ sequenceDiagram
 - A worker that shows a certificate the worker certificate authority did not sign, or an expired one, is refused at the TLS handshake or with `UNAUTHENTICATED`; it registers again before its next connection, keeping its key.
 - A Hello execution-controller does not take is answered with a Welcome refusal (`protocol_unsupported` and `version_unsupported` name the version to upgrade to) and takes no lease; the worker logs it and waits longer before its next try.
 - A restarted worker pod finds its key and certificate in the identity Secret and connects without registering, taking the lease at the next epoch.
+- Once a third or less of its certificate's validity is left, the worker sends a certificate request on the control stream and keeps the certificate execution-controller answers with; an expired certificate makes it register again.
+- Every 100 to 120 minutes, and when the instance shuts down (spread over a few seconds), execution-controller sends Leave; the worker closes the stream and connects again after the delay Leave names, perhaps to another instance.
+- A worker removed by a row in `worker_removals` loses its connection within moments, through the insert's notification, and its next connection, registration and renewal are refused `worker_removed`.
+
+## 16. The Worker's Lease Moves to a Newer Connection
+
+The newest connection of a worker wins. An instance that still holds the older epoch learns at its next renewal that it lost the lease, and closes its connection. When that connection still sends a message, two processes hold the worker's key, and the instance counts a takeover.
+
+```mermaid
+sequenceDiagram
+  participant W1 as worker (older connection)
+  participant A as execution-controller (instance ec-a)
+  participant W2 as second process with the worker's key
+  participant B as execution-controller (instance ec-b)
+  participant PG as Postgres continuo_execution
+
+  W1->>A: Attempts, Hello
+  A->>PG: take the lease: epoch 5, held_by_instance ec-a
+  A-->>W1: Welcome(epoch 5)
+  W2->>B: Attempts, Hello
+  B->>PG: take the lease: epoch 6, held_by_instance ec-b, from_address of W2
+  B-->>W2: Welcome(epoch 6)
+  A->>PG: renew every lease ec-a holds
+  PG-->>A: the lease of epoch 5 was not renewed (taken)
+  Note over A: stops sending heartbeats on the older connection<br/>and watches it for 20 s
+  W1->>A: Heartbeat
+  Note over A: a message arrived and the connection is still open<br/>at the end of the watch
+  A->>PG: takeovers + 1, read held_by_instance, from_address, epoch
+  Note over A: logs Worker taken over: from (W1) and new_from (W2)
+  A--xW1: closes the older connection
+  A->>PG: release at epoch 5 matches nothing, the lease stays with ec-b
+```
+
+- A worker that reconnects closes its old connection first, so the older connection ends by itself during the watch and no takeover is counted.
+- An instance that froze and came back finds its lease gone at its first renewal; the messages it reads from the old connection end with the connection, so it counts no takeover either.
+- The worker checks the epoch too: an intent or Welcome with an older epoch than it has seen, or an intent before Welcome, closes the connection that carried it.
 
 ## Why These Diagrams Are Not Enough On Their Own
 

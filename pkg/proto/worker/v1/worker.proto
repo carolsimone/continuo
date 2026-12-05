@@ -4,6 +4,7 @@ package worker.v1;
 
 option go_package = "github.com/carolsimone/continuo/pkg/proto/worker/v1;workerv1";
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 // WorkerConnection is the connection a worker opens to execution-controller.
@@ -32,7 +33,9 @@ service WorkerConnection {
   // Attempts is the control stream. The worker opens it, sends Hello first and
   // keeps it open; execution-controller answers Welcome or a refusal. After
   // Welcome both sides send a Heartbeat every heartbeat interval, and either
-  // side closes the stream after three intervals without a message.
+  // side closes the stream after three intervals without a message. The
+  // worker closes its stream before it opens a new one, so a worker holds at
+  // most one control stream at a time.
   rpc Attempts(stream FromWorker) returns (stream ToWorker);
 }
 
@@ -80,6 +83,7 @@ message FromWorker {
   oneof body {
     Hello hello = 2;
     Heartbeat heartbeat = 6;
+    CertificateRequest renew = 7;
   }
 }
 
@@ -88,7 +92,10 @@ message ToWorker {
   uint32 protocol = 1;
   oneof body {
     Welcome welcome = 2;
+    Intent intent = 3;
     Heartbeat heartbeat = 6;
+    Certificate certificate = 7;
+    Leave leave = 8;
   }
 }
 
@@ -129,7 +136,9 @@ message Welcome {
 
 message Accepted {
   // The epoch of the worker's lease this connection holds. It goes up each
-  // time a connection takes the worker's lease.
+  // time a connection takes the worker's lease. The worker keeps the highest
+  // epoch it has seen and closes a connection whose Welcome or intent carries
+  // an older one.
   uint64 epoch = 1;
   // The last "done up to" execution-controller saved for the worker.
   uint64 done_up_to = 2;
@@ -144,4 +153,47 @@ message Heartbeat {
   uint32 running_jobs = 2;
   // From the worker: whether its Kubernetes API answers.
   bool kubernetes_answers = 3;
+}
+
+// Intent is one numbered piece of work execution-controller asks the worker
+// to do, sent by the execution-controller instance that holds the worker's
+// lease. The worker acts on an intent only after Welcome, and only when its
+// epoch is not older than the highest epoch the worker has seen; otherwise it
+// logs it, does not act on it or count it in "done up to", and closes the
+// connection that carried it. Fields 2 to 5 are kept for the kinds of work an
+// intent asks for; this protocol version defines none yet.
+message Intent {
+  // The intent's number: intents of one worker are numbered from 1, without
+  // gaps, in the order the worker acts on them.
+  uint64 number = 1;
+  // The epoch of the worker's lease held by the execution-controller instance
+  // that sends the intent.
+  uint64 epoch = 6;
+}
+
+// Leave tells the worker to close the control stream and connect again after
+// reconnect_after: the execution-controller instance is shutting down, or the
+// connection reached its maximum age.
+message Leave {
+  // How long the worker waits before it connects again.
+  google.protobuf.Duration reconnect_after = 1;
+  // Why the worker is asked to leave, a word of the worker_leave_reason
+  // vocabulary (pkg/streams/contract.yaml).
+  string reason = 2;
+}
+
+// CertificateRequest asks for a new certificate on the control stream, before
+// the worker's certificate expires. The certificate names the tenant and the
+// worker of the connection's certificate, never ones the request names.
+message CertificateRequest {
+  // A PEM-encoded PKCS #10 certificate request, signed by the worker's key.
+  bytes certificate_request = 1;
+}
+
+// Certificate answers a CertificateRequest: the new certificate, or a refusal.
+message Certificate {
+  oneof result {
+    Registered issued = 1;
+    Refusal refusal = 2;
+  }
 }

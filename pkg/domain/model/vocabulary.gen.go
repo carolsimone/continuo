@@ -458,6 +458,8 @@ const (
 	WorkerConnectionRefusalHelloExpected WorkerConnectionRefusal = "hello_expected"
 	// WorkerConnectionRefusalWorkerMismatch — Hello names another worker than the certificate of the connection.
 	WorkerConnectionRefusalWorkerMismatch WorkerConnectionRefusal = "worker_mismatch"
+	// WorkerConnectionRefusalWorkerRemoved — the worker is on the deny list (worker_removals), so its registration, its connection and its certificate renewal are refused.
+	WorkerConnectionRefusalWorkerRemoved WorkerConnectionRefusal = "worker_removed"
 )
 
 // WorkerConnectionRefusals returns every value in contract.yaml declaration order.
@@ -470,6 +472,7 @@ func WorkerConnectionRefusals() []WorkerConnectionRefusal {
 		WorkerConnectionRefusalVersionUnsupported,
 		WorkerConnectionRefusalHelloExpected,
 		WorkerConnectionRefusalWorkerMismatch,
+		WorkerConnectionRefusalWorkerRemoved,
 	}
 }
 
@@ -489,6 +492,39 @@ func (v WorkerConnectionRefusal) IsValid() bool {
 	case WorkerConnectionRefusalHelloExpected:
 		return true
 	case WorkerConnectionRefusalWorkerMismatch:
+		return true
+	case WorkerConnectionRefusalWorkerRemoved:
+		return true
+	}
+	return false
+}
+
+// WorkerLeaveReason — Why an execution-controller instance sends a worker Leave, asking it to close its control stream and connect again after the delay Leave names. Travels as `reason` on the worker protocol's Leave message (pkg/proto/worker/v1), which a worker logs.
+// Values come from the vocabulary "worker_leave_reason" in contract.yaml, in
+// declaration order.
+type WorkerLeaveReason string
+
+const (
+	// WorkerLeaveReasonShutdown — the execution-controller instance is shutting down; it sends Leave to its workers spread over a window of time.
+	WorkerLeaveReasonShutdown WorkerLeaveReason = "shutdown"
+	// WorkerLeaveReasonConnectionMaxAge — the connection reached its maximum age, about 2 hours with a random spread, so connections spread over every execution-controller instance again.
+	WorkerLeaveReasonConnectionMaxAge WorkerLeaveReason = "connection_max_age"
+)
+
+// WorkerLeaveReasons returns every value in contract.yaml declaration order.
+func WorkerLeaveReasons() []WorkerLeaveReason {
+	return []WorkerLeaveReason{
+		WorkerLeaveReasonShutdown,
+		WorkerLeaveReasonConnectionMaxAge,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v WorkerLeaveReason) IsValid() bool {
+	switch v {
+	case WorkerLeaveReasonShutdown:
+		return true
+	case WorkerLeaveReasonConnectionMaxAge:
 		return true
 	}
 	return false

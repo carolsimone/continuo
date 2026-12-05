@@ -460,17 +460,35 @@ func main() {
 		logger.Error("Failed to read the host name that names this instance", "error", err)
 		os.Exit(1)
 	}
-	workerSessions := workerconn.NewSessions(postgres.NewWorkerConnectionRepository(pgDB),
-		domainworkerconn.NewJudge(cfg.Version, workerprotocol.ProtocolVersion), instance, logger)
-	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerCertificateLifetime)
-	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions, logger)
+	// A worker removed by a row in worker_removals is cut off within moments:
+	// the insert's notification wakes the renewal, which leaves the removed
+	// worker out and closes its connection. The renewal every heartbeat
+	// interval catches a lost notification.
+	removalWaker, err := pkgoutbox.NewPostgresWaker(ctx, cfg.Postgres.DSN, postgres.WorkerRemovalsChannel, logger)
+	if errors.Is(err, context.Canceled) {
+		logger.Info("Shutdown requested while waiting for the worker removal listener")
+		os.Exit(0)
+	}
+	if err != nil {
+		logger.Error("Failed to listen for worker removal notifications", "error", err)
+		os.Exit(1)
+	}
+	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return removalWaker.CloseContext(ctx) })
+	workerConnections := postgres.NewWorkerConnectionRepository(pgDB)
+	workerSessions := workerconn.NewSessions(workerConnections,
+		domainworkerconn.NewJudge(cfg.Version, workerprotocol.ProtocolVersion), instance, logger,
+		workerconn.WithRemovalSignal(removalWaker))
+	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerConnections, workerCertificateLifetime)
+	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,
+		workergrpc.DefaultPacing(), logger)
 	if err != nil {
 		logger.Error("Failed to open the worker port", "port", cfg.WorkerGRPCPort, "error", err)
 		os.Exit(1)
 	}
 	runWorker("worker_lease_renewal", workerSessions.Run)
-	// Serve runs in a plain goroutine; the shutdown handler closes every
-	// control stream, which releases its worker's lease, and stops it. A
+	// Serve runs in a plain goroutine; the shutdown handler asks every
+	// control stream to leave, spread over a few seconds, and stops it once
+	// they ended, each releasing its worker's lease. A
 	// worker port that stops serving on its own fails liveness, so the pod
 	// restarts instead of staying Ready with no worker port.
 	liveReg.RegisterWorker("worker_port")

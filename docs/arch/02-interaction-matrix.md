@@ -119,7 +119,7 @@ Internal pipeline writes to `run-controller` are event-driven (via Redis). Its g
 
 | Caller | Methods used |
 |---|---|
-| `worker` | `Register` (showing no certificate, at its first start, near its certificate's expiry, or after its certificate was refused) and the `Attempts` control stream (Hello, then heartbeats both ways) on `worker.v1.WorkerConnection`, port 50057, with mutual TLS |
+| `worker` | `Register` (showing no certificate, at its first start, once its certificate expired, or after its certificate was refused) and the `Attempts` control stream (Hello, then heartbeats both ways, the worker's certificate requests and execution-controller's certificates, intents and Leave) on `worker.v1.WorkerConnection`, port 50057, with mutual TLS |
 
 > `worker` has no Postgres, Redis, Neo4j or S3 edge. It reads and writes only its own two Kubernetes Secrets, by name (`get`/`update` on its identity Secret, `get` on its registration Secret). In a Kubernetes install the NetworkPolicy `<release>-allow-execution-controller-worker-port` admits the worker alone to port 50057.
 

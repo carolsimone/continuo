@@ -156,6 +156,13 @@ A pull request that stores a new field updates this list in the same pull reques
 | `connected_since`, `disconnected_since` | When the worker's current or last connection opened, and when it closed | For good | execution-controller | No delete path today |
 | `from_address` | The network address the worker's current or last connection came from (behind a proxy, the proxy's) | For good; each connection replaces it | execution-controller | No delete path today |
 | `done_up_to`, `ready`, `failed_check` | The highest intent the worker acted on, and the readiness and first failed start-up check it reported | For good | execution-controller | No delete path today |
+| `takeovers` | How many times a connection of the worker kept sending messages after a newer connection took its lease: two processes held the worker's key | For good | execution-controller | No delete path today |
+
+#### `worker_removals`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `worker_id`, `removed_at` | A removed worker, refused at its next registration, connection and certificate renewal, and when it was removed | Until an operator lets the worker in again | execution-controller | An operator deletes the row |
 
 #### `validation_aggregates`
 

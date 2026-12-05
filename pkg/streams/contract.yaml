@@ -503,6 +503,20 @@ vocabularies:
       - value: worker_mismatch
         const: WorkerMismatch
         description: Hello names another worker than the certificate of the connection.
+      - value: worker_removed
+        const: WorkerRemoved
+        description: the worker is on the deny list (worker_removals), so its registration, its connection and its certificate renewal are refused.
+
+  - name: worker_leave_reason
+    const: WorkerLeaveReason
+    description: Why an execution-controller instance sends a worker Leave, asking it to close its control stream and connect again after the delay Leave names. Travels as `reason` on the worker protocol's Leave message (pkg/proto/worker/v1), which a worker logs.
+    values:
+      - value: shutdown
+        const: Shutdown
+        description: the execution-controller instance is shutting down; it sends Leave to its workers spread over a window of time.
+      - value: connection_max_age
+        const: ConnectionMaxAge
+        description: the connection reached its maximum age, about 2 hours with a random spread, so connections spread over every execution-controller instance again.
 
   - name: node_runtime
     const: NodeRuntime

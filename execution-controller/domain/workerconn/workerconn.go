@@ -5,11 +5,13 @@
 package workerconn
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
@@ -184,8 +186,88 @@ type Lease struct {
 	DoneUpTo uint64
 }
 
+// ErrWorkerRemoved is the error, wrapped, of a write for a worker on the deny
+// list (worker_removals): it takes no lease, and its certificate is not
+// signed.
+var ErrWorkerRemoved = errors.New("the worker was removed")
+
+// RemovedRefusal is the refusal of the removed worker id names.
+func RemovedRefusal(id Identity) *Refusal {
+	return &Refusal{Reason: model.WorkerConnectionRefusalWorkerRemoved,
+		Message: fmt.Sprintf("worker %s of tenant %s was removed", id.WorkerID, id.TenantID)}
+}
+
+// Loss is why a connection lost the worker's lease.
+type Loss string
+
+const (
+	// LossTaken: a newer connection of the worker took its lease.
+	LossTaken Loss = "taken"
+	// LossRemoved: the worker was removed, so its lease is not renewed.
+	LossRemoved Loss = "removed"
+)
+
+// LostLease is a lease an instance held that its renewal did not renew, and
+// why.
+type LostLease struct {
+	Lease
+	Loss Loss
+}
+
+// Holder is who holds a worker's lease now: the execution-controller
+// instance (empty while none does), the source address of the connection
+// that took it last and its epoch.
+type Holder struct {
+	Instance    string
+	FromAddress string
+	Epoch       uint64
+}
+
 // LeaseDuration is how long a worker's lease stays valid after its holder
 // last renewed it, by the database's clock: as long as a side waits for a
 // message before it closes the control stream, so a holder that misses two
 // renewals keeps it.
 const LeaseDuration = workerprotocol.SilenceLimit
+
+// ConnectionMaxAge is the age at which an execution-controller instance asks
+// a connection to leave: between 100 and 120 minutes, at the point random
+// (in [0, 1)) picks, so connections taken together do not all end together.
+// After a deploy or a new instance, connections spread over all instances
+// again within about 2 hours.
+func ConnectionMaxAge(random float64) time.Duration {
+	const shortest, spread = 100 * time.Minute, 20 * time.Minute
+	return shortest + time.Duration(random*float64(spread))
+}
+
+// LeaveReconnectAfter is the delay a Leave names: the worker connects again
+// that long after it closed the connection.
+const LeaveReconnectAfter = time.Second
+
+// LeaveWindow is how long a shutting-down execution-controller instance
+// spreads its Leaves over, when the shutdown deadline leaves time for it.
+const LeaveWindow = 5 * time.Second
+
+// LeaveGrace is how long an instance waits, after it sent Leave, for the
+// worker to close the connection before it closes it itself.
+const LeaveGrace = 5 * time.Second
+
+// LeaveOffsets returns when, from the start of the window, each of n Leaves
+// goes: evenly spread, the first at once and each later one window/n after
+// the one before.
+func LeaveOffsets(n int, window time.Duration) []time.Duration {
+	offsets := make([]time.Duration, n)
+	for i := range offsets {
+		offsets[i] = window * time.Duration(i) / time.Duration(n)
+	}
+	return offsets
+}
+
+// TakeoverWatch is how long a connection that lost the worker's lease to a
+// newer connection stays open, sending nothing, to watch for a takeover: a
+// heartbeat interval and a third, so a live worker's next heartbeat arrives
+// in it. The worker closes its old connection before it opens a new
+// one, so an old connection that still sends a message in that time, and is
+// still open when it ends, belongs to a second process holding the worker's
+// key. A connection whose messages were only waiting to be read when the
+// worker closed it ends in that time, and is no takeover.
+const TakeoverWatch = workerprotocol.HeartbeatInterval + workerprotocol.HeartbeatInterval/3

@@ -2,6 +2,7 @@ package workerconn
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -9,26 +10,54 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 )
 
 // Sessions holds the leases of the workers whose connections this
 // execution-controller instance took. It takes a worker's lease when its
 // Hello is accepted, renews every lease it holds in one statement each
-// heartbeat interval, and releases a lease when its connection closes. It
-// also keeps the database's clock, as last read, for the heartbeats.
+// heartbeat interval and at once on a removal signal, tells a connection
+// when its lease was lost (a newer connection took it, or the worker was
+// removed), and releases a lease when its connection closes. It keeps the
+// database's clock, as last read, for the heartbeats.
 type Sessions struct {
 	repo     repository.WorkerConnectionRepository
 	judge    domain.Judge
 	instance string
 	logger   *slog.Logger
 	local    func() time.Time
+	removals ports.RemovalSignal
+	// again asks Run for one more renewal at once: a connection took its
+	// lease while a renewal ran, so that renewal could not see it.
+	again chan struct{}
 
-	mu        sync.Mutex
-	held      map[domain.Identity]domain.Lease
+	mu   sync.Mutex
+	held map[domain.Identity]*Connection
+	// renewals counts the renewals that have started.
+	renewals  uint64
 	dbAt      time.Time // the database's clock when last read
 	localAt   time.Time // the local clock at that moment
 	clockRead bool
+}
+
+// Connection is one control stream's hold on a worker's lease. Lost
+// receives, at most once, why the connection lost the lease.
+type Connection struct {
+	Lease domain.Lease
+	lost  chan domain.Loss
+	once  sync.Once
+}
+
+func newConnection(l domain.Lease) *Connection {
+	return &Connection{Lease: l, lost: make(chan domain.Loss, 1)}
+}
+
+// Lost receives why the connection lost the worker's lease, once.
+func (c *Connection) Lost() <-chan domain.Loss { return c.lost }
+
+func (c *Connection) lose(l domain.Loss) {
+	c.once.Do(func() { c.lost <- l })
 }
 
 // Option changes how NewSessions builds a Sessions.
@@ -38,11 +67,17 @@ type Option func(*Sessions)
 // between two reads of it.
 func WithLocalClock(now func() time.Time) Option { return func(s *Sessions) { s.local = now } }
 
+// WithRemovalSignal makes Run renew the held leases at once whenever signal
+// wakes, so a removed worker's connection ends within moments.
+func WithRemovalSignal(signal ports.RemovalSignal) Option {
+	return func(s *Sessions) { s.removals = signal }
+}
+
 // NewSessions returns the Sessions of the execution-controller instance
 // named instance, which judges each Hello with judge.
 func NewSessions(repo repository.WorkerConnectionRepository, judge domain.Judge, instance string, logger *slog.Logger, opts ...Option) *Sessions {
 	s := &Sessions{repo: repo, judge: judge, instance: instance, logger: logger, local: time.Now,
-		held: map[domain.Identity]domain.Lease{}}
+		again: make(chan struct{}, 1), held: map[domain.Identity]*Connection{}}
 	for _, o := range opts {
 		o(s)
 	}
@@ -53,66 +88,109 @@ func NewSessions(repo repository.WorkerConnectionRepository, judge domain.Judge,
 func (s *Sessions) Instance() string { return s.instance }
 
 // Open takes the lease of the worker id names for a connection from from
-// whose Hello is h. A Hello execution-controller does not take is a refusal,
-// with no lease taken; an error is execution-controller's own failure.
-func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello, from string) (domain.Lease, *domain.Refusal, error) {
+// whose Hello is h. A Hello execution-controller does not take and a removed
+// worker are refusals, with no lease taken; an error is
+// execution-controller's own failure. A connection of the same worker this
+// instance held before learns at once that it lost the lease. When a renewal
+// started while the lease was taken, Run renews once more at once, so a
+// removal that renewal acted on reaches this connection too.
+func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello, from string) (*Connection, *domain.Refusal, error) {
 	if refusal := s.judge.Hello(id, h); refusal != nil {
-		return domain.Lease{}, refusal, nil
+		return nil, refusal, nil
 	}
+	s.mu.Lock()
+	renewalsBefore := s.renewals
+	s.mu.Unlock()
 	lease, dbNow, err := s.repo.Take(ctx, domain.Taking{Identity: id, Instance: s.instance, FromAddress: from,
 		Ready: h.Ready, FailedCheck: h.FailedCheck}, domain.LeaseDuration)
-	if err != nil {
-		return domain.Lease{}, nil, err
+	if errors.Is(err, domain.ErrWorkerRemoved) {
+		return nil, domain.RemovedRefusal(id), nil
 	}
+	if err != nil {
+		return nil, nil, err
+	}
+	conn := newConnection(lease)
 	s.mu.Lock()
 	// Two connections of one worker may take its lease on this instance at
 	// once and return in either order; the higher epoch is the one the
-	// database holds, so only it is kept for renewal.
-	if cur, ok := s.held[id]; !ok || lease.Epoch > cur.Epoch {
-		s.held[id] = lease
+	// database holds, so only it is kept for renewal, and the other
+	// connection lost the lease.
+	if cur, ok := s.held[id]; !ok || lease.Epoch > cur.Lease.Epoch {
+		s.held[id] = conn
+		if ok {
+			cur.lose(domain.LossTaken)
+		}
+	} else {
+		conn.lose(domain.LossTaken)
 	}
 	s.setClockLocked(dbNow)
+	missed := s.renewals != renewalsBefore
 	s.mu.Unlock()
-	return lease, nil, nil
+	if missed {
+		select {
+		case s.again <- struct{}{}:
+		default:
+		}
+	}
+	return conn, nil, nil
 }
 
-// Close releases lease after its connection closed. When the worker has
-// already reconnected to this instance, the newer connection's lease stays
-// held.
-func (s *Sessions) Close(ctx context.Context, lease domain.Lease) error {
+// Close releases conn's lease after its connection closed. When the worker
+// has already reconnected to this instance, the newer connection's lease
+// stays held.
+func (s *Sessions) Close(ctx context.Context, conn *Connection) error {
 	s.mu.Lock()
-	if cur, ok := s.held[lease.Identity]; ok && cur.Epoch == lease.Epoch {
-		delete(s.held, lease.Identity)
+	if cur, ok := s.held[conn.Lease.Identity]; ok && cur == conn {
+		delete(s.held, conn.Lease.Identity)
 	}
 	s.mu.Unlock()
-	return s.repo.Release(ctx, s.instance, lease)
+	return s.repo.Release(ctx, s.instance, conn.Lease)
+}
+
+// CountTakeover counts a takeover of the worker id names and returns who
+// holds its lease now.
+func (s *Sessions) CountTakeover(ctx context.Context, id domain.Identity) (domain.Holder, error) {
+	return s.repo.CountTakeover(ctx, id)
 }
 
 // Renew makes every lease this instance holds valid for another lease
-// duration, in one statement, and reads the database's clock.
+// duration, in one statement, reads the database's clock, and tells each
+// connection whose lease was not renewed why it lost it.
 func (s *Sessions) Renew(ctx context.Context) error {
 	s.mu.Lock()
+	s.renewals++
 	held := make([]domain.Lease, 0, len(s.held))
-	for _, l := range s.held {
-		held = append(held, l)
+	for _, c := range s.held {
+		held = append(held, c.Lease)
 	}
 	s.mu.Unlock()
-	dbNow, err := s.repo.Renew(ctx, s.instance, held, domain.LeaseDuration)
+	dbNow, lost, err := s.repo.Renew(ctx, s.instance, held, domain.LeaseDuration)
 	if err != nil {
 		return fmt.Errorf("renew the worker leases: %w", err)
 	}
 	s.mu.Lock()
 	s.setClockLocked(dbNow)
+	for _, l := range lost {
+		if cur, ok := s.held[l.Identity]; ok && cur.Lease.Epoch == l.Epoch {
+			delete(s.held, l.Identity)
+			cur.lose(l.Loss)
+		}
+	}
 	s.mu.Unlock()
 	return nil
 }
 
-// Run renews the held leases at once and then every heartbeat interval until
-// ctx ends. A failed renewal is logged and tried again at the next interval:
-// a lease lasts three intervals.
+// Run renews the held leases at once, then every heartbeat interval,
+// whenever the removal signal wakes and when Open asks for one more renewal,
+// until ctx ends. A failed renewal is logged and tried again at the next
+// interval: a lease lasts three intervals.
 func (s *Sessions) Run(ctx context.Context) error {
 	ticker := time.NewTicker(workerprotocol.HeartbeatInterval)
 	defer ticker.Stop()
+	var removals <-chan struct{}
+	if s.removals != nil {
+		removals = s.removals.Wake()
+	}
 	for {
 		if err := s.Renew(ctx); err != nil && ctx.Err() == nil {
 			s.logger.Error("Worker lease renewal failed", "instance", s.instance, "error", err)
@@ -121,6 +199,8 @@ func (s *Sessions) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+		case <-removals:
+		case <-s.again:
 		}
 	}
 }

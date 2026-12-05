@@ -1,7 +1,10 @@
 // Package connector keeps the worker connected to execution-controller: it
 // registers when the worker has no usable certificate, opens the control
-// stream, says Hello, exchanges heartbeats, and connects again with a growing
-// wait when the connection fails or closes.
+// stream, says Hello, exchanges heartbeats, renews its certificate on the
+// connection before it expires, refuses any message from an
+// execution-controller instance that lost the worker's lease, and connects
+// again with a growing wait when the connection fails or closes, or after the
+// delay a Leave names.
 package connector
 
 import (
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/carolsimone/continuo/worker/domain/epoch"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/reconnect"
@@ -52,6 +56,9 @@ type Connector struct {
 	mu             sync.Mutex
 	doneUpTo       uint64
 	certificateBad bool
+	// epochs holds the highest epoch of the worker's lease seen on any
+	// connection of this process.
+	epochs epoch.Guard
 	// clockOffset is how far execution-controller's database clock was ahead
 	// of the worker's clock (negative: behind) at the last heartbeat, and
 	// clockOffsetKnown whether a heartbeat has arrived yet.
@@ -105,10 +112,11 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// Run keeps the worker connected until ctx ends. After a connection that was
-// welcomed closes, it connects again after reconnect.Delay(0); after each
-// connection in a row that failed or was refused, the wait doubles, up to
-// reconnect.Max.
+// Run keeps the worker connected until ctx ends. Each connection is closed
+// before the next one opens. After a connection that was welcomed closes, it
+// connects again after reconnect.Delay(0); after each connection in a row
+// that failed or was refused, the wait doubles, up to reconnect.Max. After a
+// Leave it waits the delay Leave names instead, at most reconnect.Max.
 func (c *Connector) Run(ctx context.Context) error {
 	failures := 0
 	for {
@@ -120,6 +128,10 @@ func (c *Connector) Run(ctx context.Context) error {
 			failures = 0
 		}
 		wait := reconnect.Delay(failures, c.random)
+		var leave leftError
+		if errors.As(err, &leave) {
+			wait = min(max(leave.after, 0), reconnect.Max)
+		}
 		failures++
 		c.logger.Info("Connecting to execution-controller again", "after", wait.String(), "reason", errText(err))
 		if err := c.sleep(ctx, wait); err != nil {
@@ -142,8 +154,20 @@ func (e refusedError) Error() string {
 	return fmt.Sprintf("refused (%s): %s", e.r.Reason, e.r.Message)
 }
 
-// connectOnce makes one connection and keeps it until it ends. It reports
-// whether execution-controller welcomed the worker.
+// leftError ends a connection execution-controller asked the worker to leave:
+// the worker connects again after after.
+type leftError struct {
+	reason string
+	after  time.Duration
+}
+
+func (e leftError) Error() string {
+	return fmt.Sprintf("execution-controller asked the worker to leave (%s)", e.reason)
+}
+
+// connectOnce makes one connection and keeps it until it ends, closing it
+// before it returns. It reports whether execution-controller welcomed the
+// worker.
 func (c *Connector) connectOnce(ctx context.Context) (bool, error) {
 	reg, err := c.registration.Load(ctx)
 	if err != nil {
@@ -159,7 +183,7 @@ func (c *Connector) connectOnce(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("open the control stream: %w", err)
 	}
 	defer stream.Close()
-	return c.converse(ctx, stream)
+	return c.converse(ctx, stream, id)
 }
 
 func (c *Connector) noteCertificate(err error) {
@@ -225,8 +249,10 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 }
 
 // converse says Hello, waits for Welcome and then exchanges heartbeats until
-// the stream ends or stays silent too long.
-func (c *Connector) converse(ctx context.Context, stream ports.Stream) (bool, error) {
+// the stream ends, stays silent too long, carries a message from an
+// execution-controller instance that lost the worker's lease, or asks the
+// worker to leave. id is the identity the stream was opened with.
+func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identity.Identity) (bool, error) {
 	c.mu.Lock()
 	doneUpTo := c.doneUpTo
 	c.mu.Unlock()
@@ -262,6 +288,14 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream) (bool, er
 	defer silence.Stop()
 	select {
 	case m := <-incoming:
+		if m.Intent != nil {
+			c.mu.Lock()
+			err := c.epochs.Intent(false, m.Intent.Epoch)
+			c.mu.Unlock()
+			c.logger.Warn("Refusing an intent that arrived before Welcome; closing the connection",
+				"number", m.Intent.Number, "epoch", m.Intent.Epoch)
+			return false, err
+		}
 		if m.Welcome == nil {
 			return false, errors.New("execution-controller's first message was not Welcome")
 		}
@@ -271,8 +305,17 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream) (bool, er
 			return false, refusedError{m.Welcome.Refusal}
 		}
 		c.mu.Lock()
-		c.doneUpTo = max(c.doneUpTo, m.Welcome.DoneUpTo)
+		err := c.epochs.Welcome(m.Welcome.Epoch)
+		highest := c.epochs.Highest()
+		if err == nil {
+			c.doneUpTo = max(c.doneUpTo, m.Welcome.DoneUpTo)
+		}
 		c.mu.Unlock()
+		if err != nil {
+			c.logger.Warn("Refusing a Welcome with an older epoch than the worker has seen; closing the connection",
+				"epoch", m.Welcome.Epoch, "highest_epoch", highest)
+			return false, err
+		}
 		c.logger.Info("Connected to execution-controller", "epoch", m.Welcome.Epoch, "done_up_to", m.Welcome.DoneUpTo)
 	case err := <-recvErr:
 		c.noteCertificate(err)
@@ -286,18 +329,30 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream) (bool, er
 	// A sender goroutine makes every Send after Welcome, so a Send that blocks
 	// (an execution-controller that stopped reading) never keeps this loop
 	// from closing the stream at the silence limit; the deferred Close ends
-	// the blocked Send.
-	beats := make(chan protocol.Outgoing, 1)
+	// the blocked Send. A message that finds the queue full is not queued: a
+	// heartbeat waits for the next interval, and a renewal is asked again at
+	// the next interval.
+	out := make(chan protocol.Outgoing, 2)
 	sendErr := make(chan error, 1)
-	defer close(beats)
+	defer close(out)
 	go func() {
-		for m := range beats {
+		for m := range out {
 			if err := stream.Send(m); err != nil {
 				sendErr <- err
 				return
 			}
 		}
 	}()
+	queue := func(m protocol.Outgoing) bool {
+		select {
+		case out <- m:
+			return true
+		default:
+			return false
+		}
+	}
+	renew := renewal{id: id}
+	c.askRenewal(&renew, queue)
 	ticker := time.NewTicker(c.cfg.Heartbeat)
 	defer ticker.Stop()
 	silence.Reset(c.cfg.Silence)
@@ -305,19 +360,27 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream) (bool, er
 		select {
 		case m := <-incoming:
 			silence.Reset(c.cfg.Silence)
-			if m.Heartbeat != nil {
+			switch {
+			case m.Heartbeat != nil:
 				c.noteClock(m.Heartbeat.SentAt)
+			case m.Intent != nil:
+				if err := c.takeIntent(*m.Intent); err != nil {
+					return true, err
+				}
+			case m.Leave != nil:
+				c.logger.Info("execution-controller asked the worker to leave; closing the connection",
+					"reason", m.Leave.Reason, "reconnect_after", m.Leave.ReconnectAfter.String())
+				return true, leftError{reason: m.Leave.Reason, after: m.Leave.ReconnectAfter}
+			case m.Certificate != nil:
+				c.takeCertificate(ctx, &renew, *m.Certificate)
 			}
 		case err := <-recvErr:
 			return true, fmt.Errorf("the control stream ended: %w", err)
 		case <-ticker.C:
-			// A heartbeat still waiting for the sender is not queued twice.
-			select {
-			case beats <- protocol.Outgoing{Heartbeat: &protocol.Heartbeat{SentAt: c.now(), KubernetesAnswers: true}}:
-			default:
-			}
+			queue(protocol.Outgoing{Heartbeat: &protocol.Heartbeat{SentAt: c.now(), KubernetesAnswers: true}})
+			c.askRenewal(&renew, queue)
 		case err := <-sendErr:
-			return true, fmt.Errorf("send a heartbeat: %w", err)
+			return true, fmt.Errorf("send on the control stream: %w", err)
 		case <-silence.C:
 			c.logger.Warn("execution-controller missed its heartbeats; closing the connection", "silent_for", c.cfg.Silence.String())
 			return true, fmt.Errorf("no message from execution-controller for %s", c.cfg.Silence)
@@ -325,6 +388,81 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream) (bool, er
 			return true, ctx.Err()
 		}
 	}
+}
+
+// takeIntent checks an intent's epoch against the highest the worker has
+// seen. An intent with an older one is logged, not acted on and not counted
+// in "done up to", and its error closes the connection. This protocol version
+// defines no kind of work, so an intent at a current epoch asks for nothing.
+func (c *Connector) takeIntent(in protocol.Intent) error {
+	c.mu.Lock()
+	err := c.epochs.Intent(true, in.Epoch)
+	highest := c.epochs.Highest()
+	c.mu.Unlock()
+	if err != nil {
+		c.logger.Warn("Refusing an intent with an older epoch than the worker has seen; closing the connection",
+			"number", in.Number, "epoch", in.Epoch, "highest_epoch", highest)
+		return err
+	}
+	c.logger.Debug("Intent received; it asks for no kind of work this worker knows", "number", in.Number, "epoch", in.Epoch)
+	return nil
+}
+
+// renewal is the state of the certificate renewal of one connection: the
+// identity in use, when the request that waits for its answer was queued
+// (zero when none waits), and whether renewal stopped on this connection:
+// execution-controller refused it, or the request or the certificate could
+// not be made or kept.
+type renewal struct {
+	id      identity.Identity
+	askedAt time.Time
+	stopped bool
+}
+
+// askRenewal queues a certificate request, signed by the worker's key, once a
+// third or less of the certificate's validity is left, unless renewal stopped
+// on this connection or a request waits for its answer. A request with no
+// answer within the silence limit is asked again: execution-controller
+// answers nothing when it fails on its own side.
+func (c *Connector) askRenewal(r *renewal, queue func(protocol.Outgoing) bool) {
+	now := c.now()
+	waiting := !r.askedAt.IsZero() && now.Sub(r.askedAt) < c.cfg.Silence
+	if waiting || r.stopped || !r.id.RenewalDue(now) {
+		return
+	}
+	csr, err := identity.CertificateRequest(r.id.Key, c.cfg.WorkerID)
+	if err != nil {
+		c.logger.Error("Cannot make the certificate request to renew the worker's certificate", "error", err)
+		r.stopped = true
+		return
+	}
+	if queue(protocol.Outgoing{Renew: &protocol.Renew{CertificateRequest: csr}}) {
+		r.askedAt = now
+		c.logger.Info("Renewing the worker's certificate on the connection")
+	}
+}
+
+// takeCertificate keeps a renewed certificate beside the worker's key, or
+// logs a refused renewal, which is not asked again on this connection.
+func (c *Connector) takeCertificate(ctx context.Context, r *renewal, answer protocol.Certificate) {
+	r.askedAt = time.Time{}
+	if answer.Refusal != nil {
+		r.stopped = true
+		c.logger.Warn("execution-controller refused to renew the worker's certificate",
+			"reason", answer.Refusal.Reason, "message", answer.Refusal.Message)
+		return
+	}
+	if answer.Issued == nil {
+		return
+	}
+	renewed := identity.Identity{Key: r.id.Key, Certificate: answer.Issued.Certificate}
+	if err := c.identities.Save(ctx, renewed); err != nil {
+		r.stopped = true
+		c.logger.Error("Cannot keep the worker's renewed certificate", "error", err)
+		return
+	}
+	r.id = renewed
+	c.logger.Info("Worker certificate renewed", "not_after", answer.Issued.NotAfter)
 }
 
 // noteClock records the clock offset the heartbeat sent at dbTime shows, and

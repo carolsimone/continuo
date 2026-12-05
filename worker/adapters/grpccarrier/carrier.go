@@ -146,6 +146,8 @@ func (s *stream) Send(m protocol.Outgoing) error {
 			SentAt: timestamppb.New(m.Heartbeat.SentAt), RunningJobs: m.Heartbeat.RunningJobs,
 			KubernetesAnswers: m.Heartbeat.KubernetesAnswers,
 		}}
+	case m.Renew != nil:
+		out.Body = &workerv1.FromWorker_Renew{Renew: &workerv1.CertificateRequest{CertificateRequest: m.Renew.CertificateRequest}}
 	default:
 		return errors.New("an empty message")
 	}
@@ -172,8 +174,30 @@ func (s *stream) Recv() (protocol.Incoming, error) {
 		return protocol.Incoming{Welcome: &protocol.Welcome{Epoch: a.GetEpoch(), DoneUpTo: a.GetDoneUpTo()}}, nil
 	case m.GetHeartbeat() != nil:
 		return protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: m.GetHeartbeat().GetSentAt().AsTime()}}, nil
+	case m.GetIntent() != nil:
+		return protocol.Incoming{Intent: &protocol.Intent{Number: m.GetIntent().GetNumber(), Epoch: m.GetIntent().GetEpoch()}}, nil
+	case m.GetLeave() != nil:
+		l := m.GetLeave()
+		return protocol.Incoming{Leave: &protocol.Leave{ReconnectAfter: l.GetReconnectAfter().AsDuration(), Reason: l.GetReason()}}, nil
+	case m.GetCertificate() != nil:
+		return certificateFromProto(m.GetCertificate()), nil
 	}
 	return protocol.Incoming{}, nil
+}
+
+// certificateFromProto maps an answer to a renewal. One that holds neither a
+// certificate nor a refusal is a message this worker does not know.
+func certificateFromProto(c *workerv1.Certificate) protocol.Incoming {
+	if r := c.GetRefusal(); r != nil {
+		return protocol.Incoming{Certificate: &protocol.Certificate{Refusal: refusalFromProto(r)}}
+	}
+	issued := c.GetIssued()
+	if issued == nil {
+		return protocol.Incoming{}
+	}
+	return protocol.Incoming{Certificate: &protocol.Certificate{Issued: &protocol.Registered{
+		Certificate: issued.GetCertificate(), TenantID: issued.GetTenantId(), NotAfter: issued.GetNotAfter().AsTime(),
+	}}}
 }
 
 func (s *stream) Close() {
