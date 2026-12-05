@@ -85,10 +85,7 @@ Treat each as a concrete check:
 
 5. **Doc currency.** If the diff changes what a component does, its
    `<component>/AGENTS.md` must change in the same diff; flag a behavioural
-   change whose component file is untouched. When the repository's main
-   checkout holds `docs/arch/RULES.md` (the parent folder of
-   `git rev-parse --path-format=absolute --git-common-dir`), check the change
-   against it too.
+   change whose component file is untouched.
 
 # Report
 
