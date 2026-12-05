@@ -29,11 +29,7 @@ type e2eDurationsWorkflow struct {
 	} `yaml:"jobs"`
 }
 
-// workflowEnv is the part of a workflow that holds its top-level env.
-type workflowEnv struct {
-	Env map[string]string `yaml:"env"`
-}
-
+// readE2EDurationsWorkflow parses .github/workflows/e2e-durations.yml.
 func readE2EDurationsWorkflow(t *testing.T) e2eDurationsWorkflow {
 	t.Helper()
 	var wf e2eDurationsWorkflow
@@ -45,7 +41,8 @@ func readE2EDurationsWorkflow(t *testing.T) e2eDurationsWorkflow {
 
 // The e2e-durations workflow refreshes tests/e2e/durations.json at least once
 // a week, so a new or changed test leaves the shards unbalanced for a week at
-// most: each schedule runs every day of every month.
+// most: each schedule's day-of-month and month fields are *, so it runs in
+// every week, on whichever days of the week it names.
 func TestE2EDurationsRefreshRunsAtLeastWeekly(t *testing.T) {
 	wf := readE2EDurationsWorkflow(t)
 	if len(wf.On.Schedule) == 0 {
@@ -62,11 +59,7 @@ func TestE2EDurationsRefreshRunsAtLeastWeekly(t *testing.T) {
 // The refresh plans the shards the way ci-sharded does, so the first shard's
 // container tests must be read under the name ci-sharded records them under.
 func TestE2EDurationsReadsTheReserveCIShardedRecords(t *testing.T) {
-	var ci workflowEnv
-	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "workflows", "ci-sharded.yml")), &ci); err != nil {
-		t.Fatalf("parse ci-sharded.yml: %v", err)
-	}
-	want := ci.Env["SHARD_ONE_WORK"]
+	want := readCIShardedWorkflow(t).Env["SHARD_ONE_WORK"]
 	if want == "" {
 		t.Fatal("ci-sharded.yml sets no SHARD_ONE_WORK")
 	}

@@ -3,9 +3,10 @@
 # e2e suite by, current. The e2e-durations workflow runs it each day in a
 # checkout of main.
 #
-# It takes the latest green ci-sharded run of a push to main, downloads that
-# run's e2e-durations artifact (the times its shards recorded) and counts the
-# run's e2e-durations-<shard> artifacts, which is how many shards it planned.
+# It takes the latest green ci-sharded run of a push to main, counts the run's
+# e2e-durations-<shard> artifacts (each name once), which is how many shards
+# it planned, and downloads its e2e-durations artifact (the times its shards
+# recorded).
 # It lists the suite's tests with `go test -list` and asks
 # `scripts/e2e-shards.py refresh` whether the committed file still plans
 # shards that run about as long: it does not when, measured with the run's
@@ -21,7 +22,8 @@
 # merge (or its closing) decides again.
 #
 # It fails, pushing nothing, when there is no green run, the run has no shard
-# artifact, its times cover no listed test, or a pull request is needed and
+# artifact or no unexpired e2e-durations artifact, its times cover no listed
+# test, or a pull request is needed and
 # PR_TOKEN is empty (the App's secrets are not set).
 #
 # Environment (defaults in brackets; the tests point them at a local fixture):
@@ -30,7 +32,7 @@
 #   PR_TOKEN        the GitHub App token that pushes BRANCH and opens the pull request
 #   APP_SLUG        the App's slug, which names the commit's author
 #   SHARD_ONE_WORK  the name the first shard's container tests are recorded
-#                   under, as in ci-sharded.yml [container-tests]
+#                   under, which the workflow sets as ci-sharded.yml does [required]
 #   MARGIN          the spread, as a fraction, above which the file is refreshed [0.2]
 #   BRANCH          the branch the pull request comes from [ci/e2e-durations]
 #   PUSH_URL        where BRANCH is pushed [https://github.com/$REPO.git, with PR_TOKEN]
@@ -42,7 +44,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${REPO:-${GITHUB_REPOSITORY:-}}"
 PR_TOKEN="${PR_TOKEN:-}"
 APP_SLUG="${APP_SLUG:-}"
-SHARD_ONE_WORK="${SHARD_ONE_WORK:-container-tests}"
+SHARD_ONE_WORK="${SHARD_ONE_WORK:-}"
 MARGIN="${MARGIN:-0.2}"
 BRANCH="${BRANCH:-ci/e2e-durations}"
 GH="${GH:-gh}"
@@ -54,6 +56,7 @@ die() { echo "refresh-e2e-durations: $*" >&2; exit 1; }
 say() { echo "refresh-e2e-durations: $*" >&2; }
 
 [ -n "$REPO" ] || die "REPO is not set (GITHUB_REPOSITORY in a workflow)"
+[ -n "$SHARD_ONE_WORK" ] || die "SHARD_ONE_WORK is not set (the workflow sets it as ci-sharded.yml does)"
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
 [ -f "$DURATIONS" ] || die "no ${DURATIONS} in ${root}"
@@ -69,10 +72,15 @@ run_sha="$(jq -r '.[0].headSha' <<<"$run")"
 run_url="$(jq -r '.[0].url' <<<"$run")"
 say "reading the times of ${run_url} (commit ${run_sha})"
 
-"$GH" run download "$run_id" --repo "$REPO" --name e2e-durations --dir "${work}/fresh"
-artifacts="$("$GH" api "repos/${REPO}/actions/runs/${run_id}/artifacts" --paginate --jq '.artifacts[].name')"
-shards="$(grep -cE '^e2e-durations-[0-9]+$' <<<"$artifacts" || true)"
+# One "<name>\t<expired>" line per artifact. A shard that ran again uploads
+# its artifact again, so each name counts once.
+artifacts="$("$GH" api "repos/${REPO}/actions/runs/${run_id}/artifacts" --paginate \
+  --jq '.artifacts[] | "\(.name)\t\(.expired)"')"
+shards="$(cut -f1 <<<"$artifacts" | { grep -E '^e2e-durations-[0-9]+$' || true; } | sort -u | wc -l | tr -d ' ')"
 [ "$shards" -gt 0 ] || die "${run_url} has no e2e-durations-<shard> artifact, so its shard count is unknown"
+grep -qx "$(printf 'e2e-durations\tfalse')" <<<"$artifacts" \
+  || die "${run_url} has no e2e-durations artifact to download (ci-sharded keeps it 30 days)"
+"$GH" run download "$run_id" --repo "$REPO" --name e2e-durations --dir "${work}/fresh"
 
 (cd tests/e2e && "$GO" test -list '.*' .) > "${work}/tests.txt"
 

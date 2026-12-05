@@ -27,9 +27,10 @@ func (n *jobNeeds) UnmarshalYAML(node *yaml.Node) error {
 	return node.Decode((*[]string)(n))
 }
 
-// ciWorkflow is the part of a workflow these tests read: each job's needs and
-// steps.
+// ciWorkflow is the part of a workflow these tests read: its env, and each
+// job's needs and steps.
 type ciWorkflow struct {
+	Env  map[string]string `yaml:"env"`
 	Jobs map[string]struct {
 		Needs jobNeeds `yaml:"needs"`
 		If    string   `yaml:"if"`

@@ -321,13 +321,15 @@ def refresh(tests, committed, fresh, shards, margin, reserve_name=None):
     if not any(t in fresh for t in tests):
         raise ValueError("the run recorded no time for any listed test")
     merged = refreshed_durations(tests, committed, fresh, reserve_name)
-    actual, actual_reserve = split_reserve(merged, reserve_name)
-    old, old_reserve = split_reserve(committed, reserve_name)
+    new_times, new_reserve = split_reserve(merged, reserve_name)
+    committed_times, committed_reserve = split_reserve(committed, reserve_name)
 
-    current_plan = plan(tests, old, shards, old_reserve)
-    refreshed_plan = plan(tests, actual, shards, actual_reserve)
-    current = summary(current_plan, measure(current_plan, tests, actual, actual_reserve))
-    refreshed = summary(refreshed_plan, measure(refreshed_plan, tests, actual, actual_reserve))
+    # Both plans are measured with the new times: that is how long their
+    # shards run now.
+    current_plan = plan(tests, committed_times, shards, committed_reserve)
+    refreshed_plan = plan(tests, new_times, shards, new_reserve)
+    current = summary(current_plan, measure(current_plan, tests, new_times, new_reserve))
+    refreshed = summary(refreshed_plan, measure(refreshed_plan, tests, new_times, new_reserve))
     verdict = {
         "refresh": current["spread"] > margin and refreshed["slowest"] < current["slowest"],
         "margin": margin,
@@ -411,7 +413,7 @@ def main(argv):
     r = sub.add_parser("refresh", parents=[planning], help="decide whether a run's times should replace the committed ones")
     r.add_argument("--fresh", required=True, help="the JSON file of {test: seconds} a later run recorded")
     r.add_argument("--reserve-first-from", metavar="NAME", help="the name the first shard's other work is recorded under")
-    r.add_argument("--margin", type=float, default=0.2, help="the spread above which the times are refreshed")
+    r.add_argument("--margin", type=float, required=True, help="the spread above which the times are refreshed, such as 0.2")
     r.add_argument("--out", required=True, help="the refreshed JSON file to write")
     r.add_argument("--body", help="a Markdown file to write the summary to")
     args = parser.parse_args(argv)

@@ -22,7 +22,11 @@ case "$1 $2" in
   "run download")
     dir=""; while [ $# -gt 0 ]; do [ "$1" = --dir ] && dir="$2"; shift; done
     mkdir -p "$dir"; cp "$STUB_FRESH" "$dir/durations.json" ;;
-  "api repos/example/continuo/actions/runs/77/artifacts") printf '%s\n' ${STUB_ARTIFACTS:-} ;;
+  "api repos/example/continuo/actions/runs/77/artifacts")
+    # Each STUB_ARTIFACTS word is an artifact name, with :expired when it expired.
+    for a in ${STUB_ARTIFACTS:-}; do
+      case "$a" in *:expired) printf '%s\ttrue\n' "${a%:expired}" ;; *) printf '%s\tfalse\n' "$a" ;; esac
+    done ;;
   "api users/durations-bot[bot]") echo 4242 ;;
   "pr list") printf '%s\n' "${STUB_OPEN_PR:-}" ;;
   "pr create")
@@ -160,6 +164,15 @@ STUB_RUNS='[]' run "$tmp/drifted.json"
 assert "no green run fails" "[ $rc -eq 1 ] && grep -q 'no green ci-sharded run' '$tmp/err' && ! branch_exists"
 STUB_ARTIFACTS="e2e-durations" run "$tmp/drifted.json"
 assert "a run with no shard artifacts fails" "[ $rc -eq 1 ] && grep -q 'no e2e-durations-<shard> artifact' '$tmp/err' && ! branch_exists"
+STUB_ARTIFACTS="e2e-durations-1 e2e-durations-2" run "$tmp/drifted.json"
+assert "a run with no merged times fails, naming the artifact" "[ $rc -eq 1 ] && grep -q 'has no e2e-durations artifact to download' '$tmp/err' && ! branch_exists"
+STUB_ARTIFACTS="e2e-durations:expired e2e-durations-1:expired e2e-durations-2:expired" run "$tmp/drifted.json"
+assert "a run whose merged times expired fails, naming the artifact" "[ $rc -eq 1 ] && grep -q 'has no e2e-durations artifact to download' '$tmp/err' && ! grep -q 'run download' '$tmp/log'"
+
+# A shard re-run uploads its artifact again: each name counts once, so two
+# shards stay two (the table has no third row).
+STUB_ARTIFACTS="e2e-durations e2e-durations-1 e2e-durations-2 e2e-durations-2:expired" run "$tmp/close.json"
+assert "a re-run shard counts once" "[ $rc -eq 0 ] && grep -q '^| 2 |' '$tmp/summary' && ! grep -q '^| 3 |' '$tmp/summary'"
 
 # The plan uses as many shards as the run had: three shard artifacts make
 # three shards in the summary's table.

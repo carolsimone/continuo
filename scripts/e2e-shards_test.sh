@@ -154,7 +154,7 @@ if [ "$w" = "300.0" ]; then pass "plan weighs every test 60s when no time is rec
 echo '{"TestA": 100, "TestB": 100, "TestC": 100, "TestD": 100, "TestGone": 5, "container-tests": 50}' > "${tmp}/committed.json"
 echo '{"TestA": 400, "TestB": 100, "TestC": 100, "TestGone": 7, "container-tests": 60}' > "${tmp}/fresh.json"
 refresh(){ python3 "$S" refresh --tests "${tmp}/list.txt" --durations "${tmp}/committed.json" --fresh "$1" \
-  --shards 2 --reserve-first-from container-tests --out "${tmp}/new.json" --body "${tmp}/body.md" "${@:2}"; }
+  --shards 2 --reserve-first-from container-tests --margin 0.2 --out "${tmp}/new.json" --body "${tmp}/body.md" "${@:2}"; }
 verdict="$(refresh "${tmp}/fresh.json" 2>"${tmp}/rerr.txt")"; rc=$?
 got="$(python3 -I -c '
 import json, sys
@@ -214,7 +214,7 @@ printf 'TestP\nTestQ\n' > "${tmp}/pq.txt"
 echo '{"TestP": 0, "TestQ": 0}' > "${tmp}/pq-committed.json"
 echo '{"TestP": 0, "TestQ": 30}' > "${tmp}/pq-fresh.json"
 pq="$(python3 "$S" refresh --tests "${tmp}/pq.txt" --durations "${tmp}/pq-committed.json" --fresh "${tmp}/pq-fresh.json" \
-  --shards 2 --out "${tmp}/pq.json" 2>/dev/null)"
+  --shards 2 --margin 0.2 --out "${tmp}/pq.json" 2>/dev/null)"
 got="$(python3 -I -c '
 import json, sys
 def strict(c): raise ValueError(c)
@@ -224,7 +224,7 @@ if [ "$got" = "False None" ]; then pass "refresh prints standard JSON when a sha
 
 # A file that does not exist is refused with a message, not a traceback.
 python3 "$S" refresh --tests "${tmp}/list.txt" --durations "${tmp}/committed.json" --fresh "${tmp}/absent.json" \
-  --shards 2 --out "${tmp}/x.json" >/dev/null 2>"${tmp}/absent.txt"; rc=$?
+  --shards 2 --margin 0.2 --out "${tmp}/x.json" >/dev/null 2>"${tmp}/absent.txt"; rc=$?
 if [ "$rc" -eq 2 ] && grep -q absent.json "${tmp}/absent.txt" && ! grep -q Traceback "${tmp}/absent.txt"; then pass "refresh refuses a missing file"; else miss "refresh refuses a missing file (exit $rc, $(cat "${tmp}/absent.txt"))"; fi
 python3 "$S" plan --tests "${tmp}/list.txt" --durations "${tmp}/list.json" --shards 2 >/dev/null 2>"${tmp}/planlist.txt"; rc=$?
 if [ "$rc" -eq 2 ] && grep -q "no JSON object" "${tmp}/planlist.txt"; then pass "plan refuses a durations file that is no JSON object"; else miss "plan refuses a durations file that is no JSON object (exit $rc, $(cat "${tmp}/planlist.txt"))"; fi
