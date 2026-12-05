@@ -2,7 +2,7 @@
 
 Its canonical JSON is pinned byte for byte to pkg/topologyartifact by
 fixtures/topology_v1.json, a copy of the fixture the Go package reads, so the
-two writers produce the same document. The candidate objects the builders write
+two writers produce the same document. The python specs the spec builder writes
 are pinned to the keys release-controller derives by
 fixtures/candidate_object_keys_v1.json.
 """
@@ -15,12 +15,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from adapters.candidate_spec_uploader import CandidateSpecUploader
-from adapters.candidate_sql_uploader import CandidateSqlUploader
 from adapters.topology_artifact_writer import TopologyArtifactWriter
-from config.config import _SYSTEM_RELATIONS
 from domain.contract_vocabulary import NODE_TYPE_RUNTIME
 from domain.model import ManifestNode, NodeType, Runtime, TopologyArtifactRef
-from service.candidate_artifacts import DbtSqlArtifactBuilder, PythonSpecArtifactBuilder, RewriteContext
+from service.python_spec import PythonSpecBuilder
 from service.release_timings import ReleaseTimings
 from service.topology_artifact import canonical_topology_json, topology_artifact_key
 from tests.fakes import FakeClock, ScriptedMemoryProbe
@@ -245,48 +243,36 @@ def test_a_put_failure_reaches_the_caller():
         TopologyArtifactWriter(s3, "continuo").write(tenant_id="default", release_id="rel-1", nodes=[])
 
 
-# --- candidate objects land where release-controller looks --------------------
+# --- python specs land where release-controller looks ------------------------
 
-def _builder_for(node_type: NodeType, s3) -> object:
-    if NODE_TYPE_RUNTIME[node_type] is Runtime.PYTHON:
-        return PythonSpecArtifactBuilder(CandidateSpecUploader(s3, "continuo"))
-    return DbtSqlArtifactBuilder(CandidateSqlUploader(s3, "continuo"))
-
-
-def test_every_candidate_object_lands_at_the_key_release_controller_derives():
-    """release-controller derives each node's candidate-object URI from the
+def test_every_python_spec_lands_at_the_key_release_controller_derives():
+    """release-controller derives a python node's candidate-object URI from the
     release id, unique_id and node_type (pkg/topologyartifact.CandidateObjectKey)
-    instead of reading it from the topology. This drives the production builders
-    and uploaders — a seed has no compiled SQL, as the dbt parser leaves it, and
-    an unknown-external table has no builder at all — and checks every object lands at
-    the fixture's key, or that none is written where the key is empty."""
+    instead of reading it from the topology. This drives the production spec
+    builder and uploader for every python node type and checks each spec lands
+    at the fixture's key. No other node type gets a candidate object from
+    topology-controller."""
     cases = json.loads((_FIXTURES / "candidate_object_keys_v1.json").read_text(encoding="utf-8"))
     known = {str(t) for t in NodeType}
     assert known <= {c["node_type"] for c in cases}, "the fixture must cover every node type"
 
-    for case in cases:
-        if case["node_type"] not in known:
-            continue  # a type topology-controller cannot parse has no builder; Go derives no key for it
+    python_cases = [
+        c for c in cases if c["node_type"] in known and NODE_TYPE_RUNTIME[NodeType(c["node_type"])] is Runtime.PYTHON
+    ]
+    assert {c["node_type"] for c in python_cases} == {"python-node", "python-csv", "python-api"}
+    for case in python_cases:
         node_type = NodeType(case["node_type"])
-        if NODE_TYPE_RUNTIME[node_type] is Runtime.EXTERNAL:
-            assert case["key"] == ""  # nothing builds an externally loaded table, so no object exists
-            continue
         s3 = MagicMock()
         node = ManifestNode(
             table_name="t", schema_name="s", project_name="svc", owner="team",
             schedule_name="daily", criticality="CORE",
-            candidate_sql="" if node_type is NodeType.DBT_SEED else "select 1",
             node_type=node_type, runtime=NODE_TYPE_RUNTIME[node_type],
             identity=case["unique_id"],
         )
-        ctx = RewriteContext(
-            release_id=case["release_id"], registry={},
-            candidate_schema="_candidate_x", dialect="postgres",
-            system_relations=_SYSTEM_RELATIONS["postgres"],
+
+        PythonSpecBuilder(CandidateSpecUploader(s3, "continuo")).build(
+            node, release_id=case["release_id"],
             timings=ReleaseTimings("rel-1", FakeClock(), ScriptedMemoryProbe(0)),
         )
 
-        _builder_for(node_type, s3).build(node, ctx)
-
-        written = s3.put_object.call_args.kwargs["Key"] if s3.put_object.called else ""
-        assert written == case["key"], case
+        assert s3.put_object.call_args.kwargs["Key"] == case["key"], case

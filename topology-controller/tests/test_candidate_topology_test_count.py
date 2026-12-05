@@ -2,14 +2,9 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, create_autospec
 
-from adapters.redis.error_class import is_infrastructure
-from config.config import _SYSTEM_RELATIONS
-from domain.model import ManifestFile, Runtime
-from service.candidate_artifacts import DbtSqlArtifactBuilder
-from service.candidate_manifest_handler import CandidateManifestHandler
-from service.contract_validation import ContractValidator
+from domain.model import ManifestFile
 from service.ports import ManifestSourcePort
-from tests.fakes import FakeClock, RecordingArtifactWriter, RecordingContractBundleWriter, ScriptedMemoryProbe
+from tests.fakes import RecordingArtifactWriter, build_handler
 
 
 def _write(tmp_path, manifest: dict) -> str:
@@ -67,24 +62,11 @@ def test_candidate_topology_carries_test_count(tmp_path):
         ManifestFile(path=_write(tmp_path, manifest), image_tag="")
     ]
     publisher = MagicMock()
-    uploader = MagicMock()
-    uploader.upload.return_value = ""
     bundle_uploader = MagicMock()
     bundle_uploader.upload.return_value = ""
     writer = RecordingArtifactWriter()
 
-    handler = CandidateManifestHandler(
-        source=source, publisher=publisher, bundle_uploader=bundle_uploader,
-        artifact_writer=writer, contract_bundle_writer=RecordingContractBundleWriter(),
-        is_infrastructure_error=is_infrastructure,
-        artifact_builders={Runtime.DBT: DbtSqlArtifactBuilder(uploader)},
-        dialect="postgres",
-        system_relations=_SYSTEM_RELATIONS["postgres"],
-        image_tags={}, image_digests={},
-        clock=FakeClock(), memory=ScriptedMemoryProbe(0), validator=ContractValidator(),
-        ontology_enabled=False,
-    )
-    handler.handle(release_id="rel-1")
+    build_handler(source, publisher, bundle_uploader=bundle_uploader, artifact_writer=writer).handle(release_id="rel-1")
 
     publisher.publish_ok.assert_called_once()
     topology = writer.nodes

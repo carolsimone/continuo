@@ -96,8 +96,12 @@ type ValidationJobSpec struct {
 	ImageDigest          string
 	CandidateSchema      string
 	CandidateArtifactURI string
-	ValidationOp         string
-	ProdSchema           string
+	// CandidateTables are the [schema, relation] pairs of the node's upstream
+	// tables the release check built in the candidate schema; the validation
+	// runtime points each of them at the candidate schema in the node's SQL.
+	CandidateTables [][2]string
+	ValidationOp    string
+	ProdSchema      string
 	// ManifestS3URI is the S3 destination where the compile Job uploads the
 	// compiled manifest.json. Populated only for mode=compile dispatches; empty
 	// for validation and seed-build dispatches.

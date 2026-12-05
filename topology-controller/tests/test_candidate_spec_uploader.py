@@ -5,7 +5,7 @@ from adapters.candidate_spec_uploader import CandidateSpecUploader
 
 
 def test_uploads_the_spec_under_the_shared_candidate_prefix():
-    """The .json spec lives beside the .sql objects on purpose: release-controller's
+    """The spec lives under the release's candidate prefix on purpose: release-controller's
     retention job and the bucket lifecycle rule both prune by that prefix."""
     s3 = MagicMock()
     uri = CandidateSpecUploader(s3, "continuo").upload(

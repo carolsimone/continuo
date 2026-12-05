@@ -302,8 +302,9 @@ func handleParseOK(ctx context.Context, d *Deps, u uow.UnitOfWork, r *releaseche
 	// schema before its dependents. Only scope seeds the downstream closure: a
 	// fix's context rebuilds are pulled in only where they land in this
 	// set as ancestors, never expanded to their own other descendants. The
-	// execution-controller builds each seed from compiled SQL whose schema-qualified refs are
-	// rewritten to the candidate schema, gated in dependency order.
+	// execution-controller builds each node in dependency order, and the
+	// validation pod reads each upstream table its candidate_tables lists from
+	// the candidate schema.
 	changedClosure := release.DescendantsClosure(topo, scope)
 	validationIDs := unionSorted(changedClosure, release.FullAncestorsClosure(topo, changedClosure))
 
@@ -669,14 +670,13 @@ func releaseNotices(d *Deps, r *releasecheck.Check, candidate, prod release.Topo
 // build a candidate dbt job. upstream_node_ids lists the in-set upstreams (intra-
 // AND cross-project) that must succeed before this node can run its candidate
 // schema build. candidate_artifact_uri is derived from the check and the node
-// (candidateArtifactURI). Dispatch ordering is deterministic but NOT
+// (candidateArtifactURI), and candidate_tables lists the upstream tables the
+// node's validation pod reads from the candidate schema
+// (release.NodesByID.CandidateTables). Dispatch ordering is deterministic but NOT
 // topological; per-node execution sequencing is enforced at runtime by the
 // execution-controller's gating on upstream_node_ids, not by position in this list.
 func validationNodesInOrder(bucket, releaseID string, topo release.Topology, validationIDs []string, inSet, rebuiltFromCandidate map[string]bool) []map[string]any {
-	byID := make(map[string]release.Node, len(topo))
-	for _, n := range topo {
-		byID[n.UniqueID] = n
-	}
+	byID := topo.ByID()
 	out := make([]map[string]any, 0, len(validationIDs))
 	for _, id := range validationIDs {
 		n, ok := byID[id]
@@ -693,6 +693,7 @@ func validationNodesInOrder(bucket, releaseID string, topo release.Topology, val
 			"image_tag":              n.ImageTag,
 			"upstream_node_ids":      release.InSetUpstreams(topo, id, inSet),
 			"candidate_artifact_uri": candidateArtifactURI(bucket, releaseID, n),
+			"candidate_tables":       byID.CandidateTables(id),
 			"validation_op":          string(op),
 			"prod_schema":            prodSchema,
 		}

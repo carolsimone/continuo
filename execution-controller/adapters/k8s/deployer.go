@@ -104,6 +104,7 @@ func (d *Deployer) DeployValidation(ctx context.Context, spec deploy.ValidationJ
 		ImageTag:              spec.ImageTag,
 		CandidateSchema:       spec.CandidateSchema,
 		CandidateArtifactURI:  spec.CandidateArtifactURI,
+		CandidateTables:       spec.CandidateTables,
 		ValidationOp:          spec.ValidationOp,
 		ProdSchema:            spec.ProdSchema,
 		ActiveDeadlineSeconds: d.deadline(d.legTimeout),

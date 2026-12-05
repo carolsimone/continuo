@@ -57,6 +57,7 @@ func (h *ValidationRequestedHandler) Handle(
 			CandidateSchema:      evt.CandidateSchema,
 			UpstreamNodeIDs:      n.UpstreamNodeIDs,
 			CandidateArtifactURI: n.CandidateArtifactURI,
+			CandidateTables:      n.CandidateTables,
 			ValidationOp:         n.ValidationOp,
 			ProdSchema:           n.ProdSchema,
 		}

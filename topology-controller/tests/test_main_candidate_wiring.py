@@ -2,6 +2,7 @@ import logging
 import json
 import sys
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -14,15 +15,17 @@ from adapters.redis.fence import PermissionFenceError
 from adapters.topology_artifact_writer import TopologyArtifactWriter
 from config.config import _SYSTEM_RELATIONS, COMPONENT_NAME
 from config.secrets import EnvOrFileCredentialProvider
-from domain.model import ManifestRequest
+from domain.model import ManifestNode, ManifestRequest, NodeType, Runtime
 from service.contract_validation import ContractValidator
 from service.contracts_library import LIBRARY_VERSION
 from service.errors import PermanentMessageError
+from service.release_timings import ReleaseTimings
 from streams_contract import (
     RELEASE_REQUESTED_V1,
     RELEASE_PARSED_V1,
     TOPOLOGY_CONTROLLER_RELEASE_REQUESTED,
 )
+from tests.fakes import FakeClock, ScriptedMemoryProbe
 
 
 class _RecordingConsumer:
@@ -66,7 +69,7 @@ def _common_monkeypatches(monkeypatch):
     monkeypatch.setattr(main, "RELEASE_REQUESTED_GROUP", TOPOLOGY_CONTROLLER_RELEASE_REQUESTED)
     monkeypatch.setattr(main, "RELEASE_PARSED_STREAM", RELEASE_PARSED_V1)
     monkeypatch.setattr(main, "CandidateManifestPublisher", lambda *a, **kw: object())
-    monkeypatch.setattr(main, "CandidateSqlUploader", lambda *a, **kw: object())
+    monkeypatch.setattr(main, "CandidateSpecUploader", lambda *a, **kw: object())
     monkeypatch.setattr(main, "CodeBundleUploader", lambda *a, **kw: object())
     monkeypatch.setattr(main.redis, "from_url", lambda *a, **kw: object())
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "key")
@@ -307,20 +310,17 @@ def test_main_passes_the_configured_engines_dialect_to_the_handler(monkeypatch):
     assert captured["system_relations"] is _SYSTEM_RELATIONS["trino"]
 
 
-def test_both_runtimes_have_an_artifact_builder(monkeypatch):
-    """A runtime with no builder fails the release at parse time; the
-    composition root is the only place that can prevent it."""
+def test_the_handler_gets_a_spec_builder_over_the_spec_uploader(monkeypatch):
+    """The composition root gives every handler the python spec builder, over
+    the spec uploader of the install's bucket."""
     _common_monkeypatches(monkeypatch)
-    monkeypatch.setattr(main, "CandidateSpecUploader", lambda *a, **kw: object())
+    spec_uploader = MagicMock()
+    monkeypatch.setattr(main, "CandidateSpecUploader", lambda *a, **kw: spec_uploader)
     captured = {}
     monkeypatch.setattr(main, "S3Source", lambda **kw: object())
 
     def _fake_handler(**kw):
-        # `dict.setdefault(...) or SimpleNamespace(...)` would return the
-        # (truthy, non-empty) builders dict itself rather than the namespace,
-        # since a non-empty dict is truthy; capture explicitly instead so the
-        # fake still returns something with a .handle() to call below.
-        captured["builders"] = kw["artifact_builders"]
+        captured["spec_builder"] = kw["spec_builder"]
         return SimpleNamespace(handle=lambda release_id: None)
 
     monkeypatch.setattr(main, "CandidateManifestHandler", _fake_handler)
@@ -337,7 +337,13 @@ def test_both_runtimes_have_an_artifact_builder(monkeypatch):
         ],
     }).encode()})
 
-    assert set(captured["builders"]) == {"dbt", "python"}
+    node = ManifestNode(
+        table_name="py", schema_name="s", project_name="p", owner="o", schedule_name="daily",
+        criticality="CORE", node_type=NodeType.PYTHON_NODE, runtime=Runtime.PYTHON,
+    )
+    timings = ReleaseTimings("rel-1", FakeClock(), ScriptedMemoryProbe(0))
+    captured["spec_builder"].build(node, release_id="rel-1", timings=timings)
+    assert spec_uploader.upload.call_args.kwargs["unique_id"] == "s.py"
 
 
 def test_main_names_the_component_on_the_consumer(monkeypatch):

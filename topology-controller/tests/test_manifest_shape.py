@@ -9,7 +9,7 @@ import pytest
 from domain.contract_vocabulary import ParseFailureKind
 from domain.model import ManifestFile
 from service import manifest_shape
-from tests.fakes import build_handler, dbt_node, make_uploader, source_of
+from tests.fakes import build_handler, dbt_node, source_of
 
 _HOOK = {
     "unique_id": "operation.service-1.service-1-on-run-start-0", "resource_type": "operation",
@@ -148,7 +148,7 @@ def _released(tmp_path, document):
     path.write_text(json.dumps(document))
     publisher = MagicMock()
     source = source_of(ManifestFile(path=str(path), image_tag="", declared_project="service-1"))
-    timings = build_handler(source, publisher, make_uploader()).handle(release_id="rel-1")
+    timings = build_handler(source, publisher).handle(release_id="rel-1")
     return publisher, timings
 
 

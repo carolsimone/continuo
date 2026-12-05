@@ -422,6 +422,7 @@ def parse_manifest(
     *,
     excluded: list[ExcludedModel] | None = None,
     declared_project: str = "",
+    manifest_release_id: str = "",
     validator: ContractValidator,
     progress: Callable[[], None] = _no_progress,
     timings: ReleaseTimings,
@@ -562,7 +563,7 @@ def parse_manifest(
             schedule_name=facts.schedule,
             criticality=facts.criticality,
             dependency_sqls=[node["compiled_code"]] if node.get("compiled_code") else [],
-            candidate_sql=node.get("compiled_code", ""),
+            compiled_code=node.get("compiled_code", ""),
             node_type=node_type,
             content_hash=parts.content_hash,
             image_tag=image_tag,
@@ -583,6 +584,8 @@ def parse_manifest(
                 path=facts.file_path,
                 source_sha256=generated.source_sha256,
             ),
+            manifest_unique_id=node_id,
+            manifest_release_id=manifest_release_id,
         )
         if resource_type == "model":
             manifest_node.test_count += len(ctx.unit_tests_by_node.get(node_id, ()))
@@ -601,8 +604,8 @@ def parse_manifest(
 
     # Second pass: tests. Each attaches its count to the tracked node(s) it
     # tests, and — when it tests at least one tracked node — becomes a
-    # validation-only node of its own: its compiled SQL is bind-checked in
-    # the candidate schema like a model is built there, so a test that names
+    # validation-only node of its own: the release check bind-checks its
+    # compiled SQL as it builds a model, so a test that names
     # a column the release dropped rejects the release at its source. A test
     # carries no owner or schedule of its own and is never scheduled, so
     # neither is required of it.
@@ -635,7 +638,7 @@ def parse_manifest(
             schedule_name="",
             criticality="SECONDARY",
             dependency_sqls=[compiled] if compiled else [],
-            candidate_sql=compiled,
+            compiled_code=compiled,
             node_type=NodeType.DBT_TEST,
             content_hash=parts.content_hash,
             image_tag=image_tag,
@@ -648,6 +651,8 @@ def parse_manifest(
             compiled_hash=parts.compiled_hash,
             hashed_config=parts.hashed_config,
             code_unit_ids=sorted(parts.units),
+            manifest_unique_id=node_id,
+            manifest_release_id=manifest_release_id,
             identity=node_id,
         ))
     nodes.extend(test_nodes)

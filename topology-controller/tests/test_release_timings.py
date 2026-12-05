@@ -35,9 +35,9 @@ def test_a_stage_that_runs_twice_adds_up():
     clock = FakeClock()
     timings = _timings(clock)
     for seconds in (0.5, 0.25):
-        with timings.stage(Stage.REWRITE, sample_memory=False, nodes=1):
+        with timings.stage(Stage.CANDIDATE_UPLOAD, sample_memory=False, nodes=1):
             clock.t += seconds
-    assert timings.stages[Stage.REWRITE] == StageRecord(seconds=0.75, runs=2, counts={"nodes": 2})
+    assert timings.stages[Stage.CANDIDATE_UPLOAD] == StageRecord(seconds=0.75, runs=2, counts={"nodes": 2})
 
 
 def test_counts_known_only_inside_a_stage_are_added_to_it():
@@ -80,7 +80,7 @@ def test_stages_ms_names_every_stage_in_pipeline_order_and_zero_for_one_that_did
     with timings.stage(Stage.RESOLVE):
         clock.t += 0.6604
     ms = timings.stages_ms()
-    assert list(ms) == ["download", "dbt_parse", "python_parse", "registry", "resolve", "rewrite",
+    assert list(ms) == ["download", "dbt_parse", "python_parse", "registry", "resolve",
                         "candidate_upload", "code_bundle", "contract_generation", "contract_validation",
                         "canonical_hashing", "ontology", "contract_bundle", "topology_artifact", "publish"]
     assert (ms["resolve"], ms["python_parse"]) == (660, 0)

@@ -193,6 +193,7 @@ def test_upload_projects_fails_a_project_whose_compile_extras_time_out(tmp_path,
         raise subprocess.TimeoutExpired(["compile_extras.py"], upload.COMPILE_EXTRAS_TIMEOUT_SECONDS)
 
     monkeypatch.setattr(upload, "write_compile_extras", time_out)
+    monkeypatch.setattr(upload, "upload_compiled_code", lambda *a, **k: True)
     target_config = {
         "endpoint_url": "http://minio:9000", "access_key_id": "test",
         "secret_access_key": "test", "region": "us-east-1", "bucket": "continuo",
@@ -264,6 +265,7 @@ def test_upload_projects_fails_a_project_whose_compile_extras_cannot_be_written(
         raise subprocess.CalledProcessError(1, ["compile_extras.py"])
 
     monkeypatch.setattr(upload, "write_compile_extras", fail)
+    monkeypatch.setattr(upload, "upload_compiled_code", lambda *a, **k: True)
     target_config = {
         "endpoint_url": "http://minio:9000", "access_key_id": "test",
         "secret_access_key": "test", "region": "us-east-1", "bucket": "continuo",
@@ -384,6 +386,7 @@ def test_upload_projects_release_mode_no_image_tag_required(tmp_path, monkeypatc
         return path
 
     monkeypatch.setattr(upload, "write_compile_extras", write_extras)
+    monkeypatch.setattr(upload, "upload_compiled_code", lambda *a, **k: True)
 
     projects = ["service-1", "service-2"]
     project_dirs = []
@@ -609,3 +612,48 @@ def test_load_uploads_compile_extras_beside_the_manifest(s3, request):
     assert "dbt-core" in extras["packages"]
     assert any(seed_id.startswith("seed.") for seed_id in extras["seeds"]), extras["seeds"]
     s3.head_object(Bucket=S3_BUCKET, Key=f"service-1/{release_id}/manifest.json")
+
+
+def test_upload_compiled_code_runs_the_compile_jobs_uploader_beside_the_manifest(tmp_path, monkeypatch, build_root):
+    """A baseline release stores each node's compiled code where a compile Job
+    stores it, <project>/<release>/compiled/, by running the compile Job's own
+    uploader on the filtered manifest, so a validation Job of a later release can
+    read a production node's compiled SQL."""
+    from dbt_upload import upload
+
+    project_dir = str(tmp_path / "service-1")
+    (build_root / "service-1").mkdir(parents=True)
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(upload.subprocess, "run", run)
+    target_config = {
+        "endpoint_url": "http://minio:9000", "access_key_id": "ak", "secret_access_key": "sk",
+        "region": "us-east-1", "env": "local", "bucket": "continuo",
+    }
+
+    assert upload.upload_compiled_code(project_dir, target_config, "rel-xyz") is True
+
+    ((argv, kwargs),) = calls
+    assert argv == [sys.executable, "/compile_uploader.py"]
+    env = kwargs["env"]
+    assert env["COMPILE_MANIFEST_PATH"] == os.path.join(build_dir(project_dir), "manifest.json")
+    assert env["MANIFEST_S3_URI"] == "s3://continuo/service-1/rel-xyz/manifest.json"
+    assert env["COMPILED_CODE_S3_PREFIX"] == "s3://continuo/service-1/rel-xyz/compiled/"
+    assert (env["S3_ENDPOINT_URL"], env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env["AWS_DEFAULT_REGION"]) == (
+        "http://minio:9000", "ak", "sk", "us-east-1")
+
+
+def test_upload_compiled_code_fails_when_the_uploader_fails(tmp_path, monkeypatch, caplog, build_root):
+    from dbt_upload import upload
+
+    (build_root / "service-1").mkdir(parents=True)
+    monkeypatch.setattr(upload.subprocess, "run",
+                        lambda argv, **kw: subprocess.CompletedProcess(argv, 4, "", "upload failed"))
+    target_config = {"endpoint_url": "", "access_key_id": "", "secret_access_key": "", "region": "", "bucket": "b"}
+
+    assert upload.upload_compiled_code(str(tmp_path / "service-1"), target_config, "rel-xyz") is False
+    assert "upload failed" in caplog.text

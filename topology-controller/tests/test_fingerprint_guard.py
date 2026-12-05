@@ -34,7 +34,6 @@ from tests.fakes import (
     RecordingArtifactWriter,
     RecordingContractBundleWriter,
     build_handler,
-    make_uploader,
     source_of,
 )
 from tests.fingerprint_fixtures import (
@@ -139,7 +138,7 @@ def _stored_dbt_contracts(variant: str) -> tuple[tuple[str, str, dict], ...]:
         )
         publisher, bundle_writer = MagicMock(), RecordingContractBundleWriter()
         build_handler(
-            source_of(manifest), publisher, make_uploader(), bundle_uploader=FakeBundleUploader(),
+            source_of(manifest), publisher, bundle_uploader=FakeBundleUploader(),
             artifact_writer=RecordingArtifactWriter(), contract_bundle_writer=bundle_writer,
         ).handle(release_id="rel-1")
     assert publisher.publish_ok.call_count == 1, (variant, publisher.publish_failed.call_args_list)

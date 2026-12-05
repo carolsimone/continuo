@@ -35,8 +35,11 @@ type validationRequestedNode struct {
 	ImageTag             string   `json:"image_tag"`
 	UpstreamNodeIDs      []string `json:"upstream_node_ids"`
 	CandidateArtifactURI string   `json:"candidate_artifact_uri"`
-	ValidationOp         string   `json:"validation_op"`
-	ProdSchema           string   `json:"prod_schema"`
+	// CandidateTables is each [schema, relation] pair of the node's upstream
+	// tables the release check built in the candidate schema.
+	CandidateTables [][2]string `json:"candidate_tables"`
+	ValidationOp    string      `json:"validation_op"`
+	ProdSchema      string      `json:"prod_schema"`
 }
 
 // ParseValidationRequested translates a validation.requested:v1 XMessage into
@@ -105,6 +108,7 @@ func ParseValidationRequested(msg goredis.XMessage) (events.ValidationRequested,
 			ImageTag:             n.ImageTag,
 			UpstreamNodeIDs:      n.UpstreamNodeIDs,
 			CandidateArtifactURI: n.CandidateArtifactURI,
+			CandidateTables:      n.CandidateTables,
 			ValidationOp:         n.ValidationOp,
 			ProdSchema:           n.ProdSchema,
 		})

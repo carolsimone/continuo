@@ -29,7 +29,7 @@ UPGRADE NOTES
   reloaded; a Python project is released as "python", built on
   continuo-python-runtime 0.13.0 or later. The steps are in deploy/README.md,
   "Re-baseline after a fingerprint change".
-  The default validation image is now v0.17.0.
+  The default validation image is now v0.18.0.
   An overridden dbt-commands file whose run commands parse with other --vars,
   --target, --profile, --profiles-dir or --project-dir values than its compile
   command stops execution-controller from starting, and so does one whose
@@ -54,15 +54,23 @@ UPGRADE NOTES
   secrets or annotations your Job pods took from the default ServiceAccount
   go in execution.jobServiceAccount.
 
-  A validation.imageTag below v0.17.0 fails the render: a runner below v0.15.0
+  A validation.imageTag below v0.18.0 fails the render: a runner below v0.15.0
   knows neither the dependents check's op dependents_check nor build_from_prod,
-  and one below v0.17.0 exits 2 in a report-mode dependents check it cannot
-  run, which fails the seed's load. Re-pin it to v0.17.0 or later, or drop the
+  one below v0.17.0 exits 2 in a report-mode dependents check it cannot run,
+  which fails the seed's load, and one below v0.18.0 cannot read the compiled
+  SQL or spec a validation Job stages for it, so every release check of a
+  changed node fails. Re-pin it to v0.18.0 or later, or drop the
   override to track the chart's default (an upgrade with --reuse-values keeps
   the earlier chart's default: use --reset-then-reuse-values). A components
   entry that sets VALIDATION_IMAGE to anything but __VALIDATION_IMAGE__ fails
   the render too: set it back to __VALIDATION_IMAGE__ and pin the image with
   validation.engine and validation.imageTag.
+
+  A validation Job runs the compiled SQL a project's compile Job stored. A
+  release check that builds a node of another project from that project's
+  production release fails the node as candidate_object_missing when that
+  release was made before this version: release each dbt project once after
+  the upgrade.
 
   A values file that overrides the whole components list gets neither
   release-controller's grpcPort and RELEASE_CONTROLLER_GRPC_PORT nor

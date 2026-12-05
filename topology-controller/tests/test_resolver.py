@@ -30,7 +30,7 @@ def _make_node(table_name: str, sql: str = "", *, dependency_sqls: list[str] | N
         schedule_name="daily",
         criticality="SECONDARY",
         dependency_sqls=dependency_sqls,
-        candidate_sql=sql,
+        compiled_code=sql,
     )
 
 

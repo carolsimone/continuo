@@ -1,7 +1,4 @@
 {
-  "candidate_sql": {
-    "test_schema.orders": "SELECT * FROM test_schema.users"
-  },
   "code_bundle": {
     "contract_version": 1,
     "nodes": {
@@ -47,6 +44,7 @@
     {
       "content_hash": "sha256:55ceac9b4f7f8902cc27398292e20b85400e66aba6545038bad673a208661cd0",
       "image_tag": "registry.example/service-2:1",
+      "manifest_unique_id": "model.service-2.orders",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/orders.sql",

@@ -1,8 +1,8 @@
 """Uploads a python node's validation spec to S3 and returns its s3:// URI.
 
-The spec is what the validation Job fetches in place of compiled SQL: the
-node's declared reads (rewritten to the candidate schema) to bind-check, plus
-the output columns and physical-layout config to create the empty table from.
+The spec is what a python node's validation Job fetches: the node's declared
+read queries, exactly as written, to bind-check, plus the output columns and
+physical-layout config to create the empty table from.
 Its shape is the published continuo-python-runtime image's validation contract.
 
 Serialized with sorted keys so equal content always produces identical bytes.

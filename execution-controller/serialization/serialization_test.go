@@ -59,7 +59,7 @@ func TestDeployTaskDTO_StoredModeIsIgnored(t *testing.T) {
 
 // goldenValidationDeployTask is the exact JSON a fully-populated
 // command.ValidationDeployTask is stored as.
-const goldenValidationDeployTask = `{"release_id":"r","node_id":"n","project_name":"svc","schema_name":"sch","table_name":"tbl","node_type":"dbt-model","image_tag":"v1","job_name":"j","candidate_schema":"cand","candidate_artifact_uri":"s3://c","validation_op":"build_from_sql","prod_schema":"prod","upstream_node_ids":["u1"],"manifest_s3_uri":"s3://m","parse_prod_s3_uri":"s3://pp","parse_candidate_s3_uri":"s3://pc","source_overlay_uri":"s3://so"}`
+const goldenValidationDeployTask = `{"release_id":"r","node_id":"n","project_name":"svc","schema_name":"sch","table_name":"tbl","node_type":"dbt-model","image_tag":"v1","job_name":"j","candidate_schema":"cand","candidate_artifact_uri":"s3://c","candidate_tables":[["sch","up"]],"validation_op":"build_from_sql","prod_schema":"prod","upstream_node_ids":["u1"],"manifest_s3_uri":"s3://m","parse_prod_s3_uri":"s3://pp","parse_candidate_s3_uri":"s3://pc","source_overlay_uri":"s3://so"}`
 
 func TestValidationDeployTaskDTORoundTrip(t *testing.T) {
 	var dto ValidationDeployTaskDTO
@@ -70,7 +70,8 @@ func TestValidationDeployTaskDTORoundTrip(t *testing.T) {
 	want := command.ValidationDeployTask{
 		ReleaseID: "r", NodeID: "n", ProjectName: "svc", SchemaName: "sch", TableName: "tbl",
 		NodeType: "dbt-model", ImageTag: "v1", JobName: "j", CandidateSchema: "cand",
-		CandidateArtifactURI: "s3://c", ValidationOp: string(pkg_model.ValidationOpBuildFromSQL), ProdSchema: "prod",
+		CandidateArtifactURI: "s3://c", CandidateTables: [][2]string{{"sch", "up"}},
+		ValidationOp: string(pkg_model.ValidationOpBuildFromSQL), ProdSchema: "prod",
 		UpstreamNodeIDs: []string{"u1"}, ManifestS3URI: "s3://m",
 		ParseProdS3URI: "s3://pp", ParseCandidateS3URI: "s3://pc", SourceOverlayURI: "s3://so",
 	}

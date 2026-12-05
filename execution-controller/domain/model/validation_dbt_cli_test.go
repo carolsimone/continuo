@@ -10,8 +10,8 @@ import (
 )
 
 // TestValidationCommand_Model verifies that model nodes run the runtime image's
-// validation entrypoint instead of a dbt command — the runner fetches SQL from S3
-// via CANDIDATE_SQL_URI and executes a CTAS from it.
+// validation entrypoint instead of a dbt command — the runner reads the staged
+// compiled SQL (CANDIDATE_SQL_PATH) and executes a CTAS from it.
 func TestValidationCommand_Model(t *testing.T) {
 	got := model.ValidationCommand(pkg_model.NodeTypeDbtModel, "orders")
 	want := []string{"continuo-runtime", "validation-op"}

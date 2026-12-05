@@ -1,9 +1,4 @@
 {
-  "candidate_sql": {
-    "analytics.countries": "",
-    "analytics.monthly_report": "SELECT id FROM \"_candidate_rel_1\".orders",
-    "analytics.orders": "SELECT id FROM analytics.pkg_model"
-  },
   "code_bundle": {
     "contract_version": 1,
     "nodes": {
@@ -96,6 +91,7 @@
     {
       "content_hash": "sha256:7b11d810831d0f20c89ec9422b66127c392b8f3699e7b5cdd0f2685503396f78",
       "image_tag": "registry.example/shop-core:1",
+      "manifest_unique_id": "seed.shop_core.countries",
       "materialized": "seed",
       "node_type": "dbt-seed",
       "original_file_path": "seeds/countries.csv",
@@ -111,6 +107,7 @@
     {
       "content_hash": "sha256:fcc83bcfb310f24517b05f44c9a20c07feb5844437644e997a564e76c14bd6c6",
       "image_tag": "registry.example/shop-core:1",
+      "manifest_unique_id": "model.shop_core.monthly_report",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/monthly_report.sql",
@@ -128,6 +125,7 @@
     {
       "content_hash": "sha256:397851ba66c477b5cec45512180799542697e8560a7595da8a8d5442e7ba860c",
       "image_tag": "registry.example/shop-core:1",
+      "manifest_unique_id": "model.shop_core.orders",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/orders.sql",

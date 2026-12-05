@@ -1,7 +1,4 @@
 {
-  "candidate_sql": {
-    "public.orders": "SELECT 1"
-  },
   "code_bundle": {
     "contract_version": 1,
     "nodes": {
@@ -46,6 +43,7 @@
     {
       "content_hash": "sha256:eba96fa4559da627fac1a6a4687f438376878918a96b8e55a7ca823fa3c7aad4",
       "image_tag": "registry.example/service-1:1",
+      "manifest_unique_id": "model.service_1.orders",
       "materialized": "table",
       "node_type": "dbt-model",
       "original_file_path": "models/orders.sql",

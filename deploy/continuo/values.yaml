@@ -452,15 +452,16 @@ validation:
   #
   # `engine` also reaches the control plane: it is published to every component as
   # WAREHOUSE_ENGINE on the shared ConfigMap. topology-controller uses it for
-  # two things. It picks the SQL dialect it parses dbt's compiled SQL with
-  # and re-renders the candidate SQL in. It also picks which relations are the
+  # two things. It picks the SQL dialect it parses dbt's compiled SQL with to
+  # find each node's upstream tables. It also picks which relations are the
   # warehouse's own system relations: `information_schema` and the `pg_*`
   # schemas on postgres, `information_schema` and the `system` catalog on trino.
-  # A system relation never becomes an unknown-external node, never resolves to
-  # a node and is never redirected to the candidate schema. The rewritten SQL
-  # is what the validation runner executes, so the engine here must be the
-  # engine your warehouse actually is — topology-controller refuses to start on
-  # an engine it has no dialect or system relations for.
+  # A system relation never becomes an unknown-external node and never resolves
+  # to a node, so it is never on the table list a validation pod points at the
+  # candidate schema. The engine here must be the engine your warehouse
+  # actually is: topology-controller refuses to start on an engine it has no
+  # dialect or system relations for, and the validation image is the one
+  # built for this engine.
   #
   # Four more components read it. agent-remediation picks the SQL dialect it
   # packages a proposed python-node fix under. run-controller and
@@ -487,7 +488,7 @@ validation:
   # merging new chart defaults) falls back to a literal in _helpers.tpl's
   # `continuo.validation.image` that must be kept equal to the default below —
   # scripts/check-validation-image-pin.sh guards the two staying in sync.
-  imageTag: "v0.17.0"
+  imageTag: "v0.18.0"
   # POSTGRES-ONLY. When true (default) the chart builds the warehouse Secret from the
   # Postgres it configures (bundled or externalDatabase), emitting the keys the POSTGRES
   # runner reads: POSTGRES_HOST/PORT/DB/USER/PASSWORD. This is postgres-shaped and cannot
@@ -1102,7 +1103,7 @@ components:
       ERROR_MESSAGE_MAX_LENGTH: "4096"
       VALIDATION_IMAGE_PULL_POLICY: Always
       # The chart fills it from validation.engine and validation.imageTag, whose
-      # gate refuses a runner older than v0.17.0; any other value fails the render.
+      # gate refuses a runner older than v0.18.0; any other value fails the render.
       VALIDATION_IMAGE: __VALIDATION_IMAGE__
       VALIDATION_WAREHOUSE_SECRET: __VALIDATION_WAREHOUSE_SECRET__
       S3_SIDECAR_IMAGE: __S3_SIDECAR_IMAGE__

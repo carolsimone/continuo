@@ -21,9 +21,9 @@ from domain.model import (
     NodeRegistry,
     NodeType,
     ProjectProvenance,
+    Runtime,
     TableRef,
 )
-from service.candidate_artifacts import CandidateArtifactBuilder, RewriteContext
 from service.code_bundle import build_code_bundle
 from service.contract_bundle import (
     StoredContract,
@@ -37,6 +37,7 @@ from service.contracts_library import LIBRARY_VERSION
 from service.errors import ContractGenerationError
 from service.manifest_parsers import parser_for
 from service.ontology_binding import ReleaseOntology, bind_contract, load_release_ontology, ontology_envelope
+from service.python_spec import PythonSpecBuilder
 from service.ports import (
     CandidatePublisherPort,
     ClockPort,
@@ -50,7 +51,6 @@ from service.ports import (
 )
 from service.release_timings import FailureStage, ReleaseOutcome, ReleaseTimings, Stage
 from service.resolver import resolve_upstream_deps
-from service.rewriter import candidate_schema_name
 from service.table_refs import referenced_tables
 from domain.contract_vocabulary import ParseFailureKind
 
@@ -123,8 +123,11 @@ def _artifact_entry(node: ManifestNode) -> dict:
     unique_ids it reads. An optional key is present only when the node sets
     it: `image_digest` (a node whose project's image has a digest),
     `materialized` (every dbt node but a test), `full_refresh` (a seed that
-    configures one) and `seed_columns` (a seed whose compile extras list its
-    header)."""
+    configures one), `seed_columns` (a seed whose compile extras list its
+    header), `manifest_unique_id` (every dbt node: its id in its manifest) and
+    `manifest_release_id` (every dbt node whose source names the release whose
+    compile Job wrote that manifest); the two name the node's compiled code
+    object."""
     entry = {
         "unique_id":           node.unique_id,
         "schema_name":         node.schema_name,
@@ -145,6 +148,10 @@ def _artifact_entry(node: ManifestNode) -> dict:
         entry["secret_ref"] = node.secret_ref
     if node.image_digest:
         entry["image_digest"] = node.image_digest
+    if node.manifest_unique_id:
+        entry["manifest_unique_id"] = node.manifest_unique_id
+    if node.manifest_release_id:
+        entry["manifest_release_id"] = node.manifest_release_id
     if node.timeout_seconds:
         entry["timeout_seconds"] = node.timeout_seconds
     if node.relation_name:
@@ -176,11 +183,12 @@ class CandidateManifestHandler:
     registry is built in-memory solely for dependency resolution and is not
     persisted anywhere.
 
-    Each node's candidate artifact — the object its validation Job fetches to
-    build it as an empty table — is built and uploaded by the artifact_builders
-    entry selected by the node's runtime, at the key release-controller derives
-    from the release id, the node's unique_id and its node_type; the topology
-    artifact carries no reference to it.
+    Each python node's validation spec — the object its validation Job fetches
+    to build it as an empty table — is built and uploaded by spec_builder, at
+    the key release-controller derives from the release id, the node's unique_id
+    and its node_type; the topology artifact carries no reference to it. A dbt
+    node gets no candidate object: its validation Job reads dbt's own compiled
+    SQL.
 
     A single code-bundle document (one per release, covering every published
     node plus the shared-code units they depend on, the tracked dbt tests, and
@@ -219,8 +227,8 @@ class CandidateManifestHandler:
     (failure_kind by contract precedence) so the operator sees every broken
     node at once, in node id order whatever the order of the manifests. An
     unreadable, empty, or wrong-project artifact (and a manifest of an
-    unknown kind) is invalid_artifact; a missing builder, missing image tags,
-    a refused S3 write or a defect of the contracts library is internal.
+    unknown kind) is invalid_artifact; missing image tags, a refused S3 write
+    or a defect of the contracts library is internal.
     Neither carries failed nodes. Such an artifact-level error fails the
     release at once, so its publish carries no failed nodes even when earlier
     manifests reported invalid contracts.
@@ -261,8 +269,7 @@ class CandidateManifestHandler:
 
     dialect is the sqlglot dialect of the warehouse the install targets,
     supplied by the composition root from the configured engine. It governs
-    both dependency resolution and the candidate-schema rewrite, so the
-    uploaded SQL is in the dialect the validation runner will execute.
+    how each node's SQL is read to resolve its upstream tables.
 
     system_relations names the relations the warehouse engine keeps for itself
     (its information schema and catalog tables), supplied by the composition
@@ -271,8 +278,8 @@ class CandidateManifestHandler:
     Once every node has resolved, each table some node reads and no node builds
     becomes an unknown-external node (unknown_external_nodes), and each node that reads it gains
     an edge to it; the resolve stage times that step too. An unknown-external node
-    exists only in the topology artifact: it is in no registry or rewrite
-    lookup, has no candidate artifact, no code-bundle entry and no image tag,
+    exists only in the topology artifact: it is in no registry lookup, has no
+    candidate object, no code-bundle entry and no image tag,
     because nothing in the release produces it.
 
     An excluded model, a dbt node a parse leaves out (no owner, a local stub, an
@@ -280,8 +287,8 @@ class CandidateManifestHandler:
     at INFO as it is excluded and counted on the release's line, and release-controller is told
     nothing of it. A model or snapshot of the manifest's own project with an
     owner and no schedule tag is not left out: it is a dormant node with an
-    empty schedule, in the topology, the code bundle and the candidate schema
-    like any node, and the release's line counts the dormant nodes per project.
+    empty schedule, in the topology and the code bundle like any node, and the
+    release's line counts the dormant nodes per project.
     An untagged seed of the project with an owner is not left out either: it
     takes the schedule `seed`, so it is not dormant.
 
@@ -335,8 +342,8 @@ class CandidateManifestHandler:
       that contract;
     - from the last manifest's parse through the first node's resolve: that
       manifest's own bookkeeping (exclusion logging, shared-code namespacing,
-      project checks), the node registry and its lookup and the rewrite context
-      (in-memory work linear in the number of nodes), then that resolve;
+      project checks), the node registry and its lookup (in-memory work linear
+      in the number of nodes), then that resolve;
     - from the last node's resolve through the first node's build: the
       unknown-external step (in-memory work linear in the number of table references),
       then the stored form of the first contract (progress is called after each
@@ -356,7 +363,7 @@ class CandidateManifestHandler:
         bundle_uploader: CodeBundleUploaderPort,
         artifact_writer: TopologyArtifactWriterPort,
         contract_bundle_writer: ContractBundleWriterPort,
-        artifact_builders: dict[str, CandidateArtifactBuilder],
+        spec_builder: PythonSpecBuilder,
         dialect: str,
         system_relations: SystemRelations,
         image_tags: Mapping[str, str] | None,
@@ -374,7 +381,7 @@ class CandidateManifestHandler:
         self._bundle_uploader = bundle_uploader
         self._artifact_writer = artifact_writer
         self._contract_bundle_writer = contract_bundle_writer
-        self._artifact_builders = artifact_builders
+        self._spec_builder = spec_builder
         self._dialect = dialect
         self._system_relations = system_relations
         self._image_tags = image_tags
@@ -585,15 +592,6 @@ class CandidateManifestHandler:
             lookup = registry.to_lookup()
             ephemeral_ctes = registry.ephemeral_ctes()
             record.add(entries=len(registry.entries))
-        candidate_schema = candidate_schema_name(release_id)
-        ctx = RewriteContext(
-            release_id=release_id,
-            registry=lookup,
-            candidate_schema=candidate_schema,
-            dialect=self._dialect,
-            system_relations=self._system_relations,
-            timings=self._timings,
-        )
 
         # Resolve every node before building anything: a release with one broken
         # node is rejected whole, and reporting every broken node at once spares
@@ -684,21 +682,11 @@ class CandidateManifestHandler:
 
         topology: list[dict] = []
         for node in all_nodes:
-            builder = self._artifact_builders.get(node.runtime)
-            if builder is None:
-                # Unreachable with a correctly wired composition root; failing
-                # closed here beats publishing a node with no validation input.
-                self._fail(
-                    release_id,
-                    ParseFailureKind.INTERNAL,
-                    f"{node.unique_id}: no candidate-artifact builder for runtime {node.runtime!r}",
-                )
-                return
-
-            # A node whose validation input never landed must not be published:
+            # A python node whose spec never landed must not be published:
             # release-controller would derive a key to an object that is not there.
             try:
-                builder.build(node, ctx)
+                if node.runtime == Runtime.PYTHON:
+                    self._spec_builder.build(node, release_id=release_id, timings=self._timings)
             except Exception as exc:
                 self._reject_internal_unless_infra(release_id, exc)
                 return

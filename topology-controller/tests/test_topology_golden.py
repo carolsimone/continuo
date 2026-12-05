@@ -28,7 +28,7 @@ def _first_difference(actual: str, committed: str) -> str:
 
 
 @pytest.mark.parametrize("name", GOLDEN)
-def test_the_topology_code_bundle_and_candidate_sql_are_unchanged(name):
+def test_the_topology_and_code_bundle_are_unchanged(name):
     """The text is compared, not the parsed JSON, which would call True and 1, or 1 and 1.0, equal."""
     actual = golden_text(release_outputs(name))
     committed = golden_path(name).read_text(encoding="utf-8")
@@ -81,21 +81,10 @@ def test_a_trino_read_of_the_engines_own_catalogs_is_neither_an_edge_nor_a_node(
     ]
 
 
-def test_a_trino_read_that_writes_the_warehouses_catalog_is_an_edge_and_is_redirected_to_the_candidate_schema():
-    outputs = release_outputs("trino_manifest_trino")
-    nodes = {node["unique_id"]: node for node in outputs["topology_nodes"]}
+def test_a_trino_read_that_names_the_warehouses_catalog_is_an_edge():
+    nodes = _trino_nodes()
 
     assert nodes["test_schema.trino_report"]["upstream_unique_ids"] == ["test_schema.trino_daily"]
-    assert outputs["candidate_sql"]["test_schema.trino_report"] == (
-        'SELECT d.day, d.n FROM warehouse."_candidate_rel_1".trino_daily AS d')
-
-
-def test_the_candidate_sql_of_a_trino_release_keeps_a_cte_a_read_the_engine_owns_and_an_external_read_as_they_are():
-    sql = release_outputs("trino_manifest_trino")["candidate_sql"]
-
-    assert "latest AS (SELECT * FROM \"_candidate_rel_1\".trino_events)" in sql["test_schema.trino_daily"]
-    assert "FROM system.runtime.nodes AS n CROSS JOIN information_schema.tables AS t" in sql["test_schema.trino_health"]
-    assert "FROM hive.raw.events AS e" in sql["test_schema.trino_events"]
 
 
 def test_the_contract_bundle_digests_name_every_release():

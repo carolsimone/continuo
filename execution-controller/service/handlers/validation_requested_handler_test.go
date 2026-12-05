@@ -197,3 +197,27 @@ func TestBuildValidationJobName_K8sCharsOnly(t *testing.T) {
 		assert.LessOrEqual(t, len(name), 63)
 	}
 }
+
+func TestValidationRequestedHandler_ThreadsTheCandidateTables(t *testing.T) {
+	depl := &stubDeploymentsRepo{}
+	u := &fakes.FakeUnitOfWork{Deployments: depl}
+
+	evt := events.ValidationRequested{
+		ReleaseID:       "rel",
+		CandidateSchema: "_candidate_rel",
+		Nodes: []events.ValidationNode{{
+			NodeID: "core.orders", ProjectName: "s", SchemaName: "core", TableName: "orders",
+			NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t",
+			CandidateArtifactURI: "s3://b/s/rel/compiled/model.s.orders.sql",
+			CandidateTables:      [][2]string{{"core", "stg_orders"}},
+		}},
+	}
+
+	h := handlers.NewValidationRequestedHandler(discardLogger())
+	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
+	require.Len(t, depl.added, 1)
+
+	cmd := depl.added[0].ValidationCommand()
+	assert.Equal(t, [][2]string{{"core", "stg_orders"}}, cmd.CandidateTables)
+	assert.Equal(t, [][2]string{{"core", "stg_orders"}}, cmd.ToValidationJobSpec().CandidateTables)
+}

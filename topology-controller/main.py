@@ -19,7 +19,6 @@ from config.config import (
     warehouse_system_relations,
 )
 from adapters.candidate_spec_uploader import CandidateSpecUploader
-from adapters.candidate_sql_uploader import CandidateSqlUploader
 from adapters.code_bundle_uploader import CodeBundleUploader
 from adapters.contract_bundle_writer import ContractBundleWriter
 from adapters.health.server import start_health_server
@@ -35,11 +34,10 @@ from adapters.redis.release_requested_binding import parse_release_requested
 from adapters.sources.s3 import S3Source
 from adapters.topology_artifact_writer import TopologyArtifactWriter
 from config.secrets import EnvOrFileCredentialProvider, read_secret
-from domain.model import Runtime
-from service.candidate_artifacts import DbtSqlArtifactBuilder, PythonSpecArtifactBuilder
 from service.candidate_manifest_handler import CandidateManifestHandler
 from service.contract_validation import ContractValidator
 from service.contracts_library import LIBRARY_VERSION
+from service.python_spec import PythonSpecBuilder
 
 logger = logging.getLogger(__name__)
 
@@ -92,14 +90,13 @@ def main() -> None:
         redis_client, RELEASE_PARSED_STREAM, producer=COMPONENT_NAME,
         continuo_contracts=LIBRARY_VERSION,
     )
-    candidate_uploader = CandidateSqlUploader(s3_client, S3_BUCKET)
     candidate_spec_uploader = CandidateSpecUploader(s3_client, S3_BUCKET)
     code_bundle_uploader = CodeBundleUploader(s3_client, S3_BUCKET)
     contract_bundle_writer = ContractBundleWriter(s3_client, S3_BUCKET)
     topology_artifact_writer = TopologyArtifactWriter(s3_client, S3_BUCKET)
 
     # Resolved once at boot: validate() has already rejected an unsupported
-    # engine, so every release parses and re-renders SQL for the warehouse this
+    # engine, so every release reads SQL in the dialect of the warehouse this
     # install actually targets and knows which relations that warehouse keeps
     # for itself.
     dialect = warehouse_dialect()
@@ -124,10 +121,7 @@ def main() -> None:
             bundle_uploader=code_bundle_uploader,
             contract_bundle_writer=contract_bundle_writer,
             artifact_writer=topology_artifact_writer,
-            artifact_builders={
-                Runtime.DBT: DbtSqlArtifactBuilder(candidate_uploader),
-                Runtime.PYTHON: PythonSpecArtifactBuilder(candidate_spec_uploader),
-            },
+            spec_builder=PythonSpecBuilder(candidate_spec_uploader),
             dialect=dialect,
             system_relations=system_relations,
             image_tags=message.image_tags,

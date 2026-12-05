@@ -4,6 +4,7 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
 
 import boto3
 
@@ -78,6 +79,51 @@ def upload_manifest(
         logger.exception("S3 upload failed for %s", project_name)
         return False
     logger.info("Uploaded %s -> s3://%s/%s", project_name, bucket, key)
+    return True
+
+
+# The compile Job's uploader (s3-sidecar's compile_uploader.py), which the
+# image copies from the s3-sidecar image. It stores each node's compiled code
+# beside the manifest exactly as a compile Job does.
+COMPILE_UPLOADER_SCRIPT = "/compile_uploader.py"
+
+# How long the uploader may run for one project: one object per node.
+COMPILE_UPLOADER_TIMEOUT_SECONDS = 600
+
+
+def upload_compiled_code(project_dir: str, target_config: dict, release_id: str) -> bool:
+    """Store each node's compiled code of the project's filtered manifest at
+    <project>/<release_id>/compiled/<unique_id>.sql (.py for a Python model),
+    beside its manifest, by running the compile Job's own uploader on it. A
+    validation Job reads a node's compiled SQL from there, so a release built on
+    this baseline can validate a node of this project. Returns True on success.
+    """
+    project_name = os.path.basename(project_dir)
+    bucket = target_config["bucket"]
+    folder = f"s3://{bucket}/{project_name}/{release_id}"
+    env = {
+        **os.environ,
+        "COMPILE_MANIFEST_PATH": os.path.join(build_dir(project_dir), "manifest.json"),
+        "MANIFEST_S3_URI": f"{folder}/manifest.json",
+        "COMPILED_CODE_S3_PREFIX": f"{folder}/compiled/",
+        "S3_ENDPOINT_URL": target_config["endpoint_url"],
+        "AWS_ACCESS_KEY_ID": target_config["access_key_id"],
+        "AWS_SECRET_ACCESS_KEY": target_config["secret_access_key"],
+        "AWS_DEFAULT_REGION": target_config["region"],
+    }
+    try:
+        result = subprocess.run(
+            [sys.executable, COMPILE_UPLOADER_SCRIPT], env=env, capture_output=True, text=True,
+            timeout=COMPILE_UPLOADER_TIMEOUT_SECONDS, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.error("Storing the compiled code of %s failed: %s", project_name, exc)
+        return False
+    if result.returncode != 0:
+        logger.error("Storing the compiled code of %s failed (exit %d): %s",
+                     project_name, result.returncode, (result.stderr or "").strip())
+        return False
+    logger.info("Stored the compiled code of %s -> %s/compiled/", project_name, folder)
     return True
 
 
@@ -180,7 +226,8 @@ def upload_projects(
     compile extras.
 
     Manifests are uploaded to the canonical per-release key
-    <project_name>/<release_id>/manifest.json, and the compile-extras.json
+    <project_name>/<release_id>/manifest.json, each node's compiled code beside
+    it under compiled/ (upload_compiled_code), and the compile-extras.json
     written from each one beside it. A project whose manifest or compile
     extras cannot be written or uploaded is failed. release_id must be
     non-empty; upload_manifest raises ValueError otherwise.
@@ -215,6 +262,10 @@ def upload_projects(
             s3_client, project_dir, target_config.get("env", ""), bucket,
             release_id=release_id,
         ):
+            failed.append(project_dir)
+            continue
+
+        if not upload_compiled_code(project_dir, target_config, release_id):
             failed.append(project_dir)
             continue
 

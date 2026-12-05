@@ -17,9 +17,10 @@ import (
 const sourceValidation = "validation"
 
 // DBTValidation is the prompt step `dbt-validation`. It asks the model for a
-// fix of the failing node's candidate SQL, which is the pre-compiled SQL the
-// validation ran, and then asks it to apply that diagnosis to the node's real
-// source.
+// fix of the failing node's candidate SQL, the node's compiled SQL as its
+// project's compile Job stored it (the validation pod ran it with its upstream
+// tables read from the candidate schema), and then asks it to apply that
+// diagnosis to the node's real source.
 type DBTValidation struct {
 	artifacts        ports.ArtifactWriter
 	projectRepoPaths map[string]string
@@ -61,7 +62,7 @@ func (*DBTValidation) Meta() step.Meta {
 //
 // The first call fixes the candidate SQL. Its answer is written as the
 // candidate artifacts whenever it holds SQL, for audit: it is the model's fix
-// applied to the pre-compiled SQL, not to the real model source. An answer
+// applied to the compiled SQL, not to the real model source. An answer
 // with no SQL gives a draft with no artifacts and no edit.
 //
 // Both calls of the first draft carry the earlier tries at the failure

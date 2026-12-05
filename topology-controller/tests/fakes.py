@@ -7,12 +7,12 @@ import botocore.exceptions
 
 from adapters.redis.error_class import is_infrastructure
 from config.config import _SYSTEM_RELATIONS
-from domain.model import ContractBundleRef, ManifestFile, Runtime, TopologyArtifactRef
-from service.candidate_artifacts import DbtSqlArtifactBuilder, PythonSpecArtifactBuilder
+from domain.model import ContractBundleRef, ManifestFile, TopologyArtifactRef
 from service.candidate_manifest_handler import CandidateManifestHandler
 from service.contract_validation import ContractValidator
 from service.parser import parse_manifest as _parse_manifest
 from service.ports import ManifestSourcePort, NoReleaseObserver
+from service.python_spec import PythonSpecBuilder
 from service.release_timings import ReleaseTimings
 
 
@@ -113,10 +113,14 @@ class FakeBundleUploader:
         return self._uri
 
 
-def build_handler(source, publisher, uploader, bundle_uploader=None, dialect="postgres",
+# The URI the spec uploader of build_handler answers when a test gives none.
+_SPEC_URI = "s3://continuo/candidate-sql/rel-1/candidate_test_schema.py_metrics.json"
+
+
+def build_handler(source, publisher, *, spec_uploader=None, bundle_uploader=None, dialect="postgres",
                   image_tags=None, artifact_writer=None, contract_bundle_writer=None,
                   system_relations=_SYSTEM_RELATIONS["postgres"], clock=None, memory=None,
-                  observer=None, validator=None, ontology_enabled=False,
+                  observer=None, validator=None, ontology_enabled=False, progress=None,
                   image_digests=None) -> CandidateManifestHandler:
     """Build a handler pinned to the postgres dialect and its system relations,
     a fake bundle uploader, a recording artifact writer, a recording contract
@@ -124,9 +128,8 @@ def build_handler(source, publisher, uploader, bundle_uploader=None, dialect="po
     switch off unless a test names otherwise. Outages are recognised by the
     consumer's own classifier.
 
-    `uploader` is the dbt candidate-SQL uploader; it is wrapped in the dbt
-    artifact builder here so these cases keep asserting directly on the upload
-    calls the builder makes.
+    `spec_uploader` stores each Python node's validation spec; a test that
+    asserts on the specs passes its own, else a mock that answers a canned URI.
     """
     return CandidateManifestHandler(
         source=source,
@@ -135,7 +138,7 @@ def build_handler(source, publisher, uploader, bundle_uploader=None, dialect="po
         artifact_writer=artifact_writer if artifact_writer is not None else RecordingArtifactWriter(),
         contract_bundle_writer=(
             contract_bundle_writer if contract_bundle_writer is not None else RecordingContractBundleWriter()),
-        artifact_builders={Runtime.DBT: DbtSqlArtifactBuilder(uploader)},
+        spec_builder=PythonSpecBuilder(spec_uploader if spec_uploader is not None else make_uploader(_SPEC_URI)),
         dialect=dialect,
         system_relations=system_relations,
         image_tags=image_tags if image_tags is not None else {},
@@ -145,55 +148,8 @@ def build_handler(source, publisher, uploader, bundle_uploader=None, dialect="po
         memory=memory or ScriptedMemoryProbe(0),
         validator=validator if validator is not None else ContractValidator(),
         ontology_enabled=ontology_enabled,
-        observer=observer if observer is not None else NoReleaseObserver(),
-    )
-
-
-def dispatch_handler(source, publisher, artifact_builders=None, dialect="postgres", artifact_writer=None,
-                     system_relations=_SYSTEM_RELATIONS["postgres"], clock=None, memory=None, progress=None,
-                     contract_bundle_writer=None, bundle_uploader=None, validator=None, ontology_enabled=False):
-    """A handler for the parse-dispatch cases.
-
-    These cases all fail (or are rejected) before any node reaches the artifact
-    builders, so the default map carries dbt only; tests that publish a python
-    node pass their own map.
-    """
-    return CandidateManifestHandler(
-        source=source,
-        publisher=publisher,
-        bundle_uploader=bundle_uploader if bundle_uploader is not None else FakeBundleUploader(),
-        artifact_writer=artifact_writer if artifact_writer is not None else RecordingArtifactWriter(),
-        contract_bundle_writer=(
-            contract_bundle_writer if contract_bundle_writer is not None else RecordingContractBundleWriter()),
-        artifact_builders=artifact_builders or {Runtime.DBT: DbtSqlArtifactBuilder(make_uploader())},
-        dialect=dialect,
-        system_relations=system_relations,
-        image_tags={},
-        image_digests={},
-        is_infrastructure_error=is_infrastructure,
-        clock=clock or FakeClock(),
-        memory=memory or ScriptedMemoryProbe(0),
-        validator=validator if validator is not None else ContractValidator(),
-        ontology_enabled=ontology_enabled,
         progress=progress or (lambda: None),
-    )
-
-
-def python_handler(source, publisher, spec_uploader=None, dialect="postgres", artifact_writer=None,
-                   system_relations=_SYSTEM_RELATIONS["postgres"], progress=None, contract_bundle_writer=None,
-                   bundle_uploader=None, clock=None, memory=None, validator=None, ontology_enabled=False):
-    """A handler wired for both kinds, for cases that publish a python node."""
-    return dispatch_handler(
-        source, publisher, dialect=dialect, artifact_writer=artifact_writer,
-        system_relations=system_relations, progress=progress, contract_bundle_writer=contract_bundle_writer,
-        bundle_uploader=bundle_uploader, clock=clock, memory=memory, validator=validator,
-        ontology_enabled=ontology_enabled,
-        artifact_builders={
-            Runtime.DBT: DbtSqlArtifactBuilder(make_uploader()),
-            Runtime.PYTHON: PythonSpecArtifactBuilder(
-                spec_uploader if spec_uploader is not None
-                else make_uploader("s3://continuo/candidate-sql/rel-1/candidate_test_schema.py_metrics.json")),
-        },
+        observer=observer if observer is not None else NoReleaseObserver(),
     )
 
 

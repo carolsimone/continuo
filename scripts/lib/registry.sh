@@ -49,7 +49,7 @@ PY_MISMATCH_IMAGE="continuo-e2e-py-probe:mismatch"
 NAMED_USER_IMAGE="continuo-e2e-named-user:latest"
 # The validation image, published by continuo-python-runtime, pulled and
 # pushed by push_job_images.
-VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.17.0"
+VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0"
 
 # The manifest types a pushed image can have: an index (a containerd image
 # store pushes one) or a single manifest, in the OCI or the Docker format. The

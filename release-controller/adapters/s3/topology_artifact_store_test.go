@@ -508,3 +508,23 @@ func TestTopologyArtifactStore_RoundTripsRelationNameAndSeedColumnsHash(t *testi
 	assert.Equal(t, "sha256:e5a0", byID["svc.countries"].SeedColumnsHash)
 	assert.Empty(t, byID["svc.countries"].RelationName)
 }
+
+func TestTopologyArtifactStore_RoundTripsWhereEachDbtNodesCompiledCodeIs(t *testing.T) {
+	topo := release.Topology{
+		{UniqueID: "svc.orders", SchemaName: "svc", TableName: "orders", ProjectName: "svc",
+			NodeType: "dbt-model", ImageTag: "img:1", UpstreamUniqueIDs: []string{}, Schedule: "daily",
+			ManifestUniqueID: "model.svc.orders", ManifestReleaseID: "rel-0"},
+		{UniqueID: "svc.py_metrics", SchemaName: "svc", TableName: "py_metrics", ProjectName: "svc",
+			NodeType: "python-node", ImageTag: "img:1", UpstreamUniqueIDs: []string{}, Schedule: "daily"},
+	}
+	mem := objectstoretest.NewMemory(bucket)
+	ref, err := NewTopologyArtifactStore(mem, bucket, 4).Write(context.Background(), "r1", topo)
+	require.NoError(t, err)
+
+	got, err := NewTopologyArtifactStore(mem, bucket, 4).Load(context.Background(), ref)
+	require.NoError(t, err)
+	byID := byUniqueID(got)
+	for _, n := range topo {
+		assert.Equal(t, n, byID[n.UniqueID])
+	}
+}

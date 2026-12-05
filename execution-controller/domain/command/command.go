@@ -101,10 +101,14 @@ type ValidationDeployTask struct {
 	JobName              string
 	CandidateSchema      string
 	CandidateArtifactURI string
-	ValidationOp         string
-	ProdSchema           string
-	UpstreamNodeIDs      []string
-	ManifestS3URI        string
+	// CandidateTables are the [schema, relation] pairs of the node's upstream
+	// tables the release check built in the candidate schema; the validation
+	// runtime points each of them at the candidate schema in the node's SQL.
+	CandidateTables [][2]string
+	ValidationOp    string
+	ProdSchema      string
+	UpstreamNodeIDs []string
+	ManifestS3URI   string
 	// ParseProdS3URI / ParseCandidateS3URI are the S3 destinations for the
 	// compile Job's exported partial-parse artifacts. Empty (older
 	// compile.requested messages without candidate_schema) disables the
@@ -169,6 +173,7 @@ func (c ValidationDeployTask) ToValidationJobSpec() deploy.ValidationJobSpec {
 		ImageDigest:          c.ImageDigest,
 		CandidateSchema:      c.CandidateSchema,
 		CandidateArtifactURI: c.CandidateArtifactURI,
+		CandidateTables:      c.CandidateTables,
 		ValidationOp:         c.ValidationOp,
 		ProdSchema:           c.ProdSchema,
 		ManifestS3URI:        c.ManifestS3URI,

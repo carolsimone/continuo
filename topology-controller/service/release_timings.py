@@ -47,7 +47,6 @@ class Stage(StrEnum):
     PYTHON_PARSE = "python_parse"
     REGISTRY = "registry"
     RESOLVE = "resolve"
-    REWRITE = "rewrite"
     CANDIDATE_UPLOAD = "candidate_upload"
     CODE_BUNDLE = "code_bundle"
     CONTRACT_GENERATION = "contract_generation"

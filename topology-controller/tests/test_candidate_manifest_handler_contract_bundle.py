@@ -27,8 +27,6 @@ from tests.fakes import (
     RecordingContractBundleWriter,
     build_handler,
     dbt_node,
-    make_uploader,
-    python_handler,
     source_of,
 )
 from tests.odcs_fixtures import bundle_file, bundle_node, demo_node, demo_nodes, demo_text
@@ -54,7 +52,7 @@ def _dbt_handler(log, *, fail=None, publisher=None, names=("manifest_service1.js
     bundle_writer = RecordingContractBundleWriter(fail=fail, log=log)
     topology_writer = RecordingArtifactWriter(log=log)
     handler = build_handler(
-        _dbt_source(*names), publisher, make_uploader(), bundle_uploader=FakeBundleUploader(log=log),
+        _dbt_source(*names), publisher, bundle_uploader=FakeBundleUploader(log=log),
         artifact_writer=topology_writer, contract_bundle_writer=bundle_writer)
     return handler, publisher, bundle_writer, topology_writer
 
@@ -93,7 +91,7 @@ def test_a_release_with_no_manifest_writes_an_empty_bundle_too():
     publisher = MagicMock()
     bundle_writer = RecordingContractBundleWriter(log=log)
     handler = build_handler(
-        source, publisher, make_uploader(), artifact_writer=RecordingArtifactWriter(log=log),
+        source, publisher, artifact_writer=RecordingArtifactWriter(log=log),
         contract_bundle_writer=bundle_writer)
 
     handler.handle(release_id="rel-empty")
@@ -110,7 +108,7 @@ def test_the_bundle_holds_the_stored_form_of_each_python_contract(tmp_path):
     bundle_writer = RecordingContractBundleWriter()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
-    python_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
 
     doc = bundle_writer.document
     assert sorted(doc["contracts"]) == ["analytics.demo_orders_csv", "analytics.fx_eur_usd_rates", "analytics.py_daily_kpis"]
@@ -131,7 +129,7 @@ def test_the_content_hash_of_a_contract_is_the_nodes_content_hash(tmp_path):
     bundle_writer, topology_writer = RecordingContractBundleWriter(), RecordingArtifactWriter()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
-    python_handler(
+    build_handler(
         source, MagicMock(), contract_bundle_writer=bundle_writer, artifact_writer=topology_writer,
     ).handle(release_id="rel-1")
 
@@ -151,7 +149,7 @@ def test_a_contract_reads_the_tables_its_queries_name_and_no_system_relation(tmp
     bundle_writer = RecordingContractBundleWriter()
     source = source_of(bundle_file(tmp_path, [bundle_node(KPIS_PATH, text)]))
 
-    python_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
 
     [table] = bundle_writer.document["contracts"]["analytics.py_daily_kpis"]["document"]["schema"]
     assert table["customProperties"] == [
@@ -170,7 +168,7 @@ def test_each_python_project_has_its_own_provenance(tmp_path):
                     producer_runtime="0.12.0", image_packages={}),
     )
 
-    python_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
 
     assert bundle_writer.document["provenance"] == {
         "service-a": {"continuo_python_runtime": "0.13.0", "image_packages": {"pyarrow": "26.0.0"}},
@@ -200,7 +198,7 @@ def test_an_id_two_python_projects_declare_is_left_out_of_the_bundle_and_the_rel
     second_project = "service-b" if first_project == "service-a" else "service-a"
 
     with caplog.at_level("WARNING"):
-        python_handler(
+        build_handler(
             source_of(files[first_project], files[second_project]), publisher,
             contract_bundle_writer=bundle_writer, artifact_writer=topology_writer,
         ).handle(release_id="rel-1")
@@ -227,7 +225,7 @@ def test_the_bundle_timings_hold_every_stage_before_its_own_write(tmp_path):
     bundle_writer = RecordingContractBundleWriter()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
-    python_handler(
+    build_handler(
         source, MagicMock(), contract_bundle_writer=bundle_writer, clock=FakeClock(step=0.001),
     ).handle(release_id="rel-1")
 
@@ -243,7 +241,7 @@ def test_the_bundle_timings_count_the_nodes_the_release_holds(tmp_path):
     bundle_writer = RecordingContractBundleWriter()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
-    python_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
 
     timings = bundle_writer.document["timings"]
     assert timings["nodes"]["python"] == 3
@@ -256,7 +254,7 @@ def test_the_bundle_timings_count_the_nodes_the_release_holds(tmp_path):
 def test_canonical_hashing_is_timed(tmp_path):
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
-    timings = python_handler(source, MagicMock()).handle(release_id="rel-1")
+    timings = build_handler(source, MagicMock()).handle(release_id="rel-1")
 
     record = timings.stages[Stage.CANONICAL_HASHING]
     assert (record.runs, record.counts) == (1, {"contracts": 3})
@@ -298,7 +296,7 @@ def _unknown_kind_release(tmp_path):
 def test_no_contract_bundle_is_written_for_a_rejected_release(tmp_path, release):
     publisher, bundle_writer = MagicMock(), RecordingContractBundleWriter()
 
-    timings = python_handler(release(tmp_path), publisher, contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    timings = build_handler(release(tmp_path), publisher, contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_called_once()
     publisher.publish_ok.assert_not_called()
@@ -330,7 +328,7 @@ def test_a_table_the_contract_cannot_list_rejects_the_release_as_an_invalid_cont
     log: list[str] = []
     source = source_of(bundle_file(tmp_path, [_kpis_reading(table), demo_node("demo_orders_csv")]))
 
-    timings = python_handler(
+    timings = build_handler(
         source, publisher, contract_bundle_writer=bundle_writer, artifact_writer=topology_writer,
         bundle_uploader=FakeBundleUploader(log=log),
     ).handle(release_id="rel-1")
@@ -369,7 +367,7 @@ def test_every_contract_with_such_a_table_is_named_on_the_one_publish_with_the_o
         ManifestFile(path=str(manifest), image_tag="", declared_project="service-1"),
     )
 
-    timings = python_handler(source, publisher).handle(release_id="rel-1")
+    timings = build_handler(source, publisher).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_SQL
@@ -388,7 +386,7 @@ def test_a_contract_reading_two_such_tables_names_both_in_one_node(tmp_path):
         "from analytics.daily_transactions", 'from analytics."b c" join analytics."a b" on true')
     source = source_of(bundle_file(tmp_path, [bundle_node(KPIS_PATH, text)]))
 
-    timings = python_handler(source, publisher).handle(release_id="rel-1")
+    timings = build_handler(source, publisher).handle(release_id="rel-1")
 
     [failure] = _failed_kwargs(publisher)["failed_nodes"]
     assert failure.detail == (
@@ -401,7 +399,7 @@ def test_a_system_relation_with_an_odd_name_is_not_a_table_the_contract_lists(tm
     publisher, bundle_writer = MagicMock(), RecordingContractBundleWriter()
     source = source_of(bundle_file(tmp_path, [_kpis_reading('pg_catalog."odd name"')]))
 
-    python_handler(source, publisher, contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, publisher, contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
 
     publisher.publish_ok.assert_called_once()
     [table] = bundle_writer.document["contracts"]["analytics.py_daily_kpis"]["document"]["schema"]
@@ -419,7 +417,7 @@ def test_a_genuine_library_error_still_fails_the_release_as_internal_and_counts_
     publisher, bundle_writer, topology_writer = MagicMock(), RecordingContractBundleWriter(), RecordingArtifactWriter()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
-    timings = python_handler(
+    timings = build_handler(
         source, publisher, contract_bundle_writer=bundle_writer, artifact_writer=topology_writer,
     ).handle(release_id="rel-1")
 
@@ -501,7 +499,7 @@ def _service_1_manifest(tmp_path) -> ManifestFile:
 
 def _handle_with(s3: FakeS3, *files: ManifestFile, clock: FakeClock) -> MagicMock:
     publisher = MagicMock()
-    python_handler(source_of(*files), publisher, contract_bundle_writer=ContractBundleWriter(s3, "b"),
+    build_handler(source_of(*files), publisher, contract_bundle_writer=ContractBundleWriter(s3, "b"),
                    clock=clock).handle(release_id="rel-1")
     publisher.publish_failed.assert_not_called()
     return publisher
@@ -537,7 +535,7 @@ def test_a_stored_bundle_that_cannot_be_read_fails_the_release_as_internal(tmp_p
     publisher = MagicMock()
     topology_writer = RecordingArtifactWriter()
 
-    python_handler(source_of(_service_1_manifest(tmp_path)), publisher, artifact_writer=topology_writer,
+    build_handler(source_of(_service_1_manifest(tmp_path)), publisher, artifact_writer=topology_writer,
                    contract_bundle_writer=ContractBundleWriter(s3, "b")).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)

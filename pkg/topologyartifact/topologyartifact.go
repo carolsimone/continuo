@@ -72,6 +72,15 @@ type Node struct {
 	// SeedColumns are a seed's declared columns in declaration order; empty
 	// for every other node and for a seed that declares none.
 	SeedColumns []SeedColumn `json:"seed_columns,omitempty"`
+	// ManifestUniqueID is a dbt node's id in its project's manifest (dbt's own
+	// unique_id, such as model.shop.orders), which names the node's compiled
+	// code object; empty for a node that is not a dbt node.
+	ManifestUniqueID string `json:"manifest_unique_id,omitempty"`
+	// ManifestReleaseID is the release whose compile Job wrote the manifest a
+	// dbt node was read from, and its compiled code beside it: the release
+	// itself for its own project, an earlier release for a project the release
+	// reads from production. Empty for a node that is not a dbt node.
+	ManifestReleaseID string `json:"manifest_release_id,omitempty"`
 }
 
 // SeedColumn is one declared column of a seed; Type is empty when the seed
@@ -155,6 +164,12 @@ func CanonicalJSON(d Document) ([]byte, error) {
 		}
 		if n.FullRefresh != nil {
 			node["full_refresh"] = *n.FullRefresh
+		}
+		if n.ManifestUniqueID != "" {
+			node["manifest_unique_id"] = n.ManifestUniqueID
+		}
+		if n.ManifestReleaseID != "" {
+			node["manifest_release_id"] = n.ManifestReleaseID
 		}
 		if len(n.SeedColumns) > 0 {
 			columns := make([]map[string]any, len(n.SeedColumns))
@@ -243,19 +258,15 @@ func Decode(gz []byte, wantSHA256 string) (Document, error) {
 	return d, nil
 }
 
-// CandidateObjectKey is the S3 key of the object a node's validation Job
-// fetches: the compiled SQL rewritten to the candidate schema for a dbt node
-// (.sql), the validation spec for a python node (.json). topology-controller
-// writes these objects; a dbt seed has none, an unknown-external node has none, and
-// neither does a node type this build does not know, so all three return "".
+// CandidateObjectKey is the S3 key of the validation spec topology-controller
+// writes for a Python node, which the node's validation Job fetches. Every other
+// node returns "": a dbt node's validation Job reads the compiled SQL its
+// project's compile Job stored, and a dbt seed, an unknown-external node and a
+// node type this build does not know have no candidate object.
 func CandidateObjectKey(releaseID, uniqueID, nodeType string) string {
 	t := model.NodeType(nodeType)
-	if !t.IsValid() || t == model.NodeTypeDbtSeed || t.IsExternal() {
+	if !t.IsValid() || t.Runtime() != model.NodeRuntimePython {
 		return ""
 	}
-	ext := "sql"
-	if t.Runtime() == model.NodeRuntimePython {
-		ext = "json"
-	}
-	return fmt.Sprintf("candidate-sql/%s/candidate_%s.%s", releaseID, uniqueID, ext)
+	return fmt.Sprintf("candidate-sql/%s/candidate_%s.json", releaseID, uniqueID)
 }

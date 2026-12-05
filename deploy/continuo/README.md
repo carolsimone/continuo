@@ -268,7 +268,7 @@ Every container in this chart, bundled or not, gets:
 | `global.env` | Names the install's environment (`ENV` on the shared ConfigMap, default `production`). No component reads it yet. |
 | `global.logLevel` | Level every Go component and topology-controller log at (`LOG_LEVEL` on the shared ConfigMap, default `INFO`): `DEBUG`, `INFO`, `WARN`, `WARNING` or `ERROR`, in any case. Rendering fails on any other value. ui's server log has no level. |
 | `global.teamImagePrefix` | Registry/namespace prefix execution-controller uses to compose per-team dbt images for compile/seed/scheduled Jobs (unrelated to `global.imageRepositoryPrefix`, which names continuo's own images). |
-| `validation.engine` / `validation.imageTag` | Select and pin the external `continuo-python-runtime-<engine>` image, composed as `<registry>/<prefix>/continuo-python-runtime-<engine>:<imageTag>` (one image ships both the python-node runtime and the validation runner). It ships from a separate repository (`github.com/carolsimone/continuo-python-runtime`) on its own release train, so `imageTag` (default `v0.17.0`) is versioned independently of `global.imageTag`/`appVersion` and must be non-empty. The engine is part of the image name, not the tag, leaving the tag position free for a digest. A plain tag is mutable — the publish workflow re-pushes `:vX.Y.Z` (and `:latest`) on every tag, so re-running a tag moves it under existing installs. For an immutable pin, set `imageTag` to `"vX.Y.Z@sha256:<digest>"`. If you mirror images into a private registry, mirror this ref explicitly — `global.imageTag`'s same-appVersion mirroring does not cover it. A tag below `v0.17.0` fails the render: continuo runs the dependents check (`dependents_check`) and `build_from_prod` on it, and runs a report-mode dependents check as a plain command, which a runner below `v0.17.0` fails when it cannot run the check. The validation warehouse Secret's role must be able to list the objects that depend on a seed's table (the Postgres catalog) and, on Trino, read the views outside continuo that the probe checks; without it the dependents check reports the warehouse unreachable, or each probe as failed. |
+| `validation.engine` / `validation.imageTag` | Select and pin the external `continuo-python-runtime-<engine>` image, composed as `<registry>/<prefix>/continuo-python-runtime-<engine>:<imageTag>` (one image ships both the python-node runtime and the validation runner). It ships from a separate repository (`github.com/carolsimone/continuo-python-runtime`) on its own release train, so `imageTag` (default `v0.18.0`) is versioned independently of `global.imageTag`/`appVersion` and must be non-empty. The engine is part of the image name, not the tag, leaving the tag position free for a digest. A plain tag is mutable — the publish workflow re-pushes `:vX.Y.Z` (and `:latest`) on every tag, so re-running a tag moves it under existing installs. For an immutable pin, set `imageTag` to `"vX.Y.Z@sha256:<digest>"`. If you mirror images into a private registry, mirror this ref explicitly — `global.imageTag`'s same-appVersion mirroring does not cover it. A tag below `v0.18.0` fails the render: continuo runs the dependents check (`dependents_check`) and `build_from_prod` on it, runs a report-mode dependents check as a plain command, which a runner below `v0.17.0` fails when it cannot run the check, and stages each changed node's compiled SQL or spec as a local file with the upstream tables to read from the candidate schema, which a runner below `v0.18.0` cannot read. The validation warehouse Secret's role must be able to list the objects that depend on a seed's table (the Postgres catalog) and, on Trino, read the views outside continuo that the probe checks; without it the dependents check reports the warehouse unreachable, or each probe as failed. |
 | `global.storageClass` | Default `StorageClass` for every bundled datastore PVC (Persistent Volume Claim); each datastore's own `persistence.storageClass` overrides it. |
 | `postgresql.enabled` / `redis.enabled` / `neo4j.enabled` / `minio.enabled` / `dex.enabled` | Toggle the bundled quickstart instance of each datastore/identity-provider off to bring your own. |
 | `postgresql.auth.existingSecret` / `redis.auth.existingSecret` / `neo4j.auth.existingSecret` / `minio.auth.existingSecret` | Pre-created Secret for the *bundled* instance's credentials (see the reinstall table above for keys), instead of letting the chart generate one. Empty (default) = generate and keep stable across upgrades. |
@@ -516,9 +516,11 @@ to discard a backup it cancels or that fails. topology-controller's reads on
 | `code-bundles/` (`code-bundles/<release>/bundle.json`) | topology-controller | `s3:PutObject` |
 | | catalog, agent-remediation | `s3:GetObject` |
 | | release-controller | `s3:DeleteObject`, `s3:ListBucket` |
-| `candidate-sql/` (`candidate-sql/<release>/candidate_<node>.*`) | topology-controller | `s3:PutObject` |
+| `candidate-sql/` (`candidate-sql/<release>/candidate_<node>.json`, a Python node's validation spec) | topology-controller | `s3:PutObject` |
 | | validation Jobs, agent-remediation | `s3:GetObject` |
 | | release-controller | `s3:DeleteObject`, `s3:ListBucket` |
+| `<project>/<release>/compiled/` (each dbt node's compiled code) | the compile Job | `s3:PutObject` |
+| | validation Jobs, agent-remediation | `s3:GetObject`, `s3:ListBucket` |
 | `tenants/<tenant>/backups/catalog/` (the backups) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:AbortMultipartUpload` |
 | `tenants/<tenant>/contracts/live/` (the live contracts folder, `<unique id>.odcs.yaml` and `_index.json`) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` |
 
@@ -544,7 +546,12 @@ too. A key scoped to `*/manifest.json` alone fails the upload of the extras.
 The compile Job also stores each node's compiled code beside the manifest,
 under `<project>/<release>/compiled/` (`<unique_id>.sql`, `.py` for a Python
 model), so the key needs `s3:PutObject` on `<project>/<release>/compiled/*`
-as well; without it every compile leg fails `artifact_upload_failed`.
+as well; without it every compile leg fails `artifact_upload_failed`. A
+validation Job's `candidate-fetch` init container reads the compiled code of
+the node it validates from there, so the key needs `s3:GetObject` on
+`<project>/<release>/compiled/*`, and `s3:ListBucket` on those prefixes so a
+missing object reads as 404: the node then fails `candidate_object_missing`,
+which says to release the project again, rather than `candidate_fetch_failed`.
 
 topology-controller also reads `<project>/<release>/compile-extras.json` beside
 each dbt manifest. With your own bucket, grant it `s3:GetObject` there and

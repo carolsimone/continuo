@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from domain.model import NodeType
 from tests.fingerprint_fixtures import (
-    base_extras, base_manifest_path, candidate_sql_of, manifest_checksum, moved, node_of, parse_and_resolve, parse_variant,
+    base_extras, base_manifest_path, manifest_checksum, moved, node_of, parse_and_resolve, parse_variant,
 )
 from tests.fakes import parse_manifest
 
@@ -165,11 +165,5 @@ def test_n38_relation_name_keeps_the_declared_spelling():
     assert node_of(parsed, "fp_analytics.orders").relation_name == ""
 
 
-def test_n38_a_dependant_reads_the_candidate_table_in_the_declared_spelling():
-    sql = candidate_sql_of("base", "fp_analytics.cap_dep")
-    assert '"_candidate_rel_1"."OrdersCap"' in sql
-
-
-def test_n38_an_aliased_incremental_model_reads_itself_from_production():
+def test_n38_an_aliased_incremental_model_has_no_edge_to_itself():
     assert "fp_analytics.self_incr" not in ups("base", "fp_analytics.self_incr")
-    assert '"_candidate_rel_1"."self_incr_tbl"' not in candidate_sql_of("base", "fp_analytics.self_incr")

@@ -149,7 +149,7 @@ def build_python_node(
         schedule_name=fields.schedule,
         criticality=fields.criticality,
         dependency_sqls=list(fields.dependency_sqls),
-        candidate_sql="",
+        compiled_code="",
         node_type=fields.kind,
         content_hash=content_hash,
         image_tag=image_tag,

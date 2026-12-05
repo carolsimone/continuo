@@ -55,7 +55,7 @@ def _parse_dbt(
     extras = load_compile_extras(mf.extras_path, mf.declared_project) if mf.extras_path else None
     return parse_manifest(
         mf.path, mf.image_tag, extras, excluded=excluded, declared_project=mf.declared_project,
-        validator=validator, progress=progress, timings=timings,
+        manifest_release_id=mf.release_id, validator=validator, progress=progress, timings=timings,
     )
 
 

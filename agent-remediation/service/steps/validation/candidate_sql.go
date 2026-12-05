@@ -19,8 +19,10 @@ import (
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 )
 
-// CandidateSQL is the context source `candidate_sql`: the pre-compiled SQL the
-// release's validation of the failing node ran, from object storage.
+// CandidateSQL is the context source `candidate_sql`: the failing node's
+// compiled SQL as its project's compile Job stored it, which the release's
+// validation ran with its upstream tables read from the candidate schema, from
+// object storage.
 type CandidateSQL struct {
 	evidence ports.EvidenceReader
 	logger   *slog.Logger
@@ -38,7 +40,7 @@ func (*CandidateSQL) Meta() step.Meta {
 	return step.Meta{
 		Name: "candidate_sql",
 		Kind: step.KindContext,
-		Description: "Reads the pre-compiled SQL of the failing dbt node from the validation candidate artifact. " +
+		Description: "Reads the compiled SQL of the failing dbt node, as its project's compile Job stored it, from the validation candidate artifact. " +
 			"Declines a python node, a failure with no candidate artifact and one whose artifact cannot be read.",
 		Needs:    []remediation.EvidenceKey{remediation.KeyFailure},
 		Provides: []remediation.EvidenceKey{remediation.KeyCandidateSQL},

@@ -99,24 +99,27 @@ func (d DeployTaskDTO) ToDomain() command.DeployTask {
 // stored in the deployments.job_params JSONB column for a validation,
 // seed-build, or compile deployment.
 type ValidationDeployTaskDTO struct {
-	ReleaseID            string   `json:"release_id"`
-	NodeID               string   `json:"node_id"`
-	ProjectName          string   `json:"project_name"`
-	SchemaName           string   `json:"schema_name"`
-	TableName            string   `json:"table_name"`
-	NodeType             string   `json:"node_type"`
-	ImageTag             string   `json:"image_tag"`
-	ImageDigest          string   `json:"image_digest,omitempty"`
-	JobName              string   `json:"job_name"`
-	CandidateSchema      string   `json:"candidate_schema"`
-	CandidateArtifactURI string   `json:"candidate_artifact_uri"`
-	ValidationOp         string   `json:"validation_op"`
-	ProdSchema           string   `json:"prod_schema"`
-	UpstreamNodeIDs      []string `json:"upstream_node_ids"`
-	ManifestS3URI        string   `json:"manifest_s3_uri"`
-	ParseProdS3URI       string   `json:"parse_prod_s3_uri,omitempty"`
-	ParseCandidateS3URI  string   `json:"parse_candidate_s3_uri,omitempty"`
-	SourceOverlayURI     string   `json:"source_overlay_uri,omitempty"`
+	ReleaseID            string `json:"release_id"`
+	NodeID               string `json:"node_id"`
+	ProjectName          string `json:"project_name"`
+	SchemaName           string `json:"schema_name"`
+	TableName            string `json:"table_name"`
+	NodeType             string `json:"node_type"`
+	ImageTag             string `json:"image_tag"`
+	ImageDigest          string `json:"image_digest,omitempty"`
+	JobName              string `json:"job_name"`
+	CandidateSchema      string `json:"candidate_schema"`
+	CandidateArtifactURI string `json:"candidate_artifact_uri"`
+	// CandidateTables is stored as the request carried it, so a validation Job
+	// created after a restart points the same tables at the candidate schema.
+	CandidateTables     [][2]string `json:"candidate_tables,omitempty"`
+	ValidationOp        string      `json:"validation_op"`
+	ProdSchema          string      `json:"prod_schema"`
+	UpstreamNodeIDs     []string    `json:"upstream_node_ids"`
+	ManifestS3URI       string      `json:"manifest_s3_uri"`
+	ParseProdS3URI      string      `json:"parse_prod_s3_uri,omitempty"`
+	ParseCandidateS3URI string      `json:"parse_candidate_s3_uri,omitempty"`
+	SourceOverlayURI    string      `json:"source_overlay_uri,omitempty"`
 	// DependentsCheck is stored in the shape the request carried it, so a
 	// seed-build Job created after a restart runs the same dependents check.
 	DependentsCheck *pkgevents.DependentsCheck `json:"dependents_check,omitempty"`
@@ -136,6 +139,7 @@ func ValidationDeployTaskFromDomain(c command.ValidationDeployTask) ValidationDe
 		JobName:              c.JobName,
 		CandidateSchema:      c.CandidateSchema,
 		CandidateArtifactURI: c.CandidateArtifactURI,
+		CandidateTables:      c.CandidateTables,
 		ValidationOp:         c.ValidationOp,
 		ProdSchema:           c.ProdSchema,
 		UpstreamNodeIDs:      c.UpstreamNodeIDs,
@@ -161,6 +165,7 @@ func (d ValidationDeployTaskDTO) ToDomain() command.ValidationDeployTask {
 		JobName:              d.JobName,
 		CandidateSchema:      d.CandidateSchema,
 		CandidateArtifactURI: d.CandidateArtifactURI,
+		CandidateTables:      d.CandidateTables,
 		ValidationOp:         d.ValidationOp,
 		ProdSchema:           d.ProdSchema,
 		UpstreamNodeIDs:      d.UpstreamNodeIDs,
