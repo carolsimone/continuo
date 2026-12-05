@@ -25,9 +25,12 @@ var (
 	// it, which therefore ends no sentence.
 	abbreviationEnd = regexp.MustCompile(`(?i)(?:^|[^\pL\pN])(?:e\.g|i\.e|etc|vs)\.$`)
 	// listMarker is what opens a line before its first sentence: the
-	// indentation, a heading's hashes and every list and quote marker after
-	// them, so "> 1. ", "- 1. " and "## 1. " open none.
-	listMarker = regexp.MustCompile(`^\s*(?:#{1,6}\s+)?(?:(?:[-*+>]|[0-9]+[.)])\s+)*`)
+	// indentation and every list and quote marker after it, so "> 1. ",
+	// ">1. " and "- 1. " open none.
+	listMarker = regexp.MustCompile(`^\s*(?:>\s*|(?:[-*+]|[0-9]+[.)])\s+)*`)
+	// heading is an ATX heading line, a title rather than prose, which the
+	// guard does not check.
+	heading = regexp.MustCompile(`^ {0,3}#{1,6}(?:\s|$)`)
 	// codeFence is a line that may open or close a fenced code block: a run
 	// of three or more backticks or tildes, after any indentation, quote
 	// markers and list marker, so a fence inside a list item or a quote
@@ -102,7 +105,7 @@ func scanForSecondSentences(file string, lines []string) []sentenceFinding {
 				continue
 			}
 		}
-		if fence != "" {
+		if fence != "" || heading.MatchString(line) {
 			continue
 		}
 		for _, start := range secondSentenceStarts(line) {

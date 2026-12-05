@@ -145,9 +145,14 @@ func TestOneSentencePerLine_ListMarkerIsNoSentenceEnd(t *testing.T) {
 			"> A quote.\n" +
 			"> 1. A numbered step in a quote.\n" +
 			"- 1. A nested step.\n" +
-			"## 1. Overview\n",
+			">1. A step in a quote with no space.\n" +
+			"## 1. Overview\n" +
+			"### 1.2. Setup\n" +
+			"## Step 1. Install\n" +
+			"> 1. Step one. Step two.\n",
 	})
-	assertFindings(t, got)
+	assertFindings(t, got,
+		`AGENTS.md:12: a second sentence starts at "Step two."; this file declares "One sentence per line", so give it a line of its own`)
 }
 
 func TestOneSentencePerLine_ClosingMarksAfterTheEndStillEndIt(t *testing.T) {
