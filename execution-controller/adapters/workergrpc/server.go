@@ -340,7 +340,8 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 		return s.refuse(stream, log, refusal)
 	}
 	lease := conn.Lease
-	// ended is why the connection ended, which releasing the lease counts.
+	// ended is why the connection ended, which releasing the lease counts;
+	// empty for the older connection of a takeover, which counts none.
 	ended := domain.DisconnectError
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), writeTimeout)
@@ -396,7 +397,9 @@ func (s *Server) untrack(l *leaver) {
 // worker; for a lease a newer connection took, after watching the stream for
 // the takeover watch, and when a message arrived in that time and the stream
 // is still open, it counts a takeover and logs both connections' source
-// addresses. Once the lease is lost the stream sends nothing more: no
+// addresses, and returns no reason (a takeover is no disconnect); when none
+// arrived, the connection broke unseen and the worker replaced it, and it
+// returns replaced. Once the lease is lost the stream sends nothing more: no
 // heartbeat, no certificate and no intent, since another connection holds
 // the lease. A connection that got Leave ended for the Leave's reason,
 // whoever closed it.
@@ -522,13 +525,13 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			watch = time.After(s.pacing.TakeoverWatch)
 		case <-watch:
 			if seen {
+				// Two processes hold the worker's key: a takeover, counted as
+				// such and as no disconnect.
 				s.countTakeover(log, id)
-			} else {
-				log.Info("Closing the worker connection: a newer connection holds the worker's lease")
+				return ""
 			}
-			// A newer connection holds the lease, so releasing this one
-			// changes nothing and counts no disconnect, whatever the reason.
-			return closedBy(nil)
+			log.Info("Closing the worker connection: a newer connection holds the worker's lease")
+			return domain.DisconnectReplaced
 		case <-maxAge.C:
 			if !lost() && leaving == nil && !sendLeave(model.WorkerLeaveReasonConnectionMaxAge) {
 				return endedFor(domain.DisconnectStoppedReading)
@@ -576,7 +579,7 @@ func (s *Server) renew(ctx context.Context, log *slog.Logger, id domain.Identity
 // report records the check results the worker reported on conn; a failed
 // write is logged, and the worker's next report tries again.
 func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.Connection, c *workerv1.CheckResults) {
-	r := domain.CheckReport{Ready: c.GetReady(), FailedCheck: c.GetFailedCheck(), ClockOffset: clockOffsetFromProto(c)}
+	r := checksFromProto(c)
 	if err := s.sessions.Report(ctx, conn, r); err != nil {
 		log.Error("Recording the worker's check results failed", "error", err)
 		return
@@ -585,13 +588,14 @@ func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.
 		"clock_offset_seconds", r.ClockOffset.Seconds, "clock_offset_known", r.ClockOffset.Known)
 }
 
-// clockOffsetFromProto reads the clock offset of c: unknown when the worker
-// has measured none.
-func clockOffsetFromProto(c *workerv1.CheckResults) domain.ClockOffset {
-	if c.GetClockOffset() == nil {
-		return domain.ClockOffset{}
+// checksFromProto reads c: its clock offset is unknown when the worker has
+// measured none.
+func checksFromProto(c *workerv1.CheckResults) domain.CheckReport {
+	r := domain.CheckReport{Ready: c.GetReady(), FailedCheck: c.GetFailedCheck()}
+	if c.GetClockOffset() != nil {
+		r.ClockOffset = domain.ClockOffset{Seconds: c.GetClockOffset().AsDuration().Seconds(), Known: true}
 	}
-	return domain.ClockOffset{Seconds: c.GetClockOffset().AsDuration().Seconds(), Known: true}
+	return r
 }
 
 // countTakeover counts a takeover of the worker id names and logs the source
@@ -630,8 +634,6 @@ func helloFromProto(h *workerv1.Hello) domain.Hello {
 		RecipeVersions:   h.GetRecipeVersions(),
 		JobCapacity:      h.GetJobCapacity(),
 		DoneUpTo:         h.GetDoneUpTo(),
-		Ready:            h.GetChecks().GetReady(),
-		FailedCheck:      h.GetChecks().GetFailedCheck(),
-		ClockOffset:      clockOffsetFromProto(h.GetChecks()),
+		CheckReport:      checksFromProto(h.GetChecks()),
 	}
 }

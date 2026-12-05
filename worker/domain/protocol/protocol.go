@@ -13,19 +13,16 @@ type Hello struct {
 	RecipeVersions   []uint32
 	JobCapacity      uint32
 	DoneUpTo         uint64
-	Ready            bool
-	FailedCheck      string
-	// ClockOffset is the worker's clock minus execution-controller's database
-	// clock, as the worker last measured it, on this connection or an earlier
-	// one; ClockOffsetKnown is false until it has measured one.
-	ClockOffset      time.Duration
-	ClockOffsetKnown bool
+	// CheckResults is the worker's readiness and the clock offset it last
+	// measured, on this connection or an earlier one.
+	CheckResults
 }
 
-// CheckResults is what the worker reports about itself after Welcome
-// whenever it changes from what it last told the connection: its readiness,
-// the first start-up check that failed, and its clock offset (its clock
-// minus execution-controller's database clock).
+// CheckResults is what the worker reports about itself, in Hello and after
+// Welcome whenever it changes from what it last told the connection: its
+// readiness, the first start-up check that failed, and its clock offset (its
+// clock minus execution-controller's database clock; ClockOffsetKnown is
+// false until it has measured one).
 type CheckResults struct {
 	Ready            bool
 	FailedCheck      string

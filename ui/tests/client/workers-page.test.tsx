@@ -82,7 +82,7 @@ describe('WorkersPage', () => {
     const facts = Array.from(card.querySelectorAll('.preview-facts > span:not(.preview-facts__sep)')).map((e) => e.textContent);
     expect(facts).toEqual(expect.arrayContaining(['No working connection', `lease last renewed ${new Date(LAPSED.renewed_at!).toLocaleString()}`]));
     const warnings = Array.from(card.querySelectorAll('.info-strip--warning')).map((e) => e.textContent);
-    expect(warnings.some((t) => t?.includes('12.3 s behind continuo') && t.includes('refuses work'))).toBe(true);
+    expect(warnings.some((t) => t?.includes('12.3 s behind continuo') && t.includes('more than 10 s off'))).toBe(true);
     expect(warnings).toContainEqual(expect.stringContaining("Taken over 1 time: two processes held the worker's key"));
   });
 

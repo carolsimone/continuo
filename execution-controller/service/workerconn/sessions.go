@@ -102,7 +102,7 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 	renewalsBefore := s.renewals
 	s.mu.Unlock()
 	lease, dbNow, err := s.repo.Take(ctx, domain.Taking{Identity: id, Instance: s.instance, FromAddress: from,
-		Version: h.Version, Ready: h.Ready, FailedCheck: h.FailedCheck, ClockOffset: h.ClockOffset}, domain.LeaseDuration)
+		Version: h.Version, CheckReport: h.CheckReport}, domain.LeaseDuration)
 	if errors.Is(err, domain.ErrWorkerRemoved) {
 		return nil, domain.RemovedRefusal(id), nil
 	}
@@ -135,10 +135,11 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 	return conn, nil, nil
 }
 
-// Close releases conn's lease after its connection closed for reason, which
-// counts one disconnect of the worker for reason. When the worker has already
+// Close releases conn's lease after its connection closed for reason, and
+// counts one disconnect of the worker for reason (none for an empty reason,
+// the older connection of a takeover). When the worker has already
 // reconnected, to this instance or another, the newer connection's lease
-// stays held and no disconnect is counted.
+// stays held.
 func (s *Sessions) Close(ctx context.Context, conn *Connection, reason domain.DisconnectReason) error {
 	s.mu.Lock()
 	if cur, ok := s.held[conn.Lease.Identity]; ok && cur == conn {

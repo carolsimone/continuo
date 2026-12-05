@@ -1,4 +1,5 @@
-// The clock offset past which a worker is not ready and refuses every Run.
+// The clock offset past which the worker warns, in its log, that its clock is
+// off (the worker's clockOffsetWarning).
 const CLOCK_OFFSET_LIMIT_SECONDS = 10;
 
 // clockOffsetText says how far the worker's clock is from continuo's (the
@@ -11,7 +12,7 @@ export function clockOffsetText(offset: number | null): string {
 }
 
 // clockOffsetOff reports whether the offset is past the limit at which the
-// worker refuses work.
+// worker warns that its clock is off.
 export function clockOffsetOff(offset: number | null): boolean {
   return offset !== null && Math.abs(offset) > CLOCK_OFFSET_LIMIT_SECONDS;
 }

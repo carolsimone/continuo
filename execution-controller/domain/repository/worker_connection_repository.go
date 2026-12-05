@@ -28,10 +28,11 @@ type WorkerConnectionRepository interface {
 	// worker (LossRemoved), which is left as it is.
 	Renew(ctx context.Context, instance string, held []workerconn.Lease, validFor time.Duration) (time.Time, []workerconn.LostLease, error)
 	// Release ends the lease l of instance after its connection closed for
-	// reason: it clears the holder and valid_until, records when the
-	// connection closed and counts one disconnect for reason, in one
-	// statement. A lease another connection took since is left alone, and
-	// counts no disconnect.
+	// reason: it counts one disconnect for reason and, while instance still
+	// holds the lease at l's epoch, clears the holder and valid_until and
+	// records when the connection closed, in one statement. A lease another
+	// connection took since is left alone. An empty reason (the older
+	// connection of a takeover) counts no disconnect.
 	Release(ctx context.Context, instance string, l workerconn.Lease, reason workerconn.DisconnectReason) error
 	// Report records the worker's readiness and clock offset that the
 	// connection holding the lease l of instance reported after Hello. A
@@ -48,7 +49,8 @@ type WorkerConnectionRepository interface {
 // WorkerStatusReader reads every worker's connection from worker_connections
 // and the tables beside it, the same on every execution-controller instance.
 type WorkerStatusReader interface {
-	// Statuses returns every worker's connection, ordered by tenant and
+	// Statuses returns the connection of every worker that is not removed
+	// (a removed worker is cut off on purpose), ordered by tenant and
 	// worker, with its disconnects and offline spells, and the database's
 	// time it was read at.
 	Statuses(ctx context.Context) ([]workerconn.Status, time.Time, error)

@@ -9,7 +9,6 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
-	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/stretchr/testify/require"
@@ -26,7 +25,7 @@ func TestWorkerCollector_AnOfflineWorkerShowsZeroOnEveryInstance(t *testing.T) {
 	repo := postgres.NewWorkerConnectionRepository(db)
 	instances := []*pkgmetrics.Registry{pkgmetrics.New("execution-controller"), pkgmetrics.New("execution-controller")}
 	for _, reg := range instances {
-		NewWorkerCollector(reg, workerconn.NewDirectory(repo))
+		NewWorkerCollector(reg, repo)
 	}
 	acme := domain.Identity{TenantID: "acme", WorkerID: "worker"}
 	connected := `continuo_worker_connected{component="execution-controller",tenant="acme",worker="worker"} `

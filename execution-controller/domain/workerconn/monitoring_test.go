@@ -16,7 +16,7 @@ func TestDisconnectReasons_ListEachReasonOnce(t *testing.T) {
 	assert.ElementsMatch(t, []workerconn.DisconnectReason{
 		workerconn.DisconnectMissedHeartbeats, workerconn.DisconnectWorkerClosed, workerconn.DisconnectShutdown,
 		workerconn.DisconnectConnectionMaxAge, workerconn.DisconnectWorkerRemoved, workerconn.DisconnectStoppedReading,
-		workerconn.DisconnectError,
+		workerconn.DisconnectReplaced, workerconn.DisconnectError,
 	}, reasons)
 	seen := map[workerconn.DisconnectReason]bool{}
 	for _, r := range reasons {

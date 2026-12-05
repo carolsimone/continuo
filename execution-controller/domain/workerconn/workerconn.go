@@ -38,11 +38,9 @@ type Hello struct {
 	RecipeVersions   []uint32
 	JobCapacity      uint32
 	DoneUpTo         uint64
-	Ready            bool
-	FailedCheck      string
-	// ClockOffset is the offset the worker measured on an earlier
-	// connection; unknown on its first.
-	ClockOffset ClockOffset
+	// CheckReport is the worker's readiness and the clock offset it measured
+	// on an earlier connection (unknown on its first).
+	CheckReport
 }
 
 // Refusal is execution-controller's answer to a worker it does not take: a
@@ -178,9 +176,7 @@ type Taking struct {
 	Instance    string
 	FromAddress string
 	Version     string
-	Ready       bool
-	FailedCheck string
-	ClockOffset ClockOffset
+	CheckReport
 }
 
 // Lease is a worker's lease as one connection holds it: the epoch the

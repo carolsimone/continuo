@@ -18,7 +18,7 @@ describe('clockOffsetText', () => {
 });
 
 describe('clockOffsetOff', () => {
-  it('is true only past 10 s either way, where the worker refuses work', () => {
+  it('is true only past 10 s either way, where the worker warns that its clock is off', () => {
     expect(clockOffsetOff(10)).toBe(false);
     expect(clockOffsetOff(10.1)).toBe(true);
     expect(clockOffsetOff(-12)).toBe(true);

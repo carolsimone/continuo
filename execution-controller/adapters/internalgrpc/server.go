@@ -12,7 +12,7 @@ import (
 	"time"
 
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
-	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/keepalive"
@@ -30,11 +30,6 @@ const (
 	keepaliveMinTime = 30 * time.Second
 )
 
-// WorkerStatusSource reads every worker's connection and the database's time.
-type WorkerStatusSource interface {
-	Statuses(ctx context.Context) ([]workerconn.Status, time.Time, error)
-}
-
 // Server serves the internal port. Start blocks serving the listener and
 // Shutdown stops it, so a caller can run Start in one goroutine and Shutdown
 // from a shutdown handler.
@@ -42,14 +37,14 @@ type Server struct {
 	executionv1.UnimplementedWorkerQueryServer
 	grpcServer *grpc.Server
 	listener   net.Listener
-	workers    WorkerStatusSource
+	workers    repository.WorkerStatusReader
 	logger     *slog.Logger
 }
 
 // NewServer listens on the TCP address addr (":50058"; port 0 picks a free
 // one) and returns a server ready to Start that reads the workers through
 // workers.
-func NewServer(addr string, workers WorkerStatusSource, logger *slog.Logger) (*Server, error) {
+func NewServer(addr string, workers repository.WorkerStatusReader, logger *slog.Logger) (*Server, error) {
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen on the internal port: %w", err)

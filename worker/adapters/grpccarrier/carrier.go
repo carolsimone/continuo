@@ -140,8 +140,7 @@ func (s *stream) Send(m protocol.Outgoing) error {
 		out.Body = &workerv1.FromWorker_Hello{Hello: &workerv1.Hello{
 			WorkerId: h.WorkerID, Version: h.Version, ProtocolVersions: h.ProtocolVersions, RecipeVersions: h.RecipeVersions,
 			JobCapacity: h.JobCapacity, DoneUpTo: h.DoneUpTo,
-			Checks: checksToProto(protocol.CheckResults{Ready: h.Ready, FailedCheck: h.FailedCheck,
-				ClockOffset: h.ClockOffset, ClockOffsetKnown: h.ClockOffsetKnown}),
+			Checks: checksToProto(h.CheckResults),
 		}}
 	case m.Heartbeat != nil:
 		out.Body = &workerv1.FromWorker_Heartbeat{Heartbeat: &workerv1.Heartbeat{

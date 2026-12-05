@@ -400,7 +400,7 @@ func TestTheClockOffsetCrossesTheCarrier(t *testing.T) {
 	f := startFakeEC(t)
 	stream, _ := openStream(t, f)
 	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1},
-		Ready: true, ClockOffset: -1500 * time.Millisecond, ClockOffsetKnown: true}}))
+		CheckResults: protocol.CheckResults{Ready: true, ClockOffset: -1500 * time.Millisecond, ClockOffsetKnown: true}}}))
 	_, err := stream.Recv()
 	require.NoError(t, err)
 

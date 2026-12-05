@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/prometheus/client_golang/prometheus"
@@ -12,18 +13,12 @@ import (
 // workerScrapeTimeout bounds the database reads one scrape makes.
 const workerScrapeTimeout = 5 * time.Second
 
-// WorkerStatusSource reads every worker's connection, and the database's
-// time, when Prometheus scrapes.
-type WorkerStatusSource interface {
-	Statuses(ctx context.Context) ([]workerconn.Status, time.Time, error)
-}
-
 // WorkerCollector exports each worker's connection, read from the database
 // at every scrape, so every execution-controller instance exports the same
 // values and a worker whose connection no instance holds shows as 0 on all of
 // them. Every series names the tenant and the worker.
 type WorkerCollector struct {
-	source      WorkerStatusSource
+	source      repository.WorkerStatusReader
 	connected   *prometheus.Desc
 	disconnects *prometheus.Desc
 	offline     *prometheus.Desc
@@ -36,7 +31,7 @@ type WorkerCollector struct {
 // source: continuo_worker_connected, continuo_worker_disconnects_total,
 // continuo_worker_offline_seconds, continuo_worker_lease_age_seconds,
 // continuo_worker_takeovers_total and continuo_worker_clock_offset_seconds.
-func NewWorkerCollector(reg *pkgmetrics.Registry, source WorkerStatusSource) *WorkerCollector {
+func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatusReader) *WorkerCollector {
 	labels := []string{"tenant", "worker"}
 	c := &WorkerCollector{source: source,
 		connected: prometheus.NewDesc("continuo_worker_connected",

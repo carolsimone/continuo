@@ -508,9 +508,8 @@ func main() {
 	// each exports the same values and a worker whose connection no instance
 	// holds shows as offline on all of them. The ui reads the same rows
 	// through the internal port.
-	workerDirectory := workerconn.NewDirectory(workerConnections)
-	ecmetrics.NewWorkerCollector(metricsReg, workerDirectory)
-	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerDirectory, logger)
+	ecmetrics.NewWorkerCollector(metricsReg, workerConnections)
+	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger)
 	if err != nil {
 		logger.Error("Failed to open the internal port", "port", cfg.InternalGRPCPort, "error", err)
 		os.Exit(1)

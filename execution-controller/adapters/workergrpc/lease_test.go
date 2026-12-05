@@ -128,6 +128,8 @@ func TestTheNewerConnectionHoldsTheLeaseAndTheOlderInstanceCloses(t *testing.T) 
 	assert.Equal(t, int64(second), row.Epoch)
 	assert.Zero(t, a.takeovers(t, "worker"))
 	assert.Contains(t, a.logs.String(), "a newer connection holds the worker's lease")
+	assert.Equal(t, map[string]int64{"replaced": 1}, a.disconnects(t, "worker", 1),
+		"the older connection broke unseen and the worker replaced it: one disconnect")
 }
 
 // A connection that keeps sending heartbeats after a newer connection took
@@ -150,6 +152,8 @@ func TestAHeartbeatOnTheOlderConnectionAfterATakeoverIsCounted(t *testing.T) {
 	ends(t, older, 5*time.Second)
 	cancelOlder()
 	assert.Equal(t, int64(1), a.takeovers(t, "worker"))
+	assert.Never(t, func() bool { return len(a.disconnects(t, "worker", 0)) > 0 }, 500*time.Millisecond, 50*time.Millisecond,
+		"a takeover is no disconnect")
 	logs := a.logs.String()
 	assert.Contains(t, logs, "Worker taken over")
 	assert.Contains(t, logs, "from="+oldFrom)

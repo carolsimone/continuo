@@ -249,7 +249,7 @@ func TestAFirstStartRegistersOnceAndSaysHello(t *testing.T) {
 	hello := recvHello(t, s)
 
 	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{1},
-		RecipeVersions: []uint32{1}, JobCapacity: 8, Ready: true}, hello)
+		RecipeVersions: []uint32{1}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true}}, hello)
 	assert.Equal(t, 1, h.carrier.registerCount())
 	stored, _ := h.store.Load(context.Background())
 	assert.NotEmpty(t, stored.Key)
@@ -500,10 +500,10 @@ type recordingObserver struct {
 	offsets []time.Duration
 }
 
-func (o *recordingObserver) Connection(result string) {
+func (o *recordingObserver) Connection(result ports.ConnectionResult) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.results = append(o.results, result)
+	o.results = append(o.results, string(result))
 }
 func (o *recordingObserver) ConnectionOpen(open bool) {
 	o.mu.Lock()

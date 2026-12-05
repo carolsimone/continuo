@@ -32,13 +32,6 @@ const clockOffsetWarning = 10 * time.Second
 // the one the worker last told the connection before it reports it again.
 const clockOffsetReportStep = time.Second
 
-// The results the connector tells its observer for a connection.
-const (
-	connectionWelcomed = "welcomed"
-	connectionRefused  = "refused"
-	connectionFailed   = "failed"
-)
-
 // Config is what the worker says about itself and the rhythm of its control
 // stream.
 type Config struct {
@@ -85,7 +78,9 @@ type Option func(*Connector)
 
 // WithObserver tells observer what the connection does, for the worker's own
 // metrics.
-func WithObserver(observer ports.Observer) Option { return func(c *Connector) { c.observer = observer } }
+func WithObserver(observer ports.Observer) Option {
+	return func(c *Connector) { c.observer = observer }
+}
 
 // WithRandom replaces the source of the random part of each reconnect wait.
 func WithRandom(f func() float64) Option { return func(c *Connector) { c.random = f } }
@@ -122,10 +117,10 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 // noObserver hears nothing.
 type noObserver struct{}
 
-func (noObserver) Connection(string)         {}
-func (noObserver) ConnectionOpen(bool)       {}
-func (noObserver) IntentTaken()              {}
-func (noObserver) ClockOffset(time.Duration) {}
+func (noObserver) Connection(ports.ConnectionResult) {}
+func (noObserver) ConnectionOpen(bool)               {}
+func (noObserver) IntentTaken()                      {}
+func (noObserver) ClockOffset(time.Duration)         {}
 
 func sleepContext(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
@@ -155,9 +150,9 @@ func (c *Connector) Run(ctx context.Context) error {
 		case welcomed:
 			failures = 0
 		case errors.As(err, &refused):
-			c.observer.Connection(connectionRefused)
+			c.observer.Connection(ports.ConnectionRefused)
 		default:
-			c.observer.Connection(connectionFailed)
+			c.observer.Connection(ports.ConnectionFailed)
 		}
 		wait := reconnect.Delay(failures, c.random)
 		var leave leftError
@@ -293,8 +288,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 	if err := stream.Send(protocol.Outgoing{Hello: &protocol.Hello{
 		WorkerID: c.cfg.WorkerID, Version: c.cfg.Version,
 		ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}, RecipeVersions: []uint32{workerprotocol.RecipeVersion},
-		JobCapacity: c.cfg.JobCapacity, DoneUpTo: doneUpTo, Ready: told.Ready,
-		ClockOffset: told.ClockOffset, ClockOffsetKnown: told.ClockOffsetKnown,
+		JobCapacity: c.cfg.JobCapacity, DoneUpTo: doneUpTo, CheckResults: told,
 	}}); err != nil {
 		c.noteCertificate(err)
 		return false, fmt.Errorf("send Hello: %w", err)
@@ -352,7 +346,7 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 			return false, err
 		}
 		c.logger.Info("Connected to execution-controller", "epoch", m.Welcome.Epoch, "done_up_to", m.Welcome.DoneUpTo)
-		c.observer.Connection(connectionWelcomed)
+		c.observer.Connection(ports.ConnectionWelcomed)
 		c.observer.ConnectionOpen(true)
 		defer c.observer.ConnectionOpen(false)
 	case err := <-recvErr:

@@ -11,10 +11,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// connectionResults are the results a connection ends up with, each exported
-// from the start.
-var connectionResults = []string{"welcomed", "refused", "failed"}
-
 // Metrics hears the connector and exports what it hears.
 type Metrics struct {
 	open        prometheus.Gauge
@@ -53,15 +49,17 @@ func New(reg *pkgmetrics.Registry) *Metrics {
 			Help: "The worker's clock minus execution-controller's database clock, as the worker last measured it; positive when the worker is ahead.",
 		}),
 	}
-	for _, r := range connectionResults {
-		m.connections.WithLabelValues(r)
+	for _, r := range ports.ConnectionResults() {
+		m.connections.WithLabelValues(string(r))
 	}
 	reg.Register(m.open, m.connections, m.intents)
 	return m
 }
 
 // Connection counts one connection that ended up with result.
-func (m *Metrics) Connection(result string) { m.connections.WithLabelValues(result).Inc() }
+func (m *Metrics) Connection(result ports.ConnectionResult) {
+	m.connections.WithLabelValues(string(result)).Inc()
+}
 
 // ConnectionOpen sets whether a welcomed connection is open.
 func (m *Metrics) ConnectionOpen(open bool) {

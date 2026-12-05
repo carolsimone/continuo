@@ -141,7 +141,7 @@ var (
 )
 
 func helloOf(id domain.Identity) domain.Hello {
-	return domain.Hello{WorkerID: id.WorkerID, Version: "0.27.0", ProtocolVersions: []uint32{1}, Ready: true}
+	return domain.Hello{WorkerID: id.WorkerID, Version: "0.27.0", ProtocolVersions: []uint32{1}, CheckReport: domain.CheckReport{Ready: true}}
 }
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -479,20 +479,4 @@ func TestSessions_RecordTheHelloTheReasonAndTheReports(t *testing.T) {
 	require.NoError(t, s.Close(ctx, newer, domain.DisconnectShutdown))
 	assert.Equal(t, []domain.DisconnectReason{domain.DisconnectShutdown}, repo.releases,
 		"only the connection that held the lease counts its disconnect")
-}
-
-// The Directory reads every worker's connection through the repository.
-func TestDirectory_ReadsEveryWorker(t *testing.T) {
-	repo := newLeases()
-	s := workerconn.NewSessions(repo, domain.NewJudge("", 1), "ec-1", slog.New(slog.NewTextHandler(io.Discard, nil)))
-	_, _, err := s.Open(context.Background(), acme, helloOf(acme), "")
-	require.NoError(t, err)
-
-	statuses, at, err := workerconn.NewDirectory(repo).Statuses(context.Background())
-
-	require.NoError(t, err)
-	assert.Equal(t, repo.dbNow, at)
-	require.Len(t, statuses, 1)
-	assert.Equal(t, acme, statuses[0].Identity)
-	assert.True(t, statuses[0].Connected)
 }

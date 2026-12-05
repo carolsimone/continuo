@@ -47,10 +47,8 @@ type IdentityStore interface {
 // Observer hears what the worker's connection does, for the worker's own
 // metrics.
 type Observer interface {
-	// Connection tells how one connection ended up: "welcomed",
-	// "refused" (execution-controller answered a refusal) or "failed" (it
-	// could not be opened, or ended before Welcome).
-	Connection(result string)
+	// Connection tells how one connection ended up.
+	Connection(result ConnectionResult)
 	// ConnectionOpen tells that a welcomed connection opened (true) or
 	// closed (false).
 	ConnectionOpen(open bool)
@@ -59,6 +57,24 @@ type Observer interface {
 	// ClockOffset tells the clock offset the worker measured: its clock
 	// minus execution-controller's database clock.
 	ClockOffset(d time.Duration)
+}
+
+// ConnectionResult is how one connection of the worker ended up.
+type ConnectionResult string
+
+const (
+	// ConnectionWelcomed: execution-controller welcomed the worker.
+	ConnectionWelcomed ConnectionResult = "welcomed"
+	// ConnectionRefused: execution-controller answered a refusal.
+	ConnectionRefused ConnectionResult = "refused"
+	// ConnectionFailed: the connection could not be opened, or ended before
+	// Welcome.
+	ConnectionFailed ConnectionResult = "failed"
+)
+
+// ConnectionResults lists every ConnectionResult.
+func ConnectionResults() []ConnectionResult {
+	return []ConnectionResult{ConnectionWelcomed, ConnectionRefused, ConnectionFailed}
 }
 
 // Registration is what the worker needs to register and to trust

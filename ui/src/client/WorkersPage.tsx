@@ -57,7 +57,7 @@ function WorkerCard({ worker: w }: { worker: WorkerDTO }) {
       {offsetOff && (
         <div className="info-strip info-strip--warning">
           <span className="info-strip__icon" aria-hidden="true">⚠</span>
-          The worker's clock is {clockOffsetText(w.clock_offset_seconds)}: past 10 s it refuses work.
+          The worker's clock is {clockOffsetText(w.clock_offset_seconds)}: more than 10 s off. Set the clock of the worker's node right.
         </div>
       )}
       {w.takeovers > 0 && (

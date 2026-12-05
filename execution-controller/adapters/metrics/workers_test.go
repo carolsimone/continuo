@@ -48,7 +48,7 @@ func TestWorkerCollector_ExportsEveryWorkerFromTheDatabase(t *testing.T) {
 	NewWorkerCollector(reg, statuses{at: now, rows: []workerconn.Status{
 		{Identity: workerconn.Identity{TenantID: "acme", WorkerID: "worker"}, Connected: true,
 			RenewedAt: now.Add(-5 * time.Second), Takeovers: 2,
-			ClockOffset: workerconn.ClockOffset{Seconds: -1.5, Known: true},
+			CheckReport: workerconn.CheckReport{ClockOffset: workerconn.ClockOffset{Seconds: -1.5, Known: true}},
 			Disconnects: map[workerconn.DisconnectReason]uint64{workerconn.DisconnectMissedHeartbeats: 3},
 			OfflineSpells: []workerconn.OfflineBucket{{UpperBound: 5, Spells: 2, Seconds: 4},
 				{UpperBound: math.Inf(1), Spells: 1, Seconds: 100000}}},

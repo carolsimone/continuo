@@ -46,13 +46,17 @@ const (
 	// DisconnectStoppedReading: the worker left too many messages unread, so
 	// the instance closed the connection.
 	DisconnectStoppedReading DisconnectReason = "stopped_reading"
+	// DisconnectReplaced: the worker connected again while this connection
+	// still held its lease, and this connection sent nothing more: it broke
+	// without the instance seeing it close.
+	DisconnectReplaced DisconnectReason = "replaced"
 	// DisconnectError: the connection failed on the network or in gRPC.
 	DisconnectError DisconnectReason = "error"
 )
 
 var disconnectReasons = []DisconnectReason{
 	DisconnectMissedHeartbeats, DisconnectWorkerClosed, DisconnectShutdown, DisconnectConnectionMaxAge,
-	DisconnectWorkerRemoved, DisconnectStoppedReading, DisconnectError,
+	DisconnectWorkerRemoved, DisconnectStoppedReading, DisconnectReplaced, DisconnectError,
 }
 
 // DisconnectReasons returns every reason a connection ends for, each once.
@@ -128,13 +132,13 @@ type Status struct {
 	DisconnectedSince time.Time
 	FromAddress       string
 	Version           string
-	ClockOffset       ClockOffset
 	// RenewedAt is when the lease was last taken or renewed; zero for a lease
 	// taken before execution-controller recorded it.
-	RenewedAt   time.Time
-	Ready       bool
-	FailedCheck string
-	Takeovers   uint64
+	RenewedAt time.Time
+	// CheckReport is the readiness and clock offset the worker last
+	// reported.
+	CheckReport
+	Takeovers uint64
 	// Disconnects counts the connections that ended, by reason; a reason
 	// with none is absent.
 	Disconnects map[DisconnectReason]uint64

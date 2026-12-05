@@ -175,10 +175,9 @@ func (r *workerConnectionRepository) Release(ctx context.Context, instance strin
 		    UPDATE worker_connections
 		       SET held_by_instance = NULL, valid_until = NULL, disconnected_since = now()
 		     WHERE tenant_id = $1 AND worker_id = $2 AND epoch = $3 AND held_by_instance = $4
-		    RETURNING tenant_id, worker_id
 		)
 		INSERT INTO worker_disconnects AS d (tenant_id, worker_id, reason, total)
-		SELECT tenant_id, worker_id, $5, 1 FROM released
+		SELECT $1, $2, $5, 1 WHERE $5 <> ''
 		ON CONFLICT (tenant_id, worker_id, reason) DO UPDATE SET total = d.total + 1`,
 		l.TenantID, l.WorkerID, epochParam(l.Epoch), instance, string(reason))
 	if err != nil {
@@ -229,7 +228,8 @@ func (r *workerConnectionRepository) Statuses(ctx context.Context) ([]workerconn
 		SELECT tenant_id, worker_id, held_by_instance IS NOT NULL AND valid_until > now(),
 		       coalesce(held_by_instance, ''), connected_since, disconnected_since, coalesce(from_address, ''),
 		       coalesce(version, ''), clock_offset_seconds, renewed_at, ready, coalesce(failed_check, ''), takeovers
-		  FROM worker_connections
+		  FROM worker_connections w
+		 WHERE NOT EXISTS (SELECT 1 FROM worker_removals r WHERE r.tenant_id = w.tenant_id AND r.worker_id = w.worker_id)
 		 ORDER BY tenant_id, worker_id`)
 	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("read the workers' leases: %w", err)

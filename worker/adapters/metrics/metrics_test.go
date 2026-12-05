@@ -7,6 +7,7 @@ import (
 	"time"
 
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
+	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
 func scrape(reg *pkgmetrics.Registry) string {
@@ -38,8 +39,8 @@ func TestMetrics_ExportTheWorkersOwnSeries(t *testing.T) {
 		t.Error("a clock offset is exported before the worker measured one")
 	}
 
-	m.Connection("failed")
-	m.Connection("welcomed")
+	m.Connection(ports.ConnectionFailed)
+	m.Connection(ports.ConnectionWelcomed)
 	m.ConnectionOpen(true)
 	m.IntentTaken()
 	m.IntentTaken()

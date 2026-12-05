@@ -10,6 +10,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/internalgrpc"
 	executionv1 "github.com/carolsimone/continuo/execution-controller/api/execution/v1"
+	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,7 +30,7 @@ func (s statuses) Statuses(context.Context) ([]workerconn.Status, time.Time, err
 	return s.rows, s.at, s.err
 }
 
-func serve(t *testing.T, source internalgrpc.WorkerStatusSource) executionv1.WorkerQueryClient {
+func serve(t *testing.T, source repository.WorkerStatusReader) executionv1.WorkerQueryClient {
 	t.Helper()
 	srv, err := internalgrpc.NewServer("127.0.0.1:0", source, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	require.NoError(t, err)
@@ -52,10 +53,10 @@ func TestListWorkers_AnswersEveryWorker(t *testing.T) {
 	client := serve(t, statuses{at: at, rows: []workerconn.Status{
 		{Identity: workerconn.Identity{TenantID: "acme", WorkerID: "worker"}, Connected: true, Instance: "ec-1",
 			ConnectedSince: at.Add(-time.Hour), FromAddress: "203.0.113.9:4000", Version: "0.27.0",
-			ClockOffset: workerconn.ClockOffset{Seconds: 2.1, Known: true}, RenewedAt: at.Add(-3 * time.Second),
-			Ready: true, Takeovers: 1},
+			CheckReport: workerconn.CheckReport{Ready: true, ClockOffset: workerconn.ClockOffset{Seconds: 2.1, Known: true}},
+			RenewedAt:   at.Add(-3 * time.Second), Takeovers: 1},
 		{Identity: workerconn.Identity{TenantID: "globex", WorkerID: "edge"}, ConnectedSince: at.Add(-2 * time.Hour),
-			DisconnectedSince: at.Add(-time.Minute), FailedCheck: "warehouse"},
+			DisconnectedSince: at.Add(-time.Minute), CheckReport: workerconn.CheckReport{FailedCheck: "warehouse"}},
 	}})
 
 	resp, err := client.ListWorkers(context.Background(), &executionv1.ListWorkersRequest{})
