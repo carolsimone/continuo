@@ -151,12 +151,12 @@ is not published as a download, so build it from a clone of the
 [continuo repository](https://github.com/carolsimone/continuo) with Go
 installed: `make -C cli install` puts it in `$GOBIN` (`~/go/bin` by default). It
 reaches the `run-controller` and `catalog` components over gRPC, at
-`localhost:50051` and `localhost:50052` unless you set
+`localhost:20051` and `localhost:20052` unless you set
 `CONTINUO_RUN_CONTROLLER_ADDR` and `CONTINUO_CATALOG_ADDR`, so forward both first:
 
 ```bash
-kubectl -n continuo port-forward svc/run-controller 50051:50051 &
-kubectl -n continuo port-forward svc/catalog 50052:50052 &
+kubectl -n continuo port-forward svc/run-controller 20051:50051 &
+kubectl -n continuo port-forward svc/catalog 20052:50052 &
 
 continuo schedule list
 ```

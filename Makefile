@@ -147,16 +147,19 @@ e2e-full:  ## Complete E2E test from a running docker-compose env (up -d + start
 # ── CI contract: SINGLE entrypoints used identically by local dev and CI jobs.
 GO_COMPONENTS := run-controller catalog execution-controller release-controller \
                remediation agent-remediation agent-chat dead-letter-controller egress-proxy worker
+# Every long-running component: the Go ones and the Python one.
+COMPONENTS := $(GO_COMPONENTS) topology-controller
 # One-shot jobs the stack needs before the components: migrations runs every
 # Flyway migration and grants each component's login its rights; streams-init
 # creates every Redis stream and consumer group.
 MIGRATION_JOBS := migrations streams-init
 
-# Where the compose stack's published ports are reachable from THIS host. On a
-# kind lane of the self-hosted runner, the lane's own Docker daemon publishes
-# on 127.0.N.1 and the runner exports CI_HOST_IP to match; everywhere else
-# (laptops, GitHub-hosted fork-PR runs) it is localhost.
-CI_HOST_IP ?= localhost
+# The groups of `make test-go` that CI runs as jobs of their own (go-test-groups
+# prints them): each name below is a group alone, and every other component of
+# GO_COMPONENTS joins the last group, so a new component is never left out. The
+# three groups take about four minutes each.
+GO_TEST_ALONE := pkg catalog
+GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 
 # The host ports the data dependencies publish, which docker-compose.yml reads
 # under the same names. Set them to run a second stack beside one that holds the
@@ -178,8 +181,8 @@ export PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT
 # every stream and consumer group. The only images built are the one-shot jobs'
 # (the Flyway image, and the dead-letter-controller dev image that runs
 # streams-init). Each job runs the code baked into its image, so each is rebuilt
-# here and a change to it is what the tests exercise. Tests reach these via
-# POSTGRES_HOST=$(CI_HOST_IP).
+# here and a change to it is what the tests exercise. Tests reach these on
+# localhost, at the host ports above.
 .PHONY: test-deps-up
 test-deps-up:
 	$(DOCKER_COMPOSE) up -d postgres neo4j redis
@@ -228,37 +231,102 @@ test-go: test-deps-up
 	  extra=; pkgs=./...; \
 	  case $$s in \
 	    run-controller) db=continuo_run_controller; \
-	      extra="REDIS_ADDR=$(CI_HOST_IP):$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo";; \
+	      extra="REDIS_ADDR=localhost:$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo";; \
 	    catalog) db=; extra="GOFLAGS=-p=1";; \
 	    execution-controller) db=continuo_execution;; \
 	    release-controller) db=continuo_release; \
-	      extra="RELEASE_TEST_PG_DSN=postgres://continuo_svc:continuo@$(CI_HOST_IP):$(PG_HOST_PORT)/continuo_release?sslmode=disable GOFLAGS=-p=1";; \
+	      extra="RELEASE_TEST_PG_DSN=postgres://continuo_svc:continuo@localhost:$(PG_HOST_PORT)/continuo_release?sslmode=disable GOFLAGS=-p=1";; \
 	    remediation) db=continuo_remediation;; \
 	    dead-letter-controller) db=continuo_dead_letter; \
-	      extra="REDIS_ADDR=$(CI_HOST_IP):$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \
+	      extra="REDIS_ADDR=localhost:$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \
 	    agent-remediation) db=continuo_agent_remediation;; agent-chat) db=continuo_agent_chat;; \
 	    egress-proxy|worker) db=;; \
 	    pkg) db=continuo_execution; pkgs=./...; \
-	      extra="REDIS_ADDR=$(CI_HOST_IP):$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \
+	      extra="REDIS_ADDR=localhost:$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \
 	    *) echo "unknown component $$s" >&2; exit 2;; \
 	  esac; \
 	  echo "== go test $$s (db=$$db) =="; \
-	  (cd $$s && env POSTGRES_HOST=$(CI_HOST_IP) POSTGRES_PORT=$(PG_HOST_PORT) POSTGRES_DB=$$db \
+	  (cd $$s && env POSTGRES_HOST=localhost POSTGRES_PORT=$(PG_HOST_PORT) POSTGRES_DB=$$db \
 	     POSTGRES_USER=continuo_svc POSTGRES_PASSWORD=continuo DB_SSLMODE=disable \
-	     NEO4J_HOST=$(CI_HOST_IP) NEO4J_URI=bolt://$(CI_HOST_IP):$(NEO4J_HOST_PORT) NEO4J_USER=neo4j \
+	     NEO4J_HOST=localhost NEO4J_URI=bolt://localhost:$(NEO4J_HOST_PORT) NEO4J_USER=neo4j \
 	     NEO4J_PASSWORD=atlas_password REQUIRE_TEST_DEPS=1 $$extra \
 	     go test -tags integration -count=1 $$pkgs -timeout 20m) || rc=1; \
 	done; exit $$rc
+
+# Prints the matrix of `make test-go` groups CI runs, one job per group, as
+# {"group":["pkg","catalog","run-controller execution-controller …"]}: each
+# entry is a COMPONENT value. Fails when GO_TEST_ALONE names a component that
+# make test-go does not know.
+.PHONY: go-test-groups
+go-test-groups:
+	@unknown='$(filter-out $(GO_COMPONENTS) pkg,$(GO_TEST_ALONE))'; \
+	  if [ -n "$$unknown" ]; then echo "go-test-groups: GO_TEST_ALONE names unknown components: $$unknown" >&2; exit 1; fi
+	@printf '{"group":['; sep=; \
+	  for g in $(GO_TEST_ALONE) $(if $(GO_TEST_REST),'$(GO_TEST_REST)'); do printf '%s"%s"' "$$sep" "$$g"; sep=,; done; \
+	  printf ']}\n'
 
 .PHONY: test-ui
 test-ui:
 	cd ui && npm ci && npm test && npm run knip
 
+# The component containers of the running stack: each of COMPONENTS that
+# docker-compose.yml starts without a profile.
+STACK_COMPONENTS = $(filter $(COMPONENTS),$(shell $(DOCKER_COMPOSE) config --services 2>/dev/null))
+
+# Waits until every component container of the stack is running, after
+# `make stack-up`. A container that is not running after a minute fails it,
+# with the container's last log lines.
+.PHONY: wait-for-components
+wait-for-components:
+	@test -n "$(STACK_COMPONENTS)" || { echo "wait-for-components: docker compose config lists none of: $(COMPONENTS)" >&2; exit 1; }
+	@bash -c 'source scripts/lib/common.sh && for c in $(STACK_COMPONENTS); do wait_for_container_running "$$c" || exit 1; done'
+
+# The tests that run inside the stack's containers, against the running stack
+# (`make stack-up`). CI's first e2e shard runs test-containers. Each target
+# stops at its first failure, and test-containers runs them in this order.
+.PHONY: test-containers test-agent-remediation-packaging test-topology-controller test-s3-sidecar test-dbt
+test-containers: test-agent-remediation-packaging test-topology-controller test-s3-sidecar test-dbt
+
+# agent-remediation/adapters/packaging shells out to the continuo-runtime CLI,
+# which only the agent-remediation image installs, so make test-go on the host
+# skips this package's integration test. It runs here, in the container, where
+# continuo-runtime is on PATH and the image holds the Go toolchain and the
+# source.
+test-agent-remediation-packaging:
+	docker exec agent-remediation go test -tags integration -count=1 ./adapters/packaging/... -v
+
+test-topology-controller:
+	docker exec topology-controller uv run pytest -v
+
+# continuo's own s3-sidecar scripts (compile_uploader, compile_extras,
+# parse_cache_fetcher, parse_rehearsal_check, overlay_fetcher, s3_common),
+# tested against boto3 and PyYAML in the uv image. The folder has no uv.lock,
+# so the dependencies are named with --with.
+test-s3-sidecar:
+	docker run --rm -v "$(CURDIR)/s3-sidecar:/app" -w /app \
+	  ghcr.io/astral-sh/uv:python3.12-bookworm-slim \
+	  sh -c "uv run --with boto3 --with pyyaml --with pytest pytest tests/ -v"
+
+# Every test under dbt/tests, unit and integration: the compile and S3 upload
+# round trip, the partial-parse rehearsal, continuo-dbt's full refresh against
+# Postgres and its run with a fake dbt, and the read-only projects mount. It
+# names the folder, not a file, so a new test module runs too.
+test-dbt:
+	docker exec \
+	  -e AWS_ACCESS_KEY_ID=minioadmin \
+	  -e AWS_SECRET_ACCESS_KEY=minioadmin \
+	  -e AWS_DEFAULT_REGION=us-east-1 \
+	  -e S3_ENDPOINT_URL=http://minio:9000 \
+	  -e S3_BUCKET=continuo \
+	  dbt-compile-and-load \
+	  uv run --with pytest pytest tests/ -v
+
+# Builds and starts topology-controller alone, then runs its tests.
 .PHONY: test-topology
 test-topology:
 	DOCKER_BUILDKIT=1 $(DOCKER_COMPOSE) build topology-controller
 	$(DOCKER_COMPOSE) up -d topology-controller
-	docker exec topology-controller uv run pytest -v
+	@$(MAKE) --no-print-directory test-topology-controller
 
 # Fast gates that need no running stack. CI runs this target verbatim (a single
 # `make guards` step), so a gate added here reaches CI automatically;
@@ -277,11 +345,11 @@ test-topology:
 # - check-dead-go: no Go function may be unreachable from every component main
 #   (deadcode, see scripts/check-dead-go.sh). golangci-lint's `unused` skips
 #   exported names and counts test callers, so it cannot see these.
-# - check-ci-alignment: ci.yml must call shared scripts / Make targets, never
-#   re-implement build/run/wait logic (or these guards) inline.
-# - check-docker-state-isolation: a workflow job must not share ~/.docker
-#   (builder pointer, registry credentials) with jobs running concurrently on
-#   the other runner agent.
+# - check-ci-alignment: ci-sharded.yml must call shared scripts / Make targets,
+#   never re-implement build/run/wait logic (or these guards) inline. Its
+#   _test.sh runs it against fixture workflows.
+# - check-docker-state-isolation: a workflow job that uses Docker must keep its
+#   ~/.docker (builder pointer, registry credentials) private to the job.
 # - check-kubeconfig-export: setup.sh must not reach a kubectl call without
 #   exporting the kind cluster's kubeconfig. Only `kind create cluster` writes
 #   that context, so an export left inside the create-only branch strands the
@@ -290,15 +358,6 @@ test-topology:
 # - check-release-tag-trigger: release.yml's tag glob must not claim another
 #   workflow's tag family, which would run the product release workflow on a
 #   tag that has no release images behind it.
-# - check-closed-pr-ci-cancel: cancel-closed-pr-ci.yml must fire on
-#   pull_request_target `closed` (a conflicted pull request starts no
-#   pull_request workflow), hold `actions: write`, run on a GitHub-hosted
-#   runner, check out nothing and write no `${{ }}` into a shell, and cancel
-#   only the closed pull request's own unfinished ci runs started before the
-#   closure, nothing once it is reopened and never a push run on main, so a
-#   closed pull request's ci stops holding the self-hosted runners a release
-#   deploy waits for. It runs the workflow's cancel step with a stub gh; its
-#   _test.sh runs it against edited copies of the workflow.
 # - check-validation-image-pin: the hand-maintained continuo-python-runtime
 #   image tag must not drift between the Makefile, scripts/lib/registry.sh
 #   (which pushes it to the local registry kind pulls from), docker-compose,
@@ -343,15 +402,22 @@ test-topology:
 # deadcode built by another Go is never used, and DEADCODE overrides the choice.
 # test-go-env_test.sh runs test-deps-up and test-go with a stub compose and go: the
 # host ports reach compose and the tests, and each one-shot job is rebuilt.
+# ci-targets_test.sh runs the targets ci-sharded.yml calls with stub compose,
+# docker and go: go-test-groups covers every component in exactly one group,
+# wait-for-components waits for exactly the stack's component containers, and
+# test-containers runs each container test.
 # pr-title-type_test.sh and sync-pr-type-labels_test.sh run the title-to-label
 # mapping that the pr-title check and the pr-labels workflow share: which
 # titles are accepted and which labels each yields, and (against a stub gh)
 # the add and remove calls that keep a pull request's type labels equal to its
 # title.
-# ci-disk-usage_test.sh and ci-free-disk_test.sh run the CI disk scripts against
-# stub df and docker commands: the free-space minimum that stops a job and the
-# values it refuses, and the one image removal that opens a job on a
-# self-hosted runner.
+# The scripts ci-sharded.yml runs, each against stub commands:
+# ci-disk-usage_test.sh (the disk report of each CI stage),
+# run-with-deadline_test.sh (the deadline that kills every process a step
+# started), ci-configure-docker_test.sh (the runner's Docker data folder and
+# image store) and install-host-tools_test.sh (kubectl at the kind cluster's
+# version, which every tracked mention of the kind node image must name).
+# e2e-shards_test.sh runs the planner that splits the e2e suite into shards.
 #
 # The tests cover the two Go modules no other test target reaches: pkg (the
 # cross-cutting static guards, among them pkg/deploycheck's TestNoRetiredNames,
@@ -379,11 +445,10 @@ guards:
 	bash scripts/check-dead-go_test.sh
 	bash scripts/test-go-env_test.sh
 	bash scripts/check-ci-alignment.sh
+	bash scripts/check-ci-alignment_test.sh
 	bash scripts/check-docker-state-isolation.sh
 	bash scripts/check-kubeconfig-export.sh
 	bash scripts/check-release-tag-trigger.sh
-	bash scripts/check-closed-pr-ci-cancel.sh
-	bash scripts/check-closed-pr-ci-cancel_test.sh
 	bash scripts/check-validation-image-pin.sh
 	bash scripts/check-validation-image-pin_test.sh
 	bash scripts/lib/registry_test.sh
@@ -403,7 +468,10 @@ guards:
 	bash scripts/pr-title-type_test.sh
 	bash scripts/sync-pr-type-labels_test.sh
 	bash scripts/ci-disk-usage_test.sh
-	bash scripts/ci-free-disk_test.sh
+	bash scripts/run-with-deadline_test.sh
+	bash scripts/ci-configure-docker_test.sh
+	bash scripts/install-host-tools_test.sh
+	bash scripts/ci-targets_test.sh
 	bash scripts/sarif-rebase_test.sh
 	bash scripts/e2e-shards_test.sh
 	cd pkg && go test ./...
@@ -426,11 +494,13 @@ stack-up:
 e2e:
 	bash tests/e2e/start-components.sh
 	$(DOCKER_COMPOSE) up -d ui
-	bash -c 'source scripts/lib/common.sh && wait_for_http_host http://$(CI_HOST_IP):8090/api/schedules'
+	bash -c 'source scripts/lib/common.sh && wait_for_http_host http://localhost:8090/api/schedules'
 	bash tests/e2e/deploy-execution-controller.sh
 	docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -count=1 -timeout 172m /app/tests/e2e/...
 	bash tests/e2e/cleanup-execution-controller.sh
 
-# Reproduce the whole pipeline locally (the "will CI pass?" gate).
+# Runs CI's checks locally, one after another, on one stack: what the ci-sharded
+# workflow's jobs run at the same time (its trino-seed-load job and the
+# topology-controller production image build aside).
 .PHONY: ci
-ci: guards test-go test-ui test-topology stack-up e2e
+ci: guards test-go test-ui stack-up wait-for-components test-containers e2e

@@ -78,7 +78,7 @@ const (
 // that expires first replaces a named assertion with a goroutine dump. Each
 // test's context deadline is therefore strictly greater than the sum of the
 // budgets it uses, and the suite's go test -timeout strictly greater than the
-// sum of both contexts (see the Makefile and .github/workflows/ci.yml).
+// sum of both contexts (see the Makefile and .github/workflows/ci-sharded.yml).
 //
 // Each budget is sized for the stage it covers and no more: a budget ten times
 // a stage's normal duration buys nothing when the stage works and costs exactly

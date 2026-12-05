@@ -8,8 +8,8 @@
 # renames a component or a database (so the chart references an image name or a
 # migration that main's published :latest does not yet contain) would fail the
 # install against those stale images — even though the PR is internally correct.
-# ci.yml's e2e suite already builds locally and never hit this; the chart-install
-# gate did. Building only the changed images here closes that gap without
+# ci-sharded.yml's e2e suite builds every image locally and never hits this; the
+# chart-install gate did. Building only the changed images here closes that gap without
 # rebuilding all ~13 every run.
 #
 # Only meaningful on pull_request runs. The release path (workflow_call, a real

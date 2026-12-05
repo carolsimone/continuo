@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
 """Splits the e2e suite into shards of about equal running time.
 
-Two subcommands:
+Three subcommands:
 
   durations  Reads `go test -v` or `go test -json` output (a GitHub Actions log
              is fine: its step and time prefix is ignored) on stdin and prints
              a JSON object mapping each top-level test to its seconds. Subtests
              are left out, since a shard runs a top-level test with all of them.
+             Each --add file, a JSON object of the same shape such as the one
+             `time` writes, is merged in when it exists.
+
+  time       Runs a command, with its output passed through, and writes
+             {"<name>": <seconds it took>} to the --out file, whether the
+             command passed or failed. Exits with the command's status. The
+             e2e job times the work its first shard runs besides tests this
+             way, so the durations file records it the way it records tests.
 
   plan       Reads the suite's test names (the output of `go test -list '.*'`,
              one name per line; any line that is not a test name is ignored)
@@ -17,9 +25,12 @@ Two subcommands:
              test the durations file does not know weighs the median of the
              known ones. Shards are filled longest test first, each test going
              to the shard with the least time so far (the fewest tests on a
-             tie), so the plan is the same for the same input.
+             tie), so the plan is the same for the same input. The first shard
+             starts with --reserve-first seconds of other work, or with the
+             seconds the durations file records under --reserve-first-from.
 
-stdout carries only the JSON result; diagnostics go to stderr.
+durations and plan print only their JSON result on stdout, and time only the
+command's own output; diagnostics go to stderr.
 """
 
 import argparse
@@ -27,7 +38,9 @@ import json
 import logging
 import re
 import statistics
+import subprocess
 import sys
+import time
 
 log = logging.getLogger("e2e-shards")
 
@@ -62,6 +75,35 @@ def parse_durations(lines):
         if match:
             durations[match.group(1)] = float(match.group(2))
     return durations
+
+
+def merge_durations(durations, paths):
+    """Returns durations with the entries of each existing JSON file in paths added."""
+    merged = dict(durations)
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                extra = json.load(f)
+        except FileNotFoundError:
+            log.info("%s does not exist; nothing added from it", path)
+            continue
+        merged.update({k: float(v) for k, v in extra.items()})
+    return merged
+
+
+def time_command(name, out, command):
+    """Runs command, writes {name: seconds} to out, and returns its exit status."""
+    start = time.monotonic()
+    try:
+        rc = subprocess.call(command)
+    except OSError as err:
+        log.error("cannot run %s: %s", command[0], err)
+        rc = 127
+    seconds = round(time.monotonic() - start, 2)
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump({name: seconds}, f)
+    log.info("%s took %.0fs and exited %d", name, seconds, rc)
+    return rc
 
 
 def parse_test_list(lines):
@@ -164,34 +206,63 @@ def check_cover(tests, shards):
 def main(argv):
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(name)s: %(levelname)s: %(message)s")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("durations", help="read go test output on stdin, print {test: seconds}")
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+    d = sub.add_parser("durations", help="read go test output on stdin, print {test: seconds}")
+    d.add_argument(
+        "--add",
+        action="append",
+        default=[],
+        help="JSON file of {name: seconds} to merge in when it exists (repeatable)",
+    )
+    t = sub.add_parser("time", help="run a command and write {name: seconds} to a file")
+    t.add_argument("--name", required=True, help="the name to record the seconds under")
+    t.add_argument("--out", required=True, help="the JSON file to write")
+    t.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
     p = sub.add_parser("plan", help="print a GitHub Actions matrix of shards")
     p.add_argument("--tests", required=True, help="file with the output of go test -list '.*'")
     p.add_argument("--durations", required=True, help="JSON file of {test: seconds}")
     p.add_argument("--shards", required=True, type=int, help="how many shards to make")
-    p.add_argument(
+    reserve = p.add_mutually_exclusive_group()
+    reserve.add_argument(
         "--reserve-first",
         type=float,
         default=0.0,
         help="seconds of other work the first shard runs besides its tests",
     )
+    reserve.add_argument(
+        "--reserve-first-from",
+        metavar="NAME",
+        help="the name the durations file records the first shard's other work under",
+    )
     args = parser.parse_args(argv)
 
-    if args.command == "durations":
-        durations = parse_durations(sys.stdin)
+    if args.subcommand == "durations":
+        durations = merge_durations(parse_durations(sys.stdin), args.add)
         if not durations:
-            log.error("no top-level test result found on stdin")
+            log.error("no top-level test result found on stdin, and nothing to add")
             return 1
         print(json.dumps(dict(sorted(durations.items())), indent=2))
         return 0
+
+    if args.subcommand == "time":
+        cmd = args.cmd[1:] if args.cmd[:1] == ["--"] else args.cmd
+        if not cmd:
+            log.error("time needs a command after --")
+            return 2
+        return time_command(args.name, args.out, cmd)
 
     with open(args.tests, encoding="utf-8") as f:
         tests = parse_test_list(f)
     with open(args.durations, encoding="utf-8") as f:
         durations = {k: float(v) for k, v in json.load(f).items()}
+    reserve_first = args.reserve_first
+    if args.reserve_first_from:
+        if args.reserve_first_from in durations:
+            reserve_first = durations.pop(args.reserve_first_from)
+        else:
+            log.warning("the durations file records no %s; the first shard reserves no time", args.reserve_first_from)
     try:
-        shards = plan(tests, durations, args.shards, args.reserve_first)
+        shards = plan(tests, durations, args.shards, reserve_first)
     except ValueError as err:
         log.error("%s", err)
         return 2

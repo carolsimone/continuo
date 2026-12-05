@@ -3,8 +3,8 @@ set -eo pipefail
 
 CLUSTER_NAME="continuo"
 
-KIND_VERSION="v0.30.0"
-
+# KIND_VERSION and KIND_NODE_IMAGE.
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/versions.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/registry.sh"
 
@@ -54,15 +54,16 @@ fi
 KIND_PID=""
 if ! kind get clusters 2>/dev/null | grep -q "^${CLUSTER_NAME}$"; then
     echo "Creating kind cluster '${CLUSTER_NAME}' in background..."
-    kind create cluster --name ${CLUSTER_NAME} --image kindest/node:v1.34.0 -v 3 --wait 5m --retain &
+    kind create cluster --name ${CLUSTER_NAME} --image "${KIND_NODE_IMAGE}" -v 3 --wait 5m --retain &
     KIND_PID=$!
 else
     echo "Kind cluster '${CLUSTER_NAME}' already exists."
 fi
 
 # Build Docker images while the kind cluster creates.
-# In CI, continuo-base is pre-built with layer cache by docker/build-push-action
-# before this script runs; skip building it again if it's already present.
+# In CI, continuo-base is pulled or built before this script runs
+# (.github/actions/provide-continuo-base); skip building it again if it's
+# already present.
 if ! docker image inspect continuo-base:latest > /dev/null 2>&1; then
     echo "Building continuo-base image..."
     DOCKER_BUILDKIT=1 docker build -t continuo-base:latest -f Dockerfile.base .
@@ -98,8 +99,8 @@ echo "Building service images (batched)..."
 # CI runner, building everything in parallel thrashes memory and disk I/O so badly
 # that layer export stalls (observed: one image export hung ~27 min). Batches of
 # BUILD_BATCH (default 2, ≈ the runner's CPU count) keep memory/disk in budget.
-# The buildable service list is derived from the merged compose config so it
-# tracks COMPOSE_FILE (CI adds docker-compose.ci.yml).
+# The buildable service list is derived from the compose config, so it tracks
+# docker-compose.yml.
 # Portable array build (macOS bash 3.2 has no `mapfile`).
 _buildable=()
 while IFS= read -r _svc; do [ -n "$_svc" ] && _buildable+=("$_svc"); done < <(docker compose config --format json \

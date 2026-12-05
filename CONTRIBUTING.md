@@ -57,6 +57,10 @@ Run a component's tests inside its container, for example:
 docker exec topology-controller uv run pytest -v
 ```
 
+With the stack up, `make test-containers` runs every test that CI runs inside the
+stack's containers: agent-remediation's packaging test, topology-controller, s3-sidecar
+and dbt.
+
 The Go tests run on the host. `make test-go` covers every component and `make test-go
 COMPONENT=pkg` one of them. Both first run `make test-deps-up`, which starts Postgres,
 Neo4j and Redis, rebuilds the one-shot jobs that migrate them and create the Redis

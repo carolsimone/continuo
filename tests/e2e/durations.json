@@ -104,5 +104,6 @@
   "TestUISingleNodeBuildOperation": 11.33,
   "TestUIWholeScheduleTestOperation": 11.19,
   "TestWholeScheduleTestOperation": 11.31,
-  "TestWholeScheduleTestOperationNoTestsFinalizesSkipped": 5.3
+  "TestWholeScheduleTestOperationNoTestsFinalizesSkipped": 5.3,
+  "container-tests": 110.0
 }
