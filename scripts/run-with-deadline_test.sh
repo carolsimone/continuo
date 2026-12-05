@@ -4,7 +4,7 @@
 # the command started, a background child that outlives it included.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/run-with-deadline.sh"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT; fail=0
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/run-with-deadline_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out" 2>/dev/null; fi; }
 alive(){ kill -0 "$1" 2>/dev/null; }
 

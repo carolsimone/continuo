@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SCRIPT=scripts/release/mirror-quickstart-images.sh
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/mirror-quickstart-images_test.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
 fail=0
 
 cat > "$TMP/docker" <<'STUB'

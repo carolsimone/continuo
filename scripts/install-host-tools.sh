@@ -38,7 +38,7 @@ if [ "$have" = "$KUBERNETES_VERSION" ]; then
   echo "kubectl ${have} is already installed"
 else
   echo "Installing kubectl ${KUBERNETES_VERSION} (found: ${have:-none})"
-  work="$(mktemp -d)"
+  work="$(mktemp -d "${TMPDIR:-/tmp}/install-host-tools.XXXXXX")"
   trap 'rm -rf "$work"' EXIT
   url="https://dl.k8s.io/release/${KUBERNETES_VERSION}/bin/linux/${arch}/kubectl"
   curl -fsSLo "${work}/kubectl" "$url"

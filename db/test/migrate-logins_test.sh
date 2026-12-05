@@ -14,7 +14,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 IMAGE="continuo-migrations-logins-test:local"
 NET="continuo-migrate-logins-$$"
-OUT="$(mktemp)"
+OUT="$(mktemp "${TMPDIR:-/tmp}/migrate-logins_test.XXXXXX")"
 CONTAINERS=()
 fail=0
 

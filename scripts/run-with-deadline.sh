@@ -21,7 +21,7 @@ shift 2
 shift
 case "$deadline" in ''|*[!0-9]*) echo "$0: the deadline must be a whole number of seconds, got '${deadline}'" >&2; exit 2 ;; esac
 
-marker="$(mktemp)"
+marker="$(mktemp "${TMPDIR:-/tmp}/run-with-deadline.XXXXXX")"
 trap 'rm -f "$marker"' EXIT
 
 # Monitor mode puts each background job in a process group of its own, whose

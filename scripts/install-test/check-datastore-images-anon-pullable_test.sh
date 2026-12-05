@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 SCRIPT=scripts/install-test/check-datastore-images-anon-pullable.sh
-TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/check-datastore-images-anon-pullable_test.XXXXXX")"; trap 'rm -rf "$TMP"' EXIT
 fail=0
 
 cat > "$TMP/helm" <<'STUB'
