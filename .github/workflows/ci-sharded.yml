@@ -194,7 +194,7 @@ jobs:
         # Loads this runner's own platform from the build cache above and
         # imports every dependency and the component's entrypoint module with
         # the image's interpreter, which fails if the venv was made for another
-        # Python.
+        # Python. The exit status is the check.
         if: steps.tc.outputs.build == 'true'
         env:
           TC_IMAGE: topology-controller-prod:ci-${{ github.run_id }}-${{ github.run_attempt }}
@@ -206,7 +206,7 @@ jobs:
             -f topology-controller/Dockerfile.prod topology-controller
           trap 'docker image rm -f "${TC_IMAGE}" >/dev/null 2>&1 || true' EXIT
           docker run --rm --entrypoint python "${TC_IMAGE}" -c \
-            "import boto3, google.protobuf, grpc, redis, sqlglot, yaml; import main; print('topology-controller prod image imports OK')"
+            "import boto3, google.protobuf, grpc, redis, sqlglot, yaml; import main"
 
   trino-seed-load:
     # Loads seeds with continuo-dbt's seed load macro, through dbt-trino

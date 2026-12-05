@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs scripts/run-with-deadline.sh: it passes the command's exit status on,
-# returns as soon as the command ends, and at the deadline kills every process
-# the command started, a background child that outlives it included.
+# returns as soon as the command ends, kills what the command left running
+# when it ends, and at the deadline kills every process the command started, a
+# background child that outlives it included.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/run-with-deadline.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/run-with-deadline_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -32,6 +33,15 @@ assert "the deadline names the label in an error annotation" "grep -q '::error::
 sleep 1
 assert "the deadline kills the command" "! alive \"\$(cat '$tmp/parent')\""
 assert "the deadline kills the command's background child" "! alive \"\$(cat '$tmp/child')\""
+
+# The command fails at once while its background child, the shape of a
+# `kind create` still running when a build failed, would keep going.
+start=$SECONDS
+bash "$S" 30 "a failing command with a child" -- bash -c "sleep 60 & echo \$! > '$tmp/child2'; exit 4" >"$tmp/out" 2>&1; rc=$?
+assert "a command that fails early passes its status on" "[ $rc -eq 4 ]"
+assert "the script returns when the command fails, not at the deadline" "[ $((SECONDS - start)) -lt 10 ]"
+sleep 1
+assert "the child a failed command left running is killed" "! alive \"\$(cat '$tmp/child2')\""
 
 bash "$S" 30 "a label" true >"$tmp/out" 2>&1; rc=$?
 assert "a call without -- is refused" "[ $rc -eq 2 ]"

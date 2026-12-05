@@ -5,7 +5,9 @@
 # background child, as scripts/setup.sh starts `kind create cluster &`, leaves
 # that child running after `timeout` fires; the child keeps the step's output
 # open, so the CI step never ends. This script runs the command in a process
-# group of its own and, at the deadline, kills the whole group.
+# group of its own and kills the whole group at the deadline, and also as soon
+# as the command itself ends, so a child it left behind (a `kind create` still
+# running when a build failed) cannot keep the step going either.
 #
 # Exits with the command's status. At the deadline it prints an error (a
 # GitHub Actions annotation) naming the label and exits 124.
@@ -41,6 +43,7 @@ set +m
 
 wait "$cmd_pid"
 rc=$?
+kill -KILL -- "-${cmd_pid}" 2>/dev/null
 kill -KILL -- "-${watchdog_pid}" 2>/dev/null
 wait "$watchdog_pid" 2>/dev/null
 
