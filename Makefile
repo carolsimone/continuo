@@ -469,6 +469,10 @@ test-topology:
 # started), ci-configure-docker_test.sh (the runner's Docker data folder and
 # image store) and install-host-tools_test.sh (kubectl at the kind cluster's
 # version, which every tracked mention of the kind node image must name).
+# lint-go_test.sh runs lint-go.sh against a fixture repository with stub go
+# and golangci-lint: the linter runs with GOTOOLCHAIN set to the Go version
+# go.work names (its toolchain line, else its go line), a caller's GOTOOLCHAIN
+# gives way to it, and a go.work that names none fails before linting.
 # e2e-shards_test.sh runs the planner that splits the e2e suite into shards,
 # and its refresh verdict: whether a run's times should replace the committed
 # ones. refresh-e2e-durations_test.sh runs the script the e2e-durations
@@ -559,6 +563,7 @@ guards:
 	bash scripts/install-host-tools_test.sh
 	bash scripts/ci-targets_test.sh
 	bash scripts/sarif-rebase_test.sh
+	bash scripts/lint-go_test.sh
 	bash scripts/e2e-shards_test.sh
 	bash scripts/refresh-e2e-durations_test.sh
 	bash scripts/ci-sharded-gate_test.sh
