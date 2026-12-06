@@ -99,3 +99,14 @@ func TestABoundedRecordFitsTheAnnotations(t *testing.T) {
 	small := attempt.Record{ResultBlock: "{}", PlatformText: "ok"}
 	assert.Equal(t, small, small.Bounded())
 }
+
+// Text that is not valid UTF-8, and the line and paragraph separators, cost
+// what they take escaped, so invalid bytes cannot push a record past the
+// annotation limit.
+func TestTextCostCountsWhatEscapingWrites(t *testing.T) {
+	assert.Equal(t, 6, attempt.TextCost("\xff"), "an invalid byte is written as \\ufffd")
+	assert.Equal(t, 6, attempt.TextCost("\u2028"), "a line separator is escaped")
+	assert.Equal(t, 3, attempt.TextCost("€"), "a valid character costs its bytes")
+	_, last := attempt.Printed(strings.Repeat("\xff", attempt.MaxLastLinesBytes))
+	assert.LessOrEqual(t, attempt.TextCost(last), attempt.MaxLastLinesBytes)
+}

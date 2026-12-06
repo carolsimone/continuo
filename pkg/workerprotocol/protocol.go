@@ -10,8 +10,9 @@ import (
 )
 
 // ProtocolVersion is the version of the worker protocol this build speaks.
-// Version 2 adds Run intents, Progress, Exit, ExitStored and Deliver; a
-// worker of version 1 takes every intent as asking for nothing.
+// This version carries Run intents, Progress, Exit, ExitStored and Deliver;
+// execution-controller refuses a worker that speaks only version 1, which
+// acts on no intent.
 const ProtocolVersion uint32 = 2
 
 // RecipeVersion is the version of the recipe format this build writes or

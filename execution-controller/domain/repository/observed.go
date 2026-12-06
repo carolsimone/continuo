@@ -13,9 +13,11 @@ import (
 // recorded yet (model.Deployment.AwaitingResult).
 type ObservedDeployments interface {
 	// GetByJobName returns the most recently created deployment that created
-	// or adopted a Job of jobName (its DeployedAt is set), or that was
-	// assigned to the worker, without locking it, or sql.ErrNoRows when none
-	// exists. As with
+	// or adopted a Job of jobName (its DeployedAt is set), else the most
+	// recent attempt assigned to the worker and asked to stop before the
+	// worker accepted its Run, without locking it, or sql.ErrNoRows when none
+	// exists. A row with a Job wins, so an attempt assigned to the worker never
+	// takes the name of another attempt's Job. As with
 	// DeploymentRepository.LoadByJobName, a deployment that only carries the
 	// name is never returned.
 	GetByJobName(ctx context.Context, jobName string) (*model.Deployment, error)

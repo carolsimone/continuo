@@ -10,6 +10,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -91,4 +92,29 @@ func TestAStoppedWorkerAttemptNotYetAcceptedHasItsJobDeleted(t *testing.T) {
 	require.NoError(t, h.o.Resync(context.Background()))
 	require.NoError(t, h.o.Process(context.Background(), d.JobName()))
 	assert.Equal(t, []string{d.JobName()}, h.term.deleted)
+}
+
+// A name an older attempt's Job holds, which a worker's attempt also names,
+// stays the older attempt's: the observer keeps following that Job and
+// never deletes it for the worker's attempt.
+func TestANameSharedWithARunningJobStaysThatJobs(t *testing.T) {
+	h := newHarness(t)
+	older := h.started(t, 0, h.now.Add(-time.Hour))
+	d := model.NewDeployment(older.Command(), nil, h.now)
+	cmd := d.Command()
+	cmd.TaskID, cmd.Attempt = uuid.NewString(), 1
+	d = model.NewDeployment(cmd, nil, h.now)
+	require.NoError(t, h.repo.Add(context.Background(), d))
+	require.NoError(t, d.Reserve())
+	require.NoError(t, d.AssignToWorker("worker", h.now.Add(15*time.Minute)))
+	_, err := d.Stop(h.now)
+	require.NoError(t, err)
+	require.NoError(t, h.repo.Save(context.Background(), d))
+	h.cache.obs = map[string]model.JobObservation{older.JobName(): {JobPresent: true,
+		JobTaskID: older.Command().TaskID, JobAttempt: "0", Pods: []model.PodObservation{runningPod(h.now.Add(-time.Minute))}}}
+
+	require.NoError(t, h.o.Process(context.Background(), older.JobName()))
+
+	assert.Empty(t, h.term.deleted, "the running Job is the older attempt's")
+	assert.Equal(t, model.StatusRunning, h.reload(t, older.JobName()).Status(), "the older attempt is still followed")
 }

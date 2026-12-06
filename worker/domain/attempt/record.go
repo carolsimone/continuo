@@ -7,6 +7,7 @@ import (
 	"hash"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/rowdump"
@@ -75,43 +76,58 @@ const (
 )
 
 // TextCost is how many bytes s takes escaped in a quoted string: six for a
-// control character, two for a quote or a backslash, one for any other byte.
+// control character, a byte that is not valid UTF-8 (written as \ufffd) and
+// the line and paragraph separators U+2028 and U+2029, two for a quote or a
+// backslash, and its own bytes for any other character.
 func TextCost(s string) int {
 	n := 0
-	for i := 0; i < len(s); i++ {
-		n += byteCost(s[i])
+	for i := 0; i < len(s); {
+		c, size := runeCost(s[i:])
+		n, i = n+c, i+size
 	}
 	return n
 }
 
-func byteCost(b byte) int {
+// runeCost is the escaped cost of the character s starts with, and its size
+// in bytes.
+func runeCost(s string) (cost, size int) {
+	r, size := utf8.DecodeRuneInString(s)
 	switch {
-	case b < 0x20:
-		return 6
-	case b == '"' || b == '\\':
-		return 2
+	case r == utf8.RuneError && size == 1, r < 0x20, r == '\u2028', r == '\u2029':
+		return 6, size
+	case r == '"' || r == '\\':
+		return 2, size
 	}
-	return 1
+	return size, size
 }
 
-// keepStart returns the longest start of s whose TextCost is at most n.
+// keepStart returns the longest start of s, valid UTF-8, whose TextCost is
+// at most n.
 func keepStart(s string, n int) string {
+	s = strings.ToValidUTF8(s, "\ufffd")
 	cost := 0
-	for i := 0; i < len(s); i++ {
-		if cost += byteCost(s[i]); cost > n {
-			return strings.ToValidUTF8(s[:i], "")
+	for i := 0; i < len(s); {
+		c, size := runeCost(s[i:])
+		if cost += c; cost > n {
+			return s[:i]
 		}
+		i += size
 	}
 	return s
 }
 
-// keepEnd returns the longest end of s whose TextCost is at most n.
+// keepEnd returns the longest end of s, valid UTF-8, whose TextCost is at
+// most n.
 func keepEnd(s string, n int) string {
+	s = strings.ToValidUTF8(s, "\ufffd")
 	cost := 0
-	for i := len(s) - 1; i >= 0; i-- {
-		if cost += byteCost(s[i]); cost > n {
-			return strings.ToValidUTF8(s[i+1:], "")
+	for i := len(s); i > 0; {
+		_, size := utf8.DecodeLastRuneInString(s[:i])
+		c, _ := runeCost(s[i-size:])
+		if cost += c; cost > n {
+			return s[i:]
 		}
+		i -= size
 	}
 	return s
 }
@@ -131,6 +147,7 @@ func (r Record) Bounded() Record {
 		}
 		r.Containers = ends
 	}
+	r.ResultBlock = strings.ToValidUTF8(r.ResultBlock, "\ufffd")
 	if TextCost(r.ResultBlock) > MaxResultBlockBytes {
 		note := fmt.Sprintf("the result block was %d bytes, more than an exit record carries; the attempt's log holds it", len(r.ResultBlock))
 		r.ResultBlock = ""
@@ -174,7 +191,8 @@ func endOf(c Container, init bool) ContainerEnd {
 // workerprotocol.ExitTailLines lines of the rest, once every long run of rows
 // in it was cut to its first rows and a count line (pkg/rowdump), within
 // MaxLastLinesBytes (TextCost): lines from the start of the tail are
-// dropped, and a last line over the budget keeps its end. Error lines are never cut.
+// dropped, and a last line over the budget keeps its end. The row-dump cut
+// never cuts an error line; the budget drops the oldest lines first.
 func Printed(log string) (resultBlock, lastLines string) {
 	clean, block := validationresult.Split(log)
 	lines := strings.Split(strings.TrimRight(rowdump.Cut(clean), "\n"), "\n")
