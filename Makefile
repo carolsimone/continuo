@@ -484,6 +484,9 @@ test-topology:
 # job succeeded, or on a docs-only pull request changes and checks succeeded
 # and the rest was skipped; anything else fails, and so does a NEEDS that holds
 # no jobs.
+# check-example-alert-rules.sh runs promtool, from the pinned Prometheus image,
+# over the example alert rules of deploy/OBSERVABILITY.md and the unit tests in
+# scripts/example-alert-rules/ (WorkerOffline fires after 2 minutes, not before).
 #
 # The tests cover the two Go modules no other test target reaches: pkg (the
 # cross-cutting static guards, among them pkg/deploycheck's TestNoRetiredNames,
@@ -559,6 +562,7 @@ guards:
 	bash scripts/refresh-e2e-durations_test.sh
 	bash scripts/ci-sharded-gate_test.sh
 	bash scripts/ci-expire-images_test.sh
+	bash scripts/check-example-alert-rules.sh
 	cd pkg && go test ./...
 	cd pkg && go test -race ./lifecycle/...
 	cd tests/e2e/stub-llm && GOWORK=off go test ./...
@@ -567,6 +571,7 @@ guards:
 	diff catalog/proto/catalog/v1/catalog.proto cli/proto/catalog/v1/catalog.proto
 	diff run-controller/proto/run/v1/run.proto ui/proto/run.proto
 	diff run-controller/proto/run/v1/run.proto cli/proto/run/v1/run.proto
+	diff execution-controller/proto/execution/v1/execution.proto ui/proto/execution/v1/execution.proto
 	cmp run-controller/proto/run/v1/run.pb.go cli/proto/run/v1/run.pb.go
 	cmp run-controller/proto/run/v1/run_grpc.pb.go cli/proto/run/v1/run_grpc.pb.go
 	test "$$(grep -v '^option go_package' release-controller/proto/release/v1/release.proto)" = "$$(grep -v '^option go_package' cli/proto/release/v1/release.proto)"

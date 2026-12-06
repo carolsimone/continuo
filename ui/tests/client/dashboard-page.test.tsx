@@ -39,6 +39,15 @@ describe('DashboardPage — shell', () => {
     expect(container.querySelector('.app-header')).toBeNull();
   });
 
+  it('links to the workers page from the header, beside the live badge', async () => {
+    const { container } = renderPage();
+    await act(async () => { await Promise.resolve(); });
+
+    const link = container.querySelector('.page-actions a.btn.btn--secondary');
+    expect(link).toHaveAttribute('href', '/workers');
+    expect(link?.textContent).toBe('Workers');
+  });
+
   it('renders the brand as a home link inside the heading', async () => {
     const { container } = renderPage();
     await act(async () => { await Promise.resolve(); });

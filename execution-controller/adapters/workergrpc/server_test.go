@@ -35,6 +35,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 const token = "standing-token"
@@ -232,6 +233,30 @@ func (h *harness) lease(t *testing.T, workerID string) leaseRow {
 	return r
 }
 
+// disconnects returns how many connections of the worker ended, by reason,
+// once that many have ended in all; it fails when they do not within 5
+// seconds.
+func (h *harness) disconnects(t *testing.T, workerID string, want int) map[string]int64 {
+	t.Helper()
+	got := map[string]int64{}
+	require.Eventually(t, func() bool {
+		rows, err := h.db.Query(`SELECT reason, total FROM worker_disconnects WHERE tenant_id = 'default' AND worker_id = $1`, workerID)
+		require.NoError(t, err)
+		defer func() { _ = rows.Close() }()
+		got = map[string]int64{}
+		var n int64
+		for rows.Next() {
+			var reason string
+			var total int64
+			require.NoError(t, rows.Scan(&reason, &total))
+			got[reason] = total
+			n += total
+		}
+		return n >= int64(want)
+	}, 5*time.Second, 20*time.Millisecond)
+	return got
+}
+
 // A worker registers with the standing token, connects with the certificate
 // it got, and is welcomed with the epoch of the lease its row now shows held
 // by this instance.
@@ -347,6 +372,7 @@ func TestAClosedConnectionClearsTheLease(t *testing.T) {
 		r := h.lease(t, "worker")
 		return r.HeldBy == nil && r.ValidUntil == nil && r.DisconnectedSince != nil
 	}, 5*time.Second, 50*time.Millisecond)
+	assert.Equal(t, map[string]int64{"worker_closed": 1}, h.disconnects(t, "worker", 1))
 	// The connection's source address is logged when it opens and when it
 	// closes.
 	from := *h.lease(t, "worker").FromAddress
@@ -384,6 +410,7 @@ func TestHeartbeatsCarryTheDatabaseClockAndSilenceClosesTheConnection(t *testing
 	}
 	assert.ErrorIs(t, err, io.EOF, "the server closes the silent connection")
 	require.Eventually(t, func() bool { return h.lease(t, "worker").HeldBy == nil }, 5*time.Second, 50*time.Millisecond)
+	assert.Equal(t, map[string]int64{"missed_heartbeats": 1}, h.disconnects(t, "worker", 1))
 }
 
 // A worker that keeps sending heartbeats keeps its connection.
@@ -416,4 +443,52 @@ func TestHeartbeatsKeepTheConnection(t *testing.T) {
 		require.NoError(t, err, "the connection stays open while the worker sends heartbeats")
 	}
 	assert.NotNil(t, h.lease(t, "worker").HeldBy)
+}
+
+type monitoredRow struct {
+	Version     *string    `db:"version"`
+	ClockOffset *float64   `db:"clock_offset_seconds"`
+	Ready       bool       `db:"ready"`
+	FailedCheck *string    `db:"failed_check"`
+	RenewedAt   *time.Time `db:"renewed_at"`
+}
+
+func (h *harness) monitored(t *testing.T, workerID string) monitoredRow {
+	t.Helper()
+	var r monitoredRow
+	require.NoError(t, h.db.Get(&r, `SELECT version, clock_offset_seconds, ready, failed_check, renewed_at
+		FROM worker_connections WHERE tenant_id = 'default' AND worker_id = $1`, workerID))
+	return r
+}
+
+// The worker's version and the clock offset it measured on an earlier
+// connection are recorded from Hello; a CheckResults message after Welcome
+// records its readiness and new clock offset on the worker's row.
+func TestHelloAndCheckResultsRecordTheVersionReadinessAndClockOffset(t *testing.T) {
+	h := start(t, "")
+	cert := h.register(t, "worker")
+	stream, err := h.dial(t, cert).Attempts(context.Background())
+	require.NoError(t, err)
+	first := hello("worker", 1)
+	first.GetHello().Checks.ClockOffset = durationpb.New(1500 * time.Millisecond)
+	require.NoError(t, stream.Send(first))
+	_, err = stream.Recv()
+	require.NoError(t, err)
+
+	row := h.monitored(t, "worker")
+	require.NotNil(t, row.Version)
+	assert.Equal(t, "0.27.0", *row.Version)
+	require.NotNil(t, row.ClockOffset)
+	assert.InDelta(t, 1.5, *row.ClockOffset, 1e-9)
+	assert.True(t, row.Ready)
+	require.NotNil(t, row.RenewedAt)
+
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Checks{Checks: &workerv1.CheckResults{
+		Ready: false, FailedCheck: "clock", ClockOffset: durationpb.New(-11 * time.Second),
+	}}}))
+
+	require.Eventually(t, func() bool {
+		r := h.monitored(t, "worker")
+		return r.ClockOffset != nil && *r.ClockOffset == -11 && !r.Ready && r.FailedCheck != nil && *r.FailedCheck == "clock"
+	}, 5*time.Second, 20*time.Millisecond)
 }

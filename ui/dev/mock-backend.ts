@@ -1,10 +1,12 @@
 // A fake of the services the ui server calls: run-controller's RunService,
-// agent-remediation's RemediationFixes and catalog's CatalogQuery over gRPC,
+// agent-remediation's RemediationFixes, catalog's CatalogQuery and
+// execution-controller's WorkerQuery over gRPC,
 // and release-controller over HTTP (mock-release-controller.ts).
 // It answers from the mock state (mock-scenarios.ts) in the messages the real
 // services send, so the ui server runs unchanged against it and the page gets
 // the answers the real server builds. They answer the reads of every
-// dashboard tab, the schedule page, the node page and the release page; every
+// dashboard tab, the schedule page, the node page, the release page and the
+// workers page; every
 // other method answers UNIMPLEMENTED and is logged.
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
@@ -376,6 +378,32 @@ function catalogHandlers(state: MockState): Record<string, Handler> {
 
 // Every method of the service: the handler given for it, or one that logs the
 // call and answers UNIMPLEMENTED.
+// WorkerQuery answers the workers of the mock state, read at the moment the
+// state was built.
+function workerQueryHandlers(state: MockState): Record<string, Handler> {
+  return {
+    ListWorkers: (_call, callback) => callback(null, {
+      read_at: timestamp(state.builtAt),
+      workers: state.workers.map((w) => ({
+        tenant_id: w.tenantId,
+        worker_id: w.workerId,
+        connected: w.connected,
+        connected_since: timestamp(w.connectedSince),
+        disconnected_since: timestamp(w.disconnectedSince),
+        from_address: w.fromAddress,
+        version: w.version,
+        clock_offset_seconds: w.clockOffsetSeconds ?? 0,
+        clock_offset_known: w.clockOffsetSeconds !== null,
+        held_by_instance: w.heldByInstance,
+        ready: w.connected,
+        failed_check: '',
+        takeovers: String(w.takeovers),
+        renewed_at: timestamp(w.renewedAt),
+      })),
+    }),
+  };
+}
+
 function withUnimplemented(grpcService: string, service: grpc.ServiceDefinition, handlers: Record<string, Handler>) {
   const all: Record<string, Handler> = {};
   for (const method of Object.keys(service)) {
@@ -392,11 +420,12 @@ export interface MockBackendAddresses {
   remediation: string;
   catalog: string;
   releaseController: string;
+  execution: string;
 }
 
 export interface MockBackend {
   // The port each service listens on, as bound.
-  ports: { runController: number; remediation: number; catalog: number; releaseController: number };
+  ports: { runController: number; remediation: number; catalog: number; releaseController: number; execution: number };
   stop: () => void;
 }
 
@@ -409,12 +438,13 @@ async function serve(address: string, add: (server: grpc.Server) => void): Promi
   return { server, port };
 }
 
-// Starts the four fake services, each on its own host:port address; port 0
+// Starts the five fake services, each on its own host:port address; port 0
 // picks a free port.
 export async function startMockBackend(state: MockState, addresses: MockBackendAddresses): Promise<MockBackend> {
   const runService = loadService('run.proto', 'run', 'v1', 'RunService');
   const remediationService = loadService('remediation/v1/remediation.proto', 'remediation', 'v1', 'RemediationFixes');
   const catalogService = loadService('catalog/v1/catalog.proto', 'catalog', 'v1', 'CatalogQuery');
+  const workerQueryService = loadService('execution/v1/execution.proto', 'execution', 'v1', 'WorkerQuery');
 
   const run = await serve(addresses.runController, (s) =>
     s.addService(runService, withUnimplemented('RunService', runService, runServiceHandlers(state))));
@@ -424,13 +454,15 @@ export async function startMockBackend(state: MockState, addresses: MockBackendA
     })));
   const catalog = await serve(addresses.catalog, (s) =>
     s.addService(catalogService, withUnimplemented('CatalogQuery', catalogService, catalogHandlers(state))));
+  const execution = await serve(addresses.execution, (s) =>
+    s.addService(workerQueryService, withUnimplemented('WorkerQuery', workerQueryService, workerQueryHandlers(state))));
 
   const releaseController = await startMockReleaseController(state, addresses.releaseController);
 
   return {
-    ports: { runController: run.port, remediation: remediation.port, catalog: catalog.port, releaseController: releaseController.port },
+    ports: { runController: run.port, remediation: remediation.port, catalog: catalog.port, releaseController: releaseController.port, execution: execution.port },
     stop: () => {
-      for (const { server } of [run, remediation, catalog]) server.forceShutdown();
+      for (const { server } of [run, remediation, catalog, execution]) server.forceShutdown();
       releaseController.server.close();
     },
   };

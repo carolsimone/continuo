@@ -62,11 +62,28 @@ export interface MockSchedule {
   runs: MockRun[];
 }
 
+// One worker's connection as execution-controller's WorkerQuery answers it.
+// clockOffsetSeconds is null for a worker that has not reported one.
+export interface MockWorker {
+  tenantId: string;
+  workerId: string;
+  connected: boolean;
+  connectedSince: Date;
+  disconnectedSince: Date | null;
+  fromAddress: string;
+  version: string;
+  clockOffsetSeconds: number | null;
+  heldByInstance: string;
+  takeovers: number;
+  renewedAt: Date;
+}
+
 export interface MockState {
   // The moment the state was built, which every mock time counts back from.
   builtAt: Date;
   schedules: MockSchedule[];
   runs: Map<string, MockRun>;
+  workers: MockWorker[];
 }
 
 // The plan of one run: its status, how long ago it started and how long it
@@ -279,7 +296,34 @@ export function buildMockState(now: number = Date.now()): MockState {
       runs: scheduleRuns,
     };
   });
-  return { builtAt: new Date(now), schedules, runs };
+  return { builtAt: new Date(now), schedules, runs, workers: buildWorkers(now) };
+}
+
+// The three cases of the workers page: a connected worker whose clock is a
+// little ahead; one whose connection closed 40 minutes ago, before it reported
+// a clock offset; and one whose lease ran out without its instance seeing the
+// connection close, with a clock 12.3 s behind and one takeover.
+function buildWorkers(now: number): MockWorker[] {
+  return [
+    {
+      tenantId: 'acme', workerId: 'analytics', connected: true,
+      connectedSince: new Date(now - 3 * HOUR), disconnectedSince: null,
+      fromAddress: '10.20.0.7:41234', version: '0.27.0', clockOffsetSeconds: 0.4,
+      heldByInstance: 'execution-controller-0', takeovers: 0, renewedAt: new Date(now - 5_000),
+    },
+    {
+      tenantId: 'acme', workerId: 'finance', connected: false,
+      connectedSince: new Date(now - DAY), disconnectedSince: new Date(now - 40 * MINUTE),
+      fromAddress: '10.20.0.9:50112', version: '0.26.1', clockOffsetSeconds: null,
+      heldByInstance: '', takeovers: 0, renewedAt: new Date(now - 40 * MINUTE),
+    },
+    {
+      tenantId: 'globex', workerId: 'warehouse', connected: false,
+      connectedSince: new Date(now - 2 * HOUR), disconnectedSince: null,
+      fromAddress: '172.16.4.2:39001', version: '', clockOffsetSeconds: -12.3,
+      heldByInstance: '', takeovers: 1, renewedAt: new Date(now - 3 * MINUTE),
+    },
+  ];
 }
 
 // Every node continuo builds across the schedules (every node but the

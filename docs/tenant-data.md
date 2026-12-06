@@ -157,6 +157,21 @@ A pull request that stores a new field updates this list in the same pull reques
 | `from_address` | The network address the worker's current or last connection came from (behind a proxy, the proxy's) | For good; each connection replaces it | execution-controller | No delete path today |
 | `done_up_to`, `ready`, `failed_check` | The highest intent the worker acted on, and the readiness and first failed start-up check it reported | For good | execution-controller | No delete path today |
 | `takeovers` | How many times a connection of the worker kept sending messages after a newer connection took its lease: two processes held the worker's key | For good | execution-controller | No delete path today |
+| `version` | The worker's release version from the Hello of its current or last connection | For good; each connection replaces it | execution-controller; the ui reads it through execution-controller's internal port | No delete path today |
+| `clock_offset_seconds` | The worker's clock minus the database's clock, as the worker last reported it | For good; each report replaces it | execution-controller, and every instance exports it as `continuo_worker_clock_offset_seconds` (labelled with the tenant and the worker); the ui reads it through the internal port | No delete path today |
+| `renewed_at` | When the worker's lease was last taken or renewed | For good; each renewal replaces it | execution-controller, and every instance exports its age as `continuo_worker_lease_age_seconds`; the ui reads it through the internal port | No delete path today |
+
+#### `worker_disconnects`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `worker_id`, `reason`, `total` | How many connections of a worker ended, by why they ended | For good | execution-controller, and every instance exports it as `continuo_worker_disconnects_total` (labelled with the tenant, the worker and the reason) | No delete path today |
+
+#### `worker_offline_spells`
+
+| Field | What it is | How long it is kept | Who can read it | How it is deleted |
+|---|---|---|---|---|
+| `tenant_id`, `worker_id`, `upper_bound`, `spells`, `seconds` | How long a worker stayed without a working connection: per histogram bucket, the spells that ended in it and their summed length | For good | execution-controller, and every instance exports it as `continuo_worker_offline_seconds` (labelled with the tenant and the worker) | No delete path today |
 
 #### `worker_removals`
 

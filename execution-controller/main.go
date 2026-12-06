@@ -11,6 +11,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/commandcfg"
 	"github.com/carolsimone/continuo/execution-controller/adapters/http"
+	"github.com/carolsimone/continuo/execution-controller/adapters/internalgrpc"
 	"github.com/carolsimone/continuo/execution-controller/adapters/k8s"
 	"github.com/carolsimone/continuo/execution-controller/adapters/k8s/watch"
 	ecmetrics "github.com/carolsimone/continuo/execution-controller/adapters/metrics"
@@ -500,6 +501,31 @@ func main() {
 		}
 	}()
 	lifecycleManager.RegisterShutdownHandler(workerServer.Shutdown)
+
+	// ---- the workers' metrics and the internal port ----
+
+	// Every instance reads the workers' connections from the database, so
+	// each exports the same values and a worker whose connection no instance
+	// holds shows as offline on all of them. The ui reads the same rows
+	// through the internal port.
+	ecmetrics.NewWorkerCollector(metricsReg, workerConnections)
+	internalServer, err := internalgrpc.NewServer(fmt.Sprintf(":%d", cfg.InternalGRPCPort), workerConnections, logger)
+	if err != nil {
+		logger.Error("Failed to open the internal port", "port", cfg.InternalGRPCPort, "error", err)
+		os.Exit(1)
+	}
+	// Serve runs in a plain goroutine and the shutdown handler stops it. An
+	// internal port that stops serving on its own fails liveness, so the pod
+	// restarts instead of staying Ready with no internal port.
+	liveReg.RegisterWorker("internal_port")
+	go func() {
+		err := internalServer.Start()
+		liveReg.WorkerExited("internal_port", err)
+		if err != nil {
+			logger.Error("Internal port error", "error", err)
+		}
+	}()
+	lifecycleManager.RegisterShutdownHandler(internalServer.Shutdown)
 
 	// ---- consumers ----
 

@@ -354,6 +354,30 @@ spec:
         - port: {{ include "continuo.worker.port" . }}
 {{- end }}
 ---
+# The ui reaches execution-controller's internal port, where it reads the
+# workers' connections. No other pod is admitted to it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "continuo.fullname" . }}-allow-execution-controller-internal-port
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "continuo.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $instance }}
+      app.kubernetes.io/name: execution-controller
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/instance: {{ $instance }}
+              app.kubernetes.io/name: ui
+      ports:
+        - port: {{ include "continuo.execution.internalPort" . }}
+---
 # Front door: ui accepts traffic from any source (ingress controller
 # namespaces vary per cluster; authentication is enforced in the app itself).
 apiVersion: networking.k8s.io/v1

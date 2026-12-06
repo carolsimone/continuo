@@ -219,10 +219,11 @@ func TestLocalClientDefaultsAreComposeHostPorts(t *testing.T) {
 			file:    "ui/src/server/index.ts",
 			pattern: `process\.env\.(\w+_GRPC_ADDR) \|\| 'localhost:(\d+)'`,
 			service: map[string]string{
-				"RUN_CONTROLLER_GRPC_ADDR": "run-controller",
-				"CATALOG_GRPC_ADDR":        "catalog",
-				"AGENT_CHAT_GRPC_ADDR":     "agent-chat",
-				"REMEDIATION_GRPC_ADDR":    "agent-remediation",
+				"RUN_CONTROLLER_GRPC_ADDR":       "run-controller",
+				"CATALOG_GRPC_ADDR":              "catalog",
+				"AGENT_CHAT_GRPC_ADDR":           "agent-chat",
+				"REMEDIATION_GRPC_ADDR":          "agent-remediation",
+				"EXECUTION_CONTROLLER_GRPC_ADDR": "execution-controller",
 			},
 		},
 	}

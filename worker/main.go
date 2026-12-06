@@ -1,8 +1,9 @@
 // worker is the component that runs continuo's Jobs where the data lives. It
 // opens one connection to execution-controller, with mutual TLS: it registers
 // with its registration token when it has no usable certificate, keeps its
-// key and certificate in its identity Secret, says Hello, and exchanges
-// heartbeats, connecting again with a growing wait when the connection ends.
+// key and certificate in its identity Secret, says Hello, exchanges
+// heartbeats, reports its clock offset, and connects again with a growing
+// wait when the connection ends. Its own metrics are served on METRICS_PORT.
 package main
 
 import (
@@ -19,6 +20,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
 	"github.com/carolsimone/continuo/worker/adapters/http"
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
+	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"k8s.io/client-go/kubernetes"
@@ -84,7 +86,8 @@ func main() {
 
 	conn := connector.New(connector.Config{
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
-	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName), secrets, secrets.Registration(), logger)
+	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName), secrets, secrets.Registration(), logger,
+		connector.WithObserver(workermetrics.New(metricsReg)))
 
 	liveReg.RegisterWorker("connector")
 	lifecycleManager.Go(func() {

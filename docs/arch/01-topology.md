@@ -30,7 +30,7 @@ flowchart LR
   subgraph Storage
     STDB[(Postgres: continuo_run_controller)]
     GRDB[(Neo4j: graph)]
-    ECPG[(Postgres: deployments/admission_capacity/execution_outbox/message_processing/cancelled_runs/validation_aggregates)]
+    ECPG[(Postgres: deployments/admission_capacity/execution_outbox/message_processing/cancelled_runs/validation_aggregates/worker_connections/worker_removals/worker_disconnects/worker_offline_spells)]
     AGPG[(Postgres: continuo_agent_chat)]
     REMPG[(Postgres: continuo_remediation)]
     REMAGPG[(Postgres: continuo_agent_remediation)]
@@ -71,6 +71,7 @@ flowchart LR
   AR -->|"gRPC :50056 via the continuo CLI"| RC
   UI --> REMA
   UI --> GH
+  UI -->|"gRPC :50058, internal port"| EC
 
   EC --> K8S
   EC --> S3
@@ -169,6 +170,7 @@ flowchart TD
 | Schedules (the schedule names of the live release, and each schedule's cron, paused flag and next fire) and the cron fires | `run-controller` | Postgres (`topology_nodes.schedule_name` of the live release, `schedules`, `runs.scheduled_for`) |
 | Deployment intents (one per attempt `run-controller` dispatches), Job capacity admission, Job creation and observation, the stop of a cancelled run's attempts, the report of each attempt | `execution-controller` | Postgres (`deployments`, `admission_capacity`, `execution_outbox`, `message_processing`, `validation_aggregates`) |
 | Run fence (the runs `run-controller` cancelled, which no gate starts work for) | `execution-controller` | Postgres (`cancelled_runs`) |
+| Workers' leases and connections (which instance holds each worker's connection, its version, clock offset and renewals, its disconnects by reason and its offline spells) and the deny list of removed workers | `execution-controller` | Postgres (`worker_connections`, `worker_disconnects`, `worker_offline_spells`, `worker_removals`) |
 | Candidate manifest/contract parsing, the unknown-external node of each table no node builds, and S3 upload | `topology-controller` | Redis + S3 (`candidate-sql/<release_id>/candidate_<unique_id>.json` per python node, its validation spec (a dbt node and an unknown-external node have none: a dbt node's validation reads the compiled SQL its project's compile Job stored); `code-bundles/<release_id>/bundle.json` per release; `tenants/default/topologies/<release_id>/topology.json.gz` per release; `tenants/default/topologies/<release_id>/contracts.json.gz`, the contract bundle, written once per release that parses ok) |
 | UI/API facade, public `/api/v1` release API, caller authentication and authorization (login sessions, bearer-token verification, CI bindings) | `ui` | Redis (plain `continuo:uisession:` keys, `AUTH_MODE=oidc`); CI bindings are read from a config file rendered from Helm values; gRPC reads/writes to `run-controller` and reads from `catalog`; HTTP to `release-controller` |
 | LLM agent conversations and tool execution | `agent-chat` | Postgres `continuo_agent_chat` (`threads`, `messages`, `pending_actions`) |

@@ -27,6 +27,10 @@ type leases struct {
 	failTake error
 	// removed holds the workers on the deny list.
 	removed map[domain.Identity]bool
+	// takings, releases and reports record what each call was given.
+	takings  []domain.Taking
+	releases []domain.DisconnectReason
+	reports  []domain.CheckReport
 }
 
 type leaseRow struct {
@@ -51,6 +55,7 @@ func (l *leases) Take(_ context.Context, t domain.Taking, validFor time.Duration
 	if l.removed[t.Identity] {
 		return domain.Lease{}, time.Time{}, fmt.Errorf("take: %w", domain.ErrWorkerRemoved)
 	}
+	l.takings = append(l.takings, t)
 	r := l.rows[t.Identity]
 	if r == nil {
 		r = &leaseRow{}
@@ -95,13 +100,35 @@ func (l *leases) renewalCount() int {
 	return len(l.renewals)
 }
 
-func (l *leases) Release(_ context.Context, instance string, lease domain.Lease) error {
+func (l *leases) Release(_ context.Context, instance string, lease domain.Lease, reason domain.DisconnectReason) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if r := l.rows[lease.Identity]; r != nil && r.heldBy == instance && r.epoch == lease.Epoch {
 		r.heldBy, r.validUntil = "", time.Time{}
 	}
+	if reason != domain.NoDisconnect {
+		l.releases = append(l.releases, reason)
+	}
 	return nil
+}
+
+func (l *leases) Report(_ context.Context, instance string, lease domain.Lease, rep domain.CheckReport) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r := l.rows[lease.Identity]; r != nil && r.heldBy == instance && r.epoch == lease.Epoch {
+		l.reports = append(l.reports, rep)
+	}
+	return nil
+}
+
+func (l *leases) Statuses(context.Context) ([]domain.Status, time.Time, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []domain.Status
+	for id, r := range l.rows {
+		out = append(out, domain.Status{Identity: id, Connected: r.heldBy != "", Instance: r.heldBy})
+	}
+	return out, l.dbNow, nil
 }
 
 func (l *leases) row(id domain.Identity) leaseRow {
@@ -116,7 +143,7 @@ var (
 )
 
 func helloOf(id domain.Identity) domain.Hello {
-	return domain.Hello{WorkerID: id.WorkerID, Version: "0.27.0", ProtocolVersions: []uint32{1}, Ready: true}
+	return domain.Hello{WorkerID: id.WorkerID, Version: "0.27.0", ProtocolVersions: []uint32{1}, CheckReport: domain.CheckReport{Ready: true}}
 }
 
 func quiet() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -178,7 +205,7 @@ func TestRenew_RenewsEveryHeldLeaseInOneCallAndStopsAfterClose(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, s.Renew(ctx))
-	require.NoError(t, s.Close(ctx, a))
+	require.NoError(t, s.Close(ctx, a, domain.DisconnectWorkerClosed))
 	require.NoError(t, s.Renew(ctx))
 
 	require.Len(t, repo.renewals, 2)
@@ -201,7 +228,7 @@ func TestClose_OfAnOlderConnectionLeavesTheNewerLeaseHeld(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.LossTaken, lossOf(t, old))
 
-	require.NoError(t, s.Close(ctx, old))
+	require.NoError(t, s.Close(ctx, old, domain.DisconnectWorkerClosed))
 	require.NoError(t, s.Renew(ctx))
 
 	assert.Equal(t, "ec-1", repo.row(acme).heldBy)
@@ -239,7 +266,15 @@ func (s *scriptedTakes) Renew(_ context.Context, _ string, held []domain.Lease, 
 	return time.Time{}, nil, nil
 }
 
-func (s *scriptedTakes) Release(context.Context, string, domain.Lease) error { return nil }
+func (s *scriptedTakes) Release(context.Context, string, domain.Lease, domain.DisconnectReason) error {
+	return nil
+}
+func (s *scriptedTakes) Report(context.Context, string, domain.Lease, domain.CheckReport) error {
+	return nil
+}
+func (s *scriptedTakes) Statuses(context.Context) ([]domain.Status, time.Time, error) {
+	return nil, time.Time{}, nil
+}
 
 func (s *scriptedTakes) CountTakeover(context.Context, domain.Identity) (domain.Holder, error) {
 	return domain.Holder{}, nil
@@ -262,7 +297,7 @@ func TestOpen_KeepsTheHigherEpochWhenTakesReturnOutOfOrder(t *testing.T) {
 	assert.Equal(t, domain.LossTaken, lossOf(t, older))
 
 	require.NoError(t, s.Renew(ctx))
-	require.NoError(t, s.Close(ctx, older))
+	require.NoError(t, s.Close(ctx, older, domain.DisconnectWorkerClosed))
 	require.NoError(t, s.Renew(ctx))
 
 	assert.Equal(t, [][]domain.Lease{{newer.Lease}, {newer.Lease}}, repo.renewals)
@@ -354,17 +389,23 @@ func TestRun_ARemovalSignalRenewsAtOnce(t *testing.T) {
 }
 
 // blockingTake is a lease store whose Take waits until the test releases it,
-// so a renewal can run while a connection takes its lease.
+// so a renewal can run while a connection takes its lease. afterTake, when
+// set, runs once the lease is taken, before Take returns.
 type blockingTake struct {
 	*leases
-	taking  chan struct{}
-	release chan struct{}
+	taking    chan struct{}
+	release   chan struct{}
+	afterTake func()
 }
 
 func (b *blockingTake) Take(ctx context.Context, t domain.Taking, validFor time.Duration) (domain.Lease, time.Time, error) {
 	close(b.taking)
 	<-b.release
-	return b.leases.Take(ctx, t, validFor)
+	lease, now, err := b.leases.Take(ctx, t, validFor)
+	if b.afterTake != nil {
+		b.afterTake()
+	}
+	return lease, now, err
 }
 
 // A worker removed while its connection takes the lease: the renewal that
@@ -394,14 +435,51 @@ func TestOpen_AConnectionTakenWhileARenewalRanIsRenewedAgainAtOnce(t *testing.T)
 	repo.mu.Unlock()
 	removals <- struct{}{}
 	require.Eventually(t, func() bool { return repo.renewalCount() == 2 }, 5*time.Second, 5*time.Millisecond)
+	// Take runs as if the removal committed after it: the worker is not
+	// removed while Take writes, and is once Take has written, before Open
+	// asks for the renewal that must see it.
 	repo.mu.Lock()
-	repo.removed = nil // Take runs as if the removal committed after it
+	repo.removed = nil
 	repo.mu.Unlock()
+	repo.afterTake = func() {
+		repo.mu.Lock()
+		repo.removed = map[domain.Identity]bool{acme: true}
+		repo.mu.Unlock()
+	}
 	close(repo.release)
 	conn := <-opened
-	repo.mu.Lock()
-	repo.removed = map[domain.Identity]bool{acme: true}
-	repo.mu.Unlock()
 
 	assert.Equal(t, domain.LossRemoved, lossOf(t, conn))
+}
+
+// Open records the version and clock offset the worker said in Hello; Close
+// passes on why the connection ended; Report records the checks the worker
+// reported on the connection that holds the lease, and a connection a newer
+// one replaced records none.
+func TestSessions_RecordTheHelloTheReasonAndTheReports(t *testing.T) {
+	repo := newLeases()
+	s := workerconn.NewSessions(repo, domain.NewJudge("", 1), "ec-1", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx := context.Background()
+	h := helloOf(acme)
+	h.ClockOffset = domain.ClockOffset{Seconds: 3, Known: true}
+
+	conn, refusal, err := s.Open(ctx, acme, h, "10.0.0.1:1")
+	require.NoError(t, err)
+	require.Nil(t, refusal)
+	require.Len(t, repo.takings, 1)
+	assert.Equal(t, "0.27.0", repo.takings[0].Version)
+	assert.Equal(t, domain.ClockOffset{Seconds: 3, Known: true}, repo.takings[0].ClockOffset)
+
+	report := domain.CheckReport{Ready: true, ClockOffset: domain.ClockOffset{Seconds: -1, Known: true}}
+	require.NoError(t, s.Report(ctx, conn, report))
+	newer, _, err := s.Open(ctx, acme, h, "10.0.0.1:2")
+	require.NoError(t, err)
+	require.NoError(t, s.Report(ctx, conn, domain.CheckReport{}))
+	assert.Equal(t, []domain.CheckReport{report}, repo.reports)
+
+	require.NoError(t, s.Close(ctx, conn, domain.DisconnectMissedHeartbeats))
+	require.NoError(t, s.Close(ctx, newer, domain.DisconnectShutdown))
+	assert.Equal(t, []domain.DisconnectReason{domain.DisconnectMissedHeartbeats, domain.DisconnectShutdown}, repo.releases,
+		"each ended connection counts its disconnect, whether or not it still held the lease")
+	assert.Equal(t, leaseRow{}.heldBy, repo.row(acme).heldBy, "the newer connection's close released the lease")
 }

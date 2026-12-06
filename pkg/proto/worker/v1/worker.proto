@@ -84,6 +84,9 @@ message FromWorker {
     Hello hello = 2;
     Heartbeat heartbeat = 6;
     CertificateRequest renew = 7;
+    // The worker's check results, sent after Welcome whenever they change
+    // from what it last told this connection, Hello included.
+    CheckResults checks = 8;
   }
 }
 
@@ -125,6 +128,10 @@ message CheckResults {
   bool ready = 1;
   // The first start-up check that failed, empty when none did.
   string failed_check = 2;
+  // The worker's clock minus execution-controller's database clock, as the
+  // worker measured it from execution-controller's heartbeats: positive when
+  // the worker's clock is ahead. Unset until the worker has measured one.
+  google.protobuf.Duration clock_offset = 3;
 }
 
 message Welcome {

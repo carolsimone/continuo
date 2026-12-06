@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net"
@@ -339,10 +340,15 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 		return s.refuse(stream, log, refusal)
 	}
 	lease := conn.Lease
+	// ended is why the connection ended, which releasing the lease counts;
+	// NoDisconnect for a connection never welcomed (the worker counts it as a
+	// failed connection) and for the older connection of a takeover, which
+	// count none.
+	ended := domain.NoDisconnect
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		defer cancel()
-		if err := s.sessions.Close(releaseCtx, conn); err != nil {
+		if err := s.sessions.Close(releaseCtx, conn, ended); err != nil {
 			log.Error("Releasing the worker's lease failed", "epoch", lease.Epoch, "error", err)
 		}
 	}()
@@ -359,7 +365,8 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 	l := s.track()
 	defer s.untrack(l)
 
-	return s.converse(ctx, stream, log.With("epoch", lease.Epoch), conn, l, msgs, recvErr, silence)
+	ended = s.converse(ctx, stream, log.With("epoch", lease.Epoch), conn, l, msgs, recvErr, silence)
+	return nil
 }
 
 // track adds a control stream past Welcome to the streams Shutdown asks to
@@ -383,17 +390,21 @@ func (s *Server) untrack(l *leaver) {
 	s.mu.Unlock()
 }
 
-// converse runs an accepted control stream until it ends: it exchanges
-// heartbeats, renews the worker's certificate when asked, and sends Leave
+// converse runs an accepted control stream until it ends, and returns why it
+// ended: it exchanges heartbeats, records the check results the worker
+// reports, renews the worker's certificate when asked, and sends Leave
 // when the connection reaches its maximum age or the instance asks it to
 // leave, closing it if the worker has not left within the leave grace. When
 // conn loses the worker's lease it closes the stream: at once for a removed
 // worker; for a lease a newer connection took, after watching the stream for
 // the takeover watch, and when a message arrived in that time and the stream
 // is still open, it counts a takeover and logs both connections' source
-// addresses. Once the lease is lost the stream sends nothing more: no
+// addresses, and returns no reason (a takeover is no disconnect); when none
+// arrived, the connection broke unseen and the worker replaced it, and it
+// returns replaced. Once the lease is lost the stream sends nothing more: no
 // heartbeat, no certificate and no intent, since another connection holds
-// the lease.
+// the lease. A connection that got Leave ended for the Leave's reason,
+// whoever closed it.
 //
 // A sender goroutine makes every Send after Welcome, so a Send that blocks (a
 // worker that stopped reading and filled the stream's flow-control window)
@@ -401,7 +412,7 @@ func (s *Server) untrack(l *leaver) {
 // which ends the blocked Send.
 func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_AttemptsServer, log *slog.Logger,
 	conn *workerconn.Connection, l *leaver,
-	msgs <-chan *workerv1.FromWorker, recvErr <-chan error, silence *time.Timer) error {
+	msgs <-chan *workerv1.FromWorker, recvErr <-chan error, silence *time.Timer) domain.DisconnectReason {
 	id := conn.Lease.Identity
 	ticker := time.NewTicker(s.pacing.Heartbeat)
 	defer ticker.Stop()
@@ -430,16 +441,44 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	defer maxAge.Stop()
 	leave := l.leave
 	var leaving <-chan time.Time
+	// left is why the connection ends once a Leave was sent.
+	var left domain.DisconnectReason
+	// endedFor names why the connection ended for reason: the Leave's reason
+	// once a Leave was sent.
+	endedFor := func(reason domain.DisconnectReason) domain.DisconnectReason {
+		if left != "" {
+			return left
+		}
+		return reason
+	}
+	// closedBy names why a stream that ended with err ended: the instance's
+	// shutdown, the worker closing it, or a failure.
+	closedBy := func(err error) domain.DisconnectReason {
+		select {
+		case <-s.stopping:
+			return endedFor(domain.DisconnectShutdown)
+		default:
+		}
+		if err == nil || errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled {
+			return endedFor(domain.DisconnectWorkerClosed)
+		}
+		return endedFor(domain.DisconnectError)
+	}
 	// watch fires at the end of the takeover watch, once a newer connection
 	// took the lease; seen records whether a message arrived since.
 	var watch <-chan time.Time
 	seen := false
+	// unwritten is the worker's last check report while the database has
+	// not taken it: the worker sends a report once, so it is written again
+	// at each heartbeat interval until it is stored.
+	var unwritten *workerv1.CheckResults
 	// lost reports whether the connection lost the lease to a newer one, so
 	// it sends nothing more.
 	lost := func() bool { return watch != nil }
 	sendLeave := func(reason model.WorkerLeaveReason) bool {
 		log.Info("Asking the worker to leave", "reason", string(reason), "reconnect_after", domain.LeaveReconnectAfter)
 		leaving = time.After(s.pacing.LeaveGrace)
+		left = domain.DisconnectReasonOfLeave(reason)
 		return queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Leave{Leave: &workerv1.Leave{
 			ReconnectAfter: durationpb.New(domain.LeaveReconnectAfter), Reason: string(reason),
 		}}})
@@ -457,7 +496,12 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				log.Debug("Worker heartbeat", "running_jobs", hb.GetRunningJobs(), "kubernetes_answers", hb.GetKubernetesAnswers())
 			case m.GetRenew() != nil && !lost():
 				if !s.renew(ctx, log, id, m.GetRenew(), queue) {
-					return nil
+					return endedFor(domain.DisconnectStoppedReading)
+				}
+			case m.GetChecks() != nil && !lost():
+				unwritten = m.GetChecks()
+				if s.report(ctx, log, conn, unwritten) {
+					unwritten = nil
 				}
 			default:
 				log.Warn("Worker sent a message this protocol does not expect now", "message", fmt.Sprintf("%T", m.GetBody()))
@@ -468,50 +512,55 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			} else {
 				log.Info("Worker connection closed", "error", err)
 			}
-			return nil
+			return closedBy(err)
 		case <-ticker.C:
+			if unwritten != nil && !lost() && s.report(ctx, log, conn, unwritten) {
+				unwritten = nil
+			}
 			if !lost() && !queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
 				Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(s.sessions.Now())},
 			}}) {
-				return nil
+				return endedFor(domain.DisconnectStoppedReading)
 			}
 		case err := <-sendErr:
 			log.Info("Worker connection closed", "error", err)
-			return nil
+			return closedBy(err)
 		case <-silence.C:
 			log.Warn("Worker missed its heartbeats; closing its connection", "silent_for", s.pacing.Silence)
-			return nil
+			return endedFor(domain.DisconnectMissedHeartbeats)
 		case loss := <-conn.Lost():
 			if loss == domain.LossRemoved {
 				log.Warn("Worker removed; closing its connection")
-				return nil
+				return domain.DisconnectWorkerRemoved
 			}
 			log.Info("A newer connection took the worker's lease; watching this connection for a takeover", "watch", s.pacing.TakeoverWatch)
 			watch = time.After(s.pacing.TakeoverWatch)
 		case <-watch:
 			if seen {
+				// Two processes hold the worker's key: a takeover, counted as
+				// such and as no disconnect.
 				s.countTakeover(log, id)
-			} else {
-				log.Info("Closing the worker connection: a newer connection holds the worker's lease")
+				return domain.NoDisconnect
 			}
-			return nil
+			log.Info("Closing the worker connection: a newer connection holds the worker's lease")
+			return domain.DisconnectReplaced
 		case <-maxAge.C:
 			if !lost() && leaving == nil && !sendLeave(model.WorkerLeaveReasonConnectionMaxAge) {
-				return nil
+				return endedFor(domain.DisconnectStoppedReading)
 			}
 		case <-leave:
 			// A stream watched for a takeover gets no Leave: the watch ends
 			// it, and Shutdown waits for it.
 			leave = nil
 			if !lost() && leaving == nil && !sendLeave(model.WorkerLeaveReasonShutdown) {
-				return nil
+				return endedFor(domain.DisconnectStoppedReading)
 			}
 		case <-leaving:
 			log.Info("Closing the worker connection: the worker did not leave", "waited", s.pacing.LeaveGrace)
-			return nil
+			return left
 		case <-ctx.Done():
 			log.Info("Worker connection closed")
-			return nil
+			return closedBy(ctx.Err())
 		}
 	}
 }
@@ -537,6 +586,29 @@ func (s *Server) renew(ctx context.Context, log *slog.Logger, id domain.Identity
 		}}
 	}
 	return queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Certificate{Certificate: answer}})
+}
+
+// report records the check results the worker reported on conn and reports
+// whether they were stored; a failed write is logged.
+func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.Connection, c *workerv1.CheckResults) bool {
+	r := checksFromProto(c)
+	if err := s.sessions.Report(ctx, conn, r); err != nil {
+		log.Error("Recording the worker's check results failed; writing them again at the next heartbeat interval", "error", err)
+		return false
+	}
+	log.Info("Worker reported its checks", "ready", r.Ready, "failed_check", r.FailedCheck,
+		"clock_offset_seconds", r.ClockOffset.Seconds, "clock_offset_known", r.ClockOffset.Known)
+	return true
+}
+
+// checksFromProto reads c: its clock offset is unknown when the worker has
+// measured none.
+func checksFromProto(c *workerv1.CheckResults) domain.CheckReport {
+	r := domain.CheckReport{Ready: c.GetReady(), FailedCheck: c.GetFailedCheck()}
+	if c.GetClockOffset() != nil {
+		r.ClockOffset = domain.ClockOffset{Seconds: c.GetClockOffset().AsDuration().Seconds(), Known: true}
+	}
+	return r
 }
 
 // countTakeover counts a takeover of the worker id names and logs the source
@@ -575,7 +647,6 @@ func helloFromProto(h *workerv1.Hello) domain.Hello {
 		RecipeVersions:   h.GetRecipeVersions(),
 		JobCapacity:      h.GetJobCapacity(),
 		DoneUpTo:         h.GetDoneUpTo(),
-		Ready:            h.GetChecks().GetReady(),
-		FailedCheck:      h.GetChecks().GetFailedCheck(),
+		CheckReport:      checksFromProto(h.GetChecks()),
 	}
 }

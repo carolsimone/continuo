@@ -731,3 +731,28 @@ export interface RebasePreview {
   inherited: number;
   changed_nodes: ChangedUpstreamNode[];
 }
+
+// WorkerDTO is one worker's connection as GET /api/workers answers it, from
+// execution-controller's WorkerQuery.ListWorkers. clock_offset_seconds is the
+// worker's clock minus the database's (positive: ahead), null until the worker
+// has reported it.
+export interface WorkerDTO {
+  tenant_id: string;
+  worker_id: string;
+  connected: boolean;
+  connected_since: string | null;
+  disconnected_since: string | null;
+  from_address: string;
+  version: string;
+  clock_offset_seconds: number | null;
+  held_by_instance: string;
+  ready: boolean;
+  failed_check: string;
+  takeovers: number;
+  renewed_at: string | null;
+}
+
+export interface WorkersResponse {
+  workers: WorkerDTO[];
+  read_at: string | null;
+}

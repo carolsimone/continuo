@@ -128,6 +128,8 @@ func TestTheNewerConnectionHoldsTheLeaseAndTheOlderInstanceCloses(t *testing.T) 
 	assert.Equal(t, int64(second), row.Epoch)
 	assert.Zero(t, a.takeovers(t, "worker"))
 	assert.Contains(t, a.logs.String(), "a newer connection holds the worker's lease")
+	assert.Equal(t, map[string]int64{"replaced": 1}, a.disconnects(t, "worker", 1),
+		"the older connection broke unseen and the worker replaced it: one disconnect")
 }
 
 // A connection that keeps sending heartbeats after a newer connection took
@@ -150,6 +152,8 @@ func TestAHeartbeatOnTheOlderConnectionAfterATakeoverIsCounted(t *testing.T) {
 	ends(t, older, 5*time.Second)
 	cancelOlder()
 	assert.Equal(t, int64(1), a.takeovers(t, "worker"))
+	assert.Never(t, func() bool { return len(a.disconnects(t, "worker", 0)) > 0 }, 500*time.Millisecond, 50*time.Millisecond,
+		"a takeover is no disconnect")
 	logs := a.logs.String()
 	assert.Contains(t, logs, "Worker taken over")
 	assert.Contains(t, logs, "from="+oldFrom)
@@ -244,6 +248,7 @@ func TestARemovedWorkersConnectionClosesAtOnceAndItIsRefused(t *testing.T) {
 	require.NoError(t, err)
 
 	ends(t, stream, 3*time.Second)
+	assert.Equal(t, map[string]int64{"worker_removed": 1}, h.disconnects(t, "worker", 1))
 	again, err := h.dial(t, cert).Attempts(context.Background())
 	require.NoError(t, err)
 	require.NoError(t, again.Send(hello("worker", 1)))
@@ -277,6 +282,8 @@ func TestAConnectionAtItsMaxAgeGetsLeave(t *testing.T) {
 	assert.Equal(t, time.Second, leave.GetReconnectAfter().AsDuration())
 	cancel()
 	require.Eventually(t, func() bool { return h.lease(t, "worker").HeldBy == nil }, 5*time.Second, 20*time.Millisecond)
+	assert.Equal(t, map[string]int64{"connection_max_age": 1}, h.disconnects(t, "worker", 1),
+		"the worker closed it, but the Leave names why it ended")
 }
 
 // A worker that does not leave after Leave has its connection closed after
@@ -291,6 +298,7 @@ func TestAWorkerThatDoesNotLeaveIsClosed(t *testing.T) {
 
 	require.NotEmpty(t, msgs)
 	assert.NotNil(t, msgs[0].GetLeave())
+	assert.Equal(t, map[string]int64{"connection_max_age": 1}, h.disconnects(t, "worker", 1))
 }
 
 // A shutting-down instance sends Leave to its workers spread over its leave
@@ -321,6 +329,9 @@ func TestShutdownSpreadsLeaveOverTime(t *testing.T) {
 	wg.Wait()
 
 	require.Len(t, arrivals, 3, "every worker got Leave naming the shutdown")
+	for _, id := range []string{"worker-1", "worker-2", "worker-3"} {
+		assert.Equal(t, map[string]int64{"shutdown": 1}, h.disconnects(t, id, 1), id)
+	}
 	first, last := arrivals[0], arrivals[0]
 	for _, a := range arrivals {
 		if a.Before(first) {

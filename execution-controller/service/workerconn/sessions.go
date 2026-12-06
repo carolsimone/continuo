@@ -102,7 +102,7 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 	renewalsBefore := s.renewals
 	s.mu.Unlock()
 	lease, dbNow, err := s.repo.Take(ctx, domain.Taking{Identity: id, Instance: s.instance, FromAddress: from,
-		Ready: h.Ready, FailedCheck: h.FailedCheck}, domain.LeaseDuration)
+		Version: h.Version, CheckReport: h.CheckReport}, domain.LeaseDuration)
 	if errors.Is(err, domain.ErrWorkerRemoved) {
 		return nil, domain.RemovedRefusal(id), nil
 	}
@@ -135,16 +135,25 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 	return conn, nil, nil
 }
 
-// Close releases conn's lease after its connection closed. When the worker
-// has already reconnected to this instance, the newer connection's lease
+// Close releases conn's lease after its connection closed for reason, and
+// counts one disconnect of the worker for reason (none for
+// domain.NoDisconnect: the older connection of a takeover, or one that
+// ended before Welcome). When the worker has already
+// reconnected, to this instance or another, the newer connection's lease
 // stays held.
-func (s *Sessions) Close(ctx context.Context, conn *Connection) error {
+func (s *Sessions) Close(ctx context.Context, conn *Connection, reason domain.DisconnectReason) error {
 	s.mu.Lock()
 	if cur, ok := s.held[conn.Lease.Identity]; ok && cur == conn {
 		delete(s.held, conn.Lease.Identity)
 	}
 	s.mu.Unlock()
-	return s.repo.Release(ctx, s.instance, conn.Lease)
+	return s.repo.Release(ctx, s.instance, conn.Lease, reason)
+}
+
+// Report records the readiness and clock offset the worker of conn reported
+// after Hello. A connection whose lease a newer one took records nothing.
+func (s *Sessions) Report(ctx context.Context, conn *Connection, r domain.CheckReport) error {
+	return s.repo.Report(ctx, s.instance, conn.Lease, r)
 }
 
 // CountTakeover counts a takeover of the worker id names and returns who
