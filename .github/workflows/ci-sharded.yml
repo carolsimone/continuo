@@ -539,9 +539,10 @@ jobs:
     # changes and checks passed and the rest was skipped
     # (scripts/ci-sharded-gate.sh). This one job stands as the required check,
     # so it needs every other job (TestCIShardedFinalJobNeedsEveryJob). It
-    # also merges the shards' test durations into one file, which refreshes
-    # tests/e2e/durations.json when copied over it; a docs-only pull request
-    # runs no shard and records none.
+    # also merges the shards' test durations into one file and records how
+    # many shards the plan made, both in the e2e-durations artifact, which the
+    # e2e-durations workflow reads to refresh tests/e2e/durations.json; a
+    # docs-only pull request runs no shard and records none.
     needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, images, expire-images, e2e]
     if: always()
     runs-on: ubuntu-latest
@@ -557,7 +558,12 @@ jobs:
           pattern: e2e-durations-*
           path: durations
       - name: Merge test durations
+        # shards.txt records how many shards the plan made, so the
+        # e2e-durations workflow plans the same number from this artifact
+        # alone: the per-shard artifacts are kept for less time.
         if: needs.changes.outputs.docs-only != 'true'
+        env:
+          PLAN: ${{ needs.plan.outputs.matrix }}
         run: |
           shopt -s nullglob
           files=(durations/*/durations.json)
@@ -567,11 +573,19 @@ jobs:
           else
             echo '{}' > durations.json
           fi
+          if [ -n "${PLAN}" ]; then
+            jq '.include | length' <<<"${PLAN}" > shards.txt
+          else
+            echo 0 > shards.txt
+          fi
+          echo "$(cat shards.txt) shards planned"
       - uses: actions/upload-artifact@v6
         if: needs.changes.outputs.docs-only != 'true'
         with:
           name: e2e-durations
-          path: durations.json
+          path: |
+            durations.json
+            shards.txt
           retention-days: 30
       - name: Every job passed, or was skipped on a docs-only pull request
         env:

@@ -226,9 +226,49 @@ The `plan` job splits the tests with `scripts/e2e-shards.py`, using the time
 each test took in an earlier run (`tests/e2e/durations.json`), so every shard
 runs about as long. A test with no recorded time weighs the median. The first
 shard's container tests are recorded there too, under `container-tests`, and
-the plan gives that shard less e2e time to make up for them. To refresh the
-times, download the `e2e-durations` artifact of a green ci-sharded run and copy
-its `durations.json` over `tests/e2e/durations.json`.
+the plan gives that shard less e2e time to make up for them. The final
+`ci-sharded` job merges the times every shard recorded into the run's
+`e2e-durations` artifact (`durations.json`), beside how many shards the plan
+made (`shards.txt`).
+
+The `e2e-durations` workflow (`.github/workflows/e2e-durations.yml`) keeps
+`tests/e2e/durations.json` current. Each day at 05:23 UTC, and when started by
+hand, it runs `scripts/refresh-e2e-durations.sh`:
+- It takes the `e2e-durations` artifact of the latest green ci-sharded run of
+  a push to main, and plans as many shards as that run planned.
+- It measures, with those times, the shards the committed file plans.
+- When the slowest of them runs more than 20% longer than the fastest
+  (the script's `MARGIN`), and the new times plan a slowest shard at least
+  5% shorter (`MIN_GAIN` in `scripts/e2e-shards.py`), it opens the pull
+  request `test(e2e): refresh the e2e test durations` from the branch
+  `ci/e2e-durations`.
+- The refreshed file holds the run's time for every test the suite lists, the
+  committed time of a test the run did not record, and no test the suite no
+  longer has.
+- While a pull request from this repository's `ci/e2e-durations` is open, it
+  opens no other. A fork's pull request from a branch of that name does not
+  count.
+- The run's step summary shows both plans, shard by shard.
+
+The pull request takes the same checks and merge rules as any other. A
+GitHub App opens it, because this repository does not let the workflow's own
+token open pull requests, and a pull request opened with that token would
+start no checks. The App is set up once:
+1. In GitHub, open **Settings → Developer settings → GitHub Apps → New GitHub
+   App**. Name it, for example, `continuo-e2e-durations`. Turn the webhook
+   off.
+2. Under **Repository permissions**, give it **Contents: Read and write** and
+   **Pull requests: Read and write**, and nothing else.
+3. Create it, generate a private key, and install it on this repository only.
+4. Add two repository secrets: `E2E_DURATIONS_APP_ID` (the App ID) and
+   `E2E_DURATIONS_APP_PRIVATE_KEY` (the whole `.pem` file).
+5. Keep the App off every ruleset's bypass list.
+
+Without the secrets, the workflow still plans and reports. It fails only on
+a day the shards need new times, with a message that names the two secrets.
+To refresh the file by hand instead, download the `e2e-durations` artifact of
+a green ci-sharded run and copy its `durations.json` over
+`tests/e2e/durations.json`.
 
 Timeouts: each shard's `go test -timeout` is 100 minutes, which covers the
 shard's planned time several times over and the suite's longest per-test
@@ -423,7 +463,7 @@ The failure model `ftable_e` runs in the `service-2` Docker image but JOINs `pub
 - Failure path: ~1 minute (3 attempts, each retry dispatched at once)
 - Whole suite, run in one go: about 70 minutes for every test but the seed reload test, which
   adds an estimated 20 to 30 minutes (a release, a 60 s seed reconcile pass and three seed loads).
-  `tests/e2e/durations.json` holds each test's time from the last refresh.
+  `tests/e2e/durations.json` holds each test's time from the last refresh (see "How CI runs it").
 - Timeout: 172 minutes for the whole `tests/e2e/...` package (`go test -timeout`) when it runs
   in one go, as `make e2e` and `make e2e-test` run it.
   Derived, not measured: the two longest per-test context ceilings (47m for
