@@ -574,3 +574,26 @@ func TestLoad_ContinuoVersionMustBeARelease(t *testing.T) {
 		assert.Contains(t, strings.Join(v.Missing(), " "), "CONTINUO_VERSION", bad)
 	}
 }
+
+// The internal port, which the ui reads, is read from INTERNAL_GRPC_PORT,
+// 50058 when unset; a value that is no port stops the component.
+func TestLoad_InternalPort(t *testing.T) {
+	t.Setenv("K8S_NAMESPACE", "ns")
+	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
+	t.Setenv("CONTINUO_DBT_IMAGE", "img")
+	t.Setenv("INTERNAL_GRPC_PORT", "")
+	v := &pkgconfig.Validator{}
+	cfg := Load(v)
+	assert.NotContains(t, strings.Join(v.Missing(), " "), "INTERNAL_GRPC_PORT")
+	assert.Equal(t, 50058, cfg.InternalGRPCPort)
+
+	t.Setenv("INTERNAL_GRPC_PORT", "6001")
+	assert.Equal(t, 6001, Load(v).InternalGRPCPort)
+
+	for _, bad := range []string{"0", "70000", "port"} {
+		t.Setenv("INTERNAL_GRPC_PORT", bad)
+		v := &pkgconfig.Validator{}
+		Load(v)
+		assert.Contains(t, strings.Join(v.Missing(), " "), "INTERNAL_GRPC_PORT", bad)
+	}
+}

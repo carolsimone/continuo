@@ -1,0 +1,75 @@
+# promtool unit tests of the worker alerts among the example rules of
+# deploy/OBSERVABILITY.md, which scripts/check-example-alert-rules.sh copies
+# beside this file as rules.yaml. Two execution-controller instances (pods
+# ec-1 and ec-2) export the same values, as every instance reads them from the
+# database.
+rule_files: [rules.yaml]
+evaluation_interval: 15s
+tests:
+  # The worker loses its connection at minute 3: WorkerOffline is pending for
+  # 2 minutes, then fires.
+  - interval: 15s
+    input_series:
+      - series: 'continuo_worker_connected{component="execution-controller",pod="ec-1",tenant="acme",worker="worker"}'
+        values: '1x11 0x30'
+      - series: 'continuo_worker_connected{component="execution-controller",pod="ec-2",tenant="acme",worker="worker"}'
+        values: '1x11 0x30'
+    alert_rule_test:
+      - eval_time: 2m45s
+        alertname: WorkerOffline
+        exp_alerts: []
+      - eval_time: 4m45s
+        alertname: WorkerOffline
+        exp_alerts: []
+      - eval_time: 5m15s
+        alertname: WorkerOffline
+        exp_alerts:
+          - exp_labels: {severity: critical, tenant: acme, worker: worker}
+            exp_annotations:
+              summary: "Worker worker of tenant acme has had no connection to execution-controller for 2 minutes"
+  # A reconnect within 2 minutes, as during a rolling update of
+  # execution-controller, fires nothing.
+  - interval: 15s
+    input_series:
+      - series: 'continuo_worker_connected{component="execution-controller",pod="ec-1",tenant="acme",worker="worker"}'
+        values: '1x11 0x6 1x20'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: WorkerOffline
+        exp_alerts: []
+  # Five disconnects in an hour are no flapping; a sixth is.
+  - interval: 1m
+    input_series:
+      - series: 'continuo_worker_disconnects_total{component="execution-controller",pod="ec-1",reason="missed_heartbeats",tenant="acme",worker="worker"}'
+        values: '0+1x5 5x30'
+      - series: 'continuo_worker_disconnects_total{component="execution-controller",pod="ec-2",reason="missed_heartbeats",tenant="acme",worker="worker"}'
+        values: '0+1x5 5x30'
+      - series: 'continuo_worker_disconnects_total{component="execution-controller",pod="ec-1",reason="connection_max_age",tenant="acme",worker="worker"}'
+        values: '0x20 1x15'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: WorkerFlapping
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: WorkerFlapping
+        exp_alerts:
+          - exp_labels: {severity: warning, tenant: acme, worker: worker}
+            exp_annotations:
+              summary: "Worker worker of tenant acme lost its connection 6 times in the last hour"
+  # Any takeover fires.
+  - interval: 1m
+    input_series:
+      - series: 'continuo_worker_takeovers_total{component="execution-controller",pod="ec-1",tenant="acme",worker="worker"}'
+        values: '0x10 1x10'
+      - series: 'continuo_worker_takeovers_total{component="execution-controller",pod="ec-2",tenant="acme",worker="worker"}'
+        values: '0x10 1x10'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: WorkerTakenOver
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: WorkerTakenOver
+        exp_alerts:
+          - exp_labels: {severity: critical, tenant: acme, worker: worker}
+            exp_annotations:
+              summary: "Two processes hold the key of worker worker of tenant acme: a stolen key or a second copy of the worker"

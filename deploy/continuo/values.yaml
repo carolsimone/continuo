@@ -552,6 +552,11 @@ execution:
   # execution-controller refuses to start on it.
   kubeClientQPS: 50
   kubeClientBurst: 100
+  # execution-controller's internal port (INTERNAL_GRPC_PORT), on its pod and
+  # its Service: the plain gRPC port the ui reads the workers' connections
+  # from. A NetworkPolicy admits only the ui to it. Must differ from every
+  # component's httpPort and grpcPort, worker.port and the metrics port.
+  internalGrpcPort: 50058
   # The Secret validation, seed-build and compile Job pods read the S3 key pair
   # from (Job pods can only reference a Kubernetes Secret). Empty name: the
   # chart's own S3 Secret and keys (MinIO's, s3.existingSecret's, or the

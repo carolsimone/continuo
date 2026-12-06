@@ -2138,3 +2138,26 @@ a.release-author:hover { text-decoration: underline; }
   cursor: pointer;
 }
 .seg-toggle button.on { background: #4f46e5; color: #fff; }
+
+/* ---- Worker card: one worker on the workers page. Its id, tenant and
+   connection pill, a line of connection facts, a line of details, then a
+   warning strip for a clock too far off or a takeover. Quiet when connected;
+   a disconnected worker carries the red rail of a failed schedule card. ---- */
+.worker-card {
+  gap: 8px;
+  padding: 14px 16px;
+  margin-bottom: 12px;
+}
+.worker-card--offline { box-shadow: inset 3px 0 0 #dc2626, 0 1px 3px rgba(0, 0, 0, 0.05); }
+.worker-card__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.worker-card__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  font-size: 15px;
+}

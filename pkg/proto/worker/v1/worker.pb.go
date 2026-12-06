@@ -307,6 +307,7 @@ type FromWorker struct {
 	//	*FromWorker_Hello
 	//	*FromWorker_Heartbeat
 	//	*FromWorker_Renew
+	//	*FromWorker_Checks
 	Body          isFromWorker_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -383,6 +384,15 @@ func (x *FromWorker) GetRenew() *CertificateRequest {
 	return nil
 }
 
+func (x *FromWorker) GetChecks() *CheckResults {
+	if x != nil {
+		if x, ok := x.Body.(*FromWorker_Checks); ok {
+			return x.Checks
+		}
+	}
+	return nil
+}
+
 type isFromWorker_Body interface {
 	isFromWorker_Body()
 }
@@ -399,11 +409,19 @@ type FromWorker_Renew struct {
 	Renew *CertificateRequest `protobuf:"bytes,7,opt,name=renew,proto3,oneof"`
 }
 
+type FromWorker_Checks struct {
+	// The worker's check results, sent after Welcome whenever they change
+	// from what it last told this connection, Hello included.
+	Checks *CheckResults `protobuf:"bytes,8,opt,name=checks,proto3,oneof"`
+}
+
 func (*FromWorker_Hello) isFromWorker_Body() {}
 
 func (*FromWorker_Heartbeat) isFromWorker_Body() {}
 
 func (*FromWorker_Renew) isFromWorker_Body() {}
+
+func (*FromWorker_Checks) isFromWorker_Body() {}
 
 type ToWorker struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -652,7 +670,11 @@ type CheckResults struct {
 	// True when every start-up check passed and the worker takes work.
 	Ready bool `protobuf:"varint,1,opt,name=ready,proto3" json:"ready,omitempty"`
 	// The first start-up check that failed, empty when none did.
-	FailedCheck   string `protobuf:"bytes,2,opt,name=failed_check,json=failedCheck,proto3" json:"failed_check,omitempty"`
+	FailedCheck string `protobuf:"bytes,2,opt,name=failed_check,json=failedCheck,proto3" json:"failed_check,omitempty"`
+	// The worker's clock minus execution-controller's database clock, as the
+	// worker measured it from execution-controller's heartbeats: positive when
+	// the worker's clock is ahead. Unset until the worker has measured one.
+	ClockOffset   *durationpb.Duration `protobuf:"bytes,3,opt,name=clock_offset,json=clockOffset,proto3" json:"clock_offset,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -699,6 +721,13 @@ func (x *CheckResults) GetFailedCheck() string {
 		return x.FailedCheck
 	}
 	return ""
+}
+
+func (x *CheckResults) GetClockOffset() *durationpb.Duration {
+	if x != nil {
+		return x.ClockOffset
+	}
+	return nil
 }
 
 type Welcome struct {
@@ -1181,13 +1210,14 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1d\n" +
 	"\n" +
-	"upgrade_to\x18\x03 \x01(\tR\tupgradeTo\"\xc7\x01\n" +
+	"upgrade_to\x18\x03 \x01(\tR\tupgradeTo\"\xfa\x01\n" +
 	"\n" +
 	"FromWorker\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12(\n" +
 	"\x05hello\x18\x02 \x01(\v2\x10.worker.v1.HelloH\x00R\x05hello\x124\n" +
 	"\theartbeat\x18\x06 \x01(\v2\x14.worker.v1.HeartbeatH\x00R\theartbeat\x125\n" +
-	"\x05renew\x18\a \x01(\v2\x1d.worker.v1.CertificateRequestH\x00R\x05renewB\x06\n" +
+	"\x05renew\x18\a \x01(\v2\x1d.worker.v1.CertificateRequestH\x00R\x05renew\x121\n" +
+	"\x06checks\x18\b \x01(\v2\x17.worker.v1.CheckResultsH\x00R\x06checksB\x06\n" +
 	"\x04body\"\xa7\x02\n" +
 	"\bToWorker\x12\x1a\n" +
 	"\bprotocol\x18\x01 \x01(\rR\bprotocol\x12.\n" +
@@ -1205,10 +1235,11 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\fjob_capacity\x18\x05 \x01(\rR\vjobCapacity\x12\x1c\n" +
 	"\n" +
 	"done_up_to\x18\x06 \x01(\x04R\bdoneUpTo\x12/\n" +
-	"\x06checks\x18\a \x01(\v2\x17.worker.v1.CheckResultsR\x06checks\"G\n" +
+	"\x06checks\x18\a \x01(\v2\x17.worker.v1.CheckResultsR\x06checks\"\x85\x01\n" +
 	"\fCheckResults\x12\x14\n" +
 	"\x05ready\x18\x01 \x01(\bR\x05ready\x12!\n" +
-	"\ffailed_check\x18\x02 \x01(\tR\vfailedCheck\"v\n" +
+	"\ffailed_check\x18\x02 \x01(\tR\vfailedCheck\x12<\n" +
+	"\fclock_offset\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\vclockOffset\"v\n" +
 	"\aWelcome\x121\n" +
 	"\baccepted\x18\x01 \x01(\v2\x13.worker.v1.AcceptedH\x00R\baccepted\x12.\n" +
 	"\arefusal\x18\x02 \x01(\v2\x12.worker.v1.RefusalH\x00R\arefusalB\b\n" +
@@ -1276,27 +1307,29 @@ var file_proto_worker_v1_worker_proto_depIdxs = []int32{
 	6,  // 3: worker.v1.FromWorker.hello:type_name -> worker.v1.Hello
 	10, // 4: worker.v1.FromWorker.heartbeat:type_name -> worker.v1.Heartbeat
 	13, // 5: worker.v1.FromWorker.renew:type_name -> worker.v1.CertificateRequest
-	8,  // 6: worker.v1.ToWorker.welcome:type_name -> worker.v1.Welcome
-	11, // 7: worker.v1.ToWorker.intent:type_name -> worker.v1.Intent
-	10, // 8: worker.v1.ToWorker.heartbeat:type_name -> worker.v1.Heartbeat
-	14, // 9: worker.v1.ToWorker.certificate:type_name -> worker.v1.Certificate
-	12, // 10: worker.v1.ToWorker.leave:type_name -> worker.v1.Leave
-	7,  // 11: worker.v1.Hello.checks:type_name -> worker.v1.CheckResults
-	9,  // 12: worker.v1.Welcome.accepted:type_name -> worker.v1.Accepted
-	3,  // 13: worker.v1.Welcome.refusal:type_name -> worker.v1.Refusal
-	15, // 14: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	16, // 15: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
-	2,  // 16: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
-	3,  // 17: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
-	0,  // 18: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
-	4,  // 19: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
-	1,  // 20: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
-	5,  // 21: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
-	20, // [20:22] is the sub-list for method output_type
-	18, // [18:20] is the sub-list for method input_type
-	18, // [18:18] is the sub-list for extension type_name
-	18, // [18:18] is the sub-list for extension extendee
-	0,  // [0:18] is the sub-list for field type_name
+	7,  // 6: worker.v1.FromWorker.checks:type_name -> worker.v1.CheckResults
+	8,  // 7: worker.v1.ToWorker.welcome:type_name -> worker.v1.Welcome
+	11, // 8: worker.v1.ToWorker.intent:type_name -> worker.v1.Intent
+	10, // 9: worker.v1.ToWorker.heartbeat:type_name -> worker.v1.Heartbeat
+	14, // 10: worker.v1.ToWorker.certificate:type_name -> worker.v1.Certificate
+	12, // 11: worker.v1.ToWorker.leave:type_name -> worker.v1.Leave
+	7,  // 12: worker.v1.Hello.checks:type_name -> worker.v1.CheckResults
+	16, // 13: worker.v1.CheckResults.clock_offset:type_name -> google.protobuf.Duration
+	9,  // 14: worker.v1.Welcome.accepted:type_name -> worker.v1.Accepted
+	3,  // 15: worker.v1.Welcome.refusal:type_name -> worker.v1.Refusal
+	15, // 16: worker.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	16, // 17: worker.v1.Leave.reconnect_after:type_name -> google.protobuf.Duration
+	2,  // 18: worker.v1.Certificate.issued:type_name -> worker.v1.Registered
+	3,  // 19: worker.v1.Certificate.refusal:type_name -> worker.v1.Refusal
+	0,  // 20: worker.v1.WorkerConnection.Register:input_type -> worker.v1.RegisterRequest
+	4,  // 21: worker.v1.WorkerConnection.Attempts:input_type -> worker.v1.FromWorker
+	1,  // 22: worker.v1.WorkerConnection.Register:output_type -> worker.v1.RegisterResponse
+	5,  // 23: worker.v1.WorkerConnection.Attempts:output_type -> worker.v1.ToWorker
+	22, // [22:24] is the sub-list for method output_type
+	20, // [20:22] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_proto_worker_v1_worker_proto_init() }
@@ -1312,6 +1345,7 @@ func file_proto_worker_v1_worker_proto_init() {
 		(*FromWorker_Hello)(nil),
 		(*FromWorker_Heartbeat)(nil),
 		(*FromWorker_Renew)(nil),
+		(*FromWorker_Checks)(nil),
 	}
 	file_proto_worker_v1_worker_proto_msgTypes[5].OneofWrappers = []any{
 		(*ToWorker_Welcome)(nil),

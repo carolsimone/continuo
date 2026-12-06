@@ -7,6 +7,7 @@ import ReleaseDetailPage from './ReleaseDetailPage';
 import RouteErrorBoundary from './RouteErrorBoundary';
 import RunRedirect from './RunRedirect';
 import ReleaseCheckDetailPage from './ReleaseCheckDetailPage';
+import WorkersPage from './WorkersPage';
 import ChatContainer from './chat/ChatContainer';
 import { useAuth } from './auth/useAuth';
 import { AuthContext } from './auth/AuthContext';
@@ -53,6 +54,7 @@ export default function App() {
                 <Route path="/run/:id" element={<RunRedirect />} />
                 <Route path="/releases/:id" element={<ReleaseDetailPage />} />
                 <Route path="/release-checks/:id" element={<ReleaseCheckDetailPage />} />
+                <Route path="/workers" element={<WorkersPage />} />
               </Routes>
             </RouteErrorBoundary>
           </div>

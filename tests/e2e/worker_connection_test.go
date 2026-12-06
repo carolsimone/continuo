@@ -187,3 +187,81 @@ func TestE2E_Worker_ARemovedWorkerIsCutOffUntilLetBackIn(t *testing.T) {
 	require.NoError(t, letBackIn(ctx))
 	waitForWorkerConnected(t, ctx, clients, last.Epoch, 3*time.Minute)
 }
+
+// workerMonitoring is what execution-controller records about the default
+// tenant's worker for its metrics and the worker page.
+type workerMonitoring struct {
+	ClockOffsetKnown bool  `db:"clock_offset_known"`
+	LeaseAgeSeconds  int64 `db:"lease_age_seconds"`
+	WorkerClosed     int64 `db:"worker_closed"`
+	Disconnects      int64 `db:"disconnects"`
+	OfflineSpells    int64 `db:"offline_spells"`
+}
+
+func readWorkerMonitoring(ctx context.Context, clients *testClients) (workerMonitoring, error) {
+	var m workerMonitoring
+	err := clients.executionDB.GetContext(ctx, &m, `
+		SELECT w.clock_offset_seconds IS NOT NULL AS clock_offset_known,
+		       coalesce(extract(epoch FROM now() - w.renewed_at)::bigint, -1) AS lease_age_seconds,
+		       coalesce((SELECT total FROM worker_disconnects d
+		                  WHERE d.tenant_id = w.tenant_id AND d.worker_id = w.worker_id AND d.reason = 'worker_closed'), 0) AS worker_closed,
+		       coalesce((SELECT sum(total) FROM worker_disconnects d
+		                  WHERE d.tenant_id = w.tenant_id AND d.worker_id = w.worker_id), 0) AS disconnects,
+		       coalesce((SELECT sum(spells) FROM worker_offline_spells o
+		                  WHERE o.tenant_id = w.tenant_id AND o.worker_id = w.worker_id), 0) AS offline_spells
+		  FROM worker_connections w WHERE w.tenant_id = 'default' AND w.worker_id = 'worker'`)
+	return m, err
+}
+
+// TestE2E_Worker_ItsConnectionIsMonitored proves what execution-controller
+// records about the worker's connection, which its metrics and the worker
+// page read:
+//
+//	the worker is connected → it reports its clock offset after
+//	execution-controller's first heartbeat, and its lease was renewed within
+//	the last heartbeat interval
+//	→ the worker is scaled to zero → its closed connection counts one
+//	  disconnect, worker_closed
+//	→ scaled back to one → it connects again and the offline spell that ended
+//	  is recorded.
+func TestE2E_Worker_ItsConnectionIsMonitored(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
+	defer cancel()
+	clients := setupClients(t, ctx)
+	verifyK8sAvailable(t, ctx)
+	t.Cleanup(func() {
+		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
+			t.Logf("scale the worker back to one replica: %v: %s", err, out)
+		}
+	})
+
+	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
+	var before workerMonitoring
+	// execution-controller sends its first heartbeat 15 seconds after Welcome.
+	pollUntilDescribed(t, ctx, time.Minute, time.Second, func() (bool, error) {
+		m, err := readWorkerMonitoring(ctx, clients)
+		before = m
+		return err == nil && m.ClockOffsetKnown && m.LeaseAgeSeconds >= 0 && m.LeaseAgeSeconds <= 20, err
+	}, func() string { return fmt.Sprintf("the worker's clock offset or lease renewal was never recorded: %+v", before) })
+
+	out, err := kubectlOut(ctx, "scale", "deployment/worker", "--replicas=0")
+	require.NoError(t, err, out)
+	var closed workerMonitoring
+	pollUntilDescribed(t, ctx, 3*time.Minute, time.Second, func() (bool, error) {
+		m, err := readWorkerMonitoring(ctx, clients)
+		closed = m
+		return err == nil && m.Disconnects > before.Disconnects, err
+	}, func() string { return fmt.Sprintf("the closed connection counted no disconnect: before %+v, now %+v", before, closed) })
+	require.Equal(t, before.WorkerClosed+1, closed.WorkerClosed,
+		"a worker scaled to zero closes its connection itself: before %+v, now %+v", before, closed)
+
+	out, err = kubectlOut(ctx, "scale", "deployment/worker", "--replicas=1")
+	require.NoError(t, err, out)
+	waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
+	after, err := readWorkerMonitoring(ctx, clients)
+	require.NoError(t, err)
+	require.Equal(t, closed.OfflineSpells+1, after.OfflineSpells, "the offline spell that ended is recorded")
+}

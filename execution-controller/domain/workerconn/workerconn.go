@@ -38,8 +38,9 @@ type Hello struct {
 	RecipeVersions   []uint32
 	JobCapacity      uint32
 	DoneUpTo         uint64
-	Ready            bool
-	FailedCheck      string
+	// CheckReport is the worker's readiness and the clock offset it measured
+	// on an earlier connection (unknown on its first).
+	CheckReport
 }
 
 // Refusal is execution-controller's answer to a worker it does not take: a
@@ -168,13 +169,14 @@ func parseRelease(s string) (release, bool) {
 
 // Taking is what an execution-controller instance writes when a connection
 // takes a worker's lease: the worker, the instance, the connection's source
-// address and the readiness the worker reported in Hello.
+// address, and the version, readiness and clock offset the worker reported in
+// Hello.
 type Taking struct {
 	Identity
 	Instance    string
 	FromAddress string
-	Ready       bool
-	FailedCheck string
+	Version     string
+	CheckReport
 }
 
 // Lease is a worker's lease as one connection holds it: the epoch the

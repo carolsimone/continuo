@@ -49,11 +49,12 @@ const (
 	MaxK8sClientBurst     = 2000
 )
 
-// The worker port and the folder of the worker PKI when WORKER_GRPC_PORT and
-// WORKER_PKI_DIR are unset.
+// The worker port, the internal port and the folder of the worker PKI when
+// WORKER_GRPC_PORT, INTERNAL_GRPC_PORT and WORKER_PKI_DIR are unset.
 const (
-	defaultWorkerGRPCPort = 50057
-	defaultWorkerPKIDir   = "/etc/continuo/worker-pki"
+	defaultWorkerGRPCPort   = 50057
+	defaultInternalGRPCPort = 50058
+	defaultWorkerPKIDir     = "/etc/continuo/worker-pki"
 )
 
 // Config holds every setting the component reads at boot.
@@ -105,6 +106,9 @@ type Config struct {
 	// WorkerGRPCPort is the worker port (WORKER_GRPC_PORT), where workers
 	// register and hold their connections.
 	WorkerGRPCPort int
+	// InternalGRPCPort is the internal port (INTERNAL_GRPC_PORT), where the
+	// ui reads the workers' connections. No worker reaches it.
+	InternalGRPCPort int
 	// WorkerPKIDir is the folder (WORKER_PKI_DIR) holding the worker
 	// certificate authority (ca.crt, ca.key), execution-controller's own
 	// certificate for the worker port (tls.crt, tls.key) and the standing
@@ -186,9 +190,10 @@ func Load(v *pkgconfig.Validator) Config {
 
 		MetricsPort: pkgconfig.LoadMetricsPort(v),
 
-		WorkerGRPCPort: wholeNumberInRange(v, "WORKER_GRPC_PORT", defaultWorkerGRPCPort, 1, 65535),
-		WorkerPKIDir:   pkgconfig.EnvOrDefault("WORKER_PKI_DIR", defaultWorkerPKIDir),
-		Version:        releaseVersion(v),
+		WorkerGRPCPort:   wholeNumberInRange(v, "WORKER_GRPC_PORT", defaultWorkerGRPCPort, 1, 65535),
+		InternalGRPCPort: wholeNumberInRange(v, "INTERNAL_GRPC_PORT", defaultInternalGRPCPort, 1, 65535),
+		WorkerPKIDir:     pkgconfig.EnvOrDefault("WORKER_PKI_DIR", defaultWorkerPKIDir),
+		Version:          releaseVersion(v),
 
 		SeedLoadMacro: seedLoadMacroEngines[engine],
 	}

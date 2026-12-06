@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package execution.v1;
+
+option go_package = "github.com/carolsimone/continuo/execution-controller/api/execution/v1;executionv1";
+
+import "google/protobuf/timestamp.proto";
+
+// WorkerQuery reads what execution-controller holds about the workers: each
+// worker's lease in worker_connections. It is served on execution-controller's
+// internal port, which the ui reads; no worker reaches it. Every
+// execution-controller instance answers the same, since each reads the
+// database.
+service WorkerQuery {
+  // ListWorkers returns every worker that has ever taken its lease and is not
+  // removed (a removed worker is cut off on purpose), ordered by tenant and
+  // worker id.
+  rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+}
+
+message ListWorkersRequest {}
+
+message ListWorkersResponse {
+  repeated Worker workers = 1;
+  // The database's time when the workers were read, from which the ages below
+  // are counted.
+  google.protobuf.Timestamp read_at = 2;
+}
+
+// Worker is one worker's connection as execution-controller last recorded it.
+message Worker {
+  // The tenant the worker's certificate names.
+  string tenant_id = 1;
+  // The worker's id, as its certificate names it.
+  string worker_id = 2;
+  // True while a connection holds the worker's lease and the lease is still
+  // valid by the database's clock.
+  bool connected = 3;
+  // When the current or last connection took the lease.
+  google.protobuf.Timestamp connected_since = 4;
+  // When the execution-controller instance holding the last connection saw it
+  // close; unset while a connection holds the lease, and unset when the
+  // instance that held it stopped renewing it without seeing it close.
+  google.protobuf.Timestamp disconnected_since = 5;
+  // The source address of the current or last connection, as
+  // execution-controller saw it (behind a proxy, the proxy's).
+  string from_address = 6;
+  // The worker's release version from its last Hello, empty for a build that
+  // is no release.
+  string version = 7;
+  // The worker's clock minus the database's clock, in seconds, as the worker
+  // last reported it: positive when the worker's clock is ahead. Meaningful
+  // only when clock_offset_known is true.
+  double clock_offset_seconds = 8;
+  bool clock_offset_known = 9;
+  // The execution-controller instance (its pod name) that holds the
+  // connection; empty while none does.
+  string held_by_instance = 10;
+  // The readiness the worker reported on its current or last connection, and
+  // the first start-up check that failed, empty when none did.
+  bool ready = 11;
+  string failed_check = 12;
+  // How many times a connection of the worker kept sending messages after a
+  // newer connection took its lease: two processes held the worker's key.
+  uint64 takeovers = 13;
+  // When the worker's lease was last taken or renewed.
+  google.protobuf.Timestamp renewed_at = 14;
+}

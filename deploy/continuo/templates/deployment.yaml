@@ -347,6 +347,11 @@ spec:
                    the file is the ci-auth ConfigMap mounted below. */}}
             - name: CI_AUTH_CONFIG_PATH
               value: /app/ci-auth/ci-auth.json
+            {{- /* execution-controller's internal port, where the ui reads the
+                   workers' connections. Only the ui is given it, and only the
+                   ui is admitted to it. */}}
+            - name: EXECUTION_CONTROLLER_GRPC_ADDR
+              value: {{ printf "execution-controller:%s" (include "continuo.execution.internalPort" $) | quote }}
             {{- end }}
             {{- if eq $svc.name "execution-controller" }}
             {{- /* The worker port and the worker PKI, injected here rather than
@@ -356,6 +361,8 @@ spec:
               value: {{ include "continuo.worker.port" $ | quote }}
             - name: WORKER_PKI_DIR
               value: {{ include "continuo.worker.pkiDir" $ | quote }}
+            - name: INTERNAL_GRPC_PORT
+              value: {{ include "continuo.execution.internalPort" $ | quote }}
             {{- end }}
             {{- if $isAgent }}
             {{- with include "continuo.agent.env" $ | trim }}
@@ -439,6 +446,8 @@ spec:
             {{- if eq $svc.name "execution-controller" }}
             - name: worker
               containerPort: {{ include "continuo.worker.port" $ }}
+            - name: internal
+              containerPort: {{ include "continuo.execution.internalPort" $ }}
             {{- end }}
           {{- end }}
           {{- if $svc.httpPort }}

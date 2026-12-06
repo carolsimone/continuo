@@ -1,6 +1,6 @@
 # Metrics
 
-Every Go component (`run-controller`, `catalog`, `execution-controller`, `release-controller`, `remediation`, `agent-remediation`, `agent-chat`, `dead-letter-controller`, `egress-proxy`) serves Prometheus metrics in the text exposition format at `GET /metrics`. The shared library `pkg/metrics` builds the registry and the listener; each component's `main` wires it to its consumers, Postgres pool and Redis client. The outbox series belong to `pkg/outbox`: a component with an outbox builds them on its registry (`outbox.NewMetrics`), passes them to its outbox processor as its observer and watches the processor's table (`Watch`), so `pkg/metrics` links no outbox and a component without one, such as catalog, links no Postgres driver through it. `topology-controller` (Python) serves the same endpoint through `prometheus_client`, on the listener described below.
+Every Go component (`run-controller`, `catalog`, `execution-controller`, `release-controller`, `remediation`, `agent-remediation`, `agent-chat`, `dead-letter-controller`, `egress-proxy`, `worker`) serves Prometheus metrics in the text exposition format at `GET /metrics`. The shared library `pkg/metrics` builds the registry and the listener; each component's `main` wires it to its consumers, Postgres pool and Redis client. The outbox series belong to `pkg/outbox`: a component with an outbox builds them on its registry (`outbox.NewMetrics`), passes them to its outbox processor as its observer and watches the processor's table (`Watch`), so `pkg/metrics` links no outbox and a component without one, such as catalog, links no Postgres driver through it. `topology-controller` (Python) serves the same endpoint through `prometheus_client`, on the listener described below.
 
 `ui` (Node) does not serve this endpoint.
 
@@ -21,7 +21,7 @@ The endpoint runs on a listener of its own, separate from the component's HTTP a
 
 ## The `component` label
 
-Every series a process exposes carries `component=<name>`, set once on the registry (`run-controller`, `catalog`, `execution-controller`, `release-controller`, `remediation`, `agent-remediation`, `agent-chat`, `dead-letter-controller`, `egress-proxy`). Series from several components can therefore be scraped into one store and told apart without relabelling.
+Every series a process exposes carries `component=<name>`, set once on the registry (`run-controller`, `catalog`, `execution-controller`, `release-controller`, `remediation`, `agent-remediation`, `agent-chat`, `dead-letter-controller`, `egress-proxy`, `worker`). Series from several components can therefore be scraped into one store and told apart without relabelling.
 
 `topology-controller` (Python) declares `component` as the first label of every series instead, with the value `topology-controller`, because a `prometheus_client` registry takes no labels of its own. It registers no process or Python runtime collectors, which could not carry the label.
 
@@ -56,6 +56,16 @@ Every series a process exposes carries `component=<name>`, set once on the regis
 | `continuo_attempts_awaiting_pod_stop` | gauge | none beyond `component` | `execution-controller` |
 | `continuo_attempts_stopped_total` | counter | none beyond `component` | `execution-controller` |
 | `continuo_fenced_jobs_deleted_total` | counter | `reason` (`fenced_run`, `ended_undeployed`) | `execution-controller` |
+| `continuo_worker_connected` | gauge | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
+| `continuo_worker_disconnects_total` | counter | `tenant`, `worker`, `reason` | `execution-controller`, read from the database at each scrape |
+| `continuo_worker_offline_seconds` | histogram | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
+| `continuo_worker_lease_age_seconds` | gauge | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
+| `continuo_worker_takeovers_total` | counter | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
+| `continuo_worker_clock_offset_seconds` | gauge | `tenant`, `worker` | `execution-controller`, read from the database at each scrape, once the worker reported one |
+| `continuo_worker_connection_open` | gauge | none beyond `component` | `worker` |
+| `continuo_worker_connections_total` | counter | `result` (`welcomed`, `refused`, `failed`) | `worker` |
+| `continuo_worker_intents_taken_total` | counter | none beyond `component` | `worker` |
+| `continuo_worker_local_clock_offset_seconds` | gauge | none beyond `component` | `worker`, once it measured an offset |
 | `continuo_runs_stalled_total` | counter | none beyond `component` | `run-controller` |
 | `continuo_runs_cancelling` | gauge | none beyond `component` | `run-controller` |
 | `continuo_runs_cancelling_overdue` | gauge | none beyond `component` | `run-controller` |
@@ -111,6 +121,9 @@ Label meanings:
 | `kind` on stored dead letters | The dead letter's failure kind: `permanent`, `transient_exhausted` or `trimmed` (the retention cap removed the entry before a group finished it). |
 | `table` | The outbox table: `run_controller_outbox`, `execution_outbox`, `release_controller_outbox`, `remediation_outbox`, `agent_remediation_outbox`, `dead_letter_outbox`. |
 | `kind` on outbox failures | `retry` when the row is rescheduled for another attempt; otherwise the dead-letter kind (`permanent` or `transient_exhausted`) of a row parked as failed. |
+| `tenant`, `worker` on worker series | The tenant and the worker id the worker's certificate names. Every `execution-controller` instance reads these series from `worker_connections`, `worker_disconnects` and `worker_offline_spells` at each scrape, so all instances export the same values, and a worker whose connection no instance holds shows as `0` on every one of them; aggregate them with `max by (tenant, worker)`. |
+| `reason` on `continuo_worker_disconnects_total` | Why a connection of the worker ended, as the instance that held it saw it: `missed_heartbeats` (45 seconds without a message), `worker_closed`, `shutdown`, `connection_max_age`, `worker_removed`, `stopped_reading` (the worker left its messages unread), `replaced` (the worker connected again while this connection still held its lease, and this connection sent nothing more: it broke without the instance seeing it close) or `error`. Once the instance sent Leave, the Leave's reason (`shutdown` or `connection_max_age`). The older connection of a takeover, and a connection that ended before Welcome, count none. A removed worker exports no series. Every reason is exported, at 0 before its first disconnect. |
+| `result` on `continuo_worker_connections_total` | How one connection of the worker went: `welcomed` (counted at Welcome), `refused` (`execution-controller` answered a refusal) or `failed` (it could not be opened, or ended before Welcome). Every result is exported from the start. |
 | `db_name` | The Postgres database the pool connects to (`POSTGRES_DB`, e.g. `continuo_run_controller`). |
 | `decision` | Whether `egress-proxy` carried a request or tunnel (`allowed`) or refused it (`denied`). |
 | `reason` on egress series | Why: `ok` (carried), `not_allowed` (host and port not on the allowlist), `private_address`, `metadata`, `resolve_failed`, `dial_failed`, `upstream_error`, `capacity` (all tunnel and forwarded-request slots in use), `bad_request`, `unsupported` (not `CONNECT` or an absolute-form `http://` request, or a protocol upgrade). The set is closed and every `decision` x `reason` pair is exported at 0 from startup. |

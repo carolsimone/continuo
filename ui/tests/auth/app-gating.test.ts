@@ -65,6 +65,17 @@ describe('createApp gating', () => {
     expect(passed.status).toBe(404);
   });
 
+  it('oidc mode: /api/workers is behind the guard and a viewer reads it', async () => {
+    const store = new SessionStore(new FakeRedis(), 3600, 7200);
+    const viewerSid = await store.create({ userId: 'i|v', email: 'v@c.com', name: 'V', role: 'viewer' });
+    const execution = { listWorkers: async () => ({ workers: [{ tenant_id: 'default', worker_id: 'worker' }] }) };
+    const app = createApp(fakeGrpc, fakeGraph, oidcModeAuth(store), undefined, undefined, false, undefined, undefined, undefined, undefined, undefined, false, execution);
+    expect((await request(app).get('/api/workers')).status).toBe(401);
+    const read = await request(app).get('/api/workers').set('Cookie', `${SESSION_COOKIE}=${viewerSid}`);
+    expect(read.status).toBe(200);
+    expect(read.body.workers[0].worker_id).toBe('worker');
+  });
+
   it('mounts /api/v1 behind the guard', async () => {
     const store = new SessionStore(new FakeRedis(), 3600, 7200);
     const app = createApp(fakeGrpc, fakeGraph, oidcModeAuth(store));

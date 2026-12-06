@@ -249,7 +249,7 @@ func TestAFirstStartRegistersOnceAndSaysHello(t *testing.T) {
 	hello := recvHello(t, s)
 
 	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{1},
-		RecipeVersions: []uint32{1}, JobCapacity: 8, Ready: true}, hello)
+		RecipeVersions: []uint32{1}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true}}, hello)
 	assert.Equal(t, 1, h.carrier.registerCount())
 	stored, _ := h.store.Load(context.Background())
 	assert.NotEmpty(t, stored.Key)
@@ -276,16 +276,26 @@ func TestARestartedWorkerKeepsItsIdentity(t *testing.T) {
 // A registration that gets no answer is given up after the silence limit,
 // and the worker tries again after its reconnect wait.
 func TestARegistrationWithNoAnswerIsGivenUp(t *testing.T) {
-	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	// The wait before the next try reads how many registrations were sent,
+	// then holds the connector until the test ends, so no second try can
+	// race the count.
+	registered := make(chan int, 1)
+	var h *harness
+	h = newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithSleep(func(ctx context.Context, _ time.Duration) error {
+			registered <- h.carrier.registerCount()
+			<-ctx.Done()
+			return ctx.Err()
+		}))
 	h.carrier.registerHangs = true
 	run(t, h)
 
 	select {
-	case <-h.delays:
+	case n := <-registered:
+		assert.Equal(t, 1, n, "the connector waits before it registers again")
 	case <-time.After(5 * time.Second):
 		t.Fatal("the connector never gave up the registration")
 	}
-	assert.Equal(t, 1, h.carrier.registerCount())
 }
 
 // After a connection that was welcomed closes, the worker connects again
@@ -426,4 +436,127 @@ func TestSilenceClosesAStreamWhoseSendIsStuck(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a blocked heartbeat Send kept the stream open past the silence limit")
 	}
+}
+
+// nextChecks returns the next check results the worker sends on s, skipping
+// its heartbeats, and fails when none comes within wait.
+func nextChecks(t *testing.T, s *fakeStream, wait time.Duration) *protocol.CheckResults {
+	t.Helper()
+	deadline := time.After(wait)
+	for {
+		select {
+		case m := <-s.sent:
+			if m.Checks != nil {
+				return m.Checks
+			}
+		case <-deadline:
+			return nil
+		}
+	}
+}
+
+// The worker reports its clock offset (its clock minus execution-controller's
+// database clock) after Welcome, once it has measured it from a heartbeat,
+// and again when it moves by a second or more; its next Hello carries the
+// last offset it measured.
+func TestTheClockOffsetIsReportedAndCarriedIntoTheNextHello(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	first := recvHello(t, s)
+	assert.False(t, first.ClockOffsetKnown, "a first connection has measured no offset")
+
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(2 * time.Second)}}
+	c := nextChecks(t, s, 5*time.Second)
+	require.NotNil(t, c, "the first measured offset is reported")
+	assert.True(t, c.Ready)
+	assert.True(t, c.ClockOffsetKnown)
+	assert.InDelta(t, -2.0, c.ClockOffset.Seconds(), 0.2, "the worker's clock is behind the database's")
+
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(2300 * time.Millisecond)}}
+	assert.Nil(t, nextChecks(t, s, 100*time.Millisecond), "a move under a second is not reported")
+
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-5 * time.Second)}}
+	c = nextChecks(t, s, 5*time.Second)
+	require.NotNil(t, c)
+	assert.InDelta(t, 5.0, c.ClockOffset.Seconds(), 0.2)
+
+	next := newFakeStream(protocol.Welcome{Epoch: 2})
+	h.carrier.streams <- next
+	s.Close()
+	again := recvHello(t, next)
+	assert.True(t, again.ClockOffsetKnown)
+	assert.InDelta(t, 5.0, again.ClockOffset.Seconds(), 0.2)
+	assert.Nil(t, nextChecks(t, next, 100*time.Millisecond), "an offset its Hello already carried is not reported again")
+}
+
+// recordingObserver records what the connector tells its observer.
+type recordingObserver struct {
+	mu      sync.Mutex
+	results []string
+	open    []bool
+	intents int
+	offsets []time.Duration
+}
+
+func (o *recordingObserver) Connection(result ports.ConnectionResult) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.results = append(o.results, string(result))
+}
+func (o *recordingObserver) ConnectionOpen(open bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.open = append(o.open, open)
+}
+func (o *recordingObserver) IntentTaken() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.intents++
+}
+func (o *recordingObserver) ClockOffset(d time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.offsets = append(o.offsets, d)
+}
+func (o *recordingObserver) snapshot() recordingObserver {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return recordingObserver{results: append([]string(nil), o.results...), open: append([]bool(nil), o.open...),
+		intents: o.intents, offsets: append([]time.Duration(nil), o.offsets...)}
+}
+
+// The connector tells its observer how each connection went, whether one is
+// open, each intent it takes at a current epoch and each clock offset it
+// measures.
+func TestTheObserverHearsConnectionsIntentsAndTheClock(t *testing.T) {
+	obs := &recordingObserver{}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithObserver(obs))
+	refused := newFakeStream(protocol.Welcome{Refusal: &protocol.Refusal{Reason: "version_unsupported"}})
+	h.carrier.streams <- refused
+	h.carrier.openErrs = []error{errors.New("dial failed")}
+	s := newFakeStream(protocol.Welcome{Epoch: 4})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	s.incoming <- protocol.Incoming{Intent: &protocol.Intent{Number: 1, Epoch: 4}}
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-3 * time.Second)}}
+
+	require.Eventually(t, func() bool {
+		o := obs.snapshot()
+		return o.intents == 1 && len(o.offsets) == 1
+	}, 5*time.Second, 10*time.Millisecond)
+	o := obs.snapshot()
+	assert.Equal(t, []string{"failed", "refused", "welcomed"}, o.results)
+	assert.Equal(t, []bool{true}, o.open)
+	assert.InDelta(t, 3.0, o.offsets[0].Seconds(), 0.2)
+
+	s.Close()
+	require.Eventually(t, func() bool {
+		o := obs.snapshot()
+		return len(o.open) == 2 && !o.open[1]
+	}, 5*time.Second, 10*time.Millisecond)
 }
