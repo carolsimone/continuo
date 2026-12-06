@@ -21,7 +21,8 @@ COMMENT ON COLUMN worker_connections.renewed_at IS 'when the worker''s lease was
 -- worker_disconnects: how often each worker's connection ended, by why. The
 -- execution-controller instance whose connection ended adds one, in the
 -- statement that releases the lease, whether or not a newer connection took
--- the lease since; the older connection of a takeover adds none.
+-- the lease since; the older connection of a takeover, and a connection that
+-- ended before Welcome, add none.
 CREATE TABLE worker_disconnects (
     tenant_id varchar(255) NOT NULL,
     worker_id varchar(63)  NOT NULL,
