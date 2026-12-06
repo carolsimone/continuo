@@ -56,10 +56,10 @@ func (c *Carrier) dial(ca []byte, cert *tls.Certificate) (*grpc.ClientConn, *ins
 		return nil, nil, errors.New("the worker certificate authority holds no PEM certificate")
 	}
 	// The handshake starts at TLS 1.2, so the certificate of a proxy that
-	// speaks no TLS 1.3 is still read and named, but only a TLS 1.3
-	// connection opens: execution-controller speaks TLS 1.3 alone, and TLS
-	// 1.3's downgrade protection keeps anyone in between from forcing its
-	// handshake down to 1.2.
+	// speaks no TLS 1.3 is still read and named. Only a TLS 1.3 connection
+	// opens (requireTLS13, checked after the certificate): execution-controller
+	// speaks TLS 1.3 alone, and only it holds a certificate the worker
+	// certificate authority signed.
 	cfg := &tls.Config{RootCAs: pool, ServerName: c.serverName, MinVersion: tls.VersionTLS12,
 		VerifyConnection: requireTLS13}
 	if cert != nil {

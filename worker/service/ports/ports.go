@@ -20,7 +20,7 @@ import (
 // again before its next connection.
 var ErrCertificateRefused = errors.New("execution-controller refused the worker's certificate")
 
-// InspectedError is the error a Carrier returns, wrapped, when the
+// InspectedError is the error a Carrier returns when the
 // certificate the worker received on its way to execution-controller was not
 // signed by the worker certificate authority: a proxy opens the traffic, so
 // the connection never opens. Address is execution-controller's address,

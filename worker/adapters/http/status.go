@@ -10,9 +10,9 @@ import (
 )
 
 // Status hears the connector (ports.Status) and serves what it heard on
-// /status: whether
-// the worker holds a connection execution-controller welcomed, the forward
-// proxy it dials through, and the problem that keeps it from connecting.
+// /status: whether the worker holds a connection execution-controller
+// welcomed, the forward proxy it dials through, and the problem that keeps it
+// from connecting.
 type Status struct {
 	proxy string
 

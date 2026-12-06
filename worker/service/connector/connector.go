@@ -113,7 +113,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noObserver{}, random: rand.Float64, sleep: sleepContext, now: time.Now}
+		observer: noObserver{}, status: noStatus{}, random: rand.Float64, sleep: sleepContext, now: time.Now}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
 		o(c)
@@ -128,7 +128,12 @@ func (noObserver) Connection(ports.ConnectionResult) {}
 func (noObserver) ConnectionOpen(bool)               {}
 func (noObserver) IntentTaken()                      {}
 func (noObserver) ClockOffset(time.Duration)         {}
-func (noObserver) Problem(string)                    {}
+
+// noStatus hears nothing.
+type noStatus struct{}
+
+func (noStatus) ConnectionOpen(bool) {}
+func (noStatus) Problem(string)      {}
 
 func sleepContext(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
