@@ -341,8 +341,10 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 	}
 	lease := conn.Lease
 	// ended is why the connection ended, which releasing the lease counts;
-	// empty for the older connection of a takeover, which counts none.
-	ended := domain.DisconnectError
+	// NoDisconnect for a connection never welcomed (the worker counts it as a
+	// failed connection) and for the older connection of a takeover, which
+	// count none.
+	ended := domain.NoDisconnect
 	defer func() {
 		releaseCtx, cancel := context.WithTimeout(context.Background(), writeTimeout)
 		defer cancel()
@@ -528,7 +530,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				// Two processes hold the worker's key: a takeover, counted as
 				// such and as no disconnect.
 				s.countTakeover(log, id)
-				return ""
+				return domain.NoDisconnect
 			}
 			log.Info("Closing the worker connection: a newer connection holds the worker's lease")
 			return domain.DisconnectReplaced

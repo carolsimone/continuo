@@ -32,8 +32,9 @@ const (
 // execution-controller instance answers the same, since each reads the
 // database.
 type WorkerQueryClient interface {
-	// ListWorkers returns every worker that has ever taken its lease, ordered by
-	// tenant and worker id.
+	// ListWorkers returns every worker that has ever taken its lease and is not
+	// removed (a removed worker is cut off on purpose), ordered by tenant and
+	// worker id.
 	ListWorkers(ctx context.Context, in *ListWorkersRequest, opts ...grpc.CallOption) (*ListWorkersResponse, error)
 }
 
@@ -65,8 +66,9 @@ func (c *workerQueryClient) ListWorkers(ctx context.Context, in *ListWorkersRequ
 // execution-controller instance answers the same, since each reads the
 // database.
 type WorkerQueryServer interface {
-	// ListWorkers returns every worker that has ever taken its lease, ordered by
-	// tenant and worker id.
+	// ListWorkers returns every worker that has ever taken its lease and is not
+	// removed (a removed worker is cut off on purpose), ordered by tenant and
+	// worker id.
 	ListWorkers(context.Context, *ListWorkersRequest) (*ListWorkersResponse, error)
 	mustEmbedUnimplementedWorkerQueryServer()
 }

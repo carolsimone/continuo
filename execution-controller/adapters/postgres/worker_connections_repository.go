@@ -170,6 +170,8 @@ func (r *workerConnectionRepository) Renew(ctx context.Context, instance string,
 }
 
 func (r *workerConnectionRepository) Release(ctx context.Context, instance string, l workerconn.Lease, reason workerconn.DisconnectReason) error {
+	// The disconnect is counted whether or not the update matched;
+	// workerconn.NoDisconnect is the empty reason, which inserts nothing.
 	_, err := r.exec.ExecContext(ctx, `
 		WITH released AS (
 		    UPDATE worker_connections

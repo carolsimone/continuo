@@ -136,8 +136,8 @@ func (s *Sessions) Open(ctx context.Context, id domain.Identity, h domain.Hello,
 }
 
 // Close releases conn's lease after its connection closed for reason, and
-// counts one disconnect of the worker for reason (none for an empty reason,
-// the older connection of a takeover). When the worker has already
+// counts one disconnect of the worker for reason (none for
+// domain.NoDisconnect, the older connection of a takeover). When the worker has already
 // reconnected, to this instance or another, the newer connection's lease
 // stays held.
 func (s *Sessions) Close(ctx context.Context, conn *Connection, reason domain.DisconnectReason) error {

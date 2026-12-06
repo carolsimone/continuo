@@ -315,7 +315,7 @@ func TestWorkerConnections_ReleaseCountsEveryEndedConnectionOnce(t *testing.T) {
 	_, _, err = repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
 	require.NoError(t, repo.Release(ctx, "ec-2", third, workerconn.DisconnectReplaced), "a superseded lease is no error")
-	require.NoError(t, repo.Release(ctx, "ec-2", third, ""), "a takeover's older connection counts nothing")
+	require.NoError(t, repo.Release(ctx, "ec-2", third, workerconn.NoDisconnect), "a takeover's older connection counts nothing")
 
 	statuses, _, err := repo.Statuses(ctx)
 

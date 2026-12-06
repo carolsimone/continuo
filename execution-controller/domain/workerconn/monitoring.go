@@ -52,6 +52,11 @@ const (
 	DisconnectReplaced DisconnectReason = "replaced"
 	// DisconnectError: the connection failed on the network or in gRPC.
 	DisconnectError DisconnectReason = "error"
+	// NoDisconnect is the older connection of a takeover: two processes held
+	// the worker's key, which is counted as a takeover and as no disconnect.
+	// It is no reason a connection ends for, so DisconnectReasons leaves it
+	// out.
+	NoDisconnect DisconnectReason = ""
 )
 
 var disconnectReasons = []DisconnectReason{

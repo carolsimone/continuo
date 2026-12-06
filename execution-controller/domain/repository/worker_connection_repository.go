@@ -31,8 +31,8 @@ type WorkerConnectionRepository interface {
 	// reason: it counts one disconnect for reason and, while instance still
 	// holds the lease at l's epoch, clears the holder and valid_until and
 	// records when the connection closed, in one statement. A lease another
-	// connection took since is left alone. An empty reason (the older
-	// connection of a takeover) counts no disconnect.
+	// connection took since is left alone. workerconn.NoDisconnect
+	// (the older connection of a takeover) counts no disconnect.
 	Release(ctx context.Context, instance string, l workerconn.Lease, reason workerconn.DisconnectReason) error
 	// Report records the worker's readiness and clock offset that the
 	// connection holding the lease l of instance reported after Hello. A

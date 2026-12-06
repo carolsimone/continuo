@@ -12,8 +12,9 @@ import "google/protobuf/timestamp.proto";
 // execution-controller instance answers the same, since each reads the
 // database.
 service WorkerQuery {
-  // ListWorkers returns every worker that has ever taken its lease, ordered by
-  // tenant and worker id.
+  // ListWorkers returns every worker that has ever taken its lease and is not
+  // removed (a removed worker is cut off on purpose), ordered by tenant and
+  // worker id.
   rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
 }
 

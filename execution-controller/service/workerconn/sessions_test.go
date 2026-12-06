@@ -105,6 +105,8 @@ func (l *leases) Release(_ context.Context, instance string, lease domain.Lease,
 	defer l.mu.Unlock()
 	if r := l.rows[lease.Identity]; r != nil && r.heldBy == instance && r.epoch == lease.Epoch {
 		r.heldBy, r.validUntil = "", time.Time{}
+	}
+	if reason != domain.NoDisconnect {
 		l.releases = append(l.releases, reason)
 	}
 	return nil
@@ -477,6 +479,7 @@ func TestSessions_RecordTheHelloTheReasonAndTheReports(t *testing.T) {
 
 	require.NoError(t, s.Close(ctx, conn, domain.DisconnectMissedHeartbeats))
 	require.NoError(t, s.Close(ctx, newer, domain.DisconnectShutdown))
-	assert.Equal(t, []domain.DisconnectReason{domain.DisconnectShutdown}, repo.releases,
-		"only the connection that held the lease counts its disconnect")
+	assert.Equal(t, []domain.DisconnectReason{domain.DisconnectMissedHeartbeats, domain.DisconnectShutdown}, repo.releases,
+		"each ended connection counts its disconnect, whether or not it still held the lease")
+	assert.Equal(t, leaseRow{}.heldBy, repo.row(acme).heldBy, "the newer connection's close released the lease")
 }
