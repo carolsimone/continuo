@@ -357,7 +357,7 @@ test-topology:
 #   repositories; stack-images_test.sh runs the three modes of
 #   scripts/lib/stack-images.sh (build, pull from the images job's registry,
 #   SKIP_IMAGE_BUILD=1) against a stub docker. Both need docker with buildx and
-#   compose, jq and python3.
+#   compose, and jq.
 # - check-docker-state-isolation: a workflow job that can run on a self-hosted
 #   runner and uses Docker must keep its ~/.docker (builder pointer, registry
 #   credentials) private to the job; a GitHub-hosted job runs on a machine of
@@ -468,8 +468,9 @@ test-topology:
 # e2e-shards_test.sh runs the planner that splits the e2e suite into shards.
 # ci-expire-images_test.sh runs the expiry of
 # old image versions against a stub gh: by age, tagged versions kept with
-# --untagged-only, an already deleted version tolerated, any other failed
-# delete reported.
+# --untagged-only, an organization's package under orgs/, an already deleted
+# version tolerated, any other failed delete reported, and an owner gh cannot
+# read refused.
 # ci-sharded-gate_test.sh runs the pass rule of ci-sharded's final job: every
 # job succeeded, or on a docs-only pull request changes and checks succeeded
 # and the rest was skipped; anything else fails, and so does a NEEDS that holds

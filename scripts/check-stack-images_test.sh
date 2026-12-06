@@ -6,7 +6,7 @@
 # tag, a target with no local tag, a target whose registry tag or cache does
 # not follow the target's name, and a target the registry would not label with
 # its run, and an image scripts/lib/registry.sh pushes to the local registry
-# that no target of the e2e group builds.
+# that the e2e or the provision group does not build.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/check-stack-images.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -51,6 +51,7 @@ SH
 # bake <dir> <e2e targets> <target blocks>: writes <dir>/docker-bake.hcl with
 # the variables and functions of the real file.
 bake(){
+  local PROVISION="${PROVISION:-\"job\"}"
   cat > "$1/docker-bake.hcl" <<HCL
 variable "STACK_PROJECT" { default = "continuo" }
 variable "STACK_REGISTRY" { default = "" }
@@ -72,6 +73,7 @@ target "_run-label" {
   labels = STACK_REGISTRY == "" ? {} : { "org.continuo.ci-run" = STACK_TAG }
 }
 group "stack" { targets = ["e2e"] }
+group "provision" { targets = [$PROVISION] }
 group "e2e" { targets = [$2] }
 $3
 HCL
@@ -153,6 +155,11 @@ $job"
 sed -i.bak 's/^NAMED_USER_IMAGE=.*/NAMED_USER_IMAGE="fixture-named:latest"/' "$d/scripts/lib/registry.sh"
 run "$d"
 assert "an image scripts/lib/registry.sh pushes that no e2e target builds fails" "[ $rc -ne 0 ] && grep -q 'fixture-named:latest' '$tmp/out'"
+
+d="$(fixture noprovision)"; PROVISION='"api"' bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "an image scripts/lib/registry.sh pushes that the provision group does not build fails" "[ $rc -ne 0 ] && grep -q 'provision' '$tmp/out' && grep -q 'fixture-job:latest' '$tmp/out'"
 
 d="$(fixture nolabel)"; bake "$d" '"api", "job"' "$api
 target \"job\" {

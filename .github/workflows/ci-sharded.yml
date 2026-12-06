@@ -11,7 +11,7 @@ name: ci-sharded
 #   - trino-seed-load: continuo-dbt's seed load macro against a real Trino,
 #   - images: every image of the e2e stack, built once and pushed to the
 #     GitHub Container Registry,
-#   - expire-images: deletes that registry's images older than three days,
+#   - expire-images: deletes that registry's old images (CI_IMAGES_KEEP_DAYS),
 #   - e2e: the e2e suite in shards, each shard on its own runner with its own
 #     stack (compose, kind, registry), since tests share and clean global
 #     state and cannot run side by side on one stack. Each shard pulls the
@@ -389,8 +389,8 @@ jobs:
     # (scripts/ci-expire-images.sh), so neither package grows without end. No
     # shard needs it, so a failed expiry stops no test; the final ci-sharded
     # job still fails on it. A job re-run after its images expired finds none.
-    # Its steps run only when the images job pushed: on a fork's pull request
-    # the job passes doing nothing, since the final job fails a skipped job.
+    # Its steps run only when the images job pushed: on a fork's or
+    # Dependabot's pull request the job passes doing nothing, since the final job fails a skipped job.
     needs: images
     runs-on: ubuntu-latest
     timeout-minutes: 10

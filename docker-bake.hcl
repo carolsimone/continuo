@@ -4,6 +4,8 @@
 # (make guards) holds this file to docker-compose.yml.
 #
 # Groups:
+#   - provision: the images tests/e2e/provision-k8s-test-env.sh loads into
+#     kind and pushes to the local registry.
 #   - e2e: every image the running stack and its e2e suite use. ci-sharded's
 #     images job builds and pushes it once per run; each e2e shard pulls it
 #     (stack_build_images in scripts/lib/stack-images.sh).

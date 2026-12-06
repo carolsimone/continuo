@@ -36,8 +36,8 @@ repository; please do not add headers to new files.
 
 ## Development setup
 
-Prerequisites: Docker (or [colima](https://github.com/abiosoft/colima)), `kind`,
-`kubectl`, Helm 3.14+, Go 1.25+, Node 20, and [uv](https://docs.astral.sh/uv/) for the
+Prerequisites: Docker (or [colima](https://github.com/abiosoft/colima)) with buildx, `kind`,
+`kubectl`, `jq`, Helm 3.14+, Go 1.25+, Node 20, and [uv](https://docs.astral.sh/uv/) for the
 Python components.
 
 ```bash

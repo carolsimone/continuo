@@ -16,7 +16,8 @@
 #     scripts/ci-expire-images.sh expires by age;
 #   - every image scripts/lib/registry.sh pushes to the local registry by name
 #     (CONTINUO_JOB_IMAGES and the fixture images) is the local tag of a target
-#     of the e2e group.
+#     of the e2e group and of the provision group, which
+#     tests/e2e/provision-k8s-test-env.sh builds.
 #
 # Usage: scripts/check-stack-images.sh [repo dir]   (default: this repository)
 set -uo pipefail
@@ -28,6 +29,7 @@ command -v jq >/dev/null || { echo "check-stack-images: jq is required" >&2; exi
 compose="$(cd "$DIR" && docker compose config --format json)" || { echo "check-stack-images: docker compose config failed in ${DIR}" >&2; exit 1; }
 compose_all="$(cd "$DIR" && docker compose --profile '*' config --format json)" || { echo "check-stack-images: docker compose --profile '*' config failed in ${DIR}" >&2; exit 1; }
 local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" stack)" || { echo "check-stack-images: docker buildx bake --print stack failed in ${DIR}" >&2; exit 1; }
+provision_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" provision)" || { echo "check-stack-images: docker buildx bake --print provision failed in ${DIR}" >&2; exit 1; }
 remote_def="$(STACK_REGISTRY=registry.example/ci STACK_TAG=t1 STACK_CACHE=registry.example/cache stack_print "$DIR" e2e)" || { echo "check-stack-images: docker buildx bake --print e2e failed in ${DIR}" >&2; exit 1; }
 
 [ -f "$DIR/scripts/lib/registry.sh" ] || { echo "check-stack-images: ${DIR} has no scripts/lib/registry.sh" >&2; exit 1; }
@@ -36,7 +38,7 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
   && printf '%s\n' $CONTINUO_JOB_IMAGES "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE") \
   | jq -R . | jq -s .)" || { echo "check-stack-images: could not read the image names of scripts/lib/registry.sh" >&2; exit 1; }
 
-violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" '
+violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" --argjson p "$provision_def" '
   # The targets of a group, its nested groups expanded.
   def members($def; $g): [$def.group[$g].targets[] | if $def.group[.] then members($def; .)[] else . end];
   members($r; "e2e") as $e2e
@@ -65,6 +67,10 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
       ([$e2e[] | ($l.target[.].tags // [])[0]] as $built
         | $reg[] | select(. != "") | . as $img | select(any($built[]; . == $img) | not)
         | "scripts/lib/registry.sh pushes \($img), but no target of the e2e group builds it"),
+      # ... and one tests/e2e/provision-k8s-test-env.sh builds.
+      ([$p.group.provision.targets[] | ($p.target[.].tags // [])[0]] as $built
+        | $reg[] | select(. != "") | . as $img | select(any($built[]; . == $img) | not)
+        | "scripts/lib/registry.sh pushes \($img), but no target of the provision group builds it"),
       # No two targets share a local tag.
       ([$stack[] | . as $t | {t: $t, tag: (($l.target[$t].tags // [])[0] // "" | sub(":latest$"; ""))}]
         | map(select(.tag != "")) | group_by(.tag)[] | select(length > 1)

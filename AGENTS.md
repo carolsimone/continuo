@@ -182,7 +182,7 @@ All should be added to the `docker-compose.yml` file at the root of the project.
 
 **Basic:**
 * `scripts/setup.sh` builds the base image `continuo-base:latest` too; to build it alone: `DOCKER_BUILDKIT=1 docker build -t continuo-base:latest -f Dockerfile.base .`
-* Run `bash scripts/setup.sh`: this creates a `kind` cluster, builds every image of the stack (`continuo-base` included) in one `docker buildx bake` run of `docker-bake.hcl` on top of `docker-compose.yml`,
+* Run `bash scripts/setup.sh`: this creates a `kind` cluster, builds every image of the stack (`continuo-base` included) with `docker buildx bake` from `docker-bake.hcl` on top of `docker-compose.yml`,
   and dumps the kubeconfig into the component directories that need it for Kubernetes API calls.
 * You need to access the component's image using docker. Once you are in the container, you can run all the
   `tests`. Tests must pass successfully.

@@ -3,14 +3,18 @@
 # that hands compose and `buildx bake --print` to the real docker, so the image
 # list is the one docker-bake.hcl defines, and logs every build, pull, tag and
 # image lookup:
-#   - with no switch it builds and loads the stack group;
+#   - with no switch it builds and loads every target of the stack group,
+#     BUILD_BATCH (default 2) targets per bake run, the base images first, and
+#     builds with compose any service a compose profile adds;
 #   - with SKIP_IMAGE_BUILD=1 it builds nothing, passes when every image of
 #     the e2e group is in the image store, and fails naming each one that is
 #     not;
 #   - with STACK_PULL_REGISTRY and STACK_PULL_TAG it builds nothing, pulls each
 #     image of the e2e group once from <registry>:<target>-<tag> and tags it
 #     with its local name, and fails naming each image it could not pull with
-#     docker's error.
+#     docker's error;
+#   - in skip and pull mode, a service a compose profile adds that
+#     docker-bake.hcl does not build fails it before it pulls.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$(cd "${HERE}/../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -22,7 +26,9 @@ mkdir -p "$tmp/bin"
 cat > "$tmp/bin/docker" <<STUB
 #!/usr/bin/env bash
 case "\$1" in
-  compose) exec "$REAL_DOCKER" "\$@" ;;
+  compose)
+    case " \$* " in *" build "*) printf '%s\n' "\$*" >> "\$STUB_LOG"; exit 0 ;; esac
+    exec "$REAL_DOCKER" "\$@" ;;
   buildx)
     case " \$* " in *" --print "*) exec "$REAL_DOCKER" "\$@" ;; esac
     printf 'build %s\n' "\$*" >> "\$STUB_LOG" ;;
@@ -52,10 +58,32 @@ run(){
 project="$(cd "$REPO" && docker compose config --format json | jq -r .name)"
 targets=$(cd "$REPO" && STACK_PROJECT="$project" docker buildx bake -f docker-compose.yml -f docker-bake.hcl --print e2e 2>/dev/null | jq -r '.group.e2e.targets | length')
 
-run SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG=
+stack_targets=$(cd "$REPO" && STACK_PROJECT="$project" docker buildx bake -f docker-compose.yml -f docker-bake.hcl --print stack 2>/dev/null | jq -r '.target | length')
+# bakes: one line per bake run, the targets it built.
+bakes(){ grep '^build buildx bake' "$tmp/log" | sed 's/.* --load //'; }
+
+run SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG= BUILD_BATCH=
 assert "with no switch it passes" "[ $rc -eq 0 ]"
-assert "with no switch it builds and loads the stack group" "grep -q '^build buildx bake -f docker-compose.yml -f docker-bake.hcl --load stack$' '$tmp/log'"
+assert "with no switch it builds every target of the stack group once ($stack_targets)" "[ \$(bakes | tr ' ' '\\n' | grep -c .) -eq $stack_targets ] && [ \$(bakes | tr ' ' '\\n' | sort -u | grep -c .) -eq $stack_targets ]"
+assert "with no switch it builds two targets at a time" "[ \$(bakes | awk '{ if (NF > 2) bad=1 } END { print bad+0 }') -eq 0 ] && [ \$(bakes | wc -l) -eq $(( (stack_targets + 1) / 2 )) ]"
+assert "the base images are built in the first batch" "[ \"\$(bakes | head -1)\" = 'continuo-base dbt-base' ]"
 assert "with no switch it pulls and looks up no image" "! grep -q '^pull\\|^inspect' '$tmp/log'"
+assert "with no profile it builds nothing with compose" "! grep -q '^compose' '$tmp/log'"
+
+run BUILD_BATCH=5
+assert "BUILD_BATCH sets how many targets a bake run builds" "[ $rc -eq 0 ] && [ \$(bakes | wc -l) -eq $(( (stack_targets + 4) / 5 )) ]"
+
+run BUILD_BATCH=0
+assert "a BUILD_BATCH that is not a positive number fails before it builds" "[ $rc -ne 0 ] && ! grep -q '^build' '$tmp/log'"
+
+run COMPOSE_PROFILES=e2e
+assert "with a compose profile on, it builds the profile's services with compose too" "[ $rc -eq 0 ] && grep -q '^compose build e2e$' '$tmp/log'"
+
+run COMPOSE_PROFILES=e2e SKIP_IMAGE_BUILD=1
+assert "in skip mode a profile service the bake file does not build fails" "[ $rc -ne 0 ] && grep -q 'e2e' '$tmp/out' && grep -q 'COMPOSE_PROFILES' '$tmp/out'"
+
+run COMPOSE_PROFILES=e2e STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
+assert "in pull mode a profile service the bake file does not build fails before it pulls" "[ $rc -ne 0 ] && ! grep -q '^pull' '$tmp/log'"
 
 run SKIP_IMAGE_BUILD=1
 assert "with SKIP_IMAGE_BUILD=1 and every image there it passes" "[ $rc -eq 0 ]"

@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # The images of the local stack, as docker-bake.hcl defines them on top of the
 # build services of docker-compose.yml. Sourced by scripts/setup.sh,
-# tests/e2e/provision-k8s-test-env.sh and scripts/check-stack-images.sh.
+# tests/e2e/provision-k8s-test-env.sh and scripts/check-stack-images.sh. It
+# needs jq.
 #
-# docker-bake.hcl has two groups:
+# docker-bake.hcl has three groups:
 #   - e2e: every image the running stack and its e2e suite use. ci-sharded's
 #     images job pushes this group to the GitHub Container Registry, and each
 #     e2e shard pulls it (stack_build_images in pull mode).
 #   - stack: e2e plus the base images the others build on (continuo-base,
 #     dbt-base), which scripts/setup.sh builds and loads.
+#   - provision: the images tests/e2e/provision-k8s-test-env.sh builds, loads
+#     into kind and pushes to the local registry.
 #
 # Each target has one tag. With STACK_REGISTRY empty it is the image's local
 # name, the one compose, kind and the local registry look up. With
@@ -23,8 +26,7 @@
 stack_bake() {
   local dir="$1"; shift
   local project
-  project="$(cd "$dir" && docker compose config --format json \
-    | python3 -c 'import json, sys; print(json.load(sys.stdin).get("name") or "")')" || return 1
+  project="$(cd "$dir" && docker compose config --format json | jq -r '.name // ""')" || return 1
   [ -n "$project" ] || { echo "stack_bake: compose names no project in ${dir}" >&2; return 1; }
   (cd "$dir" && STACK_PROJECT="$project" docker buildx bake -f docker-compose.yml -f docker-bake.hcl "$@")
 }
@@ -44,7 +46,11 @@ stack_print() {
 
 # stack_build_images <repo dir>: puts every image the stack runs into the
 # image store, in one of three modes.
-#   - Build (the default): builds the stack group and loads it.
+#   - Build (the default): builds every target of the stack group and loads
+#     it, BUILD_BATCH targets per bake run (default 2, the base images first),
+#     so a small host is not asked to build every image at once. A service a
+#     compose profile adds (COMPOSE_PROFILES) that docker-bake.hcl does not
+#     build is then built with docker compose.
 #   - Pull (STACK_PULL_REGISTRY and STACK_PULL_TAG set): builds nothing. It
 #     pulls each image of the e2e group from
 #     <STACK_PULL_REGISTRY>:<target>-<STACK_PULL_TAG>, up to four at once, and
@@ -52,20 +58,33 @@ stack_print() {
 #     image and printing docker's error; ci-sharded's images expire
 #     (scripts/ci-expire-images.sh), so a job re-run after that finds none.
 #   - SKIP_IMAGE_BUILD=1: builds and pulls nothing.
-# Unless it built them, it then checks that every image of the e2e group is in
-# the image store under its local name, failing with the list of those that
-# are not.
+# In pull and skip mode a service a compose profile adds that docker-bake.hcl
+# does not build fails it before it pulls, since compose would build that
+# image later, without the base images. Unless it built them, it then checks
+# that every image of the e2e group is in the image store under its local
+# name, failing with the list of those that are not.
 stack_build_images() {
-  local dir="$1"
+  local dir="$1" extra
+  extra="$(stack_compose_only_services "$dir")" || return 1
+  if [ -n "${STACK_PULL_REGISTRY:-}" ] || [ "${SKIP_IMAGE_BUILD:-}" = 1 ]; then
+    if [ -n "$extra" ]; then
+      echo "stack_build_images: COMPOSE_PROFILES adds services docker-bake.hcl does not build, which compose would build without the base images: $(echo $extra). Unset COMPOSE_PROFILES, or run without STACK_PULL_REGISTRY and SKIP_IMAGE_BUILD." >&2
+      return 1
+    fi
+  fi
   if [ -n "${STACK_PULL_REGISTRY:-}" ]; then
     [ -n "${STACK_PULL_TAG:-}" ] || { echo "stack_build_images: STACK_PULL_REGISTRY is set but STACK_PULL_TAG is not" >&2; return 1; }
     stack_pull_images "$dir" "$STACK_PULL_REGISTRY" "$STACK_PULL_TAG" || return 1
   elif [ "${SKIP_IMAGE_BUILD:-}" = 1 ]; then
     echo "SKIP_IMAGE_BUILD=1: building no image."
   else
-    echo "Building the stack's images (docker-bake.hcl, group stack)..."
-    stack_bake "$dir" --load stack
-    return
+    stack_build_batches "$dir" "${BUILD_BATCH:-2}" || return 1
+    if [ -n "$extra" ]; then
+      echo "Building the services COMPOSE_PROFILES adds: $(echo $extra)"
+      # shellcheck disable=SC2086 # extra is a list of service names.
+      (cd "$dir" && docker compose build $extra) || return 1
+    fi
+    return 0
   fi
   local def missing
   def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" e2e)" || return 1
@@ -78,6 +97,41 @@ stack_build_images() {
     return 1
   fi
   echo "Every image of the e2e group is in the image store."
+}
+
+# stack_build_batches <repo dir> <batch size>: builds and loads every target of
+# the stack group, in its order, <batch size> targets per bake run. A target a
+# later run builds on (a target: build context) comes from the build cache.
+stack_build_batches() {
+  local dir="$1" size="$2" def targets=() t batch=()
+  [[ "$size" =~ ^[1-9][0-9]*$ ]] || { echo "stack_build_images: BUILD_BATCH must be a positive whole number, got ${size}" >&2; return 1; }
+  def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" stack)" || return 1
+  while IFS= read -r t; do targets+=("$t"); done < <(jq -r '
+    def members($g): [.group[$g].targets[] as $m | if .group[$m] then members($m)[] else $m end];
+    members("stack")[]' <<<"$def")
+  echo "Building the stack's ${#targets[@]} images (docker-bake.hcl, group stack), ${size} at a time..."
+  for t in "${targets[@]}"; do
+    batch+=("$t")
+    if [ "${#batch[@]}" -ge "$size" ]; then
+      stack_bake "$dir" --load "${batch[@]}" || return 1
+      batch=()
+    fi
+  done
+  if [ "${#batch[@]}" -gt 0 ]; then
+    stack_bake "$dir" --load "${batch[@]}" || return 1
+  fi
+}
+
+# stack_compose_only_services <repo dir>: the services docker compose would
+# build with the current environment (COMPOSE_PROFILES included) that are not
+# targets of the e2e group, one per line.
+stack_compose_only_services() {
+  local dir="$1" compose def
+  compose="$(cd "$dir" && docker compose config --format json)" || return 1
+  def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" e2e)" || return 1
+  jq -nr --argjson c "$compose" --argjson d "$def" '
+    $c.services | to_entries[] | select(.value.build) | .key as $s
+    | select(any($d.group.e2e.targets[]; . == $s) | not) | $s'
 }
 
 # stack_pull_images <repo dir> <registry> <tag>: pulls each image of the e2e
