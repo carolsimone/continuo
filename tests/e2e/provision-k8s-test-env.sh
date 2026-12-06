@@ -28,16 +28,13 @@ export DOCKER_BRIDGE_IP
 
 cd "${REPO_ROOT}"
 
-# The images this script loads into kind and pushes to the local registry,
-# built in one `docker buildx bake` run of docker-bake.hcl
-# (scripts/lib/stack-images.sh), as scripts/setup.sh builds them. The dbt
+# The images this script loads into kind and pushes to the local registry:
+# the provision group of docker-bake.hcl, built in one `docker buildx bake`
+# run (scripts/lib/stack-images.sh), as scripts/setup.sh builds them. The dbt
 # project images are built under a temporary tag and tagged by their content
 # below.
 log_info "Building the controller, worker, Job and fixture images..."
-STACK_DBT_TAG=build-tmp stack_bake "${REPO_ROOT}" --load \
-  execution-controller worker-prod s3-sidecar continuo-dbt \
-  e2e-py-probe e2e-py-mismatch e2e-named-user \
-  dbt-service-1 dbt-service-2 dbt-service-3 || {
+STACK_DBT_TAG=build-tmp stack_bake "${REPO_ROOT}" --load provision || {
   log_error "failed to build the images"
   exit 1
 }
@@ -51,7 +48,8 @@ kind load docker-image continuo-execution-controller:latest --name continuo || {
 }
 kind load docker-image continuo-worker:latest --name continuo || { log_error "failed to load worker into kind"; exit 1; }
 
-# Tag each dbt project image by its own content digest (never :latest). The controller composes the dbt job image as
+# Tag each dbt project image by its own content digest (never :latest). The
+# controller composes the dbt job image as
 # <DOCKERHUB_USERNAME>/service-<n>:<image_tag>, with DOCKERHUB_USERNAME the
 # local registry, so the registry must hold exactly the tag the e2e seeds into
 # the production pointers. The per-project tags are written to the

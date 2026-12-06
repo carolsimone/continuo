@@ -4,8 +4,8 @@
 # are deleted and newer ones kept; with --untagged-only a tagged version is
 # kept whatever its age; an organization's package is reached under orgs/; a
 # version another run already deleted (404) is not a failure, any other failed
-# delete fails the script after the rest are tried; and the script refuses to
-# run without its arguments.
+# delete fails the script after the rest are tried; an owner gh cannot read
+# fails it; and the script refuses to run without its arguments.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/ci-expire-images.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/ci-expire-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -17,7 +17,9 @@ cat > "$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 args="$*"
 case "$args" in
-  "api users/"*" --jq .type") echo "${STUB_OWNER_TYPE:-User}" ;;
+  "api users/"*" --jq .type")
+    [ -z "${STUB_NO_OWNER:-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    echo "${STUB_OWNER_TYPE:-User}" ;;
   "api --paginate "*"/versions?per_page=100 --jq "*)
     printf 'list %s\n' "$3" >> "$STUB_LOG"; cat "$STUB_VERSIONS" ;;
   "api -X DELETE "*)
@@ -73,6 +75,9 @@ run STUB_FAIL=1 -- acme ci-images 3
 assert "a failed delete fails the script" "[ $rc -ne 0 ]"
 assert "a failed delete still tries the rest" "[ \"\$(deleted)\" = '1 2 ' ]"
 assert "a failed delete names the version" "grep -q 'versions/1' '$tmp/out'"
+
+run STUB_NO_OWNER=1 -- acme ci-images 3
+assert "an owner gh cannot read fails the script before it lists anything" "[ $rc -ne 0 ] && grep -q 'user or an organization' '$tmp/out' && [ ! -s '$tmp/log' ]"
 
 run -- acme ci-images
 assert "the script refuses to run without a number of days" "[ $rc -ne 0 ] && [ ! -s '$tmp/log' ]"

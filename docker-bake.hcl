@@ -70,6 +70,23 @@ group "stack" {
   targets = ["continuo-base", "dbt-base", "e2e"]
 }
 
+# The images tests/e2e/provision-k8s-test-env.sh loads into kind and pushes
+# to the local registry.
+group "provision" {
+  targets = [
+    "execution-controller",
+    "worker-prod",
+    "s3-sidecar",
+    "continuo-dbt",
+    "e2e-py-probe",
+    "e2e-py-mismatch",
+    "e2e-named-user",
+    "dbt-service-1",
+    "dbt-service-2",
+    "dbt-service-3",
+  ]
+}
+
 group "e2e" {
   targets = [
     # The build services of docker-compose.yml.

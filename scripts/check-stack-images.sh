@@ -15,7 +15,7 @@
 #     so each run pushes image versions of its own, which
 #     scripts/ci-expire-images.sh expires by age;
 #   - every image scripts/lib/registry.sh pushes to the local registry by name
-#     (JOB_PLATFORM_IMAGES and the fixture images) is the local tag of a target
+#     (CONTINUO_JOB_IMAGES and the fixture images) is the local tag of a target
 #     of the e2e group.
 #
 # Usage: scripts/check-stack-images.sh [repo dir]   (default: this repository)
@@ -31,9 +31,9 @@ local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" st
 remote_def="$(STACK_REGISTRY=registry.example/ci STACK_TAG=t1 STACK_CACHE=registry.example/cache stack_print "$DIR" e2e)" || { echo "check-stack-images: docker buildx bake --print e2e failed in ${DIR}" >&2; exit 1; }
 
 [ -f "$DIR/scripts/lib/registry.sh" ] || { echo "check-stack-images: ${DIR} has no scripts/lib/registry.sh" >&2; exit 1; }
-# shellcheck disable=SC2086 # JOB_PLATFORM_IMAGES is a list of image names.
+# shellcheck disable=SC2086 # CONTINUO_JOB_IMAGES is a list of image names.
 registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
-  && printf '%s\n' $JOB_PLATFORM_IMAGES "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE") \
+  && printf '%s\n' $CONTINUO_JOB_IMAGES "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE") \
   | jq -R . | jq -s .)" || { echo "check-stack-images: could not read the image names of scripts/lib/registry.sh" >&2; exit 1; }
 
 violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" '

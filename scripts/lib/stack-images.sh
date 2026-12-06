@@ -49,8 +49,8 @@ stack_print() {
 #     pulls each image of the e2e group from
 #     <STACK_PULL_REGISTRY>:<target>-<STACK_PULL_TAG>, up to four at once, and
 #     tags it with its local name. A pull that fails fails it, naming the
-#     image; ci-sharded's images expire (scripts/ci-expire-images.sh), so a job
-#     re-run after that finds none.
+#     image and printing docker's error; ci-sharded's images expire
+#     (scripts/ci-expire-images.sh), so a job re-run after that finds none.
 #   - SKIP_IMAGE_BUILD=1: builds and pulls nothing.
 # Unless it built them, it then checks that every image of the e2e group is in
 # the image store under its local name, failing with the list of those that
@@ -82,26 +82,27 @@ stack_build_images() {
 
 # stack_pull_images <repo dir> <registry> <tag>: pulls each image of the e2e
 # group from <registry>:<target>-<tag>, up to four at once, and tags it with
-# its local name. Fails, naming each image it could not pull, before it tags
-# any.
+# its local name. Fails before it tags any, naming each image it could not
+# pull with docker's error.
 stack_pull_images() {
-  local dir="$1" registry="$2" tag="$3" remote local pairs failed
-  remote="$(STACK_REGISTRY="$registry" STACK_TAG="$tag" STACK_CACHE='' stack_print "$dir" e2e)" || return 1
-  local="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" e2e)" || return 1
-  pairs="$(jq -nr --argjson r "$remote" --argjson l "$local" '
+  local dir="$1" registry="$2" tag="$3" registry_def local_def pairs failed image name
+  registry_def="$(STACK_REGISTRY="$registry" STACK_TAG="$tag" STACK_CACHE='' stack_print "$dir" e2e)" || return 1
+  local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" e2e)" || return 1
+  pairs="$(jq -nr --argjson r "$registry_def" --argjson l "$local_def" '
     $r.group.e2e.targets[] as $t
     | "\($r.target[$t].tags[0]) \($l.target[$t].tags[0])"')" || return 1
   [ -n "$pairs" ] || { echo "stack_pull_images: docker-bake.hcl's e2e group names no image" >&2; return 1; }
   echo "Pulling $(wc -l <<<"$pairs" | tr -d ' ') images from ${registry} (tag suffix ${tag})..."
+  # Each failed pull prints one line: the image, then docker's error.
   failed="$(cut -d' ' -f1 <<<"$pairs" | xargs -P 4 -I{} sh -c \
-    'docker pull -q "$1" >/dev/null 2>&1 || echo "$1"' _ {})"
+    'err="$(docker pull -q "$1" 2>&1 >/dev/null)" || echo "$1: $(echo "$err" | tr "\n" " ")"' _ {})"
   if [ -n "$failed" ]; then
-    echo "stack_pull_images: could not pull these images (an image expires three days after its run; re-run every job of the run to build them again):" >&2
+    echo "stack_pull_images: could not pull these images (one that has expired needs every job of its run re-run, to build it again):" >&2
     sed 's/^/  /' <<<"$failed" >&2
     return 1
   fi
-  while read -r remote local; do
-    docker tag "$remote" "$local" || return 1
-    echo "  ${local} <- ${remote}"
+  while read -r image name; do
+    docker tag "$image" "$name" || return 1
+    echo "  ${name} <- ${image}"
   done <<<"$pairs"
 }

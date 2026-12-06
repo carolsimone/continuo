@@ -168,7 +168,8 @@ cache versions a newer push left untagged three days ago or more
 (`scripts/ci-expire-images.sh`); no shard waits for it. A shard re-run more
 than three days after its run finds no images and needs every job of the run
 re-run. A pull request
-from a fork gets a read-only token and pushes nothing: the `images` job leaves
+from a fork, and any run Dependabot starts, gets a read-only token and pushes
+nothing: the `images` job leaves
 its outputs empty and each shard builds its own images in `setup.sh`.
 
 Each shard's `e2e` job runs:
@@ -198,8 +199,8 @@ docs-only, `plan`, `go-tests`, `e2e`, `topology-controller-image` and
 a run started by hand run every job.
 
 CI uses `deploy-execution-controller.sh` (not `provision-k8s-test-env.sh`) because
-`setup.sh` already has every image, pushed the Job images to the local registry
-and loaded execution-controller into kind.
+`setup.sh` has already put every image in the image store, pushed the Job images
+to the local registry and loaded execution-controller into kind.
 
 `setup.sh` builds the images through `scripts/lib/stack-images.sh`: one
 `docker buildx bake` run of the `stack` group of `docker-bake.hcl` (the `e2e`
@@ -213,7 +214,7 @@ defaults to the commit and the time. With `STACK_PULL_REGISTRY` and
 with `SKIP_IMAGE_BUILD=1` it uses the images already in the image store. In
 both cases it fails, naming each one, when an image of the `e2e` group is not
 in the image store. `tests/e2e/provision-k8s-test-env.sh` builds the images it
-loads and pushes through the same file. `scripts/check-stack-images.sh` (`make guards`) fails
+loads and pushes, the `provision` group of the same file. `scripts/check-stack-images.sh` (`make guards`) fails
 when `docker-bake.hcl` leaves out a service `docker-compose.yml` builds, tags
 one under another name than compose gives it, or builds no image under a name
 `scripts/lib/registry.sh` pushes.

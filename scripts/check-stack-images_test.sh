@@ -40,7 +40,7 @@ services:
 YAML
   mkdir -p "$d/scripts/lib"
   cat > "$d/scripts/lib/registry.sh" <<'SH'
-JOB_PLATFORM_IMAGES="fixture-job:latest"
+CONTINUO_JOB_IMAGES="fixture-job:latest"
 PY_FIXTURE_IMAGE="fixture-job:latest"
 PY_MISMATCH_IMAGE="fixture-job:latest"
 NAMED_USER_IMAGE="fixture-job:latest"

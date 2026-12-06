@@ -25,7 +25,9 @@ case "${4:-}" in
 esac
 [[ "$days" =~ ^[0-9]+$ ]] || { echo "ci-expire-images: <days> must be a whole number, got ${days}" >&2; exit 2; }
 
-if [ "$(gh api "users/${owner}" --jq .type)" = Organization ]; then
+owner_type="$(gh api "users/${owner}" --jq .type)" \
+  || { echo "ci-expire-images: could not read whether ${owner} is a user or an organization" >&2; exit 1; }
+if [ "$owner_type" = Organization ]; then
   base="orgs/${owner}"
 else
   base="users/${owner}"

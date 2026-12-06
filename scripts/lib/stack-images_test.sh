@@ -9,7 +9,8 @@
 #     not;
 #   - with STACK_PULL_REGISTRY and STACK_PULL_TAG it builds nothing, pulls each
 #     image of the e2e group once from <registry>:<target>-<tag> and tags it
-#     with its local name, and fails naming each image it could not pull.
+#     with its local name, and fails naming each image it could not pull with
+#     docker's error.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$(cd "${HERE}/../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -81,6 +82,7 @@ assert "the base images are not pulled" "! grep -q 'continuo-base\\|dbt-base' '$
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_MISSING=ghcr.io/acme/ci-images:ui-run-42"
 assert "in pull mode a failed pull fails" "[ $rc -ne 0 ]"
 assert "a failed pull names the image" "grep -q 'ghcr.io/acme/ci-images:ui-run-42' '$tmp/out'"
+assert "a failed pull prints docker's error" "grep -q 'ghcr.io/acme/ci-images:ui-run-42: manifest unknown' '$tmp/out'"
 assert "a failed pull tags nothing" "! grep -q '^tag' '$tmp/log'"
 
 run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=

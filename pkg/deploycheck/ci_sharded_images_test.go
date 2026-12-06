@@ -96,13 +96,15 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 			t.Errorf("the images job has no %s output, which the e2e shards pull with", out)
 		}
 	}
-	sameRepo := "github.event.pull_request.head.repo.full_name == github.repository"
-	pushRule := false
-	for _, v := range images.Env {
-		pushRule = pushRule || strings.Contains(v, sameRepo)
-	}
-	if !pushRule {
-		t.Errorf("the images job's environment does not decide to push from %q: a fork's pull request has a read-only token", sameRepo)
+	// A fork's pull request and every run Dependabot starts get a read-only
+	// token, so the images job pushes for neither.
+	for _, rule := range []string{
+		"github.event.pull_request.head.repo.full_name == github.repository",
+		"github.actor != 'dependabot[bot]'",
+	} {
+		if !strings.Contains(images.Env["PUSH"], rule) {
+			t.Errorf("the images job's PUSH is %q, want it to require %q: that run's token is read-only", images.Env["PUSH"], rule)
+		}
 	}
 
 	var bake *ciStep
