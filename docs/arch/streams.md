@@ -256,7 +256,7 @@ The vocabularies that carry a failure or the status of an attempt are:
   `warehouse_unreachable` (`infra`); `image_pull`, `invalid_image`,
   `missing_config`, `create_container` (`start`); `start_timeout`,
   `deadline_exceeded` (`timeout`); `dbt_nothing_to_do`, `invalid_node_type`,
-  `malformed_dispatch`, `job_name_collision`, `image_contract_mismatch`,
+  `malformed_dispatch`, `job_name_collision`, `recipe_refused`, `image_contract_mismatch`,
   `seed_full_refresh_disabled`, `seed_full_refresh_macro_conflict`,
   `seed_full_refresh_kept_table`, `seed_load_macro_conflict`,
   `seed_table_replace_unsupported`, `seed_load_macro_unused`, `seed_load_refused`,
@@ -418,7 +418,7 @@ each contract of a release's contract bundle (`pkg/contractbundle`), the key of
 topology-controller's `ContractFamily` is the generated enum, and the ui reads
 the generated `ContractFamily` type.
 
-Two vocabularies travel on the worker protocol (`pkg/proto/worker/v1`), not on a
+Four vocabularies travel on the worker protocol (`pkg/proto/worker/v1`), not on a
 stream:
 
 - **`worker_connection_refusal`** (`model.WorkerConnectionRefusal`) — why
@@ -431,6 +431,17 @@ stream:
 - **`worker_leave_reason`** (`model.WorkerLeaveReason`) — why an
   execution-controller instance asked a worker to leave: `shutdown` or
   `connection_max_age`. It travels as `reason` on the `Leave` message.
+- **`worker_ending`** (`model.WorkerEnding`) — how an attempt the worker ran
+  ended, in the plain word its Kubernetes adapter turns Kubernetes' words into:
+  `none`, `killed_by_signal`, `out_of_memory`, `evicted`, `node_lost`,
+  `vanished`, `launch_failed`, `image_pull_failed`, `invalid_image`,
+  `missing_config`, `image_user`, `create_failed`, `start_timeout`,
+  `deadline_exceeded`, `name_taken` and `refused`. It travels as `ending` on
+  the `Exit` message, and execution-controller alone decides what it means
+  (`model.ReasonOfEnding`, a test holds every word to a meaning).
+- **`worker_refusal`** (`model.WorkerRefusal`) — why the worker refused a Run
+  before it created a Job: `recipe_unsupported`. It travels as `refusal` on the
+  `Exit` message whose ending is `refused`.
 
 Beyond `healable` and `class`, a value may carry `runtime`, `full_refresh` and
 `secret_ref` (on `node_type`), `single_node_only` and `default` (on

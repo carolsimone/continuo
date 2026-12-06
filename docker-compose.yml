@@ -613,6 +613,11 @@ services:
       - NO_PROXY=${WORKER_NO_PROXY:-}
       - WORKER_IDENTITY_SECRET=worker-identity
       - WORKER_REGISTRATION_SECRET=worker-registration
+      # The Jobs the worker creates run under execution-controller's Job
+      # ServiceAccount and are kept as long as execution-controller keeps its
+      # own once their exit record is stored.
+      - JOB_SERVICE_ACCOUNT=continuo-job
+      - JOB_TTL_SECONDS=1800
     volumes:
       - ./worker:/app/worker
       - ./pkg:/app/pkg

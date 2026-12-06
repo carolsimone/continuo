@@ -153,12 +153,12 @@ sequenceDiagram
   Note over ST,PG: TaskGraph.ReadyCandidates — the pending, undispatched tasks of the run that read this node directly<br/>over the run's release edges, each with its node, Job name and the statuses of its upstream tasks in the run<br/>every upstream succeeded → a run that writes its nodes: TaskCollection.TakeLeases claims each ready task's node lease, a task that gets none stays pending (WaitForLeases)<br/>→ TaskCollection.MarkDispatched (status='pending' AND dispatched_at IS NULL → dispatched) for the others<br/>→ attempt 0 of each task it changed (AddAttempts, one statement) + TaskDispatched, in key order<br/>TaskCollection.ReleaseLease — the ended task's own node lease is deleted, after the leases above are taken<br/>terminal_task_count == total_task_count → status=succeeded|failed, completed_at<br/>SaveRun + run_controller_outbox: one task.dispatch:v1 per task dispatched<br/>run's operation writes the table → node_materializations records the node's content_hash in the run's release
   ST->>R: publish task.dispatch:v1 (attempt 0 of each task the success made ready)
   R->>EC: consume task.dispatch:v1
-  Note over EC: CreateAttempt — deployments (pending) + queued report → claim → launch (CreateQueryJob, starting)<br/>the observer reports running when the new Job's main container starts
+  Note over EC: CreateAttempt — deployments (pending) + queued report → claim → launch: a dbt run is handed to the worker (Flow 17),<br/>any other attempt gets its Job (CreateQueryJob, starting) and the observer reports running when its main container starts
 ```
 
 Step by step:
 
-1. The Job watch sees the attempt's pod succeed and the Job complete; the observer confirms with a live read that every pod is finished, and `model.Classify` decides `succeeded`.
+1. The Job watch sees the attempt's pod succeed and the Job complete; the observer confirms with a live read that every pod is finished, and `model.Classify` decides `succeeded`. A dbt run ends through the worker instead: its exit record reaches execution-controller, which decides from it the same way (Flow 17).
 2. Outside any transaction the observer uploads the pod log (and a result block, when the pod printed one); then one transaction records the facts and `outcome=ok` on the deployment row, moves it `running` → `done` (freeing its capacity), and writes the `succeeded` report, carrying the queue, start and finish times, the duration, the exit code and the S3 keys.
 3. The relay publishes the report on `task.status.updated:v1` (aggregate the task, so a task's reports arrive in the order written).
 4. `run-controller` consumes it on `run-controller-task-status-updated`, deduplicated on the message id and the carried `outbox_entry_id`.
@@ -1405,6 +1405,57 @@ sequenceDiagram
 - A worker that reconnects closes its old connection first, so the older connection ends by itself during the watch and no takeover is counted.
 - An instance that froze and came back finds its lease gone at its first renewal; the messages it reads from the old connection end with the connection, so it counts no takeover either.
 - The worker checks the epoch too: an intent or Welcome with an older epoch than it has seen, or an intent before Welcome, closes the connection that carried it.
+
+## 17. A dbt Run Through the Worker
+
+execution-controller hands every dbt run to the tenant's worker. The launch writes the decision and commits without calling the worker or Kubernetes; the worker creates the Job, follows it, and returns one exit record, which execution-controller stores and decides in one transaction.
+
+```mermaid
+sequenceDiagram
+  participant EC1 as execution-controller (the launching instance)
+  participant PG as Postgres continuo_execution
+  participant EC2 as execution-controller (the instance holding the worker's lease)
+  participant W as worker
+  participant K as Kubernetes (the worker's cluster)
+  participant S3 as object storage
+  participant R as Redis
+
+  Note over EC1,PG: launch (1 tx, row lock): the tenant's worker, the recipe from the Job code (no parse cache staged),<br/>worker_intents: Run, no number, start_by, deployments reserved → starting, worker_id
+  EC1->>PG: commit, then NOTIFY worker_intents (tenant/worker)
+  PG-->>EC2: notification wakes the connections it holds
+  Note over EC2,PG: 1 tx: lock the lease row at its epoch, number the unsent intents from last_intent
+  EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe)
+  W->>K: create the Job (labels + continuo.dev/worker, notes) or adopt one of the same name and labels
+  W->>EC2: Progress(attempt, accepted_intent, done_up_to)
+  EC2->>PG: done_up_to rises, deployed_at set
+  K-->>W: watch: the main container started
+  W->>EC2: Progress(attempt, running since)
+  EC2->>PG: starting → running, running report in the outbox
+  K-->>W: watch: the pod ended, the Job finished
+  W->>K: read the main container's log
+  W->>EC2: Deliver(attempt, log)
+  EC2->>S3: logs/task-executions/…/<deployment>.log (and the result block)
+  EC2-->>W: FileStored(location)
+  W->>K: seal the exit record on the Job (annotation)
+  W->>EC2: Exit(ending, containers, last 50 lines with row dumps cut, location, digest)
+  Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts → model.Classify → report, row done (capacity released)
+  EC2-->>W: ExitStored(attempt, digest)
+  EC2->>R: publish task.status.updated:v1
+  W->>K: note the record stored, delete the Job after JOB_TTL_SECONDS
+```
+
+Step by step:
+
+1. The launch, in the transaction that holds the row's lock, finds the tenant's worker, builds the recipe from the same code that builds today's dbt run Job, writes the Run intent with no number and moves the row to `starting`. It commits whether or not the worker is connected, then notifies `worker_intents`.
+2. Every instance wakes the connections it holds. The one holding the worker's lease numbers the worker's unsent intents in one transaction under the lease row's lock, at its epoch, and sends each with the epoch.
+3. The worker acts on intents in number order. It creates the attempt's Job, or adopts one of the same name and labels, and reports the Run accepted with its "done up to", which execution-controller saves.
+4. The worker follows the Job with live reads. It reports the main container's start, which execution-controller reports as `running`. A start error, the start timeout or the deadline make the worker delete the Job and keep the word it judged.
+5. Once the attempt ended, the worker delivers the main container's log, which execution-controller stores under the attempt's log key as it stores a log it reads itself, seals the exit record on the Job and sends it.
+6. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, then `model.Classify`), reports the attempt and frees its Job capacity, then answers ExitStored. The worker deletes the Job once `JOB_TTL_SECONDS` passed.
+
+- A Run the worker acts on without creating a Job (a refused recipe, a name another attempt's Job holds, a Job Kubernetes refused three times) is answered by an exit record that carries the worker's "done up to". execution-controller saves the number with the record, in the same transaction; until then the worker's "done up to" stays below that Run, so a record never stored makes execution-controller send the Run again after a reconnect, and the worker answers it again.
+- A Run is never sent again for an attempt that already has an exit record, and the worker skips an intent at or below the number it acted on.
+- A cancel withdraws a Run with no number, and the attempt ends `stopped` at once; for a sent Run, execution-controller deletes the attempt's Job, again if the worker creates it later, and the worker's record of the deleted Job ends the attempt `stopped`.
 
 ## Why These Diagrams Are Not Enough On Their Own
 

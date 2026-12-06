@@ -1,6 +1,7 @@
 # The worker, beside execution-controller, as the chart installs it: one
-# replica, the Recreate strategy, and a ServiceAccount whose Role reaches only
-# its two Secrets, by name. scripts/worker-pki.sh creates the Secrets. Its
+# replica, the Recreate strategy, and a ServiceAccount whose Role reaches its
+# two Secrets, by name, and the Jobs it runs attempts in, their pods and the
+# pods' logs. scripts/worker-pki.sh creates the Secrets. Its
 # connection to execution-controller tunnels through the forward proxy of
 # worker-proxy.yaml, so every e2e run proves the worker behind a proxy.
 apiVersion: v1
@@ -24,6 +25,17 @@ rules:
     resources: ["secrets"]
     # The registration token and the worker certificate authority.
     resourceNames: ["worker-registration"]
+    verbs: ["get"]
+  # The Jobs of the attempts the worker runs, their pods and the main
+  # container's log.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -94,6 +106,13 @@ spec:
               value: "worker-identity"
             - name: WORKER_REGISTRATION_SECRET
               value: "worker-registration"
+            # The Jobs run under execution-controller's Job ServiceAccount
+            # (job-service-account.yaml) and are kept 30 minutes once their
+            # exit record is stored.
+            - name: JOB_SERVICE_ACCOUNT
+              value: "continuo-job"
+            - name: JOB_TTL_SECONDS
+              value: "1800"
             - name: HTTP_PORT
               value: "8097"
             - name: METRICS_PORT

@@ -64,11 +64,9 @@ const probeUniqueID = "e2e_schema.rel_probe"
 // production table. Every baseline project gets a production pointer so that
 // assembly can reconstruct the full manifest list at advance-time.
 //
-// After promotion, the test also drives two real production runs of rel_probe
-// via StartSingleNodeRun to prove the parse-cache hydrate/degrade invariants
-// end-to-end: the first run must hydrate from the artifact the compile leg
-// just uploaded for (service-1, changedImageTag); deleting that artifact and
-// rerunning must still succeed, recording parse_cache='degraded'.
+// After promotion, the test also drives a real production run of rel_probe
+// via StartSingleNodeRun: the run goes through the worker and pulls the
+// promoted image by its digest.
 func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -76,9 +74,8 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 
 	// additive polls: assertValidationRequestedNodes(8m) + waitForReleasePromoted(10m)
 	// + waitForTopologySwap(2m) + waitForNodeVersion(2m) + waitForLiveIndexOf(2m)
-	// + 2x(verifySchedulerSucceeded 2m + waitForParseCache 3m) = 34m, and 2m
-	// for building the CLI.
-	ctx, cancel := context.WithTimeout(context.Background(), 36*time.Minute)
+	// + verifySchedulerSucceeded(2m) = 26m, and 2m for building the CLI.
+	ctx, cancel := context.WithTimeout(context.Background(), 28*time.Minute)
 	defer cancel()
 
 	clients := setupClients(t, ctx)
@@ -227,29 +224,15 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	assertReleaseHistoryAndPerNodeLog(t, ctx, clients, releaseID, probeUniqueID)
 	t.Log("✅ release validated, promoted, and Neo4j topology swapped to the new release")
 
-	// 9. The compile leg that just validated rel_probe uploaded the prod-context
-	//    partial-parse artifact for service-1's image, under its digest. The topology
-	//    swap (step 7) stamped rel_probe's :Node with that same image_tag,
-	//    so the first production run of rel_probe after promotion must hydrate
-	//    from that artifact via the hydrate-parse-cache initContainer.
+	// 9. The first production run of rel_probe after promotion goes through
+	//    the worker, which pulls the promoted image by its digest.
 	firstRunID, firstScheduleName := startRelProbeRun(t, ctx, clients)
 	defer cleanupSingleNodeRun(t, ctx, clients, firstRunID, firstScheduleName)
 	verifySchedulerSucceeded(t, ctx, clients, firstRunID)
 	// The promoted release's node carries the digest, so the run's Job pulled
 	// the image by digest.
 	assertJobRunsImage(t, ctx, "run-id="+firstRunID.String(), "dbt-job", changedImage.ByDigest)
-	waitForParseCache(t, ctx, clients.runControllerDB, firstRunID, "hydrated", 3*time.Minute)
-	t.Log("✅ post-promote run hydrated from the parse cache")
-
-	// 10. Deleting the prod artifact must degrade gracefully: the hydrate
-	//     initContainer's fetch fails, but the run still succeeds (exit 0) and
-	//     records parse_cache='degraded' rather than failing the Job.
-	deleteParseCacheProdArtifact(t, ctx, clients, changedProject, changedImage.Digest())
-	secondRunID, secondScheduleName := startRelProbeRun(t, ctx, clients)
-	defer cleanupSingleNodeRun(t, ctx, clients, secondRunID, secondScheduleName)
-	verifySchedulerSucceeded(t, ctx, clients, secondRunID)
-	waitForParseCache(t, ctx, clients.runControllerDB, secondRunID, "degraded", 3*time.Minute)
-	t.Log("✅ exit-0 degrade proven: rerun succeeded without the parse cache artifact")
+	t.Log("✅ post-promote run succeeded through the worker on the promoted image")
 }
 
 // startRelProbeRun starts a "latest"-mode single-node run of rel_probe
@@ -272,26 +255,6 @@ func startRelProbeRun(t *testing.T, ctx context.Context, clients *testClients) (
 	require.NoError(t, err, "run_id must be a valid UUID")
 	t.Logf("started rel_probe run: run_id=%s schedule_name=%s", runID, resp.ScheduleName)
 	return runID, resp.ScheduleName
-}
-
-// deleteParseCacheProdArtifact removes the prod-context partial-parse artifact
-// of the project's image named by imageDigest from MinIO, mirroring the
-// canonical key the execution-controller's compile leg writes to and the
-// hydrate-parse-cache initContainer reads from for a release that names its
-// image's digest: s3://<bucket>/<project>/parse-cache/sha256-<hex>/partial_parse.msgpack
-// (see execution-controller/service/artifacts.ParseCacheProdURI). Deleting it proves
-// the degrade path end-to-end: a run Job that can no longer fetch the artifact
-// must still succeed, recording parse_cache='degraded'.
-func deleteParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *testClients, project, imageDigest string) {
-	t.Helper()
-	require.NotEmpty(t, imageDigest, "the release names its image's digest, so the cache sits under it")
-	key := fmt.Sprintf("%s/parse-cache/%s/partial_parse.msgpack", project, strings.ReplaceAll(imageDigest, ":", "-"))
-	_, err := clients.s3Client.DeleteObject(ctx, &s3.DeleteObjectInput{
-		Bucket: aws.String(e2eS3Bucket),
-		Key:    aws.String(key),
-	})
-	require.NoError(t, err, "delete parse cache prod artifact s3://%s/%s", e2eS3Bucket, key)
-	t.Logf("deleted parse cache prod artifact s3://%s/%s", e2eS3Bucket, key)
 }
 
 // probeUpUniqueID and probeDownUniqueID are the unique_ids topology-controller
