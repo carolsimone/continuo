@@ -3,6 +3,7 @@ package k8s
 import (
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
@@ -42,12 +43,28 @@ func (d *Deployer) RunRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
 	if err != nil {
 		return recipe.Recipe{}, fmt.Errorf("job %s: %w", spec.JobName, err)
 	}
+	startTimeout, err := recipeSeconds(int64(d.startTimeout.Seconds()))
+	if err != nil {
+		return recipe.Recipe{}, fmt.Errorf("job %s: start timeout: %w", spec.JobName, err)
+	}
+	deadline, err := recipeSeconds(params.ActiveDeadlineSeconds)
+	if err != nil {
+		return recipe.Recipe{}, fmt.Errorf("job %s: deadline: %w", spec.JobName, err)
+	}
 	r.Job = recipe.Job{
 		Name: params.JobName, Kind: recipe.KindTask, Labels: queryJobLabels(params),
-		StartTimeoutSeconds: uint32(d.startTimeout.Seconds()), DeadlineSeconds: uint32(params.ActiveDeadlineSeconds),
-		StopOnStartError: true,
+		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
 	}
 	return r, nil
+}
+
+// recipeSeconds is seconds as a recipe holds it; a value that is not
+// positive or does not fit is permanent.
+func recipeSeconds(seconds int64) (uint32, error) {
+	if seconds <= 0 || seconds > math.MaxUint32 {
+		return 0, fmt.Errorf("%w: %d seconds is not a recipe's time limit", pkgevents.ErrPermanent, seconds)
+	}
+	return uint32(seconds), nil
 }
 
 // errNotARecipe is the error recipeFromPodSpec returns, wrapped, for a pod

@@ -108,7 +108,8 @@ func Printed(log string) (resultBlock, lastLines string) {
 // so a record sent again is recognised and one that changed is not.
 func (r Record) Sealed() Record {
 	h := sha256.New()
-	field := func(v any) { fmt.Fprintf(h, "%q\x00", fmt.Sprint(v)) }
+	// A hash never fails a write.
+	field := func(v any) { _, _ = fmt.Fprintf(h, "%q\x00", fmt.Sprint(v)) }
 	for _, v := range []any{workerprotocol.ExitVersion, r.Attempt, r.Intent, r.DoneUpTo, r.Ending, r.Refusal, r.PlatformText,
 		r.LogLocation, r.ResultBlock, r.LastLines, r.JobSucceeded} {
 		field(v)
@@ -131,8 +132,8 @@ func (r Record) Sealed() Record {
 
 func timeField(h hash.Hash, t *time.Time) {
 	if t == nil {
-		fmt.Fprint(h, "-\x00")
+		_, _ = fmt.Fprint(h, "-\x00")
 		return
 	}
-	fmt.Fprintf(h, "%s\x00", t.UTC().Format(time.RFC3339Nano))
+	_, _ = fmt.Fprintf(h, "%s\x00", t.UTC().Format(time.RFC3339Nano))
 }

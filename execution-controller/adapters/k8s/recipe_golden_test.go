@@ -101,9 +101,9 @@ func compareGolden(t *testing.T, name string, got []byte) {
 	path := filepath.Join(goldenDir, name)
 	got = append(got, '\n')
 	if *updateGolden {
-		require.NoError(t, os.WriteFile(path, got, 0o644))
+		require.NoError(t, os.WriteFile(path, got, 0o600))
 	}
-	want, err := os.ReadFile(path)
+	want, err := os.ReadFile(path) //nolint:gosec // G304: path is one of this test's own golden files.
 	require.NoError(t, err, "run the test with -update to write %s", path)
 	assert.Equal(t, string(want), string(got), "%s differs; run the test with -update and review the change", path)
 }
