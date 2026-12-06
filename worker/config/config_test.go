@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -21,6 +22,9 @@ func setRequired(t *testing.T) {
 	t.Setenv("EXECUTION_CONTROLLER_SERVER_NAME", "")
 	t.Setenv("WORKER_ID", "")
 	t.Setenv("WORKER_JOB_CAPACITY", "")
+	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+		t.Setenv(key, "")
+	}
 }
 
 func TestLoad_Defaults(t *testing.T) {
@@ -93,4 +97,95 @@ func TestWorkerIDAndJobCapacityMatchTheChart(t *testing.T) {
 	assert.Equal(t, config.WorkerIDPattern, w.ID.Pattern)
 	assert.Equal(t, 1, w.JobCapacity.Minimum)
 	assert.Equal(t, config.MaxJobCapacity, w.JobCapacity.Maximum)
+}
+
+// The worker dials execution-controller through the proxy HTTPS_PROXY (or
+// https_proxy) names, unless NO_PROXY (or no_proxy) excludes the address;
+// Proxy is that proxy's host:port, without any credentials, and empty when
+// the worker dials directly.
+func TestLoad_TheProxyForExecutionController(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"no proxy", nil, ""},
+		{"HTTPS_PROXY", map[string]string{"HTTPS_PROXY": "http://proxy.acme.internal:3128"}, "proxy.acme.internal:3128"},
+		{"https_proxy", map[string]string{"https_proxy": "http://proxy.acme.internal:3128"}, "proxy.acme.internal:3128"},
+		{"no scheme means http", map[string]string{"HTTPS_PROXY": "proxy.acme.internal:3128"}, "proxy.acme.internal:3128"},
+		{"credentials stay out", map[string]string{"HTTPS_PROXY": "http://user:secret@proxy.acme.internal:3128"}, "proxy.acme.internal:3128"}, //nolint:gosec // G101: a made-up password the test keeps out of Proxy
+		{"NO_PROXY names the host", map[string]string{"HTTPS_PROXY": "http://proxy:3128", "NO_PROXY": "execution-controller"}, ""},
+		{"no_proxy names a domain", map[string]string{"HTTPS_PROXY": "http://proxy:3128", "no_proxy": ".svc,execution-controller"}, ""},
+		{"NO_PROXY names another host", map[string]string{"HTTPS_PROXY": "http://proxy:3128", "NO_PROXY": "minio"}, "proxy:3128"},
+		{"HTTP_PROXY alone is not followed", map[string]string{"HTTP_PROXY": "http://proxy:3128"}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("HTTP_PROXY", "")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			v := &pkgconfig.Validator{}
+			cfg := config.Load(v)
+			assert.Empty(t, v.Missing())
+			assert.Equal(t, tc.want, cfg.Proxy)
+		})
+	}
+}
+
+// gRPC tunnels only through a plain http:// proxy with CONNECT, and dials the
+// proxy at port 443 when its URL names none; a proxy it would misuse, and one
+// Go would silently ignore, stop the worker at startup instead. The message
+// never repeats the setting, which may carry a password.
+func TestLoad_RefusesAProxyTheWorkerCannotTunnelThrough(t *testing.T) {
+	for _, bad := range []string{"https://user:secret@proxy:3128", "socks5://user:secret@proxy:1080",
+		"http://user:secret@proxy", "http://user:secret@pro xy:3128", "http://user:secret@proxy:3128/path"} {
+		t.Run(bad, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("HTTPS_PROXY", bad)
+			v := &pkgconfig.Validator{}
+			config.Load(v)
+			joined := strings.Join(v.Missing(), " ")
+			assert.Contains(t, joined, "HTTPS_PROXY")
+			assert.NotContains(t, joined, "secret")
+		})
+	}
+}
+
+// The chart's worker.proxy.httpsProxy pattern accepts exactly the proxies
+// the worker accepts: one the chart allowed but the worker refused would
+// render and then stop the worker at startup.
+func TestTheProxyPatternMatchesTheChart(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
+	require.NoError(t, err)
+	var schema struct {
+		Properties struct {
+			Worker struct {
+				Properties struct {
+					Proxy struct {
+						Properties struct {
+							HTTPSProxy struct {
+								Pattern string `json:"pattern"`
+							} `json:"httpsProxy"`
+						} `json:"properties"`
+					} `json:"proxy"`
+				} `json:"properties"`
+			} `json:"worker"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	pattern := schema.Properties.Worker.Properties.Proxy.Properties.HTTPSProxy.Pattern
+	require.NotEmpty(t, pattern)
+	chart := regexp.MustCompile(pattern)
+	for _, value := range []string{"", "http://proxy:3128", "http://proxy.acme.internal:3128/", "http://user:pw@proxy:8080",
+		"http://10.0.0.1:3128", "http://[fd00::1]:3128", "proxy:3128",
+		"https://proxy:3128", "socks5://proxy:1080", "http://proxy", "http://proxy:3128/path", "http://pro xy:3128", "http://:3128"} {
+		setRequired(t)
+		t.Setenv("HTTPS_PROXY", value)
+		v := &pkgconfig.Validator{}
+		config.Load(v)
+		workerAccepts := len(v.Missing()) == 0
+		assert.Equal(t, workerAccepts, chart.MatchString(value), "HTTPS_PROXY=%q: the worker accepts it: %t", value, workerAccepts)
+	}
 }

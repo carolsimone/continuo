@@ -604,6 +604,26 @@ worker:
   port: 50057
   # Empty: requests 50m / 64Mi, limits 500m / 256Mi.
   resources: {}
+  # The forward proxy the worker's connection to execution-controller goes
+  # through. The worker tunnels through it with CONNECT, unopened, and trusts
+  # only the worker certificate authority: a proxy that inspects the traffic
+  # makes the connection fail, and the worker names the problem in its log and
+  # on its status endpoint (/status on its HTTP port). Exclude
+  # execution-controller's address from inspection on such a proxy. With
+  # networkPolicy.enabled, execution-controller's worker port admits only the
+  # worker pod, so a connection that arrives from a proxy is refused: list
+  # execution-controller in noProxy, or turn networkPolicy off. Both keys
+  # reach the worker as environment variables.
+  proxy:
+    # HTTPS_PROXY: http://host:port, or http://user:password@host:port for a
+    # proxy that asks for a password, which then shows in the worker
+    # Deployment. Only a plain http:// proxy that answers CONNECT is
+    # supported, and the port is required. Empty: the worker dials directly.
+    httpsProxy: ""
+    # NO_PROXY: the hosts, domains (.example.com), addresses and CIDR ranges
+    # the worker reaches without the proxy, comma-separated. The worker always
+    # reaches its own cluster's Kubernetes API directly.
+    noProxy: ""
   # The worker PKI: the worker certificate authority, execution-controller's
   # certificate for the worker port and the standing registration token. Empty:
   # the chart generates them once (the certificate names execution-controller's

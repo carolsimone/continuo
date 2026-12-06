@@ -38,7 +38,7 @@ func New(reg *pkgmetrics.Registry) *Metrics {
 		}),
 		connections: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_worker_connections_total",
-			Help: "Connections the worker made, by result: welcomed, refused (execution-controller answered a refusal) or failed (not opened, or ended before Welcome).",
+			Help: "Connections the worker made, by result: welcomed, refused (execution-controller answered a refusal), failed (not opened, or ended before Welcome) or inspected (a proxy opened the traffic, so the connection never opened).",
 		}, []string{"result"}),
 		intents: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "continuo_worker_intents_taken_total",
@@ -69,6 +69,9 @@ func (m *Metrics) ConnectionOpen(open bool) {
 	}
 	m.open.Set(0)
 }
+
+// Problem is no metric: the result inspected counts what it reports.
+func (m *Metrics) Problem(string) {}
 
 // IntentTaken counts one intent taken.
 func (m *Metrics) IntentTaken() { m.intents.Inc() }

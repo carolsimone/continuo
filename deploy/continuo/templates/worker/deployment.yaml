@@ -68,6 +68,18 @@ spec:
               value: {{ include "continuo.worker.registrationSecretName" . | quote }}
             - name: HTTP_PORT
               value: {{ include "continuo.worker.httpPort" . | quote }}
+            {{- with ($w.proxy | default dict) }}
+            {{- if .httpsProxy }}
+            # The forward proxy of the connection to execution-controller
+            # (worker.proxy), which the worker tunnels through unopened.
+            - name: HTTPS_PROXY
+              value: {{ .httpsProxy | quote }}
+            {{- end }}
+            {{- if .noProxy }}
+            - name: NO_PROXY
+              value: {{ .noProxy | quote }}
+            {{- end }}
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ include "continuo.worker.httpPort" . }}

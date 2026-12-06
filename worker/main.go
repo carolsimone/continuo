@@ -3,13 +3,17 @@
 // with its registration token when it has no usable certificate, keeps its
 // key and certificate in its identity Secret, says Hello, exchanges
 // heartbeats, reports its clock offset, and connects again with a growing
-// wait when the connection ends. Its own metrics are served on METRICS_PORT.
+// wait when the connection ends. It tunnels through the proxy HTTPS_PROXY
+// names, and when a proxy opens the traffic it says so in its log and on
+// /status. Its own metrics are served on METRICS_PORT.
 package main
 
 import (
 	"context"
 	"errors"
 	"log/slog"
+	nethttp "net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -40,7 +44,7 @@ func main() {
 		logger.Error("missing or invalid env vars", "vars", strings.Join(missing, ", "))
 		os.Exit(1)
 	}
-	logger.Info("Starting worker component", "worker", cfg.WorkerID, "execution_controller", cfg.ExecutionControllerAddr)
+	logger.Info("Starting worker component", "worker", cfg.WorkerID, "execution_controller", cfg.ExecutionControllerAddr, "proxy", cfg.Proxy)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -51,7 +55,8 @@ func main() {
 	metricsReg := pkgmetrics.New(config.Name)
 	startup := liveReg.AddStartupGate()
 
-	healthServer := http.NewServer(cfg.HTTPPort, liveReg, logger)
+	status := http.NewStatus(cfg.Proxy)
+	healthServer := http.NewServer(cfg.HTTPPort, liveReg, logger, http.WithStatus(status))
 	if err := healthServer.Listen(); err != nil {
 		logger.Error("Failed to bind the health port", "port", cfg.HTTPPort, "error", err)
 		os.Exit(1)
@@ -76,7 +81,8 @@ func main() {
 
 	// The worker reads and writes only its own two Secrets, by name, in its
 	// own namespace: KUBECONFIG when set (local development), otherwise the
-	// pod's ServiceAccount.
+	// pod's ServiceAccount, reaching its own cluster's API server directly
+	// whatever HTTPS_PROXY says.
 	clientset, err := kubernetesClient()
 	if err != nil {
 		logger.Error("Failed to build the Kubernetes client", "error", err)
@@ -86,8 +92,8 @@ func main() {
 
 	conn := connector.New(connector.Config{
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
-	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName), secrets, secrets.Registration(), logger,
-		connector.WithObserver(workermetrics.New(metricsReg)))
+	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
+		connector.WithObserver(workermetrics.New(metricsReg)), connector.WithObserver(status))
 
 	liveReg.RegisterWorker("connector")
 	lifecycleManager.Go(func() {
@@ -113,9 +119,21 @@ func kubernetesClient() (kubernetes.Interface, error) {
 		restConfig, err = clientcmd.BuildConfigFromFlags("", path)
 	} else {
 		restConfig, err = rest.InClusterConfig()
+		if err == nil {
+			restConfig = direct(restConfig)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
 	return kubernetes.NewForConfig(restConfig)
+}
+
+// direct makes c reach the API server without any proxy. HTTPS_PROXY names
+// the way to execution-controller, outside the cluster, while the API server
+// of the worker's own cluster is always reached directly, so a NO_PROXY that
+// misses its address cannot send the worker's Kubernetes calls to the proxy.
+func direct(c *rest.Config) *rest.Config {
+	c.Proxy = func(*nethttp.Request) (*url.URL, error) { return nil, nil }
+	return c
 }

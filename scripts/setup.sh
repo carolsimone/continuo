@@ -172,11 +172,15 @@ fi
 # real cause.
 echo "Exporting kubeconfig for kind cluster '${CLUSTER_NAME}'..."
 kind export kubeconfig --name ${CLUSTER_NAME}
-# execution-controller and the worker run in kind as Deployments, not as Jobs,
-# so their images are loaded into the node directly.
-echo "Loading execution-controller and the worker into kind..."
+# execution-controller, the worker and the worker's forward proxy
+# (tests/e2e/worker-proxy) run in kind as Deployments, not as Jobs, so their
+# images are loaded into the node directly.
+echo "Building the worker-proxy image..."
+docker build -t continuo-worker-proxy:latest tests/e2e/worker-proxy/
+echo "Loading execution-controller, the worker and the worker-proxy into kind..."
 kind load docker-image continuo-execution-controller:latest --name "${CLUSTER_NAME}"
 kind load docker-image continuo-worker:latest --name "${CLUSTER_NAME}"
+kind load docker-image continuo-worker-proxy:latest --name "${CLUSTER_NAME}"
 # Every image a Job runs comes from the local registry, so it has a registry
 # digest (scripts/lib/registry.sh). This full setup starts the registry empty,
 # so its storage holds only this run's images. tests/e2e/.image-digests records

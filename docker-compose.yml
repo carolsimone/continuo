@@ -607,6 +607,10 @@ services:
       - KUBECONFIG=/app/kubeconfig/kubeconfig.yaml
       - K8S_NAMESPACE=default
       - EXECUTION_CONTROLLER_ADDR=execution-controller:50057
+      # The forward proxy of the connection to execution-controller, empty
+      # by default: the worker dials directly.
+      - HTTPS_PROXY=${WORKER_HTTPS_PROXY:-}
+      - NO_PROXY=${WORKER_NO_PROXY:-}
       - WORKER_IDENTITY_SECRET=worker-identity
       - WORKER_REGISTRATION_SECRET=worker-registration
     volumes:

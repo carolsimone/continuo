@@ -6,6 +6,8 @@ package ports
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/worker/domain/identity"
@@ -18,11 +20,40 @@ import (
 // again before its next connection.
 var ErrCertificateRefused = errors.New("execution-controller refused the worker's certificate")
 
+// InspectedError is the error a Carrier returns, wrapped, when the
+// certificate the worker received on its way to execution-controller was not
+// signed by the worker certificate authority: a proxy opens the traffic, so
+// the connection never opens. Address is execution-controller's address,
+// Proxy the forward proxy the worker dials through (empty when none), and
+// Issuer the authority named in the certificate the worker received, which
+// usually names the proxy's product.
+type InspectedError struct {
+	Address string
+	Proxy   string
+	Issuer  string
+}
+
+func (e *InspectedError) Error() string {
+	msg := fmt.Sprintf("a proxy inspects traffic to %s; add it to the inspection exclusion list", e.Address)
+	var details []string
+	if e.Proxy != "" {
+		details = append(details, "proxy "+e.Proxy)
+	}
+	if e.Issuer != "" {
+		details = append(details, fmt.Sprintf("the certificate received is issued by %q", e.Issuer))
+	}
+	if len(details) > 0 {
+		msg += " (" + strings.Join(details, "; ") + ")"
+	}
+	return msg
+}
+
 // Carrier moves the worker's messages to and from execution-controller.
 type Carrier interface {
 	// Register sends the registration token and the certificate request csr
 	// for workerID, trusting only the worker certificate authority ca, and
-	// returns the certificate, or execution-controller's refusal.
+	// returns the certificate, or execution-controller's refusal. Register
+	// and Open return an *InspectedError when a proxy opens the traffic.
 	Register(ctx context.Context, ca []byte, workerID, token string, csr []byte) (protocol.Registered, *protocol.Refusal, error)
 	// Open opens the control stream, showing id and trusting only ca.
 	Open(ctx context.Context, ca []byte, id identity.Identity) (Stream, error)
@@ -57,6 +88,11 @@ type Observer interface {
 	// ClockOffset tells the clock offset the worker measured: its clock
 	// minus execution-controller's database clock.
 	ClockOffset(d time.Duration)
+	// Problem tells what keeps the worker from connecting, as its status
+	// endpoint shows it: the *InspectedError's message after each connection
+	// a proxy opened, and empty after any other connection that failed or was
+	// refused, and once a connection is welcomed.
+	Problem(problem string)
 }
 
 // ConnectionResult is how one connection of the worker ended up.
@@ -70,11 +106,14 @@ const (
 	// ConnectionFailed: the connection could not be opened, or ended before
 	// Welcome.
 	ConnectionFailed ConnectionResult = "failed"
+	// ConnectionInspected: a proxy opened the traffic, so the connection never
+	// opened (*InspectedError).
+	ConnectionInspected ConnectionResult = "inspected"
 )
 
 // ConnectionResults lists every ConnectionResult.
 func ConnectionResults() []ConnectionResult {
-	return []ConnectionResult{ConnectionWelcomed, ConnectionRefused, ConnectionFailed}
+	return []ConnectionResult{ConnectionWelcomed, ConnectionRefused, ConnectionFailed, ConnectionInspected}
 }
 
 // Registration is what the worker needs to register and to trust

@@ -119,10 +119,10 @@ Internal pipeline writes to `run-controller` are event-driven (via Redis). Its g
 
 | Caller | Methods used |
 |---|---|
-| `worker` | `Register` (showing no certificate, at its first start, once its certificate expired, or after its certificate was refused) and the `Attempts` control stream (Hello, then heartbeats both ways, the worker's certificate requests and execution-controller's certificates, intents and Leave) on `worker.v1.WorkerConnection`, port 50057, with mutual TLS; after Welcome the worker also sends `CheckResults` (its readiness and clock offset) |
+| `worker` | Through the forward proxy `HTTPS_PROXY` names, when set (a `CONNECT` tunnel, unopened): `Register` (showing no certificate, at its first start, once its certificate expired, or after its certificate was refused) and the `Attempts` control stream (Hello, then heartbeats both ways, the worker's certificate requests and execution-controller's certificates, intents and Leave) on `worker.v1.WorkerConnection`, port 50057, with mutual TLS; after Welcome the worker also sends `CheckResults` (its readiness and clock offset) |
 | `ui` | `ListWorkers` on `execution.v1.WorkerQuery`, the internal port 50058 (plain text), for `GET /api/workers` and the workers page |
 
-> `worker` has no Postgres, Redis, Neo4j or S3 edge. It reads and writes only its own two Kubernetes Secrets, by name (`get`/`update` on its identity Secret, `get` on its registration Secret). In a Kubernetes install the NetworkPolicy `<release>-allow-execution-controller-worker-port` admits the worker alone to port 50057, and `<release>-allow-execution-controller-internal-port` admits the ui alone to the internal port.
+> `worker` has no Postgres, Redis, Neo4j or S3 edge. It reads and writes only its own two Kubernetes Secrets, by name (`get`/`update` on its identity Secret, `get` on its registration Secret). In a Kubernetes install the NetworkPolicy `<release>-allow-execution-controller-worker-port` admits the worker pod alone to port 50057 (so a connection that arrives from a proxy is refused), and `<release>-allow-execution-controller-internal-port` admits the ui alone to the internal port.
 
 ### Calls to `release-controller`
 

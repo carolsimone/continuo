@@ -84,6 +84,14 @@ envsubst < execution-controller-deployment.yaml | kubectl apply -f - || {
     exit 1
 }
 
+# Apply the worker's forward proxy, then the worker, which connects to
+# execution-controller's worker port through it.
+log_info "Deploying the worker's proxy..."
+kubectl apply -f worker-proxy.yaml || {
+    log_error "Failed to apply the worker-proxy manifest"
+    exit 1
+}
+
 # Apply the worker, which connects to execution-controller's worker port.
 log_info "Deploying the worker..."
 kubectl apply -f worker-deployment.yaml || {
@@ -93,7 +101,7 @@ kubectl apply -f worker-deployment.yaml || {
 
 # Step 4.5: Force rollout restart to use new images
 log_info "Restarting deployment to use new image..."
-kubectl rollout restart deployment/execution-controller deployment/worker -n default || {
+kubectl rollout restart deployment/execution-controller deployment/worker-proxy deployment/worker -n default || {
     log_error "Failed to restart deployment"
     exit 1
 }
@@ -110,6 +118,12 @@ kubectl rollout status deployment/execution-controller -n default --timeout=120s
     log_error "execution-controller rollout did not complete"
     log_info "Pod logs:"
     kubectl logs -l app=execution-controller -n default --tail=50 || true
+    exit 1
+}
+
+kubectl rollout status deployment/worker-proxy -n default --timeout=120s || {
+    log_error "worker-proxy rollout did not complete"
+    kubectl logs -l app=worker-proxy -n default --tail=50 || true
     exit 1
 }
 
