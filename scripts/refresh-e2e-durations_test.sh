@@ -30,7 +30,9 @@ case "$1 $2" in
       case "$a" in *:expired) printf '%s\ttrue\n' "${a%:expired}" ;; *) printf '%s\tfalse\n' "$a" ;; esac
     done ;;
   "api users/durations-bot[bot]") echo 4242 ;;
-  "pr list") printf '%s\n' "${STUB_OPEN_PR:-}" ;;
+  # STUB_OPEN_PRS is the JSON gh prints for the open pull requests from a
+  # branch of that name, a fork's too.
+  "pr list") printf '%s\n' "${STUB_OPEN_PRS:-[]}" ;;
   "pr create")
     shift 2
     while [ $# -gt 0 ]; do
@@ -87,8 +89,8 @@ new_repo(){
 run(){
   rm -rf "$tmp/pr"; mkdir -p "$tmp/pr"; : > "$tmp/log"; : > "$tmp/summary"
   (cd "$checkout" && PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_PR="$tmp/pr" STUB_FRESH="$1" \
-    STUB_RUNS="${STUB_RUNS-$RUNS}" STUB_ARTIFACTS="${STUB_ARTIFACTS-e2e-durations e2e-durations-1 e2e-durations-2}" STUB_SHARDS="${STUB_SHARDS:-}" \
-    STUB_OPEN_PR="${STUB_OPEN_PR-}" GH_TOKEN=read-token PR_TOKEN="${PR_TOKEN-app-token}" \
+    STUB_RUNS="${STUB_RUNS-$RUNS}" STUB_ARTIFACTS="${STUB_ARTIFACTS-e2e-durations}" STUB_SHARDS="${STUB_SHARDS:-}" \
+    STUB_OPEN_PRS="${STUB_OPEN_PRS-}" GH_TOKEN=read-token PR_TOKEN="${PR_TOKEN-app-token}" \
     APP_SLUG=durations-bot REPO=example/continuo PUSH_URL="$remote" SHARD_ONE_WORK=container-tests \
     GITHUB_STEP_SUMMARY="$tmp/summary" bash "$S" >"$tmp/out" 2>"$tmp/err")
   rc=$?
@@ -147,11 +149,18 @@ assert "a stale branch is replaced by one commit off main" \
 
 # A refresh pull request still open: nothing is pushed or opened.
 new_repo
-STUB_OPEN_PR="https://github.com/example/continuo/pull/5" run "$tmp/drifted.json"
+STUB_OPEN_PRS='[{"url": "https://github.com/example/continuo/pull/5", "isCrossRepository": false}]' run "$tmp/drifted.json"
 assert "an open refresh pull request ends green" "[ $rc -eq 0 ]"
 assert "an open refresh pull request is named" "grep -q 'pull/5' '$tmp/err'"
 assert "an open refresh pull request means no push" "! branch_exists"
 assert "an open refresh pull request means no new one" "! grep -q 'pr create' '$tmp/log'"
+
+# A fork's open pull request from a branch of the same name is not the
+# refresh pull request: the refresh still opens its own.
+new_repo
+STUB_OPEN_PRS='[{"url": "https://github.com/example/continuo/pull/6", "isCrossRepository": true}]' run "$tmp/drifted.json"
+assert "a fork's pull request from a same-named branch does not stop the refresh" \
+  "[ $rc -eq 0 ] && branch_exists && grep -q 'pr create' '$tmp/log' && ! grep -q 'pull/6' '$tmp/err'"
 
 # Drifted shards with no App token fail, naming the secrets, and push nothing.
 new_repo
@@ -169,15 +178,15 @@ STUB_SHARDS=none run "$tmp/drifted.json"
 assert "times with no shard count fail" "[ $rc -eq 1 ] && grep -q 'records no shard count' '$tmp/err' && ! branch_exists"
 STUB_SHARDS=0 run "$tmp/drifted.json"
 assert "a shard count of 0 fails" "[ $rc -eq 1 ] && grep -q 'records no shard count' '$tmp/err' && ! branch_exists"
-STUB_ARTIFACTS="e2e-durations-1 e2e-durations-2" run "$tmp/drifted.json"
+STUB_ARTIFACTS="e2e-durations-1" run "$tmp/drifted.json"
 assert "a run with no merged times fails, naming the artifact" "[ $rc -eq 1 ] && grep -q 'has no e2e-durations artifact to download' '$tmp/err' && ! branch_exists"
-STUB_ARTIFACTS="e2e-durations:expired e2e-durations-1:expired e2e-durations-2:expired" run "$tmp/drifted.json"
+STUB_ARTIFACTS="e2e-durations:expired" run "$tmp/drifted.json"
 assert "a run whose merged times expired fails, naming the artifact" "[ $rc -eq 1 ] && grep -q 'has no e2e-durations artifact to download' '$tmp/err' && ! grep -q 'run download' '$tmp/log'"
 
 # The plan uses as many shards as the run planned, which its merged times
 # record, even once the per-shard artifacts expired: three make three rows in
 # the summary's table.
-STUB_SHARDS=3 STUB_ARTIFACTS="e2e-durations" run "$tmp/close.json"
+STUB_SHARDS=3 run "$tmp/close.json"
 assert "the shard count comes from the merged times" "[ $rc -eq 0 ] && grep -q '^| 3 |' '$tmp/summary'"
 
 # tests/e2e/README.md states the margin in percent; it must be the script's MARGIN.

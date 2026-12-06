@@ -13,10 +13,11 @@
 # the run's times plan a slowest shard at least 5% shorter (MIN_GAIN in
 # e2e-shards.py). The verdict's summary goes to the step summary.
 #
-# When the file needs the run's times, and no pull request from BRANCH is
-# open, it commits the refreshed file on top of the checkout's HEAD as the
-# GitHub App whose token is PR_TOKEN, with a sign-off, force-pushes the commit
-# to BRANCH and opens a pull request to main with that token. A pull request
+# When the file needs the run's times, and no pull request from this
+# repository's BRANCH is open (a fork's branch of that name does not count),
+# it commits the refreshed file on top of the checkout's HEAD as the GitHub
+# App whose token is PR_TOKEN, with a sign-off, force-pushes the commit to
+# BRANCH and opens a pull request to main with that token. A pull request
 # from BRANCH that is still open is left alone, so the next run after its
 # merge (or its closing) decides again.
 #
@@ -77,7 +78,7 @@ artifacts="$("$GH" api "repos/${REPO}/actions/runs/${run_id}/artifacts" --pagina
 grep -qx "$(printf 'e2e-durations\tfalse')" <<<"$artifacts" \
   || die "${run_url} has no e2e-durations artifact to download (ci-sharded keeps it 30 days)"
 "$GH" run download "$run_id" --repo "$REPO" --name e2e-durations --dir "${work}/fresh"
-shards="$(tr -d '[:space:]' < "${work}/fresh/shards.txt" 2>/dev/null || true)"
+shards="$({ tr -d '[:space:]' < "${work}/fresh/shards.txt"; } 2>/dev/null || true)"
 [[ "$shards" =~ ^[1-9][0-9]*$ ]] \
   || die "the e2e-durations artifact of ${run_url} records no shard count (shards.txt), so the plan cannot match the run's"
 
@@ -107,7 +108,10 @@ if [ "$(jq -r '.refresh' "${work}/verdict.json")" != true ]; then
   exit 0
 fi
 
-open_pr="$("$GH" pr list --repo "$REPO" --head "$BRANCH" --state open --json url --jq '.[0].url // ""')"
+# --head matches a branch name in any repository, so a fork's pull request
+# from a branch of the same name is left out.
+open_prs="$("$GH" pr list --repo "$REPO" --head "$BRANCH" --state open --json url,isCrossRepository)"
+open_pr="$(jq -r '[.[] | select(.isCrossRepository | not)][0].url // ""' <<<"$open_prs")"
 if [ -n "$open_pr" ]; then
   say "the refresh pull request ${open_pr} is still open; it is left as it is"
   exit 0

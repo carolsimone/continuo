@@ -203,7 +203,9 @@ hand, it runs `scripts/refresh-e2e-durations.sh`:
 - The refreshed file holds the run's time for every test the suite lists, the
   committed time of a test the run did not record, and no test the suite no
   longer has.
-- While a pull request from `ci/e2e-durations` is open, it opens no other.
+- While a pull request from this repository's `ci/e2e-durations` is open, it
+  opens no other. A fork's pull request from a branch of that name does not
+  count.
 - The run's step summary shows both plans, shard by shard.
 
 The pull request takes the same checks and merge rules as any other. A
