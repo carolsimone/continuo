@@ -7,6 +7,7 @@ CLUSTER_NAME="continuo"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/versions.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/registry.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/stack-images.sh"
 
 # Ensure 'docker compose' plugin is available (macOS/Colima ships only the
 # standalone docker-compose binary; CI runners ship only the plugin).
@@ -47,8 +48,8 @@ if ! command -v kind &> /dev/null; then
 fi
 
 # ── Parallelise kind creation and Docker image builds ────────────────────────
-# kind cluster creation (~3-4 min) and Docker image builds (~3-5 min) are
-# independent, so run them concurrently to halve total wall-clock time.
+# kind cluster creation (~3-4 min) and the image builds are independent, so
+# they run concurrently.
 
 # Start kind cluster in the background if it doesn't already exist
 KIND_PID=""
@@ -60,87 +61,27 @@ else
     echo "Kind cluster '${CLUSTER_NAME}' already exists."
 fi
 
-# Build Docker images while the kind cluster creates.
-# In CI, continuo-base is pulled or built before this script runs
-# (.github/actions/provide-continuo-base); skip building it again if it's
-# already present.
-if ! docker image inspect continuo-base:latest > /dev/null 2>&1; then
-    echo "Building continuo-base image..."
-    DOCKER_BUILDKIT=1 docker build -t continuo-base:latest -f Dockerfile.base .
-fi
-# dbt-base must exist before docker compose build because dbt-compile-and-load
-# depends on it and is now in the default (non-profiled) service set.
-echo "Building dbt base image..."
-DOCKER_BUILDKIT=1 docker build -t dbt-base:latest dbt/base/
-echo "Building s3-sidecar image..."
-DOCKER_BUILDKIT=1 docker build -t s3-sidecar:latest s3-sidecar/
-# continuo-dbt must exist before docker compose build too: dbt-compile-and-load
-# copies the program from it, and a dbt Job's setup step copies it into the pod.
-echo "Building continuo-dbt image..."
-DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt \
-    --build-arg BASE_IMAGE=continuo-base:latest .
-# Built on continuo-dbt, so it builds after it.
-echo "Building the named-user e2e fixture image..."
-DOCKER_BUILDKIT=1 docker build -t "${NAMED_USER_IMAGE}" tests/e2e/fixtures/named-user/
-# The worker the e2e suite runs in kind: its prod image (a static binary on
-# alpine), as a customer's cluster runs it, so the cluster holds no Go
-# toolchain image for it.
-DOCKER_BUILDKIT=1 docker build -t continuo-worker:latest -f worker/Dockerfile.prod \
-    --build-arg BASE_IMAGE=continuo-base:latest .
-# The python e2e fixture: a domain image built the way a real domain repository
-# builds one — the published runtime base plus that project's contracts and
-# scripts. The Dockerfile has two targets, and a build with no --target builds
-# the last one, so each build names its own.
-echo "Building python e2e fixture images..."
-DOCKER_BUILDKIT=1 docker build --target probe -t "${PY_FIXTURE_IMAGE}" tests/e2e/fixtures/py-probe/
-DOCKER_BUILDKIT=1 docker build --target mismatch -t "${PY_MISMATCH_IMAGE}" tests/e2e/fixtures/py-probe/
-echo "Building service images (batched)..."
-# Build in small batches instead of all ~13 services at once. On a small machine
-# (seen on a 2-CPU, 7.75 GB runner), building everything in parallel thrashes
-# memory and disk I/O so badly that layer export stalls (one image export hung
-# ~27 min). Batches of BUILD_BATCH (default 2) keep memory and disk in budget.
-# The buildable service list is derived from the compose config, so it tracks
-# docker-compose.yml.
-# Portable array build (macOS bash 3.2 has no `mapfile`).
-_buildable=()
-while IFS= read -r _svc; do [ -n "$_svc" ] && _buildable+=("$_svc"); done < <(docker compose config --format json \
-  | python3 -c "import sys,json; print('\n'.join(k for k,v in json.load(sys.stdin)['services'].items() if 'build' in v))")
-_batch=()
-_build_batch() {
-    [ "${#_batch[@]}" -eq 0 ] && return 0
-    echo "  building: ${_batch[*]}"
-    if ! DOCKER_BUILDKIT=1 docker compose build "${_batch[@]}"; then
-        echo "ERROR: 'docker compose build ${_batch[*]}' exited non-zero" >&2
-        return 1
-    fi
-    echo "  built OK: ${_batch[*]}"
-}
-for _svc in "${_buildable[@]}"; do
-    _batch+=("$_svc")
-    if [ "${#_batch[@]}" -ge "${BUILD_BATCH:-2}" ]; then _build_batch; _batch=(); fi
-done
-_build_batch
-echo "===== DIAG: all compose build batches complete ====="
-
-# Build dbt project images, which push_job_images pushes to the local registry
-
-IMAGE_TAG="$(git rev-parse --short HEAD)-$(date +%s)"
-echo "===== DIAG: IMAGE_TAG=${IMAGE_TAG} ====="
-echo "Using IMAGE_TAG=${IMAGE_TAG} for dbt project images"
+# Build the stack's images while the kind cluster creates: every image of
+# docker-bake.hcl's stack group, BUILD_BATCH (default 2) per `docker buildx
+# bake` run (scripts/lib/stack-images.sh). With STACK_PULL_REGISTRY and STACK_PULL_TAG
+# set it pulls them instead, as ci-sharded's e2e shards do; with
+# SKIP_IMAGE_BUILD=1 it uses the images already in the image store. Either way
+# it checks that every image the stack runs is there.
+#
+# The dbt project images are tagged STACK_DBT_TAG, which defaults to the commit
+# and the time, so each setup's tag is new; push_job_images pushes them to the
+# local registry under it.
+export STACK_DBT_TAG="${STACK_DBT_TAG:-$(git rev-parse --short HEAD)-$(date +%s)}"
+echo "Using STACK_DBT_TAG=${STACK_DBT_TAG} for dbt project images"
+stack_build_images "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+echo "===== DIAG: the stack's images are in the image store ====="
 
 DBT_PROJECTS=(service-1 service-2 service-3)
-echo "Building dbt project images with content-addressed tag..."
-for project in "${DBT_PROJECTS[@]}"; do
-    DOCKER_BUILDKIT=1 docker build \
-        -f "dbt/projects/${project}/Dockerfile.local" \
-        -t "${project}:${IMAGE_TAG}" \
-        "dbt/projects/${project}/"
-done
 
 PER_PROJECT=""
 for project in "${DBT_PROJECTS[@]}"; do
     [ -n "$PER_PROJECT" ] && PER_PROJECT="${PER_PROJECT},"
-    PER_PROJECT="${PER_PROJECT}${project}=${IMAGE_TAG}"
+    PER_PROJECT="${PER_PROJECT}${project}=${STACK_DBT_TAG}"
 done
 export IMAGE_TAG_PER_PROJECT="$PER_PROJECT"
 echo "Exported IMAGE_TAG_PER_PROJECT=${IMAGE_TAG_PER_PROJECT}"
@@ -151,9 +92,6 @@ echo "Exported IMAGE_TAG_PER_PROJECT=${IMAGE_TAG_PER_PROJECT}"
 # pointer cannot break a later read.
 printf '%s' "$PER_PROJECT" > tests/e2e/.image-tags
 echo "Wrote per-project image tags to tests/e2e/.image-tags"
-
-# continuo-execution-controller is already built by 'docker compose build'
-# above with the correct tag, so no need to rebuild it here.
 
 # Wait for kind cluster to finish (if we started it above)
 if [ -n "$KIND_PID" ]; then
@@ -187,7 +125,7 @@ registry_start fresh
 registry_attach_cluster "${CLUSTER_NAME}"
 JOB_IMAGES=()
 for project in "${DBT_PROJECTS[@]}"; do
-    JOB_IMAGES+=("${project}:${IMAGE_TAG}")
+    JOB_IMAGES+=("${project}:${STACK_DBT_TAG}")
 done
 push_job_images tests/e2e/.image-digests "${JOB_IMAGES[@]}"
 registry_pull_on_cluster "${CLUSTER_NAME}" tests/e2e/.image-digests

@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Runs scripts/check-stack-images.sh against this repository, which passes, and
+# against fixture repositories, each with one fault the guard names: a build
+# service of docker-compose.yml that the e2e group leaves out, a local tag that
+# differs from the image compose gives the service (one behind a profile too), two targets with one local
+# tag, a target with no local tag, a target whose registry tag or cache does
+# not follow the target's name, and a target the registry would not label with
+# its run, and an image scripts/lib/registry.sh pushes to the local registry
+# that the e2e or the provision group does not build.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/check-stack-images.sh"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
+assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
+
+# run <dir>: runs the guard on <dir>; exit code in $rc, output in $tmp/out.
+run(){ bash "$S" "$1" >"$tmp/out" 2>&1; rc=$?; }
+
+run "${HERE}/.."
+assert "this repository passes" "[ $rc -eq 0 ]"
+
+# fixture <name>: a repository with two build services, api (compose names
+# its image) and job (image: fixture-job:latest), and a service with no build.
+fixture(){
+  local d="$tmp/$1"; mkdir -p "$d/api" "$d/job"
+  printf 'FROM alpine:3.21\n' > "$d/api/Dockerfile"; cp "$d/api/Dockerfile" "$d/job/Dockerfile"
+  cat > "$d/docker-compose.yml" <<'YAML'
+name: fixture
+services:
+  api:
+    build: { context: api }
+  job:
+    build: { context: job }
+    image: fixture-job:latest
+  redis:
+    image: redis:7
+  dev:
+    profiles: ["dev"]
+    build: { context: api }
+    image: fixture-dev:latest
+YAML
+  mkdir -p "$d/scripts/lib"
+  cat > "$d/scripts/lib/registry.sh" <<'SH'
+CONTINUO_JOB_IMAGES="fixture-job:latest"
+PY_FIXTURE_IMAGE="fixture-job:latest"
+PY_MISMATCH_IMAGE="fixture-job:latest"
+NAMED_USER_IMAGE="fixture-job:latest"
+SH
+  echo "$d"
+}
+
+# bake <dir> <e2e targets> <target blocks>: writes <dir>/docker-bake.hcl with
+# the variables and functions of the real file.
+bake(){
+  local PROVISION="${PROVISION:-\"job\"}"
+  cat > "$1/docker-bake.hcl" <<HCL
+variable "STACK_PROJECT" { default = "continuo" }
+variable "STACK_REGISTRY" { default = "" }
+variable "STACK_TAG" { default = "" }
+variable "STACK_CACHE" { default = "" }
+function "tags" {
+  params = [name, local]
+  result = STACK_REGISTRY == "" ? [local] : ["\${STACK_REGISTRY}:\${name}-\${STACK_TAG}"]
+}
+function "cache_from" {
+  params = [name]
+  result = STACK_CACHE == "" ? [] : ["type=registry,ref=\${STACK_CACHE}:\${name}"]
+}
+function "cache_to" {
+  params = [name]
+  result = STACK_CACHE == "" ? [] : ["type=registry,ref=\${STACK_CACHE}:\${name},mode=max"]
+}
+target "_run-label" {
+  labels = STACK_REGISTRY == "" ? {} : { "org.continuo.ci-run" = STACK_TAG }
+}
+group "stack" { targets = ["e2e"] }
+group "provision" { targets = [$PROVISION] }
+group "e2e" { targets = [$2] }
+$3
+HCL
+}
+api='target "api" {
+  inherits = ["_run-label"]
+  tags = tags("api", "${STACK_PROJECT}-api")
+  cache-from = cache_from("api")
+  cache-to = cache_to("api")
+}'
+job='target "job" {
+  inherits = ["_run-label"]
+  tags = tags("job", "fixture-job:latest")
+  cache-from = cache_from("job")
+  cache-to = cache_to("job")
+}'
+
+d="$(fixture good)"; bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "a bake file that builds every compose image passes" "[ $rc -eq 0 ]"
+
+d="$(fixture missing)"; bake "$d" '"api"' "$api"
+run "$d"
+assert "a compose build service left out of e2e fails" "[ $rc -ne 0 ] && grep -q 'job' '$tmp/out' && grep -q 'e2e' '$tmp/out'"
+
+d="$(fixture wronglocal)"; bake "$d" '"api", "job"' "$api
+${job/fixture-job:latest/job:latest}"
+run "$d"
+assert "a local tag that is not compose's image fails" "[ $rc -ne 0 ] && grep -q 'fixture-job:latest' '$tmp/out'"
+
+d="$(fixture dup)"; bake "$d" '"api", "job", "other"' "$api
+$job
+target \"other\" {
+  context = \"api\"
+  tags = tags(\"other\", \"fixture-job:latest\")
+  cache-from = cache_from(\"other\")
+  cache-to = cache_to(\"other\")
+}"
+run "$d"
+assert "two targets with one local tag fail" "[ $rc -ne 0 ] && grep -q 'other' '$tmp/out'"
+
+d="$(fixture notag)"; bake "$d" '"api", "job", "other"' "$api
+$job
+target \"other\" {
+  context = \"api\"
+  cache-from = cache_from(\"other\")
+  cache-to = cache_to(\"other\")
+}"
+run "$d"
+assert "a target with no local tag fails" "[ $rc -ne 0 ] && grep -q 'other' '$tmp/out'"
+
+d="$(fixture remotename)"; bake "$d" '"api", "job"' "$api
+${job/tags(\"job\"/tags(\"jobs\"}"
+run "$d"
+assert "a registry tag that does not name its target fails" "[ $rc -ne 0 ] && grep -q 'job' '$tmp/out'"
+
+d="$(fixture nocache)"; bake "$d" '"api", "job"' "$api
+target \"job\" {
+  tags = tags(\"job\", \"fixture-job:latest\")
+}"
+run "$d"
+assert "a target with no registry cache fails" "[ $rc -ne 0 ] && grep -q 'cache' '$tmp/out'"
+
+d="$(fixture profiled)"; bake "$d" '"api", "job", "dev"' "$api
+$job
+target \"dev\" {
+  inherits = [\"_run-label\"]
+  context = \"job\"
+  tags = tags(\"dev\", \"fixture-other:latest\")
+  cache-from = cache_from(\"dev\")
+  cache-to = cache_to(\"dev\")
+}"
+run "$d"
+assert "a target named after a compose service of a profile that builds another image fails" "[ $rc -ne 0 ] && grep -q 'fixture-dev:latest' '$tmp/out'"
+
+d="$(fixture registryname)"; bake "$d" '"api", "job"' "$api
+$job"
+sed -i.bak 's/^NAMED_USER_IMAGE=.*/NAMED_USER_IMAGE="fixture-named:latest"/' "$d/scripts/lib/registry.sh"
+run "$d"
+assert "an image scripts/lib/registry.sh pushes that no e2e target builds fails" "[ $rc -ne 0 ] && grep -q 'fixture-named:latest' '$tmp/out'"
+
+d="$(fixture noprovision)"; PROVISION='"api"' bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "an image scripts/lib/registry.sh pushes that the provision group does not build fails" "[ $rc -ne 0 ] && grep -q 'provision' '$tmp/out' && grep -q 'fixture-job:latest' '$tmp/out'"
+
+d="$(fixture nolabel)"; bake "$d" '"api", "job"' "$api
+target \"job\" {
+  tags = tags(\"job\", \"fixture-job:latest\")
+  cache-from = cache_from(\"job\")
+  cache-to = cache_to(\"job\")
+}"
+run "$d"
+assert "a target not labelled with its run in the registry fails" "[ $rc -ne 0 ] && grep -q 'org.continuo.ci-run' '$tmp/out'"
+
+if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi
