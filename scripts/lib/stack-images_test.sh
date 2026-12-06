@@ -50,7 +50,8 @@ chmod +x "$tmp/bin/docker"
 # given environment; exit code in $rc, docker calls in $tmp/log.
 run(){
   : > "$tmp/log"
-  env "$@" PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STACK_DBT_TAG=dbt-7 \
+  env COMPOSE_PROFILES= SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG= BUILD_BATCH= \
+    "$@" PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STACK_DBT_TAG=dbt-7 \
     bash -c "source '${HERE}/stack-images.sh' && stack_build_images '$REPO'" >"$tmp/out" 2>&1
   rc=$?
 }
@@ -78,12 +79,13 @@ assert "a BUILD_BATCH that is not a positive number fails before it builds" "[ $
 
 run COMPOSE_PROFILES=e2e
 assert "with a compose profile on, it builds the profile's services with compose too" "[ $rc -eq 0 ] && grep -q '^compose build e2e$' '$tmp/log'"
+assert "the compose build runs after every bake run" "[ \"\$(tail -1 '$tmp/log')\" = 'compose build e2e' ]"
 
 run COMPOSE_PROFILES=e2e SKIP_IMAGE_BUILD=1
 assert "in skip mode a profile service the bake file does not build fails" "[ $rc -ne 0 ] && grep -q 'e2e' '$tmp/out' && grep -q 'COMPOSE_PROFILES' '$tmp/out'"
 
 run COMPOSE_PROFILES=e2e STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
-assert "in pull mode a profile service the bake file does not build fails before it pulls" "[ $rc -ne 0 ] && ! grep -q '^pull' '$tmp/log'"
+assert "in pull mode a profile service the bake file does not build fails before it pulls" "[ $rc -ne 0 ] && ! grep -q '^pull' '$tmp/log' && grep -q 'COMPOSE_PROFILES.*: e2e\\.' '$tmp/out'"
 
 run SKIP_IMAGE_BUILD=1
 assert "with SKIP_IMAGE_BUILD=1 and every image there it passes" "[ $rc -eq 0 ]"

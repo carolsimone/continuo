@@ -390,7 +390,8 @@ jobs:
     # shard needs it, so a failed expiry stops no test; the final ci-sharded
     # job still fails on it. A job re-run after its images expired finds none.
     # Its steps run only when the images job pushed: on a fork's or
-    # Dependabot's pull request the job passes doing nothing, since the final job fails a skipped job.
+    # Dependabot's pull request the job passes doing nothing, since the final
+    # job fails a skipped job.
     needs: images
     runs-on: ubuntu-latest
     timeout-minutes: 10

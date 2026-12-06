@@ -68,7 +68,7 @@ stack_build_images() {
   extra="$(stack_compose_only_services "$dir")" || return 1
   if [ -n "${STACK_PULL_REGISTRY:-}" ] || [ "${SKIP_IMAGE_BUILD:-}" = 1 ]; then
     if [ -n "$extra" ]; then
-      echo "stack_build_images: COMPOSE_PROFILES adds services docker-bake.hcl does not build, which compose would build without the base images: $(echo $extra). Unset COMPOSE_PROFILES, or run without STACK_PULL_REGISTRY and SKIP_IMAGE_BUILD." >&2
+      echo "stack_build_images: COMPOSE_PROFILES adds services docker-bake.hcl does not build, which compose would build without the base images: $(paste -sd ' ' - <<<"$extra"). Unset COMPOSE_PROFILES, or run without STACK_PULL_REGISTRY and SKIP_IMAGE_BUILD." >&2
       return 1
     fi
   fi
@@ -80,7 +80,7 @@ stack_build_images() {
   else
     stack_build_batches "$dir" "${BUILD_BATCH:-2}" || return 1
     if [ -n "$extra" ]; then
-      echo "Building the services COMPOSE_PROFILES adds: $(echo $extra)"
+      echo "Building the services COMPOSE_PROFILES adds: $(paste -sd ' ' - <<<"$extra")"
       # shellcheck disable=SC2086 # extra is a list of service names.
       (cd "$dir" && docker compose build $extra) || return 1
     fi
@@ -109,6 +109,7 @@ stack_build_batches() {
   while IFS= read -r t; do targets+=("$t"); done < <(jq -r '
     def members($g): [.group[$g].targets[] as $m | if .group[$m] then members($m)[] else $m end];
     members("stack")[]' <<<"$def")
+  [ "${#targets[@]}" -gt 0 ] || { echo "stack_build_images: docker-bake.hcl's stack group names no target" >&2; return 1; }
   echo "Building the stack's ${#targets[@]} images (docker-bake.hcl, group stack), ${size} at a time..."
   for t in "${targets[@]}"; do
     batch+=("$t")

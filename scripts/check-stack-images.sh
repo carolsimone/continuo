@@ -68,7 +68,7 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
         | $reg[] | select(. != "") | . as $img | select(any($built[]; . == $img) | not)
         | "scripts/lib/registry.sh pushes \($img), but no target of the e2e group builds it"),
       # ... and one tests/e2e/provision-k8s-test-env.sh builds.
-      ([$p.group.provision.targets[] | ($p.target[.].tags // [])[0]] as $built
+      ([members($p; "provision")[] | ($p.target[.].tags // [])[0]] as $built
         | $reg[] | select(. != "") | . as $img | select(any($built[]; . == $img) | not)
         | "scripts/lib/registry.sh pushes \($img), but no target of the provision group builds it"),
       # No two targets share a local tag.

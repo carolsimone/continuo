@@ -29,8 +29,8 @@ export DOCKER_BRIDGE_IP
 cd "${REPO_ROOT}"
 
 # The images this script loads into kind and pushes to the local registry:
-# the provision group of docker-bake.hcl, built in one `docker buildx bake`
-# run (scripts/lib/stack-images.sh), as scripts/setup.sh builds them. The dbt
+# the provision group of docker-bake.hcl, the same definitions scripts/setup.sh
+# builds, in one `docker buildx bake` run (scripts/lib/stack-images.sh). The dbt
 # project images are built under a temporary tag and tagged by their content
 # below.
 log_info "Building the controller, worker, Job and fixture images..."

@@ -354,9 +354,13 @@ test-topology:
 #   tag per target, and in the registry under <target>-<tag> with a registry
 #   cache and the run's label, and every image scripts/lib/registry.sh pushes
 #   by name must be one it builds. Its _test.sh runs it against fixture
-#   repositories; stack-images_test.sh runs the three modes of
-#   scripts/lib/stack-images.sh (build, pull from the images job's registry,
-#   SKIP_IMAGE_BUILD=1) against a stub docker. Both need docker with buildx and
+#   repositories; it also holds the provision group, which
+#   provision-k8s-test-env.sh builds, to those images. stack-images_test.sh
+#   runs the three modes of scripts/lib/stack-images.sh against a stub docker:
+#   build (BUILD_BATCH targets per bake run, base images first, then compose
+#   builds what a compose profile adds), pull from the images job's registry,
+#   and SKIP_IMAGE_BUILD=1 (both refuse a profile service the bake file does
+#   not build). Both need docker with buildx and
 #   compose, and jq.
 # - check-docker-state-isolation: a workflow job that can run on a self-hosted
 #   runner and uses Docker must keep its ~/.docker (builder pointer, registry

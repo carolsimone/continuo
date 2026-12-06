@@ -62,8 +62,8 @@ else
 fi
 
 # Build the stack's images while the kind cluster creates: every image of
-# docker-bake.hcl's stack group, BUILD_BATCH (default 2) per
-# `docker buildx bake` run (scripts/lib/stack-images.sh). With STACK_PULL_REGISTRY and STACK_PULL_TAG
+# docker-bake.hcl's stack group, BUILD_BATCH (default 2) per `docker buildx
+# bake` run (scripts/lib/stack-images.sh). With STACK_PULL_REGISTRY and STACK_PULL_TAG
 # set it pulls them instead, as ci-sharded's e2e shards do; with
 # SKIP_IMAGE_BUILD=1 it uses the images already in the image store. Either way
 # it checks that every image the stack runs is there.
