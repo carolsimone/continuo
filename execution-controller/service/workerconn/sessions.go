@@ -30,7 +30,7 @@ type Sessions struct {
 	removals ports.RemovalSignal
 	// sender numbers and lists a held worker's intents; intents wakes every
 	// held connection when a worker has a new intent.
-	sender  repository.WorkerIntentSender
+	sender  ports.WorkerIntentSender
 	intents ports.IntentSignal
 	// again asks Run for one more renewal at once: a connection took its
 	// lease while a renewal ran, so that renewal could not see it.
@@ -92,7 +92,7 @@ func WithRemovalSignal(signal ports.RemovalSignal) Option {
 // WithIntents numbers and lists the held workers' intents with sender, and
 // wakes every held connection whenever signal wakes: a worker has a new
 // intent.
-func WithIntents(sender repository.WorkerIntentSender, signal ports.IntentSignal) Option {
+func WithIntents(sender ports.WorkerIntentSender, signal ports.IntentSignal) Option {
 	return func(s *Sessions) { s.sender, s.intents = sender, signal }
 }
 
@@ -260,7 +260,7 @@ func (s *Sessions) WakeAll() {
 
 // Intents numbers the unsent intents of conn's worker and returns, in number
 // order, every intent above `above` whose attempt still awaits its answer
-// (repository.WorkerIntentSender), for conn to send. It returns none without
+// (ports.WorkerIntentSender), for conn to send. It returns none without
 // an intent sender, and domain.ErrLeaseLost, wrapped, when conn no longer
 // holds the worker's lease.
 func (s *Sessions) Intents(ctx context.Context, conn *Connection, above uint64) ([]domain.RunIntent, error) {

@@ -13,10 +13,10 @@ import (
 )
 
 // The golden files execution-controller's tests write: the recipe of a dbt
-// run, and today's Job of the same run.
+// run, and execution-controller's Job of the same run.
 const (
 	goldenRecipe   = "../../../pkg/recipe/testdata/dbt-run.recipe.json"
-	goldenTodayJob = "../../../pkg/recipe/testdata/dbt-run.today-job.json"
+	goldenExecutionControllerJob = "../../../pkg/recipe/testdata/dbt-run.execution-controller-job.json"
 )
 
 func goldenSettings() k8sjobs.Settings {
@@ -32,7 +32,7 @@ func readGoldenRecipe(t *testing.T) recipe.Recipe {
 	return r
 }
 
-// plannedChanges applies to today's Job of a dbt run the changes the worker's
+// plannedChanges applies to execution-controller's Job of a dbt run the changes the worker's
 // Job makes on purpose:
 //   - no hydrate-parse-cache init container, nor its /tmp: the parse cache is
 //     not staged, so the pod holds no storage keys and dbt parses in full;
@@ -65,18 +65,18 @@ func plannedChanges(job *batchv1.Job) {
 	job.Spec.TTLSecondsAfterFinished = &week
 }
 
-// The Job the worker builds from the golden recipe equals today's Job of the
+// The Job the worker builds from the golden recipe equals execution-controller's Job of the
 // same dbt run, apart from the planned changes.
 func TestTheJobOfTheGoldenRecipeIsTodaysJob(t *testing.T) {
-	raw, err := os.ReadFile(goldenTodayJob)
+	raw, err := os.ReadFile(goldenExecutionControllerJob)
 	require.NoError(t, err)
-	var today batchv1.Job
-	require.NoError(t, json.Unmarshal(raw, &today))
-	plannedChanges(&today)
+	var ecJob batchv1.Job
+	require.NoError(t, json.Unmarshal(raw, &ecJob))
+	plannedChanges(&ecJob)
 
 	got := k8sjobs.JobOf(goldenSettings(), readGoldenRecipe(t), "3f9c2a7e-attempt", 1041)
 
-	want, err := json.MarshalIndent(today, "", "  ")
+	want, err := json.MarshalIndent(ecJob, "", "  ")
 	require.NoError(t, err)
 	gotJSON, err := json.MarshalIndent(got, "", "  ")
 	require.NoError(t, err)

@@ -20,6 +20,9 @@ type RunIntent struct {
 	Recipe  recipe.Recipe
 }
 
+// IntentKindRun is the kind of a Run intent, as worker_intents.kind holds it.
+const IntentKindRun = "run"
+
 // WithdrawnRunCancelled is why a Run intent is withdrawn before it was sent:
 // its run was cancelled first.
 const WithdrawnRunCancelled = "run_cancelled"

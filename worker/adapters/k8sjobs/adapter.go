@@ -104,26 +104,35 @@ func (j *Jobs) Changes() <-chan string { return j.changes }
 
 // Create creates the Job r describes, or adopts the Job of its name when that
 // Job carries the worker's label and every label of the recipe; one that
-// does not is ports.ErrNameTaken.
-func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe) (bool, error) {
+// does not is ports.ErrNameTaken. It returns the Job's creation time, the
+// local time when the API answers none.
+func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe) (time.Time, bool, error) {
 	job := JobOf(j.settings, r, att, intent)
-	_, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Create(ctx, job, metav1.CreateOptions{})
+	created, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Create(ctx, job, metav1.CreateOptions{})
 	if err == nil {
-		return false, nil
+		return creationOf(created), false, nil
 	}
 	if !k8serrors.IsAlreadyExists(err) {
-		return false, fmt.Errorf("create Job %s: %w", job.Name, err)
+		return time.Time{}, false, fmt.Errorf("create Job %s: %w", job.Name, err)
 	}
 	existing, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Get(ctx, job.Name, metav1.GetOptions{})
 	if err != nil {
-		return false, fmt.Errorf("read Job %s, which exists: %w", job.Name, err)
+		return time.Time{}, false, fmt.Errorf("read Job %s, which exists: %w", job.Name, err)
 	}
 	for k, v := range job.Labels {
 		if existing.Labels[k] != v {
-			return false, fmt.Errorf("%w: Job %s carries %s=%q, not %q", ports.ErrNameTaken, job.Name, k, existing.Labels[k], v)
+			return time.Time{}, false, fmt.Errorf("%w: Job %s carries %s=%q, not %q", ports.ErrNameTaken, job.Name, k, existing.Labels[k], v)
 		}
 	}
-	return true, nil
+	return creationOf(existing), true, nil
+}
+
+// creationOf is when job was created, or now when it carries no time.
+func creationOf(job *batchv1.Job) time.Time {
+	if job.CreationTimestamp.IsZero() {
+		return time.Now()
+	}
+	return job.CreationTimestamp.Time
 }
 
 // Observe reads the Job of the name and its pods.

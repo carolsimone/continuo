@@ -25,7 +25,7 @@ import (
 const WorkerIntentsChannel = "worker_intents"
 
 // runIntentKind is worker_intents.kind of a Run intent.
-const runIntentKind = "run"
+const runIntentKind = workerconn.IntentKindRun
 
 // workerIntentRepository writes a worker's intents within the transaction of
 // its executor.
@@ -102,10 +102,10 @@ type workerIntentSender struct {
 	db *sqlx.DB
 }
 
-var _ repository.WorkerIntentSender = (*workerIntentSender)(nil)
+var _ ports.WorkerIntentSender = (*workerIntentSender)(nil)
 
 // NewWorkerIntentSender returns the sender that numbers intents on db.
-func NewWorkerIntentSender(db *sqlx.DB) repository.WorkerIntentSender {
+func NewWorkerIntentSender(db *sqlx.DB) ports.WorkerIntentSender {
 	return &workerIntentSender{db: db}
 }
 

@@ -1446,7 +1446,7 @@ sequenceDiagram
 
 Step by step:
 
-1. The launch, in the transaction that holds the row's lock, finds the tenant's worker, builds the recipe from the same code that builds today's dbt run Job, writes the Run intent with no number and moves the row to `starting`. It commits whether or not the worker is connected, then notifies `worker_intents`.
+1. The launch, in the transaction that holds the row's lock, finds the tenant's worker, builds the recipe from the same code that builds the dbt run Job execution-controller would create, writes the Run intent with no number and moves the row to `starting`. It commits whether or not the worker is connected, then notifies `worker_intents`.
 2. Every instance wakes the connections it holds. The one holding the worker's lease numbers the worker's unsent intents in one transaction under the lease row's lock, at its epoch, and sends each with the epoch.
 3. The worker acts on intents in number order. It creates the attempt's Job, or adopts one of the same name and labels, and reports the Run accepted with its "done up to", which execution-controller saves.
 4. The worker follows the Job with live reads. It reports the main container's start, which execution-controller reports as `running`. A start error, the start timeout or the deadline make the worker delete the Job and keep the word it judged.

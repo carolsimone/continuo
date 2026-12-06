@@ -18,7 +18,7 @@ var _ ports.RecipeBuilder = (*Deployer)(nil)
 // RunRecipe returns the recipe of the Job of one dbt run, which the worker
 // follows. It is built from the same code as the Job Deploy creates, so the
 // labels, the containers and their names, commands, environment, folders and
-// security profiles are today's, with one change: no hydrate-parse-cache init
+// security profiles are the ones Deploy gives the Job, with one change: no hydrate-parse-cache init
 // container, so the pod holds no storage keys and dbt parses the project in
 // full. The recipe's deadline is the Job's activeDeadlineSeconds and its
 // start timeout the observer's. A dispatch Deploy refuses is refused the same

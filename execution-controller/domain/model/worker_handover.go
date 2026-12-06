@@ -98,6 +98,12 @@ func (d *Deployment) HydrateWorker(workerID string, startBy *time.Time, exitEndi
 	d.worker = workerHandover{workerID: workerID, startBy: startBy, exitEnding: exitEnding, exitDigest: exitDigest}
 }
 
+// AwaitsWorkerAcceptance reports whether the attempt was handed to the
+// worker and the worker has not created or adopted its Job yet.
+func (d *Deployment) AwaitsWorkerAcceptance() bool {
+	return d.RunsOnWorker() && d.status == StatusStarting && d.deployedAt == nil
+}
+
 // RunsOnWorker reports whether the worker runs the attempt.
 func (d *Deployment) RunsOnWorker() bool { return d.worker.workerID != "" }
 

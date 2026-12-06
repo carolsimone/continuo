@@ -47,7 +47,7 @@ type ContainerEnd struct {
 }
 
 // decidedEndings are the worker's endings that stand for a failure reason
-// execution-controller decides outright, as today's watch decides it when it
+// execution-controller decides outright, as its own Job watch decides it when it
 // ends an attempt itself or finds its Job missing: a stop asked for later
 // does not change it.
 var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
@@ -64,7 +64,7 @@ var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 }
 
 // classifiedEndings are the worker's endings that stand for a failure reason
-// today's watch reads off Kubernetes' words, so Classify judges them against
+// its own Job watch reads off Kubernetes' words, so Classify judges them against
 // a stop as it judges those words (AttemptFacts.EndingReason). none and
 // killed_by_signal leave the reason to the exit code.
 var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
@@ -93,8 +93,8 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding, stopRequested bool) (pkgmodel.Failu
 	return reason, ok
 }
 
-// Facts returns what the record shows of the attempt, as today's Job watch
-// records it: the main container's start, and the end of the container that
+// Facts returns what the record shows of the attempt, as
+// execution-controller's own Job watch records it: the main container's start, and the end of the container that
 // decides the attempt (the main container once it terminated, else the first
 // init container that failed), the first container that exited non-zero,
 // the failure reason the ending stands for (decided outright, or read by

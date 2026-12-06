@@ -45,24 +45,24 @@ func newFakeJobs() *fakeJobs {
 	return &fakeJobs{jobs: map[string]*fakeJob{}, taken: map[string]bool{}, changes: make(chan string, 64)}
 }
 
-func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe) (bool, error) {
+func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe) (time.Time, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.creates++
 	name := r.Job.Name
 	if f.taken[name] {
-		return false, fmt.Errorf("%w: %s", ports.ErrNameTaken, name)
+		return time.Time{}, false, fmt.Errorf("%w: %s", ports.ErrNameTaken, name)
 	}
 	if f.createErr != nil {
-		return false, f.createErr
+		return time.Time{}, false, f.createErr
 	}
-	if _, ok := f.jobs[name]; ok {
-		return true, nil
+	if j, ok := f.jobs[name]; ok {
+		return j.held.CreatedAt, true, nil
 	}
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Intent: intent, CreatedAt: time.Now(),
 		StartTimeout: time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
 		StopOnStartError: r.Job.StopOnStartError}, obs: attempt.Observation{JobPresent: true}}
-	return false, nil
+	return f.jobs[name].held.CreatedAt, false, nil
 }
 
 func (f *fakeJobs) Observe(_ context.Context, name string) (attempt.Observation, error) {
@@ -336,4 +336,43 @@ func TestARestartedWorkerFindsItsJobs(t *testing.T) {
 	rec := r.nextExit(t)
 	assert.Equal(t, "a-2", rec.Attempt)
 	assert.True(t, rec.JobSucceeded)
+}
+
+// An adopted Job's start timeout counts from when the Job was created, not
+// from when the worker adopted it: a Run sent again gives the pod no more
+// time.
+func TestAnAdoptedJobsStartTimeoutCountsFromItsCreation(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1,
+		CreatedAt: time.Now().Add(-20 * time.Minute)}, obs: attempt.Observation{JobPresent: true}, deleted: true}
+	r := start(t, jobs)
+	jobs.mu.Lock()
+	jobs.jobs["job-1"].deleted = false
+	jobs.mu.Unlock()
+
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, rec.Ending, "15 minutes passed since the Job was created")
+}
+
+// A Run the worker refused, whose record execution-controller never stored,
+// is sent again after a restart of the worker, which has forgotten it, and
+// is refused again with the same answer.
+func TestARefusalNeverStoredIsRefusedAgain(t *testing.T) {
+	bad := run(4, "a-1", "job-1")
+	bad.Run.Recipe.Version = 9
+	first := start(t, newFakeJobs())
+	require.NoError(t, first.owner.Take(context.Background(), bad))
+	refused := first.nextExit(t)
+	assert.Equal(t, uint64(3), first.owner.DoneUpTo(), "the unstored refusal holds done up to below it")
+
+	restarted := start(t, newFakeJobs())
+	restarted.owner.Welcomed(3)
+	require.NoError(t, restarted.owner.Take(context.Background(), bad))
+	again := restarted.nextExit(t)
+	assert.Equal(t, refused.Ending, again.Ending)
+	assert.Equal(t, refused.Refusal, again.Refusal)
+	assert.Equal(t, refused.PlatformText, again.PlatformText)
+	assert.Equal(t, uint64(4), again.DoneUpTo)
 }

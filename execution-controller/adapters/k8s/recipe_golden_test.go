@@ -59,7 +59,7 @@ func TestTheRecipeOfADbtRunIsTheGoldenRecipe(t *testing.T) {
 // Today's Job of a dbt run is kept as a golden file, which the worker's test
 // compares, apart from the planned changes, with the Job it builds from the
 // golden recipe.
-func TestTodaysJobOfADbtRunIsTheGoldenJob(t *testing.T) {
+func TestExecutionControllersJobOfADbtRunIsTheGoldenJob(t *testing.T) {
 	spec := goldenDbtRun(t)
 	d := goldenDeployer()
 	require.NoError(t, d.Deploy(context.Background(), spec))
@@ -67,7 +67,7 @@ func TestTodaysJobOfADbtRunIsTheGoldenJob(t *testing.T) {
 	require.NoError(t, err)
 	raw, err := json.MarshalIndent(job, "", "  ")
 	require.NoError(t, err)
-	compareGolden(t, "dbt-run.today-job.json", raw)
+	compareGolden(t, "dbt-run.execution-controller-job.json", raw)
 }
 
 // The recipe carries what the Job needs and nothing that holds a key: no

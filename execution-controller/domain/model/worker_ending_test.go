@@ -13,7 +13,7 @@ import (
 )
 
 // endingsTable is pkg/workerprotocol/testdata/endings.json: every Kubernetes
-// ending today's Job watch handles, with the worker's word for it.
+// ending execution-controller's own Job watch handles, with the worker's word for it.
 type endingsTable struct {
 	StartTimeoutSeconds int           `json:"start_timeout_seconds"`
 	Cases               []endingsCase `json:"cases"`
@@ -63,7 +63,7 @@ func readEndingsTable(t *testing.T) endingsTable {
 	return table
 }
 
-// observation is what today's Job watch would have seen of c.
+// observation is what execution-controller's own Job watch would have seen of c.
 func (c endingsCase) observation() model.JobObservation {
 	obs := model.JobObservation{JobPresent: c.Job.Present, JobSucceeded: c.Job.Succeeded,
 		JobFailed: c.Job.FailedReason != "", JobFailureReason: c.Job.FailedReason}
@@ -101,10 +101,10 @@ func (b endingsCaseBox) end(init bool) model.ContainerEnd {
 		Reason: b.Reason, Message: b.Message, StartedAt: b.StartedAt, FinishedAt: b.FinishedAt}
 }
 
-// todaysVerdict is how today's Job watch decides c: a start error or the
+// watchVerdict is how execution-controller's own Job watch decides c: a start error or the
 // start timeout ends the attempt while it waits, any other ending is
 // classified from what was seen.
-func todaysVerdict(c endingsCase, timeout time.Duration) (model.Verdict, string) {
+func watchVerdict(c endingsCase, timeout time.Duration) (model.Verdict, string) {
 	obs := c.observation()
 	if reason, msg, ok := obs.StartError(); ok {
 		return model.Verdict{Reason: reason}, msg
@@ -116,29 +116,29 @@ func todaysVerdict(c endingsCase, timeout time.Duration) (model.Verdict, string)
 	return model.Classify(f), f.Message
 }
 
-// For every Kubernetes ending today's code handles, the worker's word, read
-// by execution-controller, gives today's failure reason and message.
-func TestTheWorkersWordGivesTodaysFailureReason(t *testing.T) {
+// For every Kubernetes ending execution-controller's own Job watch handles, the worker's word, read
+// by execution-controller, gives that watch's failure reason and message.
+func TestTheWorkersWordGivesTheWatchsFailureReason(t *testing.T) {
 	table := readEndingsTable(t)
 	timeout := time.Duration(table.StartTimeoutSeconds) * time.Second
 	for _, c := range table.Cases {
 		t.Run(c.Name, func(t *testing.T) {
-			today, todayMessage := todaysVerdict(c, timeout)
-			require.Equal(t, c.Succeeded, today.Succeeded, "the table matches today's watch")
-			require.Equal(t, pkgmodel.FailureReason(c.FailureReason), today.Reason, "the table matches today's watch")
+			watched, watchedMessage := watchVerdict(c, timeout)
+			require.Equal(t, c.Succeeded, watched.Succeeded, "the table matches the watch")
+			require.Equal(t, pkgmodel.FailureReason(c.FailureReason), watched.Reason, "the table matches the watch")
 
 			facts := c.record().Facts(false)
 			got := model.Classify(facts)
-			assert.Equal(t, today, got)
+			assert.Equal(t, watched, got)
 			assert.Equal(t, c.FailedContainer, facts.FailedContainer)
 			if c.PlatformText != "" {
-				assert.Equal(t, todayMessage, facts.Message, "the attempt reports today's message")
+				assert.Equal(t, watchedMessage, facts.Message, "the attempt reports the watch's message")
 			}
 		})
 	}
 }
 
-// The endings no Kubernetes object shows give today's reasons too: a Job the
+// The endings no Kubernetes object shows give the watch's reasons too: a Job the
 // worker could not create, a name another attempt's Job holds, a recipe the
 // worker refused, and a Job deleted under the worker's watch, which is the
 // stop's doing once a stop was asked for.

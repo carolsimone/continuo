@@ -18,10 +18,11 @@ var ErrNameTaken = errors.New("a Job of the name exists for another task or atte
 // in its own cluster, with live reads.
 type Jobs interface {
 	// Create creates the Job r describes for attempt, noting the Run intent
-	// it acted on. A Job of the name that carries the recipe's labels was
-	// created by an earlier Run of the attempt and is adopted (adopted is
-	// true); one that carries others is ErrNameTaken.
-	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe) (adopted bool, err error)
+	// it acted on, and returns when the Job was created. A Job of the name
+	// that carries the recipe's labels was created by an earlier Run of the
+	// attempt and is adopted (adopted is true, createdAt its own creation);
+	// one that carries others is ErrNameTaken.
+	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe) (createdAt time.Time, adopted bool, err error)
 	// Observe reads the Job of the name and every pod it created.
 	Observe(ctx context.Context, name string) (attempt.Observation, error)
 	// Delete deletes the Job and, before it goes, every pod of it.

@@ -75,7 +75,7 @@ func (o *outbox) flush(ctx context.Context, out chan *workerv1.ToWorker) bool {
 		out <- intentToProto(in, o.conn.Lease.Epoch)
 		o.backlog = o.backlog[1:]
 		o.sentUpTo = in.Number
-		o.log.Info("Intent sent", "number", in.Number, "kind", "run", "attempt", in.Attempt, "job_name", in.Recipe.Job.Name)
+		o.log.Info("Intent sent", "number", in.Number, "kind", domain.IntentKindRun, "attempt", in.Attempt, "job_name", in.Recipe.Job.Name)
 	}
 	return len(o.backlog) > 0
 }
@@ -119,9 +119,9 @@ func (s *Server) exit(ctx context.Context, log *slog.Logger, id domain.Identity,
 	return stored
 }
 
-// Deliver stores a file a worker hands over for one of its attempts: today
-// only the attempt's log (workerprotocol.FileKindLog). A file larger than
-// workerprotocol.MaxFileBytes, of another kind, or of an attempt that is not
+// Deliver stores a file a worker hands over for one of its attempts: the
+// attempt's log (workerprotocol.FileKindLog), the one kind it takes. A file
+// larger than workerprotocol.MaxFileBytes, of another kind, or of an attempt that is not
 // the worker's is refused with a message; a store that fails is UNAVAILABLE,
 // and the worker tries again.
 func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {

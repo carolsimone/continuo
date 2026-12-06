@@ -100,7 +100,7 @@ func TestExecutionSchemaMatchesContract(t *testing.T) {
 	// of intent and the one reason an intent is withdrawn.
 	var kindCheck, withdrawnCheck string
 	require.NoError(t, db.QueryRow(`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='worker_intents_kind_check'`).Scan(&kindCheck))
-	require.Equal(t, []string{"run"}, regexp.MustCompile(`'([a-z_]+)'`).FindStringSubmatch(kindCheck)[1:])
+	require.Equal(t, []string{workerconn.IntentKindRun}, regexp.MustCompile(`'([a-z_]+)'`).FindStringSubmatch(kindCheck)[1:])
 	require.NoError(t, db.QueryRow(`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='worker_intents_withdrawn_because_check'`).Scan(&withdrawnCheck))
 	require.Equal(t, []string{workerconn.WithdrawnRunCancelled}, regexp.MustCompile(`'([a-z_]+)'`).FindStringSubmatch(withdrawnCheck)[1:])
 

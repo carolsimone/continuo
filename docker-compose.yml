@@ -592,7 +592,10 @@ services:
   # which scripts/setup.sh creates with scripts/worker-pki.sh. Behind the
   # worker-dev profile, so a plain `docker compose build` or `up` (CI's
   # included) neither builds nor starts it:
-  # `docker compose --profile worker-dev up -d worker`.
+  # `docker compose --profile worker-dev up -d worker`. execution-controller
+  # hands every dbt run to the worker, so without it a dbt run started here
+  # waits for its worker and fails create_failed once its launch tries are
+  # spent.
   worker:
     profiles: ["worker-dev"]
     build:

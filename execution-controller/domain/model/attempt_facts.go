@@ -57,10 +57,10 @@ type AttemptFacts struct {
 	// run was cancelled.
 	StopRequestedAt *time.Time
 	// EndingReason is the failure reason the worker's ending word stands for
-	// when today's watch would read it off Kubernetes' words (a memory kill,
-	// an eviction, the deadline, a lost node): Classify reads it as it reads
-	// those words, so a stop asked for before the ending still makes the
-	// attempt stopped.
+	// when execution-controller's own Job watch reads the same ending off
+	// Kubernetes' words (a memory kill, an eviction, the deadline, a lost
+	// node): Classify reads it as it reads those words, so a stop asked for
+	// before the ending still makes the attempt stopped.
 	EndingReason pkgmodel.FailureReason
 	// Reason is why the attempt failed; empty until decided.
 	Reason pkgmodel.FailureReason

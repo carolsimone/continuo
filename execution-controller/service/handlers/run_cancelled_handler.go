@@ -176,7 +176,7 @@ func (h *RunCancelledHandler) stopRow(ctx context.Context, u uow.UnitOfWork, sna
 			return "", lookErr
 		}
 		effect, err = d.StopBeforeLaunch(now, model.DecideFenced(job, obs.HasUnfinishedPod()))
-	case d.RunsOnWorker() && d.Status() == model.StatusStarting && d.DeployedAt() == nil:
+	case d.AwaitsWorkerAcceptance():
 		effect, err = h.stopHanded(ctx, u, d, now)
 	default:
 		effect, err = d.Stop(now)

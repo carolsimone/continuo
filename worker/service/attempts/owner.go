@@ -294,7 +294,7 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 		o.resend()
 		return
 	}
-	adopted, err := o.create(ctx, run, in.Number)
+	createdAt, adopted, err := o.create(ctx, run, in.Number)
 	switch {
 	case errors.Is(err, ports.ErrNameTaken):
 		log.Warn("A Job of the name exists for another attempt; no Job is created", "error", err)
@@ -309,7 +309,7 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 	o.mu.Lock()
 	o.ledger.Acted(in.Number)
 	if _, ok := o.held[j.Name]; !ok {
-		o.held[j.Name] = &held{name: j.Name, attempt: run.Attempt, intent: in.Number, createdAt: o.now(),
+		o.held[j.Name] = &held{name: j.Name, attempt: run.Attempt, intent: in.Number, createdAt: createdAt,
 			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
 			stopOnStartError: j.StopOnStartError}
 	}
@@ -320,27 +320,28 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 }
 
 // create creates the Run's Job, trying again with a growing wait while
-// Kubernetes refuses it, CreateTries times in all.
-func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (bool, error) {
+// Kubernetes refuses it, CreateTries times in all, and returns when the Job
+// was created: an adopted Job's start timeout counts from its own creation.
+func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (time.Time, bool, error) {
 	wait := o.cfg.CreateBackoff
 	var err error
 	for try := 1; try <= o.cfg.CreateTries; try++ {
-		var adopted bool
-		adopted, err = o.jobs.Create(ctx, run.Attempt, number, run.Recipe)
+		createdAt, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe)
+		err = createErr
 		if err == nil || errors.Is(err, ports.ErrNameTaken) {
-			return adopted, err
+			return createdAt, adopted, err
 		}
 		if try < o.cfg.CreateTries {
 			o.logger.Warn("Creating the Job failed; trying again", "job_name", run.Recipe.Job.Name, "try", try, "error", err)
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():
-				return false, ctx.Err()
+				return time.Time{}, false, ctx.Err()
 			}
 			wait *= 2
 		}
 	}
-	return false, err
+	return time.Time{}, false, err
 }
 
 // noJob answers a Run the worker acted on without creating a Job: its

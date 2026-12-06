@@ -42,20 +42,20 @@ func TestCreateCreatesAdoptsOrFindsTheNameTaken(t *testing.T) {
 	r := readGoldenRecipe(t)
 	ctx := context.Background()
 
-	adopted, err := jobs.Create(ctx, "a-1", 1041, r)
+	_, adopted, err := jobs.Create(ctx, "a-1", 1041, r)
 	require.NoError(t, err)
 	assert.False(t, adopted)
 	job, err := cs.BatchV1().Jobs("continuo-jobs").Get(ctx, r.Job.Name, metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, "worker", job.Labels[recipe.WorkerLabel])
 
-	adopted, err = jobs.Create(ctx, "a-1", 1042, r)
+	_, adopted, err = jobs.Create(ctx, "a-1", 1042, r)
 	require.NoError(t, err)
 	assert.True(t, adopted)
 
 	other := r
 	other.Job.Labels = map[string]string{"app": "dbt-job", "task-id": "someone-else", "attempt": "1"}
-	_, err = jobs.Create(ctx, "a-2", 1043, other)
+	_, _, err = jobs.Create(ctx, "a-2", 1043, other)
 	assert.True(t, errors.Is(err, ports.ErrNameTaken), "%v", err)
 }
 
@@ -101,7 +101,7 @@ func TestTheNotesOnAJobAreReadBack(t *testing.T) {
 	jobs, _ := newJobs(t)
 	ctx := context.Background()
 	r := readGoldenRecipe(t)
-	_, err := jobs.Create(ctx, "a-1", 1041, r)
+	_, _, err := jobs.Create(ctx, "a-1", 1041, r)
 	require.NoError(t, err)
 	at := time.Date(2026, 12, 6, 10, 4, 51, 0, time.UTC)
 	rec := attempt.Record{Attempt: "a-1", Intent: 1041, Ending: pkgmodel.WorkerEndingNone, LastLines: "done",
