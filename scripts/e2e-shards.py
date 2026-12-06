@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Splits the e2e suite into shards of about equal running time.
 
-Three subcommands:
+Four subcommands:
 
   durations  Reads `go test -v` or `go test -json` output (a GitHub Actions log
              is fine: its step and time prefix is ignored) on stdin and prints
@@ -29,13 +29,35 @@ Three subcommands:
              starts with --reserve-first seconds of other work, or with the
              seconds the durations file records under --reserve-first-from.
 
-durations and plan print only their JSON result on stdout, and time only the
-command's own output; diagnostics go to stderr.
+  refresh    Reads the suite's test names, the committed durations file
+             (--durations) and the durations a later run recorded (--fresh),
+             and decides whether the committed file needs those times. It
+             writes to --out the file a refresh would commit: the fresh time
+             of every listed test, the committed time of a listed test the
+             run did not record, and the first shard's other work
+             (--reserve-first-from) from the run, else from the committed
+             file; a test no longer listed is left out. It plans the shards
+             with the committed file and measures them with the refreshed
+             times, the way the run will take them. It prints a JSON verdict:
+             {"refresh": bool, "margin": M, "shards": N, "current": {...},
+             "refreshed": {...}}, where current is the committed plan and
+             refreshed the plan of the refreshed file, each with every
+             shard's "seconds" and "tests", its "slowest" and "fastest" shard
+             and their "spread" (slowest over fastest, minus one). refresh is
+             true when the committed plan's spread is above --margin and the
+             refreshed plan's slowest shard is at least 5% (MIN_GAIN) shorter
+             than the committed plan's. A spread is null when the fastest
+             shard takes no time and the slowest some. --body writes a
+             Markdown summary of the two plans.
+
+durations, plan and refresh print only their JSON result on stdout, and time
+only the command's own output; diagnostics go to stderr.
 """
 
 import argparse
 import json
 import logging
+import math
 import re
 import statistics
 import subprocess
@@ -50,6 +72,10 @@ RESULT_LINE = re.compile(r"--- (?:PASS|FAIL|SKIP): (Test\w+) \(([0-9.]+)s\)")
 TEST_NAME = re.compile(r"^Test\w*$")
 # The weight of a test when the durations file knows no test at all.
 DEFAULT_SECONDS = 60.0
+# The share of the slowest shard a refresh must save to be proposed. Shards
+# that cannot be balanced (five equal tests in two shards) stay apart whatever
+# the times, and a smaller gain is run-to-run noise.
+MIN_GAIN = 0.05
 
 
 def parse_durations(lines):
@@ -203,6 +229,161 @@ def check_cover(tests, shards):
             raise AssertionError(f"{test} matches {hits} shard patterns, not 1")
 
 
+def read_test_list(path):
+    """Returns the test names in the file at path, or raises ValueError."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return parse_test_list(f)
+    except OSError as err:
+        raise ValueError(f"cannot read {path}: {err.strerror}") from None
+
+
+def read_durations(path):
+    """Returns the {test: seconds} object of the JSON file at path, or raises ValueError."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except OSError as err:
+        raise ValueError(f"cannot read {path}: {err.strerror}") from None
+    except json.JSONDecodeError as err:
+        raise ValueError(f"{path} is not JSON: {err}") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} holds no JSON object of test times")
+    try:
+        return {k: float(v) for k, v in data.items()}
+    except (TypeError, ValueError):
+        raise ValueError(f"{path} holds a time that is not a number") from None
+
+
+def refreshed_durations(tests, committed, fresh, reserve_name=None):
+    """Returns the durations file a refresh commits: a fresh time where the run
+    recorded one, else the committed time, for every listed test and the
+    reserve; a test no longer listed is left out."""
+    keep = list(tests) + ([reserve_name] if reserve_name else [])
+    merged = {}
+    for name in keep:
+        if name in fresh:
+            merged[name] = fresh[name]
+        elif name in committed:
+            merged[name] = committed[name]
+    return dict(sorted(merged.items()))
+
+
+def split_reserve(durations, reserve_name):
+    """Returns (the durations without the reserve, the reserve's seconds or 0)."""
+    rest = dict(durations)
+    reserve = rest.pop(reserve_name, 0.0) if reserve_name else 0.0
+    return rest, reserve
+
+
+def measure(shards, tests, durations, reserve):
+    """Returns how long each shard runs when its tests take the times in
+    durations (a test with none weighs their median) and the first shard
+    also runs reserve seconds."""
+    known = [durations[t] for t in tests if t in durations]
+    fallback = statistics.median(known) if known else DEFAULT_SECONDS
+    seconds = [sum(durations.get(t, fallback) for t in s["tests"]) for s in shards]
+    seconds[0] += reserve
+    return [round(x, 1) for x in seconds]
+
+
+def spread_of(seconds):
+    """Returns how much longer the slowest shard runs than the fastest, as a fraction."""
+    slowest, fastest = max(seconds), min(seconds)
+    if fastest <= 0:
+        return math.inf if slowest > 0 else 0.0
+    return slowest / fastest - 1
+
+
+def summary(shards, seconds):
+    """Returns the verdict's description of one plan."""
+    return {
+        "seconds": seconds,
+        "tests": [len(s["tests"]) for s in shards],
+        "slowest": max(seconds),
+        "fastest": min(seconds),
+        "spread": spread_of(seconds),
+    }
+
+
+def jsonable(verdict):
+    """Returns the verdict with an infinite spread written as null, since
+    standard JSON has no infinity."""
+    out = dict(verdict)
+    for key in ("current", "refreshed"):
+        plan_summary = dict(out[key])
+        if math.isinf(plan_summary["spread"]):
+            plan_summary["spread"] = None
+        out[key] = plan_summary
+    return out
+
+
+def refresh(tests, committed, fresh, shards, margin, reserve_name=None):
+    """Returns (the verdict, the refreshed durations file)."""
+    if margin < 0:
+        raise ValueError("the margin must not be negative")
+    if not tests:
+        raise ValueError("the test list is empty")
+    if not any(t in fresh for t in tests):
+        raise ValueError("the run recorded no time for any listed test")
+    merged = refreshed_durations(tests, committed, fresh, reserve_name)
+    new_times, new_reserve = split_reserve(merged, reserve_name)
+    committed_times, committed_reserve = split_reserve(committed, reserve_name)
+
+    # Both plans are measured with the new times: that is how long their
+    # shards run now.
+    current_plan = plan(tests, committed_times, shards, committed_reserve)
+    refreshed_plan = plan(tests, new_times, shards, new_reserve)
+    current = summary(current_plan, measure(current_plan, tests, new_times, new_reserve))
+    refreshed = summary(refreshed_plan, measure(refreshed_plan, tests, new_times, new_reserve))
+    verdict = {
+        "refresh": current["spread"] > margin
+        and refreshed["slowest"] <= current["slowest"] * (1 - MIN_GAIN),
+        "margin": margin,
+        "shards": len(current_plan),
+        "current": current,
+        "refreshed": refreshed,
+    }
+    return verdict, merged
+
+
+def percent(fraction):
+    """Returns a fraction as a whole percentage, such as 131%."""
+    return "infinitely" if math.isinf(fraction) else f"{fraction * 100:.0f}%"
+
+
+def shard_cell(tests, seconds):
+    """Returns a table cell such as "3 tests, 10.0 min"."""
+    return f"{tests} test{'' if tests == 1 else 's'}, {seconds / 60:.1f} min"
+
+
+def body(verdict):
+    """Returns the Markdown summary of a verdict's two plans."""
+    current, refreshed = verdict["current"], verdict["refreshed"]
+    if verdict["refresh"]:
+        lead = (
+            f"With the times of the latest run, the shards `tests/e2e/durations.json` plans run "
+            f"{percent(current['spread'])} apart, slowest against fastest: more than the "
+            f"{percent(verdict['margin'])} margin. The refreshed times plan a slowest shard of "
+            f"{refreshed['slowest'] / 60:.1f} min instead of {current['slowest'] / 60:.1f} min."
+        )
+    else:
+        lead = (
+            f"With the times of the latest run, the shards `tests/e2e/durations.json` plans run "
+            f"{percent(current['spread'])} apart, slowest against fastest (margin "
+            f"{percent(verdict['margin'])}), and refreshed times would plan a slowest shard of "
+            f"{refreshed['slowest'] / 60:.1f} min against {current['slowest'] / 60:.1f} min: "
+            f"no refresh is needed."
+        )
+    rows = ["| Shard | Now | After the refresh |", "|---|---|---|"]
+    for i in range(verdict["shards"]):
+        rows.append(
+            f"| {i + 1} | {shard_cell(current['tests'][i], current['seconds'][i])} "
+            f"| {shard_cell(refreshed['tests'][i], refreshed['seconds'][i])} |"
+        )
+    return lead + "\n\n" + "\n".join(rows) + "\n"
+
+
 def main(argv):
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(name)s: %(levelname)s: %(message)s")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -218,10 +399,12 @@ def main(argv):
     t.add_argument("--name", required=True, help="the name to record the seconds under")
     t.add_argument("--out", required=True, help="the JSON file to write")
     t.add_argument("cmd", nargs=argparse.REMAINDER, help="-- then the command and its arguments")
-    p = sub.add_parser("plan", help="print a GitHub Actions matrix of shards")
-    p.add_argument("--tests", required=True, help="file with the output of go test -list '.*'")
-    p.add_argument("--durations", required=True, help="JSON file of {test: seconds}")
-    p.add_argument("--shards", required=True, type=int, help="how many shards to make")
+    # The inputs plan and refresh share.
+    planning = argparse.ArgumentParser(add_help=False)
+    planning.add_argument("--tests", required=True, help="file with the output of go test -list '.*'")
+    planning.add_argument("--durations", required=True, help="the committed JSON file of {test: seconds}")
+    planning.add_argument("--shards", required=True, type=int, help="how many shards to make")
+    p = sub.add_parser("plan", parents=[planning], help="print a GitHub Actions matrix of shards")
     reserve = p.add_mutually_exclusive_group()
     reserve.add_argument(
         "--reserve-first",
@@ -234,7 +417,37 @@ def main(argv):
         metavar="NAME",
         help="the name the durations file records the first shard's other work under",
     )
+    r = sub.add_parser("refresh", parents=[planning], help="decide whether a run's times should replace the committed ones")
+    r.add_argument("--fresh", required=True, help="the JSON file of {test: seconds} a later run recorded")
+    r.add_argument("--reserve-first-from", metavar="NAME", help="the name the first shard's other work is recorded under")
+    r.add_argument("--margin", type=float, required=True, help="the spread above which the times are refreshed, such as 0.2")
+    r.add_argument("--out", required=True, help="the refreshed JSON file to write")
+    r.add_argument("--body", help="a Markdown file to write the summary to")
     args = parser.parse_args(argv)
+
+    if args.subcommand == "refresh":
+        try:
+            tests = read_test_list(args.tests)
+            committed = read_durations(args.durations)
+            fresh = read_durations(args.fresh)
+            verdict, merged = refresh(tests, committed, fresh, args.shards, args.margin, args.reserve_first_from)
+        except ValueError as err:
+            log.error("%s", err)
+            return 2
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump(merged, f, indent=2)
+            f.write("\n")
+        if args.body:
+            with open(args.body, "w", encoding="utf-8") as f:
+                f.write(body(verdict))
+        log.info(
+            "the committed plan's shards run %s apart, the refreshed plan's %s; refresh: %s",
+            percent(verdict["current"]["spread"]),
+            percent(verdict["refreshed"]["spread"]),
+            verdict["refresh"],
+        )
+        print(json.dumps(jsonable(verdict), allow_nan=False))
+        return 0
 
     if args.subcommand == "durations":
         durations = merge_durations(parse_durations(sys.stdin), args.add)
@@ -251,14 +464,16 @@ def main(argv):
             return 2
         return time_command(args.name, args.out, cmd)
 
-    with open(args.tests, encoding="utf-8") as f:
-        tests = parse_test_list(f)
-    with open(args.durations, encoding="utf-8") as f:
-        durations = {k: float(v) for k, v in json.load(f).items()}
+    try:
+        tests = read_test_list(args.tests)
+        durations = read_durations(args.durations)
+    except ValueError as err:
+        log.error("%s", err)
+        return 2
     reserve_first = args.reserve_first
     if args.reserve_first_from:
         if args.reserve_first_from in durations:
-            reserve_first = durations.pop(args.reserve_first_from)
+            durations, reserve_first = split_reserve(durations, args.reserve_first_from)
         else:
             log.warning("the durations file records no %s; the first shard reserves no time", args.reserve_first_from)
     try:
