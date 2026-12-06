@@ -7,8 +7,8 @@
 # continuo's self-hosted runners.
 #
 # Usage:
-#   scripts/check-workflows.sh            # every workflow under .github/workflows
-#   scripts/check-workflows.sh FILE...    # the named workflow files
+#   bash scripts/check-workflows.sh            # every workflow under .github/workflows
+#   bash scripts/check-workflows.sh FILE...    # the named workflow files
 #
 # Exits non-zero when actionlint reports anything; each finding names the
 # file, the line and the column.
