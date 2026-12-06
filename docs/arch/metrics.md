@@ -27,6 +27,8 @@ Every series a process exposes carries `component=<name>`, set once on the regis
 
 ## Series
 
+Where a label's values are a closed list, this table and the one in `deploy/OBSERVABILITY.md` write it as `` `label` (`a`, `b`) ``. `pkg/deploycheck` (`TestMetricLabelValues_*`, run by `make guards`) fails when the two tables list different values for one label, and when a label whose values the code declares as a type of string constants (`declaredLabelSets`) lists other values than the code, here (in this table or in the label's meaning below) or in the guide.
+
 | Series | Type | Labels | Emitted by |
 |---|---|---|---|
 | `continuo_consumer_handler_duration_seconds` | histogram | `stream`, `group`, `result` | components with stream consumers |
