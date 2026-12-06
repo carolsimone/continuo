@@ -27,6 +27,8 @@ Every series a process exposes carries `component=<name>`, set once on the regis
 
 ## Series
 
+Where a label's values are a closed list, this table and the one in `deploy/OBSERVABILITY.md` write it as `` `label` (`a`, `b`) ``. `pkg/deploycheck` (`TestMetricLabelValues_*`, run by `make guards`) fails when only one of the two tables lists a label's values, when they list different values, and when a label whose values the code declares as a type of string constants (`declaredLabelSets`) lists other values than the code in either table.
+
 | Series | Type | Labels | Emitted by |
 |---|---|---|---|
 | `continuo_consumer_handler_duration_seconds` | histogram | `stream`, `group`, `result` | components with stream consumers |
@@ -57,7 +59,7 @@ Every series a process exposes carries `component=<name>`, set once on the regis
 | `continuo_attempts_stopped_total` | counter | none beyond `component` | `execution-controller` |
 | `continuo_fenced_jobs_deleted_total` | counter | `reason` (`fenced_run`, `ended_undeployed`) | `execution-controller` |
 | `continuo_worker_connected` | gauge | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
-| `continuo_worker_disconnects_total` | counter | `tenant`, `worker`, `reason` | `execution-controller`, read from the database at each scrape |
+| `continuo_worker_disconnects_total` | counter | `tenant`, `worker`, `reason` (`missed_heartbeats`, `worker_closed`, `shutdown`, `connection_max_age`, `worker_removed`, `stopped_reading`, `replaced`, `error`) | `execution-controller`, read from the database at each scrape |
 | `continuo_worker_offline_seconds` | histogram | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
 | `continuo_worker_lease_age_seconds` | gauge | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
 | `continuo_worker_takeovers_total` | counter | `tenant`, `worker` | `execution-controller`, read from the database at each scrape |
