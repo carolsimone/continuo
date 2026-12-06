@@ -12,7 +12,12 @@ assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; se
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/go" <<'STUB'
 #!/usr/bin/env bash
-[ "$*" = "env GOPATH" ] && { echo "$STUB_GOPATH"; exit 0; }
+if [ "$*" = "env GOPATH" ]; then
+  # STUB_GO_FAILS stands for a Go version that cannot be started, such as
+  # one GOPROXY=off keeps from downloading.
+  [ -n "${STUB_GO_FAILS:-}" ] && { echo "go: download $GOTOOLCHAIN: toolchain not available" >&2; exit 1; }
+  echo "$STUB_GOPATH"; exit 0
+fi
 echo "unexpected go call: $*" >&2; exit 2
 STUB
 cat > "$tmp/bin/golangci-lint" <<'STUB'
@@ -53,6 +58,18 @@ assert "a toolchain line wins over the go line" "[ $rc -eq 0 ] && [ \"\$(cat '$t
 repo $'go 1.26.11\n\nuse ./mod'
 GOTOOLCHAIN=local lint
 assert "the caller's GOTOOLCHAIN gives way to go.work's" "[ $rc -eq 0 ] && [ \"\$(cat '$tmp/log')\" = 'go1.26.11 mod' ]"
+
+# Go accepts spaces before a directive.
+repo $'  go 1.26.0\n\n  toolchain go1.26.11\n\nuse ./mod'
+lint
+assert "indented go and toolchain lines are read" "[ $rc -eq 0 ] && [ \"\$(cat '$tmp/log')\" = 'go1.26.11 mod' ]"
+
+# A Go version that cannot start stops the script before it installs or runs
+# anything, naming the version.
+repo $'go 1.26.11\n\nuse ./mod'
+STUB_GO_FAILS=1 lint
+assert "a Go version that cannot start fails before linting" \
+  "[ $rc -ne 0 ] && [ ! -s '$tmp/log' ] && grep -q 'cannot start go1.26.11' '$tmp/err'"
 
 # Go names the first release of 1.26 go1.26.0; go1.26 is no toolchain.
 repo $'go 1.26\n\nuse ./mod'

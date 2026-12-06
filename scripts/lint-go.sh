@@ -28,8 +28,8 @@ cd "$repo_root"
 # every go command below use go.work's toolchain line, else its go line,
 # whatever Go is installed; Go downloads that version once into its module
 # cache. CI installs the same version, so there the go command changes nothing.
-go_version="$(sed -nE 's/^toolchain[[:space:]]+go([0-9][^[:space:]]*).*/\1/p' go.work | head -1)"
-[ -n "${go_version}" ] || go_version="$(sed -nE 's/^go[[:space:]]+([0-9][^[:space:]]*).*/\1/p' go.work | head -1)"
+go_version="$(sed -nE 's/^[[:space:]]*toolchain[[:space:]]+go([0-9][^[:space:]]*).*/\1/p' go.work | head -1)"
+[ -n "${go_version}" ] || go_version="$(sed -nE 's/^[[:space:]]*go[[:space:]]+([0-9][^[:space:]]*).*/\1/p' go.work | head -1)"
 if [ -z "${go_version}" ]; then
   echo "error: go.work names no Go version (no go or toolchain line)" >&2
   exit 1
@@ -39,7 +39,14 @@ fi
 [[ "${go_version}" =~ ^[0-9]+\.[0-9]+$ ]] && go_version="${go_version}.0"
 export GOTOOLCHAIN="go${go_version}"
 
-gopath_bin="$(go env GOPATH)/bin"
+# The first go command starts go.work's Go version, downloading it when the
+# machine lacks it; a version that cannot start (GOPROXY=off with no cached
+# copy, no network) stops the script here, before anything is installed.
+if ! gopath="$(go env GOPATH)" || [ -z "${gopath}" ]; then
+  echo "error: cannot start ${GOTOOLCHAIN}, the Go version go.work names; see the go error above" >&2
+  exit 1
+fi
+gopath_bin="${gopath}/bin"
 
 install_golangci() {
   if command -v golangci-lint >/dev/null 2>&1 && \
