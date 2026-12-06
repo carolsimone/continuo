@@ -27,7 +27,7 @@ func (f *fenceFlow) handed(sent bool) *model.Deployment {
 	require.NoError(f.t, err)
 	require.True(f.t, added)
 	require.NoError(f.t, d.Reserve())
-	require.NoError(f.t, d.HandToWorker("worker", f.now.Add(15*time.Minute)))
+	require.NoError(f.t, d.AssignToWorker("worker", f.now.Add(15*time.Minute)))
 	require.NoError(f.t, f.repo.Save(ctx, d))
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
 	require.NoError(f.t, postgres.NewWorkerIntentRepository(f.db).AddRun(ctx, workerconn.RunIntent{Identity: id,
@@ -44,7 +44,8 @@ func (f *fenceFlow) handed(sent bool) *model.Deployment {
 // A cancel withdraws the Run of an attempt handed to the worker that was
 // never sent: no Job of it can exist, so the attempt ends stopped at once,
 // and its Run is never sent. A Run already sent stays: the attempt moves to
-// terminating and its Job is returned for deletion, as today.
+// terminating and its Job is returned for deletion, as for an attempt
+// execution-controller started itself.
 func TestRunCancelled_WithdrawsAnUnsentRunAndStopsItsAttempt(t *testing.T) {
 	f := newFenceFlow(t)
 	sent := f.handed(true)

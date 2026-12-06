@@ -46,7 +46,7 @@ func handedOver(t *testing.T) *model.Deployment {
 	t.Helper()
 	d := model.NewDeployment(deployableCmd(), nil, time.Now())
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.HandToWorker("worker", time.Now().Add(15*time.Minute)))
+	require.NoError(t, d.AssignToWorker("worker", time.Now().Add(15*time.Minute)))
 	return d
 }
 
@@ -66,10 +66,10 @@ func TestAnAttemptHandedToTheWorkerHoldsCapacityUntilItEnds(t *testing.T) {
 
 func TestOnlyAReservedAttemptIsHandedToTheWorker(t *testing.T) {
 	d := model.NewDeployment(deployableCmd(), nil, time.Now())
-	assert.Error(t, d.HandToWorker("worker", time.Now()))
+	assert.Error(t, d.AssignToWorker("worker", time.Now()))
 	v := model.NewValidationDeployment(command.ValidationDeployTask{}, nil, time.Now(), false)
 	require.NoError(t, v.Reserve())
-	assert.Error(t, v.HandToWorker("worker", time.Now()), "only a task's attempt")
+	assert.Error(t, v.AssignToWorker("worker", time.Now()), "only a task's attempt")
 }
 
 // The exit record is recorded once: its facts, its ending and its digest.
@@ -116,10 +116,11 @@ func TestAWithdrawnRunEndsTheAttemptStopped(t *testing.T) {
 	assert.Error(t, other.StopWithdrawn(time.Now()), "an attempt execution-controller started itself has no Run to withdraw")
 }
 
-// An ending that today's watch classifies from Kubernetes' words (a memory
+// An ending that execution-controller's own Job watch classifies from
+// Kubernetes' words (a memory
 // kill, an eviction, the deadline, a lost node) is the stop's doing when it
 // came after a stop was asked for, and the attempt's own failure when it came
-// before, as today.
+// before, as that watch judges it.
 func TestAClassifiedEndingAfterAStopIsStopped(t *testing.T) {
 	for _, ending := range []pkgmodel.WorkerEnding{pkgmodel.WorkerEndingOutOfMemory, pkgmodel.WorkerEndingEvicted,
 		pkgmodel.WorkerEndingDeadlineExceeded, pkgmodel.WorkerEndingNodeLost} {

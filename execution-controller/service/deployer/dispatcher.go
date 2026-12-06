@@ -281,7 +281,7 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 	case fenced:
 		effect, err = d.stopFenced(ctx, repo, outboxRepo, dep)
 	case d.goesToWorker(dep):
-		handed, err = d.handToWorker(ctx, repo, outboxRepo, d.worker.NewIntents(tx), dep)
+		handed, err = d.assignToWorker(ctx, repo, outboxRepo, d.worker.NewIntents(tx), dep)
 	default:
 		err = d.dispatchOne(ctx, repo, outboxRepo, d.newAggRepo(tx), dep)
 	}
@@ -302,7 +302,7 @@ func (d *Dispatcher) goesToWorker(dep *model.Deployment) bool {
 	return d.worker != nil && dep.Mode() == model.ModeProduction && model.GoesToWorker(dep.Command())
 }
 
-// handToWorker hands a reserved dbt run to the tenant's worker, in the
+// assignToWorker hands a reserved dbt run to the tenant's worker, in the
 // launch's transaction and with no call to the worker or to Kubernetes: it
 // writes the attempt's recipe into a Run intent, with no number and a
 // start-by time StartTimeout from now, and moves the row to starting. It
@@ -311,7 +311,7 @@ func (d *Dispatcher) goesToWorker(dep *model.Deployment) bool {
 // creation failure tried again with a growing wait (failing create_failed
 // once its tries are spent), and a dispatch the recipe builder refuses for
 // good fails at once, as a Job Kubernetes would refuse.
-func (d *Dispatcher) handToWorker(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
+func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
 	intents repository.WorkerIntentRepository, dep *model.Deployment) (*workerconn.Identity, error) {
 	if !dep.IsDeployable() {
 		return nil, d.failUndeployable(ctx, repo, outboxRepo, dep)
@@ -330,7 +330,7 @@ func (d *Dispatcher) handToWorker(ctx context.Context, repo repository.Deploymen
 		return nil, d.failCreation(ctx, repo, outboxRepo, dep, err)
 	}
 	startBy := d.now().Add(d.worker.StartTimeout)
-	if err := dep.HandToWorker(worker, startBy); err != nil {
+	if err := dep.AssignToWorker(worker, startBy); err != nil {
 		return nil, err
 	}
 	id := workerconn.Identity{TenantID: tenant, WorkerID: worker}

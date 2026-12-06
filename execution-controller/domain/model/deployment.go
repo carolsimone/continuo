@@ -75,7 +75,7 @@ type Deployment struct {
 
 	// worker is what execution-controller knows of an attempt it handed to
 	// the worker; its zero value for one it runs itself.
-	worker workerHandover
+	worker workerAssignment
 }
 
 // NewDeployment starts a fresh pending Deployment due immediately.

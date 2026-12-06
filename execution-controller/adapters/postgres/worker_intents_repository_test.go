@@ -39,7 +39,7 @@ func handedAttempt(t *testing.T, db *sqlx.DB) *model.Deployment {
 	d := model.NewDeployment(cmd, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, d))
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.HandToWorker(acmeWorker.WorkerID, time.Now().Add(15*time.Minute)))
+	require.NoError(t, d.AssignToWorker(acmeWorker.WorkerID, time.Now().Add(15*time.Minute)))
 	require.NoError(t, repo.Save(ctx, d))
 	return d
 }

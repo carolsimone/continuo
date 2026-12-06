@@ -11,6 +11,16 @@ import (
 	"github.com/carolsimone/continuo/pkg/outbox"
 )
 
+// FailureMessage is the message a failed attempt reports: the one its log
+// carried (its result block's message, else its last lines), else what
+// Kubernetes or the worker said, cut to maxLen (0 keeps it whole).
+func FailureMessage(f model.AttemptFacts, maxLen int) string {
+	if f.LogMessage != "" {
+		return f.LogMessage
+	}
+	return TruncateMessage(f.Message, maxLen)
+}
+
 // Finish records how a task's attempt ended, by the verdict v, which
 // releases its Job capacity: it reports the attempt succeeded, stopped (it
 // was asked to stop because its run was cancelled, and did not succeed

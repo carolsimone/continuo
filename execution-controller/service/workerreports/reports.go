@@ -225,11 +225,8 @@ func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deploym
 	if !verdict.Succeeded && !verdict.Stopped {
 		d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
 	}
-	message := d.Facts().LogMessage
-	if message == "" {
-		message = reports.TruncateMessage(d.Facts().Message, s.deps.ErrorMessageMaxLen)
-	}
-	status, err := reports.Finish(ctx, u.DeploymentsRepo(), u.OutboxRepo(), d, verdict, message, s.now())
+	status, err := reports.Finish(ctx, u.DeploymentsRepo(), u.OutboxRepo(), d, verdict,
+		reports.FailureMessage(d.Facts(), s.deps.ErrorMessageMaxLen), s.now())
 	if err != nil {
 		return err
 	}

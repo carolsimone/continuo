@@ -95,7 +95,7 @@ func (f *fixture) handed(t *testing.T) *model.Deployment {
 		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1", Attempt: 2}, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, d))
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.HandToWorker(acme.WorkerID, time.Now().Add(15*time.Minute)))
+	require.NoError(t, d.AssignToWorker(acme.WorkerID, time.Now().Add(15*time.Minute)))
 	require.NoError(t, repo.Save(ctx, d))
 	return d
 }
@@ -271,7 +271,8 @@ func TestExit_AnAttemptOfAnotherWorkerChangesNothing(t *testing.T) {
 	assert.Empty(t, f.reports(t))
 }
 
-// The log the worker delivers is stored as today: its text under the
+// The log the worker delivers is stored as the observer stores a log: its
+// text under the
 // attempt's log key, the result block it printed under its run results key.
 func TestStoreLog_StoresTheLogUnderTodaysKeys(t *testing.T) {
 	f := newFixture(t)

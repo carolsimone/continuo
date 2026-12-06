@@ -281,7 +281,8 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 	log := o.logger.With("number", in.Number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	if err := run.Recipe.Check(); err != nil {
 		log.Warn("Refusing a recipe the worker cannot follow", "error", err)
-		o.noJob(in.Number, run.Attempt, pkgmodel.WorkerEndingRefused, pkgmodel.WorkerRefusalRecipeUnsupported, err.Error())
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: in.Number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: err.Error()})
 		return
 	}
 	o.mu.Lock()
@@ -298,11 +299,11 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 	switch {
 	case errors.Is(err, ports.ErrNameTaken):
 		log.Warn("A Job of the name exists for another attempt; no Job is created", "error", err)
-		o.noJob(in.Number, run.Attempt, pkgmodel.WorkerEndingNameTaken, "", err.Error())
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: in.Number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
 		return
 	case err != nil:
 		log.Error("Kubernetes refused the Job on every try", "tries", o.cfg.CreateTries, "error", err)
-		o.noJob(in.Number, run.Attempt, pkgmodel.WorkerEndingLaunchFailed, "", err.Error())
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: in.Number, Ending: pkgmodel.WorkerEndingLaunchFailed, PlatformText: err.Error()})
 		return
 	}
 	j := run.Recipe.Job
@@ -344,14 +345,15 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (t
 	return time.Time{}, false, err
 }
 
-// noJob answers a Run the worker acted on without creating a Job: its
-// record, carrying "done up to", waits to be stored and is sent until it is.
-func (o *Owner) noJob(number uint64, att string, ending pkgmodel.WorkerEnding, refusal pkgmodel.WorkerRefusal, text string) {
+// noJob answers, with rec, a Run the worker acted on without creating a
+// Job: the record, carrying "done up to", waits to be stored and is sent
+// until it is.
+func (o *Owner) noJob(rec attempt.Record) {
 	o.mu.Lock()
-	o.ledger.Refused(number)
-	rec := attempt.Record{Attempt: att, Intent: number, DoneUpTo: o.ledger.DoneUpToWith(number), Ending: ending,
-		Refusal: refusal, PlatformText: text}.Sealed()
-	o.unstored[att] = &unstored{record: rec}
+	o.ledger.Refused(rec.Intent)
+	rec.DoneUpTo = o.ledger.DoneUpToWith(rec.Intent)
+	rec = rec.Sealed()
+	o.unstored[rec.Attempt] = &unstored{record: rec}
 	o.mu.Unlock()
 	o.emit(protocol.Outgoing{Exit: &rec})
 }

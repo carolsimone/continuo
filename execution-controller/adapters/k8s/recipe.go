@@ -22,7 +22,7 @@ var _ ports.RecipeBuilder = (*Deployer)(nil)
 // container, so the pod holds no storage keys and dbt parses the project in
 // full. The recipe's deadline is the Job's activeDeadlineSeconds and its
 // start timeout the observer's. A dispatch Deploy refuses is refused the same
-// way; a Python node's run has no recipe yet.
+// way; a Python node's run has no recipe.
 func (d *Deployer) RunRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
 	params, err := d.queryParams(spec)
 	if err != nil {

@@ -76,7 +76,7 @@ func handOver(t *testing.T, db *sqlx.DB) *model.Deployment {
 		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1"}, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, d))
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.HandToWorker("worker", time.Now().Add(15*time.Minute)))
+	require.NoError(t, d.AssignToWorker("worker", time.Now().Add(15*time.Minute)))
 	require.NoError(t, repo.Save(ctx, d))
 	require.NoError(t, postgres.NewWorkerIntentRepository(db).AddRun(ctx, domain.RunIntent{
 		Identity: domain.Identity{TenantID: "default", WorkerID: "worker"}, Attempt: d.ID(), StartBy: *d.StartBy(),

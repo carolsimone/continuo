@@ -11,7 +11,7 @@ import (
 type WorkerIntentSender interface {
 	// NumberAndList numbers every unsent intent of the worker of l, oldest
 	// first, from the worker's last number on without gaps, under the lock of
-	// its lease row held by instance at l's epoch (workerconn.ErrLeaseLost
+	// the row of the worker's lease, held by instance at l's epoch (workerconn.ErrLeaseLost
 	// otherwise), and returns, in number order, every numbered intent above
 	// `above` that is not withdrawn and whose attempt still awaits an exit
 	// record.

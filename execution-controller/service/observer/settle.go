@@ -21,7 +21,7 @@ func (o *Observer) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deploy
 	if d.Mode() != model.ModeProduction {
 		return o.settleCandidate(ctx, u, d, v)
 	}
-	status, err := reports.Finish(ctx, u.DeploymentsRepo(), u.OutboxRepo(), d, v, o.errorMessage(d.Facts()), now)
+	status, err := reports.Finish(ctx, u.DeploymentsRepo(), u.OutboxRepo(), d, v, reports.FailureMessage(d.Facts(), o.cfg.ErrorMessageMaxLen), now)
 	if err != nil {
 		return err
 	}
@@ -61,15 +61,6 @@ func (o *Observer) reportRunning(ctx context.Context, u uow.UnitOfWork, d *model
 		return nil
 	}
 	return reports.Write(ctx, u.OutboxRepo(), d, pkgmodel.AttemptStatusRunning, "")
-}
-
-// errorMessage is the message a failed attempt reports: the log's (its result
-// block's message, else its tail), else what Kubernetes said.
-func (o *Observer) errorMessage(f model.AttemptFacts) string {
-	if f.LogMessage != "" {
-		return f.LogMessage
-	}
-	return o.truncate(f.Message)
 }
 
 // truncate cuts msg to ErrorMessageMaxLen.

@@ -8,10 +8,10 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 )
 
-// workerHandover is what execution-controller keeps of an attempt it handed
+// workerAssignment is what execution-controller keeps of an attempt it handed
 // to the worker: which worker runs it, the latest time the worker may create
 // its Job, and the ending and digest of the exit record once one is stored.
-type workerHandover struct {
+type workerAssignment struct {
 	workerID   string
 	startBy    *time.Time
 	exitEnding pkgmodel.WorkerEnding
@@ -29,13 +29,13 @@ func GoesToWorker(cmd command.DeployTask) bool {
 		cmd.DependentsCheck == nil && !cmd.SeedLoadMacro && !cmd.OverridesFullRefreshSetting
 }
 
-// HandToWorker hands a reserved attempt of a task to the worker workerID,
+// AssignToWorker hands a reserved attempt of a task to the worker workerID,
 // which may create its Job until startBy: the deployment moves to starting,
 // keeping its Job capacity, though no Job exists until the worker accepts
 // the Run (MarkAccepted).
-func (d *Deployment) HandToWorker(workerID string, startBy time.Time) error {
+func (d *Deployment) AssignToWorker(workerID string, startBy time.Time) error {
 	if d.mode != ModeProduction {
-		return fmt.Errorf("HandToWorker called on %s deployment %s; only a task's attempt goes to the worker", d.mode, d.id)
+		return fmt.Errorf("AssignToWorker called on %s deployment %s; only a task's attempt goes to the worker", d.mode, d.id)
 	}
 	if d.status != StatusReserved {
 		return fmt.Errorf("deployment %s is %q; only a reserved attempt is handed to the worker", d.id, d.status)
@@ -44,7 +44,7 @@ func (d *Deployment) HandToWorker(workerID string, startBy time.Time) error {
 		return err
 	}
 	at := startBy
-	d.worker = workerHandover{workerID: workerID, startBy: &at}
+	d.worker = workerAssignment{workerID: workerID, startBy: &at}
 	d.errorMessage = nil
 	return nil
 }
@@ -95,7 +95,7 @@ func (d *Deployment) StopWithdrawn(now time.Time) error {
 // HydrateWorker restores what execution-controller kept of an attempt handed
 // to the worker workerID; a repository calls it when it loads a deployment.
 func (d *Deployment) HydrateWorker(workerID string, startBy *time.Time, exitEnding pkgmodel.WorkerEnding, exitDigest string) {
-	d.worker = workerHandover{workerID: workerID, startBy: startBy, exitEnding: exitEnding, exitDigest: exitDigest}
+	d.worker = workerAssignment{workerID: workerID, startBy: startBy, exitEnding: exitEnding, exitDigest: exitDigest}
 }
 
 // AwaitsWorkerAcceptance reports whether the attempt was handed to the

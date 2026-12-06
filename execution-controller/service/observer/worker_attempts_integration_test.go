@@ -25,7 +25,7 @@ func (h *harness) handedToWorker(t *testing.T, deployedAt time.Time) *model.Depl
 	require.NoError(t, err)
 	require.NoError(t, h.repo.Add(context.Background(), d))
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.HandToWorker("worker", deployedAt.Add(15*time.Minute)))
+	require.NoError(t, d.AssignToWorker("worker", deployedAt.Add(15*time.Minute)))
 	d.MarkAccepted(deployedAt)
 	require.NoError(t, h.repo.Save(context.Background(), d))
 	return d
