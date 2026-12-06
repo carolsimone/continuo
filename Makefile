@@ -171,6 +171,14 @@ GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 # at another worktree's database: an applied migration it does not know about
 # fails its next Flyway validation. These are not named REDIS_PORT and the like
 # because those are the components' own configuration, which tests read.
+#
+# test-deps-up remembers the ports it started the dependencies on in
+# TEST_PORTS_FILE (.test-ports in the worktree, not tracked), and every later
+# make in the worktree reads them, so a second run needs no ports named. A port
+# set on the command line or in the environment wins over the remembered one;
+# delete the file to go back to the defaults.
+TEST_PORTS_FILE ?= .test-ports
+-include $(TEST_PORTS_FILE)
 PG_HOST_PORT ?= 5432
 REDIS_HOST_PORT ?= 6379
 NEO4J_HOST_PORT ?= 7687
@@ -196,6 +204,8 @@ test-deps-up:
 	  $(DOCKER_COMPOSE) rm -fsv $$f >/dev/null 2>&1 || true; \
 	  $(DOCKER_COMPOSE) up --build --exit-code-from $$f --abort-on-container-exit $$f || exit 1; \
 	done
+	@printf '%s ?= %s\n' PG_HOST_PORT $(PG_HOST_PORT) REDIS_HOST_PORT $(REDIS_HOST_PORT) \
+	  NEO4J_HOST_PORT $(NEO4J_HOST_PORT) NEO4J_HTTP_HOST_PORT $(NEO4J_HTTP_HOST_PORT) > $(TEST_PORTS_FILE)
 
 .PHONY: test-deps-down
 test-deps-down:
@@ -220,15 +230,22 @@ test-deps-down:
 # pkg runs its Redis- and Postgres-backed tests against the compose Redis and
 # the Flyway-built continuo_execution database, one package at a time (-p=1).
 #
+# PKGS narrows a run to some packages of each component (default ./...), RUN to
+# the tests whose names match it (go test -run), and SKIP_DEPS=1 skips
+# test-deps-up, for a run against dependencies already up and migrated:
+#   make test-go COMPONENT=execution-controller PKGS=./adapters/postgres \
+#     RUN=WorkerConnections SKIP_DEPS=1
+#
 # The runner is outside the compose network, so Neo4j is addressed by its
 # published port (NEO4J_URI), never by the `neo4j` service name the tests
 # default to. REQUIRE_TEST_DEPS=1 turns a test that cannot reach its
 # dependency into a failure instead of a skip (pkg/testdeps); without it a
 # misaddressed dependency skips whole suites and the run still exits 0.
 .PHONY: test-go
-test-go: test-deps-up
+PKGS ?= ./...
+test-go: $(if $(filter 1,$(SKIP_DEPS)),,test-deps-up)
 	@rc=0; for s in $(or $(COMPONENT),$(GO_COMPONENTS) pkg); do \
-	  extra=; pkgs=./...; \
+	  extra=; pkgs='$(PKGS)'; \
 	  case $$s in \
 	    run-controller) db=continuo_run_controller; \
 	      extra="REDIS_ADDR=localhost:$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo";; \
@@ -241,7 +258,7 @@ test-go: test-deps-up
 	      extra="REDIS_ADDR=localhost:$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \
 	    agent-remediation) db=continuo_agent_remediation;; agent-chat) db=continuo_agent_chat;; \
 	    egress-proxy|worker) db=;; \
-	    pkg) db=continuo_execution; pkgs=./...; \
+	    pkg) db=continuo_execution; \
 	      extra="REDIS_ADDR=localhost:$(REDIS_HOST_PORT) REDIS_PASSWORD=continuo GOFLAGS=-p=1";; \
 	    *) echo "unknown component $$s" >&2; exit 2;; \
 	  esac; \
@@ -250,7 +267,7 @@ test-go: test-deps-up
 	     POSTGRES_USER=continuo_svc POSTGRES_PASSWORD=continuo DB_SSLMODE=disable \
 	     NEO4J_HOST=localhost NEO4J_URI=bolt://localhost:$(NEO4J_HOST_PORT) NEO4J_USER=neo4j \
 	     NEO4J_PASSWORD=atlas_password REQUIRE_TEST_DEPS=1 $$extra \
-	     go test -tags integration -count=1 $$pkgs -timeout 20m) || rc=1; \
+	     go test -tags integration -count=1 $$pkgs $(if $(RUN),-run '$(RUN)') -timeout 20m) || rc=1; \
 	done; exit $$rc
 
 # Prints the matrix of `make test-go` groups CI runs, one job per group, as
@@ -264,6 +281,14 @@ go-test-groups:
 	@printf '{"group":['; sep=; \
 	  for g in $(GO_TEST_ALONE) $(if $(GO_TEST_REST),'$(GO_TEST_REST)'); do printf '%s"%s"' "$$sep" "$$g"; sep=,; done; \
 	  printf ']}\n'
+
+# Runs the Go packages the branch changes 50 times under the race detector
+# (scripts/flake-check.sh), to find a test that fails only now and then before
+# CI does: BASE names what the branch is compared with (default origin/main),
+# COUNT the runs (default 50). It runs no -tags integration test.
+.PHONY: flake-check
+flake-check:
+	BASE='$(or $(BASE),origin/main)' COUNT='$(or $(COUNT),50)' bash scripts/flake-check.sh
 
 .PHONY: test-ui
 test-ui:
@@ -448,7 +473,11 @@ test-topology:
 # check-dead-go_test.sh runs check-dead-go.sh with a stub go and deadcode: a
 # deadcode built by another Go is never used, and DEADCODE overrides the choice.
 # test-go-env_test.sh runs test-deps-up and test-go with a stub compose and go: the
-# host ports reach compose and the tests, and each one-shot job is rebuilt.
+# host ports reach compose and the tests, test-deps-up remembers them for later
+# runs, PKGS, RUN and SKIP_DEPS narrow a run, and each one-shot job is rebuilt.
+# flake-check_test.sh runs flake-check.sh --list in a throwaway repository: it
+# picks the packages of every changed Go file, committed, uncommitted or new,
+# in their modules, and leaves out tests/e2e and deleted packages.
 # ci-targets_test.sh runs the targets ci-sharded.yml calls with stub compose,
 # docker and go: go-test-groups covers every component in exactly one group,
 # wait-for-components waits for exactly the stack's component containers, and
@@ -516,6 +545,7 @@ guards:
 	bash scripts/check-dead-go.sh
 	bash scripts/check-dead-go_test.sh
 	bash scripts/test-go-env_test.sh
+	bash scripts/flake-check_test.sh
 	bash scripts/check-ci-alignment.sh
 	bash scripts/check-ci-alignment_test.sh
 	bash scripts/check-docker-state-isolation.sh

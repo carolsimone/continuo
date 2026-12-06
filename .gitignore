@@ -21,6 +21,9 @@ coverage.*
 *.coverprofile
 profile.cov
 
+# The host ports make test-deps-up started this worktree's test databases on.
+/.test-ports
+
 # env file
 .env
 *.env.hetzner
