@@ -46,9 +46,9 @@ Four subcommands:
              and their "spread" (slowest over fastest, minus one). refresh is
              true when the committed plan's spread is above --margin and the
              refreshed plan's slowest shard is at least 5% (MIN_GAIN) shorter
-             than the committed plan's. A spread is null when the fastest shard takes no time
-             and the slowest some. --body writes a Markdown summary of the
-             two plans.
+             than the committed plan's. A spread is null when the fastest
+             shard takes no time and the slowest some. --body writes a
+             Markdown summary of the two plans.
 
 durations, plan and refresh print only their JSON result on stdout, and time
 only the command's own output; diagnostics go to stderr.
