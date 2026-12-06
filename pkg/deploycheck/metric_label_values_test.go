@@ -1,6 +1,7 @@
 package deploycheck
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -27,8 +28,8 @@ var metricRow = regexp.MustCompile("^\\| `(continuo_[a-z0-9_]+)` \\| [^|]+ \\| (
 var labelList = regexp.MustCompile("`([a-z_]+)` \\(([^()]*)\\)")
 
 // closedValues matches a list that names its values and nothing else:
-// `a`, `b`, `c`.
-var closedValues = regexp.MustCompile("^`[a-z0-9_]+`(, `[a-z0-9_]+`)*$")
+// `a`, `b`, `timed-out`.
+var closedValues = regexp.MustCompile("^`[^`]+`(, `[^`]+`)*$")
 
 // labelValues reads the labels cell of a metrics table row and returns, for
 // each label written with a closed list of values, those values. A list that
@@ -79,8 +80,8 @@ func sorted(values []string) []string {
 
 func TestLabelValues_ReadsClosedListsOnly(t *testing.T) {
 	got := labelValues("`flow`, `type`, `result` (`passed`, `gate_failed`), `reason` (`none` or a reject reason), " +
-		"`direction` (`up` to the destination, `down` to the agent), `kind` (`node`)")
-	want := map[string][]string{"result": {"passed", "gate_failed"}, "kind": {"node"}}
+		"`direction` (`up` to the destination, `down` to the agent), `kind` (`node`), `outcome` (`timed-out`, `ok`)")
+	want := map[string][]string{"result": {"passed", "gate_failed"}, "kind": {"node"}, "outcome": {"timed-out", "ok"}}
 	if len(got) != len(want) {
 		t.Fatalf("labelValues = %v, want %v", got, want)
 	}
@@ -118,6 +119,29 @@ func TestMetricLabelValues_AgreeBetweenTheGuideAndThePack(t *testing.T) {
 	compare(pack, guide, archMetrics, observabilityGuide)
 }
 
+// The constant reader takes every string constant of the type and refuses an
+// initializer it cannot read, so a value written as an expression never slips
+// past the guard.
+func TestConstantsOf_ReadsLiteralsAndRefusesOtherInitializers(t *testing.T) {
+	read := func(src string) ([]string, error) {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return constantsOf(f, "Kind")
+	}
+	got, err := read("package x\ntype Kind string\nconst (\n\tA Kind = \"a\"\n\tB Kind = `b`\n\tNone Kind = \"\"\n\tOther = \"c\"\n)\nconst D Kind = \"d\"\n")
+	if err != nil || !slices.Equal(got, []string{"a", "b", "d"}) {
+		t.Fatalf("constantsOf = %v, %v; want [a b d], no error", got, err)
+	}
+	if _, err := read("package x\ntype Kind string\nconst prefix = \"p_\"\nconst E Kind = prefix + \"e\"\n"); err == nil {
+		t.Fatal("an expression initializer was read without an error")
+	}
+	if _, err := read("package x\ntype Kind string\nconst F, G Kind = \"f\", Kind(\"g\")\n"); err == nil {
+		t.Fatal("a conversion initializer was read without an error")
+	}
+}
+
 // labelSet is a metric label whose values a component declares as the string
 // constants of one type.
 type labelSet struct {
@@ -140,13 +164,25 @@ var declaredLabelSets = []labelSet{
 }
 
 // typedConstants returns the non-empty string constants of typeName that the
-// Go file at path (from the repository root) declares.
+// Go file at path (from the repository root) declares, and fails the test on
+// one it cannot read.
 func typedConstants(t *testing.T, path, typeName string) []string {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(repoRoot(t), path), nil, 0)
 	if err != nil {
 		t.Fatalf("parse %s: %v", path, err)
 	}
+	values, err := constantsOf(f, typeName)
+	if err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return values
+}
+
+// constantsOf returns the non-empty string constants f declares with the type
+// typeName, and an error for one whose initializer is not a string literal
+// (an expression, a conversion, iota), which the guard cannot read.
+func constantsOf(f *ast.File, typeName string) ([]string, error) {
 	var out []string
 	for _, decl := range f.Decls {
 		gen, ok := decl.(*ast.GenDecl)
@@ -162,19 +198,25 @@ func typedConstants(t *testing.T, path, typeName string) []string {
 			if !ok || ident.Name != typeName {
 				continue
 			}
-			for _, v := range vs.Values {
+			if len(vs.Values) != len(vs.Names) {
+				return nil, fmt.Errorf("constant %s of type %s has no initializer of its own", vs.Names[0].Name, typeName)
+			}
+			for i, v := range vs.Values {
 				lit, ok := v.(*ast.BasicLit)
 				if !ok || lit.Kind != token.STRING {
-					continue
+					return nil, fmt.Errorf("constant %s of type %s is not a string literal, which this guard cannot read", vs.Names[i].Name, typeName)
 				}
 				s, err := strconv.Unquote(lit.Value)
-				if err == nil && s != "" {
+				if err != nil {
+					return nil, fmt.Errorf("constant %s of type %s: %w", vs.Names[i].Name, typeName, err)
+				}
+				if s != "" {
 					out = append(out, s)
 				}
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // The values the code declares for a metric label are the values both
