@@ -488,7 +488,7 @@ Each WebSocket connection opens one bidirectional `AgentChat.Chat` gRPC stream. 
 
 | Method | Route that calls it |
 |---|---|
-| `ListWorkers` | `GET /api/workers` |
+| `ListWorkers` (a 5-second deadline, shorter than the page's 10-second poll) | `GET /api/workers` |
 
 The ui reads its copy of the contract, `ui/proto/execution/v1/execution.proto`, which `make guards` holds to execution-controller's. The chart injects the address on the ui's pod (`execution-controller:<execution.internalGrpcPort>`), and docker-compose sets `execution-controller:50058`.
 

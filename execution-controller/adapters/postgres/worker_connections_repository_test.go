@@ -489,3 +489,38 @@ func TestWorkerConnections_TwoTakesAtOnceRecordOneSpell(t *testing.T) {
 		require.Equal(t, uint64(1), h.Count, "round %d", round)
 	}
 }
+
+// A connection that takes the lease while the release of the old one has not
+// committed waits for it, then sees the lease released and records the
+// offline spell that ends.
+func TestWorkerConnections_TakeDuringAReleaseRecordsTheSpell(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	repo := postgres.NewWorkerConnectionRepository(db)
+	old, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+
+	tx, err := db.BeginTxx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.Exec(`UPDATE worker_connections SET held_by_instance = NULL, valid_until = NULL,
+		disconnected_since = now() WHERE tenant_id = $1 AND worker_id = $2 AND epoch = $3`,
+		acmeWorker.TenantID, acmeWorker.WorkerID, int64(old.Epoch))
+	require.NoError(t, err)
+
+	taken := make(chan error, 1)
+	go func() {
+		_, _, err := repo.Take(ctx, workerconn.Taking{Identity: acmeWorker, Instance: "ec-2"}, time.Minute)
+		taken <- err
+	}()
+	// Take blocks on the release's row lock until the release commits.
+	require.Never(t, func() bool { return len(taken) > 0 }, 300*time.Millisecond, 20*time.Millisecond)
+	require.NoError(t, tx.Commit())
+	require.NoError(t, <-taken)
+
+	statuses, _, err := repo.Statuses(ctx)
+	require.NoError(t, err)
+	h := workerconn.OfflineHistogram(statuses[0].OfflineSpells, workerconn.OfflineSpellBounds)
+	assert.Equal(t, uint64(1), h.Count, "the spell that ended when ec-2 took the lease")
+}

@@ -35,22 +35,26 @@ var _ repository.WorkerConnectionRepository = (*workerConnectionRepository)(nil)
 func (r *workerConnectionRepository) Take(ctx context.Context, t workerconn.Taking, validFor time.Duration) (workerconn.Lease, time.Time, error) {
 	var epoch, doneUpTo int64
 	var dbNow time.Time
-	// offline locks the worker's row when it has no working connection and
-	// reads since when: its last connection closed, or its lease ran out.
-	// taken reads offline, so offline locks the row before taken updates it
-	// (a row the same statement already updated is one FOR UPDATE skips), and
-	// a connection that waited on another's lock finds the lease held and
-	// records no spell. The spell that ends now is added to its histogram
+	// offline locks the worker's row, whatever its state, and only then reads
+	// whether it has no working connection and since when: its last
+	// connection closed, or its lease ran out. A take that waits for another
+	// take's or a release's lock reads the row as that one committed it: held
+	// after a take (no spell), released after a release (a spell). taken reads
+	// offline, so offline locks the row before taken updates it (a row the
+	// same statement already updated is one FOR UPDATE skips). The spell that ends now is added to its histogram
 	// bucket only when the lease is taken. A removed worker's row yields
 	// nothing to insert, so the statement neither inserts nor updates, and
 	// returns no row.
 	err := r.exec.QueryRowContext(ctx, `
-		WITH offline AS (
-		    SELECT coalesce(disconnected_since, valid_until) AS since
+		WITH locked AS (
+		    SELECT disconnected_since, valid_until
 		      FROM worker_connections
 		     WHERE tenant_id = $1::varchar AND worker_id = $2::varchar
-		       AND (valid_until IS NULL OR valid_until <= now())
 		       FOR UPDATE
+		), offline AS (
+		    SELECT coalesce(disconnected_since, valid_until) AS since
+		      FROM locked
+		     WHERE valid_until IS NULL OR valid_until <= now()
 		), taken AS (
 		    INSERT INTO worker_connections AS w (tenant_id, worker_id, held_by_instance, epoch, connected_since,
 		                                         disconnected_since, from_address, valid_until, ready, failed_check,

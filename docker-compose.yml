@@ -229,7 +229,9 @@ services:
     ports:
       - "8084:8084"   # Health check HTTP
       - "20057:50057" # Worker port
-      - "20058:50058" # Internal port
+      # The internal port answers without authentication, so it is published
+      # on the host's loopback only, for a ui server run on the host.
+      - "127.0.0.1:20058:50058" # Internal port
     volumes:
       - ./run-controller:/app/run-controller
       - ./execution-controller:/app/execution-controller

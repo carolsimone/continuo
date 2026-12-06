@@ -2,8 +2,10 @@ package workergrpc
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/durationpb"
 )
 
 // stuckStream is a control stream whose peer stopped reading: every Send
@@ -80,4 +83,73 @@ func TestAStreamWhoseSendIsStuckCloses(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("a blocked Send kept the stream open")
 	}
+}
+
+// flakyReports is takeAll whose first Report fails, as when the database
+// is briefly down; it records every report it was given.
+type flakyReports struct {
+	takeAll
+	mu      sync.Mutex
+	calls   int
+	written []domain.CheckReport
+}
+
+func (f *flakyReports) Report(_ context.Context, _ string, _ domain.Lease, r domain.CheckReport) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.calls == 1 {
+		return errors.New("database down")
+	}
+	f.written = append(f.written, r)
+	return nil
+}
+
+func (f *flakyReports) snapshot() (int, []domain.CheckReport) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls, append([]domain.CheckReport(nil), f.written...)
+}
+
+// openStream is a control stream whose Sends always succeed.
+type openStream struct {
+	grpc.ServerStream
+	ctx context.Context
+}
+
+func (s *openStream) Context() context.Context            { return s.ctx }
+func (s *openStream) Send(*workerv1.ToWorker) error       { return nil }
+func (s *openStream) Recv() (*workerv1.FromWorker, error) { select {} }
+
+// A check report the database refused is written again at the next
+// heartbeat interval, since the worker sends it only once, and is written
+// only once after it succeeds.
+func TestAFailedCheckReportIsWrittenAgain(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	repo := &flakyReports{}
+	sessions := workerconn.NewSessions(repo, domain.NewJudge("", 1), "ec-test", logger)
+	pacing := DefaultPacing()
+	pacing.Heartbeat, pacing.Silence = 20*time.Millisecond, 5*time.Second
+	s := &Server{logger: logger, pacing: pacing, stopping: make(chan struct{}), sessions: sessions}
+	id := domain.Identity{TenantID: "default", WorkerID: "worker"}
+	conn, _, err := sessions.Open(context.Background(), id, domain.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}}, "")
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	msgs := make(chan *workerv1.FromWorker, 1)
+	done := make(chan struct{})
+	go func() {
+		_ = s.converse(ctx, &openStream{ctx: ctx}, logger, conn, &leaver{leave: make(chan struct{})},
+			msgs, make(chan error), time.NewTimer(pacing.Silence))
+		close(done)
+	}()
+	defer func() { cancel(); <-done }()
+
+	msgs <- &workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Checks{Checks: &workerv1.CheckResults{
+		Ready: true, ClockOffset: durationpb.New(2 * time.Second)}}}
+
+	require.Eventually(t, func() bool { _, w := repo.snapshot(); return len(w) == 1 }, 5*time.Second, 5*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	calls, written := repo.snapshot()
+	require.Equal(t, 2, calls, "written again once, then no more")
+	require.Equal(t, domain.ClockOffset{Seconds: 2, Known: true}, written[0].ClockOffset)
 }

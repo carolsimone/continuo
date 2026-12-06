@@ -468,6 +468,10 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	// took the lease; seen records whether a message arrived since.
 	var watch <-chan time.Time
 	seen := false
+	// unwritten is the worker's last check report while the database has
+	// not taken it: the worker sends a report once, so it is written again
+	// at each heartbeat interval until it is stored.
+	var unwritten *workerv1.CheckResults
 	// lost reports whether the connection lost the lease to a newer one, so
 	// it sends nothing more.
 	lost := func() bool { return watch != nil }
@@ -495,7 +499,10 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 					return endedFor(domain.DisconnectStoppedReading)
 				}
 			case m.GetChecks() != nil && !lost():
-				s.report(ctx, log, conn, m.GetChecks())
+				unwritten = m.GetChecks()
+				if s.report(ctx, log, conn, unwritten) {
+					unwritten = nil
+				}
 			default:
 				log.Warn("Worker sent a message this protocol does not expect now", "message", fmt.Sprintf("%T", m.GetBody()))
 			}
@@ -507,6 +514,9 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			}
 			return closedBy(err)
 		case <-ticker.C:
+			if unwritten != nil && !lost() && s.report(ctx, log, conn, unwritten) {
+				unwritten = nil
+			}
 			if !lost() && !queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
 				Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(s.sessions.Now())},
 			}}) {
@@ -578,16 +588,17 @@ func (s *Server) renew(ctx context.Context, log *slog.Logger, id domain.Identity
 	return queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Certificate{Certificate: answer}})
 }
 
-// report records the check results the worker reported on conn; a failed
-// write is logged, and the worker's next report tries again.
-func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.Connection, c *workerv1.CheckResults) {
+// report records the check results the worker reported on conn and reports
+// whether they were stored; a failed write is logged.
+func (s *Server) report(ctx context.Context, log *slog.Logger, conn *workerconn.Connection, c *workerv1.CheckResults) bool {
 	r := checksFromProto(c)
 	if err := s.sessions.Report(ctx, conn, r); err != nil {
-		log.Error("Recording the worker's check results failed", "error", err)
-		return
+		log.Error("Recording the worker's check results failed; writing them again at the next heartbeat interval", "error", err)
+		return false
 	}
 	log.Info("Worker reported its checks", "ready", r.Ready, "failed_check", r.FailedCheck,
 		"clock_offset_seconds", r.ClockOffset.Seconds, "clock_offset_known", r.ClockOffset.Known)
+	return true
 }
 
 // checksFromProto reads c: its clock offset is unknown when the worker has
