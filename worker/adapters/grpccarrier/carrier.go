@@ -319,6 +319,10 @@ func (s *stream) Send(m protocol.Outgoing) error {
 		out.Body = &workerv1.FromWorker_Renew{Renew: &workerv1.CertificateRequest{CertificateRequest: m.Renew.CertificateRequest}}
 	case m.Checks != nil:
 		out.Body = &workerv1.FromWorker_Checks{Checks: checksToProto(*m.Checks)}
+	case m.Progress != nil:
+		out.Body = &workerv1.FromWorker_Progress{Progress: progressToProto(*m.Progress)}
+	case m.Exit != nil:
+		out.Body = &workerv1.FromWorker_Exit{Exit: exitToProto(*m.Exit)}
 	default:
 		return errors.New("an empty message")
 	}
@@ -356,7 +360,10 @@ func (s *stream) Recv() (protocol.Incoming, error) {
 	case m.GetHeartbeat() != nil:
 		return protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: m.GetHeartbeat().GetSentAt().AsTime()}}, nil
 	case m.GetIntent() != nil:
-		return protocol.Incoming{Intent: &protocol.Intent{Number: m.GetIntent().GetNumber(), Epoch: m.GetIntent().GetEpoch()}}, nil
+		return protocol.Incoming{Intent: intentFromProto(m.GetIntent())}, nil
+	case m.GetExitStored() != nil:
+		es := m.GetExitStored()
+		return protocol.Incoming{ExitStored: &protocol.ExitStored{Attempt: es.GetAttempt(), Digest: es.GetDigest()}}, nil
 	case m.GetLeave() != nil:
 		l := m.GetLeave()
 		return protocol.Incoming{Leave: &protocol.Leave{ReconnectAfter: l.GetReconnectAfter().AsDuration(), Reason: l.GetReason()}}, nil

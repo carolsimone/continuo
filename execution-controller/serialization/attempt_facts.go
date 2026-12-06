@@ -32,6 +32,7 @@ type AttemptFactsDTO struct {
 	StopRequestedAt   *time.Time                         `json:"stop_requested_at,omitempty"`
 	FailureClass      string                             `json:"failure_class,omitempty"`
 	FailureReason     string                             `json:"failure_reason,omitempty"`
+	EndingReason      string                             `json:"ending_reason,omitempty"`
 }
 
 // AttemptFactsFromDomain maps attempt facts to their DTO.
@@ -45,7 +46,7 @@ func AttemptFactsFromDomain(f model.AttemptFacts) AttemptFactsDTO {
 		ParseCache: f.ParseCache, ParseCacheReason: f.ParseCacheReason,
 		DependentsCheck:   pkgevents.DependentsCheckFindingsOf(f.DependentsCheck),
 		AwaitingStopSince: f.AwaitingStopSince, StopRequestedAt: f.StopRequestedAt,
-		FailureClass: string(f.Class()), FailureReason: string(f.Reason),
+		FailureClass: string(f.Class()), FailureReason: string(f.Reason), EndingReason: string(f.EndingReason),
 	}
 }
 
@@ -60,6 +61,6 @@ func (d AttemptFactsDTO) ToDomain() model.AttemptFacts {
 		ParseCache: d.ParseCache, ParseCacheReason: d.ParseCacheReason,
 		DependentsCheck:   d.DependentsCheck.ToDomain(),
 		AwaitingStopSince: d.AwaitingStopSince, StopRequestedAt: d.StopRequestedAt,
-		Reason: pkgmodel.FailureReason(d.FailureReason),
+		Reason: pkgmodel.FailureReason(d.FailureReason), EndingReason: pkgmodel.FailureReason(d.EndingReason),
 	}
 }

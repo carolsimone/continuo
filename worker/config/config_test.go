@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/worker/config"
@@ -19,6 +20,8 @@ func setRequired(t *testing.T) {
 	t.Setenv("K8S_NAMESPACE", "continuo")
 	t.Setenv("WORKER_IDENTITY_SECRET", "worker-identity")
 	t.Setenv("WORKER_REGISTRATION_SECRET", "worker-registration")
+	t.Setenv("JOB_SERVICE_ACCOUNT", "continuo-job")
+	t.Setenv("JOB_TTL_SECONDS", "")
 	t.Setenv("EXECUTION_CONTROLLER_SERVER_NAME", "")
 	t.Setenv("WORKER_ID", "")
 	t.Setenv("WORKER_JOB_CAPACITY", "")
@@ -36,10 +39,24 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "worker", cfg.WorkerID)
 	assert.Equal(t, uint32(50), cfg.JobCapacity)
 	assert.Equal(t, "8097", cfg.HTTPPort)
+	assert.Equal(t, "continuo-job", cfg.JobServiceAccount)
+	assert.Equal(t, 30*time.Minute, cfg.JobTTL, "a finished Job is kept 30 minutes once its exit record is stored")
+}
+
+func TestLoad_ReadsTheJobTTL(t *testing.T) {
+	setRequired(t)
+	t.Setenv("JOB_TTL_SECONDS", "600")
+	v := &pkgconfig.Validator{}
+	assert.Equal(t, 10*time.Minute, config.Load(v).JobTTL)
+	assert.Empty(t, v.Missing())
+	t.Setenv("JOB_TTL_SECONDS", "soon")
+	v = &pkgconfig.Validator{}
+	config.Load(v)
+	assert.NotEmpty(t, v.Missing())
 }
 
 func TestLoad_RequiresTheAddressNamespaceAndSecrets(t *testing.T) {
-	for _, key := range []string{"EXECUTION_CONTROLLER_ADDR", "K8S_NAMESPACE", "WORKER_IDENTITY_SECRET", "WORKER_REGISTRATION_SECRET"} {
+	for _, key := range []string{"EXECUTION_CONTROLLER_ADDR", "K8S_NAMESPACE", "WORKER_IDENTITY_SECRET", "WORKER_REGISTRATION_SECRET", "JOB_SERVICE_ACCOUNT"} {
 		t.Run(key, func(t *testing.T) {
 			setRequired(t)
 			t.Setenv(key, "")

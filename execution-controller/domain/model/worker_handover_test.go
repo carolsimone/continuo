@@ -115,3 +115,33 @@ func TestAWithdrawnRunEndsTheAttemptStopped(t *testing.T) {
 	require.NoError(t, other.MarkStarted(time.Now()))
 	assert.Error(t, other.StopWithdrawn(time.Now()), "an attempt execution-controller started itself has no Run to withdraw")
 }
+
+// An ending that today's watch classifies from Kubernetes' words (a memory
+// kill, an eviction, the deadline, a lost node) is the stop's doing when it
+// came after a stop was asked for, and the attempt's own failure when it came
+// before, as today.
+func TestAClassifiedEndingAfterAStopIsStopped(t *testing.T) {
+	for _, ending := range []pkgmodel.WorkerEnding{pkgmodel.WorkerEndingOutOfMemory, pkgmodel.WorkerEndingEvicted,
+		pkgmodel.WorkerEndingDeadlineExceeded, pkgmodel.WorkerEndingNodeLost} {
+		d := handedOver(t)
+		stopAt := time.Now()
+		_, err := d.Stop(stopAt)
+		require.NoError(t, err)
+		after := stopAt.Add(2 * time.Second)
+		_, err = d.RecordExit(model.ExitRecord{Ending: ending, Digest: "sha256:after",
+			Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: ending != pkgmodel.WorkerEndingNodeLost,
+				ExitCode: 137, FinishedAt: &after}}})
+		require.NoError(t, err)
+		assert.True(t, model.Classify(d.Facts()).Stopped, ending)
+
+		early := handedOver(t)
+		before := time.Now().Add(-time.Minute)
+		_, err = early.RecordExit(model.ExitRecord{Ending: ending, Digest: "sha256:before",
+			Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 137, FinishedAt: &before}}})
+		require.NoError(t, err)
+		_, err = early.Stop(time.Now())
+		require.NoError(t, err)
+		want, _ := model.ReasonOfEnding(ending, false)
+		assert.Equal(t, want, model.Classify(early.Facts()).Reason, ending)
+	}
+}

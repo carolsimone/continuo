@@ -82,6 +82,10 @@ type Stream interface {
 	Send(protocol.Outgoing) error
 	Recv() (protocol.Incoming, error)
 	Close()
+	// Deliver hands execution-controller one file of an attempt, of kind
+	// (pkg/workerprotocol.FileKindLog), on the stream's connection, and
+	// returns where it was stored, or execution-controller's refusal.
+	Deliver(ctx context.Context, attempt, kind string, data []byte) (location, refused string, err error)
 }
 
 // IdentityStore keeps the worker's key and certificate, so a restarted worker

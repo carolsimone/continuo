@@ -56,6 +56,12 @@ type AttemptFacts struct {
 	// StopRequestedAt is when run-controller asked for the attempt to stop because its
 	// run was cancelled.
 	StopRequestedAt *time.Time
+	// EndingReason is the failure reason the worker's ending word stands for
+	// when today's watch would read it off Kubernetes' words (a memory kill,
+	// an eviction, the deadline, a lost node): Classify reads it as it reads
+	// those words, so a stop asked for before the ending still makes the
+	// attempt stopped.
+	EndingReason pkgmodel.FailureReason
 	// Reason is why the attempt failed; empty until decided.
 	Reason pkgmodel.FailureReason
 }
@@ -99,6 +105,9 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 	}
 	if f.Reason == "" && next.Reason != "" {
 		f.Reason, changed = next.Reason, true
+	}
+	if f.EndingReason == "" && next.EndingReason != "" {
+		f.EndingReason, changed = next.EndingReason, true
 	}
 	if !f.JobSucceeded && next.JobSucceeded {
 		f.JobSucceeded, changed = true, true

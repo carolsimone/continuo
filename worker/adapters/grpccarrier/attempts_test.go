@@ -1,0 +1,124 @@
+package grpccarrier_test
+
+import (
+	"errors"
+	"io"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// Deliver stores what the worker delivers and answers the location
+// files/<attempt>/<bytes>, with every chunk's bytes joined.
+func (f *fakeEC) Deliver(s workerv1.WorkerConnection_DeliverServer) error {
+	var att string
+	var data []byte
+	for {
+		c, err := s.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		f.mu.Lock()
+		f.delivered = append(f.delivered, c)
+		f.mu.Unlock()
+		if c.GetAttempt() != "" {
+			att = c.GetAttempt()
+		}
+		data = append(data, c.GetData()...)
+	}
+	return s.SendAndClose(&workerv1.FileStored{Location: "files/" + att + "/" + strconv.Itoa(len(data))})
+}
+
+// A Run intent reaches the worker with its whole recipe; the worker's
+// progress and exit record reach execution-controller with every field; and
+// a file crosses in chunks on the stream's connection.
+func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
+	f := startFakeEC(t)
+	startBy := time.Date(2026, 12, 6, 10, 17, 1, 0, time.UTC)
+	r := recipe.Recipe{Version: 1, Scratch: []string{"parse-cache"}, Job: recipe.Job{Name: "job-1", Kind: "task",
+		Labels: map[string]string{"app": "dbt-job"}, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
+		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Command: []string{"dbt", "run"},
+			Env: []recipe.EnvVar{{Name: "TASK_ID", Value: "t"}}, Secrets: []string{"wh"},
+			Mounts: []recipe.Mount{{Scratch: "parse-cache", Path: "/project/target", ReadOnly: true}}, Profile: recipe.ProfileBase}}}
+	f.afterWelcome = []*workerv1.ToWorker{
+		{Protocol: 1, Body: &workerv1.ToWorker_Intent{Intent: &workerv1.Intent{Number: 7, Epoch: 3, Kind: &workerv1.Intent_Run{Run: &workerv1.Run{
+			Attempt: "a-7", StartBy: timestamppb.New(startBy), Recipe: &workerv1.Recipe{Version: 1, Scratch: r.Scratch,
+				Job: &workerv1.RecipeJob{Name: "job-1", Kind: "task", Labels: r.Job.Labels, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
+				Containers: []*workerv1.RecipeContainer{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Command: []string{"dbt", "run"},
+					Env: []*workerv1.EnvVar{{Name: "TASK_ID", Value: "t"}}, Secrets: []string{"wh"},
+					Mounts: []*workerv1.Mount{{Scratch: "parse-cache", Path: "/project/target", ReadOnly: true}}, Profile: "base"}}},
+		}}}}},
+		{Protocol: 1, Body: &workerv1.ToWorker_ExitStored{ExitStored: &workerv1.ExitStored{Attempt: "a-6", Digest: "sha256:6"}}},
+	}
+	stream, _ := openStream(t, f)
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}}}))
+	_, err := stream.Recv()
+	require.NoError(t, err)
+
+	in, err := stream.Recv()
+	require.NoError(t, err)
+	require.NotNil(t, in.Intent)
+	assert.Equal(t, &protocol.Intent{Number: 7, Epoch: 3, Run: &protocol.Run{Attempt: "a-7", StartBy: startBy, Recipe: r}}, in.Intent)
+	stored, err := stream.Recv()
+	require.NoError(t, err)
+	assert.Equal(t, &protocol.ExitStored{Attempt: "a-6", Digest: "sha256:6"}, stored.ExitStored)
+
+	at := time.Date(2026, 12, 6, 10, 4, 51, 0, time.UTC)
+	rec := attempt.Record{Attempt: "a-7", Intent: 7, DoneUpTo: 7, Ending: pkgmodel.WorkerEndingRefused,
+		Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: "text", LogLocation: "logs/x", ResultBlock: "{}",
+		LastLines: "last", JobSucceeded: true, Digest: "sha256:d",
+		Containers: []attempt.ContainerEnd{{Name: "dbt-job", Init: true, Terminated: true, ExitCode: 3, Reason: "Error", Message: "m", StartedAt: &at, FinishedAt: &at}},
+		Output:     []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
+	require.NoError(t, stream.Send(protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-7", AcceptedIntent: 7, DoneUpTo: 7,
+		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &rec}))
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.progress) == 1 && len(f.exits) == 1
+	}, 10*time.Second, 10*time.Millisecond)
+	f.mu.Lock()
+	p, e := f.progress[0], f.exits[0]
+	f.mu.Unlock()
+	assert.Equal(t, "a-7", p.GetAttempt())
+	assert.Equal(t, uint64(7), p.GetAcceptedIntent())
+	assert.Equal(t, uint64(7), p.GetDoneUpTo())
+	assert.Equal(t, at, p.GetRunning().GetSince().AsTime())
+	assert.True(t, p.GetRunning().GetMain())
+	assert.Equal(t, workerprotocol.ExitVersion, e.GetVersion())
+	assert.Equal(t, []string{"a-7", "sha256:d", "refused", "recipe_unsupported", "text", "logs/x", "{}", "last"},
+		[]string{e.GetAttempt(), e.GetDigest(), e.GetEnding(), e.GetRefusal(), e.GetPlatformText(), e.GetLogLocation(), e.GetResultBlock(), e.GetLastLines()})
+	assert.True(t, e.GetJobSucceeded())
+	assert.Equal(t, []uint64{7, 7}, []uint64{e.GetIntent(), e.GetDoneUpTo()})
+	require.Len(t, e.GetContainers(), 1)
+	c := e.GetContainers()[0]
+	assert.Equal(t, []any{"dbt-job", true, true, int32(3), "Error", "m", at, at},
+		[]any{c.GetName(), c.GetInit(), c.GetTerminated(), c.GetExitCode(), c.GetReason(), c.GetMessage(), c.GetStartedAt().AsTime(), c.GetFinishedAt().AsTime()})
+	require.Len(t, e.GetOutput(), 1)
+	assert.Equal(t, uint64(9), e.GetOutput()[0].GetBytes())
+
+	big := strings.Repeat("x", workerprotocol.FileChunkBytes+3)
+	location, refused, err := stream.Deliver(t.Context(), "a-7", workerprotocol.FileKindLog, []byte(big))
+	require.NoError(t, err)
+	assert.Empty(t, refused)
+	assert.Equal(t, "files/a-7/"+strconv.Itoa(len(big)), location)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	require.Len(t, f.delivered, 2, "two chunks")
+	assert.Equal(t, "log", f.delivered[0].GetKind())
+	assert.Empty(t, f.delivered[1].GetAttempt(), "only the first chunk names the attempt")
+}

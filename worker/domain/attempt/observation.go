@@ -1,0 +1,281 @@
+// Package attempt is the worker's model of one attempt it runs: what a live
+// read of its Job and pods shows (Observation), how the worker describes the
+// attempt's ending in a word of the worker_ending vocabulary, the sealed exit
+// record it sends (Record) and its "done up to" (Ledger). It holds no
+// Kubernetes types: the worker's Kubernetes adapter fills an Observation from
+// the API, and the words it turns Kubernetes' words into are the only ones
+// that leave the worker.
+package attempt
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+)
+
+// Pod phases as Kubernetes reports them.
+const (
+	PhaseSucceeded = "Succeeded"
+	PhaseFailed    = "Failed"
+	PhaseUnknown   = "Unknown"
+)
+
+// Container is what Kubernetes shows of one container of a pod.
+type Container struct {
+	Name string
+	// StartedAt is when the container started running; nil until it has.
+	StartedAt *time.Time
+	// Terminated is true once the container exited; ExitCode, Reason,
+	// Message and FinishedAt then say how.
+	Terminated bool
+	ExitCode   int32
+	Reason     string
+	Message    string
+	FinishedAt *time.Time
+	// WaitingReason and WaitingMessage say why the container is not running.
+	WaitingReason  string
+	WaitingMessage string
+}
+
+// Pod is what Kubernetes shows of one pod of the attempt's Job.
+type Pod struct {
+	Name    string
+	Phase   string
+	Reason  string
+	Message string
+	// Deleting is true once the pod carries a deletion timestamp.
+	Deleting bool
+	Inits    []Container
+	// Main is the pod's one main container.
+	Main Container
+}
+
+// Finished reports whether the pod can never run again.
+func (p Pod) Finished() bool { return p.Phase == PhaseSucceeded || p.Phase == PhaseFailed }
+
+// Observation is what one live read showed of an attempt: its Job, when it
+// exists, and every pod the Job created.
+type Observation struct {
+	JobPresent bool
+	// JobDeleting is true once the Job carries a deletion timestamp.
+	JobDeleting bool
+	// JobSucceeded and JobFailed are the Job's success and failure
+	// conditions; JobFailureReason is the failure condition's reason.
+	JobSucceeded     bool
+	JobFailed        bool
+	JobFailureReason string
+	Pods             []Pod
+}
+
+// Started reports whether a container of a pod, init or main, has started:
+// the attempt is past scheduling, image pulls and configuration. The start
+// timeout runs until then.
+func (o Observation) Started() bool {
+	for _, p := range o.Pods {
+		for _, c := range append(append([]Container{}, p.Inits...), p.Main) {
+			if c.StartedAt != nil || c.Terminated {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// MainRunningSince returns when a pod's main container started, and whether
+// one has.
+func (o Observation) MainRunningSince() (time.Time, bool) {
+	for _, p := range o.Pods {
+		if p.Main.StartedAt != nil {
+			return *p.Main.StartedAt, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// Ended reports whether the attempt has ended: no pod of it can run again,
+// and the Job accounts for that: it finished, or it is being deleted or gone.
+// A Job that holds no pod and has not finished is still creating one.
+func (o Observation) Ended() bool {
+	for _, p := range o.Pods {
+		if !p.Finished() {
+			return false
+		}
+	}
+	return !o.JobPresent || o.JobDeleting || o.JobSucceeded || o.JobFailed
+}
+
+// startErrors are the waiting reasons Kubernetes never resolves by itself,
+// with the ending each one stands for.
+var startErrors = map[string]pkgmodel.WorkerEnding{
+	"ErrImagePull":             pkgmodel.WorkerEndingImagePullFailed,
+	"ImagePullBackOff":         pkgmodel.WorkerEndingImagePullFailed,
+	"InvalidImageName":         pkgmodel.WorkerEndingInvalidImage,
+	createContainerConfigError: pkgmodel.WorkerEndingMissingConfig,
+	"CreateContainerError":     pkgmodel.WorkerEndingCreateFailed,
+}
+
+// createContainerConfigError is the waiting reason of a container the kubelet
+// could not configure: a Secret or ConfigMap it reads is missing, or its
+// image's user cannot be run under runAsNonRoot (imageUserText).
+const createContainerConfigError = "CreateContainerConfigError"
+
+// The kubelet's messages for an image it refuses under runAsNonRoot: one that
+// names its user by name, which it cannot check is not root, and one that runs
+// as root.
+const (
+	nonNumericUserPrefix = "container has runAsNonRoot and image has non-numeric user ("
+	nonNumericUserEnd    = "), cannot verify user is non-root"
+	rootUserPrefix       = "container has runAsNonRoot and image will run as root"
+)
+
+// StartError returns the ending of a container, init or main, waiting on a
+// start condition that never resolves by itself, with its text: Kubernetes'
+// reason and message, after a plain sentence for an image whose user
+// Kubernetes cannot run as a user other than root (image_user). ok is false
+// when there is none.
+func (o Observation) StartError() (ending pkgmodel.WorkerEnding, text string, ok bool) {
+	for _, p := range o.Pods {
+		for _, c := range append(append([]Container{}, p.Inits...), p.Main) {
+			e, found := startErrors[c.WaitingReason]
+			if !found {
+				continue
+			}
+			kubernetes := joinReason(c.WaitingReason, c.WaitingMessage)
+			if c.WaitingReason == createContainerConfigError {
+				if sentence, isUser := imageUserText(c); isUser {
+					return pkgmodel.WorkerEndingImageUser, sentence + " (" + kubernetes + ")", true
+				}
+			}
+			return e, kubernetes, true
+		}
+	}
+	return "", "", false
+}
+
+// StartTimeoutText says why an attempt that started no container within
+// timeout of its Job's creation ended: its pod started no container, or its
+// Job had no pod at all, which happens when something keeps Kubernetes from
+// creating one.
+func (o Observation) StartTimeoutText(timeout time.Duration) string {
+	if len(o.Pods) == 0 {
+		return fmt.Sprintf("%s after the Job was created, the Job had no pod: "+
+			"a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one", timeout)
+	}
+	return fmt.Sprintf("no container of the pod had started %s after the Job was created", timeout)
+}
+
+// imageUserText returns what is wrong with the image of c, and how to fix it,
+// when the kubelet refused c because its image names its user by name or runs
+// as root; isUser is false for any other refusal.
+func imageUserText(c Container) (sentence string, isUser bool) {
+	const fix = "a number other than 0, in the image (for example USER 1000)"
+	if rest, ok := strings.CutPrefix(c.WaitingMessage, nonNumericUserPrefix); ok {
+		if user, _, ok := strings.Cut(rest, nonNumericUserEnd); ok {
+			return fmt.Sprintf("the image of container %s names its user %q by name, so Kubernetes cannot check that it is not root: name the user by number, %s",
+				c.Name, user, fix), true
+		}
+	}
+	if strings.HasPrefix(c.WaitingMessage, rootUserPrefix) {
+		return fmt.Sprintf("the image of container %s runs as root (user 0, or no USER): name a user by number, %s", c.Name, fix), true
+	}
+	return "", false
+}
+
+// Judged is how the worker judged an attempt it ended itself, by deleting its
+// Job: a start error, the start timeout or the deadline, with its text.
+type Judged struct {
+	Ending pkgmodel.WorkerEnding
+	Text   string
+}
+
+// Kubernetes words Ending reads.
+const (
+	reasonDeadlineExceeded = "DeadlineExceeded"
+	reasonOOMKilled        = "OOMKilled"
+	reasonEvicted          = "Evicted"
+)
+
+// Exit codes of a container ended by a signal: 143 is SIGTERM, 137 SIGKILL.
+const (
+	exitSIGTERM = 143
+	exitSIGKILL = 137
+)
+
+// Ending describes how an attempt that ended ended, and the text Kubernetes
+// gave for it. What the worker judged when it ended the attempt itself
+// stands; otherwise, in this order: the Job's deadline; the container that
+// decides the attempt (the main container once it terminated, else the first
+// init container that failed) killed for its memory; the pod evicted; that
+// container's exit (killed_by_signal for a signal's exit code, none
+// otherwise); the Job's success; a Job gone that the worker did not delete
+// (vanished); and a node lost with the pod.
+func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
+	if judged != nil {
+		return judged.Ending, judged.Text
+	}
+	podText := ""
+	for _, p := range o.Pods {
+		if podText == "" {
+			podText = p.Message
+		}
+	}
+	if o.JobFailureReason == reasonDeadlineExceeded {
+		return pkgmodel.WorkerEndingDeadlineExceeded, podText
+	}
+	deciding := o.decidingContainer()
+	if deciding != nil && deciding.Reason == reasonOOMKilled {
+		return pkgmodel.WorkerEndingOutOfMemory, podText
+	}
+	for _, p := range o.Pods {
+		if p.Reason == reasonEvicted {
+			return pkgmodel.WorkerEndingEvicted, p.Message
+		}
+	}
+	if deciding != nil {
+		if deciding.ExitCode == exitSIGTERM || deciding.ExitCode == exitSIGKILL {
+			return pkgmodel.WorkerEndingKilledBySignal, podText
+		}
+		return pkgmodel.WorkerEndingNone, podText
+	}
+	if o.JobSucceeded {
+		return pkgmodel.WorkerEndingNone, podText
+	}
+	if !o.JobPresent {
+		return pkgmodel.WorkerEndingVanished, podText
+	}
+	return pkgmodel.WorkerEndingNodeLost, podText
+}
+
+// decidingContainer returns the container whose end stands for the
+// attempt's: a pod's main container once it terminated, else the first init
+// container that failed; nil when no container ended so.
+func (o Observation) decidingContainer() *Container {
+	for i := range o.Pods {
+		if o.Pods[i].Main.Terminated {
+			return &o.Pods[i].Main
+		}
+	}
+	for i := range o.Pods {
+		for j := range o.Pods[i].Inits {
+			if c := &o.Pods[i].Inits[j]; c.Terminated && c.ExitCode != 0 {
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+// joinReason renders a Kubernetes reason and message as "reason: message",
+// or whichever of the two is set.
+func joinReason(reason, message string) string {
+	switch {
+	case reason == "":
+		return message
+	case message == "":
+		return reason
+	default:
+		return reason + ": " + message
+	}
+}

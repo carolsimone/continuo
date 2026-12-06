@@ -59,6 +59,9 @@ type fakeEC struct {
 	afterWelcome []*workerv1.ToWorker
 	renewals     [][]byte
 	checks       []*workerv1.CheckResults
+	progress     []*workerv1.Progress
+	exits        []*workerv1.Exit
+	delivered    []*workerv1.FileChunk
 }
 
 // startFakeEC starts a fakeEC; each tune changes its TLS settings.
@@ -176,6 +179,12 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 		}
 		if c := m.GetChecks(); c != nil {
 			f.checks = append(f.checks, c)
+		}
+		if p := m.GetProgress(); p != nil {
+			f.progress = append(f.progress, p)
+		}
+		if e := m.GetExit(); e != nil {
+			f.exits = append(f.exits, e)
 		}
 		f.mu.Unlock()
 	}

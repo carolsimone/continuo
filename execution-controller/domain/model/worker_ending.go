@@ -46,25 +46,34 @@ type ContainerEnd struct {
 	FinishedAt *time.Time
 }
 
-// endingReasons is the failure reason each worker ending stands for; a word
-// that maps to "" leaves the reason to the exit code (Classify).
-var endingReasons = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
+// decidedEndings are the worker's endings that stand for a failure reason
+// execution-controller decides outright, as today's watch decides it when it
+// ends an attempt itself or finds its Job missing: a stop asked for later
+// does not change it.
+var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
+	pkgmodel.WorkerEndingVanished:        pkgmodel.FailureReasonJobMissing,
+	pkgmodel.WorkerEndingLaunchFailed:    pkgmodel.FailureReasonCreateFailed,
+	pkgmodel.WorkerEndingImagePullFailed: pkgmodel.FailureReasonImagePull,
+	pkgmodel.WorkerEndingInvalidImage:    pkgmodel.FailureReasonInvalidImage,
+	pkgmodel.WorkerEndingMissingConfig:   pkgmodel.FailureReasonMissingConfig,
+	pkgmodel.WorkerEndingImageUser:       pkgmodel.FailureReasonImageUser,
+	pkgmodel.WorkerEndingCreateFailed:    pkgmodel.FailureReasonCreateContainer,
+	pkgmodel.WorkerEndingStartTimeout:    pkgmodel.FailureReasonStartTimeout,
+	pkgmodel.WorkerEndingNameTaken:       pkgmodel.FailureReasonJobNameCollision,
+	pkgmodel.WorkerEndingRefused:         pkgmodel.FailureReasonRecipeRefused,
+}
+
+// classifiedEndings are the worker's endings that stand for a failure reason
+// today's watch reads off Kubernetes' words, so Classify judges them against
+// a stop as it judges those words (AttemptFacts.EndingReason). none and
+// killed_by_signal leave the reason to the exit code.
+var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 	pkgmodel.WorkerEndingNone:             "",
 	pkgmodel.WorkerEndingKilledBySignal:   "",
 	pkgmodel.WorkerEndingOutOfMemory:      pkgmodel.FailureReasonOOMKilled,
 	pkgmodel.WorkerEndingEvicted:          pkgmodel.FailureReasonEvicted,
-	pkgmodel.WorkerEndingNodeLost:         pkgmodel.FailureReasonNodeLost,
-	pkgmodel.WorkerEndingVanished:         pkgmodel.FailureReasonJobMissing,
-	pkgmodel.WorkerEndingLaunchFailed:     pkgmodel.FailureReasonCreateFailed,
-	pkgmodel.WorkerEndingImagePullFailed:  pkgmodel.FailureReasonImagePull,
-	pkgmodel.WorkerEndingInvalidImage:     pkgmodel.FailureReasonInvalidImage,
-	pkgmodel.WorkerEndingMissingConfig:    pkgmodel.FailureReasonMissingConfig,
-	pkgmodel.WorkerEndingImageUser:        pkgmodel.FailureReasonImageUser,
-	pkgmodel.WorkerEndingCreateFailed:     pkgmodel.FailureReasonCreateContainer,
-	pkgmodel.WorkerEndingStartTimeout:     pkgmodel.FailureReasonStartTimeout,
 	pkgmodel.WorkerEndingDeadlineExceeded: pkgmodel.FailureReasonDeadlineExceeded,
-	pkgmodel.WorkerEndingNameTaken:        pkgmodel.FailureReasonJobNameCollision,
-	pkgmodel.WorkerEndingRefused:          pkgmodel.FailureReasonRecipeRefused,
+	pkgmodel.WorkerEndingNodeLost:         pkgmodel.FailureReasonNodeLost,
 }
 
 // ReasonOfEnding returns the failure reason the worker's ending e stands
@@ -74,24 +83,33 @@ var endingReasons = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 // then the deletion was the stop's doing, and the attempt is classified as
 // one whose pods are gone.
 func ReasonOfEnding(e pkgmodel.WorkerEnding, stopRequested bool) (pkgmodel.FailureReason, bool) {
-	reason, known := endingReasons[e]
 	if e == pkgmodel.WorkerEndingVanished && stopRequested {
 		return "", true
 	}
-	return reason, known
+	if reason, ok := decidedEndings[e]; ok {
+		return reason, true
+	}
+	reason, ok := classifiedEndings[e]
+	return reason, ok
 }
 
 // Facts returns what the record shows of the attempt, as today's Job watch
 // records it: the main container's start, and the end of the container that
 // decides the attempt (the main container once it terminated, else the first
 // init container that failed), the first container that exited non-zero,
-// the failure reason the ending stands for, and the message: the deciding
+// the failure reason the ending stands for (decided outright, or read by
+// Classify against a stop as Kubernetes' words are), and the message: the deciding
 // container's reason and message, else the record's platform text. An
 // ending execution-controller does not know leaves the reason to the exit
 // code.
 func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
+	f := AttemptFacts{JobSucceeded: r.JobSucceeded}
 	reason, _ := ReasonOfEnding(r.Ending, stopRequested)
-	f := AttemptFacts{Reason: reason, JobSucceeded: r.JobSucceeded}
+	if _, decided := decidedEndings[r.Ending]; decided {
+		f.Reason = reason
+	} else {
+		f.EndingReason = reason
+	}
 	var main *ContainerEnd
 	for i := range r.Containers {
 		if !r.Containers[i].Init {

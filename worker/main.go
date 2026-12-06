@@ -23,9 +23,11 @@ import (
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
 	"github.com/carolsimone/continuo/worker/adapters/http"
+	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/config"
+	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -90,10 +92,26 @@ func main() {
 	}
 	secrets := k8ssecrets.New(clientset, cfg.Namespace, cfg.IdentitySecret, cfg.RegistrationSecret)
 
+	// The worker's Jobs: it watches them and their pods, finds the ones it
+	// created before a restart by their labels and notes, and follows each
+	// attempt to its sealed exit record.
+	jobs := k8sjobs.New(clientset, k8sjobs.Settings{Namespace: cfg.Namespace, WorkerID: cfg.WorkerID,
+		JobServiceAccount: cfg.JobServiceAccount, JobTTL: cfg.JobTTL})
+	if err := jobs.Watch(ctx); err != nil {
+		logger.Error("Failed to watch the worker's Jobs", "error", err)
+		os.Exit(1)
+	}
+	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger)
+	if err := owner.Restore(ctx); err != nil {
+		logger.Error("Failed to read the worker's Jobs", "error", err)
+		os.Exit(1)
+	}
+
 	conn := connector.New(connector.Config{
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
-		connector.WithObserver(workermetrics.New(metricsReg)), connector.WithStatus(status))
+		connector.WithObserver(workermetrics.New(metricsReg)), connector.WithStatus(status), connector.WithAttempts(owner))
+	lifecycleManager.Go(func() { owner.Run(ctx, conn) })
 
 	liveReg.RegisterWorker("connector")
 	lifecycleManager.Go(func() {
