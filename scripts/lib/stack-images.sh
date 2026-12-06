@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # The images of the local stack, as docker-bake.hcl defines them on top of the
 # build services of docker-compose.yml. Sourced by scripts/setup.sh,
-# scripts/ci-pull-images.sh and scripts/check-stack-images.sh.
+# tests/e2e/provision-k8s-test-env.sh and scripts/check-stack-images.sh.
 #
 # docker-bake.hcl has two groups:
 #   - e2e: every image the running stack and its e2e suite use. ci-sharded's
 #     images job pushes this group to the GitHub Container Registry, and each
-#     e2e shard pulls it.
+#     e2e shard pulls it (stack_build_images in pull mode).
 #   - stack: e2e plus the base images the others build on (continuo-base,
 #     dbt-base), which scripts/setup.sh builds and loads.
 #
@@ -42,38 +42,66 @@ stack_print() {
   return "$rc"
 }
 
-# stack_build_images <repo dir>: builds every image of the stack group and
-# loads it into the image store. With SKIP_IMAGE_BUILD=1 it builds nothing:
-# scripts/ci-pull-images.sh has put the images there, and it checks that every
-# image of the e2e group is in the image store under its local name, failing
-# with the list of those that are not.
+# stack_build_images <repo dir>: puts every image the stack runs into the
+# image store, in one of three modes.
+#   - Build (the default): builds the stack group and loads it.
+#   - Pull (STACK_PULL_REGISTRY and STACK_PULL_TAG set): builds nothing. It
+#     pulls each image of the e2e group from
+#     <STACK_PULL_REGISTRY>:<target>-<STACK_PULL_TAG>, up to four at once, and
+#     tags it with its local name. A pull that fails fails it, naming the
+#     image; ci-sharded's images expire (scripts/ci-expire-images.sh), so a job
+#     re-run after that finds none.
+#   - SKIP_IMAGE_BUILD=1: builds and pulls nothing.
+# Unless it built them, it then checks that every image of the e2e group is in
+# the image store under its local name, failing with the list of those that
+# are not.
 stack_build_images() {
   local dir="$1"
-  if [ "${SKIP_IMAGE_BUILD:-}" != 1 ]; then
+  if [ -n "${STACK_PULL_REGISTRY:-}" ]; then
+    [ -n "${STACK_PULL_TAG:-}" ] || { echo "stack_build_images: STACK_PULL_REGISTRY is set but STACK_PULL_TAG is not" >&2; return 1; }
+    stack_pull_images "$dir" "$STACK_PULL_REGISTRY" "$STACK_PULL_TAG" || return 1
+  elif [ "${SKIP_IMAGE_BUILD:-}" = 1 ]; then
+    echo "SKIP_IMAGE_BUILD=1: building no image."
+  else
     echo "Building the stack's images (docker-bake.hcl, group stack)..."
     stack_bake "$dir" --load stack
     return
   fi
-  echo "SKIP_IMAGE_BUILD=1: building no image; checking the e2e group's images are in the image store..."
   local def missing
   def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" e2e)" || return 1
   missing="$(jq -r '.group.e2e.targets[] as $t | .target[$t].tags[0]' <<<"$def" | while read -r image; do
     docker image inspect "$image" >/dev/null 2>&1 || echo "$image"
   done)"
   if [ -n "$missing" ]; then
-    echo "stack_build_images: SKIP_IMAGE_BUILD=1, but these images are not in the image store:" >&2
+    echo "stack_build_images: these images are not in the image store:" >&2
     sed 's/^/  /' <<<"$missing" >&2
     return 1
   fi
+  echo "Every image of the e2e group is in the image store."
 }
 
-# stack_image_pairs <repo dir> <registry> <tag>: one line per target of the e2e
-# group, "<registry image> <local name>", in target order.
-stack_image_pairs() {
-  local dir="$1" registry="$2" tag="$3" remote local
+# stack_pull_images <repo dir> <registry> <tag>: pulls each image of the e2e
+# group from <registry>:<target>-<tag>, up to four at once, and tags it with
+# its local name. Fails, naming each image it could not pull, before it tags
+# any.
+stack_pull_images() {
+  local dir="$1" registry="$2" tag="$3" remote local pairs failed
   remote="$(STACK_REGISTRY="$registry" STACK_TAG="$tag" STACK_CACHE='' stack_print "$dir" e2e)" || return 1
   local="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$dir" e2e)" || return 1
-  jq -nr --argjson r "$remote" --argjson l "$local" '
+  pairs="$(jq -nr --argjson r "$remote" --argjson l "$local" '
     $r.group.e2e.targets[] as $t
-    | "\($r.target[$t].tags[0]) \($l.target[$t].tags[0])"'
+    | "\($r.target[$t].tags[0]) \($l.target[$t].tags[0])"')" || return 1
+  [ -n "$pairs" ] || { echo "stack_pull_images: docker-bake.hcl's e2e group names no image" >&2; return 1; }
+  echo "Pulling $(wc -l <<<"$pairs" | tr -d ' ') images from ${registry} (tag suffix ${tag})..."
+  failed="$(cut -d' ' -f1 <<<"$pairs" | xargs -P 4 -I{} sh -c \
+    'docker pull -q "$1" >/dev/null 2>&1 || echo "$1"' _ {})"
+  if [ -n "$failed" ]; then
+    echo "stack_pull_images: could not pull these images (an image expires three days after its run; re-run every job of the run to build them again):" >&2
+    sed 's/^/  /' <<<"$failed" >&2
+    return 1
+  fi
+  while read -r remote local; do
+    docker tag "$remote" "$local" || return 1
+    echo "  ${local} <- ${remote}"
+  done <<<"$pairs"
 }

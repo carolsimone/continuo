@@ -5,7 +5,8 @@
 # differs from the image compose gives the service (one behind a profile too), two targets with one local
 # tag, a target with no local tag, a target whose registry tag or cache does
 # not follow the target's name, and a target the registry would not label with
-# its run.
+# its run, and an image scripts/lib/registry.sh pushes to the local registry
+# that no target of the e2e group builds.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/check-stack-images.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -37,6 +38,13 @@ services:
     build: { context: api }
     image: fixture-dev:latest
 YAML
+  mkdir -p "$d/scripts/lib"
+  cat > "$d/scripts/lib/registry.sh" <<'SH'
+JOB_PLATFORM_IMAGES="fixture-job:latest"
+PY_FIXTURE_IMAGE="fixture-job:latest"
+PY_MISMATCH_IMAGE="fixture-job:latest"
+NAMED_USER_IMAGE="fixture-job:latest"
+SH
   echo "$d"
 }
 
@@ -60,7 +68,7 @@ function "cache_to" {
   params = [name]
   result = STACK_CACHE == "" ? [] : ["type=registry,ref=\${STACK_CACHE}:\${name},mode=max"]
 }
-target "_ci" {
+target "_run-label" {
   labels = STACK_REGISTRY == "" ? {} : { "org.continuo.ci-run" = STACK_TAG }
 }
 group "stack" { targets = ["e2e"] }
@@ -69,13 +77,13 @@ $3
 HCL
 }
 api='target "api" {
-  inherits = ["_ci"]
+  inherits = ["_run-label"]
   tags = tags("api", "${STACK_PROJECT}-api")
   cache-from = cache_from("api")
   cache-to = cache_to("api")
 }'
 job='target "job" {
-  inherits = ["_ci"]
+  inherits = ["_run-label"]
   tags = tags("job", "fixture-job:latest")
   cache-from = cache_from("job")
   cache-to = cache_to("job")
@@ -131,7 +139,7 @@ assert "a target with no registry cache fails" "[ $rc -ne 0 ] && grep -q 'cache'
 d="$(fixture profiled)"; bake "$d" '"api", "job", "dev"' "$api
 $job
 target \"dev\" {
-  inherits = [\"_ci\"]
+  inherits = [\"_run-label\"]
   context = \"job\"
   tags = tags(\"dev\", \"fixture-other:latest\")
   cache-from = cache_from(\"dev\")
@@ -139,6 +147,12 @@ target \"dev\" {
 }"
 run "$d"
 assert "a target named after a compose service of a profile that builds another image fails" "[ $rc -ne 0 ] && grep -q 'fixture-dev:latest' '$tmp/out'"
+
+d="$(fixture registryname)"; bake "$d" '"api", "job"' "$api
+$job"
+sed -i.bak 's/^NAMED_USER_IMAGE=.*/NAMED_USER_IMAGE="fixture-named:latest"/' "$d/scripts/lib/registry.sh"
+run "$d"
+assert "an image scripts/lib/registry.sh pushes that no e2e target builds fails" "[ $rc -ne 0 ] && grep -q 'fixture-named:latest' '$tmp/out'"
 
 d="$(fixture nolabel)"; bake "$d" '"api", "job"' "$api
 target \"job\" {

@@ -11,6 +11,7 @@ name: ci-sharded
 #   - trino-seed-load: continuo-dbt's seed load macro against a real Trino,
 #   - images: every image of the e2e stack, built once and pushed to the
 #     GitHub Container Registry,
+#   - expire-images: deletes that registry's images older than three days,
 #   - e2e: the e2e suite in shards, each shard on its own runner with its own
 #     stack (compose, kind, registry), since tests share and clean global
 #     state and cannot run side by side on one stack. Each shard pulls the
@@ -68,6 +69,12 @@ env:
   # applies to each job's own processes only.
   BUILDX_BUILDER: default
   SHARDS: ${{ github.event.inputs.shards || '6' }}
+  # The GitHub Container Registry packages the images job pushes the stack's
+  # images and their build cache to, and how many days expire-images keeps
+  # them.
+  CI_IMAGES_PACKAGE: continuo-ci-images
+  CI_CACHE_PACKAGE: continuo-ci-cache
+  CI_IMAGES_KEEP_DAYS: "3"
   # The name the first e2e shard's container tests are timed under, beside the
   # e2e tests in tests/e2e/durations.json, so the plan gives that shard fewer
   # tests.
@@ -296,16 +303,13 @@ jobs:
     # per run, and pushes each to ghcr.io/<owner>/continuo-ci-images as
     # <target>-run-<run id>, labelled with the run. The build cache is a
     # registry cache too, ghcr.io/<owner>/continuo-ci-cache:<target>
-    # (mode=max). Every e2e shard pulls the images (scripts/ci-pull-images.sh).
+    # (mode=max). Every e2e shard pulls the images in scripts/setup.sh, while
+    # its kind cluster is created. The builder runs at most four build steps
+    # at once, one per CPU of the runner.
     #
     # A pull request from a fork gets a read-only token and cannot push: this
     # job then pushes nothing and leaves its outputs empty, and each shard
-    # builds its own images (scripts/setup.sh).
-    #
-    # Last, it deletes the images older than three days and the cache versions
-    # a newer push untagged three days ago or more
-    # (scripts/ci-expire-images.sh), so neither package grows without end. A
-    # job re-run more than three days after its run finds no images.
+    # builds its own images in scripts/setup.sh.
     # Skipped on a docs-only pull request.
     needs: changes
     if: needs.changes.outputs.docs-only != 'true'
@@ -330,8 +334,8 @@ jobs:
           fi
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           {
-            echo "registry=ghcr.io/${owner}/continuo-ci-images"
-            echo "cache=ghcr.io/${owner}/continuo-ci-cache"
+            echo "registry=ghcr.io/${owner}/${CI_IMAGES_PACKAGE}"
+            echo "cache=ghcr.io/${owner}/${CI_CACHE_PACKAGE}"
             echo "tag=run-${GITHUB_RUN_ID}"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -357,6 +361,9 @@ jobs:
         with:
           use: false
           cache-binary: false
+          buildkitd-config-inline: |
+            [worker.oci]
+              max-parallelism = 4
 
       - name: Build and push the stack's images
         if: steps.refs.outputs.tag != ''
@@ -375,14 +382,34 @@ jobs:
           push: true
           provenance: false
 
-      - name: Expire old images
-        if: steps.refs.outputs.tag != ''
+  expire-images:
+    # Deletes the images older than CI_IMAGES_KEEP_DAYS days and the cache
+    # versions a newer push left untagged that long ago or more
+    # (scripts/ci-expire-images.sh), so neither package grows without end. No
+    # shard needs it, so a failed expiry stops no test; the final ci-sharded
+    # job still fails on it. A job re-run after its images expired finds none.
+    # Its steps run only when the images job pushed: on a fork's pull request
+    # the job passes doing nothing, since the final job fails a skipped job.
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        if: needs.images.outputs.tag != ''
+        with:
+          sparse-checkout: scripts/ci-expire-images.sh
+          sparse-checkout-cone-mode: false
+      - name: Expire old images and cache versions
+        if: needs.images.outputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          bash scripts/ci-expire-images.sh "${GITHUB_REPOSITORY_OWNER}" continuo-ci-images 3
-          bash scripts/ci-expire-images.sh "${GITHUB_REPOSITORY_OWNER}" continuo-ci-cache 3 --untagged-only
+          bash scripts/ci-expire-images.sh "${GITHUB_REPOSITORY_OWNER}" "${CI_IMAGES_PACKAGE}" "${CI_IMAGES_KEEP_DAYS}"
+          bash scripts/ci-expire-images.sh "${GITHUB_REPOSITORY_OWNER}" "${CI_CACHE_PACKAGE}" "${CI_IMAGES_KEEP_DAYS}" --untagged-only
 
   e2e:
     needs: [plan, images]
@@ -400,8 +427,11 @@ jobs:
       # The local tag of the dbt project images, the same in every shard and
       # every re-run of one.
       STACK_DBT_TAG: e2e-${{ github.run_id }}
-      # setup.sh builds no image when the images job pushed them.
-      SKIP_IMAGE_BUILD: ${{ needs.images.outputs.tag != '' && '1' || '' }}
+      # setup.sh pulls the images job's images, while the kind cluster is
+      # created, instead of building them; both are empty on a fork's pull
+      # request, whose shards build their own.
+      STACK_PULL_REGISTRY: ${{ needs.images.outputs.registry }}
+      STACK_PULL_TAG: ${{ needs.images.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
 
@@ -428,13 +458,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull the stack's images
-        # Every image of docker-bake.hcl's e2e group, under the name setup.sh
-        # would have built it with. A shard of a fork's pull request builds
-        # them in setup.sh instead.
-        if: needs.images.outputs.tag != ''
-        run: bash scripts/ci-pull-images.sh "${{ needs.images.outputs.registry }}" "${{ needs.images.outputs.tag }}"
 
       - name: Set up infrastructure
         # setup.sh starts `kind create cluster` in the background, which a
@@ -517,7 +540,7 @@ jobs:
     # also merges the shards' test durations into one file, which refreshes
     # tests/e2e/durations.json when copied over it; a docs-only pull request
     # runs no shard and records none.
-    needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, images, e2e]
+    needs: [changes, checks, plan, go-tests, topology-controller-image, trino-seed-load, images, expire-images, e2e]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

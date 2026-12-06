@@ -201,3 +201,18 @@ func TestCIShardedAlwaysRunJobsAreTheOnesDocsOnlyKeeps(t *testing.T) {
 		t.Errorf("a docs-only pull request runs the jobs %q of ci-sharded.yml, but ALWAYS_RUN in scripts/ci-sharded-gate.sh is %q", runs, alwaysRun)
 	}
 }
+
+// The final job passes a skipped job only on a docs-only pull request
+// (scripts/ci-sharded-gate.sh), so no other job may carry a condition that
+// skips it: on any other pull request, a fork's included, that skip would fail
+// the required check. A job that does nothing in some case, such as
+// expire-images on a fork's pull request, conditions its steps instead.
+func TestCIShardedJobsSkipOnlyOnDocsOnly(t *testing.T) {
+	wf := readCIShardedWorkflow(t)
+	for name, job := range wf.Jobs {
+		if name == "ci-sharded" || job.If == "" || job.If == docsOnlySkip {
+			continue
+		}
+		t.Errorf("job %s runs only if %q: the final job fails on a skipped job unless the pull request is docs-only; condition its steps instead", name, job.If)
+	}
+}

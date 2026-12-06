@@ -352,10 +352,12 @@ test-topology:
 #   images job build the stack's images from, must build every image
 #   docker-compose.yml builds, under the name compose gives it, with one local
 #   tag per target, and in the registry under <target>-<tag> with a registry
-#   cache and the run's label. Its _test.sh runs it against fixture
-#   repositories; stack-images_test.sh runs the build and the
-#   SKIP_IMAGE_BUILD=1 check of scripts/lib/stack-images.sh against a stub
-#   docker. Both need docker with buildx and compose, and jq.
+#   cache and the run's label, and every image scripts/lib/registry.sh pushes
+#   by name must be one it builds. Its _test.sh runs it against fixture
+#   repositories; stack-images_test.sh runs the three modes of
+#   scripts/lib/stack-images.sh (build, pull from the images job's registry,
+#   SKIP_IMAGE_BUILD=1) against a stub docker. Both need docker with buildx and
+#   compose, jq and python3.
 # - check-docker-state-isolation: a workflow job that can run on a self-hosted
 #   runner and uses Docker must keep its ~/.docker (builder pointer, registry
 #   credentials) private to the job; a GitHub-hosted job runs on a machine of
@@ -464,9 +466,7 @@ test-topology:
 # image store) and install-host-tools_test.sh (kubectl at the kind cluster's
 # version, which every tracked mention of the kind node image must name).
 # e2e-shards_test.sh runs the planner that splits the e2e suite into shards.
-# ci-pull-images_test.sh runs the pull of the images job's images into an e2e
-# shard against a stub docker: every image of the e2e group under its local
-# name, and a failed pull named. ci-expire-images_test.sh runs the expiry of
+# ci-expire-images_test.sh runs the expiry of
 # old image versions against a stub gh: by age, tagged versions kept with
 # --untagged-only, an already deleted version tolerated, any other failed
 # delete reported.
@@ -547,7 +547,6 @@ guards:
 	bash scripts/sarif-rebase_test.sh
 	bash scripts/e2e-shards_test.sh
 	bash scripts/ci-sharded-gate_test.sh
-	bash scripts/ci-pull-images_test.sh
 	bash scripts/ci-expire-images_test.sh
 	cd pkg && go test ./...
 	cd pkg && go test -race ./lifecycle/...

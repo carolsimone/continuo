@@ -1,9 +1,16 @@
 package deploycheck
 
 import (
+	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
+
+// ghaCacheTo matches a build command's --cache-to that names the GitHub
+// Actions cache.
+var ghaCacheTo = regexp.MustCompile(`--cache-to[= ]\S*type=gha`)
 
 // usesAction reports whether a step runs the action <name> at any version.
 func usesAction(s ciStep, name string) bool {
@@ -14,29 +21,58 @@ func usesAction(s ciStep, name string) bool {
 // repository, and what ci-sharded wrote there would push out the caches
 // main's deploy builds read. Images and their build cache go to the GitHub
 // Container Registry instead (the images job). An action that caches by
-// default is told not to.
+// default is told not to. The rule covers the workflow's steps, the local
+// composite actions they use, and the build commands its steps run.
 func TestCIShardedWritesNoActionsCache(t *testing.T) {
 	wf := readCIShardedWorkflow(t)
+	type stepsOf struct {
+		where string
+		steps []ciStep
+	}
+	var all []stepsOf
+	seen := map[string]bool{}
 	for name, job := range wf.Jobs {
+		all = append(all, stepsOf{"job " + name, job.Steps})
 		for _, s := range job.Steps {
+			if strings.HasPrefix(s.Uses, "./") && !seen[s.Uses] {
+				seen[s.Uses] = true
+				var action struct {
+					Runs struct {
+						Steps []ciStep `yaml:"steps"`
+					} `yaml:"runs"`
+				}
+				path := strings.Split(strings.TrimPrefix(s.Uses, "./"), "/")
+				if err := yaml.Unmarshal([]byte(readRepoFile(t, append(path, "action.yml")...)), &action); err != nil {
+					t.Fatalf("parse %s/action.yml: %v", s.Uses, err)
+				}
+				all = append(all, stepsOf{"action " + s.Uses, action.Runs.Steps})
+			}
+		}
+	}
+	for _, group := range all {
+		name := group.where
+		for _, s := range group.steps {
 			step := s.Name
 			if step == "" {
 				step = s.Uses
 			}
 			switch {
 			case usesAction(s, "actions/cache"), usesAction(s, "actions/cache/save"):
-				t.Errorf("job %s, step %q: %s writes the GitHub Actions cache", name, step, s.Uses)
+				t.Errorf("%s, step %q: %s writes the GitHub Actions cache", name, step, s.Uses)
 			case usesAction(s, "actions/setup-go") && s.With["cache"] != "false":
-				t.Errorf("job %s, step %q: actions/setup-go caches the module and build caches unless it has cache: false", name, step)
+				t.Errorf("%s, step %q: actions/setup-go caches the module and build caches unless it has cache: false", name, step)
 			case usesAction(s, "actions/setup-node") && (s.With["package-manager-cache"] != "false" || s.With["cache"] != ""):
-				t.Errorf("job %s, step %q: actions/setup-node caches npm unless it has package-manager-cache: false and no cache", name, step)
+				t.Errorf("%s, step %q: actions/setup-node caches npm unless it has package-manager-cache: false and no cache", name, step)
 			case usesAction(s, "docker/setup-buildx-action") && s.With["cache-binary"] != "false":
-				t.Errorf("job %s, step %q: docker/setup-buildx-action caches the buildx binary unless it has cache-binary: false", name, step)
+				t.Errorf("%s, step %q: docker/setup-buildx-action caches the buildx binary unless it has cache-binary: false", name, step)
 			}
 			for key, value := range s.With {
 				if strings.Contains(value, "type=gha") && (key == "cache-to" || strings.Contains(value, "cache-to")) {
-					t.Errorf("job %s, step %q: %s writes a build cache to the GitHub Actions cache: %s", name, step, key, value)
+					t.Errorf("%s, step %q: %s writes a build cache to the GitHub Actions cache: %s", name, step, key, value)
 				}
+			}
+			if ghaCacheTo.MatchString(s.Run) {
+				t.Errorf("%s, step %q: its command writes a build cache to the GitHub Actions cache", name, step)
 			}
 		}
 	}
@@ -105,6 +141,9 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 	needsImages := false
 	for _, n := range e2e.Needs {
 		needsImages = needsImages || n == "images"
+		if n == "expire-images" {
+			t.Error("the e2e job needs expire-images: a failed expiry would stop every shard")
+		}
 	}
 	if !needsImages {
 		t.Error("the e2e job does not need the images job")
@@ -112,15 +151,19 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 	if got := e2e.Permissions["packages"]; got != "read" {
 		t.Errorf("the e2e job's packages permission is %q, want read: it pulls the images job's images", got)
 	}
-	if !strings.Contains(e2e.Env["SKIP_IMAGE_BUILD"], "needs.images.outputs.tag") {
-		t.Errorf("the e2e job's SKIP_IMAGE_BUILD is %q, want it set from needs.images.outputs.tag, so setup.sh builds only when nothing was pushed", e2e.Env["SKIP_IMAGE_BUILD"])
+	// setup.sh pulls the images while the kind cluster is created; with no
+	// registry (a fork's pull request) it builds them.
+	for v, out := range map[string]string{"STACK_PULL_REGISTRY": "needs.images.outputs.registry", "STACK_PULL_TAG": "needs.images.outputs.tag"} {
+		if !strings.Contains(e2e.Env[v], out) {
+			t.Errorf("the e2e job's %s is %q, want it set from %s", v, e2e.Env[v], out)
+		}
 	}
 	pulls := false
 	for _, s := range e2e.Steps {
-		if strings.Contains(s.Run, "scripts/ci-pull-images.sh") {
+		if usesAction(s, "docker/login-action") {
 			pulls = true
 			if !strings.Contains(s.If, "needs.images.outputs.tag") {
-				t.Errorf("the e2e job's pull step runs on %q, want it to run only when the images job pushed a tag", s.If)
+				t.Errorf("the e2e job logs in to the registry on %q, want it only when the images job pushed a tag", s.If)
 			}
 		}
 		if s.Uses == "./.github/actions/provide-continuo-base" {
@@ -128,6 +171,26 @@ func TestCIShardedBuildsTheStackImagesOnce(t *testing.T) {
 		}
 	}
 	if !pulls {
-		t.Error("the e2e job has no step that runs scripts/ci-pull-images.sh")
+		t.Error("the e2e job does not log in to the registry it pulls from")
+	}
+
+	expire, ok := wf.Jobs["expire-images"]
+	if !ok {
+		t.Fatal("ci-sharded.yml has no expire-images job")
+	}
+	if got := expire.Permissions["packages"]; got != "write" {
+		t.Errorf("the expire-images job's packages permission is %q, want write: it deletes package versions", got)
+	}
+	runsExpiry := false
+	for _, s := range expire.Steps {
+		if strings.Contains(s.Run, "scripts/ci-expire-images.sh") {
+			runsExpiry = true
+			if !strings.Contains(s.If, "needs.images.outputs.tag") {
+				t.Errorf("the expire-images step runs on %q, want it only when the images job pushed", s.If)
+			}
+		}
+	}
+	if !runsExpiry {
+		t.Error("the expire-images job does not run scripts/ci-expire-images.sh")
 	}
 }

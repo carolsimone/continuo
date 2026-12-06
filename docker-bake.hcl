@@ -6,7 +6,7 @@
 # Groups:
 #   - e2e: every image the running stack and its e2e suite use. ci-sharded's
 #     images job builds and pushes it once per run; each e2e shard pulls it
-#     (scripts/ci-pull-images.sh).
+#     (stack_build_images in scripts/lib/stack-images.sh).
 #   - stack: e2e and the base images the others build on. scripts/setup.sh
 #     builds and loads it.
 #
@@ -62,12 +62,8 @@ function "cache_to" {
 # In the registry, each image is labelled with the run that pushed it, so no
 # two runs push the same image version and scripts/ci-expire-images.sh can
 # expire a run's images by age without touching a newer run's.
-target "_ci" {
+target "_run-label" {
   labels = STACK_REGISTRY == "" ? {} : { "org.continuo.ci-run" = STACK_TAG }
-}
-
-group "default" {
-  targets = ["stack"]
 }
 
 group "stack" {
@@ -109,7 +105,7 @@ group "e2e" {
 # ── Base images ──────────────────────────────────────────────────────────────
 
 target "continuo-base" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   context    = "."
   dockerfile = "Dockerfile.base"
   tags       = tags("continuo-base", "continuo-base:latest")
@@ -118,7 +114,7 @@ target "continuo-base" {
 }
 
 target "dbt-base" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   context    = "dbt/base"
   tags       = tags("dbt-base", "dbt-base:latest")
   cache-from = cache_from("dbt-base")
@@ -127,7 +123,7 @@ target "dbt-base" {
 
 # The Go component images, each FROM continuo-base:latest.
 target "_on-continuo-base" {
-  inherits = ["_ci"]
+  inherits = ["_run-label"]
   contexts = { continuo-base = "target:continuo-base" }
 }
 
@@ -156,7 +152,7 @@ target "catalog" {
 
 # Copies continuo's s3-sidecar scripts and continuo-dbt onto dbt-base.
 target "dbt-compile-and-load" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   contexts = {
     s3-sidecar   = "target:s3-sidecar"
     continuo-dbt = "target:continuo-dbt"
@@ -190,7 +186,7 @@ target "execution-controller" {
 }
 
 target "migrations" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   tags       = tags("migrations", "${STACK_PROJECT}-migrations")
   cache-from = cache_from("migrations")
   cache-to   = cache_to("migrations")
@@ -225,28 +221,28 @@ target "streams-init" {
 }
 
 target "stub-github" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   tags       = tags("stub-github", "${STACK_PROJECT}-stub-github")
   cache-from = cache_from("stub-github")
   cache-to   = cache_to("stub-github")
 }
 
 target "stub-llm" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   tags       = tags("stub-llm", "${STACK_PROJECT}-stub-llm")
   cache-from = cache_from("stub-llm")
   cache-to   = cache_to("stub-llm")
 }
 
 target "topology-controller" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   tags       = tags("topology-controller", "${STACK_PROJECT}-topology-controller")
   cache-from = cache_from("topology-controller")
   cache-to   = cache_to("topology-controller")
 }
 
 target "ui" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   tags       = tags("ui", "${STACK_PROJECT}-ui")
   cache-from = cache_from("ui")
   cache-to   = cache_to("ui")
@@ -256,7 +252,7 @@ target "ui" {
 
 # A Job's sidecar; scripts/setup.sh pushes it to the local registry.
 target "s3-sidecar" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   context    = "s3-sidecar"
   tags       = tags("s3-sidecar", "s3-sidecar:latest")
   cache-from = cache_from("s3-sidecar")
@@ -289,7 +285,7 @@ target "worker-prod" {
 
 # A dbt image that runs as a named user, built on continuo-dbt.
 target "e2e-named-user" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   context    = "tests/e2e/fixtures/named-user"
   contexts   = { continuo-dbt = "target:continuo-dbt" }
   tags       = tags("e2e-named-user", "continuo-e2e-named-user:latest")
@@ -300,7 +296,7 @@ target "e2e-named-user" {
 # The python e2e fixture: the published runtime base plus a project's
 # contracts and scripts. The Dockerfile has two targets, one image each.
 target "e2e-py-probe" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   context    = "tests/e2e/fixtures/py-probe"
   target     = "probe"
   tags       = tags("e2e-py-probe", "continuo-e2e-py-probe:latest")
@@ -309,7 +305,7 @@ target "e2e-py-probe" {
 }
 
 target "e2e-py-mismatch" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   context    = "tests/e2e/fixtures/py-probe"
   target     = "mismatch"
   tags       = tags("e2e-py-mismatch", "continuo-e2e-py-probe:mismatch")
@@ -320,7 +316,7 @@ target "e2e-py-mismatch" {
 # The dbt project images, which scripts/setup.sh pushes to the local registry
 # under STACK_DBT_TAG.
 target "_dbt-project" {
-  inherits   = ["_ci"]
+  inherits   = ["_run-label"]
   dockerfile = "Dockerfile.local"
   contexts   = { dbt-base = "target:dbt-base" }
 }

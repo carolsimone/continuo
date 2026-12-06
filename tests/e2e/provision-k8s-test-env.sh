@@ -3,6 +3,7 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/registry.sh"
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/stack-images.sh"
 
 # Script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,41 +26,21 @@ log_info "Docker bridge IP: ${DOCKER_BRIDGE_IP}"
 # Export for envsubst
 export DOCKER_BRIDGE_IP
 
-log_info "Building controller image..."
-
 cd "${REPO_ROOT}"
 
-log_info "Building execution-controller image"
-docker build -f execution-controller/Dockerfile.dev -t continuo-execution-controller:latest . || {
-  log_error "failed to build execution-controller image"
+# The images this script loads into kind and pushes to the local registry,
+# built in one `docker buildx bake` run of docker-bake.hcl
+# (scripts/lib/stack-images.sh), as scripts/setup.sh builds them. The dbt
+# project images are built under a temporary tag and tagged by their content
+# below.
+log_info "Building the controller, worker, Job and fixture images..."
+STACK_DBT_TAG=build-tmp stack_bake "${REPO_ROOT}" --load \
+  execution-controller worker-prod s3-sidecar continuo-dbt \
+  e2e-py-probe e2e-py-mismatch e2e-named-user \
+  dbt-service-1 dbt-service-2 dbt-service-3 || {
+  log_error "failed to build the images"
   exit 1
 }
-
-log_info "Building worker image"
-docker build -f worker/Dockerfile.prod --build-arg BASE_IMAGE=continuo-base:latest -t continuo-worker:latest . || {
-  log_error "failed to build worker image"
-  exit 1
-}
-
-log_info "Building dbt base image..."
-DOCKER_BUILDKIT=1 docker build -t dbt-base:latest dbt/base/ || { log_error "failed to build dbt-base"; exit 1; }
-log_info "Building s3-sidecar image..."
-DOCKER_BUILDKIT=1 docker build -t s3-sidecar:latest s3-sidecar/ || { log_error "failed to build s3-sidecar"; exit 1; }
-log_info "Building continuo-dbt image..."
-DOCKER_BUILDKIT=1 docker build -t continuo-dbt:latest -f execution-controller/Dockerfile.continuo-dbt \
-  --build-arg BASE_IMAGE=continuo-base:latest . || { log_error "failed to build continuo-dbt"; exit 1; }
-# The python e2e fixture images: the published runtime base plus the fixture's
-# contracts and scripts, one build per Dockerfile target.
-log_info "Building python e2e fixture images..."
-DOCKER_BUILDKIT=1 docker build --target probe -t "${PY_FIXTURE_IMAGE}" tests/e2e/fixtures/py-probe/ \
-  || { log_error "failed to build ${PY_FIXTURE_IMAGE}"; exit 1; }
-DOCKER_BUILDKIT=1 docker build --target mismatch -t "${PY_MISMATCH_IMAGE}" tests/e2e/fixtures/py-probe/ \
-  || { log_error "failed to build ${PY_MISMATCH_IMAGE}"; exit 1; }
-# The image whose user is a name, which the named-user e2e test runs as a
-# python node's image (built on continuo-dbt, so it builds after it).
-log_info "Building the named-user e2e fixture image..."
-DOCKER_BUILDKIT=1 docker build -t "${NAMED_USER_IMAGE}" tests/e2e/fixtures/named-user/ \
-  || { log_error "failed to build ${NAMED_USER_IMAGE}"; exit 1; }
 
 # execution-controller and the worker run in kind as Deployments, not as Jobs,
 # so their images are loaded into the node directly.
@@ -70,19 +51,16 @@ kind load docker-image continuo-execution-controller:latest --name continuo || {
 }
 kind load docker-image continuo-worker:latest --name continuo || { log_error "failed to load worker into kind"; exit 1; }
 
-# Build each dbt project image and tag it by its own content digest (never
-# :latest). The controller composes the dbt job image as
+# Tag each dbt project image by its own content digest (never :latest). The controller composes the dbt job image as
 # <DOCKERHUB_USERNAME>/service-<n>:<image_tag>, with DOCKERHUB_USERNAME the
 # local registry, so the registry must hold exactly the tag the e2e seeds into
 # the production pointers. The per-project tags are written to the
 # bind-mounted tests/e2e/.image-tags file (immutable setup metadata); the e2e
 # rebuilds the production pointers from it before each consumer.
-log_info "Building dbt project images (content-hash tags)..."
+log_info "Tagging dbt project images by their content..."
 DBT_PER_PROJECT=""
 JOB_IMAGES=()
 for project in service-1 service-2 service-3; do
-  DOCKER_BUILDKIT=1 docker build -f "dbt/projects/${project}/Dockerfile.local" -t "${project}:build-tmp" "dbt/projects/${project}/" \
-    || { log_error "failed to build ${project}"; exit 1; }
   img_id="$(docker image inspect --format '{{.Id}}' "${project}:build-tmp")"
   tag="${img_id#sha256:}"; tag="${tag:0:12}"
   docker tag "${project}:build-tmp" "${project}:${tag}"

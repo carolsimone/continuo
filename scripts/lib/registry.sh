@@ -36,6 +36,10 @@ PY_MISMATCH_IMAGE="continuo-e2e-py-probe:mismatch"
 # built on continuo-dbt): the named-user e2e test posts its recorded reference
 # as a python node's image_tag and expects every attempt to fail image_user.
 NAMED_USER_IMAGE="continuo-e2e-named-user:latest"
+# continuo's own images a Job runs, which push_job_images pushes as they are
+# tagged locally (docker-bake.hcl builds them; scripts/check-stack-images.sh
+# holds these names to it).
+JOB_PLATFORM_IMAGES="continuo-dbt:latest s3-sidecar:latest"
 # The validation image, published by continuo-python-runtime, pulled and
 # pushed by push_job_images.
 VALIDATION_IMAGE_REF="ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0"
@@ -282,7 +286,8 @@ push_job_images(){
     log_error "push_job_images: could not write ${tmp}"; rm -f "$tmp"; return 1; }
   docker pull "$VALIDATION_IMAGE_REF" || {
     log_error "push_job_images: could not pull ${VALIDATION_IMAGE_REF}"; rm -f "$tmp"; return 1; }
-  for image in "$@" continuo-dbt:latest s3-sidecar:latest "$VALIDATION_IMAGE_REF"; do
+  # shellcheck disable=SC2086 # JOB_PLATFORM_IMAGES is a list of image names.
+  for image in "$@" $JOB_PLATFORM_IMAGES "$VALIDATION_IMAGE_REF"; do
     registry_push "$tmp" "$image" || { rm -f "$tmp"; return 1; }
   done
   for source in "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE"; do

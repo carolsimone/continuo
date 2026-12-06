@@ -63,16 +63,16 @@ fi
 
 # Build the stack's images while the kind cluster creates: every image of
 # docker-bake.hcl's stack group, in one `docker buildx bake` run
-# (scripts/lib/stack-images.sh). With SKIP_IMAGE_BUILD=1 nothing is built:
-# ci-sharded's e2e shards pull the images (scripts/ci-pull-images.sh) first,
-# and the run checks that every one is in the image store.
+# (scripts/lib/stack-images.sh). With STACK_PULL_REGISTRY and STACK_PULL_TAG
+# set it pulls them instead, as ci-sharded's e2e shards do; with
+# SKIP_IMAGE_BUILD=1 it uses the images already in the image store. Either way
+# it checks that every image the stack runs is there.
 #
 # The dbt project images are tagged STACK_DBT_TAG, which defaults to the commit
 # and the time, so each setup's tag is new; push_job_images pushes them to the
 # local registry under it.
-IMAGE_TAG="${STACK_DBT_TAG:-$(git rev-parse --short HEAD)-$(date +%s)}"
-export STACK_DBT_TAG="$IMAGE_TAG"
-echo "Using IMAGE_TAG=${IMAGE_TAG} for dbt project images"
+export STACK_DBT_TAG="${STACK_DBT_TAG:-$(git rev-parse --short HEAD)-$(date +%s)}"
+echo "Using STACK_DBT_TAG=${STACK_DBT_TAG} for dbt project images"
 stack_build_images "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 echo "===== DIAG: the stack's images are in the image store ====="
 
@@ -81,7 +81,7 @@ DBT_PROJECTS=(service-1 service-2 service-3)
 PER_PROJECT=""
 for project in "${DBT_PROJECTS[@]}"; do
     [ -n "$PER_PROJECT" ] && PER_PROJECT="${PER_PROJECT},"
-    PER_PROJECT="${PER_PROJECT}${project}=${IMAGE_TAG}"
+    PER_PROJECT="${PER_PROJECT}${project}=${STACK_DBT_TAG}"
 done
 export IMAGE_TAG_PER_PROJECT="$PER_PROJECT"
 echo "Exported IMAGE_TAG_PER_PROJECT=${IMAGE_TAG_PER_PROJECT}"
@@ -125,7 +125,7 @@ registry_start fresh
 registry_attach_cluster "${CLUSTER_NAME}"
 JOB_IMAGES=()
 for project in "${DBT_PROJECTS[@]}"; do
-    JOB_IMAGES+=("${project}:${IMAGE_TAG}")
+    JOB_IMAGES+=("${project}:${STACK_DBT_TAG}")
 done
 push_job_images tests/e2e/.image-digests "${JOB_IMAGES[@]}"
 registry_pull_on_cluster "${CLUSTER_NAME}" tests/e2e/.image-digests

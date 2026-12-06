@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fails if docker-bake.hcl does not define the stack's images the way
-# scripts/setup.sh, ci-sharded's images job and scripts/ci-pull-images.sh rely
+# scripts/setup.sh, tests/e2e/provision-k8s-test-env.sh and ci-sharded's
+# images job and e2e shards rely
 # on (scripts/lib/stack-images.sh describes the file):
 #   - every service docker-compose.yml builds and starts with no profile is a
 #     target of the e2e group, so a shard that pulls the group holds every
@@ -12,7 +13,10 @@
 #     <registry>:<target>-<tag>, and reads and writes the registry cache
 #     <cache>:<target> (mode=max), and is labelled org.continuo.ci-run=<tag>,
 #     so each run pushes image versions of its own, which
-#     scripts/ci-expire-images.sh expires by age.
+#     scripts/ci-expire-images.sh expires by age;
+#   - every image scripts/lib/registry.sh pushes to the local registry by name
+#     (JOB_PLATFORM_IMAGES and the fixture images) is the local tag of a target
+#     of the e2e group.
 #
 # Usage: scripts/check-stack-images.sh [repo dir]   (default: this repository)
 set -uo pipefail
@@ -26,7 +30,13 @@ compose_all="$(cd "$DIR" && docker compose --profile '*' config --format json)" 
 local_def="$(STACK_REGISTRY='' STACK_TAG='' STACK_CACHE='' stack_print "$DIR" stack)" || { echo "check-stack-images: docker buildx bake --print stack failed in ${DIR}" >&2; exit 1; }
 remote_def="$(STACK_REGISTRY=registry.example/ci STACK_TAG=t1 STACK_CACHE=registry.example/cache stack_print "$DIR" e2e)" || { echo "check-stack-images: docker buildx bake --print e2e failed in ${DIR}" >&2; exit 1; }
 
-violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" '
+[ -f "$DIR/scripts/lib/registry.sh" ] || { echo "check-stack-images: ${DIR} has no scripts/lib/registry.sh" >&2; exit 1; }
+# shellcheck disable=SC2086 # JOB_PLATFORM_IMAGES is a list of image names.
+registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
+  && printf '%s\n' $JOB_PLATFORM_IMAGES "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE") \
+  | jq -R . | jq -s .)" || { echo "check-stack-images: could not read the image names of scripts/lib/registry.sh" >&2; exit 1; }
+
+violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" '
   # The targets of a group, its nested groups expanded.
   def members($def; $g): [$def.group[$g].targets[] | if $def.group[.] then members($def; .)[] else . end];
   members($r; "e2e") as $e2e
@@ -50,6 +60,11 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
         | ($l.target[$s].tags // [])[0] as $got
         | select(($got // "" | sub(":latest$"; "")) != ($want | sub(":latest$"; "")))
         | "target \($s) is tagged \($got) locally, but compose names its image \($want)"),
+      # Every image scripts/lib/registry.sh pushes to the local registry is
+      # one the e2e group builds.
+      ([$e2e[] | ($l.target[.].tags // [])[0]] as $built
+        | $reg[] | select(. != "") | . as $img | select(any($built[]; . == $img) | not)
+        | "scripts/lib/registry.sh pushes \($img), but no target of the e2e group builds it"),
       # No two targets share a local tag.
       ([$stack[] | . as $t | {t: $t, tag: (($l.target[$t].tags // [])[0] // "" | sub(":latest$"; ""))}]
         | map(select(.tag != "")) | group_by(.tag)[] | select(length > 1)

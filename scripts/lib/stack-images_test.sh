@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # Runs stack_build_images (scripts/lib/stack-images.sh) against a stub docker
-# that hands compose and `buildx bake --print` to the real docker and logs
-# every build and image lookup: with no switch it builds and loads the stack
-# group; with SKIP_IMAGE_BUILD=1 it builds nothing, passes when every image of
-# the e2e group is in the image store, and fails naming each one that is not.
+# that hands compose and `buildx bake --print` to the real docker, so the image
+# list is the one docker-bake.hcl defines, and logs every build, pull, tag and
+# image lookup:
+#   - with no switch it builds and loads the stack group;
+#   - with SKIP_IMAGE_BUILD=1 it builds nothing, passes when every image of
+#     the e2e group is in the image store, and fails naming each one that is
+#     not;
+#   - with STACK_PULL_REGISTRY and STACK_PULL_TAG it builds nothing, pulls each
+#     image of the e2e group once from <registry>:<target>-<tag> and tags it
+#     with its local name, and fails naming each image it could not pull.
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="${HERE}/../.."
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$(cd "${HERE}/../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
 command -v jq >/dev/null || { echo "stack-images_test: jq is required" >&2; exit 1; }
@@ -19,6 +25,11 @@ case "\$1" in
   buildx)
     case " \$* " in *" --print "*) exec "$REAL_DOCKER" "\$@" ;; esac
     printf 'build %s\n' "\$*" >> "\$STUB_LOG" ;;
+  pull)
+    ref="\${@: -1}"
+    printf 'pull %s\n' "\$ref" >> "\$STUB_LOG"
+    case " \${STUB_MISSING:-} " in *" \$ref "*) echo "manifest unknown" >&2; exit 1 ;; esac ;;
+  tag) printf 'tag %s %s\n' "\$2" "\$3" >> "\$STUB_LOG" ;;
   image)
     ref="\${@: -1}"
     printf 'inspect %s\n' "\$ref" >> "\$STUB_LOG"
@@ -37,19 +48,42 @@ run(){
   rc=$?
 }
 
-run SKIP_IMAGE_BUILD=
+project="$(cd "$REPO" && docker compose config --format json | jq -r .name)"
+targets=$(cd "$REPO" && STACK_PROJECT="$project" docker buildx bake -f docker-compose.yml -f docker-bake.hcl --print e2e 2>/dev/null | jq -r '.group.e2e.targets | length')
+
+run SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG=
 assert "with no switch it passes" "[ $rc -eq 0 ]"
 assert "with no switch it builds and loads the stack group" "grep -q '^build buildx bake -f docker-compose.yml -f docker-bake.hcl --load stack$' '$tmp/log'"
-assert "with no switch it looks up no image" "! grep -q '^inspect' '$tmp/log'"
+assert "with no switch it pulls and looks up no image" "! grep -q '^pull\\|^inspect' '$tmp/log'"
 
 run SKIP_IMAGE_BUILD=1
 assert "with SKIP_IMAGE_BUILD=1 and every image there it passes" "[ $rc -eq 0 ]"
-assert "with SKIP_IMAGE_BUILD=1 it builds nothing" "! grep -q '^build' '$tmp/log'"
+assert "with SKIP_IMAGE_BUILD=1 it builds and pulls nothing" "! grep -q '^build\\|^pull' '$tmp/log'"
 assert "with SKIP_IMAGE_BUILD=1 it looks up the e2e images under their local names" "grep -qx 'inspect continuo-execution-controller:latest' '$tmp/log' && grep -qx 'inspect service-1:dbt-7' '$tmp/log'"
 
 run SKIP_IMAGE_BUILD=1 "STUB_MISSING=continuo-worker:latest service-2:dbt-7"
 assert "with SKIP_IMAGE_BUILD=1 and an image missing it fails" "[ $rc -ne 0 ]"
 assert "the failure names every missing image" "grep -q 'continuo-worker:latest' '$tmp/out' && grep -q 'service-2:dbt-7' '$tmp/out'"
 assert "a missing image is not built" "! grep -q '^build' '$tmp/log'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
+assert "in pull mode it passes" "[ $rc -eq 0 ]"
+assert "in pull mode it builds nothing" "! grep -q '^build' '$tmp/log'"
+assert "in pull mode every image of the e2e group is pulled once ($targets)" "[ \$(grep -c '^pull ' '$tmp/log') -eq $targets ] && [ \$(grep '^pull ' '$tmp/log' | sort -u | wc -l) -eq $targets ]"
+assert "a compose service is pulled under <target>-<tag>" "grep -qx 'pull ghcr.io/acme/ci-images:catalog-run-42' '$tmp/log'"
+assert "a compose service gets the name compose gives it" "grep -qx 'tag ghcr.io/acme/ci-images:catalog-run-42 ${project}-catalog' '$tmp/log'"
+assert "a compose service with its own image name keeps it" "grep -qx 'tag ghcr.io/acme/ci-images:execution-controller-run-42 continuo-execution-controller:latest' '$tmp/log'"
+assert "a dbt project image gets STACK_DBT_TAG" "grep -qx 'tag ghcr.io/acme/ci-images:dbt-service-1-run-42 service-1:dbt-7' '$tmp/log'"
+assert "a fixture image gets its local name" "grep -qx 'tag ghcr.io/acme/ci-images:e2e-py-mismatch-run-42 continuo-e2e-py-probe:mismatch' '$tmp/log'"
+assert "every pulled image is tagged" "[ \$(grep -c '^tag ' '$tmp/log') -eq $targets ]"
+assert "the base images are not pulled" "! grep -q 'continuo-base\\|dbt-base' '$tmp/log'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_MISSING=ghcr.io/acme/ci-images:ui-run-42"
+assert "in pull mode a failed pull fails" "[ $rc -ne 0 ]"
+assert "a failed pull names the image" "grep -q 'ghcr.io/acme/ci-images:ui-run-42' '$tmp/out'"
+assert "a failed pull tags nothing" "! grep -q '^tag' '$tmp/log'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=
+assert "a pull registry with no tag fails" "[ $rc -ne 0 ] && ! grep -q '^pull\\|^build' '$tmp/log'"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi
