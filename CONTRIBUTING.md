@@ -77,6 +77,31 @@ Each worktree's compose project is named after its directory, so the stacks shar
 nothing else. Never point tests at another worktree's database: a migration it does not
 know about fails its next Flyway validation.
 
+`make test-deps-up` remembers the ports in `.test-ports` (not tracked), so later runs in
+the same worktree use them with no ports named. A port on the command line wins; delete
+the file to go back to the defaults.
+
+To run some packages or tests of a component, against dependencies that are already up:
+
+```bash
+make test-go COMPONENT=execution-controller PKGS='./adapters/postgres ./adapters/metrics' \
+  RUN='WorkerConnections' SKIP_DEPS=1
+```
+
+`PKGS` names the packages of each component in `COMPONENT` (default `./...`), `RUN` the
+tests (`go test -run`, passed as written, so `RUN='^TestA$'` picks one test), and
+`SKIP_DEPS=1` skips `make test-deps-up`.
+
+Before you push, `make flake-check` runs every Go package your branch changes 50 times
+under the race detector, to find a test that fails only now and then. It compares with
+`origin/main` (`BASE=` names another ref), counts uncommitted and new files too, and
+skips `tests/e2e`. A deleted file counts for the package that still holds others. It runs
+no `-tags integration` test, and skips a package that holds only such tests; `make test-go`
+runs those once. The tests get none of your shell's database settings (`POSTGRES_*`,
+`REDIS_*`, `NEO4J_*`), so a test that needs a database skips instead of writing to a
+running stack. `COUNT=` sets the number of runs. A base that does not exist (an unfetched
+`origin/main`), and a package `go list` cannot read, fail the run.
+
 On macOS with colima, set `TESTCONTAINERS_RYUK_DISABLED=true`. Tests terminate the
 containers they start, even when they fail, but a run that is killed or times out leaves
 them running. This removes them, along with those of any test run still in progress:

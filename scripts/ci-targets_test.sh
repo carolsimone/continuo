@@ -39,7 +39,7 @@ chmod +x "$tmp/bin/"*
 mk(){
   : > "$tmp/log"
   PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
-    make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" "$@" >"$tmp/stdout" 2>"$tmp/out"
+    make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$tmp/test-ports" "$@" >"$tmp/stdout" 2>"$tmp/out"
   rc=$?
 }
 # var NAME: the value of a Makefile variable.
