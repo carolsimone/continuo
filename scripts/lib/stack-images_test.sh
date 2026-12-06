@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Runs stack_build_images (scripts/lib/stack-images.sh) against a stub docker
+# that hands compose and `buildx bake --print` to the real docker, so the image
+# list is the one docker-bake.hcl defines, and logs every build, pull, tag and
+# image lookup:
+#   - with no switch it builds and loads every target of the stack group,
+#     BUILD_BATCH (default 2) targets per bake run, the base images first, and
+#     builds with compose any service a compose profile adds;
+#   - with SKIP_IMAGE_BUILD=1 it builds nothing, passes when every image of
+#     the e2e group is in the image store, and fails naming each one that is
+#     not;
+#   - with STACK_PULL_REGISTRY and STACK_PULL_TAG it builds nothing, pulls each
+#     image of the e2e group once from <registry>:<target>-<tag> and tags it
+#     with its local name, and fails naming each image it could not pull with
+#     docker's error;
+#   - in skip and pull mode, a service a compose profile adds that
+#     docker-bake.hcl does not build fails it before it pulls.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$(cd "${HERE}/../.." && pwd)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
+assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
+command -v jq >/dev/null || { echo "stack-images_test: jq is required" >&2; exit 1; }
+
+REAL_DOCKER="$(command -v docker)"
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/docker" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+  compose)
+    case " \$* " in *" build "*) printf '%s\n' "\$*" >> "\$STUB_LOG"; exit 0 ;; esac
+    exec "$REAL_DOCKER" "\$@" ;;
+  buildx)
+    case " \$* " in *" --print "*) exec "$REAL_DOCKER" "\$@" ;; esac
+    printf 'build %s\n' "\$*" >> "\$STUB_LOG" ;;
+  pull)
+    ref="\${@: -1}"
+    printf 'pull %s\n' "\$ref" >> "\$STUB_LOG"
+    case " \${STUB_MISSING:-} " in *" \$ref "*) echo "manifest unknown" >&2; exit 1 ;; esac ;;
+  tag) printf 'tag %s %s\n' "\$2" "\$3" >> "\$STUB_LOG" ;;
+  image)
+    ref="\${@: -1}"
+    printf 'inspect %s\n' "\$ref" >> "\$STUB_LOG"
+    case " \${STUB_MISSING:-} " in *" \$ref "*) exit 1 ;; esac ;;
+  *) echo "unexpected docker \$*" >&2; exit 2 ;;
+esac
+STUB
+chmod +x "$tmp/bin/docker"
+
+# run [VAR=value...]: runs stack_build_images on this repository with the
+# given environment; exit code in $rc, docker calls in $tmp/log.
+run(){
+  : > "$tmp/log"
+  env COMPOSE_PROFILES= SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG= BUILD_BATCH= \
+    "$@" PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STACK_DBT_TAG=dbt-7 \
+    bash -c "source '${HERE}/stack-images.sh' && stack_build_images '$REPO'" >"$tmp/out" 2>&1
+  rc=$?
+}
+
+project="$(cd "$REPO" && docker compose config --format json | jq -r .name)"
+targets=$(cd "$REPO" && STACK_PROJECT="$project" docker buildx bake -f docker-compose.yml -f docker-bake.hcl --print e2e 2>/dev/null | jq -r '.group.e2e.targets | length')
+
+stack_targets=$(cd "$REPO" && STACK_PROJECT="$project" docker buildx bake -f docker-compose.yml -f docker-bake.hcl --print stack 2>/dev/null | jq -r '.target | length')
+# bakes: one line per bake run, the targets it built.
+bakes(){ grep '^build buildx bake' "$tmp/log" | sed 's/.* --load //'; }
+
+run SKIP_IMAGE_BUILD= STACK_PULL_REGISTRY= STACK_PULL_TAG= BUILD_BATCH=
+assert "with no switch it passes" "[ $rc -eq 0 ]"
+assert "with no switch it builds every target of the stack group once ($stack_targets)" "[ \$(bakes | tr ' ' '\\n' | grep -c .) -eq $stack_targets ] && [ \$(bakes | tr ' ' '\\n' | sort -u | grep -c .) -eq $stack_targets ]"
+assert "with no switch it builds two targets at a time" "[ \$(bakes | awk '{ if (NF > 2) bad=1 } END { print bad+0 }') -eq 0 ] && [ \$(bakes | wc -l) -eq $(( (stack_targets + 1) / 2 )) ]"
+assert "the base images are built in the first batch" "[ \"\$(bakes | head -1)\" = 'continuo-base dbt-base' ]"
+assert "with no switch it pulls and looks up no image" "! grep -q '^pull\\|^inspect' '$tmp/log'"
+assert "with no profile it builds nothing with compose" "! grep -q '^compose' '$tmp/log'"
+
+run BUILD_BATCH=5
+assert "BUILD_BATCH sets how many targets a bake run builds" "[ $rc -eq 0 ] && [ \$(bakes | wc -l) -eq $(( (stack_targets + 4) / 5 )) ]"
+
+run BUILD_BATCH=0
+assert "a BUILD_BATCH that is not a positive number fails before it builds" "[ $rc -ne 0 ] && ! grep -q '^build' '$tmp/log'"
+
+run COMPOSE_PROFILES=e2e
+assert "with a compose profile on, it builds the profile's services with compose too" "[ $rc -eq 0 ] && grep -q '^compose build e2e$' '$tmp/log'"
+assert "the compose build runs after every bake run" "[ \"\$(tail -1 '$tmp/log')\" = 'compose build e2e' ]"
+
+run COMPOSE_PROFILES=e2e SKIP_IMAGE_BUILD=1
+assert "in skip mode a profile service the bake file does not build fails" "[ $rc -ne 0 ] && grep -q 'e2e' '$tmp/out' && grep -q 'COMPOSE_PROFILES' '$tmp/out'"
+
+run COMPOSE_PROFILES=e2e STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
+assert "in pull mode a profile service the bake file does not build fails before it pulls" "[ $rc -ne 0 ] && ! grep -q '^pull' '$tmp/log' && grep -q 'COMPOSE_PROFILES.*: e2e\\.' '$tmp/out'"
+
+run SKIP_IMAGE_BUILD=1
+assert "with SKIP_IMAGE_BUILD=1 and every image there it passes" "[ $rc -eq 0 ]"
+assert "with SKIP_IMAGE_BUILD=1 it builds and pulls nothing" "! grep -q '^build\\|^pull' '$tmp/log'"
+assert "with SKIP_IMAGE_BUILD=1 it looks up the e2e images under their local names" "grep -qx 'inspect continuo-execution-controller:latest' '$tmp/log' && grep -qx 'inspect service-1:dbt-7' '$tmp/log'"
+
+run SKIP_IMAGE_BUILD=1 "STUB_MISSING=continuo-worker:latest service-2:dbt-7"
+assert "with SKIP_IMAGE_BUILD=1 and an image missing it fails" "[ $rc -ne 0 ]"
+assert "the failure names every missing image" "grep -q 'continuo-worker:latest' '$tmp/out' && grep -q 'service-2:dbt-7' '$tmp/out'"
+assert "a missing image is not built" "! grep -q '^build' '$tmp/log'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42
+assert "in pull mode it passes" "[ $rc -eq 0 ]"
+assert "in pull mode it builds nothing" "! grep -q '^build' '$tmp/log'"
+assert "in pull mode every image of the e2e group is pulled once ($targets)" "[ \$(grep -c '^pull ' '$tmp/log') -eq $targets ] && [ \$(grep '^pull ' '$tmp/log' | sort -u | wc -l) -eq $targets ]"
+assert "a compose service is pulled under <target>-<tag>" "grep -qx 'pull ghcr.io/acme/ci-images:catalog-run-42' '$tmp/log'"
+assert "a compose service gets the name compose gives it" "grep -qx 'tag ghcr.io/acme/ci-images:catalog-run-42 ${project}-catalog' '$tmp/log'"
+assert "a compose service with its own image name keeps it" "grep -qx 'tag ghcr.io/acme/ci-images:execution-controller-run-42 continuo-execution-controller:latest' '$tmp/log'"
+assert "a dbt project image gets STACK_DBT_TAG" "grep -qx 'tag ghcr.io/acme/ci-images:dbt-service-1-run-42 service-1:dbt-7' '$tmp/log'"
+assert "a fixture image gets its local name" "grep -qx 'tag ghcr.io/acme/ci-images:e2e-py-mismatch-run-42 continuo-e2e-py-probe:mismatch' '$tmp/log'"
+assert "every pulled image is tagged" "[ \$(grep -c '^tag ' '$tmp/log') -eq $targets ]"
+assert "the base images are not pulled" "! grep -q 'continuo-base\\|dbt-base' '$tmp/log'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=run-42 "STUB_MISSING=ghcr.io/acme/ci-images:ui-run-42"
+assert "in pull mode a failed pull fails" "[ $rc -ne 0 ]"
+assert "a failed pull names the image" "grep -q 'ghcr.io/acme/ci-images:ui-run-42' '$tmp/out'"
+assert "a failed pull prints docker's error" "grep -q 'ghcr.io/acme/ci-images:ui-run-42: manifest unknown' '$tmp/out'"
+assert "a failed pull tags nothing" "! grep -q '^tag' '$tmp/log'"
+
+run STACK_PULL_REGISTRY=ghcr.io/acme/ci-images STACK_PULL_TAG=
+assert "a pull registry with no tag fails" "[ $rc -ne 0 ] && ! grep -q '^pull\\|^build' '$tmp/log'"
+
+if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

@@ -28,17 +28,28 @@ func (n *jobNeeds) UnmarshalYAML(node *yaml.Node) error {
 }
 
 // ciWorkflow is the part of a workflow these tests read: its env, and each
-// job's needs and steps.
+// job's needs, condition, permissions, outputs, environment and steps.
 type ciWorkflow struct {
 	Env  map[string]string `yaml:"env"`
 	Jobs map[string]struct {
-		Needs jobNeeds `yaml:"needs"`
-		If    string   `yaml:"if"`
-		Steps []struct {
-			Uses string            `yaml:"uses"`
-			With map[string]string `yaml:"with"`
-		} `yaml:"steps"`
+		Needs       jobNeeds          `yaml:"needs"`
+		If          string            `yaml:"if"`
+		Permissions map[string]string `yaml:"permissions"`
+		Outputs     map[string]string `yaml:"outputs"`
+		Env         map[string]string `yaml:"env"`
+		Steps       []ciStep          `yaml:"steps"`
 	} `yaml:"jobs"`
+}
+
+// ciStep is the part of a workflow step these tests read.
+type ciStep struct {
+	ID   string            `yaml:"id"`
+	Name string            `yaml:"name"`
+	If   string            `yaml:"if"`
+	Uses string            `yaml:"uses"`
+	Run  string            `yaml:"run"`
+	With map[string]string `yaml:"with"`
+	Env  map[string]string `yaml:"env"`
 }
 
 // readCIShardedWorkflow parses .github/workflows/ci-sharded.yml.
@@ -189,5 +200,20 @@ func TestCIShardedAlwaysRunJobsAreTheOnesDocsOnlyKeeps(t *testing.T) {
 	slices.Sort(alwaysRun)
 	if !slices.Equal(runs, alwaysRun) {
 		t.Errorf("a docs-only pull request runs the jobs %q of ci-sharded.yml, but ALWAYS_RUN in scripts/ci-sharded-gate.sh is %q", runs, alwaysRun)
+	}
+}
+
+// The final job passes a skipped job only on a docs-only pull request
+// (scripts/ci-sharded-gate.sh), so no other job may carry a condition that
+// skips it: on any other pull request, a fork's included, that skip would fail
+// the required check. A job that does nothing in some case, such as
+// expire-images on a fork's pull request, conditions its steps instead.
+func TestCIShardedJobsSkipOnlyOnDocsOnly(t *testing.T) {
+	wf := readCIShardedWorkflow(t)
+	for name, job := range wf.Jobs {
+		if name == "ci-sharded" || job.If == "" || job.If == docsOnlySkip {
+			continue
+		}
+		t.Errorf("job %s runs only if %q: the final job fails on a skipped job unless the pull request is docs-only; condition its steps instead", name, job.If)
 	}
 }

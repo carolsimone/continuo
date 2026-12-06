@@ -36,17 +36,17 @@ repository; please do not add headers to new files.
 
 ## Development setup
 
-Prerequisites: Docker (or [colima](https://github.com/abiosoft/colima)), `kind`,
-`kubectl`, Helm 3.14+, Go 1.25+, Node 20, and [uv](https://docs.astral.sh/uv/) for the
+Prerequisites: Docker (or [colima](https://github.com/abiosoft/colima)) with buildx, `kind`,
+`kubectl`, `jq`, Helm 3.14+, Go 1.25+, Node 20, and [uv](https://docs.astral.sh/uv/) for the
 Python components.
 
 ```bash
-# Build the shared base image, then bring up the whole stack
-DOCKER_BUILDKIT=1 docker build -t continuo-base:latest -f Dockerfile.base .
+# Bring up the whole stack
 bash scripts/setup.sh
 ```
 
-`scripts/setup.sh` creates a `kind` cluster, builds every component image, and writes the
+`scripts/setup.sh` creates a `kind` cluster, builds every image of the stack (the shared
+base image `continuo-base` included) from `docker-bake.hcl`, and writes the
 kubeconfig into the component directories that need Kubernetes API access. It also runs
 `scripts/ensure-dev-env.sh`, which generates a throwaway `.env` — **no real credentials
 are needed for local development**, and none should ever be committed.
