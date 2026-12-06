@@ -91,27 +91,31 @@ func TestLabelValues_ReadsClosedListsOnly(t *testing.T) {
 	}
 }
 
-// Every metric label whose values both documents list names the same values
-// in each, so a value added to one table and not the other fails here.
+// Every metric label whose values one document lists, the other lists too,
+// with the same values, so a value added to one table and not the other, or a
+// list written in one table only, fails here.
 func TestMetricLabelValues_AgreeBetweenTheGuideAndThePack(t *testing.T) {
 	guide := metricLabelValues(t, observabilityGuide)
 	pack := metricLabelValues(t, archMetrics)
-	compared := 0
-	for metric, labels := range guide {
-		for label, values := range labels {
-			other, ok := pack[metric][label]
-			if !ok {
-				continue
-			}
-			compared++
-			if !slices.Equal(sorted(values), sorted(other)) {
-				t.Errorf("%s{%s}: %s lists %v, %s lists %v", metric, label, observabilityGuide, values, archMetrics, other)
+	if len(guide) == 0 || len(pack) == 0 {
+		t.Fatal("a document lists no closed label values; the table format changed")
+	}
+	compare := func(one, other map[string]map[string][]string, oneDoc, otherDoc string) {
+		for metric, labels := range one {
+			for label, values := range labels {
+				theirs, ok := other[metric][label]
+				if !ok {
+					t.Errorf("%s{%s}: %s lists %v, %s lists no values for it", metric, label, oneDoc, values, otherDoc)
+					continue
+				}
+				if oneDoc == observabilityGuide && !slices.Equal(sorted(values), sorted(theirs)) {
+					t.Errorf("%s{%s}: %s lists %v, %s lists %v", metric, label, oneDoc, values, otherDoc, theirs)
+				}
 			}
 		}
 	}
-	if compared == 0 {
-		t.Fatal("no metric label lists its values in both documents; the table format changed")
-	}
+	compare(guide, pack, observabilityGuide, archMetrics)
+	compare(pack, guide, archMetrics, observabilityGuide)
 }
 
 // labelSet is a metric label whose values a component declares as the string
@@ -124,12 +128,15 @@ type labelSet struct {
 }
 
 // declaredLabelSets are the metric labels whose values the code declares as
-// typed constants. Add one when a metric's label values become a type.
+// typed constants. Add one when a metric's label values become a type; a
+// label whose values are untyped constants (most of agent-remediation's) is
+// held only by the two documents agreeing.
 var declaredLabelSets = []labelSet{
 	{"continuo_worker_disconnects_total", "reason", "execution-controller/domain/workerconn/monitoring.go", "DisconnectReason"},
 	{"continuo_worker_connections_total", "result", "worker/service/ports/ports.go", "ConnectionResult"},
 	{"continuo_views_missing", "state", "run-controller/domain/seeds/outage.go", "OutageState"},
 	{"continuo_remediation_classified_total", "decision", "remediation/domain/failure/evidence.go", "Decision"},
+	{"continuo_remediation_system_failures_total", "reason", "agent-remediation/service/runner/stuck.go", "stuckKind"},
 }
 
 // typedConstants returns the non-empty string constants of typeName that the
@@ -170,27 +177,9 @@ func typedConstants(t *testing.T, path, typeName string) []string {
 	return out
 }
 
-// labelMeaning returns the text of the label-meanings row of docs/arch/metrics.md
-// for label on metric (| `label` on `metric` | text |), empty when it has none.
-func labelMeaning(t *testing.T, label, metric string) string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), archMetrics))
-	if err != nil {
-		t.Fatalf("read %s: %v", archMetrics, err)
-	}
-	prefix := "| `" + label + "` on `" + metric + "` |"
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, prefix) {
-			return strings.TrimPrefix(line, prefix)
-		}
-	}
-	return ""
-}
-
-// The values the code declares for a metric label are the values the guide's
-// table lists, and the pack lists them too, in its series table or in the
-// label's meaning, so a value added or removed in code and not in the docs
-// fails here.
+// The values the code declares for a metric label are the values both
+// documents' tables list, so a value added or removed in code and not in the
+// docs fails here.
 func TestMetricLabelValues_MatchTheValuesTheCodeDeclares(t *testing.T) {
 	guide := metricLabelValues(t, observabilityGuide)
 	pack := metricLabelValues(t, archMetrics)
@@ -200,26 +189,17 @@ func TestMetricLabelValues_MatchTheValuesTheCodeDeclares(t *testing.T) {
 			if len(code) == 0 {
 				t.Fatalf("%s declares no string constant of type %s", set.file, set.typeName)
 			}
-			listed, ok := guide[set.metric][set.label]
-			if !ok {
-				t.Fatalf("%s lists no values for %s{%s}; the code declares %v", observabilityGuide, set.metric, set.label, code)
-			}
-			if !slices.Equal(sorted(code), sorted(listed)) {
-				t.Errorf("%s{%s}: %s declares %v, %s lists %v", set.metric, set.label, set.file, code, observabilityGuide, listed)
-			}
-			if values, ok := pack[set.metric][set.label]; ok {
-				if !slices.Equal(sorted(code), sorted(values)) {
-					t.Errorf("%s{%s}: %s declares %v, %s lists %v", set.metric, set.label, set.file, code, archMetrics, values)
+			for _, doc := range []struct {
+				path   string
+				values map[string]map[string][]string
+			}{{observabilityGuide, guide}, {archMetrics, pack}} {
+				listed, ok := doc.values[set.metric][set.label]
+				if !ok {
+					t.Errorf("%s lists no values for %s{%s}; the code declares %v", doc.path, set.metric, set.label, code)
+					continue
 				}
-				return
-			}
-			meaning := labelMeaning(t, set.label, set.metric)
-			if meaning == "" {
-				t.Fatalf("%s lists no values for %s{%s}, in its series table or a label meaning", archMetrics, set.metric, set.label)
-			}
-			for _, v := range code {
-				if !strings.Contains(meaning, "`"+v+"`") {
-					t.Errorf("%s: the meaning of %s on %s does not name `%s`", archMetrics, set.label, set.metric, v)
+				if !slices.Equal(sorted(code), sorted(listed)) {
+					t.Errorf("%s{%s}: %s declares %v, %s lists %v", set.metric, set.label, set.file, code, doc.path, listed)
 				}
 			}
 		})
