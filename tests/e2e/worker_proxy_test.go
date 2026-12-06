@@ -91,22 +91,49 @@ func setWorkerProxy(t *testing.T, ctx context.Context, proxy string) {
 // from its own metrics.
 var inspectedConnections = regexp.MustCompile(`(?m)^continuo_worker_connections_total\{[^}]*result="inspected"[^}]*\} (\d+)`)
 
-// TestE2E_Worker_ConnectsThroughAProxy proves the worker's proxy support in
-// kind, where every run already sends the worker's connection through the
-// tunnelling port of worker-proxy:
+// TestE2E_Worker_ConnectsThroughATunnellingProxy proves that the worker in
+// kind, which every run sends through the tunnelling port of worker-proxy,
+// connects through it unopened: the address execution-controller recorded for
+// its connection is the proxy pod's, mutual TLS held, and its /status names
+// the proxy with the connection open.
+func TestE2E_Worker_ConnectsThroughATunnellingProxy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	clients := setupClients(t, ctx)
+	verifyK8sAvailable(t, ctx)
+
+	waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
+	proxyIP, err := kubectlOut(ctx, "get", "pods", "-l", "app=worker-proxy", "-o", "jsonpath={.items[0].status.podIP}")
+	require.NoError(t, err, proxyIP)
+	var from sql.NullString
+	require.NoError(t, clients.executionDB.GetContext(ctx, &from,
+		`SELECT from_address FROM worker_connections WHERE tenant_id = 'default' AND worker_id = 'worker'`))
+	host, _, err := net.SplitHostPort(from.String)
+	require.NoError(t, err, "from_address %q", from.String)
+	require.Equal(t, proxyIP, host, "the worker's connection reaches execution-controller from the proxy pod")
+	pod, err := liveWorkerPod(ctx)
+	require.NoError(t, err)
+	require.NotEmpty(t, pod)
+	status, err := readWorkerStatus(ctx, pod)
+	require.NoError(t, err)
+	require.Equal(t, workerStatus{Connection: "open", Proxy: "worker-proxy:3128"}, status)
+}
+
+// TestE2E_Worker_AnInspectingProxyIsNamed proves what the worker does behind a
+// proxy that opens its traffic:
 //
-//	the worker is connected → the address execution-controller recorded for
-//	its connection is the proxy pod's, and its /status names the proxy with
-//	the connection open
-//	→ HTTPS_PROXY moves to the proxy's inspecting port → the connection never
-//	  opens: the lease stays unheld at the same epoch, and the worker's log and
-//	  /status say "a proxy inspects traffic to execution-controller:50057; add
-//	  it to the inspection exclusion list", naming the proxy and the authority
-//	  of the certificate it received; its metrics count the connection as
-//	  inspected
+//	the worker is connected → HTTPS_PROXY moves to worker-proxy's inspecting
+//	port → the connection never opens: the lease stays unheld at the same
+//	epoch, and the worker's log and /status say "a proxy inspects traffic to
+//	execution-controller:50057; add it to the inspection exclusion list",
+//	naming the proxy and the authority of the certificate it received; its
+//	metrics count the connection as inspected
 //	→ HTTPS_PROXY moves back to the tunnelling port → it connects again and
 //	  the problem clears.
-func TestE2E_Worker_ConnectsThroughAProxy(t *testing.T) {
+func TestE2E_Worker_AnInspectingProxyIsNamed(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
 	}
@@ -124,29 +151,15 @@ func TestE2E_Worker_ConnectsThroughAProxy(t *testing.T) {
 			t.Logf("wait for the worker to roll out: %v: %s", err, out)
 		}
 	})
-
-	// Through the tunnelling port.
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
-	proxyIP, err := kubectlOut(ctx, "get", "pods", "-l", "app=worker-proxy", "-o", "jsonpath={.items[0].status.podIP}")
-	require.NoError(t, err, proxyIP)
-	var from sql.NullString
-	require.NoError(t, clients.executionDB.GetContext(ctx, &from,
-		`SELECT from_address FROM worker_connections WHERE tenant_id = 'default' AND worker_id = 'worker'`))
-	host, _, err := net.SplitHostPort(from.String)
-	require.NoError(t, err, "from_address %q", from.String)
-	require.Equal(t, proxyIP, host, "the worker's connection reaches execution-controller from the proxy pod")
-	pod, err := liveWorkerPod(ctx)
-	require.NoError(t, err)
-	require.NotEmpty(t, pod)
-	status, err := readWorkerStatus(ctx, pod)
-	require.NoError(t, err)
-	require.Equal(t, workerStatus{Connection: "open", Proxy: "worker-proxy:3128"}, status)
 
-	// Through the inspecting port.
 	setWorkerProxy(t, ctx, workerInspectingProxy)
 	want := `a proxy inspects traffic to execution-controller:50057; add it to the inspection exclusion list ` +
 		`(proxy worker-proxy:3129; the certificate received is issued by "` + inspectingAuthority + `")`
+	var pod string
+	var status workerStatus
 	pollUntilDescribed(t, ctx, 2*time.Minute, time.Second, func() (bool, error) {
+		var err error
 		pod, err = liveWorkerPod(ctx)
 		if err != nil || pod == "" {
 			return false, err
@@ -179,7 +192,6 @@ func TestE2E_Worker_ConnectsThroughAProxy(t *testing.T) {
 		time.Sleep(time.Second)
 	}
 
-	// Back through the tunnelling port.
 	setWorkerProxy(t, ctx, workerTunnelProxy)
 	waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
 	pod, err = liveWorkerPod(ctx)

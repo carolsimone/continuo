@@ -30,14 +30,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The test proxy's two modes, chosen by the host a CONNECT names: a host
+// The test proxy's modes, chosen by the host a CONNECT names: a host
 // under tunnelHost is tunnelled to 127.0.0.1 at the same port, unopened; a
 // host under inspectHost gets a TLS handshake from the proxy itself, with a
 // certificate its own authority signs for the name the client asked for, as
-// a proxy that inspects traffic answers.
+// a proxy that inspects traffic answers; a host under inspectTLS12Host gets
+// the same from a proxy that speaks TLS 1.2 at most.
 const (
 	tunnelHost          = "tunnel.proxy.test"
 	inspectHost         = "inspect.proxy.test"
+	inspectTLS12Host    = "inspect-tls12.proxy.test"
 	inspectingAuthority = "test inspecting proxy"
 )
 
@@ -132,10 +134,13 @@ func (p *connectProxy) serve(c net.Conn) {
 		go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
 		go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
 		<-done
-	case inspectHost:
+	case inspectHost, inspectTLS12Host:
 		_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n")
-		srv := tls.Server(c, &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: p.mint})
-		_ = srv.Handshake()
+		cfg := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: p.mint}
+		if host == inspectTLS12Host {
+			cfg.MaxVersion = tls.VersionTLS12
+		}
+		_ = tls.Server(c, cfg).Handshake()
 	}
 }
 
@@ -243,4 +248,42 @@ func TestAWrongServerNameIsNoInspectingProxy(t *testing.T) {
 	var inspected *ports.InspectedError
 	assert.False(t, errors.As(err, &inspected), "got %v", err)
 	assert.True(t, strings.Contains(err.Error(), "another-name"), "the error names the expected server name: %v", err)
+}
+
+// A proxy that inspects traffic but speaks TLS 1.2 at most is named too: the
+// worker reads the certificate it shows before it refuses the connection,
+// although every connection that opens speaks TLS 1.3.
+func TestAnInspectingProxyThatSpeaksTLS12IsNamed(t *testing.T) {
+	f := startFakeEC(t)
+	target := net.JoinHostPort(inspectTLS12Host, portOf(t, f.addr))
+	c := grpccarrier.New(target, "execution-controller", testProxy.addr)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, _, err := c.Register(ctx, f.caPEM, "worker", "tok", []byte("csr"))
+
+	var inspected *ports.InspectedError
+	require.ErrorAs(t, err, &inspected)
+	assert.Equal(t, "CN="+inspectingAuthority, inspected.Issuer)
+	regs, _, _ := f.counts()
+	assert.Zero(t, regs)
+}
+
+// A server that shows a certificate the worker certificate authority signed
+// but speaks TLS 1.2 is no inspecting proxy, and the connection still never
+// opens: the worker opens TLS 1.3 only.
+func TestATLS12ConnectionNeverOpens(t *testing.T) {
+	f := startFakeEC(t, func(c *tls.Config) { c.MinVersion, c.MaxVersion = tls.VersionTLS12, tls.VersionTLS12 })
+	c := grpccarrier.New(f.addr, "execution-controller", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, _, err := c.Register(ctx, f.caPEM, "worker", "tok", []byte("csr"))
+
+	require.Error(t, err)
+	var inspected *ports.InspectedError
+	assert.False(t, errors.As(err, &inspected), "got %v", err)
+	assert.Contains(t, err.Error(), "TLS 1.3 only")
+	regs, _, _ := f.counts()
+	assert.Zero(t, regs)
 }

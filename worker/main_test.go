@@ -42,8 +42,9 @@ func TestTheInClusterAPIServerIsReachedWithoutTheProxy(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://"+ln.Addr().String())
 	t.Setenv("NO_PROXY", "")
 	// 192.0.2.1 is a documentation address nothing answers on.
-	cfg := direct(&rest.Config{Host: "https://192.0.2.1:443", Timeout: 500 * time.Millisecond,
-		TLSClientConfig: rest.TLSClientConfig{Insecure: true}})
+	cfg := &rest.Config{Host: "https://192.0.2.1:443", Timeout: 500 * time.Millisecond,
+		TLSClientConfig: rest.TLSClientConfig{Insecure: true}}
+	withoutProxy(cfg)
 	clientset, err := kubernetes.NewForConfig(cfg)
 	require.NoError(t, err)
 

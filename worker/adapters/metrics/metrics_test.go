@@ -42,7 +42,6 @@ func TestMetrics_ExportTheWorkersOwnSeries(t *testing.T) {
 
 	m.Connection(ports.ConnectionFailed)
 	m.Connection(ports.ConnectionInspected)
-	m.Problem("a proxy inspects traffic to execution-controller:50057; add it to the inspection exclusion list")
 	m.Connection(ports.ConnectionWelcomed)
 	m.ConnectionOpen(true)
 	m.IntentTaken()

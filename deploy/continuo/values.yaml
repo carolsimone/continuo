@@ -615,7 +615,7 @@ worker:
   # execution-controller in noProxy, or turn networkPolicy off. Both keys
   # reach the worker as environment variables.
   proxy:
-    # HTTPS_PROXY: http://host:port, or http://user:password@host:port for a
+    # HTTPS_PROXY: http://host:port (or host:port), or http://user:password@host:port for a
     # proxy that asks for a password, which then shows in the worker
     # Deployment. Only a plain http:// proxy that answers CONNECT is
     # supported, and the port is required. Empty: the worker dials directly.

@@ -569,15 +569,15 @@ func TestTheObserverHearsConnectionsIntentsAndTheClock(t *testing.T) {
 }
 
 // When a proxy opens the traffic, the worker says so in its log, counts the
-// connection as inspected and shows the problem on its status endpoint until
-// a connection is welcomed. It keeps connecting with a growing wait, and does
+// connection as inspected and shows the problem in its status until a
+// connection is welcomed. It keeps connecting with a growing wait, and does
 // not register again: its certificate was never shown to
 // execution-controller.
 func TestAnInspectingProxyIsLoggedObservedAndRetried(t *testing.T) {
-	obs, second := &recordingObserver{}, &recordingObserver{}
+	obs, status := &recordingObserver{}, &recordingObserver{}
 	logs := &syncBuffer{}
 	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewJSONHandler(logs, nil)),
-		connector.WithObserver(obs), connector.WithObserver(second))
+		connector.WithObserver(obs), connector.WithStatus(status))
 	inspected := &ports.InspectedError{Address: "continuo.example.com:443", Proxy: "proxy.acme.internal:3128", Issuer: "CN=Acme Inspection CA"}
 	h.carrier.openErrs = []error{fmt.Errorf("open: %w", inspected), fmt.Errorf("open: %w", inspected), errors.New("dial failed")}
 	s := newFakeStream(protocol.Welcome{Epoch: 2})
@@ -586,12 +586,12 @@ func TestAnInspectingProxyIsLoggedObservedAndRetried(t *testing.T) {
 	recvHello(t, s)
 
 	assert.Equal(t, []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}, []time.Duration{<-h.delays, <-h.delays, <-h.delays})
-	require.Eventually(t, func() bool { return len(second.snapshot().results) == 4 }, 5*time.Second, 10*time.Millisecond)
-	o := obs.snapshot()
-	assert.Equal(t, []string{"inspected", "inspected", "failed", "welcomed"}, o.results)
-	assert.Equal(t, []string{inspected.Error(), inspected.Error(), "", ""}, o.problems,
+	require.Eventually(t, func() bool { return len(status.snapshot().open) == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"inspected", "inspected", "failed", "welcomed"}, obs.snapshot().results)
+	st := status.snapshot()
+	assert.Equal(t, []string{inspected.Error(), inspected.Error(), "", ""}, st.problems,
 		"the problem shows while a proxy inspects the traffic, and clears once it no longer does")
-	assert.Equal(t, o.results, second.snapshot().results, "every observer hears the connection")
+	assert.Equal(t, []bool{true}, st.open, "the status hears the welcomed connection open")
 	assert.Equal(t, 1, h.carrier.registerCount(), "an inspecting proxy is no refused certificate")
 	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"a proxy inspects traffic to continuo.example.com:443; add it to the inspection exclusion list`)
 }

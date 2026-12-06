@@ -55,13 +55,19 @@ func (c *Carrier) dial(ca []byte, cert *tls.Certificate) (*grpc.ClientConn, *ins
 	if !pool.AppendCertsFromPEM(ca) {
 		return nil, nil, errors.New("the worker certificate authority holds no PEM certificate")
 	}
-	cfg := &tls.Config{RootCAs: pool, ServerName: c.serverName, MinVersion: tls.VersionTLS13}
+	// The handshake starts at TLS 1.2, so the certificate of a proxy that
+	// speaks no TLS 1.3 is still read and named, but only a TLS 1.3
+	// connection opens: execution-controller speaks TLS 1.3 alone, and TLS
+	// 1.3's downgrade protection keeps anyone in between from forcing its
+	// handshake down to 1.2.
+	cfg := &tls.Config{RootCAs: pool, ServerName: c.serverName, MinVersion: tls.VersionTLS12,
+		VerifyConnection: requireTLS13}
 	if cert != nil {
 		cfg.Certificates = []tls.Certificate{*cert}
 	}
-	seen := &inspection{roots: pool}
+	insp := &inspection{roots: pool}
 	conn, err := grpc.NewClient(c.addr,
-		grpc.WithTransportCredentials(inspectingCredentials{TransportCredentials: credentials.NewTLS(cfg), seen: seen}),
+		grpc.WithTransportCredentials(inspectingCredentials{TransportCredentials: credentials.NewTLS(cfg), inspection: insp}),
 		grpc.WithDefaultCallOptions(
 			grpc.MaxCallRecvMsgSize(workerprotocol.MaxMessageBytes),
 			grpc.MaxCallSendMsgSize(workerprotocol.MaxMessageBytes),
@@ -72,14 +78,22 @@ func (c *Carrier) dial(ca []byte, cert *tls.Certificate) (*grpc.ClientConn, *ins
 			PermitWithoutStream: true,
 		}),
 	)
-	return conn, seen, err
+	return conn, insp, err
 }
 
-// inspected returns the *ports.InspectedError of a call when seen noted a
-// certificate the worker certificate authority did not sign, and nil
+// requireTLS13 refuses a connection that negotiated anything but TLS 1.3.
+func requireTLS13(cs tls.ConnectionState) error {
+	if cs.Version != tls.VersionTLS13 {
+		return fmt.Errorf("the connection negotiated %s, and the worker opens TLS 1.3 only", tls.VersionName(cs.Version))
+	}
+	return nil
+}
+
+// inspectedError returns the *ports.InspectedError of a call when insp
+// noted a certificate the worker certificate authority did not sign, and nil
 // otherwise.
-func (c *Carrier) inspected(seen *inspection) error {
-	issuer, ok := seen.found()
+func (c *Carrier) inspectedError(insp *inspection) error {
+	issuer, ok := insp.result()
 	if !ok {
 		return nil
 	}
@@ -91,9 +105,9 @@ func (c *Carrier) inspected(seen *inspection) error {
 type inspection struct {
 	roots *x509.CertPool
 
-	mu     sync.Mutex
-	seen   bool
-	issuer string
+	mu        sync.Mutex
+	inspected bool
+	issuer    string
 }
 
 // note checks the chain a handshake refused against the worker certificate
@@ -118,38 +132,40 @@ func (s *inspection) note(chain []*x509.Certificate) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.seen, s.issuer = true, leaf.Issuer.String()
+	s.inspected, s.issuer = true, leaf.Issuer.String()
 }
 
-func (s *inspection) found() (string, bool) {
+// result returns the issuer of the certificate note found, and whether note
+// found one the worker certificate authority did not sign.
+func (s *inspection) result() (issuer string, inspected bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.issuer, s.seen
+	return s.issuer, s.inspected
 }
 
 // inspectingCredentials are the worker's TLS credentials, which also tell
-// seen about every server certificate a handshake refuses.
+// inspection about every server certificate a handshake refuses.
 type inspectingCredentials struct {
 	credentials.TransportCredentials
-	seen *inspection
+	inspection *inspection
 }
 
 func (c inspectingCredentials) ClientHandshake(ctx context.Context, authority string, raw net.Conn) (net.Conn, credentials.AuthInfo, error) {
 	conn, info, err := c.TransportCredentials.ClientHandshake(ctx, authority, raw)
 	var refused *tls.CertificateVerificationError
 	if errors.As(err, &refused) {
-		c.seen.note(refused.UnverifiedCertificates)
+		c.inspection.note(refused.UnverifiedCertificates)
 	}
 	return conn, info, err
 }
 
 func (c inspectingCredentials) Clone() credentials.TransportCredentials {
-	return inspectingCredentials{TransportCredentials: c.TransportCredentials.Clone(), seen: c.seen}
+	return inspectingCredentials{TransportCredentials: c.TransportCredentials.Clone(), inspection: c.inspection}
 }
 
 // Register calls Register, showing no certificate.
 func (c *Carrier) Register(ctx context.Context, ca []byte, workerID, token string, csr []byte) (protocol.Registered, *protocol.Refusal, error) {
-	conn, seen, err := c.dial(ca, nil)
+	conn, insp, err := c.dial(ca, nil)
 	if err != nil {
 		return protocol.Registered{}, nil, err
 	}
@@ -158,7 +174,7 @@ func (c *Carrier) Register(ctx context.Context, ca []byte, workerID, token strin
 		WorkerId: workerID, Token: token, CertificateRequest: csr,
 	})
 	if err != nil {
-		if inspected := c.inspected(seen); inspected != nil {
+		if inspected := c.inspectedError(insp); inspected != nil {
 			return protocol.Registered{}, nil, inspected
 		}
 		return protocol.Registered{}, nil, err
@@ -181,7 +197,7 @@ func (c *Carrier) Open(ctx context.Context, ca []byte, id identity.Identity) (po
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ports.ErrCertificateRefused, err)
 	}
-	conn, seen, err := c.dial(ca, &cert)
+	conn, insp, err := c.dial(ca, &cert)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +206,7 @@ func (c *Carrier) Open(ctx context.Context, ca []byte, id identity.Identity) (po
 	if err != nil {
 		cancel()
 		_ = conn.Close()
-		if inspected := c.inspected(seen); inspected != nil {
+		if inspected := c.inspectedError(insp); inspected != nil {
 			return nil, inspected
 		}
 		return nil, classify(err)

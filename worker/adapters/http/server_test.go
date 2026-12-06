@@ -29,13 +29,13 @@ func TestListen_FailsWhenPortIsTaken(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = taken.Close() }()
 
-	s := NewServer(strconv.Itoa(taken.Addr().(*net.TCPAddr).Port), liveness.NewRegistry(), slog.Default())
+	s := NewServer(strconv.Itoa(taken.Addr().(*net.TCPAddr).Port), liveness.NewRegistry(), NewStatus(""), slog.Default())
 	require.Error(t, s.Listen())
 }
 
 func TestServer_ServesHealthOnTheBoundPort(t *testing.T) {
 	port := freePort(t)
-	s := NewServer(port, liveness.NewRegistry(), slog.Default())
+	s := NewServer(port, liveness.NewRegistry(), NewStatus(""), slog.Default())
 	require.NoError(t, s.Listen())
 	done := make(chan error, 1)
 	go func() { done <- s.Start() }()
@@ -56,7 +56,7 @@ func TestServer_ServesHealthOnTheBoundPort(t *testing.T) {
 func TestServer_StatusShowsTheConnectionAndItsProblem(t *testing.T) {
 	port := freePort(t)
 	status := NewStatus("proxy.acme.internal:3128")
-	s := NewServer(port, liveness.NewRegistry(), slog.Default(), WithStatus(status))
+	s := NewServer(port, liveness.NewRegistry(), status, slog.Default())
 	require.NoError(t, s.Listen())
 	done := make(chan error, 1)
 	go func() { done <- s.Start() }()
@@ -75,7 +75,6 @@ func TestServer_StatusShowsTheConnectionAndItsProblem(t *testing.T) {
 	assert.JSONEq(t, `{"component":"worker","connection":"closed","proxy":"proxy.acme.internal:3128"}`, body)
 
 	problem := `a proxy inspects traffic to execution-controller:50057; add it to the inspection exclusion list (the certificate received is issued by "CN=Acme")`
-	status.Connection("inspected")
 	status.Problem(problem)
 	_, body = get()
 	assert.JSONEq(t, `{"component":"worker","connection":"closed","proxy":"proxy.acme.internal:3128","problem":`+strconv.Quote(problem)+`}`, body)

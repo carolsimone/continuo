@@ -56,7 +56,7 @@ func main() {
 	startup := liveReg.AddStartupGate()
 
 	status := http.NewStatus(cfg.Proxy)
-	healthServer := http.NewServer(cfg.HTTPPort, liveReg, logger, http.WithStatus(status))
+	healthServer := http.NewServer(cfg.HTTPPort, liveReg, status, logger)
 	if err := healthServer.Listen(); err != nil {
 		logger.Error("Failed to bind the health port", "port", cfg.HTTPPort, "error", err)
 		os.Exit(1)
@@ -93,7 +93,7 @@ func main() {
 	conn := connector.New(connector.Config{
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
-		connector.WithObserver(workermetrics.New(metricsReg)), connector.WithObserver(status))
+		connector.WithObserver(workermetrics.New(metricsReg)), connector.WithStatus(status))
 
 	liveReg.RegisterWorker("connector")
 	lifecycleManager.Go(func() {
@@ -120,7 +120,7 @@ func kubernetesClient() (kubernetes.Interface, error) {
 	} else {
 		restConfig, err = rest.InClusterConfig()
 		if err == nil {
-			restConfig = direct(restConfig)
+			withoutProxy(restConfig)
 		}
 	}
 	if err != nil {
@@ -129,11 +129,10 @@ func kubernetesClient() (kubernetes.Interface, error) {
 	return kubernetes.NewForConfig(restConfig)
 }
 
-// direct makes c reach the API server without any proxy. HTTPS_PROXY names
+// withoutProxy makes c reach the API server without any proxy. HTTPS_PROXY names
 // the way to execution-controller, outside the cluster, while the API server
 // of the worker's own cluster is always reached directly, so a NO_PROXY that
 // misses its address cannot send the worker's Kubernetes calls to the proxy.
-func direct(c *rest.Config) *rest.Config {
+func withoutProxy(c *rest.Config) {
 	c.Proxy = func(*nethttp.Request) (*url.URL, error) { return nil, nil }
-	return c
 }

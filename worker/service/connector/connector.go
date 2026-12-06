@@ -51,7 +51,8 @@ type Connector struct {
 	identities   ports.IdentityStore
 	registration ports.RegistrationSource
 	logger       *slog.Logger
-	observer     observers
+	observer     ports.Observer
+	status       ports.Status
 
 	random            func() float64
 	sleep             func(context.Context, time.Duration) error
@@ -77,9 +78,15 @@ type Connector struct {
 type Option func(*Connector)
 
 // WithObserver tells observer what the connection does, for the worker's own
-// metrics and its status endpoint. Every observer given hears everything.
+// metrics.
 func WithObserver(observer ports.Observer) Option {
-	return func(c *Connector) { c.observer = append(c.observer, observer) }
+	return func(c *Connector) { c.observer = observer }
+}
+
+// WithStatus tells status whether a welcomed connection is open and what
+// keeps the worker from connecting.
+func WithStatus(status ports.Status) Option {
+	return func(c *Connector) { c.status = status }
 }
 
 // WithRandom replaces the source of the random part of each reconnect wait.
@@ -106,7 +113,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		random: rand.Float64, sleep: sleepContext, now: time.Now}
+		observer: noObserver{}, status: noObserver{}, random: rand.Float64, sleep: sleepContext, now: time.Now}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
 		o(c)
@@ -114,38 +121,14 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 	return c
 }
 
-// observers tells each of its observers everything; none hears nothing.
-type observers []ports.Observer
+// noObserver hears nothing.
+type noObserver struct{}
 
-func (o observers) Connection(result ports.ConnectionResult) {
-	for _, x := range o {
-		x.Connection(result)
-	}
-}
-
-func (o observers) ConnectionOpen(open bool) {
-	for _, x := range o {
-		x.ConnectionOpen(open)
-	}
-}
-
-func (o observers) IntentTaken() {
-	for _, x := range o {
-		x.IntentTaken()
-	}
-}
-
-func (o observers) ClockOffset(d time.Duration) {
-	for _, x := range o {
-		x.ClockOffset(d)
-	}
-}
-
-func (o observers) Problem(problem string) {
-	for _, x := range o {
-		x.Problem(problem)
-	}
-}
+func (noObserver) Connection(ports.ConnectionResult) {}
+func (noObserver) ConnectionOpen(bool)               {}
+func (noObserver) IntentTaken()                      {}
+func (noObserver) ClockOffset(time.Duration)         {}
+func (noObserver) Problem(string)                    {}
 
 func sleepContext(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
@@ -172,21 +155,23 @@ func (c *Connector) Run(ctx context.Context) error {
 		}
 		var refused refusedError
 		var inspected *ports.InspectedError
+		problem := ""
 		switch {
 		case welcomed:
 			failures = 0
 		case errors.As(err, &inspected):
 			// The connection never opens, so execution-controller cannot
-			// tell anyone: the worker's own log and status endpoint do.
-			c.logger.Error(inspected.Error(), "address", inspected.Address, "proxy", inspected.Proxy, "issuer", inspected.Issuer)
+			// tell anyone: the worker's own log and status do.
+			problem = inspected.Error()
+			c.logger.Error(problem, "address", inspected.Address, "proxy", inspected.Proxy, "issuer", inspected.Issuer)
 			c.observer.Connection(ports.ConnectionInspected)
-			c.observer.Problem(inspected.Error())
 		case errors.As(err, &refused):
 			c.observer.Connection(ports.ConnectionRefused)
-			c.observer.Problem("")
 		default:
 			c.observer.Connection(ports.ConnectionFailed)
-			c.observer.Problem("")
+		}
+		if !welcomed {
+			c.status.Problem(problem)
 		}
 		wait := reconnect.Delay(failures, c.random)
 		var leave leftError
@@ -381,9 +366,13 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 		}
 		c.logger.Info("Connected to execution-controller", "epoch", m.Welcome.Epoch, "done_up_to", m.Welcome.DoneUpTo)
 		c.observer.Connection(ports.ConnectionWelcomed)
-		c.observer.Problem("")
 		c.observer.ConnectionOpen(true)
-		defer c.observer.ConnectionOpen(false)
+		c.status.Problem("")
+		c.status.ConnectionOpen(true)
+		defer func() {
+			c.observer.ConnectionOpen(false)
+			c.status.ConnectionOpen(false)
+		}()
 	case err := <-recvErr:
 		c.noteCertificate(err)
 		return false, fmt.Errorf("wait for Welcome: %w", err)

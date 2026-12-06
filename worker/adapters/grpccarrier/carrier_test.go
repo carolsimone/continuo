@@ -61,7 +61,8 @@ type fakeEC struct {
 	checks       []*workerv1.CheckResults
 }
 
-func startFakeEC(t *testing.T) *fakeEC {
+// startFakeEC starts a fakeEC; each tune changes its TLS settings.
+func startFakeEC(t *testing.T, tune ...func(*tls.Config)) *fakeEC {
 	t.Helper()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -82,10 +83,14 @@ func startFakeEC(t *testing.T) *fakeEC {
 	require.NoError(t, err)
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
-	creds := credentials.NewTLS(&tls.Config{
+	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{{Certificate: [][]byte{srvDER}, PrivateKey: srvKey}},
 		ClientCAs:    pool, ClientAuth: tls.VerifyClientCertIfGiven, MinVersion: tls.VersionTLS13,
-	})
+	}
+	for _, f := range tune {
+		f(tlsCfg)
+	}
+	creds := credentials.NewTLS(tlsCfg)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	f.addr = lis.Addr().String()

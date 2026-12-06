@@ -5,12 +5,12 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
-	"time"
 
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
-// Status hears the connector and serves what it heard on /status: whether
+// Status hears the connector (ports.Status) and serves what it heard on
+// /status: whether
 // the worker holds a connection execution-controller welcomed, the forward
 // proxy it dials through, and the problem that keeps it from connecting.
 type Status struct {
@@ -21,7 +21,7 @@ type Status struct {
 	problem string
 }
 
-var _ ports.Observer = (*Status)(nil)
+var _ ports.Status = (*Status)(nil)
 
 // NewStatus returns the Status of a worker that dials through proxy
 // (host:port), empty when it dials directly.
@@ -39,22 +39,12 @@ type StatusResponse struct {
 	Problem    string `json:"problem,omitempty"`
 }
 
-// Connection is no part of the status: how each connection ended shows in
-// the worker's metrics.
-func (s *Status) Connection(ports.ConnectionResult) {}
-
 // ConnectionOpen records whether a welcomed connection is open.
 func (s *Status) ConnectionOpen(open bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.open = open
 }
-
-// IntentTaken is no part of the status.
-func (s *Status) IntentTaken() {}
-
-// ClockOffset is no part of the status.
-func (s *Status) ClockOffset(time.Duration) {}
 
 // Problem records what keeps the worker from connecting; empty clears it.
 func (s *Status) Problem(problem string) {
@@ -78,6 +68,6 @@ func (s *Status) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(w).Encode(s.response()); err != nil {
-		slog.Error("StatusHandler: failed to encode response", "error", err)
+		slog.Error("Status: failed to encode response", "error", err)
 	}
 }

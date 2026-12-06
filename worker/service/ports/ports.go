@@ -88,10 +88,18 @@ type Observer interface {
 	// ClockOffset tells the clock offset the worker measured: its clock
 	// minus execution-controller's database clock.
 	ClockOffset(d time.Duration)
-	// Problem tells what keeps the worker from connecting, as its status
-	// endpoint shows it: the *InspectedError's message after each connection
-	// a proxy opened, and empty after any other connection that failed or was
-	// refused, and once a connection is welcomed.
+}
+
+// Status hears what the worker shows about its own connection to whoever
+// runs it.
+type Status interface {
+	// ConnectionOpen tells that a welcomed connection opened (true) or
+	// closed (false).
+	ConnectionOpen(open bool)
+	// Problem tells what keeps the worker from connecting: the
+	// *InspectedError's message after each connection a proxy opened, and
+	// empty after any other connection that failed or was refused, and once a
+	// connection is welcomed.
 	Problem(problem string)
 }
 

@@ -70,9 +70,6 @@ func (m *Metrics) ConnectionOpen(open bool) {
 	m.open.Set(0)
 }
 
-// Problem is no metric: the result inspected counts what it reports.
-func (m *Metrics) Problem(string) {}
-
 // IntentTaken counts one intent taken.
 func (m *Metrics) IntentTaken() { m.intents.Inc() }
 
