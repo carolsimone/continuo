@@ -7,6 +7,9 @@
 # workspace by design (see AGENTS.md). We never scan for go.mod files, because
 # .claude/worktrees/ holds full stale copies of every module.
 #
+# It runs with the Go version go.work names, not the machine's (GOTOOLCHAIN,
+# below), so a machine with a newer Go lints the way CI does.
+#
 # Usage:
 #   scripts/lint-go.sh                 # lint every module
 #   scripts/lint-go.sh run-controller  # lint one module
@@ -19,7 +22,31 @@ GOLANGCI_VERSION="v2.12.2"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-gopath_bin="$(go env GOPATH)/bin"
+# golangci-lint reads the packages the go command builds, so the go command
+# must be the Go version the repository names: on a machine with a newer Go,
+# the pinned golangci-lint cannot read what that Go builds. GOTOOLCHAIN makes
+# every go command below use go.work's toolchain line, else its go line,
+# whatever Go is installed; Go downloads that version once into its module
+# cache. CI installs the same version, so there the go command changes nothing.
+go_version="$(sed -nE 's/^[[:space:]]*toolchain[[:space:]]+go([0-9][^[:space:]]*).*/\1/p' go.work | head -1)"
+[ -n "${go_version}" ] || go_version="$(sed -nE 's/^[[:space:]]*go[[:space:]]+([0-9][^[:space:]]*).*/\1/p' go.work | head -1)"
+if [ -z "${go_version}" ]; then
+  echo "error: go.work names no Go version (no go or toolchain line)" >&2
+  exit 1
+fi
+# Go names the first release of a minor version with its .0 (go1.26.0), so a
+# go line of 1.26 means that release.
+[[ "${go_version}" =~ ^[0-9]+\.[0-9]+$ ]] && go_version="${go_version}.0"
+export GOTOOLCHAIN="go${go_version}"
+
+# The first go command starts go.work's Go version, downloading it when the
+# machine lacks it; a version that cannot start (GOPROXY=off with no cached
+# copy, no network) stops the script here, before anything is installed.
+if ! gopath="$(go env GOPATH)" || [ -z "${gopath}" ]; then
+  echo "error: cannot start ${GOTOOLCHAIN}, the Go version go.work names; see the go error above" >&2
+  exit 1
+fi
+gopath_bin="${gopath}/bin"
 
 install_golangci() {
   if command -v golangci-lint >/dev/null 2>&1 && \

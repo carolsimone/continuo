@@ -113,7 +113,7 @@ these are the ones that most often trip people up:
 ## Before you open a pull request
 
 ```bash
-scripts/lint-go.sh --ci     # go vet, staticcheck, gosec
+scripts/lint-go.sh --ci     # go vet, staticcheck, gosec, with go.work's Go version
 make security-scan          # govulncheck, gitleaks, Trivy
 ```
 
