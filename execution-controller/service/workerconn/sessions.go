@@ -28,6 +28,10 @@ type Sessions struct {
 	logger   *slog.Logger
 	local    func() time.Time
 	removals ports.RemovalSignal
+	// sender numbers and lists a held worker's intents; intents wakes every
+	// held connection when a worker has a new intent.
+	sender  repository.WorkerIntentSender
+	intents ports.IntentSignal
 	// again asks Run for one more renewal at once: a connection took its
 	// lease while a renewal ran, so that renewal could not see it.
 	again chan struct{}
@@ -47,10 +51,22 @@ type Connection struct {
 	Lease domain.Lease
 	lost  chan domain.Loss
 	once  sync.Once
+	// wake holds at most one signal that the worker may have a new intent.
+	wake chan struct{}
 }
 
 func newConnection(l domain.Lease) *Connection {
-	return &Connection{Lease: l, lost: make(chan domain.Loss, 1)}
+	return &Connection{Lease: l, lost: make(chan domain.Loss, 1), wake: make(chan struct{}, 1)}
+}
+
+// Wake receives a signal when the worker may have a new intent to send.
+func (c *Connection) Wake() <-chan struct{} { return c.wake }
+
+func (c *Connection) signal() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
 }
 
 // Lost receives why the connection lost the worker's lease, once.
@@ -71,6 +87,13 @@ func WithLocalClock(now func() time.Time) Option { return func(s *Sessions) { s.
 // wakes, so a removed worker's connection ends within moments.
 func WithRemovalSignal(signal ports.RemovalSignal) Option {
 	return func(s *Sessions) { s.removals = signal }
+}
+
+// WithIntents numbers and lists the held workers' intents with sender, and
+// wakes every held connection whenever signal wakes: a worker has a new
+// intent.
+func WithIntents(sender repository.WorkerIntentSender, signal ports.IntentSignal) Option {
+	return func(s *Sessions) { s.sender, s.intents = sender, signal }
 }
 
 // NewSessions returns the Sessions of the execution-controller instance
@@ -191,27 +214,60 @@ func (s *Sessions) Renew(ctx context.Context) error {
 
 // Run renews the held leases at once, then every heartbeat interval,
 // whenever the removal signal wakes and when Open asks for one more renewal,
-// until ctx ends. A failed renewal is logged and tried again at the next
+// and wakes every held connection whenever the intent signal wakes, until
+// ctx ends. A failed renewal is logged and tried again at the next
 // interval: a lease lasts three intervals.
 func (s *Sessions) Run(ctx context.Context) error {
 	ticker := time.NewTicker(workerprotocol.HeartbeatInterval)
 	defer ticker.Stop()
-	var removals <-chan struct{}
+	var removals, intents <-chan struct{}
 	if s.removals != nil {
 		removals = s.removals.Wake()
 	}
+	if s.intents != nil {
+		intents = s.intents.Wake()
+	}
+	renew := true
 	for {
-		if err := s.Renew(ctx); err != nil && ctx.Err() == nil {
-			s.logger.Error("Worker lease renewal failed", "instance", s.instance, "error", err)
+		if renew {
+			if err := s.Renew(ctx); err != nil && ctx.Err() == nil {
+				s.logger.Error("Worker lease renewal failed", "instance", s.instance, "error", err)
+			}
 		}
+		renew = true
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
 		case <-removals:
 		case <-s.again:
+		case <-intents:
+			s.WakeAll()
+			renew = false
 		}
 	}
+}
+
+// WakeAll tells every connection this instance holds that its worker may
+// have a new intent; each then sends what Intents lists.
+func (s *Sessions) WakeAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.held {
+		c.signal()
+	}
+}
+
+// Intents numbers the unsent intents of conn's worker and returns, in number
+// order, every intent above `above` whose attempt still awaits its answer
+// (repository.WorkerIntentSender), for conn to send. It returns none without
+// an intent sender, and domain.ErrLeaseLost, wrapped, when conn no longer
+// holds the worker's lease.
+func (s *Sessions) Intents(ctx context.Context, conn *Connection, above uint64) ([]domain.RunIntent, error) {
+	if s.sender == nil {
+		return nil, nil
+	}
+	return s.sender.NumberAndList(ctx, s.instance, conn.Lease, above)
 }
 
 // Now is the database's clock: its time when last read, moved on by the local

@@ -1,0 +1,279 @@
+// Package workerreports is the application service that takes what a worker
+// reports of the attempts execution-controller handed it: its progress (it
+// acted on a Run, a container started), the log it delivers, and the sealed
+// exit record of each attempt. The worker only describes; this package
+// decides what a record means, reports it on task.status.updated:v1 and frees
+// the attempt's Job capacity, all in one transaction. Every message names an
+// attempt; one that is not an attempt of the worker that sent it changes
+// nothing.
+package workerreports
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/execution-controller/service/reports"
+	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/validationresult"
+	"github.com/google/uuid"
+)
+
+// Deps are the service's collaborators. Terminator deletes the Job of an
+// attempt the worker accepted after a stop was asked for; ErrorMessageMaxLen
+// cuts the failure message an attempt reports (0 keeps it whole).
+type Deps struct {
+	NewUoW             func() uow.UnitOfWork
+	Uploader           ports.LogUploader
+	Terminator         ports.JobTerminator
+	StopMetrics        ports.StopMetrics
+	Logger             *slog.Logger
+	ErrorMessageMaxLen int
+}
+
+// Service takes a worker's reports; see the package documentation.
+type Service struct {
+	deps Deps
+	now  func() time.Time
+}
+
+// New returns the Service.
+func New(deps Deps) *Service { return &Service{deps: deps, now: time.Now} }
+
+// errNotTheWorkers marks an attempt that is not one of the reporting
+// worker's: another tenant's or another worker's, or one
+// execution-controller does not hold.
+var errNotTheWorkers = errors.New("not an attempt of this worker")
+
+// inTx runs fn on the attempt id names, locked, in one transaction, when it
+// is an attempt of the worker of id; it returns errNotTheWorkers, and runs
+// nothing, otherwise. A nil error from fn commits.
+func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID,
+	fn func(uow.UnitOfWork, *model.Deployment) error) error {
+	u := s.deps.NewUoW()
+	if err := u.Begin(ctx); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = u.Rollback()
+		}
+	}()
+	d, err := u.DeploymentsRepo().LoadForWorker(ctx, attempt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNotTheWorkers
+	}
+	if err != nil {
+		return err
+	}
+	if d.TenantID() != worker.TenantID || d.WorkerID() != worker.WorkerID {
+		return errNotTheWorkers
+	}
+	if err := fn(u, d); err != nil {
+		return err
+	}
+	if err := u.Commit(); err != nil {
+		return err
+	}
+	committed = true
+	return nil
+}
+
+// Progress records what the worker did for an attempt: its "done up to",
+// that it created or adopted the attempt's Job (an attempt asked to stop
+// before then has its Job deleted once the transaction commits, since the
+// worker learns of no stop), and that the attempt's main container started,
+// which moves a starting attempt to running and reports it running. A
+// progress repeated, or of an attempt that already ended, changes nothing.
+func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p workerconn.Progress) error {
+	deleteJob := ""
+	err := s.inTx(ctx, worker, p.Attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
+		if p.DoneUpTo > 0 {
+			if err := u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, p.DoneUpTo); err != nil {
+				return err
+			}
+		}
+		if !d.AwaitingResult() {
+			return nil
+		}
+		changed := false
+		if p.AcceptedIntent > 0 && d.MarkAccepted(s.now()) {
+			changed = true
+			if d.Status() == model.StatusTerminating {
+				deleteJob = d.JobName()
+			}
+		}
+		if r := p.Running; r != nil && r.Main {
+			since := r.Since
+			if d.Observe(model.AttemptFacts{StartedAt: &since}) {
+				changed = true
+			}
+			if d.Status() == model.StatusStarting {
+				if _, err := d.MarkRunning(); err != nil {
+					return err
+				}
+				changed = true
+				if err := reports.Write(ctx, u.OutboxRepo(), d, pkgmodel.AttemptStatusRunning, ""); err != nil {
+					return err
+				}
+			}
+		}
+		if !changed {
+			return nil
+		}
+		return u.DeploymentsRepo().Save(ctx, d)
+	})
+	if errors.Is(err, errNotTheWorkers) {
+		s.deps.Logger.Warn("A worker reported progress of an attempt that is not its own; it changes nothing",
+			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", p.Attempt)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("record the progress of attempt %s: %w", p.Attempt, err)
+	}
+	if deleteJob != "" {
+		s.deleteStoppedJob(ctx, deleteJob)
+	}
+	return nil
+}
+
+// deleteStoppedJob deletes the Job the worker created for an attempt asked
+// to stop; the worker then reports its end. A failed deletion is logged.
+func (s *Service) deleteStoppedJob(ctx context.Context, jobName string) {
+	if err := s.deps.Terminator.DeleteJob(ctx, jobName); err != nil {
+		s.deps.Logger.Warn("Deleting the Job of a stopped attempt the worker created failed", "job_name", jobName, "error", err)
+		return
+	}
+	s.deps.Logger.Info("The worker created the Job of an attempt asked to stop; the Job is deleted", "job_name", jobName)
+}
+
+// Exit stores the worker's exit record of an attempt and decides what it
+// means, in one transaction: it saves the "done up to" the record carries
+// with it (the record of a Run that got no Job), records the record's
+// ending, digest and facts, classifies the attempt (model.Classify), reports
+// it succeeded, stopped or failed and frees its Job capacity. A nil error
+// means the record is stored, or needs no storing: a record already stored,
+// one of an attempt that already ended, and one of an attempt that is not the
+// worker's; the worker is then answered ExitStored.
+func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) error {
+	err := s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
+		if rec.DoneUpTo > 0 {
+			if err := u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, rec.DoneUpTo); err != nil {
+				return err
+			}
+		}
+		if d.ExitDigest() != "" || !d.AwaitingResult() {
+			if d.ExitDigest() != rec.Digest {
+				s.deps.Logger.Info("An exit record arrived for an attempt that already ended; it is kept as it was",
+					"attempt", attempt, "stored_digest", d.ExitDigest(), "digest", rec.Digest)
+			}
+			return nil
+		}
+		if _, known := model.ReasonOfEnding(rec.Ending, false); !known {
+			s.deps.Logger.Warn("The worker named an ending execution-controller does not know; its exit code decides",
+				"attempt", attempt, "ending", rec.Ending)
+		}
+		if _, err := d.RecordExit(rec); err != nil {
+			return err
+		}
+		d.Observe(s.printedFacts(d, rec))
+		return s.settle(ctx, u, d)
+	})
+	if errors.Is(err, errNotTheWorkers) {
+		s.deps.Logger.Warn("A worker sent the exit record of an attempt that is not its own; it is not stored",
+			"tenant", worker.TenantID, "worker", worker.WorkerID, "attempt", attempt)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("store the exit record of attempt %s: %w", attempt, err)
+	}
+	return nil
+}
+
+// printedFacts returns what the main container printed, as the record
+// carries it: the failure its result block names, else its last lines, as
+// the failure message; whether dbt matched no node; and the keys of the log
+// and the result block when the log was stored (Deliver) where this
+// attempt's log goes.
+func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.AttemptFacts {
+	message, reason := model.ResultBlockFailure(rec.ResultBlock)
+	if message == "" {
+		message = rec.LastLines
+	}
+	f := model.AttemptFacts{Reason: reason, LogMessage: reports.TruncateMessage(message, s.deps.ErrorMessageMaxLen),
+		NothingToDo: model.DbtFoundNothing(rec.LastLines, d.NodeType())}
+	if rec.LogLocation != "" && rec.LogLocation == model.LogKey(d) {
+		f.LogKey = rec.LogLocation
+		if rec.ResultBlock != "" {
+			f.RunResultsKey = model.RunResultsKey(d)
+		}
+	}
+	return f
+}
+
+// settle classifies an attempt whose exit record is recorded and reports it.
+func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deployment) error {
+	verdict := model.Classify(d.Facts())
+	if !verdict.Succeeded && !verdict.Stopped {
+		d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
+	}
+	message := d.Facts().LogMessage
+	if message == "" {
+		message = reports.TruncateMessage(d.Facts().Message, s.deps.ErrorMessageMaxLen)
+	}
+	status, err := reports.Finish(ctx, u.DeploymentsRepo(), u.OutboxRepo(), d, verdict, message, s.now())
+	if err != nil {
+		return err
+	}
+	if status == pkgmodel.AttemptStatusStopped {
+		u.AfterCommit(s.deps.StopMetrics.AttemptStopped)
+	}
+	cmd := d.Command()
+	s.deps.Logger.Info("Attempt ended", "task_id", cmd.TaskID, "attempt", cmd.Attempt, "job_name", cmd.JobName,
+		"worker", d.WorkerID(), "ending", d.ExitEnding(), "status", status,
+		"failure_class", d.Facts().Class(), "failure_reason", d.Facts().Reason)
+	return nil
+}
+
+// StoreLog stores the log the worker delivered for an attempt as
+// execution-controller stores a log it reads itself: its text, with the
+// result block cut out, under the attempt's log key, and the result block,
+// when it printed one, under its run results key. It returns where the log
+// went (empty for an empty log), or, for an attempt that is not the worker's,
+// why it refused it; an error is a store that failed, which the worker tries
+// again.
+func (s *Service) StoreLog(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, log string) (location, refused string, err error) {
+	var d *model.Deployment
+	err = s.inTx(ctx, worker, attempt, func(_ uow.UnitOfWork, locked *model.Deployment) error {
+		d = locked
+		return nil
+	})
+	if errors.Is(err, errNotTheWorkers) {
+		return "", fmt.Sprintf("attempt %s is not an attempt of worker %s", attempt, worker.WorkerID), nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	clean, block := validationresult.Split(log)
+	if block != "" {
+		if err := s.deps.Uploader.UploadLog(ctx, model.RunResultsKey(d), block); err != nil {
+			return "", "", fmt.Errorf("store the run results of attempt %s: %w", attempt, err)
+		}
+	}
+	if clean == "" {
+		return "", "", nil
+	}
+	key := model.LogKey(d)
+	if err := s.deps.Uploader.UploadLog(ctx, key, clean); err != nil {
+		return "", "", fmt.Errorf("store the log of attempt %s: %w", attempt, err)
+	}
+	return key, "", nil
+}

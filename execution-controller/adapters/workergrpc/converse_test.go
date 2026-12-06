@@ -61,7 +61,9 @@ func TestAStreamWhoseSendIsStuckCloses(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	sessions := workerconn.NewSessions(takeAll{}, domain.NewJudge("", 1), "ec-test", logger)
 	pacing := DefaultPacing()
-	pacing.Heartbeat, pacing.Silence = 10*time.Millisecond, 200*time.Millisecond
+	// The silence limit outlasts the heartbeats that fill the send queue
+	// (sendQueue of them, one every 10 ms), so a full queue ends the stream.
+	pacing.Heartbeat, pacing.Silence = 10*time.Millisecond, 2*time.Second
 	s := &Server{logger: logger, pacing: pacing, stopping: make(chan struct{}), sessions: sessions}
 	id := domain.Identity{TenantID: "default", WorkerID: "worker"}
 	conn, refusal, err := sessions.Open(context.Background(), id, domain.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}}, "")
@@ -74,7 +76,7 @@ func TestAStreamWhoseSendIsStuckCloses(t *testing.T) {
 	done := make(chan domain.DisconnectReason, 1)
 	go func() {
 		done <- s.converse(stream.ctx, stream, logger, conn, &leaver{leave: make(chan struct{})},
-			make(chan *workerv1.FromWorker), make(chan error), silence)
+			make(chan *workerv1.FromWorker), make(chan error), silence, 0)
 	}()
 
 	select {
@@ -139,7 +141,7 @@ func TestAFailedCheckReportIsWrittenAgain(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		_ = s.converse(ctx, &openStream{ctx: ctx}, logger, conn, &leaver{leave: make(chan struct{})},
-			msgs, make(chan error), time.NewTimer(pacing.Silence))
+			msgs, make(chan error), time.NewTimer(pacing.Silence), 0)
 		close(done)
 	}()
 	defer func() { cancel(); <-done }()

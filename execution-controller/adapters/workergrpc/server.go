@@ -21,6 +21,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/pki"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
@@ -41,8 +42,8 @@ const writeTimeout = 10 * time.Second
 
 // sendQueue is how many messages may wait for a control stream's sender. A
 // worker that leaves that many unread has stopped reading, and its connection
-// is closed.
-const sendQueue = 8
+// is closed; intents fill it only up to intentRoom places short of full.
+const sendQueue = 32
 
 // Pacing is how the worker port paces its connections.
 type Pacing struct {
@@ -89,6 +90,7 @@ type Server struct {
 	listener   net.Listener
 	registrar  *workerconn.Registrar
 	sessions   *workerconn.Sessions
+	reports    *workerreports.Service
 	logger     *slog.Logger
 	pacing     Pacing
 
@@ -113,7 +115,7 @@ func (l *leaver) ask() { l.once.Do(func() { close(l.leave) }) }
 // NewServer listens on the TCP address addr (":50057"; port 0 picks a free
 // one) with the TLS settings tlsConfig, accepting new connections at the rate
 // pacing allows, and returns a server ready to Start.
-func NewServer(addr string, tlsConfig *tls.Config, registrar *workerconn.Registrar, sessions *workerconn.Sessions, pacing Pacing, logger *slog.Logger) (*Server, error) {
+func NewServer(addr string, tlsConfig *tls.Config, registrar *workerconn.Registrar, sessions *workerconn.Sessions, pacing Pacing, logger *slog.Logger, opts ...Option) (*Server, error) {
 	lis, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen on the worker port: %w", err)
@@ -121,6 +123,9 @@ func NewServer(addr string, tlsConfig *tls.Config, registrar *workerconn.Registr
 	s := &Server{listener: newLimitedListener(lis, pacing.AcceptPerSecond, pacing.AcceptBurst),
 		registrar: registrar, sessions: sessions, logger: logger, pacing: pacing,
 		stopping: make(chan struct{}), live: map[*leaver]struct{}{}}
+	for _, o := range opts {
+		o(s)
+	}
 	s.grpcServer = grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
 		grpc.MaxRecvMsgSize(workerprotocol.MaxMessageBytes),
@@ -365,7 +370,7 @@ func (s *Server) Attempts(stream workerv1.WorkerConnection_AttemptsServer) error
 	l := s.track()
 	defer s.untrack(l)
 
-	ended = s.converse(ctx, stream, log.With("epoch", lease.Epoch), conn, l, msgs, recvErr, silence)
+	ended = s.converse(ctx, stream, log.With("epoch", lease.Epoch), conn, l, msgs, recvErr, silence, hello.GetDoneUpTo())
 	return nil
 }
 
@@ -412,7 +417,7 @@ func (s *Server) untrack(l *leaver) {
 // which ends the blocked Send.
 func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_AttemptsServer, log *slog.Logger,
 	conn *workerconn.Connection, l *leaver,
-	msgs <-chan *workerv1.FromWorker, recvErr <-chan error, silence *time.Timer) domain.DisconnectReason {
+	msgs <-chan *workerv1.FromWorker, recvErr <-chan error, silence *time.Timer, helloDoneUpTo uint64) domain.DisconnectReason {
 	id := conn.Lease.Identity
 	ticker := time.NewTicker(s.pacing.Heartbeat)
 	defer ticker.Stop()
@@ -483,8 +488,19 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			ReconnectAfter: durationpb.New(domain.LeaveReconnectAfter), Reason: string(reason),
 		}}})
 	}
+	// The worker's intents above the higher of the "done up to" execution-controller
+	// saved and the one the worker said in Hello are sent once Welcome went.
+	intents := &outbox{sessions: s.sessions, conn: conn, log: log,
+		sentUpTo: max(conn.Lease.DoneUpTo, helloDoneUpTo), due: true}
 	for {
+		var retry <-chan time.Time
+		if !lost() && intents.flush(ctx, out) {
+			retry = time.After(intentRetry)
+		}
 		select {
+		case <-retry:
+		case <-conn.Wake():
+			intents.due = true
 		case m := <-msgs:
 			silence.Reset(s.pacing.Silence)
 			if lost() {
@@ -503,6 +519,14 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				if s.report(ctx, log, conn, unwritten) {
 					unwritten = nil
 				}
+			case m.GetProgress() != nil && !lost():
+				s.progress(ctx, log, id, m.GetProgress())
+			case m.GetExit() != nil && !lost():
+				if stored := s.exit(ctx, log, id, m.GetExit()); stored != nil && !queue(stored) {
+					return endedFor(domain.DisconnectStoppedReading)
+				}
+			case (m.GetProgress() != nil || m.GetExit() != nil) && lost():
+				log.Debug("A connection that lost the worker's lease takes no report; the worker sends it again on its newer connection")
 			default:
 				log.Warn("Worker sent a message this protocol does not expect now", "message", fmt.Sprintf("%T", m.GetBody()))
 			}
@@ -514,6 +538,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			}
 			return closedBy(err)
 		case <-ticker.C:
+			intents.due = true
 			if unwritten != nil && !lost() && s.report(ctx, log, conn, unwritten) {
 				unwritten = nil
 			}

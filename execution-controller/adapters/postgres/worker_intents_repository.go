@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/google/uuid"
@@ -187,4 +188,24 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 			Attempt: row.DeploymentID, StartBy: row.StartBy, Recipe: rec})
 	}
 	return out, nil
+}
+
+// IntentNotifier notifies WorkerIntentsChannel, naming the worker
+// (`<tenant>/<worker>`), after a transaction that wrote one of its intents
+// committed.
+type IntentNotifier struct {
+	db *sqlx.DB
+}
+
+var _ ports.IntentNotifier = (*IntentNotifier)(nil)
+
+// NewIntentNotifier returns the notifier that notifies on db.
+func NewIntentNotifier(db *sqlx.DB) *IntentNotifier { return &IntentNotifier{db: db} }
+
+// Notify sends one notification naming the worker id names.
+func (n *IntentNotifier) Notify(ctx context.Context, id workerconn.Identity) error {
+	if _, err := n.db.ExecContext(ctx, `SELECT pg_notify($1, $2)`, WorkerIntentsChannel, id.TenantID+"/"+id.WorkerID); err != nil {
+		return fmt.Errorf("notify the new intent of worker %s/%s: %w", id.TenantID, id.WorkerID, err)
+	}
+	return nil
 }

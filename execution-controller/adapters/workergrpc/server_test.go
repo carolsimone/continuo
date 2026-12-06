@@ -150,6 +150,13 @@ func start(t *testing.T, version string, opts ...func(*workergrpc.Pacing)) *harn
 // serve starts the worker port of the instance named instance on db.
 func serve(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option, opts ...func(*workergrpc.Pacing)) *harness {
 	t.Helper()
+	return serveWith(t, db, p, instance, version, sessionOpts, nil, opts...)
+}
+
+// serveWith is serve, the worker port built with serverOpts.
+func serveWith(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string, sessionOpts []workerconn.Option,
+	serverOpts []workergrpc.Option, opts ...func(*workergrpc.Pacing)) *harness {
+	t.Helper()
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	repo := postgres.NewWorkerConnectionRepository(db)
@@ -159,7 +166,7 @@ func serve(t *testing.T, db *sqlx.DB, p workerPKI, instance, version string, ses
 	for _, o := range opts {
 		o(&pacing)
 	}
-	srv, err := workergrpc.NewServer("127.0.0.1:0", p.tls, registrar, sessions, pacing, logger)
+	srv, err := workergrpc.NewServer("127.0.0.1:0", p.tls, registrar, sessions, pacing, logger, serverOpts...)
 	require.NoError(t, err)
 	go func() { _ = srv.Start() }()
 	t.Cleanup(func() {

@@ -30,6 +30,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgdb "github.com/carolsimone/continuo/pkg/db"
 	"github.com/carolsimone/continuo/pkg/domain/model"
@@ -362,7 +363,19 @@ func main() {
 		},
 		cfg.MaxConcurrentJobs, logger,
 		deployer.DispatcherConfig{Tick: 5 * time.Second, BatchSize: 50, Waker: dispatcherWaker,
-			ErrorMessageMaxLen: cfg.ErrorMessageMaxLength, StopMetrics: observerMetrics, Terminator: jobControl},
+			ErrorMessageMaxLen: cfg.ErrorMessageMaxLength, StopMetrics: observerMetrics, Terminator: jobControl,
+			// Every dbt run goes to the tenant's worker: the launch writes its
+			// recipe into a Run intent and notifies every instance once it
+			// commits. The worker may create the Job until the start timeout
+			// has passed.
+			Worker: &deployer.WorkerPath{
+				Recipes: k8sDeployer,
+				NewIntents: func(exec pkgoutbox.Executor) repository.WorkerIntentRepository {
+					return postgres.NewWorkerIntentRepository(exec)
+				},
+				Notifier:     postgres.NewIntentNotifier(pgDB),
+				StartTimeout: cfg.JobStartTimeout,
+			}},
 	)
 
 	// Nothing creates or observes a Job until both caches have listed every
@@ -475,13 +488,34 @@ func main() {
 		os.Exit(1)
 	}
 	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return removalWaker.CloseContext(ctx) })
+	// A new intent's notification wakes every connection this instance
+	// holds; the one that holds the worker's lease numbers and sends it. Each
+	// connection also looks for unsent intents every heartbeat interval,
+	// which catches a lost notification.
+	intentWaker, err := pkgoutbox.NewPostgresWaker(ctx, cfg.Postgres.DSN, postgres.WorkerIntentsChannel, logger)
+	if errors.Is(err, context.Canceled) {
+		logger.Info("Shutdown requested while waiting for the worker intent listener")
+		os.Exit(0)
+	}
+	if err != nil {
+		logger.Error("Failed to listen for worker intent notifications", "error", err)
+		os.Exit(1)
+	}
+	lifecycleManager.RegisterShutdownHandler(func(ctx context.Context) error { return intentWaker.CloseContext(ctx) })
 	workerConnections := postgres.NewWorkerConnectionRepository(pgDB)
 	workerSessions := workerconn.NewSessions(workerConnections,
 		domainworkerconn.NewJudge(cfg.Version, workerprotocol.ProtocolVersion), instance, logger,
-		workerconn.WithRemovalSignal(removalWaker))
+		workerconn.WithRemovalSignal(removalWaker),
+		workerconn.WithIntents(postgres.NewWorkerIntentSender(pgDB), intentWaker))
+	// The workers' progress, exit records and logs settle the attempts they
+	// run, as the observer settles the attempts execution-controller runs.
+	workerReports := workerreports.New(workerreports.Deps{
+		NewUoW: uowFactory, Uploader: logUploader, Terminator: jobControl, StopMetrics: observerMetrics,
+		Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
+	})
 	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerConnections, workerCertificateLifetime)
 	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,
-		workergrpc.DefaultPacing(), logger)
+		workergrpc.DefaultPacing(), logger, workergrpc.WithReports(workerReports))
 	if err != nil {
 		logger.Error("Failed to open the worker port", "port", cfg.WorkerGRPCPort, "error", err)
 		os.Exit(1)

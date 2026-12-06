@@ -1,0 +1,301 @@
+//go:build integration
+
+package workerreports_test
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/domain/command"
+	"github.com/carolsimone/continuo/execution-controller/domain/event"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
+	ectest "github.com/carolsimone/continuo/execution-controller/test"
+	"github.com/carolsimone/continuo/execution-controller/test/fakes"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/validationresult"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+var acme = workerconn.Identity{TenantID: "acme", WorkerID: "worker"}
+
+func logger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+}
+
+type deletedJobs struct {
+	mu    sync.Mutex
+	names []string
+}
+
+func (d *deletedJobs) DeleteJob(_ context.Context, name string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.names = append(d.names, name)
+	return nil
+}
+
+type countedStops struct{ stopped int }
+
+func (c *countedStops) AttemptStopped()  { c.stopped++ }
+func (c *countedStops) JobReaped(string) {}
+
+type fixture struct {
+	db       *sqlx.DB
+	svc      *workerreports.Service
+	uploads  map[string]string
+	deleted  *deletedJobs
+	stops    *countedStops
+	uploadMu sync.Mutex
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	db, cleanup := ectest.SetupPostgres(t)
+	t.Cleanup(cleanup)
+	f := &fixture{db: db, uploads: map[string]string{}, deleted: &deletedJobs{}, stops: &countedStops{}}
+	uploader := &fakes.FakeLogUploader{UploadLogFunc: func(_ context.Context, key, content string) error {
+		f.uploadMu.Lock()
+		defer f.uploadMu.Unlock()
+		f.uploads[key] = content
+		return nil
+	}}
+	f.svc = workerreports.New(workerreports.Deps{
+		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
+		Uploader: uploader, Terminator: f.deleted, StopMetrics: f.stops, Logger: logger(), ErrorMessageMaxLen: 2000,
+	})
+	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
+		workerconn.Taking{Identity: acme, Instance: "ec-1"}, 45*time.Second)
+	require.NoError(t, err)
+	_ = lease
+	return f
+}
+
+// handed stores an attempt of acme's dbt model handed to acme's worker.
+func (f *fixture) handed(t *testing.T) *model.Deployment {
+	t.Helper()
+	ctx := context.Background()
+	repo := postgres.NewDeploymentsRepository(f.db, logger())
+	d := model.NewDeployment(command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
+		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
+		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1", Attempt: 2}, nil, time.Now())
+	require.NoError(t, repo.Add(ctx, d))
+	require.NoError(t, d.Reserve())
+	require.NoError(t, d.HandToWorker(acme.WorkerID, time.Now().Add(15*time.Minute)))
+	require.NoError(t, repo.Save(ctx, d))
+	return d
+}
+
+func (f *fixture) load(t *testing.T, id uuid.UUID) *model.Deployment {
+	t.Helper()
+	tx, err := f.db.Beginx()
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	d, err := postgres.NewDeploymentsRepository(tx, logger()).LoadForWorker(context.Background(), id)
+	require.NoError(t, err)
+	return d
+}
+
+func (f *fixture) reports(t *testing.T) []pkgevents.TaskStatusReport {
+	t.Helper()
+	var payloads [][]byte
+	require.NoError(t, f.db.Select(&payloads, `SELECT payload FROM execution_outbox WHERE event_type = $1 ORDER BY created_at`,
+		event.EventTypeTaskStatusReport))
+	out := make([]pkgevents.TaskStatusReport, len(payloads))
+	for i, p := range payloads {
+		_, raw, err := outbox.UnwrapTenant(p)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(raw, &out[i]))
+	}
+	return out
+}
+
+func (f *fixture) doneUpTo(t *testing.T) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, f.db.Get(&n, `SELECT done_up_to FROM worker_connections WHERE tenant_id = $1 AND worker_id = $2`,
+		acme.TenantID, acme.WorkerID))
+	return n
+}
+
+func ended(exit int32, lastLines string) model.ExitRecord {
+	start, end := time.Now().Add(-time.Minute).Truncate(time.Second), time.Now().Truncate(time.Second)
+	ending := pkgmodel.WorkerEndingNone
+	return model.ExitRecord{Ending: ending, Digest: "sha256:" + uuid.NewString(), LastLines: lastLines,
+		Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: exit, Reason: "Completed",
+			StartedAt: &start, FinishedAt: &end}}}
+}
+
+// The worker's acceptance records the Job as created and saves its "done up
+// to"; its main container starting moves the attempt to running and reports
+// it running.
+func TestProgress_AcceptedThenRunningIsReportedRunning(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	ctx := context.Background()
+
+	require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, DoneUpTo: 5}))
+	got := f.load(t, d.ID())
+	assert.NotNil(t, got.DeployedAt(), "the worker created the Job")
+	assert.Equal(t, int64(5), f.doneUpTo(t))
+
+	since := time.Now().Truncate(time.Second)
+	running := workerconn.Progress{Attempt: d.ID(), Running: &workerconn.ContainerRunning{Container: "dbt-job", Main: true, Since: since}}
+	require.NoError(t, f.svc.Progress(ctx, acme, running))
+	require.NoError(t, f.svc.Progress(ctx, acme, running), "a repeated progress changes nothing")
+	got = f.load(t, d.ID())
+	assert.Equal(t, model.StatusRunning, got.Status())
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusRunning, reports[0].Status)
+}
+
+// A succeeded exit record settles the attempt succeeded and frees its Job
+// capacity; the record is stored once.
+func TestExit_SucceededSettlesTheAttemptOnce(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	ctx := context.Background()
+	rec := ended(0, "Completed successfully")
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec), "a repeated record is answered stored")
+
+	got := f.load(t, d.ID())
+	assert.Equal(t, model.StatusDone, got.Status(), "Job capacity is free")
+	assert.Equal(t, "ok", got.Outcome())
+	assert.Equal(t, rec.Digest, got.ExitDigest())
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
+}
+
+// A failed exit record reports the failure with the record's last lines as
+// its message: a long row dump the worker cut to 5 rows and a count line,
+// then the error line.
+func TestExit_FailedReportsTheLastLinesItCarries(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	rows := []string{"| id | amount |", "| 1 | 10 |", "| 2 | 20 |", "| 3 | 30 |", "| 4 | 40 |",
+		"… 995 more rows like these were cut", "Database Error in model fct_orders: division by zero"}
+	rec := ended(1, strings.Join(rows, "\n"))
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	r := reports[0]
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, r.Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonExitCode), r.FailureReason)
+	assert.Equal(t, strings.Join(rows, "\n"), r.ErrorMessage)
+	assert.Equal(t, strings.Join(rows, "\n"), f.load(t, d.ID()).Facts().LogMessage, "the attempt's facts keep the same message")
+}
+
+// A refused Run's "done up to" is saved with its exit record; the attempt
+// fails recipe_refused, which run-controller never retries.
+func TestExit_ARefusalSavesItsDoneUpToWithTheRecord(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalRecipeUnsupported,
+		PlatformText: "recipe version 9, not 1", Digest: "sha256:refused", Intent: 7, DoneUpTo: 7}
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+
+	assert.Equal(t, int64(7), f.doneUpTo(t))
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, string(pkgmodel.FailureReasonRecipeRefused), reports[0].FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInvalid), reports[0].FailureClass)
+	assert.Contains(t, reports[0].ErrorMessage, "recipe version 9")
+}
+
+// A Job deleted after a stop was asked for ends the attempt stopped.
+func TestExit_AJobDeletedAfterAStopIsReportedStopped(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	ctx := context.Background()
+	_, err := d.Stop(time.Now())
+	require.NoError(t, err)
+	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(ctx, d))
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingVanished, Digest: "sha256:v"}))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusStopped, reports[0].Status)
+	assert.Equal(t, 1, f.stops.stopped)
+}
+
+// A Run the worker accepts after a stop was asked for has its Job deleted.
+func TestProgress_AnAttemptStoppedBeforeItsJobHasTheJobDeleted(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	ctx := context.Background()
+	_, err := d.Stop(time.Now())
+	require.NoError(t, err)
+	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(ctx, d))
+
+	require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 3, DoneUpTo: 3}))
+
+	assert.Equal(t, []string{d.JobName()}, f.deleted.names)
+}
+
+// Another worker's attempt, and an attempt execution-controller does not
+// hold, change nothing.
+func TestExit_AnAttemptOfAnotherWorkerChangesNothing(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	ctx := context.Background()
+	other := workerconn.Identity{TenantID: "globex", WorkerID: "worker"}
+
+	require.NoError(t, f.svc.Exit(ctx, other, d.ID(), ended(0, "")))
+	require.NoError(t, f.svc.Exit(ctx, acme, uuid.New(), ended(0, "")))
+	require.NoError(t, f.svc.Progress(ctx, other, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 1}))
+
+	assert.Equal(t, model.StatusStarting, f.load(t, d.ID()).Status())
+	assert.Nil(t, f.load(t, d.ID()).DeployedAt())
+	assert.Empty(t, f.reports(t))
+}
+
+// The log the worker delivers is stored as today: its text under the
+// attempt's log key, the result block it printed under its run results key.
+func TestStoreLog_StoresTheLogUnderTodaysKeys(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	block := `{"status":"success","message":"ok"}`
+	log := "line one\n" + validationresult.SentinelBegin + "\n" + block + "\n" + validationresult.SentinelEnd + "\nline two"
+
+	location, refused, err := f.svc.StoreLog(context.Background(), acme, d.ID(), log)
+
+	require.NoError(t, err)
+	assert.Empty(t, refused)
+	assert.Equal(t, model.LogKey(d), location)
+	assert.Equal(t, "line one\n\nline two", f.uploads[model.LogKey(d)])
+	assert.Equal(t, block, f.uploads[model.RunResultsKey(d)])
+
+	_, refused, err = f.svc.StoreLog(context.Background(), workerconn.Identity{TenantID: "globex", WorkerID: "worker"}, d.ID(), log)
+	require.NoError(t, err)
+	assert.NotEmpty(t, refused, "another tenant's worker stores nothing for acme")
+
+	rec := ended(0, "")
+	rec.LogLocation = location
+	rec.ResultBlock = block
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+	facts := f.load(t, d.ID()).Facts()
+	assert.Equal(t, model.LogKey(d), facts.LogKey)
+	assert.Equal(t, model.RunResultsKey(d), facts.RunResultsKey)
+}

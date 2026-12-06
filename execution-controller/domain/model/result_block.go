@@ -1,6 +1,11 @@
 package model
 
-import pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+import (
+	"strings"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/validationresult"
+)
 
 // The reasons a result block names that map to a failure reason of the
 // attempt that printed it.
@@ -41,4 +46,30 @@ func ReasonFromResultBlock(reason string) pkgmodel.FailureReason {
 	default:
 		return ""
 	}
+}
+
+// ResultBlockFailure returns the message and the failure reason
+// (ReasonFromResultBlock) of the result block a container printed, block
+// being the text between the markers. A block that does not parse, or that
+// reports success (a run that completed before an unrelated crash), names no
+// failure.
+func ResultBlockFailure(block string) (message string, reason pkgmodel.FailureReason) {
+	if block == "" {
+		return "", ""
+	}
+	r, err := validationresult.Parse([]byte(block))
+	if err != nil || r.Status == "success" {
+		return "", ""
+	}
+	return strings.TrimSpace(r.Message), ReasonFromResultBlock(r.Reason)
+}
+
+// nothingToDo is what dbt prints when its selector matched no node.
+const nothingToDo = "Nothing to do"
+
+// DbtFoundNothing reports whether tail, the last lines a node's container
+// printed, shows dbt matched no node. Only a node that is not Python is read
+// for it: a Python task may print the same words as ordinary output.
+func DbtFoundNothing(tail string, nodeType pkgmodel.NodeType) bool {
+	return !nodeType.IsPython() && strings.Contains(tail, nothingToDo)
 }

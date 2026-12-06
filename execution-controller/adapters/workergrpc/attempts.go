@@ -1,0 +1,239 @@
+package workergrpc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// Option changes how NewServer builds a Server.
+type Option func(*Server)
+
+// WithReports makes the worker port take the workers' reports (progress,
+// exit records and delivered logs) through reports. Without it the port
+// takes none: it logs each such message and answers Deliver with a refusal.
+func WithReports(reports *workerreports.Service) Option {
+	return func(s *Server) { s.reports = reports }
+}
+
+// intentRetry is how soon a control stream tries again to queue the intents
+// its send queue had no room for.
+const intentRetry = 100 * time.Millisecond
+
+// intentRoom is how many places of a control stream's send queue intents
+// leave free, for heartbeats, ExitStored answers and certificates.
+const intentRoom = 4
+
+// outbox sends a worker the intents of its connection: it lists them from
+// above the highest number it sent (sentUpTo), queues as many as the send
+// queue has room for, and keeps the rest for the next try.
+type outbox struct {
+	sessions *workerconn.Sessions
+	conn     *workerconn.Connection
+	log      *slog.Logger
+	// sentUpTo is the highest intent number queued on the stream, or the
+	// "done up to" the connection started from.
+	sentUpTo uint64
+	// due is true when the worker may have intents not listed yet.
+	due     bool
+	backlog []domain.RunIntent
+}
+
+// flush lists the worker's intents when due and nothing waits, and queues
+// what the send queue has room for. It reports whether intents still wait.
+func (o *outbox) flush(ctx context.Context, out chan *workerv1.ToWorker) bool {
+	if o.due && len(o.backlog) == 0 {
+		got, err := o.sessions.Intents(ctx, o.conn, o.sentUpTo)
+		switch {
+		case errors.Is(err, domain.ErrLeaseLost):
+			o.log.Debug("The worker's lease moved on; this connection sends no intent")
+			o.due = false
+		case err != nil:
+			o.log.Warn("Listing the worker's intents failed; tried again at the next heartbeat interval", "error", err)
+		default:
+			o.backlog, o.due = got, false
+		}
+	}
+	for len(o.backlog) > 0 && len(out) < cap(out)-intentRoom {
+		in := o.backlog[0]
+		out <- intentToProto(in, o.conn.Lease.Epoch)
+		o.backlog = o.backlog[1:]
+		o.sentUpTo = in.Number
+		o.log.Info("Intent sent", "number", in.Number, "kind", "run", "attempt", in.Attempt, "job_name", in.Recipe.Job.Name)
+	}
+	return len(o.backlog) > 0
+}
+
+// progress hands the worker's progress to the reports service; a malformed
+// one is logged.
+func (s *Server) progress(ctx context.Context, log *slog.Logger, id domain.Identity, p *workerv1.Progress) {
+	if s.reports == nil {
+		log.Warn("Worker sent progress, which this worker port takes none of")
+		return
+	}
+	got, err := progressFromProto(p)
+	if err != nil {
+		log.Warn("Worker sent progress execution-controller cannot read", "error", err)
+		return
+	}
+	if err := s.reports.Progress(ctx, id, got); err != nil {
+		log.Error("Recording the worker's progress failed", "attempt", p.GetAttempt(), "error", err)
+	}
+}
+
+// exit stores the worker's exit record and returns the ExitStored answer to
+// send, or nil when it could not be stored: the worker sends it again.
+func (s *Server) exit(ctx context.Context, log *slog.Logger, id domain.Identity, e *workerv1.Exit) *workerv1.ToWorker {
+	if s.reports == nil {
+		log.Warn("Worker sent an exit record, which this worker port takes none of")
+		return nil
+	}
+	stored := &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_ExitStored{
+		ExitStored: &workerv1.ExitStored{Attempt: e.GetAttempt(), Digest: e.GetDigest()}}}
+	attempt, rec, err := exitFromProto(e)
+	if err != nil {
+		log.Warn("Worker sent an exit record execution-controller cannot read; it is answered stored, since it never can be",
+			"attempt", e.GetAttempt(), "error", err)
+		return stored
+	}
+	if err := s.reports.Exit(ctx, id, attempt, rec); err != nil {
+		log.Error("Storing the worker's exit record failed; the worker sends it again", "attempt", attempt, "error", err)
+		return nil
+	}
+	return stored
+}
+
+// Deliver stores a file a worker hands over for one of its attempts: today
+// only the attempt's log (workerprotocol.FileKindLog). A file larger than
+// workerprotocol.MaxFileBytes, of another kind, or of an attempt that is not
+// the worker's is refused with a message; a store that fails is UNAVAILABLE,
+// and the worker tries again.
+func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
+	ctx := stream.Context()
+	id := identityFrom(ctx)
+	log := s.logger.With("tenant", id.TenantID, "worker", id.WorkerID, "from", peerAddress(ctx))
+	first, err := stream.Recv()
+	if err != nil {
+		return err
+	}
+	refuse := func(why string) error {
+		log.Warn("File refused", "attempt", first.GetAttempt(), "kind", first.GetKind(), "reason", why)
+		return stream.SendAndClose(&workerv1.FileStored{Refused: why})
+	}
+	if first.GetKind() != workerprotocol.FileKindLog {
+		return refuse(fmt.Sprintf("execution-controller takes no file of kind %q", first.GetKind()))
+	}
+	if s.reports == nil {
+		return refuse("this worker port takes no files")
+	}
+	attempt, err := uuid.Parse(first.GetAttempt())
+	if err != nil {
+		return refuse(fmt.Sprintf("attempt %q is no attempt id", first.GetAttempt()))
+	}
+	data := append([]byte(nil), first.GetData()...)
+	for {
+		chunk, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if len(data)+len(chunk.GetData()) > workerprotocol.MaxFileBytes {
+			return refuse(fmt.Sprintf("the file is larger than %d bytes", workerprotocol.MaxFileBytes))
+		}
+		data = append(data, chunk.GetData()...)
+	}
+	location, refused, err := s.reports.StoreLog(ctx, id, attempt, string(data))
+	if err != nil {
+		log.Error("Storing a delivered log failed", "attempt", attempt, "error", err)
+		return status.Error(codes.Unavailable, "execution-controller could not store the file; deliver it again")
+	}
+	if refused != "" {
+		return refuse(refused)
+	}
+	log.Info("Log stored", "attempt", attempt, "bytes", len(data), "location", location)
+	return stream.SendAndClose(&workerv1.FileStored{Location: location})
+}
+
+func intentToProto(in domain.RunIntent, epoch uint64) *workerv1.ToWorker {
+	return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: &workerv1.Intent{
+		Number: in.Number, Epoch: epoch, Kind: &workerv1.Intent_Run{Run: &workerv1.Run{
+			Attempt: in.Attempt.String(), StartBy: timestamppb.New(in.StartBy), Recipe: recipeToProto(in.Recipe),
+		}},
+	}}}
+}
+
+func recipeToProto(r recipe.Recipe) *workerv1.Recipe {
+	out := &workerv1.Recipe{Version: r.Version, Scratch: r.Scratch, Job: &workerv1.RecipeJob{
+		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels, StartTimeoutSeconds: r.Job.StartTimeoutSeconds,
+		DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError,
+	}}
+	for _, c := range r.Containers {
+		pc := &workerv1.RecipeContainer{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command,
+			Secrets: c.Secrets, Profile: string(c.Profile)}
+		for _, e := range c.Env {
+			pc.Env = append(pc.Env, &workerv1.EnvVar{Name: e.Name, Value: e.Value})
+		}
+		for _, m := range c.Mounts {
+			pc.Mounts = append(pc.Mounts, &workerv1.Mount{Scratch: m.Scratch, Path: m.Path, ReadOnly: m.ReadOnly})
+		}
+		out.Containers = append(out.Containers, pc)
+	}
+	return out
+}
+
+func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
+	attempt, err := uuid.Parse(p.GetAttempt())
+	if err != nil {
+		return domain.Progress{}, fmt.Errorf("attempt %q: %w", p.GetAttempt(), err)
+	}
+	out := domain.Progress{Attempt: attempt, AcceptedIntent: p.GetAcceptedIntent(), DoneUpTo: p.GetDoneUpTo()}
+	if r := p.GetRunning(); r != nil {
+		out.Running = &domain.ContainerRunning{Container: r.GetContainer(), Main: r.GetMain(), Since: r.GetSince().AsTime()}
+	}
+	return out, nil
+}
+
+func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
+	attempt, err := uuid.Parse(e.GetAttempt())
+	if err != nil {
+		return uuid.Nil, model.ExitRecord{}, fmt.Errorf("attempt %q: %w", e.GetAttempt(), err)
+	}
+	rec := model.ExitRecord{
+		Ending: pkgmodel.WorkerEnding(e.GetEnding()), Refusal: pkgmodel.WorkerRefusal(e.GetRefusal()),
+		PlatformText: e.GetPlatformText(), ResultBlock: e.GetResultBlock(), LastLines: e.GetLastLines(),
+		JobSucceeded: e.GetJobSucceeded(), LogLocation: e.GetLogLocation(), Digest: e.GetDigest(),
+		Intent: e.GetIntent(), DoneUpTo: e.GetDoneUpTo(),
+	}
+	for _, c := range e.GetContainers() {
+		end := model.ContainerEnd{Name: c.GetName(), Init: c.GetInit(), Terminated: c.GetTerminated(),
+			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage()}
+		if c.GetStartedAt() != nil {
+			t := c.GetStartedAt().AsTime()
+			end.StartedAt = &t
+		}
+		if c.GetFinishedAt() != nil {
+			t := c.GetFinishedAt().AsTime()
+			end.FinishedAt = &t
+		}
+		rec.Containers = append(rec.Containers, end)
+	}
+	return attempt, rec, nil
+}

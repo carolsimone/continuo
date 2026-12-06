@@ -12,6 +12,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/commandcfg"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
@@ -287,4 +288,15 @@ func TestRateLimit_AppliesToTheRestConfig(t *testing.T) {
 	RateLimit{QPS: 50, Burst: 100}.apply(rc)
 	assert.InDelta(t, 50, rc.QPS, 0)
 	assert.Equal(t, 100, rc.Burst)
+}
+
+// A Job the worker created carries the worker's label, so
+// execution-controller's own watch never selects it or its pods.
+func TestTheWatchLeavesOutTheJobsTheWorkerCreated(t *testing.T) {
+	sel, err := labels.Parse(JobSelector)
+	require.NoError(t, err)
+	ours := labels.Set{"app": "dbt-job", LabelTaskID: "t", LabelAttempt: "1"}
+	workers := labels.Set{"app": "dbt-job", LabelTaskID: "t", LabelAttempt: "1", recipe.WorkerLabel: "worker"}
+	assert.True(t, sel.Matches(ours))
+	assert.False(t, sel.Matches(workers))
 }

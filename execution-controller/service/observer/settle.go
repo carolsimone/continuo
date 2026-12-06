@@ -2,7 +2,6 @@ package observer
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -22,24 +21,17 @@ func (o *Observer) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deploy
 	if d.Mode() != model.ModeProduction {
 		return o.settleCandidate(ctx, u, d, v)
 	}
-	outcome, status, message := "ok", pkgmodel.AttemptStatusSucceeded, ""
-	switch {
-	case v.Stopped:
-		outcome, status = model.OutcomeStopped, pkgmodel.AttemptStatusStopped
-		u.AfterCommit(o.deps.StopMetrics.AttemptStopped)
-	case !v.Succeeded:
-		outcome, status, message = "failed", pkgmodel.AttemptStatusFailed, o.errorMessage(d.Facts())
-	}
-	if err := d.Finish(outcome, now); err != nil {
-		return fmt.Errorf("finish deployment %s: %w", d.ID(), err)
-	}
-	if err := reports.Write(ctx, u.OutboxRepo(), d, status, message); err != nil {
+	status, err := reports.Finish(ctx, u.DeploymentsRepo(), u.OutboxRepo(), d, v, o.errorMessage(d.Facts()), now)
+	if err != nil {
 		return err
+	}
+	if status == pkgmodel.AttemptStatusStopped {
+		u.AfterCommit(o.deps.StopMetrics.AttemptStopped)
 	}
 	cmd := d.Command()
 	o.deps.Logger.Info("Attempt ended", "task_id", cmd.TaskID, "attempt", cmd.Attempt, "job_name", cmd.JobName,
 		"status", status, "failure_class", d.Facts().Class(), "failure_reason", d.Facts().Reason)
-	return u.DeploymentsRepo().Save(ctx, d)
+	return nil
 }
 
 // settleCandidate records a release leg's node outcome. The deployment's

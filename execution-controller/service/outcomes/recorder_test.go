@@ -3,11 +3,11 @@ package outcomes_test
 import (
 	"context"
 	"database/sql"
+	"github.com/google/uuid"
 	"io"
 	"log/slog"
 	"testing"
 	"time"
-	"github.com/google/uuid"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"

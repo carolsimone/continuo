@@ -9,6 +9,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
@@ -168,13 +169,16 @@ func (h *RunCancelledHandler) stopRow(ctx context.Context, u uow.UnitOfWork, sna
 	}
 	var effect model.StopEffect
 	var err error
-	if d.AwaitsLaunch() {
+	switch {
+	case d.AwaitsLaunch():
 		job, obs, lookErr := snap.jobOfAttempt(ctx, d.Command())
 		if lookErr != nil {
 			return "", lookErr
 		}
 		effect, err = d.StopBeforeLaunch(now, model.DecideFenced(job, obs.HasUnfinishedPod()))
-	} else {
+	case d.RunsOnWorker() && d.Status() == model.StatusStarting && d.DeployedAt() == nil:
+		effect, err = h.stopHanded(ctx, u, d, now)
+	default:
 		effect, err = d.Stop(now)
 	}
 	if err != nil {
@@ -197,6 +201,26 @@ func (h *RunCancelledHandler) stopRow(ctx context.Context, u uow.UnitOfWork, sna
 		return "", nil
 	}
 	return job, u.DeploymentsRepo().Save(ctx, d)
+}
+
+// stopHanded stops an attempt handed to the worker that the worker has not
+// accepted yet. A Run that was never sent is withdrawn, so it is never sent,
+// and the attempt ends stopped: no Job of it can exist. A Run already sent
+// may have reached the worker, so the attempt moves to terminating, its Job
+// deleted once the transaction commits and again if the worker creates it
+// later; the worker reports its end.
+func (h *RunCancelledHandler) stopHanded(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, now time.Time) (model.StopEffect, error) {
+	withdrawn, err := u.WorkerIntentsRepo().WithdrawUnsentRun(ctx, d.ID(), workerconn.WithdrawnRunCancelled)
+	if err != nil {
+		return model.StopNone, err
+	}
+	if !withdrawn {
+		return d.Stop(now)
+	}
+	if err := d.StopWithdrawn(now); err != nil {
+		return model.StopNone, err
+	}
+	return model.StopEnded, nil
 }
 
 // stopNamed answers an attempt the cancel names that is not among the run's

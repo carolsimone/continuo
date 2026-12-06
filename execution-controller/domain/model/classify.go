@@ -117,3 +117,12 @@ func classifyObserved(f AttemptFacts) Verdict {
 		return Verdict{Reason: pkgmodel.FailureReasonNodeLost}
 	}
 }
+
+// FallbackMessage is the message of a failure no container or pod explained:
+// a node lost with its pod.
+func FallbackMessage(r pkgmodel.FailureReason) string {
+	if r == pkgmodel.FailureReasonNodeLost {
+		return "the pod was gone before its main container terminated"
+	}
+	return ""
+}

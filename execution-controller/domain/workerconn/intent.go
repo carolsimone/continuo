@@ -27,3 +27,22 @@ const WithdrawnRunCancelled = "run_cancelled"
 // ErrLeaseLost is the error, wrapped, of numbering intents for a lease this
 // instance no longer holds at its epoch: a newer connection took it.
 var ErrLeaseLost = errors.New("the worker's lease is no longer held at this epoch by this instance")
+
+// Progress is what the worker reports it did for an attempt: it acted on the
+// attempt's Run intent AcceptedIntent (zero when it reports something else),
+// or one of the attempt's containers started running. DoneUpTo, when not
+// zero, is the worker's "done up to".
+type Progress struct {
+	Attempt        uuid.UUID
+	AcceptedIntent uint64
+	Running        *ContainerRunning
+	DoneUpTo       uint64
+}
+
+// ContainerRunning is a container of an attempt that started running, Since
+// that time; Main is true for the pod's main container.
+type ContainerRunning struct {
+	Container string
+	Main      bool
+	Since     time.Time
+}

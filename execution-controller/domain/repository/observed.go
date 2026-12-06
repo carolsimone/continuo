@@ -18,8 +18,9 @@ type ObservedDeployments interface {
 	// DeploymentRepository.LoadByJobName, a deployment that only carries the
 	// name is never returned.
 	GetByJobName(ctx context.Context, jobName string) (*model.Deployment, error)
-	// ListObservedJobNames returns the Job names of every started deployment:
-	// starting, running or terminating.
+	// ListObservedJobNames returns the Job names of every started deployment
+	// execution-controller runs itself: starting, running or terminating,
+	// and not handed to the worker.
 	ListObservedJobNames(ctx context.Context) ([]string, error)
 	// EndedUndeployed reports whether the production deployment of attempt
 	// attempt of taskID ended failed without ever creating or adopting its

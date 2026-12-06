@@ -9,11 +9,14 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
 // JobSelector matches the label every Job execution-controller creates, and
-// every pod of one, carries; the Job watch observes exactly these.
-const JobSelector = "app=dbt-job"
+// every pod of one, carries, and leaves out the Jobs the worker created
+// (recipe.WorkerLabel), which the worker follows itself; the Job watch
+// observes exactly these.
+const JobSelector = "app=dbt-job,!" + recipe.WorkerLabel
 
 // Deployer adapts the K8sClient to the domain deploy.Deployer port. It holds
 // the namespace and the deadlines of the Jobs it creates, so those

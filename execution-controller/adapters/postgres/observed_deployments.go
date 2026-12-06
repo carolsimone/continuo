@@ -55,6 +55,7 @@ func (r *observedDeployments) ListObservedJobNames(ctx context.Context) ([]strin
 	if err := r.exec.SelectContext(ctx, &names, `
 		SELECT job_name FROM deployments
 		WHERE job_name IS NOT NULL
+		  AND worker_id IS NULL
 		  AND status = ANY($1)`,
 		startedStatuses()); err != nil {
 		return nil, fmt.Errorf("list observed deployments: %w", err)
