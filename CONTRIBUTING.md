@@ -95,9 +95,12 @@ tests (`go test -run`, passed as written, so `RUN='^TestA$'` picks one test), an
 Before you push, `make flake-check` runs every Go package your branch changes 50 times
 under the race detector, to find a test that fails only now and then. It compares with
 `origin/main` (`BASE=` names another ref), counts uncommitted and new files too, and
-skips `tests/e2e`. It runs no `-tags integration` test, and skips a package that holds
-only such tests; `make test-go` runs those once. `COUNT=` sets the number of runs. A base
-that does not exist (an unfetched `origin/main`) fails the run.
+skips `tests/e2e`. A deleted file counts for the package that still holds others. It runs
+no `-tags integration` test, and skips a package that holds only such tests; `make test-go`
+runs those once. The tests get none of your shell's database settings (`POSTGRES_*`,
+`REDIS_*`, `NEO4J_*`), so a test that needs a database skips instead of writing to a
+running stack. `COUNT=` sets the number of runs. A base that does not exist (an unfetched
+`origin/main`), and a package `go list` cannot read, fail the run.
 
 On macOS with colima, set `TESTCONTAINERS_RYUK_DISABLED=true`. Tests terminate the
 containers they start, even when they fail, but a run that is killed or times out leaves

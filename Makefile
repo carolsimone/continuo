@@ -478,8 +478,10 @@ test-topology:
 # runs, PKGS, RUN and SKIP_DEPS narrow a run, and each one-shot job is rebuilt.
 # flake-check_test.sh runs flake-check.sh --list in a throwaway repository: it
 # picks the packages of every changed Go file, committed, uncommitted or new,
-# in their modules, leaves out tests/e2e, deleted packages and packages that
-# build only with tags, and fails on a base that does not exist.
+# in their modules (a deleted file's too, while its package remains), leaves
+# out tests/e2e, deleted packages and packages that build only with tags, keeps
+# the caller's database settings from the tests, and fails on a base that does
+# not exist and on a package go list cannot read.
 # ci-targets_test.sh runs the targets ci-sharded.yml calls with stub compose,
 # docker and go: go-test-groups covers every component in exactly one group,
 # wait-for-components waits for exactly the stack's component containers, and
