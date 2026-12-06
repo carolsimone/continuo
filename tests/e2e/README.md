@@ -186,13 +186,14 @@ runs about as long. A test with no recorded time weighs the median. The first
 shard's container tests are recorded there too, under `container-tests`, and
 the plan gives that shard less e2e time to make up for them. The final
 `ci-sharded` job merges the times every shard recorded into the run's
-`e2e-durations` artifact.
+`e2e-durations` artifact (`durations.json`), beside how many shards the plan
+made (`shards.txt`).
 
 The `e2e-durations` workflow (`.github/workflows/e2e-durations.yml`) keeps
 `tests/e2e/durations.json` current. Each day at 05:23 UTC, and when started by
 hand, it runs `scripts/refresh-e2e-durations.sh`:
 - It takes the `e2e-durations` artifact of the latest green ci-sharded run of
-  a push to main, and plans as many shards as that run had.
+  a push to main, and plans as many shards as that run planned.
 - It measures, with those times, the shards the committed file plans.
 - When the slowest of them runs more than 20% longer than the fastest
   (the script's `MARGIN`), and the new times plan a slowest shard at least

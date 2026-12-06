@@ -3,10 +3,9 @@
 # e2e suite by, current. The e2e-durations workflow runs it each day in a
 # checkout of main.
 #
-# It takes the latest green ci-sharded run of a push to main, counts the run's
-# e2e-durations-<shard> artifacts (each name once), which is how many shards
-# it planned, and downloads its e2e-durations artifact (the times its shards
-# recorded).
+# It takes the latest green ci-sharded run of a push to main and downloads its
+# e2e-durations artifact: the times its shards recorded (durations.json) and
+# how many shards it planned (shards.txt).
 # It lists the suite's tests with `go test -list` and asks
 # `scripts/e2e-shards.py refresh` whether the committed file still plans
 # shards that run about as long: it does not when, measured with the run's
@@ -21,9 +20,9 @@
 # from BRANCH that is still open is left alone, so the next run after its
 # merge (or its closing) decides again.
 #
-# It fails, pushing nothing, when there is no green run, the run has no shard
-# artifact or no unexpired e2e-durations artifact, its times cover no listed
-# test, or a pull request is needed and
+# It fails, pushing nothing, when there is no green run, the run has no
+# unexpired e2e-durations artifact or one with no shard count, its times
+# cover no listed test, or a pull request is needed and
 # PR_TOKEN is empty (the App's secrets are not set).
 #
 # Environment (defaults in brackets; the tests point them at a local fixture):
@@ -72,15 +71,15 @@ run_sha="$(jq -r '.[0].headSha' <<<"$run")"
 run_url="$(jq -r '.[0].url' <<<"$run")"
 say "reading the times of ${run_url} (commit ${run_sha})"
 
-# One "<name>\t<expired>" line per artifact. A shard that ran again uploads
-# its artifact again, so each name counts once.
+# One "<name>\t<expired>" line per artifact.
 artifacts="$("$GH" api "repos/${REPO}/actions/runs/${run_id}/artifacts" --paginate \
   --jq '.artifacts[] | "\(.name)\t\(.expired)"')"
-shards="$(cut -f1 <<<"$artifacts" | { grep -E '^e2e-durations-[0-9]+$' || true; } | sort -u | wc -l | tr -d ' ')"
-[ "$shards" -gt 0 ] || die "${run_url} has no e2e-durations-<shard> artifact, so its shard count is unknown"
 grep -qx "$(printf 'e2e-durations\tfalse')" <<<"$artifacts" \
   || die "${run_url} has no e2e-durations artifact to download (ci-sharded keeps it 30 days)"
 "$GH" run download "$run_id" --repo "$REPO" --name e2e-durations --dir "${work}/fresh"
+shards="$(tr -d '[:space:]' < "${work}/fresh/shards.txt" 2>/dev/null || true)"
+[[ "$shards" =~ ^[1-9][0-9]*$ ]] \
+  || die "the e2e-durations artifact of ${run_url} records no shard count (shards.txt), so the plan cannot match the run's"
 
 (cd tests/e2e && "$GO" test -list '.*' .) > "${work}/tests.txt"
 

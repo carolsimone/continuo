@@ -1,6 +1,7 @@
 package deploycheck
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -132,4 +133,25 @@ func TestE2EDurationsWritesOnlyWithTheAppToken(t *testing.T) {
 	if !checkedOut || !ranScript {
 		t.Errorf("e2e-durations.yml's refresh job checks out (%v) and runs refresh-e2e-durations.sh (%v); want both", checkedOut, ranScript)
 	}
+}
+
+// The refresh plans as many shards as the run it reads planned. The final
+// ci-sharded job records that count in shards.txt, beside the merged times in
+// the e2e-durations artifact, since the per-shard artifacts are kept for less
+// time than the merged one.
+func TestCIShardedRecordsTheShardCountWithTheTimes(t *testing.T) {
+	final, ok := readCIShardedWorkflow(t).Jobs["ci-sharded"]
+	if !ok {
+		t.Fatal("ci-sharded.yml has no ci-sharded job")
+	}
+	for _, step := range final.Steps {
+		if strings.HasPrefix(step.Uses, "actions/upload-artifact@") && step.With["name"] == "e2e-durations" {
+			paths := strings.Fields(step.With["path"])
+			if !slices.Contains(paths, "durations.json") || !slices.Contains(paths, "shards.txt") {
+				t.Errorf("the e2e-durations artifact holds %q, want durations.json and shards.txt", paths)
+			}
+			return
+		}
+	}
+	t.Error("the ci-sharded job uploads no e2e-durations artifact")
 }

@@ -21,7 +21,9 @@ case "$1 $2" in
   "run list") printf '%s\n' "${STUB_RUNS:-[]}" ;;
   "run download")
     dir=""; while [ $# -gt 0 ]; do [ "$1" = --dir ] && dir="$2"; shift; done
-    mkdir -p "$dir"; cp "$STUB_FRESH" "$dir/durations.json" ;;
+    mkdir -p "$dir"; cp "$STUB_FRESH" "$dir/durations.json"
+    # STUB_SHARDS is what the artifact's shards.txt holds; "none" leaves it out.
+    [ "${STUB_SHARDS:-2}" = none ] || printf '%s\n' "${STUB_SHARDS:-2}" > "$dir/shards.txt" ;;
   "api repos/example/continuo/actions/runs/77/artifacts")
     # Each STUB_ARTIFACTS word is an artifact name, with :expired when it expired.
     for a in ${STUB_ARTIFACTS:-}; do
@@ -85,7 +87,7 @@ new_repo(){
 run(){
   rm -rf "$tmp/pr"; mkdir -p "$tmp/pr"; : > "$tmp/log"; : > "$tmp/summary"
   (cd "$checkout" && PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_PR="$tmp/pr" STUB_FRESH="$1" \
-    STUB_RUNS="${STUB_RUNS-$RUNS}" STUB_ARTIFACTS="${STUB_ARTIFACTS-e2e-durations e2e-durations-1 e2e-durations-2}" \
+    STUB_RUNS="${STUB_RUNS-$RUNS}" STUB_ARTIFACTS="${STUB_ARTIFACTS-e2e-durations e2e-durations-1 e2e-durations-2}" STUB_SHARDS="${STUB_SHARDS:-}" \
     STUB_OPEN_PR="${STUB_OPEN_PR-}" GH_TOKEN=read-token PR_TOKEN="${PR_TOKEN-app-token}" \
     APP_SLUG=durations-bot REPO=example/continuo PUSH_URL="$remote" SHARD_ONE_WORK=container-tests \
     GITHUB_STEP_SUMMARY="$tmp/summary" bash "$S" >"$tmp/out" 2>"$tmp/err")
@@ -158,26 +160,25 @@ assert "no App token fails" "[ $rc -eq 1 ]"
 assert "no App token names the secrets" "grep -q E2E_DURATIONS_APP_ID '$tmp/err' && grep -q E2E_DURATIONS_APP_PRIVATE_KEY '$tmp/err'"
 assert "no App token pushes nothing" "! branch_exists"
 
-# No green run, or a run with no shard artifacts, fails and pushes nothing.
+# No green run, a run with no merged times or one whose times record no
+# shard count fails and pushes nothing.
 new_repo
 STUB_RUNS='[]' run "$tmp/drifted.json"
 assert "no green run fails" "[ $rc -eq 1 ] && grep -q 'no green ci-sharded run' '$tmp/err' && ! branch_exists"
-STUB_ARTIFACTS="e2e-durations" run "$tmp/drifted.json"
-assert "a run with no shard artifacts fails" "[ $rc -eq 1 ] && grep -q 'no e2e-durations-<shard> artifact' '$tmp/err' && ! branch_exists"
+STUB_SHARDS=none run "$tmp/drifted.json"
+assert "times with no shard count fail" "[ $rc -eq 1 ] && grep -q 'records no shard count' '$tmp/err' && ! branch_exists"
+STUB_SHARDS=0 run "$tmp/drifted.json"
+assert "a shard count of 0 fails" "[ $rc -eq 1 ] && grep -q 'records no shard count' '$tmp/err' && ! branch_exists"
 STUB_ARTIFACTS="e2e-durations-1 e2e-durations-2" run "$tmp/drifted.json"
 assert "a run with no merged times fails, naming the artifact" "[ $rc -eq 1 ] && grep -q 'has no e2e-durations artifact to download' '$tmp/err' && ! branch_exists"
 STUB_ARTIFACTS="e2e-durations:expired e2e-durations-1:expired e2e-durations-2:expired" run "$tmp/drifted.json"
 assert "a run whose merged times expired fails, naming the artifact" "[ $rc -eq 1 ] && grep -q 'has no e2e-durations artifact to download' '$tmp/err' && ! grep -q 'run download' '$tmp/log'"
 
-# A shard re-run uploads its artifact again: each name counts once, so two
-# shards stay two (the table has no third row).
-STUB_ARTIFACTS="e2e-durations e2e-durations-1 e2e-durations-2 e2e-durations-2:expired" run "$tmp/close.json"
-assert "a re-run shard counts once" "[ $rc -eq 0 ] && grep -q '^| 2 |' '$tmp/summary' && ! grep -q '^| 3 |' '$tmp/summary'"
-
-# The plan uses as many shards as the run had: three shard artifacts make
-# three shards in the summary's table.
-STUB_ARTIFACTS="e2e-durations e2e-durations-1 e2e-durations-2 e2e-durations-3" run "$tmp/close.json"
-assert "the shard count comes from the run's artifacts" "[ $rc -eq 0 ] && grep -q '^| 3 |' '$tmp/summary'"
+# The plan uses as many shards as the run planned, which its merged times
+# record, even once the per-shard artifacts expired: three make three rows in
+# the summary's table.
+STUB_SHARDS=3 STUB_ARTIFACTS="e2e-durations" run "$tmp/close.json"
+assert "the shard count comes from the merged times" "[ $rc -eq 0 ] && grep -q '^| 3 |' '$tmp/summary'"
 
 # tests/e2e/README.md states the margin in percent; it must be the script's MARGIN.
 margin="$(sed -nE 's/^MARGIN="\$\{MARGIN:-([0-9.]+)\}"$/\1/p' "$S")"
