@@ -156,6 +156,19 @@ caught:
   its test covers the case where what it looks for is absent and asserts that message.
   Under `set -euo pipefail`, a `grep` inside `$(…)` that matches nothing ends the script
   before it prints a word.
+- **What a job reads outlives the job that reads it.** When a workflow or script reads an
+  artifact, a cache or a run another workflow made, compare how long that is kept with how
+  late the reader may come. A refresh that took its shard count from artifacts kept 14
+  days, for example, could not plan from times kept 30.
+- **A workflow that writes acts on the default branch and on its own pull requests.** A
+  workflow that commits, pushes or opens a pull request checks out the default branch
+  (`ref:`), because a run started by hand from another branch would carry that branch's
+  commits. It finds its own pull requests by repository as well as branch name, because
+  `gh pr list --head` also matches a fork's branch of the same name.
+- **A secret stays out of every message, and output a machine reads stays valid.** Mask a
+  token with a literal replacement, never as a regular expression, which breaks on the
+  token's own characters. Output another program parses is valid in its format: Python's
+  `json.dumps` writes `Infinity`, which is not JSON, unless `allow_nan=False` refuses it.
 
 ## Code of conduct
 

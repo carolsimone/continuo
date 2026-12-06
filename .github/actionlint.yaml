@@ -1,0 +1,6 @@
+# actionlint's configuration (scripts/check-workflows.sh, run by make guards).
+self-hosted-runner:
+  # The labels of continuo's self-hosted runners: release.yml's job that needs
+  # a kind cluster runs on [self-hosted, kind].
+  labels:
+    - kind
