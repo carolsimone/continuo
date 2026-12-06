@@ -41,6 +41,9 @@ func (r *chainDepRepo) Add(context.Context, *model.Deployment) error { return ni
 func (r *chainDepRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
 }
+func (r *chainDepRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
+	return nil, sql.ErrNoRows
+}
 
 func (r *chainDepRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
 	return nil, sql.ErrNoRows

@@ -44,6 +44,9 @@ func (r *stubDeploymentsRepo) LoadByJobName(context.Context, string) (*model.Dep
 func (r *stubDeploymentsRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
 }
+func (r *stubDeploymentsRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
+	return nil, sql.ErrNoRows
+}
 
 func (r *stubDeploymentsRepo) Save(_ context.Context, d *model.Deployment) error {
 	r.mu.Lock()

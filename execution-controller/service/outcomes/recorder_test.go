@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"testing"
 	"time"
+	"github.com/google/uuid"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -43,6 +44,9 @@ func depKey(releaseID, nodeID string, mode model.Mode) string {
 func (r *stubDeploymentsRepo) Add(context.Context, *model.Deployment) error { return nil }
 func (r *stubDeploymentsRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
+}
+func (r *stubDeploymentsRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
+	return nil, sql.ErrNoRows
 }
 
 func (r *stubDeploymentsRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {

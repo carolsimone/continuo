@@ -73,21 +73,7 @@ func (c *K8sClient) CreateQueryJob(ctx context.Context, params JobParams) error 
 	}
 
 	backoffLimit := int32(0)
-	jobLabels := map[string]string{
-		"app":          "dbt-job",
-		LabelTaskID:    params.TaskID,
-		LabelAttempt:   strconv.Itoa(params.Attempt),
-		LabelRunID:     params.RunID,
-		"schedule":     params.ScheduleName,
-		"table_name":   sanitizeK8sLabel(params.TableName),
-		"schema_name":  params.SchemaName,
-		"project_name": params.ProjectName,
-	}
-	// The runtime label distinguishes python pods for operators without
-	// changing the app selector every execution-controller Job carries.
-	if params.NodeType.IsPython() {
-		jobLabels["runtime"] = "python"
-	}
+	jobLabels := queryJobLabels(params)
 	job := &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      params.JobName,
@@ -123,6 +109,27 @@ func (c *K8sClient) CreateQueryJob(ctx context.Context, params JobParams) error 
 		return fmt.Errorf("job %s disappeared between its refused creation and the read of it", params.JobName)
 	}
 	return nil
+}
+
+// queryJobLabels returns the labels of the Job of one attempt of a task, and
+// of its pod: the app selector every execution-controller Job carries, the
+// attempt's task, number and run, and the node it runs. The runtime label
+// tells a Python node's pod apart for operators.
+func queryJobLabels(params JobParams) map[string]string {
+	labels := map[string]string{
+		"app":          "dbt-job",
+		LabelTaskID:    params.TaskID,
+		LabelAttempt:   strconv.Itoa(params.Attempt),
+		LabelRunID:     params.RunID,
+		"schedule":     params.ScheduleName,
+		"table_name":   sanitizeK8sLabel(params.TableName),
+		"schema_name":  params.SchemaName,
+		"project_name": params.ProjectName,
+	}
+	if params.NodeType.IsPython() {
+		labels["runtime"] = "python"
+	}
+	return labels
 }
 
 // adoptAttemptJob reports whether a Job of params' name exists for the same
@@ -666,6 +673,14 @@ func commandNamesFlag(argv []string, flag string) bool {
 // macro, the team container runs command through continuo-dbt
 // (withSeedMacros).
 func buildPodSpec(params JobParams, command []string, partialParsePath string) (corev1.PodSpec, error) {
+	return dbtPodSpec(params, command, partialParsePath, true)
+}
+
+// dbtPodSpec is buildPodSpec, with the hydrate-parse-cache init container
+// only when hydrate is true: the recipe of a dbt run the worker follows
+// (Deployer.RunRecipe) stages no parse cache, so dbt parses the project in
+// full.
+func dbtPodSpec(params JobParams, command []string, partialParsePath string, hydrate bool) (corev1.PodSpec, error) {
 	if params.ImageTag == "" {
 		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from job params for project %s",
 			events.ErrPermanent, params.ProjectName)
@@ -703,7 +718,7 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 	}}
 	withDbtScratch(&spec, partialParsePath)
 
-	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
+	if bucket := os.Getenv("S3_BUCKET"); bucket != "" && hydrate {
 		spec.InitContainers = append(spec.InitContainers,
 			parseCacheInitContainer(artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag, params.ImageDigest)))
 	}

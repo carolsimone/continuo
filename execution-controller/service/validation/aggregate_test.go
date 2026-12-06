@@ -28,6 +28,9 @@ func (r *fakeDepRepo) Add(context.Context, *model.Deployment) error { return nil
 func (r *fakeDepRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
 }
+func (r *fakeDepRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
+	return nil, sql.ErrNoRows
+}
 
 func (r *fakeDepRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
 	return nil, sql.ErrNoRows

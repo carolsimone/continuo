@@ -518,6 +518,67 @@ vocabularies:
         const: ConnectionMaxAge
         description: the connection reached its maximum age, about 2 hours with a random spread, so connections spread over every execution-controller instance again.
 
+  - name: worker_ending
+    const: WorkerEnding
+    description: How an attempt the worker ran ended, in a plain word the worker's Kubernetes adapter turns Kubernetes' words into. Travels as `ending` on the worker protocol's Exit message (pkg/proto/worker/v1); execution-controller alone decides what the word means, turning it into a failure_reason (domain/model.ReasonOfEnding).
+    values:
+      - value: none
+        const: None
+        description: the container that decides the attempt (the main container, or the init container that failed before it) exited on its own; its exit code decides the attempt.
+      - value: killed_by_signal
+        const: KilledBySignal
+        description: that container exited with the code of a signal kill (137 or 143); its exit code decides the attempt.
+      - value: out_of_memory
+        const: OutOfMemory
+        description: that container was killed for exceeding its memory (OOMKilled).
+      - value: evicted
+        const: Evicted
+        description: the kubelet evicted the pod under node resource pressure.
+      - value: node_lost
+        const: NodeLost
+        description: no pod of the attempt can run again, yet none showed how it ended and the Job did not report success.
+      - value: vanished
+        const: Vanished
+        description: someone other than the worker deleted the attempt's Job, and nothing seen of the attempt shows how it ended.
+      - value: launch_failed
+        const: LaunchFailed
+        description: Kubernetes refused the attempt's Job on every one of the worker's creation tries.
+      - value: image_pull_failed
+        const: ImagePullFailed
+        description: the pod could not pull an image (ErrImagePull, ImagePullBackOff); the worker deleted the Job.
+      - value: invalid_image
+        const: InvalidImage
+        description: an image reference of the pod is malformed (InvalidImageName); the worker deleted the Job.
+      - value: missing_config
+        const: MissingConfig
+        description: a Secret or ConfigMap the pod reads is missing (CreateContainerConfigError); the worker deleted the Job.
+      - value: image_user
+        const: ImageUser
+        description: an image of the pod names its user by name, or runs as root, so Kubernetes cannot run it as a user other than root (CreateContainerConfigError under runAsNonRoot); the worker deleted the Job.
+      - value: create_failed
+        const: CreateFailed
+        description: the container runtime could not create a container (CreateContainerError); the worker deleted the Job.
+      - value: start_timeout
+        const: StartTimeout
+        description: no container of the pod, init or main, had started when the recipe's start timeout expired; the worker deleted the Job.
+      - value: deadline_exceeded
+        const: DeadlineExceeded
+        description: the Job ran past the recipe's deadline and was stopped.
+      - value: name_taken
+        const: NameTaken
+        description: a Job of the recipe's name already exists for another task or attempt, so the worker created none.
+      - value: refused
+        const: Refused
+        description: the worker refused the Run before it created a Job, for the worker_refusal word Exit's `refusal` names.
+
+  - name: worker_refusal
+    const: WorkerRefusal
+    description: Why the worker refused a Run before it created a Job. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused.
+    values:
+      - value: recipe_unsupported
+        const: RecipeUnsupported
+        description: the worker cannot follow the recipe - a recipe version it does not know, no main container or more than one, a container without a name or an image, a mount of a scratch folder the recipe does not name, a security profile it does not know, or a label the worker sets itself.
+
   - name: node_runtime
     const: NodeRuntime
     description: The toolchain that builds a graph node, or external when nothing in continuo builds it.
@@ -806,6 +867,10 @@ vocabularies:
         const: JobNameCollision
         class: invalid
         description: a Job of the dispatched name already exists for another task or attempt.
+      - value: recipe_refused
+        const: RecipeRefused
+        class: invalid
+        description: the worker refused the attempt's recipe before it created a Job (a worker_refusal word), so trying again cannot help.
       - value: image_contract_mismatch
         const: ImageContractMismatch
         class: invalid

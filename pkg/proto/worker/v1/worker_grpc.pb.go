@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	WorkerConnection_Register_FullMethodName = "/worker.v1.WorkerConnection/Register"
 	WorkerConnection_Attempts_FullMethodName = "/worker.v1.WorkerConnection/Attempts"
+	WorkerConnection_Deliver_FullMethodName  = "/worker.v1.WorkerConnection/Deliver"
 )
 
 // WorkerConnectionClient is the client API for WorkerConnection service.
@@ -56,6 +57,13 @@ type WorkerConnectionClient interface {
 	// worker closes its stream before it opens a new one, so a worker holds at
 	// most one control stream at a time.
 	Attempts(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[FromWorker, ToWorker], error)
+	// Deliver hands execution-controller one file the worker holds for an
+	// attempt: the first chunk names the attempt and the kind of file, and
+	// every chunk carries the next bytes. execution-controller stores the file
+	// once the worker closes its side, and answers where it stored it, or why it
+	// refused it. It shares the connection of the control stream, so a large
+	// file never holds back an intent.
+	Deliver(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[FileChunk, FileStored], error)
 }
 
 type workerConnectionClient struct {
@@ -88,6 +96,19 @@ func (c *workerConnectionClient) Attempts(ctx context.Context, opts ...grpc.Call
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerConnection_AttemptsClient = grpc.BidiStreamingClient[FromWorker, ToWorker]
+
+func (c *workerConnectionClient) Deliver(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[FileChunk, FileStored], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkerConnection_ServiceDesc.Streams[1], WorkerConnection_Deliver_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[FileChunk, FileStored]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerConnection_DeliverClient = grpc.ClientStreamingClient[FileChunk, FileStored]
 
 // WorkerConnectionServer is the server API for WorkerConnection service.
 // All implementations must embed UnimplementedWorkerConnectionServer
@@ -122,6 +143,13 @@ type WorkerConnectionServer interface {
 	// worker closes its stream before it opens a new one, so a worker holds at
 	// most one control stream at a time.
 	Attempts(grpc.BidiStreamingServer[FromWorker, ToWorker]) error
+	// Deliver hands execution-controller one file the worker holds for an
+	// attempt: the first chunk names the attempt and the kind of file, and
+	// every chunk carries the next bytes. execution-controller stores the file
+	// once the worker closes its side, and answers where it stored it, or why it
+	// refused it. It shares the connection of the control stream, so a large
+	// file never holds back an intent.
+	Deliver(grpc.ClientStreamingServer[FileChunk, FileStored]) error
 	mustEmbedUnimplementedWorkerConnectionServer()
 }
 
@@ -137,6 +165,9 @@ func (UnimplementedWorkerConnectionServer) Register(context.Context, *RegisterRe
 }
 func (UnimplementedWorkerConnectionServer) Attempts(grpc.BidiStreamingServer[FromWorker, ToWorker]) error {
 	return status.Error(codes.Unimplemented, "method Attempts not implemented")
+}
+func (UnimplementedWorkerConnectionServer) Deliver(grpc.ClientStreamingServer[FileChunk, FileStored]) error {
+	return status.Error(codes.Unimplemented, "method Deliver not implemented")
 }
 func (UnimplementedWorkerConnectionServer) mustEmbedUnimplementedWorkerConnectionServer() {}
 func (UnimplementedWorkerConnectionServer) testEmbeddedByValue()                          {}
@@ -184,6 +215,13 @@ func _WorkerConnection_Attempts_Handler(srv interface{}, stream grpc.ServerStrea
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerConnection_AttemptsServer = grpc.BidiStreamingServer[FromWorker, ToWorker]
 
+func _WorkerConnection_Deliver_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(WorkerConnectionServer).Deliver(&grpc.GenericServerStream[FileChunk, FileStored]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerConnection_DeliverServer = grpc.ClientStreamingServer[FileChunk, FileStored]
+
 // WorkerConnection_ServiceDesc is the grpc.ServiceDesc for WorkerConnection service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -201,6 +239,11 @@ var WorkerConnection_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "Attempts",
 			Handler:       _WorkerConnection_Attempts_Handler,
 			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "Deliver",
+			Handler:       _WorkerConnection_Deliver_Handler,
 			ClientStreams: true,
 		},
 	},

@@ -1,0 +1,138 @@
+package k8s
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	corev1 "k8s.io/api/core/v1"
+)
+
+var _ ports.RecipeBuilder = (*Deployer)(nil)
+
+// RunRecipe returns the recipe of the Job of one dbt run, which the worker
+// follows. It is built from the same code as the Job Deploy creates, so the
+// labels, the containers and their names, commands, environment, folders and
+// security profiles are today's, with one change: no hydrate-parse-cache init
+// container, so the pod holds no storage keys and dbt parses the project in
+// full. The recipe's deadline is the Job's activeDeadlineSeconds and its
+// start timeout the observer's. A dispatch Deploy refuses is refused the same
+// way; a Python node's run has no recipe yet.
+func (d *Deployer) RunRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
+	params, err := d.queryParams(spec)
+	if err != nil {
+		return recipe.Recipe{}, err
+	}
+	if params.NodeType.IsPython() {
+		return recipe.Recipe{}, fmt.Errorf("%w: job %s runs a Python node, whose run has no recipe", pkgevents.ErrPermanent, spec.JobName)
+	}
+	argv, err := d.client.commands.NodeCommand(params.ProjectName, params.Operation, params.NodeType, params.TableName)
+	if err != nil {
+		return recipe.Recipe{}, fmt.Errorf("failed to build pod spec: %w", err)
+	}
+	podSpec, err := dbtPodSpec(params, argv, d.client.commands.PartialParsePath(params.ProjectName), false)
+	if err != nil {
+		return recipe.Recipe{}, fmt.Errorf("failed to build pod spec: %w", err)
+	}
+	r, err := recipeFromPodSpec(podSpec)
+	if err != nil {
+		return recipe.Recipe{}, fmt.Errorf("job %s: %w", spec.JobName, err)
+	}
+	r.Job = recipe.Job{
+		Name: params.JobName, Kind: recipe.KindTask, Labels: queryJobLabels(params),
+		StartTimeoutSeconds: uint32(d.startTimeout.Seconds()), DeadlineSeconds: uint32(params.ActiveDeadlineSeconds),
+		StopOnStartError: true,
+	}
+	return r, nil
+}
+
+// errNotARecipe is the error recipeFromPodSpec returns, wrapped, for a pod
+// spec part a recipe cannot hold. It is a fault in this adapter, so it is
+// permanent.
+var errNotARecipe = errors.Join(errors.New("the pod spec holds what a recipe cannot"), pkgevents.ErrPermanent)
+
+// recipeFromPodSpec returns the recipe of spec, a pod spec jobPodSpec began:
+// its emptyDir volumes as scratch folders and each container, init then main,
+// with its profile. A volume that is not a plain emptyDir, an environment
+// value read from a Secret or a ConfigMap, an envFrom other than a whole
+// Secret, a security context that is not one of the three profiles, and any
+// container field a recipe has no place for are errNotARecipe.
+func recipeFromPodSpec(spec corev1.PodSpec) (recipe.Recipe, error) {
+	r := recipe.Recipe{Version: recipe.Version}
+	for _, v := range spec.Volumes {
+		if v.EmptyDir == nil || !reflect.DeepEqual(*v.EmptyDir, corev1.EmptyDirVolumeSource{}) {
+			return recipe.Recipe{}, fmt.Errorf("%w: volume %s is not a plain emptyDir", errNotARecipe, v.Name)
+		}
+		r.Scratch = append(r.Scratch, v.Name)
+	}
+	for _, list := range []struct {
+		containers []corev1.Container
+		init       bool
+	}{{spec.InitContainers, true}, {spec.Containers, false}} {
+		for _, c := range list.containers {
+			rc, err := recipeContainer(c, list.init)
+			if err != nil {
+				return recipe.Recipe{}, err
+			}
+			r.Containers = append(r.Containers, rc)
+		}
+	}
+	return r, nil
+}
+
+func recipeContainer(c corev1.Container, init bool) (recipe.Container, error) {
+	plain := c
+	plain.Name, plain.Image, plain.Command, plain.Env, plain.EnvFrom = "", "", nil, nil, nil
+	plain.VolumeMounts, plain.SecurityContext, plain.ImagePullPolicy = nil, nil, ""
+	if !reflect.DeepEqual(plain, corev1.Container{}) {
+		return recipe.Container{}, fmt.Errorf("%w: container %s sets a field a recipe has no place for", errNotARecipe, c.Name)
+	}
+	if c.ImagePullPolicy != corev1.PullIfNotPresent {
+		return recipe.Container{}, fmt.Errorf("%w: container %s pulls its image %q, not if not present", errNotARecipe, c.Name, c.ImagePullPolicy)
+	}
+	profile, ok := profileOf(c.SecurityContext)
+	if !ok {
+		return recipe.Container{}, fmt.Errorf("%w: container %s has a security context that is no profile", errNotARecipe, c.Name)
+	}
+	rc := recipe.Container{Name: c.Name, Init: init, Image: c.Image, Command: c.Command, Profile: profile}
+	for _, e := range c.Env {
+		if e.ValueFrom != nil {
+			return recipe.Container{}, fmt.Errorf("%w: container %s reads %s from elsewhere", errNotARecipe, c.Name, e.Name)
+		}
+		rc.Env = append(rc.Env, recipe.EnvVar{Name: e.Name, Value: e.Value})
+	}
+	for _, from := range c.EnvFrom {
+		if from.SecretRef == nil || from.ConfigMapRef != nil || from.Prefix != "" || from.SecretRef.Optional != nil {
+			return recipe.Container{}, fmt.Errorf("%w: container %s takes its environment from something other than a whole Secret", errNotARecipe, c.Name)
+		}
+		rc.Secrets = append(rc.Secrets, from.SecretRef.Name)
+	}
+	for _, m := range c.VolumeMounts {
+		if m.SubPath != "" || m.SubPathExpr != "" || m.MountPropagation != nil || m.RecursiveReadOnly != nil {
+			return recipe.Container{}, fmt.Errorf("%w: container %s mounts %s with options a recipe has no place for", errNotARecipe, c.Name, m.Name)
+		}
+		rc.Mounts = append(rc.Mounts, recipe.Mount{Scratch: m.Name, Path: m.MountPath, ReadOnly: m.ReadOnly})
+	}
+	return rc, nil
+}
+
+// profileOf names the profile whose security context sc is.
+func profileOf(sc *corev1.SecurityContext) (recipe.Profile, bool) {
+	for _, p := range []struct {
+		profile recipe.Profile
+		sc      *corev1.SecurityContext
+	}{
+		{recipe.ProfileNonroot, nonrootProfile()},
+		{recipe.ProfileBase, baseProfile()},
+		{recipe.ProfileBaseWritableRoot, baseProfileWritableRoot()},
+	} {
+		if reflect.DeepEqual(sc, p.sc) {
+			return p.profile, true
+		}
+	}
+	return "", false
+}

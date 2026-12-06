@@ -37,6 +37,14 @@ service WorkerConnection {
   // worker closes its stream before it opens a new one, so a worker holds at
   // most one control stream at a time.
   rpc Attempts(stream FromWorker) returns (stream ToWorker);
+
+  // Deliver hands execution-controller one file the worker holds for an
+  // attempt: the first chunk names the attempt and the kind of file, and
+  // every chunk carries the next bytes. execution-controller stores the file
+  // once the worker closes its side, and answers where it stored it, or why it
+  // refused it. It shares the connection of the control stream, so a large
+  // file never holds back an intent.
+  rpc Deliver(stream FileChunk) returns (FileStored);
 }
 
 message RegisterRequest {
@@ -82,6 +90,12 @@ message FromWorker {
   uint32 protocol = 1;
   oneof body {
     Hello hello = 2;
+    // What the worker did for an attempt: it acted on its Run, or one of its
+    // containers started.
+    Progress progress = 3;
+    // The sealed exit record of one attempt, sent until execution-controller
+    // answers ExitStored.
+    Exit exit = 5;
     Heartbeat heartbeat = 6;
     CertificateRequest renew = 7;
     // The worker's check results, sent after Welcome whenever they change
@@ -96,6 +110,8 @@ message ToWorker {
   oneof body {
     Welcome welcome = 2;
     Intent intent = 3;
+    // The exit record of an attempt is stored, and what it means is decided.
+    ExitStored exit_stored = 4;
     Heartbeat heartbeat = 6;
     Certificate certificate = 7;
     Leave leave = 8;
@@ -167,8 +183,9 @@ message Heartbeat {
 // lease. The worker acts on an intent only after Welcome, and only when its
 // epoch is not older than the highest epoch the worker has seen; otherwise it
 // logs it, does not act on it or count it in "done up to", and closes the
-// connection that carried it. Fields 2 to 5 are kept for the kinds of work an
-// intent asks for; this protocol version defines none yet.
+// connection that carried it. An intent is safe to repeat: the worker acts on
+// intents in number order and skips one it has already acted on. Fields 3 to
+// 5 are kept for the other kinds of work an intent will ask for.
 message Intent {
   // The intent's number: intents of one worker are numbered from 1, without
   // gaps, in the order the worker acts on them.
@@ -176,6 +193,198 @@ message Intent {
   // The epoch of the worker's lease held by the execution-controller instance
   // that sends the intent.
   uint64 epoch = 6;
+  oneof kind {
+    Run run = 2;
+  }
+}
+
+// Run asks the worker to run one attempt: to create the Job its recipe
+// describes, or to adopt a Job of the same name and labels, and to follow it
+// to its end.
+message Run {
+  // The attempt's id, which every Progress and Exit of it names.
+  string attempt = 1;
+  // The latest time the worker may create the attempt's Job.
+  google.protobuf.Timestamp start_by = 2;
+  Recipe recipe = 3;
+}
+
+// Recipe describes the one Job of an attempt: its containers, the empty
+// folders they share and its time limits. It names Secrets only by name and
+// never holds a password, a storage key or a storage address.
+message Recipe {
+  // The recipe format version (pkg/workerprotocol.RecipeVersion).
+  uint32 version = 1;
+  RecipeJob job = 2;
+  // The empty folders the containers share, by name.
+  repeated string scratch = 3;
+  // The containers in the order they run: every init container, then the
+  // one main container.
+  repeated RecipeContainer containers = 4;
+}
+
+message RecipeJob {
+  // The Job's name.
+  string name = 1;
+  // What the Job runs: task for an attempt of a task.
+  string kind = 2;
+  // The labels of the Job and of its pod.
+  map<string, string> labels = 3;
+  // How long the pod may take, from the Job's creation, to start any
+  // container, init or main.
+  uint32 start_timeout_seconds = 4;
+  // How long the Job may run, from its creation.
+  uint32 deadline_seconds = 5;
+  // Whether a start error that never resolves by itself (an image that
+  // cannot be pulled, a missing Secret) ends the attempt at once.
+  bool stop_on_start_error = 6;
+}
+
+message RecipeContainer {
+  string name = 1;
+  // True for an init container, which runs to its end before the next one.
+  bool init = 2;
+  // The image, by digest when the release recorded one.
+  string image = 3;
+  // The command the container runs, empty for the image's own.
+  repeated string command = 4;
+  // Plain environment values, in order.
+  repeated EnvVar env = 5;
+  // The Secrets, by name, whose keys become the container's environment.
+  repeated string secrets = 6;
+  // The scratch folders the container mounts.
+  repeated Mount mounts = 7;
+  // The security profile: nonroot (continuo's own images: user 65532, a
+  // read-only root filesystem), base (a team's image as the user it names, a
+  // read-only root filesystem) or base_writable_root (base with a writable
+  // root filesystem).
+  string profile = 8;
+}
+
+message EnvVar {
+  string name = 1;
+  string value = 2;
+}
+
+message Mount {
+  // The scratch folder, one the recipe's scratch names.
+  string scratch = 1;
+  string path = 2;
+  bool read_only = 3;
+}
+
+// Progress says what the worker did for an attempt. It is safe to repeat.
+message Progress {
+  string attempt = 1;
+  // The number of the Run intent the worker acted on for the attempt: it
+  // created the attempt's Job, or adopted one of the same name and labels.
+  // Zero when the progress reports something else.
+  uint64 accepted_intent = 2;
+  // A container of the attempt that started running.
+  ContainerRunning running = 3;
+  // The worker's "done up to": it acted on every intent up to it, and no
+  // exit record of a Run it acted on without creating a Job waits for
+  // ExitStored at or below it.
+  uint64 done_up_to = 4;
+}
+
+message ContainerRunning {
+  string container = 1;
+  // True for the main container.
+  bool main = 2;
+  google.protobuf.Timestamp since = 3;
+}
+
+// Exit is the sealed exit record of one attempt: how it ended, in a plain
+// word, with what each container showed. The worker writes it on the
+// attempt's Job (when it has one) before it sends it, and sends it again
+// until execution-controller answers ExitStored. execution-controller decides
+// what it means.
+message Exit {
+  // The record format version (pkg/workerprotocol.ExitVersion).
+  uint32 version = 1;
+  string attempt = 2;
+  // A digest of the record, so a repeated record is recognised.
+  string digest = 3;
+  // How the attempt ended, a word of the worker_ending vocabulary
+  // (pkg/streams/contract.yaml).
+  string ending = 4;
+  // Why the worker refused the Run, a word of the worker_refusal vocabulary,
+  // set when ending is refused.
+  string refusal = 5;
+  // What Kubernetes, or the worker, said about the ending, for people to
+  // read and never for deciding.
+  string platform_text = 6;
+  // Every container of the pod, in the order they run.
+  repeated ContainerEnd containers = 7;
+  // How many bytes of output each container wrote.
+  repeated OutputTotal output = 8;
+  // Where execution-controller stored the attempt's log (Deliver's answer),
+  // empty when no log was stored.
+  string log_location = 9;
+  // The text the main container printed between the result block markers
+  // (pkg/validationresult), empty when it printed none.
+  string result_block = 10;
+  // The last lines the main container printed, with every long run of rows
+  // cut to its first rows and a count line (pkg/rowdump).
+  string last_lines = 11;
+  // True when the Job reported success.
+  bool job_succeeded = 12;
+  // The number of the Run intent the record answers.
+  uint64 intent = 13;
+  // The worker's "done up to", set on the record of a Run that got no Job,
+  // so execution-controller saves it with the record.
+  uint64 done_up_to = 14;
+}
+
+message ContainerEnd {
+  string name = 1;
+  bool init = 2;
+  // True once the container exited; exit_code, reason, message and
+  // finished_at then say how.
+  bool terminated = 3;
+  int32 exit_code = 4;
+  string reason = 5;
+  string message = 6;
+  // When the container started running, unset when it never did.
+  google.protobuf.Timestamp started_at = 7;
+  google.protobuf.Timestamp finished_at = 8;
+}
+
+message OutputTotal {
+  string container = 1;
+  uint64 bytes = 2;
+  // False when some of the container's output could not be read.
+  bool complete = 3;
+}
+
+// ExitStored tells the worker that the exit record of an attempt is stored:
+// the worker stops sending it, and deletes the attempt's Job once the
+// debugging window has passed.
+message ExitStored {
+  string attempt = 1;
+  // The digest of the record execution-controller stored.
+  string digest = 2;
+}
+
+// FileChunk is one piece of a file Deliver hands over.
+message FileChunk {
+  // The attempt the file belongs to, set on the first chunk.
+  string attempt = 1;
+  // The kind of file, set on the first chunk: log, the attempt's log
+  // (pkg/workerprotocol.FileKindLog).
+  string kind = 2;
+  bytes data = 3;
+}
+
+// FileStored answers Deliver.
+message FileStored {
+  // Where execution-controller stored the file; empty when it refused it,
+  // or when the file was empty and nothing was stored.
+  string location = 1;
+  // Why execution-controller refused the file, for a person; empty when it
+  // took it.
+  string refused = 2;
 }
 
 // Leave tells the worker to close the control stream and connect again after
