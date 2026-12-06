@@ -55,7 +55,7 @@ func labelValues(cell string) map[string][]string {
 // (from the repository root) and returns metric → label → closed values.
 func metricLabelValues(t *testing.T, path string) map[string]map[string][]string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), path))
+	data, err := os.ReadFile(filepath.Join(repoRoot(t), path)) //nolint:gosec // G304: path is one of the fixed document paths above, under repoRoot(t), not external input
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
