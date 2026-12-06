@@ -495,8 +495,9 @@ test-topology:
 # in a file that declares "One sentence per line") and
 # tests/e2e/stub-llm (the canned model the remediation e2e scenarios read as
 # an LLM's answers, whose tests run against the real contract fixtures on
-# disk). GOWORK=off because stub-llm sits under
-# a go.work member but is a module of its own. pkg/lifecycle also runs a second
+# disk), and tests/e2e/worker-proxy (the forward proxy between the worker and
+# execution-controller in kind). GOWORK=off because both sit under
+# a go.work member but are modules of their own. pkg/lifecycle also runs a second
 # time under -race: its concurrency invariants (Go/Shutdown,
 # RegisterShutdownHandler/Shutdown racing on the shared handler slice) are only
 # checked by the race detector, not by a plain pass/fail test run.
@@ -566,6 +567,7 @@ guards:
 	cd pkg && go test ./...
 	cd pkg && go test -race ./lifecycle/...
 	cd tests/e2e/stub-llm && GOWORK=off go test ./...
+	cd tests/e2e/worker-proxy && GOWORK=off go test ./...
 	diff agent-remediation/proto/remediation/v1/remediation.proto ui/proto/remediation/v1/remediation.proto
 	diff catalog/proto/catalog/v1/catalog.proto ui/proto/catalog/v1/catalog.proto
 	diff catalog/proto/catalog/v1/catalog.proto cli/proto/catalog/v1/catalog.proto

@@ -1,6 +1,8 @@
 # The worker, beside execution-controller, as the chart installs it: one
 # replica, the Recreate strategy, and a ServiceAccount whose Role reaches only
-# its two Secrets, by name. scripts/worker-pki.sh creates the Secrets.
+# its two Secrets, by name. scripts/worker-pki.sh creates the Secrets. Its
+# connection to execution-controller tunnels through the forward proxy of
+# worker-proxy.yaml, so every e2e run proves the worker behind a proxy.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -84,6 +86,8 @@ spec:
           env:
             - name: EXECUTION_CONTROLLER_ADDR
               value: "execution-controller:50057"
+            - name: HTTPS_PROXY
+              value: "http://worker-proxy:3128"
             - name: K8S_NAMESPACE
               value: "default"
             - name: WORKER_IDENTITY_SECRET

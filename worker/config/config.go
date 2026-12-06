@@ -2,14 +2,17 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	"golang.org/x/net/http/httpproxy"
 )
 
 // Name is the component's name in logs and on every metric series.
@@ -37,6 +40,12 @@ type Config struct {
 	// ExecutionControllerAddr is execution-controller's worker port, host:port
 	// (EXECUTION_CONTROLLER_ADDR).
 	ExecutionControllerAddr string
+	// Proxy is the host:port of the forward proxy the worker tunnels through
+	// to ExecutionControllerAddr: the one HTTPS_PROXY (or https_proxy) names,
+	// unless NO_PROXY (or no_proxy) excludes the address. Empty: the worker
+	// dials directly. gRPC reads the same variables itself; this value names
+	// the proxy in logs and errors and never carries the proxy's credentials.
+	Proxy string
 	// ExecutionControllerServerName is the name execution-controller's
 	// certificate must carry (EXECUTION_CONTROLLER_SERVER_NAME), the host of
 	// ExecutionControllerAddr when unset.
@@ -79,6 +88,7 @@ func Load(v *pkgconfig.Validator) Config {
 	}
 	return Config{
 		ExecutionControllerAddr:       addr,
+		Proxy:                         proxyFor(v, addr),
 		ExecutionControllerServerName: serverName,
 		WorkerID:                      workerID(v),
 		Namespace:                     v.Require("K8S_NAMESPACE"),
@@ -90,6 +100,63 @@ func Load(v *pkgconfig.Validator) Config {
 		MetricsPort:                   pkgconfig.LoadMetricsPort(v),
 		ShutdownGrace:                 pkgconfig.EnvDurationOrDefault("SHUTDOWN_GRACE", 15*time.Second),
 	}
+}
+
+// proxyFor returns the host:port of the proxy the worker tunnels through to
+// addr, empty when it dials directly. gRPC tunnels with CONNECT over a plain
+// TCP connection to the proxy, dials port 443 when the proxy's URL names
+// none, and, like Go's own HTTP client, silently dials directly when the
+// setting cannot be read. So a set HTTPS_PROXY (or https_proxy) must be
+// http://[user:password@]host:port, with an optional trailing '/', or
+// host:port; anything else is recorded on v without repeating the value,
+// which may carry a password.
+func proxyFor(v *pkgconfig.Validator, addr string) string {
+	env := httpproxy.FromEnvironment()
+	if env.HTTPSProxy == "" {
+		return ""
+	}
+	if err := checkProxy(env.HTTPSProxy); err != nil {
+		v.Add("HTTPS_PROXY (" + err.Error() + ")")
+		return ""
+	}
+	if addr == "" {
+		return ""
+	}
+	proxy, err := env.ProxyFunc()(&url.URL{Scheme: "https", Host: addr})
+	if err != nil || proxy == nil {
+		return ""
+	}
+	return proxy.Host
+}
+
+// checkProxy reports why raw is no proxy the worker can tunnel through. It
+// reads raw as Go's proxy setting does: a value with no scheme and host is
+// read again with "http://" in front.
+func checkProxy(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		u, err = url.Parse("http://" + raw)
+	}
+	switch {
+	case err != nil:
+		return errors.New("not a URL: expected http://host:port")
+	case u.Scheme != "http":
+		return fmt.Errorf("scheme %q: the worker tunnels through an http:// proxy only, expected http://host:port", u.Scheme)
+	case u.Hostname() == "" || u.Port() == "":
+		return errors.New("expected http://host:port, with the port")
+	case !validPort(u.Port()):
+		return errors.New("the port is not a whole number from 1 to 65535 without leading zeros")
+	case (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "":
+		return errors.New("expected http://host:port, with no path")
+	}
+	return nil
+}
+
+// validPort reports whether port is a whole number from 1 to 65535, written
+// without leading zeros.
+func validPort(port string) bool {
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == port
 }
 
 // workerID reads WORKER_ID, defaultWorkerID when unset. An id

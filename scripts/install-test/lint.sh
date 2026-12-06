@@ -1312,6 +1312,21 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set metrics.por
   || { echo "FAIL: with metrics.port 8097 the worker's health server must move to 8098"; exit 1; }
 helm template continuo-apis "$CHART" --kube-version "$KUBE_VERSION" > /dev/null \
   || { echo "FAIL: release continuo-apis is outside the reserved prefix and must render"; exit 1; }
+# worker.proxy reaches the worker as HTTPS_PROXY and NO_PROXY, and only when
+# set; a proxy the worker cannot tunnel through fails the install.
+worker_env() {
+  helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "$@" \
+    | python3 -c 'import sys,yaml; d=[d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Deployment" and d["metadata"]["name"]=="worker"][0]; print("\n".join(sorted("%s=%s" % (e["name"], e.get("value","")) for e in d["spec"]["template"]["spec"]["containers"][0]["env"] if "PROXY" in e["name"].upper())))'
+}
+[ -z "$(worker_env)" ] || { echo "FAIL: with worker.proxy unset the worker must get no proxy variable:"; worker_env; exit 1; }
+got=$(worker_env --set worker.proxy.httpsProxy=http://proxy.acme.internal:3128 --set-string 'worker.proxy.noProxy=.svc\,10.0.0.0/8')
+[ "$got" = $'HTTPS_PROXY=http://proxy.acme.internal:3128\nNO_PROXY=.svc,10.0.0.0/8' ] \
+  || { echo "FAIL: worker.proxy must reach the worker as HTTPS_PROXY and NO_PROXY, got:"; echo "$got"; exit 1; }
+for bad in https://proxy:3128 socks5://proxy:1080 http://proxy; do
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set worker.proxy.httpsProxy="$bad" > /dev/null 2>&1; then
+    echo "FAIL: worker.proxy.httpsProxy=$bad is a proxy the worker cannot tunnel through and must fail the install"; exit 1
+  fi
+done
 
 # database.pool reaches every Go component through the shared ConfigMap only when
 # set (0 keeps each component's default). An idle limit above the open limit, or

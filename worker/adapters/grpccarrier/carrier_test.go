@@ -61,7 +61,8 @@ type fakeEC struct {
 	checks       []*workerv1.CheckResults
 }
 
-func startFakeEC(t *testing.T) *fakeEC {
+// startFakeEC starts a fakeEC; each tune changes its TLS settings.
+func startFakeEC(t *testing.T, tune ...func(*tls.Config)) *fakeEC {
 	t.Helper()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
@@ -82,10 +83,14 @@ func startFakeEC(t *testing.T) *fakeEC {
 	require.NoError(t, err)
 	pool := x509.NewCertPool()
 	pool.AddCert(ca)
-	creds := credentials.NewTLS(&tls.Config{
+	tlsCfg := &tls.Config{
 		Certificates: []tls.Certificate{{Certificate: [][]byte{srvDER}, PrivateKey: srvKey}},
 		ClientCAs:    pool, ClientAuth: tls.VerifyClientCertIfGiven, MinVersion: tls.VersionTLS13,
-	})
+	}
+	for _, f := range tune {
+		f(tlsCfg)
+	}
+	creds := credentials.NewTLS(tlsCfg)
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	f.addr = lis.Addr().String()
@@ -176,6 +181,18 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 	}
 }
 
+// workerCertificate is a worker certificate for key that f's certificate
+// authority signs.
+func workerCertificate(t *testing.T, f *fakeEC, key *ecdsa.PrivateKey) []byte {
+	t.Helper()
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:   pkix.Name{CommonName: "worker", Organization: []string{"default"}},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, f.ca, &key.PublicKey, f.caKey)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
 func (f *fakeEC) counts() (registrations, hellos, heartbeats int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -209,9 +226,16 @@ func (r registration) Load(context.Context) (ports.Registration, error) {
 // runWorker runs the worker's connector against f until the test ends.
 func runWorker(t *testing.T, f *fakeEC, store *memoryStore) {
 	t.Helper()
+	runWorkerThrough(t, f, grpccarrier.New(f.addr, "execution-controller", ""), store)
+}
+
+// runWorkerThrough runs the worker's connector against f, through carrier,
+// until the test ends.
+func runWorkerThrough(t *testing.T, f *fakeEC, carrier *grpccarrier.Carrier, store *memoryStore) {
+	t.Helper()
 	conn := connector.New(connector.Config{WorkerID: "worker", Version: "0.27.0", JobCapacity: 4,
 		Heartbeat: 20 * time.Millisecond, Silence: time.Second},
-		grpccarrier.New(f.addr, "execution-controller"), store, registration{ca: f.caPEM},
+		carrier, store, registration{ca: f.caPEM},
 		slog.New(slog.NewTextHandler(io.Discard, nil)),
 		connector.WithSleep(func(ctx context.Context, d time.Duration) error {
 			select {
@@ -259,7 +283,7 @@ func TestARestartedWorkerDoesNotRegisterAgain(t *testing.T) {
 	store := &memoryStore{}
 	runOnce := func() {
 		conn := connector.New(connector.Config{WorkerID: "worker", Heartbeat: 20 * time.Millisecond, Silence: time.Second},
-			grpccarrier.New(f.addr, "execution-controller"), store, registration{ca: f.caPEM},
+			grpccarrier.New(f.addr, "execution-controller", ""), store, registration{ca: f.caPEM},
 			slog.New(slog.NewTextHandler(io.Discard, nil)))
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
@@ -308,7 +332,7 @@ func TestARefusedCertificateMakesTheWorkerRegisterAgain(t *testing.T) {
 func TestAWelcomeWithNoResultIsNoAcceptance(t *testing.T) {
 	f := startFakeEC(t)
 	f.emptyWelcome = true
-	carrier := grpccarrier.New(f.addr, "execution-controller")
+	carrier := grpccarrier.New(f.addr, "execution-controller", "")
 	key, err := identity.NewKey()
 	require.NoError(t, err)
 	csr, err := identity.CertificateRequest(key, "worker")
@@ -334,7 +358,7 @@ func TestAWelcomeWithNoResultIsNoAcceptance(t *testing.T) {
 // with the certificate it got.
 func openStream(t *testing.T, f *fakeEC) (ports.Stream, []byte) {
 	t.Helper()
-	carrier := grpccarrier.New(f.addr, "execution-controller")
+	carrier := grpccarrier.New(f.addr, "execution-controller", "")
 	key, err := identity.NewKey()
 	require.NoError(t, err)
 	csr, err := identity.CertificateRequest(key, "worker")

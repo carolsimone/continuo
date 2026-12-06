@@ -52,6 +52,7 @@ type Connector struct {
 	registration ports.RegistrationSource
 	logger       *slog.Logger
 	observer     ports.Observer
+	status       ports.Status
 
 	random            func() float64
 	sleep             func(context.Context, time.Duration) error
@@ -82,6 +83,12 @@ func WithObserver(observer ports.Observer) Option {
 	return func(c *Connector) { c.observer = observer }
 }
 
+// WithStatus tells status whether a welcomed connection is open and what
+// keeps the worker from connecting.
+func WithStatus(status ports.Status) Option {
+	return func(c *Connector) { c.status = status }
+}
+
 // WithRandom replaces the source of the random part of each reconnect wait.
 func WithRandom(f func() float64) Option { return func(c *Connector) { c.random = f } }
 
@@ -106,7 +113,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, random: rand.Float64, sleep: sleepContext, now: time.Now}
+		observer: noObserver{}, status: noStatus{}, random: rand.Float64, sleep: sleepContext, now: time.Now}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
 		o(c)
@@ -121,6 +128,12 @@ func (noObserver) Connection(ports.ConnectionResult) {}
 func (noObserver) ConnectionOpen(bool)               {}
 func (noObserver) IntentTaken()                      {}
 func (noObserver) ClockOffset(time.Duration)         {}
+
+// noStatus hears nothing.
+type noStatus struct{}
+
+func (noStatus) ConnectionOpen(bool) {}
+func (noStatus) Problem(string)      {}
 
 func sleepContext(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
@@ -146,13 +159,30 @@ func (c *Connector) Run(ctx context.Context) error {
 			return ctx.Err()
 		}
 		var refused refusedError
+		var inspected *ports.InspectedError
+		var changed *ports.AuthorityChangedError
+		problem := ""
+		// Behind an inspecting proxy or a changed worker certificate
+		// authority the connection never opens, so execution-controller
+		// cannot tell anyone: the worker's own log and status do.
 		switch {
 		case welcomed:
 			failures = 0
+		case errors.As(err, &inspected):
+			problem = inspected.Error()
+			c.logger.Error(problem, "address", inspected.Address, "proxy", inspected.Proxy, "issuer", inspected.Issuer)
+			c.observer.Connection(ports.ConnectionInspected)
+		case errors.As(err, &changed):
+			problem = changed.Error()
+			c.logger.Error(problem, "address", changed.Address, "issuer", changed.Issuer)
+			c.observer.Connection(ports.ConnectionFailed)
 		case errors.As(err, &refused):
 			c.observer.Connection(ports.ConnectionRefused)
 		default:
 			c.observer.Connection(ports.ConnectionFailed)
+		}
+		if !welcomed {
+			c.status.Problem(problem)
 		}
 		wait := reconnect.Delay(failures, c.random)
 		var leave leftError
@@ -348,7 +378,12 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 		c.logger.Info("Connected to execution-controller", "epoch", m.Welcome.Epoch, "done_up_to", m.Welcome.DoneUpTo)
 		c.observer.Connection(ports.ConnectionWelcomed)
 		c.observer.ConnectionOpen(true)
-		defer c.observer.ConnectionOpen(false)
+		c.status.Problem("")
+		c.status.ConnectionOpen(true)
+		defer func() {
+			c.observer.ConnectionOpen(false)
+			c.status.ConnectionOpen(false)
+		}()
 	case err := <-recvErr:
 		c.noteCertificate(err)
 		return false, fmt.Errorf("wait for Welcome: %w", err)

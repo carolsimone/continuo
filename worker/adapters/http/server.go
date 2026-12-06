@@ -13,7 +13,8 @@ import (
 )
 
 // Server wraps the HTTP server exposing a process-up probe (/health),
-// readiness (/ready), and liveness (/livez) endpoints.
+// readiness (/ready), liveness (/livez) and the worker's status (/status)
+// endpoints.
 type Server struct {
 	httpServer *http.Server
 	logger     *slog.Logger
@@ -23,12 +24,13 @@ type Server struct {
 // NewServer creates a new HTTP server. Readiness and liveness are answered
 // from the supplied liveness registry: /ready also fails on a dependency
 // outage (stops traffic), /livez fails only on a dead or wedged worker
-// (restarts the pod).
-func NewServer(port string, registry *liveness.Registry, logger *slog.Logger) *Server {
+// (restarts the pod). /status serves status.
+func NewServer(port string, registry *liveness.Registry, status *Status, logger *slog.Logger) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", HealthHandler)
 	mux.HandleFunc("/ready", NewReadinessHandler(registry))
 	mux.HandleFunc("/livez", NewLivenessHandler(registry))
+	mux.Handle("/status", status)
 
 	return &Server{
 		httpServer: &http.Server{

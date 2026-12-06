@@ -37,6 +37,8 @@ kubectl delete rolebinding execution-controller -n default --ignore-not-found=tr
 # Delete the worker, its RBAC and the Secrets of the worker connection
 log_info "Deleting the worker and the worker connection's Secrets..."
 kubectl delete deployment worker -n default --ignore-not-found=true
+kubectl delete deployment worker-proxy -n default --ignore-not-found=true
+kubectl delete service worker-proxy -n default --ignore-not-found=true
 kubectl delete serviceaccount worker -n default --ignore-not-found=true
 kubectl delete role worker -n default --ignore-not-found=true
 kubectl delete rolebinding worker -n default --ignore-not-found=true

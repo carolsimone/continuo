@@ -29,6 +29,7 @@ func TestMetrics_ExportTheWorkersOwnSeries(t *testing.T) {
 		`continuo_worker_connections_total{component="worker",result="welcomed"} 0`,
 		`continuo_worker_connections_total{component="worker",result="refused"} 0`,
 		`continuo_worker_connections_total{component="worker",result="failed"} 0`,
+		`continuo_worker_connections_total{component="worker",result="inspected"} 0`,
 		`continuo_worker_intents_taken_total{component="worker"} 0`,
 	} {
 		if !strings.Contains(body, want+"\n") {
@@ -40,6 +41,7 @@ func TestMetrics_ExportTheWorkersOwnSeries(t *testing.T) {
 	}
 
 	m.Connection(ports.ConnectionFailed)
+	m.Connection(ports.ConnectionInspected)
 	m.Connection(ports.ConnectionWelcomed)
 	m.ConnectionOpen(true)
 	m.IntentTaken()
@@ -51,6 +53,7 @@ func TestMetrics_ExportTheWorkersOwnSeries(t *testing.T) {
 		`continuo_worker_connection_open{component="worker"} 1`,
 		`continuo_worker_connections_total{component="worker",result="welcomed"} 1`,
 		`continuo_worker_connections_total{component="worker",result="failed"} 1`,
+		`continuo_worker_connections_total{component="worker",result="inspected"} 1`,
 		`continuo_worker_intents_taken_total{component="worker"} 2`,
 		`continuo_worker_local_clock_offset_seconds{component="worker"} -1.5`,
 	} {

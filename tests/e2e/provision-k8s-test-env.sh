@@ -39,14 +39,15 @@ STACK_DBT_TAG=build-tmp stack_bake "${REPO_ROOT}" --load provision || {
   exit 1
 }
 
-# execution-controller and the worker run in kind as Deployments, not as Jobs,
-# so their images are loaded into the node directly.
-log_info "Loading the controller and worker images into kind..."
+# execution-controller, the worker and its proxy run in kind as Deployments,
+# not as Jobs, so their images are loaded into the node directly.
+log_info "Loading the controller, worker and worker-proxy images into kind..."
 kind load docker-image continuo-execution-controller:latest --name continuo || {
   log_error "Failed to load execution-controller image into kind"
   exit 1
 }
 kind load docker-image continuo-worker:latest --name continuo || { log_error "failed to load worker into kind"; exit 1; }
+kind load docker-image continuo-worker-proxy:latest --name continuo || { log_error "failed to load worker-proxy into kind"; exit 1; }
 
 # Tag each dbt project image by its own content digest (never :latest). The
 # controller composes the dbt job image as
@@ -159,6 +160,14 @@ envsubst < execution-controller-deployment.yaml | kubectl apply -f - || {
     exit 1
 }
 
+# Apply the worker's forward proxy, then the worker, which connects to
+# execution-controller's worker port through it.
+log_info "Deploying the worker's proxy..."
+kubectl apply -f worker-proxy.yaml || {
+    log_error "Failed to apply the worker-proxy manifest"
+    exit 1
+}
+
 # Apply the worker, which connects to execution-controller's worker port.
 log_info "Deploying the worker..."
 kubectl apply -f worker-deployment.yaml || {
@@ -168,7 +177,7 @@ kubectl apply -f worker-deployment.yaml || {
 
 # Step 4.5: Force rollout restart to use the new images
 log_info "Restarting deployments to use the new images..."
-kubectl rollout restart deployment/execution-controller deployment/worker -n default || {
+kubectl rollout restart deployment/execution-controller deployment/worker-proxy deployment/worker -n default || {
     log_error "Failed to restart deployment"
     exit 1
 }
@@ -180,6 +189,12 @@ kubectl wait --for=condition=available --timeout=120s deployment/execution-contr
     log_error "execution-controller deployment did not become ready"
     log_info "Pod logs:"
     kubectl logs -l app=execution-controller -n default --tail=50 || true
+    exit 1
+}
+
+kubectl wait --for=condition=available --timeout=120s deployment/worker-proxy -n default || {
+    log_error "worker-proxy deployment did not become ready"
+    kubectl logs -l app=worker-proxy -n default --tail=50 || true
     exit 1
 }
 

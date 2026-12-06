@@ -493,11 +493,18 @@ func TestTheClockOffsetIsReportedAndCarriedIntoTheNextHello(t *testing.T) {
 
 // recordingObserver records what the connector tells its observer.
 type recordingObserver struct {
-	mu      sync.Mutex
-	results []string
-	open    []bool
-	intents int
-	offsets []time.Duration
+	mu       sync.Mutex
+	results  []string
+	open     []bool
+	intents  int
+	offsets  []time.Duration
+	problems []string
+}
+
+func (o *recordingObserver) Problem(problem string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.problems = append(o.problems, problem)
 }
 
 func (o *recordingObserver) Connection(result ports.ConnectionResult) {
@@ -524,7 +531,7 @@ func (o *recordingObserver) snapshot() recordingObserver {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return recordingObserver{results: append([]string(nil), o.results...), open: append([]bool(nil), o.open...),
-		intents: o.intents, offsets: append([]time.Duration(nil), o.offsets...)}
+		intents: o.intents, offsets: append([]time.Duration(nil), o.offsets...), problems: append([]string(nil), o.problems...)}
 }
 
 // The connector tells its observer how each connection went, whether one is
@@ -559,4 +566,52 @@ func TestTheObserverHearsConnectionsIntentsAndTheClock(t *testing.T) {
 		o := obs.snapshot()
 		return len(o.open) == 2 && !o.open[1]
 	}, 5*time.Second, 10*time.Millisecond)
+}
+
+// When a proxy opens the traffic, the worker says so in its log, counts the
+// connection as inspected and shows the problem in its status until a
+// connection is welcomed. It keeps connecting with a growing wait, and does
+// not register again: its certificate was never shown to
+// execution-controller.
+func TestAnInspectingProxyIsLoggedObservedAndRetried(t *testing.T) {
+	obs, status := &recordingObserver{}, &recordingObserver{}
+	logs := &syncBuffer{}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewJSONHandler(logs, nil)),
+		connector.WithObserver(obs), connector.WithStatus(status))
+	inspected := &ports.InspectedError{Address: "continuo.example.com:443", Proxy: "proxy.acme.internal:3128", Issuer: "CN=Acme Inspection CA"}
+	h.carrier.openErrs = []error{fmt.Errorf("open: %w", inspected), fmt.Errorf("open: %w", inspected), errors.New("dial failed")}
+	s := newFakeStream(protocol.Welcome{Epoch: 2})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	assert.Equal(t, []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}, []time.Duration{<-h.delays, <-h.delays, <-h.delays})
+	require.Eventually(t, func() bool { return len(status.snapshot().open) == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"inspected", "inspected", "failed", "welcomed"}, obs.snapshot().results)
+	st := status.snapshot()
+	assert.Equal(t, []string{inspected.Error(), inspected.Error(), "", ""}, st.problems,
+		"the problem shows while a proxy inspects the traffic, and clears once it no longer does")
+	assert.Equal(t, []bool{true}, st.open, "the status hears the welcomed connection open")
+	assert.Equal(t, 1, h.carrier.registerCount(), "an inspecting proxy is no refused certificate")
+	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"a proxy inspects traffic to continuo.example.com:443; add it to the inspection exclusion list`)
+}
+
+// When the worker certificate authority changed, the worker says so in its
+// log and its status, counts the connection as failed and keeps connecting.
+func TestAChangedWorkerAuthorityIsLoggedAndShown(t *testing.T) {
+	obs, status := &recordingObserver{}, &recordingObserver{}
+	logs := &syncBuffer{}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewJSONHandler(logs, nil)),
+		connector.WithObserver(obs), connector.WithStatus(status))
+	changed := &ports.AuthorityChangedError{Address: "execution-controller:50057", Issuer: "CN=continuo worker CA"}
+	h.carrier.openErrs = []error{fmt.Errorf("open: %w", changed)}
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	require.Eventually(t, func() bool { return len(status.snapshot().open) == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"failed", "welcomed"}, obs.snapshot().results)
+	assert.Equal(t, []string{changed.Error(), ""}, status.snapshot().problems)
+	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"the certificate of execution-controller:50057 names the worker certificate authority`)
 }
