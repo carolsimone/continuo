@@ -409,6 +409,12 @@ test-topology:
 #   in the deploy workflow on main, which skips the deploy job. Its _test.sh
 #   runs it against throwaway repositories: a missing go.sum entry fails, and
 #   so does a standalone build context MODULES does not list.
+# - check-workflows: actionlint, pinned in the script and run with go run,
+#   finds nothing in .github/workflows (expressions, the needs graph, runner
+#   labels, action inputs, and each run: block through shellcheck when it is
+#   installed); .github/actionlint.yaml names the self-hosted runner labels.
+#   Its _test.sh runs it against fixture workflows: a wrong one fails, naming
+#   the file and line, and a correct one passes.
 # - check-generated-streams: every file gen-streams writes from
 #   pkg/streams/contract.yaml (Go, Python and TypeScript) must equal what the
 #   generator produces from the contract, so a contract edit cannot land
@@ -545,6 +551,8 @@ guards:
 	bash scripts/check-standalone-modules.sh
 	bash scripts/check-standalone-modules_test.sh
 	bash scripts/check-generated-streams.sh
+	bash scripts/check-workflows.sh
+	bash scripts/check-workflows_test.sh
 	bash scripts/check-read-retention.sh
 	bash scripts/check-read-retention_test.sh
 	bash scripts/deploy/last-deployed-commit_test.sh

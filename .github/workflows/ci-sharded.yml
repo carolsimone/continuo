@@ -487,8 +487,11 @@ jobs:
         # creation fails the job here with its cause instead of as a timeout.
         run: |
           cid=$(docker compose ps -aq streams-init)
-          [ -n "$cid" ] && [ "$(docker wait "$cid")" = 0 ] \
-            || { echo "::error::streams-init did not exit 0"; docker compose logs streams-init; exit 1; }
+          if [ -z "$cid" ] || [ "$(docker wait "$cid")" != 0 ]; then
+            echo "::error::streams-init did not exit 0"
+            docker compose logs streams-init
+            exit 1
+          fi
 
       - name: Start components for e2e
         run: bash tests/e2e/start-components.sh

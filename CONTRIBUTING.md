@@ -156,6 +156,24 @@ caught:
   its test covers the case where what it looks for is absent and asserts that message.
   Under `set -euo pipefail`, a `grep` inside `$(…)` that matches nothing ends the script
   before it prints a word.
+- **What a job reads outlives the job that reads it.** When a workflow or script reads an
+  artifact, a cache or a run another workflow made, compare how long that is kept with how
+  late the reader may come. A refresh that took its shard count from artifacts kept 14
+  days, for example, could not plan from times kept 30.
+- **A workflow that writes acts on the default branch and on its own pull requests.** When
+  a workflow commits, pushes or opens a pull request, say which branch it starts from and
+  how it recognises its own pull requests. It checks out the default branch (`ref:`),
+  because a run started by hand from another branch would carry that branch's commits. It
+  matches its pull requests by head repository as well as branch name
+  (`isCrossRepository`), because `gh pr list --head` also matches a fork's branch of the
+  same name.
+- **A secret stays out of every message.** When a script prints an error that may hold a
+  token, say how the token is masked. A literal replacement holds for any token; a regular
+  expression breaks on the token's own characters.
+- **Output a program reads is valid in its format.** When a script prints JSON or another
+  format for a program to parse, say what happens to values the format cannot hold.
+  Python's `json.dumps`, for example, writes `Infinity`, which is not JSON, unless
+  `allow_nan=False` refuses it.
 
 ## Code of conduct
 
