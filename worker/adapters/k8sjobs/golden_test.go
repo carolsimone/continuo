@@ -15,7 +15,7 @@ import (
 // The golden files execution-controller's tests write: the recipe of a dbt
 // run, and execution-controller's Job of the same run.
 const (
-	goldenRecipe   = "../../../pkg/recipe/testdata/dbt-run.recipe.json"
+	goldenRecipe                 = "../../../pkg/recipe/testdata/dbt-run.recipe.json"
 	goldenExecutionControllerJob = "../../../pkg/recipe/testdata/dbt-run.execution-controller-job.json"
 )
 

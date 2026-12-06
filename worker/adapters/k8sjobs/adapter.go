@@ -246,11 +246,15 @@ func (j *Jobs) ReadLog(ctx context.Context, name string) (string, bool, error) {
 
 // Seal writes the exit record on the Job.
 func (j *Jobs) Seal(ctx context.Context, name string, rec attempt.Record) error {
-	raw, err := json.Marshal(recordToJSON(rec))
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	// Left unescaped, <, > and & cost one byte each, as attempt.TextCost
+	// counts them.
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(recordToJSON(rec)); err != nil {
 		return fmt.Errorf("encode the exit record of Job %s: %w", name, err)
 	}
-	return j.annotate(ctx, name, annotationExit, string(raw))
+	return j.annotate(ctx, name, annotationExit, strings.TrimRight(buf.String(), "\n"))
 }
 
 // MarkStored notes on the Job when execution-controller stored its record.

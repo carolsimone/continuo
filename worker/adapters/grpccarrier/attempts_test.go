@@ -65,7 +65,7 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 		{Protocol: 1, Body: &workerv1.ToWorker_ExitStored{ExitStored: &workerv1.ExitStored{Attempt: "a-6", Digest: "sha256:6"}}},
 	}
 	stream, _ := openStream(t, f)
-	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
 	_, err := stream.Recv()
 	require.NoError(t, err)
 

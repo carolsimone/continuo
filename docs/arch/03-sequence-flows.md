@@ -1348,7 +1348,7 @@ sequenceDiagram
   EC-->>W: Registered(certificate naming tenant and worker, valid 24 h)
   W->>K: update identity Secret (tls.key, tls.crt)
   W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection)
-  EC->>EC: Judge: worker matches the certificate, protocol 1, same minor version or the one before
+  EC->>EC: Judge: worker matches the certificate, protocol 2, same minor version or the one before
   EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
   PG-->>EC: epoch, done_up_to, now()
   EC-->>W: Welcome(epoch, done up to)

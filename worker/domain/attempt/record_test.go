@@ -75,3 +75,27 @@ func TestTheRecordNamesItsContainersAndCarriesADigest(t *testing.T) {
 	other.LastLines = "bang"
 	assert.NotEqual(t, rec.Digest, other.Sealed().Digest)
 }
+
+// A record fits the Job's annotations whatever the pod printed: its last
+// lines keep the end of the log within their budget, a result block too
+// large to carry is left out with a note, and the platform text is cut.
+func TestABoundedRecordFitsTheAnnotations(t *testing.T) {
+	long := strings.Repeat("x", 10_000)
+	var lines []string
+	for i := 0; i < 50; i++ {
+		lines = append(lines, fmt.Sprintf("%02d %s", i, long))
+	}
+	_, last := attempt.Printed(strings.Join(lines, "\n"))
+	assert.LessOrEqual(t, attempt.TextCost(last), attempt.MaxLastLinesBytes)
+	assert.True(t, strings.HasPrefix(last, "49 ") || strings.Contains(last, "\n49 "), "the end of the log stays")
+
+	rec := attempt.Record{ResultBlock: strings.Repeat("{", attempt.MaxResultBlockBytes+1),
+		PlatformText: strings.Repeat("p", attempt.MaxPlatformTextBytes+1)}.Bounded()
+	assert.Empty(t, rec.ResultBlock)
+	assert.Contains(t, rec.PlatformText, "result block")
+	assert.LessOrEqual(t, attempt.TextCost(rec.PlatformText), attempt.MaxPlatformTextBytes+200)
+	assert.Equal(t, 6, attempt.TextCost("\x1b"), "a control character escapes to six bytes")
+
+	small := attempt.Record{ResultBlock: "{}", PlatformText: "ok"}
+	assert.Equal(t, small, small.Bounded())
+}

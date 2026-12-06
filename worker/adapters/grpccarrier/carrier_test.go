@@ -18,6 +18,7 @@ import (
 	"time"
 
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -278,7 +279,7 @@ func TestTheWorkerRegistersConnectsAndSendsHeartbeats(t *testing.T) {
 	f.mu.Unlock()
 	assert.Equal(t, "worker", h.GetWorkerId())
 	assert.Equal(t, "0.27.0", h.GetVersion())
-	assert.Equal(t, []uint32{1}, h.GetProtocolVersions())
+	assert.Equal(t, []uint32{workerprotocol.ProtocolVersion}, h.GetProtocolVersions())
 	assert.Equal(t, uint32(4), h.GetJobCapacity())
 	stored, _ := store.Load(context.Background())
 	need, why := stored.RegistrationNeeded(time.Now(), "worker")
@@ -355,7 +356,7 @@ func TestAWelcomeWithNoResultIsNoAcceptance(t *testing.T) {
 	stream, err := carrier.Open(ctx, f.caPEM, identity.Identity{Key: key, Certificate: got.Certificate})
 	require.NoError(t, err)
 	defer stream.Close()
-	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
 	m, err := stream.Recv()
 
 	require.NoError(t, err)
@@ -398,7 +399,7 @@ func TestLeaseAndRenewalMessagesCrossTheCarrier(t *testing.T) {
 			Refusal: &workerv1.Refusal{Reason: "worker_removed", Message: "removed"}}}}},
 	}
 	stream, csr := openStream(t, f)
-	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
 	welcome, err := stream.Recv()
 	require.NoError(t, err)
 	require.NotNil(t, welcome.Welcome)
@@ -432,7 +433,7 @@ func TestLeaseAndRenewalMessagesCrossTheCarrier(t *testing.T) {
 func TestTheClockOffsetCrossesTheCarrier(t *testing.T) {
 	f := startFakeEC(t)
 	stream, _ := openStream(t, f)
-	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1},
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion},
 		CheckResults: protocol.CheckResults{Ready: true, ClockOffset: -1500 * time.Millisecond, ClockOffsetKnown: true}}}))
 	_, err := stream.Recv()
 	require.NoError(t, err)

@@ -352,7 +352,7 @@ func (o *Owner) noJob(rec attempt.Record) {
 	o.mu.Lock()
 	o.ledger.Refused(rec.Intent)
 	rec.DoneUpTo = o.ledger.DoneUpToWith(rec.Intent)
-	rec = rec.Sealed()
+	rec = rec.Bounded().Sealed()
 	o.unstored[rec.Attempt] = &unstored{record: rec}
 	o.mu.Unlock()
 	o.emit(protocol.Outgoing{Exit: &rec})
@@ -469,7 +469,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	if main := mainName(obs); main != "" {
 		rec.Output = []attempt.OutputTotal{{Container: main, Bytes: uint64(len(log)), Complete: complete}}
 	}
-	rec = rec.Sealed()
+	rec = rec.Bounded().Sealed()
 	job := ""
 	if obs.JobPresent {
 		if err := o.jobs.Seal(ctx, h.name, rec); err != nil {

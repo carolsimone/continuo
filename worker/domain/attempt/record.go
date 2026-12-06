@@ -64,6 +64,85 @@ type OutputTotal struct {
 	Complete  bool
 }
 
+// The budgets of a record's free text, counted in the bytes each takes once
+// escaped in a quoted string (TextCost), which keep a sealed record far
+// below the 256 KiB Kubernetes allows for all of a Job's annotations.
+const (
+	MaxLastLinesBytes        = 32 << 10
+	MaxResultBlockBytes      = 96 << 10
+	MaxPlatformTextBytes     = 8 << 10
+	MaxContainerMessageBytes = 2 << 10
+)
+
+// TextCost is how many bytes s takes escaped in a quoted string: six for a
+// control character, two for a quote or a backslash, one for any other byte.
+func TextCost(s string) int {
+	n := 0
+	for i := 0; i < len(s); i++ {
+		n += byteCost(s[i])
+	}
+	return n
+}
+
+func byteCost(b byte) int {
+	switch {
+	case b < 0x20:
+		return 6
+	case b == '"' || b == '\\':
+		return 2
+	}
+	return 1
+}
+
+// keepStart returns the longest start of s whose TextCost is at most n.
+func keepStart(s string, n int) string {
+	cost := 0
+	for i := 0; i < len(s); i++ {
+		if cost += byteCost(s[i]); cost > n {
+			return strings.ToValidUTF8(s[:i], "")
+		}
+	}
+	return s
+}
+
+// keepEnd returns the longest end of s whose TextCost is at most n.
+func keepEnd(s string, n int) string {
+	cost := 0
+	for i := len(s) - 1; i >= 0; i-- {
+		if cost += byteCost(s[i]); cost > n {
+			return strings.ToValidUTF8(s[i+1:], "")
+		}
+	}
+	return s
+}
+
+// Bounded returns r within the budgets: the platform text and each
+// container's message keep their start within MaxPlatformTextBytes and
+// MaxContainerMessageBytes, and a result block over MaxResultBlockBytes is
+// left out, the platform text saying so and how large it was (the whole
+// block stays in the attempt's log). Printed bounds the last lines.
+func (r Record) Bounded() Record {
+	r.PlatformText = keepStart(r.PlatformText, MaxPlatformTextBytes)
+	if r.Containers != nil {
+		ends := make([]ContainerEnd, len(r.Containers))
+		for i, c := range r.Containers {
+			c.Message = keepStart(c.Message, MaxContainerMessageBytes)
+			ends[i] = c
+		}
+		r.Containers = ends
+	}
+	if TextCost(r.ResultBlock) > MaxResultBlockBytes {
+		note := fmt.Sprintf("the result block was %d bytes, more than an exit record carries; the attempt's log holds it", len(r.ResultBlock))
+		r.ResultBlock = ""
+		if r.PlatformText == "" {
+			r.PlatformText = note
+		} else {
+			r.PlatformText += " (" + note + ")"
+		}
+	}
+	return r
+}
+
 // ContainerEnds returns every container of the pod that decides the
 // attempt, init containers first: the pod whose main container terminated,
 // else the first pod. It returns none when the Job made no pod.
@@ -93,15 +172,21 @@ func endOf(c Container, init bool) ContainerEnd {
 // Printed returns what a container's log carries for the record: the text
 // between the result block markers (pkg/validationresult), and the last
 // workerprotocol.ExitTailLines lines of the rest, once every long run of rows
-// in it was cut to its first rows and a count line (pkg/rowdump). Error lines
-// are never cut.
+// in it was cut to its first rows and a count line (pkg/rowdump), within
+// MaxLastLinesBytes (TextCost): lines from the start of the tail are
+// dropped, and a last line over the budget keeps its end. Error lines are never cut.
 func Printed(log string) (resultBlock, lastLines string) {
 	clean, block := validationresult.Split(log)
-	cut := strings.Split(strings.TrimRight(rowdump.Cut(clean), "\n"), "\n")
-	if len(cut) > workerprotocol.ExitTailLines {
-		cut = cut[len(cut)-workerprotocol.ExitTailLines:]
+	lines := strings.Split(strings.TrimRight(rowdump.Cut(clean), "\n"), "\n")
+	if len(lines) > workerprotocol.ExitTailLines {
+		lines = lines[len(lines)-workerprotocol.ExitTailLines:]
 	}
-	return block, strings.Join(cut, "\n")
+	last := strings.Join(lines, "\n")
+	for TextCost(last) > MaxLastLinesBytes && len(lines) > 1 {
+		lines = lines[1:]
+		last = strings.Join(lines, "\n")
+	}
+	return block, keepEnd(last, MaxLastLinesBytes)
 }
 
 // Sealed returns r with its digest: a SHA-256 of everything the record says,

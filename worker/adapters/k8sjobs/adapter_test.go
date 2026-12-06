@@ -3,6 +3,7 @@ package k8sjobs_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,4 +148,30 @@ func TestReadLogReadsTheMainContainer(t *testing.T) {
 	none, _, err := jobs.ReadLog(context.Background(), "job-2")
 	require.NoError(t, err)
 	assert.Empty(t, none, "a Job with no pod has no log")
+}
+
+// The largest record the budgets allow seals far below the 256 KiB
+// Kubernetes allows for all of a Job's annotations.
+func TestTheLargestRecordFitsTheJobsAnnotations(t *testing.T) {
+	jobs, cs := newJobs(t)
+	ctx := context.Background()
+	r := readGoldenRecipe(t)
+	_, _, err := jobs.Create(ctx, "a-1", 1, r)
+	require.NoError(t, err)
+	var ends []attempt.ContainerEnd
+	for i := 0; i < 4; i++ {
+		ends = append(ends, attempt.ContainerEnd{Name: "c", Terminated: true, Message: strings.Repeat("m", 4096)})
+	}
+	rec := attempt.Record{Attempt: "a-1", Ending: pkgmodel.WorkerEndingNone, Containers: ends,
+		ResultBlock: strings.Repeat("\"", attempt.MaxResultBlockBytes/2), LastLines: strings.Repeat("\x01", attempt.MaxLastLinesBytes/6),
+		PlatformText: strings.Repeat("&", attempt.MaxPlatformTextBytes)}.Bounded().Sealed()
+
+	require.NoError(t, jobs.Seal(ctx, r.Job.Name, rec))
+	job, err := cs.BatchV1().Jobs("continuo-jobs").Get(ctx, r.Job.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	total := 0
+	for k, v := range job.Annotations {
+		total += len(k) + len(v)
+	}
+	assert.Less(t, total, 256<<10, "Kubernetes' limit for a Job's annotations")
 }
