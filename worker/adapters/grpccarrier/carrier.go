@@ -4,13 +4,16 @@
 // follows HTTPS_PROXY and NO_PROXY and tunnels the connection through the
 // proxy with CONNECT, unopened. A certificate the worker certificate authority
 // did not sign means a proxy opens the traffic: Register and Open then return
-// a *ports.InspectedError.
+// a *ports.InspectedError, or a *ports.AuthorityChangedError when the
+// certificate names that authority as its issuer.
 package grpccarrier
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -51,9 +54,13 @@ func New(addr, serverName, proxy string) *Carrier {
 }
 
 func (c *Carrier) dial(ca []byte, cert *tls.Certificate) (*grpc.ClientConn, *inspection, error) {
+	authorities, err := parseCertificates(ca)
+	if err != nil {
+		return nil, nil, err
+	}
 	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(ca) {
-		return nil, nil, errors.New("the worker certificate authority holds no PEM certificate")
+	for _, a := range authorities {
+		pool.AddCert(a)
 	}
 	// The handshake starts at TLS 1.2, so the certificate of a proxy that
 	// speaks no TLS 1.3 is still read and named. Only a TLS 1.3 connection
@@ -65,7 +72,7 @@ func (c *Carrier) dial(ca []byte, cert *tls.Certificate) (*grpc.ClientConn, *ins
 	if cert != nil {
 		cfg.Certificates = []tls.Certificate{*cert}
 	}
-	insp := &inspection{roots: pool}
+	insp := &inspection{roots: pool, authorities: authorities}
 	conn, err := grpc.NewClient(c.addr,
 		grpc.WithTransportCredentials(inspectingCredentials{TransportCredentials: credentials.NewTLS(cfg), inspection: insp}),
 		grpc.WithDefaultCallOptions(
@@ -89,32 +96,77 @@ func requireTLS13(cs tls.ConnectionState) error {
 	return nil
 }
 
-// inspectedError returns the *ports.InspectedError of a call when insp
-// noted a certificate the worker certificate authority did not sign, and nil
-// otherwise.
-func (c *Carrier) inspectedError(insp *inspection) error {
-	issuer, ok := insp.result()
-	if !ok {
-		return nil
+// parseCertificates reads every PEM certificate of pemBytes.
+func parseCertificates(pemBytes []byte) ([]*x509.Certificate, error) {
+	var certs []*x509.Certificate
+	for rest := pemBytes; ; {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("read the worker certificate authority: %w", err)
+		}
+		certs = append(certs, cert)
 	}
-	return &ports.InspectedError{Address: c.addr, Proxy: c.proxy, Issuer: issuer}
+	if len(certs) == 0 {
+		return nil, errors.New("the worker certificate authority holds no PEM certificate")
+	}
+	return certs, nil
 }
 
-// inspection notes a certificate that a TLS handshake refused and that the
-// worker certificate authority (roots) did not sign.
-type inspection struct {
-	roots *x509.CertPool
+// inspectedError returns the error of a call whose handshake insp saw refuse
+// a certificate the worker certificate authority did not sign: an
+// *ports.AuthorityChangedError when the certificate names that authority as
+// its issuer, an *ports.InspectedError otherwise, and nil when insp saw none.
+func (c *Carrier) inspectedError(insp *inspection) error {
+	switch issuer, verdict := insp.result(); verdict {
+	case inspected:
+		return &ports.InspectedError{Address: c.addr, Proxy: c.proxy, Issuer: issuer}
+	case authorityChanged:
+		return &ports.AuthorityChangedError{Address: c.addr, Issuer: issuer}
+	}
+	return nil
+}
 
-	mu        sync.Mutex
-	inspected bool
-	issuer    string
+// verdict is what a refused handshake showed about the certificate it got.
+type verdict int
+
+// The zero verdict: no certificate the worker certificate authority did not
+// sign.
+const (
+	// inspected: a certificate signed by someone else, a proxy that opens the
+	// traffic.
+	inspected verdict = iota + 1
+	// authorityChanged: a certificate that names the worker certificate
+	// authority as its issuer but that another key signed.
+	authorityChanged
+)
+
+// inspection notes a certificate that a TLS handshake refused and that the
+// worker certificate authority (roots, parsed in authorities) did not sign.
+type inspection struct {
+	roots       *x509.CertPool
+	authorities []*x509.Certificate
+
+	mu      sync.Mutex
+	verdict verdict
+	issuer  string
 }
 
 // note checks the chain a handshake refused against the worker certificate
 // authority alone, whatever name it carries and whenever it is valid: a chain
 // the authority does not sign comes from someone else, a proxy that opens
-// the traffic. A chain the authority signs was refused for its name or its
-// validity, which is a setting to fix and no proxy.
+// the traffic, unless a certificate of it names the worker certificate
+// authority as its issuer: then the authority changed under the same name,
+// as a chart that generates a new one does. A chain the authority signs was
+// refused for its name or its validity, which is a setting to fix and no
+// proxy.
 func (s *inspection) note(chain []*x509.Certificate) {
 	if len(chain) == 0 {
 		return
@@ -130,17 +182,25 @@ func (s *inspection) note(chain []*x509.Certificate) {
 	if !errors.As(err, &unknown) {
 		return
 	}
+	v := inspected
+	for _, c := range chain {
+		for _, a := range s.authorities {
+			if bytes.Equal(c.RawIssuer, a.RawSubject) {
+				v = authorityChanged
+			}
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.inspected, s.issuer = true, leaf.Issuer.String()
+	s.verdict, s.issuer = v, leaf.Issuer.String()
 }
 
-// result returns the issuer of the certificate note found, and whether note
-// found one the worker certificate authority did not sign.
-func (s *inspection) result() (issuer string, inspected bool) {
+// result returns the issuer of the leaf certificate note refused, and what
+// that certificate showed.
+func (s *inspection) result() (string, verdict) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.issuer, s.inspected
+	return s.issuer, s.verdict
 }
 
 // inspectingCredentials are the worker's TLS credentials, which also tell

@@ -595,3 +595,23 @@ func TestAnInspectingProxyIsLoggedObservedAndRetried(t *testing.T) {
 	assert.Equal(t, 1, h.carrier.registerCount(), "an inspecting proxy is no refused certificate")
 	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"a proxy inspects traffic to continuo.example.com:443; add it to the inspection exclusion list`)
 }
+
+// When the worker certificate authority changed, the worker says so in its
+// log and its status, counts the connection as failed and keeps connecting.
+func TestAChangedWorkerAuthorityIsLoggedAndShown(t *testing.T) {
+	obs, status := &recordingObserver{}, &recordingObserver{}
+	logs := &syncBuffer{}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewJSONHandler(logs, nil)),
+		connector.WithObserver(obs), connector.WithStatus(status))
+	changed := &ports.AuthorityChangedError{Address: "execution-controller:50057", Issuer: "CN=continuo worker CA"}
+	h.carrier.openErrs = []error{fmt.Errorf("open: %w", changed)}
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	require.Eventually(t, func() bool { return len(status.snapshot().open) == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"failed", "welcomed"}, obs.snapshot().results)
+	assert.Equal(t, []string{changed.Error(), ""}, status.snapshot().problems)
+	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"the certificate of execution-controller:50057 names the worker certificate authority`)
+}

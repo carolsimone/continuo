@@ -160,16 +160,22 @@ func (c *Connector) Run(ctx context.Context) error {
 		}
 		var refused refusedError
 		var inspected *ports.InspectedError
+		var changed *ports.AuthorityChangedError
 		problem := ""
+		// Behind an inspecting proxy or a changed worker certificate
+		// authority the connection never opens, so execution-controller
+		// cannot tell anyone: the worker's own log and status do.
 		switch {
 		case welcomed:
 			failures = 0
 		case errors.As(err, &inspected):
-			// The connection never opens, so execution-controller cannot
-			// tell anyone: the worker's own log and status do.
 			problem = inspected.Error()
 			c.logger.Error(problem, "address", inspected.Address, "proxy", inspected.Proxy, "issuer", inspected.Issuer)
 			c.observer.Connection(ports.ConnectionInspected)
+		case errors.As(err, &changed):
+			problem = changed.Error()
+			c.logger.Error(problem, "address", changed.Address, "issuer", changed.Issuer)
+			c.observer.Connection(ports.ConnectionFailed)
 		case errors.As(err, &refused):
 			c.observer.Connection(ports.ConnectionRefused)
 		default:

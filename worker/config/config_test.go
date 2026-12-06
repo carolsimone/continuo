@@ -140,7 +140,8 @@ func TestLoad_TheProxyForExecutionController(t *testing.T) {
 // never repeats the setting, which may carry a password.
 func TestLoad_RefusesAProxyTheWorkerCannotTunnelThrough(t *testing.T) {
 	for _, bad := range []string{"https://user:secret@proxy:3128", "socks5://user:secret@proxy:1080",
-		"http://user:secret@proxy", "http://user:secret@pro xy:3128", "http://user:secret@proxy:3128/path"} {
+		"http://user:secret@proxy", "http://user:secret@pro xy:3128", "http://user:secret@proxy:3128/path",
+		"http://user:secret@proxy:3128?debug", "http://user:secret@proxy:65536", "http://user:secret@proxy:0"} {
 		t.Run(bad, func(t *testing.T) {
 			setRequired(t)
 			t.Setenv("HTTPS_PROXY", bad)
@@ -180,7 +181,9 @@ func TestTheProxyPatternMatchesTheChart(t *testing.T) {
 	chart := regexp.MustCompile(pattern)
 	for _, value := range []string{"", "http://proxy:3128", "http://proxy.acme.internal:3128/", "http://user:pw@proxy:8080",
 		"http://10.0.0.1:3128", "http://[fd00::1]:3128", "proxy:3128",
-		"https://proxy:3128", "socks5://proxy:1080", "http://proxy", "http://proxy:3128/path", "http://pro xy:3128", "http://:3128"} {
+		"https://proxy:3128", "socks5://proxy:1080", "http://proxy", "http://proxy:3128/path", "http://pro xy:3128", "http://:3128",
+		"http://proxy:3128?debug", "http://proxy:3128#frag", "http://pro?xy:3128", "http://proxy:0", "http://proxy:65535",
+		"http://proxy:65536", "http://proxy:99999", "http://proxy:03128"} {
 		setRequired(t)
 		t.Setenv("HTTPS_PROXY", value)
 		v := &pkgconfig.Validator{}

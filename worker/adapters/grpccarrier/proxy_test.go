@@ -287,3 +287,27 @@ func TestATLS12ConnectionNeverOpens(t *testing.T) {
 	regs, _, _ := f.counts()
 	assert.Zero(t, regs)
 }
+
+// A certificate whose issuer is named like the worker certificate authority
+// the worker trusts, but that another key signed, comes from a worker
+// certificate authority that changed: it is no proxy, and the error says to
+// update the authority in the registration Secret.
+func TestAChangedWorkerAuthorityIsNoInspectingProxy(t *testing.T) {
+	trusted := startFakeEC(t)
+	rotated := startFakeEC(t) // a new authority under the same name
+	c := grpccarrier.New(rotated.addr, "execution-controller", "")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, _, err := c.Register(ctx, trusted.caPEM, "worker", "tok", []byte("csr"))
+
+	var inspected *ports.InspectedError
+	assert.False(t, errors.As(err, &inspected), "a changed authority is reported as a proxy: %v", err)
+	var changed *ports.AuthorityChangedError
+	require.ErrorAs(t, err, &changed)
+	assert.Equal(t, ports.AuthorityChangedError{Address: rotated.addr, Issuer: "CN=worker CA"}, *changed)
+	assert.Equal(t, `the certificate of `+rotated.addr+` names the worker certificate authority "CN=worker CA" but another key signed it: `+
+		`the worker certificate authority changed, so put its current ca.crt in the worker's registration Secret`, err.Error())
+	regs, _, _ := rotated.counts()
+	assert.Zero(t, regs)
+}

@@ -144,10 +144,19 @@ func checkProxy(raw string) error {
 		return fmt.Errorf("scheme %q: the worker tunnels through an http:// proxy only, expected http://host:port", u.Scheme)
 	case u.Hostname() == "" || u.Port() == "":
 		return errors.New("expected http://host:port, with the port")
+	case !validPort(u.Port()):
+		return errors.New("the port is not a whole number from 1 to 65535 without leading zeros")
 	case (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "":
 		return errors.New("expected http://host:port, with no path")
 	}
 	return nil
+}
+
+// validPort reports whether port is a whole number from 1 to 65535, written
+// without leading zeros.
+func validPort(port string) bool {
+	n, err := strconv.Atoi(port)
+	return err == nil && n >= 1 && n <= 65535 && strconv.Itoa(n) == port
 }
 
 // workerID reads WORKER_ID, defaultWorkerID when unset. An id

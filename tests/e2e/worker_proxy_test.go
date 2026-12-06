@@ -8,7 +8,6 @@ import (
 	"net"
 	"regexp"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +66,26 @@ func workerPodGet(ctx context.Context, pod string, port int, path string) (strin
 	return kubectlOut(ctx, "get", "--raw", fmt.Sprintf("/api/v1/namespaces/default/pods/%s:%d/proxy%s", pod, port, path))
 }
 
+// waitForWorkerStatus waits until the live worker pod's /status satisfies ok,
+// and returns it. execution-controller takes the worker's lease before it
+// sends Welcome, so the worker reports its connection open a moment after the
+// lease shows it held.
+func waitForWorkerStatus(t *testing.T, ctx context.Context, ok func(workerStatus) bool, what string) (string, workerStatus) {
+	t.Helper()
+	var pod string
+	var status workerStatus
+	pollUntilDescribed(t, ctx, 2*time.Minute, time.Second, func() (bool, error) {
+		var err error
+		pod, err = liveWorkerPod(ctx)
+		if err != nil || pod == "" {
+			return false, err
+		}
+		status, err = readWorkerStatus(ctx, pod)
+		return err == nil && ok(status), nil
+	}, func() string { return fmt.Sprintf("the worker's /status never showed %s: %+v", what, status) })
+	return pod, status
+}
+
 func readWorkerStatus(ctx context.Context, pod string) (workerStatus, error) {
 	out, err := workerPodGet(ctx, pod, 8097, "/status")
 	if err != nil {
@@ -114,12 +133,8 @@ func TestE2E_Worker_ConnectsThroughATunnellingProxy(t *testing.T) {
 	host, _, err := net.SplitHostPort(from.String)
 	require.NoError(t, err, "from_address %q", from.String)
 	require.Equal(t, proxyIP, host, "the worker's connection reaches execution-controller from the proxy pod")
-	pod, err := liveWorkerPod(ctx)
-	require.NoError(t, err)
-	require.NotEmpty(t, pod)
-	status, err := readWorkerStatus(ctx, pod)
-	require.NoError(t, err)
-	require.Equal(t, workerStatus{Connection: "open", Proxy: "worker-proxy:3128"}, status)
+	want := workerStatus{Connection: "open", Proxy: "worker-proxy:3128"}
+	waitForWorkerStatus(t, ctx, func(s workerStatus) bool { return s == want }, fmt.Sprintf("%+v", want))
 }
 
 // TestE2E_Worker_AnInspectingProxyIsNamed proves what the worker does behind a
@@ -156,17 +171,7 @@ func TestE2E_Worker_AnInspectingProxyIsNamed(t *testing.T) {
 	setWorkerProxy(t, ctx, workerInspectingProxy)
 	want := `a proxy inspects traffic to execution-controller:50057; add it to the inspection exclusion list ` +
 		`(proxy worker-proxy:3129; the certificate received is issued by "` + inspectingAuthority + `")`
-	var pod string
-	var status workerStatus
-	pollUntilDescribed(t, ctx, 2*time.Minute, time.Second, func() (bool, error) {
-		var err error
-		pod, err = liveWorkerPod(ctx)
-		if err != nil || pod == "" {
-			return false, err
-		}
-		status, err = readWorkerStatus(ctx, pod)
-		return err == nil && status.Problem == want, nil
-	}, func() string { return fmt.Sprintf("the worker's /status never named the inspecting proxy: %+v", status) })
+	pod, status := waitForWorkerStatus(t, ctx, func(s workerStatus) bool { return s.Problem == want }, "the inspecting proxy named")
 	require.Equal(t, workerStatus{Connection: "closed", Proxy: "worker-proxy:3129", Problem: want}, status)
 
 	logs, err := kubectlOut(ctx, "logs", pod)
@@ -194,10 +199,7 @@ func TestE2E_Worker_AnInspectingProxyIsNamed(t *testing.T) {
 
 	setWorkerProxy(t, ctx, workerTunnelProxy)
 	waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
-	pod, err = liveWorkerPod(ctx)
-	require.NoError(t, err)
-	status, err = readWorkerStatus(ctx, pod)
-	require.NoError(t, err)
-	require.True(t, status.Connection == "open" && status.Problem == "" && strings.HasSuffix(status.Proxy, ":3128"),
-		"after the tunnelling proxy is back, the worker is connected with no problem: %+v", status)
+	recovered := workerStatus{Connection: "open", Proxy: "worker-proxy:3128"}
+	waitForWorkerStatus(t, ctx, func(s workerStatus) bool { return s == recovered },
+		fmt.Sprintf("the worker connected again with no problem, %+v", recovered))
 }
