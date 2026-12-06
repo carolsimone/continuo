@@ -89,13 +89,15 @@ make test-go COMPONENT=execution-controller PKGS='./adapters/postgres ./adapters
 ```
 
 `PKGS` names the packages of each component in `COMPONENT` (default `./...`), `RUN` the
-tests (`go test -run`), and `SKIP_DEPS=1` skips `make test-deps-up`.
+tests (`go test -run`, passed as written, so `RUN='^TestA$'` picks one test), and
+`SKIP_DEPS=1` skips `make test-deps-up`.
 
 Before you push, `make flake-check` runs every Go package your branch changes 50 times
 under the race detector, to find a test that fails only now and then. It compares with
 `origin/main` (`BASE=` names another ref), counts uncommitted and new files too, and
-skips `tests/e2e`. It runs no `-tags integration` test; `make test-go` runs those once.
-`COUNT=` sets the number of runs.
+skips `tests/e2e`. It runs no `-tags integration` test, and skips a package that holds
+only such tests; `make test-go` runs those once. `COUNT=` sets the number of runs. A base
+that does not exist (an unfetched `origin/main`) fails the run.
 
 On macOS with colima, set `TESTCONTAINERS_RYUK_DISABLED=true`. Tests terminate the
 containers they start, even when they fail, but a run that is killed or times out leaves

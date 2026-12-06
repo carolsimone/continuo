@@ -8,7 +8,8 @@
 # every go.work module, and cli, a module outside go.work, with GOWORK=off.
 # tests/e2e is left out, since its tests need the running stack. The run uses
 # no build tags, so a test that needs a database (-tags integration) is left to
-# make test-go.
+# make test-go, and a package that holds only such tests is skipped. A base
+# that does not exist (an unfetched origin/main, a shallow clone) fails the run.
 #
 #   make flake-check [BASE=origin/main] [COUNT=50]
 #   scripts/flake-check.sh --list   # print "<module> <package>" lines, run nothing
@@ -46,11 +47,22 @@ module_of(){
   printf '%s' "$best"
 }
 
-changed="$( {
-  git diff --name-only --diff-filter=d "$base"...HEAD
-  git diff --name-only --diff-filter=d HEAD
-  git ls-files --others --exclude-standard
-} | grep '\.go$' | sort -u || true)"
+if ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null || ! git merge-base "$base" HEAD >/dev/null; then
+  echo "flake-check: cannot compare with $base: no such commit, or no common history with HEAD (fetch it first)" >&2
+  exit 2
+fi
+files="$(git diff --name-only --diff-filter=d "$base"...HEAD)
+$(git diff --name-only --diff-filter=d HEAD)
+$(git ls-files --others --exclude-standard)"
+changed="$(printf '%s\n' "$files" | grep '\.go$' | sort -u || true)"
+
+# buildable MODULE PACKAGE: whether PACKAGE has Go files a build with no tags
+# reads, its tests included.
+buildable(){
+  local gowork=""
+  [ "$1" = "cli" ] && gowork="off"
+  [ -n "$(cd "$1" && GOWORK="$gowork" go list -e -f '{{if or .GoFiles .TestGoFiles .XTestGoFiles}}yes{{end}}' "$2" 2>/dev/null)" ]
+}
 
 pairs=""
 while IFS= read -r f; do
@@ -68,12 +80,23 @@ while IFS= read -r f; do
 done <<< "$changed"
 pairs="$(printf '%s' "$pairs" | sort -u)"
 
+kept=""
+while IFS= read -r pair; do
+  [ -n "$pair" ] || continue
+  if buildable "${pair% *}" "${pair#* }"; then
+    kept+="$pair"$'\n'
+  else
+    echo "flake-check: skipping ${pair% *} ${pair#* }: it builds only with build tags" >&2
+  fi
+done <<< "$pairs"
+pairs="$(printf '%s' "$kept")"
+
 if $list; then
   [ -n "$pairs" ] && printf '%s\n' "$pairs"
   exit 0
 fi
 if [ -z "$pairs" ]; then
-  echo "flake-check: no Go package differs from $base"
+  echo "flake-check: no Go package to run (none differs from $base, or each builds only with build tags)"
   exit 0
 fi
 

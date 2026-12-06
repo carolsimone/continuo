@@ -231,7 +231,8 @@ test-deps-down:
 # the Flyway-built continuo_execution database, one package at a time (-p=1).
 #
 # PKGS narrows a run to some packages of each component (default ./...), RUN to
-# the tests whose names match it (go test -run), and SKIP_DEPS=1 skips
+# the tests whose names match it (go test -run; passed as written, so ^TestA$
+# anchors it, and it holds no single quote), and SKIP_DEPS=1 skips
 # test-deps-up, for a run against dependencies already up and migrated:
 #   make test-go COMPONENT=execution-controller PKGS=./adapters/postgres \
 #     RUN=WorkerConnections SKIP_DEPS=1
@@ -267,7 +268,7 @@ test-go: $(if $(filter 1,$(SKIP_DEPS)),,test-deps-up)
 	     POSTGRES_USER=continuo_svc POSTGRES_PASSWORD=continuo DB_SSLMODE=disable \
 	     NEO4J_HOST=localhost NEO4J_URI=bolt://localhost:$(NEO4J_HOST_PORT) NEO4J_USER=neo4j \
 	     NEO4J_PASSWORD=atlas_password REQUIRE_TEST_DEPS=1 $$extra \
-	     go test -tags integration -count=1 $$pkgs $(if $(RUN),-run '$(RUN)') -timeout 20m) || rc=1; \
+	     go test -tags integration -count=1 $$pkgs $(if $(value RUN),-run '$(value RUN)') -timeout 20m) || rc=1; \
 	done; exit $$rc
 
 # Prints the matrix of `make test-go` groups CI runs, one job per group, as
@@ -477,7 +478,8 @@ test-topology:
 # runs, PKGS, RUN and SKIP_DEPS narrow a run, and each one-shot job is rebuilt.
 # flake-check_test.sh runs flake-check.sh --list in a throwaway repository: it
 # picks the packages of every changed Go file, committed, uncommitted or new,
-# in their modules, and leaves out tests/e2e and deleted packages.
+# in their modules, leaves out tests/e2e, deleted packages and packages that
+# build only with tags, and fails on a base that does not exist.
 # ci-targets_test.sh runs the targets ci-sharded.yml calls with stub compose,
 # docker and go: go-test-groups covers every component in exactly one group,
 # wait-for-components waits for exactly the stack's component containers, and

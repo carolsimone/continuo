@@ -68,6 +68,8 @@ run test-go COMPONENT=execution-controller PKGS='./adapters/postgres ./adapters/
 assert "test-go passes with PKGS and RUN" "[ $rc -eq 0 ]"
 assert "go test gets the packages PKGS names and the tests RUN names" \
   "logged \"go test -tags integration -count=1 ./adapters/postgres ./adapters/metrics -run WorkerConnections|Collector -timeout 20m\""
+run test-go COMPONENT=pkg SKIP_DEPS=1 RUN='^TestA$|^TestB$'
+assert "RUN reaches go test as written, its \$ anchors kept" "logged \"go test -tags integration -count=1 ./... -run ^TestA\$|^TestB\$ -timeout 20m\""
 run test-go COMPONENT=pkg
 assert "with neither, go test gets every package and every test" "logged 'go test -tags integration -count=1 ./... -timeout 20m'"
 run test-go COMPONENT=pkg SKIP_DEPS=1
@@ -85,6 +87,11 @@ assert "a later run without ports uses the remembered Neo4j port" "logged NEO4J_
 assert "a later run without ports uses the remembered Redis port" "logged REDIS_ADDR=localhost:26379"
 run test-go COMPONENT=pkg SKIP_DEPS=1 PG_HOST_PORT=35432
 assert "a port named on the command line wins over the remembered one" "logged POSTGRES_PORT=35432"
+: > "$tmp/log"
+env -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT PG_HOST_PORT=45432 \
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
+  make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" test-go COMPONENT=pkg SKIP_DEPS=1 >"$tmp/out" 2>&1
+assert "a port set in the environment wins over the remembered one" "logged POSTGRES_PORT=45432"
 rm -f "$ports_file"
 
 run test-deps-up
