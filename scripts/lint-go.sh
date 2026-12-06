@@ -34,6 +34,9 @@ if [ -z "${go_version}" ]; then
   echo "error: go.work names no Go version (no go or toolchain line)" >&2
   exit 1
 fi
+# Go names the first release of a minor version with its .0 (go1.26.0), so a
+# go line of 1.26 means that release.
+[[ "${go_version}" =~ ^[0-9]+\.[0-9]+$ ]] && go_version="${go_version}.0"
 export GOTOOLCHAIN="go${go_version}"
 
 gopath_bin="$(go env GOPATH)/bin"

@@ -54,6 +54,11 @@ repo $'go 1.26.11\n\nuse ./mod'
 GOTOOLCHAIN=local lint
 assert "the caller's GOTOOLCHAIN gives way to go.work's" "[ $rc -eq 0 ] && [ \"\$(cat '$tmp/log')\" = 'go1.26.11 mod' ]"
 
+# Go names the first release of 1.26 go1.26.0; go1.26 is no toolchain.
+repo $'go 1.26\n\nuse ./mod'
+lint
+assert "a go line with no patch number means its .0 release" "[ $rc -eq 0 ] && [ \"\$(cat '$tmp/log')\" = 'go1.26.0 mod' ]"
+
 repo 'use ./mod'
 lint
 assert "a go.work with no Go version fails before linting" \

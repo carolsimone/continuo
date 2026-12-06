@@ -471,8 +471,9 @@ test-topology:
 # version, which every tracked mention of the kind node image must name).
 # lint-go_test.sh runs lint-go.sh against a fixture repository with stub go
 # and golangci-lint: the linter runs with GOTOOLCHAIN set to the Go version
-# go.work names (its toolchain line, else its go line), a caller's GOTOOLCHAIN
-# gives way to it, and a go.work that names none fails before linting.
+# go.work names (its toolchain line, else its go line; 1.26 means go1.26.0),
+# a caller's GOTOOLCHAIN gives way to it, and a go.work that names none fails
+# before linting.
 # e2e-shards_test.sh runs the planner that splits the e2e suite into shards,
 # and its refresh verdict: whether a run's times should replace the committed
 # ones. refresh-e2e-durations_test.sh runs the script the e2e-durations
