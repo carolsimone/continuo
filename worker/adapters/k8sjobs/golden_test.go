@@ -67,7 +67,7 @@ func plannedChanges(job *batchv1.Job) {
 
 // The Job the worker builds from the golden recipe equals execution-controller's Job of the
 // same dbt run, apart from the planned changes.
-func TestTheJobOfTheGoldenRecipeIsTodaysJob(t *testing.T) {
+func TestTheJobOfTheGoldenRecipeIsExecutionControllersJob(t *testing.T) {
 	raw, err := os.ReadFile(goldenExecutionControllerJob)
 	require.NoError(t, err)
 	var ecJob batchv1.Job

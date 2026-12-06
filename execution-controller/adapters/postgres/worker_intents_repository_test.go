@@ -208,7 +208,7 @@ func TestWorkerIntents_DoneUpToOnlyRises(t *testing.T) {
 
 // An attempt handed to the worker keeps its worker, start-by time and exit
 // record across a save and a load.
-func TestDeployments_KeepTheWorkerHandover(t *testing.T) {
+func TestDeployments_KeepTheWorkerAssignment(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
 	ctx := context.Background()

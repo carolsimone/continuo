@@ -65,9 +65,9 @@ func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	return h, signal, uploader
 }
 
-// handOver stores an attempt of tenant default handed to its worker, with
+// assignToWorker stores an attempt of tenant default handed to its worker, with
 // its unnumbered Run intent.
-func handOver(t *testing.T, db *sqlx.DB) *model.Deployment {
+func assignToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
 	repo := postgres.NewDeploymentsRepository(db, slog.Default())
@@ -143,7 +143,7 @@ func exit(attempt, digest string, exitCode int32) *workerv1.FromWorker {
 func TestTheWorkerGetsItsRunAndItsReportsSettleTheAttempt(t *testing.T) {
 	h, _, _ := startWork(t)
 	cert := h.register(t, "worker")
-	d := handOver(t, h.db)
+	d := assignToWorker(t, h.db)
 	stream, cancel := connect(t, h, cert, 0)
 
 	in := recvIntent(t, stream)
@@ -178,7 +178,7 @@ func TestTheWorkerGetsItsRunAndItsReportsSettleTheAttempt(t *testing.T) {
 	cancel()
 	stream2, cancel2 := connect(t, h, cert, 0)
 	defer cancel2()
-	second := handOver(t, h.db)
+	second := assignToWorker(t, h.db)
 	h.sessions.WakeAll()
 	next := recvIntent(t, stream2)
 	assert.Equal(t, uint64(2), next.GetNumber(), "numbers have no gaps")
@@ -193,7 +193,7 @@ func TestANotifiedIntentIsSentAtOnce(t *testing.T) {
 	stream, cancel := connect(t, h, cert, 0)
 	defer cancel()
 
-	d := handOver(t, h.db)
+	d := assignToWorker(t, h.db)
 	signal.ch <- struct{}{}
 
 	in := recvIntent(t, stream)
@@ -205,7 +205,7 @@ func TestANotifiedIntentIsSentAtOnce(t *testing.T) {
 func TestAnUnansweredRunIsSentAgainAfterAReconnect(t *testing.T) {
 	h, _, _ := startWork(t)
 	cert := h.register(t, "worker")
-	d := handOver(t, h.db)
+	d := assignToWorker(t, h.db)
 	stream, cancel := connect(t, h, cert, 0)
 	require.Equal(t, uint64(1), recvIntent(t, stream).GetNumber())
 	cancel()
@@ -222,7 +222,7 @@ func TestAnUnansweredRunIsSentAgainAfterAReconnect(t *testing.T) {
 func TestTheWorkerDeliversALog(t *testing.T) {
 	h, _, uploader := startWork(t)
 	cert := h.register(t, "worker")
-	d := handOver(t, h.db)
+	d := assignToWorker(t, h.db)
 	up, err := h.dial(t, cert).Deliver(context.Background())
 	require.NoError(t, err)
 	require.NoError(t, up.Send(&workerv1.FileChunk{Attempt: d.ID().String(), Kind: "log", Data: []byte("Running with dbt\n")}))

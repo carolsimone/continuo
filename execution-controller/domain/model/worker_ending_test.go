@@ -142,7 +142,7 @@ func TestTheWorkersWordGivesTheWatchsFailureReason(t *testing.T) {
 // worker could not create, a name another attempt's Job holds, a recipe the
 // worker refused, and a Job deleted under the worker's watch, which is the
 // stop's doing once a stop was asked for.
-func TestTheEndingsBeforeAJobGiveTodaysReasons(t *testing.T) {
+func TestTheEndingsBeforeAJobGiveTheWatchsReasons(t *testing.T) {
 	for ending, want := range map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 		pkgmodel.WorkerEndingLaunchFailed: pkgmodel.FailureReasonCreateFailed,
 		pkgmodel.WorkerEndingNameTaken:    pkgmodel.FailureReasonJobNameCollision,

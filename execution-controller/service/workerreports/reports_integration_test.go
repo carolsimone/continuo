@@ -272,9 +272,9 @@ func TestExit_AnAttemptOfAnotherWorkerChangesNothing(t *testing.T) {
 }
 
 // The log the worker delivers is stored as the observer stores a log: its
-// text under the
-// attempt's log key, the result block it printed under its run results key.
-func TestStoreLog_StoresTheLogUnderTodaysKeys(t *testing.T) {
+// text under the attempt's log key, the result block it printed under its
+// run results key.
+func TestStoreLog_StoresTheLogUnderTheObserversKeys(t *testing.T) {
 	f := newFixture(t)
 	d := f.handed(t)
 	block := `{"status":"success","message":"ok"}`

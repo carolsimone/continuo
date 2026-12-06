@@ -42,7 +42,7 @@ func TestOnlyAPlainDbtRunGoesToTheWorker(t *testing.T) {
 	}
 }
 
-func handedOver(t *testing.T) *model.Deployment {
+func assigned(t *testing.T) *model.Deployment {
 	t.Helper()
 	d := model.NewDeployment(deployableCmd(), nil, time.Now())
 	require.NoError(t, d.Reserve())
@@ -53,7 +53,7 @@ func handedOver(t *testing.T) *model.Deployment {
 // Handing an attempt to the worker holds its Job capacity while no Job
 // exists yet; the Job counts as created once the worker accepts the Run.
 func TestAnAttemptHandedToTheWorkerHoldsCapacityUntilItEnds(t *testing.T) {
-	d := handedOver(t)
+	d := assigned(t)
 	assert.Equal(t, model.StatusStarting, d.Status())
 	assert.True(t, d.RunsOnWorker())
 	assert.Equal(t, "worker", d.WorkerID())
@@ -74,7 +74,7 @@ func TestOnlyAReservedAttemptIsHandedToTheWorker(t *testing.T) {
 
 // The exit record is recorded once: its facts, its ending and its digest.
 func TestAnExitRecordIsRecordedOnce(t *testing.T) {
-	d := handedOver(t)
+	d := assigned(t)
 	exit := int32(1)
 	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:aa",
 		Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: exit}}}
@@ -93,7 +93,7 @@ func TestAnExitRecordIsRecordedOnce(t *testing.T) {
 // A stop asked for before the record arrives makes a deleted Job the stop's
 // doing.
 func TestAJobDeletedAfterAStopIsStopped(t *testing.T) {
-	d := handedOver(t)
+	d := assigned(t)
 	effect, err := d.Stop(time.Now())
 	require.NoError(t, err)
 	assert.Equal(t, model.StopTerminate, effect)
@@ -105,7 +105,7 @@ func TestAJobDeletedAfterAStopIsStopped(t *testing.T) {
 // An attempt whose Run was withdrawn before it was sent ends stopped at once:
 // no Job of it can exist.
 func TestAWithdrawnRunEndsTheAttemptStopped(t *testing.T) {
-	d := handedOver(t)
+	d := assigned(t)
 	require.NoError(t, d.StopWithdrawn(time.Now()))
 	assert.Equal(t, model.StatusDone, d.Status())
 	assert.Equal(t, model.OutcomeStopped, d.Outcome())
@@ -117,14 +117,13 @@ func TestAWithdrawnRunEndsTheAttemptStopped(t *testing.T) {
 }
 
 // An ending that execution-controller's own Job watch classifies from
-// Kubernetes' words (a memory
-// kill, an eviction, the deadline, a lost node) is the stop's doing when it
-// came after a stop was asked for, and the attempt's own failure when it came
-// before, as that watch judges it.
+// Kubernetes' words (a memory kill, an eviction, the deadline, a lost node)
+// is the stop's doing when it came after a stop was asked for, and the
+// attempt's own failure when it came before, as that watch judges it.
 func TestAClassifiedEndingAfterAStopIsStopped(t *testing.T) {
 	for _, ending := range []pkgmodel.WorkerEnding{pkgmodel.WorkerEndingOutOfMemory, pkgmodel.WorkerEndingEvicted,
 		pkgmodel.WorkerEndingDeadlineExceeded, pkgmodel.WorkerEndingNodeLost} {
-		d := handedOver(t)
+		d := assigned(t)
 		stopAt := time.Now()
 		_, err := d.Stop(stopAt)
 		require.NoError(t, err)
@@ -135,7 +134,7 @@ func TestAClassifiedEndingAfterAStopIsStopped(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, model.Classify(d.Facts()).Stopped, ending)
 
-		early := handedOver(t)
+		early := assigned(t)
 		before := time.Now().Add(-time.Minute)
 		_, err = early.RecordExit(model.ExitRecord{Ending: ending, Digest: "sha256:before",
 			Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 137, FinishedAt: &before}}})

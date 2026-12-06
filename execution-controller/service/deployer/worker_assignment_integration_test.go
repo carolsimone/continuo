@@ -138,7 +138,7 @@ func TestLaunch_HandsADbtRunToTheWorkerWhileTheWorkerIsOffline(t *testing.T) {
 }
 
 // Every other operation stays on execution-controller's own Job path.
-func TestLaunch_KeepsATestOnTodaysPath(t *testing.T) {
+func TestLaunch_KeepsATestOnExecutionControllersOwnPath(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
 	registerWorker(t, db)
