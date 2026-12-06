@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/epoch"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -27,6 +28,9 @@ import (
 // clockOffsetWarning is the clock offset from which the worker warns that its
 // clock is off.
 const clockOffsetWarning = 10 * time.Second
+
+// sendQueue is how many messages wait for the control stream's sender.
+const sendQueue = 64
 
 // clockOffsetReportStep is how far the measured clock offset must move from
 // the one the worker last told the connection before it reports it again.
@@ -59,9 +63,13 @@ type Connector struct {
 	now               func() time.Time
 	needsRegistration func(identity.Identity) (bool, string)
 
+	attempts ports.Attempts
+
 	mu             sync.Mutex
-	doneUpTo       uint64
 	certificateBad bool
+	// current is the welcomed control stream, nil while none is open; files
+	// are delivered on its connection.
+	current ports.Stream
 	// epochs holds the highest epoch of the worker's lease seen on any
 	// connection of this process.
 	epochs epoch.Guard
@@ -89,6 +97,11 @@ func WithStatus(status ports.Status) Option {
 	return func(c *Connector) { c.status = status }
 }
 
+// WithAttempts hands the worker's attempts every Run intent, ExitStored and
+// saved "done up to", and sends what they hand back. Without it the worker
+// acts on no intent and keeps only the "done up to" it was welcomed with.
+func WithAttempts(a ports.Attempts) Option { return func(c *Connector) { c.attempts = a } }
+
 // WithRandom replaces the source of the random part of each reconnect wait.
 func WithRandom(f func() float64) Option { return func(c *Connector) { c.random = f } }
 
@@ -113,7 +126,8 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 		cfg.Silence = workerprotocol.SilenceLimit
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
-		observer: noObserver{}, status: noStatus{}, random: rand.Float64, sleep: sleepContext, now: time.Now}
+		observer: noObserver{}, status: noStatus{}, attempts: &noAttempts{out: make(chan protocol.Outgoing)},
+		random: rand.Float64, sleep: sleepContext, now: time.Now}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
 		o(c)
@@ -128,6 +142,24 @@ func (noObserver) Connection(ports.ConnectionResult) {}
 func (noObserver) ConnectionOpen(bool)               {}
 func (noObserver) IntentTaken()                      {}
 func (noObserver) ClockOffset(time.Duration)         {}
+
+// noAttempts acts on no intent and sends nothing; it keeps the "done up to"
+// the worker was welcomed with.
+type noAttempts struct {
+	mu     sync.Mutex
+	ledger attempt.Ledger
+	out    chan protocol.Outgoing
+}
+
+func (a *noAttempts) DoneUpTo() uint64 { a.mu.Lock(); defer a.mu.Unlock(); return a.ledger.DoneUpTo() }
+func (a *noAttempts) Welcomed(saved uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.ledger.Welcomed(saved)
+}
+func (a *noAttempts) Take(context.Context, protocol.Intent) error { return nil }
+func (a *noAttempts) Stored(protocol.ExitStored)                  {}
+func (a *noAttempts) Out() <-chan protocol.Outgoing               { return a.out }
 
 // noStatus hears nothing.
 type noStatus struct{}
@@ -310,8 +342,8 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 // execution-controller instance that lost the worker's lease, or asks the
 // worker to leave. id is the identity the stream was opened with.
 func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identity.Identity) (bool, error) {
+	doneUpTo := c.attempts.DoneUpTo()
 	c.mu.Lock()
-	doneUpTo := c.doneUpTo
 	// told is the check results this connection was last told, Hello's first.
 	told := protocol.CheckResults{Ready: true, ClockOffset: -c.clockOffset, ClockOffsetKnown: c.clockOffsetKnown}
 	c.mu.Unlock()
@@ -366,21 +398,25 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 		c.mu.Lock()
 		err := c.epochs.Welcome(m.Welcome.Epoch)
 		highest := c.epochs.Highest()
-		if err == nil {
-			c.doneUpTo = max(c.doneUpTo, m.Welcome.DoneUpTo)
-		}
 		c.mu.Unlock()
 		if err != nil {
 			c.logger.Warn("Refusing a Welcome with an older epoch than the worker has seen; closing the connection",
 				"epoch", m.Welcome.Epoch, "highest_epoch", highest)
 			return false, err
 		}
+		c.attempts.Welcomed(m.Welcome.DoneUpTo)
+		c.mu.Lock()
+		c.current = stream
+		c.mu.Unlock()
 		c.logger.Info("Connected to execution-controller", "epoch", m.Welcome.Epoch, "done_up_to", m.Welcome.DoneUpTo)
 		c.observer.Connection(ports.ConnectionWelcomed)
 		c.observer.ConnectionOpen(true)
 		c.status.Problem("")
 		c.status.ConnectionOpen(true)
 		defer func() {
+			c.mu.Lock()
+			c.current = nil
+			c.mu.Unlock()
 			c.observer.ConnectionOpen(false)
 			c.status.ConnectionOpen(false)
 		}()
@@ -397,9 +433,10 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 	// (an execution-controller that stopped reading) never keeps this loop
 	// from closing the stream at the silence limit; the deferred Close ends
 	// the blocked Send. A message that finds the queue full is not queued: a
-	// heartbeat waits for the next interval, and a renewal is asked again at
-	// the next interval.
-	out := make(chan protocol.Outgoing, 2)
+	// heartbeat waits for the next interval, a renewal is asked again at the
+	// next interval, progress is lost, and an exit record is sent again until
+	// it is stored.
+	out := make(chan protocol.Outgoing, sendQueue)
 	sendErr := make(chan error, 1)
 	defer close(out)
 	go func() {
@@ -434,15 +471,21 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 					told = now
 				}
 			case m.Intent != nil:
-				if err := c.takeIntent(*m.Intent); err != nil {
+				if err := c.takeIntent(ctx, *m.Intent); err != nil {
 					return true, err
 				}
+			case m.ExitStored != nil:
+				c.attempts.Stored(*m.ExitStored)
 			case m.Leave != nil:
 				c.logger.Info("execution-controller asked the worker to leave; closing the connection",
 					"reason", m.Leave.Reason, "reconnect_after", m.Leave.ReconnectAfter.String())
 				return true, leftError{reason: m.Leave.Reason, after: m.Leave.ReconnectAfter}
 			case m.Certificate != nil:
 				c.takeCertificate(ctx, &renew, *m.Certificate)
+			}
+		case m := <-c.attempts.Out():
+			if !queue(m) {
+				c.logger.Warn("The send queue is full; a progress message is lost, and an exit record is sent again later")
 			}
 		case err := <-recvErr:
 			return true, fmt.Errorf("the control stream ended: %w", err)
@@ -462,9 +505,10 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 
 // takeIntent checks an intent's epoch against the highest the worker has
 // seen. An intent with an older one is logged, not acted on and not counted
-// in "done up to", and its error closes the connection. This protocol version
-// defines no kind of work, so an intent at a current epoch asks for nothing.
-func (c *Connector) takeIntent(in protocol.Intent) error {
+// in "done up to", and its error closes the connection. An intent at a
+// current epoch goes to the worker's attempts, which act on intents in number
+// order.
+func (c *Connector) takeIntent(ctx context.Context, in protocol.Intent) error {
 	c.mu.Lock()
 	err := c.epochs.Intent(true, in.Epoch)
 	highest := c.epochs.Highest()
@@ -475,8 +519,20 @@ func (c *Connector) takeIntent(in protocol.Intent) error {
 		return err
 	}
 	c.observer.IntentTaken()
-	c.logger.Debug("Intent received; it asks for no kind of work this worker knows", "number", in.Number, "epoch", in.Epoch)
-	return nil
+	c.logger.Debug("Intent received", "number", in.Number, "epoch", in.Epoch, "run", in.Run != nil)
+	return c.attempts.Take(ctx, in)
+}
+
+// DeliverLog hands execution-controller an attempt's log on the open
+// connection; with none open it fails, to be tried again.
+func (c *Connector) DeliverLog(ctx context.Context, attemptID, log string) (string, string, error) {
+	c.mu.Lock()
+	stream := c.current
+	c.mu.Unlock()
+	if stream == nil {
+		return "", "", errors.New("no connection to execution-controller is open")
+	}
+	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindLog, []byte(log))
 }
 
 // changed reports whether now differs from told enough to report: another

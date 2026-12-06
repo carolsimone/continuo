@@ -112,7 +112,8 @@ spec:
 ---
 # The worker's ServiceAccount. Its Role reaches exactly the worker's two
 # Secrets, by name: its identity Secret (get, update) and its registration
-# Secret (get). No other Secret.
+# Secret (get), and no other Secret; and the Jobs it runs attempts in, their
+# pods and the pods' logs, in the release namespace.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -142,6 +143,19 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: [{{ include "continuo.worker.registrationSecretName" . | quote }}]
+    verbs: ["get"]
+  # The Jobs of the attempts the worker runs: it creates each from its
+  # recipe, reads and watches them, writes its notes and the sealed exit
+  # record on them (patch), and deletes them.
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "patch", "delete"]
+  # The pods of those Jobs, and the main container's log.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

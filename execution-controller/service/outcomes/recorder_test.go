@@ -3,6 +3,7 @@ package outcomes_test
 import (
 	"context"
 	"database/sql"
+	"github.com/google/uuid"
 	"io"
 	"log/slog"
 	"testing"
@@ -43,6 +44,9 @@ func depKey(releaseID, nodeID string, mode model.Mode) string {
 func (r *stubDeploymentsRepo) Add(context.Context, *model.Deployment) error { return nil }
 func (r *stubDeploymentsRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
+}
+func (r *stubDeploymentsRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
+	return nil, sql.ErrNoRows
 }
 
 func (r *stubDeploymentsRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {

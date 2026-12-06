@@ -1,0 +1,370 @@
+package k8sjobs
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/service/ports"
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/informers"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/cache"
+)
+
+// jobNameLabel is the label the Job controller puts on every pod of a Job,
+// naming the Job.
+const jobNameLabel = "job-name"
+
+// changesQueue is how many changed Job names wait for the worker; a change
+// that finds the queue full is dropped, since the worker reads every Job it
+// follows again at its next check.
+const changesQueue = 256
+
+// Jobs implements ports.Jobs on the Kubernetes API, in the worker's own
+// namespace.
+type Jobs struct {
+	clientset kubernetes.Interface
+	settings  Settings
+	changes   chan string
+}
+
+var _ ports.Jobs = (*Jobs)(nil)
+
+// New returns the adapter over clientset.
+func New(clientset kubernetes.Interface, settings Settings) *Jobs {
+	return &Jobs{clientset: clientset, settings: settings, changes: make(chan string, changesQueue)}
+}
+
+// selector selects the Jobs this worker created, and their pods.
+func (j *Jobs) selector() string { return recipe.WorkerLabel + "=" + j.settings.WorkerID }
+
+// Watch watches the worker's Jobs and pods until ctx ends, sending the name
+// of a Job whose Job or pods changed on Changes. It returns once the watch's
+// first list is done.
+func (j *Jobs) Watch(ctx context.Context) error {
+	factory := informers.NewSharedInformerFactoryWithOptions(j.clientset, 10*time.Minute,
+		informers.WithNamespace(j.settings.Namespace),
+		informers.WithTweakListOptions(func(o *metav1.ListOptions) { o.LabelSelector = j.selector() }))
+	jobInformer := factory.Batch().V1().Jobs().Informer()
+	podInformer := factory.Core().V1().Pods().Informer()
+	send := func(name string) {
+		if name == "" {
+			return
+		}
+		select {
+		case j.changes <- name:
+		default:
+		}
+	}
+	jobName := func(obj any) string {
+		if tomb, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+			obj = tomb.Obj
+		}
+		switch o := obj.(type) {
+		case *batchv1.Job:
+			return o.Name
+		case *corev1.Pod:
+			return o.Labels[jobNameLabel]
+		}
+		return ""
+	}
+	handler := cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(obj any) { send(jobName(obj)) },
+		UpdateFunc: func(_, obj any) { send(jobName(obj)) },
+		DeleteFunc: func(obj any) { send(jobName(obj)) },
+	}
+	if _, err := jobInformer.AddEventHandler(handler); err != nil {
+		return fmt.Errorf("watch the worker's Jobs: %w", err)
+	}
+	if _, err := podInformer.AddEventHandler(handler); err != nil {
+		return fmt.Errorf("watch the pods of the worker's Jobs: %w", err)
+	}
+	factory.Start(ctx.Done())
+	if !cache.WaitForCacheSync(ctx.Done(), jobInformer.HasSynced, podInformer.HasSynced) {
+		return fmt.Errorf("watch the worker's Jobs: %w", ctx.Err())
+	}
+	return nil
+}
+
+// Changes receives the name of a Job whose Job or pods changed.
+func (j *Jobs) Changes() <-chan string { return j.changes }
+
+// Create creates the Job r describes, or adopts the Job of its name when that
+// Job carries the worker's label and every label of the recipe; one that
+// does not is ports.ErrNameTaken. It returns the Job's creation time, the
+// local time when the API answers none.
+func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe) (time.Time, bool, error) {
+	job := JobOf(j.settings, r, att, intent)
+	created, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Create(ctx, job, metav1.CreateOptions{})
+	if err == nil {
+		return creationOf(created), false, nil
+	}
+	if !k8serrors.IsAlreadyExists(err) {
+		return time.Time{}, false, fmt.Errorf("create Job %s: %w", job.Name, err)
+	}
+	existing, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Get(ctx, job.Name, metav1.GetOptions{})
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("read Job %s, which exists: %w", job.Name, err)
+	}
+	for k, v := range job.Labels {
+		if existing.Labels[k] != v {
+			return time.Time{}, false, fmt.Errorf("%w: Job %s carries %s=%q, not %q", ports.ErrNameTaken, job.Name, k, existing.Labels[k], v)
+		}
+	}
+	return creationOf(existing), true, nil
+}
+
+// creationOf is when job was created, or now when it carries no time.
+func creationOf(job *batchv1.Job) time.Time {
+	if job.CreationTimestamp.IsZero() {
+		return time.Now()
+	}
+	return job.CreationTimestamp.Time
+}
+
+// Observe reads the Job of the name and its pods.
+func (j *Jobs) Observe(ctx context.Context, name string) (attempt.Observation, error) {
+	var o attempt.Observation
+	job, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case k8serrors.IsNotFound(err):
+	case err != nil:
+		return attempt.Observation{}, fmt.Errorf("read Job %s: %w", name, err)
+	default:
+		o.JobPresent, o.JobDeleting = true, job.DeletionTimestamp != nil
+		for _, c := range job.Status.Conditions {
+			if c.Status != corev1.ConditionTrue {
+				continue
+			}
+			switch c.Type {
+			case batchv1.JobComplete:
+				o.JobSucceeded = true
+			case batchv1.JobFailed:
+				o.JobFailed, o.JobFailureReason = true, c.Reason
+			}
+		}
+	}
+	pods, err := j.pods(ctx, name)
+	if err != nil {
+		return attempt.Observation{}, err
+	}
+	for _, p := range pods {
+		o.Pods = append(o.Pods, podOf(p))
+	}
+	return o, nil
+}
+
+func (j *Jobs) pods(ctx context.Context, name string) ([]corev1.Pod, error) {
+	list, err := j.clientset.CoreV1().Pods(j.settings.Namespace).List(ctx, metav1.ListOptions{LabelSelector: jobNameLabel + "=" + name})
+	if err != nil {
+		return nil, fmt.Errorf("list the pods of Job %s: %w", name, err)
+	}
+	return list.Items, nil
+}
+
+func podOf(p corev1.Pod) attempt.Pod {
+	out := attempt.Pod{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Message: p.Status.Message,
+		Deleting: p.DeletionTimestamp != nil}
+	for _, c := range p.Spec.InitContainers {
+		out.Inits = append(out.Inits, containerOf(c.Name, p.Status.InitContainerStatuses))
+	}
+	if len(p.Spec.Containers) > 0 {
+		out.Main = containerOf(p.Spec.Containers[0].Name, p.Status.ContainerStatuses)
+	}
+	return out
+}
+
+func containerOf(name string, statuses []corev1.ContainerStatus) attempt.Container {
+	c := attempt.Container{Name: name}
+	for _, s := range statuses {
+		if s.Name != name {
+			continue
+		}
+		if r := s.State.Running; r != nil {
+			at := r.StartedAt.Time
+			c.StartedAt = &at
+		}
+		if t := s.State.Terminated; t != nil {
+			c.Terminated, c.ExitCode, c.Reason, c.Message = true, t.ExitCode, t.Reason, t.Message
+			if !t.StartedAt.IsZero() {
+				at := t.StartedAt.Time
+				c.StartedAt = &at
+			}
+			fin := t.FinishedAt.Time
+			c.FinishedAt = &fin
+		}
+		if w := s.State.Waiting; w != nil {
+			c.WaitingReason, c.WaitingMessage = w.Reason, w.Message
+		}
+	}
+	return c
+}
+
+// Delete deletes the Job, its pods first; a Job that is gone is no error.
+func (j *Jobs) Delete(ctx context.Context, name string) error {
+	policy := metav1.DeletePropagationForeground
+	err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: &policy})
+	if err != nil && !k8serrors.IsNotFound(err) {
+		return fmt.Errorf("delete Job %s: %w", name, err)
+	}
+	return nil
+}
+
+// ReadLog reads the log of the main container of the Job's first pod; a Job
+// with no pod has none.
+func (j *Jobs) ReadLog(ctx context.Context, name string) (string, bool, error) {
+	pods, err := j.pods(ctx, name)
+	if err != nil || len(pods) == 0 || len(pods[0].Spec.Containers) == 0 {
+		return "", err == nil, err
+	}
+	pod := pods[0]
+	stream, err := j.clientset.CoreV1().Pods(j.settings.Namespace).GetLogs(pod.Name,
+		&corev1.PodLogOptions{Container: pod.Spec.Containers[0].Name}).Stream(ctx)
+	if err != nil {
+		return "", false, fmt.Errorf("read the log of pod %s: %w", pod.Name, err)
+	}
+	defer func() { _ = stream.Close() }()
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, stream); err != nil {
+		return strings.TrimRight(buf.String(), "\n"), false, nil
+	}
+	return strings.TrimRight(buf.String(), "\n"), true, nil
+}
+
+// Seal writes the exit record on the Job.
+func (j *Jobs) Seal(ctx context.Context, name string, rec attempt.Record) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	// Left unescaped, <, > and & cost one byte each, as attempt.TextCost
+	// counts them.
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(recordToJSON(rec)); err != nil {
+		return fmt.Errorf("encode the exit record of Job %s: %w", name, err)
+	}
+	return j.annotate(ctx, name, annotationExit, strings.TrimRight(buf.String(), "\n"))
+}
+
+// MarkStored notes on the Job when execution-controller stored its record.
+func (j *Jobs) MarkStored(ctx context.Context, name string, at time.Time) error {
+	return j.annotate(ctx, name, annotationExitStoredAt, at.UTC().Format(time.RFC3339Nano))
+}
+
+func (j *Jobs) annotate(ctx context.Context, name, key, value string) error {
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{key: value}}})
+	if err != nil {
+		return err
+	}
+	if _, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
+		return fmt.Errorf("note %s on Job %s: %w", key, name, err)
+	}
+	return nil
+}
+
+// List returns every Job of the worker with its notes; a Job whose notes do
+// not parse is listed with what parses.
+func (j *Jobs) List(ctx context.Context) ([]ports.HeldJob, error) {
+	list, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).List(ctx, metav1.ListOptions{LabelSelector: j.selector()})
+	if err != nil {
+		return nil, fmt.Errorf("list the worker's Jobs: %w", err)
+	}
+	out := make([]ports.HeldJob, 0, len(list.Items))
+	for _, job := range list.Items {
+		a := job.Annotations
+		h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], CreatedAt: job.CreationTimestamp.Time,
+			StopOnStartError: a[annotationStopOnStartError] == "true"}
+		h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
+		h.StartTimeout = seconds(a[annotationStartTimeout])
+		h.Deadline = seconds(a[annotationDeadline])
+		if raw := a[annotationExit]; raw != "" {
+			var rj recordJSON
+			if err := json.Unmarshal([]byte(raw), &rj); err == nil {
+				rec := rj.toDomain()
+				h.Sealed = &rec
+			}
+		}
+		if at, err := time.Parse(time.RFC3339Nano, a[annotationExitStoredAt]); err == nil {
+			h.StoredAt = &at
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+func seconds(s string) time.Duration {
+	n, _ := strconv.ParseUint(s, 10, 32)
+	return time.Duration(n) * time.Second
+}
+
+// recordJSON is the JSON form of an exit record sealed on a Job.
+type recordJSON struct {
+	Version      uint32          `json:"version"`
+	Attempt      string          `json:"attempt"`
+	Intent       uint64          `json:"intent"`
+	DoneUpTo     uint64          `json:"done_up_to,omitempty"`
+	Ending       string          `json:"ending"`
+	Refusal      string          `json:"refusal,omitempty"`
+	PlatformText string          `json:"platform_text,omitempty"`
+	Containers   []containerJSON `json:"containers,omitempty"`
+	Output       []outputJSON    `json:"output,omitempty"`
+	LogLocation  string          `json:"log_location,omitempty"`
+	ResultBlock  string          `json:"result_block,omitempty"`
+	LastLines    string          `json:"last_lines,omitempty"`
+	JobSucceeded bool            `json:"job_succeeded,omitempty"`
+	Digest       string          `json:"digest"`
+}
+
+type containerJSON struct {
+	Name       string     `json:"name"`
+	Init       bool       `json:"init,omitempty"`
+	Terminated bool       `json:"terminated,omitempty"`
+	ExitCode   int32      `json:"exit_code"`
+	Reason     string     `json:"reason,omitempty"`
+	Message    string     `json:"message,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+type outputJSON struct {
+	Container string `json:"container"`
+	Bytes     uint64 `json:"bytes"`
+	Complete  bool   `json:"complete"`
+}
+
+func recordToJSON(r attempt.Record) recordJSON {
+	out := recordJSON{Version: 1, Attempt: r.Attempt, Intent: r.Intent, DoneUpTo: r.DoneUpTo, Ending: string(r.Ending),
+		Refusal: string(r.Refusal), PlatformText: r.PlatformText, LogLocation: r.LogLocation, ResultBlock: r.ResultBlock,
+		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest}
+	for _, c := range r.Containers {
+		out.Containers = append(out.Containers, containerJSON(c))
+	}
+	for _, o := range r.Output {
+		out.Output = append(out.Output, outputJSON(o))
+	}
+	return out
+}
+
+func (r recordJSON) toDomain() attempt.Record {
+	out := attempt.Record{Attempt: r.Attempt, Intent: r.Intent, DoneUpTo: r.DoneUpTo, Ending: pkgmodel.WorkerEnding(r.Ending),
+		Refusal: pkgmodel.WorkerRefusal(r.Refusal), PlatformText: r.PlatformText, LogLocation: r.LogLocation,
+		ResultBlock: r.ResultBlock, LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest}
+	for _, c := range r.Containers {
+		out.Containers = append(out.Containers, attempt.ContainerEnd(c))
+	}
+	for _, o := range r.Output {
+		out.Output = append(out.Output, attempt.OutputTotal(o))
+	}
+	return out
+}

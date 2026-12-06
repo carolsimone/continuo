@@ -72,6 +72,13 @@ func (u *PostgresUnitOfWork) CancelledRunsRepo() repository.CancelledRunsReposit
 	return NewCancelledRunsRepository(u.db)
 }
 
+func (u *PostgresUnitOfWork) WorkerIntentsRepo() repository.WorkerIntentRepository {
+	if u.tx != nil {
+		return NewWorkerIntentRepository(u.tx)
+	}
+	return NewWorkerIntentRepository(u.db)
+}
+
 func (u *PostgresUnitOfWork) MessageProcessingRepo() messageprocessing.Repository {
 	if u.tx != nil {
 		return messageprocessing.NewPostgresRepository(u.tx, u.logger)

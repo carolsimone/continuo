@@ -112,6 +112,31 @@ class WorkerLeaveReason(StrEnum):
     CONNECTION_MAX_AGE = "connection_max_age"
 
 
+class WorkerEnding(StrEnum):
+    """How an attempt the worker ran ended, in a plain word the worker's Kubernetes adapter turns Kubernetes' words into. Travels as `ending` on the worker protocol's Exit message (pkg/proto/worker/v1); execution-controller alone decides what the word means, turning it into a failure_reason (domain/model.ReasonOfEnding)."""
+    NONE = "none"
+    KILLED_BY_SIGNAL = "killed_by_signal"
+    OUT_OF_MEMORY = "out_of_memory"
+    EVICTED = "evicted"
+    NODE_LOST = "node_lost"
+    VANISHED = "vanished"
+    LAUNCH_FAILED = "launch_failed"
+    IMAGE_PULL_FAILED = "image_pull_failed"
+    INVALID_IMAGE = "invalid_image"
+    MISSING_CONFIG = "missing_config"
+    IMAGE_USER = "image_user"
+    CREATE_FAILED = "create_failed"
+    START_TIMEOUT = "start_timeout"
+    DEADLINE_EXCEEDED = "deadline_exceeded"
+    NAME_TAKEN = "name_taken"
+    REFUSED = "refused"
+
+
+class WorkerRefusal(StrEnum):
+    """Why the worker refused a Run before it created a Job. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused."""
+    RECIPE_UNSUPPORTED = "recipe_unsupported"
+
+
 class NodeRuntime(StrEnum):
     """The toolchain that builds a graph node, or external when nothing in continuo builds it."""
     DBT = "dbt"
@@ -215,6 +240,7 @@ class FailureReason(StrEnum):
     INVALID_NODE_TYPE = "invalid_node_type"
     MALFORMED_DISPATCH = "malformed_dispatch"
     JOB_NAME_COLLISION = "job_name_collision"
+    RECIPE_REFUSED = "recipe_refused"
     IMAGE_CONTRACT_MISMATCH = "image_contract_mismatch"
     SEED_FULL_REFRESH_DISABLED = "seed_full_refresh_disabled"
     SEED_FULL_REFRESH_MACRO_CONFLICT = "seed_full_refresh_macro_conflict"
@@ -230,5 +256,5 @@ class FailureReason(StrEnum):
     WAREHOUSE_UNREACHABLE = "warehouse_unreachable"
 
 
-FAILURE_REASON_CLASS: dict[FailureReason, FailureClass] = {FailureReason.EXIT_CODE: FailureClass.TASK, FailureReason.OOM_KILLED: FailureClass.RESOURCE, FailureReason.EVICTED: FailureClass.RESOURCE, FailureReason.NODE_LOST: FailureClass.INFRA, FailureReason.JOB_MISSING: FailureClass.INFRA, FailureReason.ATTEMPT_LOST: FailureClass.INFRA, FailureReason.CREATE_FAILED: FailureClass.INFRA, FailureReason.IMAGE_PULL: FailureClass.START, FailureReason.INVALID_IMAGE: FailureClass.START, FailureReason.MISSING_CONFIG: FailureClass.START, FailureReason.CREATE_CONTAINER: FailureClass.START, FailureReason.IMAGE_USER: FailureClass.START, FailureReason.START_TIMEOUT: FailureClass.TIMEOUT, FailureReason.DEADLINE_EXCEEDED: FailureClass.TIMEOUT, FailureReason.DBT_NOTHING_TO_DO: FailureClass.INVALID, FailureReason.INVALID_NODE_TYPE: FailureClass.INVALID, FailureReason.MALFORMED_DISPATCH: FailureClass.INVALID, FailureReason.JOB_NAME_COLLISION: FailureClass.INVALID, FailureReason.IMAGE_CONTRACT_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_DISABLED: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_KEPT_TABLE: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_TABLE_REPLACE_UNSUPPORTED: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_UNUSED: FailureClass.INVALID, FailureReason.SEED_LOAD_REFUSED: FailureClass.INVALID, FailureReason.UNOWNED_DEPENDENTS: FailureClass.INVALID, FailureReason.ENGINE_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.WAREHOUSE_UNREACHABLE: FailureClass.INFRA}
+FAILURE_REASON_CLASS: dict[FailureReason, FailureClass] = {FailureReason.EXIT_CODE: FailureClass.TASK, FailureReason.OOM_KILLED: FailureClass.RESOURCE, FailureReason.EVICTED: FailureClass.RESOURCE, FailureReason.NODE_LOST: FailureClass.INFRA, FailureReason.JOB_MISSING: FailureClass.INFRA, FailureReason.ATTEMPT_LOST: FailureClass.INFRA, FailureReason.CREATE_FAILED: FailureClass.INFRA, FailureReason.IMAGE_PULL: FailureClass.START, FailureReason.INVALID_IMAGE: FailureClass.START, FailureReason.MISSING_CONFIG: FailureClass.START, FailureReason.CREATE_CONTAINER: FailureClass.START, FailureReason.IMAGE_USER: FailureClass.START, FailureReason.START_TIMEOUT: FailureClass.TIMEOUT, FailureReason.DEADLINE_EXCEEDED: FailureClass.TIMEOUT, FailureReason.DBT_NOTHING_TO_DO: FailureClass.INVALID, FailureReason.INVALID_NODE_TYPE: FailureClass.INVALID, FailureReason.MALFORMED_DISPATCH: FailureClass.INVALID, FailureReason.JOB_NAME_COLLISION: FailureClass.INVALID, FailureReason.RECIPE_REFUSED: FailureClass.INVALID, FailureReason.IMAGE_CONTRACT_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_DISABLED: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_KEPT_TABLE: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_TABLE_REPLACE_UNSUPPORTED: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_UNUSED: FailureClass.INVALID, FailureReason.SEED_LOAD_REFUSED: FailureClass.INVALID, FailureReason.UNOWNED_DEPENDENTS: FailureClass.INVALID, FailureReason.ENGINE_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.WAREHOUSE_UNREACHABLE: FailureClass.INFRA}
 """The FailureClass each FailureReason is filed under."""

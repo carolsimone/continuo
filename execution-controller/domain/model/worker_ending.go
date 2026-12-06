@@ -1,0 +1,149 @@
+package model
+
+import (
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+)
+
+// ExitRecord is the worker's sealed exit record of one attempt, as
+// execution-controller reads it: how the attempt ended, in a word of the
+// worker_ending vocabulary, and what each container showed. The worker only
+// describes; what the record means is decided here (Facts, then Classify).
+type ExitRecord struct {
+	Ending pkgmodel.WorkerEnding
+	// Refusal is why the worker refused the Run, when Ending is refused.
+	Refusal pkgmodel.WorkerRefusal
+	// PlatformText is what Kubernetes, or the worker, said about the ending.
+	PlatformText string
+	// Containers lists every container of the pod in the order they run.
+	Containers []ContainerEnd
+	// ResultBlock is the text the main container printed between the result
+	// block markers, and LastLines its last lines, long runs of rows cut.
+	ResultBlock string
+	LastLines   string
+	// JobSucceeded is true when the Job reported success.
+	JobSucceeded bool
+	// LogLocation is where execution-controller stored the attempt's log.
+	LogLocation string
+	// Digest identifies the record, so a repeated record is recognised.
+	Digest string
+	// Intent is the number of the Run intent the record answers, and DoneUpTo
+	// the worker's "done up to" sent with the record of a Run that got no Job.
+	Intent   uint64
+	DoneUpTo uint64
+}
+
+// ContainerEnd is what one container of the attempt's pod showed.
+type ContainerEnd struct {
+	Name       string
+	Init       bool
+	Terminated bool
+	ExitCode   int32
+	Reason     string
+	Message    string
+	StartedAt  *time.Time
+	FinishedAt *time.Time
+}
+
+// decidedEndings are the worker's endings that stand for a failure reason
+// execution-controller decides outright, as its own Job watch decides it when it
+// ends an attempt itself or finds its Job missing: a stop asked for later
+// does not change it.
+var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
+	pkgmodel.WorkerEndingVanished:        pkgmodel.FailureReasonJobMissing,
+	pkgmodel.WorkerEndingLaunchFailed:    pkgmodel.FailureReasonCreateFailed,
+	pkgmodel.WorkerEndingImagePullFailed: pkgmodel.FailureReasonImagePull,
+	pkgmodel.WorkerEndingInvalidImage:    pkgmodel.FailureReasonInvalidImage,
+	pkgmodel.WorkerEndingMissingConfig:   pkgmodel.FailureReasonMissingConfig,
+	pkgmodel.WorkerEndingImageUser:       pkgmodel.FailureReasonImageUser,
+	pkgmodel.WorkerEndingCreateFailed:    pkgmodel.FailureReasonCreateContainer,
+	pkgmodel.WorkerEndingStartTimeout:    pkgmodel.FailureReasonStartTimeout,
+	pkgmodel.WorkerEndingNameTaken:       pkgmodel.FailureReasonJobNameCollision,
+	pkgmodel.WorkerEndingRefused:         pkgmodel.FailureReasonRecipeRefused,
+}
+
+// classifiedEndings are the worker's endings that stand for a failure reason
+// its own Job watch reads off Kubernetes' words, so Classify judges them against
+// a stop as it judges those words (AttemptFacts.EndingReason). none and
+// killed_by_signal leave the reason to the exit code.
+var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
+	pkgmodel.WorkerEndingNone:             "",
+	pkgmodel.WorkerEndingKilledBySignal:   "",
+	pkgmodel.WorkerEndingOutOfMemory:      pkgmodel.FailureReasonOOMKilled,
+	pkgmodel.WorkerEndingEvicted:          pkgmodel.FailureReasonEvicted,
+	pkgmodel.WorkerEndingDeadlineExceeded: pkgmodel.FailureReasonDeadlineExceeded,
+	pkgmodel.WorkerEndingNodeLost:         pkgmodel.FailureReasonNodeLost,
+}
+
+// ReasonOfEnding returns the failure reason the worker's ending e stands
+// for, "" when the exit code decides, and whether e is a word
+// execution-controller knows. A Job deleted under the worker's watch
+// (vanished) is job_missing, unless a stop was asked for (stopRequested):
+// then the deletion was the stop's doing, and the attempt is classified as
+// one whose pods are gone.
+func ReasonOfEnding(e pkgmodel.WorkerEnding, stopRequested bool) (pkgmodel.FailureReason, bool) {
+	if e == pkgmodel.WorkerEndingVanished && stopRequested {
+		return "", true
+	}
+	if reason, ok := decidedEndings[e]; ok {
+		return reason, true
+	}
+	reason, ok := classifiedEndings[e]
+	return reason, ok
+}
+
+// Facts returns what the record shows of the attempt, as
+// execution-controller's own Job watch records it: the main container's start, and the end of the container that
+// decides the attempt (the main container once it terminated, else the first
+// init container that failed), the first container that exited non-zero,
+// the failure reason the ending stands for (decided outright, or read by
+// Classify against a stop as Kubernetes' words are), and the message: the deciding
+// container's reason and message, else the record's platform text. An
+// ending execution-controller does not know leaves the reason to the exit
+// code.
+func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
+	f := AttemptFacts{JobSucceeded: r.JobSucceeded}
+	reason, _ := ReasonOfEnding(r.Ending, stopRequested)
+	if _, decided := decidedEndings[r.Ending]; decided {
+		f.Reason = reason
+	} else {
+		f.EndingReason = reason
+	}
+	var main *ContainerEnd
+	for i := range r.Containers {
+		if !r.Containers[i].Init {
+			main = &r.Containers[i]
+		}
+	}
+	if main != nil {
+		f.StartedAt = main.StartedAt
+		if main.Terminated {
+			main.endFacts(&f)
+		}
+	}
+	for _, c := range r.Containers {
+		if c.Init && c.Terminated && c.ExitCode != 0 && f.FailedContainer == "" {
+			f.FailedContainer = c.Name
+			if main == nil || !main.Terminated {
+				c.endFacts(&f)
+			}
+		}
+	}
+	if f.FailedContainer == "" && main != nil && main.Terminated && main.ExitCode != 0 {
+		f.FailedContainer = main.Name
+	}
+	if f.Message == "" {
+		f.Message = r.PlatformText
+	}
+	return f
+}
+
+// endFacts sets f's exit code, end, termination reason and message from c,
+// the container whose end stands for the attempt's.
+func (c ContainerEnd) endFacts(f *AttemptFacts) {
+	exit := c.ExitCode
+	f.ExitCode, f.FinishedAt = &exit, c.FinishedAt
+	f.TerminationReason = c.Reason
+	f.Message = joinReason(c.Reason, c.Message)
+}

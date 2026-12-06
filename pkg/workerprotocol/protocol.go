@@ -3,14 +3,21 @@
 // recipe versions, the heartbeat rhythm and the gRPC limits both ends set.
 package workerprotocol
 
-import "time"
+import (
+	"time"
+
+	"github.com/carolsimone/continuo/pkg/recipe"
+)
 
 // ProtocolVersion is the version of the worker protocol this build speaks.
-const ProtocolVersion uint32 = 1
+// This version carries Run intents, Progress, Exit, ExitStored and Deliver;
+// execution-controller refuses a worker that speaks only version 1, which
+// acts on no intent.
+const ProtocolVersion uint32 = 2
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.
-const RecipeVersion uint32 = 1
+const RecipeVersion = recipe.Version
 
 // HeartbeatInterval is how often each side sends a Heartbeat on the control
 // stream once Welcome has been sent.
@@ -40,3 +47,20 @@ const (
 // KeepaliveMinTime is the shortest ping interval execution-controller allows a
 // worker; a worker pings no more often than KeepaliveTime.
 const KeepaliveMinTime = 20 * time.Second
+
+// ExitVersion is the version of the exit record format the worker writes.
+const ExitVersion uint32 = 1
+
+// FileKindLog is the kind of file Deliver hands over for an attempt's log.
+const FileKindLog = "log"
+
+// MaxFileBytes is the largest file Deliver takes; a larger one is refused.
+const MaxFileBytes = 128 << 20
+
+// FileChunkBytes is how many bytes of a file one FileChunk carries at most.
+const FileChunkBytes = 1 << 20
+
+// ExitTailLines is how many of the main container's last lines an exit
+// record carries, after every long run of rows in the log was cut
+// (pkg/rowdump).
+const ExitTailLines = 50

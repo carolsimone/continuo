@@ -3,7 +3,12 @@
 // holds its whole meaning in its own fields.
 package protocol
 
-import "time"
+import (
+	"time"
+
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/attempt"
+)
 
 // Hello is the worker's first message on the control stream.
 type Hello struct {
@@ -57,10 +62,45 @@ type Welcome struct {
 
 // Intent is one numbered piece of work execution-controller asks for, with
 // the epoch of the worker's lease held by the execution-controller instance
-// that sends it. This protocol version defines no kind of work yet.
+// that sends it. Run is the one kind of work this protocol version defines;
+// an intent without it asks for nothing this worker knows.
 type Intent struct {
 	Number uint64
 	Epoch  uint64
+	Run    *Run
+}
+
+// Run asks the worker to run attempt Attempt with Recipe, creating its Job no
+// later than StartBy.
+type Run struct {
+	Attempt string
+	StartBy time.Time
+	Recipe  recipe.Recipe
+}
+
+// Progress says what the worker did for an attempt: it acted on the Run
+// intent AcceptedIntent (zero when it reports something else), or a
+// container started (Running). DoneUpTo is the worker's "done up to".
+type Progress struct {
+	Attempt        string
+	AcceptedIntent uint64
+	Running        *ContainerRunning
+	DoneUpTo       uint64
+}
+
+// ContainerRunning is a container that started running, Since that time;
+// Main is true for the pod's main container.
+type ContainerRunning struct {
+	Container string
+	Main      bool
+	Since     time.Time
+}
+
+// ExitStored tells the worker that execution-controller stored the exit
+// record of Attempt whose digest is Digest.
+type ExitStored struct {
+	Attempt string
+	Digest  string
 }
 
 // Leave asks the worker to close the control stream and connect again after
@@ -89,6 +129,8 @@ type Outgoing struct {
 	Heartbeat *Heartbeat
 	Renew     *Renew
 	Checks    *CheckResults
+	Progress  *Progress
+	Exit      *attempt.Record
 }
 
 // Incoming is one message from execution-controller: exactly one field is
@@ -96,6 +138,7 @@ type Outgoing struct {
 type Incoming struct {
 	Welcome     *Welcome
 	Intent      *Intent
+	ExitStored  *ExitStored
 	Heartbeat   *Heartbeat
 	Certificate *Certificate
 	Leave       *Leave

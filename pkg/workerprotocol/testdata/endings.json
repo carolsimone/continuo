@@ -1,0 +1,118 @@
+{
+  "about": "Every Kubernetes ending execution-controller's own Job watch handles, with the word the worker's Kubernetes adapter describes it by and the failure reason execution-controller decides from that word. worker/adapters/k8sjobs and worker/domain/attempt are held to ending and platform_text; execution-controller/domain/model is held to the same failure reason from its own watch and from the word. A start error and the start timeout are judged while the pod waits, so platform_text is the message the attempt reports; for an attempt that ended, it is the pod's own message.",
+  "start_timeout_seconds": 900,
+  "cases": [
+    {
+      "name": "the main container exits 0",
+      "job": {"present": true, "succeeded": true},
+      "pods": [{"phase": "Succeeded", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 0, "reason": "Completed", "finished_at": "2026-12-06T10:04:51Z"}}],
+      "ending": "none", "succeeded": true
+    },
+    {
+      "name": "the main container exits 1",
+      "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
+      "pods": [{"phase": "Failed", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 1, "reason": "Error", "finished_at": "2026-12-06T10:04:51Z"}}],
+      "ending": "none", "failure_reason": "exit_code", "failed_container": "dbt-job"
+    },
+    {
+      "name": "the main container is killed by a signal",
+      "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
+      "pods": [{"phase": "Failed", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 137, "reason": "Error", "finished_at": "2026-12-06T10:04:51Z"}}],
+      "ending": "killed_by_signal", "failure_reason": "exit_code", "failed_container": "dbt-job"
+    },
+    {
+      "name": "the main container runs out of memory",
+      "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
+      "pods": [{"phase": "Failed", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 137, "reason": "OOMKilled", "finished_at": "2026-12-06T10:04:51Z"}}],
+      "ending": "out_of_memory", "failure_reason": "oom_killed", "failed_container": "dbt-job"
+    },
+    {
+      "name": "the kubelet evicts the pod",
+      "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
+      "pods": [{"phase": "Failed", "reason": "Evicted", "message": "The node was low on resource: memory.", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z"}}],
+      "ending": "evicted", "platform_text": "The node was low on resource: memory.", "failure_reason": "evicted"
+    },
+    {
+      "name": "the Job runs past its deadline",
+      "job": {"present": true, "failed_reason": "DeadlineExceeded"},
+      "pods": [{"phase": "Failed", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 143, "reason": "Error", "finished_at": "2026-12-06T11:17:01Z"}}],
+      "ending": "deadline_exceeded", "failure_reason": "deadline_exceeded", "failed_container": "dbt-job"
+    },
+    {
+      "name": "an init container fails before the main container runs",
+      "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
+      "pods": [{"phase": "Failed",
+        "inits": [{"name": "dependents-check", "started_at": "2026-12-06T10:02:05Z", "terminated": true, "exit_code": 2, "reason": "Error", "message": "unowned_dependents: a view reads the seed", "finished_at": "2026-12-06T10:02:08Z"}],
+        "main": {"name": "dbt-job"}}],
+      "ending": "none", "failure_reason": "exit_code", "failed_container": "dependents-check"
+    },
+    {
+      "name": "the pod is gone before its main container terminated",
+      "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
+      "pods": [],
+      "ending": "node_lost", "failure_reason": "node_lost"
+    },
+    {
+      "name": "the Job reports success after its pod is gone",
+      "job": {"present": true, "succeeded": true},
+      "pods": [],
+      "ending": "none", "succeeded": true
+    },
+    {
+      "name": "an image cannot be pulled",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "main": {"name": "dbt-job", "waiting_reason": "ErrImagePull", "waiting_message": "rpc error: pull access denied"}}],
+      "ending": "image_pull_failed", "platform_text": "ErrImagePull: rpc error: pull access denied", "failure_reason": "image_pull"
+    },
+    {
+      "name": "an image pull backs off",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "main": {"name": "dbt-job", "waiting_reason": "ImagePullBackOff", "waiting_message": "Back-off pulling image \"acme/sales@sha256:4be1\""}}],
+      "ending": "image_pull_failed", "platform_text": "ImagePullBackOff: Back-off pulling image \"acme/sales@sha256:4be1\"", "failure_reason": "image_pull"
+    },
+    {
+      "name": "an image reference is malformed",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "main": {"name": "dbt-job", "waiting_reason": "InvalidImageName", "waiting_message": "couldn't parse image name \"acme/Sales\""}}],
+      "ending": "invalid_image", "platform_text": "InvalidImageName: couldn't parse image name \"acme/Sales\"", "failure_reason": "invalid_image"
+    },
+    {
+      "name": "a Secret the pod reads is missing",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "main": {"name": "dbt-job", "waiting_reason": "CreateContainerConfigError", "waiting_message": "secret \"continuo-warehouse\" not found"}}],
+      "ending": "missing_config", "platform_text": "CreateContainerConfigError: secret \"continuo-warehouse\" not found", "failure_reason": "missing_config"
+    },
+    {
+      "name": "an image names its user by name",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "main": {"name": "dbt-job", "waiting_reason": "CreateContainerConfigError", "waiting_message": "container has runAsNonRoot and image has non-numeric user (dbt), cannot verify user is non-root (pod: \"x\", container: dbt-job)"}}],
+      "ending": "image_user", "platform_text": "the image of container dbt-job names its user \"dbt\" by name, so Kubernetes cannot check that it is not root: name the user by number, a number other than 0, in the image (for example USER 1000) (CreateContainerConfigError: container has runAsNonRoot and image has non-numeric user (dbt), cannot verify user is non-root (pod: \"x\", container: dbt-job))", "failure_reason": "image_user"
+    },
+    {
+      "name": "an image runs as root",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "main": {"name": "dbt-job", "waiting_reason": "CreateContainerConfigError", "waiting_message": "container has runAsNonRoot and image will run as root (pod: \"x\", container: dbt-job)"}}],
+      "ending": "image_user", "platform_text": "the image of container dbt-job runs as root (user 0, or no USER): name a user by number, a number other than 0, in the image (for example USER 1000) (CreateContainerConfigError: container has runAsNonRoot and image will run as root (pod: \"x\", container: dbt-job))", "failure_reason": "image_user"
+    },
+    {
+      "name": "the runtime cannot create a container",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "main": {"name": "dbt-job", "waiting_reason": "CreateContainerError", "waiting_message": "failed to reserve container name"}}],
+      "ending": "create_failed", "platform_text": "CreateContainerError: failed to reserve container name", "failure_reason": "create_container"
+    },
+    {
+      "name": "no container starts within the start timeout",
+      "job": {"present": true},
+      "pods": [{"phase": "Pending", "main": {"name": "dbt-job", "waiting_reason": "ContainerCreating"}}],
+      "start_timeout_passed": true,
+      "ending": "start_timeout", "platform_text": "no container of the pod had started 15m0s after the Job was created", "failure_reason": "start_timeout"
+    },
+    {
+      "name": "the Job has no pod when the start timeout passes",
+      "job": {"present": true},
+      "pods": [],
+      "start_timeout_passed": true,
+      "ending": "start_timeout", "platform_text": "15m0s after the Job was created, the Job had no pod: a missing Job ServiceAccount, a ResourceQuota or an admission policy keeps Kubernetes from creating one", "failure_reason": "start_timeout"
+    }
+  ]
+}

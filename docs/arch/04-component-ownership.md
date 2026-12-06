@@ -270,8 +270,8 @@ Provisioning databases inside the job — rather than relying solely on the Post
 
 | Category | Owned / used surface |
 |---|---|
-| Durable state | `deployments` (one production row per `(task_id, attempt)`; its `facts` column keeps what was observed of each attempt and `last_report` the report last emitted for it), `admission_capacity`, `execution_outbox`, `message_processing`, `cancelled_runs` (the run fence, kept for the 30-day replay horizon), `validation_aggregates`, `worker_connections` (one row per worker: its lease, held by the execution-controller instance whose connection it holds, and its takeovers), `worker_removals` (the deny list of removed workers), `worker_disconnects` (each worker's ended connections, by reason) and `worker_offline_spells` (each worker's spells without a working connection, per histogram bucket) |
-| gRPC server methods owned | `worker.v1.WorkerConnection` on the worker port (`Register`, `Attempts`), with mutual TLS; `execution.v1.WorkerQuery` on the internal port (`ListWorkers`, read by `ui`) |
+| Durable state | `deployments` (one production row per `(task_id, attempt)`; its `facts` column keeps what was observed of each attempt and `last_report` the report last emitted for it), `admission_capacity`, `execution_outbox`, `message_processing`, `cancelled_runs` (the run fence, kept for the 30-day replay horizon), `validation_aggregates`, `worker_connections` (one row per worker: its lease, held by the execution-controller instance whose connection it holds, and its takeovers), `worker_removals` (the deny list of removed workers), `worker_disconnects` (each worker's ended connections, by reason), `worker_intents` (the Run intent of each attempt handed to a worker, numbered when sent) and `worker_offline_spells` (each worker's spells without a working connection, per histogram bucket) |
+| gRPC server methods owned | `worker.v1.WorkerConnection` on the worker port (`Register`, `Attempts`, `Deliver`), with mutual TLS; `execution.v1.WorkerQuery` on the internal port (`ListWorkers`, read by `ui`) |
 | Redis consumes | `task.dispatch:v1`, `run.cancelled:v1` (group `execution-controller-run-cancelled`: fence the run and stop its attempts), `validation.requested:v1`, `validation.result:v1` (kind=complete, for candidate schema teardown), `seed.build.requested:v1`, `compile.requested:v1`, `release_check.finished:v1`, `release.promoted:v1`, `release.rejected:v1` |
 | Redis produces | `task.status.updated:v1` (`queued` when the dispatch handler accepts an attempt, `running` when the observer first sees its main container started, `succeeded`/`failed` with the failure's class and reason once the attempt ended or at once for an attempt that cannot run, `stopped` for an attempt of a fenced run that did not succeed first, and the latest report again for each repeated dispatch and each cancel that names the attempt), `validation.result:v1` (unified validation leg: `kind=node` per-node projections as each node settles, then a trailing `kind=complete` per-release decision), `seed.build.completed:v1`, `compile.completed:v1` |
 | External DB writes | None directly. Candidate-schema create/drop run as one-shot engine-image K8s Jobs (`CandidateSchemaCreator`/`CandidateSchemaCleaner` schedule them), so execution-controller holds no warehouse connection. The dbt job pods it creates for compile/seed-build/run receive the warehouse connection by `envFrom` of the operator-owned Secret named by `VALIDATION_WAREHOUSE_SECRET`; team dbt profiles read the Secret's engine-native keys. A `python-api` production pod additionally receives, by `envFrom`, the `continuo-api-*` Secret named by the task's `secret_ref`, listed before the warehouse Secret; validation pods never do. These API Secrets are operator-owned and live in the namespace execution-controller runs Jobs in (`K8S_NAMESPACE`); execution-controller only references them by name in the pod spec and never reads them. |
@@ -297,7 +297,7 @@ Provisioning databases inside the job — rather than relying solely on the Post
 - **Every Job has a deadline.** Each task and release-leg Job carries `activeDeadlineSeconds` = the start timeout + its container's time (the dispatch's `timeout_seconds` for a task, `TASK_TIMEOUT_SECONDS` for a leg); an attempt past it ends `timeout` / `deadline_exceeded`.
 - **An attempt ends only when its pods are gone.** The observer reports an attempt only once no pod of its Job can run again. A pod that cannot start (an image it cannot pull, a missing Secret or ConfigMap, a container the runtime cannot create) or has started no container within the start timeout (`JOB_START_TIMEOUT_SECONDS`, the chart's `execution.startTimeoutMinutes`, default 15 minutes) has its Job deleted, and its row holds its Job capacity as `terminating` until the pods are gone, so a task's next attempt never runs beside the pod it replaces. A Job absent from the watch's cache counts as missing only after the cache has synced, the row has held its state for 2 minutes and a live read finds no Job.
 - **Run commands parse like the compile.** execution-controller refuses to start when a node operation's argv in its dbt commands file parses the project with other `--vars`, `--target`, `--profile`, `--profiles-dir` or `--project-dir` values than the `compile` command (`--profiles-dir /project` and `--project-dir /project` count as absent), since every fingerprint is read from the manifest the compile writes.
-- **Startup refuses an unmigrated schema.** execution-controller exits at startup while the execution database lacks a column its code reads (`deployments.facts`, `deployments.attempt`, `deployments.last_report`, `deployments.tenant_id`, `cancelled_runs.run_id`, `worker_connections.epoch`, `takeovers`, `version`, `clock_offset_seconds` and `renewed_at`, `worker_removals.worker_id`, `worker_disconnects.reason`, `worker_offline_spells.upper_bound`), and starts its dispatcher, observer and consumers only after the Job watch's caches have synced.
+- **Startup refuses an unmigrated schema.** execution-controller exits at startup while the execution database lacks a column its code reads (`deployments.facts`, `deployments.attempt`, `deployments.last_report`, `deployments.tenant_id`, `deployments.worker_id`, `start_by`, `exit_ending` and `exit_digest`, `cancelled_runs.run_id`, `worker_connections.epoch`, `takeovers`, `version`, `clock_offset_seconds`, `renewed_at` and `last_intent`, `worker_removals.worker_id`, `worker_disconnects.reason`, `worker_offline_spells.upper_bound`, `worker_intents.number`), and starts its dispatcher, observer and consumers only after the Job watch's caches have synced.
 
 ## `topology-controller`
 
@@ -402,6 +402,19 @@ Provisioning databases inside the job — rather than relying solely on the Post
 | S3 | none |
 
 The full dossier is `docs/arch/components/dead-letter-controller.md`.
+
+## `worker`
+
+| Category | Owned / used surface |
+|---|---|
+| Durable state | none of its own: the Jobs of the attempts it runs, in its namespace, carry its notes and each sealed exit record as annotations; its key and certificate live in its identity Secret |
+| gRPC | client of `worker.v1.WorkerConnection` on execution-controller's worker port (`Register`, `Attempts`, `Deliver`) |
+| HTTP server | `/health`, `/ready`, `/livez`, `/status` on port 8097; metrics on `METRICS_PORT` |
+| Redis | none |
+| Kubernetes API | create, get, list, watch, patch and delete — the Jobs labelled `continuo.dev/worker=<WORKER_ID>`; get, list and watch — their pods; get — the pods' logs; get and update — its identity Secret; get — its registration Secret |
+| S3 | none |
+
+The full dossier is `docs/arch/components/worker.md`.
 
 ## `egress-proxy`
 

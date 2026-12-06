@@ -15,11 +15,15 @@ import (
 // emitted for it, the run a deployment belongs to, the tenant it was dispatched
 // under, the guard table keyed by cancelled run, the workers' leases with
 // their takeovers, versions, clock offsets and renewals, the deny list of
-// removed workers, and the workers' disconnects and offline spells.
+// removed workers, the workers' disconnects and offline spells, the
+// attempts handed to a worker with their exit records, and the workers'
+// intents with the last number each worker was given.
 var RequiredColumns = []string{"deployments.facts", "deployments.attempt", "deployments.last_report", "deployments.run_id",
 	"deployments.tenant_id", "cancelled_runs.run_id", "worker_connections.epoch", "worker_connections.takeovers",
 	"worker_connections.version", "worker_connections.clock_offset_seconds", "worker_connections.renewed_at",
-	"worker_removals.worker_id", "worker_disconnects.reason", "worker_offline_spells.upper_bound"}
+	"worker_removals.worker_id", "worker_disconnects.reason", "worker_offline_spells.upper_bound",
+	"deployments.worker_id", "deployments.start_by", "deployments.exit_ending", "deployments.exit_digest",
+	"worker_connections.last_intent", "worker_intents.number"}
 
 // ErrSchemaNotReady reports an execution database that lacks a column the
 // running code reads.

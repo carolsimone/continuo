@@ -16,6 +16,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
@@ -67,6 +68,25 @@ type DispatcherConfig struct {
 	// once the launch commits; nil leaves it to the observer, which deletes
 	// the Job of a terminating deployment on its next observation of it.
 	Terminator ports.JobTerminator
+	// Worker hands every dbt run (model.GoesToWorker) to the tenant's worker;
+	// nil runs every attempt on execution-controller's own Job path.
+	Worker *WorkerPath
+}
+
+// IntentRepoFactory builds the worker intent repository bound to the
+// executor of a launch transaction.
+type IntentRepoFactory func(exec outbox.Executor) repository.WorkerIntentRepository
+
+// WorkerPath is how a launch hands an attempt to the worker: Recipes writes
+// its recipe, NewIntents the repository its Run intent is written to,
+// Notifier tells every execution-controller instance of the intent once the
+// launch commits, and StartTimeout, counted from the launch, is the latest
+// time the worker may create the Job.
+type WorkerPath struct {
+	Recipes      ports.RecipeBuilder
+	NewIntents   IntentRepoFactory
+	Notifier     ports.IntentNotifier
+	StartTimeout time.Duration
 }
 
 // Dispatcher admits deployments under a concurrency cap. The K8s deploy is a
@@ -83,6 +103,7 @@ type Dispatcher struct {
 	waker         outbox.Waker
 	stopMetrics   ports.StopMetrics
 	terminator    ports.JobTerminator
+	worker        *WorkerPath
 	maxConcurrent int
 	maxMessageLen int
 	logger        *slog.Logger
@@ -131,6 +152,7 @@ func NewDispatcher(
 		waker:         cfg.Waker,
 		stopMetrics:   cfg.StopMetrics,
 		terminator:    cfg.Terminator,
+		worker:        cfg.Worker,
 		maxConcurrent: maxConcurrent,
 		maxMessageLen: cfg.ErrorMessageMaxLen,
 		logger:        logger,
@@ -254,9 +276,13 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	effect := model.StopNone
-	if fenced {
+	var handed *workerconn.Identity
+	switch {
+	case fenced:
 		effect, err = d.stopFenced(ctx, repo, outboxRepo, dep)
-	} else {
+	case d.goesToWorker(dep):
+		handed, err = d.assignToWorker(ctx, repo, outboxRepo, d.worker.NewIntents(tx), dep)
+	default:
 		err = d.dispatchOne(ctx, repo, outboxRepo, d.newAggRepo(tx), dep)
 	}
 	if err != nil {
@@ -266,7 +292,107 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 		return fmt.Errorf("commit launch: %w", err)
 	}
 	d.afterFencedLaunch(ctx, dep, effect)
+	d.notifyWorker(ctx, handed)
 	return nil
+}
+
+// goesToWorker reports whether dep's attempt runs through the worker: a dbt
+// run (model.GoesToWorker), when the dispatcher hands runs to the worker.
+func (d *Dispatcher) goesToWorker(dep *model.Deployment) bool {
+	return d.worker != nil && dep.Mode() == model.ModeProduction && model.GoesToWorker(dep.Command())
+}
+
+// assignToWorker hands a reserved dbt run to the tenant's worker, in the
+// launch's transaction and with no call to the worker or to Kubernetes: it
+// writes the attempt's recipe into a Run intent, with no number and a
+// start-by time StartTimeout from now, and moves the row to starting. It
+// returns the worker, to be notified once the transaction commits. A row
+// whose command cannot be read fails at once, a tenant with no worker is a
+// creation failure tried again with a growing wait (failing create_failed
+// once its tries are spent), and a dispatch the recipe builder refuses for
+// good fails at once, as a Job Kubernetes would refuse.
+func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
+	intents repository.WorkerIntentRepository, dep *model.Deployment) (*workerconn.Identity, error) {
+	if !dep.IsDeployable() {
+		return nil, d.failUndeployable(ctx, repo, outboxRepo, dep)
+	}
+	tenant := dep.TenantID()
+	worker, found, err := intents.WorkerOf(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, d.failCreation(ctx, repo, outboxRepo, dep,
+			fmt.Errorf("no worker of tenant %s is registered, and every dbt run goes through the tenant's worker", tenant))
+	}
+	r, err := d.worker.Recipes.RunRecipe(dep.Command().ToJobSpec())
+	if err != nil {
+		return nil, d.failCreation(ctx, repo, outboxRepo, dep, err)
+	}
+	startBy := d.now().Add(d.worker.StartTimeout)
+	if err := dep.AssignToWorker(worker, startBy); err != nil {
+		return nil, err
+	}
+	id := workerconn.Identity{TenantID: tenant, WorkerID: worker}
+	if err := intents.AddRun(ctx, workerconn.RunIntent{Identity: id, Attempt: dep.ID(), StartBy: startBy, Recipe: r}); err != nil {
+		return nil, err
+	}
+	cmd := dep.Command()
+	d.logger.Info("Attempt handed to the worker", "deployment_id", dep.ID(), "task_id", cmd.TaskID, "attempt", cmd.Attempt,
+		"job_name", dep.JobName(), "tenant", tenant, "worker", worker, "start_by", startBy)
+	return &id, repo.Save(ctx, dep)
+}
+
+// notifyWorker tells every execution-controller instance that the worker
+// handed has a new intent; nothing happens when handed is nil. A failed
+// notification is logged: the instance holding the worker's lease also
+// sends unsent intents at every heartbeat interval.
+func (d *Dispatcher) notifyWorker(ctx context.Context, handed *workerconn.Identity) {
+	if handed == nil {
+		return
+	}
+	if err := d.worker.Notifier.Notify(ctx, *handed); err != nil {
+		d.logger.Warn("Notifying the worker's new intent failed — it is sent at the next heartbeat interval",
+			"tenant", handed.TenantID, "worker", handed.WorkerID, "error", err)
+	}
+}
+
+// failUndeployable fails, for good, a row whose job_params could not be
+// read, and reports it from its recovered identity. The caller commits.
+func (d *Dispatcher) failUndeployable(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, dep *model.Deployment) error {
+	if _, err := dep.RegisterFailure(d.now(), true, "deployment job_params not deployable", d.backoff); err != nil {
+		return err
+	}
+	dep.Observe(model.AttemptFacts{Reason: pkgmodel.FailureReasonMalformedDispatch,
+		Message: "the dispatch's fields could not be read"})
+	if err := d.reportCreationFailure(ctx, outboxRepo, dep); err != nil {
+		return err
+	}
+	return repo.Save(ctx, dep)
+}
+
+// failCreation records that the attempt could not be started for cause: a
+// permanent cause (wrapping events.ErrPermanent), or the last of the
+// attempt's tries, fails it and reports it with the reason the cause names
+// (creationFailureReason); another try waits with a growing delay.
+func (d *Dispatcher) failCreation(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, dep *model.Deployment, cause error) error {
+	permanent := errors.Is(cause, pkgevents.ErrPermanent)
+	terminal, err := dep.RegisterFailure(d.now(), permanent, cause.Error(), d.backoff)
+	if err != nil {
+		return err
+	}
+	if !terminal {
+		d.logger.Warn("The attempt could not be started — rescheduling",
+			"deployment_id", dep.ID(), "retry_count", dep.RetryCount(), "next_attempt_at", dep.NextAttemptAt(), "error", cause)
+		return repo.Save(ctx, dep)
+	}
+	reason := creationFailureReason(cause)
+	dep.Observe(model.AttemptFacts{Reason: reason, Message: cause.Error()})
+	d.logger.Error("The attempt could not be started", "deployment_id", dep.ID(), "failure_reason", reason, "cause", cause)
+	if err := d.reportCreationFailure(ctx, outboxRepo, dep); err != nil {
+		return err
+	}
+	return repo.Save(ctx, dep)
 }
 
 // afterFencedLaunch acts, once a fenced launch committed, on what its stop
@@ -360,15 +486,7 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, repo repository.Deployment
 	// A row whose job_params could not be deserialized is unrunnable; fail it
 	// permanently and report it from its recovered identity.
 	if !dep.IsDeployable() {
-		if _, err := dep.RegisterFailure(now, true, "deployment job_params not deployable", d.backoff); err != nil {
-			return err
-		}
-		dep.Observe(model.AttemptFacts{Reason: pkgmodel.FailureReasonMalformedDispatch,
-			Message: "the dispatch's fields could not be read"})
-		if err := d.reportCreationFailure(ctx, outboxRepo, dep); err != nil {
-			return err
-		}
-		return repo.Save(ctx, dep)
+		return d.failUndeployable(ctx, repo, outboxRepo, dep)
 	}
 
 	deployErr := d.deployer.Deploy(ctx, dep.Command().ToJobSpec())

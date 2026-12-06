@@ -38,6 +38,10 @@ type DeploymentRepository interface {
 	// transaction holds, such as a launch creating its Job, is waited for and
 	// returned as that transaction left it, or not at all once it has ended.
 	LockOpenOfRun(ctx context.Context, runID string) ([]*model.Deployment, error)
+	// LoadForWorker locks and returns the production deployment id names, in
+	// whatever status: the attempt a message of the worker names. It returns
+	// sql.ErrNoRows when there is none.
+	LoadForWorker(ctx context.Context, id uuid.UUID) (*model.Deployment, error)
 	// Save persists the mutated state of an existing Deployment.
 	Save(ctx context.Context, d *model.Deployment) error
 	// GetByReleaseNode returns the (mode, release_id, node_id) Deployment, or

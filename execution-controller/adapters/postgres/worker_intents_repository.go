@@ -1,0 +1,211 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+)
+
+// WorkerIntentsChannel is the Postgres notification channel execution-controller
+// notifies, naming the worker, after a transaction that wrote an intent
+// commits: every instance wakes the connections it holds, and the one that
+// holds the worker's lease numbers and sends the intent.
+const WorkerIntentsChannel = "worker_intents"
+
+// runIntentKind is worker_intents.kind of a Run intent.
+const runIntentKind = workerconn.IntentKindRun
+
+// workerIntentRepository writes a worker's intents within the transaction of
+// its executor.
+type workerIntentRepository struct {
+	exec outbox.Executor
+}
+
+var _ repository.WorkerIntentRepository = (*workerIntentRepository)(nil)
+
+// NewWorkerIntentRepository returns the worker_intents repository bound to
+// exec, a *sqlx.DB or the *sqlx.Tx of the deciding transaction.
+func NewWorkerIntentRepository(exec outbox.Executor) repository.WorkerIntentRepository {
+	return &workerIntentRepository{exec: exec}
+}
+
+func (r *workerIntentRepository) WorkerOf(ctx context.Context, tenantID string) (string, bool, error) {
+	var workers []string
+	if err := r.exec.SelectContext(ctx, &workers, `
+		SELECT c.worker_id
+		FROM worker_connections c
+		WHERE c.tenant_id = $1
+		  AND NOT EXISTS (SELECT 1 FROM worker_removals rm WHERE rm.tenant_id = c.tenant_id AND rm.worker_id = c.worker_id)
+		ORDER BY (c.valid_until > now()) IS TRUE DESC, c.connected_since DESC NULLS LAST, c.worker_id
+		LIMIT 1`, tenantID); err != nil {
+		return "", false, fmt.Errorf("find the worker of tenant %s: %w", tenantID, err)
+	}
+	if len(workers) == 0 {
+		return "", false, nil
+	}
+	return workers[0], true, nil
+}
+
+func (r *workerIntentRepository) AddRun(ctx context.Context, in workerconn.RunIntent) error {
+	raw, err := recipe.Encode(in.Recipe)
+	if err != nil {
+		return err
+	}
+	if _, err := r.exec.ExecContext(ctx, `
+		INSERT INTO worker_intents (tenant_id, worker_id, deployment_id, kind, start_by, recipe)
+		VALUES ($1, $2, $3, $4, $5, $6)`,
+		in.TenantID, in.WorkerID, in.Attempt, runIntentKind, in.StartBy, raw); err != nil {
+		return fmt.Errorf("write the Run intent of attempt %s for worker %s/%s: %w", in.Attempt, in.TenantID, in.WorkerID, err)
+	}
+	return nil
+}
+
+func (r *workerIntentRepository) WithdrawUnsentRun(ctx context.Context, attempt uuid.UUID, because string) (bool, error) {
+	res, err := r.exec.ExecContext(ctx, `
+		UPDATE worker_intents SET withdrawn_at = now(), withdrawn_because = $3
+		WHERE deployment_id = $1 AND kind = $2 AND number IS NULL AND withdrawn_at IS NULL`,
+		attempt, runIntentKind, because)
+	if err != nil {
+		return false, fmt.Errorf("withdraw the Run intent of attempt %s: %w", attempt, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("withdraw the Run intent of attempt %s: %w", attempt, err)
+	}
+	return n > 0, nil
+}
+
+func (r *workerIntentRepository) SaveDoneUpTo(ctx context.Context, id workerconn.Identity, n uint64) error {
+	if _, err := r.exec.ExecContext(ctx, `
+		UPDATE worker_connections SET done_up_to = GREATEST(done_up_to, $3)
+		WHERE tenant_id = $1 AND worker_id = $2`, id.TenantID, id.WorkerID, int64(n)); err != nil { //nolint:gosec // G115: intent numbers stay far below 2^63.
+		return fmt.Errorf("save done up to %d of worker %s/%s: %w", n, id.TenantID, id.WorkerID, err)
+	}
+	return nil
+}
+
+// workerIntentSender numbers and lists a worker's intents in transactions of
+// its own.
+type workerIntentSender struct {
+	db *sqlx.DB
+}
+
+var _ ports.WorkerIntentSender = (*workerIntentSender)(nil)
+
+// NewWorkerIntentSender returns the sender that numbers intents on db.
+func NewWorkerIntentSender(db *sqlx.DB) ports.WorkerIntentSender {
+	return &workerIntentSender{db: db}
+}
+
+// intentRow is one Run intent as worker_intents holds it.
+type intentRow struct {
+	Number       int64     `db:"number"`
+	DeploymentID uuid.UUID `db:"deployment_id"`
+	StartBy      time.Time `db:"start_by"`
+	Recipe       []byte    `db:"recipe"`
+}
+
+// awaitingSQL lists, as SQL literals, the statuses of an attempt that still
+// awaits its result.
+var awaitingSQL = func() string {
+	quoted := []string{}
+	for _, s := range []model.Status{model.StatusStarting, model.StatusRunning, model.StatusTerminating} {
+		quoted = append(quoted, "'"+string(s)+"'")
+	}
+	return strings.Join(quoted, ", ")
+}()
+
+func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string, l workerconn.Lease, above uint64) ([]workerconn.RunIntent, error) {
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin numbering intents: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var last int64
+	err = tx.GetContext(ctx, &last, `
+		SELECT last_intent FROM worker_connections
+		WHERE tenant_id = $1 AND worker_id = $2 AND held_by_instance = $3 AND epoch = $4
+		FOR UPDATE`, l.TenantID, l.WorkerID, instance, int64(l.Epoch)) //nolint:gosec // G115: epochs stay far below 2^63.
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("number the intents of worker %s/%s at epoch %d: %w", l.TenantID, l.WorkerID, l.Epoch, workerconn.ErrLeaseLost)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("lock the lease of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
+	}
+	var unsent []int64
+	if err := tx.SelectContext(ctx, &unsent, `
+		SELECT id FROM worker_intents
+		WHERE tenant_id = $1 AND worker_id = $2 AND number IS NULL AND withdrawn_at IS NULL
+		ORDER BY id
+		FOR UPDATE`, l.TenantID, l.WorkerID); err != nil {
+		return nil, fmt.Errorf("lock the unsent intents of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
+	}
+	for _, id := range unsent {
+		last++
+		if _, err := tx.ExecContext(ctx, `UPDATE worker_intents SET number = $2, numbered_at = now() WHERE id = $1`, id, last); err != nil {
+			return nil, fmt.Errorf("number intent %d of worker %s/%s: %w", id, l.TenantID, l.WorkerID, err)
+		}
+	}
+	if len(unsent) > 0 {
+		if _, err := tx.ExecContext(ctx, `UPDATE worker_connections SET last_intent = $3 WHERE tenant_id = $1 AND worker_id = $2`,
+			l.TenantID, l.WorkerID, last); err != nil {
+			return nil, fmt.Errorf("save the last intent number of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
+		}
+	}
+	var rows []intentRow
+	if err := tx.SelectContext(ctx, &rows, `
+		SELECT i.number, i.deployment_id, i.start_by, i.recipe
+		FROM worker_intents i
+		JOIN deployments d ON d.id = i.deployment_id
+		WHERE i.tenant_id = $1 AND i.worker_id = $2 AND i.number > $3 AND i.withdrawn_at IS NULL
+		  AND d.status IN (`+awaitingSQL+`) AND d.exit_digest IS NULL
+		ORDER BY i.number`, l.TenantID, l.WorkerID, int64(above)); err != nil { //nolint:gosec // G115: intent numbers stay far below 2^63.
+		return nil, fmt.Errorf("list the intents of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit the numbered intents of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
+	}
+	out := make([]workerconn.RunIntent, 0, len(rows))
+	for _, row := range rows {
+		rec, err := recipe.Decode(row.Recipe)
+		if err != nil {
+			return nil, fmt.Errorf("intent %d of worker %s/%s: %w", row.Number, l.TenantID, l.WorkerID, err)
+		}
+		out = append(out, workerconn.RunIntent{Identity: l.Identity, Number: uint64(row.Number), //nolint:gosec // G115: numbers are positive.
+			Attempt: row.DeploymentID, StartBy: row.StartBy, Recipe: rec})
+	}
+	return out, nil
+}
+
+// IntentNotifier notifies WorkerIntentsChannel, naming the worker
+// (`<tenant>/<worker>`), after a transaction that wrote one of its intents
+// committed.
+type IntentNotifier struct {
+	db *sqlx.DB
+}
+
+var _ ports.IntentNotifier = (*IntentNotifier)(nil)
+
+// NewIntentNotifier returns the notifier that notifies on db.
+func NewIntentNotifier(db *sqlx.DB) *IntentNotifier { return &IntentNotifier{db: db} }
+
+// Notify sends one notification naming the worker id names.
+func (n *IntentNotifier) Notify(ctx context.Context, id workerconn.Identity) error {
+	if _, err := n.db.ExecContext(ctx, `SELECT pg_notify($1, $2)`, WorkerIntentsChannel, id.TenantID+"/"+id.WorkerID); err != nil {
+		return fmt.Errorf("notify the new intent of worker %s/%s: %w", id.TenantID, id.WorkerID, err)
+	}
+	return nil
+}

@@ -19,10 +19,17 @@ import (
 const Name = "worker"
 
 // The worker's id and the Job capacity it offers when WORKER_ID and
-// WORKER_JOB_CAPACITY are unset, and the range of the capacity.
+// WORKER_JOB_CAPACITY are unset, the range of the capacity, and how long a
+// finished Job is kept.
 const (
 	defaultWorkerID    = "worker"
 	defaultJobCapacity = 50
+	// defaultJobTTL, minJobTTL and maxJobTTL are how long a finished Job is
+	// kept once its exit record is stored (JOB_TTL_SECONDS): its default and
+	// the range the worker accepts, the chart's execution.jobTTLMinutes.
+	defaultJobTTL = 30 * time.Minute
+	minJobTTL     = time.Minute
+	maxJobTTL     = 7 * 24 * time.Hour
 	// MaxJobCapacity is the largest WORKER_JOB_CAPACITY, the chart's
 	// worker.jobCapacity maximum.
 	MaxJobCapacity = 10000
@@ -52,8 +59,15 @@ type Config struct {
 	ExecutionControllerServerName string
 	// WorkerID is the worker's id (WORKER_ID).
 	WorkerID string
-	// Namespace is the worker's namespace, where its Secrets are (K8S_NAMESPACE).
+	// Namespace is the worker's namespace, where its Secrets are and its Jobs
+	// run (K8S_NAMESPACE).
 	Namespace string
+	// JobServiceAccount is the ServiceAccount, with no permissions, every Job
+	// pod runs under (JOB_SERVICE_ACCOUNT).
+	JobServiceAccount string
+	// JobTTL is how long a finished Job is kept once execution-controller
+	// stored its exit record, for debugging (JOB_TTL_SECONDS).
+	JobTTL time.Duration
 	// IdentitySecret is the Secret the worker keeps its key and certificate in
 	// (WORKER_IDENTITY_SECRET), and RegistrationSecret the one it reads its
 	// registration token and the worker certificate authority from
@@ -92,6 +106,8 @@ func Load(v *pkgconfig.Validator) Config {
 		ExecutionControllerServerName: serverName,
 		WorkerID:                      workerID(v),
 		Namespace:                     v.Require("K8S_NAMESPACE"),
+		JobServiceAccount:             v.Require("JOB_SERVICE_ACCOUNT"),
+		JobTTL:                        jobTTL(v),
 		IdentitySecret:                v.Require("WORKER_IDENTITY_SECRET"),
 		RegistrationSecret:            v.Require("WORKER_REGISTRATION_SECRET"),
 		JobCapacity:                   jobCapacity(v),
@@ -183,4 +199,20 @@ func jobCapacity(v *pkgconfig.Validator) uint32 {
 		return defaultJobCapacity
 	}
 	return uint32(n)
+}
+
+// jobTTL reads JOB_TTL_SECONDS, whole seconds from minJobTTL to maxJobTTL;
+// unset selects defaultJobTTL.
+func jobTTL(v *pkgconfig.Validator) time.Duration {
+	raw := os.Getenv("JOB_TTL_SECONDS")
+	if raw == "" {
+		return defaultJobTTL
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < int(minJobTTL.Seconds()) || n > int(maxJobTTL.Seconds()) {
+		v.Add(fmt.Sprintf("JOB_TTL_SECONDS (invalid value %q: expected whole seconds from %d to %d)",
+			raw, int(minJobTTL.Seconds()), int(maxJobTTL.Seconds())))
+		return defaultJobTTL
+	}
+	return time.Duration(n) * time.Second
 }

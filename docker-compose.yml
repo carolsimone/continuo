@@ -592,7 +592,11 @@ services:
   # which scripts/setup.sh creates with scripts/worker-pki.sh. Behind the
   # worker-dev profile, so a plain `docker compose build` or `up` (CI's
   # included) neither builds nor starts it:
-  # `docker compose --profile worker-dev up -d worker`.
+  # `docker compose --profile worker-dev up -d worker`. execution-controller
+  # hands every dbt run to the worker: with no worker ever registered, a dbt
+  # run started here fails create_failed once its launch tries are spent, and
+  # with a registered worker that is not connected, it waits in starting until
+  # the worker connects.
   worker:
     profiles: ["worker-dev"]
     build:
@@ -613,6 +617,11 @@ services:
       - NO_PROXY=${WORKER_NO_PROXY:-}
       - WORKER_IDENTITY_SECRET=worker-identity
       - WORKER_REGISTRATION_SECRET=worker-registration
+      # The Jobs the worker creates run under execution-controller's Job
+      # ServiceAccount and are kept as long as execution-controller keeps its
+      # own once their exit record is stored.
+      - JOB_SERVICE_ACCOUNT=continuo-job
+      - JOB_TTL_SECONDS=1800
     volumes:
       - ./worker:/app/worker
       - ./pkg:/app/pkg

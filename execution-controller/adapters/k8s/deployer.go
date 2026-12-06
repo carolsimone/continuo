@@ -9,11 +9,14 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
 // JobSelector matches the label every Job execution-controller creates, and
-// every pod of one, carries; the Job watch observes exactly these.
-const JobSelector = "app=dbt-job"
+// every pod of one, carries, and leaves out the Jobs the worker created
+// (recipe.WorkerLabel), which the worker follows itself; the Job watch
+// observes exactly these.
+const JobSelector = "app=dbt-job,!" + recipe.WorkerLabel
 
 // Deployer adapts the K8sClient to the domain deploy.Deployer port. It holds
 // the namespace and the deadlines of the Jobs it creates, so those
@@ -40,17 +43,29 @@ func NewDeployer(client *K8sClient, namespace string, startTimeout, legTimeout t
 // no command builds, is deploy.ErrInvalidNodeType and a dispatch without a
 // timeout deploy.ErrMalformedDispatch; neither can ever succeed.
 func (d *Deployer) Deploy(ctx context.Context, spec deploy.JobSpec) error {
+	params, err := d.queryParams(spec)
+	if err != nil {
+		return err
+	}
+	return d.client.CreateQueryJob(ctx, params)
+}
+
+// queryParams maps spec onto the params of the Job of one attempt, its
+// deadline included. A node type the vocabulary does not declare is
+// deploy.ErrInvalidNodeType and a dispatch without a timeout
+// deploy.ErrMalformedDispatch, both permanent.
+func (d *Deployer) queryParams(spec deploy.JobSpec) (JobParams, error) {
 	nodeType, err := pkg_model.ParseNodeType(spec.NodeType)
 	if err != nil {
-		return fmt.Errorf("%w: %w: %w", pkgevents.ErrPermanent, deploy.ErrInvalidNodeType, err)
+		return JobParams{}, fmt.Errorf("%w: %w: %w", pkgevents.ErrPermanent, deploy.ErrInvalidNodeType, err)
 	}
 	if spec.TimeoutSeconds <= 0 {
-		return fmt.Errorf("%w: timeout_seconds %d for Job %s", errors.Join(deploy.ErrMalformedDispatch, pkgevents.ErrPermanent),
+		return JobParams{}, fmt.Errorf("%w: timeout_seconds %d for Job %s", errors.Join(deploy.ErrMalformedDispatch, pkgevents.ErrPermanent),
 			spec.TimeoutSeconds, spec.JobName)
 	}
 	params := jobParamsFromSpec(spec, nodeType, d.namespace)
 	params.ActiveDeadlineSeconds = d.deadline(time.Duration(spec.TimeoutSeconds) * time.Second)
-	return d.client.CreateQueryJob(ctx, params)
+	return params, nil
 }
 
 // deadline is a Job's activeDeadlineSeconds for a container that may run for

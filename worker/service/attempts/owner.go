@@ -1,0 +1,542 @@
+// Package attempts owns every attempt the worker runs, from its Run intent to
+// the deletion of its Job: it acts on Run intents in number order (creating
+// the Job a recipe describes, or adopting one of the same name and labels),
+// follows each Job with live reads, ends an attempt that cannot start or ran
+// past its deadline, and once an attempt ended delivers its log, seals its
+// exit record on the Job and sends it until execution-controller answers that
+// it stored it. A stored record's Job is deleted after the debugging window.
+// It keeps the worker's "done up to" (attempt.Ledger). What it must remember
+// lives on the Jobs, so a restarted worker finds it again (Restore).
+package attempts
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/service/ports"
+)
+
+// Config holds the owner's clocks; a zero field selects its default.
+type Config struct {
+	// Check is how often every held attempt is read again, beside the reads
+	// a change of its Job or pods triggers. Default 5 seconds.
+	Check time.Duration
+	// Resend is how often every exit record that waits to be stored is sent
+	// again. Default 30 seconds.
+	Resend time.Duration
+	// JobTTL is how long a Job is kept once its exit record is stored, for
+	// debugging (JOB_TTL_SECONDS). Default 30 minutes.
+	JobTTL time.Duration
+	// Cleanup is how often the Jobs whose window passed are deleted. Default
+	// 1 minute.
+	Cleanup time.Duration
+	// CreateTries is how many times a Job is tried before the attempt fails
+	// to launch, CreateBackoff the first wait between tries, doubled after
+	// each. Defaults 3 and 1 second.
+	CreateTries   int
+	CreateBackoff time.Duration
+	// StoreWait is how long an exit record waits for its log to be stored
+	// before it goes without it. Default 2 minutes.
+	StoreWait time.Duration
+	// DeadlineGrace is how long past a Job's deadline the worker waits for
+	// Kubernetes to stop it before it deletes the Job itself. Default 30
+	// seconds.
+	DeadlineGrace time.Duration
+}
+
+func (c Config) withDefaults() Config {
+	def := func(d *time.Duration, v time.Duration) {
+		if *d <= 0 {
+			*d = v
+		}
+	}
+	def(&c.Check, 5*time.Second)
+	def(&c.Resend, 30*time.Second)
+	def(&c.JobTTL, 30*time.Minute)
+	def(&c.Cleanup, time.Minute)
+	def(&c.CreateBackoff, time.Second)
+	def(&c.StoreWait, 2*time.Minute)
+	def(&c.DeadlineGrace, 30*time.Second)
+	if c.CreateTries <= 0 {
+		c.CreateTries = 3
+	}
+	return c
+}
+
+// outQueue is how many messages wait for the connector; a message that finds
+// it full is dropped: progress is repeated by nothing and harms nothing when
+// lost, and an exit record is sent again until it is stored.
+const outQueue = 256
+
+// intentQueue is how many intents wait to be acted on.
+const intentQueue = 256
+
+// Owner owns the worker's attempts; see the package documentation.
+type Owner struct {
+	cfg    Config
+	jobs   ports.Jobs
+	files  ports.Files
+	logger *slog.Logger
+	now    func() time.Time
+
+	intents chan protocol.Intent
+	out     chan protocol.Outgoing
+
+	mu     sync.Mutex
+	ledger attempt.Ledger
+	// held are the attempts whose Job runs, by Job name.
+	held map[string]*held
+	// unstored are the exit records that wait for execution-controller to
+	// store them, by attempt.
+	unstored map[string]*unstored
+}
+
+// held is one attempt whose Job the worker follows.
+type held struct {
+	name, attempt    string
+	intent           uint64
+	createdAt        time.Time
+	startTimeout     time.Duration
+	deadline         time.Duration
+	stopOnStartError bool
+	// judged is how the worker judged the attempt when it ended it itself.
+	judged *attempt.Judged
+	// runningSent is true once the main container's start was reported.
+	runningSent bool
+	// finishing is true while the attempt's log is delivered and its record
+	// sealed.
+	finishing bool
+}
+
+// unstored is an exit record waiting to be stored; job is the Job it is
+// sealed on, empty for a Run that got no Job.
+type unstored struct {
+	record attempt.Record
+	job    string
+}
+
+// New returns an Owner; call Restore, then Run.
+func New(cfg Config, jobs ports.Jobs, logger *slog.Logger) *Owner {
+	return &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, now: time.Now,
+		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
+		held: map[string]*held{}, unstored: map[string]*unstored{}}
+}
+
+var _ ports.Attempts = (*Owner)(nil)
+
+// Restore reads the Jobs the worker created: a Job whose exit record is
+// sealed and not stored has it sent again, and one with no record is
+// followed again.
+func (o *Owner) Restore(ctx context.Context) error {
+	jobs, err := o.jobs.List(ctx)
+	if err != nil {
+		return fmt.Errorf("list the worker's Jobs: %w", err)
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, j := range jobs {
+		switch {
+		case j.Sealed != nil && j.StoredAt == nil:
+			o.unstored[j.Attempt] = &unstored{record: *j.Sealed, job: j.Name}
+		case j.Sealed == nil:
+			o.held[j.Name] = &held{name: j.Name, attempt: j.Attempt, intent: j.Intent, createdAt: j.CreatedAt,
+				startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError}
+		}
+	}
+	o.logger.Info("Found the worker's Jobs", "followed", len(o.held), "records_to_send", len(o.unstored))
+	return nil
+}
+
+// Run acts on intents, follows the held attempts, delivers their logs
+// through files, sends again the records that wait to be stored and deletes
+// the Jobs whose window passed, until ctx ends.
+func (o *Owner) Run(ctx context.Context, files ports.Files) {
+	o.files = files
+	go o.actOnIntents(ctx)
+	check := time.NewTicker(o.cfg.Check)
+	defer check.Stop()
+	resend := time.NewTicker(o.cfg.Resend)
+	defer resend.Stop()
+	cleanup := time.NewTicker(o.cfg.Cleanup)
+	defer cleanup.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case name := <-o.jobs.Changes():
+			o.check(ctx, name)
+		case <-check.C:
+			for _, name := range o.heldNames() {
+				o.check(ctx, name)
+			}
+		case <-resend.C:
+			o.resend()
+		case <-cleanup.C:
+			o.cleanup(ctx)
+		}
+	}
+}
+
+// DoneUpTo is the worker's "done up to" (attempt.Ledger.DoneUpTo).
+func (o *Owner) DoneUpTo() uint64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.ledger.DoneUpTo()
+}
+
+// Welcomed takes the "done up to" execution-controller saved and sends again
+// every exit record that waits to be stored.
+func (o *Owner) Welcomed(saved uint64) {
+	o.mu.Lock()
+	o.ledger.Welcomed(saved)
+	o.mu.Unlock()
+	o.resend()
+}
+
+// Take queues an intent to act on in number order; it waits while the queue
+// is full.
+func (o *Owner) Take(ctx context.Context, in protocol.Intent) error {
+	select {
+	case o.intents <- in:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Out receives the messages to send.
+func (o *Owner) Out() <-chan protocol.Outgoing { return o.out }
+
+// Stored takes execution-controller's answer that it stored an attempt's exit
+// record: the record is no longer sent, a Run that got no Job no longer holds
+// "done up to" back, and a Job is noted stored, to be deleted once the
+// debugging window passed.
+func (o *Owner) Stored(es protocol.ExitStored) {
+	o.mu.Lock()
+	u, ok := o.unstored[es.Attempt]
+	if ok {
+		delete(o.unstored, es.Attempt)
+		if u.job == "" {
+			o.ledger.Confirmed(u.record.Intent)
+		}
+	}
+	o.mu.Unlock()
+	if !ok || u.job == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := o.jobs.MarkStored(ctx, u.job, o.now()); err != nil {
+		o.logger.Warn("Noting the stored exit record on its Job failed; the Job is kept until Kubernetes' own time-to-live",
+			"job_name", u.job, "error", err)
+	}
+}
+
+// emit hands m to the connector, or drops it when the queue is full.
+func (o *Owner) emit(m protocol.Outgoing) {
+	select {
+	case o.out <- m:
+	default:
+		o.logger.Warn("The send queue is full; a message waits for its next sending")
+	}
+}
+
+func (o *Owner) actOnIntents(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case in := <-o.intents:
+			o.act(ctx, in)
+		}
+	}
+}
+
+// act acts on one intent, unless the worker acted on it already. A Run whose
+// attempt already has a sealed record has the record sent again, and one
+// whose Job the worker follows is reported accepted again.
+func (o *Owner) act(ctx context.Context, in protocol.Intent) {
+	o.mu.Lock()
+	due := o.ledger.Due(in.Number)
+	o.mu.Unlock()
+	if !due {
+		o.logger.Debug("Intent already acted on", "number", in.Number)
+		return
+	}
+	if in.Run == nil {
+		o.mu.Lock()
+		o.ledger.Acted(in.Number)
+		o.mu.Unlock()
+		o.logger.Warn("Intent asks for no kind of work this worker knows", "number", in.Number)
+		return
+	}
+	run := in.Run
+	log := o.logger.With("number", in.Number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
+	if err := run.Recipe.Check(); err != nil {
+		log.Warn("Refusing a recipe the worker cannot follow", "error", err)
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: in.Number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: err.Error()})
+		return
+	}
+	o.mu.Lock()
+	_, sealed := o.unstored[run.Attempt]
+	o.mu.Unlock()
+	if sealed {
+		o.mu.Lock()
+		o.ledger.Acted(in.Number)
+		o.mu.Unlock()
+		o.resend()
+		return
+	}
+	createdAt, adopted, err := o.create(ctx, run, in.Number)
+	switch {
+	case errors.Is(err, ports.ErrNameTaken):
+		log.Warn("A Job of the name exists for another attempt; no Job is created", "error", err)
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: in.Number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
+		return
+	case err != nil:
+		log.Error("Kubernetes refused the Job on every try", "tries", o.cfg.CreateTries, "error", err)
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: in.Number, Ending: pkgmodel.WorkerEndingLaunchFailed, PlatformText: err.Error()})
+		return
+	}
+	j := run.Recipe.Job
+	o.mu.Lock()
+	o.ledger.Acted(in.Number)
+	if _, ok := o.held[j.Name]; !ok {
+		o.held[j.Name] = &held{name: j.Name, attempt: run.Attempt, intent: in.Number, createdAt: createdAt,
+			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
+			stopOnStartError: j.StopOnStartError}
+	}
+	done := o.ledger.DoneUpTo()
+	o.mu.Unlock()
+	log.Info("Run accepted", "adopted", adopted)
+	o.emit(protocol.Outgoing{Progress: &protocol.Progress{Attempt: run.Attempt, AcceptedIntent: in.Number, DoneUpTo: done}})
+}
+
+// create creates the Run's Job, trying again with a growing wait while
+// Kubernetes refuses it, CreateTries times in all, and returns when the Job
+// was created: an adopted Job's start timeout counts from its own creation.
+func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (time.Time, bool, error) {
+	wait := o.cfg.CreateBackoff
+	var err error
+	for try := 1; try <= o.cfg.CreateTries; try++ {
+		createdAt, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe)
+		err = createErr
+		if err == nil || errors.Is(err, ports.ErrNameTaken) {
+			return createdAt, adopted, err
+		}
+		if try < o.cfg.CreateTries {
+			o.logger.Warn("Creating the Job failed; trying again", "job_name", run.Recipe.Job.Name, "try", try, "error", err)
+			select {
+			case <-time.After(wait):
+			case <-ctx.Done():
+				return time.Time{}, false, ctx.Err()
+			}
+			wait *= 2
+		}
+	}
+	return time.Time{}, false, err
+}
+
+// noJob answers, with rec, a Run the worker acted on without creating a
+// Job: the record, carrying "done up to", waits to be stored and is sent
+// until it is.
+func (o *Owner) noJob(rec attempt.Record) {
+	o.mu.Lock()
+	o.ledger.Refused(rec.Intent)
+	rec.DoneUpTo = o.ledger.DoneUpToWith(rec.Intent)
+	rec = rec.Bounded().Sealed()
+	o.unstored[rec.Attempt] = &unstored{record: rec}
+	o.mu.Unlock()
+	o.emit(protocol.Outgoing{Exit: &rec})
+}
+
+// resend sends every record that waits to be stored; the record of a Run
+// that got no Job carries the "done up to" of now.
+func (o *Owner) resend() {
+	o.mu.Lock()
+	var records []attempt.Record
+	for _, u := range o.unstored {
+		if u.job == "" {
+			u.record.DoneUpTo = o.ledger.DoneUpToWith(u.record.Intent)
+			u.record = u.record.Sealed()
+		}
+		records = append(records, u.record)
+	}
+	o.mu.Unlock()
+	for i := range records {
+		o.emit(protocol.Outgoing{Exit: &records[i]})
+	}
+}
+
+func (o *Owner) heldNames() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	names := make([]string, 0, len(o.held))
+	for name := range o.held {
+		names = append(names, name)
+	}
+	return names
+}
+
+// check reads a held attempt's Job and pods: it reports the main container's
+// start, ends an attempt that cannot start, did not start within its start
+// timeout or ran past its deadline by deleting its Job, and finishes one that
+// ended.
+func (o *Owner) check(ctx context.Context, name string) {
+	o.mu.Lock()
+	h, ok := o.held[name]
+	if !ok || h.finishing {
+		o.mu.Unlock()
+		return
+	}
+	o.mu.Unlock()
+	obs, err := o.jobs.Observe(ctx, name)
+	if err != nil {
+		o.logger.Warn("Reading the Job failed; read again at the next check", "job_name", name, "error", err)
+		return
+	}
+	if since, started := obs.MainRunningSince(); started && !h.runningSent {
+		h.runningSent = true
+		o.emit(protocol.Outgoing{Progress: &protocol.Progress{Attempt: h.attempt,
+			Running: &protocol.ContainerRunning{Container: mainName(obs), Main: true, Since: since}}})
+	}
+	if obs.Ended() {
+		o.mu.Lock()
+		h.finishing = true
+		o.mu.Unlock()
+		go o.finish(ctx, h, obs)
+		return
+	}
+	if h.judged != nil {
+		return
+	}
+	age := o.now().Sub(h.createdAt)
+	if ending, text, stuck := obs.StartError(); stuck && h.stopOnStartError {
+		o.end(ctx, h, attempt.Judged{Ending: ending, Text: text})
+	} else if !obs.Started() && age >= h.startTimeout {
+		o.end(ctx, h, attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)})
+	} else if age >= h.deadline+o.cfg.DeadlineGrace {
+		o.end(ctx, h, attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,
+			Text: fmt.Sprintf("the Job ran past its deadline of %s and Kubernetes had not stopped it", h.deadline)})
+	}
+}
+
+// end ends an attempt the worker judged, by deleting its Job with its pods;
+// the attempt finishes once they are gone.
+func (o *Owner) end(ctx context.Context, h *held, j attempt.Judged) {
+	h.judged = &j
+	o.logger.Warn("Ending an attempt that cannot run; its Job is deleted", "job_name", h.name, "ending", j.Ending, "text", j.Text)
+	if err := o.jobs.Delete(ctx, h.name); err != nil {
+		o.logger.Warn("Deleting the Job failed; deleted again at the next check", "job_name", h.name, "error", err)
+		h.judged = nil
+	}
+}
+
+func mainName(obs attempt.Observation) string {
+	for _, p := range obs.Pods {
+		if p.Main.Name != "" {
+			return p.Main.Name
+		}
+	}
+	return ""
+}
+
+// finish delivers the log of an attempt that ended, seals its exit record on
+// its Job (when the Job still exists) and sends it. A log that cannot be
+// stored within StoreWait is left out, and the record says so.
+func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
+	log, complete := "", false
+	if obs.Started() {
+		var err error
+		log, complete, err = o.jobs.ReadLog(ctx, h.name)
+		if err != nil {
+			o.logger.Warn("Reading the attempt's log failed", "job_name", h.name, "error", err)
+		}
+	}
+	ending, text := obs.Ending(h.judged)
+	block, last := attempt.Printed(log)
+	rec := attempt.Record{Attempt: h.attempt, Intent: h.intent, Ending: ending, PlatformText: text,
+		Containers: obs.ContainerEnds(), LogLocation: o.deliver(ctx, h, log), ResultBlock: block, LastLines: last,
+		JobSucceeded: obs.JobSucceeded}
+	if main := mainName(obs); main != "" {
+		rec.Output = []attempt.OutputTotal{{Container: main, Bytes: uint64(len(log)), Complete: complete}}
+	}
+	rec = rec.Bounded().Sealed()
+	job := ""
+	if obs.JobPresent {
+		if err := o.jobs.Seal(ctx, h.name, rec); err != nil {
+			o.logger.Warn("Sealing the exit record on the Job failed; the attempt is finished again at the next check",
+				"job_name", h.name, "error", err)
+			o.mu.Lock()
+			h.finishing = false
+			o.mu.Unlock()
+			return
+		}
+		job = h.name
+	}
+	o.mu.Lock()
+	delete(o.held, h.name)
+	o.unstored[h.attempt] = &unstored{record: rec, job: job}
+	o.mu.Unlock()
+	o.logger.Info("Attempt ended", "job_name", h.name, "attempt", h.attempt, "ending", ending, "digest", rec.Digest)
+	o.emit(protocol.Outgoing{Exit: &rec})
+}
+
+// deliver hands execution-controller the attempt's log, trying again until
+// it is stored, refused, or StoreWait has passed, and returns where it was
+// stored (empty when it was not).
+func (o *Owner) deliver(ctx context.Context, h *held, log string) string {
+	if log == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
+	defer cancel()
+	wait := time.Second
+	for {
+		location, refused, err := o.files.DeliverLog(ctx, h.attempt, log)
+		switch {
+		case err == nil && refused == "":
+			return location
+		case refused != "":
+			o.logger.Warn("execution-controller refused the attempt's log", "job_name", h.name, "reason", refused)
+			return ""
+		}
+		o.logger.Warn("Delivering the attempt's log failed; trying again", "job_name", h.name, "error", err)
+		select {
+		case <-time.After(wait):
+			wait = min(wait*2, 15*time.Second)
+		case <-ctx.Done():
+			o.logger.Error("The attempt's log could not be stored in time; its exit record goes without it",
+				"job_name", h.name, "waited", o.cfg.StoreWait)
+			return ""
+		}
+	}
+}
+
+// cleanup deletes the Jobs whose exit record was stored longer than JobTTL
+// ago.
+func (o *Owner) cleanup(ctx context.Context) {
+	jobs, err := o.jobs.List(ctx)
+	if err != nil {
+		o.logger.Warn("Listing the worker's Jobs failed; tried again at the next cleanup", "error", err)
+		return
+	}
+	for _, j := range jobs {
+		if j.StoredAt == nil || o.now().Sub(*j.StoredAt) < o.cfg.JobTTL {
+			continue
+		}
+		if err := o.jobs.Delete(ctx, j.Name); err != nil {
+			o.logger.Warn("Deleting a finished Job failed; tried again at the next cleanup", "job_name", j.Name, "error", err)
+			continue
+		}
+		o.logger.Info("Deleted a finished Job once its debugging window passed", "job_name", j.Name, "attempt", j.Attempt)
+	}
+}

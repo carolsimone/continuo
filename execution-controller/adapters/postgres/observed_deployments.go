@@ -39,9 +39,9 @@ func (r *observedDeployments) GetByJobName(ctx context.Context, jobName string) 
 	var rows []*deploymentRow
 	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
 		FROM deployments
-		WHERE job_name = $1 AND deployed_at IS NOT NULL
-		ORDER BY created_at DESC
-		LIMIT 1`, jobName); err != nil {
+		WHERE job_name = $1 AND (deployed_at IS NOT NULL OR (worker_id IS NOT NULL AND status = $2))
+		ORDER BY deployed_at IS NOT NULL DESC, created_at DESC
+		LIMIT 1`, jobName, string(model.StatusTerminating)); err != nil {
 		return nil, fmt.Errorf("get deployment for job %s: %w", jobName, err)
 	}
 	if len(rows) == 0 {
@@ -55,8 +55,9 @@ func (r *observedDeployments) ListObservedJobNames(ctx context.Context) ([]strin
 	if err := r.exec.SelectContext(ctx, &names, `
 		SELECT job_name FROM deployments
 		WHERE job_name IS NOT NULL
+		  AND (worker_id IS NULL OR status = $2)
 		  AND status = ANY($1)`,
-		startedStatuses()); err != nil {
+		startedStatuses(), string(model.StatusTerminating)); err != nil {
 		return nil, fmt.Errorf("list observed deployments: %w", err)
 	}
 	return names, nil

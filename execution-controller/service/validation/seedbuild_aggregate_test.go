@@ -12,6 +12,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/streams"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -225,6 +226,9 @@ type modeScopedDepRepo struct {
 func (r *modeScopedDepRepo) Add(context.Context, *model.Deployment) error { return nil }
 func (r *modeScopedDepRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
+}
+func (r *modeScopedDepRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
+	return nil, sql.ErrNoRows
 }
 
 func (r *modeScopedDepRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {

@@ -72,6 +72,10 @@ type Deployment struct {
 	facts AttemptFacts
 	// lastReport is the report last emitted for a production attempt.
 	lastReport *Report
+
+	// worker is what execution-controller knows of an attempt it handed to
+	// the worker; its zero value for one it runs itself.
+	worker workerAssignment
 }
 
 // NewDeployment starts a fresh pending Deployment due immediately.

@@ -530,6 +530,133 @@ func (v WorkerLeaveReason) IsValid() bool {
 	return false
 }
 
+// WorkerEnding — How an attempt the worker ran ended, in a plain word the worker's Kubernetes adapter turns Kubernetes' words into. Travels as `ending` on the worker protocol's Exit message (pkg/proto/worker/v1); execution-controller alone decides what the word means, turning it into a failure_reason (domain/model.ReasonOfEnding).
+// Values come from the vocabulary "worker_ending" in contract.yaml, in
+// declaration order.
+type WorkerEnding string
+
+const (
+	// WorkerEndingNone — the container that decides the attempt (the main container, or the init container that failed before it) exited on its own; its exit code decides the attempt.
+	WorkerEndingNone WorkerEnding = "none"
+	// WorkerEndingKilledBySignal — that container exited with the code of a signal kill (137 or 143); its exit code decides the attempt.
+	WorkerEndingKilledBySignal WorkerEnding = "killed_by_signal"
+	// WorkerEndingOutOfMemory — that container was killed for exceeding its memory (OOMKilled).
+	WorkerEndingOutOfMemory WorkerEnding = "out_of_memory"
+	// WorkerEndingEvicted — the kubelet evicted the pod under node resource pressure.
+	WorkerEndingEvicted WorkerEnding = "evicted"
+	// WorkerEndingNodeLost — no pod of the attempt can run again, yet none showed how it ended and the Job did not report success.
+	WorkerEndingNodeLost WorkerEnding = "node_lost"
+	// WorkerEndingVanished — someone other than the worker deleted the attempt's Job, and nothing seen of the attempt shows how it ended.
+	WorkerEndingVanished WorkerEnding = "vanished"
+	// WorkerEndingLaunchFailed — Kubernetes refused the attempt's Job on every one of the worker's creation tries.
+	WorkerEndingLaunchFailed WorkerEnding = "launch_failed"
+	// WorkerEndingImagePullFailed — the pod could not pull an image (ErrImagePull, ImagePullBackOff); the worker deleted the Job.
+	WorkerEndingImagePullFailed WorkerEnding = "image_pull_failed"
+	// WorkerEndingInvalidImage — an image reference of the pod is malformed (InvalidImageName); the worker deleted the Job.
+	WorkerEndingInvalidImage WorkerEnding = "invalid_image"
+	// WorkerEndingMissingConfig — a Secret or ConfigMap the pod reads is missing (CreateContainerConfigError); the worker deleted the Job.
+	WorkerEndingMissingConfig WorkerEnding = "missing_config"
+	// WorkerEndingImageUser — an image of the pod names its user by name, or runs as root, so Kubernetes cannot run it as a user other than root (CreateContainerConfigError under runAsNonRoot); the worker deleted the Job.
+	WorkerEndingImageUser WorkerEnding = "image_user"
+	// WorkerEndingCreateFailed — the container runtime could not create a container (CreateContainerError); the worker deleted the Job.
+	WorkerEndingCreateFailed WorkerEnding = "create_failed"
+	// WorkerEndingStartTimeout — no container of the pod, init or main, had started when the recipe's start timeout expired; the worker deleted the Job.
+	WorkerEndingStartTimeout WorkerEnding = "start_timeout"
+	// WorkerEndingDeadlineExceeded — the Job ran past the recipe's deadline and was stopped.
+	WorkerEndingDeadlineExceeded WorkerEnding = "deadline_exceeded"
+	// WorkerEndingNameTaken — a Job of the recipe's name already exists for another task or attempt, so the worker created none.
+	WorkerEndingNameTaken WorkerEnding = "name_taken"
+	// WorkerEndingRefused — the worker refused the Run before it created a Job, for the worker_refusal word Exit's `refusal` names.
+	WorkerEndingRefused WorkerEnding = "refused"
+)
+
+// WorkerEndings returns every value in contract.yaml declaration order.
+func WorkerEndings() []WorkerEnding {
+	return []WorkerEnding{
+		WorkerEndingNone,
+		WorkerEndingKilledBySignal,
+		WorkerEndingOutOfMemory,
+		WorkerEndingEvicted,
+		WorkerEndingNodeLost,
+		WorkerEndingVanished,
+		WorkerEndingLaunchFailed,
+		WorkerEndingImagePullFailed,
+		WorkerEndingInvalidImage,
+		WorkerEndingMissingConfig,
+		WorkerEndingImageUser,
+		WorkerEndingCreateFailed,
+		WorkerEndingStartTimeout,
+		WorkerEndingDeadlineExceeded,
+		WorkerEndingNameTaken,
+		WorkerEndingRefused,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v WorkerEnding) IsValid() bool {
+	switch v {
+	case WorkerEndingNone:
+		return true
+	case WorkerEndingKilledBySignal:
+		return true
+	case WorkerEndingOutOfMemory:
+		return true
+	case WorkerEndingEvicted:
+		return true
+	case WorkerEndingNodeLost:
+		return true
+	case WorkerEndingVanished:
+		return true
+	case WorkerEndingLaunchFailed:
+		return true
+	case WorkerEndingImagePullFailed:
+		return true
+	case WorkerEndingInvalidImage:
+		return true
+	case WorkerEndingMissingConfig:
+		return true
+	case WorkerEndingImageUser:
+		return true
+	case WorkerEndingCreateFailed:
+		return true
+	case WorkerEndingStartTimeout:
+		return true
+	case WorkerEndingDeadlineExceeded:
+		return true
+	case WorkerEndingNameTaken:
+		return true
+	case WorkerEndingRefused:
+		return true
+	}
+	return false
+}
+
+// WorkerRefusal — Why the worker refused a Run before it created a Job. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused.
+// Values come from the vocabulary "worker_refusal" in contract.yaml, in
+// declaration order.
+type WorkerRefusal string
+
+const (
+	// WorkerRefusalRecipeUnsupported — the worker cannot follow the recipe - a recipe version it does not know, no main container or more than one, a container without a name or an image, a mount of a scratch folder the recipe does not name, a security profile it does not know, or a label the worker sets itself.
+	WorkerRefusalRecipeUnsupported WorkerRefusal = "recipe_unsupported"
+)
+
+// WorkerRefusals returns every value in contract.yaml declaration order.
+func WorkerRefusals() []WorkerRefusal {
+	return []WorkerRefusal{
+		WorkerRefusalRecipeUnsupported,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v WorkerRefusal) IsValid() bool {
+	switch v {
+	case WorkerRefusalRecipeUnsupported:
+		return true
+	}
+	return false
+}
+
 // NodeRuntime — The toolchain that builds a graph node, or external when nothing in continuo builds it.
 // Values come from the vocabulary "node_runtime" in contract.yaml, in
 // declaration order.
@@ -1007,6 +1134,8 @@ const (
 	FailureReasonMalformedDispatch FailureReason = "malformed_dispatch"
 	// FailureReasonJobNameCollision — a Job of the dispatched name already exists for another task or attempt.
 	FailureReasonJobNameCollision FailureReason = "job_name_collision"
+	// FailureReasonRecipeRefused — the worker refused the attempt's recipe before it created a Job (a worker_refusal word), so trying again cannot help.
+	FailureReasonRecipeRefused FailureReason = "recipe_refused"
 	// FailureReasonImageContractMismatch — the python harness found that the contract, script, imports or assets baked into the image do not hash to the content_hash the dispatch carries, so the image is not the code the release promoted.
 	FailureReasonImageContractMismatch FailureReason = "image_contract_mismatch"
 	// FailureReasonSeedFullRefreshDisabled — the seed sets +full_refresh false and an automatic load needs its table rebuilt (a column change), so no command can apply it; refused before any container starts. An operator's full refresh overrides the setting instead.
@@ -1056,6 +1185,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonInvalidNodeType,
 		FailureReasonMalformedDispatch,
 		FailureReasonJobNameCollision,
+		FailureReasonRecipeRefused,
 		FailureReasonImageContractMismatch,
 		FailureReasonSeedFullRefreshDisabled,
 		FailureReasonSeedFullRefreshMacroConflict,
@@ -1110,6 +1240,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonMalformedDispatch:
 		return true
 	case FailureReasonJobNameCollision:
+		return true
+	case FailureReasonRecipeRefused:
 		return true
 	case FailureReasonImageContractMismatch:
 		return true
@@ -1179,6 +1311,8 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonMalformedDispatch:
 		return FailureClassInvalid
 	case FailureReasonJobNameCollision:
+		return FailureClassInvalid
+	case FailureReasonRecipeRefused:
 		return FailureClassInvalid
 	case FailureReasonImageContractMismatch:
 		return FailureClassInvalid

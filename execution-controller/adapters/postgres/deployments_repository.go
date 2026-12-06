@@ -13,6 +13,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/serialization"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/google/uuid"
@@ -60,6 +61,10 @@ type deploymentRow struct {
 	OutcomeAt           *time.Time `db:"outcome_at"`
 	Facts               []byte     `db:"facts"`
 	LastReport          []byte     `db:"last_report"`
+	WorkerID            *string    `db:"worker_id"`
+	StartBy             *time.Time `db:"start_by"`
+	ExitEnding          *string    `db:"exit_ending"`
+	ExitDigest          *string    `db:"exit_digest"`
 }
 
 func (r *deploymentsRepository) Add(ctx context.Context, d *model.Deployment) error {
@@ -120,12 +125,14 @@ func (r *deploymentsRepository) Save(ctx context.Context, d *model.Deployment) e
 		SET status = $2, retry_count = $3, next_attempt_at = $4, deployed_at = $5, error_message = $6,
 		    outcome = $7, dbt_log_uri = $8, outcome_at = $9, run_results_uri = $10, failed_container = $11,
 		    facts = $12, last_report = $13,
+		    worker_id = $14, start_by = $15, exit_ending = $16, exit_digest = $17,
 		    state_changed_at = CASE WHEN status <> $2 THEN NOW() ELSE state_changed_at END
 		WHERE id = $1`
 	res, err := r.exec.ExecContext(ctx, query,
 		d.ID(), string(d.Status()), d.RetryCount(), d.NextAttemptAt(), d.DeployedAt(), d.ErrorMessage(),
 		nullableStr(d.Outcome()), nullableStr(d.DBTLogURI()), d.OutcomeAt(), nullableStr(d.DBTRunResultsURI()),
 		nullableStr(d.FailedContainer()), facts, report,
+		nullableStr(d.WorkerID()), d.StartBy(), nullableStr(string(d.ExitEnding())), nullableStr(d.ExitDigest()),
 	)
 	if err != nil {
 		return fmt.Errorf("save deployment %s: %w", d.ID(), err)
@@ -142,7 +149,8 @@ const validationSelectColumns = `
 	id, message_processing_id, task_id, run_id, tenant_id, job_params,
 	status, retry_count, max_retries, next_attempt_at,
 	created_at, deployed_at, error_message,
-	mode, release_id, node_id, outcome, dbt_log_uri, outcome_at, run_results_uri, failed_container, facts, last_report`
+	mode, release_id, node_id, outcome, dbt_log_uri, outcome_at, run_results_uri, failed_container, facts, last_report,
+	worker_id, start_by, exit_ending, exit_digest`
 
 func (r *deploymentsRepository) GetByReleaseNode(ctx context.Context, releaseID, nodeID string, mode model.Mode) (*model.Deployment, error) {
 	const query = `
@@ -156,6 +164,7 @@ func (r *deploymentsRepository) GetByReleaseNode(ctx context.Context, releaseID,
 		&row.CreatedAt, &row.DeployedAt, &row.ErrorMessage,
 		&row.Mode, &row.ReleaseID, &row.NodeID, &row.Outcome, &row.DBTLogURI, &row.OutcomeAt, &row.RunResultsURI,
 		&row.FailedContainer, &row.Facts, &row.LastReport,
+		&row.WorkerID, &row.StartBy, &row.ExitEnding, &row.ExitDigest,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, sql.ErrNoRows
@@ -257,6 +266,9 @@ func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deploymen
 		derefStr(row.Outcome), row.OutcomeAt, facts,
 	)
 	d.HydrateLastReport(r.decodeReport(row))
+	if row.WorkerID != nil {
+		d.HydrateWorker(*row.WorkerID, row.StartBy, pkgmodel.WorkerEnding(derefStr(row.ExitEnding)), derefStr(row.ExitDigest))
+	}
 	return d
 }
 
@@ -455,6 +467,23 @@ func (r *deploymentsRepository) LoadByJobName(ctx context.Context, jobName strin
 	var rows []*deploymentRow
 	if err := r.exec.SelectContext(ctx, &rows, query, jobName); err != nil {
 		return nil, fmt.Errorf("load deployment for job %s: %w", jobName, err)
+	}
+	if len(rows) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return r.toAggregate(rows[0]), nil
+}
+
+// LoadForWorker locks and returns the production deployment id names, in
+// whatever status, for the worker path: the attempt a Progress, an Exit or a
+// delivered file names. It returns sql.ErrNoRows when there is none.
+func (r *deploymentsRepository) LoadForWorker(ctx context.Context, id uuid.UUID) (*model.Deployment, error) {
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments
+		WHERE id = $1 AND mode = $2
+		FOR UPDATE`, id, string(model.ModeProduction)); err != nil {
+		return nil, fmt.Errorf("load deployment %s: %w", id, err)
 	}
 	if len(rows) == 0 {
 		return nil, sql.ErrNoRows

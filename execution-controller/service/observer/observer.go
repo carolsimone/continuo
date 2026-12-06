@@ -190,7 +190,8 @@ func (o *Observer) processNext(ctx context.Context) bool {
 }
 
 // Process observes the attempt of jobName's deployment once. A name whose
-// deployment awaits no result is ignored; a name no deployment deployed is
+// deployment awaits no result is ignored, and one whose attempt the worker
+// runs only has its Job deleted when the attempt was asked to stop; a name no deployment deployed is
 // judged by reapUnowned. Until the cache has synced, the name is queued again
 // a second later: an absence from it means nothing yet.
 func (o *Observer) Process(ctx context.Context, jobName string) error {
@@ -207,6 +208,9 @@ func (o *Observer) Process(ctx context.Context, jobName string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if dep.RunsOnWorker() {
+		return o.stopWorkerJob(ctx, dep)
 	}
 	if !dep.AwaitingResult() {
 		o.deps.Metrics.AwaitingPodStop(jobName, false)
@@ -233,6 +237,18 @@ func (o *Observer) Process(ctx context.Context, jobName string) error {
 		o.deps.Queue.AddAfter(jobName, o.cfg.StartTimeout-waited)
 	}
 	return o.record(ctx, dep, obs, now)
+}
+
+// stopWorkerJob deletes the Job of an attempt the worker runs that was asked
+// to stop, at every pass until the worker's exit record settles it: the
+// worker may create the Job after the deletion the stop made, and a
+// deletion that fails is retried with the name's backoff. The worker follows
+// its Jobs and reports their end, so nothing else is done for its attempts.
+func (o *Observer) stopWorkerJob(ctx context.Context, dep *model.Deployment) error {
+	if dep.Status() != model.StatusTerminating {
+		return nil
+	}
+	return o.deps.Terminator.DeleteJob(ctx, dep.JobName())
 }
 
 // Reasons a Job no deployment deployed is deleted for.
@@ -444,7 +460,7 @@ func (o *Observer) settleEnded(ctx context.Context, dep *model.Deployment, obs, 
 		d.RecordProbes(probes)
 		verdict := model.Classify(d.Facts())
 		if !verdict.Succeeded && !verdict.Stopped {
-			d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: fallbackMessage(verdict.Reason)})
+			d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
 		}
 		return o.settle(ctx, u, d, verdict, now)
 	})
@@ -462,14 +478,6 @@ func endedFacts(observe func(model.AttemptFacts), current func() model.AttemptFa
 	if v := model.Classify(current()); !v.Succeeded && !v.Stopped && v.Reason == pkgmodel.FailureReasonNodeLost {
 		observe(unexplained)
 	}
-}
-
-// fallbackMessage is the message of a failure no container or pod explained.
-func fallbackMessage(r pkgmodel.FailureReason) string {
-	if r == pkgmodel.FailureReasonNodeLost {
-		return "the pod was gone before its main container terminated"
-	}
-	return ""
 }
 
 // checkStop raises the alert on an attempt whose pod has awaited its stop

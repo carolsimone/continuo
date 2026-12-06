@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/connector"
@@ -61,6 +62,26 @@ type fakeStream struct {
 	incoming chan protocol.Incoming
 	closed   chan struct{}
 	once     sync.Once
+	// files holds every file delivered on the stream, by attempt.
+	filesMu sync.Mutex
+	files   map[string]string
+}
+
+// Deliver stores the file and answers the location logs/<attempt>.log.
+func (s *fakeStream) Deliver(_ context.Context, attempt, _ string, data []byte) (string, string, error) {
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
+	if s.files == nil {
+		s.files = map[string]string{}
+	}
+	s.files[attempt] = string(data)
+	return "logs/" + attempt + ".log", "", nil
+}
+
+func (s *fakeStream) delivered(attempt string) string {
+	s.filesMu.Lock()
+	defer s.filesMu.Unlock()
+	return s.files[attempt]
 }
 
 func newFakeStream(w protocol.Welcome) *fakeStream {
@@ -248,7 +269,7 @@ func TestAFirstStartRegistersOnceAndSaysHello(t *testing.T) {
 
 	hello := recvHello(t, s)
 
-	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{1},
+	assert.Equal(t, protocol.Hello{WorkerID: "worker", Version: "0.27.0", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion},
 		RecipeVersions: []uint32{1}, JobCapacity: 8, CheckResults: protocol.CheckResults{Ready: true}}, hello)
 	assert.Equal(t, 1, h.carrier.registerCount())
 	stored, _ := h.store.Load(context.Background())

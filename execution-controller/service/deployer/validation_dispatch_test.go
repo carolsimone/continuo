@@ -69,6 +69,9 @@ func (r *fakeDeploymentRepo) Add(context.Context, *model.Deployment) error { ret
 func (r *fakeDeploymentRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
 }
+func (r *fakeDeploymentRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
+	return nil, sql.ErrNoRows
+}
 
 func (r *fakeDeploymentRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
 	return nil, sql.ErrNoRows
@@ -299,6 +302,9 @@ func newChainDeploymentRepo(chain ...*model.Deployment) *chainDeploymentRepo {
 func (r *chainDeploymentRepo) Add(context.Context, *model.Deployment) error { return nil }
 func (r *chainDeploymentRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
+}
+func (r *chainDeploymentRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
+	return nil, sql.ErrNoRows
 }
 
 func (r *chainDeploymentRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {

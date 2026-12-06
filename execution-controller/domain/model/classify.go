@@ -25,9 +25,9 @@ const (
 
 // Classify decides how an attempt that has ended went, from everything
 // observed of it. A reason execution-controller already decided (it ended the
-// attempt itself, or found its Job missing) stands; otherwise the Job's
-// deadline, a memory kill, an eviction and the exit code are read in that
-// order. An attempt whose pods are gone without the main container having
+// attempt itself, or found its Job missing) stands; otherwise the worker's
+// ending word, the Job's deadline, a memory kill, an eviction and the exit
+// code are read in that order. An attempt whose pods are gone without the main container having
 // terminated, and without the Job reporting success, was lost with its node.
 // An attempt that was asked to stop and did not succeed is stopped, unless it
 // had already failed before the stop was asked for: that failure is how it
@@ -98,6 +98,8 @@ func classifyObserved(f AttemptFacts) Verdict {
 	switch {
 	case f.Reason != "":
 		return Verdict{Reason: f.Reason}
+	case f.EndingReason != "":
+		return Verdict{Reason: f.EndingReason}
 	case f.JobFailureReason == reasonDeadlineExceeded:
 		return Verdict{Reason: pkgmodel.FailureReasonDeadlineExceeded}
 	case f.TerminationReason == reasonOOMKilled:
@@ -116,4 +118,13 @@ func classifyObserved(f AttemptFacts) Verdict {
 	default:
 		return Verdict{Reason: pkgmodel.FailureReasonNodeLost}
 	}
+}
+
+// FallbackMessage is the message of a failure no container or pod explained:
+// a node lost with its pod.
+func FallbackMessage(r pkgmodel.FailureReason) string {
+	if r == pkgmodel.FailureReasonNodeLost {
+		return "the pod was gone before its main container terminated"
+	}
+	return ""
 }

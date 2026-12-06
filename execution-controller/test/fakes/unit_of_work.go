@@ -20,6 +20,7 @@ type FakeUnitOfWork struct {
 	Deployments         repository.DeploymentRepository
 	ValidationAggregate repository.ValidationAggregateRepository
 	Cancelled           repository.CancelledRunsRepository
+	WorkerIntents       repository.WorkerIntentRepository
 	MessageProcessing   messageprocessing.Repository
 
 	BeginCalled    int
@@ -37,6 +38,9 @@ func (f *FakeUnitOfWork) ValidationAggregateRepo() repository.ValidationAggregat
 }
 func (f *FakeUnitOfWork) CancelledRunsRepo() repository.CancelledRunsRepository {
 	return f.Cancelled
+}
+func (f *FakeUnitOfWork) WorkerIntentsRepo() repository.WorkerIntentRepository {
+	return f.WorkerIntents
 }
 func (f *FakeUnitOfWork) MessageProcessingRepo() messageprocessing.Repository {
 	return f.MessageProcessing

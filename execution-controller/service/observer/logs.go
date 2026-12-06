@@ -2,19 +2,12 @@ package observer
 
 import (
 	"context"
-	"fmt"
-	"strings"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 )
-
-// nothingToDo is what dbt prints when its selector matched no node. Only the
-// log of a node that is not Python is read for it: a Python task may print the
-// same words as ordinary output.
-const nothingToDo = "Nothing to do"
 
 // readLogs reads the log of d's pod and uploads it, with the structured result
 // block it printed when there is one, under keys named after the deployment;
@@ -43,17 +36,8 @@ func (o *Observer) readLogs(ctx context.Context, d *model.Deployment) model.Atte
 	if block == "" {
 		_, block = validationresult.Split(tail)
 	}
-	var blockMessage string
-	var blockReason pkgmodel.FailureReason
-	if block != "" {
-		// A "success" block describes a run that completed before an
-		// unrelated crash; its message and reason are not the failure's.
-		if r, err := validationresult.Parse([]byte(block)); err == nil && r.Status != "success" {
-			blockMessage = strings.TrimSpace(r.Message)
-			blockReason = model.ReasonFromResultBlock(r.Reason)
-		}
-	}
-	f := model.AttemptFacts{NothingToDo: !d.NodeType().IsPython() && strings.Contains(tail, nothingToDo), LogMessage: o.truncate(blockMessage), Reason: blockReason}
+	blockMessage, blockReason := model.ResultBlockFailure(block)
+	f := model.AttemptFacts{NothingToDo: model.DbtFoundNothing(tail, d.NodeType()), LogMessage: o.truncate(blockMessage), Reason: blockReason}
 	if p := o.readDependentsCheck(ioCtx, d); p != nil {
 		f.DependentsCheck = p.findings
 		if p.reason != "" {
@@ -64,9 +48,8 @@ func (o *Observer) readLogs(ctx context.Context, d *model.Deployment) model.Atte
 		f.LogMessage = o.truncate(tail)
 	}
 
-	path := artifactPath(d)
 	if cleanLog != "" {
-		key := fmt.Sprintf("logs/task-executions/%s/%s.log", path, d.ID())
+		key := model.LogKey(d)
 		if err := o.deps.Uploader.UploadLog(ioCtx, key, cleanLog); err != nil {
 			o.deps.Logger.Warn("Failed to upload the pod log", "job_name", d.JobName(), "key", key, "error", err)
 		} else {
@@ -74,7 +57,7 @@ func (o *Observer) readLogs(ctx context.Context, d *model.Deployment) model.Atte
 		}
 	}
 	if structured != "" {
-		key := fmt.Sprintf("run-results/task-executions/%s/%s.json", path, d.ID())
+		key := model.RunResultsKey(d)
 		if err := o.deps.Uploader.UploadLog(ioCtx, key, structured); err != nil {
 			o.deps.Logger.Warn("Failed to upload the run results", "job_name", d.JobName(), "key", key, "error", err)
 		} else {
@@ -147,19 +130,4 @@ func findingsOf(p *validationresult.WarehouseRead) *seedreload.Findings {
 		f.Dependents = append(f.Dependents, seedreload.Dependent(d))
 	}
 	return f
-}
-
-// artifactPath files a Job's log and run results under the node it ran,
-// <project>/<schema>/<table>, or under <project>/compile for a release's
-// compile leg, which runs no node: an object key may hold no empty segment.
-func artifactPath(d *model.Deployment) string {
-	if d.Mode() == model.ModeProduction {
-		c := d.Command()
-		return fmt.Sprintf("%s/%s/%s", c.ProjectName, c.SchemaName, c.TableName)
-	}
-	vc := d.ValidationCommand()
-	if d.Mode() == model.ModeCompile {
-		return vc.ProjectName + "/compile"
-	}
-	return fmt.Sprintf("%s/%s/%s", vc.ProjectName, vc.SchemaName, vc.TableName)
 }

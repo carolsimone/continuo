@@ -6,6 +6,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -115,4 +116,17 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 		workerconn.LeaveOffsets(5, 10*time.Second))
 	assert.Empty(t, workerconn.LeaveOffsets(0, 10*time.Second))
 	assert.Equal(t, []time.Duration{0, 0}, workerconn.LeaveOffsets(2, 0))
+}
+
+// Run intents need protocol 2: a worker that speaks only protocol 1 would
+// take every intent as asking for nothing, so a dbt run assigned to it would
+// never end. It is refused, naming the version to upgrade to.
+func TestAWorkerOfProtocolOneIsRefusedSinceItRunsNoRun(t *testing.T) {
+	require.Equal(t, uint32(2), workerprotocol.ProtocolVersion)
+	j := workerconn.NewJudge("", workerprotocol.ProtocolVersion)
+	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
+	refusal := j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}})
+	require.NotNil(t, refusal)
+	assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)
+	assert.Nil(t, j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}))
 }

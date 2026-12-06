@@ -23,6 +23,7 @@ type UnitOfWork interface {
 	DeploymentsRepo() repository.DeploymentRepository
 	ValidationAggregateRepo() repository.ValidationAggregateRepository
 	CancelledRunsRepo() repository.CancelledRunsRepository
+	WorkerIntentsRepo() repository.WorkerIntentRepository
 	MessageProcessingRepo() messageprocessing.Repository
 
 	Begin(ctx context.Context) error
