@@ -2,7 +2,9 @@ package deploycheck
 
 import (
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -95,12 +97,15 @@ func checkHostPython(root string) ([]string, error) {
 		if !host && !script {
 			continue
 		}
-		content, err := readTracked(root, f)
+		content, ok, err := readTrackedFile(root, f)
 		if err != nil {
 			return nil, err
 		}
+		if !ok {
+			continue
+		}
 		markdown := strings.HasSuffix(f, ".md")
-		for i, line := range strings.Split(content, "\n") {
+		for i, line := range strings.Split(string(content), "\n") {
 			text := strings.TrimSpace(line)
 			switch {
 			case script && i == 0 && pythonShebang.MatchString(line):
@@ -252,5 +257,28 @@ func TestHostPythonGuardPassesTheRepositoryWayToRunScripts(t *testing.T) {
 	}
 	if len(found) != 0 {
 		t.Errorf("findings = %v, want none", found)
+	}
+}
+
+// A file git tracks can be deleted from the working tree before the deletion is
+// staged: both Python guards read the files that are there.
+func TestPythonGuardsSkipATrackedFileDeletedFromTheWorkingTree(t *testing.T) {
+	root := trackedRepo(t, map[string]string{
+		"svc/pyproject.toml": fmt.Sprintf(pyprojectFor, "==3.14.*"),
+		"svc/Dockerfile":     pyFrom314,
+		"docs/guide.md":      "Run `python3 scripts/x.py`.\n",
+		"scripts/run.sh":     "python3 scripts/x.py\n",
+		"scripts/x.py":       "#!/usr/bin/env python3\n",
+	})
+	for _, f := range []string{"svc/pyproject.toml", "svc/Dockerfile", "docs/guide.md", "scripts/run.sh", "scripts/x.py"} {
+		if err := os.Remove(filepath.Join(root, filepath.FromSlash(f))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found, _, err := checkPythonVersions(root); err != nil || len(found) != 0 {
+		t.Errorf("checkPythonVersions = %v, %v, want no findings and no error", found, err)
+	}
+	if found, err := checkHostPython(root); err != nil || len(found) != 0 {
+		t.Errorf("checkHostPython = %v, %v, want no findings and no error", found, err)
 	}
 }

@@ -3,9 +3,7 @@ package deploycheck
 import (
 	"fmt"
 	"maps"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -61,12 +59,6 @@ func isDockerfilePath(file string) bool {
 	return base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.") || strings.HasSuffix(base, ".Dockerfile")
 }
 
-// readTracked returns the content of a file git lists under root.
-func readTracked(root, file string) (string, error) {
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file))) //nolint:gosec // G304: root joined with a path git ls-files listed
-	return string(content), err
-}
-
 // pinnedPython returns the minor version a pyproject.toml's requires-python
 // pins, or why it pins none.
 func pinnedPython(pyproject, content string) (minor, problem string) {
@@ -117,11 +109,14 @@ func checkPythonVersions(root string) (found []string, compared int, err error) 
 	}
 	for _, dir := range projects {
 		pyproject := path.Join(dir, "pyproject.toml")
-		content, err := readTracked(root, pyproject)
+		content, ok, err := readTrackedFile(root, pyproject)
 		if err != nil {
 			return nil, 0, err
 		}
-		minor, problem := pinnedPython(pyproject, content)
+		if !ok {
+			continue
+		}
+		minor, problem := pinnedPython(pyproject, string(content))
 		if problem != "" {
 			found = append(found, problem)
 			continue
@@ -130,11 +125,14 @@ func checkPythonVersions(root string) (found []string, compared int, err error) 
 			if !isDockerfilePath(f) || projectOf(projects, f) != dir {
 				continue
 			}
-			dockerfile, err := readTracked(root, f)
+			dockerfile, ok, err := readTrackedFile(root, f)
 			if err != nil {
 				return nil, 0, err
 			}
-			for i, line := range strings.Split(dockerfile, "\n") {
+			if !ok {
+				continue
+			}
+			for i, line := range strings.Split(string(dockerfile), "\n") {
 				v := baseImagePython(line)
 				if v == "" {
 					continue
