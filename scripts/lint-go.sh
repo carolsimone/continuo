@@ -53,8 +53,10 @@ fi
 # The binary of the tool tools/golangci-lint/go.mod names. That module is no
 # go.work member, so the go command runs outside the workspace (GOWORK=off) to
 # read it; the lint runs below keep the workspace, which their modules need.
+# The go command prints one line, the binary's path; anything else is no path.
 tool_module="tools/golangci-lint"
-if ! golangci_lint="$(GOWORK=off go -C "${tool_module}" tool -n golangci-lint)" || [ -z "${golangci_lint}" ]; then
+if ! golangci_lint="$(GOWORK=off go -C "${tool_module}" tool -n golangci-lint)" \
+   || [ -z "${golangci_lint}" ] || [[ "${golangci_lint}" == *$'\n'* ]]; then
   echo "error: cannot build golangci-lint from ${tool_module}; see the go error above" >&2
   exit 1
 fi

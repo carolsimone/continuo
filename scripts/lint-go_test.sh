@@ -7,6 +7,9 @@
 # script, and stub go and golangci-lint record what each run sees, so nothing
 # is built or installed.
 set -uo pipefail
+# The runs below read GOWORK, GOFLAGS and GOTOOLCHAIN as the script sets them,
+# whatever the caller exported.
+unset GOWORK GOFLAGS GOTOOLCHAIN
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/lint-go_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/err"; fi; }
@@ -26,8 +29,12 @@ case "$*" in
     echo "$GOTOOLCHAIN"; exit 0 ;;
   "-C tools/golangci-lint tool -n golangci-lint")
     echo "tool GOWORK=${GOWORK:-<unset>} GOTOOLCHAIN=${GOTOOLCHAIN:-<unset>}" >> "$STUB_TOOL_LOG"
-    # STUB_TOOL_FAILS stands for a tool module that does not build.
+    # STUB_TOOL_FAILS stands for a tool module that does not build,
+    # STUB_TOOL_SILENT for a go that names no binary, and STUB_TOOL_TWO_LINES
+    # for one that prints more than the binary's path.
     [ -n "${STUB_TOOL_FAILS:-}" ] && { echo "go: github.com/golangci/golangci-lint/v2/cmd/golangci-lint: build failed" >&2; exit 1; }
+    [ -n "${STUB_TOOL_SILENT:-}" ] && exit 0
+    [ -n "${STUB_TOOL_TWO_LINES:-}" ] && echo "go: downloading something"
     echo "$STUB_BUILT/golangci-lint"; exit 0 ;;
 esac
 echo "unexpected go call: $*" >&2; exit 2
@@ -103,6 +110,18 @@ assert "the golangci-lint on PATH does not run" "! grep -q 'on PATH ran' '$tmp/e
 repo $'go 1.26.11\n\nuse ./mod'
 STUB_TOOL_FAILS=1 lint
 assert "a tool module that does not build fails before linting" \
+  "[ $rc -ne 0 ] && [ ! -s '$tmp/log' ] && grep -q 'cannot build golangci-lint from tools/golangci-lint' '$tmp/err'"
+
+# A go that prints no path, or more than the path, names no binary to run: the
+# script stops before it lints, and says why, instead of failing in every module.
+repo $'go 1.26.11\n\nuse ./mod'
+STUB_TOOL_SILENT=1 lint
+assert "a tool call that names no binary fails before linting" \
+  "[ $rc -ne 0 ] && [ ! -s '$tmp/log' ] && grep -q 'cannot build golangci-lint from tools/golangci-lint' '$tmp/err'"
+
+repo $'go 1.26.11\n\nuse ./mod'
+STUB_TOOL_TWO_LINES=1 lint
+assert "a tool call that prints more than one line fails before linting" \
   "[ $rc -ne 0 ] && [ ! -s '$tmp/log' ] && grep -q 'cannot build golangci-lint from tools/golangci-lint' '$tmp/err'"
 
 # A Go version that cannot start stops the script before it builds or runs

@@ -142,6 +142,42 @@ func TestEveryGoModuleIsListedForDependabot(t *testing.T) {
 	}
 }
 
+// goWorkUses returns the module directories the use lines of a go.work file
+// name, each as a clean path with no ./ in front, whether the file writes them
+// as one use line or a use block, quoted or not, with a comment or without.
+func goWorkUses(content string) []string {
+	clean := func(dir string) string {
+		return path.Clean(strings.Trim(strings.TrimSpace(dir), "\"`"))
+	}
+	var uses []string
+	inBlock := false
+	for _, line := range strings.Split(content, "\n") {
+		if i := strings.Index(line, "//"); i >= 0 {
+			line = line[:i]
+		}
+		line = strings.TrimSpace(line)
+		switch {
+		case inBlock && line == ")":
+			inBlock = false
+		case inBlock && line != "":
+			uses = append(uses, clean(line))
+		case line == "use (":
+			inBlock = true
+		case strings.HasPrefix(line, "use ") && line != "use (":
+			uses = append(uses, clean(strings.TrimPrefix(line, "use ")))
+		}
+	}
+	return uses
+}
+
+func TestGoWorkUsesReadsEveryFormOfAUseLine(t *testing.T) {
+	work := "go 1.26.11\n\nuse ./a // one line\nuse \"tools/b\"\nuse (\n\t./c\n\t// a comment\n\t`d/e` // quoted\n)\nuse f\n"
+	want := []string{"a", "tools/b", "c", "d/e", "f"}
+	if got := goWorkUses(work); !slices.Equal(got, want) {
+		t.Errorf("goWorkUses = %v, want %v", got, want)
+	}
+}
+
 // The golangci-lint version is the one tools/golangci-lint/go.mod requires, and
 // nothing else names it, so a Dependabot pull request that changes that go.mod
 // and go.sum is the whole bump.
@@ -192,7 +228,7 @@ func TestGolangciLintVersionComesFromItsModule(t *testing.T) {
 	// A go.work member shares its dependency versions with the other members,
 	// which would pull golangci-lint's dependencies into every component.
 	t.Run("the module is no go.work member", func(t *testing.T) {
-		if regexp.MustCompile(`(?m)^[ \t]*(?:use[ \t]+)?\./` + regexp.QuoteMeta(golangciToolModule) + `[ \t]*$`).MatchString(readRepoFile(t, "go.work")) {
+		if slices.Contains(goWorkUses(readRepoFile(t, "go.work")), golangciToolModule) {
 			t.Errorf("go.work uses ./%s: golangci-lint's dependencies would join every component's", golangciToolModule)
 		}
 	})
