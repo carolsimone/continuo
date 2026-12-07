@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Every chart-deployed component must receive its HTTP port under the env name
 its code reads, set to the Deployment's `http` containerPort, and must not
 receive a port variable it never reads (which only looks like configuration).

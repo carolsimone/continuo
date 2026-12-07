@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """run-controller must turn Ready as soon as it can serve.
 
 run-controller is one pod that rolls with Recreate, so from the moment the old

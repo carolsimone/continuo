@@ -1,0 +1,13 @@
+[project]
+name = "continuo-scripts"
+version = "0.0.0"
+description = "The Python that runs the scripts under scripts/, on a laptop and in CI alike"
+requires-python = "==3.14.*"
+dependencies = [
+    # install-test's assert scripts and lint.sh read the chart's rendered YAML.
+    "pyyaml==6.0.3",
+]
+
+[tool.uv]
+# The scripts are not a package: uv only builds the environment they run in.
+package = false

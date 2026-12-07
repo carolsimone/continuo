@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Each component signs in to Postgres as its own login.
 
 Checks a rendered manifest:

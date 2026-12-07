@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Assert the chart's rendered NetworkPolicy set permits the connections the
 platform depends on and refuses the ones it must not make.
 

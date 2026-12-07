@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """How the chart hands credentials to the pods of its `components` Deployments.
 
 Modes:

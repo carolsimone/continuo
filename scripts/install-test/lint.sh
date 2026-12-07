@@ -5,12 +5,19 @@
 # variants, plus a bash -n syntax
 # check on the release-flow scripts (they have no other CI gate). Runs
 # identically in CI (install-test.yml) and locally; needs Helm 3.16 or newer
-# (the egress checks render with --skip-schema-validation), Go, and Python 3
-# with PyYAML (Helm and Python are preinstalled on the CI runner). It needs no
+# (the egress checks render with --skip-schema-validation), Go and uv. Its
+# Python checks run with `uv run --project scripts`, which takes the Python
+# version and PyYAML from scripts/pyproject.toml and downloads that Python once
+# when the machine has none. It needs no
 # Kubernetes cluster and no kubeconfig: every check renders offline with
 # `helm template` or lints with `helm lint`, and nothing contacts an API server.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+
+if ! command -v uv >/dev/null; then
+  echo "FAIL: lint.sh runs its Python checks with uv, which is not installed (https://docs.astral.sh/uv/)"
+  exit 1
+fi
 
 helm_version="$(helm version --template '{{.Version}}')"
 helm_major="$(sed -E 's/^v([0-9]+)\..*/\1/' <<<"$helm_version")"
@@ -61,7 +68,7 @@ for entry in "${renders[@]}"; do
 done
 
 echo "--- component enablement, replica counts and independent application ports"
-python3 scripts/install-test/test-component-controls.py -v
+uv run --project scripts scripts/install-test/test-component-controls.py -v
 
 # The chart default-denies ingress and re-opens exactly the edges the component
 # graph needs. A component that starts calling another without its allow rule
@@ -73,7 +80,7 @@ python3 scripts/install-test/test-component-controls.py -v
 # egress renders below.
 for f in defaults byo-example byo-inline byo-secret; do
   echo "--- network policy reachability (${f})"
-  python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/${f}.yaml" continuo
+  uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/${f}.yaml" continuo
 done
 
 # streams-init creates every Redis stream and consumer group before the
@@ -87,26 +94,26 @@ done
 # release has no redisInit values (helm upgrade --reuse-values), and the Redis
 # ACL mode as REDIS_ACL_MODE.
 echo "--- streams-init Job: a hook with a BYO Redis, a regular Job with the bundled one, createStreams reaches it"
-python3 scripts/install-test/assert-streams-init.py "${tmp}/defaults.yaml" --mode job --create-streams true --acl-mode perComponent
+uv run --project scripts scripts/install-test/assert-streams-init.py "${tmp}/defaults.yaml" --mode job --create-streams true --acl-mode perComponent
 for f in byo-example byo-inline byo-secret; do
-  python3 scripts/install-test/assert-streams-init.py "${tmp}/${f}.yaml" --mode hook --create-streams true --acl-mode perComponent
+  uv run --project scripts scripts/install-test/assert-streams-init.py "${tmp}/${f}.yaml" --mode hook --create-streams true --acl-mode perComponent
 done
-python3 scripts/install-test/assert-streams-init.py "${tmp}/redis-shared.yaml" --mode job --create-streams true --acl-mode shared
+uv run --project scripts scripts/install-test/assert-streams-init.py "${tmp}/redis-shared.yaml" --mode job --create-streams true --acl-mode shared
 for f in byo-inline byo-secret; do
   helm template continuo "$CHART" --kube-version "$KUBE_VERSION" -f "scripts/install-test/values-${f}.yaml" \
     -f scripts/install-test/values-redis-shared.yaml > "${tmp}/streams-init-${f}-shared.yaml"
-  python3 scripts/install-test/assert-streams-init.py "${tmp}/streams-init-${f}-shared.yaml" --mode hook \
+  uv run --project scripts scripts/install-test/assert-streams-init.py "${tmp}/streams-init-${f}-shared.yaml" --mode hook \
     --create-streams true --acl-mode shared
 done
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set redisInit.createStreams=false \
   > "${tmp}/streams-init-off.yaml"
-python3 scripts/install-test/assert-streams-init.py "${tmp}/streams-init-off.yaml" --mode job --create-streams false --acl-mode perComponent
+uv run --project scripts scripts/install-test/assert-streams-init.py "${tmp}/streams-init-off.yaml" --mode job --create-streams false --acl-mode perComponent
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" -f scripts/install-test/values-byo-inline.yaml \
   --set redisInit.createStreams=false > "${tmp}/streams-init-byo-off.yaml"
-python3 scripts/install-test/assert-streams-init.py "${tmp}/streams-init-byo-off.yaml" --mode hook --create-streams false --acl-mode perComponent
+uv run --project scripts scripts/install-test/assert-streams-init.py "${tmp}/streams-init-byo-off.yaml" --mode hook --create-streams false --acl-mode perComponent
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set redisInit=null > "${tmp}/streams-init-null.yaml" \
   || { echo "FAIL: rendering with redisInit=null failed; values without a redisInit block must render"; exit 1; }
-python3 scripts/install-test/assert-streams-init.py "${tmp}/streams-init-null.yaml" --mode job --create-streams true --acl-mode perComponent
+uv run --project scripts scripts/install-test/assert-streams-init.py "${tmp}/streams-init-null.yaml" --mode job --create-streams true --acl-mode perComponent
 if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set redisInit.createStreams=maybe > /dev/null 2>&1; then
   echo "FAIL: redisInit.createStreams=maybe must fail the render"; exit 1
 fi
@@ -117,7 +124,7 @@ fi
 # and Service but not the listener. Assert each component gets its port under
 # the name its own code reads.
 echo "--- http port env names match what each component reads (defaults)"
-python3 scripts/install-test/assert-port-env.py "${tmp}/defaults.yaml" .
+uv run --project scripts scripts/install-test/assert-port-env.py "${tmp}/defaults.yaml" .
 
 # run-controller's pods all consume one status consumer group and dispatch what
 # a success unblocks, so the previous release's pod must be gone before the new
@@ -126,7 +133,7 @@ python3 scripts/install-test/assert-port-env.py "${tmp}/defaults.yaml" .
 # must be gone before it starts or could write such a row after that sweep. Both
 # roll with Recreate.
 echo "--- run-controller and agent-remediation roll with Recreate (defaults)"
-python3 scripts/install-test/assert-recreate.py "${tmp}/defaults.yaml" run-controller agent-remediation
+uv run --project scripts scripts/install-test/assert-recreate.py "${tmp}/defaults.yaml" run-controller agent-remediation
 
 # Every Job pod execution-controller creates runs under the Job ServiceAccount,
 # which holds no Kubernetes permission and mounts no token. Its name reaches
@@ -136,22 +143,22 @@ python3 scripts/install-test/assert-recreate.py "${tmp}/defaults.yaml" run-contr
 # still name the account the chart creates.
 echo "--- the Job ServiceAccount holds no permission and mounts no token"
 for entry in "${renders[@]}"; do
-  python3 scripts/install-test/assert-job-service-account.py "${tmp}/${entry%%:*}.yaml" continuo-job
+  uv run --project scripts scripts/install-test/assert-job-service-account.py "${tmp}/${entry%%:*}.yaml" continuo-job
 done
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set execution.jobServiceAccount.name=acme-jobs --set 'imagePullSecrets[0].name=registry-a' \
   > "${tmp}/job-sa-named.yaml"
-python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-named.yaml" acme-jobs registry-a
+uv run --project scripts scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-named.yaml" acme-jobs registry-a
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set 'imagePullSecrets[0].name=registry-a' \
   --set 'execution.jobServiceAccount.imagePullSecrets[0].name=team-registry' > "${tmp}/job-sa-pull.yaml"
-python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-pull.yaml" continuo-job team-registry
+uv run --project scripts scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-pull.yaml" continuo-job team-registry
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.jobServiceAccount=null \
   > "${tmp}/job-sa-unset.yaml"
-python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-unset.yaml" continuo-job
+uv run --project scripts scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-unset.yaml" continuo-job
 # A name YAML would read as a number stays a string: the chart quotes it.
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set-string execution.jobServiceAccount.name=123 \
   > "${tmp}/job-sa-numeric.yaml"
-python3 scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-numeric.yaml" 123
+uv run --project scripts scripts/install-test/assert-job-service-account.py "${tmp}/job-sa-numeric.yaml" 123
 if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set execution.jobServiceAccount.name=Not_A_Name \
      > /dev/null 2> "${tmp}/job-sa.err"; then
   echo "FAIL: an execution.jobServiceAccount.name that is not a Kubernetes name must fail the render"; exit 1
@@ -182,14 +189,14 @@ done
 # Ready, and every read of a run fails meanwhile, so that pod must turn Ready as
 # soon as it can serve.
 echo "--- run-controller turns Ready as soon as it can serve (defaults)"
-python3 scripts/install-test/assert-run-controller-fast-ready.py "${tmp}/defaults.yaml"
+uv run --project scripts scripts/install-test/assert-run-controller-fast-ready.py "${tmp}/defaults.yaml"
 
 # A bundled Redis is a StatefulSet with no ordering guarantee against the
 # Deployments, so every component whose code connects to Redis must wait for it
 # in bundled mode, and none may wait in BYO mode, where Redis is already up.
 # Which components connect to Redis is read from their source.
 echo "--- wait-for-redis gates every Redis-using component (defaults) and none (byo)"
-python3 scripts/install-test/assert-redis-gate.py . "${tmp}/defaults.yaml" \
+uv run --project scripts scripts/install-test/assert-redis-gate.py . "${tmp}/defaults.yaml" \
   "${tmp}/byo-example.yaml" "${tmp}/byo-inline.yaml" "${tmp}/byo-secret.yaml"
 
 # Credentials reach a pod in one of three ways: as secretKeyRef variables (env
@@ -200,17 +207,17 @@ python3 scripts/install-test/assert-redis-gate.py . "${tmp}/defaults.yaml" \
 # values in env delivery, so a credential cannot get lost between the two.
 echo "--- credential delivery: env, file and company-provided files"
 for f in defaults byo-example byo-inline; do
-  python3 scripts/install-test/assert-credential-delivery.py "${tmp}/${f}.yaml" env
+  uv run --project scripts scripts/install-test/assert-credential-delivery.py "${tmp}/${f}.yaml" env
 done
-python3 scripts/install-test/assert-credential-delivery.py "${tmp}/byo-secret.yaml" file
+uv run --project scripts scripts/install-test/assert-credential-delivery.py "${tmp}/byo-secret.yaml" file
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   -f scripts/install-test/values-credential-files.yaml --set credentials.delivery=env > "${tmp}/credential-files-env.yaml"
-python3 scripts/install-test/assert-credential-delivery.py "${tmp}/credential-files.yaml" file "${tmp}/credential-files-env.yaml"
-python3 scripts/install-test/assert-credential-delivery.py "${tmp}/company-files.yaml" company
+uv run --project scripts scripts/install-test/assert-credential-delivery.py "${tmp}/credential-files.yaml" file "${tmp}/credential-files-env.yaml"
+uv run --project scripts scripts/install-test/assert-credential-delivery.py "${tmp}/company-files.yaml" company
 # deployment_env NAME RENDER: the main container env of Deployment NAME, one
 # `VAR=value` (or `VAR<-secret/key`) line per variable.
 deployment_env() {
-  python3 - "$1" "$2" <<'PY'
+  uv run --project scripts python - "$1" "$2" <<'PY'
 import sys, yaml
 for doc in yaml.safe_load_all(open(sys.argv[2])):
     if doc and doc.get("kind") == "Deployment" and doc["metadata"]["name"] == sys.argv[1]:
@@ -234,20 +241,20 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set credentials
 if deployment_env agent-chat "${tmp}/file-defaults.yaml" | grep -q '^LLM_API_KEY'; then
   echo "FAIL: file delivery with an empty llm.apiKey must give agent-chat no LLM_API_KEY variable or file"; exit 1
 fi
-python3 scripts/install-test/assert-credential-delivery.py "${tmp}/file-defaults.yaml" file
+uv run --project scripts scripts/install-test/assert-credential-delivery.py "${tmp}/file-defaults.yaml" file
 # Each component signs in to Postgres as its own login, read from that login's
 # Secret; the migrate Job grants each login its rights, and in the bundled
 # quickstart creates them.
 echo "--- Postgres: every component signs in as its own login"
 for f in defaults credential-files file-defaults; do
-  python3 scripts/install-test/assert-postgres-logins.py "${tmp}/${f}.yaml" bundled
+  uv run --project scripts scripts/install-test/assert-postgres-logins.py "${tmp}/${f}.yaml" bundled
 done
 for f in byo-example byo-inline byo-secret; do
-  python3 scripts/install-test/assert-postgres-logins.py "${tmp}/${f}.yaml" external 'continuo-pg-{component}'
+  uv run --project scripts scripts/install-test/assert-postgres-logins.py "${tmp}/${f}.yaml" external 'continuo-pg-{component}'
 done
 # An external Postgres values file written before per-component logins (no
 # credentials.postgres block) fails the render, naming the login to create.
-python3 - scripts/install-test/values-byo-secret.yaml "${tmp}/byo-secret-no-logins.yaml" <<'PY'
+uv run --project scripts python - scripts/install-test/values-byo-secret.yaml "${tmp}/byo-secret-no-logins.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open(sys.argv[1]))
 values.get("credentials", {}).pop("postgres", None)
@@ -273,12 +280,12 @@ grep -qF 'validation.createWarehouseSecret needs the bundled Postgres' "${tmp}/p
 # shared mode, with one password.
 echo "--- Redis: every component signs in as its own login (perComponent), or with the one password (shared)"
 for f in defaults credential-files file-defaults; do
-  python3 scripts/install-test/assert-redis-logins.py "${tmp}/${f}.yaml" perComponent bundled
+  uv run --project scripts scripts/install-test/assert-redis-logins.py "${tmp}/${f}.yaml" perComponent bundled
 done
 for f in byo-example byo-inline byo-secret; do
-  python3 scripts/install-test/assert-redis-logins.py "${tmp}/${f}.yaml" perComponent external 'continuo-redis-{component}'
+  uv run --project scripts scripts/install-test/assert-redis-logins.py "${tmp}/${f}.yaml" perComponent external 'continuo-redis-{component}'
 done
-python3 scripts/install-test/assert-redis-logins.py "${tmp}/redis-shared.yaml" shared
+uv run --project scripts scripts/install-test/assert-redis-logins.py "${tmp}/redis-shared.yaml" shared
 # A login whose password reaches its component only as a company file is checked
 # when that component starts, not by streams-init; with every login given that
 # way streams-init mounts no login file and gets no REDIS_LOGINS_DIR, which
@@ -290,7 +297,7 @@ for component in run-controller catalog agent-chat execution-controller ui topol
 done
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" -f scripts/install-test/values-byo-secret.yaml \
   "${files_args[@]}" > "${tmp}/redis-company-files.yaml"
-python3 - "${tmp}/redis-company-files.yaml" <<'PY'
+uv run --project scripts python - "${tmp}/redis-company-files.yaml" <<'PY'
 import sys, yaml
 for d in yaml.safe_load_all(open(sys.argv[1])):
     if d and d.get("kind") == "Job" and d["metadata"].get("labels", {}).get("app.kubernetes.io/name") == "streams-init":
@@ -308,13 +315,13 @@ PY
 # file (a rule, a login's name, its password) restarts the bundled Redis.
 redis_acl_checksum() {
   helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "$@" --show-only templates/redis/statefulset.yaml \
-    | python3 -c 'import sys, yaml; d = yaml.safe_load(sys.stdin); print(d["spec"]["template"]["metadata"]["annotations"]["checksum/redis-acl"])'
+    | uv run --project scripts python -c 'import sys, yaml; d = yaml.safe_load(sys.stdin); print(d["spec"]["template"]["metadata"]["annotations"]["checksum/redis-acl"])'
 }
 [ "$(redis_acl_checksum)" = "$(redis_acl_checksum)" ] \
   || { echo "FAIL: the bundled Redis's ACL checksum must be the same on two renders of the same values"; exit 1; }
 [ "$(redis_acl_checksum)" != "$(redis_acl_checksum --set credentials.redis.logins.ui.username=continuo_ui_renamed)" ] \
   || { echo "FAIL: renaming a Redis login must change the bundled Redis's ACL checksum"; exit 1; }
-python3 - scripts/install-test/values-byo-secret.yaml "${tmp}/byo-secret-no-redis-logins.yaml" <<'PY'
+uv run --project scripts python - scripts/install-test/values-byo-secret.yaml "${tmp}/byo-secret-no-redis-logins.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open(sys.argv[1]))
 values.get("credentials", {}).pop("redis", None)
@@ -342,7 +349,7 @@ if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
 fi
 grep -qF 'credentials.files.agent-chatt: no enabled component named agent-chatt' "${tmp}/credfiles.err" \
   || { echo "FAIL: unexpected error:"; cat "${tmp}/credfiles.err"; exit 1; }
-python3 - "$CHART/values.yaml" "${tmp}/agent-chat-disabled.yaml" <<'PY'
+uv run --project scripts python - "$CHART/values.yaml" "${tmp}/agent-chat-disabled.yaml" <<'PY'
 import sys, yaml
 components = yaml.safe_load(open(sys.argv[1]))["components"]
 for component in components:
@@ -380,7 +387,7 @@ for want in 'JOB_S3_SECRET_NAME: "company-job-s3"' 'JOB_S3_ACCESS_KEY_ID_KEY: "A
 done
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set credentials=null > "${tmp}/credentials-null.yaml" \
   || { echo "FAIL: rendering with credentials=null failed; values without a credentials block must render"; exit 1; }
-python3 scripts/install-test/assert-credential-delivery.py "${tmp}/credentials-null.yaml" env
+uv run --project scripts scripts/install-test/assert-credential-delivery.py "${tmp}/credentials-null.yaml" env
 for bad in 'credentials.delivery=vault' 'credentials.delivery='; do
   if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --skip-schema-validation --set "$bad" > /dev/null 2> "${tmp}/delivery.err"; then
     echo "FAIL: ${bad} must fail the render even with the schema check skipped"; exit 1
@@ -402,7 +409,7 @@ echo "--- imagePullSecrets on every ServiceAccount, replaced per component"
 # pull_secrets RENDER: one `<ServiceAccount> <secret,...>` line per
 # ServiceAccount, `-` for none.
 pull_secrets() {
-  python3 - "$1" <<'PY'
+  uv run --project scripts python - "$1" <<'PY'
 import sys, yaml
 for doc in yaml.safe_load_all(open(sys.argv[1])):
     if doc and doc.get("kind") == "ServiceAccount":
@@ -418,7 +425,7 @@ pull_global="$(pull_secrets "${tmp}/pull-global.yaml")"
   || { echo "FAIL: imagePullSecrets must reach all twelve ServiceAccounts (ten components', the Job ServiceAccount and the worker's):"; echo "$pull_global"; exit 1; }
 # `components` is a list Helm replaces whole, so the override goes into a copy of
 # the company fixture's list, whose first entry is agent-chat.
-python3 - "${tmp}/company-pull.yaml" <<'PY'
+uv run --project scripts python - "${tmp}/company-pull.yaml" <<'PY'
 import sys, yaml
 values = yaml.safe_load(open("scripts/install-test/values-company-files.yaml"))
 values["imagePullSecrets"] = [{"name": "registry-cred"}]
@@ -462,7 +469,7 @@ grep -qF 'set externalNeo4j.password or externalNeo4j.existingSecret' "${tmp}/ne
 # trailing LF or CRLF dropped. Runs the rendered shell on files that end each
 # way.
 echo "--- wait gates read credential files like the components"
-python3 - "${tmp}/credential-files.yaml" <<'PY'
+uv run --project scripts python - "${tmp}/credential-files.yaml" <<'PY'
 import subprocess, sys, tempfile, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d and d.get("kind") == "Deployment"]
 scripts = {}
@@ -528,7 +535,7 @@ loglevel_changed="$(mc_checksum --set global.logLevel=DEBUG)"
 # with the volume pointed at an operator-owned ConfigMap it must roll nothing;
 # and every chart ConfigMap a workload consumes must have a case in the script.
 echo "--- chart ConfigMap changes roll exactly the pods that read them at startup"
-python3 scripts/install-test/assert-config-rollout.py "$CHART" "$KUBE_VERSION"
+uv run --project scripts scripts/install-test/assert-config-rollout.py "$CHART" "$KUBE_VERSION"
 
 # A components[].volumes entry with an empty configMap.name resolves to the chart's
 # own ConfigMap only on a component the chart mounts one into (execution-controller,
@@ -549,7 +556,7 @@ echo "--- an empty configMap.name on an agent-remediation volume of another name
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   -f scripts/install-test/values-unknown-configmap-volume.yaml > "${tmp}/unknownvolume.yaml" \
   || { echo "FAIL: an agent-remediation volume of an unknown name with an empty configMap.name failed the render"; exit 1; }
-python3 - "${tmp}/unknownvolume.yaml" <<'PY' || { echo "FAIL: the agent-remediation volume extra-config does not mount continuo-project-repos with checksum/project-repos"; exit 1; }
+uv run --project scripts python - "${tmp}/unknownvolume.yaml" <<'PY' || { echo "FAIL: the agent-remediation volume extra-config does not mount continuo-project-repos with checksum/project-repos"; exit 1; }
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 pod = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "agent-remediation")["spec"]["template"]
@@ -585,7 +592,7 @@ for placement in \
   IFS='|' read -r label configmap hashed unhashed components <<< "$placement"
   helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set-json "components=${components}" > "${tmp}/placement.yaml" 2> "${tmp}/placement.err" \
     || { echo "FAIL: a remediation-files volume ${label} failed the render:"; cat "${tmp}/placement.err"; exit 1; }
-  python3 - "${tmp}/placement.yaml" "$configmap" "$hashed" "$unhashed" <<'PY' \
+  uv run --project scripts python - "${tmp}/placement.yaml" "$configmap" "$hashed" "$unhashed" <<'PY' \
     || { echo "FAIL: a remediation-files volume ${label} does not mount ${configmap} with checksum/${hashed} alone"; exit 1; }
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
@@ -611,7 +618,7 @@ grep -qE '^  name: continuo-agent-remediation-files$' "${tmp}/defaults.yaml" \
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set-file "agentRemediation.files.valid\.yaml=${wf}/valid.yaml" > "${tmp}/files.yaml" \
   || { echo "FAIL: a valid remediation file failed the render"; exit 1; }
-python3 - "${tmp}/files.yaml" "${wf}/valid.yaml" <<'PY' || { echo "FAIL: the remediation file did not reach the ConfigMap as written"; exit 1; }
+uv run --project scripts python - "${tmp}/files.yaml" "${wf}/valid.yaml" <<'PY' || { echo "FAIL: the remediation file did not reach the ConfigMap as written"; exit 1; }
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "continuo-agent-remediation-files")
@@ -640,7 +647,7 @@ for path in "${bytes_dir}"/*.yaml; do
 done
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "${bytes_args[@]}" > "${tmp}/file-bytes.yaml" 2> "${tmp}/files.err" \
   || { echo "FAIL: remediation files of every ending failed the render:"; cat "${tmp}/files.err"; exit 1; }
-python3 - "${tmp}/file-bytes.yaml" "$bytes_dir" <<'PY' || { echo "FAIL: a mounted remediation file does not hold the bytes of the file given"; exit 1; }
+uv run --project scripts python - "${tmp}/file-bytes.yaml" "$bytes_dir" <<'PY' || { echo "FAIL: a mounted remediation file does not hold the bytes of the file given"; exit 1; }
 import os, sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1], encoding="utf-8", newline="")) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "continuo-agent-remediation-files")
@@ -911,7 +918,7 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --skip-schema-val
 # AGENT_REMEDIATION_FILES_DIR from there (or from the default), and carries
 # the ConfigMap's digest on its pod template.
 mounted_at() {
-  python3 - "$1" "$2" "$default_files_dir" <<'PY'
+  uv run --project scripts python - "$1" "$2" "$default_files_dir" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 template = next(d for d in docs if d["kind"] == "Deployment" and d["metadata"]["name"] == "agent-remediation")["spec"]["template"]
@@ -1012,7 +1019,7 @@ if grep -qF "$project_repos_note" "${tmp}/notes-upgrade-project-repos.txt"; then
 fi
 # agent-remediation that mounts an operator-owned project map reads no chart
 # map, so its operator is told nothing either.
-python3 - "$CHART/values.yaml" > "${tmp}/values-operator-project-map.yaml" <<'PY'
+uv run --project scripts python - "$CHART/values.yaml" > "${tmp}/values-operator-project-map.yaml" <<'PY'
 import sys, yaml
 components = yaml.safe_load(open(sys.argv[1]))["components"]
 agent = next(c for c in components if c["name"] == "agent-remediation")
@@ -1251,20 +1258,20 @@ grep -q '\\"audience\\":\\"http://localhost:8090\\"' "${tmp}/ciauth-probe.yaml" 
 # values without it (as `helm upgrade --reuse-values` can produce) render with
 # the GitHub issuer and no bindings (no CI access).
 echo "--- ciAuth: the ui gets CI auth from the template"
-python3 scripts/install-test/assert-ui-ci-auth.py "${tmp}/defaults.yaml" continuo
+uv run --project scripts scripts/install-test/assert-ui-ci-auth.py "${tmp}/defaults.yaml" continuo
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   -f scripts/install-test/values-ui-minimal-components.yaml > "${tmp}/ui-minimal-components.yaml"
-python3 scripts/install-test/assert-ui-ci-auth.py "${tmp}/ui-minimal-components.yaml" continuo
+uv run --project scripts scripts/install-test/assert-ui-ci-auth.py "${tmp}/ui-minimal-components.yaml" continuo
 echo "--- ciAuth: a release without ciAuth values renders the defaults"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set ciAuth=null > "${tmp}/ciauth-null.yaml" \
   || { echo "FAIL: rendering with ciAuth=null failed; values without a ciAuth block must render"; exit 1; }
-python3 scripts/install-test/assert-ui-ci-auth.py "${tmp}/ciauth-null.yaml" continuo --default-ci-auth
+uv run --project scripts scripts/install-test/assert-ui-ci-auth.py "${tmp}/ciauth-null.yaml" continuo --default-ci-auth
 
 # agent-remediation's project map comes from projectRepos alone: with no
 # projectRepos the ConfigMap maps no project, and a set map is rendered as given.
 echo "--- projectRepos: the project-repos ConfigMap maps only the projects projectRepos names"
 project_repos_map() { # project_repos_map <rendered file>: the projects of the project-repos ConfigMap, as JSON
-  python3 - "$1" <<'PY'
+  uv run --project scripts python - "$1" <<'PY'
 import json, sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 cm = next(d for d in docs if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "continuo-project-repos")
@@ -1303,7 +1310,7 @@ refuse_reserved continuo --set worker.pki.existingSecret=x --set worker.registra
 # The worker's three Secrets keep distinct names however long the fullname is.
 long_name=$(printf 'w%.0s' $(seq 1 60))
 worker_secrets=$(helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set fullnameOverride="$long_name" \
-  | python3 -c 'import sys,yaml; print("\n".join(sorted(d["metadata"]["name"] for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Secret" and "-worker-" in d["metadata"]["name"])))')
+  | uv run --project scripts python -c 'import sys,yaml; print("\n".join(sorted(d["metadata"]["name"] for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Secret" and "-worker-" in d["metadata"]["name"])))')
 [ "$(wc -l <<<"$worker_secrets" | tr -d " ")" = 3 ] && [ "$(sort -u <<<"$worker_secrets" | wc -l | tr -d " ")" = 3 ] \
   && ! grep -qv -- '-worker-\(pki\|registration\|identity\)$' <<<"$worker_secrets" \
   || { echo "FAIL: a 60-character fullname must keep three distinct worker Secret names ending in their suffixes:"; echo "$worker_secrets"; exit 1; }
@@ -1316,7 +1323,7 @@ helm template continuo-apis "$CHART" --kube-version "$KUBE_VERSION" > /dev/null 
 # set; a proxy the worker cannot tunnel through fails the install.
 worker_env() {
   helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "$@" \
-    | python3 -c 'import sys,yaml; d=[d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Deployment" and d["metadata"]["name"]=="worker"][0]; print("\n".join(sorted("%s=%s" % (e["name"], e.get("value","")) for e in d["spec"]["template"]["spec"]["containers"][0]["env"] if "PROXY" in e["name"].upper())))'
+    | uv run --project scripts python -c 'import sys,yaml; d=[d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Deployment" and d["metadata"]["name"]=="worker"][0]; print("\n".join(sorted("%s=%s" % (e["name"], e.get("value","")) for e in d["spec"]["template"]["spec"]["containers"][0]["env"] if "PROXY" in e["name"].upper())))'
 }
 [ -z "$(worker_env)" ] || { echo "FAIL: with worker.proxy unset the worker must get no proxy variable:"; worker_env; exit 1; }
 got=$(worker_env --set worker.proxy.httpsProxy=http://proxy.acme.internal:3128 --set-string 'worker.proxy.noProxy=.svc\,10.0.0.0/8')
@@ -1787,11 +1794,11 @@ fi
 # admit scrapers only when asked and only to that port, and refuse a port
 # another listener uses.
 echo "--- metrics port, annotations and scrape rule cover exactly the components that serve /metrics"
-python3 scripts/install-test/test-assert-metrics.py -v
+uv run --project scripts scripts/install-test/test-assert-metrics.py -v
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set-json 'metrics.scrapeNamespaceSelector={"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}' \
   > "${tmp}/metrics-scrape.yaml"
-python3 scripts/install-test/assert-metrics.py . "${tmp}/defaults.yaml" "${tmp}/metrics-scrape.yaml"
+uv run --project scripts scripts/install-test/assert-metrics.py . "${tmp}/defaults.yaml" "${tmp}/metrics-scrape.yaml"
 if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set metrics.port=8082 > /dev/null 2>&1; then
   echo "FAIL: metrics.port equal to a component's httpPort must fail the render"; exit 1
 fi
@@ -1892,7 +1899,7 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   || { echo "FAIL: CONTINUO_RELEASE_CONTROLLER_ADDR must render from global.releaseControllerGrpcAddr"; exit 1; }
 grep -qF 'name: RELEASE_CONTROLLER_GRPC_PORT' "${tmp}/rc-grpc-default.yaml" \
   || { echo "FAIL: release-controller must get RELEASE_CONTROLLER_GRPC_PORT"; exit 1; }
-python3 - "${tmp}/rc-grpc-default.yaml" <<'PY' || { echo "FAIL: release-controller's gRPC port must admit agent-chat alone"; exit 1; }
+uv run --project scripts python - "${tmp}/rc-grpc-default.yaml" <<'PY' || { echo "FAIL: release-controller's gRPC port must admit agent-chat alone"; exit 1; }
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 policies = [d for d in docs if d["kind"] == "NetworkPolicy" and any(
@@ -1912,7 +1919,7 @@ PY
 # is validated as written; a bad one fails the render naming the key and the
 # entry, and a release without an egress block renders the proxy with defaults.
 echo "--- egress-proxy: the allowlist follows the LLM, GitHub and S3 settings; bad entries fail the render"
-python3 scripts/install-test/assert-egress-allowlist.py "$CHART" "$KUBE_VERSION"
+uv run --project scripts scripts/install-test/assert-egress-allowlist.py "$CHART" "$KUBE_VERSION"
 
 # The agents reach the outside only through egress-proxy. While it renders they
 # carry HTTP_PROXY, HTTPS_PROXY and a NO_PROXY that covers every in-cluster
@@ -1922,20 +1929,20 @@ python3 scripts/install-test/assert-egress-allowlist.py "$CHART" "$KUBE_VERSION"
 # proxy variable. A release without an egress block runs with the proxy on.
 echo "--- egress: agents use the proxy; NO_PROXY covers every in-cluster address and no allowlisted host"
 for f in defaults byo-example byo-inline byo-secret; do
-  python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/${f}.yaml"
+  uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/${f}.yaml"
 done
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set egress=null > "${tmp}/egress-null.yaml" \
   || { echo "FAIL: a release without egress values must render"; exit 1; }
 grep -q 'name: HTTPS_PROXY$' "${tmp}/egress-null.yaml" \
   || { echo "FAIL: a release without egress values must run the agents through the proxy"; exit 1; }
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-null.yaml"
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-null.yaml" continuo
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-null.yaml"
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-null.yaml" continuo
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set egress.enabled=false > "${tmp}/egress-off.yaml"
 if grep -qE 'name: (HTTP_PROXY|HTTPS_PROXY|NO_PROXY)$|-agents-egress$|-egress-proxy-egress$|-allow-egress-proxy$' "${tmp}/egress-off.yaml"; then
   echo "FAIL: egress.enabled=false must render no proxy variables and no egress policy"; exit 1
 fi
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-off.yaml"
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-off.yaml" continuo
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-off.yaml"
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-off.yaml" continuo
 # Every URL the agents call is at an IP address and no domain is listed: the
 # allowlist is empty, no proxy renders, and the agents get no proxy variables.
 # Their egress policy still renders, admitting those addresses directly, and
@@ -1946,13 +1953,13 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "${egress_all_ip[
 if grep -q '^  name: continuo-egress-proxy$' "${tmp}/egress-no-proxy.yaml"; then
   echo "FAIL: an install whose every destination is an IP address must render no egress-proxy"; exit 1
 fi
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-no-proxy.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-no-proxy.yaml"
 grep -q '^  name: continuo-agents-egress$' "${tmp}/egress-no-proxy.yaml" \
   || { echo "FAIL: with egress on and no proxy, the agents' egress policy must still render"; exit 1; }
 if grep -qE -- '-egress-proxy-egress$|-allow-egress-proxy$' "${tmp}/egress-no-proxy.yaml"; then
   echo "FAIL: with no proxy, neither egress-proxy NetworkPolicy may render"; exit 1
 fi
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-no-proxy.yaml" continuo \
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-no-proxy.yaml" continuo \
   --direct 10.0.0.7/32=8000 --direct 10.0.0.8/32=8080
 # networkPolicy.enabled=false renders no NetworkPolicy, the egress ones
 # included, while the agents still use the proxy.
@@ -1960,7 +1967,7 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set networkPoli
 if grep -q '^kind: NetworkPolicy$' "${tmp}/netpol-off.yaml"; then
   echo "FAIL: networkPolicy.enabled=false must render no NetworkPolicy"; exit 1
 fi
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/netpol-off.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/netpol-off.yaml"
 # The agents reach an external Postgres or Redis on its configured port, which
 # the checker reads from the shared ConfigMap; egress-proxy reaches private
 # addresses only on the ports of allowPrivate entries, here 8443 while public
@@ -1975,13 +1982,13 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "${egress_byo[@]}
   --set externalDatabase.port=6543 --set-json 'externalRedis.port=6380' \
   --set-json 'egress.privateDomains=["git.corp.example:8443"]' --set-json 'egress.allowedDomains=["api.example.com:8080"]' \
   > "${tmp}/egress-ports.yaml"
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ports.yaml" continuo
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ports.yaml" continuo
 # An external Postgres running as a pod of another namespace: the agents reach
 # the pods of every namespace on its port, which a network plugin that matches
 # no pod by ipBlock still admits.
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "${ext_logins[@]}" --set postgresql.enabled=false \
   --set externalDatabase.host=pg-rw.databases.svc --set externalDatabase.password=probe > "${tmp}/egress-pg-pod.yaml"
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-pg-pod.yaml" continuo
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-pg-pod.yaml" continuo
 # An external Postgres or Redis whose host is an IP address outside the private
 # ranges is a direct destination on its configured port: a /32 or /128 rule in
 # the agents' egress policy, and the address in NO_PROXY. One at a private
@@ -1998,15 +2005,15 @@ grep -q '^            cidr: "2001:db8::5/128"$' "${tmp}/egress-ds-public.yaml" \
   || { echo "FAIL: an external Redis at a public IPv6 address must be a direct destination"; exit 1; }
 grep -A1 'name: NO_PROXY' "${tmp}/egress-ds-public.yaml" | grep -q ',203\.0\.113\.5,2001:db8::5"' \
   || { echo "FAIL: an external datastore at a public IP address must be in NO_PROXY"; exit 1; }
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-ds-public.yaml"
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ds-public.yaml" continuo
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-ds-public.yaml"
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ds-public.yaml" continuo
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   "${ext_logins[@]}" --set postgresql.enabled=false --set externalDatabase.host=10.0.0.5 --set externalDatabase.password=probe \
   > "${tmp}/egress-ds-private.yaml"
 if grep -q 'cidr: 10.0.0.5/32' "${tmp}/egress-ds-private.yaml"; then
   echo "FAIL: an external Postgres at a private address is admitted by the private-range rule and needs no rule of its own"; exit 1
 fi
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ds-private.yaml" continuo
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-ds-private.yaml" continuo
 refuse_render 'externalDatabase.host="100.100.100.200": its host 100.100.100.200 lies in' \
   "${ext_logins[@]}" --set postgresql.enabled=false --set externalDatabase.host=100.100.100.200 --set externalDatabase.password=probe
 refuse_render 'externalRedis.host="169.254.169.254": its host 169.254.169.254 lies in' \
@@ -2029,15 +2036,15 @@ done
 # dot is no in-cluster name and goes through the proxy.
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set global.runControllerGrpcAddr=run-controller.other.svc:50051 > "${tmp}/egress-np-global.yaml"
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-global.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-global.yaml"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set-json 'components=[{"name":"agent-chat","enabled":true,"env":{"FOO_URL":"http://foo.tools.svc:80","FOO_ALT_URL":"http://foo.tools.svc:08080","TRAILING_DOT_ADDR":"run-controller.:50051"}},{"name":"foo","enabled":true,"httpPort":80},{"name":"agent-remediation","enabled":true,"env":{"GITHUB_BASE_URL":"https://foo.tools.svc/api/v3"}}]' \
   > "${tmp}/egress-np-env.yaml"
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-env.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-env.yaml"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set-json 'components=[{"name":"agent-chat","enabled":true,"env":{"CONTINUO_RUN_CONTROLLER_ADDR":"run-controller.default:50051","CONTINUO_CATALOG_ADDR":"catalog.default.svc.cluster.local:50052"}},{"name":"run-controller","enabled":true,"httpPort":8082},{"name":"catalog","enabled":true,"httpPort":8087},{"name":"agent-remediation","enabled":true}]' \
   > "${tmp}/egress-np-forms.yaml"
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-forms.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-forms.yaml"
 # An in-cluster address the allowlist admits on the port the agents use is left
 # out of NO_PROXY, so the call goes through the proxy: a GitHub Enterprise at a
 # namespace-local name (whose codeload.<name> a bare NO_PROXY name would also
@@ -2047,18 +2054,18 @@ python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-forms.
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set-json 'components=[{"name":"agent-chat","enabled":true,"env":{"CONTINUO_RUN_CONTROLLER_ADDR":"run-controller:50051"}},{"name":"agent-remediation","enabled":true,"env":{"GITHUB_BASE_URL":"http://ghe:8080/api/v3","CONTINUO_CATALOG_ADDR":"catalog:50052"}}]' \
   > "${tmp}/egress-allowlisted-local.yaml"
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-allowlisted-local.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-allowlisted-local.yaml"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set-json 'egress.privateDomains=["*.svc.cluster.local"]' \
   --set-json 'components=[{"name":"agent-chat","enabled":true,"env":{"CONTINUO_RUN_CONTROLLER_ADDR":"run-controller.default.svc.cluster.local:50051"}},{"name":"run-controller","enabled":true,"httpPort":8082},{"name":"agent-remediation","enabled":true,"env":{"GITHUB_BASE_URL":"https://ghe.tools.svc/api/v3"}}]' \
   > "${tmp}/egress-allowlisted-wildcard.yaml"
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-allowlisted-wildcard.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-allowlisted-wildcard.yaml"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set llm.provider=openai-compatible --set llm.baseUrl=http://localhost:8000 > "${tmp}/egress-llm-localhost.yaml"
 if grep -q 'host: "localhost"' "${tmp}/egress-llm-localhost.yaml"; then
   echo "FAIL: an llm.baseUrl on localhost must not reach the allowlist; egress-proxy never connects to loopback"; exit 1
 fi
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-llm-localhost.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-llm-localhost.yaml"
 # An egress.allowedDomains entry does not allow private addresses, so egress-proxy
 # would refuse the private address an in-cluster name resolves to: the name
 # stays in NO_PROXY.
@@ -2068,7 +2075,7 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   > "${tmp}/egress-allowlisted-public.yaml"
 [ "$(grep -A1 'name: NO_PROXY' "${tmp}/egress-allowlisted-public.yaml" | grep -cF ',foo.tools.svc:80')" = 2 ] \
   || { echo "FAIL: an in-cluster address on an allowlist entry without allowPrivate must stay in NO_PROXY"; exit 1; }
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-allowlisted-public.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-allowlisted-public.yaml"
 # An in-cluster address in another namespace that the agents reach without the
 # proxy (a global.*GrpcAddr or an agent env URL at <name>.<namespace>.svc) gets
 # a rule in their egress policy for that namespace and port; the checker reads
@@ -2078,12 +2085,12 @@ python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-allowlist
 echo "--- egress: the agents reach in-cluster addresses of other namespaces they are given; other hosts go through the proxy"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set global.deadLetterControllerGrpcAddr=dead-letter-controller.ops.svc:50055 > "${tmp}/egress-np-dlc.yaml"
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-dlc.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-dlc.yaml"
 grep -q 'kubernetes.io/metadata.name: ops$' "${tmp}/egress-np-dlc.yaml" \
   || { echo "FAIL: a global.*GrpcAddr in another namespace must reach the agents' egress policy"; exit 1; }
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set global.releaseControllerGrpcAddr=release-controller.ops.svc:50056 > "${tmp}/egress-np-rc.yaml"
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-rc.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-rc.yaml"
 grep -q 'kubernetes.io/metadata.name: ops$' "${tmp}/egress-np-rc.yaml" \
   || { echo "FAIL: global.releaseControllerGrpcAddr in another namespace must reach the agents' egress policy"; exit 1; }
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
@@ -2093,10 +2100,10 @@ helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
 if grep -A1 'name: NO_PROXY' "${tmp}/egress-np-fqdn.yaml" | grep -qE 'dlc\.corp\.example|rc\.corp\.example|run-controller\.corp\.example'; then
   echo "FAIL: a global.*GrpcAddr whose host is no in-cluster name must go through the proxy, not NO_PROXY"; exit 1
 fi
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-fqdn.yaml"
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-fqdn.yaml"
 for f in egress-np-global egress-np-env egress-np-forms egress-np-dlc egress-np-rc egress-np-fqdn egress-allowlisted-local \
   egress-allowlisted-wildcard egress-allowlisted-public egress-llm-localhost; do
-  python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/${f}.yaml" continuo
+  uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/${f}.yaml" continuo
 done
 # An address the agents are given whose host is an IP address (a URL or a
 # host:port in their env, IPv4 or IPv6, or a global.*GrpcAddr) is a direct
@@ -2115,8 +2122,8 @@ done
 if grep -qE 'cidr: "?(127\.0\.0\.1|0\.0\.0\.0)/32' "${tmp}/egress-np-ip.yaml"; then
   echo "FAIL: a loopback or listen address the agents are given needs no rule"; exit 1
 fi
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-ip.yaml"
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-np-ip.yaml" continuo \
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-np-ip.yaml"
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-np-ip.yaml" continuo \
   --direct 10.0.0.5/32=50051 --direct 10.0.0.9/32=8080 --direct fd00::9/128=50051
 refuse_render 'components[name=agent-chat].env.META_URL="http://169.254.169.254/latest": its host 169.254.169.254 lies in' \
   --set-json 'components=[{"name":"agent-chat","enabled":true,"env":{"META_URL":"http://169.254.169.254/latest"}}]'
@@ -2201,8 +2208,8 @@ grep -q 'cidr: 203.0.113.10/32' "${tmp}/egress-direct.yaml" \
   || { echo "FAIL: egress.directDestinations must reach the agents' egress policy"; exit 1; }
 grep -A1 'name: NO_PROXY' "${tmp}/egress-direct.yaml" | grep -q '10\.0\.0\.7' \
   || { echo "FAIL: an IP the agents reach directly must be in NO_PROXY"; exit 1; }
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-direct.yaml"
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-direct.yaml" continuo \
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-direct.yaml"
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-direct.yaml" continuo \
   --direct 10.0.0.7/32=8000 --direct 203.0.113.10/32=5432
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" \
   --set llm.provider=openai-compatible --set 'llm.baseUrl=http://[2001:DB8::1]:8000' > "${tmp}/egress-direct6.yaml"
@@ -2231,8 +2238,8 @@ for cidr in 203.0.113.10/32 10.0.0.0/8 2001:db8::1/128 2001:db8:0:0:0:0:0:0/32 1
   [ "$(grep -A1 'name: NO_PROXY' "${tmp}/egress-direct-ok.yaml" | grep -cF ",${cidr}")" = 2 ] \
     || { echo "FAIL: egress.directDestinations entry ${cidr} must reach both agents' NO_PROXY"; exit 1; }
 done
-python3 scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-direct-ok.yaml"
-python3 scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-direct-ok.yaml" continuo \
+uv run --project scripts scripts/install-test/assert-agent-egress-env.py "${tmp}/egress-direct-ok.yaml"
+uv run --project scripts scripts/install-test/assert-netpol-reachability.py "${tmp}/egress-direct-ok.yaml" continuo \
   --direct 203.0.113.10/32=5432 --direct 10.0.0.0/8=5432,6379 --direct 2001:db8::1/128=443 \
   --direct 2001:db8::/32=1,65535 --direct 198.51.100.0/24=443 --direct 64:ff9b::cb00:710a/128=443 \
   --direct 1.0.0.0/8=443

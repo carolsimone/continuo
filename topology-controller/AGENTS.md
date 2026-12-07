@@ -39,5 +39,7 @@ With the switch on the value is `{enabled, project, release_id, sha256, declared
 The `ontology` stage counts in `contracts_ms`.
 A CTE hides a table name only where it is in scope.
 `continuo_topology_contract_failures_total{stage,reason}` (stages `generate`, `validate`, `normalise`, `hash`, `ontology`; the reasons are the library's, `manifest_shape`, and `seed_header` on `validate`, and on `ontology` the library's rule names) and `continuo_topology_validation_cache_total{result}` count contract failures and the schema-check cache (up to 100,000 documents).
+Its `pyproject.toml` names the Python as `requires-python = "==3.14.*"`, and `Dockerfile.dev` and both stages of `Dockerfile.prod` start from `python:3.14-slim`.
+`TestPythonProjectsRunTheVersionOfTheirImages` in `pkg/deploycheck` (run by `make guards`) fails until the two name the same minor version.
 Run tests with `docker exec topology-controller uv run pytest -v`.
 Start the process manually (container runs `tail -f /dev/null` by default): `docker exec -d topology-controller bash -c "cd /app && PYTHONPATH=/app/proto uv run python main.py > /tmp/mc.log 2>&1"`.

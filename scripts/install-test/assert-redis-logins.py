@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Each component signs in to Redis as its own login.
 
 perComponent (credentials.redis.mode):

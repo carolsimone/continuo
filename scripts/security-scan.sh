@@ -96,6 +96,15 @@ scan_vuln() {
     return 1
   fi
 
+  # The SARIF report is rebased by a Python script that runs under uv. Check
+  # for uv now: the reporting pass below ends in `|| true`, so a missing uv
+  # would otherwise upload a report whose paths were never rebased.
+  if [ -n "${sarif_out}" ] && ! command -v uv >/dev/null 2>&1; then
+    echo "error: uv is required to rebase the SARIF report and is not installed" \
+         "(https://docs.astral.sh/uv/)" >&2
+    return 1
+  fi
+
   local gopath_bin
   gopath_bin="$(go env GOPATH)/bin"
 
@@ -138,7 +147,7 @@ scan_vuln() {
         ( cd "${m}" && govulncheck -format sarif ./... ) \
           > "${sarif_out}/govulncheck-${safe}.sarif" || true
       fi
-      python3 "${repo_root}/scripts/sarif-rebase.py" "${m}" \
+      uv run --project "${repo_root}/scripts" "${repo_root}/scripts/sarif-rebase.py" "${m}" \
         "${sarif_out}/govulncheck-${safe}.sarif" || true
     fi
   done

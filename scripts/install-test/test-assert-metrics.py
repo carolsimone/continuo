@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Exercise assert-metrics.py's discovery of Go and Python metrics components."""
 import importlib.util
 import pathlib

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Every chart-deployed component that serves /metrics (a Go component whose
 source imports pkg/metrics, or a Python component whose source imports
 prometheus_client)

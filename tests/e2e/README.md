@@ -222,7 +222,7 @@ when `docker-bake.hcl` leaves out a service `docker-compose.yml` builds, tags
 one under another name than compose gives it, or builds no image under a name
 `scripts/lib/registry.sh` pushes.
 
-The `plan` job splits the tests with `scripts/e2e-shards.py`, using the time
+The `plan` job splits the tests with `scripts/e2e-shards.py` (run as `uv run --project scripts scripts/e2e-shards.py`, so its Python is the one `scripts/pyproject.toml` names), using the time
 each test took in an earlier run (`tests/e2e/durations.json`), so every shard
 runs about as long. A test with no recorded time weighs the median. The first
 shard's container tests are recorded there too, under `container-tests`, and

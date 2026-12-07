@@ -53,6 +53,12 @@ jobs:
         with:
           go-version-file: go.work
 
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml
+      # names, whatever Python the runner has.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
       # Fails the pull request on any finding. govulncheck reports a dependency
       # vulnerability only when a call path from this module actually reaches the
       # vulnerable symbol, so findings are actionable rather than noise.
@@ -75,7 +81,7 @@ jobs:
             echo "no govulncheck SARIF files to merge" >&2
             exit 0
           fi
-          python3 scripts/merge-sarif.py sarif/govulncheck.merged.sarif "${files[@]}"
+          uv run --project scripts scripts/merge-sarif.py sarif/govulncheck.merged.sarif "${files[@]}"
           rm -f "${files[@]}"
 
       # if: always() — a blocking scan that fails must still publish what it

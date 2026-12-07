@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Rebase one Go module's govulncheck SARIF paths onto the repository root.
 
 govulncheck runs once per Go module and writes the paths of that module's own

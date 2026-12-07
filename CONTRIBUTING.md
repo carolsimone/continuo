@@ -38,7 +38,15 @@ repository; please do not add headers to new files.
 
 Prerequisites: Docker (or [colima](https://github.com/abiosoft/colima)) with buildx, `kind`,
 `kubectl`, `jq`, Helm 3.14+, Go 1.25+, Node 20, and [uv](https://docs.astral.sh/uv/) for the
-Python components.
+Python components and for the scripts under `scripts/`.
+
+The Python version is written in the repository, not taken from your machine. Each
+Python component's `pyproject.toml` names one minor version (`requires-python =
+"==3.14.*"`), and its Dockerfile starts `FROM python:` that same version; `make guards`
+fails until both agree. Run a script under `scripts/` as
+`uv run --project scripts scripts/<path>.py`, never with a bare `python3`: uv takes the
+version and PyYAML from `scripts/pyproject.toml`, and downloads that Python once when your
+machine has none.
 
 ```bash
 # Bring up the whole stack

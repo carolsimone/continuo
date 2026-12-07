@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """A `helm upgrade` that changes a chart-managed ConfigMap must roll the pods
 that read it only at startup, and no others.
 

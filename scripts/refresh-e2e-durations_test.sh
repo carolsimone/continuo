@@ -6,6 +6,8 @@
 # list, so no network is touched. Git runs without the user's configuration.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/refresh-e2e-durations.sh"
+# py runs an inline program with the Python scripts/pyproject.toml names.
+py(){ uv run --quiet --project "${HERE}" python "$@"; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/refresh-e2e-durations_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; [ -f "$tmp/err" ] && sed 's/^/    /' "$tmp/err"; fi; }
 
@@ -191,7 +193,7 @@ assert "the shard count comes from the merged times" "[ $rc -eq 0 ] && grep -q '
 
 # tests/e2e/README.md states the margin in percent; it must be the script's MARGIN.
 margin="$(sed -nE 's/^MARGIN="\$\{MARGIN:-([0-9.]+)\}"$/\1/p' "$S")"
-pct="$(python3 -I -c 'import sys; print(round(float(sys.argv[1]) * 100))' "$margin" 2>/dev/null)"
+pct="$(py -I -c 'import sys; print(round(float(sys.argv[1]) * 100))' "$margin" 2>/dev/null)"
 assert "the README states the script's margin ($margin)" \
   "[ -n '$pct' ] && tr -s '\n ' ' ' < '${HERE}/../tests/e2e/README.md' | grep -q 'more than ${pct}% longer than the fastest (the script.s \`MARGIN\`)'"
 

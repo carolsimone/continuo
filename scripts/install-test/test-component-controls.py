@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Exercise the public components values against real Helm renders."""
 import json
 from pathlib import Path

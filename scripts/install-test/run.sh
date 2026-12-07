@@ -86,7 +86,7 @@ case "$MODE" in
         ACL SETUSER "$username" reset on ">ci-${username}" $rule >/dev/null
       kubectl -n "$NS" create secret generic "continuo-redis-${name}" \
         --from-literal=password="ci-${username}" --dry-run=client -o yaml | kubectl apply -f -
-    done < <(python3 -c 'import json, sys
+    done < <(uv run --project scripts python -c 'import json, sys
 for login in json.load(open(sys.argv[1]))["logins"]:
     print(login["component"], login["username"], login["rule"])' deploy/continuo/files/redis-acl-rules.json)
     if [ "$MODE" = byo-secret ]; then
@@ -244,7 +244,7 @@ except OSError:
 # values: the -f files and --set flags this script passed) set
 # egress.enabled=false or networkPolicy.enabled=false, else "on".
 egress_values_off() {
-  helm get values "$RELEASE" -n "$NS" -o json | python3 -c '
+  helm get values "$RELEASE" -n "$NS" -o json | uv run --project scripts python -c '
 import json, sys
 values = json.load(sys.stdin) or {}
 off = (values.get("egress") or {}).get("enabled") is False \

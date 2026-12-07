@@ -1,0 +1,256 @@
+package deploycheck
+
+import (
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var (
+	// commandBreak ends one command and starts the next in a shell line, a
+	// workflow `run:` line, a Makefile recipe or a line of a Markdown code
+	// block. A backtick opens and closes an inline code span in Markdown.
+	commandBreak = regexp.MustCompile("\\s*(?:&&|\\|\\||\\$\\(|[;|&(){`])\\s*")
+	// commandPrefix is what may stand before a command's name: a list or
+	// prompt marker, `run:`, a keyword that takes a command, and variable
+	// assignments.
+	commandPrefix = regexp.MustCompile(`^(?:(?:[-*>]|\$|run:)\s+|(?:if|elif|while|until|then|do|else|exec|time|command|sudo|!)\s+|[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*`)
+	// pythonCommand is a python command with an argument: the machine's own
+	// interpreter, whatever version it is.
+	pythonCommand = regexp.MustCompile(`^python3?(?:\.[0-9]+)?\s+\S`)
+	// uvScript is `uv run` of a file under scripts/ with no --project: uv then
+	// finds no project and runs the file with the machine's Python.
+	uvScript = regexp.MustCompile(`\buv run\b.*\bscripts/\S*\.py\b`)
+	// pythonShebang is a first line that starts a Python script with the
+	// machine's interpreter.
+	pythonShebang = regexp.MustCompile(`^#!.*\bpython`)
+)
+
+// bareHostPython reports whether a line starts a command with python or
+// python3. The machine's python is whatever it has installed: Xcode's Python
+// 3.9 on a Mac, another on a CI runner. A command that names the interpreter
+// after `uv run`, `--entrypoint`, `exec` into a container or `--` is not at the
+// start of a command and is not matched. With scriptsOnly, only a command that
+// names a path under scripts/ counts: Markdown shows commands of containers
+// and of the programs it describes beside the host's, and a prose fragment can
+// start with the word python.
+func bareHostPython(line string, scriptsOnly bool) bool {
+	if isComment(line) {
+		return false
+	}
+	for _, segment := range commandBreak.Split(strings.TrimSpace(line), -1) {
+		segment = commandPrefix.ReplaceAllString(strings.TrimSpace(segment), "")
+		if pythonCommand.MatchString(segment) && (!scriptsOnly || strings.Contains(segment, "scripts/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// isComment reports whether a line is a comment of a shell script, a workflow
+// or a Makefile, or a heading of a Markdown file: it runs nothing.
+func isComment(line string) bool {
+	return strings.HasPrefix(strings.TrimSpace(line), "#")
+}
+
+// unprojectedScript reports whether a line runs a file under scripts/ with
+// `uv run` and without --project.
+func unprojectedScript(line string) bool {
+	return !isComment(line) && uvScript.MatchString(line) && !strings.Contains(line, "--project")
+}
+
+// hostRunFile reports whether a tracked file holds commands a person or a CI
+// runner runs on the host: shell scripts, workflows, Makefiles and the
+// Markdown that shows them. A Dockerfile, a chart template and a source file
+// hold commands of a container or of the program itself.
+func hostRunFile(file string) bool {
+	base := path.Base(file)
+	switch {
+	case base == "Makefile", strings.HasSuffix(base, ".mk"), strings.HasSuffix(base, ".sh"), strings.HasSuffix(base, ".md"):
+		return true
+	case strings.HasPrefix(file, ".github/") && (strings.HasSuffix(base, ".yml") || strings.HasSuffix(base, ".yaml")):
+		return true
+	}
+	return false
+}
+
+// checkHostPython returns one message per line of a tracked file under root
+// that runs Python without the repository's version, as file:line: reason, in
+// file and line order:
+//   - a command that starts with python or python3 (in Markdown, one that
+//     names a path under scripts/);
+//   - `uv run` of a script under scripts/ with no --project;
+//   - a script under scripts/ whose first line is a Python shebang.
+func checkHostPython(root string) ([]string, error) {
+	files, err := trackedFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	for _, f := range files {
+		scriptFile := strings.HasPrefix(f, "scripts/") && strings.HasSuffix(f, ".py")
+		if !hostRunFile(f) && !scriptFile {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f))) //nolint:gosec // G304: root joined with a path git ls-files listed
+		if err != nil {
+			return nil, err
+		}
+		for i, line := range strings.Split(string(content), "\n") {
+			switch {
+			case scriptFile && i == 0 && pythonShebang.MatchString(line):
+				found = append(found, fmt.Sprintf("%s:1: the shebang %q starts the script with the machine's Python; remove it and run the script with `uv run --project scripts`", f, strings.TrimSpace(line)))
+			case !hostRunFile(f):
+			case bareHostPython(line, strings.HasSuffix(f, ".md")):
+				found = append(found, fmt.Sprintf("%s:%d: runs the machine's Python (%s); run it with `uv run --project scripts` so scripts/pyproject.toml names its version", f, i+1, strings.TrimSpace(line)))
+			case unprojectedScript(line):
+				found = append(found, fmt.Sprintf("%s:%d: `uv run` of a script under scripts/ names no --project, so uv uses the machine's Python (%s); add `--project scripts`", f, i+1, strings.TrimSpace(line)))
+			}
+		}
+	}
+	return found, nil
+}
+
+// No tracked file runs Python with the machine's own interpreter. A script
+// under scripts/ runs with `uv run --project scripts`, which takes its Python
+// from scripts/pyproject.toml, so a laptop and a CI runner run the same one.
+func TestNoTrackedFileRunsPythonWithTheMachinesVersion(t *testing.T) {
+	found, err := checkHostPython(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range found {
+		t.Error(f)
+	}
+}
+
+func TestBareHostPythonMatchesACommandThatStartsWithPython(t *testing.T) {
+	for line, want := range map[string]bool{
+		`        run: python3 scripts/e2e-shards.py plan`:                            true,
+		`          matrix="$(python3 scripts/e2e-shards.py plan \`:                   true,
+		`          python3 scripts/e2e-shards.py time --name x`:                      true,
+		`python3 "$S" durations < /dev/null`:                                         true,
+		`got="$(python3 -I -c 'import json' <<<"$x")"`:                               true,
+		`helm get values x | python3 -c 'import sys'`:                                true,
+		`if python3 "$S" plan; then`:                                                 true,
+		`  if ! python3 "$S" plan; then`:                                             true,
+		`ok && python3 "$S" plan`:                                                    true,
+		`PYTHONPATH=. python3 x.py`:                                                  true,
+		`python3 - values.yaml out.yaml <<'PY'`:                                      true,
+		`python scripts/foo.py`:                                                      true,
+		`python3.9 scripts/foo.py`:                                                   true,
+		"\tpython3 scripts/foo.py":                                                   true,
+		`- python3 scripts/foo.py`:                                                   true,
+		`$ python3 scripts/foo.py`:                                                   true,
+		"Run `python3 scripts/foo.py` first.":                                        true,
+		`then python3 x.py`:                                                          true,
+		`time python3 x.py`:                                                          true,
+		`uv run --project scripts scripts/foo.py`:                                    false,
+		`uv run --project scripts python -I -c 'import sys'`:                         false,
+		`uv run --project "${HERE}" python "$@"`:                                     false,
+		`kubectl -n x exec deploy/a -- python3 -c 'print(1)'`:                        false,
+		`docker run --rm --entrypoint python "$image" -c 'x'`:                        false,
+		`docker exec topology-controller bash -c "cd /app && uv run python main.py"`: false,
+		`# python3 scripts/foo.py`:                                                   false,
+		`echo "python3 is the machine's"`:                                            false,
+		"the machine's `python3` can differ":                                         false,
+		`the machine's python3 can differ`:                                           false,
+		`python3`:                                                                    false,
+		`  python3_version="$(x)"`:                                                   false,
+		`expect_fail "script x" 'python3 assert-state-recreate.py'`:                  false,
+	} {
+		if got := bareHostPython(line, false); got != want {
+			t.Errorf("bareHostPython(%q, false) = %v, want %v", line, got, want)
+		}
+	}
+}
+
+func TestBareHostPythonInMarkdownMatchesOnlyAScriptUnderScripts(t *testing.T) {
+	for line, want := range map[string]bool{
+		"Run `python3 scripts/install-test/foo.py a` first.":                 true,
+		"python3 scripts/foo.py":                                             true,
+		"runs `python3 /shared/compile_extras.py --manifest x` in the image": false,
+		"`python -m bench.compare <file> --out <md>` prints the":             false,
+		"python project, `svc-py`, of one node per ten models":               false,
+		"python node built from its validation spec), `check_binds`":         false,
+		"Run `uv run --project scripts scripts/foo.py` first.":               false,
+	} {
+		if got := bareHostPython(line, true); got != want {
+			t.Errorf("bareHostPython(%q, true) = %v, want %v", line, got, want)
+		}
+	}
+}
+
+func TestUnprojectedScriptMatchesUvRunOfAScriptWithoutAProject(t *testing.T) {
+	for line, want := range map[string]bool{
+		`uv run scripts/foo.py`:                                       true,
+		`uv run --with x scripts/install-test/foo.py a b`:             true,
+		`  uv run -q ./scripts/foo.py`:                                true,
+		`uv run --project scripts scripts/foo.py`:                     false,
+		`uv run --project "${root}/scripts" "${root}/scripts/foo.py"`: false,
+		`uv run python main.py`:                                       false,
+		`uv run pytest tests/ -v`:                                     false,
+		`# uv run scripts/foo.py`:                                     false,
+	} {
+		if got := unprojectedScript(line); got != want {
+			t.Errorf("unprojectedScript(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
+func TestHostPythonGuardNamesEachOffendingFileAndLine(t *testing.T) {
+	found, err := checkHostPython(trackedRepo(t, map[string]string{
+		".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n      - run: |\n          set -e\n          python3 scripts/x.py plan\n",
+		"scripts/a_test.sh":        "#!/usr/bin/env bash\nset -e\nuv run --project scripts scripts/x.py\npython3 scripts/x.py --help\n",
+		"scripts/b.sh":             "uv run scripts/y.py\n",
+		"docs/guide.md":            "# Guide\n\nRun `python3 scripts/x.py`.\n",
+		"Makefile":                 "t:\n\tpython3 scripts/x.py\n",
+		"scripts/x.py":             "#!/usr/bin/env python3\nprint(1)\n",
+		"scripts/sub/z.py":         "#!/usr/bin/python3\nprint(1)\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		".github/workflows/ci.yml:6: runs the machine's Python",
+		"scripts/a_test.sh:4: runs the machine's Python",
+		"scripts/b.sh:1: `uv run` of a script under scripts/ names no --project",
+		"docs/guide.md:3: runs the machine's Python",
+		"Makefile:2: runs the machine's Python",
+		"scripts/x.py:1: the shebang",
+		"scripts/sub/z.py:1: the shebang",
+	} {
+		hit := false
+		for _, f := range found {
+			hit = hit || strings.HasPrefix(f, want)
+		}
+		if !hit {
+			t.Errorf("no finding starts with %q; findings:\n%s", want, strings.Join(found, "\n"))
+		}
+	}
+	if len(found) != 7 {
+		t.Errorf("got %d findings, want 7:\n%s", len(found), strings.Join(found, "\n"))
+	}
+}
+
+func TestHostPythonGuardPassesTheRepositoryWayToRunScripts(t *testing.T) {
+	found, err := checkHostPython(trackedRepo(t, map[string]string{
+		".github/workflows/ci.yml":  "jobs:\n  a:\n    steps:\n      - run: uv run --project scripts scripts/x.py plan\n",
+		"scripts/a_test.sh":         "py() { uv run --project \"${HERE}\" python \"$@\"; }\npy -I -c 'import sys'\nkubectl exec deploy/a -- python3 -c 'print(1)'\n",
+		"docs/guide.md":             "Run `uv run --project scripts scripts/x.py`.\nThe machine's python3 can differ.\nThe image runs `python3 /shared/x.py`.\n",
+		"Dockerfile":                "FROM python:3.14-slim\nRUN a && python3 x.py\n",
+		"scripts/x.py":              "\"\"\"Usage: x.py\"\"\"\nprint(1)\n",
+		"topology-controller/m.py":  "#!/usr/bin/env python3\nprint(1)\n",
+		"deploy/templates/job.yaml": "command: [\"python\", \"-c\", \"x\"]\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(found) != 0 {
+		t.Errorf("findings = %v, want none", found)
+	}
+}

@@ -97,6 +97,12 @@ jobs:
         with:
           go-version-file: go.work
 
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml
+      # names, whatever Python the runner has.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
       - name: Lint chart across values topologies
         run: bash scripts/install-test/lint.sh
 
@@ -172,6 +178,12 @@ jobs:
           CLUSTER: install-test
           TAG: latest
         run: bash scripts/install-test/build-load-pr-images.sh
+
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml
+      # names, whatever Python the runner has.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
 
       - name: Install and verify (${{ matrix.mode }})
         # inputs.image_tag is empty on pull_request events (the inputs

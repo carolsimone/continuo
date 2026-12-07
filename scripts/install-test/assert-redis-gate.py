@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Every chart-deployed component whose code connects to Redis must carry the
 wait-for-redis init container when the chart bundles Redis, and no Deployment
 may carry it when Redis is BYO.
