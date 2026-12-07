@@ -86,7 +86,7 @@ func (r *workerIntentRepository) addWithoutRecipe(ctx context.Context, id worker
 	if _, err := r.exec.ExecContext(ctx, `
 		INSERT INTO worker_intents (tenant_id, worker_id, deployment_id, kind)
 		VALUES ($1, $2, $3, $4)
-		ON CONFLICT (deployment_id, kind) WHERE kind IN ('stop', 'claim') DO NOTHING`,
+		ON CONFLICT (deployment_id, kind) WHERE kind IN ('`+workerconn.IntentKindStop+`', '`+workerconn.IntentKindClaim+`') DO NOTHING`,
 		id.TenantID, id.WorkerID, attempt, kind); err != nil {
 		return fmt.Errorf("write the %s intent of attempt %s for worker %s/%s: %w", kind, attempt, id.TenantID, id.WorkerID, err)
 	}

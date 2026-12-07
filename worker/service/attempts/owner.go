@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"sync"
 	"time"
 
@@ -222,53 +221,6 @@ func (o *Owner) Welcomed(saved uint64) {
 	o.mu.Unlock()
 }
 
-// Snapshot lists every attempt the worker holds, for the connector to send
-// first after Welcome: for each, in the order of their attempt ids, a Progress
-// marked as snapshot, with the main container's start when it was reported,
-// and the exit record sealed for it when execution-controller has not stored
-// it; an attempt whose Run got no Job has only its record. SnapshotDone ends
-// the list. It is built in one critical section, so an attempt the worker
-// acts on or ends meanwhile is either wholly in it or wholly after it (each
-// is registered before its message is queued), and it never goes through the
-// queue that drops a message when full.
-func (o *Owner) Snapshot() []protocol.Outgoing {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	byAttempt := map[string][]protocol.Outgoing{}
-	for _, h := range o.held {
-		byAttempt[h.attempt] = []protocol.Outgoing{{Progress: &protocol.Progress{Attempt: h.attempt, AcceptedIntent: h.intent,
-			Running: runningOf(h), Snapshot: true}}}
-	}
-	for att, u := range o.unstored {
-		rec := o.toSendLocked(u)
-		var msgs []protocol.Outgoing
-		if u.job != "" {
-			msgs = append(msgs, protocol.Outgoing{Progress: &protocol.Progress{Attempt: att, AcceptedIntent: rec.Intent, Snapshot: true}})
-		}
-		byAttempt[att] = append(msgs, protocol.Outgoing{Exit: &rec})
-	}
-	attempts := make([]string, 0, len(byAttempt))
-	for att := range byAttempt {
-		attempts = append(attempts, att)
-	}
-	slices.Sort(attempts)
-	var out []protocol.Outgoing
-	for _, att := range attempts {
-		out = append(out, byAttempt[att]...)
-	}
-	return append(out, protocol.Outgoing{SnapshotDone: &protocol.SnapshotDone{}})
-}
-
-// runningOf is a copy of the main container's start of h, nil until it was
-// reported; the caller holds o.mu.
-func runningOf(h *held) *protocol.ContainerRunning {
-	if h.running == nil {
-		return nil
-	}
-	r := *h.running
-	return &r
-}
-
 // Take queues an intent to act on in number order; it waits while the queue
 // is full.
 func (o *Owner) Take(ctx context.Context, in protocol.Intent) error {
@@ -293,7 +245,7 @@ func (o *Owner) Stored(es protocol.ExitStored) {
 	if ok {
 		delete(o.unstored, es.Attempt)
 		if u.job == "" {
-			o.ledger.Confirmed(u.record.Intent)
+			o.ledger.Settled(u.record.Intent)
 		}
 	}
 	o.mu.Unlock()
@@ -428,200 +380,12 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (t
 // "done up to", waits to be stored and is sent until it is.
 func (o *Owner) noJob(rec attempt.Record) {
 	o.mu.Lock()
-	o.ledger.Refused(rec.Intent)
+	o.ledger.Pending(rec.Intent)
 	rec.DoneUpTo = o.ledger.DoneUpToWith(rec.Intent)
 	rec = rec.Bounded().Sealed()
 	o.unstored[rec.Attempt] = &unstored{record: rec}
 	o.mu.Unlock()
 	o.emit(protocol.Outgoing{Exit: &rec})
-}
-
-// stopText is the platform text of an attempt the worker ended because
-// execution-controller asked it to.
-const stopText = "execution-controller asked the worker to stop the attempt"
-
-// stop acts on the Stop intent number for attempt att. An attempt the worker
-// follows is judged stopped and its Job deleted with its pods, and the intent
-// is acted on only once no pod of the attempt can run again (or StopWait
-// passed), so no later intent starts work beside a pod that still runs; the
-// attempt then ends through its normal path, with an exit record that says
-// stopped. An attempt whose pods had all finished before the Stop reached the
-// worker keeps its own result. An attempt whose record is sealed has it sent
-// again, and one the worker holds nothing of needs nothing.
-func (o *Owner) stop(ctx context.Context, number uint64, att string) {
-	log := o.logger.With("number", number, "attempt", att)
-	o.mu.Lock()
-	o.ledger.Acted(number)
-	h := o.heldAttempt(att)
-	_, sealed := o.unstored[att]
-	o.mu.Unlock()
-	switch {
-	case h != nil:
-		o.stopHeld(ctx, log, h)
-	case sealed:
-		log.Info("Stop of an attempt that already ended; its exit record is sent again")
-		o.resendAttempt(att)
-	default:
-		log.Info("Stop of an attempt the worker holds nothing of; nothing to stop")
-	}
-}
-
-// stopHeld judges the attempt h stopped and waits until its pods are gone.
-func (o *Owner) stopHeld(ctx context.Context, log *slog.Logger, h *held) {
-	if obs, err := o.jobs.Observe(ctx, h.name); err == nil && obs.Ended() {
-		log.Info("The attempt ended before the Stop reached the worker; it keeps its own result", "job_name", h.name)
-		return
-	}
-	judged := o.judge(h, attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: stopText})
-	log.Warn("Stopping an attempt; its Job is deleted", "job_name", h.name, "ending", judged.Ending)
-	deadline := time.Now().Add(o.cfg.StopWait)
-	for {
-		obs, err := o.jobs.Observe(ctx, h.name)
-		switch {
-		case err != nil:
-			log.Warn("Reading the Job failed; read again", "job_name", h.name, "error", err)
-		case obs.Ended():
-			return
-		case obs.JobPresent && !obs.JobDeleting:
-			o.endJudged(ctx, h, judged)
-		}
-		if !time.Now().Before(deadline) {
-			log.Warn("A pod of a stopped attempt still runs; the next intent is acted on", "job_name", h.name, "waited", o.cfg.StopWait.String())
-			return
-		}
-		select {
-		case <-time.After(o.cfg.StopPoll):
-		case <-ctx.Done():
-			return
-		}
-	}
-}
-
-// claim acts on the Claim intent number for attempt att: it tells what the
-// worker holds of it and starts nothing. An attempt it follows is reported
-// accepted, with the main container's start when it has one; one whose record
-// is sealed has the record sent too, whether or not execution-controller
-// stored it (a Job kept for debugging still holds it); one the worker holds
-// nothing of is answered with an exit record whose ending is unknown_attempt,
-// which waits to be stored like the record of a Run that got no Job.
-func (o *Owner) claim(ctx context.Context, number uint64, att string) {
-	o.mu.Lock()
-	o.ledger.Acted(number)
-	h := o.heldAttempt(att)
-	u := o.unstored[att]
-	o.mu.Unlock()
-	switch {
-	case h != nil:
-		o.reportHeld(h)
-		return
-	case u != nil:
-		if u.job != "" {
-			o.emitAccepted(att, u.record.Intent)
-		}
-		o.resendAttempt(att)
-		return
-	}
-	o.answerFromJobs(ctx, number, att)
-}
-
-// answerFromJobs answers the Claim number for attempt att, which the worker
-// does not follow and holds no record of, from the Jobs Kubernetes lists: a
-// Job of the attempt that holds a sealed record is reported with its record,
-// one that holds none is followed from now on, and none at all is answered
-// unknown_attempt. While Kubernetes cannot list the Jobs the Claim stays
-// pending: "done up to" is held below it, so a worker that restarts meanwhile
-// is sent the Claim again, and answerPendingClaims tries again at each check.
-func (o *Owner) answerFromJobs(ctx context.Context, number uint64, att string) {
-	log := o.logger.With("number", number, "attempt", att)
-	job, found, err := o.jobOfAttempt(ctx, att)
-	if err != nil {
-		log.Error("Listing the worker's Jobs failed; the Claim is answered once they can be listed", "error", err)
-		o.mu.Lock()
-		o.ledger.Refused(number)
-		o.claims[att] = number
-		o.mu.Unlock()
-		return
-	}
-	o.mu.Lock()
-	delete(o.claims, att)
-	o.ledger.Confirmed(number)
-	o.mu.Unlock()
-	switch {
-	case found && job.Sealed != nil:
-		o.emitAccepted(att, job.Intent)
-		o.emit(protocol.Outgoing{Exit: job.Sealed})
-	case found:
-		o.mu.Lock()
-		h := o.held[job.Name]
-		if h == nil {
-			h = heldOf(job)
-			o.held[job.Name] = h
-		}
-		o.mu.Unlock()
-		o.reportHeld(h)
-	default:
-		log.Info("The worker holds no Job and no exit record of the attempt")
-		o.noJob(attempt.Record{Attempt: att, Intent: number, Ending: pkgmodel.WorkerEndingUnknownAttempt,
-			PlatformText: "the worker holds no Job and no exit record of the attempt"})
-	}
-}
-
-// answerPendingClaims answers again each Claim that waited for Kubernetes to
-// list the worker's Jobs.
-func (o *Owner) answerPendingClaims(ctx context.Context) {
-	o.mu.Lock()
-	pending := make(map[string]uint64, len(o.claims))
-	for att, number := range o.claims {
-		pending[att] = number
-	}
-	o.mu.Unlock()
-	for att, number := range pending {
-		o.answerFromJobs(ctx, number, att)
-	}
-}
-
-// jobOfAttempt finds the Job of attempt att among the Jobs of the worker,
-// trying again with a growing wait while Kubernetes fails to list them.
-func (o *Owner) jobOfAttempt(ctx context.Context, att string) (ports.HeldJob, bool, error) {
-	wait := o.cfg.CreateBackoff
-	var err error
-	for try := 1; try <= o.cfg.CreateTries; try++ {
-		var jobs []ports.HeldJob
-		if jobs, err = o.jobs.List(ctx); err == nil {
-			for _, j := range jobs {
-				if j.Attempt == att {
-					return j, true, nil
-				}
-			}
-			return ports.HeldJob{}, false, nil
-		}
-		if try < o.cfg.CreateTries {
-			select {
-			case <-time.After(wait):
-			case <-ctx.Done():
-				return ports.HeldJob{}, false, ctx.Err()
-			}
-			wait *= 2
-		}
-	}
-	return ports.HeldJob{}, false, err
-}
-
-// reportHeld tells that the worker follows h's attempt, with the main
-// container's start when it was reported.
-func (o *Owner) reportHeld(h *held) {
-	o.mu.Lock()
-	p := protocol.Progress{Attempt: h.attempt, AcceptedIntent: h.intent, Running: runningOf(h), DoneUpTo: o.ledger.DoneUpTo()}
-	o.mu.Unlock()
-	o.emit(protocol.Outgoing{Progress: &p})
-}
-
-// emitAccepted tells that the worker acted on the Run intent of attempt att.
-func (o *Owner) emitAccepted(att string, intent uint64) {
-	o.mu.Lock()
-	p := protocol.Progress{Attempt: att, AcceptedIntent: intent, DoneUpTo: o.ledger.DoneUpTo()}
-	o.mu.Unlock()
-	o.emit(protocol.Outgoing{Progress: &p})
 }
 
 // heldAttempt returns the attempt att the worker follows, nil when it

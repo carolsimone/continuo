@@ -55,11 +55,9 @@ func New(deps Deps) *Service { return &Service{deps: deps, now: time.Now} }
 // execution-controller does not hold.
 var errNotTheWorkers = errors.New("not an attempt of this worker")
 
-// inTx runs fn on the attempt id names, locked, in one transaction, when it
-// is an attempt of the worker of id; it returns errNotTheWorkers, and runs
-// nothing, otherwise. A nil error from fn commits.
-func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID,
-	fn func(uow.UnitOfWork, *model.Deployment) error) error {
+// withTx runs fn in one transaction, committed when fn returns nil and rolled
+// back otherwise.
+func (s *Service) withTx(ctx context.Context, fn func(uow.UnitOfWork) error) error {
 	u := s.deps.NewUoW()
 	if err := u.Begin(ctx); err != nil {
 		return err
@@ -70,17 +68,7 @@ func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt 
 			_ = u.Rollback()
 		}
 	}()
-	d, err := u.DeploymentsRepo().LoadForWorker(ctx, attempt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return errNotTheWorkers
-	}
-	if err != nil {
-		return err
-	}
-	if d.TenantID() != worker.TenantID || d.WorkerID() != worker.WorkerID {
-		return errNotTheWorkers
-	}
-	if err := fn(u, d); err != nil {
+	if err := fn(u); err != nil {
 		return err
 	}
 	if err := u.Commit(); err != nil {
@@ -88,6 +76,26 @@ func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt 
 	}
 	committed = true
 	return nil
+}
+
+// inTx runs fn on the attempt id names, locked, in one transaction, when it
+// is an attempt of the worker of id; it returns errNotTheWorkers, and runs
+// nothing, otherwise. A nil error from fn commits.
+func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID,
+	fn func(uow.UnitOfWork, *model.Deployment) error) error {
+	return s.withTx(ctx, func(u uow.UnitOfWork) error {
+		d, err := u.DeploymentsRepo().LoadForWorker(ctx, attempt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errNotTheWorkers
+		}
+		if err != nil {
+			return err
+		}
+		if d.TenantID() != worker.TenantID || d.WorkerID() != worker.WorkerID {
+			return errNotTheWorkers
+		}
+		return fn(u, d)
+	})
 }
 
 // Progress records what the worker did for an attempt: its "done up to",
@@ -182,47 +190,43 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 	for _, id := range listed {
 		held[id] = true
 	}
-	u := s.deps.NewUoW()
-	if err := u.Begin(ctx); err != nil {
-		return err
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = u.Rollback()
+	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
+		// The attempts are locked before the lease row, the order Progress and
+		// Exit take them in (an attempt's row, then the lease row that saves
+		// "done up to"), so two transactions of one worker never wait for each
+		// other.
+		accepted, err := u.DeploymentsRepo().LockAcceptedOnWorker(ctx, lease.TenantID, lease.WorkerID)
+		if err != nil {
+			return err
 		}
-	}()
-	if err := u.WorkerIntentsRepo().HoldLease(ctx, instance, lease); err != nil {
-		return err
-	}
-	accepted, err := u.DeploymentsRepo().LockAcceptedOnWorker(ctx, lease.TenantID, lease.WorkerID)
+		if err := u.WorkerIntentsRepo().HoldLease(ctx, instance, lease); err != nil {
+			return err
+		}
+		lost := 0
+		for _, d := range accepted {
+			if held[d.ID()] {
+				continue
+			}
+			if err := d.LoseJob(jobGoneWhileUnwatched); err != nil {
+				return err
+			}
+			if err := s.settle(ctx, u, d); err != nil {
+				return err
+			}
+			if err := u.WorkerIntentsRepo().AddStop(ctx, lease.Identity, d.ID()); err != nil {
+				return err
+			}
+			lost++
+		}
+		if lost > 0 {
+			id := lease.Identity
+			u.AfterCommit(func() { s.notifyIntents(id) })
+		}
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	lost := 0
-	for _, d := range accepted {
-		if held[d.ID()] {
-			continue
-		}
-		if err := d.LoseJob(jobGoneWhileUnwatched); err != nil {
-			return err
-		}
-		if err := s.settle(ctx, u, d); err != nil {
-			return err
-		}
-		if err := u.WorkerIntentsRepo().AddStop(ctx, lease.Identity, d.ID()); err != nil {
-			return err
-		}
-		lost++
-	}
-	if lost > 0 {
-		id := lease.Identity
-		u.AfterCommit(func() { s.notifyIntents(id) })
-	}
-	if err := u.Commit(); err != nil {
 		return fmt.Errorf("handle the end of the snapshot of worker %s/%s: %w", lease.TenantID, lease.WorkerID, err)
 	}
-	committed = true
 	return nil
 }
 

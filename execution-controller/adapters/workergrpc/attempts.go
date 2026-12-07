@@ -78,10 +78,19 @@ func (o *outbox) flush(ctx context.Context, out chan *workerv1.ToWorker) bool {
 	}
 	for len(o.backlog) > 0 && len(out) < cap(out)-intentRoom {
 		in := o.backlog[0]
-		out <- intentToProto(in, o.conn.Lease.Epoch)
 		o.backlog = o.backlog[1:]
 		o.sentUpTo = in.Number
-		o.log.Info("Intent sent", "number", in.Number, "kind", in.Kind, "attempt", in.Attempt, "job_name", in.Recipe.Job.Name)
+		msg, err := intentToProto(in, o.conn.Lease.Epoch)
+		if err != nil {
+			o.log.Error("An intent the worker cannot be sent is skipped", "number", in.Number, "error", err)
+			continue
+		}
+		out <- msg
+		sent := []any{"number", in.Number, "kind", in.Kind, "attempt", in.Attempt}
+		if in.Kind == domain.IntentKindRun {
+			sent = append(sent, "job_name", in.Recipe.Job.Name)
+		}
+		o.log.Info("Intent sent", sent...)
 	}
 	return len(o.backlog) > 0
 }
@@ -216,19 +225,23 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	return stream.SendAndClose(&workerv1.FileStored{Location: location})
 }
 
-func intentToProto(in domain.Intent, epoch uint64) *workerv1.ToWorker {
+// intentToProto is the message that sends in, numbered and at epoch; it
+// reports an intent of a kind this protocol does not carry.
+func intentToProto(in domain.Intent, epoch uint64) (*workerv1.ToWorker, error) {
 	out := &workerv1.Intent{Number: in.Number, Epoch: epoch}
 	switch in.Kind {
+	case domain.IntentKindRun:
+		out.Kind = &workerv1.Intent_Run{Run: &workerv1.Run{
+			Attempt: in.Attempt.String(), StartBy: timestamppb.New(in.StartBy), Recipe: recipeToProto(in.Recipe),
+		}}
 	case domain.IntentKindStop:
 		out.Kind = &workerv1.Intent_Stop{Stop: &workerv1.Stop{Attempt: in.Attempt.String()}}
 	case domain.IntentKindClaim:
 		out.Kind = &workerv1.Intent_Claim{Claim: &workerv1.Claim{Attempt: in.Attempt.String()}}
 	default:
-		out.Kind = &workerv1.Intent_Run{Run: &workerv1.Run{
-			Attempt: in.Attempt.String(), StartBy: timestamppb.New(in.StartBy), Recipe: recipeToProto(in.Recipe),
-		}}
+		return nil, fmt.Errorf("intent %d is of kind %q, which the worker protocol does not carry", in.Number, in.Kind)
 	}
-	return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: out}}
+	return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: out}}, nil
 }
 
 func recipeToProto(r recipe.Recipe) *workerv1.Recipe {

@@ -17,8 +17,9 @@ import (
 // The snapshot lists, in the order of their attempt ids, every attempt the
 // worker holds: a Job it follows (with the main container's start once
 // reported), a sealed record not yet stored with the Job it is sealed on, and
-// a Run that got no Job with its record alone; SnapshotDone ends it. A
-// record that was stored is no longer listed.
+// a record with no Job (a Run that got none, or an attempt whose Job
+// vanished) by a progress that names no accepted intent; SnapshotDone ends it.
+// A record that was stored is no longer listed.
 func TestTheSnapshotListsEveryAttemptTheWorkerHolds(t *testing.T) {
 	jobs := newFakeJobs()
 	sealed := attempt.Record{Attempt: "a-2", Intent: 2, Ending: pkgmodel.WorkerEndingNone}.Sealed()
@@ -42,16 +43,18 @@ func TestTheSnapshotListsEveryAttemptTheWorkerHolds(t *testing.T) {
 
 	got := r.owner.Snapshot()
 
-	require.Len(t, got, 5, "a-1's progress, a-2's progress and record, a-3's record, SnapshotDone; a-5 is stored")
+	require.Len(t, got, 6, "a-1's progress, a-2's progress and record, a-3's progress and record, SnapshotDone; a-5 is stored")
 	assert.Equal(t, protocol.Progress{Attempt: "a-1", AcceptedIntent: 1, Snapshot: true,
 		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: started}}, *got[0].Progress)
 	assert.Equal(t, protocol.Progress{Attempt: "a-2", AcceptedIntent: 2, Snapshot: true}, *got[1].Progress)
 	require.NotNil(t, got[2].Exit)
 	assert.Equal(t, sealed.Digest, got[2].Exit.Digest, "the record follows the progress of its attempt")
-	require.NotNil(t, got[3].Exit, "a Run that got no Job has its record alone")
-	assert.Equal(t, "a-3", got[3].Exit.Attempt)
-	assert.Equal(t, refused.Ending, got[3].Exit.Ending)
-	assert.NotNil(t, got[4].SnapshotDone)
+	assert.Equal(t, protocol.Progress{Attempt: "a-3", Snapshot: true}, *got[3].Progress,
+		"a record with no Job is listed without an accepted intent, so a refused Run is not taken as accepted")
+	require.NotNil(t, got[4].Exit)
+	assert.Equal(t, "a-3", got[4].Exit.Attempt)
+	assert.Equal(t, refused.Ending, got[4].Exit.Ending)
+	assert.NotNil(t, got[5].SnapshotDone)
 }
 
 // An attempt the owner acted on is listed in the snapshot from the moment

@@ -27,16 +27,16 @@ func TestTheLedgerActsInNumberOrder(t *testing.T) {
 func TestTheLedgerHoldsDoneUpToBelowAnUnstoredRefusal(t *testing.T) {
 	var l attempt.Ledger
 	l.Acted(1)
-	l.Refused(2)
+	l.Pending(2)
 	assert.Equal(t, uint64(1), l.DoneUpTo(), "the refusal waits")
 	assert.Equal(t, uint64(2), l.DoneUpToWith(2), "stored with its record, it covers itself")
 	l.Acted(3)
-	l.Refused(4)
+	l.Pending(4)
 	assert.Equal(t, uint64(1), l.DoneUpTo())
 	assert.Equal(t, uint64(3), l.DoneUpToWith(2), "below the other refusal that waits")
 	assert.Equal(t, uint64(1), l.DoneUpToWith(4), "below the earlier refusal that waits")
-	l.Confirmed(2)
+	l.Settled(2)
 	assert.Equal(t, uint64(3), l.DoneUpTo())
-	l.Confirmed(4)
+	l.Settled(4)
 	assert.Equal(t, uint64(4), l.DoneUpTo())
 }

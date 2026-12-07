@@ -12,6 +12,14 @@ _Avoid_: policy (alone), rules file, allow list (alone)
 A worker its tenant has paused: its running Jobs finish, and it starts no new one.
 _Avoid_: drained worker, disabled worker, suspended worker
 
+**Snapshot**:
+What a worker sends right after Welcome on every connection: one progress message for every attempt it holds, the sealed exit record of each one execution-controller has not stored, then SnapshotDone. It is the worker's view of its own Jobs, which execution-controller compares with its own records before it sends any intent.
+_Avoid_: state dump, sync, inventory (a release's snapshot is a **Release**, in the root `GLOSSARY.md`)
+
+**Claim**:
+An intent that asks the worker what it holds of one attempt and starts nothing. The worker answers with the attempt's progress and exit record, or with the ending `unknown_attempt`.
+_Avoid_: query, lookup, probe
+
 **Staging**:
 Moving the files a recipe names into a Job's pod before its first container starts, and the files the Job wrote back out after its last container ends.
 _Avoid_: hydration, file sync, sidecar

@@ -491,3 +491,36 @@ func TestAClaimOfAnAttemptTheWorkerHoldsIsAnsweredWithItsProgressAndExit(t *test
 	assert.Equal(t, "sha256:held", row.ExitDigest)
 	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, lastStatusReport(t, h.db).Status)
 }
+
+// A snapshot lists an attempt by a Progress that names no accepted intent when
+// the worker holds only its record, as it does for an attempt whose Job
+// vanished: the attempt is kept, not failed as job_missing, even when its
+// record has not been stored (here it is not even sent), and no Stop is
+// written.
+func TestASnapshotThatListsAnAttemptWithoutAnAcceptedIntentKeepsIt(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	d := assignToWorker(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	require.Equal(t, uint64(1), recvIntent(t, stream).GetNumber())
+	require.NoError(t, stream.Send(progress(d.ID().String(), 1, 1)))
+	require.Eventually(t, func() bool {
+		var accepted bool
+		require.NoError(t, h.db.Get(&accepted, `SELECT deployed_at IS NOT NULL FROM deployments WHERE id = $1`, d.ID()))
+		return accepted
+	}, 5*time.Second, 50*time.Millisecond)
+	cancel()
+
+	stream2, cancel2 := connectWithoutSnapshot(t, h, cert, 1)
+	defer cancel2()
+	require.NoError(t, stream2.Send(snapshotOf(d.ID().String(), 0)))
+	require.NoError(t, stream2.Send(snapshotDone()))
+
+	assert.Nil(t, nextIntent(pumpIntents(stream2), 700*time.Millisecond), "no Stop is sent")
+	var status string
+	require.NoError(t, h.db.Get(&status, `SELECT status FROM deployments WHERE id = $1`, d.ID()))
+	assert.Equal(t, "starting", status, "the listed attempt is kept")
+	var stops int
+	require.NoError(t, h.db.Get(&stops, `SELECT count(*) FROM worker_intents WHERE kind = 'stop'`))
+	assert.Zero(t, stops)
+}
