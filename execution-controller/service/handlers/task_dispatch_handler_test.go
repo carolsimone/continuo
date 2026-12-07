@@ -163,6 +163,8 @@ func TestTaskDispatch_AnAcknowledgedAttemptOfTheWorkerIsClaimedFromIt(t *testing
 	require.NotNil(t, stored)
 	assert.Equal(t, model.StatusStarting, stored.Status(), "it waits for the worker's answer, holding its Job capacity")
 	assert.Equal(t, "worker-1", stored.WorkerID())
+	assert.Equal(t, model.AttemptID(evt.TaskID.String(), 1), stored.ID(),
+		"the record carries the id the Run intent gave the attempt's Job, which the worker's notes name")
 	assert.True(t, stored.AwaitsWorkerAcceptance())
 	assert.Equal(t, []uuid.UUID{stored.ID()}, intents.claims)
 	assert.Equal(t, []workerconn.Identity{{TenantID: "default", WorkerID: "worker-1"}}, notified.workers)

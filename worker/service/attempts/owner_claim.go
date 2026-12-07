@@ -61,8 +61,13 @@ func (o *Owner) answerFromJobs(ctx context.Context, number uint64, att string) {
 	o.mu.Unlock()
 	switch {
 	case found && job.Sealed != nil:
+		// The record waits to be stored like any sealed one, so it is sent again
+		// until execution-controller answers, and a snapshot lists it.
+		o.mu.Lock()
+		o.unstored[att] = &unstored{record: *job.Sealed, job: job.Name}
+		o.mu.Unlock()
 		o.emitAccepted(att, job.Intent)
-		o.emit(protocol.Outgoing{Exit: job.Sealed})
+		o.resendAttempt(att)
 	case found:
 		o.mu.Lock()
 		h := o.held[job.Name]

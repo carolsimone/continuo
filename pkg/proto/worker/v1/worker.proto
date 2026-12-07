@@ -188,8 +188,7 @@ message Heartbeat {
 // epoch is not older than the highest epoch the worker has seen; otherwise it
 // logs it, does not act on it or count it in "done up to", and closes the
 // connection that carried it. An intent is safe to repeat: the worker acts on
-// intents in number order and skips one it has already acted on. Field 4 is
-// kept for the kind of work that stops every attempt of a run.
+// intents in number order and skips one it has already acted on.
 message Intent {
   // The intent's number: intents of one worker are numbered from 1, without
   // gaps, in the order the worker acts on them.

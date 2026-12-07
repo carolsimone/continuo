@@ -20,21 +20,22 @@ func TestTheLedgerActsInNumberOrder(t *testing.T) {
 	assert.Equal(t, uint64(5), l.DoneUpTo(), "an older saved number lowers nothing")
 }
 
-// "Done up to" never passes a Run that got no Job while its record waits to
-// be stored, so a record execution-controller never stored is still above
-// the saved number and its Run is sent again; the record itself carries the
-// highest number it may (K62).
-func TestTheLedgerHoldsDoneUpToBelowAnUnstoredRefusal(t *testing.T) {
+// "Done up to" never passes an intent whose answer is pending (a Run that got
+// no Job whose record waits to be stored, or a Claim that waits for the Jobs
+// to be listed), so an answer execution-controller never stored leaves the
+// intent above the saved number and it is sent again; the record itself
+// carries the highest number it may.
+func TestTheLedgerHoldsDoneUpToBelowAPendingIntent(t *testing.T) {
 	var l attempt.Ledger
 	l.Acted(1)
 	l.Pending(2)
-	assert.Equal(t, uint64(1), l.DoneUpTo(), "the refusal waits")
+	assert.Equal(t, uint64(1), l.DoneUpTo(), "the pending intent waits")
 	assert.Equal(t, uint64(2), l.DoneUpToWith(2), "stored with its record, it covers itself")
 	l.Acted(3)
 	l.Pending(4)
 	assert.Equal(t, uint64(1), l.DoneUpTo())
-	assert.Equal(t, uint64(3), l.DoneUpToWith(2), "below the other refusal that waits")
-	assert.Equal(t, uint64(1), l.DoneUpToWith(4), "below the earlier refusal that waits")
+	assert.Equal(t, uint64(3), l.DoneUpToWith(2), "below the other pending intent")
+	assert.Equal(t, uint64(1), l.DoneUpToWith(4), "below the earlier pending intent")
 	l.Settled(2)
 	assert.Equal(t, uint64(3), l.DoneUpTo())
 	l.Settled(4)

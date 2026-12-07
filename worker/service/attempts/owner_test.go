@@ -226,11 +226,22 @@ func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config) rig {
 	base := attempts.Config{Check: 10 * time.Millisecond, Resend: time.Hour, JobTTL: 50 * time.Millisecond,
 		Cleanup: 10 * time.Millisecond, CreateBackoff: time.Millisecond, StoreWait: 200 * time.Millisecond,
 		StopPoll: 5 * time.Millisecond, StopWait: 5 * time.Second}
-	if cfg.Check > 0 {
-		base.Check = cfg.Check
+	set := func(d *time.Duration, v time.Duration) {
+		if v > 0 {
+			*d = v
+		}
 	}
-	if cfg.StopWait > 0 {
-		base.StopWait = cfg.StopWait
+	set(&base.Check, cfg.Check)
+	set(&base.Resend, cfg.Resend)
+	set(&base.JobTTL, cfg.JobTTL)
+	set(&base.Cleanup, cfg.Cleanup)
+	set(&base.CreateBackoff, cfg.CreateBackoff)
+	set(&base.StoreWait, cfg.StoreWait)
+	set(&base.DeadlineGrace, cfg.DeadlineGrace)
+	set(&base.StopWait, cfg.StopWait)
+	set(&base.StopPoll, cfg.StopPoll)
+	if cfg.CreateTries > 0 {
+		base.CreateTries = cfg.CreateTries
 	}
 	o := attempts.New(base, jobs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())

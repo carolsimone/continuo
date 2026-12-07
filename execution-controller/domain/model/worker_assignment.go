@@ -92,9 +92,9 @@ func (d *Deployment) RecordExit(r ExitRecord) (bool, error) {
 
 // LoseJob records that the Job of an attempt the worker accepted is gone,
 // though no exit record says how it ended: it was deleted while no worker
-// watched it. It records what the worker's vanished ending records (job_missing,
-// or, for an attempt asked to stop, a stop's ending), so the attempt can be
-// classified as one whose Job was deleted under the worker's watch.
+// watched it. The attempt then carries the facts of the worker's vanished
+// ending, so Classify judges it as an attempt whose Job was deleted under the
+// worker's watch: job_missing, or stopped when a stop was asked for.
 func (d *Deployment) LoseJob(text string) error {
 	if !d.RunsOnWorker() || !d.AwaitingResult() || d.worker.exitDigest != "" {
 		return fmt.Errorf("deployment %s in status %q holds no accepted Job to lose", d.id, d.status)

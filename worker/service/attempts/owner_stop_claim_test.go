@@ -200,6 +200,18 @@ func TestAClaimOfAStoredAttemptReadsItsJob(t *testing.T) {
 	require.NotNil(t, p)
 	assert.Equal(t, uint64(4), p.AcceptedIntent)
 	assert.Equal(t, sealed.Digest, r.nextExit(t).Digest)
+
+	// The answer waits to be stored like any sealed record: a snapshot lists
+	// it, so an answer lost with its connection is sent again.
+	var listed bool
+	for _, m := range r.owner.Snapshot() {
+		listed = listed || (m.Exit != nil && m.Exit.Digest == sealed.Digest)
+	}
+	assert.True(t, listed, "the snapshot carries the record until execution-controller stores it")
+	r.owner.Stored(protocol.ExitStored{Attempt: "a-1", Digest: sealed.Digest})
+	for _, m := range r.owner.Snapshot() {
+		assert.Nil(t, m.Exit, "a stored record is no longer carried")
+	}
 }
 
 // A Claim of an attempt whose Job exists but that the worker did not follow

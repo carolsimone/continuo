@@ -40,9 +40,10 @@ type Config struct {
 	// Cleanup is how often the Jobs whose window passed are deleted. Default
 	// 1 minute.
 	Cleanup time.Duration
-	// CreateTries is how many times a Job is tried before the attempt fails
-	// to launch, CreateBackoff the first wait between tries, doubled after
-	// each. Defaults 3 and 1 second.
+	// CreateTries is how many times a Job is created, or the worker's Jobs are
+	// listed to answer a Claim, before the attempt fails to launch or the
+	// Claim waits for the next check, CreateBackoff the first wait between
+	// tries, doubled after each. Defaults 3 and 1 second.
 	CreateTries   int
 	CreateBackoff time.Duration
 	// StoreWait is how long an exit record waits for its log to be stored
@@ -138,7 +139,8 @@ func heldOf(j ports.HeldJob) *held {
 }
 
 // unstored is an exit record waiting to be stored; job is the Job it is
-// sealed on, empty for a Run that got no Job.
+// sealed on, empty for a record with no Job (a Run that got none, or a Claim
+// of an attempt the worker holds nothing of).
 type unstored struct {
 	record attempt.Record
 	job    string
@@ -236,7 +238,7 @@ func (o *Owner) Take(ctx context.Context, in protocol.Intent) error {
 func (o *Owner) Out() <-chan protocol.Outgoing { return o.out }
 
 // Stored takes execution-controller's answer that it stored an attempt's exit
-// record: the record is no longer sent, a Run that got no Job no longer holds
+// record: the record is no longer sent, an intent answered with a record that has no Job no longer holds
 // "done up to" back, and a Job is noted stored, to be deleted once the
 // debugging window passed.
 func (o *Owner) Stored(es protocol.ExitStored) {

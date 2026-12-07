@@ -216,17 +216,23 @@ func TestE2E_Worker_ARestartedWorkerPodAdoptsItsJobs(t *testing.T) {
 }
 
 // TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops proves that stopping the
-// execution-controller instance that holds the worker's lease loses nothing:
+// execution-controller instance that holds the worker's lease loses no
+// attempt:
 //
-//	two execution-controller instances → the one that holds the worker's lease
-//	is deleted → the worker connects to the other at a higher epoch.
+//	two execution-controller instances → a Job of the worker runs → the instance
+//	that holds the worker's lease is deleted → the worker connects to the other
+//	at a higher epoch
+//	→ the attempt ends timeout:deadline_exceeded with the exit record the
+//	  worker sent over its new connection, and is not retried.
 func TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 	clients := setupClients(t, ctx)
+	defer cleanupTestData(t, ctx, clients, deadlineScheduleName)
+	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
 	t.Cleanup(func() {
@@ -240,6 +246,7 @@ func TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops(t *testing.T) {
 	require.NoError(t, err, out)
 	require.Len(t, executionControllerPods(t, ctx), 2)
 
+	a := startRunningAttempt(t, ctx, clients)
 	held := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 	holder := held.HeldBy.String
 	require.Contains(t, executionControllerPods(t, ctx), holder)
@@ -252,6 +259,13 @@ func TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops(t *testing.T) {
 	require.NotEqual(t, holder, moved.HeldBy.String, "the worker's lease moved to another instance")
 	require.Contains(t, executionControllerPods(t, ctx), moved.HeldBy.String)
 	t.Logf("instance %s holds the worker's lease at epoch %d", moved.HeldBy.String, moved.Epoch)
+
+	ended := waitForTaskEnded(t, ctx, clients, a.taskID, deadlineTable, 8*time.Minute)
+	require.Equal(t, []string{"0:failed:timeout:deadline_exceeded"}, ended.attempts,
+		"the attempt ends with the exit record the worker sent to the new instance: not job_missing, and not retried")
+	exit, err := exitOf(ctx, clients, a.deployment)
+	require.NoError(t, err)
+	require.Equal(t, "deadline_exceeded", exit.Ending)
 }
 
 // TestE2E_Worker_AJobDeletedWhileTheWorkerPodIsDownFailsJobMissing proves what

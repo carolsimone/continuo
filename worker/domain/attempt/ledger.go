@@ -10,8 +10,9 @@ package attempt
 // with the record (DoneUpToWith); until then a lower saved number makes it
 // send the intent again, and the worker answers it again.
 type Ledger struct {
-	acted    uint64
-	unstored map[uint64]bool
+	acted uint64
+	// pending holds the numbers of the intents whose answer is pending.
+	pending map[uint64]bool
 }
 
 // Welcomed raises the number acted on to the one execution-controller saved,
@@ -29,15 +30,15 @@ func (l *Ledger) Acted(n uint64) { l.acted = max(l.acted, n) }
 // waits to be stored, or a Claim that waits for the Jobs to be listed.
 func (l *Ledger) Pending(n uint64) {
 	l.Acted(n)
-	if l.unstored == nil {
-		l.unstored = map[uint64]bool{}
+	if l.pending == nil {
+		l.pending = map[uint64]bool{}
 	}
-	l.unstored[n] = true
+	l.pending[n] = true
 }
 
 // Settled records that intent n is answered: execution-controller stored its
 // exit record, or the Claim was answered.
-func (l *Ledger) Settled(n uint64) { delete(l.unstored, n) }
+func (l *Ledger) Settled(n uint64) { delete(l.pending, n) }
 
 // DoneUpTo is the "done up to" the worker reports: the number acted on, held
 // below the lowest intent whose answer is pending.
@@ -52,7 +53,7 @@ func (l *Ledger) DoneUpToWith(n uint64) uint64 { return l.below(n) }
 // except.
 func (l *Ledger) below(except uint64) uint64 {
 	done := l.acted
-	for n := range l.unstored {
+	for n := range l.pending {
 		if n != except && n <= done {
 			done = n - 1
 		}

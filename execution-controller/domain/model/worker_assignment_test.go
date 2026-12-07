@@ -211,3 +211,25 @@ func TestOnlyAnAttemptAwaitingItsExitRecordLosesItsJob(t *testing.T) {
 	own := model.NewDeployment(deployableCmd(), nil, time.Now())
 	assert.Error(t, own.LoseJob("gone"))
 }
+
+// An attempt's id is a function of its task and its number, so the record
+// execution-controller rebuilds for an attempt whose record it lost carries the
+// id the Run intent gave the attempt's Job (the Job's attempt note), and a
+// Claim of that id finds the Job. Another attempt, or another task, has
+// another id.
+func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
+	cmd := deployableCmd()
+	first := model.NewDeployment(cmd, nil, time.Now())
+
+	assert.Equal(t, first.ID(), model.NewDeployment(cmd, nil, time.Now().Add(time.Hour)).ID(), "the same attempt, built again")
+	assert.Equal(t, first.ID(), model.NewClaimedDeployment(cmd, nil, "worker", time.Now()).ID(), "the record rebuilt for a Claim")
+	assert.Equal(t, first.ID(), model.NewAdoptedDeployment(cmd, nil, time.Now()).ID())
+	assert.Equal(t, first.ID(), model.AttemptID(cmd.TaskID, cmd.Attempt))
+
+	next := cmd
+	next.Attempt++
+	assert.NotEqual(t, first.ID(), model.NewDeployment(next, nil, time.Now()).ID(), "another attempt of the task")
+	other := cmd
+	other.TaskID = "11111111-2222-3333-4444-555555555555"
+	assert.NotEqual(t, first.ID(), model.NewDeployment(other, nil, time.Now()).ID(), "another task")
+}
