@@ -183,6 +183,10 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 	if err != nil {
 		return nil, fmt.Errorf("lock the lease of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
 	}
+	// An intent is numbered above the number the worker says it acted on, even
+	// when the saved counter is lower (the database was restored to an earlier
+	// point), or the worker would skip it as acted on.
+	last = max(last, int64(above)) //nolint:gosec // G115: intent numbers stay far below 2^63.
 	var unsent []int64
 	if err := tx.SelectContext(ctx, &unsent, `
 		SELECT id FROM worker_intents

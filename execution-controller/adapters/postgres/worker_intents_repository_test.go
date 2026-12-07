@@ -409,3 +409,28 @@ func TestDeployments_AConcurrentInsertOfTheSameAttemptStoresItOnce(t *testing.T)
 	require.NoError(t, db.Get(&rows, `SELECT count(*) FROM deployments WHERE task_id = $1`, cmd.TaskID))
 	assert.Equal(t, 1, rows)
 }
+
+// An intent is numbered above the number the worker says it acted on, however
+// low the saved counter is: after the database was restored to an earlier point
+// the worker keeps its own, higher, "done up to", and an intent numbered below
+// it would be skipped as acted on, the Claim that recovers a lost record
+// included.
+func TestWorkerIntents_NumbersAboveTheWorkersDoneUpTo(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	lease := takeLease(t, db)
+	d := handedAttempt(t, db)
+	require.NoError(t, postgres.NewWorkerIntentRepository(db).AddClaim(ctx, acmeWorker, d.ID()))
+	sender := postgres.NewWorkerIntentSender(db)
+
+	sent, err := sender.NumberAndList(ctx, "ec-1", lease, 10)
+	require.NoError(t, err)
+	require.Equal(t, []uint64{11}, numbers(sent), "the Claim is numbered above what the worker acted on")
+
+	later := handedAttempt(t, db)
+	addRun(t, db, later)
+	next, err := sender.NumberAndList(ctx, "ec-1", lease, 11)
+	require.NoError(t, err)
+	assert.Equal(t, []uint64{12}, numbers(next), "the counter went up with it")
+}

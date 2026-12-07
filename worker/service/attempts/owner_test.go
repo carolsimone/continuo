@@ -225,7 +225,7 @@ func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config) rig {
 	files := &fakeFiles{logs: map[string]string{}}
 	base := attempts.Config{Check: 10 * time.Millisecond, Resend: time.Hour, JobTTL: 50 * time.Millisecond,
 		Cleanup: 10 * time.Millisecond, CreateBackoff: time.Millisecond, StoreWait: 200 * time.Millisecond,
-		StopPoll: 5 * time.Millisecond, StopWait: 5 * time.Second}
+		StopPoll: 5 * time.Millisecond, StopWarn: 5 * time.Second}
 	set := func(d *time.Duration, v time.Duration) {
 		if v > 0 {
 			*d = v
@@ -238,7 +238,7 @@ func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config) rig {
 	set(&base.CreateBackoff, cfg.CreateBackoff)
 	set(&base.StoreWait, cfg.StoreWait)
 	set(&base.DeadlineGrace, cfg.DeadlineGrace)
-	set(&base.StopWait, cfg.StopWait)
+	set(&base.StopWarn, cfg.StopWarn)
 	set(&base.StopPoll, cfg.StopPoll)
 	if cfg.CreateTries > 0 {
 		base.CreateTries = cfg.CreateTries

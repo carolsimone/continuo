@@ -53,12 +53,11 @@ type Config struct {
 	// Kubernetes to stop it before it deletes the Job itself. Default 30
 	// seconds.
 	DeadlineGrace time.Duration
-	// StopWait is how long acting on a Stop waits for the pods of the stopped
-	// attempt to finish before it goes on to the next intent, and StopPoll
-	// how often it reads them in the meantime. Defaults 60 seconds and 500
-	// milliseconds.
-	StopWait time.Duration
+	// StopPoll is how often acting on a Stop reads the pods of the stopped
+	// attempt while it waits for them to finish, and StopWarn how often it
+	// logs that it still waits. Defaults 500 milliseconds and 60 seconds.
 	StopPoll time.Duration
+	StopWarn time.Duration
 }
 
 func (c Config) withDefaults() Config {
@@ -74,7 +73,7 @@ func (c Config) withDefaults() Config {
 	def(&c.CreateBackoff, time.Second)
 	def(&c.StoreWait, 2*time.Minute)
 	def(&c.DeadlineGrace, 30*time.Second)
-	def(&c.StopWait, time.Minute)
+	def(&c.StopWarn, time.Minute)
 	def(&c.StopPoll, 500*time.Millisecond)
 	if c.CreateTries <= 0 {
 		c.CreateTries = 3

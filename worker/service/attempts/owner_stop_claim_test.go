@@ -78,12 +78,14 @@ func TestAStopWaitsForThePodsBeforeTheNextIntent(t *testing.T) {
 	assert.Equal(t, uint64(3), r.owner.DoneUpTo())
 }
 
-// A Stop that finds the pods still running after StopWait does not hold the
-// intents after it back for good.
-func TestAStopThatWaitsTooLongLetsTheNextIntentThrough(t *testing.T) {
+// A Stop that finds a pod still running keeps every intent after it waiting,
+// however long the pod takes to stop: a retry never starts beside the pod of
+// the attempt it replaces. The worker's "done up to" stays below the Stop
+// until then, so a worker that restarts meanwhile is sent the Stop again.
+func TestAStopKeepsLaterIntentsWaitingWhileAPodStillRuns(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.podsOutliveDelete = true
-	r := startWith(t, jobs, attempts.Config{StopWait: 50 * time.Millisecond})
+	r := startWith(t, jobs, attempts.Config{StopWarn: 30 * time.Millisecond})
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 	r.next(t)
 	jobs.set("job-1", running(time.Now()), "")
@@ -92,8 +94,46 @@ func TestAStopThatWaitsTooLongLetsTheNextIntentThrough(t *testing.T) {
 	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
 	require.NoError(t, r.owner.Take(context.Background(), run(3, "a-2", "job-2")))
 
+	time.Sleep(300 * time.Millisecond)
+	jobs.mu.Lock()
+	assert.Equal(t, 1, jobs.creates, "the Run after the Stop waits, however long the pod takes")
+	jobs.mu.Unlock()
+	assert.Equal(t, uint64(1), r.owner.DoneUpTo(), "the Stop is not done while a pod of its attempt may run")
+
+	jobs.set("job-1", stoppedPods(), "")
 	require.Eventually(t, func() bool { jobs.mu.Lock(); defer jobs.mu.Unlock(); return jobs.creates == 2 },
-		5*time.Second, 5*time.Millisecond)
+		5*time.Second, 5*time.Millisecond, "the Run is acted on once the pod is gone")
+	require.Eventually(t, func() bool { return r.owner.DoneUpTo() == 3 }, 5*time.Second, 5*time.Millisecond)
+}
+
+// A Stop of an attempt the worker does not follow still looks in Kubernetes: a
+// Job of the attempt that exists after all (created while the worker was not
+// looking) is deleted, and the intents after the Stop wait for its pods.
+func TestAStopOfAnUntrackedAttemptDeletesAJobKubernetesStillHolds(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.podsOutliveDelete = true
+	r := start(t, jobs)
+	jobs.mu.Lock()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
+		StartTimeout: time.Hour, Deadline: time.Hour}, obs: running(time.Now())}
+	jobs.mu.Unlock()
+
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+	require.NoError(t, r.owner.Take(context.Background(), run(3, "a-2", "job-2")))
+
+	require.Eventually(t, func() bool { return jobs.job("job-1").deletes >= 1 }, 5*time.Second, 5*time.Millisecond,
+		"the Job the worker did not follow is deleted")
+	time.Sleep(100 * time.Millisecond)
+	jobs.mu.Lock()
+	assert.Zero(t, jobs.creates, "the retry's Run waits while the old pod stops")
+	jobs.mu.Unlock()
+
+	jobs.set("job-1", stoppedPods(), "")
+	rec := r.nextExit(t)
+	assert.Equal(t, "a-1", rec.Attempt)
+	assert.Equal(t, pkgmodel.WorkerEndingStopped, rec.Ending)
+	require.Eventually(t, func() bool { jobs.mu.Lock(); defer jobs.mu.Unlock(); return jobs.creates == 1 },
+		5*time.Second, 5*time.Millisecond, "the Run is acted on once the pod is gone")
 }
 
 // An attempt whose pods all finished before the Stop reached the worker keeps
