@@ -80,15 +80,18 @@ case "$MODE" in
       --from-literal=POSTGRES_USER=continuo_warehouse \
       --from-literal=POSTGRES_PASSWORD=ci-continuo_warehouse \
       --dry-run=client -o yaml | kubectl apply -f -
+    # The rows come from a command whose failure stops the script: the exit status
+    # of a process substitution would be lost, and the loop would create no user.
+    redis_logins="$(uv run --project scripts python -c 'import json, sys
+for login in json.load(open(sys.argv[1]))["logins"]:
+    print(login["component"], login["username"], login["rule"])' deploy/continuo/files/redis-acl-rules.json)"
     while read -r name username rule; do
       # shellcheck disable=SC2086 # the rule is a list of ACL tokens
       kubectl -n "$NS" exec deploy/byo-redis -- redis-cli --no-auth-warning -a ci-redis-pw \
         ACL SETUSER "$username" reset on ">ci-${username}" $rule >/dev/null
       kubectl -n "$NS" create secret generic "continuo-redis-${name}" \
         --from-literal=password="ci-${username}" --dry-run=client -o yaml | kubectl apply -f -
-    done < <(uv run --project scripts python -c 'import json, sys
-for login in json.load(open(sys.argv[1]))["logins"]:
-    print(login["component"], login["username"], login["rule"])' deploy/continuo/files/redis-acl-rules.json)
+    done <<<"$redis_logins"
     if [ "$MODE" = byo-secret ]; then
       kubectl -n "$NS" create secret generic continuo-datastores \
         --from-literal=postgres-password=ci-postgres-pw \

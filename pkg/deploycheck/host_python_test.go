@@ -22,9 +22,18 @@ var (
 	// pythonCommand is a python command with an argument: the machine's own
 	// interpreter, whatever version it is.
 	pythonCommand = regexp.MustCompile(`^python3?(?:\.[0-9]+)?\s+\S`)
-	// uvScript is `uv run` of a file under scripts/ with no --project: uv then
-	// finds no project and runs the file with the machine's Python.
-	uvScript = regexp.MustCompile(`\buv run\b.*\bscripts/\S*\.py\b`)
+	// uvScript is `uv run` of a file under scripts/. Its first group is what
+	// stands between `uv run` and the file: the options uv reads.
+	uvScript = regexp.MustCompile(`\buv run\b(.*?)\b(?:\./)?scripts/\S*\.py\b`)
+	// scriptsProject is the --project option that selects the folder of
+	// scripts/pyproject.toml: that folder by its path, or a shell variable that
+	// holds one. Without it uv finds no project, or another one, and runs the
+	// file with a Python the repository does not name.
+	scriptsProject = regexp.MustCompile(`--project(?:=|\s+)(?:"?(?:\S*/)?scripts/?"?|"?\$\{?\w+\}?(?:/scripts)?/?"?)(?:\s|$)`)
+	// uvInProcessSubstitution is `uv run` inside <( ): bash ignores the exit
+	// status of a process substitution, so a uv that cannot start leaves its
+	// reader with nothing and the script goes on.
+	uvInProcessSubstitution = regexp.MustCompile(`<\(\s*uv run\b`)
 	// pythonShebang is a first line that starts a Python script with the
 	// machine's interpreter.
 	pythonShebang = regexp.MustCompile(`^#!.*\bpython`)
@@ -58,9 +67,20 @@ func isCommentLine(line string) bool {
 }
 
 // unprojectedScript reports whether a line runs a file under scripts/ with
-// `uv run` and without --project.
+// `uv run` and without a --project option, before the file, that selects the
+// scripts project.
 func unprojectedScript(line string) bool {
-	return !isCommentLine(line) && uvScript.MatchString(line) && !strings.Contains(line, "--project")
+	if isCommentLine(line) {
+		return false
+	}
+	m := uvScript.FindStringSubmatch(line)
+	return m != nil && !scriptsProject.MatchString(m[1])
+}
+
+// runsUvInProcessSubstitution reports whether a line reads the output of
+// `uv run` through <( ).
+func runsUvInProcessSubstitution(line string) bool {
+	return !isCommentLine(line) && uvInProcessSubstitution.MatchString(line)
 }
 
 // hostRunFile reports whether a tracked file holds commands a person or a CI
@@ -112,8 +132,10 @@ func checkHostPython(root string) ([]string, error) {
 				found = append(found, fmt.Sprintf("%s:1: the shebang %q starts the script with the machine's Python; remove it and run the script with `uv run --project scripts`", f, text))
 			case host && bareHostPython(line, markdown):
 				found = append(found, fmt.Sprintf("%s:%d: runs the machine's Python (%s); run it with `uv run --project scripts` so scripts/pyproject.toml names its version", f, i+1, text))
+			case host && runsUvInProcessSubstitution(line):
+				found = append(found, fmt.Sprintf("%s:%d: a process substitution runs `uv run`, and bash ignores its exit status, so a uv that cannot start leaves the loop with no input and the script goes on (%s); capture the output first, as in rows=\"$(uv run ...)\"", f, i+1, text))
 			case host && unprojectedScript(line):
-				found = append(found, fmt.Sprintf("%s:%d: `uv run` of a script under scripts/ names no --project, so uv uses the machine's Python (%s); add `--project scripts`", f, i+1, text))
+				found = append(found, fmt.Sprintf("%s:%d: `uv run` of a script under scripts/ names no --project that selects the scripts project before the script, so uv does not use scripts/pyproject.toml (%s); add `--project scripts`", f, i+1, text))
 			}
 		}
 	}
@@ -190,12 +212,22 @@ func TestBareHostPythonInMarkdownMatchesOnlyAScriptUnderScripts(t *testing.T) {
 	}
 }
 
-func TestUnprojectedScriptMatchesUvRunOfAScriptWithoutAProject(t *testing.T) {
+func TestUnprojectedScriptMatchesUvRunOfAScriptWithoutTheScriptsProject(t *testing.T) {
 	for line, want := range map[string]bool{
 		`uv run scripts/foo.py`:                                       true,
 		`uv run --with x scripts/install-test/foo.py a b`:             true,
 		`  uv run -q ./scripts/foo.py`:                                true,
+		`uv run --project . scripts/foo.py`:                           true,
+		`uv run --project example scripts/foo.py`:                     true,
+		`uv run --project scripts/other scripts/foo.py`:               true,
+		`uv run scripts/foo.py --project scripts`:                     true,
+		`uv run scripts/foo.py --project=scripts`:                     true,
 		`uv run --project scripts scripts/foo.py`:                     false,
+		`uv run --project=scripts scripts/foo.py`:                     false,
+		`uv run --project ./scripts scripts/foo.py`:                   false,
+		`uv run --project scripts/ scripts/foo.py`:                    false,
+		`uv run --quiet --project scripts scripts/foo.py`:             false,
+		`uv run --quiet --project "${HERE}" scripts/foo.py`:           false,
 		`uv run --project "${root}/scripts" "${root}/scripts/foo.py"`: false,
 		`uv run python main.py`:                                       false,
 		`uv run pytest tests/ -v`:                                     false,
@@ -207,11 +239,27 @@ func TestUnprojectedScriptMatchesUvRunOfAScriptWithoutAProject(t *testing.T) {
 	}
 }
 
+func TestUvInProcessSubstitutionMatchesAUvRunWhoseFailureIsLost(t *testing.T) {
+	for line, want := range map[string]bool{
+		`done < <(uv run --project scripts python -c 'print(1)')`: true,
+		`done < <( uv run --project scripts scripts/foo.py )`:     true,
+		`rows="$(uv run --project scripts python -c 'print(1)')"`: false,
+		`uv run --project scripts scripts/foo.py | sort`:          false,
+		`done < <(sort rows.txt)`:                                 false,
+		`# done < <(uv run --project scripts scripts/foo.py)`:     false,
+	} {
+		if got := runsUvInProcessSubstitution(line); got != want {
+			t.Errorf("runsUvInProcessSubstitution(%q) = %v, want %v", line, got, want)
+		}
+	}
+}
+
 func TestHostPythonGuardNamesEachOffendingFileAndLine(t *testing.T) {
 	found, err := checkHostPython(trackedRepo(t, map[string]string{
 		".github/workflows/ci.yml": "jobs:\n  a:\n    steps:\n      - run: |\n          set -e\n          python3 scripts/x.py plan\n",
 		"scripts/a_test.sh":        "#!/usr/bin/env bash\nset -e\nuv run --project scripts scripts/x.py\npython3 scripts/x.py --help\n",
 		"scripts/b.sh":             "uv run scripts/y.py\n",
+		"scripts/c.sh":             "while read -r x; do :; done < <(uv run --project scripts scripts/y.py)\n",
 		"docs/guide.md":            "# Guide\n\nRun `python3 scripts/x.py`.\n",
 		"Makefile":                 "t:\n\tpython3 scripts/x.py\n",
 		"scripts/x.py":             "#!/usr/bin/env python3\nprint(1)\n",
@@ -224,6 +272,7 @@ func TestHostPythonGuardNamesEachOffendingFileAndLine(t *testing.T) {
 		".github/workflows/ci.yml:6: runs the machine's Python",
 		"scripts/a_test.sh:4: runs the machine's Python",
 		"scripts/b.sh:1: `uv run` of a script under scripts/ names no --project",
+		"scripts/c.sh:1: a process substitution",
 		"docs/guide.md:3: runs the machine's Python",
 		"Makefile:2: runs the machine's Python",
 		"scripts/x.py:1: the shebang",
@@ -237,8 +286,8 @@ func TestHostPythonGuardNamesEachOffendingFileAndLine(t *testing.T) {
 			t.Errorf("no finding starts with %q; findings:\n%s", want, strings.Join(found, "\n"))
 		}
 	}
-	if len(found) != 7 {
-		t.Errorf("got %d findings, want 7:\n%s", len(found), strings.Join(found, "\n"))
+	if len(found) != 8 {
+		t.Errorf("got %d findings, want 8:\n%s", len(found), strings.Join(found, "\n"))
 	}
 }
 

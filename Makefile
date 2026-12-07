@@ -514,6 +514,10 @@ test-topology:
 # go.work names (its toolchain line, else its go line, indented or not; 1.26
 # means go1.26.0), a caller's GOTOOLCHAIN gives way to it, and a go.work that
 # names none or a Go version that cannot start fails before linting.
+# security-scan_test.sh runs the vulnerability scan over a one-module fixture
+# with stub go, govulncheck and uv: a SARIF report whose rebase failed is
+# deleted from the upload, a rebased one is kept, neither changes the scan's
+# exit status, and a missing uv fails before the scan.
 # e2e-shards_test.sh runs the planner that splits the e2e suite into shards,
 # and its refresh verdict: whether a run's times should replace the committed
 # ones. refresh-e2e-durations_test.sh runs the script the e2e-durations
@@ -607,6 +611,7 @@ guards:
 	bash scripts/install-host-tools_test.sh
 	bash scripts/ci-targets_test.sh
 	bash scripts/sarif-rebase_test.sh
+	bash scripts/security-scan_test.sh
 	bash scripts/lint-go_test.sh
 	bash scripts/e2e-shards_test.sh
 	bash scripts/refresh-e2e-durations_test.sh
