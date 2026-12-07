@@ -23,6 +23,7 @@ The module is no member of `go.work`, so every `go` command in this folder runs 
 A second run on a warm cache builds nothing.
 `lint-go.sh` runs that binary in each module, with the workspace on for the `go.work` members and off for `cli`.
 Nothing is installed, and a golangci-lint on the machine's `PATH` is never used.
+`ci-sharded.yml` writes no GitHub Actions cache (`TestCIShardedWritesNoActionsCache`), so each run of its `checks` job builds the tool, which adds about 25 seconds to `lint-go.sh --ci` on a GitHub-hosted runner.
 
 ## Updating it
 
