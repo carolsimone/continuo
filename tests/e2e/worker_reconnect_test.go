@@ -1,8 +1,11 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -91,16 +94,25 @@ func workerPods(t *testing.T, ctx context.Context) []string {
 	return strings.Fields(out)
 }
 
-// waitForJobFinished waits until Kubernetes marked the Job Complete or Failed.
-func waitForJobFinished(t *testing.T, ctx context.Context, name string, timeout time.Duration) {
+// waitForJobEnded waits until the Job has ended: Kubernetes marked it Complete
+// or Failed, or it is gone, which is what the worker's own deadline enforcement
+// leaves when it deletes a Job that Kubernetes has not stopped.
+func waitForJobEnded(t *testing.T, ctx context.Context, name string, timeout time.Duration) {
 	t.Helper()
 	pollUntil(t, ctx, timeout, 2*time.Second, func() (bool, error) {
+		out, err := exec.CommandContext(ctx, "kubectl", "get", "job", name, "-n", "default", "--ignore-not-found", "-o", "json").Output() //nolint:gosec // the Job's name is one the test read from Kubernetes
+		if err != nil {
+			return false, err
+		}
+		if len(bytes.TrimSpace(out)) == 0 {
+			return true, nil
+		}
 		var job k8sJob
-		if err := kubectlJSON(ctx, &job, "get", "job", name, "-n", "default"); err != nil {
-			return false, nil
+		if err := json.Unmarshal(out, &job); err != nil {
+			return false, err
 		}
 		return job.finished(), nil
-	}, fmt.Sprintf("Job %s never finished", name))
+	}, fmt.Sprintf("Job %s never ended", name))
 }
 
 // TestE2E_Worker_ADroppedConnectionLosesNoExitRecord proves that an attempt
@@ -148,7 +160,7 @@ func TestE2E_Worker_ADroppedConnectionLosesNoExitRecord(t *testing.T) {
 
 	// The Job ends at its deadline while nobody is connected, and
 	// execution-controller still holds the attempt as running.
-	waitForJobFinished(t, ctx, a.job.Metadata.Name, startTimeout+deadlineTimeoutMinutes*time.Minute+3*time.Minute)
+	waitForJobEnded(t, ctx, a.job.Metadata.Name, startTimeout+deadlineTimeoutMinutes*time.Minute+3*time.Minute)
 	exit, err := exitOf(ctx, clients, a.deployment)
 	require.NoError(t, err)
 	require.Empty(t, exit.Digest, "no exit record can have arrived while the connection was down")
