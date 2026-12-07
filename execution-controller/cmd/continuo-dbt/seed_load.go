@@ -104,7 +104,7 @@ func projectDBTLoads(source, projectCopy, projectDir, declared string) (string, 
 		resolved = filepath.Join(source, resolved)
 	}
 	resolved = filepath.Clean(resolved)
-	if info, err := os.Stat(resolved); err != nil || !info.IsDir() {
+	if info, err := os.Stat(resolved); err != nil || !info.IsDir() { //nolint:gosec // G703: DBT_PROJECT_DIR is the team's own image setting; the check below keeps the project inside the copy.
 		return "", unloadable{"DBT_PROJECT_DIR (" + declared + ") names no directory, so dbt would have no project to load;" +
 			" point it at the dbt project's directory or unset it"}
 	}
