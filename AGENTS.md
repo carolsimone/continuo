@@ -112,7 +112,7 @@ Every `pyproject.toml` (`topology-controller`, `dbt`, `s3-sidecar`, `tests/trino
 The Dockerfile that builds a component's image starts `FROM python:<that version>` (`ghcr.io/astral-sh/uv:python<that version>-…` for `tests/trino-seed-load`), so changing a component's Python is one line in its `pyproject.toml` and the `FROM` lines of its Dockerfiles.
 A test image that names a Python too, such as the uv image of `make test-s3-sidecar`, changes with it.
 `TestPythonProjectsRunTheVersionOfTheirImages` in `pkg/deploycheck` (run by `make guards`) fails, naming both files, until the two name the same minor version, and a Dependabot bump of a Python base image to another minor version fails it the same way.
-It also fails on a `python` base image whose tag names no minor version (`python:slim`, `python:3`, a build argument), because there is nothing to compare.
+It also fails on a `python` base image whose tag names no minor version (`python:slim`, `python:3`, `python:${VERSION}`), because there is nothing to compare.
 `scripts/pyproject.toml` is the one place the Python of the scripts under `scripts/` is written, and it pins their one dependency, PyYAML.
 A script runs as `uv run --project scripts scripts/<path>.py` in workflows, scripts, tests and docs alike, and uv downloads that Python once when the machine has none.
 A workflow job that runs a script has an `astral-sh/setup-uv` step pinned to a commit SHA.

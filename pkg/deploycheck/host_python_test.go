@@ -26,14 +26,15 @@ var (
 	// stands between `uv run` and the file: the options uv reads.
 	uvScript = regexp.MustCompile(`\buv run\b(.*?)\b(?:\./)?scripts/\S*\.py\b`)
 	// scriptsProject is the --project option that selects the folder of
-	// scripts/pyproject.toml: that folder by its path, or a shell variable that
-	// holds one. Without it uv finds no project, or another one, and runs the
-	// file with a Python the repository does not name.
-	scriptsProject = regexp.MustCompile(`--project(?:=|\s+)(?:"?(?:\S*/)?scripts/?"?|"?\$\{?\w+\}?(?:/scripts)?/?"?)(?:\s|$)`)
+	// scripts/pyproject.toml: scripts, ./scripts or a shell variable's value
+	// followed by /scripts, or a shell variable that holds the folder (a script
+	// beside it names its own folder). Without it uv finds no project, or
+	// another one, and runs the file with a Python the repository does not name.
+	scriptsProject = regexp.MustCompile(`--project(?:=|\s+)(?:"?(?:\./|\$\{?\w+\}?/)?scripts/?"?|"?\$\{?\w+\}?/?"?)(?:\s|$)`)
 	// uvInProcessSubstitution is `uv run` inside <( ): bash ignores the exit
 	// status of a process substitution, so a uv that cannot start leaves its
 	// reader with nothing and the script goes on.
-	uvInProcessSubstitution = regexp.MustCompile(`<\(\s*uv run\b`)
+	uvInProcessSubstitution = regexp.MustCompile(`<\([^)]*\buv run\b`)
 	// pythonShebang is a first line that starts a Python script with the
 	// machine's interpreter.
 	pythonShebang = regexp.MustCompile(`^#!.*\bpython`)
@@ -67,14 +68,18 @@ func isCommentLine(line string) bool {
 }
 
 // unprojectedScript reports whether a line runs a file under scripts/ with
-// `uv run` and without a --project option, before the file, that selects the
-// scripts project.
+// `uv run` and without a --project option, before the file and in the same
+// uv run, that selects the scripts project.
 func unprojectedScript(line string) bool {
 	if isCommentLine(line) {
 		return false
 	}
-	m := uvScript.FindStringSubmatch(line)
-	return m != nil && !scriptsProject.MatchString(m[1])
+	for _, m := range uvScript.FindAllStringSubmatch(line, -1) {
+		if !scriptsProject.MatchString(m[1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // runsUvInProcessSubstitution reports whether a line reads the output of
@@ -214,24 +219,29 @@ func TestBareHostPythonInMarkdownMatchesOnlyAScriptUnderScripts(t *testing.T) {
 
 func TestUnprojectedScriptMatchesUvRunOfAScriptWithoutTheScriptsProject(t *testing.T) {
 	for line, want := range map[string]bool{
-		`uv run scripts/foo.py`:                                       true,
-		`uv run --with x scripts/install-test/foo.py a b`:             true,
-		`  uv run -q ./scripts/foo.py`:                                true,
-		`uv run --project . scripts/foo.py`:                           true,
-		`uv run --project example scripts/foo.py`:                     true,
-		`uv run --project scripts/other scripts/foo.py`:               true,
-		`uv run scripts/foo.py --project scripts`:                     true,
-		`uv run scripts/foo.py --project=scripts`:                     true,
-		`uv run --project scripts scripts/foo.py`:                     false,
-		`uv run --project=scripts scripts/foo.py`:                     false,
-		`uv run --project ./scripts scripts/foo.py`:                   false,
-		`uv run --project scripts/ scripts/foo.py`:                    false,
-		`uv run --quiet --project scripts scripts/foo.py`:             false,
-		`uv run --quiet --project "${HERE}" scripts/foo.py`:           false,
-		`uv run --project "${root}/scripts" "${root}/scripts/foo.py"`: false,
-		`uv run python main.py`:                                       false,
-		`uv run pytest tests/ -v`:                                     false,
-		`# uv run scripts/foo.py`:                                     false,
+		`uv run scripts/foo.py`:                                                          true,
+		`uv run --with x scripts/install-test/foo.py a b`:                                true,
+		`  uv run -q ./scripts/foo.py`:                                                   true,
+		`uv run --project . scripts/foo.py`:                                              true,
+		`uv run --project example scripts/foo.py`:                                        true,
+		`uv run --project scripts/other scripts/foo.py`:                                  true,
+		`uv run scripts/foo.py --project scripts`:                                        true,
+		`uv run scripts/foo.py --project=scripts`:                                        true,
+		`uv run --project other/scripts scripts/foo.py`:                                  true,
+		`uv run --project tests/e2e/scripts scripts/foo.py`:                              true,
+		`uv run --project scripts scripts/a.py | uv run scripts/b.py`:                    true,
+		`uv run scripts/a.py && uv run --project scripts scripts/b.py`:                   true,
+		`uv run --project scripts scripts/a.py && uv run --project scripts scripts/b.py`: false,
+		`uv run --project scripts scripts/foo.py`:                                        false,
+		`uv run --project=scripts scripts/foo.py`:                                        false,
+		`uv run --project ./scripts scripts/foo.py`:                                      false,
+		`uv run --project scripts/ scripts/foo.py`:                                       false,
+		`uv run --quiet --project scripts scripts/foo.py`:                                false,
+		`uv run --quiet --project "${HERE}" scripts/foo.py`:                              false,
+		`uv run --project "${root}/scripts" "${root}/scripts/foo.py"`:                    false,
+		`uv run python main.py`:                                                          false,
+		`uv run pytest tests/ -v`:                                                        false,
+		`# uv run scripts/foo.py`:                                                        false,
 	} {
 		if got := unprojectedScript(line); got != want {
 			t.Errorf("unprojectedScript(%q) = %v, want %v", line, got, want)
@@ -241,12 +251,14 @@ func TestUnprojectedScriptMatchesUvRunOfAScriptWithoutTheScriptsProject(t *testi
 
 func TestUvInProcessSubstitutionMatchesAUvRunWhoseFailureIsLost(t *testing.T) {
 	for line, want := range map[string]bool{
-		`done < <(uv run --project scripts python -c 'print(1)')`: true,
-		`done < <( uv run --project scripts scripts/foo.py )`:     true,
-		`rows="$(uv run --project scripts python -c 'print(1)')"`: false,
-		`uv run --project scripts scripts/foo.py | sort`:          false,
-		`done < <(sort rows.txt)`:                                 false,
-		`# done < <(uv run --project scripts scripts/foo.py)`:     false,
+		`done < <(uv run --project scripts python -c 'print(1)')`:    true,
+		`done < <( uv run --project scripts scripts/foo.py )`:        true,
+		`done < <(cd dir && uv run --project scripts python -c 'x')`: true,
+		`done < <(env A=1 uv run --project scripts python -c 'x')`:   true,
+		`rows="$(uv run --project scripts python -c 'print(1)')"`:    false,
+		`uv run --project scripts scripts/foo.py | sort`:             false,
+		`done < <(sort rows.txt)`:                                    false,
+		`# done < <(uv run --project scripts scripts/foo.py)`:        false,
 	} {
 		if got := runsUvInProcessSubstitution(line); got != want {
 			t.Errorf("runsUvInProcessSubstitution(%q) = %v, want %v", line, got, want)

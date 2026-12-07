@@ -93,7 +93,8 @@ func projectOf(projects []string, file string) string {
 // checkPythonVersions compares, for every pyproject.toml git tracks under
 // root, the Python its requires-python pins with the Python of every
 // Dockerfile of its folder that starts FROM an image naming one, and returns
-// one message per disagreement and how many FROM lines it compared. A folder
+// one message per disagreement and per `python` image whose tag names no minor
+// version, and how many FROM lines it compared. A folder
 // with a pyproject.toml of its own belongs to that project. A project with no
 // Dockerfile naming a Python is run by the machine's uv and is only held to
 // pinning one minor version.
@@ -135,15 +136,16 @@ func checkPythonVersions(root string) (found []string, compared int, err error) 
 			}
 			for i, line := range strings.Split(string(dockerfile), "\n") {
 				v, floating := baseImagePython(line)
-				switch {
-				case floating:
+				if floating {
 					found = append(found, fmt.Sprintf("%s: %s:%d starts FROM a python image whose tag names no minor version, so requires-python cannot be compared with it; write python:%s-<variant>", pyproject, f, i+1, minor))
-				case v == "":
-				case v != minor:
-					compared++
+					continue
+				}
+				if v == "" {
+					continue
+				}
+				compared++
+				if v != minor {
 					found = append(found, fmt.Sprintf("%s: requires-python names Python %s but %s:%d runs Python %s; change one so both name the same minor version", pyproject, minor, f, i+1, v))
-				default:
-					compared++
 				}
 			}
 		}
