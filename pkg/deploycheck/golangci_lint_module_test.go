@@ -16,31 +16,53 @@ import (
 // golangci-lint version scripts/lint-go.sh runs, locally and in CI.
 const golangciToolModule = "tools/golangci-lint"
 
-// dependabotGomodDirectories returns the directories of the gomod entries of
-// .github/dependabot.yml.
-func dependabotGomodDirectories(t *testing.T) []string {
+// dependabotGomod is the gomod entry of .github/dependabot.yml: the
+// directories it lists and, in the order the file gives them, its groups.
+type dependabotGomod struct {
+	Directories   []string
+	GroupNames    []string
+	GroupPatterns map[string][]string
+}
+
+// readDependabotGomod parses the gomod entry of .github/dependabot.yml.
+func readDependabotGomod(t *testing.T) dependabotGomod {
 	t.Helper()
 	var cfg struct {
 		Updates []struct {
-			Ecosystem   string   `yaml:"package-ecosystem"`
-			Directory   string   `yaml:"directory"`
-			Directories []string `yaml:"directories"`
+			Ecosystem   string    `yaml:"package-ecosystem"`
+			Directory   string    `yaml:"directory"`
+			Directories []string  `yaml:"directories"`
+			Groups      yaml.Node `yaml:"groups"`
 		} `yaml:"updates"`
 	}
 	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "dependabot.yml")), &cfg); err != nil {
 		t.Fatalf("parse dependabot.yml: %v", err)
 	}
-	var dirs []string
 	for _, u := range cfg.Updates {
 		if u.Ecosystem != "gomod" {
 			continue
 		}
-		dirs = append(dirs, u.Directories...)
+		entry := dependabotGomod{Directories: u.Directories, GroupPatterns: map[string][]string{}}
 		if u.Directory != "" {
-			dirs = append(dirs, u.Directory)
+			entry.Directories = append(entry.Directories, u.Directory)
 		}
+		// A mapping node keeps the order of its keys, which decides the group a
+		// dependency joins.
+		for i := 0; i+1 < len(u.Groups.Content); i += 2 {
+			name := u.Groups.Content[i].Value
+			var group struct {
+				Patterns []string `yaml:"patterns"`
+			}
+			if err := u.Groups.Content[i+1].Decode(&group); err != nil {
+				t.Fatalf("parse the dependabot group %s: %v", name, err)
+			}
+			entry.GroupNames = append(entry.GroupNames, name)
+			entry.GroupPatterns[name] = group.Patterns
+		}
+		return entry
 	}
-	return dirs
+	t.Fatal("dependabot.yml has no gomod entry")
+	return dependabotGomod{}
 }
 
 // A golangci-lint release can report findings that its pull request has to
@@ -48,47 +70,17 @@ func dependabotGomodDirectories(t *testing.T) []string {
 // go-minor-patch: a dependency joins the first group it matches, so a later
 // position would leave it in the grouped pull request of unrelated bumps.
 func TestGolangciLintHasItsOwnDependabotGroup(t *testing.T) {
-	var cfg struct {
-		Updates []struct {
-			Ecosystem string `yaml:"package-ecosystem"`
-			Groups    yaml.Node
-		} `yaml:"updates"`
+	gomod := readDependabotGomod(t)
+	first := slices.Index(gomod.GroupNames, "golangci-lint")
+	if first < 0 {
+		t.Fatalf("the gomod entry of dependabot.yml has no golangci-lint group; its groups are %v", gomod.GroupNames)
 	}
-	if err := yaml.Unmarshal([]byte(readRepoFile(t, ".github", "dependabot.yml")), &cfg); err != nil {
-		t.Fatalf("parse dependabot.yml: %v", err)
+	if grouped := slices.Index(gomod.GroupNames, "go-minor-patch"); grouped >= 0 && first > grouped {
+		t.Errorf("the golangci-lint group comes after go-minor-patch, which takes golangci-lint first: groups are %v", gomod.GroupNames)
 	}
-	for _, u := range cfg.Updates {
-		if u.Ecosystem != "gomod" {
-			continue
-		}
-		var names []string
-		var patterns []string
-		for i := 0; i+1 < len(u.Groups.Content); i += 2 {
-			name := u.Groups.Content[i].Value
-			names = append(names, name)
-			if name == "golangci-lint" {
-				var group struct {
-					Patterns []string `yaml:"patterns"`
-				}
-				if err := u.Groups.Content[i+1].Decode(&group); err != nil {
-					t.Fatalf("parse the golangci-lint group: %v", err)
-				}
-				patterns = group.Patterns
-			}
-		}
-		first := slices.Index(names, "golangci-lint")
-		if first < 0 {
-			t.Fatalf("the gomod entry of dependabot.yml has no golangci-lint group; its groups are %v", names)
-		}
-		if grouped := slices.Index(names, "go-minor-patch"); grouped >= 0 && first > grouped {
-			t.Errorf("the golangci-lint group comes after go-minor-patch, which takes golangci-lint first: groups are %v", names)
-		}
-		if !slices.Contains(patterns, "github.com/golangci/golangci-lint/*") {
-			t.Errorf("the golangci-lint group's patterns %v do not match github.com/golangci/golangci-lint/v2", patterns)
-		}
-		return
+	if !slices.Contains(gomod.GroupPatterns["golangci-lint"], "github.com/golangci/golangci-lint/*") {
+		t.Errorf("the golangci-lint group's patterns %v do not match github.com/golangci/golangci-lint/v2", gomod.GroupPatterns["golangci-lint"])
 	}
-	t.Fatal("dependabot.yml has no gomod entry")
 }
 
 // goVersion is a Go release as the three numbers of its version, 1.26 being
@@ -137,7 +129,7 @@ func TestEveryGoModuleIsListedForDependabot(t *testing.T) {
 			modules = append(modules, "/"+path.Dir(f))
 		}
 	}
-	listed := dependabotGomodDirectories(t)
+	listed := readDependabotGomod(t).Directories
 	for _, m := range modules {
 		if !slices.Contains(listed, m) {
 			t.Errorf("%s/go.mod is tracked but .github/dependabot.yml's gomod directories do not list %s", strings.TrimPrefix(m, "/"), m)

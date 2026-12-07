@@ -30,8 +30,8 @@ Dependabot lists this folder in the `gomod` entry of `.github/dependabot.yml`, i
 A release can report findings the code did not have before, and that pull request fixes them.
 To update by hand, run `GOWORK=off go get github.com/golangci/golangci-lint/v2@latest` and then `GOWORK=off go mod tidy` in this folder.
 
-golangci-lint's `go` line is always the previous Go release.
-When a release needs a newer Go than `go.work` names, `TestGolangciLintVersionComesFromItsModule` fails, and `go.work` moves first.
+A golangci-lint release can need a newer Go than `go.work` names, because its `go` line follows the Go releases.
+Then `TestGolangciLintVersionComesFromItsModule` fails, and `go.work` moves first.
 
 ## Tests
 
