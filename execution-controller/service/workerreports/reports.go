@@ -27,13 +27,16 @@ import (
 )
 
 // Deps are the service's collaborators. Terminator deletes the Job of an
-// attempt the worker accepted after a stop was asked for; ErrorMessageMaxLen
-// cuts the failure message an attempt reports (0 keeps it whole).
+// attempt the worker accepted after a stop was asked for; Intents tells every
+// execution-controller instance of the Stop intents a transaction wrote, once
+// it commits; ErrorMessageMaxLen cuts the failure message an attempt reports
+// (0 keeps it whole).
 type Deps struct {
 	NewUoW             func() uow.UnitOfWork
 	Uploader           ports.LogUploader
 	Terminator         ports.JobTerminator
 	StopMetrics        ports.StopMetrics
+	Intents            ports.IntentNotifier
 	Logger             *slog.Logger
 	ErrorMessageMaxLen int
 }
@@ -153,6 +156,89 @@ func (s *Service) deleteStoppedJob(ctx context.Context, jobName string) {
 		return
 	}
 	s.deps.Logger.Info("The worker created the Job of an attempt asked to stop; the Job is deleted", "job_name", jobName)
+}
+
+// jobGoneWhileUnwatched is the message of an attempt whose Job the worker's
+// snapshot does not list.
+const jobGoneWhileUnwatched = "the Job is gone: it was deleted while no worker watched it"
+
+// notifyTimeout bounds telling the instances of a new intent.
+const notifyTimeout = 10 * time.Second
+
+// SnapshotDone handles the end of the snapshot a worker sent after Welcome,
+// listing every attempt it holds. An attempt the worker accepted (it created
+// or adopted its Job) that has no exit record and that the snapshot does not
+// list lost its Job while no worker watched it: someone deleted the Job while
+// the worker pod was down. In one transaction each such attempt fails as
+// job_missing (stopped, when a stop was asked for), which run-controller
+// retries, and a Stop of it is written, so that a Job which exists after all
+// is deleted before the retry's Run reaches the worker. An attempt the worker
+// never accepted is left alone: its Run is sent again. The transaction holds
+// the lease row, so a snapshot handled by an instance whose lease a newer
+// connection took changes nothing and returns workerconn.ErrLeaseLost,
+// wrapped: the worker's newer connection sends its own snapshot.
+func (s *Service) SnapshotDone(ctx context.Context, instance string, lease workerconn.Lease, listed []uuid.UUID) error {
+	held := make(map[uuid.UUID]bool, len(listed))
+	for _, id := range listed {
+		held[id] = true
+	}
+	u := s.deps.NewUoW()
+	if err := u.Begin(ctx); err != nil {
+		return err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = u.Rollback()
+		}
+	}()
+	if err := u.WorkerIntentsRepo().HoldLease(ctx, instance, lease); err != nil {
+		return err
+	}
+	accepted, err := u.DeploymentsRepo().LockAcceptedOnWorker(ctx, lease.TenantID, lease.WorkerID)
+	if err != nil {
+		return err
+	}
+	lost := 0
+	for _, d := range accepted {
+		if held[d.ID()] {
+			continue
+		}
+		if err := d.LoseJob(jobGoneWhileUnwatched); err != nil {
+			return err
+		}
+		if err := s.settle(ctx, u, d); err != nil {
+			return err
+		}
+		if err := u.WorkerIntentsRepo().AddStop(ctx, lease.Identity, d.ID()); err != nil {
+			return err
+		}
+		lost++
+	}
+	if lost > 0 {
+		id := lease.Identity
+		u.AfterCommit(func() { s.notifyIntents(id) })
+	}
+	if err := u.Commit(); err != nil {
+		return fmt.Errorf("handle the end of the snapshot of worker %s/%s: %w", lease.TenantID, lease.WorkerID, err)
+	}
+	committed = true
+	return nil
+}
+
+// notifyIntents tells every instance that the worker has a new intent; a
+// failure is logged, and the instance that holds the worker's lease lists the
+// intent at its next heartbeat interval anyway.
+func (s *Service) notifyIntents(id workerconn.Identity) {
+	if s.deps.Intents == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
+	defer cancel()
+	if err := s.deps.Intents.Notify(ctx, id); err != nil {
+		s.deps.Logger.Warn("Telling the instances of a new intent failed; the instance that holds the worker's lease sends it at its next heartbeat interval",
+			"tenant", id.TenantID, "worker", id.WorkerID, "error", err)
+	}
 }
 
 // Exit stores the worker's exit record of an attempt and decides what it

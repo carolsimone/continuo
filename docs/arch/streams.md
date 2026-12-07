@@ -436,7 +436,9 @@ stream:
   `none`, `killed_by_signal`, `out_of_memory`, `evicted`, `node_lost`,
   `vanished`, `launch_failed`, `image_pull_failed`, `invalid_image`,
   `missing_config`, `image_user`, `create_failed`, `start_timeout`,
-  `deadline_exceeded`, `name_taken` and `refused`. It travels as `ending` on
+  `deadline_exceeded`, `name_taken`, `refused`, `stopped` (the worker ended
+  the attempt because it was asked to stop) and `unknown_attempt` (the worker
+  holds nothing of an attempt it was asked about). It travels as `ending` on
   the `Exit` message, and execution-controller alone decides what it means
   (`model.ReasonOfEnding`, a test holds every word to a meaning).
 - **`worker_refusal`** (`model.WorkerRefusal`) — why the worker refused a Run

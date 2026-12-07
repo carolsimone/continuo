@@ -321,6 +321,8 @@ func (s *stream) Send(m protocol.Outgoing) error {
 		out.Body = &workerv1.FromWorker_Checks{Checks: checksToProto(*m.Checks)}
 	case m.Progress != nil:
 		out.Body = &workerv1.FromWorker_Progress{Progress: progressToProto(*m.Progress)}
+	case m.SnapshotDone != nil:
+		out.Body = &workerv1.FromWorker_SnapshotDone{SnapshotDone: &workerv1.SnapshotDone{}}
 	case m.Exit != nil:
 		out.Body = &workerv1.FromWorker_Exit{Exit: exitToProto(*m.Exit)}
 	default:

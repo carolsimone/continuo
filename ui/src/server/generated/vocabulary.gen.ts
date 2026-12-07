@@ -34,8 +34,8 @@ export const WORKER_CONNECTION_REFUSALS: readonly WorkerConnectionRefusal[] = ['
 export type WorkerLeaveReason = 'shutdown' | 'connection_max_age';
 export const WORKER_LEAVE_REASONS: readonly WorkerLeaveReason[] = ['shutdown', 'connection_max_age'];
 
-export type WorkerEnding = 'none' | 'killed_by_signal' | 'out_of_memory' | 'evicted' | 'node_lost' | 'vanished' | 'launch_failed' | 'image_pull_failed' | 'invalid_image' | 'missing_config' | 'image_user' | 'create_failed' | 'start_timeout' | 'deadline_exceeded' | 'name_taken' | 'refused';
-export const WORKER_ENDINGS: readonly WorkerEnding[] = ['none', 'killed_by_signal', 'out_of_memory', 'evicted', 'node_lost', 'vanished', 'launch_failed', 'image_pull_failed', 'invalid_image', 'missing_config', 'image_user', 'create_failed', 'start_timeout', 'deadline_exceeded', 'name_taken', 'refused'];
+export type WorkerEnding = 'none' | 'killed_by_signal' | 'out_of_memory' | 'evicted' | 'node_lost' | 'vanished' | 'launch_failed' | 'image_pull_failed' | 'invalid_image' | 'missing_config' | 'image_user' | 'create_failed' | 'start_timeout' | 'deadline_exceeded' | 'name_taken' | 'refused' | 'stopped' | 'unknown_attempt';
+export const WORKER_ENDINGS: readonly WorkerEnding[] = ['none', 'killed_by_signal', 'out_of_memory', 'evicted', 'node_lost', 'vanished', 'launch_failed', 'image_pull_failed', 'invalid_image', 'missing_config', 'image_user', 'create_failed', 'start_timeout', 'deadline_exceeded', 'name_taken', 'refused', 'stopped', 'unknown_attempt'];
 
 export type WorkerRefusal = 'recipe_unsupported';
 export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported'];

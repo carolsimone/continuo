@@ -184,10 +184,20 @@ func imageUserText(c Container) (sentence string, isUser bool) {
 }
 
 // Judged is how the worker judged an attempt it ended itself, by deleting its
-// Job: a start error, the start timeout or the deadline, with its text.
+// Job: a start error, the start timeout, the deadline or a stop
+// execution-controller asked for, with its text. The worker notes it on the
+// Job before it deletes the Job, so a restarted worker ends the attempt with
+// the same word.
 type Judged struct {
 	Ending pkgmodel.WorkerEnding
 	Text   string
+}
+
+// Bounded returns j with its text within MaxPlatformTextBytes, keeping its
+// start: the note on the Job and the exit record carry the same text.
+func (j Judged) Bounded() Judged {
+	j.Text = keepStart(j.Text, MaxPlatformTextBytes)
+	return j
 }
 
 // Kubernetes words Ending reads.

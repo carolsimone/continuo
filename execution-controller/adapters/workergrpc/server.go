@@ -492,6 +492,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	// saved and the one the worker said in Hello are sent once Welcome went.
 	intents := &outbox{sessions: s.sessions, conn: conn, log: log,
 		sentUpTo: max(conn.Lease.DoneUpTo, helloDoneUpTo), due: true}
+	snap := &snapshot{}
 	for {
 		var retry <-chan time.Time
 		if !lost() && intents.flush(ctx, out) {
@@ -520,12 +521,25 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 					unwritten = nil
 				}
 			case m.GetProgress() != nil && !lost():
+				if m.GetProgress().GetSnapshot() && !snap.done {
+					snap.note(m.GetProgress().GetAttempt())
+				}
 				s.progress(ctx, log, id, m.GetProgress())
+			case m.GetSnapshotDone() != nil && !lost():
+				if snap.done {
+					log.Warn("Worker sent the end of its snapshot twice; the second is ignored")
+					break
+				}
+				snap.done = true
+				if !s.snapshotDone(ctx, log, conn, snap) {
+					return endedFor(domain.DisconnectError)
+				}
+				intents.ready, intents.due = true, true
 			case m.GetExit() != nil && !lost():
 				if stored := s.exit(ctx, log, id, m.GetExit()); stored != nil && !queue(stored) {
 					return endedFor(domain.DisconnectStoppedReading)
 				}
-			case (m.GetProgress() != nil || m.GetExit() != nil) && lost():
+			case (m.GetProgress() != nil || m.GetExit() != nil || m.GetSnapshotDone() != nil) && lost():
 				log.Debug("A connection that lost the worker's lease takes no report; the worker sends it again on its newer connection")
 			default:
 				log.Warn("Worker sent a message this protocol does not expect now", "message", fmt.Sprintf("%T", m.GetBody()))

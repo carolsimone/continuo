@@ -52,10 +52,12 @@ type WorkerConnectionClient interface {
 	Register(ctx context.Context, in *RegisterRequest, opts ...grpc.CallOption) (*RegisterResponse, error)
 	// Attempts is the control stream. The worker opens it, sends Hello first and
 	// keeps it open; execution-controller answers Welcome or a refusal. After
-	// Welcome both sides send a Heartbeat every heartbeat interval, and either
-	// side closes the stream after three intervals without a message. The
-	// worker closes its stream before it opens a new one, so a worker holds at
-	// most one control stream at a time.
+	// Welcome the worker sends its snapshot (every attempt it holds, then
+	// SnapshotDone), and execution-controller sends no intent before it has
+	// handled SnapshotDone. After Welcome both sides send a Heartbeat every
+	// heartbeat interval, and either side closes the stream after three
+	// intervals without a message. The worker closes its stream before it opens
+	// a new one, so a worker holds at most one control stream at a time.
 	Attempts(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[FromWorker, ToWorker], error)
 	// Deliver hands execution-controller one file the worker holds for an
 	// attempt: the first chunk names the attempt and the kind of file, and
@@ -138,10 +140,12 @@ type WorkerConnectionServer interface {
 	Register(context.Context, *RegisterRequest) (*RegisterResponse, error)
 	// Attempts is the control stream. The worker opens it, sends Hello first and
 	// keeps it open; execution-controller answers Welcome or a refusal. After
-	// Welcome both sides send a Heartbeat every heartbeat interval, and either
-	// side closes the stream after three intervals without a message. The
-	// worker closes its stream before it opens a new one, so a worker holds at
-	// most one control stream at a time.
+	// Welcome the worker sends its snapshot (every attempt it holds, then
+	// SnapshotDone), and execution-controller sends no intent before it has
+	// handled SnapshotDone. After Welcome both sides send a Heartbeat every
+	// heartbeat interval, and either side closes the stream after three
+	// intervals without a message. The worker closes its stream before it opens
+	// a new one, so a worker holds at most one control stream at a time.
 	Attempts(grpc.BidiStreamingServer[FromWorker, ToWorker]) error
 	// Deliver hands execution-controller one file the worker holds for an
 	// attempt: the first chunk names the attempt and the kind of file, and

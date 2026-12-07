@@ -52,6 +52,9 @@ type fakeStream struct {
 	// stuck makes every heartbeat's Send block until the stream closes, as
 	// when execution-controller stops reading.
 	stuck bool
+	// stuckOnSnapshot makes every message of the worker's snapshot block
+	// until the stream closes.
+	stuckOnSnapshot bool
 	// beforeWelcome is what the stream delivers after Hello, ahead of
 	// Welcome.
 	beforeWelcome []protocol.Incoming
@@ -95,6 +98,10 @@ func (s *fakeStream) Send(m protocol.Outgoing) error {
 	default:
 	}
 	if s.stuck && m.Heartbeat != nil {
+		<-s.closed
+		return io.EOF
+	}
+	if s.stuckOnSnapshot && (m.SnapshotDone != nil || m.Progress != nil && m.Progress.Snapshot) {
 		<-s.closed
 		return io.EOF
 	}
@@ -248,10 +255,16 @@ func recvHello(t *testing.T, s *fakeStream) protocol.Hello {
 	return protocol.Hello{}
 }
 
+// recvHeartbeat expects the next message the worker sends on s to be a
+// heartbeat, once the end of its snapshot went by.
 func recvHeartbeat(t *testing.T, s *fakeStream) {
 	t.Helper()
 	select {
 	case m := <-s.sent:
+		if m.SnapshotDone != nil {
+			recvHeartbeat(t, s)
+			return
+		}
 		require.NotNil(t, m.Heartbeat)
 	case <-time.After(5 * time.Second):
 		t.Fatal("no heartbeat")
@@ -390,6 +403,9 @@ func TestHeartbeatsAndSilence(t *testing.T) {
 	for beats < 3 {
 		select {
 		case m := <-s.sent:
+			if m.SnapshotDone != nil {
+				continue
+			}
 			require.NotNil(t, m.Heartbeat)
 			beats++
 		case <-deadline:
@@ -635,4 +651,23 @@ func TestAChangedWorkerAuthorityIsLoggedAndShown(t *testing.T) {
 	assert.Equal(t, []string{"failed", "welcomed"}, obs.snapshot().results)
 	assert.Equal(t, []string{changed.Error(), ""}, status.snapshot().problems)
 	assert.Contains(t, logs.String(), `"level":"ERROR","msg":"the certificate of execution-controller:50057 names the worker certificate authority`)
+}
+
+// An execution-controller that stops reading while the worker sends its
+// snapshot blocks a Send; the silence limit still closes the stream.
+func TestSilenceClosesAStreamWhoseSnapshotSendIsStuck(t *testing.T) {
+	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4),
+		snap: []protocol.Outgoing{{Progress: &protocol.Progress{Attempt: "a-1", Snapshot: true}}, {SnapshotDone: &protocol.SnapshotDone{}}}}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithAttempts(att))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	s.stuckOnSnapshot = true
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	select {
+	case <-s.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a blocked snapshot Send kept the stream open past the silence limit")
+	}
 }

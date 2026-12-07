@@ -42,7 +42,8 @@ const intentRoom = 4
 
 // outbox sends a worker the intents of its connection: it lists them from
 // above the highest number it sent (sentUpTo), queues as many as the send
-// queue has room for, and keeps the rest for the next try.
+// queue has room for, and keeps the rest for the next try. It sends none until
+// the worker's snapshot was handled (ready).
 type outbox struct {
 	sessions *workerconn.Sessions
 	conn     *workerconn.Connection
@@ -50,14 +51,19 @@ type outbox struct {
 	// sentUpTo is the highest intent number queued on the stream, or the
 	// "done up to" the connection started from.
 	sentUpTo uint64
+	// ready is true once the end of the worker's snapshot was handled.
+	ready bool
 	// due is true when the worker may have intents not listed yet.
 	due     bool
-	backlog []domain.RunIntent
+	backlog []domain.Intent
 }
 
 // flush lists the worker's intents when due and nothing waits, and queues
 // what the send queue has room for. It reports whether intents still wait.
 func (o *outbox) flush(ctx context.Context, out chan *workerv1.ToWorker) bool {
+	if !o.ready {
+		return false
+	}
 	if o.due && len(o.backlog) == 0 {
 		got, err := o.sessions.Intents(ctx, o.conn, o.sentUpTo)
 		switch {
@@ -75,9 +81,47 @@ func (o *outbox) flush(ctx context.Context, out chan *workerv1.ToWorker) bool {
 		out <- intentToProto(in, o.conn.Lease.Epoch)
 		o.backlog = o.backlog[1:]
 		o.sentUpTo = in.Number
-		o.log.Info("Intent sent", "number", in.Number, "kind", domain.IntentKindRun, "attempt", in.Attempt, "job_name", in.Recipe.Job.Name)
+		o.log.Info("Intent sent", "number", in.Number, "kind", in.Kind, "attempt", in.Attempt, "job_name", in.Recipe.Job.Name)
 	}
 	return len(o.backlog) > 0
+}
+
+// snapshot is the attempts the worker's snapshot lists, collected from the
+// progress messages that carry the snapshot mark until the worker ends it.
+type snapshot struct {
+	listed []uuid.UUID
+	done   bool
+}
+
+// note adds the attempt a snapshot progress names; one that is no attempt id
+// is ignored, since no attempt of execution-controller's has that id.
+func (s *snapshot) note(attempt string) {
+	if id, err := uuid.Parse(attempt); err == nil {
+		s.listed = append(s.listed, id)
+	}
+}
+
+// snapshotDone judges the attempts the worker accepted that its snapshot does
+// not list (workerreports.Service.SnapshotDone) and reports whether the
+// worker's intents may be sent: they may once the snapshot was handled, or
+// when the lease moved on, which ends the connection. A false answer means
+// execution-controller failed on its own side, and the connection closes so
+// that the worker sends its snapshot again.
+func (s *Server) snapshotDone(ctx context.Context, log *slog.Logger, conn *workerconn.Connection, snap *snapshot) bool {
+	if s.reports == nil {
+		return true
+	}
+	err := s.reports.SnapshotDone(ctx, s.sessions.Instance(), conn.Lease, snap.listed)
+	switch {
+	case err == nil:
+		log.Info("Worker snapshot handled", "attempts_listed", len(snap.listed))
+		return true
+	case errors.Is(err, domain.ErrLeaseLost):
+		log.Debug("The worker's lease moved on; this connection judges no attempt by its snapshot")
+		return true
+	}
+	log.Error("Handling the end of the worker's snapshot failed; closing the connection so the worker sends it again", "error", err)
+	return false
 }
 
 // progress hands the worker's progress to the reports service; a malformed
@@ -172,12 +216,19 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	return stream.SendAndClose(&workerv1.FileStored{Location: location})
 }
 
-func intentToProto(in domain.RunIntent, epoch uint64) *workerv1.ToWorker {
-	return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: &workerv1.Intent{
-		Number: in.Number, Epoch: epoch, Kind: &workerv1.Intent_Run{Run: &workerv1.Run{
+func intentToProto(in domain.Intent, epoch uint64) *workerv1.ToWorker {
+	out := &workerv1.Intent{Number: in.Number, Epoch: epoch}
+	switch in.Kind {
+	case domain.IntentKindStop:
+		out.Kind = &workerv1.Intent_Stop{Stop: &workerv1.Stop{Attempt: in.Attempt.String()}}
+	case domain.IntentKindClaim:
+		out.Kind = &workerv1.Intent_Claim{Claim: &workerv1.Claim{Attempt: in.Attempt.String()}}
+	default:
+		out.Kind = &workerv1.Intent_Run{Run: &workerv1.Run{
 			Attempt: in.Attempt.String(), StartBy: timestamppb.New(in.StartBy), Recipe: recipeToProto(in.Recipe),
-		}},
-	}}}
+		}}
+	}
+	return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: out}}
 }
 
 func recipeToProto(r recipe.Recipe) *workerv1.Recipe {
@@ -204,7 +255,7 @@ func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
 	if err != nil {
 		return domain.Progress{}, fmt.Errorf("attempt %q: %w", p.GetAttempt(), err)
 	}
-	out := domain.Progress{Attempt: attempt, AcceptedIntent: p.GetAcceptedIntent(), DoneUpTo: p.GetDoneUpTo()}
+	out := domain.Progress{Attempt: attempt, AcceptedIntent: p.GetAcceptedIntent(), DoneUpTo: p.GetDoneUpTo(), Snapshot: p.GetSnapshot()}
 	if r := p.GetRunning(); r != nil {
 		out.Running = &domain.ContainerRunning{Container: r.GetContainer(), Main: r.GetMain(), Since: r.GetSince().AsTime()}
 	}

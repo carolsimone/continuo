@@ -32,7 +32,8 @@ type Settings struct {
 }
 
 // The worker's notes on a Job: the attempt it runs, the Run intent the
-// worker created it for, the recipe's time limits, the sealed exit record and
+// worker created it for, the recipe's time limits, what the worker judged
+// before it deleted the Job to end the attempt, the sealed exit record and
 // when execution-controller stored it.
 const (
 	annotationAttempt          = "continuo-worker/attempt"
@@ -40,6 +41,7 @@ const (
 	annotationStartTimeout     = "continuo-worker/start-timeout-seconds"
 	annotationDeadline         = "continuo-worker/deadline-seconds"
 	annotationStopOnStartError = "continuo-worker/stop-on-start-error"
+	annotationJudged           = "continuo-worker/judged"
 	annotationExit             = "continuo-worker/exit"
 	annotationExitStoredAt     = "continuo-worker/exit-stored-at"
 )

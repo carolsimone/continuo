@@ -5,6 +5,7 @@ package workergrpc_test
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/execution-controller/adapters/workergrpc"
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
+	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
@@ -20,6 +22,9 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/outbox"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/google/uuid"
@@ -110,7 +115,9 @@ func recvExitStored(t *testing.T, stream workerv1.WorkerConnection_AttemptsClien
 	}
 }
 
-func connect(t *testing.T, h *harness, cert *tls.Certificate, doneUpTo uint64) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
+// connectWithoutSnapshot says Hello and takes Welcome; the worker's snapshot
+// is left to the test.
+func connectWithoutSnapshot(t *testing.T, h *harness, cert *tls.Certificate, doneUpTo uint64) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	stream, err := h.dial(t, cert).Attempts(ctx)
@@ -122,6 +129,66 @@ func connect(t *testing.T, h *harness, cert *tls.Certificate, doneUpTo uint64) (
 	require.NoError(t, err)
 	require.NotNil(t, welcome.GetWelcome().GetAccepted())
 	return stream, cancel
+}
+
+func snapshotDone() *workerv1.FromWorker {
+	return &workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_SnapshotDone{SnapshotDone: &workerv1.SnapshotDone{}}}
+}
+
+// snapshotOf is the progress of an attempt in the worker's snapshot.
+func snapshotOf(attempt string, accepted uint64) *workerv1.FromWorker {
+	m := progress(attempt, accepted, 0)
+	m.GetProgress().Snapshot = true
+	return m
+}
+
+// connectHolding connects and sends the snapshot of a worker that holds the
+// attempts listed.
+func connectHolding(t *testing.T, h *harness, cert *tls.Certificate, doneUpTo uint64, listed ...*model.Deployment) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
+	t.Helper()
+	stream, cancel := connectWithoutSnapshot(t, h, cert, doneUpTo)
+	for _, d := range listed {
+		require.NoError(t, stream.Send(snapshotOf(d.ID().String(), 1)))
+	}
+	require.NoError(t, stream.Send(snapshotDone()))
+	return stream, cancel
+}
+
+// connect connects and sends the snapshot of a worker that holds nothing.
+func connect(t *testing.T, h *harness, cert *tls.Certificate, doneUpTo uint64) (workerv1.WorkerConnection_AttemptsClient, context.CancelFunc) {
+	t.Helper()
+	return connectHolding(t, h, cert, doneUpTo)
+}
+
+// pumpIntents reads the stream in a goroutine of its own and delivers each
+// intent on the channel it returns, which closes when the stream ends: a test
+// that waits for an intent that may never come reads the channel with
+// nextIntent, so no second reader competes for the stream.
+func pumpIntents(stream workerv1.WorkerConnection_AttemptsClient) <-chan *workerv1.Intent {
+	out := make(chan *workerv1.Intent, 16)
+	go func() {
+		defer close(out)
+		for {
+			m, err := stream.Recv()
+			if err != nil {
+				return
+			}
+			if in := m.GetIntent(); in != nil {
+				out <- in
+			}
+		}
+	}()
+	return out
+}
+
+// nextIntent returns the next intent within d, or nil when none arrives.
+func nextIntent(intents <-chan *workerv1.Intent, d time.Duration) *workerv1.Intent {
+	select {
+	case in := <-intents:
+		return in
+	case <-time.After(d):
+		return nil
+	}
 }
 
 func progress(attempt string, accepted, doneUpTo uint64) *workerv1.FromWorker {
@@ -240,4 +307,187 @@ func TestTheWorkerDeliversALog(t *testing.T) {
 	refused, err := other.CloseAndRecv()
 	require.NoError(t, err)
 	assert.NotEmpty(t, refused.GetRefused(), "a kind of file execution-controller does not take")
+}
+
+// execution-controller sends no intent before it has handled the end of the
+// worker's snapshot, so a Run never reaches a worker whose view of its own
+// Jobs execution-controller has not yet compared with its own.
+func TestNoIntentIsSentBeforeTheSnapshotEnds(t *testing.T) {
+	h, signal, _ := startWork(t)
+	cert := h.register(t, "worker")
+	d := assignToWorker(t, h.db)
+	stream, cancel := connectWithoutSnapshot(t, h, cert, 0)
+	defer cancel()
+	signal.ch <- struct{}{}
+	intents := pumpIntents(stream)
+
+	assert.Nil(t, nextIntent(intents, 700*time.Millisecond), "an intent before the snapshot's end")
+
+	require.NoError(t, stream.Send(snapshotDone()))
+	in := nextIntent(intents, 10*time.Second)
+	require.NotNil(t, in)
+	assert.Equal(t, d.ID().String(), in.GetRun().GetAttempt())
+	assert.Equal(t, uint64(1), in.GetNumber())
+}
+
+// An attempt the worker accepted that its snapshot does not list lost its Job
+// while the worker pod was down: its failure is reported at the snapshot's
+// end, and its Stop reaches the worker as the next intent after the Run the
+// worker already acted on, never the Run again.
+func TestASnapshotThatLeavesOutAnAcceptedAttemptFailsItAndSendsItsStop(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	d := assignToWorker(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	require.Equal(t, uint64(1), recvIntent(t, stream).GetNumber())
+	require.NoError(t, stream.Send(progress(d.ID().String(), 1, 1)))
+	require.Eventually(t, func() bool {
+		var accepted bool
+		require.NoError(t, h.db.Get(&accepted, `SELECT deployed_at IS NOT NULL FROM deployments WHERE id = $1`, d.ID()))
+		return accepted
+	}, 5*time.Second, 50*time.Millisecond)
+	cancel()
+
+	stream2, cancel2 := connect(t, h, cert, 1)
+	defer cancel2()
+	in := recvIntent(t, stream2)
+	require.NotNil(t, in.GetStop(), "the next intent is the Stop, not the Run again: %v", in)
+	assert.Equal(t, d.ID().String(), in.GetStop().GetAttempt())
+	assert.Equal(t, uint64(2), in.GetNumber())
+	assert.Equal(t, uint64(2), in.GetEpoch())
+
+	var status string
+	require.NoError(t, h.db.Get(&status, `SELECT status FROM deployments WHERE id = $1`, d.ID()))
+	assert.Equal(t, "done", status)
+	reported := lastStatusReport(t, h.db)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reported.Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonJobMissing), reported.FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInfra), reported.FailureClass)
+}
+
+// lastStatusReport is the attempt report execution-controller wrote last.
+func lastStatusReport(t *testing.T, db *sqlx.DB) pkgevents.TaskStatusReport {
+	t.Helper()
+	var payload []byte
+	require.NoError(t, db.Get(&payload, `SELECT payload FROM execution_outbox WHERE event_type = $1 ORDER BY created_at DESC LIMIT 1`,
+		event.EventTypeTaskStatusReport))
+	_, raw, err := outbox.UnwrapTenant(payload)
+	require.NoError(t, err)
+	var report pkgevents.TaskStatusReport
+	require.NoError(t, json.Unmarshal(raw, &report))
+	return report
+}
+
+// An attempt the snapshot lists is kept, and its Run is not sent again.
+func TestASnapshotThatListsAnAcceptedAttemptKeepsIt(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	d := assignToWorker(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	require.Equal(t, uint64(1), recvIntent(t, stream).GetNumber())
+	require.NoError(t, stream.Send(progress(d.ID().String(), 1, 1)))
+	cancel()
+
+	stream2, cancel2 := connectHolding(t, h, cert, 1, d)
+	defer cancel2()
+	assert.Nil(t, nextIntent(pumpIntents(stream2), 700*time.Millisecond), "no Stop and no second Run")
+	var status string
+	require.NoError(t, h.db.Get(&status, `SELECT status FROM deployments WHERE id = $1`, d.ID()))
+	assert.Equal(t, "starting", status)
+}
+
+// Stop and Claim intents carry their attempt, in the order they were
+// numbered.
+func TestStopAndClaimIntentsReachTheWorkerWithTheirAttempt(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	stopped, claimed := assignToWorker(t, h.db), assignToWorker(t, h.db)
+	id := domain.Identity{TenantID: "default", WorkerID: "worker"}
+	repo := postgres.NewWorkerIntentRepository(h.db)
+	require.NoError(t, repo.AddStop(context.Background(), id, stopped.ID()))
+	require.NoError(t, repo.AddClaim(context.Background(), id, claimed.ID()))
+	stream, cancel := connect(t, h, cert, 0)
+	defer cancel()
+
+	var kinds []string
+	for i := 0; i < 4; i++ {
+		in := recvIntent(t, stream)
+		assert.Equal(t, uint64(i+1), in.GetNumber())
+		switch {
+		case in.GetRun() != nil:
+			kinds = append(kinds, "run")
+		case in.GetStop() != nil:
+			kinds = append(kinds, "stop "+in.GetStop().GetAttempt())
+		case in.GetClaim() != nil:
+			kinds = append(kinds, "claim "+in.GetClaim().GetAttempt())
+		}
+	}
+	assert.Equal(t, []string{"run", "run", "stop " + stopped.ID().String(), "claim " + claimed.ID().String()}, kinds)
+}
+
+// claimedAttempt stores an acknowledged attempt of tenant default that
+// execution-controller lost its record of and rebuilt waiting for the worker,
+// with its Claim.
+func claimedAttempt(t *testing.T, db *sqlx.DB) *model.Deployment {
+	t.Helper()
+	ctx := context.Background()
+	d := model.NewClaimedDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),
+		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders", Attempt: 1,
+		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1"}, nil, "worker", time.Now())
+	added, err := postgres.NewDeploymentsRepository(db, slog.Default()).AddAttempt(ctx, d)
+	require.NoError(t, err)
+	require.True(t, added)
+	require.NoError(t, postgres.NewWorkerIntentRepository(db).AddClaim(ctx, domain.Identity{TenantID: "default", WorkerID: "worker"}, d.ID()))
+	return d
+}
+
+// A Claim reaches the worker, and a worker that holds nothing of the attempt
+// answers with an exit record whose ending is unknown_attempt: the attempt is
+// lost, which run-controller retries.
+func TestAClaimOfAnAttemptTheWorkerKnowsNothingOfEndsItLost(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	d := claimedAttempt(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	defer cancel()
+
+	in := recvIntent(t, stream)
+	require.NotNil(t, in.GetClaim())
+	assert.Equal(t, d.ID().String(), in.GetClaim().GetAttempt())
+	require.NoError(t, stream.Send(&workerv1.FromWorker{Protocol: 1, Body: &workerv1.FromWorker_Exit{Exit: &workerv1.Exit{
+		Version: 1, Attempt: d.ID().String(), Digest: "sha256:unknown", Ending: "unknown_attempt", Intent: in.GetNumber(),
+		DoneUpTo: in.GetNumber(), PlatformText: "the worker holds no Job and no exit record of the attempt"}}}))
+	assert.Equal(t, "sha256:unknown", recvExitStored(t, stream).GetDigest())
+
+	reported := lastStatusReport(t, h.db)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reported.Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonAttemptLost), reported.FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInfra), reported.FailureClass)
+}
+
+// A worker that holds the claimed attempt answers with its progress and exit
+// record, which settle it as they settle any attempt.
+func TestAClaimOfAnAttemptTheWorkerHoldsIsAnsweredWithItsProgressAndExit(t *testing.T) {
+	h, _, _ := startWork(t)
+	cert := h.register(t, "worker")
+	d := claimedAttempt(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	defer cancel()
+	in := recvIntent(t, stream)
+	require.NotNil(t, in.GetClaim())
+
+	require.NoError(t, stream.Send(progress(d.ID().String(), 4, in.GetNumber())))
+	require.NoError(t, stream.Send(exit(d.ID().String(), "sha256:held", 0)))
+	recvExitStored(t, stream)
+
+	var row struct {
+		Status     string `db:"status"`
+		Accepted   bool   `db:"accepted"`
+		ExitDigest string `db:"exit_digest"`
+	}
+	require.NoError(t, h.db.Get(&row, `SELECT status, deployed_at IS NOT NULL AS accepted, exit_digest FROM deployments WHERE id = $1`, d.ID()))
+	assert.Equal(t, "done", row.Status)
+	assert.True(t, row.Accepted, "the worker's progress records the Job it holds")
+	assert.Equal(t, "sha256:held", row.ExitDigest)
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, lastStatusReport(t, h.db).Status)
 }

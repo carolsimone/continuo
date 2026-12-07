@@ -6,6 +6,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/google/uuid"
 )
 
 // workerAssignment is what execution-controller keeps of an attempt it handed
@@ -49,6 +50,19 @@ func (d *Deployment) AssignToWorker(workerID string, startBy time.Time) error {
 	return nil
 }
 
+// NewClaimedDeployment rebuilds the record of an attempt of the worker
+// workerID that execution-controller held no record of, though run-controller
+// knows it as acknowledged: it holds Job capacity and is starting, as if the
+// worker had not accepted its Run yet, until the worker answers the Claim
+// that asks it what it holds of the attempt. It has no time by which the
+// worker must create a Job, since the Claim creates none.
+func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time) *Deployment {
+	d := NewDeployment(cmd, msgProcID, now)
+	d.status = StatusStarting
+	d.worker = workerAssignment{workerID: workerID}
+	return d
+}
+
 // MarkAccepted records that the worker created the attempt's Job, or adopted
 // it, at now, and reports whether that was news.
 func (d *Deployment) MarkAccepted(now time.Time) bool {
@@ -74,6 +88,19 @@ func (d *Deployment) RecordExit(r ExitRecord) (bool, error) {
 	d.worker.exitEnding, d.worker.exitDigest = r.Ending, r.Digest
 	d.Observe(r.Facts(d.facts.StopRequestedAt != nil))
 	return true, nil
+}
+
+// LoseJob records that the Job of an attempt the worker accepted is gone,
+// though no exit record says how it ended: it was deleted while no worker
+// watched it. It records what the worker's vanished ending records (job_missing,
+// or, for an attempt asked to stop, a stop's ending), so the attempt can be
+// classified as one whose Job was deleted under the worker's watch.
+func (d *Deployment) LoseJob(text string) error {
+	if !d.RunsOnWorker() || !d.AwaitingResult() || d.worker.exitDigest != "" {
+		return fmt.Errorf("deployment %s in status %q holds no accepted Job to lose", d.id, d.status)
+	}
+	d.Observe(ExitRecord{Ending: pkgmodel.WorkerEndingVanished, PlatformText: text}.Facts(d.facts.StopRequestedAt != nil))
+	return nil
 }
 
 // StopWithdrawn ends, stopped, an attempt handed to the worker whose Run

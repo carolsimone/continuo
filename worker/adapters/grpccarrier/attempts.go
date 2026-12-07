@@ -38,12 +38,19 @@ func (s *stream) Deliver(ctx context.Context, att, kind string, data []byte) (st
 	return stored.GetLocation(), stored.GetRefused(), nil
 }
 
-// intentFromProto reads an intent; a Run whose attempt or recipe is missing
-// is read as an intent that asks for nothing this worker knows.
+// intentFromProto reads an intent; a Run whose attempt or recipe is missing,
+// and a Stop or a Claim that names no attempt, are read as an intent that
+// asks for nothing this worker knows.
 func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 	out := &protocol.Intent{Number: in.GetNumber(), Epoch: in.GetEpoch()}
 	if r := in.GetRun(); r != nil && r.GetAttempt() != "" && r.GetRecipe() != nil {
 		out.Run = &protocol.Run{Attempt: r.GetAttempt(), StartBy: r.GetStartBy().AsTime(), Recipe: recipeFromProto(r.GetRecipe())}
+	}
+	if s := in.GetStop(); s != nil && s.GetAttempt() != "" {
+		out.Stop = &protocol.Stop{Attempt: s.GetAttempt()}
+	}
+	if c := in.GetClaim(); c != nil && c.GetAttempt() != "" {
+		out.Claim = &protocol.Claim{Attempt: c.GetAttempt()}
 	}
 	return out
 }
@@ -69,7 +76,7 @@ func recipeFromProto(r *workerv1.Recipe) recipe.Recipe {
 }
 
 func progressToProto(p protocol.Progress) *workerv1.Progress {
-	out := &workerv1.Progress{Attempt: p.Attempt, AcceptedIntent: p.AcceptedIntent, DoneUpTo: p.DoneUpTo}
+	out := &workerv1.Progress{Attempt: p.Attempt, AcceptedIntent: p.AcceptedIntent, DoneUpTo: p.DoneUpTo, Snapshot: p.Snapshot}
 	if r := p.Running; r != nil {
 		out.Running = &workerv1.ContainerRunning{Container: r.Container, Main: r.Main, Since: timestamppb.New(r.Since)}
 	}

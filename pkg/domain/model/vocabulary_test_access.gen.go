@@ -18,7 +18,7 @@ func VocabularyValuesForTest() map[string][]string {
 		"DeadLetterKind": {"permanent", "transient_exhausted", "trimmed"},
 		"WorkerConnectionRefusal": {"token_refused", "worker_id_invalid", "certificate_request_invalid", "protocol_unsupported", "version_unsupported", "hello_expected", "worker_mismatch", "worker_removed"},
 		"WorkerLeaveReason": {"shutdown", "connection_max_age"},
-		"WorkerEnding": {"none", "killed_by_signal", "out_of_memory", "evicted", "node_lost", "vanished", "launch_failed", "image_pull_failed", "invalid_image", "missing_config", "image_user", "create_failed", "start_timeout", "deadline_exceeded", "name_taken", "refused"},
+		"WorkerEnding": {"none", "killed_by_signal", "out_of_memory", "evicted", "node_lost", "vanished", "launch_failed", "image_pull_failed", "invalid_image", "missing_config", "image_user", "create_failed", "start_timeout", "deadline_exceeded", "name_taken", "refused", "stopped", "unknown_attempt"},
 		"WorkerRefusal": {"recipe_unsupported"},
 		"NodeRuntime": {"dbt", "python", "external"},
 		"NodeType": {"dbt-model", "dbt-seed", "dbt-snapshot", "python-node", "python-csv", "python-api", "dbt-test", "unknown-external"},

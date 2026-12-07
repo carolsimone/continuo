@@ -9,6 +9,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
@@ -46,6 +47,10 @@ func (r *stubDeploymentsRepo) LockOpenOfRun(context.Context, string) ([]*model.D
 }
 func (r *stubDeploymentsRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
 	return nil, sql.ErrNoRows
+}
+
+func (r *stubDeploymentsRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
+	return nil, nil
 }
 
 func (r *stubDeploymentsRepo) Save(_ context.Context, d *model.Deployment) error {
@@ -153,4 +158,38 @@ type fakeResolver struct {
 func (r fakeResolver) FullRefreshBlock(projectName string, nt pkgmodel.NodeType) (string, bool) {
 	defined, ok := r.blocks[projectName+"/"+string(nt)]
 	return "projects." + projectName, defined || !ok
+}
+
+// recordingIntents is a worker intent repository: WorkerOf names worker (no
+// worker when empty), and AddClaim records the attempts claimed.
+type recordingIntents struct {
+	worker string
+	claims []uuid.UUID
+}
+
+func (r *recordingIntents) WorkerOf(context.Context, string) (string, bool, error) {
+	return r.worker, r.worker != "", nil
+}
+func (r *recordingIntents) AddRun(context.Context, workerconn.RunIntent) error { return nil }
+func (r *recordingIntents) AddStop(context.Context, workerconn.Identity, uuid.UUID) error {
+	return nil
+}
+func (r *recordingIntents) AddClaim(_ context.Context, _ workerconn.Identity, attempt uuid.UUID) error {
+	r.claims = append(r.claims, attempt)
+	return nil
+}
+func (r *recordingIntents) HoldLease(context.Context, string, workerconn.Lease) error { return nil }
+func (r *recordingIntents) WithdrawUnsentRun(context.Context, uuid.UUID, string) (bool, error) {
+	return false, nil
+}
+func (r *recordingIntents) SaveDoneUpTo(context.Context, workerconn.Identity, uint64) error {
+	return nil
+}
+
+// notifiedIntents is an intent notifier that records the workers it told of.
+type notifiedIntents struct{ workers []workerconn.Identity }
+
+func (n *notifiedIntents) Notify(_ context.Context, id workerconn.Identity) error {
+	n.workers = append(n.workers, id)
+	return nil
 }

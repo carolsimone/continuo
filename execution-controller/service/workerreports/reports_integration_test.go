@@ -54,12 +54,28 @@ type countedStops struct{ stopped int }
 func (c *countedStops) AttemptStopped()  { c.stopped++ }
 func (c *countedStops) JobReaped(string) {}
 
+// notifiedWorkers records the workers whose new intents the service told every
+// instance of.
+type notifiedWorkers struct {
+	mu      sync.Mutex
+	workers []workerconn.Identity
+}
+
+func (n *notifiedWorkers) Notify(_ context.Context, id workerconn.Identity) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.workers = append(n.workers, id)
+	return nil
+}
+
 type fixture struct {
 	db       *sqlx.DB
 	svc      *workerreports.Service
 	uploads  map[string]string
 	deleted  *deletedJobs
 	stops    *countedStops
+	notified *notifiedWorkers
+	lease    workerconn.Lease
 	uploadMu sync.Mutex
 }
 
@@ -67,7 +83,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
-	f := &fixture{db: db, uploads: map[string]string{}, deleted: &deletedJobs{}, stops: &countedStops{}}
+	f := &fixture{db: db, uploads: map[string]string{}, deleted: &deletedJobs{}, stops: &countedStops{}, notified: &notifiedWorkers{}}
 	uploader := &fakes.FakeLogUploader{UploadLogFunc: func(_ context.Context, key, content string) error {
 		f.uploadMu.Lock()
 		defer f.uploadMu.Unlock()
@@ -76,12 +92,12 @@ func newFixture(t *testing.T) *fixture {
 	}}
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
-		Uploader: uploader, Terminator: f.deleted, StopMetrics: f.stops, Logger: logger(), ErrorMessageMaxLen: 2000,
+		Uploader: uploader, Terminator: f.deleted, StopMetrics: f.stops, Intents: f.notified, Logger: logger(), ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acme, Instance: "ec-1"}, 45*time.Second)
 	require.NoError(t, err)
-	_ = lease
+	f.lease = lease
 	return f
 }
 
@@ -299,4 +315,172 @@ func TestStoreLog_StoresTheLogUnderTheObserversKeys(t *testing.T) {
 	facts := f.load(t, d.ID()).Facts()
 	assert.Equal(t, model.LogKey(d), facts.LogKey)
 	assert.Equal(t, model.RunResultsKey(d), facts.RunResultsKey)
+}
+
+// accepted records that the worker created the attempt's Job.
+func (f *fixture) accepted(t *testing.T, d *model.Deployment) {
+	t.Helper()
+	require.NoError(t, f.svc.Progress(context.Background(), acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 5, DoneUpTo: 5}))
+}
+
+// stopIntents lists the attempts that have a Stop intent.
+func (f *fixture) stopIntents(t *testing.T) []uuid.UUID {
+	t.Helper()
+	var ids []uuid.UUID
+	require.NoError(t, f.db.Select(&ids, `SELECT deployment_id FROM worker_intents WHERE kind = 'stop' ORDER BY id`))
+	return ids
+}
+
+// An attempt the execution-controller holds as accepted, with no exit record,
+// that the worker's snapshot does not list lost its Job while no worker
+// watched it: in the one transaction that handles the snapshot's end it fails
+// as job_missing, an infrastructure failure run-controller retries, and a
+// Stop of it is written, so the retry's Run finds the Job gone if it exists
+// after all.
+func TestSnapshotDone_AnAcceptedAttemptTheSnapshotLeavesOutFailsJobMissingWithAStop(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	f.accepted(t, d)
+
+	require.NoError(t, f.svc.SnapshotDone(context.Background(), "ec-1", f.lease, nil))
+
+	got := f.load(t, d.ID())
+	assert.Equal(t, model.StatusDone, got.Status(), "its Job capacity is free")
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonJobMissing), reports[0].FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInfra), reports[0].FailureClass)
+	assert.Equal(t, []uuid.UUID{d.ID()}, f.stopIntents(t))
+	assert.Equal(t, []workerconn.Identity{acme}, f.notified.workers, "every instance hears of the Stop once the transaction commits")
+}
+
+// An attempt the snapshot lists is kept, and so is every attempt the worker
+// never accepted, whose Run is sent again.
+func TestSnapshotDone_KeepsTheAttemptsTheWorkerHoldsOrNeverAccepted(t *testing.T) {
+	f := newFixture(t)
+	listed, unaccepted := f.handed(t), f.handed(t)
+	f.accepted(t, listed)
+
+	require.NoError(t, f.svc.SnapshotDone(context.Background(), "ec-1", f.lease, []uuid.UUID{listed.ID()}))
+
+	assert.Equal(t, model.StatusStarting, f.load(t, listed.ID()).Status())
+	assert.Equal(t, model.StatusStarting, f.load(t, unaccepted.ID()).Status())
+	assert.Empty(t, f.reports(t))
+	assert.Empty(t, f.stopIntents(t))
+	assert.Empty(t, f.notified.workers)
+}
+
+// An attempt that has its exit record is kept: the snapshot of a worker whose
+// Job is long gone does not list it.
+func TestSnapshotDone_KeepsAnAttemptThatHasItsExitRecord(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	f.accepted(t, d)
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), ended(0, "Completed successfully")))
+	before := len(f.reports(t))
+
+	require.NoError(t, f.svc.SnapshotDone(context.Background(), "ec-1", f.lease, nil))
+
+	assert.Equal(t, "ok", f.load(t, d.ID()).Outcome())
+	assert.Len(t, f.reports(t), before, "nothing more is reported")
+	assert.Empty(t, f.stopIntents(t))
+}
+
+// An attempt asked to stop whose Job the worker does not list ends stopped,
+// since its Job's deletion is what the stop asked for.
+func TestSnapshotDone_AnAttemptAskedToStopEndsStopped(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	f.accepted(t, d)
+	d = f.load(t, d.ID())
+	_, err := d.Stop(time.Now())
+	require.NoError(t, err)
+	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(context.Background(), d))
+
+	require.NoError(t, f.svc.SnapshotDone(context.Background(), "ec-1", f.lease, nil))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusStopped, reports[0].Status)
+	assert.Equal(t, 1, f.stops.stopped)
+}
+
+// Only the attempts of the worker whose snapshot ended are judged.
+func TestSnapshotDone_JudgesOnlyTheReportingWorkersAttempts(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	f.accepted(t, d)
+	_, err := f.db.Exec(`UPDATE deployments SET worker_id = 'other-worker' WHERE id = $1`, d.ID())
+	require.NoError(t, err)
+
+	require.NoError(t, f.svc.SnapshotDone(context.Background(), "ec-1", f.lease, nil))
+
+	assert.Equal(t, model.StatusStarting, f.load(t, d.ID()).Status())
+	assert.Empty(t, f.reports(t))
+}
+
+// A snapshot handled by an instance that no longer holds the worker's lease
+// at that epoch judges nothing: the worker's newer connection sends a snapshot
+// of its own, which may list Jobs this one did not.
+func TestSnapshotDone_ALeaseThatMovedOnJudgesNothing(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	f.accepted(t, d)
+	stale := f.lease
+	stale.Epoch--
+
+	err := f.svc.SnapshotDone(context.Background(), "ec-1", stale, nil)
+
+	assert.ErrorIs(t, err, workerconn.ErrLeaseLost)
+	assert.Equal(t, model.StatusStarting, f.load(t, d.ID()).Status())
+	assert.Empty(t, f.stopIntents(t))
+}
+
+// The same snapshot's end handled twice fails the attempt once.
+func TestSnapshotDone_HandledTwiceChangesNothingTheSecondTime(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	f.accepted(t, d)
+	require.NoError(t, f.svc.SnapshotDone(context.Background(), "ec-1", f.lease, nil))
+	require.NoError(t, f.svc.SnapshotDone(context.Background(), "ec-1", f.lease, nil))
+
+	assert.Len(t, f.reports(t), 1)
+	assert.Equal(t, []uuid.UUID{d.ID()}, f.stopIntents(t))
+}
+
+// The answer to a Claim that the worker holds nothing of the attempt ends the
+// attempt as lost, an infrastructure failure run-controller retries.
+func TestExit_AnUnknownAttemptIsReportedLost(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(),
+		model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:unknown", PlatformText: "the worker holds no Job of the attempt", Intent: 3, DoneUpTo: 3}))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonAttemptLost), reports[0].FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInfra), reports[0].FailureClass)
+	assert.Equal(t, int64(3), f.doneUpTo(t))
+}
+
+// An attempt asked to stop ends stopped once the worker's record says it
+// stopped it.
+func TestExit_AStoppedEndingIsReportedStopped(t *testing.T) {
+	f := newFixture(t)
+	d := f.handed(t)
+	f.accepted(t, d)
+	d = f.load(t, d.ID())
+	_, err := d.Stop(time.Now())
+	require.NoError(t, err)
+	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(context.Background(), d))
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingStopped, Digest: "sha256:stopped",
+		Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 143, Reason: "Error"}}}))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusStopped, reports[0].Status)
 }

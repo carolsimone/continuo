@@ -1,0 +1,321 @@
+package e2e
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	runv1 "github.com/carolsimone/continuo/run-controller/proto/run/v1"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+// The break-on-purpose tests of the worker connection run the deadline fixture,
+// service-1's ftable_deadline: a dbt model the worker runs, which sleeps for
+// ten minutes under a task timeout of one minute, so its Job runs until its
+// deadline (the start timeout plus that minute) and Kubernetes stops it there.
+// That gives each test a Job that is running while it breaks something, and an
+// ending that needs no help: the attempt fails timeout:deadline_exceeded, which
+// run-controller never retries.
+
+// runningAttempt is attempt 0 of the deadline fixture's task, running in the
+// worker's cluster.
+type runningAttempt struct {
+	runID  uuid.UUID
+	taskID uuid.UUID
+	job    k8sJob
+	// deployment is the id of execution-controller's row of the attempt.
+	deployment uuid.UUID
+}
+
+// startRunningAttempt starts a run of the deadline schedule and waits until
+// execution-controller knows its first attempt as running, which it learns from
+// the worker once the attempt's main container started.
+func startRunningAttempt(t *testing.T, ctx context.Context, clients *testClients) runningAttempt {
+	t.Helper()
+	cleanupTestData(t, ctx, clients, deadlineScheduleName)
+	waitForRunControllerLiveRelease(t, ctx, clients, seedTopology(t, ctx, clients))
+
+	resp, err := clients.runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: uuid.NewString(), ScheduleName: deadlineScheduleName})
+	require.NoError(t, err, "StartRun(%s)", deadlineScheduleName)
+	runID, err := uuid.Parse(resp.RunId)
+	require.NoError(t, err, "StartRun must return the run's id")
+	a := runningAttempt{runID: runID, taskID: taskOfRun(t, ctx, clients, runID, deadlineTable)}
+	a.job = waitForAttemptJob(t, ctx, a.taskID, 0, 3*time.Minute)
+
+	pollUntil(t, ctx, 3*time.Minute, time.Second, func() (bool, error) {
+		var row struct {
+			ID     uuid.UUID `db:"id"`
+			Status string    `db:"status"`
+		}
+		err := clients.executionDB.GetContext(ctx, &row, `SELECT id, status FROM deployments WHERE task_id = $1 AND attempt = 0 AND mode = 'production'`, a.taskID)
+		if err != nil {
+			return false, nil
+		}
+		a.deployment = row.ID
+		return row.Status == "running", nil
+	}, "execution-controller never knew the attempt as running")
+	t.Logf("attempt 0 of task %s runs in Job %s", a.taskID, a.job.Metadata.Name)
+	return a
+}
+
+// attemptExit is what execution-controller stored of an attempt's exit record.
+type attemptExit struct {
+	Ending string `db:"exit_ending"`
+	Digest string `db:"exit_digest"`
+}
+
+// exitOf reads the exit record execution-controller stored of the attempt, or
+// an empty one when it holds none.
+func exitOf(ctx context.Context, clients *testClients, deployment uuid.UUID) (attemptExit, error) {
+	var e attemptExit
+	err := clients.executionDB.GetContext(ctx, &e,
+		`SELECT coalesce(exit_ending, '') AS exit_ending, coalesce(exit_digest, '') AS exit_digest FROM deployments WHERE id = $1`, deployment)
+	return e, err
+}
+
+// scale sets the replicas of a Deployment of the default namespace.
+func scale(t *testing.T, ctx context.Context, deployment string, replicas int) {
+	t.Helper()
+	out, err := kubectlOut(ctx, "scale", "deployment/"+deployment, fmt.Sprintf("--replicas=%d", replicas))
+	require.NoError(t, err, out)
+}
+
+// workerPods names the worker's pods.
+func workerPods(t *testing.T, ctx context.Context) []string {
+	t.Helper()
+	out, err := kubectlOut(ctx, "get", "pods", "-l", "app=worker", "-o", "jsonpath={.items[*].metadata.name}")
+	require.NoError(t, err, out)
+	return strings.Fields(out)
+}
+
+// waitForJobFinished waits until Kubernetes marked the Job Complete or Failed.
+func waitForJobFinished(t *testing.T, ctx context.Context, name string, timeout time.Duration) {
+	t.Helper()
+	pollUntil(t, ctx, timeout, 2*time.Second, func() (bool, error) {
+		var job k8sJob
+		if err := kubectlJSON(ctx, &job, "get", "job", name, "-n", "default"); err != nil {
+			return false, nil
+		}
+		return job.finished(), nil
+	}, fmt.Sprintf("Job %s never finished", name))
+}
+
+// TestE2E_Worker_ADroppedConnectionLosesNoExitRecord proves that an attempt
+// runs on, and ends, while nobody is connected, and that its exit record
+// arrives once the connection is back:
+//
+//	a Job of the worker runs → the worker's only way to execution-controller,
+//	the forward proxy, is scaled to zero → the lease is released and the
+//	worker cannot connect
+//	→ Kubernetes stops the Job at its deadline, with execution-controller still
+//	  holding the attempt as running
+//	→ the proxy returns → the worker connects at a higher epoch and sends its
+//	  snapshot, then the attempt's exit record
+//	→ the attempt fails timeout:deadline_exceeded, with the exit record stored.
+func TestE2E_Worker_ADroppedConnectionLosesNoExitRecord(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+	// The Job's deadline (start timeout + 1m), the reconnect wait (up to 1m),
+	// the log's delivery and the topology, with headroom.
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	clients := setupClients(t, ctx)
+	defer cleanupTestData(t, ctx, clients, deadlineScheduleName)
+	defer endDeadlineQuery(t, clients)
+	verifyComponentsHealthy(t)
+	verifyK8sAvailable(t, ctx)
+	t.Cleanup(func() {
+		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker-proxy", "--replicas=1"); err != nil {
+			t.Logf("scale the worker proxy back to one replica: %v: %s", err, out)
+		}
+	})
+	startTimeout := jobStartTimeout(t, ctx)
+
+	a := startRunningAttempt(t, ctx, clients)
+	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
+
+	scale(t, ctx, "worker-proxy", 0)
+	var last workerLease
+	pollUntilDescribed(t, ctx, 3*time.Minute, time.Second, func() (bool, error) {
+		l, err := readWorkerLease(ctx, clients)
+		last = l
+		return err == nil && !l.HeldBy.Valid && l.DisconnectedSince.Valid, err
+	}, func() string { return "the dropped connection never released the lease: " + last.String() })
+
+	// The Job ends at its deadline while nobody is connected, and
+	// execution-controller still holds the attempt as running.
+	waitForJobFinished(t, ctx, a.job.Metadata.Name, startTimeout+deadlineTimeoutMinutes*time.Minute+3*time.Minute)
+	exit, err := exitOf(ctx, clients, a.deployment)
+	require.NoError(t, err)
+	require.Empty(t, exit.Digest, "no exit record can have arrived while the connection was down")
+
+	scale(t, ctx, "worker-proxy", 1)
+	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 5*time.Minute)
+	t.Logf("the worker holds its lease again at epoch %d (was %d)", back.Epoch, connected.Epoch)
+
+	ended := waitForTaskEnded(t, ctx, clients, a.taskID, deadlineTable, 8*time.Minute)
+	require.Equal(t, []string{"0:failed:timeout:deadline_exceeded"}, ended.attempts,
+		"the exit record that arrived after the reconnect settles the attempt, and nothing retries it")
+	exit, err = exitOf(ctx, clients, a.deployment)
+	require.NoError(t, err)
+	require.Equal(t, "deadline_exceeded", exit.Ending)
+	require.NotEmpty(t, exit.Digest)
+}
+
+// TestE2E_Worker_ARestartedWorkerPodAdoptsItsJobs proves that the worker keeps
+// no state of its own that a restart loses:
+//
+//	a Job of the worker runs → the worker pod is deleted → the new pod finds
+//	the Job by its labels and notes, connects with the identity the old pod
+//	kept, and lists the attempt in its snapshot
+//	→ execution-controller keeps the attempt (it does not fail it job_missing)
+//	→ the Job ends at its deadline and the new pod sends the exit record
+//	→ the attempt fails timeout:deadline_exceeded, the same Job all along.
+func TestE2E_Worker_ARestartedWorkerPodAdoptsItsJobs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
+	defer cancel()
+	clients := setupClients(t, ctx)
+	defer cleanupTestData(t, ctx, clients, deadlineScheduleName)
+	defer endDeadlineQuery(t, clients)
+	verifyComponentsHealthy(t)
+	verifyK8sAvailable(t, ctx)
+
+	a := startRunningAttempt(t, ctx, clients)
+	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
+	before := workerPods(t, ctx)
+	require.Len(t, before, 1)
+
+	out, err := kubectlOut(ctx, "delete", "pod", "-l", "app=worker", "--wait=true")
+	require.NoError(t, err, out)
+	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
+	after := workerPods(t, ctx)
+	require.Len(t, after, 1)
+	require.NotEqual(t, before[0], after[0], "a new pod replaced the old one")
+	t.Logf("pod %s replaced pod %s; the lease is at epoch %d", after[0], before[0], back.Epoch)
+
+	// The same Job, still the attempt's only one.
+	jobs, err := getK8sJobs(ctx, fmt.Sprintf("task-id=%s,attempt=0", a.taskID))
+	require.NoError(t, err)
+	require.Len(t, jobs.Items, 1)
+	require.Equal(t, a.job.Metadata.Name, jobs.Items[0].Metadata.Name)
+	require.True(t, a.job.Metadata.CreationTimestamp.Equal(jobs.Items[0].Metadata.CreationTimestamp), "the new pod created no Job of its own")
+
+	ended := waitForTaskEnded(t, ctx, clients, a.taskID, deadlineTable, 8*time.Minute)
+	require.Equal(t, []string{"0:failed:timeout:deadline_exceeded"}, ended.attempts,
+		"the attempt ends with the new pod's exit record: not job_missing, and not retried")
+	exit, err := exitOf(ctx, clients, a.deployment)
+	require.NoError(t, err)
+	require.Equal(t, "deadline_exceeded", exit.Ending)
+}
+
+// TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops proves that stopping the
+// execution-controller instance that holds the worker's lease loses nothing:
+//
+//	two execution-controller instances → the one that holds the worker's lease
+//	is deleted → the worker connects to the other at a higher epoch.
+func TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	clients := setupClients(t, ctx)
+	verifyComponentsHealthy(t)
+	verifyK8sAvailable(t, ctx)
+	t.Cleanup(func() {
+		if out, err := kubectlOut(context.Background(), "scale", "deployment/execution-controller", "--replicas=1"); err != nil {
+			t.Logf("scale execution-controller back to one replica: %v: %s", err, out)
+		}
+	})
+
+	scale(t, ctx, "execution-controller", 2)
+	out, err := kubectlOut(ctx, "rollout", "status", "deployment/execution-controller", "--timeout=5m")
+	require.NoError(t, err, out)
+	require.Len(t, executionControllerPods(t, ctx), 2)
+
+	held := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
+	holder := held.HeldBy.String
+	require.Contains(t, executionControllerPods(t, ctx), holder)
+	t.Logf("instance %s holds the worker's lease at epoch %d", holder, held.Epoch)
+
+	out, err = kubectlOut(ctx, "delete", "pod", holder, "--wait=true")
+	require.NoError(t, err, out)
+
+	moved := waitForWorkerConnected(t, ctx, clients, held.Epoch, 3*time.Minute)
+	require.NotEqual(t, holder, moved.HeldBy.String, "the worker's lease moved to another instance")
+	require.Contains(t, executionControllerPods(t, ctx), moved.HeldBy.String)
+	t.Logf("instance %s holds the worker's lease at epoch %d", moved.HeldBy.String, moved.Epoch)
+}
+
+// TestE2E_Worker_AJobDeletedWhileTheWorkerPodIsDownFailsJobMissing proves what
+// execution-controller does about an attempt whose Job no worker watched go:
+//
+//	a Job of the worker runs → the worker is scaled to zero → the Job is deleted
+//	→ the worker returns and sends its snapshot, which does not list the attempt
+//	→ at the snapshot's end execution-controller fails attempt 0 infra:job_missing
+//	  and writes its Stop in the same transaction
+//	→ the Stop reaches the worker before the retry's Run
+//	→ run-controller retries: attempt 1 gets a Job, and attempt 0 has none.
+func TestE2E_Worker_AJobDeletedWhileTheWorkerPodIsDownFailsJobMissing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	clients := setupClients(t, ctx)
+	defer cleanupTestData(t, ctx, clients, deadlineScheduleName)
+	defer endDeadlineQuery(t, clients)
+	verifyComponentsHealthy(t)
+	verifyK8sAvailable(t, ctx)
+	t.Cleanup(func() {
+		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
+			t.Logf("scale the worker back to one replica: %v: %s", err, out)
+		}
+	})
+
+	a := startRunningAttempt(t, ctx, clients)
+	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
+
+	scale(t, ctx, "worker", 0)
+	pollUntil(t, ctx, 3*time.Minute, time.Second, func() (bool, error) {
+		return len(workerPods(t, ctx)) == 0, nil
+	}, "the worker pod never went away")
+	out, err := kubectlOut(ctx, "delete", "job", a.job.Metadata.Name, "--cascade=foreground", "--wait=true")
+	require.NoError(t, err, out)
+	scale(t, ctx, "worker", 1)
+	waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
+
+	// At the snapshot's end the attempt fails job_missing, an infrastructure
+	// failure run-controller retries.
+	var rows []string
+	pollUntilDescribed(t, ctx, 3*time.Minute, 2*time.Second, func() (bool, error) {
+		var err error
+		rows, err = attemptRows(ctx, clients, a.taskID)
+		return err == nil && len(rows) > 0 && rows[0] == "0:failed:infra:job_missing", err
+	}, func() string { return fmt.Sprintf("attempt 0 never failed job_missing: %v", rows) })
+
+	// Its Stop was written in the same transaction, and the worker received it.
+	pollUntilDescribed(t, ctx, 3*time.Minute, time.Second, func() (bool, error) {
+		var numbered bool
+		err := clients.executionDB.GetContext(ctx, &numbered,
+			`SELECT number IS NOT NULL FROM worker_intents WHERE kind = 'stop' AND deployment_id = $1`, a.deployment)
+		return err == nil && numbered, nil
+	}, func() string { return "no numbered Stop of attempt 0" })
+
+	// The retry runs, and the lost attempt has no Job beside it.
+	retry := waitForAttemptJob(t, ctx, a.taskID, 1, 5*time.Minute)
+	old, err := getK8sJobs(ctx, fmt.Sprintf("task-id=%s,attempt=0", a.taskID))
+	require.NoError(t, err)
+	require.Empty(t, old.Items, "attempt 0's Job stays deleted")
+	require.NotEqual(t, a.job.Metadata.Name, retry.Metadata.Name)
+
+	ended := waitForTaskEnded(t, ctx, clients, a.taskID, deadlineTable, 10*time.Minute)
+	require.Equal(t, []string{"0:failed:infra:job_missing", "1:failed:timeout:deadline_exceeded"}, ended.attempts)
+}

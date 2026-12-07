@@ -145,3 +145,69 @@ func TestAClassifiedEndingAfterAStopIsStopped(t *testing.T) {
 		assert.Equal(t, want, model.Classify(early.Facts()).Reason, ending)
 	}
 }
+
+// The record of an acknowledged attempt of the worker that execution-controller
+// lost is rebuilt waiting for the worker's answer to a Claim: it holds its Job
+// capacity, belongs to the worker, and has no Job it knows of and no time by
+// which the worker must create one.
+func TestAClaimedAttemptAwaitsTheWorkersAnswer(t *testing.T) {
+	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now())
+
+	assert.Equal(t, model.StatusStarting, d.Status(), "it holds its Job capacity")
+	assert.True(t, d.RunsOnWorker())
+	assert.Equal(t, "worker", d.WorkerID())
+	assert.True(t, d.AwaitsWorkerAcceptance())
+	assert.Nil(t, d.StartBy())
+	assert.True(t, d.AwaitingResult())
+	assert.Empty(t, d.ExitDigest())
+}
+
+// The worker's answer that it holds nothing of the attempt ends the attempt
+// lost, as an exit record of that ending does.
+func TestAClaimedAttemptTheWorkerKnowsNothingOfIsLost(t *testing.T) {
+	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now())
+
+	recorded, err := d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:u", PlatformText: "nothing held"})
+
+	require.NoError(t, err)
+	assert.True(t, recorded)
+	assert.Equal(t, pkgmodel.FailureReasonAttemptLost, model.Classify(d.Facts()).Reason)
+}
+
+// An accepted attempt whose Job is gone, with no exit record to say how it
+// ended, is classified as one whose Job was deleted under the worker's watch.
+func TestAnAcceptedAttemptWhoseJobIsGoneIsJobMissing(t *testing.T) {
+	d := assigned(t)
+	require.True(t, d.MarkAccepted(time.Now()))
+
+	require.NoError(t, d.LoseJob("the Job is gone"))
+
+	verdict := model.Classify(d.Facts())
+	assert.Equal(t, pkgmodel.FailureReasonJobMissing, verdict.Reason)
+	assert.False(t, verdict.Stopped)
+	assert.Empty(t, d.ExitDigest(), "no exit record was stored")
+}
+
+// A Job lost after a stop was asked for is the stop's doing.
+func TestAnAttemptAskedToStopWhoseJobIsGoneIsStopped(t *testing.T) {
+	d := assigned(t)
+	require.True(t, d.MarkAccepted(time.Now()))
+	_, err := d.Stop(time.Now())
+	require.NoError(t, err)
+
+	require.NoError(t, d.LoseJob("the Job is gone"))
+
+	assert.True(t, model.Classify(d.Facts()).Stopped)
+}
+
+// An attempt that has its exit record, or that is no attempt of the worker,
+// loses no Job.
+func TestOnlyAnAttemptAwaitingItsExitRecordLosesItsJob(t *testing.T) {
+	answered := assigned(t)
+	_, err := answered.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:a"})
+	require.NoError(t, err)
+	assert.Error(t, answered.LoseJob("gone"))
+
+	own := model.NewDeployment(deployableCmd(), nil, time.Now())
+	assert.Error(t, own.LoseJob("gone"))
+}

@@ -96,11 +96,15 @@ func TestExecutionSchemaMatchesContract(t *testing.T) {
 		"execution_outbox_status_check", "validation_aggregates_mode_check", "message_processing_state_check",
 	}, checks)
 
-	// The worker_intents checks list the values the code writes: the one kind
-	// of intent and the one reason an intent is withdrawn.
+	// The worker_intents checks list the values the code writes: the kinds of
+	// intent and the one reason an intent is withdrawn.
 	var kindCheck, withdrawnCheck string
 	require.NoError(t, db.QueryRow(`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='worker_intents_kind_check'`).Scan(&kindCheck))
-	require.Equal(t, []string{workerconn.IntentKindRun}, regexp.MustCompile(`'([a-z_]+)'`).FindStringSubmatch(kindCheck)[1:])
+	kinds := []string{}
+	for _, m := range regexp.MustCompile(`'([a-z_]+)'`).FindAllStringSubmatch(kindCheck, -1) {
+		kinds = append(kinds, m[1])
+	}
+	require.ElementsMatch(t, []string{workerconn.IntentKindRun, workerconn.IntentKindStop, workerconn.IntentKindClaim}, kinds)
 	require.NoError(t, db.QueryRow(`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='worker_intents_withdrawn_because_check'`).Scan(&withdrawnCheck))
 	require.Equal(t, []string{workerconn.WithdrawnRunCancelled}, regexp.MustCompile(`'([a-z_]+)'`).FindStringSubmatch(withdrawnCheck)[1:])
 

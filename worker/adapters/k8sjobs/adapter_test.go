@@ -17,6 +17,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -133,6 +134,36 @@ func TestTheNotesOnAJobAreReadBack(t *testing.T) {
 	held, err = jobs.List(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, held)
+}
+
+// What the worker judged before it deleted a Job to end its attempt is noted
+// on the Job, and List reads it back; a Job with no such note, or one whose
+// note does not parse, is listed with none.
+func TestTheJudgedEndingIsNotedOnTheJobAndReadBack(t *testing.T) {
+	jobs, cs := newJobs(t)
+	ctx := context.Background()
+	r := readGoldenRecipe(t)
+	_, _, err := jobs.Create(ctx, "a-1", 1041, r)
+	require.NoError(t, err)
+
+	held, err := jobs.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, held, 1)
+	assert.Nil(t, held[0].Judged)
+
+	judged := attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: "execution-controller asked the worker to stop the attempt"}
+	require.NoError(t, jobs.Judge(ctx, r.Job.Name, judged))
+	held, err = jobs.List(ctx)
+	require.NoError(t, err)
+	require.NotNil(t, held[0].Judged)
+	assert.Equal(t, judged, *held[0].Judged)
+
+	patch := `{"metadata":{"annotations":{"continuo-worker/judged":"not json"}}}`
+	_, err = cs.BatchV1().Jobs("continuo-jobs").Patch(ctx, r.Job.Name, types.MergePatchType, []byte(patch), metav1.PatchOptions{})
+	require.NoError(t, err)
+	held, err = jobs.List(ctx)
+	require.NoError(t, err)
+	assert.Nil(t, held[0].Judged, "a note that does not parse is no judgement")
 }
 
 // The log is the main container's.

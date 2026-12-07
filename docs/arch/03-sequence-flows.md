@@ -1348,10 +1348,11 @@ sequenceDiagram
   EC-->>W: Registered(certificate naming tenant and worker, valid 24 h)
   W->>K: update identity Secret (tls.key, tls.crt)
   W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection)
-  EC->>EC: Judge: worker matches the certificate, protocol 2, same minor version or the one before
+  EC->>EC: Judge: worker matches the certificate, protocol 3, same minor version or the one before
   EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
   PG-->>EC: epoch, done_up_to, now()
   EC-->>W: Welcome(epoch, done up to)
+  W->>EC: snapshot: Progress(snapshot) per attempt it holds, Exit of each sealed record not stored, then SnapshotDone (Flow 18)
   loop every 15 s
     EC-->>W: Heartbeat(database clock)
     W->>EC: Heartbeat(running Jobs, Kubernetes answers)
@@ -1366,7 +1367,7 @@ sequenceDiagram
 ```
 
 - A worker that shows a certificate the worker certificate authority did not sign, or an expired one, is refused at the TLS handshake or with `UNAUTHENTICATED`; it registers again before its next connection, keeping its key.
-- A Hello execution-controller does not take is answered with a Welcome refusal (`protocol_unsupported` and `version_unsupported` name the version to upgrade to) and takes no lease; the worker logs it and waits longer before its next try.
+- A Hello execution-controller does not take is answered with a Welcome refusal (`protocol_unsupported` and `version_unsupported` name the version to upgrade to) and takes no lease; the worker logs it and waits longer before its next try. A worker of protocol 2 or older, which sends no snapshot, is refused `protocol_unsupported`.
 - A restarted worker pod finds its key and certificate in the identity Secret and connects without registering, taking the lease at the next epoch.
 - Once a third or less of its certificate's validity is left, the worker sends a certificate request on the control stream and keeps the certificate execution-controller answers with; an expired certificate makes it register again.
 - Every 100 to 120 minutes, and when the instance shuts down (spread over a few seconds), execution-controller sends Leave; the worker closes the stream and connects again after the delay Leave names, perhaps to another instance.
@@ -1456,6 +1457,43 @@ Step by step:
 - A Run the worker acts on without creating a Job (a refused recipe, a name another attempt's Job holds, a Job Kubernetes refused three times) is answered by an exit record that carries the worker's "done up to". execution-controller saves the number with the record, in the same transaction; until then the worker's "done up to" stays below that Run, so a record never stored makes execution-controller send the Run again after a reconnect, and the worker answers it again.
 - A Run is never sent again for an attempt that already has an exit record, and the worker skips an intent at or below the number it acted on.
 - A cancel withdraws a Run with no number, and the attempt ends `stopped` at once; for a sent Run, execution-controller deletes the attempt's Job, again if the worker creates it later, and the worker's record of the deleted Job ends the attempt `stopped`.
+
+## 18. A Worker Reconnects and Loses Nothing
+
+Every connection of a worker, whether after a dropped connection, a restarted worker pod or a lease that moved to another instance, starts with the worker's snapshot. The Jobs keep running in the worker's cluster meanwhile, and their progress and exit records catch up.
+
+```mermaid
+sequenceDiagram
+  participant W as worker
+  participant K as Kubernetes (the worker's cluster)
+  participant EC as execution-controller (the instance that takes the lease)
+  participant PG as Postgres continuo_execution
+
+  Note over W,K: a new worker pod lists its Jobs by label and reads their notes: followed Jobs, judgements, sealed records
+  W->>EC: Hello(done up to)
+  EC->>PG: take the lease: epoch + 1
+  EC-->>W: Welcome(epoch, saved done up to)
+  W->>EC: Progress(attempt, accepted intent, running since, snapshot) for every attempt it holds
+  W->>EC: Exit(sealed record) for each one execution-controller has not stored
+  W->>EC: SnapshotDone
+  Note over EC,PG: 1 tx: hold the lease row at epoch and instance,<br/>lock the attempts the worker accepted that have no exit record,<br/>each one the snapshot did not list: fail job_missing (infra) and write a Stop intent
+  EC->>PG: commit, then NOTIFY worker_intents (tenant/worker)
+  Note over EC,W: only now does the instance that holds the lease send intents above the done up to
+  EC->>W: Intent(Stop, attempt) of an attempt whose Job was lost
+  W->>K: delete a Job of the attempt if one exists, wait until its pods are gone
+  EC->>W: Intent(Run, retry attempt)
+```
+
+Step by step:
+
+1. A worker pod that replaced an earlier one lists its Jobs by their labels and reads the notes on them (the intent, the judgement, the sealed exit record), follows the Jobs without a record again, and learns its "done up to" from Welcome.
+2. After Welcome the worker sends its snapshot: for each attempt it holds, in the order of the attempt ids, a Progress with `snapshot` set (the Run it acted on and, when its main container started, that start) and, when the attempt's record is sealed and execution-controller has not stored it, the Exit; then SnapshotDone. The snapshot is built in one critical section and sent before anything else, whatever its size.
+3. execution-controller handles each Progress and Exit as it arrives. At SnapshotDone one transaction fails every attempt it holds as accepted, with no exit record, that the snapshot does not list: the Job was deleted while no worker watched it. The failure is `infra job_missing`, which run-controller retries, and the transaction writes a Stop of the attempt.
+4. Only then does the instance that holds the lease send the intents above the worker's "done up to", in number order, never a Run for an attempt that has an answer. The Stop comes before the retry's Run: the worker deletes a Job of the attempt that exists after all and waits until its pods are gone, so the two attempts never run side by side.
+
+- A Run that the worker never received, or whose acceptance was lost with the connection, is sent again: its attempt is not accepted at execution-controller, so the snapshot's end leaves it alone, and a Progress of the snapshot that names it records the acceptance.
+- An instance whose lease a newer connection took judges nothing at SnapshotDone: the worker's newer connection sends its own snapshot.
+- A repeated dispatch of an acknowledged attempt of the worker that execution-controller holds no record of is answered with a Claim (`TaskDispatchHandler.claim`): the worker reports the attempt (Progress, and its Exit when sealed) or the ending `unknown_attempt`, which ends the attempt `infra attempt_lost`. A Claim starts nothing.
 
 ## Why These Diagrams Are Not Enough On Their Own
 

@@ -168,8 +168,8 @@ A pull request that stores a new field updates this list in the same pull reques
 
 | Field | What it is | How long it is kept | Who can read it | How it is deleted |
 |---|---|---|---|---|
-| `id`, `tenant_id`, `worker_id`, `number`, `deployment_id`, `kind`, `start_by`, `created_at`, `numbered_at`, `withdrawn_at`, `withdrawn_because` | What execution-controller asked a worker to do: run an attempt, written with no number, numbered when sent, or withdrawn before it was sent (`run_cancelled`) | As long as its deployment | execution-controller | Deleted with its deployment (`ON DELETE CASCADE`); deployments have no delete path today |
-| `recipe` | The recipe of the attempt's Job: its containers, images, commands, environment values (the task, attempt, run, schedule, project, schema and table), the names of the Secrets it reads, its folders and time limits; never a password | As above | execution-controller; the worker receives it in the Run intent | As above |
+| `id`, `tenant_id`, `worker_id`, `number`, `deployment_id`, `kind`, `start_by`, `created_at`, `numbered_at`, `withdrawn_at`, `withdrawn_because` | What execution-controller asked a worker to do: run an attempt, stop it, or tell what the worker holds of it (`kind` run, stop or claim), written with no number, numbered when sent, or withdrawn before it was sent (`run_cancelled`) | As long as its deployment | execution-controller | Deleted with its deployment (`ON DELETE CASCADE`); deployments have no delete path today |
+| `recipe` | For a run intent, the recipe of the attempt's Job: its containers, images, commands, environment values (the task, attempt, run, schedule, project, schema and table), the names of the Secrets it reads, its folders and time limits; never a password | As above | execution-controller; the worker receives it in the Run intent | As above |
 
 #### `worker_disconnects`
 

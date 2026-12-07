@@ -259,11 +259,11 @@ func (s *Sessions) WakeAll() {
 }
 
 // Intents numbers the unsent intents of conn's worker and returns, in number
-// order, every intent above `above` whose attempt still awaits its answer
+// order, every intent above `above` that is still to send
 // (ports.WorkerIntentSender), for conn to send. It returns none without
 // an intent sender, and domain.ErrLeaseLost, wrapped, when conn no longer
 // holds the worker's lease.
-func (s *Sessions) Intents(ctx context.Context, conn *Connection, above uint64) ([]domain.RunIntent, error) {
+func (s *Sessions) Intents(ctx context.Context, conn *Connection, above uint64) ([]domain.Intent, error) {
 	if s.sender == nil {
 		return nil, nil
 	}
