@@ -138,7 +138,7 @@ func (v *Validator) reported(name string) bool {
 // of credentials the operator names), so any file the process can read is a
 // valid choice.
 func ReadSecretFile(path string) (string, error) {
-	raw, err := os.ReadFile(filepath.Clean(path))
+	raw, err := os.ReadFile(filepath.Clean(path)) //nolint:gosec // G703: the operator names the path, and any file the process can read is a valid choice.
 	if err != nil {
 		return "", err
 	}

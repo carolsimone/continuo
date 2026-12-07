@@ -510,10 +510,13 @@ test-topology:
 # image store) and install-host-tools_test.sh (kubectl at the kind cluster's
 # version, which every tracked mention of the kind node image must name).
 # lint-go_test.sh runs lint-go.sh against a fixture repository with stub go
-# and golangci-lint: the linter runs with GOTOOLCHAIN set to the Go version
-# go.work names (its toolchain line, else its go line, indented or not; 1.26
-# means go1.26.0), a caller's GOTOOLCHAIN gives way to it, and a go.work that
-# names none or a Go version that cannot start fails before linting.
+# and golangci-lint: the linter is the binary `go tool -n` names in
+# tools/golangci-lint, resolved once with GOWORK=off and never taken from PATH;
+# it runs with GOTOOLCHAIN set to the Go version go.work names (its toolchain
+# line, else its go line, indented or not; 1.26 means go1.26.0), a caller's
+# GOTOOLCHAIN gives way to it, cli lints with the workspace off and every other
+# module with it on, and a tool module that does not build, a go.work that
+# names no Go version or a Go version that cannot start fails before linting.
 # security-scan_test.sh runs the vulnerability scan over a one-module fixture
 # with stub go, govulncheck and uv: a SARIF report whose rebase failed is
 # deleted from the upload, a rebased one is kept, neither changes the scan's
