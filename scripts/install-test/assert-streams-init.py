@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Assert the rendered streams-init Job: the one deploy step that creates every
 Redis stream and consumer group of the release.
 

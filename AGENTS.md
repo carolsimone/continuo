@@ -107,6 +107,18 @@ The exception is `topology-controller`, which is Python 3.14 and uses uv for dep
 All the other components should, more or less, use a similar stack but with different dependencies.
 Remove any dependency that is not needed.
 
+## Python versions
+The Python a project runs is written in the repository, never taken from the machine.
+Every `pyproject.toml` (`topology-controller`, `dbt`, `s3-sidecar`, `tests/trino-seed-load` and `scripts`) names one minor version in `requires-python`, such as `"==3.14.*"`.
+The Dockerfile that builds a component's image starts `FROM python:<that version>` (`ghcr.io/astral-sh/uv:python<that version>-…` for `tests/trino-seed-load`), so changing a component's Python is one line in its `pyproject.toml` and the `FROM` lines of its Dockerfiles.
+A test image that names a Python too, such as the uv image of `make test-s3-sidecar`, changes with it.
+`TestPythonProjectsRunTheVersionOfTheirImages` in `pkg/deploycheck` (run by `make guards`) fails, naming both files, until the two name the same minor version, and a Dependabot bump of a Python base image to another minor version fails it the same way.
+It also fails on a `python` base image whose tag names no minor version (`python:slim`, `python:3`, `python:${VERSION}`), because there is nothing to compare.
+`scripts/pyproject.toml` is the one place the Python of the scripts under `scripts/` is written, and it pins their one dependency, PyYAML.
+A script runs as `uv run --project scripts scripts/<path>.py` in workflows, scripts, tests and docs alike, and uv downloads that Python once when the machine has none.
+A workflow job that runs a script has an `astral-sh/setup-uv` step pinned to a commit SHA.
+`TestNoTrackedFileRunsPythonWithTheMachinesVersion` in `pkg/deploycheck` fails on a command that starts with `python` or `python3`, a `uv run` of a script under `scripts/` with no `--project` that selects the scripts project before the script, a `uv run` read through `<( )` (bash drops its exit status), and a Python shebang in a script under `scripts/`.
+
 # Design, plans and decisions (private)
 Design documents, implementation plans, and Architecture Decision Records (ADRs) live in the private GitHub repository `carolsimone/arch`, cloned at `/Users/simonecarolini/github/arch`. Every file of it this repository names is a path in that clone, under `/Users/simonecarolini/github/arch/continuo/` (`design/`, `plans/`, `adr/`). That repository is the source of truth for the design and plans behind this system — the intent of a change and the decisions taken. Consult it before designing a change, and record the design/plan/ADR for new work there.
 

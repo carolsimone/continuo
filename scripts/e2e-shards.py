@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Splits the e2e suite into shards of about equal running time.
 
 Four subcommands:

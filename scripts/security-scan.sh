@@ -96,6 +96,15 @@ scan_vuln() {
     return 1
   fi
 
+  # The SARIF report is rebased by a Python script that runs under uv. Check
+  # for uv before the first scan, so a missing uv fails the step instead of
+  # leaving it with no report to upload.
+  if [ -n "${sarif_out}" ] && ! command -v uv >/dev/null 2>&1; then
+    echo "error: uv is required to rebase the SARIF report and is not installed" \
+         "(https://docs.astral.sh/uv/)" >&2
+    return 1
+  fi
+
   local gopath_bin
   gopath_bin="$(go env GOPATH)/bin"
 
@@ -138,8 +147,14 @@ scan_vuln() {
         ( cd "${m}" && govulncheck -format sarif ./... ) \
           > "${sarif_out}/govulncheck-${safe}.sarif" || true
       fi
-      python3 "${repo_root}/scripts/sarif-rebase.py" "${m}" \
-        "${sarif_out}/govulncheck-${safe}.sarif" || true
+      # A report that could not be rebased still holds module-relative paths, and
+      # the merge and the upload would point its findings at the wrong files, so
+      # it is dropped; the text scan above has already decided the exit status.
+      if ! uv run --project "${repo_root}/scripts" "${repo_root}/scripts/sarif-rebase.py" "${m}" \
+        "${sarif_out}/govulncheck-${safe}.sarif"; then
+        echo "warning: could not rebase the SARIF report of ${m} onto the repository root; leaving it out of the upload" >&2
+        rm -f "${sarif_out}/govulncheck-${safe}.sarif"
+      fi
     fi
   done
   return "${rc}"

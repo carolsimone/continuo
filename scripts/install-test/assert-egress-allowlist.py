@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The egress-proxy allowlist the chart renders follows the settings that name
 what the agents reach: the LLM (llm.baseUrl, else the provider's public API),
 the GitHub API (agent-remediation's GITHUB_BASE_URL) and the S3 endpoint

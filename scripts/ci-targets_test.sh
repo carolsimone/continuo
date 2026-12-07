@@ -9,6 +9,8 @@
 #     first that fails.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; ROOT="$(cd "${HERE}/.." && pwd)"
+# py runs an inline program with the Python scripts/pyproject.toml names.
+py(){ uv run --quiet --project "${HERE}" python "$@"; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/ci-targets_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
 
@@ -50,14 +52,14 @@ var(){ make -s -C "$ROOT" -f "$tmp/print.mk" DOCKER_COMPOSE="$tmp/bin/compose" "
 want="$(printf '%s\n' $(var GO_COMPONENTS) pkg | sort)"
 mk go-test-groups
 assert "go-test-groups passes" "[ $rc -eq 0 ]"
-groups="$(python3 -I -c 'import json,sys; [print(g) for g in json.load(open(sys.argv[1]))["group"]]' "$tmp/stdout" 2>"$tmp/out")"
+groups="$(py -I -c 'import json,sys; [print(g) for g in json.load(open(sys.argv[1]))["group"]]' "$tmp/stdout" 2>"$tmp/out")"
 assert "go-test-groups prints a JSON matrix of groups" "[ -n \"\$groups\" ]"
 got="$(printf '%s\n' $groups | sort)"
 assert "every component of make test-go is in exactly one group" "[ \"\$got\" = \"\$want\" ]"
 assert "no group is empty" "! grep -qx '' <<< \"\$groups\""
 
 mk go-test-groups GO_COMPONENTS="$(var GO_COMPONENTS) new-component"
-assert "a new component joins the last group" "python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))[\"group\"]; sys.exit(0 if \"new-component\" in g[-1].split() else 1)' '$tmp/stdout'"
+assert "a new component joins the last group" "py -I -c 'import json,sys; g=json.load(open(sys.argv[1]))[\"group\"]; sys.exit(0 if \"new-component\" in g[-1].split() else 1)' '$tmp/stdout'"
 
 mk go-test-groups GO_TEST_ALONE="pkg nope"
 assert "a group that names an unknown component fails" "[ $rc -ne 0 ] && grep -q nope '$tmp/out'"

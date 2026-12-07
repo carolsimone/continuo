@@ -404,14 +404,18 @@ without Python, as the shipped Go images are. It checks scale-to-zero, that a
 gRPC-only entry becomes ready, TCP routing through its Service, and resource
 removal on disable. It deletes its test namespace.
 
-With Helm, kubectl and a disposable current cluster configured, build the fixture
-and make the image available to the cluster (for kind, load it with `kind load
-docker-image continuo-chart-echo:test --name <cluster>`), then run:
+With Helm, kubectl, [uv](https://docs.astral.sh/uv/) and a disposable current
+cluster configured, build the fixture and make the image available to the cluster
+(for kind, load it with `kind load docker-image continuo-chart-echo:test --name
+<cluster>`), then run:
 
 ```bash
 docker build -t continuo-chart-echo:test scripts/install-test/fixtures/component-controls
-python3 scripts/install-test/test-component-controls-live.py continuo-chart-echo:test
+uv run --project scripts scripts/install-test/test-component-controls-live.py continuo-chart-echo:test
 ```
+
+`scripts/pyproject.toml` names the Python version the test runs with.
+uv downloads that version when the machine has none.
 
 ## Outbound traffic
 

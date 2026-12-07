@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """agent-chat and agent-remediation send every HTTP and gRPC call through
 egress-proxy except to the hosts NO_PROXY lists, and the proxy admits only the
 hosts and ports on its allowlist. In a render that holds the egress-proxy

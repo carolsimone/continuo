@@ -125,6 +125,11 @@ jobs:
         with:
           go-version-file: go.work
           cache: false
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml names.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
       - name: Warm the standalone module cache
         # make guards builds pkg in module mode with GOPROXY=off
         # (check-standalone-modules.sh) to catch go.sum drift, so pkg's
@@ -174,6 +179,11 @@ jobs:
         with:
           go-version-file: go.work
           cache: false
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml names.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
       - name: List the e2e tests
         working-directory: tests/e2e
         run: go test -list '.*' . > "${RUNNER_TEMP}/e2e-tests.txt"
@@ -181,7 +191,7 @@ jobs:
         id: plan
         run: |
           set -euo pipefail
-          matrix="$(python3 scripts/e2e-shards.py plan \
+          matrix="$(uv run --project scripts scripts/e2e-shards.py plan \
             --tests "${RUNNER_TEMP}/e2e-tests.txt" \
             --durations tests/e2e/durations.json \
             --shards "${SHARDS}" \
@@ -454,6 +464,11 @@ jobs:
           go-version-file: go.work
           cache: false
 
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml names.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
       - uses: docker/login-action@v4
         if: needs.images.outputs.tag != ''
         with:
@@ -478,7 +493,7 @@ jobs:
         # Timed, so tests/e2e/durations.json records them beside the e2e tests.
         if: matrix.shard == 1
         run: |
-          python3 scripts/e2e-shards.py time --name "${SHARD_ONE_WORK}" \
+          uv run --project scripts scripts/e2e-shards.py time --name "${SHARD_ONE_WORK}" \
             --out "${RUNNER_TEMP}/shard-one-work.json" -- make test-containers
 
       - name: Wait for streams-init
@@ -518,7 +533,7 @@ jobs:
       - name: Record test durations
         if: always()
         run: |
-          python3 scripts/e2e-shards.py durations --add "${RUNNER_TEMP}/shard-one-work.json" \
+          uv run --project scripts scripts/e2e-shards.py durations --add "${RUNNER_TEMP}/shard-one-work.json" \
             < "${RUNNER_TEMP}/e2e.log" > "${RUNNER_TEMP}/durations.json" \
             || echo '{}' > "${RUNNER_TEMP}/durations.json"
 

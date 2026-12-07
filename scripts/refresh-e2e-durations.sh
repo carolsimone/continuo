@@ -7,7 +7,8 @@
 # e2e-durations artifact: the times its shards recorded (durations.json) and
 # how many shards it planned (shards.txt).
 # It lists the suite's tests with `go test -list` and asks
-# `scripts/e2e-shards.py refresh` whether the committed file still plans
+# `scripts/e2e-shards.py refresh` (run by `uv run --project scripts`, with the
+# Python scripts/pyproject.toml names) whether the committed file still plans
 # shards that run about as long: it does not when, measured with the run's
 # times, the slowest shard runs more than MARGIN longer than the fastest and
 # the run's times plan a slowest shard at least 5% shorter (MIN_GAIN in
@@ -84,7 +85,7 @@ shards="$({ tr -d '[:space:]' < "${work}/fresh/shards.txt"; } 2>/dev/null || tru
 
 (cd tests/e2e && "$GO" test -list '.*' .) > "${work}/tests.txt"
 
-python3 "${HERE}/e2e-shards.py" refresh \
+uv run --project "${HERE}" "${HERE}/e2e-shards.py" refresh \
   --tests "${work}/tests.txt" \
   --durations "$DURATIONS" \
   --fresh "${work}/fresh/durations.json" \

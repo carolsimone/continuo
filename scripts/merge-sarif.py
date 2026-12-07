@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Merge several single-run SARIF files from the same tool into one run.
 
 govulncheck is invoked once per Go module, so a repository-wide scan produces one

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Optional Helm/Kubernetes E2E for the component templates in an isolated namespace.
 
 Requires helm, kubectl, a current test cluster, and the image built from

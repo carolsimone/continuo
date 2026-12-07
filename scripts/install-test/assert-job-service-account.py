@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The Job ServiceAccount holds no Kubernetes permission and mounts no token.
 
 Every Job pod execution-controller creates runs under one ServiceAccount, the

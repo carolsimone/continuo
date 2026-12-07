@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """The named Deployments must roll with strategy Recreate.
 
 run-controller: every pod consumes task.status.updated:v1 through one consumer

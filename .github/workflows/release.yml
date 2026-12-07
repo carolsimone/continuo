@@ -272,6 +272,11 @@ jobs:
         with:
           cluster_name: smoke-published
 
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml names.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
       - name: Install the published chart with no image override
         env:
           OWNER: ${{ github.repository_owner }}

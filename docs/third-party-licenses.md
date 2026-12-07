@@ -59,7 +59,7 @@ npm exec --yes -- license-checker@25.0.1 --production --summary
 
 ## Python
 
-`topology-controller` is the only Python 3.12 component in this repository, managed
+`topology-controller` is a Python 3.14 component in this repository, managed
 with uv. The python-node runtime and validation stack (the
 `continuo-python-runtime-<engine>` images the Helm chart pulls) is built and
 released from the separate `continuo-python-runtime` repository, so its Python

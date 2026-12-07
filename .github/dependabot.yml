@@ -106,10 +106,12 @@ updates:
       prefix: chore(deps)
 
   # The Python service topology-controller, a uv project with its own
-  # pyproject.toml and uv.lock.
+  # pyproject.toml and uv.lock, and the uv project the scripts under scripts/
+  # run in.
   - package-ecosystem: uv
     directories:
       - /topology-controller
+      - /scripts
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -184,6 +186,9 @@ updates:
       # emulation), and PyYAML 6.0.3 has no cp315 wheel. Raise the ceiling once
       # every package in topology-controller/uv.lock ships cp315 wheels for
       # x86_64 and aarch64.
+      # A bump of a python tag to another minor version also fails
+      # TestPythonProjectsRunTheVersionOfTheirImages until the project's
+      # requires-python names that minor version too.
       - dependency-name: "python"
         versions: [">=3.15"]
       # The continuo-python-runtime images are pinned to one tag in every

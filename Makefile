@@ -326,8 +326,9 @@ test-topology-controller:
 
 # continuo's own s3-sidecar scripts (compile_uploader, compile_extras,
 # parse_cache_fetcher, parse_rehearsal_check, overlay_fetcher, s3_common),
-# tested against boto3 and PyYAML in the uv image. The folder has no uv.lock,
-# so the dependencies are named with --with.
+# tested against boto3 and PyYAML in the uv image. The image's Python is the one
+# s3-sidecar/Dockerfile runs: change the image tag below when that moves.
+# The folder has no uv.lock, so the dependencies are named with --with.
 test-s3-sidecar:
 	docker run --rm -v "$(CURDIR)/s3-sidecar:/app" -w /app \
 	  ghcr.io/astral-sh/uv:python3.12-bookworm-slim \
@@ -516,6 +517,10 @@ test-topology:
 # GOTOOLCHAIN gives way to it, cli lints with the workspace off and every other
 # module with it on, and a tool module that does not build, a go.work that
 # names no Go version or a Go version that cannot start fails before linting.
+# security-scan_test.sh runs the vulnerability scan over a one-module fixture
+# with stub go, govulncheck and uv: a SARIF report whose rebase failed is
+# deleted from the upload, a rebased one is kept, neither changes the scan's
+# exit status, and a missing uv fails before the scan.
 # e2e-shards_test.sh runs the planner that splits the e2e suite into shards,
 # and its refresh verdict: whether a run's times should replace the committed
 # ones. refresh-e2e-durations_test.sh runs the script the e2e-durations
@@ -609,6 +614,7 @@ guards:
 	bash scripts/install-host-tools_test.sh
 	bash scripts/ci-targets_test.sh
 	bash scripts/sarif-rebase_test.sh
+	bash scripts/security-scan_test.sh
 	bash scripts/lint-go_test.sh
 	bash scripts/e2e-shards_test.sh
 	bash scripts/refresh-e2e-durations_test.sh
