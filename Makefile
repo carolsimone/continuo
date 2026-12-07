@@ -327,8 +327,8 @@ test-topology-controller:
 # continuo's own s3-sidecar scripts (compile_uploader, compile_extras,
 # parse_cache_fetcher, parse_rehearsal_check, overlay_fetcher, s3_common),
 # tested against boto3 and PyYAML in the uv image. The image's Python is the one
-# s3-sidecar/pyproject.toml names and s3-sidecar/Dockerfile runs. The folder has
-# no uv.lock, so the dependencies are named with --with.
+# s3-sidecar/Dockerfile runs (3.12): change the image tag below when that moves.
+# The folder has no uv.lock, so the dependencies are named with --with.
 test-s3-sidecar:
 	docker run --rm -v "$(CURDIR)/s3-sidecar:/app" -w /app \
 	  ghcr.io/astral-sh/uv:python3.12-bookworm-slim \

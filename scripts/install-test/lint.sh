@@ -8,9 +8,9 @@
 # (the egress checks render with --skip-schema-validation), Go and uv. Its
 # Python checks run with `uv run --project scripts`, which takes the Python
 # version and PyYAML from scripts/pyproject.toml and downloads that Python once
-# when the machine has none. It needs no
-# Kubernetes cluster and no kubeconfig: every check renders offline with
-# `helm template` or lints with `helm lint`, and nothing contacts an API server.
+# when the machine has none. It needs no Kubernetes cluster and no kubeconfig:
+# every check renders offline with `helm template` or lints with `helm lint`,
+# and nothing contacts an API server.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 

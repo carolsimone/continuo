@@ -2,9 +2,7 @@ package deploycheck
 
 import (
 	"fmt"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -39,7 +37,7 @@ var (
 // and of the programs it describes beside the host's, and a prose fragment can
 // start with the word python.
 func bareHostPython(line string, scriptsOnly bool) bool {
-	if isComment(line) {
+	if isCommentLine(line) {
 		return false
 	}
 	for _, segment := range commandBreak.Split(strings.TrimSpace(line), -1) {
@@ -51,16 +49,16 @@ func bareHostPython(line string, scriptsOnly bool) bool {
 	return false
 }
 
-// isComment reports whether a line is a comment of a shell script, a workflow
+// isCommentLine reports whether a line is a comment of a shell script, a workflow
 // or a Makefile, or a heading of a Markdown file: it runs nothing.
-func isComment(line string) bool {
+func isCommentLine(line string) bool {
 	return strings.HasPrefix(strings.TrimSpace(line), "#")
 }
 
 // unprojectedScript reports whether a line runs a file under scripts/ with
 // `uv run` and without --project.
 func unprojectedScript(line string) bool {
-	return !isComment(line) && uvScript.MatchString(line) && !strings.Contains(line, "--project")
+	return !isCommentLine(line) && uvScript.MatchString(line) && !strings.Contains(line, "--project")
 }
 
 // hostRunFile reports whether a tracked file holds commands a person or a CI
@@ -92,23 +90,25 @@ func checkHostPython(root string) ([]string, error) {
 	}
 	var found []string
 	for _, f := range files {
-		scriptFile := strings.HasPrefix(f, "scripts/") && strings.HasSuffix(f, ".py")
-		if !hostRunFile(f) && !scriptFile {
+		host := hostRunFile(f)
+		script := strings.HasPrefix(f, "scripts/") && strings.HasSuffix(f, ".py")
+		if !host && !script {
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f))) //nolint:gosec // G304: root joined with a path git ls-files listed
+		content, err := readTracked(root, f)
 		if err != nil {
 			return nil, err
 		}
-		for i, line := range strings.Split(string(content), "\n") {
+		markdown := strings.HasSuffix(f, ".md")
+		for i, line := range strings.Split(content, "\n") {
+			text := strings.TrimSpace(line)
 			switch {
-			case scriptFile && i == 0 && pythonShebang.MatchString(line):
-				found = append(found, fmt.Sprintf("%s:1: the shebang %q starts the script with the machine's Python; remove it and run the script with `uv run --project scripts`", f, strings.TrimSpace(line)))
-			case !hostRunFile(f):
-			case bareHostPython(line, strings.HasSuffix(f, ".md")):
-				found = append(found, fmt.Sprintf("%s:%d: runs the machine's Python (%s); run it with `uv run --project scripts` so scripts/pyproject.toml names its version", f, i+1, strings.TrimSpace(line)))
-			case unprojectedScript(line):
-				found = append(found, fmt.Sprintf("%s:%d: `uv run` of a script under scripts/ names no --project, so uv uses the machine's Python (%s); add `--project scripts`", f, i+1, strings.TrimSpace(line)))
+			case script && i == 0 && pythonShebang.MatchString(line):
+				found = append(found, fmt.Sprintf("%s:1: the shebang %q starts the script with the machine's Python; remove it and run the script with `uv run --project scripts`", f, text))
+			case host && bareHostPython(line, markdown):
+				found = append(found, fmt.Sprintf("%s:%d: runs the machine's Python (%s); run it with `uv run --project scripts` so scripts/pyproject.toml names its version", f, i+1, text))
+			case host && unprojectedScript(line):
+				found = append(found, fmt.Sprintf("%s:%d: `uv run` of a script under scripts/ names no --project, so uv uses the machine's Python (%s); add `--project scripts`", f, i+1, text))
 			}
 		}
 	}
@@ -161,7 +161,7 @@ func TestBareHostPythonMatchesACommandThatStartsWithPython(t *testing.T) {
 		`the machine's python3 can differ`:                                           false,
 		`python3`:                                                                    false,
 		`  python3_version="$(x)"`:                                                   false,
-		`expect_fail "script x" 'python3 assert-state-recreate.py'`:                  false,
+		`expect_fail "script x" 'python3 assert-foo.py'`:                             false,
 	} {
 		if got := bareHostPython(line, false); got != want {
 			t.Errorf("bareHostPython(%q, false) = %v, want %v", line, got, want)

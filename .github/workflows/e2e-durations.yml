@@ -61,8 +61,7 @@ jobs:
         with:
           go-version-file: go.work
 
-      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml
-      # names, whatever Python the runner has.
+      # Runs the scripts under scripts/ with the Python scripts/pyproject.toml names.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
