@@ -118,15 +118,19 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 	assert.Equal(t, []time.Duration{0, 0}, workerconn.LeaveOffsets(2, 0))
 }
 
-// Run intents need protocol 2: a worker that speaks only protocol 1 would
-// take every intent as asking for nothing, so a dbt run assigned to it would
-// never end. It is refused, naming the version to upgrade to.
-func TestAWorkerOfProtocolOneIsRefusedSinceItRunsNoRun(t *testing.T) {
-	require.Equal(t, uint32(2), workerprotocol.ProtocolVersion)
+// Protocol 3 is the one whose workers send a snapshot after Welcome, and
+// execution-controller sends no intent before it has handled the snapshot's
+// end: a worker of protocol 1 acts on no intent, and one of protocol 2 never
+// ends a snapshot, so an intent would never reach it. Both are refused,
+// naming the version to upgrade to.
+func TestAWorkerThatSendsNoSnapshotIsRefused(t *testing.T) {
+	require.Equal(t, uint32(3), workerprotocol.ProtocolVersion)
 	j := workerconn.NewJudge("", workerprotocol.ProtocolVersion)
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
-	refusal := j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{1}})
-	require.NotNil(t, refusal)
-	assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)
+	for _, older := range []uint32{1, 2} {
+		refusal := j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{older}})
+		require.NotNil(t, refusal, "protocol %d", older)
+		assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)
+	}
 	assert.Nil(t, j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}))
 }

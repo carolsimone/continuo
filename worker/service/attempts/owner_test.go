@@ -29,6 +29,10 @@ type fakeJob struct {
 	deleted  bool
 	sealed   *attempt.Record
 	storedAt *time.Time
+	// deletes counts the Delete calls, and judgedAtDelete whether the Job
+	// carried a judgement the first time it was deleted.
+	deletes        int
+	judgedAtDelete bool
 }
 
 // fakeJobs is a cluster of Jobs a test shapes by hand.
@@ -39,6 +43,23 @@ type fakeJobs struct {
 	createErr error
 	creates   int
 	changes   chan string
+	// judgeErr makes every Judge fail; judges counts the calls.
+	judgeErr error
+	judges   int
+	// podsOutliveDelete makes a deleted Job keep its pods, as Kubernetes does
+	// while they terminate: the Job is deleting until the test shows its pods
+	// finished.
+	podsOutliveDelete bool
+	// listed counts the List calls, and listErr makes each fail.
+	listed  int
+	listErr error
+}
+
+// failListing makes List fail with err until it is called with nil.
+func (f *fakeJobs) failListing(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listErr = err
 }
 
 func newFakeJobs() *fakeJobs {
@@ -75,11 +96,32 @@ func (f *fakeJobs) Observe(_ context.Context, name string) (attempt.Observation,
 	return j.obs, nil
 }
 
-// Delete deletes the Job: its pods and the Job are gone at once.
+// Judge notes the judgement on the Job.
+func (f *fakeJobs) Judge(_ context.Context, name string, judged attempt.Judged) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.judges++
+	if f.judgeErr != nil {
+		return f.judgeErr
+	}
+	f.jobs[name].held.Judged = &judged
+	return nil
+}
+
+// Delete deletes the Job: its pods and the Job are gone at once, or, with
+// podsOutliveDelete, the Job is deleting and its pods stay.
 func (f *fakeJobs) Delete(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if j, ok := f.jobs[name]; ok {
+		if j.deletes == 0 {
+			j.judgedAtDelete = j.held.Judged != nil
+		}
+		j.deletes++
+		if f.podsOutliveDelete {
+			j.obs.JobDeleting = true
+			return nil
+		}
 		j.deleted = true
 		j.obs = attempt.Observation{}
 	}
@@ -109,6 +151,10 @@ func (f *fakeJobs) MarkStored(_ context.Context, name string, at time.Time) erro
 func (f *fakeJobs) List(context.Context) ([]ports.HeldJob, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.listed++
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	var out []ports.HeldJob
 	for _, j := range f.jobs {
 		if j.deleted {
@@ -129,6 +175,14 @@ func (f *fakeJobs) set(name string, obs attempt.Observation, log string) {
 	f.jobs[name].obs, f.jobs[name].log = obs, log
 	f.mu.Unlock()
 	f.changes <- name
+}
+
+// setQuietly changes what the Job shows without telling the worker that it
+// changed, so it learns of it at its next check or when it looks.
+func (f *fakeJobs) setQuietly(name string, obs attempt.Observation) {
+	f.mu.Lock()
+	f.jobs[name].obs = obs
+	f.mu.Unlock()
 }
 
 func (f *fakeJobs) job(name string) fakeJob {
@@ -161,10 +215,35 @@ type rig struct {
 
 func start(t *testing.T, jobs *fakeJobs) rig {
 	t.Helper()
+	return startWith(t, jobs, attempts.Config{})
+}
+
+// startWith starts an owner whose clocks are the test's, with cfg's settings
+// where it sets any: a zero field keeps the test's value.
+func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config) rig {
+	t.Helper()
 	files := &fakeFiles{logs: map[string]string{}}
-	o := attempts.New(attempts.Config{Check: 10 * time.Millisecond, Resend: time.Hour, JobTTL: 50 * time.Millisecond,
-		Cleanup: 10 * time.Millisecond, CreateBackoff: time.Millisecond, StoreWait: 200 * time.Millisecond},
-		jobs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	base := attempts.Config{Check: 10 * time.Millisecond, Resend: time.Hour, JobTTL: 50 * time.Millisecond,
+		Cleanup: 10 * time.Millisecond, CreateBackoff: time.Millisecond, StoreWait: 200 * time.Millisecond,
+		StopPoll: 5 * time.Millisecond, StopWarn: 5 * time.Second}
+	set := func(d *time.Duration, v time.Duration) {
+		if v > 0 {
+			*d = v
+		}
+	}
+	set(&base.Check, cfg.Check)
+	set(&base.Resend, cfg.Resend)
+	set(&base.JobTTL, cfg.JobTTL)
+	set(&base.Cleanup, cfg.Cleanup)
+	set(&base.CreateBackoff, cfg.CreateBackoff)
+	set(&base.StoreWait, cfg.StoreWait)
+	set(&base.DeadlineGrace, cfg.DeadlineGrace)
+	set(&base.StopWarn, cfg.StopWarn)
+	set(&base.StopPoll, cfg.StopPoll)
+	if cfg.CreateTries > 0 {
+		base.CreateTries = cfg.CreateTries
+	}
+	o := attempts.New(base, jobs, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, o.Restore(ctx))
@@ -199,6 +278,17 @@ func (r rig) nextExit(t *testing.T) attempt.Record {
 			return *m.Exit
 		}
 	}
+}
+
+// exitsOf returns the exit records among msgs.
+func exitsOf(msgs []protocol.Outgoing) []attempt.Record {
+	var out []attempt.Record
+	for _, m := range msgs {
+		if m.Exit != nil {
+			out = append(out, *m.Exit)
+		}
+	}
+	return out
 }
 
 func ended(exit int32) attempt.Observation {
@@ -287,9 +377,9 @@ func TestANameTakenIsAnsweredWithoutAJob(t *testing.T) {
 	assert.Equal(t, uint64(3), rec.DoneUpTo)
 	assert.Equal(t, uint64(2), r.owner.DoneUpTo(), "held below the unstored record")
 
-	r.owner.Welcomed(0)
-	again := r.nextExit(t)
-	assert.Equal(t, rec.Digest, again.Digest, "sent again until stored")
+	again := exitsOf(r.owner.Snapshot())
+	require.Len(t, again, 1)
+	assert.Equal(t, rec.Digest, again[0].Digest, "listed in the snapshot until stored")
 	r.owner.Stored(protocol.ExitStored{Attempt: "a-1", Digest: rec.Digest})
 	require.Eventually(t, func() bool { return r.owner.DoneUpTo() == 3 }, time.Second, 5*time.Millisecond)
 }
@@ -320,7 +410,7 @@ func TestARunWithoutAJobIsRefusedOrFailsToLaunch(t *testing.T) {
 }
 
 // A restarted worker finds its Jobs by their notes: a sealed record not yet
-// stored is sent again after Welcome, and a Job still running is followed.
+// stored is in its snapshot, and a Job still running is followed.
 func TestARestartedWorkerFindsItsJobs(t *testing.T) {
 	jobs := newFakeJobs()
 	sealed := attempt.Record{Attempt: "a-1", Intent: 1, Ending: pkgmodel.WorkerEndingNone}.Sealed()
@@ -331,7 +421,9 @@ func TestARestartedWorkerFindsItsJobs(t *testing.T) {
 	r := start(t, jobs)
 
 	r.owner.Welcomed(2)
-	assert.Equal(t, sealed.Digest, r.nextExit(t).Digest)
+	listed := exitsOf(r.owner.Snapshot())
+	require.Len(t, listed, 1)
+	assert.Equal(t, sealed.Digest, listed[0].Digest)
 	jobs.set("job-2", ended(0), "done")
 	rec := r.nextExit(t)
 	assert.Equal(t, "a-2", rec.Attempt)

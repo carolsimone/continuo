@@ -3,6 +3,7 @@ package attempt_test
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,4 +115,17 @@ func TestAnEndingTheWorkerJudgedStands(t *testing.T) {
 func TestAJobDeletedByOthersVanished(t *testing.T) {
 	ending, _ := attempt.Observation{}.Ending(nil)
 	assert.Equal(t, pkgmodel.WorkerEndingVanished, ending)
+}
+
+// The text a judgement is noted with stays within the platform text's budget,
+// and a judgement within it is noted as it is.
+func TestAJudgedTextStaysWithinThePlatformTextBudget(t *testing.T) {
+	short := attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: "asked to stop"}
+	assert.Equal(t, short, short.Bounded())
+
+	long := attempt.Judged{Ending: pkgmodel.WorkerEndingImagePullFailed, Text: strings.Repeat("\"", attempt.MaxPlatformTextBytes)}
+	bounded := long.Bounded()
+	assert.Equal(t, pkgmodel.WorkerEndingImagePullFailed, bounded.Ending)
+	assert.LessOrEqual(t, attempt.TextCost(bounded.Text), attempt.MaxPlatformTextBytes)
+	assert.NotEmpty(t, bounded.Text, "its start is kept")
 }

@@ -61,6 +61,7 @@ type fakeEC struct {
 	renewals     [][]byte
 	checks       []*workerv1.CheckResults
 	progress     []*workerv1.Progress
+	snapshotEnds int
 	exits        []*workerv1.Exit
 	delivered    []*workerv1.FileChunk
 }
@@ -183,6 +184,9 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 		}
 		if p := m.GetProgress(); p != nil {
 			f.progress = append(f.progress, p)
+		}
+		if m.GetSnapshotDone() != nil {
+			f.snapshotEnds++
 		}
 		if e := m.GetExit(); e != nil {
 			f.exits = append(f.exits, e)

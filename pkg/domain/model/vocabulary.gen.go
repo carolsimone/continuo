@@ -568,6 +568,10 @@ const (
 	WorkerEndingNameTaken WorkerEnding = "name_taken"
 	// WorkerEndingRefused — the worker refused the Run before it created a Job, for the worker_refusal word Exit's `refusal` names.
 	WorkerEndingRefused WorkerEnding = "refused"
+	// WorkerEndingStopped — the worker ended the attempt because execution-controller asked it to stop, by deleting its Job and waiting until no pod of it could run again.
+	WorkerEndingStopped WorkerEnding = "stopped"
+	// WorkerEndingUnknownAttempt — execution-controller asked the worker about an attempt (Claim) and the worker holds no Job and no exit record of it.
+	WorkerEndingUnknownAttempt WorkerEnding = "unknown_attempt"
 )
 
 // WorkerEndings returns every value in contract.yaml declaration order.
@@ -589,6 +593,8 @@ func WorkerEndings() []WorkerEnding {
 		WorkerEndingDeadlineExceeded,
 		WorkerEndingNameTaken,
 		WorkerEndingRefused,
+		WorkerEndingStopped,
+		WorkerEndingUnknownAttempt,
 	}
 }
 
@@ -626,6 +632,10 @@ func (v WorkerEnding) IsValid() bool {
 	case WorkerEndingNameTaken:
 		return true
 	case WorkerEndingRefused:
+		return true
+	case WorkerEndingStopped:
+		return true
+	case WorkerEndingUnknownAttempt:
 		return true
 	}
 	return false

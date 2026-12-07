@@ -145,3 +145,91 @@ func TestAClassifiedEndingAfterAStopIsStopped(t *testing.T) {
 		assert.Equal(t, want, model.Classify(early.Facts()).Reason, ending)
 	}
 }
+
+// The record of an acknowledged attempt of the worker that execution-controller
+// lost is rebuilt waiting for the worker's answer to a Claim: it holds its Job
+// capacity, belongs to the worker, and has no Job it knows of and no time by
+// which the worker must create one.
+func TestAClaimedAttemptAwaitsTheWorkersAnswer(t *testing.T) {
+	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now())
+
+	assert.Equal(t, model.StatusStarting, d.Status(), "it holds its Job capacity")
+	assert.True(t, d.RunsOnWorker())
+	assert.Equal(t, "worker", d.WorkerID())
+	assert.True(t, d.AwaitsWorkerAcceptance())
+	assert.Nil(t, d.StartBy())
+	assert.True(t, d.AwaitingResult())
+	assert.Empty(t, d.ExitDigest())
+}
+
+// The worker's answer that it holds nothing of the attempt ends the attempt
+// lost, as an exit record of that ending does.
+func TestAClaimedAttemptTheWorkerKnowsNothingOfIsLost(t *testing.T) {
+	d := model.NewClaimedDeployment(deployableCmd(), nil, "worker", time.Now())
+
+	recorded, err := d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:u", PlatformText: "nothing held"})
+
+	require.NoError(t, err)
+	assert.True(t, recorded)
+	assert.Equal(t, pkgmodel.FailureReasonAttemptLost, model.Classify(d.Facts()).Reason)
+}
+
+// An accepted attempt whose Job is gone, with no exit record to say how it
+// ended, is classified as one whose Job was deleted under the worker's watch.
+func TestAnAcceptedAttemptWhoseJobIsGoneIsJobMissing(t *testing.T) {
+	d := assigned(t)
+	require.True(t, d.MarkAccepted(time.Now()))
+
+	require.NoError(t, d.LoseJob("the Job is gone"))
+
+	verdict := model.Classify(d.Facts())
+	assert.Equal(t, pkgmodel.FailureReasonJobMissing, verdict.Reason)
+	assert.False(t, verdict.Stopped)
+	assert.Empty(t, d.ExitDigest(), "no exit record was stored")
+}
+
+// A Job lost after a stop was asked for is the stop's doing.
+func TestAnAttemptAskedToStopWhoseJobIsGoneIsStopped(t *testing.T) {
+	d := assigned(t)
+	require.True(t, d.MarkAccepted(time.Now()))
+	_, err := d.Stop(time.Now())
+	require.NoError(t, err)
+
+	require.NoError(t, d.LoseJob("the Job is gone"))
+
+	assert.True(t, model.Classify(d.Facts()).Stopped)
+}
+
+// An attempt that has its exit record, or that is no attempt of the worker,
+// loses no Job.
+func TestOnlyAnAttemptAwaitingItsExitRecordLosesItsJob(t *testing.T) {
+	answered := assigned(t)
+	_, err := answered.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:a"})
+	require.NoError(t, err)
+	assert.Error(t, answered.LoseJob("gone"))
+
+	own := model.NewDeployment(deployableCmd(), nil, time.Now())
+	assert.Error(t, own.LoseJob("gone"))
+}
+
+// An attempt's id is a function of its task and its number, so the record
+// execution-controller rebuilds for an attempt whose record it lost carries the
+// id the Run intent gave the attempt's Job (the Job's attempt note), and a
+// Claim of that id finds the Job. Another attempt, or another task, has
+// another id.
+func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
+	cmd := deployableCmd()
+	first := model.NewDeployment(cmd, nil, time.Now())
+
+	assert.Equal(t, first.ID(), model.NewDeployment(cmd, nil, time.Now().Add(time.Hour)).ID(), "the same attempt, built again")
+	assert.Equal(t, first.ID(), model.NewClaimedDeployment(cmd, nil, "worker", time.Now()).ID(), "the record rebuilt for a Claim")
+	assert.Equal(t, first.ID(), model.NewAdoptedDeployment(cmd, nil, time.Now()).ID())
+	assert.Equal(t, first.ID(), model.AttemptID(cmd.TaskID, cmd.Attempt))
+
+	next := cmd
+	next.Attempt++
+	assert.NotEqual(t, first.ID(), model.NewDeployment(next, nil, time.Now()).ID(), "another attempt of the task")
+	other := cmd
+	other.TaskID = "11111111-2222-3333-4444-555555555555"
+	assert.NotEqual(t, first.ID(), model.NewDeployment(other, nil, time.Now()).ID(), "another task")
+}

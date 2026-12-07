@@ -410,12 +410,13 @@ func (r *deploymentsRepository) AddAttempt(ctx context.Context, d *model.Deploym
 		INSERT INTO deployments (
 			id, message_processing_id, task_id, run_id, job_params,
 			status, retry_count, max_retries, next_attempt_at, created_at,
-			mode, deployed_at, error_message, outcome, outcome_at, facts, last_report, tenant_id
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+			mode, deployed_at, error_message, outcome, outcome_at, facts, last_report, tenant_id, worker_id, start_by
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 		ON CONFLICT (task_id, attempt) WHERE mode = 'production' AND attempt IS NOT NULL DO NOTHING`,
 		d.ID(), d.MessageProcessingID(), taskID, runID, jobParams,
 		string(d.Status()), d.RetryCount(), d.MaxRetries(), d.NextAttemptAt(), d.CreatedAt(),
-		string(d.Mode()), d.DeployedAt(), d.ErrorMessage(), nullableStr(d.Outcome()), d.OutcomeAt(), facts, report, d.TenantID())
+		string(d.Mode()), d.DeployedAt(), d.ErrorMessage(), nullableStr(d.Outcome()), d.OutcomeAt(), facts, report, d.TenantID(),
+		nullableStr(d.WorkerID()), d.StartBy())
 	if err != nil {
 		return false, fmt.Errorf("insert attempt %d of task %s: %w", d.Command().Attempt, taskID, err)
 	}
@@ -489,6 +490,25 @@ func (r *deploymentsRepository) LoadForWorker(ctx context.Context, id uuid.UUID)
 		return nil, sql.ErrNoRows
 	}
 	return r.toAggregate(rows[0]), nil
+}
+
+// LockAcceptedOnWorker locks and returns the production deployments of the
+// worker that it accepted and that still await an exit record.
+func (r *deploymentsRepository) LockAcceptedOnWorker(ctx context.Context, tenantID, workerID string) ([]*model.Deployment, error) {
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments
+		WHERE mode = $1 AND tenant_id = $2 AND worker_id = $3 AND deployed_at IS NOT NULL AND exit_digest IS NULL
+		  AND status IN (`+awaitingSQL+`)
+		ORDER BY id
+		FOR UPDATE`, string(model.ModeProduction), tenantID, workerID); err != nil {
+		return nil, fmt.Errorf("lock the attempts worker %s/%s accepted: %w", tenantID, workerID, err)
+	}
+	out := make([]*model.Deployment, len(rows))
+	for i, row := range rows {
+		out[i] = r.toAggregate(row)
+	}
+	return out, nil
 }
 
 // openStatusesSQL lists, as SQL literals, the statuses of a deployment that

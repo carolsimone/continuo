@@ -122,3 +122,66 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	assert.Equal(t, "log", f.delivered[0].GetKind())
 	assert.Empty(t, f.delivered[1].GetAttempt(), "only the first chunk names the attempt")
 }
+
+// A Stop and a Claim reach the worker with their attempt; one that names no
+// attempt is read as an intent that asks for nothing this worker knows.
+func TestStopAndClaimIntentsCrossTheCarrier(t *testing.T) {
+	f := startFakeEC(t)
+	intent := func(number uint64, kind any) *workerv1.ToWorker {
+		in := &workerv1.Intent{Number: number, Epoch: 3}
+		switch k := kind.(type) {
+		case *workerv1.Stop:
+			in.Kind = &workerv1.Intent_Stop{Stop: k}
+		case *workerv1.Claim:
+			in.Kind = &workerv1.Intent_Claim{Claim: k}
+		}
+		return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: in}}
+	}
+	f.afterWelcome = []*workerv1.ToWorker{
+		intent(8, &workerv1.Stop{Attempt: "a-8"}),
+		intent(9, &workerv1.Claim{Attempt: "a-9"}),
+		intent(10, &workerv1.Stop{}),
+		intent(11, &workerv1.Claim{}),
+	}
+	stream, _ := openStream(t, f)
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
+	_, err := stream.Recv()
+	require.NoError(t, err)
+
+	var got []protocol.Intent
+	for range 4 {
+		in, err := stream.Recv()
+		require.NoError(t, err)
+		require.NotNil(t, in.Intent)
+		got = append(got, *in.Intent)
+	}
+	assert.Equal(t, []protocol.Intent{
+		{Number: 8, Epoch: 3, Stop: &protocol.Stop{Attempt: "a-8"}},
+		{Number: 9, Epoch: 3, Claim: &protocol.Claim{Attempt: "a-9"}},
+		{Number: 10, Epoch: 3},
+		{Number: 11, Epoch: 3},
+	}, got)
+}
+
+// The worker's snapshot crosses as one Progress with the snapshot mark for
+// each attempt it holds, then SnapshotDone.
+func TestASnapshotCrossesTheCarrier(t *testing.T) {
+	f := startFakeEC(t)
+	stream, _ := openStream(t, f)
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
+	_, err := stream.Recv()
+	require.NoError(t, err)
+
+	require.NoError(t, stream.Send(protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-1", AcceptedIntent: 4, Snapshot: true}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-2", AcceptedIntent: 5}}))
+	require.NoError(t, stream.Send(protocol.Outgoing{SnapshotDone: &protocol.SnapshotDone{}}))
+	require.Eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return len(f.progress) == 2 && f.snapshotEnds == 1
+	}, 10*time.Second, 10*time.Millisecond)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	assert.True(t, f.progress[0].GetSnapshot(), "the snapshot's progress carries the mark")
+	assert.False(t, f.progress[1].GetSnapshot(), "any other progress does not")
+}

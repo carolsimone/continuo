@@ -273,7 +273,8 @@ func main() {
 	// of finished ones.
 	jobControl := k8s.NewJobControl(k8sClient, cfg.K8sNamespace)
 
-	taskDispatchHandler := handlers.NewTaskDispatchHandler(jobWatch, jobWatch, cmdResolver, observerMetrics, cfg.SeedLoadMacro, logger)
+	taskDispatchHandler := handlers.NewTaskDispatchHandler(jobWatch, jobWatch, cmdResolver, observerMetrics, cfg.SeedLoadMacro, logger,
+		handlers.WithIntentNotifier(postgres.NewIntentNotifier(pgDB)))
 	runCancelledHandler := handlers.NewRunCancelledHandler(jobWatch, jobControl, observerMetrics, logger)
 	validationReqHandler := handlers.NewValidationRequestedHandler(logger)
 	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger)
@@ -511,7 +512,7 @@ func main() {
 	// run, as the observer settles the attempts execution-controller runs.
 	workerReports := workerreports.New(workerreports.Deps{
 		NewUoW: uowFactory, Uploader: logUploader, Terminator: jobControl, StopMetrics: observerMetrics,
-		Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
+		Intents: postgres.NewIntentNotifier(pgDB), Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
 	})
 	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerConnections, workerCertificateLifetime)
 	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,

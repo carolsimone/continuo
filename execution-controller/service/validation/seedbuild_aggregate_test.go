@@ -231,6 +231,10 @@ func (r *modeScopedDepRepo) LoadForWorker(context.Context, uuid.UUID) (*model.De
 	return nil, sql.ErrNoRows
 }
 
+func (r *modeScopedDepRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
+	return nil, nil
+}
+
 func (r *modeScopedDepRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
 	return nil, sql.ErrNoRows
 }

@@ -130,6 +130,8 @@ class WorkerEnding(StrEnum):
     DEADLINE_EXCEEDED = "deadline_exceeded"
     NAME_TAKEN = "name_taken"
     REFUSED = "refused"
+    STOPPED = "stopped"
+    UNKNOWN_ATTEMPT = "unknown_attempt"
 
 
 class WorkerRefusal(StrEnum):

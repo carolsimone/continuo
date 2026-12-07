@@ -28,8 +28,9 @@ type ExitRecord struct {
 	LogLocation string
 	// Digest identifies the record, so a repeated record is recognised.
 	Digest string
-	// Intent is the number of the Run intent the record answers, and DoneUpTo
-	// the worker's "done up to" sent with the record of a Run that got no Job.
+	// Intent is the number of the intent the record answers (a Run, or the
+	// Claim of an attempt the worker holds nothing of), and DoneUpTo the
+	// worker's "done up to" sent with a record that has no Job.
 	Intent   uint64
 	DoneUpTo uint64
 }
@@ -61,15 +62,18 @@ var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 	pkgmodel.WorkerEndingStartTimeout:    pkgmodel.FailureReasonStartTimeout,
 	pkgmodel.WorkerEndingNameTaken:       pkgmodel.FailureReasonJobNameCollision,
 	pkgmodel.WorkerEndingRefused:         pkgmodel.FailureReasonRecipeRefused,
+	pkgmodel.WorkerEndingUnknownAttempt:  pkgmodel.FailureReasonAttemptLost,
 }
 
 // classifiedEndings are the worker's endings that stand for a failure reason
 // its own Job watch reads off Kubernetes' words, so Classify judges them against
-// a stop as it judges those words (AttemptFacts.EndingReason). none and
-// killed_by_signal leave the reason to the exit code.
+// a stop as it judges those words (AttemptFacts.EndingReason). none,
+// killed_by_signal and stopped leave the reason to the exit code, and the stop
+// execution-controller recorded makes a stopped attempt end stopped.
 var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 	pkgmodel.WorkerEndingNone:             "",
 	pkgmodel.WorkerEndingKilledBySignal:   "",
+	pkgmodel.WorkerEndingStopped:          "",
 	pkgmodel.WorkerEndingOutOfMemory:      pkgmodel.FailureReasonOOMKilled,
 	pkgmodel.WorkerEndingEvicted:          pkgmodel.FailureReasonEvicted,
 	pkgmodel.WorkerEndingDeadlineExceeded: pkgmodel.FailureReasonDeadlineExceeded,

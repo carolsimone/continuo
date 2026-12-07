@@ -244,6 +244,15 @@ func (j *Jobs) ReadLog(ctx context.Context, name string) (string, bool, error) {
 	return strings.TrimRight(buf.String(), "\n"), true, nil
 }
 
+// Judge notes on the Job what the worker judged of the attempt.
+func (j *Jobs) Judge(ctx context.Context, name string, judged attempt.Judged) error {
+	raw, err := json.Marshal(judgedJSON{Ending: string(judged.Ending), Text: judged.Text})
+	if err != nil {
+		return fmt.Errorf("encode the judgement of Job %s: %w", name, err)
+	}
+	return j.annotate(ctx, name, annotationJudged, string(raw))
+}
+
 // Seal writes the exit record on the Job.
 func (j *Jobs) Seal(ctx context.Context, name string, rec attempt.Record) error {
 	var buf bytes.Buffer
@@ -288,6 +297,12 @@ func (j *Jobs) List(ctx context.Context) ([]ports.HeldJob, error) {
 		h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
 		h.StartTimeout = seconds(a[annotationStartTimeout])
 		h.Deadline = seconds(a[annotationDeadline])
+		if raw := a[annotationJudged]; raw != "" {
+			var jj judgedJSON
+			if err := json.Unmarshal([]byte(raw), &jj); err == nil && jj.Ending != "" {
+				h.Judged = &attempt.Judged{Ending: pkgmodel.WorkerEnding(jj.Ending), Text: jj.Text}
+			}
+		}
 		if raw := a[annotationExit]; raw != "" {
 			var rj recordJSON
 			if err := json.Unmarshal([]byte(raw), &rj); err == nil {
@@ -306,6 +321,12 @@ func (j *Jobs) List(ctx context.Context) ([]ports.HeldJob, error) {
 func seconds(s string) time.Duration {
 	n, _ := strconv.ParseUint(s, 10, 32)
 	return time.Duration(n) * time.Second
+}
+
+// judgedJSON is the JSON form of the judgement noted on a Job.
+type judgedJSON struct {
+	Ending string `json:"ending"`
+	Text   string `json:"text,omitempty"`
 }
 
 // recordJSON is the JSON form of an exit record sealed on a Job.

@@ -32,6 +32,10 @@ func (r *fakeDepRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployme
 	return nil, sql.ErrNoRows
 }
 
+func (r *fakeDepRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
+	return nil, nil
+}
+
 func (r *fakeDepRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
 	return nil, sql.ErrNoRows
 }

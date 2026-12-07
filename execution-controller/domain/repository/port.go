@@ -42,6 +42,11 @@ type DeploymentRepository interface {
 	// whatever status: the attempt a message of the worker names. It returns
 	// sql.ErrNoRows when there is none.
 	LoadForWorker(ctx context.Context, id uuid.UUID) (*model.Deployment, error)
+	// LockAcceptedOnWorker returns the production deployments the worker of
+	// tenantID and workerID accepted (it created or adopted their Jobs) that
+	// await their result and have no exit record, ordered by id, each locked
+	// for the rest of the transaction.
+	LockAcceptedOnWorker(ctx context.Context, tenantID, workerID string) ([]*model.Deployment, error)
 	// Save persists the mutated state of an existing Deployment.
 	Save(ctx context.Context, d *model.Deployment) error
 	// GetByReleaseNode returns the (mode, release_id, node_id) Deployment, or

@@ -143,8 +143,8 @@ func (noObserver) ConnectionOpen(bool)               {}
 func (noObserver) IntentTaken()                      {}
 func (noObserver) ClockOffset(time.Duration)         {}
 
-// noAttempts acts on no intent and sends nothing; it keeps the "done up to"
-// the worker was welcomed with.
+// noAttempts acts on no intent and sends nothing but the end of an empty
+// snapshot; it keeps the "done up to" the worker was welcomed with.
 type noAttempts struct {
 	mu     sync.Mutex
 	ledger attempt.Ledger
@@ -156,6 +156,9 @@ func (a *noAttempts) Welcomed(saved uint64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ledger.Welcomed(saved)
+}
+func (a *noAttempts) Snapshot() []protocol.Outgoing {
+	return []protocol.Outgoing{{SnapshotDone: &protocol.SnapshotDone{}}}
 }
 func (a *noAttempts) Take(context.Context, protocol.Intent) error { return nil }
 func (a *noAttempts) Stored(protocol.ExitStored)                  {}
@@ -432,14 +435,23 @@ func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identi
 	// A sender goroutine makes every Send after Welcome, so a Send that blocks
 	// (an execution-controller that stopped reading) never keeps this loop
 	// from closing the stream at the silence limit; the deferred Close ends
-	// the blocked Send. A message that finds the queue full is not queued: a
+	// the blocked Send. It sends the worker's snapshot first, whole and in
+	// order, whatever its size: everything the attempts queue meanwhile goes
+	// after SnapshotDone. A message that finds the queue full is not queued: a
 	// heartbeat waits for the next interval, a renewal is asked again at the
 	// next interval, progress is lost, and an exit record is sent again until
 	// it is stored.
+	snapshot := c.attempts.Snapshot()
 	out := make(chan protocol.Outgoing, sendQueue)
 	sendErr := make(chan error, 1)
 	defer close(out)
 	go func() {
+		for _, m := range snapshot {
+			if err := stream.Send(m); err != nil {
+				sendErr <- err
+				return
+			}
+		}
 		for m := range out {
 			if err := stream.Send(m); err != nil {
 				sendErr <- err

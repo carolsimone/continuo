@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
@@ -72,6 +71,43 @@ func (r *workerIntentRepository) AddRun(ctx context.Context, in workerconn.RunIn
 	return nil
 }
 
+func (r *workerIntentRepository) AddStop(ctx context.Context, id workerconn.Identity, attempt uuid.UUID) error {
+	return r.addWithoutRecipe(ctx, id, attempt, workerconn.IntentKindStop)
+}
+
+func (r *workerIntentRepository) AddClaim(ctx context.Context, id workerconn.Identity, attempt uuid.UUID) error {
+	return r.addWithoutRecipe(ctx, id, attempt, workerconn.IntentKindClaim)
+}
+
+// addWithoutRecipe writes an intent of kind that carries no recipe and no
+// start-by time. An attempt has at most one intent of each such kind: writing
+// it again changes nothing.
+func (r *workerIntentRepository) addWithoutRecipe(ctx context.Context, id workerconn.Identity, attempt uuid.UUID, kind string) error {
+	if _, err := r.exec.ExecContext(ctx, `
+		INSERT INTO worker_intents (tenant_id, worker_id, deployment_id, kind)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (deployment_id, kind) WHERE kind IN ('`+workerconn.IntentKindStop+`', '`+workerconn.IntentKindClaim+`') DO NOTHING`,
+		id.TenantID, id.WorkerID, attempt, kind); err != nil {
+		return fmt.Errorf("write the %s intent of attempt %s for worker %s/%s: %w", kind, attempt, id.TenantID, id.WorkerID, err)
+	}
+	return nil
+}
+
+func (r *workerIntentRepository) HoldLease(ctx context.Context, instance string, l workerconn.Lease) error {
+	var epoch int64
+	err := r.exec.QueryRowContext(ctx, `
+		SELECT epoch FROM worker_connections
+		WHERE tenant_id = $1 AND worker_id = $2 AND held_by_instance = $3 AND epoch = $4
+		FOR UPDATE`, l.TenantID, l.WorkerID, instance, int64(l.Epoch)).Scan(&epoch) //nolint:gosec // G115: epochs stay far below 2^63.
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("hold the lease of worker %s/%s at epoch %d: %w", l.TenantID, l.WorkerID, l.Epoch, workerconn.ErrLeaseLost)
+	}
+	if err != nil {
+		return fmt.Errorf("lock the lease of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
+	}
+	return nil
+}
+
 func (r *workerIntentRepository) WithdrawUnsentRun(ctx context.Context, attempt uuid.UUID, because string) (bool, error) {
 	res, err := r.exec.ExecContext(ctx, `
 		UPDATE worker_intents SET withdrawn_at = now(), withdrawn_because = $3
@@ -109,12 +145,14 @@ func NewWorkerIntentSender(db *sqlx.DB) ports.WorkerIntentSender {
 	return &workerIntentSender{db: db}
 }
 
-// intentRow is one Run intent as worker_intents holds it.
+// intentRow is one intent as worker_intents holds it; a Stop and a Claim have
+// no start-by time and no recipe.
 type intentRow struct {
-	Number       int64     `db:"number"`
-	DeploymentID uuid.UUID `db:"deployment_id"`
-	StartBy      time.Time `db:"start_by"`
-	Recipe       []byte    `db:"recipe"`
+	Number       int64        `db:"number"`
+	Kind         string       `db:"kind"`
+	DeploymentID uuid.UUID    `db:"deployment_id"`
+	StartBy      sql.NullTime `db:"start_by"`
+	Recipe       []byte       `db:"recipe"`
 }
 
 // awaitingSQL lists, as SQL literals, the statuses of an attempt that still
@@ -127,7 +165,7 @@ var awaitingSQL = func() string {
 	return strings.Join(quoted, ", ")
 }()
 
-func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string, l workerconn.Lease, above uint64) ([]workerconn.RunIntent, error) {
+func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string, l workerconn.Lease, above uint64) ([]workerconn.Intent, error) {
 	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin numbering intents: %w", err)
@@ -145,6 +183,10 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 	if err != nil {
 		return nil, fmt.Errorf("lock the lease of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
 	}
+	// An intent is numbered above the number the worker says it acted on, even
+	// when the saved counter is lower (the database was restored to an earlier
+	// point), or the worker would skip it as acted on.
+	last = max(last, int64(above)) //nolint:gosec // G115: intent numbers stay far below 2^63.
 	var unsent []int64
 	if err := tx.SelectContext(ctx, &unsent, `
 		SELECT id FROM worker_intents
@@ -167,25 +209,29 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 	}
 	var rows []intentRow
 	if err := tx.SelectContext(ctx, &rows, `
-		SELECT i.number, i.deployment_id, i.start_by, i.recipe
+		SELECT i.number, i.kind, i.deployment_id, i.start_by, i.recipe
 		FROM worker_intents i
 		JOIN deployments d ON d.id = i.deployment_id
 		WHERE i.tenant_id = $1 AND i.worker_id = $2 AND i.number > $3 AND i.withdrawn_at IS NULL
-		  AND d.status IN (`+awaitingSQL+`) AND d.exit_digest IS NULL
+		  AND (i.kind = '`+workerconn.IntentKindStop+`' OR (d.status IN (`+awaitingSQL+`) AND d.exit_digest IS NULL))
 		ORDER BY i.number`, l.TenantID, l.WorkerID, int64(above)); err != nil { //nolint:gosec // G115: intent numbers stay far below 2^63.
 		return nil, fmt.Errorf("list the intents of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit the numbered intents of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
 	}
-	out := make([]workerconn.RunIntent, 0, len(rows))
+	out := make([]workerconn.Intent, 0, len(rows))
 	for _, row := range rows {
-		rec, err := recipe.Decode(row.Recipe)
-		if err != nil {
-			return nil, fmt.Errorf("intent %d of worker %s/%s: %w", row.Number, l.TenantID, l.WorkerID, err)
+		in := workerconn.Intent{Identity: l.Identity, Number: uint64(row.Number), //nolint:gosec // G115: numbers are positive.
+			Kind: row.Kind, Attempt: row.DeploymentID}
+		if row.Kind == workerconn.IntentKindRun {
+			rec, err := recipe.Decode(row.Recipe)
+			if err != nil {
+				return nil, fmt.Errorf("intent %d of worker %s/%s: %w", row.Number, l.TenantID, l.WorkerID, err)
+			}
+			in.StartBy, in.Recipe = row.StartBy.Time, rec
 		}
-		out = append(out, workerconn.RunIntent{Identity: l.Identity, Number: uint64(row.Number), //nolint:gosec // G115: numbers are positive.
-			Attempt: row.DeploymentID, StartBy: row.StartBy, Recipe: rec})
+		out = append(out, in)
 	}
 	return out, nil
 }

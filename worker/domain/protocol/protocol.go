@@ -62,12 +62,14 @@ type Welcome struct {
 
 // Intent is one numbered piece of work execution-controller asks for, with
 // the epoch of the worker's lease held by the execution-controller instance
-// that sends it. Run is the one kind of work this protocol version defines;
-// an intent without it asks for nothing this worker knows.
+// that sends it. Exactly one of Run, Stop and Claim is set; an intent with
+// none of them asks for nothing this worker knows.
 type Intent struct {
 	Number uint64
 	Epoch  uint64
 	Run    *Run
+	Stop   *Stop
+	Claim  *Claim
 }
 
 // Run asks the worker to run attempt Attempt with Recipe, creating its Job no
@@ -78,15 +80,34 @@ type Run struct {
 	Recipe  recipe.Recipe
 }
 
+// Stop asks the worker to end attempt Attempt: to delete its Job with its
+// pods and answer with its exit record.
+type Stop struct {
+	Attempt string
+}
+
+// Claim asks the worker to tell what it holds of attempt Attempt, and to
+// start nothing.
+type Claim struct {
+	Attempt string
+}
+
 // Progress says what the worker did for an attempt: it acted on the Run
 // intent AcceptedIntent (zero when it reports something else), or a
 // container started (Running). DoneUpTo is the worker's "done up to".
+// Snapshot is true for the progress of an attempt in the worker's snapshot:
+// the worker holds the attempt's Job, or its sealed exit record.
 type Progress struct {
 	Attempt        string
 	AcceptedIntent uint64
 	Running        *ContainerRunning
 	DoneUpTo       uint64
+	Snapshot       bool
 }
+
+// SnapshotDone ends the worker's snapshot, the list of every attempt it holds
+// that it sends after Welcome on each connection.
+type SnapshotDone struct{}
 
 // ContainerRunning is a container that started running, Since that time;
 // Main is true for the pod's main container.
@@ -125,12 +146,13 @@ type Certificate struct {
 
 // Outgoing is one message from the worker: exactly one field is set.
 type Outgoing struct {
-	Hello     *Hello
-	Heartbeat *Heartbeat
-	Renew     *Renew
-	Checks    *CheckResults
-	Progress  *Progress
-	Exit      *attempt.Record
+	Hello        *Hello
+	Heartbeat    *Heartbeat
+	Renew        *Renew
+	Checks       *CheckResults
+	Progress     *Progress
+	SnapshotDone *SnapshotDone
+	Exit         *attempt.Record
 }
 
 // Incoming is one message from execution-controller: exactly one field is

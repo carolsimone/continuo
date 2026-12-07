@@ -2,6 +2,7 @@ package connector_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -25,6 +26,8 @@ type recordingAttempts struct {
 	taken    []protocol.Intent
 	stored   []protocol.ExitStored
 	out      chan protocol.Outgoing
+	// snap is the snapshot the attempts hand the connector after each Welcome.
+	snap []protocol.Outgoing
 }
 
 func (a *recordingAttempts) DoneUpTo() uint64 { a.mu.Lock(); defer a.mu.Unlock(); return a.done }
@@ -45,8 +48,13 @@ func (a *recordingAttempts) Stored(es protocol.ExitStored) {
 	a.stored = append(a.stored, es)
 }
 func (a *recordingAttempts) Out() <-chan protocol.Outgoing { return a.out }
+func (a *recordingAttempts) Snapshot() []protocol.Outgoing {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.snap
+}
 
-func (a *recordingAttempts) snapshot() ([]uint64, []protocol.Intent, []protocol.ExitStored) {
+func (a *recordingAttempts) seen() ([]uint64, []protocol.Intent, []protocol.ExitStored) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]uint64(nil), a.welcomed...), append([]protocol.Intent(nil), a.taken...), append([]protocol.ExitStored(nil), a.stored...)
@@ -86,10 +94,10 @@ func TestTheConnectorCarriesTheAttemptsMessages(t *testing.T) {
 
 	assert.Equal(t, "a-7", recvExit(t, s).Attempt)
 	require.Eventually(t, func() bool {
-		welcomed, taken, stored := att.snapshot()
+		welcomed, taken, stored := att.seen()
 		return len(welcomed) == 1 && len(taken) == 1 && len(stored) == 1
 	}, 5*time.Second, 10*time.Millisecond)
-	welcomed, taken, stored := att.snapshot()
+	welcomed, taken, stored := att.seen()
 	assert.Equal(t, []uint64{5}, welcomed)
 	assert.Equal(t, uint64(7), taken[0].Number)
 	assert.Equal(t, "a-7", taken[0].Run.Attempt)
@@ -114,4 +122,92 @@ func TestTheConnectorDeliversALogOnItsConnection(t *testing.T) {
 		return err == nil && location == "logs/a-1.log"
 	}, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, "Running with dbt", s.delivered("a-1"))
+}
+
+// The first messages the worker sends after Welcome are its snapshot, ending
+// in SnapshotDone, ahead of the heartbeat and of everything its attempts had
+// queued meanwhile.
+func TestTheSnapshotIsTheFirstThingSentAfterWelcome(t *testing.T) {
+	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4)}
+	att.snap = []protocol.Outgoing{
+		{Progress: &protocol.Progress{Attempt: "a-1", AcceptedIntent: 4, Snapshot: true}},
+		{Exit: &attempt.Record{Attempt: "a-1", Ending: pkgmodel.WorkerEndingNone}},
+		{SnapshotDone: &protocol.SnapshotDone{}},
+	}
+	att.out <- protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-2", AcceptedIntent: 5}}
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithAttempts(att))
+	s := newFakeStream(protocol.Welcome{Epoch: 4, DoneUpTo: 5})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	next := func() protocol.Outgoing {
+		select {
+		case m := <-s.sent:
+			return m
+		case <-time.After(5 * time.Second):
+			t.Fatal("the worker sent nothing")
+			return protocol.Outgoing{}
+		}
+	}
+	first := next()
+	require.NotNil(t, first.Progress)
+	assert.True(t, first.Progress.Snapshot)
+	assert.Equal(t, "a-1", first.Progress.Attempt)
+	require.NotNil(t, next().Exit)
+	require.NotNil(t, next().SnapshotDone)
+	after := next()
+	require.NotNil(t, after.Progress, "what the attempts queued meanwhile goes after the snapshot")
+	assert.Equal(t, "a-2", after.Progress.Attempt)
+}
+
+// A snapshot of more messages than the send queue holds is sent whole, in
+// order: it is not dropped like a message that finds the queue full.
+func TestASnapshotLargerThanTheSendQueueIsSentWhole(t *testing.T) {
+	const attempts = 300
+	att := &recordingAttempts{out: make(chan protocol.Outgoing, 4)}
+	for i := 0; i < attempts; i++ {
+		att.snap = append(att.snap, protocol.Outgoing{Progress: &protocol.Progress{Attempt: fmt.Sprintf("a-%03d", i), Snapshot: true}})
+	}
+	att.snap = append(att.snap, protocol.Outgoing{SnapshotDone: &protocol.SnapshotDone{}})
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		connector.WithAttempts(att))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	for i := 0; i < attempts; i++ {
+		select {
+		case m := <-s.sent:
+			require.NotNil(t, m.Progress, "message %d", i)
+			assert.Equal(t, fmt.Sprintf("a-%03d", i), m.Progress.Attempt)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the snapshot stopped after %d of %d attempts", i, attempts)
+		}
+	}
+	select {
+	case m := <-s.sent:
+		assert.NotNil(t, m.SnapshotDone)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the snapshot never ended")
+	}
+}
+
+// With no attempts of its own, the worker still ends its snapshot, so
+// execution-controller sends it intents.
+func TestAWorkerWithoutAttemptsStillEndsItsSnapshot(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	select {
+	case m := <-s.sent:
+		assert.NotNil(t, m.SnapshotDone)
+	case <-time.After(5 * time.Second):
+		t.Fatal("no SnapshotDone")
+	}
 }

@@ -49,6 +49,10 @@ func (r *stubDeploymentsRepo) LoadForWorker(context.Context, uuid.UUID) (*model.
 	return nil, sql.ErrNoRows
 }
 
+func (r *stubDeploymentsRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
+	return nil, nil
+}
+
 func (r *stubDeploymentsRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
 	return nil, sql.ErrNoRows
 }

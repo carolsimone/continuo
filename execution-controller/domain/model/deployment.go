@@ -78,10 +78,23 @@ type Deployment struct {
 	worker workerAssignment
 }
 
-// NewDeployment starts a fresh pending Deployment due immediately.
+// attemptNamespace is the namespace of the ids AttemptID derives.
+var attemptNamespace = uuid.MustParse("6f1c3b0e-8d52-5c1e-9f7a-2b4d6e8a0c13")
+
+// AttemptID is the id of the production Deployment of attempt number attempt
+// of task taskID: a function of the two, so a record rebuilt for an attempt
+// whose record was lost (a Claim) carries the id the Run
+// intent gave the attempt's Job, which the worker keeps in the Job's notes,
+// and the worker's answers name the rebuilt record.
+func AttemptID(taskID string, attempt int) uuid.UUID {
+	return uuid.NewSHA1(attemptNamespace, []byte(fmt.Sprintf("%s/%d", taskID, attempt)))
+}
+
+// NewDeployment starts a fresh pending Deployment due immediately. Its id is
+// the attempt's (AttemptID).
 func NewDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, now time.Time) *Deployment {
 	return &Deployment{
-		id:                  uuid.New(),
+		id:                  AttemptID(cmd.TaskID, cmd.Attempt),
 		messageProcessingID: msgProcID,
 		mode:                ModeProduction,
 		command:             cmd,

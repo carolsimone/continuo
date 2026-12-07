@@ -32,10 +32,12 @@ service WorkerConnection {
 
   // Attempts is the control stream. The worker opens it, sends Hello first and
   // keeps it open; execution-controller answers Welcome or a refusal. After
-  // Welcome both sides send a Heartbeat every heartbeat interval, and either
-  // side closes the stream after three intervals without a message. The
-  // worker closes its stream before it opens a new one, so a worker holds at
-  // most one control stream at a time.
+  // Welcome the worker sends its snapshot (every attempt it holds, then
+  // SnapshotDone), and execution-controller sends no intent before it has
+  // handled SnapshotDone. After Welcome both sides send a Heartbeat every
+  // heartbeat interval, and either side closes the stream after three
+  // intervals without a message. The worker closes its stream before it opens
+  // a new one, so a worker holds at most one control stream at a time.
   rpc Attempts(stream FromWorker) returns (stream ToWorker);
 
   // Deliver hands execution-controller one file the worker holds for an
@@ -93,6 +95,8 @@ message FromWorker {
     // What the worker did for an attempt: it acted on its Run, or one of its
     // containers started.
     Progress progress = 3;
+    // The last message of the worker's snapshot.
+    SnapshotDone snapshot_done = 4;
     // The sealed exit record of one attempt, sent until execution-controller
     // answers ExitStored.
     Exit exit = 5;
@@ -184,8 +188,7 @@ message Heartbeat {
 // epoch is not older than the highest epoch the worker has seen; otherwise it
 // logs it, does not act on it or count it in "done up to", and closes the
 // connection that carried it. An intent is safe to repeat: the worker acts on
-// intents in number order and skips one it has already acted on. Fields 3 to
-// 5 are kept for the other kinds of work an intent will ask for.
+// intents in number order and skips one it has already acted on.
 message Intent {
   // The intent's number: intents of one worker are numbered from 1, without
   // gaps, in the order the worker acts on them.
@@ -195,7 +198,27 @@ message Intent {
   uint64 epoch = 6;
   oneof kind {
     Run run = 2;
+    Stop stop = 3;
+    Claim claim = 5;
   }
+}
+
+// Stop asks the worker to end one attempt: it deletes the attempt's Job with
+// its pods, waits until no pod of it can run again before it acts on the next
+// intent, and answers with the attempt's exit record. An attempt the worker
+// holds no Job of needs nothing, so a Stop of one changes nothing.
+message Stop {
+  // The attempt's id.
+  string attempt = 1;
+}
+
+// Claim asks the worker to tell what it holds of one attempt, and starts
+// nothing: the worker answers with the attempt's Progress and, when it sealed
+// one, its Exit, or with an Exit whose ending is unknown_attempt when it holds
+// neither a Job nor an exit record of the attempt.
+message Claim {
+  // The attempt's id.
+  string attempt = 1;
 }
 
 // Run asks the worker to run one attempt: to create the Job its recipe
@@ -286,7 +309,18 @@ message Progress {
   // exit record of a Run it acted on without creating a Job waits for
   // ExitStored at or below it.
   uint64 done_up_to = 4;
+  // True for the progress of an attempt in the worker's snapshot: the worker
+  // holds the attempt's Job, or its sealed exit record.
+  bool snapshot = 5;
 }
+
+// SnapshotDone ends the worker's snapshot, which the worker sends after
+// Welcome on every connection: one Progress with snapshot set for every
+// attempt it holds, each followed by the attempt's Exit when the worker sealed
+// one that execution-controller has not stored. An attempt that
+// execution-controller holds as accepted, with no exit record, and that the
+// snapshot does not list lost its Job while no worker watched it.
+message SnapshotDone {}
 
 message ContainerRunning {
   string container = 1;
@@ -330,10 +364,12 @@ message Exit {
   string last_lines = 11;
   // True when the Job reported success.
   bool job_succeeded = 12;
-  // The number of the Run intent the record answers.
+  // The number of the intent the record answers: the Run, or the Claim of an
+  // attempt the worker holds nothing of.
   uint64 intent = 13;
-  // The worker's "done up to", set on the record of a Run that got no Job,
-  // so execution-controller saves it with the record.
+  // The worker's "done up to", set on a record that has no Job to be noted on
+  // (a Run that got none, or an unknown attempt's Claim), so
+  // execution-controller saves it with the record.
   uint64 done_up_to = 14;
 }
 

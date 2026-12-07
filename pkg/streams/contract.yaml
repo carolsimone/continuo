@@ -570,6 +570,12 @@ vocabularies:
       - value: refused
         const: Refused
         description: the worker refused the Run before it created a Job, for the worker_refusal word Exit's `refusal` names.
+      - value: stopped
+        const: Stopped
+        description: the worker ended the attempt because execution-controller asked it to stop, by deleting its Job and waiting until no pod of it could run again.
+      - value: unknown_attempt
+        const: UnknownAttempt
+        description: execution-controller asked the worker about an attempt (Claim) and the worker holds no Job and no exit record of it.
 
   - name: worker_refusal
     const: WorkerRefusal

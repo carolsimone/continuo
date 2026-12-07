@@ -30,6 +30,9 @@ type Jobs interface {
 	// ReadLog reads the log of the main container of the Job's pod; complete
 	// is false when some of it could not be read.
 	ReadLog(ctx context.Context, name string) (log string, complete bool, err error)
+	// Judge notes on the Job how the worker judged the attempt it is about to
+	// end by deleting the Job.
+	Judge(ctx context.Context, name string, j attempt.Judged) error
 	// Seal writes the exit record on the Job.
 	Seal(ctx context.Context, name string, rec attempt.Record) error
 	// MarkStored notes on the Job when execution-controller stored its exit
@@ -51,6 +54,9 @@ type HeldJob struct {
 	StartTimeout     time.Duration
 	Deadline         time.Duration
 	StopOnStartError bool
+	// Judged is how the worker judged the attempt before it deleted the Job
+	// to end it, nil when it did not.
+	Judged *attempt.Judged
 	// Sealed is the exit record written on the Job, nil until one is.
 	Sealed *attempt.Record
 	// StoredAt is when execution-controller stored that record, nil until it
@@ -68,14 +74,19 @@ type Files interface {
 }
 
 // Attempts owns the attempts the worker runs, for the connector: it takes
-// the Run intents the connector receives, keeps the worker's "done up to"
-// and hands the connector the progress and exit records to send.
+// the intents the connector receives, keeps the worker's "done up to", lists
+// every attempt it holds and hands the connector the progress and exit
+// records to send.
 type Attempts interface {
 	// DoneUpTo is the "done up to" the worker states in Hello.
 	DoneUpTo() uint64
 	// Welcomed takes the "done up to" execution-controller saved, from
-	// Welcome, and has every exit record that waits to be stored sent again.
+	// Welcome.
 	Welcomed(saved uint64)
+	// Snapshot lists every attempt the worker holds, with the exit records
+	// that wait to be stored, ending with SnapshotDone: the connector sends it
+	// after Welcome, ahead of everything else.
+	Snapshot() []protocol.Outgoing
 	// Take queues an intent at a current epoch, to act on in number order.
 	Take(ctx context.Context, in protocol.Intent) error
 	// Stored takes execution-controller's answer that it stored an exit
