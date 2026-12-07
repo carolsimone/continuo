@@ -21,10 +21,12 @@ import (
 // answers that it stored it.
 type Record struct {
 	Attempt string
-	// Intent is the number of the Run intent the record answers.
+	// Intent is the number of the intent the record answers: the Run, or the
+	// Claim of an attempt the worker holds nothing of.
 	Intent uint64
-	// DoneUpTo is the worker's "done up to", set on the record of a Run that
-	// got no Job, so execution-controller saves it with the record.
+	// DoneUpTo is the worker's "done up to", set on a record that has no Job
+	// to be noted on (a Run that got none, or an unknown attempt's Claim), so
+	// execution-controller saves it with the record.
 	DoneUpTo uint64
 	Ending   pkgmodel.WorkerEnding
 	// Refusal is why the worker refused the Run, when Ending is refused.

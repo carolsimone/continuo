@@ -238,9 +238,9 @@ func (o *Owner) Take(ctx context.Context, in protocol.Intent) error {
 func (o *Owner) Out() <-chan protocol.Outgoing { return o.out }
 
 // Stored takes execution-controller's answer that it stored an attempt's exit
-// record: the record is no longer sent, an intent answered with a record that has no Job no longer holds
-// "done up to" back, and a Job is noted stored, to be deleted once the
-// debugging window passed.
+// record: the record is no longer sent, an intent answered with a record that
+// has no Job no longer holds "done up to" back, and a Job is noted stored, to
+// be deleted once the debugging window passed.
 func (o *Owner) Stored(es protocol.ExitStored) {
 	o.mu.Lock()
 	u, ok := o.unstored[es.Attempt]
@@ -401,8 +401,8 @@ func (o *Owner) heldAttempt(att string) *held {
 	return nil
 }
 
-// toSendLocked returns the record u holds as it is sent now: the record of a
-// Run that got no Job carries the "done up to" of now. The caller holds o.mu.
+// toSendLocked returns the record u holds as it is sent now: a record with no
+// Job carries the "done up to" of now. The caller holds o.mu.
 func (o *Owner) toSendLocked(u *unstored) attempt.Record {
 	if u.job == "" {
 		u.record.DoneUpTo = o.ledger.DoneUpToWith(u.record.Intent)

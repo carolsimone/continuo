@@ -28,8 +28,9 @@ type ExitRecord struct {
 	LogLocation string
 	// Digest identifies the record, so a repeated record is recognised.
 	Digest string
-	// Intent is the number of the Run intent the record answers, and DoneUpTo
-	// the worker's "done up to" sent with the record of a Run that got no Job.
+	// Intent is the number of the intent the record answers (a Run, or the
+	// Claim of an attempt the worker holds nothing of), and DoneUpTo the
+	// worker's "done up to" sent with a record that has no Job.
 	Intent   uint64
 	DoneUpTo uint64
 }

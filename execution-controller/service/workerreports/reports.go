@@ -247,7 +247,7 @@ func (s *Service) notifyIntents(id workerconn.Identity) {
 
 // Exit stores the worker's exit record of an attempt and decides what it
 // means, in one transaction: it saves the "done up to" the record carries
-// with it (the record of a Run that got no Job), records the record's
+// with it (a record that has no Job), records the record's
 // ending, digest and facts, classifies the attempt (model.Classify), reports
 // it succeeded, stopped or failed and frees its Job capacity. A nil error
 // means the record is stored, or needs no storing: a record already stored,

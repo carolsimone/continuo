@@ -373,3 +373,39 @@ func TestDeployments_LockAcceptedOnWorkerListsOnlyAcceptedOpenAttempts(t *testin
 	require.Len(t, got, 1)
 	assert.Equal(t, accepted.ID(), got[0].ID())
 }
+
+// Two replicas that handle the same dispatch at once build the same record,
+// since an attempt's id is a function of its task and number: exactly one
+// inserts it, and the others are told it was stored already, with no error.
+func TestDeployments_AConcurrentInsertOfTheSameAttemptStoresItOnce(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	cmd := validCmd()
+	const replicas = 8
+
+	added := make(chan bool, replicas)
+	errs := make(chan error, replicas)
+	start := make(chan struct{})
+	for i := 0; i < replicas; i++ {
+		go func() {
+			<-start
+			ok, err := postgres.NewDeploymentsRepository(db, testLogger()).AddAttempt(ctx, model.NewDeployment(cmd, nil, time.Now()))
+			added <- ok
+			errs <- err
+		}()
+	}
+	close(start)
+	stored := 0
+	for i := 0; i < replicas; i++ {
+		if <-added {
+			stored++
+		}
+		require.NoError(t, <-errs)
+	}
+
+	assert.Equal(t, 1, stored)
+	var rows int
+	require.NoError(t, db.Get(&rows, `SELECT count(*) FROM deployments WHERE task_id = $1`, cmd.TaskID))
+	assert.Equal(t, 1, rows)
+}

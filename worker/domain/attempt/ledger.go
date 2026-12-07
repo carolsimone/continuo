@@ -26,8 +26,9 @@ func (l *Ledger) Due(n uint64) bool { return n > l.acted }
 func (l *Ledger) Acted(n uint64) { l.acted = max(l.acted, n) }
 
 // Pending records that the worker acted on intent n without an answer that
-// is stored yet: a Run it acted on without creating a Job, whose exit record
-// waits to be stored, or a Claim that waits for the Jobs to be listed.
+// is stored yet: a Run it acted on without creating a Job, or a Claim of an
+// attempt it holds nothing of, whose exit record waits to be stored, or a
+// Claim that waits for the Jobs to be listed.
 func (l *Ledger) Pending(n uint64) {
 	l.Acted(n)
 	if l.pending == nil {
@@ -44,7 +45,7 @@ func (l *Ledger) Settled(n uint64) { delete(l.pending, n) }
 // below the lowest intent whose answer is pending.
 func (l *Ledger) DoneUpTo() uint64 { return l.below(0) }
 
-// DoneUpToWith is the "done up to" the exit record of Run n carries:
+// DoneUpToWith is the "done up to" the exit record of intent n carries:
 // execution-controller stores it with the record, so it may cover n itself,
 // held below every other intent whose answer is pending.
 func (l *Ledger) DoneUpToWith(n uint64) uint64 { return l.below(n) }

@@ -83,7 +83,7 @@ var attemptNamespace = uuid.MustParse("6f1c3b0e-8d52-5c1e-9f7a-2b4d6e8a0c13")
 
 // AttemptID is the id of the production Deployment of attempt number attempt
 // of task taskID: a function of the two, so a record rebuilt for an attempt
-// whose record was lost (an adopted Job, a Claim) carries the id the Run
+// whose record was lost (a Claim) carries the id the Run
 // intent gave the attempt's Job, which the worker keeps in the Job's notes,
 // and the worker's answers name the rebuilt record.
 func AttemptID(taskID string, attempt int) uuid.UUID {

@@ -17,8 +17,8 @@ import (
 // The snapshot lists, in the order of their attempt ids, every attempt the
 // worker holds: a Job it follows (with the main container's start once
 // reported), a sealed record not yet stored with the Job it is sealed on, and
-// a record with no Job (a Run that got none, or an attempt whose Job
-// vanished) by a progress that names no accepted intent; SnapshotDone ends it.
+// a record with no Job (a Run that got none, an attempt whose Job
+// vanished, or a Claim's unknown attempt) by a progress that names no accepted intent; SnapshotDone ends it.
 // A record that was stored is no longer listed.
 func TestTheSnapshotListsEveryAttemptTheWorkerHolds(t *testing.T) {
 	jobs := newFakeJobs()

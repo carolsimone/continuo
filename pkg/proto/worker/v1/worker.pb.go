@@ -1907,10 +1907,12 @@ type Exit struct {
 	LastLines string `protobuf:"bytes,11,opt,name=last_lines,json=lastLines,proto3" json:"last_lines,omitempty"`
 	// True when the Job reported success.
 	JobSucceeded bool `protobuf:"varint,12,opt,name=job_succeeded,json=jobSucceeded,proto3" json:"job_succeeded,omitempty"`
-	// The number of the Run intent the record answers.
+	// The number of the intent the record answers: the Run, or the Claim of an
+	// attempt the worker holds nothing of.
 	Intent uint64 `protobuf:"varint,13,opt,name=intent,proto3" json:"intent,omitempty"`
-	// The worker's "done up to", set on the record of a Run that got no Job,
-	// so execution-controller saves it with the record.
+	// The worker's "done up to", set on a record that has no Job to be noted on
+	// (a Run that got none, or an unknown attempt's Claim), so
+	// execution-controller saves it with the record.
 	DoneUpTo      uint64 `protobuf:"varint,14,opt,name=done_up_to,json=doneUpTo,proto3" json:"done_up_to,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

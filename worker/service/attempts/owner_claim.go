@@ -16,7 +16,8 @@ import (
 // is sealed has the record sent too, whether or not execution-controller
 // stored it (a Job kept for debugging still holds it); one the worker holds
 // nothing of is answered with an exit record whose ending is unknown_attempt,
-// which waits to be stored like the record of a Run that got no Job.
+// which waits to be stored like the record of a Run that got no Job: it has no
+// Job to be noted on.
 func (o *Owner) claim(ctx context.Context, number uint64, att string) {
 	o.mu.Lock()
 	o.ledger.Acted(number)
@@ -34,7 +35,7 @@ func (o *Owner) claim(ctx context.Context, number uint64, att string) {
 		o.resendAttempt(att)
 		return
 	}
-	o.answerFromJobs(ctx, number, att)
+	o.answerFromJobs(ctx, number, att, o.cfg.CreateTries)
 }
 
 // answerFromJobs answers the Claim number for attempt att, which the worker
@@ -43,10 +44,11 @@ func (o *Owner) claim(ctx context.Context, number uint64, att string) {
 // one that holds none is followed from now on, and none at all is answered
 // unknown_attempt. While Kubernetes cannot list the Jobs the Claim stays
 // pending: "done up to" is held below it, so a worker that restarts meanwhile
-// is sent the Claim again, and answerPendingClaims tries again at each check.
-func (o *Owner) answerFromJobs(ctx context.Context, number uint64, att string) {
+// is sent the Claim again, and answerPendingClaims tries again, once, at each
+// check.
+func (o *Owner) answerFromJobs(ctx context.Context, number uint64, att string, tries int) {
 	log := o.logger.With("number", number, "attempt", att)
-	job, found, err := o.jobOfAttempt(ctx, att)
+	job, found, err := o.jobOfAttempt(ctx, att, tries)
 	if err != nil {
 		log.Error("Listing the worker's Jobs failed; the Claim is answered once they can be listed", "error", err)
 		o.mu.Lock()
@@ -94,16 +96,17 @@ func (o *Owner) answerPendingClaims(ctx context.Context) {
 	}
 	o.mu.Unlock()
 	for att, number := range pending {
-		o.answerFromJobs(ctx, number, att)
+		o.answerFromJobs(ctx, number, att, 1)
 	}
 }
 
 // jobOfAttempt finds the Job of attempt att among the Jobs of the worker,
-// trying again with a growing wait while Kubernetes fails to list them.
-func (o *Owner) jobOfAttempt(ctx context.Context, att string) (ports.HeldJob, bool, error) {
+// listing them up to tries times, with a growing wait, while Kubernetes fails
+// to list them.
+func (o *Owner) jobOfAttempt(ctx context.Context, att string, tries int) (ports.HeldJob, bool, error) {
 	wait := o.cfg.CreateBackoff
 	var err error
-	for try := 1; try <= o.cfg.CreateTries; try++ {
+	for try := 1; try <= tries; try++ {
 		var jobs []ports.HeldJob
 		if jobs, err = o.jobs.List(ctx); err == nil {
 			for _, j := range jobs {
@@ -113,7 +116,7 @@ func (o *Owner) jobOfAttempt(ctx context.Context, att string) (ports.HeldJob, bo
 			}
 			return ports.HeldJob{}, false, nil
 		}
-		if try < o.cfg.CreateTries {
+		if try < tries {
 			select {
 			case <-time.After(wait):
 			case <-ctx.Done():

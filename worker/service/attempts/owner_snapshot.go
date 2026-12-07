@@ -10,8 +10,8 @@ import (
 // first after Welcome: for each, in the order of their attempt ids, a Progress
 // marked as snapshot, with the main container's start when it was reported,
 // and the exit record sealed for it when execution-controller has not stored
-// it; an attempt with no Job (a Run that got none, or an attempt whose Job
-// vanished) is listed by a progress that names no accepted intent, since the
+// it; an attempt with no Job (a Run that got none, an attempt whose Job
+// vanished, or a Claim's unknown attempt) is listed by a progress that names no accepted intent, since the
 // worker does not tell which of the two it is. SnapshotDone ends the list.
 // It is built in one critical section, so an attempt the worker acts on or
 // ends meanwhile is either wholly in it or wholly after it (each is
