@@ -335,3 +335,73 @@ func TestAClaimWhoseJobsCannotBeListedReportsTheJobItFindsLater(t *testing.T) {
 	assert.Equal(t, uint64(3), m.Progress.AcceptedIntent)
 	require.Eventually(t, func() bool { return r.owner.DoneUpTo() == 5 }, 5*time.Second, 5*time.Millisecond)
 }
+
+// While a Stop waits for its pods, the intents execution-controller sends again
+// after each reconnect (everything above the held-back "done up to") are not
+// queued twice: the queue never fills, so the connector's loop, which hands
+// them over, keeps answering heartbeats however long the Stop takes.
+func TestAnIntentAlreadyTakenIsNotQueuedAgain(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.podsOutliveDelete = true
+	r := start(t, jobs)
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	jobs.set("job-1", running(time.Now()), "")
+	r.next(t)
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+	require.NoError(t, r.owner.Take(context.Background(), run(3, "a-2", "job-2")))
+	require.Eventually(t, func() bool { return jobs.job("job-1").deletes >= 1 }, 5*time.Second, 5*time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for i := 0; i < 1000; i++ {
+		require.NoError(t, r.owner.Take(ctx, stop(2, "a-1")), "the Stop sent again after a reconnect")
+		require.NoError(t, r.owner.Take(ctx, run(3, "a-2", "job-2")), "the Run sent again after a reconnect")
+	}
+
+	jobs.set("job-1", stoppedPods(), "")
+	require.Eventually(t, func() bool { jobs.mu.Lock(); defer jobs.mu.Unlock(); return jobs.creates == 2 },
+		5*time.Second, 5*time.Millisecond)
+	jobs.mu.Lock()
+	assert.Equal(t, 2, jobs.creates, "the Run waiting behind the Stop is acted on once")
+	jobs.mu.Unlock()
+}
+
+// A Stop of an attempt the worker does not follow waits for Kubernetes to list
+// the Jobs, and then stops the Job it finds there.
+func TestAStopOfAnUntrackedAttemptWaitsForKubernetesToListTheJobs(t *testing.T) {
+	jobs := newFakeJobs()
+	r := start(t, jobs)
+	jobs.mu.Lock()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
+		StartTimeout: time.Hour, Deadline: time.Hour}, obs: running(time.Now())}
+	jobs.mu.Unlock()
+	jobs.failListing(errors.New("the server is down"))
+
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+	time.Sleep(100 * time.Millisecond)
+	assert.Zero(t, jobs.job("job-1").deletes, "nothing is deleted while the Jobs cannot be listed")
+	assert.Equal(t, uint64(1), r.owner.DoneUpTo(), "the Stop is not done")
+
+	jobs.failListing(nil)
+	require.Eventually(t, func() bool { return jobs.job("job-1").deletes >= 1 }, 5*time.Second, 5*time.Millisecond)
+}
+
+// A Stop of an attempt whose Job holds a sealed record sends the record, and
+// sends nothing when execution-controller stored it already.
+func TestAStopOfAnUntrackedAttemptWithASealedRecordSendsItUnlessStored(t *testing.T) {
+	jobs := newFakeJobs()
+	r := start(t, jobs)
+	sealed := attempt.Record{Attempt: "a-1", Intent: 1, Ending: pkgmodel.WorkerEndingNone}.Sealed()
+	stored := attempt.Record{Attempt: "a-2", Intent: 2, Ending: pkgmodel.WorkerEndingNone}.Sealed()
+	at := time.Now()
+	jobs.mu.Lock()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: at}, obs: ended(0), sealed: &sealed}
+	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: at}, obs: ended(0), sealed: &stored, storedAt: &at}
+	jobs.mu.Unlock()
+
+	require.NoError(t, r.owner.Take(context.Background(), stop(3, "a-2")))
+	r.nothingFor(t, 150*time.Millisecond)
+	require.NoError(t, r.owner.Take(context.Background(), stop(4, "a-1")))
+	assert.Equal(t, sealed.Digest, r.nextExit(t).Digest)
+}

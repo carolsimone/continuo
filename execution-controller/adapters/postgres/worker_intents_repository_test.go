@@ -428,9 +428,10 @@ func TestWorkerIntents_NumbersAboveTheWorkersDoneUpTo(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []uint64{11}, numbers(sent), "the Claim is numbered above what the worker acted on")
 
-	later := handedAttempt(t, db)
+	later, last := handedAttempt(t, db), handedAttempt(t, db)
 	addRun(t, db, later)
+	addRun(t, db, last)
 	next, err := sender.NumberAndList(ctx, "ec-1", lease, 11)
 	require.NoError(t, err)
-	assert.Equal(t, []uint64{12}, numbers(next), "the counter went up with it")
+	assert.Equal(t, []uint64{12, 13}, numbers(next), "the counter went up with it, without a gap")
 }

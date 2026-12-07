@@ -1,14 +1,15 @@
 package attempt
 
-// Ledger is the worker's "done up to": the highest intent number it acted
-// on, every lower one acted on too, held below every intent whose answer is
-// still pending: a Run acted on without creating a Job (a refusal, a name
-// another Job holds, a creation Kubernetes refused) or a Claim of an attempt
-// the worker holds nothing of, whose exit record execution-controller has not
-// stored yet, and a Claim that waits for Kubernetes to list the Jobs. Such a
-// record has no Job to be noted on, so execution-controller saves the number
-// with the record (DoneUpToWith); until then a lower saved number makes it
-// send the intent again, and the worker answers it again.
+// Ledger is the worker's "done up to": the highest intent number it acted on,
+// every lower one acted on too, held below every intent whose answer is still
+// pending: a Run acted on without creating a Job (a refusal, a name another
+// Job holds, a creation Kubernetes refused), or a Claim of an attempt the
+// worker holds nothing of, whose exit record execution-controller has not
+// stored yet; a Claim that waits for Kubernetes to list the Jobs; and a Stop
+// whose attempt may still have a pod that runs. A record with no Job has none
+// to be noted on, so execution-controller saves the number with the record
+// (DoneUpToWith). Until an intent is settled a lower saved number makes
+// execution-controller send it again, and the worker acts on it again.
 type Ledger struct {
 	acted uint64
 	// pending holds the numbers of the intents whose answer is pending.
@@ -27,8 +28,8 @@ func (l *Ledger) Acted(n uint64) { l.acted = max(l.acted, n) }
 
 // Pending records that the worker acted on intent n without an answer that
 // is stored yet: a Run it acted on without creating a Job, or a Claim of an
-// attempt it holds nothing of, whose exit record waits to be stored, or a
-// Claim that waits for the Jobs to be listed.
+// attempt it holds nothing of, whose exit record waits to be stored, a Claim
+// that waits for the Jobs to be listed, or a Stop whose pods may still run.
 func (l *Ledger) Pending(n uint64) {
 	l.Acted(n)
 	if l.pending == nil {
@@ -38,7 +39,7 @@ func (l *Ledger) Pending(n uint64) {
 }
 
 // Settled records that intent n is answered: execution-controller stored its
-// exit record, or the Claim was answered.
+// exit record, the Claim was answered, or no pod of the Stop's attempt can run.
 func (l *Ledger) Settled(n uint64) { delete(l.pending, n) }
 
 // DoneUpTo is the "done up to" the worker reports: the number acted on, held

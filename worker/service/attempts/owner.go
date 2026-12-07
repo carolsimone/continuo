@@ -107,6 +107,10 @@ type Owner struct {
 	// unstored are the exit records that wait for execution-controller to
 	// store them, by attempt.
 	unstored map[string]*unstored
+	// takenUpTo is the highest intent number Take queued: execution-controller
+	// sends every intent above the worker's "done up to" again after each
+	// reconnect, and the intents already queued or acted on are not queued twice.
+	takenUpTo uint64
 	// claims are the Claims, by attempt, whose answer waits for Kubernetes to
 	// list the worker's Jobs; each holds "done up to" below its intent number.
 	claims map[string]uint64
@@ -223,8 +227,19 @@ func (o *Owner) Welcomed(saved uint64) {
 }
 
 // Take queues an intent to act on in number order; it waits while the queue
-// is full.
+// is full. An intent that is queued or acted on already (execution-controller
+// sends it again after a reconnect) is not queued twice, so a Stop that waits
+// for its pods for long cannot fill the queue with repeats and keep the
+// connector from answering heartbeats.
 func (o *Owner) Take(ctx context.Context, in protocol.Intent) error {
+	o.mu.Lock()
+	if in.Number <= o.takenUpTo || !o.ledger.Due(in.Number) {
+		o.mu.Unlock()
+		o.logger.Debug("Intent already taken", "number", in.Number)
+		return nil
+	}
+	o.takenUpTo = in.Number
+	o.mu.Unlock()
 	select {
 	case o.intents <- in:
 		return nil

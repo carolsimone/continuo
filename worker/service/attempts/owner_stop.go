@@ -56,12 +56,15 @@ func (o *Owner) stop(ctx context.Context, number uint64, att string) {
 func (o *Owner) stopUntracked(ctx context.Context, log *slog.Logger, att string) bool {
 	var job ports.HeldJob
 	var found bool
+	warn := o.warnEvery()
 	for {
 		var err error
 		if job, found, err = o.jobOfAttempt(ctx, att, 1); err == nil {
 			break
 		}
-		log.Warn("Listing the worker's Jobs failed; the Stop waits and lists them again", "error", err)
+		if warn() {
+			log.Warn("Listing the worker's Jobs failed; the Stop waits and lists them again", "error", err)
+		}
 		select {
 		case <-time.After(o.cfg.StopPoll):
 		case <-ctx.Done():
@@ -71,6 +74,9 @@ func (o *Owner) stopUntracked(ctx context.Context, log *slog.Logger, att string)
 	switch {
 	case !found:
 		log.Info("Stop of an attempt the worker holds nothing of; nothing to stop")
+		return true
+	case job.Sealed != nil && job.StoredAt != nil:
+		log.Info("Stop of an attempt whose exit record execution-controller stored; nothing to stop", "job_name", job.Name)
 		return true
 	case job.Sealed != nil:
 		o.mu.Lock()
@@ -102,11 +108,14 @@ func (o *Owner) stopHeld(ctx context.Context, log *slog.Logger, h *held) bool {
 	judged := o.judge(h, attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: stopText})
 	log.Warn("Stopping an attempt; its Job is deleted", "job_name", h.name, "ending", judged.Ending)
 	warnAt := o.now().Add(o.cfg.StopWarn)
+	warn := o.warnEvery()
 	for {
 		obs, err := o.jobs.Observe(ctx, h.name)
 		switch {
 		case err != nil:
-			log.Warn("Reading the Job failed; read again", "job_name", h.name, "error", err)
+			if warn() {
+				log.Warn("Reading the Job failed; read again", "job_name", h.name, "error", err)
+			}
 		case obs.Ended():
 			return true
 		case obs.JobPresent && !obs.JobDeleting:
@@ -121,5 +130,18 @@ func (o *Owner) stopHeld(ctx context.Context, log *slog.Logger, h *held) bool {
 		case <-ctx.Done():
 			return false
 		}
+	}
+}
+
+// warnEvery returns a function that reports true at most once every StopWarn,
+// so a failure that repeats at every poll is logged once in a while.
+func (o *Owner) warnEvery() func() bool {
+	var next time.Time
+	return func() bool {
+		if now := o.now(); !now.Before(next) {
+			next = now.Add(o.cfg.StopWarn)
+			return true
+		}
+		return false
 	}
 }
