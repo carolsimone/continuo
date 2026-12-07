@@ -170,7 +170,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		streams = append(streams, l)
 	}
 	s.mu.Unlock()
-	rand.Shuffle(len(streams), func(i, j int) { streams[i], streams[j] = streams[j], streams[i] })
+	rand.Shuffle(len(streams), func(i, j int) { streams[i], streams[j] = streams[j], streams[i] }) //nolint:gosec // G404: the order only spreads the times the streams are asked to leave, it guards nothing.
 	window := s.pacing.LeaveWindow
 	if deadline, ok := ctx.Deadline(); ok {
 		window = max(min(window, time.Until(deadline)/2), 0)

@@ -2,16 +2,19 @@
 # upgrade before a scanner has to report them.
 #
 # Every ecosystem groups its patch and minor updates into a single pull request
-# per week. Ungrouped, this monorepo's eleven Go modules plus npm, uv, Actions and
+# per week. Ungrouped, this monorepo's Go modules plus npm, uv, Actions and
 # Docker would open dozens of pull requests a week and the noise would guarantee
 # they all get ignored. Major updates stay ungrouped because they carry breaking
 # changes and need to be reviewed one at a time.
 version: 2
 
 updates:
-  # Every Go module in the repository: the go.work members, cli (outside the
-  # workspace by design, see AGENTS.md), and the two e2e stub servers, which are
-  # also standalone modules and so are invisible to a workspace-wide update.
+  # Every Go module in the repository (TestEveryGoModuleIsListedForDependabot
+  # fails for one missing here): the go.work members, cli (outside the
+  # workspace by design, see AGENTS.md), the e2e stub servers and worker proxy,
+  # which are also standalone modules and so are invisible to a workspace-wide
+  # update, and tools/golangci-lint, whose go.mod is the one place that names
+  # the golangci-lint version scripts/lint-go.sh runs.
   - package-ecosystem: gomod
     directories:
       - /agent-chat
@@ -26,6 +29,7 @@ updates:
       - /agent-remediation
       - /run-controller
       - /worker
+      - /tools/golangci-lint
       - /tests/e2e
       - /tests/e2e/stub-github
       - /tests/e2e/stub-llm
@@ -61,6 +65,13 @@ updates:
       - dependency-name: "google.golang.org/grpc"
         versions: ["1.84.0"]
     groups:
+      # golangci-lint is first, because a dependency joins the first group it
+      # matches. A new release can report findings the pull request has to fix,
+      # so it gets a pull request of its own: in the grouped one, a red lint
+      # check would hide among unrelated bumps.
+      golangci-lint:
+        applies-to: version-updates
+        patterns: ["github.com/golangci/golangci-lint/*"]
       go-minor-patch:
         applies-to: version-updates
         update-types: [minor, patch]

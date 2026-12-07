@@ -28,6 +28,7 @@ A sentence ends at `.`, `?` or `!`, with any closing `)`, `"`, `'`, `”`, `’`
 
 ## Supporting pieces (not long-running components)
 * `pkg/` — shared Go library; stream constants, domain models, and utilities consumed by all Go components.
+* `tools/golangci-lint/` — the Go module whose `go.mod` names the golangci-lint version `scripts/lint-go.sh` runs (see its `README.md`); outside `go.work`, and Dependabot updates it.
 * `cli/` — the `continuo` CLI; a separate Go module (outside `go.work`) that talks to components exclusively via their public gRPC interfaces.
 * `tests/e2e/` — end-to-end test harness; spins up the full stack and exercises flows across components.
 * `migrations/` (`db/`) — Flyway SQL migrations for all component databases.
