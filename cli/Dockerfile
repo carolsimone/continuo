@@ -4,7 +4,7 @@ WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -o /out/continuo ./cmd/continuo
 
-FROM alpine:3.24
+FROM alpine:3.25
 RUN adduser -D -u 10001 app
 USER app
 COPY --from=build /out/continuo /usr/local/bin/continuo
