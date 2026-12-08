@@ -26,8 +26,9 @@ type WorkerIntentRepository interface {
 	// of. A worker has at most one unsent StopRun of a run: writing it again
 	// while it is unsent adds the attempts it did not name. Once one is sent,
 	// a new one names only the attempts no sent StopRun of the run named, and
-	// none is written when a sent StopRun named them all (a sent StopRun does
-	// not change); a StopRun that names no attempt is always written. The cancel's transaction holds the
+	// none is written when the sent StopRuns of the run named them all (a sent
+	// StopRun does not change); a StopRun that names no attempt is always
+	// written. The cancel's transaction holds the
 	// run's lock, so two cancels of one run never write at once.
 	AddStopRun(ctx context.Context, id workerconn.Identity, run uuid.UUID, attempts []uuid.UUID) error
 	// AddClaim writes a Claim intent of the attempt for the worker id names,

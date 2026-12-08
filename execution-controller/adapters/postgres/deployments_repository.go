@@ -559,9 +559,11 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 		if l.Recipe != nil {
 			rec, err := recipe.Decode(l.Recipe)
 			if err != nil {
-				return nil, time.Time{}, fmt.Errorf("the Run intent of attempt %s: %w", d.ID(), err)
+				r.logger.Warn("The recipe of an attempt's Run intent cannot be read; the attempt is not settled while its worker is offline",
+					"attempt", d.ID(), "error", err)
+			} else {
+				stop.JobDeadline = time.Duration(rec.Job.DeadlineSeconds) * time.Second
 			}
-			stop.JobDeadline = time.Duration(rec.Job.DeadlineSeconds) * time.Second
 		}
 		out = append(out, stop)
 	}

@@ -100,7 +100,7 @@ func (r *workerIntentRepository) AddStopRun(ctx context.Context, id workerconn.I
 		}
 	}
 	if len(attempts) > 0 && len(unnamed) == 0 {
-		return nil // a sent StopRun already names each attempt and stops every Job of the run
+		return nil // the sent StopRuns already name each attempt and stop every Job of the run
 	}
 	if _, err := r.exec.ExecContext(ctx, `
 		INSERT INTO worker_intents (tenant_id, worker_id, kind, run_id, attempts)

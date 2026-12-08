@@ -146,3 +146,27 @@ func TestRunCancelled_ANamedAttemptWithNoRecordStillSendsTheWorkerAStopRun(t *te
 	require.True(t, found, "the worker is asked to stop the run's Jobs")
 	assert.Empty(t, attempts)
 }
+
+// A cancel that names an attempt with no record still sends the worker a
+// StopRun of the run when its other attempts on the worker were all named by
+// a StopRun sent before: the run's Jobs are stopped again.
+func TestRunCancelled_ARunWideStopRunIsWrittenBesideSentAttempts(t *testing.T) {
+	f := newFenceFlow(t)
+	sent := f.handed(true)
+	f.cancel(f.handler(noJobs{}), f.event())
+	lease, _, err := postgres.NewWorkerConnectionRepository(f.db).Take(context.Background(),
+		workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"}, Instance: "ec-1"}, time.Minute)
+	require.NoError(t, err)
+	_, err = postgres.NewWorkerIntentSender(f.db).NumberAndList(context.Background(), "ec-1", lease, 0)
+	require.NoError(t, err)
+	lost := f.command(0)
+
+	f.cancel(f.handler(noJobs{}), f.event(events.AttemptRef{TaskID: lost.TaskID, Attempt: 0, JobName: lost.JobName}))
+
+	var unsent []string
+	require.NoError(t, f.db.Select(&unsent, `SELECT coalesce(array_to_string(attempts, ','), '') FROM worker_intents
+		WHERE kind = 'stop_run' AND run_id = $1 AND number IS NULL`, f.runID))
+	require.Len(t, unsent, 1, "a StopRun naming no attempt is written for the lost attempt")
+	assert.Empty(t, unsent[0], "the attempt the sent StopRun named is not named again")
+	assert.Equal(t, model.StatusTerminating, f.reload(sent.Command().TaskID, 0).Status())
+}

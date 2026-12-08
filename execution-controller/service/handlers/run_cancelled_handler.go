@@ -86,7 +86,7 @@ func (h *RunCancelledHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 		return nil, err
 	}
 	now := h.now()
-	c := &cancelScope{snap: &runSnapshot{lookup: h.runJobs, runID: evt.RunID.String()}, stopRuns: map[workerconn.Identity][]uuid.UUID{}}
+	c := &cancelScope{snap: &runSnapshot{lookup: h.runJobs, runID: evt.RunID.String()}, stopRuns: map[workerconn.Identity]*stopRun{}}
 	stopped := map[attemptOf]bool{}
 	for _, d := range open {
 		job, err := h.stopRow(ctx, u, c, d, now)
@@ -125,37 +125,61 @@ func (h *RunCancelledHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 }
 
 // cancelScope is what one cancel gathers as it stops the run's rows: the
-// run's read of the API, and, by worker, the attempts its StopRun names.
+// run's read of the API, and, by worker, the StopRun to write.
 type cancelScope struct {
 	snap     *runSnapshot
-	stopRuns map[workerconn.Identity][]uuid.UUID
+	stopRuns map[workerconn.Identity]*stopRun
+}
+
+// stopRun is the StopRun a cancel writes for one worker: the attempts it
+// names, and whether it must be written even when every one of them was
+// named by a StopRun sent before (runWide: the worker may hold a Job of a
+// named attempt execution-controller has no record of).
+type stopRun struct {
+	attempts []uuid.UUID
+	runWide  bool
+}
+
+// of returns the StopRun of the worker id names, adding an empty one.
+func (c *cancelScope) of(id workerconn.Identity) *stopRun {
+	sr, ok := c.stopRuns[id]
+	if !ok {
+		sr = &stopRun{}
+		c.stopRuns[id] = sr
+	}
+	return sr
 }
 
 // nameInStopRun names d, an attempt of the worker that awaits its exit
 // record, in the StopRun of its worker.
 func (c *cancelScope) nameInStopRun(d *model.Deployment) {
-	id := workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}
-	c.stopRuns[id] = append(c.stopRuns[id], d.ID())
+	sr := c.of(workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()})
+	sr.attempts = append(sr.attempts, d.ID())
 }
 
-// stopRunFor makes sure the cancel writes a StopRun for the worker id names,
-// naming no attempt unless one is named in it too.
+// stopRunFor makes sure the cancel writes a StopRun of the run for the worker
+// id names, whatever StopRuns were sent before.
 func (c *cancelScope) stopRunFor(id workerconn.Identity) {
-	if _, ok := c.stopRuns[id]; !ok {
-		c.stopRuns[id] = []uuid.UUID{}
-	}
+	c.of(id).runWide = true
 }
 
 // writeStopRuns writes the StopRun of run for each worker that runs an
 // attempt the cancel stopped, and tells every instance of it once the
 // transaction commits.
-func (h *RunCancelledHandler) writeStopRuns(ctx context.Context, u uow.UnitOfWork, run uuid.UUID, stopRuns map[workerconn.Identity][]uuid.UUID) error {
-	for id, attempts := range stopRuns {
-		if err := u.WorkerIntentsRepo().AddStopRun(ctx, id, run, attempts); err != nil {
-			return err
+func (h *RunCancelledHandler) writeStopRuns(ctx context.Context, u uow.UnitOfWork, run uuid.UUID, stopRuns map[workerconn.Identity]*stopRun) error {
+	for id, sr := range stopRuns {
+		if len(sr.attempts) > 0 {
+			if err := u.WorkerIntentsRepo().AddStopRun(ctx, id, run, sr.attempts); err != nil {
+				return err
+			}
+		}
+		if sr.runWide {
+			if err := u.WorkerIntentsRepo().AddStopRun(ctx, id, run, nil); err != nil {
+				return err
+			}
 		}
 		h.logger.Info("A StopRun is written for the worker", "run_id", run, "tenant", id.TenantID, "worker", id.WorkerID,
-			"attempts", len(attempts))
+			"attempts", len(sr.attempts), "run_wide", sr.runWide)
 		u.AfterCommit(func() { workerintents.Notify(h.intents, h.logger, id, workerconn.IntentKindStopRun) })
 	}
 	return nil
