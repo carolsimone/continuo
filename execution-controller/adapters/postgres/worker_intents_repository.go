@@ -78,18 +78,36 @@ func (r *workerIntentRepository) AddStop(ctx context.Context, id workerconn.Iden
 }
 
 func (r *workerIntentRepository) AddStopRun(ctx context.Context, id workerconn.Identity, run uuid.UUID, attempts []uuid.UUID) error {
-	if attempts == nil {
-		attempts = []uuid.UUID{}
+	var sent []struct {
+		Attempts pq.StringArray `db:"attempts"`
+	}
+	if err := r.exec.SelectContext(ctx, &sent, `
+		SELECT attempts::text[] AS attempts FROM worker_intents
+		WHERE tenant_id = $1 AND worker_id = $2 AND kind = $3 AND run_id = $4 AND number IS NOT NULL`,
+		id.TenantID, id.WorkerID, workerconn.IntentKindStopRun, run); err != nil {
+		return fmt.Errorf("read the sent StopRuns of run %s for worker %s/%s: %w", run, id.TenantID, id.WorkerID, err)
+	}
+	named := map[string]bool{}
+	for _, row := range sent {
+		for _, a := range row.Attempts {
+			named[a] = true
+		}
+	}
+	unnamed := []uuid.UUID{}
+	for _, a := range attempts {
+		if !named[a.String()] {
+			unnamed = append(unnamed, a)
+		}
+	}
+	if len(attempts) > 0 && len(unnamed) == 0 {
+		return nil // a sent StopRun already names each attempt and stops every Job of the run
 	}
 	if _, err := r.exec.ExecContext(ctx, `
 		INSERT INTO worker_intents (tenant_id, worker_id, kind, run_id, attempts)
-		SELECT $1::varchar, $2::varchar, $3::text, $4::uuid, $5::uuid[]
-		WHERE NOT EXISTS (SELECT 1 FROM worker_intents
-		                  WHERE tenant_id = $1::varchar AND worker_id = $2::varchar AND kind = $3::text AND run_id = $4::uuid
-		                    AND number IS NOT NULL AND attempts @> $5::uuid[])
+		VALUES ($1, $2, $3, $4, $5::uuid[])
 		ON CONFLICT (tenant_id, worker_id, run_id) WHERE kind = '`+workerconn.IntentKindStopRun+`' AND number IS NULL AND withdrawn_at IS NULL
 		DO UPDATE SET attempts = ARRAY(SELECT DISTINCT a FROM unnest(worker_intents.attempts || EXCLUDED.attempts) AS a ORDER BY a)`,
-		id.TenantID, id.WorkerID, workerconn.IntentKindStopRun, run, pq.Array(attempts)); err != nil {
+		id.TenantID, id.WorkerID, workerconn.IntentKindStopRun, run, pq.Array(unnamed)); err != nil {
 		return fmt.Errorf("write the StopRun of run %s for worker %s/%s: %w", run, id.TenantID, id.WorkerID, err)
 	}
 	return nil

@@ -470,7 +470,8 @@ Only a dispatch `run-controller` still knows as `dispatched` creates an attempt,
 6. Write one StopRun per worker that runs an attempt of the run (AddStopRun:
    the run and the attempts, no number; a repeated cancel adds attempts to
    the unsent row; once one was sent, it writes nothing for attempts a sent
-   row named and a new row for any other attempt)
+   row named and a new row naming only the others; one naming no attempt
+   is always written)
 7. Mark the dedup row completed and commit; then notify the channel
    worker_intents naming each such worker, and delete, with foreground
    propagation, the Job of every row execution-controller runs itself that

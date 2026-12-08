@@ -17,6 +17,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 )
@@ -519,14 +520,14 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 		return nil, time.Time{}, fmt.Errorf("read the database's time: %w", err)
 	}
 	type stopped struct {
-		ID              uuid.UUID `db:"id"`
-		Since           time.Time `db:"since"`
-		DeadlineSeconds int64     `db:"deadline_seconds"`
+		ID     uuid.UUID `db:"id"`
+		Since  time.Time `db:"since"`
+		Recipe []byte    `db:"recipe"`
 	}
 	var locked []stopped
 	if err := r.exec.SelectContext(ctx, &locked, `
 		SELECT d.id, COALESCE(c.disconnected_since, c.valid_until, c.renewed_at, now()) AS since,
-		       COALESCE((i.recipe->'job'->>'deadline_seconds')::bigint, 0) AS deadline_seconds
+		       i.recipe
 		FROM deployments d
 		JOIN worker_connections c ON c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
 		LEFT JOIN worker_intents i ON i.deployment_id = d.id AND i.kind = '`+workerconn.IntentKindRun+`'
@@ -554,7 +555,15 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 	for _, row := range rows {
 		d := r.toAggregate(row)
 		l := byID[d.ID()]
-		out = append(out, model.OfflineStop{Deployment: d, OfflineSince: l.Since, JobDeadline: time.Duration(l.DeadlineSeconds) * time.Second})
+		stop := model.OfflineStop{Deployment: d, OfflineSince: l.Since}
+		if l.Recipe != nil {
+			rec, err := recipe.Decode(l.Recipe)
+			if err != nil {
+				return nil, time.Time{}, fmt.Errorf("the Run intent of attempt %s: %w", d.ID(), err)
+			}
+			stop.JobDeadline = time.Duration(rec.Job.DeadlineSeconds) * time.Second
+		}
+		out = append(out, stop)
 	}
 	return out, now, nil
 }

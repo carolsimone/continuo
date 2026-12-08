@@ -295,10 +295,9 @@ func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deploym
 // worker asked to stop that awaits its exit record while its worker has no
 // working connection, once the moment no pod of it can run has passed
 // (model.Deployment.NoPodRunsAfter, from the deadline its recipe gave its
-// Job): Kubernetes enforced
-// the Job's deadline in the worker's cluster, so the attempt ends stopped,
-// its report noting since when the worker is offline, and its Job capacity is
-// freed. The worker's exit record, should it return, is answered stored and
+// Job): Kubernetes enforced the Job's deadline in the worker's cluster, so
+// the attempt ends stopped, its report noting since when the worker is
+// offline, and its Job capacity is freed. The worker's exit record, should it return, is answered stored and
 // changes nothing. It returns how many attempts it settled.
 func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) {
 	settled := 0

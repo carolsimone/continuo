@@ -307,7 +307,6 @@ func TestWorkerIntents_AStopRunIsSentWithItsRunAndAttempts(t *testing.T) {
 
 	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{second.ID()}),
 		"a cancel repeated for attempts a sent StopRun named writes nothing")
-	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, nil))
 	later := uuid.New()
 	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{later}))
 	var rows int
@@ -319,6 +318,22 @@ func TestWorkerIntents_AStopRunIsSentWithItsRunAndAttempts(t *testing.T) {
 	assert.ElementsMatch(t, []uuid.UUID{first.ID(), second.ID()}, again[0].Attempts, "a sent StopRun keeps what it named")
 	assert.Equal(t, uint64(3), again[1].Number)
 	assert.Equal(t, []uuid.UUID{later}, again[1].Attempts)
+
+	// Attempts that two sent StopRuns named between them are named by no new
+	// one; only the attempt none of them named is.
+	last := uuid.New()
+	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{first.ID(), later, last}))
+	newest, err := postgres.NewWorkerIntentSender(db).NumberAndList(ctx, "ec-1", lease, 2)
+	require.NoError(t, err)
+	require.Len(t, newest, 2)
+	assert.Equal(t, []uuid.UUID{last}, newest[1].Attempts)
+
+	// A StopRun that names no attempt (the run's Jobs alone) is always written.
+	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, nil))
+	runWide, err := postgres.NewWorkerIntentSender(db).NumberAndList(ctx, "ec-1", lease, 4)
+	require.NoError(t, err)
+	require.Len(t, runWide, 1)
+	assert.Empty(t, runWide[0].Attempts)
 }
 
 // A transaction that must hold the worker's lease locks its row, and learns
