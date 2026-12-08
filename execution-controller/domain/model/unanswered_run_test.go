@@ -54,11 +54,11 @@ func TestAnUnansweredRunFailsForWhatKeptItsAnswerAway(t *testing.T) {
 			reason:  pkgmodel.FailureReasonWorkerOffline,
 			message: "worker offline since 2026-12-08T10:10:00Z",
 		},
-		"connected only after the start-by time: it was offline when the Run was due": {
+		"its connection opened only after the start-by time: it was offline at the start-by time": {
 			reach:   model.WorkerReach{Connected: true, ConnectedSince: startBy.Add(10 * time.Second)},
 			at:      onTime,
 			reason:  pkgmodel.FailureReasonWorkerOffline,
-			message: "worker offline until 2026-12-08T10:15:10Z, after the Run's start-by time 2026-12-08T10:15:00Z",
+			message: "the worker's connection opened at 2026-12-08T10:15:10Z, after the Run's start-by time 2026-12-08T10:15:00Z",
 		},
 		"connected since before the start-by time, the Run never sent: our side did not deliver it": {
 			reach:   model.WorkerReach{Connected: true, ConnectedSince: startBy.Add(-time.Minute)},
@@ -78,6 +78,12 @@ func TestAnUnansweredRunFailsForWhatKeptItsAnswerAway(t *testing.T) {
 			at:      onTime,
 			reason:  pkgmodel.FailureReasonControlPlaneUnavailable,
 			message: "continuo could not deliver the Run in time; it runs again (the execution-controller instance that held the worker's connection stopped renewing it at 2026-12-08T10:14:40Z)",
+		},
+		"a lease its instance stopped renewing long ago: the worker stays away on its own side": {
+			reach:   model.WorkerReach{LeaseRanOut: true, OfflineSince: onTime.Add(-model.ReconnectWithin - time.Second)},
+			at:      onTime,
+			reason:  pkgmodel.FailureReasonWorkerOffline,
+			message: "worker offline since 2026-12-08T10:13:46Z",
 		},
 		"judged late: execution-controller or Postgres was down when the Run was due": {
 			reach:   model.WorkerReach{OfflineSince: startBy.Add(-5 * time.Minute)},

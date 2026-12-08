@@ -515,8 +515,8 @@ func (r *deploymentsRepository) LockAcceptedOnWorker(ctx context.Context, tenant
 	return out, nil
 }
 
-// dbNow reads the database's time, which the locks of the offline settles
-// judge against.
+// dbNow reads the database's time, which the settles of offline workers'
+// stops and of unanswered Runs judge against.
 func (r *deploymentsRepository) dbNow(ctx context.Context) (time.Time, error) {
 	var now time.Time
 	if err := r.exec.QueryRowContext(ctx, `SELECT now()`).Scan(&now); err != nil {
@@ -594,17 +594,17 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 	return out, now, nil
 }
 
-// LockUnansweredRuns locks each unanswered attempt together with its Run
-// intent, so no instance numbers the Run while the transaction judges it, and
-// skips an attempt whose row or Run intent another transaction holds: it is
-// judged at a later pass. A worker with no lease row has never connected, and
-// is offline since now.
-func (r *deploymentsRepository) LockUnansweredRuns(ctx context.Context) ([]model.UnansweredRun, time.Time, error) {
+// LockUnansweredRun locks the first unanswered attempt, in id order, that skip
+// does not name, together with its Run intent, so no instance numbers the Run
+// while the transaction judges it; an attempt whose row or Run intent another
+// transaction holds is skipped, and judged at a later pass. A worker with no
+// lease row has never connected, and is offline since now.
+func (r *deploymentsRepository) LockUnansweredRun(ctx context.Context, skip []uuid.UUID) (model.UnansweredRun, time.Time, bool, error) {
 	now, err := r.dbNow(ctx)
 	if err != nil {
-		return nil, time.Time{}, err
+		return model.UnansweredRun{}, time.Time{}, false, err
 	}
-	type unanswered struct {
+	var locked []struct {
 		ID             uuid.UUID    `db:"id"`
 		RunSent        bool         `db:"run_sent"`
 		Connected      bool         `db:"connected"`
@@ -612,7 +612,6 @@ func (r *deploymentsRepository) LockUnansweredRuns(ctx context.Context) ([]model
 		LeaseRanOut    bool         `db:"lease_ran_out"`
 		OfflineSince   time.Time    `db:"offline_since"`
 	}
-	var locked []unanswered
 	if err := r.exec.SelectContext(ctx, &locked, `
 		SELECT d.id, i.number IS NOT NULL AS run_sent,
 		       (c.held_by_instance IS NOT NULL AND c.valid_until > now()) IS TRUE AS connected,
@@ -625,31 +624,24 @@ func (r *deploymentsRepository) LockUnansweredRuns(ctx context.Context) ([]model
 		WHERE d.mode = $1 AND d.status = $2 AND d.worker_id IS NOT NULL
 		  AND d.deployed_at IS NULL AND d.exit_digest IS NULL
 		  AND d.start_by IS NOT NULL AND d.start_by + make_interval(secs => $3) <= now()
+		  AND NOT (d.id = ANY(COALESCE($4::uuid[], '{}')))
 		ORDER BY d.id
+		LIMIT 1
 		FOR UPDATE OF d, i SKIP LOCKED`, string(model.ModeProduction), string(model.StatusStarting),
-		workerprotocol.UnansweredRunMargin.Seconds()); err != nil {
-		return nil, time.Time{}, fmt.Errorf("lock the unanswered Runs of workers: %w", err)
+		workerprotocol.UnansweredRunMargin.Seconds(), pq.Array(skip)); err != nil {
+		return model.UnansweredRun{}, time.Time{}, false, fmt.Errorf("lock an unanswered Run of a worker: %w", err)
 	}
 	if len(locked) == 0 {
-		return nil, now, nil
+		return model.UnansweredRun{}, now, false, nil
 	}
-	ids := make([]uuid.UUID, len(locked))
-	byID := make(map[uuid.UUID]unanswered, len(locked))
-	for i, l := range locked {
-		ids[i], byID[l.ID] = l.ID, l
+	l := locked[0]
+	ds, err := r.loadLocked(ctx, []uuid.UUID{l.ID})
+	if err != nil || len(ds) != 1 {
+		return model.UnansweredRun{}, time.Time{}, false, fmt.Errorf("load the unanswered Run of attempt %s: %w", l.ID, err)
 	}
-	ds, err := r.loadLocked(ctx, ids)
-	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("load the unanswered Runs of workers: %w", err)
-	}
-	out := make([]model.UnansweredRun, 0, len(ds))
-	for _, d := range ds {
-		l := byID[d.ID()]
-		out = append(out, model.UnansweredRun{Deployment: d, RunSent: l.RunSent, Worker: model.WorkerReach{
-			Connected: l.Connected, ConnectedSince: l.ConnectedSince.Time, LeaseRanOut: l.LeaseRanOut, OfflineSince: l.OfflineSince,
-		}})
-	}
-	return out, now, nil
+	return model.UnansweredRun{Deployment: ds[0], RunSent: l.RunSent, Worker: model.WorkerReach{
+		Connected: l.Connected, ConnectedSince: l.ConnectedSince.Time, LeaseRanOut: l.LeaseRanOut, OfflineSince: l.OfflineSince,
+	}}, now, true, nil
 }
 
 // openStatusesSQL lists, as SQL literals, the statuses of a deployment that

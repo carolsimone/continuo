@@ -603,10 +603,10 @@ vocabularies:
         description: the attempt's run was cancelled before its Run intent got a number; the attempt ends stopped at once, since no Job of it can exist.
       - value: worker_offline
         const: WorkerOffline
-        description: the attempt's Run was still unsent 30 seconds after its start-by time and the fault was on the worker's side (it had no connection when the Run was due); the attempt fails worker_offline.
+        description: the attempt's Run was still unsent 30 seconds after its start-by time and the fault was on the worker's side (it had no connection at the Run's start-by time); the attempt fails worker_offline.
       - value: control_plane_unavailable
         const: ControlPlaneUnavailable
-        description: the attempt's Run was still unsent 30 seconds after its start-by time because continuo's own side could not deliver it; the attempt fails control_plane_unavailable.
+        description: the attempt's Run was still unsent 30 seconds after its start-by time because continuo's control plane could not deliver it; the attempt fails control_plane_unavailable.
 
   - name: node_runtime
     const: NodeRuntime
@@ -847,7 +847,7 @@ vocabularies:
       - value: worker_offline
         const: WorkerOffline
         class: infra
-        description: the worker could not take the attempt's Run in time - it had no connection when the Run was due, it did not answer the Run sent to it within 30 seconds of its start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
+        description: the worker could not take the attempt's Run in time - it had no connection at the Run's start-by time, it did not answer the Run sent to it within 30 seconds of its start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
       - value: worker_not_ready
         const: WorkerNotReady
         class: infra
@@ -855,7 +855,7 @@ vocabularies:
       - value: control_plane_unavailable
         const: ControlPlaneUnavailable
         class: infra
-        description: continuo's own side could not deliver the attempt's Run within 30 seconds of its start-by time (the worker was connected but no execution-controller instance sent the Run, the instance holding the worker's connection stopped without closing it, or execution-controller or Postgres was down when the Run was due); run-controller retries it without counting it against the task's retry budget.
+        description: continuo's control plane could not deliver the attempt's Run within 30 seconds of its start-by time (the worker was connected but no execution-controller instance sent the Run, the instance holding the worker's connection stopped without closing it, or execution-controller or Postgres was down when the Run was due); run-controller retries it without counting it against the task's retry budget.
       - value: attempt_lost
         const: AttemptLost
         class: infra

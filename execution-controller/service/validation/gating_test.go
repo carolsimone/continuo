@@ -48,8 +48,8 @@ func (r *chainDepRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deploym
 func (r *chainDepRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
 	return nil, time.Time{}, nil
 }
-func (r *chainDepRepo) LockUnansweredRuns(context.Context) ([]model.UnansweredRun, time.Time, error) {
-	return nil, time.Time{}, nil
+func (r *chainDepRepo) LockUnansweredRun(context.Context, []uuid.UUID) (model.UnansweredRun, time.Time, bool, error) {
+	return model.UnansweredRun{}, time.Time{}, false, nil
 }
 
 func (r *chainDepRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {

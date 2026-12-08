@@ -690,9 +690,9 @@ type IntentWithdrawalReason string
 const (
 	// IntentWithdrawalReasonRunCancelled — the attempt's run was cancelled before its Run intent got a number; the attempt ends stopped at once, since no Job of it can exist.
 	IntentWithdrawalReasonRunCancelled IntentWithdrawalReason = "run_cancelled"
-	// IntentWithdrawalReasonWorkerOffline — the attempt's Run was still unsent 30 seconds after its start-by time and the fault was on the worker's side (it had no connection when the Run was due); the attempt fails worker_offline.
+	// IntentWithdrawalReasonWorkerOffline — the attempt's Run was still unsent 30 seconds after its start-by time and the fault was on the worker's side (it had no connection at the Run's start-by time); the attempt fails worker_offline.
 	IntentWithdrawalReasonWorkerOffline IntentWithdrawalReason = "worker_offline"
-	// IntentWithdrawalReasonControlPlaneUnavailable — the attempt's Run was still unsent 30 seconds after its start-by time because continuo's own side could not deliver it; the attempt fails control_plane_unavailable.
+	// IntentWithdrawalReasonControlPlaneUnavailable — the attempt's Run was still unsent 30 seconds after its start-by time because continuo's control plane could not deliver it; the attempt fails control_plane_unavailable.
 	IntentWithdrawalReasonControlPlaneUnavailable IntentWithdrawalReason = "control_plane_unavailable"
 )
 
@@ -1169,11 +1169,11 @@ const (
 	FailureReasonNodeLost FailureReason = "node_lost"
 	// FailureReasonJobMissing — the attempt's Job is gone from Kubernetes and nothing seen of the attempt shows how it ended.
 	FailureReasonJobMissing FailureReason = "job_missing"
-	// FailureReasonWorkerOffline — the worker could not take the attempt's Run in time - it had no connection when the Run was due, it did not answer the Run sent to it within 30 seconds of its start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
+	// FailureReasonWorkerOffline — the worker could not take the attempt's Run in time - it had no connection at the Run's start-by time, it did not answer the Run sent to it within 30 seconds of its start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerOffline FailureReason = "worker_offline"
 	// FailureReasonWorkerNotReady — the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerNotReady FailureReason = "worker_not_ready"
-	// FailureReasonControlPlaneUnavailable — continuo's own side could not deliver the attempt's Run within 30 seconds of its start-by time (the worker was connected but no execution-controller instance sent the Run, the instance holding the worker's connection stopped without closing it, or execution-controller or Postgres was down when the Run was due); run-controller retries it without counting it against the task's retry budget.
+	// FailureReasonControlPlaneUnavailable — continuo's control plane could not deliver the attempt's Run within 30 seconds of its start-by time (the worker was connected but no execution-controller instance sent the Run, the instance holding the worker's connection stopped without closing it, or execution-controller or Postgres was down when the Run was due); run-controller retries it without counting it against the task's retry budget.
 	FailureReasonControlPlaneUnavailable FailureReason = "control_plane_unavailable"
 	// FailureReasonAttemptLost — run-controller asked about an attempt execution-controller acknowledged, and execution-controller holds neither its row nor its Job.
 	FailureReasonAttemptLost FailureReason = "attempt_lost"

@@ -52,8 +52,8 @@ func (r *stubDeploymentsRepo) LoadForWorker(context.Context, uuid.UUID) (*model.
 func (r *stubDeploymentsRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
 	return nil, time.Time{}, nil
 }
-func (r *stubDeploymentsRepo) LockUnansweredRuns(context.Context) ([]model.UnansweredRun, time.Time, error) {
-	return nil, time.Time{}, nil
+func (r *stubDeploymentsRepo) LockUnansweredRun(context.Context, []uuid.UUID) (model.UnansweredRun, time.Time, bool, error) {
+	return model.UnansweredRun{}, time.Time{}, false, nil
 }
 
 func (r *stubDeploymentsRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {

@@ -185,7 +185,7 @@ func TestRecordAttemptReport_ThreeAttemptsThenTheTaskFails(t *testing.T) {
 	assert.Len(t, tc.skipped, 6, "ftable_c to ftable_h all read ftable_a")
 }
 
-// A failure caused by an outage on continuo's own side, control_plane_unavailable,
+// A failure caused by an outage on continuo's control plane, control_plane_unavailable,
 // is retried without using the task's retry budget: with a budget of 2, two
 // such failures and then two task failures are all retried, and only the
 // third task failure ends the task.

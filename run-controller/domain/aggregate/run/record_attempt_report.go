@@ -24,7 +24,7 @@ import (
 //     the success makes ready;
 //   - failed, when the failure's class is Retryable and the task's failed
 //     attempts, this one included, used no more of its retry budget than
-//     MaxRetries (a failure caused by an outage on continuo's own side uses
+//     MaxRetries (a failure caused by an outage on continuo's control plane uses
 //     none: UsesRetryBudget), adds the next attempt, dispatched and due for its
 //     first check, makes the task dispatched at that attempt and records its
 //     TaskDispatched, with the timeout the run's release gives the node;
@@ -119,7 +119,7 @@ func (r *Run) RecordAttemptReport(
 	case AttemptSucceeded:
 		return r.endTask(ctx, tasks, graph, rep.TaskID, task, TaskStatusSucceeded, d, now)
 	case AttemptFailed:
-		retry, err := r.retries(ctx, tasks, rep, task)
+		retry, err := r.retryFollows(ctx, tasks, rep, task)
 		if err != nil {
 			return nil, "", err
 		}
@@ -134,12 +134,12 @@ func (r *Run) RecordAttemptReport(
 	return nil, "", nil
 }
 
-// retries reports whether the failure rep reports of the task's current
+// retryFollows reports whether the failure rep reports of the task's current
 // attempt is followed by another attempt: on a running run, when its class is
 // Retryable and the task's failed attempts, this one included, used no more
 // of its retry budget than MaxRetries allows (RetriesUsed: a failure caused
-// by an outage on continuo's own side uses none).
-func (r *Run) retries(ctx context.Context, tasks TaskCollection, rep AttemptReport, task TaskAttemptState) (bool, error) {
+// by an outage on continuo's control plane uses none).
+func (r *Run) retryFollows(ctx context.Context, tasks TaskCollection, rep AttemptReport, task TaskAttemptState) (bool, error) {
 	if r.status != RunStatusRunning || !Retryable(rep.FailureReason.Class()) {
 		return false, nil
 	}

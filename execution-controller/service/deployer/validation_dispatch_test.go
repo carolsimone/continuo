@@ -76,8 +76,8 @@ func (r *fakeDeploymentRepo) LoadForWorker(context.Context, uuid.UUID) (*model.D
 func (r *fakeDeploymentRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
 	return nil, time.Time{}, nil
 }
-func (r *fakeDeploymentRepo) LockUnansweredRuns(context.Context) ([]model.UnansweredRun, time.Time, error) {
-	return nil, time.Time{}, nil
+func (r *fakeDeploymentRepo) LockUnansweredRun(context.Context, []uuid.UUID) (model.UnansweredRun, time.Time, bool, error) {
+	return model.UnansweredRun{}, time.Time{}, false, nil
 }
 
 func (r *fakeDeploymentRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
@@ -321,8 +321,8 @@ func (r *chainDeploymentRepo) LoadForWorker(context.Context, uuid.UUID) (*model.
 func (r *chainDeploymentRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
 	return nil, time.Time{}, nil
 }
-func (r *chainDeploymentRepo) LockUnansweredRuns(context.Context) ([]model.UnansweredRun, time.Time, error) {
-	return nil, time.Time{}, nil
+func (r *chainDeploymentRepo) LockUnansweredRun(context.Context, []uuid.UUID) (model.UnansweredRun, time.Time, bool, error) {
+	return model.UnansweredRun{}, time.Time{}, false, nil
 }
 
 func (r *chainDeploymentRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {

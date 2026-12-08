@@ -5,6 +5,7 @@ package workerreports_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -676,7 +677,7 @@ func TestFailUnansweredRuns_ASentRunGetsAStopInTheSameTransaction(t *testing.T) 
 }
 
 // A worker connected since before the start-by time that got no answer to
-// give means continuo's own side did not deliver the Run: the attempt fails
+// give means continuo's control plane did not deliver the Run: the attempt fails
 // control_plane_unavailable, which run-controller retries without using the
 // task's retry budget, and its unsent Run is withdrawn for that reason.
 func TestFailUnansweredRuns_AConnectedWorkerThatGotNoRunFailsControlPlaneUnavailable(t *testing.T) {
@@ -753,4 +754,53 @@ func TestFailUnansweredRuns_SkipsARunBeingNumbered(t *testing.T) {
 	failed, err = f.svc.FailUnansweredRuns(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 1, failed)
+}
+
+// refusingOutbox refuses the report of one task, as a failed write would.
+type refusingOutbox struct {
+	outbox.Repository
+	task uuid.UUID
+}
+
+func (o refusingOutbox) Create(ctx context.Context, e *outbox.Entry) error {
+	if e.AggregateID == o.task {
+		return errors.New("the outbox refuses this report")
+	}
+	return o.Repository.Create(ctx, e)
+}
+
+// refusingUoW is a Postgres unit of work whose outbox refuses one task's
+// report.
+type refusingUoW struct {
+	uow.UnitOfWork
+	task uuid.UUID
+}
+
+func (u refusingUoW) OutboxRepo() outbox.Repository {
+	return refusingOutbox{Repository: u.UnitOfWork.OutboxRepo(), task: u.task}
+}
+
+// An attempt that cannot be failed (here its report cannot be written) keeps
+// no other from failing on time: each attempt is failed in a transaction of
+// its own, the failure is returned, and the attempt is left for the next pass.
+func TestFailUnansweredRuns_AnAttemptThatCannotFailKeepsNoOtherWaiting(t *testing.T) {
+	f := newFixture(t)
+	f.goOffline(t)
+	broken := f.unanswered(t, 31*time.Second)
+	healthy := f.unanswered(t, 31*time.Second)
+	svc := workerreports.New(workerreports.Deps{
+		NewUoW: func() uow.UnitOfWork {
+			return refusingUoW{UnitOfWork: postgres.NewPostgresUnitOfWork(f.db, logger()), task: uuid.MustParse(broken.Command().TaskID)}
+		},
+		StopMetrics: f.stops, Intents: f.notified, Logger: logger(), ErrorMessageMaxLen: 2000,
+	})
+
+	failed, err := svc.FailUnansweredRuns(context.Background())
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), broken.ID().String())
+	assert.Equal(t, 1, failed)
+	assert.Equal(t, model.StatusDone, f.load(t, healthy.ID()).Status())
+	assert.Equal(t, model.StatusStarting, f.load(t, broken.ID()).Status(), "its transaction rolled back")
+	assert.Empty(t, f.runIntent(t, broken), "its Run is not withdrawn")
 }
