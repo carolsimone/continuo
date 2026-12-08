@@ -527,8 +527,9 @@ func main() {
 		os.Exit(1)
 	}
 	runWorker("worker_lease_renewal", workerSessions.Run)
-	// Every 30 seconds, an attempt asked to stop whose worker stays offline is
-	// settled stopped once no pod of it can run in the worker's cluster.
+	// Every offlineStopsInterval, an attempt asked to stop whose worker stays
+	// offline is settled stopped once no pod of it can run in the worker's
+	// cluster.
 	runWorker("offline_stops_settler", func(ctx context.Context) error {
 		ticker := time.NewTicker(offlineStopsInterval)
 		defer ticker.Stop()

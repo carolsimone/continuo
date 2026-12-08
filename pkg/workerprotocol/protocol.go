@@ -52,6 +52,12 @@ const (
 // worker; a worker pings no more often than KeepaliveTime.
 const KeepaliveMinTime = 20 * time.Second
 
+// PodStopGrace is the termination grace period of every Job pod the worker
+// creates: how long Kubernetes lets a pod's containers stop once the Job is
+// deleted or ran past its deadline. execution-controller counts on it when it
+// settles an attempt asked to stop whose worker stays offline.
+const PodStopGrace = 30 * time.Second
+
 // ExitVersion is the version of the exit record format the worker writes.
 const ExitVersion uint32 = 1
 

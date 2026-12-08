@@ -8,6 +8,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -283,26 +284,6 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 	assert.NotEqual(t, first.ID(), model.NewDeployment(other, nil, time.Now()).ID(), "another task")
 }
 
-// The record of an attempt a cancel names that execution-controller holds no
-// record of is rebuilt as an attempt of the worker asked to stop: it holds its
-// Job capacity until the worker answers, and its start-by time is the cancel's
-// time, the latest a Job of it could have been created.
-func TestAStoppingAttemptOfTheWorkerAwaitsTheWorkersAnswer(t *testing.T) {
-	now := time.Now()
-	d := model.NewStoppingOnWorker(deployableCmd(), nil, "worker", now)
-
-	assert.Equal(t, model.StatusTerminating, d.Status())
-	assert.Equal(t, "worker", d.WorkerID())
-	require.NotNil(t, d.StartBy())
-	assert.True(t, d.StartBy().Equal(now))
-	require.NotNil(t, d.Facts().StopRequestedAt)
-	assert.True(t, d.AwaitingResult())
-
-	_, err := d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:unknown"})
-	require.NoError(t, err)
-	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(d.Facts()))
-}
-
 // No pod of an attempt of the worker can run once its start-by time (the
 // latest the worker may create its Job), the start timeout and the task
 // timeout (the Job's deadline counts from its creation) and the pods' grace
@@ -317,7 +298,7 @@ func TestNoPodOfAWorkerAttemptRunsPastItsWindow(t *testing.T) {
 
 	at, ok := d.NoPodRunsAfter(15 * time.Minute)
 	require.True(t, ok)
-	assert.Equal(t, startBy.Add(15*time.Minute+time.Hour+model.PodStopGrace), at)
+	assert.Equal(t, startBy.Add(15*time.Minute+time.Hour+workerprotocol.PodStopGrace), at)
 
 	claimed := model.NewClaimedDeployment(cmd, nil, "worker", startBy)
 	_, ok = claimed.NoPodRunsAfter(15 * time.Minute)

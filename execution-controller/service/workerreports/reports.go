@@ -18,6 +18,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	workerintents "github.com/carolsimone/continuo/execution-controller/service/intents"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
@@ -148,9 +149,6 @@ func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p wo
 // snapshot does not list.
 const jobGoneWhileUnwatched = "the Job is gone: it was deleted while no worker watched it"
 
-// notifyTimeout bounds telling the instances of a new intent.
-const notifyTimeout = 10 * time.Second
-
 // SnapshotDone handles the end of the snapshot a worker sent after Welcome,
 // listing every attempt it holds. An attempt the worker accepted (it created
 // or adopted its Job) that has no exit record and that the snapshot does not
@@ -198,7 +196,7 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 		}
 		if lost > 0 {
 			id := lease.Identity
-			u.AfterCommit(func() { s.notifyIntents(id) })
+			u.AfterCommit(func() { workerintents.Notify(s.deps.Intents, s.deps.Logger, id, workerconn.IntentKindStop) })
 		}
 		return nil
 	})
@@ -206,21 +204,6 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 		return fmt.Errorf("handle the end of the snapshot of worker %s/%s: %w", lease.TenantID, lease.WorkerID, err)
 	}
 	return nil
-}
-
-// notifyIntents tells every instance that the worker has a new intent; a
-// failure is logged, and the instance that holds the worker's lease lists the
-// intent at its next heartbeat interval anyway.
-func (s *Service) notifyIntents(id workerconn.Identity) {
-	if s.deps.Intents == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
-	defer cancel()
-	if err := s.deps.Intents.Notify(ctx, id); err != nil {
-		s.deps.Logger.Warn("Telling the instances of a new intent failed; the instance that holds the worker's lease sends it at its next heartbeat interval",
-			"tenant", id.TenantID, "worker", id.WorkerID, "error", err)
-	}
 }
 
 // Exit stores the worker's exit record of an attempt and decides what it

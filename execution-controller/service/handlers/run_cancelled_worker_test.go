@@ -127,11 +127,10 @@ func TestRunCancelled_NamesEveryOpenAttemptOfTheWorkerInOneStopRun(t *testing.T)
 }
 
 // An attempt the cancel names that execution-controller holds no record of,
-// and of which its own cluster shows nothing, may be an attempt of the worker
-// whose record was lost: its record is rebuilt terminating, on the tenant's
-// worker, and named in the StopRun, so it is reported stopped only once the
-// worker answers that no pod of it can run.
-func TestRunCancelled_ANamedAttemptWithNoRecordIsAskedOfTheWorker(t *testing.T) {
+// and of which its own cluster shows nothing, is stored stopped and reported
+// stopped; the tenant's worker still gets a StopRun of the run, naming no
+// attempt, so any Job of the run the worker holds is deleted.
+func TestRunCancelled_ANamedAttemptWithNoRecordStillSendsTheWorkerAStopRun(t *testing.T) {
 	f := newFenceFlow(t)
 	f.registerWorker()
 	cmd := f.command(0)
@@ -139,11 +138,11 @@ func TestRunCancelled_ANamedAttemptWithNoRecordIsAskedOfTheWorker(t *testing.T) 
 	f.cancel(f.handler(noJobs{}), f.event(events.AttemptRef{TaskID: cmd.TaskID, Attempt: 0, JobName: cmd.JobName}))
 
 	got := f.reload(cmd.TaskID, 0)
-	assert.Equal(t, model.StatusTerminating, got.Status())
-	assert.Equal(t, "worker", got.WorkerID())
-	require.NotNil(t, got.StartBy())
-	assert.Empty(t, f.reports(cmd.TaskID), "nothing is reported before the worker answers")
+	assert.Equal(t, model.OutcomeStopped, got.Outcome())
+	reps := f.reports(cmd.TaskID)
+	require.Len(t, reps, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusStopped, reps[0].Status)
 	attempts, found := f.stopRunOf()
-	require.True(t, found)
-	assert.Equal(t, []string{got.ID().String()}, attempts)
+	require.True(t, found, "the worker is asked to stop the run's Jobs")
+	assert.Empty(t, attempts)
 }

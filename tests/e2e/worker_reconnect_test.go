@@ -412,7 +412,12 @@ func TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns(t *te
 	require.False(t, jobs.Items[0].finished(), "the Job still runs while the worker is offline")
 
 	scale(t, ctx, "worker", 1)
-	waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
+	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
+	// The StopRun must reach the worker before the Job's own deadline (the
+	// start timeout plus the fixture's one-minute task timeout), or the Job
+	// ends deadline_exceeded on its own; the log shows how much was used.
+	t.Logf("the worker is back at epoch %d, %s after the Job was created; its deadline is %s after",
+		back.Epoch, time.Since(a.job.Metadata.CreationTimestamp).Round(time.Second), jobStartTimeout(t, ctx)+deadlineTimeoutMinutes*time.Minute)
 
 	ended := waitForTaskEnded(t, ctx, clients, a.taskID, deadlineTable, 5*time.Minute)
 	require.Equal(t, []string{"0:stopped"}, ended.attempts,

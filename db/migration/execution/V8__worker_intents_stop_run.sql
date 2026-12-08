@@ -14,9 +14,11 @@ ALTER TABLE worker_intents ADD CONSTRAINT worker_intents_stop_run_fields_check
        AND (kind = 'stop_run') = (run_id IS NOT NULL)
        AND (kind = 'stop_run') = (attempts IS NOT NULL));
 
--- A worker gets one StopRun of a run: a cancel of the run repeated adds to it
--- while it is unsent.
-CREATE UNIQUE INDEX uq_worker_intents_stop_run ON worker_intents (tenant_id, worker_id, run_id) WHERE kind = 'stop_run';
+-- A worker has at most one unsent StopRun of a run: a cancel of the run
+-- repeated adds its attempts to it while it is unsent, and writes a new one
+-- once it was sent.
+CREATE UNIQUE INDEX uq_worker_intents_stop_run ON worker_intents (tenant_id, worker_id, run_id)
+    WHERE kind = 'stop_run' AND number IS NULL AND withdrawn_at IS NULL;
 
 COMMENT ON COLUMN worker_intents.kind IS 'what the intent asks: run (run the attempt with this recipe), stop (end the attempt: delete its Job and wait until its pods are gone), claim (tell what the worker holds of the attempt, and start nothing) or stop_run (end every attempt of the run and refuse any later Run of it)';
 COMMENT ON COLUMN worker_intents.deployment_id IS 'the attempt the intent is about; NULL for a stop_run, which is about a run';

@@ -271,7 +271,7 @@ func (o *Owner) Stored(es protocol.ExitStored) {
 	u, ok := o.unstored[es.Attempt]
 	if ok {
 		delete(o.unstored, es.Attempt)
-		if u.job == "" && !o.awaitsNoJobRecordLocked(u.record.Intent) {
+		if u.job == "" && !o.sharesIntentLocked(u) {
 			o.ledger.Settled(u.record.Intent)
 		}
 	}
@@ -285,17 +285,6 @@ func (o *Owner) Stored(es protocol.ExitStored) {
 		o.logger.Warn("Noting the stored exit record on its Job failed; the Job is kept until Kubernetes' own time-to-live",
 			"job_name", u.job, "error", err)
 	}
-}
-
-// awaitsNoJobRecordLocked reports whether a record with no Job that answers
-// intent n still waits to be stored. The caller holds o.mu.
-func (o *Owner) awaitsNoJobRecordLocked(n uint64) bool {
-	for _, u := range o.unstored {
-		if u.job == "" && u.record.Intent == n {
-			return true
-		}
-	}
-	return false
 }
 
 // emit hands m to the connector, or drops it when the queue is full.
@@ -480,7 +469,8 @@ func (o *Owner) toSendLocked(u *unstored) attempt.Record {
 }
 
 // sharesIntentLocked reports whether another record with no Job of u's
-// intent waits to be stored. The caller holds o.mu.
+// intent waits to be stored, u itself left out whether or not it is still
+// listed. The caller holds o.mu.
 func (o *Owner) sharesIntentLocked(u *unstored) bool {
 	for _, other := range o.unstored {
 		if other != u && other.job == "" && other.record.Intent == u.record.Intent {

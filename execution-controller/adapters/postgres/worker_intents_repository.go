@@ -84,9 +84,8 @@ func (r *workerIntentRepository) AddStopRun(ctx context.Context, id workerconn.I
 	if _, err := r.exec.ExecContext(ctx, `
 		INSERT INTO worker_intents (tenant_id, worker_id, kind, run_id, attempts)
 		VALUES ($1, $2, $3, $4, $5::uuid[])
-		ON CONFLICT (tenant_id, worker_id, run_id) WHERE kind = '`+workerconn.IntentKindStopRun+`'
-		DO UPDATE SET attempts = ARRAY(SELECT DISTINCT a FROM unnest(worker_intents.attempts || EXCLUDED.attempts) AS a ORDER BY a)
-		WHERE worker_intents.number IS NULL AND worker_intents.withdrawn_at IS NULL`,
+		ON CONFLICT (tenant_id, worker_id, run_id) WHERE kind = '`+workerconn.IntentKindStopRun+`' AND number IS NULL AND withdrawn_at IS NULL
+		DO UPDATE SET attempts = ARRAY(SELECT DISTINCT a FROM unnest(worker_intents.attempts || EXCLUDED.attempts) AS a ORDER BY a)`,
 		id.TenantID, id.WorkerID, workerconn.IntentKindStopRun, run, pq.Array(attempts)); err != nil {
 		return fmt.Errorf("write the StopRun of run %s for worker %s/%s: %w", run, id.TenantID, id.WorkerID, err)
 	}

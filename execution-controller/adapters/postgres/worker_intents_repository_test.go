@@ -275,7 +275,9 @@ func TestWorkerIntents_AClaimIsSentWhileTheAttemptAwaitsItsResult(t *testing.T) 
 // A StopRun is numbered in its place among the worker's intents and sent with
 // its run and the attempts it names, whatever state those attempts are in:
 // its Jobs may still run in the worker's cluster. Writing it again while it is
-// unsent adds the attempts it did not name; a worker has one StopRun of a run.
+// unsent adds the attempts it did not name; once it is sent, writing it again
+// writes a new StopRun, so an attempt a later cancel names still reaches the
+// worker.
 func TestWorkerIntents_AStopRunIsSentWithItsRunAndAttempts(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -302,15 +304,17 @@ func TestWorkerIntents_AStopRunIsSentWithItsRunAndAttempts(t *testing.T) {
 	assert.ElementsMatch(t, []uuid.UUID{first.ID(), second.ID()}, got.Attempts)
 	assert.Equal(t, uuid.Nil, got.Attempt, "a StopRun names no single attempt")
 
-	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{uuid.New()}),
-		"a StopRun already sent is not written again")
+	later := uuid.New()
+	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{later}))
 	var rows int
 	require.NoError(t, db.Get(&rows, `SELECT count(*) FROM worker_intents WHERE kind = 'stop_run' AND run_id = $1`, runID))
-	assert.Equal(t, 1, rows)
+	assert.Equal(t, 2, rows, "a StopRun already sent is not changed: a new one is written")
 	again, err := postgres.NewWorkerIntentSender(db).NumberAndList(ctx, "ec-1", lease, 0)
 	require.NoError(t, err)
-	require.Len(t, again, 1)
+	require.Len(t, again, 2)
 	assert.ElementsMatch(t, []uuid.UUID{first.ID(), second.ID()}, again[0].Attempts, "a sent StopRun keeps what it named")
+	assert.Equal(t, uint64(3), again[1].Number)
+	assert.Equal(t, []uuid.UUID{later}, again[1].Attempts)
 }
 
 // A transaction that must hold the worker's lease locks its row, and learns

@@ -22,7 +22,7 @@ const unknownText = "the worker holds no Job and no exit record of the attempt"
 // as stopAttempts does. An attempt the worker holds nothing of, in memory or
 // in Kubernetes, needs nothing: execution-controller already settled it.
 func (o *Owner) stop(ctx context.Context, number uint64, att string) {
-	o.stopAttempts(ctx, o.logger.With("number", number, "attempt", att), number, "", []string{att}, false)
+	o.stopAttempts(ctx, o.logger.With("number", number, "attempt", att), number, "", []string{att})
 }
 
 // stopRun acts on the StopRun intent number for run runID: the worker
@@ -34,7 +34,7 @@ func (o *Owner) stopRun(ctx context.Context, number uint64, runID string, atts [
 	o.mu.Lock()
 	o.fenced[runID] = o.now()
 	o.mu.Unlock()
-	o.stopAttempts(ctx, o.logger.With("number", number, "run", runID), number, runID, atts, true)
+	o.stopAttempts(ctx, o.logger.With("number", number, "run", runID), number, runID, atts)
 }
 
 // stopAttempts stops the attempts atts, and, when runID is set, every Job
@@ -48,9 +48,11 @@ func (o *Owner) stopRun(ctx context.Context, number uint64, runID string, atts [
 // whose container already ended (it exited, or the Job finished) keeps its
 // own result: the worker waits for its pods without deleting its Job. An
 // attempt whose record is sealed has it sent again. One the worker holds
-// nothing of, in memory or in Kubernetes, is answered unknown_attempt when
-// answerUnknown is set, and needs nothing otherwise.
-func (o *Owner) stopAttempts(ctx context.Context, log *slog.Logger, number uint64, runID string, atts []string, answerUnknown bool) {
+// nothing of, in memory or in Kubernetes, is answered unknown_attempt under a
+// StopRun (runID set), since execution-controller awaits its exit record, and
+// needs nothing under a Stop, whose attempt execution-controller settled
+// already.
+func (o *Owner) stopAttempts(ctx context.Context, log *slog.Logger, number uint64, runID string, atts []string) {
 	o.mu.Lock()
 	o.ledger.Pending(number)
 	o.mu.Unlock()
@@ -67,7 +69,7 @@ func (o *Owner) stopAttempts(ctx context.Context, log *slog.Logger, number uint6
 	if !o.awaitStopped(ctx, log, waiting) {
 		return
 	}
-	if answerUnknown {
+	if runID != "" {
 		recs := make([]attempt.Record, 0, len(unknown))
 		for _, att := range unknown {
 			log.Info("The StopRun names an attempt the worker holds nothing of", "attempt", att)
