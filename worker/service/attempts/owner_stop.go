@@ -246,7 +246,7 @@ func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) 
 			return true
 		}
 		if !o.now().Before(warnAt) {
-			log.Warn("A pod of a stopped attempt may still run; the next intent waits for it", "pods_of", len(hs))
+			log.Warn("A pod of a stopped attempt may still run; the next intent waits for it", "attempts_waiting", len(hs))
 			warnAt = o.now().Add(o.cfg.StopWarn)
 		}
 		select {

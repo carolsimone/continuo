@@ -59,10 +59,12 @@ type Config struct {
 	// logs that it still waits. Defaults 500 milliseconds and 60 seconds.
 	StopPoll time.Duration
 	StopWarn time.Duration
-	// FenceKeep is how long the worker remembers a run a StopRun stopped, and
-	// refuses a Run of it with run_fenced. Default 24 hours.
-	FenceKeep time.Duration
 }
+
+// fenceKeep is how long the worker remembers a run a StopRun stopped, and
+// refuses a Run of it with run_fenced: far longer than any Run of the run
+// that execution-controller numbered before the StopRun can take to arrive.
+const fenceKeep = 24 * time.Hour
 
 func (c Config) withDefaults() Config {
 	def := func(d *time.Duration, v time.Duration) {
@@ -79,7 +81,6 @@ func (c Config) withDefaults() Config {
 	def(&c.DeadlineGrace, 30*time.Second)
 	def(&c.StopWarn, time.Minute)
 	def(&c.StopPoll, 500*time.Millisecond)
-	def(&c.FenceKeep, 24*time.Hour)
 	if c.CreateTries <= 0 {
 		c.CreateTries = 3
 	}
@@ -120,7 +121,7 @@ type Owner struct {
 	// list the worker's Jobs; each holds "done up to" below its intent number.
 	claims map[string]uint64
 	// fenced are the runs a StopRun stopped, with when the worker acted on it:
-	// a Run of one is refused with run_fenced until FenceKeep passed.
+	// a Run of one is refused with run_fenced until fenceKeep passed.
 	fenced map[string]time.Time
 }
 
@@ -698,12 +699,12 @@ func (o *Owner) deliver(ctx context.Context, h *held, log string) string {
 	}
 }
 
-// cleanup forgets the runs stopped longer than FenceKeep ago and deletes the
+// cleanup forgets the runs stopped longer than fenceKeep ago and deletes the
 // Jobs whose exit record was stored longer than JobTTL ago.
 func (o *Owner) cleanup(ctx context.Context) {
 	o.mu.Lock()
 	for runID, at := range o.fenced {
-		if o.now().Sub(at) >= o.cfg.FenceKeep {
+		if o.now().Sub(at) >= fenceKeep {
 			delete(o.fenced, runID)
 		}
 	}

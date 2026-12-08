@@ -12,11 +12,13 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/serialization"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 // deploymentsRepository is the Postgres adapter implementing
@@ -516,41 +518,43 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 	if err := r.exec.QueryRowContext(ctx, `SELECT now()`).Scan(&now); err != nil {
 		return nil, time.Time{}, fmt.Errorf("read the database's time: %w", err)
 	}
-	var rows []*deploymentRow
-	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+	type stopped struct {
+		ID              uuid.UUID `db:"id"`
+		Since           time.Time `db:"since"`
+		DeadlineSeconds int64     `db:"deadline_seconds"`
+	}
+	var locked []stopped
+	if err := r.exec.SelectContext(ctx, &locked, `
+		SELECT d.id, COALESCE(c.disconnected_since, c.valid_until, c.renewed_at, now()) AS since,
+		       COALESCE((i.recipe->'job'->>'deadline_seconds')::bigint, 0) AS deadline_seconds
 		FROM deployments d
-		WHERE mode = $1 AND status = $2 AND worker_id IS NOT NULL AND exit_digest IS NULL
-		  AND start_by IS NOT NULL AND start_by < now()
-		  AND EXISTS (SELECT 1 FROM worker_connections c
-		              WHERE c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
-		                AND (c.valid_until IS NULL OR c.valid_until < now()))
-		ORDER BY id
-		FOR UPDATE SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating)); err != nil {
+		JOIN worker_connections c ON c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
+		LEFT JOIN worker_intents i ON i.deployment_id = d.id AND i.kind = '`+workerconn.IntentKindRun+`'
+		WHERE d.mode = $1 AND d.status = $2 AND d.exit_digest IS NULL
+		  AND d.start_by IS NOT NULL AND d.start_by < now()
+		  AND (c.valid_until IS NULL OR c.valid_until < now())
+		ORDER BY d.id
+		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating)); err != nil {
 		return nil, time.Time{}, fmt.Errorf("lock the stopped attempts of offline workers: %w", err)
 	}
-	if len(rows) == 0 {
+	if len(locked) == 0 {
 		return nil, now, nil
 	}
-	type offline struct {
-		TenantID string    `db:"tenant_id"`
-		WorkerID string    `db:"worker_id"`
-		Since    time.Time `db:"since"`
+	ids := make([]uuid.UUID, len(locked))
+	byID := make(map[uuid.UUID]stopped, len(locked))
+	for i, l := range locked {
+		ids[i], byID[l.ID] = l.ID, l
 	}
-	var workers []offline
-	if err := r.exec.SelectContext(ctx, &workers, `
-		SELECT tenant_id, worker_id, COALESCE(disconnected_since, valid_until, renewed_at, now()) AS since
-		FROM worker_connections
-		WHERE valid_until IS NULL OR valid_until < now()`); err != nil {
-		return nil, time.Time{}, fmt.Errorf("read the offline workers: %w", err)
-	}
-	since := make(map[[2]string]time.Time, len(workers))
-	for _, w := range workers {
-		since[[2]string{w.TenantID, w.WorkerID}] = w.Since
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments WHERE id = ANY($1) ORDER BY id`, pq.Array(ids)); err != nil {
+		return nil, time.Time{}, fmt.Errorf("load the stopped attempts of offline workers: %w", err)
 	}
 	out := make([]model.OfflineStop, 0, len(rows))
 	for _, row := range rows {
 		d := r.toAggregate(row)
-		out = append(out, model.OfflineStop{Deployment: d, OfflineSince: since[[2]string{d.TenantID(), d.WorkerID()}]})
+		l := byID[d.ID()]
+		out = append(out, model.OfflineStop{Deployment: d, OfflineSince: l.Since, JobDeadline: time.Duration(l.DeadlineSeconds) * time.Second})
 	}
 	return out, now, nil
 }

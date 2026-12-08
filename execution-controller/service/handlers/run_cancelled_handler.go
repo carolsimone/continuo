@@ -138,6 +138,14 @@ func (c *cancelScope) nameInStopRun(d *model.Deployment) {
 	c.stopRuns[id] = append(c.stopRuns[id], d.ID())
 }
 
+// stopRunFor makes sure the cancel writes a StopRun for the worker id names,
+// naming no attempt unless one is named in it too.
+func (c *cancelScope) stopRunFor(id workerconn.Identity) {
+	if _, ok := c.stopRuns[id]; !ok {
+		c.stopRuns[id] = []uuid.UUID{}
+	}
+}
+
 // writeStopRuns writes the StopRun of run for each worker that runs an
 // attempt the cancel stopped, and tells every instance of it once the
 // transaction commits.
@@ -362,9 +370,6 @@ func (h *RunCancelledHandler) stopRunOnTenantsWorker(ctx context.Context, u uow.
 	if err != nil || !found {
 		return err
 	}
-	id := workerconn.Identity{TenantID: tenantID, WorkerID: worker}
-	if _, ok := c.stopRuns[id]; !ok {
-		c.stopRuns[id] = []uuid.UUID{}
-	}
+	c.stopRunFor(workerconn.Identity{TenantID: tenantID, WorkerID: worker})
 	return nil
 }

@@ -138,7 +138,7 @@ func TestAWorkerEndingOtherThanStoppedIsTheAttemptsOwnResult(t *testing.T) {
 			Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: ending != pkgmodel.WorkerEndingNodeLost,
 				ExitCode: 137, FinishedAt: &after}}})
 		require.NoError(t, err)
-		want, _ := model.ReasonOfEnding(ending, false)
+		want, _ := model.ReasonOfEnding(ending)
 		assert.Equal(t, model.Verdict{Reason: want}, model.Classify(d.Facts()), ending)
 	}
 
@@ -285,9 +285,10 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 }
 
 // No pod of an attempt of the worker can run once its start-by time (the
-// latest the worker may create its Job), the start timeout and the task
-// timeout (the Job's deadline counts from its creation) and the pods' grace
-// period have passed. An attempt with no start-by time has no such moment.
+// latest the worker may create its Job), the Job's deadline (which its recipe
+// gave it, counted from the Job's creation) and the pods' grace period have
+// passed. An attempt with no start-by time, or no known deadline, has no such
+// moment.
 func TestNoPodOfAWorkerAttemptRunsPastItsWindow(t *testing.T) {
 	startBy := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 	cmd := deployableCmd()
@@ -296,12 +297,14 @@ func TestNoPodOfAWorkerAttemptRunsPastItsWindow(t *testing.T) {
 	require.NoError(t, d.Reserve())
 	require.NoError(t, d.AssignToWorker("worker", startBy))
 
-	at, ok := d.NoPodRunsAfter(15 * time.Minute)
+	at, ok := d.NoPodRunsAfter(75 * time.Minute)
 	require.True(t, ok)
-	assert.Equal(t, startBy.Add(15*time.Minute+time.Hour+workerprotocol.PodStopGrace), at)
+	assert.Equal(t, startBy.Add(75*time.Minute+workerprotocol.PodStopGrace), at)
+	_, ok = d.NoPodRunsAfter(0)
+	assert.False(t, ok, "no known deadline")
 
 	claimed := model.NewClaimedDeployment(cmd, nil, "worker", startBy)
-	_, ok = claimed.NoPodRunsAfter(15 * time.Minute)
+	_, ok = claimed.NoPodRunsAfter(75 * time.Minute)
 	assert.False(t, ok, "a claimed attempt has no start-by time")
 }
 

@@ -150,23 +150,27 @@ func (d *Deployment) ExitDigest() string                { return d.worker.exitDi
 // OfflineStop is an attempt of the worker asked to stop that awaits its exit
 // record while its worker has no working connection, offline since
 // OfflineSince: since its connection closed, or since its lease ran out.
+// JobDeadline is the deadline its Run's recipe gave its Job, zero when no Run
+// intent of it is held.
 type OfflineStop struct {
 	Deployment   *Deployment
 	OfflineSince time.Time
+	JobDeadline  time.Duration
 }
 
 // NoPodRunsAfter returns the moment after which no pod of the attempt can
 // still run in the worker's cluster, whether or not the worker watches it:
 // its start-by time (the latest the worker may create its Job), plus
-// startTimeout and the task's timeout (the Job's deadline, which Kubernetes
-// enforces from the Job's creation), plus the pods' termination grace period
-// (workerprotocol.PodStopGrace, which the worker sets on every Job pod). ok is false for an
-// attempt with no start-by time.
-func (d *Deployment) NoPodRunsAfter(startTimeout time.Duration) (time.Time, bool) {
-	if d.worker.startBy == nil {
+// jobDeadline (the deadline its recipe gave the Job, which Kubernetes
+// enforces from the Job's creation: the start timeout plus the task's
+// timeout), plus the pods' termination grace period
+// (workerprotocol.PodStopGrace, which the worker sets on every Job pod). ok
+// is false for an attempt with no start-by time or no known deadline.
+func (d *Deployment) NoPodRunsAfter(jobDeadline time.Duration) (time.Time, bool) {
+	if d.worker.startBy == nil || jobDeadline <= 0 {
 		return time.Time{}, false
 	}
-	return d.worker.startBy.Add(startTimeout + time.Duration(d.command.TimeoutSeconds)*time.Second + workerprotocol.PodStopGrace), true
+	return d.worker.startBy.Add(jobDeadline + workerprotocol.PodStopGrace), true
 }
 
 // SettleStoppedWhileOffline ends, stopped, an attempt of the worker asked to

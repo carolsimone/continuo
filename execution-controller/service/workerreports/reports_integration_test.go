@@ -24,6 +24,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -502,7 +503,8 @@ func TestExit_AStoppedEndingIsReportedStopped(t *testing.T) {
 }
 
 // stoppedLongAgo stores an attempt of acme's worker, asked to stop, whose
-// start-by time lies startByAgo in the past, with a task timeout of a minute.
+// start-by time lies startByAgo in the past, with the Run intent that gave
+// its Job a deadline of three minutes.
 func (f *fixture) stoppedLongAgo(t *testing.T, startByAgo time.Duration) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
@@ -518,6 +520,9 @@ func (f *fixture) stoppedLongAgo(t *testing.T, startByAgo time.Duration) *model.
 	_, err := d.Stop(time.Now())
 	require.NoError(t, err)
 	require.NoError(t, repo.Save(ctx, d))
+	require.NoError(t, postgres.NewWorkerIntentRepository(f.db).AddRun(ctx, workerconn.RunIntent{Identity: acme, Attempt: d.ID(),
+		StartBy: *d.StartBy(), Recipe: recipe.Recipe{Version: recipe.Version,
+			Job: recipe.Job{Name: d.JobName(), Kind: recipe.KindTask, StartTimeoutSeconds: 120, DeadlineSeconds: 180}}}))
 	return d
 }
 
@@ -530,24 +535,23 @@ func (f *fixture) goOffline(t *testing.T) {
 }
 
 // An attempt asked to stop whose worker stays away is settled stopped once
-// its start-by time plus the start timeout plus its task timeout (and the
-// pods' grace period) has passed: by then Kubernetes stopped every pod of it.
+// its start-by time plus its Job's deadline (and the pods' grace period) has
+// passed: by then Kubernetes stopped every pod of it.
 // The report notes since when the worker is offline. Before the window ends,
 // or while the worker is connected, the attempt waits for the worker.
 func TestSettleStopsOfOfflineWorkers_SettlesAnAttemptOnceNoPodOfItCanRun(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	startTimeout := 2 * time.Minute
-	// The window is 2m start timeout + 1m task timeout + 30s grace.
+	// The window is the Job's 3m deadline + 30s grace.
 	due := f.stoppedLongAgo(t, 4*time.Minute)
 	early := f.stoppedLongAgo(t, 3*time.Minute)
 
-	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx, startTimeout)
+	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, settled, "a connected worker sends the exit record itself")
 
 	f.goOffline(t)
-	settled, err = f.svc.SettleStopsOfOfflineWorkers(ctx, startTimeout)
+	settled, err = f.svc.SettleStopsOfOfflineWorkers(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, 1, settled)
 
@@ -560,7 +564,7 @@ func TestSettleStopsOfOfflineWorkers_SettlesAnAttemptOnceNoPodOfItCanRun(t *test
 	assert.Equal(t, 1, f.stops.stopped)
 	assert.Equal(t, model.StatusTerminating, f.load(t, early.ID()).Status(), "its window has not passed")
 
-	again, err := f.svc.SettleStopsOfOfflineWorkers(ctx, startTimeout)
+	again, err := f.svc.SettleStopsOfOfflineWorkers(ctx)
 	require.NoError(t, err)
 	assert.Zero(t, again, "a settled attempt is settled once")
 

@@ -82,14 +82,9 @@ var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 
 // ReasonOfEnding returns the failure reason the worker's ending e stands
 // for, "" when the exit code decides, and whether e is a word
-// execution-controller knows. A Job deleted under the worker's watch
-// (vanished) is job_missing, and an attempt the worker holds nothing of
-// (unknown_attempt) attempt_lost, unless a stop was asked for
-// (stopRequested): then the attempt ends stopped (stoppedByWorker).
-func ReasonOfEnding(e pkgmodel.WorkerEnding, stopRequested bool) (pkgmodel.FailureReason, bool) {
-	if stopRequested && (e == pkgmodel.WorkerEndingVanished || e == pkgmodel.WorkerEndingUnknownAttempt) {
-		return "", true
-	}
+// execution-controller knows. An ending that a stop explains (stoppedByWorker)
+// ends the attempt stopped instead, whatever reason it stands for alone.
+func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 	if reason, ok := decidedEndings[e]; ok {
 		return reason, true
 	}
@@ -108,7 +103,7 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding, stopRequested bool) (pkgmodel.Failu
 // code.
 func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd}
-	reason, _ := ReasonOfEnding(r.Ending, stopRequested)
+	reason, _ := ReasonOfEnding(r.Ending)
 	if r.stoppedByWorker(stopRequested) {
 		f.WorkerStop, reason = WorkerStopStopped, ""
 	}

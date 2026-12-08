@@ -276,8 +276,9 @@ func TestWorkerIntents_AClaimIsSentWhileTheAttemptAwaitsItsResult(t *testing.T) 
 // its run and the attempts it names, whatever state those attempts are in:
 // its Jobs may still run in the worker's cluster. Writing it again while it is
 // unsent adds the attempts it did not name; once it is sent, writing it again
-// writes a new StopRun, so an attempt a later cancel names still reaches the
-// worker.
+// for an attempt no sent StopRun named writes a new StopRun, so that attempt
+// still reaches the worker, and writing it for attempts a sent one named
+// writes nothing, so a cancel run-controller repeats piles up no StopRuns.
 func TestWorkerIntents_AStopRunIsSentWithItsRunAndAttempts(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -304,6 +305,9 @@ func TestWorkerIntents_AStopRunIsSentWithItsRunAndAttempts(t *testing.T) {
 	assert.ElementsMatch(t, []uuid.UUID{first.ID(), second.ID()}, got.Attempts)
 	assert.Equal(t, uuid.Nil, got.Attempt, "a StopRun names no single attempt")
 
+	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{second.ID()}),
+		"a cancel repeated for attempts a sent StopRun named writes nothing")
+	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, nil))
 	later := uuid.New()
 	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{later}))
 	var rows int

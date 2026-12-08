@@ -536,7 +536,7 @@ func main() {
 		for {
 			select {
 			case <-ticker.C:
-				if _, err := workerReports.SettleStopsOfOfflineWorkers(ctx, cfg.JobStartTimeout); err != nil {
+				if _, err := workerReports.SettleStopsOfOfflineWorkers(ctx); err != nil {
 					logger.Error("Settling the stopped attempts of offline workers failed", "error", err)
 				}
 			case <-ctx.Done():
