@@ -5,9 +5,9 @@
 # Every push to main that changes a path in deploy.yml's release filter publishes
 # a :<commit-sha> of every image. deploy/continuo/CHANGELOG.md is such a path, so a
 # release cut that changes only the changelog publishes like any other commit.
-# That run queues behind others on the shared self-hosted runners, often for an
-# hour or more, and retag-images.sh fails on a commit whose images are not there
-# yet.
+# deploy.yml runs one run at a time, so that run can queue behind an earlier
+# run's dev deploy, and retag-images.sh fails on a commit whose images are not
+# there yet.
 #
 # It exits 0 as soon as one of two things holds:
 #   - a deploy.yml run of the commit has finished every build-publish job with

@@ -217,3 +217,14 @@ func TestCIShardedJobsSkipOnlyOnDocsOnly(t *testing.T) {
 		t.Errorf("job %s runs only if %q: the final job fails on a skipped job unless the pull request is docs-only; condition its steps instead", name, job.If)
 	}
 }
+
+// ci-sharded builds images whose base tag resolves from the daemon's own image
+// store, such as trino-seed-load's FROM continuo-dbt:latest. Only buildx's
+// docker driver reads that store; a docker-container builder looks the tag up
+// on docker.io and fails with "pull access denied". The workflow's env pins the
+// driver for every job's own processes.
+func TestCIShardedBuildsWithTheDockerDriver(t *testing.T) {
+	if got := readCIShardedWorkflow(t).Env["BUILDX_BUILDER"]; got != "default" {
+		t.Errorf("ci-sharded.yml sets BUILDX_BUILDER to %q, want default: its builds resolve local-only base tags from the daemon's image store", got)
+	}
+}

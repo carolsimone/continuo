@@ -60,9 +60,9 @@ jobs:
   wait-for-images:
     # Tag-derived, so push-only: see the workflow_dispatch comment above.
     if: github.event_name == 'push'
-    # GitHub-hosted, so the wait holds neither of the two self-hosted agents the
-    # deploy run it waits for needs. The limit outlasts that run's queue and its
-    # builds, which take an hour or two when the runners are busy.
+    # The limit covers that run's queue and its builds: deploy.yml runs one run
+    # at a time, so the run of the tagged commit can wait behind an earlier
+    # run's dev deploy.
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
@@ -84,7 +84,7 @@ jobs:
     # Tag-derived, so push-only: see the workflow_dispatch comment above.
     if: github.event_name == 'push'
     needs: wait-for-images
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -99,11 +99,6 @@ jobs:
           # origin/main below needs commits this tag's shallow default
           # clone would otherwise omit.
           fetch-depth: 0
-
-      - name: Isolate Docker client state
-        # Without this, a concurrent job's docker/login-action post step logs out
-        # and the imagetools retags below lose their ghcr credentials mid-flight.
-        uses: ./.github/actions/isolate-docker-state
 
       - name: Resolve release metadata
         id: meta
@@ -162,7 +157,7 @@ jobs:
     needs:
       - retag-images
       - install-test
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
@@ -172,11 +167,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Isolate Docker client state
-        # Without this, a concurrent job's docker/login-action post step logs out
-        # and the digest lookups below lose their ghcr credentials mid-flight.
-        uses: ./.github/actions/isolate-docker-state
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -248,10 +238,9 @@ jobs:
       (github.event_name == 'workflow_dispatch' ||
         (needs.retag-images.result == 'success' &&
          needs.publish-chart.result == 'success'))
-    # The `kind` label picks a self-hosted box set up to create kind clusters.
-    # Each box runs one job at a time, so this job's cluster never shares a
-    # box with another job's.
-    runs-on: [self-hosted, kind]
+    # arm64, so the install runs the arm64 variant of every published image;
+    # install-test runs the amd64 variant on an x86 runner.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
       # Derived from the tag on a release, supplied by the operator on a manual
@@ -261,11 +250,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Isolate Docker client state
-        # Without this, a concurrent job's docker/login-action post step logs
-        # out and this job's image pulls lose their ghcr credentials mid-flight.
-        uses: ./.github/actions/isolate-docker-state
 
       - name: Create kind cluster
         uses: helm/kind-action@v1.15.2
@@ -282,10 +266,9 @@ jobs:
           OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
-          # Anonymous pull through a registry config this job owns. A plain
-          # `helm registry logout` would clear credentials that the runner's
-          # other jobs share; an empty auths map instead proves the chart and
-          # its images are reachable the way a stranger reaches them.
+          # Anonymous pull through a registry config with an empty auths map,
+          # which proves the chart and its images are reachable the way a
+          # stranger reaches them.
           printf '{"auths":{}}' > "${GITHUB_WORKSPACE}/.helm-anon-registry.json"
           export HELM_REGISTRY_CONFIG="${GITHUB_WORKSPACE}/.helm-anon-registry.json"
           export CHART="oci://ghcr.io/${OWNER}/charts/continuo"
@@ -295,12 +278,6 @@ jobs:
       - name: Diagnostics on failure
         if: failure()
         run: bash scripts/install-test/diagnose.sh
-
-      - name: Delete kind cluster
-        # The agent is long-lived, so an abandoned cluster would sit on the box
-        # holding memory and a fixed name until something else tripped over it.
-        if: always()
-        run: kind delete cluster --name smoke-published
 
   # Publishes the GitHub Release for the tag. Runs last, so a Release only exists
   # once the images are retagged, the install test passed, the chart is pushed

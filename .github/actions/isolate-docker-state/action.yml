@@ -1,8 +1,8 @@
 name: Isolate Docker client state
 description: >
-  Point DOCKER_CONFIG at a private per-job directory. On a self-hosted runner
-  every job runs as the same OS user, so jobs otherwise share one ~/.docker
-  and read each other's buildx builder selection and registry credentials.
+  Point DOCKER_CONFIG at an empty directory private to the job, so the job's
+  Docker commands carry no registry credentials and no buildx builder
+  selection but the ones the job itself sets up.
 
 runs:
   using: composite
