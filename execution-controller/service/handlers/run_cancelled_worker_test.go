@@ -127,32 +127,15 @@ func TestRunCancelled_NamesEveryOpenAttemptOfTheWorkerInOneStopRun(t *testing.T)
 }
 
 // An attempt the cancel names that execution-controller holds no record of,
-// and of which its own cluster shows nothing, is stored stopped and reported
-// stopped; the tenant's worker still gets a StopRun of the run, naming no
-// attempt, so any Job of the run the worker holds is deleted.
-func TestRunCancelled_ANamedAttemptWithNoRecordStillSendsTheWorkerAStopRun(t *testing.T) {
+// and of which its own cluster shows nothing, may be an attempt of the worker
+// whose record was lost: its record is rebuilt terminating on the tenant's
+// worker, with no start-by time, and named in the StopRun, so it is reported
+// stopped only once the worker answers that no pod of it can run. That holds
+// even when the run's other attempts on the worker were all named by a
+// StopRun sent before.
+func TestRunCancelled_ANamedAttemptWithNoRecordWaitsForTheWorker(t *testing.T) {
 	f := newFenceFlow(t)
-	f.registerWorker()
-	cmd := f.command(0)
-
-	f.cancel(f.handler(noJobs{}), f.event(events.AttemptRef{TaskID: cmd.TaskID, Attempt: 0, JobName: cmd.JobName}))
-
-	got := f.reload(cmd.TaskID, 0)
-	assert.Equal(t, model.OutcomeStopped, got.Outcome())
-	reps := f.reports(cmd.TaskID)
-	require.Len(t, reps, 1)
-	assert.Equal(t, pkgmodel.AttemptStatusStopped, reps[0].Status)
-	attempts, found := f.stopRunOf()
-	require.True(t, found, "the worker is asked to stop the run's Jobs")
-	assert.Empty(t, attempts)
-}
-
-// A cancel that names an attempt with no record still sends the worker a
-// StopRun of the run when its other attempts on the worker were all named by
-// a StopRun sent before: the run's Jobs are stopped again.
-func TestRunCancelled_ARunWideStopRunIsWrittenBesideSentAttempts(t *testing.T) {
-	f := newFenceFlow(t)
-	sent := f.handed(true)
+	f.handed(true)
 	f.cancel(f.handler(noJobs{}), f.event())
 	lease, _, err := postgres.NewWorkerConnectionRepository(f.db).Take(context.Background(),
 		workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"}, Instance: "ec-1"}, time.Minute)
@@ -163,10 +146,14 @@ func TestRunCancelled_ARunWideStopRunIsWrittenBesideSentAttempts(t *testing.T) {
 
 	f.cancel(f.handler(noJobs{}), f.event(events.AttemptRef{TaskID: lost.TaskID, Attempt: 0, JobName: lost.JobName}))
 
+	got := f.reload(lost.TaskID, 0)
+	assert.Equal(t, model.StatusTerminating, got.Status())
+	assert.Equal(t, "worker", got.WorkerID())
+	assert.Nil(t, got.StartBy(), "no start-by time: only the worker's answer settles it")
+	assert.Empty(t, f.reports(lost.TaskID), "nothing is reported before the worker answers")
 	var unsent []string
-	require.NoError(t, f.db.Select(&unsent, `SELECT coalesce(array_to_string(attempts, ','), '') FROM worker_intents
+	require.NoError(t, f.db.Select(&unsent, `SELECT array_to_string(attempts, ',') FROM worker_intents
 		WHERE kind = 'stop_run' AND run_id = $1 AND number IS NULL`, f.runID))
-	require.Len(t, unsent, 1, "a StopRun naming no attempt is written for the lost attempt")
-	assert.Empty(t, unsent[0], "the attempt the sent StopRun named is not named again")
-	assert.Equal(t, model.StatusTerminating, f.reload(sent.Command().TaskID, 0).Status())
+	require.Len(t, unsent, 1)
+	assert.Equal(t, got.ID().String(), unsent[0], "the lost attempt is named in a new StopRun")
 }

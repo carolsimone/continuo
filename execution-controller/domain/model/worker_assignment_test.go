@@ -284,6 +284,25 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 	assert.NotEqual(t, first.ID(), model.NewDeployment(other, nil, time.Now()).ID(), "another task")
 }
 
+// The record of an attempt a cancel names that execution-controller holds no
+// record of is rebuilt as an attempt of the worker asked to stop: it holds its
+// Job capacity until the worker answers, and has no start-by time, so only
+// the worker's answer settles it.
+func TestAStoppingAttemptOfTheWorkerAwaitsTheWorkersAnswer(t *testing.T) {
+	d := model.NewStoppingOnWorker(deployableCmd(), nil, "worker", time.Now())
+
+	assert.Equal(t, model.StatusTerminating, d.Status())
+	assert.Equal(t, "worker", d.WorkerID())
+	assert.Nil(t, d.StartBy())
+	require.NotNil(t, d.Facts().StopRequestedAt)
+	_, ok := d.NoPodRunsAfter(time.Hour)
+	assert.False(t, ok)
+
+	_, err := d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:unknown"})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(d.Facts()))
+}
+
 // No pod of an attempt of the worker can run once its start-by time (the
 // latest the worker may create its Job), the Job's deadline (which its recipe
 // gave it, counted from the Job's creation) and the pods' grace period have

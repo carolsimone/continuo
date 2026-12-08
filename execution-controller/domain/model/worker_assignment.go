@@ -64,6 +64,21 @@ func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID
 	return d
 }
 
+// NewStoppingOnWorker rebuilds the record of an attempt a cancel names that
+// execution-controller held no record of and of which its own cluster shows
+// nothing: it may be an attempt of the worker workerID whose record was lost,
+// whose Job may still run in the worker's cluster. It is terminating, asked
+// to stop at now, and holds its Job capacity until the worker answers the
+// StopRun that names it. It has no start-by time, since no Run of it is
+// known, so only the worker's answer settles it, never the offline window.
+func NewStoppingOnWorker(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time) *Deployment {
+	d := NewDeployment(cmd, msgProcID, now)
+	d.status = StatusTerminating
+	d.worker = workerAssignment{workerID: workerID}
+	d.recordStopRequest(now)
+	return d
+}
+
 // MarkAccepted records that the worker created the attempt's Job, or adopted
 // it, at now, and reports whether that was news.
 func (d *Deployment) MarkAccepted(now time.Time) bool {

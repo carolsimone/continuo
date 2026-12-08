@@ -41,9 +41,11 @@ import (
 // one with an unfinished pod but no Job is left for run-controller's next cancel. Each
 // attempt the cancel names is answered too: a row
 // that has ended has its last report sent again; an attempt with no row but a
-// Job has its record rebuilt and moved to terminating; one with neither is
-// stored stopped and reported stopped (the tenant's worker, when it has one,
-// still gets a StopRun of the run, which deletes any Job of the run it holds), unless a pod of it has not finished,
+// Job has its record rebuilt and moved to terminating; one with neither, of a
+// tenant that has a worker, has its record rebuilt terminating on that worker
+// and is named in the StopRun, so it is reported stopped only once the worker
+// answers; one with neither, of a tenant with no worker, is
+// stored stopped and reported stopped, unless a pod of it has not finished,
 // in which case nothing is written for it and run-controller's next cancel names it
 // again. Each attempt reported stopped is counted once the transaction
 // commits.
@@ -86,7 +88,7 @@ func (h *RunCancelledHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 		return nil, err
 	}
 	now := h.now()
-	c := &cancelScope{snap: &runSnapshot{lookup: h.runJobs, runID: evt.RunID.String()}, stopRuns: map[workerconn.Identity]*stopRun{}}
+	c := &cancelScope{snap: &runSnapshot{lookup: h.runJobs, runID: evt.RunID.String()}, stopRuns: map[workerconn.Identity][]uuid.UUID{}}
 	stopped := map[attemptOf]bool{}
 	for _, d := range open {
 		job, err := h.stopRow(ctx, u, c, d, now)
@@ -125,61 +127,29 @@ func (h *RunCancelledHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 }
 
 // cancelScope is what one cancel gathers as it stops the run's rows: the
-// run's read of the API, and, by worker, the StopRun to write.
+// run's read of the API, and, by worker, the attempts its StopRun names.
 type cancelScope struct {
 	snap     *runSnapshot
-	stopRuns map[workerconn.Identity]*stopRun
-}
-
-// stopRun is the StopRun a cancel writes for one worker: the attempts it
-// names, and whether it must be written even when every one of them was
-// named by a StopRun sent before (runWide: the worker may hold a Job of a
-// named attempt execution-controller has no record of).
-type stopRun struct {
-	attempts []uuid.UUID
-	runWide  bool
-}
-
-// of returns the StopRun of the worker id names, adding an empty one.
-func (c *cancelScope) of(id workerconn.Identity) *stopRun {
-	sr, ok := c.stopRuns[id]
-	if !ok {
-		sr = &stopRun{}
-		c.stopRuns[id] = sr
-	}
-	return sr
+	stopRuns map[workerconn.Identity][]uuid.UUID
 }
 
 // nameInStopRun names d, an attempt of the worker that awaits its exit
 // record, in the StopRun of its worker.
 func (c *cancelScope) nameInStopRun(d *model.Deployment) {
-	sr := c.of(workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()})
-	sr.attempts = append(sr.attempts, d.ID())
-}
-
-// stopRunFor makes sure the cancel writes a StopRun of the run for the worker
-// id names, whatever StopRuns were sent before.
-func (c *cancelScope) stopRunFor(id workerconn.Identity) {
-	c.of(id).runWide = true
+	id := workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}
+	c.stopRuns[id] = append(c.stopRuns[id], d.ID())
 }
 
 // writeStopRuns writes the StopRun of run for each worker that runs an
 // attempt the cancel stopped, and tells every instance of it once the
 // transaction commits.
-func (h *RunCancelledHandler) writeStopRuns(ctx context.Context, u uow.UnitOfWork, run uuid.UUID, stopRuns map[workerconn.Identity]*stopRun) error {
-	for id, sr := range stopRuns {
-		if len(sr.attempts) > 0 {
-			if err := u.WorkerIntentsRepo().AddStopRun(ctx, id, run, sr.attempts); err != nil {
-				return err
-			}
-		}
-		if sr.runWide {
-			if err := u.WorkerIntentsRepo().AddStopRun(ctx, id, run, nil); err != nil {
-				return err
-			}
+func (h *RunCancelledHandler) writeStopRuns(ctx context.Context, u uow.UnitOfWork, run uuid.UUID, stopRuns map[workerconn.Identity][]uuid.UUID) error {
+	for id, attempts := range stopRuns {
+		if err := u.WorkerIntentsRepo().AddStopRun(ctx, id, run, attempts); err != nil {
+			return err
 		}
 		h.logger.Info("A StopRun is written for the worker", "run_id", run, "tenant", id.TenantID, "worker", id.WorkerID,
-			"attempts", len(sr.attempts), "run_wide", sr.runWide)
+			"attempts", len(attempts))
 		u.AfterCommit(func() { workerintents.Notify(h.intents, h.logger, id, workerconn.IntentKindStopRun) })
 	}
 	return nil
@@ -319,13 +289,14 @@ func (h *RunCancelledHandler) stopOnWorker(ctx context.Context, u uow.UnitOfWork
 // open rows. A row of it that has ended has its last report sent again. With
 // no row, a Job of the attempt in the run's read of the API (snap) has its
 // record rebuilt and moved to terminating, and its name is returned for
-// deletion; with neither, the attempt is stored stopped and reported
-// stopped, unless a pod of it has not finished (its Job was deleted with
-// orphan propagation): nothing is written while that pod can still run. With
-// neither, the tenant's worker, when it has one, also gets a StopRun of the
-// run, since the worker may hold a Job of the attempt that
-// execution-controller's own cluster does not show. A row of the attempt
-// another transaction stores meanwhile is stopped as a row of the run.
+// deletion; with neither, and a worker of the tenant, its record is rebuilt
+// terminating on that worker and named in the worker's StopRun, since the
+// worker may hold a Job of it that execution-controller's own cluster does
+// not show, and only the worker's answer settles it; with neither and no
+// worker, the attempt is stored stopped and reported stopped, unless a pod of
+// it has not finished (its Job was deleted with orphan propagation): nothing
+// is written while that pod can still run. A row of the attempt another
+// transaction stores meanwhile is stopped as a row of the run.
 func (h *RunCancelledHandler) stopNamed(ctx context.Context, u uow.UnitOfWork, c *cancelScope, cmd command.DeployTask, procID *uuid.UUID, now time.Time) (string, error) {
 	repo := u.DeploymentsRepo()
 	held, found, err := repo.LoadByTaskAttempt(ctx, cmd.TaskID, cmd.Attempt)
@@ -342,8 +313,12 @@ func (h *RunCancelledHandler) stopNamed(ctx context.Context, u uow.UnitOfWork, c
 	action := model.DecideFenced(job, obs.HasUnfinishedPod())
 	var d *model.Deployment
 	if action == model.StoreStopped {
-		if err := h.stopRunOnTenantsWorker(ctx, u, c, cmd.TenantID); err != nil {
+		worker, hasWorker, err := u.WorkerIntentsRepo().WorkerOf(ctx, cmd.TenantID)
+		if err != nil {
 			return "", err
+		}
+		if hasWorker {
+			return "", h.askWorkerToStop(ctx, u, c, model.NewStoppingOnWorker(cmd, procID, worker, now), now)
 		}
 	}
 	switch action {
@@ -385,15 +360,28 @@ func (h *RunCancelledHandler) stopNamed(ctx context.Context, u uow.UnitOfWork, c
 	return "", reports.Resend(ctx, u.OutboxRepo(), d)
 }
 
-// stopRunOnTenantsWorker makes sure the cancel writes a StopRun of the run
-// for the tenant's worker, when it has one: a named attempt with no record
-// may be an attempt of the worker whose record was lost, and the StopRun
-// deletes every Job of the run the worker holds.
-func (h *RunCancelledHandler) stopRunOnTenantsWorker(ctx context.Context, u uow.UnitOfWork, c *cancelScope, tenantID string) error {
-	worker, found, err := u.WorkerIntentsRepo().WorkerOf(ctx, tenantID)
-	if err != nil || !found {
+// askWorkerToStop stores d, the rebuilt record of a named attempt asked to
+// stop on its worker, and names it in the worker's StopRun. A row of the
+// attempt another transaction stores meanwhile is stopped as a row of the run.
+func (h *RunCancelledHandler) askWorkerToStop(ctx context.Context, u uow.UnitOfWork, c *cancelScope, d *model.Deployment, now time.Time) error {
+	cmd := d.Command()
+	added, err := u.DeploymentsRepo().AddAttempt(ctx, d)
+	if err != nil {
+		return fmt.Errorf("add attempt %d of task %s: %w", cmd.Attempt, cmd.TaskID, err)
+	}
+	if !added {
+		held, found, err := u.DeploymentsRepo().LoadByTaskAttempt(ctx, cmd.TaskID, cmd.Attempt)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("attempt %d of task %s is stored, yet it cannot be loaded", cmd.Attempt, cmd.TaskID)
+		}
+		_, err = h.stopRow(ctx, u, c, held, now)
 		return err
 	}
-	c.stopRunFor(workerconn.Identity{TenantID: tenantID, WorkerID: worker})
+	h.logger.Info("A named attempt of a cancelled run has no record and its own cluster shows nothing of it — the worker is asked to stop it",
+		"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID())
+	c.nameInStopRun(d)
 	return nil
 }

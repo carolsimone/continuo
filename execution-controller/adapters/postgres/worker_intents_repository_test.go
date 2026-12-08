@@ -327,13 +327,6 @@ func TestWorkerIntents_AStopRunIsSentWithItsRunAndAttempts(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, newest, 2)
 	assert.Equal(t, []uuid.UUID{last}, newest[1].Attempts)
-
-	// A StopRun that names no attempt (the run's Jobs alone) is always written.
-	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, nil))
-	runWide, err := postgres.NewWorkerIntentSender(db).NumberAndList(ctx, "ec-1", lease, 4)
-	require.NoError(t, err)
-	require.Len(t, runWide, 1)
-	assert.Empty(t, runWide[0].Attempts)
 }
 
 // A transaction that must hold the worker's lease locks its row, and learns
