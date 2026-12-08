@@ -37,18 +37,6 @@ func logger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 }
 
-type deletedJobs struct {
-	mu    sync.Mutex
-	names []string
-}
-
-func (d *deletedJobs) DeleteJob(_ context.Context, name string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.names = append(d.names, name)
-	return nil
-}
-
 type countedStops struct{ stopped int }
 
 func (c *countedStops) AttemptStopped()  { c.stopped++ }
@@ -72,7 +60,6 @@ type fixture struct {
 	db       *sqlx.DB
 	svc      *workerreports.Service
 	uploads  map[string]string
-	deleted  *deletedJobs
 	stops    *countedStops
 	notified *notifiedWorkers
 	lease    workerconn.Lease
@@ -83,7 +70,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
-	f := &fixture{db: db, uploads: map[string]string{}, deleted: &deletedJobs{}, stops: &countedStops{}, notified: &notifiedWorkers{}}
+	f := &fixture{db: db, uploads: map[string]string{}, stops: &countedStops{}, notified: &notifiedWorkers{}}
 	uploader := &fakes.FakeLogUploader{UploadLogFunc: func(_ context.Context, key, content string) error {
 		f.uploadMu.Lock()
 		defer f.uploadMu.Unlock()
@@ -92,7 +79,7 @@ func newFixture(t *testing.T) *fixture {
 	}}
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
-		Uploader: uploader, Terminator: f.deleted, StopMetrics: f.stops, Intents: f.notified, Logger: logger(), ErrorMessageMaxLen: 2000,
+		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Logger: logger(), ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acme, Instance: "ec-1"}, 45*time.Second)
@@ -256,8 +243,10 @@ func TestExit_AJobDeletedAfterAStopIsReportedStopped(t *testing.T) {
 	assert.Equal(t, 1, f.stops.stopped)
 }
 
-// A Run the worker accepts after a stop was asked for has its Job deleted.
-func TestProgress_AnAttemptStoppedBeforeItsJobHasTheJobDeleted(t *testing.T) {
+// A Run the worker accepts after a stop was asked for is recorded accepted,
+// and execution-controller deletes no Job: the StopRun numbered after the Run
+// stops it in the worker's cluster.
+func TestProgress_AnAttemptStoppedBeforeItsJobIsLeftToTheStopRun(t *testing.T) {
 	f := newFixture(t)
 	d := f.handed(t)
 	ctx := context.Background()
@@ -267,7 +256,34 @@ func TestProgress_AnAttemptStoppedBeforeItsJobHasTheJobDeleted(t *testing.T) {
 
 	require.NoError(t, f.svc.Progress(ctx, acme, workerconn.Progress{Attempt: d.ID(), AcceptedIntent: 3, DoneUpTo: 3}))
 
-	assert.Equal(t, []string{d.JobName()}, f.deleted.names)
+	got, err := postgres.NewDeploymentsRepository(f.db, logger()).LoadForWorker(ctx, d.ID())
+	require.NoError(t, err)
+	assert.NotNil(t, got.DeployedAt(), "the Job is recorded created")
+	assert.Equal(t, model.StatusTerminating, got.Status())
+}
+
+// The worker's answers to a StopRun end the attempt stopped: an attempt it
+// holds nothing of (unknown_attempt), once a stop was asked for, and a Run it
+// refused because its run was stopped first (run_fenced).
+func TestExit_TheAnswersToAStopRunEndTheAttemptStopped(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	for i, rec := range []model.ExitRecord{
+		{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:u"},
+		{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalRunFenced, Digest: "sha256:f"},
+	} {
+		d := f.handed(t)
+		_, err := d.Stop(time.Now())
+		require.NoError(t, err)
+		require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(ctx, d))
+
+		require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+		reports := f.reports(t)
+		require.Len(t, reports, i+1, rec.Ending)
+		assert.Equal(t, pkgmodel.AttemptStatusStopped, reports[i].Status, rec.Ending)
+		assert.Equal(t, i+1, f.stops.stopped, rec.Ending)
+	}
 }
 
 // Another worker's attempt, and an attempt execution-controller does not
@@ -483,4 +499,73 @@ func TestExit_AStoppedEndingIsReportedStopped(t *testing.T) {
 	reports := f.reports(t)
 	require.Len(t, reports, 1)
 	assert.Equal(t, pkgmodel.AttemptStatusStopped, reports[0].Status)
+}
+
+// stoppedLongAgo stores an attempt of acme's worker, asked to stop, whose
+// start-by time lies startByAgo in the past, with a task timeout of a minute.
+func (f *fixture) stoppedLongAgo(t *testing.T, startByAgo time.Duration) *model.Deployment {
+	t.Helper()
+	ctx := context.Background()
+	repo := postgres.NewDeploymentsRepository(f.db, logger())
+	d := model.NewDeployment(command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
+		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
+		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1", Attempt: 0,
+		TimeoutSeconds: 60}, nil, time.Now().Add(-startByAgo))
+	require.NoError(t, repo.Add(ctx, d))
+	require.NoError(t, d.Reserve())
+	require.NoError(t, d.AssignToWorker(acme.WorkerID, time.Now().Add(-startByAgo)))
+	d.MarkAccepted(time.Now().Add(-startByAgo))
+	_, err := d.Stop(time.Now())
+	require.NoError(t, err)
+	require.NoError(t, repo.Save(ctx, d))
+	return d
+}
+
+// goOffline closes the worker's connection, as its instance does when the
+// connection drops.
+func (f *fixture) goOffline(t *testing.T) {
+	t.Helper()
+	require.NoError(t, postgres.NewWorkerConnectionRepository(f.db).Release(context.Background(), "ec-1", f.lease,
+		workerconn.DisconnectMissedHeartbeats))
+}
+
+// An attempt asked to stop whose worker stays away is settled stopped once
+// its start-by time plus the start timeout plus its task timeout (and the
+// pods' grace period) has passed: by then Kubernetes stopped every pod of it.
+// The report notes since when the worker is offline. Before the window ends,
+// or while the worker is connected, the attempt waits for the worker.
+func TestSettleStopsOfOfflineWorkers_SettlesAnAttemptOnceNoPodOfItCanRun(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	startTimeout := 2 * time.Minute
+	// The window is 2m start timeout + 1m task timeout + 30s grace.
+	due := f.stoppedLongAgo(t, 4*time.Minute)
+	early := f.stoppedLongAgo(t, 3*time.Minute)
+
+	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx, startTimeout)
+	require.NoError(t, err)
+	assert.Zero(t, settled, "a connected worker sends the exit record itself")
+
+	f.goOffline(t)
+	settled, err = f.svc.SettleStopsOfOfflineWorkers(ctx, startTimeout)
+	require.NoError(t, err)
+	assert.Equal(t, 1, settled)
+
+	got := f.load(t, due.ID())
+	assert.Equal(t, model.OutcomeStopped, got.Outcome())
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusStopped, reports[0].Status)
+	assert.Contains(t, reports[0].ErrorMessage, "worker offline since ")
+	assert.Equal(t, 1, f.stops.stopped)
+	assert.Equal(t, model.StatusTerminating, f.load(t, early.ID()).Status(), "its window has not passed")
+
+	again, err := f.svc.SettleStopsOfOfflineWorkers(ctx, startTimeout)
+	require.NoError(t, err)
+	assert.Zero(t, again, "a settled attempt is settled once")
+
+	// The worker returns and sends the exit record of the settled attempt:
+	// it is answered stored and changes nothing.
+	require.NoError(t, f.svc.Exit(ctx, acme, due.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingStopped, Digest: "sha256:late"}))
+	assert.Len(t, f.reports(t), 1)
 }

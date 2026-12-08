@@ -190,8 +190,8 @@ func (o *Observer) processNext(ctx context.Context) bool {
 }
 
 // Process observes the attempt of jobName's deployment once. A name whose
-// deployment awaits no result is ignored, and one whose attempt the worker
-// runs only has its Job deleted when the attempt was asked to stop; a name no deployment deployed is
+// deployment awaits no result is ignored, and so is one whose attempt the
+// worker runs, which the worker follows, stops and reports itself; a name no deployment deployed is
 // judged by reapUnowned. Until the cache has synced, the name is queued again
 // a second later: an absence from it means nothing yet.
 func (o *Observer) Process(ctx context.Context, jobName string) error {
@@ -210,7 +210,7 @@ func (o *Observer) Process(ctx context.Context, jobName string) error {
 		return err
 	}
 	if dep.RunsOnWorker() {
-		return o.stopWorkerJob(ctx, dep)
+		return nil
 	}
 	if !dep.AwaitingResult() {
 		o.deps.Metrics.AwaitingPodStop(jobName, false)
@@ -237,18 +237,6 @@ func (o *Observer) Process(ctx context.Context, jobName string) error {
 		o.deps.Queue.AddAfter(jobName, o.cfg.StartTimeout-waited)
 	}
 	return o.record(ctx, dep, obs, now)
-}
-
-// stopWorkerJob deletes the Job of an attempt the worker runs that was asked
-// to stop, at every pass until the worker's exit record settles it: the
-// worker may create the Job after the deletion the stop made, and a
-// deletion that fails is retried with the name's backoff. The worker follows
-// its Jobs and reports their end, so nothing else is done for its attempts.
-func (o *Observer) stopWorkerJob(ctx context.Context, dep *model.Deployment) error {
-	if dep.Status() != model.StatusTerminating {
-		return nil
-	}
-	return o.deps.Terminator.DeleteJob(ctx, dep.JobName())
 }
 
 // Reasons a Job no deployment deployed is deleted for.

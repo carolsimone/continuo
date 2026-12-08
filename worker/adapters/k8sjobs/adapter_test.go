@@ -115,6 +115,8 @@ func TestTheNotesOnAJobAreReadBack(t *testing.T) {
 	require.Len(t, held, 1)
 	assert.Equal(t, "a-1", held[0].Attempt)
 	assert.Equal(t, uint64(1041), held[0].Intent)
+	assert.Equal(t, r.Job.Labels[recipe.RunLabel], held[0].Run, "the attempt's run, from the Job's run-id label")
+	assert.NotEmpty(t, held[0].Run)
 	assert.Equal(t, 15*time.Minute, held[0].StartTimeout)
 	assert.Equal(t, 75*time.Minute, held[0].Deadline)
 	assert.True(t, held[0].StopOnStartError)

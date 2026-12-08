@@ -292,7 +292,7 @@ func (j *Jobs) List(ctx context.Context) ([]ports.HeldJob, error) {
 	out := make([]ports.HeldJob, 0, len(list.Items))
 	for _, job := range list.Items {
 		a := job.Annotations
-		h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], CreatedAt: job.CreationTimestamp.Time,
+		h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], Run: job.Labels[recipe.RunLabel], CreatedAt: job.CreationTimestamp.Time,
 			StopOnStartError: a[annotationStopOnStartError] == "true"}
 		h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
 		h.StartTimeout = seconds(a[annotationStartTimeout])

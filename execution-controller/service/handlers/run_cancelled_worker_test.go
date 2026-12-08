@@ -8,10 +8,13 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,11 +44,35 @@ func (f *fenceFlow) handed(sent bool) *model.Deployment {
 	return d
 }
 
+// registerWorker gives the tenant its worker, connected through ec-1.
+func (f *fenceFlow) registerWorker() {
+	f.t.Helper()
+	_, _, err := postgres.NewWorkerConnectionRepository(f.db).Take(context.Background(),
+		workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"}, Instance: "ec-1"}, time.Minute)
+	require.NoError(f.t, err)
+}
+
+// stopRunOf reads the StopRun the cancel wrote for the worker: the run it
+// names and its attempts, found false when there is none.
+func (f *fenceFlow) stopRunOf() (attempts []string, found bool) {
+	f.t.Helper()
+	var rows []struct {
+		Attempts pq.StringArray `db:"attempts"`
+	}
+	require.NoError(f.t, f.db.Select(&rows, `SELECT attempts::text[] AS attempts FROM worker_intents
+		WHERE kind = 'stop_run' AND run_id = $1 AND tenant_id = 'default' AND worker_id = 'worker'`, f.runID))
+	require.LessOrEqual(f.t, len(rows), 1, "a worker has one StopRun of a run")
+	if len(rows) == 0 {
+		return nil, false
+	}
+	return rows[0].Attempts, true
+}
+
 // A cancel withdraws the Run of an attempt handed to the worker that was
 // never sent: no Job of it can exist, so the attempt ends stopped at once,
-// and its Run is never sent. A Run already sent stays: the attempt moves to
-// terminating and its Job is returned for deletion, as for an attempt
-// execution-controller started itself.
+// and its Run is never sent. An attempt whose Run was sent moves to
+// terminating and is named in the one StopRun the cancel writes for the
+// worker; execution-controller deletes no Job of the worker itself.
 func TestRunCancelled_WithdrawsAnUnsentRunAndStopsItsAttempt(t *testing.T) {
 	f := newFenceFlow(t)
 	sent := f.handed(true)
@@ -62,9 +89,61 @@ func TestRunCancelled_WithdrawsAnUnsentRunAndStopsItsAttempt(t *testing.T) {
 	var because *string
 	require.NoError(t, f.db.Get(&because, `SELECT withdrawn_because FROM worker_intents WHERE deployment_id = $1`, unsent.ID()))
 	require.NotNil(t, because)
-	assert.Equal(t, "run_cancelled", *because)
+	assert.Equal(t, string(pkgmodel.IntentWithdrawalReasonRunCancelled), *because)
 
 	assert.Equal(t, model.StatusTerminating, f.reload(sent.Command().TaskID, 0).Status())
-	assert.Equal(t, []string{sent.JobName()}, names)
+	assert.Empty(t, names, "no Job of the worker is deleted by execution-controller")
+	attempts, found := f.stopRunOf()
+	require.True(t, found, "the cancel writes a StopRun of the run for the worker")
+	assert.Equal(t, []string{sent.ID().String()}, attempts, "the StopRun names the attempt whose Run was sent")
 	assert.Equal(t, 1, f.metrics.stopped)
+	assert.Equal(t, 1, f.notified.count(), "every instance is told of the StopRun once the cancel commits")
+}
+
+// A running attempt of the worker, and one already terminating, are named in
+// the StopRun; a cancel repeated by run-controller adds nothing new and keeps
+// one StopRun. A cancel of a run with no attempt on the worker writes none.
+func TestRunCancelled_NamesEveryOpenAttemptOfTheWorkerInOneStopRun(t *testing.T) {
+	f := newFenceFlow(t)
+	first := f.handed(true)
+	second := f.handed(true)
+	second.MarkAccepted(f.now)
+	_, err := second.MarkRunning()
+	require.NoError(t, err)
+	require.NoError(t, f.repo.Save(context.Background(), second))
+
+	f.cancel(f.handler(noJobs{}), f.event())
+	f.cancel(f.handler(noJobs{}), f.event())
+
+	attempts, found := f.stopRunOf()
+	require.True(t, found)
+	assert.ElementsMatch(t, []string{first.ID().String(), second.ID().String()}, attempts)
+	assert.Equal(t, model.StatusTerminating, f.reload(second.Command().TaskID, 0).Status())
+
+	f.runID = uuid.New()
+	f.cancel(f.handler(noJobs{}), f.event())
+	_, found = f.stopRunOf()
+	assert.False(t, found, "a run with no attempt on the worker gets no StopRun")
+}
+
+// An attempt the cancel names that execution-controller holds no record of,
+// and of which its own cluster shows nothing, may be an attempt of the worker
+// whose record was lost: its record is rebuilt terminating, on the tenant's
+// worker, and named in the StopRun, so it is reported stopped only once the
+// worker answers that no pod of it can run.
+func TestRunCancelled_ANamedAttemptWithNoRecordIsAskedOfTheWorker(t *testing.T) {
+	f := newFenceFlow(t)
+	f.registerWorker()
+	cmd := f.command(0)
+
+	f.cancel(f.handler(noJobs{}), f.event(events.AttemptRef{TaskID: cmd.TaskID, Attempt: 0, JobName: cmd.JobName}))
+
+	got := f.reload(cmd.TaskID, 0)
+	assert.Equal(t, model.StatusTerminating, got.Status())
+	assert.Equal(t, "worker", got.WorkerID())
+	require.NotNil(t, got.StartBy())
+	assert.Empty(t, f.reports(cmd.TaskID), "nothing is reported before the worker answers")
+	attempts, found := f.stopRunOf()
+	require.True(t, found)
+	assert.Equal(t, []string{got.ID().String()}, attempts)
 }

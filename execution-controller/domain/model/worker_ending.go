@@ -50,7 +50,7 @@ type ContainerEnd struct {
 // decidedEndings are the worker's endings that stand for a failure reason
 // execution-controller decides outright, as its own Job watch decides it when it
 // ends an attempt itself or finds its Job missing: a stop asked for later
-// does not change it.
+// does not change it, except where stoppedByWorker says the stop ended it.
 var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 	pkgmodel.WorkerEndingVanished:        pkgmodel.FailureReasonJobMissing,
 	pkgmodel.WorkerEndingLaunchFailed:    pkgmodel.FailureReasonCreateFailed,
@@ -66,10 +66,10 @@ var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 }
 
 // classifiedEndings are the worker's endings that stand for a failure reason
-// its own Job watch reads off Kubernetes' words, so Classify judges them against
-// a stop as it judges those words (AttemptFacts.EndingReason). none,
-// killed_by_signal and stopped leave the reason to the exit code, and the stop
-// execution-controller recorded makes a stopped attempt end stopped.
+// its own Job watch reads off Kubernetes' words, so Classify reads them as it
+// reads those words (AttemptFacts.EndingReason). none and killed_by_signal
+// leave the reason to the exit code, and stopped makes the attempt stopped
+// (stoppedByWorker).
 var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 	pkgmodel.WorkerEndingNone:             "",
 	pkgmodel.WorkerEndingKilledBySignal:   "",
@@ -83,11 +83,11 @@ var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 // ReasonOfEnding returns the failure reason the worker's ending e stands
 // for, "" when the exit code decides, and whether e is a word
 // execution-controller knows. A Job deleted under the worker's watch
-// (vanished) is job_missing, unless a stop was asked for (stopRequested):
-// then the deletion was the stop's doing, and the attempt is classified as
-// one whose pods are gone.
+// (vanished) is job_missing, and an attempt the worker holds nothing of
+// (unknown_attempt) attempt_lost, unless a stop was asked for
+// (stopRequested): then the attempt ends stopped (stoppedByWorker).
 func ReasonOfEnding(e pkgmodel.WorkerEnding, stopRequested bool) (pkgmodel.FailureReason, bool) {
-	if e == pkgmodel.WorkerEndingVanished && stopRequested {
+	if stopRequested && (e == pkgmodel.WorkerEndingVanished || e == pkgmodel.WorkerEndingUnknownAttempt) {
 		return "", true
 	}
 	if reason, ok := decidedEndings[e]; ok {
@@ -107,8 +107,11 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding, stopRequested bool) (pkgmodel.Failu
 // ending execution-controller does not know leaves the reason to the exit
 // code.
 func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
-	f := AttemptFacts{JobSucceeded: r.JobSucceeded}
+	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd}
 	reason, _ := ReasonOfEnding(r.Ending, stopRequested)
+	if r.stoppedByWorker(stopRequested) {
+		f.WorkerStop, reason = WorkerStopStopped, ""
+	}
 	if _, decided := decidedEndings[r.Ending]; decided {
 		f.Reason = reason
 	} else {
@@ -141,6 +144,23 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 		f.Message = r.PlatformText
 	}
 	return f
+}
+
+// stoppedByWorker reports whether the record says a stop ended the attempt:
+// the worker stopped it (stopped), its run was stopped before its Run reached
+// the worker (refused with run_fenced), or, when a stop was asked for, its Job
+// is gone (vanished) or the worker holds nothing of it (unknown_attempt), so
+// no pod of it can run.
+func (r ExitRecord) stoppedByWorker(stopRequested bool) bool {
+	switch r.Ending {
+	case pkgmodel.WorkerEndingStopped:
+		return true
+	case pkgmodel.WorkerEndingRefused:
+		return r.Refusal == pkgmodel.WorkerRefusalRunFenced
+	case pkgmodel.WorkerEndingVanished, pkgmodel.WorkerEndingUnknownAttempt:
+		return stopRequested
+	}
+	return false
 }
 
 // endFacts sets f's exit code, end, termination reason and message from c,

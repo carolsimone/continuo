@@ -570,7 +570,7 @@ const (
 	WorkerEndingRefused WorkerEnding = "refused"
 	// WorkerEndingStopped — the worker ended the attempt because execution-controller asked it to stop, by deleting its Job and waiting until no pod of it could run again.
 	WorkerEndingStopped WorkerEnding = "stopped"
-	// WorkerEndingUnknownAttempt — execution-controller asked the worker about an attempt (Claim) and the worker holds no Job and no exit record of it.
+	// WorkerEndingUnknownAttempt — execution-controller asked the worker about an attempt (a Claim, or a StopRun that names it) and the worker holds no Job and no exit record of it.
 	WorkerEndingUnknownAttempt WorkerEnding = "unknown_attempt"
 )
 
@@ -649,12 +649,15 @@ type WorkerRefusal string
 const (
 	// WorkerRefusalRecipeUnsupported — the worker cannot follow the recipe - a recipe version it does not know, no main container or more than one, a container without a name or an image, a mount of a scratch folder the recipe does not name, a security profile it does not know, or a label the worker sets itself.
 	WorkerRefusalRecipeUnsupported WorkerRefusal = "recipe_unsupported"
+	// WorkerRefusalRunFenced — the Run's run was stopped first (a StopRun of it reached the worker before the Run), so the worker creates no Job; execution-controller ends the attempt stopped, not failed.
+	WorkerRefusalRunFenced WorkerRefusal = "run_fenced"
 )
 
 // WorkerRefusals returns every value in contract.yaml declaration order.
 func WorkerRefusals() []WorkerRefusal {
 	return []WorkerRefusal{
 		WorkerRefusalRecipeUnsupported,
+		WorkerRefusalRunFenced,
 	}
 }
 
@@ -662,6 +665,34 @@ func WorkerRefusals() []WorkerRefusal {
 func (v WorkerRefusal) IsValid() bool {
 	switch v {
 	case WorkerRefusalRecipeUnsupported:
+		return true
+	case WorkerRefusalRunFenced:
+		return true
+	}
+	return false
+}
+
+// IntentWithdrawalReason — Why execution-controller withdrew an intent before it was sent, so it never reaches the worker. Stored in worker_intents.withdrawn_because, which operators read to see why an attempt never reached the worker.
+// Values come from the vocabulary "intent_withdrawal_reason" in contract.yaml, in
+// declaration order.
+type IntentWithdrawalReason string
+
+const (
+	// IntentWithdrawalReasonRunCancelled — the attempt's run was cancelled before its Run intent got a number; the attempt ends stopped at once, since no Job of it can exist.
+	IntentWithdrawalReasonRunCancelled IntentWithdrawalReason = "run_cancelled"
+)
+
+// IntentWithdrawalReasons returns every value in contract.yaml declaration order.
+func IntentWithdrawalReasons() []IntentWithdrawalReason {
+	return []IntentWithdrawalReason{
+		IntentWithdrawalReasonRunCancelled,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v IntentWithdrawalReason) IsValid() bool {
+	switch v {
+	case IntentWithdrawalReasonRunCancelled:
 		return true
 	}
 	return false

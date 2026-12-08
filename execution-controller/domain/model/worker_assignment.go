@@ -63,6 +63,21 @@ func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID
 	return d
 }
 
+// NewStoppingOnWorker rebuilds the record of an attempt a cancel names that
+// execution-controller held no record of and of which its own cluster shows
+// nothing: it may be an attempt of the worker workerID whose record was lost.
+// It is terminating, asked to stop at now, and holds its Job capacity until
+// the worker answers the StopRun that names it. Its start-by time is now, the
+// latest time a Job of it could have been created.
+func NewStoppingOnWorker(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time) *Deployment {
+	d := NewDeployment(cmd, msgProcID, now)
+	d.status = StatusTerminating
+	at := now
+	d.worker = workerAssignment{workerID: workerID, startBy: &at}
+	d.recordStopRequest(now)
+	return d
+}
+
 // MarkAccepted records that the worker created the attempt's Job, or adopted
 // it, at now, and reports whether that was news.
 func (d *Deployment) MarkAccepted(now time.Time) bool {
@@ -145,3 +160,43 @@ func (d *Deployment) StartBy() *time.Time { return d.worker.startBy }
 // record, empty until one is stored.
 func (d *Deployment) ExitEnding() pkgmodel.WorkerEnding { return d.worker.exitEnding }
 func (d *Deployment) ExitDigest() string                { return d.worker.exitDigest }
+
+// OfflineStop is an attempt of the worker asked to stop that awaits its exit
+// record while its worker has no working connection, offline since
+// OfflineSince: since its connection closed, or since its lease ran out.
+type OfflineStop struct {
+	Deployment   *Deployment
+	OfflineSince time.Time
+}
+
+// PodStopGrace is how long Kubernetes lets a pod's containers stop once its
+// Job's deadline passed: the pod's termination grace period, which the Job
+// pods keep at Kubernetes' default.
+const PodStopGrace = 30 * time.Second
+
+// NoPodRunsAfter returns the moment after which no pod of the attempt can
+// still run in the worker's cluster, whether or not the worker watches it:
+// its start-by time (the latest the worker may create its Job), plus
+// startTimeout and the task's timeout (the Job's deadline, which Kubernetes
+// enforces from the Job's creation), plus PodStopGrace. ok is false for an
+// attempt with no start-by time.
+func (d *Deployment) NoPodRunsAfter(startTimeout time.Duration) (time.Time, bool) {
+	if d.worker.startBy == nil {
+		return time.Time{}, false
+	}
+	return d.worker.startBy.Add(startTimeout + time.Duration(d.command.TimeoutSeconds)*time.Second + PodStopGrace), true
+}
+
+// SettleStoppedWhileOffline ends, stopped, an attempt of the worker asked to
+// stop that has no exit record, whose worker has been offline since since and
+// past the moment no pod of it can run (NoPodRunsAfter): the worker's exit
+// record would only confirm it. It returns the note the report carries.
+func (d *Deployment) SettleStoppedWhileOffline(since, now time.Time) (string, error) {
+	if !d.RunsOnWorker() || d.status != StatusTerminating || d.worker.exitDigest != "" {
+		return "", fmt.Errorf("deployment %s in status %q is no attempt of the worker asked to stop that awaits its exit record", d.id, d.status)
+	}
+	note := "worker offline since " + since.UTC().Format(time.RFC3339)
+	d.Observe(AttemptFacts{WorkerStop: WorkerStopStopped, Message: note})
+	return note, d.Finish(OutcomeStopped, now)
+}
+

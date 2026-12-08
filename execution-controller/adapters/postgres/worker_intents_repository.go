@@ -11,10 +11,12 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 // WorkerIntentsChannel is the Postgres notification channel execution-controller
@@ -75,6 +77,22 @@ func (r *workerIntentRepository) AddStop(ctx context.Context, id workerconn.Iden
 	return r.addWithoutRecipe(ctx, id, attempt, workerconn.IntentKindStop)
 }
 
+func (r *workerIntentRepository) AddStopRun(ctx context.Context, id workerconn.Identity, run uuid.UUID, attempts []uuid.UUID) error {
+	if attempts == nil {
+		attempts = []uuid.UUID{}
+	}
+	if _, err := r.exec.ExecContext(ctx, `
+		INSERT INTO worker_intents (tenant_id, worker_id, kind, run_id, attempts)
+		VALUES ($1, $2, $3, $4, $5::uuid[])
+		ON CONFLICT (tenant_id, worker_id, run_id) WHERE kind = '`+workerconn.IntentKindStopRun+`'
+		DO UPDATE SET attempts = ARRAY(SELECT DISTINCT a FROM unnest(worker_intents.attempts || EXCLUDED.attempts) AS a ORDER BY a)
+		WHERE worker_intents.number IS NULL AND worker_intents.withdrawn_at IS NULL`,
+		id.TenantID, id.WorkerID, workerconn.IntentKindStopRun, run, pq.Array(attempts)); err != nil {
+		return fmt.Errorf("write the StopRun of run %s for worker %s/%s: %w", run, id.TenantID, id.WorkerID, err)
+	}
+	return nil
+}
+
 func (r *workerIntentRepository) AddClaim(ctx context.Context, id workerconn.Identity, attempt uuid.UUID) error {
 	return r.addWithoutRecipe(ctx, id, attempt, workerconn.IntentKindClaim)
 }
@@ -108,11 +126,11 @@ func (r *workerIntentRepository) HoldLease(ctx context.Context, instance string,
 	return nil
 }
 
-func (r *workerIntentRepository) WithdrawUnsentRun(ctx context.Context, attempt uuid.UUID, because string) (bool, error) {
+func (r *workerIntentRepository) WithdrawUnsentRun(ctx context.Context, attempt uuid.UUID, because pkgmodel.IntentWithdrawalReason) (bool, error) {
 	res, err := r.exec.ExecContext(ctx, `
 		UPDATE worker_intents SET withdrawn_at = now(), withdrawn_because = $3
 		WHERE deployment_id = $1 AND kind = $2 AND number IS NULL AND withdrawn_at IS NULL`,
-		attempt, runIntentKind, because)
+		attempt, runIntentKind, string(because))
 	if err != nil {
 		return false, fmt.Errorf("withdraw the Run intent of attempt %s: %w", attempt, err)
 	}
@@ -146,13 +164,16 @@ func NewWorkerIntentSender(db *sqlx.DB) ports.WorkerIntentSender {
 }
 
 // intentRow is one intent as worker_intents holds it; a Stop and a Claim have
-// no start-by time and no recipe.
+// no start-by time and no recipe, and a StopRun names a run and its attempts
+// instead of one deployment.
 type intentRow struct {
-	Number       int64        `db:"number"`
-	Kind         string       `db:"kind"`
-	DeploymentID uuid.UUID    `db:"deployment_id"`
-	StartBy      sql.NullTime `db:"start_by"`
-	Recipe       []byte       `db:"recipe"`
+	Number       int64          `db:"number"`
+	Kind         string         `db:"kind"`
+	DeploymentID uuid.NullUUID  `db:"deployment_id"`
+	StartBy      sql.NullTime   `db:"start_by"`
+	Recipe       []byte         `db:"recipe"`
+	RunID        uuid.NullUUID  `db:"run_id"`
+	Attempts     pq.StringArray `db:"attempts"`
 }
 
 // awaitingSQL lists, as SQL literals, the statuses of an attempt that still
@@ -209,11 +230,12 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 	}
 	var rows []intentRow
 	if err := tx.SelectContext(ctx, &rows, `
-		SELECT i.number, i.kind, i.deployment_id, i.start_by, i.recipe
+		SELECT i.number, i.kind, i.deployment_id, i.start_by, i.recipe, i.run_id, i.attempts::text[] AS attempts
 		FROM worker_intents i
-		JOIN deployments d ON d.id = i.deployment_id
+		LEFT JOIN deployments d ON d.id = i.deployment_id
 		WHERE i.tenant_id = $1 AND i.worker_id = $2 AND i.number > $3 AND i.withdrawn_at IS NULL
-		  AND (i.kind = '`+workerconn.IntentKindStop+`' OR (d.status IN (`+awaitingSQL+`) AND d.exit_digest IS NULL))
+		  AND (i.kind IN ('`+workerconn.IntentKindStop+`', '`+workerconn.IntentKindStopRun+`')
+		       OR (d.status IN (`+awaitingSQL+`) AND d.exit_digest IS NULL))
 		ORDER BY i.number`, l.TenantID, l.WorkerID, int64(above)); err != nil { //nolint:gosec // G115: intent numbers stay far below 2^63.
 		return nil, fmt.Errorf("list the intents of worker %s/%s: %w", l.TenantID, l.WorkerID, err)
 	}
@@ -223,7 +245,14 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 	out := make([]workerconn.Intent, 0, len(rows))
 	for _, row := range rows {
 		in := workerconn.Intent{Identity: l.Identity, Number: uint64(row.Number), //nolint:gosec // G115: numbers are positive.
-			Kind: row.Kind, Attempt: row.DeploymentID}
+			Kind: row.Kind, Attempt: row.DeploymentID.UUID, Run: row.RunID.UUID}
+		for _, a := range row.Attempts {
+			id, err := uuid.Parse(a)
+			if err != nil {
+				return nil, fmt.Errorf("intent %d of worker %s/%s names attempt %q: %w", row.Number, l.TenantID, l.WorkerID, a, err)
+			}
+			in.Attempts = append(in.Attempts, id)
+		}
 		if row.Kind == workerconn.IntentKindRun {
 			rec, err := recipe.Decode(row.Recipe)
 			if err != nil {

@@ -59,12 +59,30 @@ type AttemptFacts struct {
 	// EndingReason is the failure reason the worker's ending word stands for
 	// when execution-controller's own Job watch reads the same ending off
 	// Kubernetes' words (a memory kill, an eviction, the deadline, a lost
-	// node): Classify reads it as it reads those words, so a stop asked for
-	// before the ending still makes the attempt stopped.
+	// node): Classify reads it as it reads those words.
 	EndingReason pkgmodel.FailureReason
+	// WorkerStop is what the worker's exit record says of a stop, empty for
+	// an attempt execution-controller ran itself or before an exit record is
+	// recorded.
+	WorkerStop WorkerStop
 	// Reason is why the attempt failed; empty until decided.
 	Reason pkgmodel.FailureReason
 }
+
+// WorkerStop is what a worker's exit record says of a stop. The worker sees
+// its own stop and the attempt's own end in its own cluster, in order, so its
+// word decides which came first, with no clocks of two machines compared.
+type WorkerStop string
+
+const (
+	// WorkerStopStopped: the worker's stop ended the attempt (the ending
+	// stopped), a StopRun found nothing of it, or its run was stopped before
+	// its Run reached the worker (run_fenced).
+	WorkerStopStopped WorkerStop = "stopped"
+	// WorkerStopOwnEnd: the attempt reached its own end, success or failure,
+	// before any stop of the worker's.
+	WorkerStopOwnEnd WorkerStop = "own_end"
+)
 
 // Class is the failure class of Reason; empty until a reason is decided.
 func (f AttemptFacts) Class() pkgmodel.FailureClass { return f.Reason.Class() }
@@ -108,6 +126,9 @@ func (f AttemptFacts) Merge(next AttemptFacts) (AttemptFacts, bool) {
 	}
 	if f.EndingReason == "" && next.EndingReason != "" {
 		f.EndingReason, changed = next.EndingReason, true
+	}
+	if f.WorkerStop == "" && next.WorkerStop != "" {
+		f.WorkerStop, changed = next.WorkerStop, true
 	}
 	if !f.JobSucceeded && next.JobSucceeded {
 		f.JobSucceeded, changed = true, true

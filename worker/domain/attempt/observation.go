@@ -106,6 +106,14 @@ func (o Observation) Ended() bool {
 	return !o.JobPresent || o.JobDeleting || o.JobSucceeded || o.JobFailed
 }
 
+// Decided reports whether the attempt reached its own end, though a pod of it
+// may not have finished yet: the container that decides it exited (the main
+// container, or an init container that failed), or the Job finished. A stop
+// that arrives after it does not change how the attempt ended.
+func (o Observation) Decided() bool {
+	return o.JobSucceeded || o.JobFailed || o.decidingContainer() != nil
+}
+
 // startErrors are the waiting reasons Kubernetes never resolves by itself,
 // with the ending each one stands for.
 var startErrors = map[string]pkgmodel.WorkerEnding{

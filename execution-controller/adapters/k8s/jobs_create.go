@@ -17,6 +17,7 @@ import (
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/parsecache"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -39,7 +40,7 @@ const (
 const (
 	LabelTaskID  = "task-id"
 	LabelAttempt = "attempt"
-	LabelRunID   = "run-id"
+	LabelRunID   = recipe.RunLabel
 )
 
 // CreateQueryJob builds and creates the K8s Job of one attempt of a task. A

@@ -137,6 +137,12 @@ class WorkerEnding(StrEnum):
 class WorkerRefusal(StrEnum):
     """Why the worker refused a Run before it created a Job. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused."""
     RECIPE_UNSUPPORTED = "recipe_unsupported"
+    RUN_FENCED = "run_fenced"
+
+
+class IntentWithdrawalReason(StrEnum):
+    """Why execution-controller withdrew an intent before it was sent, so it never reaches the worker. Stored in worker_intents.withdrawn_because, which operators read to see why an attempt never reached the worker."""
+    RUN_CANCELLED = "run_cancelled"
 
 
 class NodeRuntime(StrEnum):

@@ -80,7 +80,7 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 	if j, ok := f.jobs[name]; ok {
 		return j.held.CreatedAt, true, nil
 	}
-	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Intent: intent, CreatedAt: time.Now(),
+	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Intent: intent, CreatedAt: time.Now(),
 		StartTimeout: time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
 		StopOnStartError: r.Job.StopOnStartError}, obs: attempt.Observation{JobPresent: true}}
 	return f.jobs[name].held.CreatedAt, false, nil

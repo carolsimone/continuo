@@ -10,6 +10,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/k8s"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -165,11 +166,12 @@ func (w *Watch) ObserveLive(ctx context.Context, jobName string) (model.JobObser
 
 // ObserveRun reads every Job and pod of runID from the API, past the cache:
 // one LIST of the Jobs and one LIST of the pods carrying the run's
-// run-id label, which a task's Job and its pod template both carry. Each
+// run-id label, which a task's Job and its pod template both carry, and not
+// the worker's label: the worker stops its own Jobs (a StopRun). Each
 // pod is held under the Job its job-name label names (the current label, else
 // the legacy one), whether or not that Job is still present.
 func (w *Watch) ObserveRun(ctx context.Context, runID string) (model.RunObservation, error) {
-	selector := metav1.ListOptions{LabelSelector: labels.Set{k8s.LabelRunID: runID}.String()}
+	selector := metav1.ListOptions{LabelSelector: labels.Set{k8s.LabelRunID: runID}.String() + ",!" + recipe.WorkerLabel}
 	jobList, err := w.cs.BatchV1().Jobs(w.namespace).List(ctx, selector)
 	if err != nil {
 		return model.RunObservation{}, fmt.Errorf("list the Jobs of run %s: %w", runID, err)

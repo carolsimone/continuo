@@ -47,6 +47,13 @@ type DeploymentRepository interface {
 	// await their result and have no exit record, ordered by id, each locked
 	// for the rest of the transaction.
 	LockAcceptedOnWorker(ctx context.Context, tenantID, workerID string) ([]*model.Deployment, error)
+	// LockStopsOfOfflineWorkers returns the production deployments handed to a
+	// worker that were asked to stop (terminating), have a start-by time in
+	// the past and no exit record, and whose worker has no working connection
+	// (no instance holds its lease, or its lease ran out), each locked for the
+	// rest of the transaction, skipping one another transaction holds, with
+	// since when its worker is offline; and the database's time.
+	LockStopsOfOfflineWorkers(ctx context.Context) ([]model.OfflineStop, time.Time, error)
 	// Save persists the mutated state of an existing Deployment.
 	Save(ctx context.Context, d *model.Deployment) error
 	// GetByReleaseNode returns the (mode, release_id, node_id) Deployment, or

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/ports"
@@ -58,6 +59,9 @@ type Config struct {
 	// logs that it still waits. Defaults 500 milliseconds and 60 seconds.
 	StopPoll time.Duration
 	StopWarn time.Duration
+	// FenceKeep is how long the worker remembers a run a StopRun stopped, and
+	// refuses a Run of it with run_fenced. Default 24 hours.
+	FenceKeep time.Duration
 }
 
 func (c Config) withDefaults() Config {
@@ -75,6 +79,7 @@ func (c Config) withDefaults() Config {
 	def(&c.DeadlineGrace, 30*time.Second)
 	def(&c.StopWarn, time.Minute)
 	def(&c.StopPoll, 500*time.Millisecond)
+	def(&c.FenceKeep, 24*time.Hour)
 	if c.CreateTries <= 0 {
 		c.CreateTries = 3
 	}
@@ -114,12 +119,16 @@ type Owner struct {
 	// claims are the Claims, by attempt, whose answer waits for Kubernetes to
 	// list the worker's Jobs; each holds "done up to" below its intent number.
 	claims map[string]uint64
+	// fenced are the runs a StopRun stopped, with when the worker acted on it:
+	// a Run of one is refused with run_fenced until FenceKeep passed.
+	fenced map[string]time.Time
 }
 
 // held is one attempt whose Job the worker follows. Its last three fields
 // change while the worker follows the attempt: Owner.mu guards them.
 type held struct {
 	name, attempt    string
+	run              string
 	intent           uint64
 	createdAt        time.Time
 	startTimeout     time.Duration
@@ -137,7 +146,7 @@ type held struct {
 
 // heldOf returns the attempt the worker follows for the Job j describes.
 func heldOf(j ports.HeldJob) *held {
-	return &held{name: j.Name, attempt: j.Attempt, intent: j.Intent, createdAt: j.CreatedAt,
+	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, intent: j.Intent, createdAt: j.CreatedAt,
 		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, judged: j.Judged}
 }
 
@@ -153,7 +162,7 @@ type unstored struct {
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger) *Owner {
 	return &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, now: time.Now,
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
-		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]uint64{}}
+		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]uint64{}, fenced: map[string]time.Time{}}
 }
 
 var _ ports.Attempts = (*Owner)(nil)
@@ -252,15 +261,17 @@ func (o *Owner) Take(ctx context.Context, in protocol.Intent) error {
 func (o *Owner) Out() <-chan protocol.Outgoing { return o.out }
 
 // Stored takes execution-controller's answer that it stored an attempt's exit
-// record: the record is no longer sent, an intent answered with a record that
-// has no Job no longer holds "done up to" back, and a Job is noted stored, to
-// be deleted once the debugging window passed.
+// record: the record is no longer sent, an intent answered with records that
+// have no Job no longer holds "done up to" back once every one of them is
+// stored (a StopRun answers each attempt it names that the worker holds
+// nothing of), and a Job is noted stored, to be deleted once the debugging
+// window passed.
 func (o *Owner) Stored(es protocol.ExitStored) {
 	o.mu.Lock()
 	u, ok := o.unstored[es.Attempt]
 	if ok {
 		delete(o.unstored, es.Attempt)
-		if u.job == "" {
+		if u.job == "" && !o.awaitsNoJobRecordLocked(u.record.Intent) {
 			o.ledger.Settled(u.record.Intent)
 		}
 	}
@@ -274,6 +285,17 @@ func (o *Owner) Stored(es protocol.ExitStored) {
 		o.logger.Warn("Noting the stored exit record on its Job failed; the Job is kept until Kubernetes' own time-to-live",
 			"job_name", u.job, "error", err)
 	}
+}
+
+// awaitsNoJobRecordLocked reports whether a record with no Job that answers
+// intent n still waits to be stored. The caller holds o.mu.
+func (o *Owner) awaitsNoJobRecordLocked(n uint64) bool {
+	for _, u := range o.unstored {
+		if u.job == "" && u.record.Intent == n {
+			return true
+		}
+	}
+	return false
 }
 
 // emit hands m to the connector, or drops it when the queue is full.
@@ -310,6 +332,8 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 		o.run(ctx, in.Number, in.Run)
 	case in.Stop != nil:
 		o.stop(ctx, in.Number, in.Stop.Attempt)
+	case in.StopRun != nil:
+		o.stopRun(ctx, in.Number, in.StopRun.Run, in.StopRun.Attempts)
 	case in.Claim != nil:
 		o.claim(ctx, in.Number, in.Claim.Attempt)
 	default:
@@ -320,11 +344,22 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 	}
 }
 
-// run acts on the Run intent number. A Run whose attempt already has a sealed
-// record has the record sent again, and one whose Job the worker follows is
-// reported accepted again.
+// run acts on the Run intent number. A Run of a run a StopRun stopped is
+// refused with run_fenced and creates no Job. A Run whose attempt already has
+// a sealed record has the record sent again, and one whose Job the worker
+// follows is reported accepted again.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	log := o.logger.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
+	runID := run.Recipe.Job.Labels[recipe.RunLabel]
+	o.mu.Lock()
+	_, fenced := o.fenced[runID]
+	o.mu.Unlock()
+	if fenced && runID != "" {
+		log.Warn("Refusing a Run of a run that was stopped", "run", runID)
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: pkgmodel.WorkerRefusalRunFenced, PlatformText: "run " + runID + " was stopped before this Run reached the worker"})
+		return
+	}
 	if err := run.Recipe.Check(); err != nil {
 		log.Warn("Refusing a recipe the worker cannot follow", "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
@@ -356,7 +391,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	o.mu.Lock()
 	o.ledger.Acted(number)
 	if _, ok := o.held[j.Name]; !ok {
-		o.held[j.Name] = &held{name: j.Name, attempt: run.Attempt, intent: number, createdAt: createdAt,
+		o.held[j.Name] = &held{name: j.Name, attempt: run.Attempt, run: runID, intent: number, createdAt: createdAt,
 			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
 			stopOnStartError: j.StopOnStartError}
 	}
@@ -392,16 +427,29 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (t
 }
 
 // noJob answers, with rec, a Run the worker acted on without creating a
-// Job, or a Claim of an attempt it knows nothing of: the record, carrying
-// "done up to", waits to be stored and is sent until it is.
-func (o *Owner) noJob(rec attempt.Record) {
+// Job, or a Claim of an attempt it knows nothing of (noJobs).
+func (o *Owner) noJob(rec attempt.Record) { o.noJobs([]attempt.Record{rec}) }
+
+// noJobs answers, with recs, intents the worker acted on without creating a
+// Job: a Run that got none, a Claim of an attempt it knows nothing of, or the
+// attempts a StopRun names that it holds nothing of. Each record, carrying
+// "done up to", waits to be stored and is sent until it is. Every record is
+// registered before any is sent, so a record does not carry its intent's
+// number as its "done up to" while another record of the same intent waits.
+func (o *Owner) noJobs(recs []attempt.Record) {
 	o.mu.Lock()
-	o.ledger.Pending(rec.Intent)
-	rec.DoneUpTo = o.ledger.DoneUpToWith(rec.Intent)
-	rec = rec.Bounded().Sealed()
-	o.unstored[rec.Attempt] = &unstored{record: rec}
+	for _, rec := range recs {
+		o.ledger.Pending(rec.Intent)
+		o.unstored[rec.Attempt] = &unstored{record: rec.Bounded()}
+	}
+	out := make([]attempt.Record, 0, len(recs))
+	for _, rec := range recs {
+		out = append(out, o.toSendLocked(o.unstored[rec.Attempt]))
+	}
 	o.mu.Unlock()
-	o.emit(protocol.Outgoing{Exit: &rec})
+	for i := range out {
+		o.emit(protocol.Outgoing{Exit: &out[i]})
+	}
 }
 
 // heldAttempt returns the attempt att the worker follows, nil when it
@@ -416,13 +464,30 @@ func (o *Owner) heldAttempt(att string) *held {
 }
 
 // toSendLocked returns the record u holds as it is sent now: a record with no
-// Job carries the "done up to" of now. The caller holds o.mu.
+// Job carries the "done up to" of now, which covers its own intent only when
+// no other record with no Job of that intent waits to be stored (a StopRun
+// answers several attempts). The caller holds o.mu.
 func (o *Owner) toSendLocked(u *unstored) attempt.Record {
 	if u.job == "" {
-		u.record.DoneUpTo = o.ledger.DoneUpToWith(u.record.Intent)
+		if o.sharesIntentLocked(u) {
+			u.record.DoneUpTo = o.ledger.DoneUpTo()
+		} else {
+			u.record.DoneUpTo = o.ledger.DoneUpToWith(u.record.Intent)
+		}
 		u.record = u.record.Sealed()
 	}
 	return u.record
+}
+
+// sharesIntentLocked reports whether another record with no Job of u's
+// intent waits to be stored. The caller holds o.mu.
+func (o *Owner) sharesIntentLocked(u *unstored) bool {
+	for _, other := range o.unstored {
+		if other != u && other.job == "" && other.record.Intent == u.record.Intent {
+			return true
+		}
+	}
+	return false
 }
 
 // resend sends every record that waits to be stored.
@@ -643,9 +708,16 @@ func (o *Owner) deliver(ctx context.Context, h *held, log string) string {
 	}
 }
 
-// cleanup deletes the Jobs whose exit record was stored longer than JobTTL
-// ago.
+// cleanup forgets the runs stopped longer than FenceKeep ago and deletes the
+// Jobs whose exit record was stored longer than JobTTL ago.
 func (o *Owner) cleanup(ctx context.Context) {
+	o.mu.Lock()
+	for runID, at := range o.fenced {
+		if o.now().Sub(at) >= o.cfg.FenceKeep {
+			delete(o.fenced, runID)
+		}
+	}
+	o.mu.Unlock()
 	jobs, err := o.jobs.List(ctx)
 	if err != nil {
 		o.logger.Warn("Listing the worker's Jobs failed; tried again at the next cleanup", "error", err)

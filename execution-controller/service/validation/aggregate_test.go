@@ -32,6 +32,10 @@ func (r *fakeDepRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployme
 	return nil, sql.ErrNoRows
 }
 
+func (r *fakeDepRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
+	return nil, time.Time{}, nil
+}
+
 func (r *fakeDepRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
 	return nil, nil
 }

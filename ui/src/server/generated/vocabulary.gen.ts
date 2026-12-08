@@ -37,8 +37,11 @@ export const WORKER_LEAVE_REASONS: readonly WorkerLeaveReason[] = ['shutdown', '
 export type WorkerEnding = 'none' | 'killed_by_signal' | 'out_of_memory' | 'evicted' | 'node_lost' | 'vanished' | 'launch_failed' | 'image_pull_failed' | 'invalid_image' | 'missing_config' | 'image_user' | 'create_failed' | 'start_timeout' | 'deadline_exceeded' | 'name_taken' | 'refused' | 'stopped' | 'unknown_attempt';
 export const WORKER_ENDINGS: readonly WorkerEnding[] = ['none', 'killed_by_signal', 'out_of_memory', 'evicted', 'node_lost', 'vanished', 'launch_failed', 'image_pull_failed', 'invalid_image', 'missing_config', 'image_user', 'create_failed', 'start_timeout', 'deadline_exceeded', 'name_taken', 'refused', 'stopped', 'unknown_attempt'];
 
-export type WorkerRefusal = 'recipe_unsupported';
-export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported'];
+export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced';
+export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced'];
+
+export type IntentWithdrawalReason = 'run_cancelled';
+export const INTENT_WITHDRAWAL_REASONS: readonly IntentWithdrawalReason[] = ['run_cancelled'];
 
 export type NodeRuntime = 'dbt' | 'python' | 'external';
 export const NODE_RUNTIMES: readonly NodeRuntime[] = ['dbt', 'python', 'external'];

@@ -123,9 +123,10 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	assert.Empty(t, f.delivered[1].GetAttempt(), "only the first chunk names the attempt")
 }
 
-// A Stop and a Claim reach the worker with their attempt; one that names no
-// attempt is read as an intent that asks for nothing this worker knows.
-func TestStopAndClaimIntentsCrossTheCarrier(t *testing.T) {
+// A Stop and a Claim reach the worker with their attempt, and a StopRun with
+// its run and the attempts it names; one that names no attempt, or no run, is
+// read as an intent that asks for nothing this worker knows.
+func TestStopStopRunAndClaimIntentsCrossTheCarrier(t *testing.T) {
 	f := startFakeEC(t)
 	intent := func(number uint64, kind any) *workerv1.ToWorker {
 		in := &workerv1.Intent{Number: number, Epoch: 3}
@@ -134,6 +135,8 @@ func TestStopAndClaimIntentsCrossTheCarrier(t *testing.T) {
 			in.Kind = &workerv1.Intent_Stop{Stop: k}
 		case *workerv1.Claim:
 			in.Kind = &workerv1.Intent_Claim{Claim: k}
+		case *workerv1.StopRun:
+			in.Kind = &workerv1.Intent_StopRun{StopRun: k}
 		}
 		return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: in}}
 	}
@@ -142,6 +145,9 @@ func TestStopAndClaimIntentsCrossTheCarrier(t *testing.T) {
 		intent(9, &workerv1.Claim{Attempt: "a-9"}),
 		intent(10, &workerv1.Stop{}),
 		intent(11, &workerv1.Claim{}),
+		intent(12, &workerv1.StopRun{Run: "r-1", Attempts: []string{"a-12", "a-13"}}),
+		intent(13, &workerv1.StopRun{Run: "r-2"}),
+		intent(14, &workerv1.StopRun{Attempts: []string{"a-14"}}),
 	}
 	stream, _ := openStream(t, f)
 	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
@@ -149,7 +155,7 @@ func TestStopAndClaimIntentsCrossTheCarrier(t *testing.T) {
 	require.NoError(t, err)
 
 	var got []protocol.Intent
-	for range 4 {
+	for range 7 {
 		in, err := stream.Recv()
 		require.NoError(t, err)
 		require.NotNil(t, in.Intent)
@@ -160,6 +166,9 @@ func TestStopAndClaimIntentsCrossTheCarrier(t *testing.T) {
 		{Number: 9, Epoch: 3, Claim: &protocol.Claim{Attempt: "a-9"}},
 		{Number: 10, Epoch: 3},
 		{Number: 11, Epoch: 3},
+		{Number: 12, Epoch: 3, StopRun: &protocol.StopRun{Run: "r-1", Attempts: []string{"a-12", "a-13"}}},
+		{Number: 13, Epoch: 3, StopRun: &protocol.StopRun{Run: "r-2"}},
+		{Number: 14, Epoch: 3},
 	}, got)
 }
 

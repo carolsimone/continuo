@@ -62,14 +62,15 @@ type Welcome struct {
 
 // Intent is one numbered piece of work execution-controller asks for, with
 // the epoch of the worker's lease held by the execution-controller instance
-// that sends it. Exactly one of Run, Stop and Claim is set; an intent with
-// none of them asks for nothing this worker knows.
+// that sends it. Exactly one of Run, Stop, StopRun and Claim is set; an
+// intent with none of them asks for nothing this worker knows.
 type Intent struct {
-	Number uint64
-	Epoch  uint64
-	Run    *Run
-	Stop   *Stop
-	Claim  *Claim
+	Number  uint64
+	Epoch   uint64
+	Run     *Run
+	Stop    *Stop
+	StopRun *StopRun
+	Claim   *Claim
 }
 
 // Run asks the worker to run attempt Attempt with Recipe, creating its Job no
@@ -84,6 +85,14 @@ type Run struct {
 // pods and answer with its exit record.
 type Stop struct {
 	Attempt string
+}
+
+// StopRun asks the worker to end every attempt of run Run, the attempts
+// Attempts names and every Job labelled with the run, and to refuse any later
+// Run of it.
+type StopRun struct {
+	Run      string
+	Attempts []string
 }
 
 // Claim asks the worker to tell what it holds of attempt Attempt, and to

@@ -116,34 +116,83 @@ func TestAWithdrawnRunEndsTheAttemptStopped(t *testing.T) {
 	assert.Error(t, other.StopWithdrawn(time.Now()), "an attempt execution-controller started itself has no Run to withdraw")
 }
 
-// An ending that execution-controller's own Job watch classifies from
-// Kubernetes' words (a memory kill, an eviction, the deadline, a lost node)
-// is the stop's doing when it came after a stop was asked for, and the
-// attempt's own failure when it came before, as that watch judges it.
-func TestAClassifiedEndingAfterAStopIsStopped(t *testing.T) {
+// The worker sees its own stop and the attempt's own end in its own cluster,
+// in order, so its exit record decides which came first: an ending other
+// than stopped is the attempt's own result, even when execution-controller
+// asked for the stop before the container's end by its own clock, and the
+// ending stopped makes the attempt stopped.
+func TestAWorkerEndingOtherThanStoppedIsTheAttemptsOwnResult(t *testing.T) {
+	stopped := func(t *testing.T) *model.Deployment {
+		t.Helper()
+		d := assigned(t)
+		_, err := d.Stop(time.Now())
+		require.NoError(t, err)
+		return d
+	}
+	after := time.Now().Add(2 * time.Second)
 	for _, ending := range []pkgmodel.WorkerEnding{pkgmodel.WorkerEndingOutOfMemory, pkgmodel.WorkerEndingEvicted,
 		pkgmodel.WorkerEndingDeadlineExceeded, pkgmodel.WorkerEndingNodeLost} {
-		d := assigned(t)
-		stopAt := time.Now()
-		_, err := d.Stop(stopAt)
-		require.NoError(t, err)
-		after := stopAt.Add(2 * time.Second)
-		_, err = d.RecordExit(model.ExitRecord{Ending: ending, Digest: "sha256:after",
+		d := stopped(t)
+		_, err := d.RecordExit(model.ExitRecord{Ending: ending, Digest: "sha256:after",
 			Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: ending != pkgmodel.WorkerEndingNodeLost,
 				ExitCode: 137, FinishedAt: &after}}})
 		require.NoError(t, err)
-		assert.True(t, model.Classify(d.Facts()).Stopped, ending)
-
-		early := assigned(t)
-		before := time.Now().Add(-time.Minute)
-		_, err = early.RecordExit(model.ExitRecord{Ending: ending, Digest: "sha256:before",
-			Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 137, FinishedAt: &before}}})
-		require.NoError(t, err)
-		_, err = early.Stop(time.Now())
-		require.NoError(t, err)
 		want, _ := model.ReasonOfEnding(ending, false)
-		assert.Equal(t, want, model.Classify(early.Facts()).Reason, ending)
+		assert.Equal(t, model.Verdict{Reason: want}, model.Classify(d.Facts()), ending)
 	}
+
+	failed := stopped(t)
+	_, err := failed.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:failed",
+		Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 2, FinishedAt: &after}}})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonExitCode}, model.Classify(failed.Facts()),
+		"a container that failed before the worker's stop reports its own failure")
+
+	succeeded := stopped(t)
+	_, err = succeeded.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:ok", JobSucceeded: true,
+		Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 0, FinishedAt: &after}}})
+	require.NoError(t, err)
+	assert.True(t, model.Classify(succeeded.Facts()).Succeeded)
+
+	byStop := stopped(t)
+	_, err = byStop.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingStopped, Digest: "sha256:stopped",
+		Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: 143, FinishedAt: &after}}})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(byStop.Facts()))
+}
+
+// A Run the worker refused because its run was stopped first (run_fenced)
+// ends the attempt stopped, not failed; any other refusal fails it
+// recipe_refused.
+func TestARunFencedRefusalEndsTheAttemptStopped(t *testing.T) {
+	fenced := assigned(t)
+	_, err := fenced.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalRunFenced,
+		Digest: "sha256:fenced"})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(fenced.Facts()))
+
+	refused := assigned(t)
+	_, err = refused.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalRecipeUnsupported,
+		Digest: "sha256:refused"})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonRecipeRefused}, model.Classify(refused.Facts()))
+}
+
+// An attempt the worker holds nothing of (unknown_attempt) is lost, unless a
+// stop was asked for: then a StopRun named it, and nothing of it can run, so
+// it ends stopped.
+func TestAnUnknownAttemptIsStoppedWhenAStopWasAskedFor(t *testing.T) {
+	asked := assigned(t)
+	_, err := asked.Stop(time.Now())
+	require.NoError(t, err)
+	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:unknown"})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(asked.Facts()))
+
+	lost := assigned(t)
+	_, err = lost.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:lost"})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonAttemptLost}, model.Classify(lost.Facts()))
 }
 
 // The record of an acknowledged attempt of the worker that execution-controller
@@ -232,4 +281,66 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 	other := cmd
 	other.TaskID = "11111111-2222-3333-4444-555555555555"
 	assert.NotEqual(t, first.ID(), model.NewDeployment(other, nil, time.Now()).ID(), "another task")
+}
+
+// The record of an attempt a cancel names that execution-controller holds no
+// record of is rebuilt as an attempt of the worker asked to stop: it holds its
+// Job capacity until the worker answers, and its start-by time is the cancel's
+// time, the latest a Job of it could have been created.
+func TestAStoppingAttemptOfTheWorkerAwaitsTheWorkersAnswer(t *testing.T) {
+	now := time.Now()
+	d := model.NewStoppingOnWorker(deployableCmd(), nil, "worker", now)
+
+	assert.Equal(t, model.StatusTerminating, d.Status())
+	assert.Equal(t, "worker", d.WorkerID())
+	require.NotNil(t, d.StartBy())
+	assert.True(t, d.StartBy().Equal(now))
+	require.NotNil(t, d.Facts().StopRequestedAt)
+	assert.True(t, d.AwaitingResult())
+
+	_, err := d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:unknown"})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(d.Facts()))
+}
+
+// No pod of an attempt of the worker can run once its start-by time (the
+// latest the worker may create its Job), the start timeout and the task
+// timeout (the Job's deadline counts from its creation) and the pods' grace
+// period have passed. An attempt with no start-by time has no such moment.
+func TestNoPodOfAWorkerAttemptRunsPastItsWindow(t *testing.T) {
+	startBy := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	cmd := deployableCmd()
+	cmd.TimeoutSeconds = 3600
+	d := model.NewDeployment(cmd, nil, startBy.Add(-15*time.Minute))
+	require.NoError(t, d.Reserve())
+	require.NoError(t, d.AssignToWorker("worker", startBy))
+
+	at, ok := d.NoPodRunsAfter(15 * time.Minute)
+	require.True(t, ok)
+	assert.Equal(t, startBy.Add(15*time.Minute+time.Hour+model.PodStopGrace), at)
+
+	claimed := model.NewClaimedDeployment(cmd, nil, "worker", startBy)
+	_, ok = claimed.NoPodRunsAfter(15 * time.Minute)
+	assert.False(t, ok, "a claimed attempt has no start-by time")
+}
+
+// An attempt asked to stop whose worker stayed offline past that moment ends
+// stopped, noting since when the worker is offline.
+func TestAStoppedAttemptOfAnOfflineWorkerEndsStoppedWithANote(t *testing.T) {
+	d := assigned(t)
+	_, err := d.Stop(time.Now())
+	require.NoError(t, err)
+	since := time.Date(2026, 12, 8, 10, 15, 0, 0, time.UTC)
+
+	note, err := d.SettleStoppedWhileOffline(since, time.Now())
+	require.NoError(t, err)
+
+	assert.Equal(t, "worker offline since 2026-12-08T10:15:00Z", note)
+	assert.Equal(t, model.OutcomeStopped, d.Outcome())
+	assert.False(t, d.AwaitingResult())
+	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(d.Facts()))
+
+	running := assigned(t)
+	_, err = running.SettleStoppedWhileOffline(since, time.Now())
+	assert.Error(t, err, "only an attempt asked to stop is settled so")
 }

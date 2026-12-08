@@ -25,6 +25,12 @@ const KindTask = "task"
 // Job watch leaves the Jobs that carry it to the worker.
 const WorkerLabel = "continuo.dev/worker"
 
+// RunLabel is the label of an attempt's Job, and of its pod, that names the
+// attempt's run: the worker stops every Job that carries a run's id when a
+// StopRun of that run reaches it, and refuses a later Run whose recipe names
+// that run.
+const RunLabel = "run-id"
+
 // Profile is a container's security profile.
 type Profile string
 

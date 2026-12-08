@@ -4,7 +4,6 @@ package observer
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -51,47 +50,36 @@ func TestAnAttemptTheWorkerRunsIsLeftToTheWorker(t *testing.T) {
 	assert.Equal(t, model.StatusStarting, h.reload(t, d.JobName()).Status())
 }
 
-// A worker's attempt asked to stop has its Job deleted at every pass of the
-// observer, until its exit record settles it: a Job the worker created after
-// the first deletion, or one a failed deletion left, is deleted later.
-func TestAStoppedWorkerAttemptHasItsJobDeletedUntilItEnds(t *testing.T) {
+// A worker's attempt asked to stop is the worker's to stop, through the
+// StopRun the cancel wrote: the resync never queues it, and processing its
+// name deletes no Job, whether the worker accepted its Run or not.
+func TestAStoppedWorkerAttemptIsLeftToTheWorker(t *testing.T) {
 	h := newHarness(t)
-	d := h.handedToWorker(t, h.now.Add(-time.Minute))
-	_, err := d.Stop(h.now)
+	accepted := h.handedToWorker(t, h.now.Add(-time.Minute))
+	_, err := accepted.Stop(h.now)
 	require.NoError(t, err)
-	require.NoError(t, h.repo.Save(context.Background(), d))
+	require.NoError(t, h.repo.Save(context.Background(), accepted))
 
 	require.NoError(t, h.o.Resync(context.Background()))
-	assert.Contains(t, h.q.added, d.JobName(), "the resync queues a stopped worker attempt")
-	require.NoError(t, h.o.Process(context.Background(), d.JobName()))
-	require.NoError(t, h.o.Process(context.Background(), d.JobName()))
-	assert.Equal(t, []string{d.JobName(), d.JobName()}, h.term.deleted, "deleted at every pass")
-	assert.Equal(t, model.StatusTerminating, h.reload(t, d.JobName()).Status(), "the worker's exit record settles it")
+	assert.NotContains(t, h.q.added, accepted.JobName(), "the resync leaves a stopped worker attempt out")
+	require.NoError(t, h.o.Process(context.Background(), accepted.JobName()))
+	assert.Empty(t, h.term.deleted, "execution-controller deletes no Job of the worker")
+	assert.Equal(t, model.StatusTerminating, h.reload(t, accepted.JobName()).Status(), "the worker's exit record settles it")
 	assert.Empty(t, h.reports(t))
 
-	h.term.err = errors.New("the API server is down")
-	assert.Error(t, h.o.Process(context.Background(), d.JobName()), "a failed deletion is retried")
-}
-
-// A Run sent but not yet accepted when its run was cancelled has no Job
-// recorded: its Job, which the worker may still create, is deleted at every
-// pass too.
-func TestAStoppedWorkerAttemptNotYetAcceptedHasItsJobDeleted(t *testing.T) {
-	h := newHarness(t)
 	dep := h.startedWith(t, 0, h.now, func(*command.DeployTask) {})
-	d := model.NewDeployment(dep.Command(), nil, h.now)
-	_, err := h.db.Exec(`DELETE FROM deployments WHERE id = $1`, dep.ID())
+	sent := model.NewDeployment(dep.Command(), nil, h.now)
+	_, err = h.db.Exec(`DELETE FROM deployments WHERE id = $1`, dep.ID())
 	require.NoError(t, err)
-	require.NoError(t, h.repo.Add(context.Background(), d))
-	require.NoError(t, d.Reserve())
-	require.NoError(t, d.AssignToWorker("worker", h.now.Add(15*time.Minute)))
-	_, err = d.Stop(h.now)
+	require.NoError(t, h.repo.Add(context.Background(), sent))
+	require.NoError(t, sent.Reserve())
+	require.NoError(t, sent.AssignToWorker("worker", h.now.Add(15*time.Minute)))
+	_, err = sent.Stop(h.now)
 	require.NoError(t, err)
-	require.NoError(t, h.repo.Save(context.Background(), d))
+	require.NoError(t, h.repo.Save(context.Background(), sent))
 
-	require.NoError(t, h.o.Resync(context.Background()))
-	require.NoError(t, h.o.Process(context.Background(), d.JobName()))
-	assert.Equal(t, []string{d.JobName()}, h.term.deleted)
+	require.NoError(t, h.o.Process(context.Background(), sent.JobName()))
+	assert.Empty(t, h.term.deleted, "nor of an attempt whose Run the worker has not accepted")
 }
 
 // A name an older attempt's Job holds, which a worker's attempt also names,

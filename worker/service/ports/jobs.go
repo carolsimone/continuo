@@ -48,6 +48,9 @@ type Jobs interface {
 type HeldJob struct {
 	Name    string
 	Attempt string
+	// Run is the attempt's run, as the Job's run-id label names it
+	// (recipe.RunLabel); empty when the Job carries none.
+	Run string
 	// Intent is the Run intent the worker created the Job for.
 	Intent           uint64
 	CreatedAt        time.Time

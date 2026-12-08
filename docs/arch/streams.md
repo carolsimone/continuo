@@ -438,12 +438,21 @@ stream:
   `missing_config`, `image_user`, `create_failed`, `start_timeout`,
   `deadline_exceeded`, `name_taken`, `refused`, `stopped` (the worker ended
   the attempt because it was asked to stop) and `unknown_attempt` (the worker
-  holds nothing of an attempt it was asked about). It travels as `ending` on
+  holds nothing of an attempt a Claim or a StopRun asked about). It travels as `ending` on
   the `Exit` message, and execution-controller alone decides what it means
   (`model.ReasonOfEnding`, a test holds every word to a meaning).
 - **`worker_refusal`** (`model.WorkerRefusal`) — why the worker refused a Run
-  before it created a Job: `recipe_unsupported`. It travels as `refusal` on the
-  `Exit` message whose ending is `refused`.
+  before it created a Job: `recipe_unsupported` and `run_fenced` (a StopRun of
+  the Run's run reached the worker first, so execution-controller ends the
+  attempt stopped, not failed). It travels as `refusal` on the `Exit` message
+  whose ending is `refused`.
+
+One vocabulary names why execution-controller withdrew a worker intent before
+it was sent, so it never reaches the worker: `intent_withdrawal_reason`
+(`model.IntentWithdrawalReason`), with the one value `run_cancelled` (the
+attempt's run was cancelled before its Run intent got a number). It is stored
+in `worker_intents.withdrawn_because`, whose check constraint a schema test
+pins to the vocabulary.
 
 Beyond `healable` and `class`, a value may carry `runtime`, `full_refresh` and
 `secret_ref` (on `node_type`), `single_node_only` and `default` (on
@@ -1073,7 +1082,9 @@ permanent, an unreadable envelope or another `schema_version`, a `run_id` or
 than those five (`dispatched` included, which only `run-controller` sends), a `failed`
 report without a declared `failure_reason` or whose `failure_class` is not that
 reason's class, and any other report, a `stopped` one included, that names a
-failure. `run-controller`'s `ParseTaskStatusReport` also refuses, as permanent, an envelope
+failure. A `stopped` report may carry `error_message` as a note and no
+failure: execution-controller writes `worker offline since <RFC3339 time>` on an
+attempt of a worker it settles stopped while the worker stays offline. `run-controller`'s `ParseTaskStatusReport` also refuses, as permanent, an envelope
 without a `tenant_id`. `run-controller` finds a report's run by the envelope's tenant and the
 `run_id`, so a report whose envelope names another tenant than its run's is
 dead-lettered as permanent. Each report row's

@@ -1013,7 +1013,7 @@ func TestObserver_ReportsAFencedReservedRowsJobStoppedOnlyOnceItsPodIsGone(t *te
 		})
 	w := h.watchOver(t, cs, ns)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	fence := handlers.NewRunCancelledHandler(w, h.o.deps.Terminator, h.stop, logger)
+	fence := handlers.NewRunCancelledHandler(w, h.o.deps.Terminator, h.stop, logger, nil)
 
 	u := postgres.NewPostgresUnitOfWork(h.db, logger)
 	require.NoError(t, u.Begin(ctx))

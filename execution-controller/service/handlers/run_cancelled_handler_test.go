@@ -21,6 +21,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
@@ -105,6 +106,27 @@ type fenceFlow struct {
 	now     time.Time
 	metrics *stopCounter
 	term    *deletions
+	// notified counts the notifications of new intents.
+	notified *notifications
+}
+
+// notifications counts the workers told of a new intent.
+type notifications struct {
+	mu sync.Mutex
+	n  int
+}
+
+func (n *notifications) Notify(context.Context, workerconn.Identity) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.n++
+	return nil
+}
+
+func (n *notifications) count() int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.n
 }
 
 func newFenceFlow(t *testing.T) *fenceFlow {
@@ -113,7 +135,8 @@ func newFenceFlow(t *testing.T) *fenceFlow {
 	t.Cleanup(cleanup)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return &fenceFlow{t: t, db: db, logger: logger, repo: postgres.NewDeploymentsRepository(db, logger),
-		runID: uuid.New(), now: time.Now().UTC().Truncate(time.Microsecond), metrics: &stopCounter{}, term: &deletions{}}
+		runID: uuid.New(), now: time.Now().UTC().Truncate(time.Microsecond), metrics: &stopCounter{}, term: &deletions{},
+		notified: &notifications{}}
 }
 
 // command is attempt attempt of a new task of the run.
@@ -153,7 +176,7 @@ func (f *fenceFlow) attempt(status model.Status) *model.Deployment {
 }
 
 func (f *fenceFlow) handler(runJobs ports.RunJobLookup) *handlers.RunCancelledHandler {
-	return handlers.NewRunCancelledHandler(runJobs, f.term, f.metrics, f.logger)
+	return handlers.NewRunCancelledHandler(runJobs, f.term, f.metrics, f.logger, f.notified)
 }
 
 func (f *fenceFlow) event(attempts ...events.AttemptRef) events.RunCancelled {
@@ -772,7 +795,7 @@ func TestRunCancelled_LeavesAPendingRowWithAnUnfinishedPodAndNoJob(t *testing.T)
 	jobless.JobPresent = false
 	live := jobsOf{d.JobName(): jobless}
 	var logs bytes.Buffer
-	h := handlers.NewRunCancelledHandler(live, f.term, f.metrics, slog.New(slog.NewTextHandler(&logs, nil)))
+	h := handlers.NewRunCancelledHandler(live, f.term, f.metrics, slog.New(slog.NewTextHandler(&logs, nil)), f.notified)
 
 	names := f.cancel(h, f.event())
 
@@ -820,5 +843,5 @@ func TestRunCancelled_AReSentCancelOverRowsWaitingForTheirLaunch(t *testing.T) {
 
 // newRunCancelledHandlerOver builds the fence handler over the watch w.
 func newRunCancelledHandlerOver(w *watch.Watch, f *fenceFlow, logger *slog.Logger) *handlers.RunCancelledHandler {
-	return handlers.NewRunCancelledHandler(w, f.term, f.metrics, logger)
+	return handlers.NewRunCancelledHandler(w, f.term, f.metrics, logger, f.notified)
 }

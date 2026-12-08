@@ -10,12 +10,14 @@ import (
 )
 
 // ProtocolVersion is the version of the worker protocol this build speaks.
-// This version carries the Run, Stop and Claim intents, Progress, Exit,
-// ExitStored, Deliver and the worker's snapshot, which ends with
+// This version carries the Run, Stop, StopRun and Claim intents, Progress,
+// Exit, ExitStored, Deliver and the worker's snapshot, which ends with
 // SnapshotDone: execution-controller sends a worker no intent before it has
-// handled that message, so it refuses a worker that speaks only version 1
-// (which acts on no intent) or version 2 (which sends no snapshot).
-const ProtocolVersion uint32 = 3
+// handled that message. It refuses a worker that speaks only version 1
+// (which acts on no intent), version 2 (which sends no snapshot) or version 3
+// (which does not act on StopRun, so a cancelled run's Jobs would keep
+// running).
+const ProtocolVersion uint32 = 4
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.

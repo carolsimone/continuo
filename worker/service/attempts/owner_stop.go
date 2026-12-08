@@ -3,6 +3,7 @@ package attempts
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
@@ -14,115 +15,236 @@ import (
 // execution-controller asked it to.
 const stopText = "execution-controller asked the worker to stop the attempt"
 
-// stop acts on the Stop intent number for attempt att. An attempt the worker
-// follows, or finds a Job of in Kubernetes, is judged stopped and its Job
-// deleted with its pods, and no later intent is acted on until no pod of the
-// attempt can run again, however long that takes, so no retry starts beside a
-// pod that still runs; the attempt then ends through its normal path, with an
-// exit record that says stopped. The worker's "done up to" stays below the
-// Stop until then, so a worker that restarts meanwhile is sent it again. An
-// attempt whose pods had all finished before the Stop reached the worker keeps
-// its own result. An attempt whose record is sealed has it sent again, and one
-// the worker holds nothing of, in memory or in Kubernetes, needs nothing.
+// unknownText is the platform text of an attempt the worker holds nothing of.
+const unknownText = "the worker holds no Job and no exit record of the attempt"
+
+// stop acts on the Stop intent number for attempt att: it stops the attempt
+// as stopAttempts does. An attempt the worker holds nothing of, in memory or
+// in Kubernetes, needs nothing: execution-controller already settled it.
 func (o *Owner) stop(ctx context.Context, number uint64, att string) {
-	log := o.logger.With("number", number, "attempt", att)
-	o.mu.Lock()
-	o.ledger.Pending(number)
-	h := o.heldAttempt(att)
-	_, sealed := o.unstored[att]
-	o.mu.Unlock()
-	done := true
-	switch {
-	case h != nil:
-		done = o.stopHeld(ctx, log, h)
-	case sealed:
-		log.Info("Stop of an attempt that already ended; its exit record is sent again")
-		o.resendAttempt(att)
-	default:
-		done = o.stopUntracked(ctx, log, att)
-	}
-	if done {
-		o.mu.Lock()
-		o.ledger.Settled(number)
-		o.mu.Unlock()
-	}
+	o.stopAttempts(ctx, o.logger.With("number", number, "attempt", att), number, "", []string{att}, false)
 }
 
-// stopUntracked stops attempt att, which the worker does not follow, by what
-// Kubernetes holds of it: a Job whose record is sealed has it sent, a Job
-// without one is followed and stopped, and none at all needs nothing. It lists
-// the Jobs until Kubernetes answers, and reports false when the worker ends
-// first.
-func (o *Owner) stopUntracked(ctx context.Context, log *slog.Logger, att string) bool {
-	var job ports.HeldJob
-	var found bool
+// stopRun acts on the StopRun intent number for run runID: the worker
+// remembers the run as stopped, so a later Run of it is refused with
+// run_fenced, and stops, as stopAttempts does, every attempt the StopRun
+// names and every Job labelled with the run. A named attempt the worker holds
+// nothing of is answered with an exit record whose ending is unknown_attempt.
+func (o *Owner) stopRun(ctx context.Context, number uint64, runID string, atts []string) {
+	o.mu.Lock()
+	o.fenced[runID] = o.now()
+	o.mu.Unlock()
+	o.stopAttempts(ctx, o.logger.With("number", number, "run", runID), number, runID, atts, true)
+}
+
+// stopAttempts stops the attempts atts, and, when runID is set, every Job
+// labelled with that run. An attempt the worker follows, or finds a Job of in
+// Kubernetes, is judged stopped and its Job deleted with its pods, every Job
+// first, and no later intent is acted on until no pod of any of them can run
+// again, however long that takes, so no retry starts beside a pod that still
+// runs; each attempt then ends through its normal path, with an exit record
+// that says stopped. The worker's "done up to" stays below the intent until
+// then, so a worker that restarts meanwhile is sent it again. An attempt
+// whose container already ended (it exited, or the Job finished) keeps its
+// own result: the worker waits for its pods without deleting its Job. An
+// attempt whose record is sealed has it sent again. One the worker holds
+// nothing of, in memory or in Kubernetes, is answered unknown_attempt when
+// answerUnknown is set, and needs nothing otherwise.
+func (o *Owner) stopAttempts(ctx context.Context, log *slog.Logger, number uint64, runID string, atts []string, answerUnknown bool) {
+	o.mu.Lock()
+	o.ledger.Pending(number)
+	o.mu.Unlock()
+	targets, unknown, ok := o.stopTargets(ctx, log, runID, atts)
+	if !ok {
+		return
+	}
+	var waiting []*held
+	for _, h := range targets {
+		if o.beginStop(ctx, log, h) {
+			waiting = append(waiting, h)
+		}
+	}
+	if !o.awaitStopped(ctx, log, waiting) {
+		return
+	}
+	if answerUnknown {
+		recs := make([]attempt.Record, 0, len(unknown))
+		for _, att := range unknown {
+			log.Info("The StopRun names an attempt the worker holds nothing of", "attempt", att)
+			recs = append(recs, attempt.Record{Attempt: att, Intent: number, Ending: pkgmodel.WorkerEndingUnknownAttempt, PlatformText: unknownText})
+		}
+		if len(recs) > 0 {
+			o.noJobs(recs)
+			return // Stored settles the intent once every record is stored.
+		}
+	} else if len(unknown) > 0 {
+		log.Info("Stop of an attempt the worker holds nothing of; nothing to stop")
+	}
+	o.mu.Lock()
+	o.ledger.Settled(number)
+	o.mu.Unlock()
+}
+
+// stopTargets returns the attempts to stop: each of atts the worker follows
+// or finds a Job of, and, when runID is set, each Job labelled with that run.
+// A sealed record of one of them is sent again instead, and the attempts of
+// atts the worker holds nothing of are returned as unknown. It lists the Jobs
+// in Kubernetes, until Kubernetes answers, whenever a named attempt is
+// neither followed nor sealed or runID is set, and reports false when the
+// worker ends first.
+func (o *Owner) stopTargets(ctx context.Context, log *slog.Logger, runID string, atts []string) (targets []*held, unknown []string, ok bool) {
+	var rest, resend []string
+	o.mu.Lock()
+	for _, att := range atts {
+		if h := o.heldAttempt(att); h != nil {
+			targets = append(targets, h)
+		} else if _, sealed := o.unstored[att]; sealed {
+			resend = append(resend, att)
+		} else {
+			rest = append(rest, att)
+		}
+	}
+	if runID != "" {
+		for _, h := range o.held {
+			if h.run == runID && !slices.Contains(targets, h) {
+				targets = append(targets, h)
+			}
+		}
+	}
+	o.mu.Unlock()
+	for _, att := range resend {
+		log.Info("Stop of an attempt that already ended; its exit record is sent again", "attempt", att)
+		o.resendAttempt(att)
+	}
+	if len(rest) == 0 && runID == "" {
+		return targets, nil, true
+	}
+	jobs, ok := o.listUntilAnswered(ctx, log)
+	if !ok {
+		return nil, nil, false
+	}
+	found := map[string]bool{}
+	for _, j := range jobs {
+		named := slices.Contains(rest, j.Attempt)
+		if !named && (runID == "" || j.Run != runID) {
+			continue
+		}
+		found[j.Attempt] = true
+		o.mu.Lock()
+		h := o.held[j.Name]
+		_, sealed := o.unstored[j.Attempt]
+		o.mu.Unlock()
+		switch {
+		case h != nil:
+			if !slices.Contains(targets, h) {
+				targets = append(targets, h)
+			}
+		case sealed:
+			o.resendAttempt(j.Attempt)
+		case j.Sealed != nil && j.StoredAt != nil:
+			log.Info("Stop of an attempt whose exit record execution-controller stored; nothing to stop", "job_name", j.Name)
+		case j.Sealed != nil:
+			o.mu.Lock()
+			o.unstored[j.Attempt] = &unstored{record: *j.Sealed, job: j.Name}
+			o.mu.Unlock()
+			log.Info("Stop of an attempt whose Job holds its exit record; the record is sent", "job_name", j.Name)
+			o.resendAttempt(j.Attempt)
+		default:
+			o.mu.Lock()
+			if h = o.held[j.Name]; h == nil {
+				h = heldOf(j)
+				o.held[j.Name] = h
+			}
+			o.mu.Unlock()
+			log.Warn("A Job of the attempt exists that the worker did not follow; it is stopped", "job_name", j.Name)
+			targets = append(targets, h)
+		}
+	}
+	for _, att := range rest {
+		if !found[att] {
+			unknown = append(unknown, att)
+		}
+	}
+	return targets, unknown, true
+}
+
+// listUntilAnswered lists the worker's Jobs, again every StopPoll while
+// Kubernetes fails to answer, and reports false when the worker ends first.
+func (o *Owner) listUntilAnswered(ctx context.Context, log *slog.Logger) ([]ports.HeldJob, bool) {
 	warn := o.warnEvery()
 	for {
-		var err error
-		if job, found, err = o.jobOfAttempt(ctx, att, 1); err == nil {
-			break
+		jobs, err := o.jobs.List(ctx)
+		if err == nil {
+			return jobs, true
 		}
 		if warn() {
-			log.Warn("Listing the worker's Jobs failed; the Stop waits and lists them again", "error", err)
+			log.Warn("Listing the worker's Jobs failed; the stop waits and lists them again", "error", err)
 		}
 		select {
 		case <-time.After(o.cfg.StopPoll):
 		case <-ctx.Done():
-			return false
+			return nil, false
 		}
 	}
-	switch {
-	case !found:
-		log.Info("Stop of an attempt the worker holds nothing of; nothing to stop")
-		return true
-	case job.Sealed != nil && job.StoredAt != nil:
-		log.Info("Stop of an attempt whose exit record execution-controller stored; nothing to stop", "job_name", job.Name)
-		return true
-	case job.Sealed != nil:
-		o.mu.Lock()
-		o.unstored[att] = &unstored{record: *job.Sealed, job: job.Name}
-		o.mu.Unlock()
-		log.Info("Stop of an attempt whose Job holds its exit record; the record is sent", "job_name", job.Name)
-		o.resendAttempt(att)
-		return true
-	}
-	o.mu.Lock()
-	h := o.held[job.Name]
-	if h == nil {
-		h = heldOf(job)
-		o.held[job.Name] = h
-	}
-	o.mu.Unlock()
-	log.Warn("A Job of the attempt exists that the worker did not follow; it is stopped", "job_name", job.Name)
-	return o.stopHeld(ctx, log, h)
 }
 
-// stopHeld judges the attempt h stopped and waits until its pods are gone,
-// however long that takes, logging every StopWarn that it still waits. It
-// reports false when the worker ends first.
-func (o *Owner) stopHeld(ctx context.Context, log *slog.Logger, h *held) bool {
-	if obs, err := o.jobs.Observe(ctx, h.name); err == nil && obs.Ended() {
-		log.Info("The attempt ended before the Stop reached the worker; it keeps its own result", "job_name", h.name)
-		return true
+// beginStop stops the attempt h unless it already reached its own end, and
+// reports whether its pods are still to be waited for. An attempt that ended
+// keeps its own result and needs no wait. One whose container already
+// exited, or whose Job finished, keeps its own result too: its Job is not
+// deleted, and its pods are waited for. Any other is judged stopped, the
+// judgement noted on its Job, and its Job deleted.
+func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
+	if obs, err := o.jobs.Observe(ctx, h.name); err == nil {
+		switch {
+		case obs.Ended():
+			log.Info("The attempt ended before the stop reached the worker; it keeps its own result", "job_name", h.name)
+			return false
+		case obs.Decided():
+			log.Info("The attempt's container ended before the stop reached the worker; it keeps its own result", "job_name", h.name)
+			return true
+		}
 	}
 	judged := o.judge(h, attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: stopText})
 	log.Warn("Stopping an attempt; its Job is deleted", "job_name", h.name, "ending", judged.Ending)
+	o.endJudged(ctx, h, judged)
+	return true
+}
+
+// awaitStopped waits until no pod of any of the attempts hs can run again,
+// however long that takes, deleting again the Job of an attempt judged
+// stopped while it stands, and logging every StopWarn that it still waits. It
+// reports false when the worker ends first.
+func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) bool {
 	warnAt := o.now().Add(o.cfg.StopWarn)
 	warn := o.warnEvery()
-	for {
-		obs, err := o.jobs.Observe(ctx, h.name)
-		switch {
-		case err != nil:
-			if warn() {
-				log.Warn("Reading the Job failed; read again", "job_name", h.name, "error", err)
+	for len(hs) > 0 {
+		var left []*held
+		for _, h := range hs {
+			obs, err := o.jobs.Observe(ctx, h.name)
+			switch {
+			case err != nil:
+				if warn() {
+					log.Warn("Reading the Job failed; read again", "job_name", h.name, "error", err)
+				}
+				left = append(left, h)
+				continue
+			case obs.Ended():
+				continue
 			}
-		case obs.Ended():
+			o.mu.Lock()
+			judged := h.judged
+			o.mu.Unlock()
+			if judged != nil && obs.JobPresent && !obs.JobDeleting {
+				o.endJudged(ctx, h, *judged)
+			}
+			left = append(left, h)
+		}
+		if hs = left; len(hs) == 0 {
 			return true
-		case obs.JobPresent && !obs.JobDeleting:
-			o.endJudged(ctx, h, judged)
 		}
 		if !o.now().Before(warnAt) {
-			log.Warn("A pod of a stopped attempt may still run; the next intent waits for it", "job_name", h.name)
+			log.Warn("A pod of a stopped attempt may still run; the next intent waits for it", "pods_of", len(hs))
 			warnAt = o.now().Add(o.cfg.StopWarn)
 		}
 		select {
@@ -131,6 +253,7 @@ func (o *Owner) stopHeld(ctx context.Context, log *slog.Logger, h *held) bool {
 			return false
 		}
 	}
+	return true
 }
 
 // warnEvery returns a function that reports true at most once every StopWarn,

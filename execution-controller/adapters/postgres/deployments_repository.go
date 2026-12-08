@@ -511,6 +511,50 @@ func (r *deploymentsRepository) LockAcceptedOnWorker(ctx context.Context, tenant
 	return out, nil
 }
 
+func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) ([]model.OfflineStop, time.Time, error) {
+	var now time.Time
+	if err := r.exec.QueryRowContext(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return nil, time.Time{}, fmt.Errorf("read the database's time: %w", err)
+	}
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments d
+		WHERE mode = $1 AND status = $2 AND worker_id IS NOT NULL AND exit_digest IS NULL
+		  AND start_by IS NOT NULL AND start_by < now()
+		  AND EXISTS (SELECT 1 FROM worker_connections c
+		              WHERE c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
+		                AND (c.valid_until IS NULL OR c.valid_until < now()))
+		ORDER BY id
+		FOR UPDATE SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating)); err != nil {
+		return nil, time.Time{}, fmt.Errorf("lock the stopped attempts of offline workers: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, now, nil
+	}
+	type offline struct {
+		TenantID string    `db:"tenant_id"`
+		WorkerID string    `db:"worker_id"`
+		Since    time.Time `db:"since"`
+	}
+	var workers []offline
+	if err := r.exec.SelectContext(ctx, &workers, `
+		SELECT tenant_id, worker_id, COALESCE(disconnected_since, valid_until, renewed_at, now()) AS since
+		FROM worker_connections
+		WHERE valid_until IS NULL OR valid_until < now()`); err != nil {
+		return nil, time.Time{}, fmt.Errorf("read the offline workers: %w", err)
+	}
+	since := make(map[[2]string]time.Time, len(workers))
+	for _, w := range workers {
+		since[[2]string{w.TenantID, w.WorkerID}] = w.Since
+	}
+	out := make([]model.OfflineStop, 0, len(rows))
+	for _, row := range rows {
+		d := r.toAggregate(row)
+		out = append(out, model.OfflineStop{Deployment: d, OfflineSince: since[[2]string{d.TenantID(), d.WorkerID()}]})
+	}
+	return out, now, nil
+}
+
 // openStatusesSQL lists, as SQL literals, the statuses of a deployment that
 // has not ended: pending and every status that holds Job capacity. LockOpenOfRun
 // names them as literals so the planner can use idx_deployments_open_by_run,

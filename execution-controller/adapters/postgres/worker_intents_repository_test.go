@@ -163,10 +163,10 @@ func TestWorkerIntents_WithdrawsOnlyAnUnsentRun(t *testing.T) {
 	addRun(t, db, unsent)
 	repo := postgres.NewWorkerIntentRepository(db)
 
-	withdrawn, err := repo.WithdrawUnsentRun(ctx, unsent.ID(), workerconn.WithdrawnRunCancelled)
+	withdrawn, err := repo.WithdrawUnsentRun(ctx, unsent.ID(), pkgmodel.IntentWithdrawalReasonRunCancelled)
 	require.NoError(t, err)
 	assert.True(t, withdrawn)
-	withdrawn, err = repo.WithdrawUnsentRun(ctx, sentAttempt.ID(), workerconn.WithdrawnRunCancelled)
+	withdrawn, err = repo.WithdrawUnsentRun(ctx, sentAttempt.ID(), pkgmodel.IntentWithdrawalReasonRunCancelled)
 	require.NoError(t, err)
 	assert.False(t, withdrawn, "a numbered intent was sent")
 
@@ -270,6 +270,47 @@ func TestWorkerIntents_AClaimIsSentWhileTheAttemptAwaitsItsResult(t *testing.T) 
 	var rows int
 	require.NoError(t, db.Get(&rows, `SELECT count(*) FROM worker_intents WHERE deployment_id = $1`, waiting.ID()))
 	assert.Equal(t, 1, rows)
+}
+
+// A StopRun is numbered in its place among the worker's intents and sent with
+// its run and the attempts it names, whatever state those attempts are in:
+// its Jobs may still run in the worker's cluster. Writing it again while it is
+// unsent adds the attempts it did not name; a worker has one StopRun of a run.
+func TestWorkerIntents_AStopRunIsSentWithItsRunAndAttempts(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	ctx := context.Background()
+	lease := takeLease(t, db)
+	first, second := handedAttempt(t, db), handedAttempt(t, db)
+	addRun(t, db, first)
+	repo := postgres.NewWorkerIntentRepository(db)
+	runID := uuid.New()
+	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{first.ID()}))
+	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{first.ID(), second.ID()}),
+		"writing the StopRun again adds the attempts it did not name")
+	_, err := first.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingStopped, Digest: "sha256:dd"})
+	require.NoError(t, err)
+	require.NoError(t, postgres.NewDeploymentsRepository(db, testLogger()).Save(ctx, first))
+
+	listed, err := postgres.NewWorkerIntentSender(db).NumberAndList(ctx, "ec-1", lease, 0)
+	require.NoError(t, err)
+	require.Len(t, listed, 1, "the answered attempt's Run is not sent; the StopRun is")
+	got := listed[0]
+	assert.Equal(t, workerconn.IntentKindStopRun, got.Kind)
+	assert.Equal(t, uint64(2), got.Number, "the Run took number 1")
+	assert.Equal(t, runID, got.Run)
+	assert.ElementsMatch(t, []uuid.UUID{first.ID(), second.ID()}, got.Attempts)
+	assert.Equal(t, uuid.Nil, got.Attempt, "a StopRun names no single attempt")
+
+	require.NoError(t, repo.AddStopRun(ctx, acmeWorker, runID, []uuid.UUID{uuid.New()}),
+		"a StopRun already sent is not written again")
+	var rows int
+	require.NoError(t, db.Get(&rows, `SELECT count(*) FROM worker_intents WHERE kind = 'stop_run' AND run_id = $1`, runID))
+	assert.Equal(t, 1, rows)
+	again, err := postgres.NewWorkerIntentSender(db).NumberAndList(ctx, "ec-1", lease, 0)
+	require.NoError(t, err)
+	require.Len(t, again, 1)
+	assert.ElementsMatch(t, []uuid.UUID{first.ID(), second.ID()}, again[0].Attempts, "a sent StopRun keeps what it named")
 }
 
 // A transaction that must hold the worker's lease locks its row, and learns

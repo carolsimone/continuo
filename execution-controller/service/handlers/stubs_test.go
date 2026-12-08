@@ -49,6 +49,10 @@ func (r *stubDeploymentsRepo) LoadForWorker(context.Context, uuid.UUID) (*model.
 	return nil, sql.ErrNoRows
 }
 
+func (r *stubDeploymentsRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
+	return nil, time.Time{}, nil
+}
+
 func (r *stubDeploymentsRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
 	return nil, nil
 }
@@ -179,7 +183,10 @@ func (r *recordingIntents) AddClaim(_ context.Context, _ workerconn.Identity, at
 	return nil
 }
 func (r *recordingIntents) HoldLease(context.Context, string, workerconn.Lease) error { return nil }
-func (r *recordingIntents) WithdrawUnsentRun(context.Context, uuid.UUID, string) (bool, error) {
+func (r *recordingIntents) AddStopRun(context.Context, workerconn.Identity, uuid.UUID, []uuid.UUID) error {
+	return nil
+}
+func (r *recordingIntents) WithdrawUnsentRun(context.Context, uuid.UUID, pkgmodel.IntentWithdrawalReason) (bool, error) {
 	return false, nil
 }
 func (r *recordingIntents) SaveDoneUpTo(context.Context, workerconn.Identity, uint64) error {
