@@ -345,3 +345,86 @@ func TestE2E_Worker_AJobDeletedWhileTheWorkerPodIsDownFailsJobMissing(t *testing
 	ended := waitForTaskEnded(t, ctx, clients, a.taskID, deadlineTable, 10*time.Minute)
 	require.Equal(t, []string{"0:failed:infra:job_missing", "1:failed:timeout:deadline_exceeded"}, ended.attempts)
 }
+
+// TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns
+// proves that a run cancelled while its worker is offline is stopped through
+// the worker, once it is back:
+//
+//	a Job of the worker runs → the worker is scaled to zero, so its connection
+//	closes and the lease is released → the run is cancelled
+//	→ execution-controller moves attempt 0 to terminating and writes one
+//	  StopRun naming it, with no number, and deletes nothing itself: the Job
+//	  still runs
+//	→ the worker returns → the StopRun is numbered and sent after its snapshot
+//	→ the worker deletes the Job and waits until its pod is gone, then sends
+//	  the exit record stopped, long before the Job's own deadline
+//	→ attempt 0 ends stopped and the run ends cancelled.
+func TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	clients := setupClients(t, ctx)
+	defer cleanupTestData(t, ctx, clients, deadlineScheduleName)
+	defer endDeadlineQuery(t, clients)
+	verifyComponentsHealthy(t)
+	verifyK8sAvailable(t, ctx)
+	t.Cleanup(func() {
+		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
+			t.Logf("scale the worker back to one replica: %v: %s", err, out)
+		}
+	})
+
+	a := startRunningAttempt(t, ctx, clients)
+	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
+
+	scale(t, ctx, "worker", 0)
+	var last workerLease
+	pollUntilDescribed(t, ctx, 2*time.Minute, 500*time.Millisecond, func() (bool, error) {
+		l, err := readWorkerLease(ctx, clients)
+		last = l
+		return err == nil && !l.HeldBy.Valid && len(workerPods(t, ctx)) == 0, err
+	}, func() string { return "the worker never went offline: " + last.String() })
+
+	callCancelEndpoint(t, ctx, a.runID.String(), "cancel while the worker is offline")
+
+	// The cancel commits with no worker to tell: one StopRun of the run, with
+	// no number, names the attempt, which waits terminating; its Job runs on.
+	type stopRun struct {
+		Numbered bool   `db:"numbered"`
+		Attempts string `db:"attempts"`
+	}
+	var sr stopRun
+	pollUntilDescribed(t, ctx, time.Minute, 500*time.Millisecond, func() (bool, error) {
+		err := clients.executionDB.GetContext(ctx, &sr, `SELECT number IS NOT NULL AS numbered, attempts::text AS attempts
+			FROM worker_intents WHERE kind = 'stop_run' AND run_id = $1`, a.runID)
+		return err == nil, nil
+	}, func() string { return "the cancel wrote no StopRun of the run" })
+	require.False(t, sr.Numbered, "no instance holds the worker's lease, so the StopRun is not sent")
+	require.Contains(t, sr.Attempts, a.deployment.String())
+	var status string
+	require.NoError(t, clients.executionDB.GetContext(ctx, &status, `SELECT status FROM deployments WHERE id = $1`, a.deployment))
+	require.Equal(t, "terminating", status)
+	jobs, err := getK8sJobs(ctx, fmt.Sprintf("task-id=%s,attempt=0", a.taskID))
+	require.NoError(t, err)
+	require.Len(t, jobs.Items, 1, "execution-controller deletes no Job of the worker")
+	require.False(t, jobs.Items[0].finished(), "the Job still runs while the worker is offline")
+
+	scale(t, ctx, "worker", 1)
+	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
+	// The StopRun must reach the worker before the Job's own deadline (the
+	// start timeout plus the fixture's one-minute task timeout), or the Job
+	// ends deadline_exceeded on its own; the log shows how much was used.
+	t.Logf("the worker is back at epoch %d, %s after the Job was created; its deadline is %s after",
+		back.Epoch, time.Since(a.job.Metadata.CreationTimestamp).Round(time.Second), jobStartTimeout(t, ctx)+deadlineTimeoutMinutes*time.Minute)
+
+	ended := waitForTaskEnded(t, ctx, clients, a.taskID, deadlineTable, 5*time.Minute)
+	require.Equal(t, []string{"0:stopped"}, ended.attempts,
+		"the worker's stop ends the attempt, not the Job's deadline")
+	exit, err := exitOf(ctx, clients, a.deployment)
+	require.NoError(t, err)
+	require.Equal(t, "stopped", exit.Ending)
+	waitForJobEnded(t, ctx, a.job.Metadata.Name, time.Minute)
+	verifySchedulerCancelled(t, ctx, clients, a.runID)
+}

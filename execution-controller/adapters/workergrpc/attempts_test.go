@@ -44,10 +44,6 @@ type noStops struct{}
 func (noStops) AttemptStopped()  {}
 func (noStops) JobReaped(string) {}
 
-type noTerminator struct{}
-
-func (noTerminator) DeleteJob(context.Context, string) error { return nil }
-
 // startWork serves a worker port that sends intents and takes the worker's
 // reports.
 func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
@@ -59,7 +55,7 @@ func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	reports := workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
-		Uploader: uploader, Terminator: noTerminator{}, StopMetrics: noStops{}, Logger: quiet,
+		Uploader: uploader, StopMetrics: noStops{}, Logger: quiet,
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},

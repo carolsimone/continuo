@@ -14,17 +14,16 @@ import (
 type ObservedDeployments interface {
 	// GetByJobName returns the most recently created deployment that created
 	// or adopted a Job of jobName (its DeployedAt is set), else the most
-	// recent attempt assigned to the worker and asked to stop before the
-	// worker accepted its Run, without locking it, or sql.ErrNoRows when none
+	// recent attempt assigned to the worker, which the observer leaves to the
+	// worker, without locking it, or sql.ErrNoRows when none
 	// exists. A row with a Job wins, so an attempt assigned to the worker never
 	// takes the name of another attempt's Job. As with
 	// DeploymentRepository.LoadByJobName, a deployment that only carries the
 	// name is never returned.
 	GetByJobName(ctx context.Context, jobName string) (*model.Deployment, error)
 	// ListObservedJobNames returns the Job names of every started deployment
-	// execution-controller runs itself (starting, running or terminating),
-	// and of every attempt the worker runs that was asked to stop
-	// (terminating), whose Job the observer deletes until it ends.
+	// execution-controller runs itself (starting, running or terminating);
+	// an attempt the worker runs is the worker's to follow and stop.
 	ListObservedJobNames(ctx context.Context) ([]string, error)
 	// EndedUndeployed reports whether the production deployment of attempt
 	// attempt of taskID ended failed without ever creating or adopting its

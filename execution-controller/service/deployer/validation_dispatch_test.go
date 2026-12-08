@@ -73,6 +73,10 @@ func (r *fakeDeploymentRepo) LoadForWorker(context.Context, uuid.UUID) (*model.D
 	return nil, sql.ErrNoRows
 }
 
+func (r *fakeDeploymentRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
+	return nil, time.Time{}, nil
+}
+
 func (r *fakeDeploymentRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
 	return nil, nil
 }
@@ -309,6 +313,10 @@ func (r *chainDeploymentRepo) LockOpenOfRun(context.Context, string) ([]*model.D
 }
 func (r *chainDeploymentRepo) LoadForWorker(context.Context, uuid.UUID) (*model.Deployment, error) {
 	return nil, sql.ErrNoRows
+}
+
+func (r *chainDeploymentRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
+	return nil, time.Time{}, nil
 }
 
 func (r *chainDeploymentRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {

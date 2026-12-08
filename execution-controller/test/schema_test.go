@@ -6,6 +6,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
@@ -48,7 +49,8 @@ func TestExecutionSchemaMatchesContract(t *testing.T) {
 	require.Empty(t, columns("cancelled_schedules"), "the guard table is cancelled_runs")
 	require.ElementsMatch(t, []string{"id", "message_processing_id", "task_id", "run_id", "tenant_id", "job_params", "status", "retry_count", "max_retries", "next_attempt_at", "created_at", "deployed_at", "error_message", "mode", "release_id", "node_id", "outcome", "dbt_log_uri", "outcome_at", "run_results_uri", "failed_container", "state_changed_at", "job_name", "facts", "attempt", "last_report", "worker_id", "start_by", "exit_ending", "exit_digest"}, names(columns("deployments")))
 	require.ElementsMatch(t, []string{"id", "tenant_id", "worker_id", "number", "deployment_id", "kind", "start_by", "recipe",
-		"created_at", "numbered_at", "withdrawn_at", "withdrawn_because"}, names(columns("worker_intents")))
+		"created_at", "numbered_at", "withdrawn_at", "withdrawn_because", "run_id", "attempts"}, names(columns("worker_intents")))
+	require.Equal(t, "YES", columns("worker_intents")["deployment_id"].Nullable, "a StopRun is about a run, not one attempt")
 	require.Equal(t, "0", *columns("worker_connections")["last_intent"].Default)
 	require.ElementsMatch(t, []string{"scope", "created_at"}, names(columns("admission_capacity")))
 	require.ElementsMatch(t, []string{"release_id", "aggregate_emitted_at", "mode"}, names(columns("validation_aggregates")))
@@ -71,7 +73,7 @@ func TestExecutionSchemaMatchesContract(t *testing.T) {
 		"idx_deployments_due", "idx_deployments_candidate_release", "uq_deployments_candidate_release_node_mode",
 		"idx_deployments_message_processing_id", "idx_execution_outbox_message_processing_id",
 		"idx_deployments_job_name", "idx_deployments_in_flight", "uq_deployments_task_attempt", "idx_deployments_open_by_run",
-		"uq_worker_intents_number", "idx_worker_intents_unsent", "uq_worker_intents_run",
+		"uq_worker_intents_number", "idx_worker_intents_unsent", "uq_worker_intents_run", "uq_worker_intents_stop_run",
 	})
 	require.NotContains(t, indexes, "idx_deployments_task_id", "uq_deployments_task_attempt serves a task's lookups")
 
@@ -97,16 +99,25 @@ func TestExecutionSchemaMatchesContract(t *testing.T) {
 	}, checks)
 
 	// The worker_intents checks list the values the code writes: the kinds of
-	// intent and the one reason an intent is withdrawn.
+	// intent and every reason an intent is withdrawn (intent_withdrawal_reason).
 	var kindCheck, withdrawnCheck string
 	require.NoError(t, db.QueryRow(`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='worker_intents_kind_check'`).Scan(&kindCheck))
 	kinds := []string{}
 	for _, m := range regexp.MustCompile(`'([a-z_]+)'`).FindAllStringSubmatch(kindCheck, -1) {
 		kinds = append(kinds, m[1])
 	}
-	require.ElementsMatch(t, []string{workerconn.IntentKindRun, workerconn.IntentKindStop, workerconn.IntentKindClaim}, kinds)
+	require.ElementsMatch(t, []string{workerconn.IntentKindRun, workerconn.IntentKindStop, workerconn.IntentKindClaim,
+		workerconn.IntentKindStopRun}, kinds)
 	require.NoError(t, db.QueryRow(`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='worker_intents_withdrawn_because_check'`).Scan(&withdrawnCheck))
-	require.Equal(t, []string{workerconn.WithdrawnRunCancelled}, regexp.MustCompile(`'([a-z_]+)'`).FindStringSubmatch(withdrawnCheck)[1:])
+	reasons := []string{}
+	for _, m := range regexp.MustCompile(`'([a-z_]+)'`).FindAllStringSubmatch(withdrawnCheck, -1) {
+		reasons = append(reasons, m[1])
+	}
+	vocabulary := []string{}
+	for _, r := range pkgmodel.IntentWithdrawalReasons() {
+		vocabulary = append(vocabulary, string(r))
+	}
+	require.ElementsMatch(t, vocabulary, reasons)
 
 	// deployments.message_processing_id is provenance only: pruning an aged
 	// dedup row clears it rather than being refused.

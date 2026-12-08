@@ -118,16 +118,17 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 	assert.Equal(t, []time.Duration{0, 0}, workerconn.LeaveOffsets(2, 0))
 }
 
-// Protocol 3 is the one whose workers send a snapshot after Welcome, and
-// execution-controller sends no intent before it has handled the snapshot's
-// end: a worker of protocol 1 acts on no intent, and one of protocol 2 never
-// ends a snapshot, so an intent would never reach it. Both are refused,
-// naming the version to upgrade to.
-func TestAWorkerThatSendsNoSnapshotIsRefused(t *testing.T) {
-	require.Equal(t, uint32(3), workerprotocol.ProtocolVersion)
+// Protocol 4 is the one whose workers act on StopRun, after protocol 3 made
+// them send a snapshot after Welcome before execution-controller sends any
+// intent: a worker of protocol 1 acts on no intent, one of protocol 2 never
+// ends a snapshot, so an intent would never reach it, and one of protocol 3
+// ignores a StopRun, so a cancelled run's Jobs would keep running. All three
+// are refused, naming the version to upgrade to.
+func TestAWorkerOfAnOlderProtocolIsRefused(t *testing.T) {
+	require.Equal(t, uint32(4), workerprotocol.ProtocolVersion)
 	j := workerconn.NewJudge("", workerprotocol.ProtocolVersion)
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
-	for _, older := range []uint32{1, 2} {
+	for _, older := range []uint32{1, 2, 3} {
 		refusal := j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{older}})
 		require.NotNil(t, refusal, "protocol %d", older)
 		assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)

@@ -12,11 +12,14 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/serialization"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 )
 
 // deploymentsRepository is the Postgres adapter implementing
@@ -509,6 +512,62 @@ func (r *deploymentsRepository) LockAcceptedOnWorker(ctx context.Context, tenant
 		out[i] = r.toAggregate(row)
 	}
 	return out, nil
+}
+
+func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) ([]model.OfflineStop, time.Time, error) {
+	var now time.Time
+	if err := r.exec.QueryRowContext(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return nil, time.Time{}, fmt.Errorf("read the database's time: %w", err)
+	}
+	type stopped struct {
+		ID     uuid.UUID `db:"id"`
+		Since  time.Time `db:"since"`
+		Recipe []byte    `db:"recipe"`
+	}
+	var locked []stopped
+	if err := r.exec.SelectContext(ctx, &locked, `
+		SELECT d.id, COALESCE(c.disconnected_since, c.valid_until, c.renewed_at, now()) AS since,
+		       i.recipe
+		FROM deployments d
+		JOIN worker_connections c ON c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
+		LEFT JOIN worker_intents i ON i.deployment_id = d.id AND i.kind = '`+workerconn.IntentKindRun+`'
+		WHERE d.mode = $1 AND d.status = $2 AND d.exit_digest IS NULL
+		  AND d.start_by IS NOT NULL AND d.start_by < now()
+		  AND (c.valid_until IS NULL OR c.valid_until < now())
+		ORDER BY d.id
+		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating)); err != nil {
+		return nil, time.Time{}, fmt.Errorf("lock the stopped attempts of offline workers: %w", err)
+	}
+	if len(locked) == 0 {
+		return nil, now, nil
+	}
+	ids := make([]uuid.UUID, len(locked))
+	byID := make(map[uuid.UUID]stopped, len(locked))
+	for i, l := range locked {
+		ids[i], byID[l.ID] = l.ID, l
+	}
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments WHERE id = ANY($1) ORDER BY id`, pq.Array(ids)); err != nil {
+		return nil, time.Time{}, fmt.Errorf("load the stopped attempts of offline workers: %w", err)
+	}
+	out := make([]model.OfflineStop, 0, len(rows))
+	for _, row := range rows {
+		d := r.toAggregate(row)
+		l := byID[d.ID()]
+		stop := model.OfflineStop{Deployment: d, OfflineSince: l.Since}
+		if l.Recipe != nil {
+			rec, err := recipe.Decode(l.Recipe)
+			if err != nil {
+				r.logger.Warn("The recipe of an attempt's Run intent cannot be read; the attempt is not settled while its worker is offline",
+					"attempt", d.ID(), "error", err)
+			} else {
+				stop.JobDeadline = time.Duration(rec.Job.DeadlineSeconds) * time.Second
+			}
+		}
+		out = append(out, stop)
+	}
+	return out, now, nil
 }
 
 // openStatusesSQL lists, as SQL literals, the statuses of a deployment that

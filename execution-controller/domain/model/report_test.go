@@ -56,7 +56,7 @@ func TestReportOf_AStoppedAttemptCarriesItsFactsButNoFailure(t *testing.T) {
 	d := NewDeployment(command.DeployTask{TaskID: uuid.NewString()}, nil, accepted)
 	d.Observe(AttemptFacts{StartedAt: &started, FinishedAt: &finished, ExitCode: &code, LogKey: "logs/k", StopRequestedAt: &stop})
 
-	r := d.ReportOf(pkgmodel.AttemptStatusStopped, "ignored")
+	r := d.ReportOf(pkgmodel.AttemptStatusStopped, "")
 
 	secs := 27.0
 	assert.Equal(t, Report{Status: pkgmodel.AttemptStatusStopped, QueuedAt: &accepted, StartedAt: &started, FinishedAt: &finished,
@@ -73,4 +73,15 @@ func TestReportOf_CarriesTheDependentsCheckFindings(t *testing.T) {
 	r := d.ReportOf(pkgmodel.AttemptStatusSucceeded, "")
 
 	assert.Same(t, findings, r.DependentsCheck)
+}
+
+// A stopped report carries the note it is given, such as since when an
+// offline worker stayed away, and no failure reason; a succeeded one carries
+// no message.
+func TestAStoppedReportCarriesItsNote(t *testing.T) {
+	d := NewDeployment(command.DeployTask{TaskID: uuid.NewString()}, nil, time.Now())
+	stopped := d.ReportOf(pkgmodel.AttemptStatusStopped, "worker offline since 2026-12-08T10:15:00Z")
+	assert.Equal(t, "worker offline since 2026-12-08T10:15:00Z", stopped.ErrorMessage)
+	assert.Empty(t, stopped.FailureReason)
+	assert.Empty(t, d.ReportOf(pkgmodel.AttemptStatusSucceeded, "ignored").ErrorMessage)
 }

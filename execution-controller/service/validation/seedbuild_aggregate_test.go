@@ -231,6 +231,10 @@ func (r *modeScopedDepRepo) LoadForWorker(context.Context, uuid.UUID) (*model.De
 	return nil, sql.ErrNoRows
 }
 
+func (r *modeScopedDepRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
+	return nil, time.Time{}, nil
+}
+
 func (r *modeScopedDepRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
 	return nil, nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	workerintents "github.com/carolsimone/continuo/execution-controller/service/intents"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
@@ -208,21 +209,9 @@ func (h *TaskDispatchHandler) claim(ctx context.Context, u uow.UnitOfWork, cmd c
 	h.logger.Warn("No record of an acknowledged attempt of the worker — the worker is asked what it holds of it",
 		"task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", workerID)
 	if h.intents != nil {
-		u.AfterCommit(func() { h.notify(worker) })
+		u.AfterCommit(func() { workerintents.Notify(h.intents, h.logger, worker, workerconn.IntentKindClaim) })
 	}
 	return nil
-}
-
-// notify tells every instance that the worker has a new intent; a failure is
-// logged, and the instance that holds the worker's lease sends the intent at
-// its next heartbeat interval anyway.
-func (h *TaskDispatchHandler) notify(worker workerconn.Identity) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := h.intents.Notify(ctx, worker); err != nil {
-		h.logger.Warn("Telling the instances of a new Claim failed; the instance that holds the worker's lease sends it at its next heartbeat interval",
-			"tenant", worker.TenantID, "worker", worker.WorkerID, "error", err)
-	}
 }
 
 // fullRefreshProblem returns the reason and message of a full refresh whose

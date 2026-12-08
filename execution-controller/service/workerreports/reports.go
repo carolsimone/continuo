@@ -18,6 +18,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	workerintents "github.com/carolsimone/continuo/execution-controller/service/intents"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
@@ -26,15 +27,13 @@ import (
 	"github.com/google/uuid"
 )
 
-// Deps are the service's collaborators. Terminator deletes the Job of an
-// attempt the worker accepted after a stop was asked for; Intents tells every
+// Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
 // it commits; ErrorMessageMaxLen cuts the failure message an attempt reports
 // (0 keeps it whole).
 type Deps struct {
 	NewUoW             func() uow.UnitOfWork
 	Uploader           ports.LogUploader
-	Terminator         ports.JobTerminator
 	StopMetrics        ports.StopMetrics
 	Intents            ports.IntentNotifier
 	Logger             *slog.Logger
@@ -99,13 +98,12 @@ func (s *Service) inTx(ctx context.Context, worker workerconn.Identity, attempt 
 }
 
 // Progress records what the worker did for an attempt: its "done up to",
-// that it created or adopted the attempt's Job (an attempt asked to stop
-// before then has its Job deleted once the transaction commits, since the
-// worker learns of no stop), and that the attempt's main container started,
+// that it created or adopted the attempt's Job (for an attempt asked to stop
+// before then, the StopRun numbered after its Run stops that Job), and that
+// the attempt's main container started,
 // which moves a starting attempt to running and reports it running. A
 // progress repeated, or of an attempt that already ended, changes nothing.
 func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p workerconn.Progress) error {
-	deleteJob := ""
 	err := s.inTx(ctx, worker, p.Attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
 		if p.DoneUpTo > 0 {
 			if err := u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, p.DoneUpTo); err != nil {
@@ -115,13 +113,7 @@ func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p wo
 		if !d.AwaitingResult() {
 			return nil
 		}
-		changed := false
-		if p.AcceptedIntent > 0 && d.MarkAccepted(s.now()) {
-			changed = true
-			if d.Status() == model.StatusTerminating {
-				deleteJob = d.JobName()
-			}
-		}
+		changed := p.AcceptedIntent > 0 && d.MarkAccepted(s.now())
 		if r := p.Running; r != nil && r.Main {
 			since := r.Since
 			if d.Observe(model.AttemptFacts{StartedAt: &since}) {
@@ -150,28 +142,12 @@ func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p wo
 	if err != nil {
 		return fmt.Errorf("record the progress of attempt %s: %w", p.Attempt, err)
 	}
-	if deleteJob != "" {
-		s.deleteStoppedJob(ctx, deleteJob)
-	}
 	return nil
-}
-
-// deleteStoppedJob deletes the Job the worker created for an attempt asked
-// to stop; the worker then reports its end. A failed deletion is logged.
-func (s *Service) deleteStoppedJob(ctx context.Context, jobName string) {
-	if err := s.deps.Terminator.DeleteJob(ctx, jobName); err != nil {
-		s.deps.Logger.Warn("Deleting the Job of a stopped attempt the worker created failed", "job_name", jobName, "error", err)
-		return
-	}
-	s.deps.Logger.Info("The worker created the Job of an attempt asked to stop; the Job is deleted", "job_name", jobName)
 }
 
 // jobGoneWhileUnwatched is the message of an attempt whose Job the worker's
 // snapshot does not list.
 const jobGoneWhileUnwatched = "the Job is gone: it was deleted while no worker watched it"
-
-// notifyTimeout bounds telling the instances of a new intent.
-const notifyTimeout = 10 * time.Second
 
 // SnapshotDone handles the end of the snapshot a worker sent after Welcome,
 // listing every attempt it holds. An attempt the worker accepted (it created
@@ -220,7 +196,7 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 		}
 		if lost > 0 {
 			id := lease.Identity
-			u.AfterCommit(func() { s.notifyIntents(id) })
+			u.AfterCommit(func() { workerintents.Notify(s.deps.Intents, s.deps.Logger, id, workerconn.IntentKindStop) })
 		}
 		return nil
 	})
@@ -228,21 +204,6 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 		return fmt.Errorf("handle the end of the snapshot of worker %s/%s: %w", lease.TenantID, lease.WorkerID, err)
 	}
 	return nil
-}
-
-// notifyIntents tells every instance that the worker has a new intent; a
-// failure is logged, and the instance that holds the worker's lease lists the
-// intent at its next heartbeat interval anyway.
-func (s *Service) notifyIntents(id workerconn.Identity) {
-	if s.deps.Intents == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
-	defer cancel()
-	if err := s.deps.Intents.Notify(ctx, id); err != nil {
-		s.deps.Logger.Warn("Telling the instances of a new intent failed; the instance that holds the worker's lease sends it at its next heartbeat interval",
-			"tenant", id.TenantID, "worker", id.WorkerID, "error", err)
-	}
 }
 
 // Exit stores the worker's exit record of an attempt and decides what it
@@ -267,7 +228,7 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 			}
 			return nil
 		}
-		if _, known := model.ReasonOfEnding(rec.Ending, false); !known {
+		if _, known := model.ReasonOfEnding(rec.Ending); !known {
 			s.deps.Logger.Warn("The worker named an ending execution-controller does not know; its exit code decides",
 				"attempt", attempt, "ending", rec.Ending)
 		}
@@ -328,6 +289,50 @@ func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deploym
 		"worker", d.WorkerID(), "ending", d.ExitEnding(), "status", status,
 		"failure_class", d.Facts().Class(), "failure_reason", d.Facts().Reason)
 	return nil
+}
+
+// SettleStopsOfOfflineWorkers settles, in one transaction, each attempt of a
+// worker asked to stop that awaits its exit record while its worker has no
+// working connection, once the moment no pod of it can run has passed
+// (model.Deployment.NoPodRunsAfter, from the deadline its recipe gave its
+// Job): Kubernetes enforced the Job's deadline in the worker's cluster, so
+// the attempt ends stopped, its report noting since when the worker is
+// offline, and its Job capacity is freed. The worker's exit record, should it return, is answered stored and
+// changes nothing. It returns how many attempts it settled.
+func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) {
+	settled := 0
+	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
+		stops, now, err := u.DeploymentsRepo().LockStopsOfOfflineWorkers(ctx)
+		if err != nil {
+			return err
+		}
+		for _, stop := range stops {
+			d := stop.Deployment
+			if at, ok := d.NoPodRunsAfter(stop.JobDeadline); !ok || now.Before(at) {
+				continue
+			}
+			note, err := d.SettleStoppedWhileOffline(stop.OfflineSince, now)
+			if err != nil {
+				return err
+			}
+			if err := reports.Write(ctx, u.OutboxRepo(), d, pkgmodel.AttemptStatusStopped, note); err != nil {
+				return err
+			}
+			if err := u.DeploymentsRepo().Save(ctx, d); err != nil {
+				return err
+			}
+			u.AfterCommit(s.deps.StopMetrics.AttemptStopped)
+			cmd := d.Command()
+			s.deps.Logger.Warn("An attempt asked to stop is settled stopped: its worker stayed offline until no pod of it could run",
+				"task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID(), "offline_since", stop.OfflineSince)
+			settled++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("settle the stopped attempts of offline workers: %w", err)
+	}
+	return settled, nil
 }
 
 // StoreLog stores the log the worker delivered for an attempt as

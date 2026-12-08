@@ -29,11 +29,23 @@ const (
 // ending word, the Job's deadline, a memory kill, an eviction and the exit
 // code are read in that order. An attempt whose pods are gone without the main container having
 // terminated, and without the Job reporting success, was lost with its node.
-// An attempt that was asked to stop and did not succeed is stopped, unless it
-// had already failed before the stop was asked for: that failure is how it
-// ended (failedBeforeStop). A reason decided before the stop stands.
+// A reason decided before the stop stands. Of an attempt the worker ran, the
+// worker's exit record says whether its stop ended the attempt (stopped) or
+// the attempt reached its own end first (WorkerStop). Of an attempt
+// execution-controller ran itself, one that was asked to stop and did not
+// succeed is stopped, unless it had already failed before the stop was asked
+// for: that failure is how it ended (failedBeforeStop).
 func Classify(f AttemptFacts) Verdict {
 	observed := classifyObserved(f)
+	switch f.WorkerStop {
+	case WorkerStopStopped:
+		if f.Reason == "" {
+			return Verdict{Stopped: true}
+		}
+		return observed
+	case WorkerStopOwnEnd:
+		return observed
+	}
 	if f.Reason == "" && f.StopRequestedAt != nil && !observed.Succeeded && !failedBeforeStop(f, observed) {
 		return Verdict{Stopped: true}
 	}

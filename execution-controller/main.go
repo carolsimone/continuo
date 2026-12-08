@@ -63,6 +63,10 @@ const schemaOpHandlerTimeout = k8s.SchemaOpJobTimeout + time.Minute
 // ago than the replay horizon are deleted.
 const cancelledRunsSweepInterval = time.Hour
 
+// offlineStopsInterval is how often the attempts asked to stop whose worker
+// stays offline are looked at, to settle each once no pod of it can run.
+const offlineStopsInterval = 30 * time.Second
+
 // workerCertificateLifetime is how long a worker certificate execution-controller
 // signs stays valid. A worker registers again, before it connects, once a
 // third or less of its certificate's validity is left; a connection already
@@ -275,7 +279,8 @@ func main() {
 
 	taskDispatchHandler := handlers.NewTaskDispatchHandler(jobWatch, jobWatch, cmdResolver, observerMetrics, cfg.SeedLoadMacro, logger,
 		handlers.WithIntentNotifier(postgres.NewIntentNotifier(pgDB)))
-	runCancelledHandler := handlers.NewRunCancelledHandler(jobWatch, jobControl, observerMetrics, logger)
+	runCancelledHandler := handlers.NewRunCancelledHandler(jobWatch, jobControl, observerMetrics, logger,
+		postgres.NewIntentNotifier(pgDB))
 	validationReqHandler := handlers.NewValidationRequestedHandler(logger)
 	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger)
 	compileReqHandler := handlers.NewCompileRequestedHandler(logger)
@@ -511,7 +516,7 @@ func main() {
 	// The workers' progress, exit records and logs settle the attempts they
 	// run, as the observer settles the attempts execution-controller runs.
 	workerReports := workerreports.New(workerreports.Deps{
-		NewUoW: uowFactory, Uploader: logUploader, Terminator: jobControl, StopMetrics: observerMetrics,
+		NewUoW: uowFactory, Uploader: logUploader, StopMetrics: observerMetrics,
 		Intents: postgres.NewIntentNotifier(pgDB), Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
 	})
 	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerConnections, workerCertificateLifetime)
@@ -522,6 +527,23 @@ func main() {
 		os.Exit(1)
 	}
 	runWorker("worker_lease_renewal", workerSessions.Run)
+	// Every offlineStopsInterval, an attempt asked to stop whose worker stays
+	// offline is settled stopped once no pod of it can run in the worker's
+	// cluster.
+	runWorker("offline_stops_settler", func(ctx context.Context) error {
+		ticker := time.NewTicker(offlineStopsInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if _, err := workerReports.SettleStopsOfOfflineWorkers(ctx); err != nil {
+					logger.Error("Settling the stopped attempts of offline workers failed", "error", err)
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
 	// Serve runs in a plain goroutine; the shutdown handler asks every
 	// control stream to leave, spread over a few seconds, and stops it once
 	// they ended, each releasing its worker's lease. A

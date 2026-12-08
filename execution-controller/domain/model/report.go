@@ -37,7 +37,8 @@ type Report struct {
 // observed of it: queued when the deployment was accepted, the main
 // container's start and end and the time between them, its exit code, the
 // log and result keys, the parse cache and the dependents check's findings, and, for a failure, its reason
-// and errorMessage.
+// and errorMessage. A stopped report carries errorMessage as its note, such
+// as since when an offline worker stayed away, and no reason.
 func (d *Deployment) ReportOf(status pkgmodel.AttemptStatus, errorMessage string) Report {
 	f := d.facts
 	queued := d.createdAt
@@ -50,8 +51,11 @@ func (d *Deployment) ReportOf(status pkgmodel.AttemptStatus, errorMessage string
 		secs := f.FinishedAt.Sub(*f.StartedAt).Seconds()
 		r.ExecutionSeconds = &secs
 	}
-	if status == pkgmodel.AttemptStatusFailed {
+	switch status {
+	case pkgmodel.AttemptStatusFailed:
 		r.FailureReason, r.ErrorMessage = f.Reason, errorMessage
+	case pkgmodel.AttemptStatusStopped:
+		r.ErrorMessage = errorMessage
 	}
 	return r
 }

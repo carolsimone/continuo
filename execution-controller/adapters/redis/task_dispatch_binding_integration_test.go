@@ -273,7 +273,7 @@ func (f *dispatchFlow) fence() {
 	u := postgres.NewPostgresUnitOfWork(f.db, logger)
 	require.NoError(f.t, u.Begin(ctx))
 	_, err := handlers.NewRunCancelledHandler(f.jobs, &committedDeletes{t: f.t, db: f.db, statuses: map[string]string{}},
-		noStopMetrics{}, logger).Handle(ctx, u, events.RunCancelled{RunID: f.runID}, uuid.Nil)
+		noStopMetrics{}, logger, nil).Handle(ctx, u, events.RunCancelled{RunID: f.runID}, uuid.Nil)
 	if err != nil {
 		_ = u.Rollback()
 		require.NoError(f.t, err)

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
@@ -188,8 +189,16 @@ func inRun[T metav1.Object](o T, runID string) T {
 // ObserveRun reads a run's Jobs and pods with one LIST of each, by the run's
 // label: each Job with its pods, a pod whose Job is gone under the Job name
 // its labels carry (the legacy job-name label included), and nothing of
-// another run.
+// another run, nor a Job of the worker or its pod: the worker stops those.
 func TestWatch_ObserveRunReadsTheRunsJobsAndPodsInOnePass(t *testing.T) {
+	ofWorker := func(o metav1.Object) {
+		labels := o.GetLabels()
+		labels[recipe.WorkerLabel] = "worker"
+		o.SetLabels(labels)
+	}
+	workerJob, workerPod := inRun(job("j-worker"), "run-1"), inRun(pod("p-worker", "j-worker"), "run-1")
+	ofWorker(workerJob)
+	ofWorker(workerPod)
 	legacy := pod("p-legacy", "")
 	legacy.Labels["job-name"] = "j-legacy"
 	delete(legacy.Labels, batchv1.JobNameLabel)
@@ -198,6 +207,7 @@ func TestWatch_ObserveRunReadsTheRunsJobsAndPodsInOnePass(t *testing.T) {
 		inRun(pod("p-jobless", "j-gone"), "run-1"),
 		inRun(legacy, "run-1"),
 		inRun(job("j-other"), "run-2"), inRun(pod("p-other", "j-other"), "run-2"),
+		workerJob, workerPod,
 	)
 	w, err := New(cs, ns, NewQueue())
 	require.NoError(t, err)
@@ -221,4 +231,5 @@ func TestWatch_ObserveRunReadsTheRunsJobsAndPodsInOnePass(t *testing.T) {
 	assert.True(t, jobless.HasUnfinishedPod())
 	assert.Len(t, got.Of("j-legacy").Pods, 1, "a pod carrying only the legacy label is held under its Job")
 	assert.Equal(t, model.JobObservation{}, got.Of("j-other"), "another run's Job is not read")
+	assert.Equal(t, model.JobObservation{}, got.Of("j-worker"), "a Job of the worker is not read")
 }

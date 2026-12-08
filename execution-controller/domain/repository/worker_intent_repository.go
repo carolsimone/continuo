@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/google/uuid"
 )
 
@@ -20,6 +21,15 @@ type WorkerIntentRepository interface {
 	// AddStop writes a Stop intent of the attempt for the worker id names,
 	// with no number. Writing it again changes nothing.
 	AddStop(ctx context.Context, id workerconn.Identity, attempt uuid.UUID) error
+	// AddStopRun writes, with no number, the StopRun of run for the worker id
+	// names, naming attempts: the attempts of the run it awaits an exit record
+	// of. A worker has at most one unsent StopRun of a run: writing it again
+	// while it is unsent adds the attempts it did not name. Once one is sent,
+	// a new one names only the attempts no sent StopRun of the run named, and
+	// none is written when the sent StopRuns of the run named them all (a sent
+	// StopRun does not change). The cancel's transaction holds the
+	// run's lock, so two cancels of one run never write at once.
+	AddStopRun(ctx context.Context, id workerconn.Identity, run uuid.UUID, attempts []uuid.UUID) error
 	// AddClaim writes a Claim intent of the attempt for the worker id names,
 	// with no number. Writing it again changes nothing.
 	AddClaim(ctx context.Context, id workerconn.Identity, attempt uuid.UUID) error
@@ -32,7 +42,7 @@ type WorkerIntentRepository interface {
 	// unless it already has a number: it reports whether it withdrew it. An
 	// intent being numbered is waited for, so a withdrawn intent is never
 	// sent.
-	WithdrawUnsentRun(ctx context.Context, attempt uuid.UUID, because string) (bool, error)
+	WithdrawUnsentRun(ctx context.Context, attempt uuid.UUID, because pkgmodel.IntentWithdrawalReason) (bool, error)
 	// SaveDoneUpTo raises the worker's saved "done up to" to n; a lower n
 	// changes nothing.
 	SaveDoneUpTo(ctx context.Context, id workerconn.Identity, n uint64) error

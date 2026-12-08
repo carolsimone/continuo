@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,6 +41,9 @@ func readGoldenRecipe(t *testing.T) recipe.Recipe {
 //     execution-controller's own watch;
 //   - the worker's notes on the Job: the attempt, the Run intent and the
 //     recipe's time limits;
+//   - the pod's termination grace period set to workerprotocol.PodStopGrace,
+//     the value execution-controller counts on when it settles an attempt of
+//     an offline worker (Kubernetes' default, written out);
 //   - Kubernetes' own time-to-live a week past the worker's debugging window
 //     (none in these settings), a last resort: the worker deletes the Job
 //     once its exit record is stored and the debugging window passed.
@@ -52,6 +56,8 @@ func plannedChanges(job *batchv1.Job) {
 		}
 	}
 	job.Spec.Template.Spec.Volumes = volumes
+	grace := int64(workerprotocol.PodStopGrace.Seconds())
+	job.Spec.Template.Spec.TerminationGracePeriodSeconds = &grace
 	job.Labels[recipe.WorkerLabel] = "worker"
 	job.Spec.Template.Labels[recipe.WorkerLabel] = "worker"
 	job.Annotations = map[string]string{

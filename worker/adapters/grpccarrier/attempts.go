@@ -39,8 +39,8 @@ func (s *stream) Deliver(ctx context.Context, att, kind string, data []byte) (st
 }
 
 // intentFromProto reads an intent; a Run whose attempt or recipe is missing,
-// and a Stop or a Claim that names no attempt, are read as an intent that
-// asks for nothing this worker knows.
+// a Stop or a Claim that names no attempt, and a StopRun that names no run,
+// are read as an intent that asks for nothing this worker knows.
 func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 	out := &protocol.Intent{Number: in.GetNumber(), Epoch: in.GetEpoch()}
 	if r := in.GetRun(); r != nil && r.GetAttempt() != "" && r.GetRecipe() != nil {
@@ -48,6 +48,9 @@ func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 	}
 	if s := in.GetStop(); s != nil && s.GetAttempt() != "" {
 		out.Stop = &protocol.Stop{Attempt: s.GetAttempt()}
+	}
+	if s := in.GetStopRun(); s != nil && s.GetRun() != "" {
+		out.StopRun = &protocol.StopRun{Run: s.GetRun(), Attempts: s.GetAttempts()}
 	}
 	if c := in.GetClaim(); c != nil && c.GetAttempt() != "" {
 		out.Claim = &protocol.Claim{Attempt: c.GetAttempt()}

@@ -159,9 +159,9 @@ func TestTheEndingsBeforeAJobGiveTheWatchsReasons(t *testing.T) {
 // execution-controller.
 func TestEveryWorkerEndingHasAMeaning(t *testing.T) {
 	for _, e := range pkgmodel.WorkerEndings() {
-		_, known := model.ReasonOfEnding(e, false)
+		_, known := model.ReasonOfEnding(e)
 		assert.True(t, known, e)
 	}
-	_, known := model.ReasonOfEnding("melted", false)
+	_, known := model.ReasonOfEnding("melted")
 	assert.False(t, known)
 }

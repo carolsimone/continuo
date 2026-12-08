@@ -7,6 +7,7 @@ import (
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
@@ -404,4 +405,179 @@ func TestAStopOfAnUntrackedAttemptWithASealedRecordSendsItUnlessStored(t *testin
 	r.nothingFor(t, 150*time.Millisecond)
 	require.NoError(t, r.owner.Take(context.Background(), stop(4, "a-1")))
 	assert.Equal(t, sealed.Digest, r.nextExit(t).Digest)
+}
+
+func stopRun(number uint64, runID string, atts ...string) protocol.Intent {
+	return protocol.Intent{Number: number, Epoch: 1, StopRun: &protocol.StopRun{Run: runID, Attempts: atts}}
+}
+
+// runOf is a Run of attempt att whose Job is labelled with run runID.
+func runOf(number uint64, runID, att, name string) protocol.Intent {
+	in := run(number, att, name)
+	in.Run.Recipe.Job.Labels = map[string]string{"app": "dbt-job", recipe.RunLabel: runID}
+	return in
+}
+
+// A StopRun deletes the Job of every attempt of the run at once, the ones it
+// names and one it does not name that carries the run's label, and acts on no
+// later intent until no pod of any of them can run again. Each attempt then
+// ends with the word stopped; an attempt of another run is left running.
+func TestAStopRunStopsEveryJobOfTheRunAndWaitsForAllTheirPods(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.podsOutliveDelete = true
+	r := start(t, jobs)
+	for i, att := range []string{"a-1", "a-2", "a-3"} {
+		require.NoError(t, r.owner.Take(context.Background(), runOf(uint64(i+1), "r-1", att, "job-"+att)))
+		r.next(t)
+	}
+	require.NoError(t, r.owner.Take(context.Background(), runOf(4, "r-2", "b-1", "job-b-1")))
+	r.next(t)
+	for _, name := range []string{"job-a-1", "job-a-2", "job-a-3", "job-b-1"} {
+		jobs.setQuietly(name, running(time.Now()))
+	}
+
+	require.NoError(t, r.owner.Take(context.Background(), stopRun(5, "r-1", "a-1", "a-2")))
+	require.NoError(t, r.owner.Take(context.Background(), run(6, "c-1", "job-c-1")))
+
+	require.Eventually(t, func() bool {
+		return jobs.job("job-a-1").deletes >= 1 && jobs.job("job-a-2").deletes >= 1 && jobs.job("job-a-3").deletes >= 1
+	}, 5*time.Second, 5*time.Millisecond, "every Job of the run is deleted before any pod is gone")
+	assert.Zero(t, jobs.job("job-b-1").deletes, "a Job of another run is not stopped")
+	time.Sleep(100 * time.Millisecond)
+	jobs.mu.Lock()
+	assert.Equal(t, 4, jobs.creates, "the Run after the StopRun waits while the run's pods terminate")
+	jobs.mu.Unlock()
+	assert.Equal(t, uint64(4), r.owner.DoneUpTo(), "the StopRun is not done while a pod of the run may run")
+
+	jobs.set("job-a-1", stoppedPods(), "")
+	jobs.set("job-a-2", stoppedPods(), "")
+	time.Sleep(100 * time.Millisecond)
+	jobs.mu.Lock()
+	assert.Equal(t, 4, jobs.creates, "one pod of the run still terminates")
+	jobs.mu.Unlock()
+	jobs.set("job-a-3", stoppedPods(), "")
+
+	require.Eventually(t, func() bool { jobs.mu.Lock(); defer jobs.mu.Unlock(); return jobs.creates == 5 },
+		5*time.Second, 5*time.Millisecond, "the Run is acted on once every pod of the run is gone")
+	got := map[string]pkgmodel.WorkerEnding{}
+	for len(got) < 3 {
+		rec := r.nextExit(t)
+		got[rec.Attempt] = rec.Ending
+	}
+	assert.Equal(t, map[string]pkgmodel.WorkerEnding{"a-1": pkgmodel.WorkerEndingStopped,
+		"a-2": pkgmodel.WorkerEndingStopped, "a-3": pkgmodel.WorkerEndingStopped}, got)
+	require.Eventually(t, func() bool { return r.owner.DoneUpTo() == 6 }, 5*time.Second, 5*time.Millisecond)
+}
+
+// Once a StopRun reached the worker, a later Run of the same run is refused
+// with run_fenced and creates no Job.
+func TestARunOfAStoppedRunIsRefusedRunFenced(t *testing.T) {
+	jobs := newFakeJobs()
+	r := start(t, jobs)
+	require.NoError(t, r.owner.Take(context.Background(), stopRun(1, "r-1")))
+	require.Eventually(t, func() bool { return r.owner.DoneUpTo() == 1 }, 5*time.Second, 5*time.Millisecond)
+
+	require.NoError(t, r.owner.Take(context.Background(), runOf(2, "r-1", "a-1", "job-a-1")))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, "a-1", rec.Attempt)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalRunFenced, rec.Refusal)
+	assert.Equal(t, uint64(2), rec.Intent)
+	jobs.mu.Lock()
+	assert.Zero(t, jobs.creates, "a Run of a stopped run creates no Job")
+	jobs.mu.Unlock()
+
+	require.NoError(t, r.owner.Take(context.Background(), runOf(3, "r-2", "b-1", "job-b-1")))
+	require.Eventually(t, func() bool { jobs.mu.Lock(); defer jobs.mu.Unlock(); return jobs.creates == 1 },
+		5*time.Second, 5*time.Millisecond, "a Run of another run still starts")
+}
+
+// A container that exited on its own before the StopRun reached the worker
+// keeps its own result, a failure here: the worker sees the exit and its stop
+// in its own cluster, in order, and deletes nothing of that attempt.
+func TestAStopRunKeepsTheResultAContainerReachedFirst(t *testing.T) {
+	jobs := newFakeJobs()
+	r := startWith(t, jobs, attempts.Config{Check: time.Hour})
+	require.NoError(t, r.owner.Take(context.Background(), runOf(1, "r-1", "a-1", "job-a-1")))
+	r.next(t)
+	// The main container failed, and Kubernetes has not marked the Job failed
+	// yet: the attempt reached its own end, though the Job has not caught up.
+	at := time.Now()
+	jobs.setQuietly("job-a-1", attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Phase: "Running",
+		Main: attempt.Container{Name: "dbt-job", StartedAt: &at, Terminated: true, ExitCode: 2, FinishedAt: &at}}}})
+
+	require.NoError(t, r.owner.Take(context.Background(), stopRun(2, "r-1", "a-1")))
+	time.Sleep(100 * time.Millisecond)
+	assert.Zero(t, jobs.job("job-a-1").deletes, "the Job of an attempt that reached its own end is not deleted")
+	assert.Equal(t, uint64(1), r.owner.DoneUpTo(), "the StopRun waits until no pod of the attempt can run")
+
+	jobs.set("job-a-1", ended(2), "")
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingNone, rec.Ending, "the attempt keeps the failure its container reached")
+	require.Eventually(t, func() bool { return r.owner.DoneUpTo() == 2 }, 5*time.Second, 5*time.Millisecond)
+}
+
+// A StopRun that names an attempt the worker holds neither a Job nor an exit
+// record of answers it with the ending unknown_attempt, and the worker's
+// "done up to" stays below the StopRun until execution-controller stored
+// every such record. A record carries the StopRun's number as its "done up
+// to" only once it is the last of them left to store, so a worker that
+// restarts before storing the others is sent the StopRun again.
+func TestAStopRunAnswersANamedAttemptTheWorkerHoldsNothingOf(t *testing.T) {
+	jobs := newFakeJobs()
+	r := start(t, jobs)
+
+	require.NoError(t, r.owner.Take(context.Background(), stopRun(3, "r-1", "a-1", "a-2")))
+
+	got := map[string]attempt.Record{}
+	for len(got) < 2 {
+		rec := r.nextExit(t)
+		got[rec.Attempt] = rec
+	}
+	for _, att := range []string{"a-1", "a-2"} {
+		assert.Equal(t, pkgmodel.WorkerEndingUnknownAttempt, got[att].Ending, att)
+		assert.Equal(t, uint64(3), got[att].Intent, att)
+		assert.Equal(t, uint64(2), got[att].DoneUpTo, "%s: another record of the StopRun waits to be stored", att)
+	}
+	assert.Equal(t, uint64(2), r.owner.DoneUpTo())
+
+	r.owner.Stored(protocol.ExitStored{Attempt: "a-1", Digest: got["a-1"].Digest})
+	assert.Equal(t, uint64(2), r.owner.DoneUpTo(), "one record of the StopRun still waits to be stored")
+	snapshot := exitsOf(r.owner.Snapshot())
+	require.Len(t, snapshot, 1)
+	assert.Equal(t, "a-2", snapshot[0].Attempt)
+	assert.Equal(t, uint64(3), snapshot[0].DoneUpTo, "the last record of the StopRun carries it")
+	r.owner.Stored(protocol.ExitStored{Attempt: "a-2", Digest: snapshot[0].Digest})
+	assert.Equal(t, uint64(3), r.owner.DoneUpTo())
+}
+
+// A Run that reaches the worker after its start-by time, by the worker's own
+// clock, is refused with start_by_passed and creates no Job, so no Job of an
+// attempt ever starts after its start-by time. A Run of an attempt whose Job
+// the worker already follows (sent again after a reconnect) is reported
+// accepted, whatever its start-by time.
+func TestARunPastItsStartByIsRefused(t *testing.T) {
+	jobs := newFakeJobs()
+	r := start(t, jobs)
+	late := run(1, "a-1", "job-1")
+	late.Run.StartBy = time.Now().Add(-time.Second)
+
+	require.NoError(t, r.owner.Take(context.Background(), late))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalStartByPassed, rec.Refusal)
+	jobs.mu.Lock()
+	assert.Zero(t, jobs.creates, "no Job is created after the start-by time")
+	jobs.mu.Unlock()
+
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
+	r.next(t)
+	again := run(3, "a-2", "job-2")
+	again.Run.StartBy = time.Now().Add(-time.Second)
+	require.NoError(t, r.owner.Take(context.Background(), again))
+	p := r.next(t).Progress
+	require.NotNil(t, p, "the followed attempt is reported, not refused")
+	assert.Equal(t, uint64(3), p.AcceptedIntent, "the Run acted on")
 }

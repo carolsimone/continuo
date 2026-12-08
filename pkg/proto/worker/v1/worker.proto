@@ -199,6 +199,7 @@ message Intent {
   oneof kind {
     Run run = 2;
     Stop stop = 3;
+    StopRun stop_run = 4;
     Claim claim = 5;
   }
 }
@@ -210,6 +211,21 @@ message Intent {
 message Stop {
   // The attempt's id.
   string attempt = 1;
+}
+
+// StopRun asks the worker to end every attempt of one run and to refuse any
+// later Run of it: the worker remembers the run as stopped, deletes each Job
+// of the run and of the attempts it names, with their pods, waits until no
+// pod of any of them can run again before it acts on the next intent, and
+// answers each attempt with its exit record: stopped, or the success or
+// failure its container reached before the stop. A named attempt the worker
+// holds neither a Job nor an exit record of is answered with an Exit whose
+// ending is unknown_attempt.
+message StopRun {
+  // The run's id, as the run-id label of its Jobs carries it.
+  string run = 1;
+  // The attempts of the run execution-controller awaits an exit record of.
+  repeated string attempts = 2;
 }
 
 // Claim asks the worker to tell what it holds of one attempt, and starts
@@ -364,11 +380,11 @@ message Exit {
   string last_lines = 11;
   // True when the Job reported success.
   bool job_succeeded = 12;
-  // The number of the intent the record answers: the Run, or the Claim of an
-  // attempt the worker holds nothing of.
+  // The number of the intent the record answers: the Run, or the Claim or
+  // the StopRun of an attempt the worker holds nothing of.
   uint64 intent = 13;
   // The worker's "done up to", set on a record that has no Job to be noted on
-  // (a Run that got none, or an unknown attempt's Claim), so
+  // (a Run that got none, or an unknown attempt's Claim or StopRun), so
   // execution-controller saves it with the record.
   uint64 done_up_to = 14;
 }

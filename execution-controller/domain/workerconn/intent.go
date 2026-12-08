@@ -30,23 +30,26 @@ const (
 	// IntentKindClaim asks the worker to tell what it holds of an attempt, and
 	// starts nothing.
 	IntentKindClaim = "claim"
+	// IntentKindStopRun asks the worker to end every attempt of a run and to
+	// refuse any later Run of it: it deletes the run's Jobs and waits until
+	// no pod of them can run again.
+	IntentKindStopRun = "stop_run"
 )
 
 // Intent is one numbered intent of a worker, as the execution-controller
 // instance that holds the worker's lease sends it. StartBy and Recipe are set
-// for a Run and empty for every other kind.
+// for a Run and empty for every other kind. A StopRun names its Run and the
+// Attempts it ends, and no Attempt.
 type Intent struct {
 	Identity
-	Number  uint64
-	Kind    string
-	Attempt uuid.UUID
-	StartBy time.Time
-	Recipe  recipe.Recipe
+	Number   uint64
+	Kind     string
+	Attempt  uuid.UUID
+	StartBy  time.Time
+	Recipe   recipe.Recipe
+	Run      uuid.UUID
+	Attempts []uuid.UUID
 }
-
-// WithdrawnRunCancelled is why a Run intent is withdrawn before it was sent:
-// its run was cancelled first.
-const WithdrawnRunCancelled = "run_cancelled"
 
 // ErrLeaseLost is the error, wrapped, of numbering intents for a lease this
 // instance no longer holds at its epoch: a newer connection took it.

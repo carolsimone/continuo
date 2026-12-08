@@ -6,6 +6,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/google/uuid"
 )
 
@@ -60,6 +61,21 @@ func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID
 	d := NewDeployment(cmd, msgProcID, now)
 	d.status = StatusStarting
 	d.worker = workerAssignment{workerID: workerID}
+	return d
+}
+
+// NewStoppingOnWorker rebuilds the record of an attempt a cancel names that
+// execution-controller held no record of and of which its own cluster shows
+// nothing: it may be an attempt of the worker workerID whose record was lost,
+// whose Job may still run in the worker's cluster. It is terminating, asked
+// to stop at now, and holds its Job capacity until the worker answers the
+// StopRun that names it. It has no start-by time, since no Run of it is
+// known, so only the worker's answer settles it, never the offline window.
+func NewStoppingOnWorker(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time) *Deployment {
+	d := NewDeployment(cmd, msgProcID, now)
+	d.status = StatusTerminating
+	d.worker = workerAssignment{workerID: workerID}
+	d.recordStopRequest(now)
 	return d
 }
 
@@ -145,3 +161,42 @@ func (d *Deployment) StartBy() *time.Time { return d.worker.startBy }
 // record, empty until one is stored.
 func (d *Deployment) ExitEnding() pkgmodel.WorkerEnding { return d.worker.exitEnding }
 func (d *Deployment) ExitDigest() string                { return d.worker.exitDigest }
+
+// OfflineStop is an attempt of the worker asked to stop that awaits its exit
+// record while its worker has no working connection, offline since
+// OfflineSince: since its connection closed, or since its lease ran out.
+// JobDeadline is the deadline its Run's recipe gave its Job, zero when no Run
+// intent of it is held.
+type OfflineStop struct {
+	Deployment   *Deployment
+	OfflineSince time.Time
+	JobDeadline  time.Duration
+}
+
+// NoPodRunsAfter returns the moment after which no pod of the attempt can
+// still run in the worker's cluster, whether or not the worker watches it:
+// its start-by time (the latest the worker may create its Job), plus
+// jobDeadline (the deadline its recipe gave the Job, which Kubernetes
+// enforces from the Job's creation: the start timeout plus the task's
+// timeout), plus the pods' termination grace period
+// (workerprotocol.PodStopGrace, which the worker sets on every Job pod). ok
+// is false for an attempt with no start-by time or no known deadline.
+func (d *Deployment) NoPodRunsAfter(jobDeadline time.Duration) (time.Time, bool) {
+	if d.worker.startBy == nil || jobDeadline <= 0 {
+		return time.Time{}, false
+	}
+	return d.worker.startBy.Add(jobDeadline + workerprotocol.PodStopGrace), true
+}
+
+// SettleStoppedWhileOffline ends, stopped, an attempt of the worker asked to
+// stop that has no exit record, whose worker has been offline since since and
+// past the moment no pod of it can run (NoPodRunsAfter): the worker's exit
+// record would only confirm it. It returns the note the report carries.
+func (d *Deployment) SettleStoppedWhileOffline(since, now time.Time) (string, error) {
+	if !d.RunsOnWorker() || d.status != StatusTerminating || d.worker.exitDigest != "" {
+		return "", fmt.Errorf("deployment %s in status %q is no attempt of the worker asked to stop that awaits its exit record", d.id, d.status)
+	}
+	note := "worker offline since " + since.UTC().Format(time.RFC3339)
+	d.Observe(AttemptFacts{WorkerStop: WorkerStopStopped, Message: note})
+	return note, d.Finish(OutcomeStopped, now)
+}

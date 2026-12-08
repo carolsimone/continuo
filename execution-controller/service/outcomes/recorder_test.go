@@ -49,6 +49,10 @@ func (r *stubDeploymentsRepo) LoadForWorker(context.Context, uuid.UUID) (*model.
 	return nil, sql.ErrNoRows
 }
 
+func (r *stubDeploymentsRepo) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
+	return nil, time.Time{}, nil
+}
+
 func (r *stubDeploymentsRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
 	return nil, nil
 }

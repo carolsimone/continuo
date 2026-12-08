@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -93,10 +94,12 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64) *batchv1.
 
 func podSpec(s Settings, r recipe.Recipe) corev1.PodSpec {
 	noToken, nonRoot := false, true
+	grace := int64(workerprotocol.PodStopGrace.Seconds())
 	spec := corev1.PodSpec{
-		RestartPolicy:                corev1.RestartPolicyNever,
-		ServiceAccountName:           s.JobServiceAccount,
-		AutomountServiceAccountToken: &noToken,
+		RestartPolicy:                 corev1.RestartPolicyNever,
+		TerminationGracePeriodSeconds: &grace,
+		ServiceAccountName:            s.JobServiceAccount,
+		AutomountServiceAccountToken:  &noToken,
 		SecurityContext: &corev1.PodSecurityContext{
 			RunAsNonRoot:   &nonRoot,
 			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},

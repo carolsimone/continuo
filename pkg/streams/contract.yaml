@@ -575,7 +575,7 @@ vocabularies:
         description: the worker ended the attempt because execution-controller asked it to stop, by deleting its Job and waiting until no pod of it could run again.
       - value: unknown_attempt
         const: UnknownAttempt
-        description: execution-controller asked the worker about an attempt (Claim) and the worker holds no Job and no exit record of it.
+        description: execution-controller asked the worker about an attempt (a Claim, or a StopRun that names it) and the worker holds no Job and no exit record of it.
 
   - name: worker_refusal
     const: WorkerRefusal
@@ -584,6 +584,20 @@ vocabularies:
       - value: recipe_unsupported
         const: RecipeUnsupported
         description: the worker cannot follow the recipe - a recipe version it does not know, no main container or more than one, a container without a name or an image, a mount of a scratch folder the recipe does not name, a security profile it does not know, or a label the worker sets itself.
+      - value: run_fenced
+        const: RunFenced
+        description: the Run's run was stopped first (a StopRun of it reached the worker before the Run), so the worker creates no Job; execution-controller ends the attempt stopped, not failed.
+      - value: start_by_passed
+        const: StartByPassed
+        description: the Run reached the worker after its start-by time, by the worker's own clock, so the worker creates no Job; execution-controller fails the attempt worker_offline, or ends it stopped when a stop was asked for.
+
+  - name: intent_withdrawal_reason
+    const: IntentWithdrawalReason
+    description: Why execution-controller withdrew an intent before it was sent, so it never reaches the worker. Stored in worker_intents.withdrawn_because, which operators read to see why an attempt never reached the worker.
+    values:
+      - value: run_cancelled
+        const: RunCancelled
+        description: the attempt's run was cancelled before its Run intent got a number; the attempt ends stopped at once, since no Job of it can exist.
 
   - name: node_runtime
     const: NodeRuntime
@@ -821,6 +835,10 @@ vocabularies:
         const: JobMissing
         class: infra
         description: the attempt's Job is gone from Kubernetes and nothing seen of the attempt shows how it ended.
+      - value: worker_offline
+        const: WorkerOffline
+        class: infra
+        description: the worker got the attempt's Run too late to start it (after its start-by time), so no Job of it ran; run-controller retries it like any infrastructure failure.
       - value: attempt_lost
         const: AttemptLost
         class: infra
