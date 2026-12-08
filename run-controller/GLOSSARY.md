@@ -37,7 +37,7 @@ _Avoid_: seed run, seed sync
 ### Running tasks
 
 **Retry budget**:
-How many more attempts a task gets after a failure worth retrying. It is fixed when the run starts.
+How many more attempts a task gets after a failure worth retrying. It is fixed when the run starts. A failure caused by an outage on continuo's own side uses none of it.
 _Avoid_: max retries, retry count
 
 **Write lease**:

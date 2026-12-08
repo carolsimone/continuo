@@ -18,6 +18,7 @@ import (
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/google/uuid"
 	"github.com/lib/pq"
 )
@@ -566,6 +567,60 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 			}
 		}
 		out = append(out, stop)
+	}
+	return out, now, nil
+}
+
+func (r *deploymentsRepository) LockUnansweredRuns(ctx context.Context) ([]model.UnansweredRun, time.Time, error) {
+	var now time.Time
+	if err := r.exec.QueryRowContext(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return nil, time.Time{}, fmt.Errorf("read the database's time: %w", err)
+	}
+	// A worker with no lease row has never connected: it is offline since now.
+	type unanswered struct {
+		ID             uuid.UUID    `db:"id"`
+		Connected      bool         `db:"connected"`
+		ConnectedSince sql.NullTime `db:"connected_since"`
+		LeaseRanOut    bool         `db:"lease_ran_out"`
+		OfflineSince   time.Time    `db:"offline_since"`
+	}
+	var locked []unanswered
+	if err := r.exec.SelectContext(ctx, &locked, `
+		SELECT d.id,
+		       (c.held_by_instance IS NOT NULL AND c.valid_until > now()) IS TRUE AS connected,
+		       c.connected_since,
+		       (c.held_by_instance IS NOT NULL AND c.valid_until <= now()) IS TRUE AS lease_ran_out,
+		       COALESCE(c.disconnected_since, c.valid_until, now()) AS offline_since
+		FROM deployments d
+		LEFT JOIN worker_connections c ON c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
+		WHERE d.mode = $1 AND d.status = $2 AND d.worker_id IS NOT NULL
+		  AND d.deployed_at IS NULL AND d.exit_digest IS NULL
+		  AND d.start_by IS NOT NULL AND d.start_by + make_interval(secs => $3) <= now()
+		ORDER BY d.id
+		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusStarting),
+		workerprotocol.UnansweredRunMargin.Seconds()); err != nil {
+		return nil, time.Time{}, fmt.Errorf("lock the unanswered Runs of workers: %w", err)
+	}
+	if len(locked) == 0 {
+		return nil, now, nil
+	}
+	ids := make([]uuid.UUID, len(locked))
+	byID := make(map[uuid.UUID]unanswered, len(locked))
+	for i, l := range locked {
+		ids[i], byID[l.ID] = l.ID, l
+	}
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments WHERE id = ANY($1) ORDER BY id`, pq.Array(ids)); err != nil {
+		return nil, time.Time{}, fmt.Errorf("load the unanswered Runs of workers: %w", err)
+	}
+	out := make([]model.UnansweredRun, 0, len(rows))
+	for _, row := range rows {
+		d := r.toAggregate(row)
+		l := byID[d.ID()]
+		out = append(out, model.UnansweredRun{Deployment: d, Worker: model.WorkerReach{
+			Connected: l.Connected, ConnectedSince: l.ConnectedSince.Time, LeaseRanOut: l.LeaseRanOut, OfflineSince: l.OfflineSince,
+		}})
 	}
 	return out, now, nil
 }

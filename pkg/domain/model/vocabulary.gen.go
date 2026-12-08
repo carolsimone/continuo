@@ -653,6 +653,8 @@ const (
 	WorkerRefusalRunFenced WorkerRefusal = "run_fenced"
 	// WorkerRefusalStartByPassed — the Run reached the worker after its start-by time, by the worker's own clock, so the worker creates no Job; execution-controller fails the attempt worker_offline, or ends it stopped when a stop was asked for.
 	WorkerRefusalStartByPassed WorkerRefusal = "start_by_passed"
+	// WorkerRefusalClockOff — the worker's clock is more than 10 seconds off continuo's database clock, which execution-controller's heartbeat carries, so the worker cannot judge a start-by time and creates no Job; execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
+	WorkerRefusalClockOff WorkerRefusal = "clock_off"
 )
 
 // WorkerRefusals returns every value in contract.yaml declaration order.
@@ -661,6 +663,7 @@ func WorkerRefusals() []WorkerRefusal {
 		WorkerRefusalRecipeUnsupported,
 		WorkerRefusalRunFenced,
 		WorkerRefusalStartByPassed,
+		WorkerRefusalClockOff,
 	}
 }
 
@@ -672,6 +675,8 @@ func (v WorkerRefusal) IsValid() bool {
 	case WorkerRefusalRunFenced:
 		return true
 	case WorkerRefusalStartByPassed:
+		return true
+	case WorkerRefusalClockOff:
 		return true
 	}
 	return false
@@ -685,12 +690,18 @@ type IntentWithdrawalReason string
 const (
 	// IntentWithdrawalReasonRunCancelled — the attempt's run was cancelled before its Run intent got a number; the attempt ends stopped at once, since no Job of it can exist.
 	IntentWithdrawalReasonRunCancelled IntentWithdrawalReason = "run_cancelled"
+	// IntentWithdrawalReasonWorkerOffline — the attempt's Run was still unsent 30 seconds after its start-by time while the worker had no connection; the attempt fails worker_offline.
+	IntentWithdrawalReasonWorkerOffline IntentWithdrawalReason = "worker_offline"
+	// IntentWithdrawalReasonControlPlaneUnavailable — the attempt's Run was still unsent 30 seconds after its start-by time because continuo's own side could not deliver it; the attempt fails control_plane_unavailable.
+	IntentWithdrawalReasonControlPlaneUnavailable IntentWithdrawalReason = "control_plane_unavailable"
 )
 
 // IntentWithdrawalReasons returns every value in contract.yaml declaration order.
 func IntentWithdrawalReasons() []IntentWithdrawalReason {
 	return []IntentWithdrawalReason{
 		IntentWithdrawalReasonRunCancelled,
+		IntentWithdrawalReasonWorkerOffline,
+		IntentWithdrawalReasonControlPlaneUnavailable,
 	}
 }
 
@@ -698,6 +709,10 @@ func IntentWithdrawalReasons() []IntentWithdrawalReason {
 func (v IntentWithdrawalReason) IsValid() bool {
 	switch v {
 	case IntentWithdrawalReasonRunCancelled:
+		return true
+	case IntentWithdrawalReasonWorkerOffline:
+		return true
+	case IntentWithdrawalReasonControlPlaneUnavailable:
 		return true
 	}
 	return false
@@ -1154,8 +1169,12 @@ const (
 	FailureReasonNodeLost FailureReason = "node_lost"
 	// FailureReasonJobMissing — the attempt's Job is gone from Kubernetes and nothing seen of the attempt shows how it ended.
 	FailureReasonJobMissing FailureReason = "job_missing"
-	// FailureReasonWorkerOffline — the worker got the attempt's Run too late to start it (after its start-by time), so no Job of it ran; run-controller retries it like any infrastructure failure.
+	// FailureReasonWorkerOffline — the worker could not take the attempt's Run in time - it had no connection 30 seconds after the Run's start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
 	FailureReasonWorkerOffline FailureReason = "worker_offline"
+	// FailureReasonWorkerNotReady — the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
+	FailureReasonWorkerNotReady FailureReason = "worker_not_ready"
+	// FailureReasonControlPlaneUnavailable — continuo's own side could not deliver the attempt's Run within 30 seconds of its start-by time (the worker was connected but no execution-controller instance sent it, or execution-controller or Postgres was down when the Run was due); run-controller retries it without counting it against the task's retry budget.
+	FailureReasonControlPlaneUnavailable FailureReason = "control_plane_unavailable"
 	// FailureReasonAttemptLost — run-controller asked about an attempt execution-controller acknowledged, and execution-controller holds neither its row nor its Job.
 	FailureReasonAttemptLost FailureReason = "attempt_lost"
 	// FailureReasonCreateFailed — Kubernetes refused the attempt's Job on every one of execution-controller's creation tries.
@@ -1221,6 +1240,8 @@ func FailureReasons() []FailureReason {
 		FailureReasonNodeLost,
 		FailureReasonJobMissing,
 		FailureReasonWorkerOffline,
+		FailureReasonWorkerNotReady,
+		FailureReasonControlPlaneUnavailable,
 		FailureReasonAttemptLost,
 		FailureReasonCreateFailed,
 		FailureReasonImagePull,
@@ -1265,6 +1286,10 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonJobMissing:
 		return true
 	case FailureReasonWorkerOffline:
+		return true
+	case FailureReasonWorkerNotReady:
+		return true
+	case FailureReasonControlPlaneUnavailable:
 		return true
 	case FailureReasonAttemptLost:
 		return true
@@ -1338,6 +1363,10 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonJobMissing:
 		return FailureClassInfra
 	case FailureReasonWorkerOffline:
+		return FailureClassInfra
+	case FailureReasonWorkerNotReady:
+		return FailureClassInfra
+	case FailureReasonControlPlaneUnavailable:
 		return FailureClassInfra
 	case FailureReasonAttemptLost:
 		return FailureClassInfra

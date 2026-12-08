@@ -9,6 +9,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports"
@@ -580,4 +581,49 @@ func TestARunPastItsStartByIsRefused(t *testing.T) {
 	p := r.next(t).Progress
 	require.NotNil(t, p, "the followed attempt is reported, not refused")
 	assert.Equal(t, uint64(3), p.AcceptedIntent, "the Run acted on")
+}
+
+// While the worker's clock is more than 10 seconds off the database's, it
+// cannot judge a start-by time: a Run is refused with clock_off, naming the
+// offset, and no Job is created. 5 seconds off, the Run starts.
+func TestARunIsRefusedWhileTheClockIsOff(t *testing.T) {
+	var gauge clock.Gauge
+	now := time.Now()
+	gauge.Note(now, now.Add(15*time.Second))
+	jobs := newFakeJobs()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(&gauge))
+
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalClockOff, rec.Refusal)
+	assert.Equal(t, "worker not ready: its clock is 15s ahead of continuo's database clock, more than 10s off", rec.PlatformText)
+	jobs.mu.Lock()
+	assert.Zero(t, jobs.creates, "no Job is created while the clock is off")
+	jobs.mu.Unlock()
+
+	gauge.Note(now, now.Add(5*time.Second))
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
+	p := r.next(t).Progress
+	require.NotNil(t, p, "5 seconds off, the Run starts")
+	assert.Equal(t, uint64(2), p.AcceptedIntent)
+}
+
+// A Run of an attempt whose Job the worker already follows is reported
+// accepted again, even while the clock is off: its Job exists.
+func TestARunOfAFollowedAttemptIsAcceptedWhileTheClockIsOff(t *testing.T) {
+	var gauge clock.Gauge
+	jobs := newFakeJobs()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(&gauge))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+
+	now := time.Now()
+	gauge.Note(now, now.Add(-20*time.Second))
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-1", "job-1")))
+
+	p := r.next(t).Progress
+	require.NotNil(t, p, "the followed attempt is reported, not refused")
+	assert.Equal(t, uint64(2), p.AcceptedIntent)
 }

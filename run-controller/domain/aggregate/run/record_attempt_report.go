@@ -22,8 +22,10 @@ import (
 //   - queued or running makes the task queued or running;
 //   - succeeded makes the task succeeded and dispatches attempt 0 of each task
 //     the success makes ready;
-//   - failed, when the failure's class is Retryable and the attempt is below
-//     the task's budget, adds the next attempt, dispatched and due for its
+//   - failed, when the failure's class is Retryable and the task's failed
+//     attempts, this one included, used no more of its retry budget than
+//     MaxRetries (a failure caused by an outage on continuo's own side uses
+//     none: UsesRetryBudget), adds the next attempt, dispatched and due for its
 //     first check, makes the task dispatched at that attempt and records its
 //     TaskDispatched, with the timeout the run's release gives the node;
 //     otherwise the task fails and the pending tasks below it are skipped.
@@ -117,7 +119,11 @@ func (r *Run) RecordAttemptReport(
 	case AttemptSucceeded:
 		return r.endTask(ctx, tasks, graph, rep.TaskID, task, TaskStatusSucceeded, d, now)
 	case AttemptFailed:
-		if r.status == RunStatusRunning && Retryable(rep.FailureReason.Class()) && a.Number < task.MaxRetries {
+		retry, err := r.retries(ctx, tasks, rep, task)
+		if err != nil {
+			return nil, "", err
+		}
+		if retry {
 			events, err := r.dispatchNextAttempt(ctx, tasks, graph, rep.TaskID, task, d, now)
 			return events, "", err
 		}
@@ -126,6 +132,22 @@ func (r *Run) RecordAttemptReport(
 		return r.endTask(ctx, tasks, graph, rep.TaskID, task, TaskStatusCancelled, d, now)
 	}
 	return nil, "", nil
+}
+
+// retries reports whether the failure rep reports of the task's current
+// attempt is followed by another attempt: on a running run, when its class is
+// Retryable and the task's failed attempts, this one included, used no more
+// of its retry budget than MaxRetries allows (RetriesUsed: a failure caused
+// by an outage on continuo's own side uses none).
+func (r *Run) retries(ctx context.Context, tasks TaskCollection, rep AttemptReport, task TaskAttemptState) (bool, error) {
+	if r.status != RunStatusRunning || !Retryable(rep.FailureReason.Class()) {
+		return false, nil
+	}
+	reasons, err := tasks.FailureReasons(ctx, rep.TaskID)
+	if err != nil {
+		return false, fmt.Errorf("read the failures of task %s: %w", rep.TaskID, err)
+	}
+	return RetriesUsed(reasons) <= task.MaxRetries, nil
 }
 
 // moveTask writes status and attempt n on the task and stamps r's progress

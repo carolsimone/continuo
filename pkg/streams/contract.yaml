@@ -590,6 +590,9 @@ vocabularies:
       - value: start_by_passed
         const: StartByPassed
         description: the Run reached the worker after its start-by time, by the worker's own clock, so the worker creates no Job; execution-controller fails the attempt worker_offline, or ends it stopped when a stop was asked for.
+      - value: clock_off
+        const: ClockOff
+        description: the worker's clock is more than 10 seconds off continuo's database clock, which execution-controller's heartbeat carries, so the worker cannot judge a start-by time and creates no Job; execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
 
   - name: intent_withdrawal_reason
     const: IntentWithdrawalReason
@@ -598,6 +601,12 @@ vocabularies:
       - value: run_cancelled
         const: RunCancelled
         description: the attempt's run was cancelled before its Run intent got a number; the attempt ends stopped at once, since no Job of it can exist.
+      - value: worker_offline
+        const: WorkerOffline
+        description: the attempt's Run was still unsent 30 seconds after its start-by time while the worker had no connection; the attempt fails worker_offline.
+      - value: control_plane_unavailable
+        const: ControlPlaneUnavailable
+        description: the attempt's Run was still unsent 30 seconds after its start-by time because continuo's own side could not deliver it; the attempt fails control_plane_unavailable.
 
   - name: node_runtime
     const: NodeRuntime
@@ -838,7 +847,15 @@ vocabularies:
       - value: worker_offline
         const: WorkerOffline
         class: infra
-        description: the worker got the attempt's Run too late to start it (after its start-by time), so no Job of it ran; run-controller retries it like any infrastructure failure.
+        description: the worker could not take the attempt's Run in time - it had no connection 30 seconds after the Run's start-by time, or the Run reached it after its start-by time - so no Job of it starts late; run-controller retries it like any infrastructure failure.
+      - value: worker_not_ready
+        const: WorkerNotReady
+        class: infra
+        description: the worker was connected but not ready to take the attempt's Run (its clock was more than 10 seconds off continuo's database clock), so it refused the Run and created no Job; run-controller retries it like any infrastructure failure.
+      - value: control_plane_unavailable
+        const: ControlPlaneUnavailable
+        class: infra
+        description: continuo's own side could not deliver the attempt's Run within 30 seconds of its start-by time (the worker was connected but no execution-controller instance sent it, or execution-controller or Postgres was down when the Run was due); run-controller retries it without counting it against the task's retry budget.
       - value: attempt_lost
         const: AttemptLost
         class: infra

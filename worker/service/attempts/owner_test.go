@@ -220,7 +220,7 @@ func start(t *testing.T, jobs *fakeJobs) rig {
 
 // startWith starts an owner whose clocks are the test's, with cfg's settings
 // where it sets any: a zero field keeps the test's value.
-func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config) rig {
+func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config, opts ...attempts.Option) rig {
 	t.Helper()
 	files := &fakeFiles{logs: map[string]string{}}
 	base := attempts.Config{Check: 10 * time.Millisecond, Resend: time.Hour, JobTTL: 50 * time.Millisecond,
@@ -243,7 +243,7 @@ func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config) rig {
 	if cfg.CreateTries > 0 {
 		base.CreateTries = cfg.CreateTries
 	}
-	o := attempts.New(base, jobs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	o := attempts.New(base, jobs, slog.New(slog.NewTextHandler(io.Discard, nil)), opts...)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, o.Restore(ctx))

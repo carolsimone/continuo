@@ -18,16 +18,13 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/epoch"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/reconnect"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
-
-// clockOffsetWarning is the clock offset from which the worker warns that its
-// clock is off.
-const clockOffsetWarning = 10 * time.Second
 
 // sendQueue is how many messages wait for the control stream's sender.
 const sendQueue = 64
@@ -73,13 +70,10 @@ type Connector struct {
 	// epochs holds the highest epoch of the worker's lease seen on any
 	// connection of this process.
 	epochs epoch.Guard
-	// clockOffset is how far execution-controller's database clock was ahead
-	// of the worker's clock (negative: behind) at the last heartbeat, on this
-	// connection or an earlier one, and clockOffsetKnown whether a heartbeat
-	// has arrived yet. The worker reports its negation: its own clock minus
-	// the database's.
-	clockOffset      time.Duration
-	clockOffsetKnown bool
+	// clock holds how far the worker's clock was off the database's at the
+	// last heartbeat, on this connection or an earlier one; the attempt owner
+	// reads it too (WithClock).
+	clock *clock.Gauge
 }
 
 // Option changes how New builds a Connector.
@@ -101,6 +95,11 @@ func WithStatus(status ports.Status) Option {
 // saved "done up to", and sends what they hand back. Without it the worker
 // acts on no intent and keeps only the "done up to" it was welcomed with.
 func WithAttempts(a ports.Attempts) Option { return func(c *Connector) { c.attempts = a } }
+
+// WithClock notes each heartbeat's clock offset on gauge, which the attempt
+// owner reads before it acts on a Run. Without it the connector keeps a gauge
+// of its own.
+func WithClock(gauge *clock.Gauge) Option { return func(c *Connector) { c.clock = gauge } }
 
 // WithRandom replaces the source of the random part of each reconnect wait.
 func WithRandom(f func() float64) Option { return func(c *Connector) { c.random = f } }
@@ -127,7 +126,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
 		observer: noObserver{}, status: noStatus{}, attempts: &noAttempts{out: make(chan protocol.Outgoing)},
-		random: rand.Float64, sleep: sleepContext, now: time.Now}
+		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
 		o(c)
@@ -346,10 +345,8 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 // worker to leave. id is the identity the stream was opened with.
 func (c *Connector) converse(ctx context.Context, stream ports.Stream, id identity.Identity) (bool, error) {
 	doneUpTo := c.attempts.DoneUpTo()
-	c.mu.Lock()
 	// told is the check results this connection was last told, Hello's first.
-	told := protocol.CheckResults{Ready: true, ClockOffset: -c.clockOffset, ClockOffsetKnown: c.clockOffsetKnown}
-	c.mu.Unlock()
+	told := checksOf(c.clock.Read())
 	if err := stream.Send(protocol.Outgoing{Hello: &protocol.Hello{
 		WorkerID: c.cfg.WorkerID, Version: c.cfg.Version,
 		ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}, RecipeVersions: []uint32{workerprotocol.RecipeVersion},
@@ -616,18 +613,28 @@ func (c *Connector) takeCertificate(ctx context.Context, r *renewal, answer prot
 }
 
 // noteClock records the clock offset the heartbeat sent at dbTime shows,
-// warns when it crosses clockOffsetWarning, and returns the worker's check
-// results with it: the worker's clock minus the database's.
+// warns when the clock goes off (clock.Reading.Off) and tells when it is back,
+// and returns the worker's check results with it.
 func (c *Connector) noteClock(dbTime time.Time) protocol.CheckResults {
-	offset := dbTime.Sub(c.now())
-	c.mu.Lock()
-	was, known := c.clockOffset, c.clockOffsetKnown
-	c.clockOffset, c.clockOffsetKnown = offset, true
-	c.mu.Unlock()
-	c.observer.ClockOffset(-offset)
-	off := func(d time.Duration) bool { return d > clockOffsetWarning || d < -clockOffsetWarning }
-	if off(offset) && (!known || !off(was)) {
-		c.logger.Warn("The worker's clock is off from execution-controller's database clock", "offset", offset.String())
+	was, now := c.clock.Note(dbTime, c.now())
+	c.observer.ClockOffset(now.Offset)
+	switch {
+	case now.Off() && !was.Off():
+		c.logger.Warn("The worker's clock is off from execution-controller's database clock; it refuses every Run until it is back within the limit",
+			"offset", now.Offset.String(), "clock", now.String(), "limit", workerprotocol.ClockOffsetLimit.String())
+	case was.Off() && !now.Off():
+		c.logger.Info("The worker's clock is back within the limit of execution-controller's database clock; it takes Runs again",
+			"offset", now.Offset.String(), "clock", now.String())
 	}
-	return protocol.CheckResults{Ready: true, ClockOffset: -offset, ClockOffsetKnown: true}
+	return checksOf(now)
+}
+
+// checksOf is the worker's check results while its clock reads r: not ready,
+// naming the clock check, while the clock is off.
+func checksOf(r clock.Reading) protocol.CheckResults {
+	checks := protocol.CheckResults{Ready: true, ClockOffset: r.Offset, ClockOffsetKnown: r.Known}
+	if r.Off() {
+		checks.Ready, checks.FailedCheck = false, clock.Check
+	}
+	return checks
 }

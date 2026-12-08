@@ -58,6 +58,20 @@ const KeepaliveMinTime = 20 * time.Second
 // settles an attempt asked to stop whose worker stays offline.
 const PodStopGrace = 30 * time.Second
 
+// ClockOffsetLimit is how far the worker's clock may be off continuo's
+// database clock, which every heartbeat of execution-controller carries:
+// while it is off by more, the worker is not ready and refuses every Run with
+// clock_off, since it cannot judge a start-by time.
+const ClockOffsetLimit = 10 * time.Second
+
+// UnansweredRunMargin is how long after a Run's start-by time
+// execution-controller waits for the worker's answer before it fails the
+// attempt (worker_offline or control_plane_unavailable). It covers a Run that
+// reaches the worker just before its start-by time and a worker clock up to
+// ClockOffsetLimit off, so the worker never starts a Job execution-controller
+// has already given up on, and leaves the rest for the answer to arrive.
+const UnansweredRunMargin = 30 * time.Second
+
 // ExitVersion is the version of the exit record format the worker writes.
 const ExitVersion uint32 = 1
 

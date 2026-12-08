@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/num"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
@@ -621,6 +622,10 @@ func (r *TaskCollection) LoadAttempt(ctx context.Context, taskID uuid.UUID, atte
 
 func (r *TaskCollection) SaveAttempt(ctx context.Context, at run.Attempt) error {
 	return saveAttempt(ctx, r.tx, r.tenantID, at)
+}
+
+func (r *TaskCollection) FailureReasons(ctx context.Context, taskID uuid.UUID) ([]model.FailureReason, error) {
+	return failureReasons(ctx, r.tx, r.tenantID, taskID)
 }
 
 func (r *TaskCollection) AddAttempts(ctx context.Context, attempts []run.Attempt) error {

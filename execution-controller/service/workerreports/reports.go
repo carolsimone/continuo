@@ -335,6 +335,65 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 	return settled, nil
 }
 
+// FailUnansweredRuns fails, in one transaction, each attempt whose Run the
+// worker has not answered once workerprotocol.UnansweredRunMargin has passed
+// since its start-by time (model.UnansweredRun.Judge decides the reason:
+// worker_offline or control_plane_unavailable). A Run never sent is
+// withdrawn for that reason, so it is never sent later. A Run that was sent
+// may have reached the worker, which may have created its Job before its
+// answer was lost: a Stop of the attempt is written instead, numbered before
+// any Run of the retry, so the worker deletes that Job before the retry
+// starts and the two never run side by side. Each attempt is reported failed,
+// which run-controller retries, and its Job capacity is freed. It returns how
+// many attempts it failed.
+func (s *Service) FailUnansweredRuns(ctx context.Context) (int, error) {
+	failed := 0
+	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
+		runs, now, err := u.DeploymentsRepo().LockUnansweredRuns(ctx)
+		if err != nil {
+			return err
+		}
+		stopped := map[workerconn.Identity]bool{}
+		for _, run := range runs {
+			reason, message, due := run.Judge(now)
+			if !due {
+				continue
+			}
+			d := run.Deployment
+			withdrawn, err := u.WorkerIntentsRepo().WithdrawUnsentRun(ctx, d.ID(), model.WithdrawalReasonOf(reason))
+			if err != nil {
+				return err
+			}
+			if !withdrawn {
+				id := workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}
+				if err := u.WorkerIntentsRepo().AddStop(ctx, id, d.ID()); err != nil {
+					return err
+				}
+				stopped[id] = true
+			}
+			if err := d.FailUnanswered(reason, message); err != nil {
+				return err
+			}
+			if err := s.settle(ctx, u, d); err != nil {
+				return err
+			}
+			cmd := d.Command()
+			s.deps.Logger.Warn("An attempt's Run went unanswered past its start-by time; the attempt fails",
+				"task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID(), "start_by", d.StartBy(),
+				"failure_reason", reason, "run_withdrawn", withdrawn, "message", message)
+			failed++
+		}
+		for id := range stopped {
+			u.AfterCommit(func() { workerintents.Notify(s.deps.Intents, s.deps.Logger, id, workerconn.IntentKindStop) })
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("fail the unanswered Runs of workers: %w", err)
+	}
+	return failed, nil
+}
+
 // StoreLog stores the log the worker delivered for an attempt as
 // execution-controller stores a log it reads itself: its text, with the
 // result block cut out, under the attempt's log key, and the result block,

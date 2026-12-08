@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/connector"
@@ -438,7 +439,7 @@ func TestAClockOffFromTheHeartbeatIsWarnedAbout(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	out := logs.String()
 	assert.Equal(t, 1, strings.Count(out, "clock is off"), "a clock that stays off is warned about once")
-	assert.Regexp(t, `offset=4[12]\.`, out)
+	assert.Regexp(t, `offset=-4[12]\.`, out, "the worker's clock minus the database's")
 }
 
 type syncBuffer struct {
@@ -526,6 +527,54 @@ func TestTheClockOffsetIsReportedAndCarriedIntoTheNextHello(t *testing.T) {
 	assert.True(t, again.ClockOffsetKnown)
 	assert.InDelta(t, 5.0, again.ClockOffset.Seconds(), 0.2)
 	assert.Nil(t, nextChecks(t, next, 100*time.Millisecond), "an offset its Hello already carried is not reported again")
+}
+
+// While the worker's clock is more than 10 seconds off the database's, the
+// worker reports itself not ready, naming the clock check and the offset, and
+// its next Hello says so too; once the clock is back within 10 seconds it is
+// ready again.
+func TestAClockOffMakesTheWorkerNotReady(t *testing.T) {
+	h := newHarness(t, &memoryStore{}, validUnlessEmpty)
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-15 * time.Second)}}
+	c := nextChecks(t, s, 5*time.Second)
+	require.NotNil(t, c)
+	assert.False(t, c.Ready)
+	assert.Equal(t, "clock", c.FailedCheck)
+	assert.InDelta(t, 15.0, c.ClockOffset.Seconds(), 0.2)
+
+	next := newFakeStream(protocol.Welcome{Epoch: 2})
+	h.carrier.streams <- next
+	s.Close()
+	again := recvHello(t, next)
+	assert.False(t, again.Ready, "the next Hello says the worker is not ready")
+	assert.Equal(t, "clock", again.FailedCheck)
+
+	next.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-5 * time.Second)}}
+	c = nextChecks(t, next, 5*time.Second)
+	require.NotNil(t, c)
+	assert.True(t, c.Ready, "5 seconds off, the worker is ready")
+	assert.Empty(t, c.FailedCheck)
+}
+
+// A gauge the connector shares with the attempt owner holds the offset of the
+// last heartbeat, so the owner refuses a Run while the clock is off.
+func TestTheConnectorNotesEachHeartbeatOnTheSharedClock(t *testing.T) {
+	var gauge clock.Gauge
+	h := newHarnessLogging(t, &memoryStore{}, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithClock(&gauge))
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	s.incoming <- protocol.Incoming{Heartbeat: &protocol.Heartbeat{SentAt: time.Now().Add(-15 * time.Second)}}
+
+	require.Eventually(t, func() bool { return gauge.Read().Off() }, 5*time.Second, 10*time.Millisecond)
+	assert.InDelta(t, 15.0, gauge.Read().Offset.Seconds(), 0.2)
 }
 
 // recordingObserver records what the connector tells its observer.

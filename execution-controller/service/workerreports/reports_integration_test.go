@@ -573,3 +573,140 @@ func TestSettleStopsOfOfflineWorkers_SettlesAnAttemptOnceNoPodOfItCanRun(t *test
 	require.NoError(t, f.svc.Exit(ctx, acme, due.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingStopped, Digest: "sha256:late"}))
 	assert.Len(t, f.reports(t), 1)
 }
+
+// unanswered stores an attempt of acme's worker whose Run, with no number
+// yet, had to start startByAgo ago and that the worker has not answered.
+func (f *fixture) unanswered(t *testing.T, startByAgo time.Duration) *model.Deployment {
+	t.Helper()
+	ctx := context.Background()
+	repo := postgres.NewDeploymentsRepository(f.db, logger())
+	d := model.NewDeployment(command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
+		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
+		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1", Attempt: 0,
+		TimeoutSeconds: 60}, nil, time.Now().Add(-startByAgo-time.Minute))
+	require.NoError(t, repo.Add(ctx, d))
+	require.NoError(t, d.Reserve())
+	require.NoError(t, d.AssignToWorker(acme.WorkerID, f.dbNow(t).Add(-startByAgo)))
+	require.NoError(t, repo.Save(ctx, d))
+	require.NoError(t, postgres.NewWorkerIntentRepository(f.db).AddRun(ctx, workerconn.RunIntent{Identity: acme, Attempt: d.ID(),
+		StartBy: *d.StartBy(), Recipe: recipe.Recipe{Version: recipe.Version,
+			Job: recipe.Job{Name: d.JobName(), Kind: recipe.KindTask, StartTimeoutSeconds: 60, DeadlineSeconds: 120}}}))
+	return d
+}
+
+// dbNow reads the database's clock, which the start-by margin is judged on.
+func (f *fixture) dbNow(t *testing.T) time.Time {
+	t.Helper()
+	var now time.Time
+	require.NoError(t, f.db.Get(&now, `SELECT now()`))
+	return now
+}
+
+// sendRun gives the attempt's Run intent a number, as the instance holding
+// the worker's lease does when it sends it.
+func (f *fixture) sendRun(t *testing.T, d *model.Deployment) {
+	t.Helper()
+	_, err := f.db.Exec(`UPDATE worker_intents SET number = 1, numbered_at = now() WHERE deployment_id = $1 AND kind = 'run'`, d.ID())
+	require.NoError(t, err)
+}
+
+// runIntent reads whether the attempt's Run intent was withdrawn and why.
+func (f *fixture) runIntent(t *testing.T, d *model.Deployment) (withdrawnBecause string) {
+	t.Helper()
+	require.NoError(t, f.db.Get(&withdrawnBecause, `SELECT coalesce(withdrawn_because, '') FROM worker_intents
+		WHERE deployment_id = $1 AND kind = 'run'`, d.ID()))
+	return withdrawnBecause
+}
+
+// A Run the worker has not answered fails 30 seconds after its start-by time,
+// not at it. Its worker is offline and the Run was never sent, so the same
+// transaction withdraws the Run (worker_offline), and the attempt fails
+// worker_offline, an infrastructure failure run-controller retries, and frees
+// its Job capacity. No Stop is written: no Job of a Run never sent can exist.
+func TestFailUnansweredRuns_AnUnsentRunOfAnOfflineWorkerIsWithdrawnAndFailsWorkerOffline(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.goOffline(t)
+	waiting := f.unanswered(t, 20*time.Second)
+	due := f.unanswered(t, 31*time.Second)
+
+	failed, err := f.svc.FailUnansweredRuns(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, failed)
+
+	got := f.load(t, due.ID())
+	assert.Equal(t, model.StatusDone, got.Status(), "its Job capacity is freed")
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonWorkerOffline), reports[0].FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInfra), reports[0].FailureClass)
+	assert.Contains(t, reports[0].ErrorMessage, "worker offline since ")
+	assert.Equal(t, string(pkgmodel.IntentWithdrawalReasonWorkerOffline), f.runIntent(t, due))
+	assert.Empty(t, f.stopIntents(t))
+
+	assert.Equal(t, model.StatusStarting, f.load(t, waiting.ID()).Status(), "20 seconds after its start-by time the worker may still answer")
+	assert.Empty(t, f.runIntent(t, waiting))
+
+	again, err := f.svc.FailUnansweredRuns(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, again, "a failed attempt fails once")
+}
+
+// A Run that was sent may have reached the worker, which may have created its
+// Job before the connection dropped: the failure writes a Stop of the attempt
+// in the same transaction, so the worker deletes that Job before the retry's
+// Run, numbered after the Stop, reaches it.
+func TestFailUnansweredRuns_ASentRunGetsAStopInTheSameTransaction(t *testing.T) {
+	f := newFixture(t)
+	f.goOffline(t)
+	d := f.unanswered(t, 31*time.Second)
+	f.sendRun(t, d)
+
+	failed, err := f.svc.FailUnansweredRuns(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, failed)
+
+	assert.Equal(t, []uuid.UUID{d.ID()}, f.stopIntents(t))
+	assert.Empty(t, f.runIntent(t, d), "a sent Run is not withdrawn")
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, string(pkgmodel.FailureReasonWorkerOffline), reports[0].FailureReason)
+	assert.Equal(t, []workerconn.Identity{acme}, f.notified.workers, "every instance hears of the Stop after the commit")
+}
+
+// A worker connected since before the start-by time that got no answer to
+// give means continuo's own side did not deliver the Run: the attempt fails
+// control_plane_unavailable, which run-controller retries without using the
+// task's retry budget, and its unsent Run is withdrawn for that reason.
+func TestFailUnansweredRuns_AConnectedWorkerThatGotNoRunFailsControlPlaneUnavailable(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.db.Exec(`UPDATE worker_connections SET connected_since = now() - interval '5 minutes'
+		WHERE tenant_id = $1 AND worker_id = $2`, acme.TenantID, acme.WorkerID)
+	require.NoError(t, err)
+	d := f.unanswered(t, 31*time.Second)
+
+	failed, err := f.svc.FailUnansweredRuns(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, failed)
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, string(pkgmodel.FailureReasonControlPlaneUnavailable), reports[0].FailureReason)
+	assert.Contains(t, reports[0].ErrorMessage, "continuo could not deliver the Run in time; it runs again")
+	assert.Equal(t, string(pkgmodel.IntentWithdrawalReasonControlPlaneUnavailable), f.runIntent(t, d))
+}
+
+// A Run the worker accepted, or answered with its exit record, is no longer
+// unanswered, whatever its start-by time.
+func TestFailUnansweredRuns_LeavesARunTheWorkerAnswered(t *testing.T) {
+	f := newFixture(t)
+	f.goOffline(t)
+	d := f.unanswered(t, 31*time.Second)
+	f.accepted(t, d)
+
+	failed, err := f.svc.FailUnansweredRuns(context.Background())
+	require.NoError(t, err)
+	assert.Zero(t, failed)
+	assert.Equal(t, model.StatusStarting, f.load(t, d.ID()).Status())
+}

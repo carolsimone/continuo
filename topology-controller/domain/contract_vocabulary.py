@@ -139,11 +139,14 @@ class WorkerRefusal(StrEnum):
     RECIPE_UNSUPPORTED = "recipe_unsupported"
     RUN_FENCED = "run_fenced"
     START_BY_PASSED = "start_by_passed"
+    CLOCK_OFF = "clock_off"
 
 
 class IntentWithdrawalReason(StrEnum):
     """Why execution-controller withdrew an intent before it was sent, so it never reaches the worker. Stored in worker_intents.withdrawn_because, which operators read to see why an attempt never reached the worker."""
     RUN_CANCELLED = "run_cancelled"
+    WORKER_OFFLINE = "worker_offline"
+    CONTROL_PLANE_UNAVAILABLE = "control_plane_unavailable"
 
 
 class NodeRuntime(StrEnum):
@@ -237,6 +240,8 @@ class FailureReason(StrEnum):
     NODE_LOST = "node_lost"
     JOB_MISSING = "job_missing"
     WORKER_OFFLINE = "worker_offline"
+    WORKER_NOT_READY = "worker_not_ready"
+    CONTROL_PLANE_UNAVAILABLE = "control_plane_unavailable"
     ATTEMPT_LOST = "attempt_lost"
     CREATE_FAILED = "create_failed"
     IMAGE_PULL = "image_pull"
@@ -266,5 +271,5 @@ class FailureReason(StrEnum):
     WAREHOUSE_UNREACHABLE = "warehouse_unreachable"
 
 
-FAILURE_REASON_CLASS: dict[FailureReason, FailureClass] = {FailureReason.EXIT_CODE: FailureClass.TASK, FailureReason.OOM_KILLED: FailureClass.RESOURCE, FailureReason.EVICTED: FailureClass.RESOURCE, FailureReason.NODE_LOST: FailureClass.INFRA, FailureReason.JOB_MISSING: FailureClass.INFRA, FailureReason.WORKER_OFFLINE: FailureClass.INFRA, FailureReason.ATTEMPT_LOST: FailureClass.INFRA, FailureReason.CREATE_FAILED: FailureClass.INFRA, FailureReason.IMAGE_PULL: FailureClass.START, FailureReason.INVALID_IMAGE: FailureClass.START, FailureReason.MISSING_CONFIG: FailureClass.START, FailureReason.CREATE_CONTAINER: FailureClass.START, FailureReason.IMAGE_USER: FailureClass.START, FailureReason.START_TIMEOUT: FailureClass.TIMEOUT, FailureReason.DEADLINE_EXCEEDED: FailureClass.TIMEOUT, FailureReason.DBT_NOTHING_TO_DO: FailureClass.INVALID, FailureReason.INVALID_NODE_TYPE: FailureClass.INVALID, FailureReason.MALFORMED_DISPATCH: FailureClass.INVALID, FailureReason.JOB_NAME_COLLISION: FailureClass.INVALID, FailureReason.RECIPE_REFUSED: FailureClass.INVALID, FailureReason.IMAGE_CONTRACT_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_DISABLED: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_KEPT_TABLE: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_TABLE_REPLACE_UNSUPPORTED: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_UNUSED: FailureClass.INVALID, FailureReason.SEED_LOAD_REFUSED: FailureClass.INVALID, FailureReason.UNOWNED_DEPENDENTS: FailureClass.INVALID, FailureReason.ENGINE_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.WAREHOUSE_UNREACHABLE: FailureClass.INFRA}
+FAILURE_REASON_CLASS: dict[FailureReason, FailureClass] = {FailureReason.EXIT_CODE: FailureClass.TASK, FailureReason.OOM_KILLED: FailureClass.RESOURCE, FailureReason.EVICTED: FailureClass.RESOURCE, FailureReason.NODE_LOST: FailureClass.INFRA, FailureReason.JOB_MISSING: FailureClass.INFRA, FailureReason.WORKER_OFFLINE: FailureClass.INFRA, FailureReason.WORKER_NOT_READY: FailureClass.INFRA, FailureReason.CONTROL_PLANE_UNAVAILABLE: FailureClass.INFRA, FailureReason.ATTEMPT_LOST: FailureClass.INFRA, FailureReason.CREATE_FAILED: FailureClass.INFRA, FailureReason.IMAGE_PULL: FailureClass.START, FailureReason.INVALID_IMAGE: FailureClass.START, FailureReason.MISSING_CONFIG: FailureClass.START, FailureReason.CREATE_CONTAINER: FailureClass.START, FailureReason.IMAGE_USER: FailureClass.START, FailureReason.START_TIMEOUT: FailureClass.TIMEOUT, FailureReason.DEADLINE_EXCEEDED: FailureClass.TIMEOUT, FailureReason.DBT_NOTHING_TO_DO: FailureClass.INVALID, FailureReason.INVALID_NODE_TYPE: FailureClass.INVALID, FailureReason.MALFORMED_DISPATCH: FailureClass.INVALID, FailureReason.JOB_NAME_COLLISION: FailureClass.INVALID, FailureReason.RECIPE_REFUSED: FailureClass.INVALID, FailureReason.IMAGE_CONTRACT_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_DISABLED: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_KEPT_TABLE: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_CONFLICT: FailureClass.INVALID, FailureReason.SEED_TABLE_REPLACE_UNSUPPORTED: FailureClass.INVALID, FailureReason.SEED_LOAD_MACRO_UNUSED: FailureClass.INVALID, FailureReason.SEED_LOAD_REFUSED: FailureClass.INVALID, FailureReason.UNOWNED_DEPENDENTS: FailureClass.INVALID, FailureReason.ENGINE_MISMATCH: FailureClass.INVALID, FailureReason.SEED_FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.FULL_REFRESH_UNDEFINED: FailureClass.INVALID, FailureReason.WAREHOUSE_UNREACHABLE: FailureClass.INFRA}
 """The FailureClass each FailureReason is filed under."""

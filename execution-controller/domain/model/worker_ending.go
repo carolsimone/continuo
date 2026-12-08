@@ -66,9 +66,13 @@ var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 }
 
 // refusalReasons are the refusals that stand for a failure reason of their
-// own; every other refusal is a rule the recipe breaks, recipe_refused.
+// own: the worker could not take the Run in time (start_by_passed) or could
+// not judge its start-by time (clock_off), so no Job of it ran and a retry
+// can pass. Every other refusal is a rule the recipe breaks, recipe_refused,
+// which a retry cannot fix.
 var refusalReasons = map[pkgmodel.WorkerRefusal]pkgmodel.FailureReason{
 	pkgmodel.WorkerRefusalStartByPassed: pkgmodel.FailureReasonWorkerOffline,
+	pkgmodel.WorkerRefusalClockOff:      pkgmodel.FailureReasonWorkerNotReady,
 }
 
 // classifiedEndings are the worker's endings that stand for a failure reason
@@ -153,15 +157,16 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 // stoppedByWorker reports whether the record says a stop ended the attempt:
 // the worker stopped it (stopped), its run was stopped before its Run reached
 // the worker (refused with run_fenced), or, when a stop was asked for, its Job
-// is gone (vanished), the worker holds nothing of it (unknown_attempt) or its
-// Run came too late to start (refused with start_by_passed), so no pod of it
-// can run.
+// is gone (vanished), the worker holds nothing of it (unknown_attempt) or the
+// worker refused its Run for a reason that stands for a retried failure
+// (refusalReasons: start_by_passed, clock_off), so no pod of it can run.
 func (r ExitRecord) stoppedByWorker(stopRequested bool) bool {
 	switch r.Ending {
 	case pkgmodel.WorkerEndingStopped:
 		return true
 	case pkgmodel.WorkerEndingRefused:
-		return r.Refusal == pkgmodel.WorkerRefusalRunFenced || (stopRequested && r.Refusal == pkgmodel.WorkerRefusalStartByPassed)
+		_, retried := refusalReasons[r.Refusal]
+		return r.Refusal == pkgmodel.WorkerRefusalRunFenced || (stopRequested && retried)
 	case pkgmodel.WorkerEndingVanished, pkgmodel.WorkerEndingUnknownAttempt:
 		return stopRequested
 	}

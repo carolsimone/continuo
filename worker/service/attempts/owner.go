@@ -23,6 +23,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
@@ -102,6 +103,8 @@ type Owner struct {
 	files  ports.Files
 	logger *slog.Logger
 	now    func() time.Time
+	// clock tells how far the worker's clock is off the database's.
+	clock *clock.Gauge
 
 	intents chan protocol.Intent
 	out     chan protocol.Outgoing
@@ -159,11 +162,24 @@ type unstored struct {
 	job    string
 }
 
+// Option changes how New builds an Owner.
+type Option func(*Owner)
+
+// WithClock reads, before each Run, how far the worker's clock is off the
+// database's from gauge, which the connector notes each heartbeat on. Without
+// it the owner reads its own gauge, which no heartbeat moves, so its clock is
+// never off.
+func WithClock(gauge *clock.Gauge) Option { return func(o *Owner) { o.clock = gauge } }
+
 // New returns an Owner; call Restore, then Run.
-func New(cfg Config, jobs ports.Jobs, logger *slog.Logger) *Owner {
-	return &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, now: time.Now,
+func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
+	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, now: time.Now, clock: &clock.Gauge{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]uint64{}, fenced: map[string]time.Time{}}
+	for _, opt := range opts {
+		opt(o)
+	}
+	return o
 }
 
 var _ ports.Attempts = (*Owner)(nil)
@@ -335,10 +351,13 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 }
 
 // run acts on the Run intent number. A Run of a run a StopRun stopped is
-// refused with run_fenced, and one that arrives after its start-by time, by
-// the worker's own clock, with start_by_passed: neither creates a Job, so no
-// Job of an attempt starts after its start-by time. A Run whose Job the worker
-// follows is reported accepted again, whatever its start-by time, and one
+// refused with run_fenced; one that arrives while the worker's clock is more
+// than workerprotocol.ClockOffsetLimit off the database's, with clock_off,
+// since the worker cannot judge its start-by time; and one that arrives after
+// its start-by time, by the worker's own clock, with start_by_passed: none
+// creates a Job, so no Job of an attempt starts after its start-by time. A Run
+// whose Job the worker follows is reported accepted again, whatever its
+// start-by time and the clock, and one
 // whose attempt already has a sealed record has the record sent again.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	log := o.logger.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
@@ -355,6 +374,12 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	o.mu.Lock()
 	_, followed := o.held[run.Recipe.Job.Name]
 	o.mu.Unlock()
+	if reading := o.clock.Read(); !followed && reading.Off() {
+		log.Warn("Refusing a Run while the worker's clock is off", "clock", reading.String())
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: pkgmodel.WorkerRefusalClockOff, PlatformText: clock.Refusal(reading)})
+		return
+	}
 	if now := o.now(); !followed && !run.StartBy.IsZero() && now.After(run.StartBy) {
 		log.Warn("Refusing a Run that arrived after its start-by time", "start_by", run.StartBy, "late_by", now.Sub(run.StartBy))
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
