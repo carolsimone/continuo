@@ -335,9 +335,11 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 }
 
 // run acts on the Run intent number. A Run of a run a StopRun stopped is
-// refused with run_fenced and creates no Job. A Run whose attempt already has
-// a sealed record has the record sent again, and one whose Job the worker
-// follows is reported accepted again.
+// refused with run_fenced, and one that arrives after its start-by time, by
+// the worker's own clock, with start_by_passed: neither creates a Job, so no
+// Job of an attempt starts after its start-by time. A Run whose Job the worker
+// follows is reported accepted again, whatever its start-by time, and one
+// whose attempt already has a sealed record has the record sent again.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	log := o.logger.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	runID := run.Recipe.Job.Labels[recipe.RunLabel]
@@ -348,6 +350,16 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		log.Warn("Refusing a Run of a run that was stopped", "run", runID)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalRunFenced, PlatformText: "run " + runID + " was stopped before this Run reached the worker"})
+		return
+	}
+	o.mu.Lock()
+	_, followed := o.held[run.Recipe.Job.Name]
+	o.mu.Unlock()
+	if now := o.now(); !followed && !run.StartBy.IsZero() && now.After(run.StartBy) {
+		log.Warn("Refusing a Run that arrived after its start-by time", "start_by", run.StartBy, "late_by", now.Sub(run.StartBy))
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
+				"the Run reached the worker %s after its start-by time %s", now.Sub(run.StartBy).Round(time.Second), run.StartBy.UTC().Format(time.RFC3339))})
 		return
 	}
 	if err := run.Recipe.Check(); err != nil {

@@ -179,6 +179,27 @@ func TestARunFencedRefusalEndsTheAttemptStopped(t *testing.T) {
 	assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonRecipeRefused}, model.Classify(refused.Facts()))
 }
 
+// A Run the worker got after its start-by time (start_by_passed) ran no Job:
+// the attempt fails worker_offline, an infrastructure failure run-controller
+// retries, or ends stopped when a stop was asked for.
+func TestALateRunFailsWorkerOffline(t *testing.T) {
+	late := assigned(t)
+	_, err := late.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalStartByPassed,
+		Digest: "sha256:late"})
+	require.NoError(t, err)
+	v := model.Classify(late.Facts())
+	assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonWorkerOffline}, v)
+	assert.Equal(t, pkgmodel.FailureClassInfra, v.Reason.Class())
+
+	asked := assigned(t)
+	_, err = asked.Stop(time.Now())
+	require.NoError(t, err)
+	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalStartByPassed,
+		Digest: "sha256:late-stopped"})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(asked.Facts()))
+}
+
 // An attempt the worker holds nothing of (unknown_attempt) is lost, unless a
 // stop was asked for: then a StopRun named it, and nothing of it can run, so
 // it ends stopped.

@@ -551,3 +551,33 @@ func TestAStopRunAnswersANamedAttemptTheWorkerHoldsNothingOf(t *testing.T) {
 	r.owner.Stored(protocol.ExitStored{Attempt: "a-2", Digest: snapshot[0].Digest})
 	assert.Equal(t, uint64(3), r.owner.DoneUpTo())
 }
+
+// A Run that reaches the worker after its start-by time, by the worker's own
+// clock, is refused with start_by_passed and creates no Job, so no Job of an
+// attempt ever starts after its start-by time. A Run of an attempt whose Job
+// the worker already follows (sent again after a reconnect) is reported
+// accepted, whatever its start-by time.
+func TestARunPastItsStartByIsRefused(t *testing.T) {
+	jobs := newFakeJobs()
+	r := start(t, jobs)
+	late := run(1, "a-1", "job-1")
+	late.Run.StartBy = time.Now().Add(-time.Second)
+
+	require.NoError(t, r.owner.Take(context.Background(), late))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalStartByPassed, rec.Refusal)
+	jobs.mu.Lock()
+	assert.Zero(t, jobs.creates, "no Job is created after the start-by time")
+	jobs.mu.Unlock()
+
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
+	r.next(t)
+	again := run(3, "a-2", "job-2")
+	again.Run.StartBy = time.Now().Add(-time.Second)
+	require.NoError(t, r.owner.Take(context.Background(), again))
+	p := r.next(t).Progress
+	require.NotNil(t, p, "the followed attempt is reported, not refused")
+	assert.Equal(t, uint64(3), p.AcceptedIntent, "the Run acted on")
+}

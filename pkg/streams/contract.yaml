@@ -587,6 +587,9 @@ vocabularies:
       - value: run_fenced
         const: RunFenced
         description: the Run's run was stopped first (a StopRun of it reached the worker before the Run), so the worker creates no Job; execution-controller ends the attempt stopped, not failed.
+      - value: start_by_passed
+        const: StartByPassed
+        description: the Run reached the worker after its start-by time, by the worker's own clock, so the worker creates no Job; execution-controller fails the attempt worker_offline, or ends it stopped when a stop was asked for.
 
   - name: intent_withdrawal_reason
     const: IntentWithdrawalReason
@@ -832,6 +835,10 @@ vocabularies:
         const: JobMissing
         class: infra
         description: the attempt's Job is gone from Kubernetes and nothing seen of the attempt shows how it ended.
+      - value: worker_offline
+        const: WorkerOffline
+        class: infra
+        description: the worker got the attempt's Run too late to start it (after its start-by time), so no Job of it ran; run-controller retries it like any infrastructure failure.
       - value: attempt_lost
         const: AttemptLost
         class: infra

@@ -651,6 +651,8 @@ const (
 	WorkerRefusalRecipeUnsupported WorkerRefusal = "recipe_unsupported"
 	// WorkerRefusalRunFenced — the Run's run was stopped first (a StopRun of it reached the worker before the Run), so the worker creates no Job; execution-controller ends the attempt stopped, not failed.
 	WorkerRefusalRunFenced WorkerRefusal = "run_fenced"
+	// WorkerRefusalStartByPassed — the Run reached the worker after its start-by time, by the worker's own clock, so the worker creates no Job; execution-controller fails the attempt worker_offline, or ends it stopped when a stop was asked for.
+	WorkerRefusalStartByPassed WorkerRefusal = "start_by_passed"
 )
 
 // WorkerRefusals returns every value in contract.yaml declaration order.
@@ -658,6 +660,7 @@ func WorkerRefusals() []WorkerRefusal {
 	return []WorkerRefusal{
 		WorkerRefusalRecipeUnsupported,
 		WorkerRefusalRunFenced,
+		WorkerRefusalStartByPassed,
 	}
 }
 
@@ -667,6 +670,8 @@ func (v WorkerRefusal) IsValid() bool {
 	case WorkerRefusalRecipeUnsupported:
 		return true
 	case WorkerRefusalRunFenced:
+		return true
+	case WorkerRefusalStartByPassed:
 		return true
 	}
 	return false
@@ -1149,6 +1154,8 @@ const (
 	FailureReasonNodeLost FailureReason = "node_lost"
 	// FailureReasonJobMissing — the attempt's Job is gone from Kubernetes and nothing seen of the attempt shows how it ended.
 	FailureReasonJobMissing FailureReason = "job_missing"
+	// FailureReasonWorkerOffline — the worker got the attempt's Run too late to start it (after its start-by time), so no Job of it ran; run-controller retries it like any infrastructure failure.
+	FailureReasonWorkerOffline FailureReason = "worker_offline"
 	// FailureReasonAttemptLost — run-controller asked about an attempt execution-controller acknowledged, and execution-controller holds neither its row nor its Job.
 	FailureReasonAttemptLost FailureReason = "attempt_lost"
 	// FailureReasonCreateFailed — Kubernetes refused the attempt's Job on every one of execution-controller's creation tries.
@@ -1213,6 +1220,7 @@ func FailureReasons() []FailureReason {
 		FailureReasonEvicted,
 		FailureReasonNodeLost,
 		FailureReasonJobMissing,
+		FailureReasonWorkerOffline,
 		FailureReasonAttemptLost,
 		FailureReasonCreateFailed,
 		FailureReasonImagePull,
@@ -1255,6 +1263,8 @@ func (v FailureReason) IsValid() bool {
 	case FailureReasonNodeLost:
 		return true
 	case FailureReasonJobMissing:
+		return true
+	case FailureReasonWorkerOffline:
 		return true
 	case FailureReasonAttemptLost:
 		return true
@@ -1326,6 +1336,8 @@ func (v FailureReason) Class() FailureClass {
 	case FailureReasonNodeLost:
 		return FailureClassInfra
 	case FailureReasonJobMissing:
+		return FailureClassInfra
+	case FailureReasonWorkerOffline:
 		return FailureClassInfra
 	case FailureReasonAttemptLost:
 		return FailureClassInfra

@@ -252,7 +252,7 @@ The vocabularies that carry a failure or the status of an attempt are:
 - **`failure_reason`** (`model.FailureReason`) and **`failure_class`**
   (`model.FailureClass`) — how an attempt of a task ended. A `failure_reason`
   says why an attempt failed — `exit_code` (`task`); `oom_killed`, `evicted`
-  (`resource`); `node_lost`, `job_missing`, `attempt_lost`, `create_failed`,
+  (`resource`); `node_lost`, `job_missing`, `worker_offline`, `attempt_lost`, `create_failed`,
   `warehouse_unreachable` (`infra`); `image_pull`, `invalid_image`,
   `missing_config`, `create_container` (`start`); `start_timeout`,
   `deadline_exceeded` (`timeout`); `dbt_nothing_to_do`, `invalid_node_type`,
@@ -442,9 +442,11 @@ stream:
   the `Exit` message, and execution-controller alone decides what it means
   (`model.ReasonOfEnding`, a test holds every word to a meaning).
 - **`worker_refusal`** (`model.WorkerRefusal`) — why the worker refused a Run
-  before it created a Job: `recipe_unsupported` and `run_fenced` (a StopRun of
+  before it created a Job: `recipe_unsupported`, `run_fenced` (a StopRun of
   the Run's run reached the worker first, so execution-controller ends the
-  attempt stopped, not failed). It travels as `refusal` on the `Exit` message
+  attempt stopped, not failed) and `start_by_passed` (the Run reached the
+  worker after its start-by time, read as the failure reason
+  `worker_offline`, `infra`, or as stopped when a stop was asked for). It travels as `refusal` on the `Exit` message
   whose ending is `refused`.
 
 One vocabulary names why execution-controller withdrew a worker intent before

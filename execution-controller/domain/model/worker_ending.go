@@ -65,6 +65,12 @@ var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 	pkgmodel.WorkerEndingUnknownAttempt:  pkgmodel.FailureReasonAttemptLost,
 }
 
+// refusalReasons are the refusals that stand for a failure reason of their
+// own; every other refusal is a rule the recipe breaks, recipe_refused.
+var refusalReasons = map[pkgmodel.WorkerRefusal]pkgmodel.FailureReason{
+	pkgmodel.WorkerRefusalStartByPassed: pkgmodel.FailureReasonWorkerOffline,
+}
+
 // classifiedEndings are the worker's endings that stand for a failure reason
 // its own Job watch reads off Kubernetes' words, so Classify reads them as it
 // reads those words (AttemptFacts.EndingReason). none and killed_by_signal
@@ -104,6 +110,9 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd}
 	reason, _ := ReasonOfEnding(r.Ending)
+	if byRefusal, ok := refusalReasons[r.Refusal]; ok && r.Ending == pkgmodel.WorkerEndingRefused {
+		reason = byRefusal
+	}
 	if r.stoppedByWorker(stopRequested) {
 		f.WorkerStop, reason = WorkerStopStopped, ""
 	}
@@ -144,14 +153,15 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 // stoppedByWorker reports whether the record says a stop ended the attempt:
 // the worker stopped it (stopped), its run was stopped before its Run reached
 // the worker (refused with run_fenced), or, when a stop was asked for, its Job
-// is gone (vanished) or the worker holds nothing of it (unknown_attempt), so
-// no pod of it can run.
+// is gone (vanished), the worker holds nothing of it (unknown_attempt) or its
+// Run came too late to start (refused with start_by_passed), so no pod of it
+// can run.
 func (r ExitRecord) stoppedByWorker(stopRequested bool) bool {
 	switch r.Ending {
 	case pkgmodel.WorkerEndingStopped:
 		return true
 	case pkgmodel.WorkerEndingRefused:
-		return r.Refusal == pkgmodel.WorkerRefusalRunFenced
+		return r.Refusal == pkgmodel.WorkerRefusalRunFenced || (stopRequested && r.Refusal == pkgmodel.WorkerRefusalStartByPassed)
 	case pkgmodel.WorkerEndingVanished, pkgmodel.WorkerEndingUnknownAttempt:
 		return stopRequested
 	}
