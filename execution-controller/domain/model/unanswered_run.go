@@ -22,10 +22,12 @@ const UnansweredRunJudgedLate = 6 * UnansweredRunCheckInterval
 
 // UnansweredRun is an attempt handed to the worker whose Run the worker has
 // not answered: it neither accepted the Run (created or adopted its Job) nor
-// sent an exit record of it. Worker is the worker's connection as its lease
-// row shows it when the Run is judged.
+// sent an exit record of it. RunSent is true when its Run intent has a
+// number, so the instance holding the worker's lease sent it, and Worker is
+// the worker's connection as its lease row shows it when the Run is judged.
 type UnansweredRun struct {
 	Deployment *Deployment
+	RunSent    bool
 	Worker     WorkerReach
 }
 
@@ -41,7 +43,9 @@ type WorkerReach struct {
 	// closing the worker's connection.
 	LeaseRanOut bool
 	// OfflineSince is since when the worker has had no working connection:
-	// since its connection closed, else since its lease ran out.
+	// since its connection closed, else since its lease ran out; a worker
+	// with no lease row, which never connected, is offline since the
+	// judgement.
 	OfflineSince time.Time
 }
 
@@ -53,12 +57,14 @@ const couldNotDeliver = "continuo could not deliver the Run in time; it runs aga
 // workerprotocol.UnansweredRunMargin has passed since its start-by time.
 // It fails control_plane_unavailable when continuo's own side kept the Run
 // from the worker: the judgement comes later than UnansweredRunJudgedLate
-// (execution-controller or Postgres was down when the Run was due), the
-// worker has been connected since before the start-by time (no instance sent
-// the Run while it could), or an instance still holds the worker's lease
-// without renewing it (it stopped without closing the connection). Otherwise
-// the worker had no connection when the Run was due, and it fails
-// worker_offline. An attempt with no start-by time is never due.
+// (execution-controller or Postgres was down when the Run was due), an
+// instance still holds the worker's lease without renewing it (it stopped
+// without closing the connection), or the worker has been connected since
+// before the start-by time and the Run was never sent (no instance sent it
+// while it could). Otherwise the fault is on the worker's side, and it fails
+// worker_offline: the worker had no connection when the Run was due, or it
+// was connected and did not answer the Run sent to it. An attempt with no
+// start-by time is never due.
 func (u UnansweredRun) Judge(now time.Time) (reason pkgmodel.FailureReason, message string, due bool) {
 	startBy := u.Deployment.StartBy()
 	if startBy == nil {
@@ -74,14 +80,17 @@ func (u UnansweredRun) Judge(now time.Time) (reason pkgmodel.FailureReason, mess
 		return pkgmodel.FailureReasonControlPlaneUnavailable, fmt.Sprintf(
 			"%s (execution-controller judged the Run %s after it was due: execution-controller or Postgres was down)",
 			couldNotDeliver, late.Round(time.Second)), true
-	case w.Connected && !w.ConnectedSince.After(*startBy):
-		return pkgmodel.FailureReasonControlPlaneUnavailable, fmt.Sprintf(
-			"%s (the worker was connected since %s, but no execution-controller instance sent the Run)",
-			couldNotDeliver, stamp(w.ConnectedSince)), true
 	case w.LeaseRanOut:
 		return pkgmodel.FailureReasonControlPlaneUnavailable, fmt.Sprintf(
 			"%s (the execution-controller instance that held the worker's connection stopped renewing it at %s)",
 			couldNotDeliver, stamp(w.OfflineSince)), true
+	case w.Connected && !w.ConnectedSince.After(*startBy) && !u.RunSent:
+		return pkgmodel.FailureReasonControlPlaneUnavailable, fmt.Sprintf(
+			"%s (the worker was connected since %s, but no execution-controller instance sent the Run)",
+			couldNotDeliver, stamp(w.ConnectedSince)), true
+	case w.Connected && !w.ConnectedSince.After(*startBy):
+		return pkgmodel.FailureReasonWorkerOffline, fmt.Sprintf("the worker, connected since %s, did not answer the Run sent to it",
+			stamp(w.ConnectedSince)), true
 	case w.Connected:
 		return pkgmodel.FailureReasonWorkerOffline, fmt.Sprintf("worker offline until %s, after the Run's start-by time %s",
 			stamp(w.ConnectedSince), stamp(*startBy)), true

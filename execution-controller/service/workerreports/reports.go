@@ -338,7 +338,8 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 // FailUnansweredRuns fails, in one transaction, each attempt whose Run the
 // worker has not answered once workerprotocol.UnansweredRunMargin has passed
 // since its start-by time (model.UnansweredRun.Judge decides the reason:
-// worker_offline or control_plane_unavailable). A Run never sent is
+// worker_offline or control_plane_unavailable). The attempt's Run intent is
+// locked with it, so no instance numbers the Run meanwhile. A Run never sent is
 // withdrawn for that reason, so it is never sent later. A Run that was sent
 // may have reached the worker, which may have created its Job before its
 // answer was lost: a Stop of the attempt is written instead, numbered before
@@ -360,9 +361,11 @@ func (s *Service) FailUnansweredRuns(ctx context.Context) (int, error) {
 				continue
 			}
 			d := run.Deployment
-			withdrawn, err := u.WorkerIntentsRepo().WithdrawUnsentRun(ctx, d.ID(), model.WithdrawalReasonOf(reason))
-			if err != nil {
-				return err
+			withdrawn := false
+			if !run.RunSent {
+				if withdrawn, err = u.WorkerIntentsRepo().WithdrawUnsentRun(ctx, d.ID(), model.WithdrawalReasonOf(reason)); err != nil {
+					return err
+				}
 			}
 			if !withdrawn {
 				id := workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}

@@ -710,3 +710,47 @@ func TestFailUnansweredRuns_LeavesARunTheWorkerAnswered(t *testing.T) {
 	assert.Zero(t, failed)
 	assert.Equal(t, model.StatusStarting, f.load(t, d.ID()).Status())
 }
+
+// A Run sent to a worker connected since before its start-by time, which the
+// worker did not answer, is the worker's fault, not continuo's: it fails
+// worker_offline, which uses the task's retry budget, with a Stop of it.
+func TestFailUnansweredRuns_ASentRunAConnectedWorkerLeftUnansweredFailsWorkerOffline(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.db.Exec(`UPDATE worker_connections SET connected_since = now() - interval '5 minutes'
+		WHERE tenant_id = $1 AND worker_id = $2`, acme.TenantID, acme.WorkerID)
+	require.NoError(t, err)
+	d := f.unanswered(t, 31*time.Second)
+	f.sendRun(t, d)
+
+	failed, err := f.svc.FailUnansweredRuns(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, failed)
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, string(pkgmodel.FailureReasonWorkerOffline), reports[0].FailureReason)
+	assert.Contains(t, reports[0].ErrorMessage, "did not answer the Run sent to it")
+	assert.Equal(t, []uuid.UUID{d.ID()}, f.stopIntents(t))
+}
+
+// An attempt whose Run intent another transaction holds (the instance holding
+// the worker's lease is numbering it) is skipped, and judged at a later pass.
+func TestFailUnansweredRuns_SkipsARunBeingNumbered(t *testing.T) {
+	f := newFixture(t)
+	f.goOffline(t)
+	d := f.unanswered(t, 31*time.Second)
+	tx, err := f.db.Beginx()
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.Exec(`SELECT id FROM worker_intents WHERE deployment_id = $1 AND kind = 'run' FOR UPDATE`, d.ID())
+	require.NoError(t, err)
+
+	failed, err := f.svc.FailUnansweredRuns(context.Background())
+	require.NoError(t, err)
+	assert.Zero(t, failed)
+	require.NoError(t, tx.Rollback())
+
+	failed, err = f.svc.FailUnansweredRuns(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, 1, failed)
+}

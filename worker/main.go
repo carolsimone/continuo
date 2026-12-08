@@ -103,7 +103,8 @@ func main() {
 		os.Exit(1)
 	}
 	// The connector notes each heartbeat's clock offset on gauge, and the owner
-	// refuses every Run with clock_off while it is more than 10 seconds off.
+	// refuses every Run with clock_off while it is more than
+	// workerprotocol.ClockOffsetLimit off.
 	gauge := &clock.Gauge{}
 	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge))
 	if err := owner.Restore(ctx); err != nil {

@@ -158,15 +158,16 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 // the worker stopped it (stopped), its run was stopped before its Run reached
 // the worker (refused with run_fenced), or, when a stop was asked for, its Job
 // is gone (vanished), the worker holds nothing of it (unknown_attempt) or the
-// worker refused its Run for a reason that stands for a retried failure
-// (refusalReasons: start_by_passed, clock_off), so no pod of it can run.
+// worker refused its Run for a refusal that stands for a failure reason of
+// its own (refusalReasons: start_by_passed, clock_off), which no rule of the
+// recipe caused, so no pod of it can run.
 func (r ExitRecord) stoppedByWorker(stopRequested bool) bool {
 	switch r.Ending {
 	case pkgmodel.WorkerEndingStopped:
 		return true
 	case pkgmodel.WorkerEndingRefused:
-		_, retried := refusalReasons[r.Refusal]
-		return r.Refusal == pkgmodel.WorkerRefusalRunFenced || (stopRequested && retried)
+		_, ownReason := refusalReasons[r.Refusal]
+		return r.Refusal == pkgmodel.WorkerRefusalRunFenced || (stopRequested && ownReason)
 	case pkgmodel.WorkerEndingVanished, pkgmodel.WorkerEndingUnknownAttempt:
 		return stopRequested
 	}

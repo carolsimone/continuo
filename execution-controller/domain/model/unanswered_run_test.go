@@ -42,6 +42,7 @@ func TestAnUnansweredRunIsDueThirtySecondsAfterItsStartBy(t *testing.T) {
 func TestAnUnansweredRunFailsForWhatKeptItsAnswerAway(t *testing.T) {
 	onTime := startBy.Add(32 * time.Second)
 	for name, c := range map[string]struct {
+		sent    bool
 		reach   model.WorkerReach
 		at      time.Time
 		reason  pkgmodel.FailureReason
@@ -59,11 +60,18 @@ func TestAnUnansweredRunFailsForWhatKeptItsAnswerAway(t *testing.T) {
 			reason:  pkgmodel.FailureReasonWorkerOffline,
 			message: "worker offline until 2026-12-08T10:15:10Z, after the Run's start-by time 2026-12-08T10:15:00Z",
 		},
-		"connected since before the start-by time: our side did not deliver the Run": {
+		"connected since before the start-by time, the Run never sent: our side did not deliver it": {
 			reach:   model.WorkerReach{Connected: true, ConnectedSince: startBy.Add(-time.Minute)},
 			at:      onTime,
 			reason:  pkgmodel.FailureReasonControlPlaneUnavailable,
 			message: "continuo could not deliver the Run in time; it runs again (the worker was connected since 2026-12-08T10:14:00Z, but no execution-controller instance sent the Run)",
+		},
+		"connected since before the start-by time, the Run sent: the worker did not answer it": {
+			sent:    true,
+			reach:   model.WorkerReach{Connected: true, ConnectedSince: startBy.Add(-time.Minute)},
+			at:      onTime,
+			reason:  pkgmodel.FailureReasonWorkerOffline,
+			message: "the worker, connected since 2026-12-08T10:14:00Z, did not answer the Run sent to it",
 		},
 		"a lease its instance stopped renewing: our instance stopped": {
 			reach:   model.WorkerReach{LeaseRanOut: true, OfflineSince: startBy.Add(-20 * time.Second)},
@@ -79,7 +87,7 @@ func TestAnUnansweredRunFailsForWhatKeptItsAnswerAway(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			reason, message, due := model.UnansweredRun{Deployment: handedOver(t), Worker: c.reach}.Judge(c.at)
+			reason, message, due := model.UnansweredRun{Deployment: handedOver(t), RunSent: c.sent, Worker: c.reach}.Judge(c.at)
 			require.True(t, due)
 			assert.Equal(t, c.reason, reason)
 			assert.Equal(t, c.message, message)

@@ -515,10 +515,35 @@ func (r *deploymentsRepository) LockAcceptedOnWorker(ctx context.Context, tenant
 	return out, nil
 }
 
-func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) ([]model.OfflineStop, time.Time, error) {
+// dbNow reads the database's time, which the locks of the offline settles
+// judge against.
+func (r *deploymentsRepository) dbNow(ctx context.Context) (time.Time, error) {
 	var now time.Time
 	if err := r.exec.QueryRowContext(ctx, `SELECT now()`).Scan(&now); err != nil {
-		return nil, time.Time{}, fmt.Errorf("read the database's time: %w", err)
+		return time.Time{}, fmt.Errorf("read the database's time: %w", err)
+	}
+	return now, nil
+}
+
+// loadLocked loads the deployments of ids, which the transaction already
+// locked, in id order.
+func (r *deploymentsRepository) loadLocked(ctx context.Context, ids []uuid.UUID) ([]*model.Deployment, error) {
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments WHERE id = ANY($1) ORDER BY id`, pq.Array(ids)); err != nil {
+		return nil, err
+	}
+	out := make([]*model.Deployment, len(rows))
+	for i, row := range rows {
+		out[i] = r.toAggregate(row)
+	}
+	return out, nil
+}
+
+func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) ([]model.OfflineStop, time.Time, error) {
+	now, err := r.dbNow(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
 	}
 	type stopped struct {
 		ID     uuid.UUID `db:"id"`
@@ -547,14 +572,12 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 	for i, l := range locked {
 		ids[i], byID[l.ID] = l.ID, l
 	}
-	var rows []*deploymentRow
-	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
-		FROM deployments WHERE id = ANY($1) ORDER BY id`, pq.Array(ids)); err != nil {
+	ds, err := r.loadLocked(ctx, ids)
+	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("load the stopped attempts of offline workers: %w", err)
 	}
-	out := make([]model.OfflineStop, 0, len(rows))
-	for _, row := range rows {
-		d := r.toAggregate(row)
+	out := make([]model.OfflineStop, 0, len(ds))
+	for _, d := range ds {
 		l := byID[d.ID()]
 		stop := model.OfflineStop{Deployment: d, OfflineSince: l.Since}
 		if l.Recipe != nil {
@@ -571,14 +594,19 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 	return out, now, nil
 }
 
+// LockUnansweredRuns locks each unanswered attempt together with its Run
+// intent, so no instance numbers the Run while the transaction judges it, and
+// skips an attempt whose row or Run intent another transaction holds: it is
+// judged at a later pass. A worker with no lease row has never connected, and
+// is offline since now.
 func (r *deploymentsRepository) LockUnansweredRuns(ctx context.Context) ([]model.UnansweredRun, time.Time, error) {
-	var now time.Time
-	if err := r.exec.QueryRowContext(ctx, `SELECT now()`).Scan(&now); err != nil {
-		return nil, time.Time{}, fmt.Errorf("read the database's time: %w", err)
+	now, err := r.dbNow(ctx)
+	if err != nil {
+		return nil, time.Time{}, err
 	}
-	// A worker with no lease row has never connected: it is offline since now.
 	type unanswered struct {
 		ID             uuid.UUID    `db:"id"`
+		RunSent        bool         `db:"run_sent"`
 		Connected      bool         `db:"connected"`
 		ConnectedSince sql.NullTime `db:"connected_since"`
 		LeaseRanOut    bool         `db:"lease_ran_out"`
@@ -586,18 +614,19 @@ func (r *deploymentsRepository) LockUnansweredRuns(ctx context.Context) ([]model
 	}
 	var locked []unanswered
 	if err := r.exec.SelectContext(ctx, &locked, `
-		SELECT d.id,
+		SELECT d.id, i.number IS NOT NULL AS run_sent,
 		       (c.held_by_instance IS NOT NULL AND c.valid_until > now()) IS TRUE AS connected,
 		       c.connected_since,
 		       (c.held_by_instance IS NOT NULL AND c.valid_until <= now()) IS TRUE AS lease_ran_out,
 		       COALESCE(c.disconnected_since, c.valid_until, now()) AS offline_since
 		FROM deployments d
+		JOIN worker_intents i ON i.deployment_id = d.id AND i.kind = '`+workerconn.IntentKindRun+`' AND i.withdrawn_at IS NULL
 		LEFT JOIN worker_connections c ON c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
 		WHERE d.mode = $1 AND d.status = $2 AND d.worker_id IS NOT NULL
 		  AND d.deployed_at IS NULL AND d.exit_digest IS NULL
 		  AND d.start_by IS NOT NULL AND d.start_by + make_interval(secs => $3) <= now()
 		ORDER BY d.id
-		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusStarting),
+		FOR UPDATE OF d, i SKIP LOCKED`, string(model.ModeProduction), string(model.StatusStarting),
 		workerprotocol.UnansweredRunMargin.Seconds()); err != nil {
 		return nil, time.Time{}, fmt.Errorf("lock the unanswered Runs of workers: %w", err)
 	}
@@ -609,16 +638,14 @@ func (r *deploymentsRepository) LockUnansweredRuns(ctx context.Context) ([]model
 	for i, l := range locked {
 		ids[i], byID[l.ID] = l.ID, l
 	}
-	var rows []*deploymentRow
-	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
-		FROM deployments WHERE id = ANY($1) ORDER BY id`, pq.Array(ids)); err != nil {
+	ds, err := r.loadLocked(ctx, ids)
+	if err != nil {
 		return nil, time.Time{}, fmt.Errorf("load the unanswered Runs of workers: %w", err)
 	}
-	out := make([]model.UnansweredRun, 0, len(rows))
-	for _, row := range rows {
-		d := r.toAggregate(row)
+	out := make([]model.UnansweredRun, 0, len(ds))
+	for _, d := range ds {
 		l := byID[d.ID()]
-		out = append(out, model.UnansweredRun{Deployment: d, Worker: model.WorkerReach{
+		out = append(out, model.UnansweredRun{Deployment: d, RunSent: l.RunSent, Worker: model.WorkerReach{
 			Connected: l.Connected, ConnectedSince: l.ConnectedSince.Time, LeaseRanOut: l.LeaseRanOut, OfflineSince: l.OfflineSince,
 		}})
 	}

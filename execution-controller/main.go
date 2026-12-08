@@ -546,7 +546,8 @@ func main() {
 		}
 	})
 	// Every ecmodel.UnansweredRunCheckInterval, an attempt whose Run the worker
-	// has not answered 30 seconds after its start-by time fails
+	// has not answered workerprotocol.UnansweredRunMargin after its start-by
+	// time fails
 	// worker_offline or control_plane_unavailable, with its Run withdrawn or
 	// a Stop of it written.
 	runWorker("unanswered_runs_settler", func(ctx context.Context) error {

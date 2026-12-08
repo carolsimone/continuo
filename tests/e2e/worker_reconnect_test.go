@@ -543,9 +543,24 @@ func TestE2E_Worker_AnUnansweredRunFailsWorkerOfflineAndItsRetryWaitsForTheStop(
 	retry := waitForAttemptJob(t, ctx, taskID, 1, 5*time.Minute)
 	pods, err := getK8sPods(ctx, fmt.Sprintf("task-id=%s,attempt=0", taskID))
 	require.NoError(t, err)
+	// A pod of attempt 0 still listed has finished, and its containers ended no
+	// later than attempt 1's Job was created (both times to the second).
 	for _, p := range pods.Items {
 		require.NotContains(t, []string{"Pending", "Running"}, p.Status.Phase,
 			"attempt 0's pod %s still runs beside attempt 1's Job %s", p.Metadata.Name, retry.Metadata.Name)
+		for _, c := range append(p.Status.InitContainerStatuses, p.Status.ContainerStatuses...) {
+			if end := c.State.Terminated; end != nil {
+				require.False(t, end.FinishedAt.After(retry.Metadata.CreationTimestamp),
+					"attempt 0's container %s ended at %s, after attempt 1's Job was created at %s", c.Name, end.FinishedAt, retry.Metadata.CreationTimestamp)
+			}
+		}
+	}
+	old, err := getK8sJobs(ctx, fmt.Sprintf("task-id=%s,attempt=0", taskID))
+	require.NoError(t, err)
+	if len(old.Items) == 0 || !old.Items[0].finished() {
+		t.Logf("attempt 0's Job was stopped by the worker's Stop (gone or being deleted, not ended by its own deadline)")
+	} else {
+		t.Logf("attempt 0's Job had already ended on its own deadline before the Stop reached the worker; the Stop found nothing to stop")
 	}
 	var stopBeforeRetry bool
 	require.NoError(t, clients.executionDB.GetContext(ctx, &stopBeforeRetry, `
