@@ -58,6 +58,12 @@ const KeepaliveMinTime = 20 * time.Second
 // settles an attempt asked to stop whose worker stays offline.
 const PodStopGrace = 30 * time.Second
 
+// ReconnectMaxWait is the longest a worker waits before it connects to
+// execution-controller again, however many connections in a row failed.
+// execution-controller counts on it when it tells an instance that stopped
+// from a worker that stays away.
+const ReconnectMaxWait = 60 * time.Second
+
 // ClockOffsetLimit is how far the worker's clock may be off continuo's
 // database clock, which every heartbeat of execution-controller carries:
 // while it is off by more, the worker is not ready and refuses every Run with

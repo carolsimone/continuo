@@ -636,8 +636,11 @@ func (r *deploymentsRepository) LockUnansweredRun(ctx context.Context, skip []uu
 	}
 	l := locked[0]
 	ds, err := r.loadLocked(ctx, []uuid.UUID{l.ID})
-	if err != nil || len(ds) != 1 {
+	if err != nil {
 		return model.UnansweredRun{}, time.Time{}, false, fmt.Errorf("load the unanswered Run of attempt %s: %w", l.ID, err)
+	}
+	if len(ds) != 1 {
+		return model.UnansweredRun{}, time.Time{}, false, fmt.Errorf("load the unanswered Run of attempt %s: %d rows", l.ID, len(ds))
 	}
 	return model.UnansweredRun{Deployment: ds[0], RunSent: l.RunSent, Worker: model.WorkerReach{
 		Connected: l.Connected, ConnectedSince: l.ConnectedSince.Time, LeaseRanOut: l.LeaseRanOut, OfflineSince: l.OfflineSince,

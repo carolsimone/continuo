@@ -2,13 +2,17 @@
 // execution-controller again.
 package reconnect
 
-import "time"
+import (
+	"time"
+
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
+)
 
 const (
 	// First is the step of the first reconnect.
 	First = time.Second
 	// Max is the largest step; the step doubles from First up to it.
-	Max = 60 * time.Second
+	Max = workerprotocol.ReconnectMaxWait
 )
 
 // Delay is the wait before the next connection after failures connections

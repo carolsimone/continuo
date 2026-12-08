@@ -339,14 +339,17 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 // answered once workerprotocol.UnansweredRunMargin has passed since its
 // start-by time, each in a transaction of its own (failUnansweredRun), so an
 // attempt that cannot be failed keeps no other from failing on time: it is
-// logged and left for the next pass. It returns how many attempts it failed,
-// and the errors of those it could not fail.
+// logged and left for the next pass. Every attempt of a pass is judged at the
+// database's time when the pass began, so a long pass cannot make its last
+// attempts look judged late. It returns how many attempts it failed, and the
+// errors of those it could not fail.
 func (s *Service) FailUnansweredRuns(ctx context.Context) (int, error) {
 	failed := 0
 	var skip []uuid.UUID
 	var errs []error
+	var passStart time.Time
 	for {
-		attempt, ended, err := s.failUnansweredRun(ctx, skip)
+		attempt, ended, err := s.failUnansweredRun(ctx, skip, &passStart)
 		switch {
 		case err != nil && attempt == uuid.Nil:
 			return failed, errors.Join(append(errs, fmt.Errorf("fail the unanswered Runs of workers: %w", err))...)
@@ -362,7 +365,8 @@ func (s *Service) FailUnansweredRuns(ctx context.Context) (int, error) {
 }
 
 // failUnansweredRun fails, in one transaction, the first unanswered attempt
-// skip does not name, its Run intent locked with it so no instance numbers the
+// skip does not name, judged at passStart (set to the database's time at the
+// pass's first lock), its Run intent locked with it so no instance numbers the
 // Run meanwhile (model.UnansweredRun.Judge decides the reason: worker_offline
 // or control_plane_unavailable). A Run never sent is withdrawn for that
 // reason, so it is never sent later. A Run that was sent may have reached the
@@ -372,7 +376,7 @@ func (s *Service) FailUnansweredRuns(ctx context.Context) (int, error) {
 // by side. The attempt is reported failed, which run-controller retries, and
 // its Job capacity is freed. It returns the attempt it locked, uuid.Nil once
 // none is left, and whether it failed it.
-func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID) (uuid.UUID, bool, error) {
+func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID, passStart *time.Time) (uuid.UUID, bool, error) {
 	var attempt uuid.UUID
 	ended := false
 	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
@@ -380,9 +384,12 @@ func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID) (uuid
 		if err != nil || !ok {
 			return err
 		}
+		if passStart.IsZero() {
+			*passStart = now
+		}
 		d := run.Deployment
 		attempt = d.ID()
-		reason, message, due := run.Judge(now)
+		reason, message, due := run.Judge(*passStart)
 		if !due {
 			return nil
 		}

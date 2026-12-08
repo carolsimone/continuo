@@ -52,9 +52,10 @@ type WorkerReach struct {
 // ReconnectWithin is how long after its lease ran out a worker whose
 // connection an instance dropped without closing it may take to connect to
 // another instance: it notices the silence within
-// workerprotocol.SilenceLimit, and waits at most a minute before it connects
-// again. A worker still away after that is away on its own side.
-const ReconnectWithin = workerprotocol.SilenceLimit + time.Minute
+// workerprotocol.SilenceLimit, and waits at most
+// workerprotocol.ReconnectMaxWait before it connects again. A worker still
+// away after that is away on its own side.
+const ReconnectWithin = workerprotocol.SilenceLimit + workerprotocol.ReconnectMaxWait
 
 // couldNotDeliver opens the message of a control_plane_unavailable failure.
 const couldNotDeliver = "continuo could not deliver the Run in time; it runs again"
@@ -83,6 +84,7 @@ func (u UnansweredRun) Judge(now time.Time) (reason pkgmodel.FailureReason, mess
 		return "", "", false
 	}
 	w := u.Worker
+	connectedBeforeStartBy := w.Connected && !w.ConnectedSince.After(*startBy)
 	switch late := now.Sub(dueAt); {
 	case late > UnansweredRunJudgedLate:
 		return pkgmodel.FailureReasonControlPlaneUnavailable, fmt.Sprintf(
@@ -92,11 +94,11 @@ func (u UnansweredRun) Judge(now time.Time) (reason pkgmodel.FailureReason, mess
 		return pkgmodel.FailureReasonControlPlaneUnavailable, fmt.Sprintf(
 			"%s (the execution-controller instance that held the worker's connection stopped renewing it at %s)",
 			couldNotDeliver, stamp(w.OfflineSince)), true
-	case w.Connected && !w.ConnectedSince.After(*startBy) && !u.RunSent:
+	case connectedBeforeStartBy && !u.RunSent:
 		return pkgmodel.FailureReasonControlPlaneUnavailable, fmt.Sprintf(
 			"%s (the worker was connected since %s, but no execution-controller instance sent the Run)",
 			couldNotDeliver, stamp(w.ConnectedSince)), true
-	case w.Connected && !w.ConnectedSince.After(*startBy):
+	case connectedBeforeStartBy:
 		return pkgmodel.FailureReasonWorkerOffline, fmt.Sprintf("the worker, connected since %s, did not answer the Run sent to it",
 			stamp(w.ConnectedSince)), true
 	case w.Connected:
