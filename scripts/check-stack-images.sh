@@ -54,9 +54,9 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
 # cluster a literal name or one variable ("${VARIABLE}", $VARIABLE), and an
 # optional trailing comment, or "missing" when <script> does not exist. A shell line can hide an image in many ways (a variable, an
 # option, a continued line, a command before or after it), so every line that
-# runs kind with `load` later on it (both as whole words outside quotes and
-# comments), other than a comment line, must have that one form, and its tail
-# must not run kind again.
+# runs kind with `load` later on it (both as whole words, outside quotes and
+# comments or inside a command substitution), other than a comment line, must
+# have that one form, and its tail must not run kind again.
 kind_loads() {
   if [ ! -f "$DIR/$1" ]; then
     jq -n '"missing"'
@@ -71,11 +71,21 @@ kind_loads() {
       sub(/(^|[[:space:]])#.*$/, "", text)
       return text
     }
-    # runs_kind: whether text runs kind with load later on it, kind and load
-    # as whole words.
-    function runs_kind(text) {
-      text = unquoted(text)
+    # kind_and_load: whether text holds kind and then load, as whole words.
+    function kind_and_load(text) {
       return text ~ /(^|[^[:alnum:]_.\/-])kind[[:space:]]/ && text ~ /(^|[^[:alnum:]_])load([^[:alnum:]_]|$)/
+    }
+    # runs_kind: whether text runs kind with load later on it: outside quotes
+    # and comments, or inside a command substitution, $(...) or `...`, which
+    # bash runs inside double quotes too.
+    function runs_kind(text,    rest) {
+      if (kind_and_load(unquoted(text))) return 1
+      rest = text
+      while (match(rest, /\$\([^)]*\)|`[^`]*`/)) {
+        if (kind_and_load(substr(rest, RSTART, RLENGTH))) return 1
+        rest = substr(rest, RSTART + RLENGTH)
+      }
+      return 0
     }
     /^[[:space:]]*#/ || !runs_kind($0) { next }
     /^[[:space:]]*kind load docker-image( [A-Za-z0-9][A-Za-z0-9._\/:@-]*)+ --name ([A-Za-z0-9._-]+|"?\$\{?[A-Z_]+\}?"?)( (\|\||&&) .*|[[:space:]]+#.*)?$/ {

@@ -78,10 +78,13 @@ comment(){ printf '{"id":%s,"body":"a finding","html_url":"https://x/c%s"}' "$1"
 
 # wait_for: runs the script on pull request 7; exit code in $rc. A script that
 # never ends is killed, which fails the scenario's assertions. The required
-# check is go-tests unless REQUIRED_CHECKS says otherwise.
+# check is go-tests unless REQUIRED_CHECKS says otherwise; REQUIRED_CHECKS=unset
+# runs the script with the variable unset, so it takes its own default.
 wait_for(){
   : > "$tmp/log"
-  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" REQUIRED_CHECKS="${REQUIRED_CHECKS-go-tests}" \
+  local required=(env "REQUIRED_CHECKS=${REQUIRED_CHECKS-go-tests}")
+  if [ "${REQUIRED_CHECKS-}" = unset ]; then required=(env -u REQUIRED_CHECKS); fi
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" "${required[@]}" \
     POLL_SECONDS=0 RETRY_SECONDS=0 MAX_ERRORS="${MAX_ERRORS:-3}" bash "$S" 7 "$tmp/handled" >"$tmp/out" 2>&1 &
   local pid=$!
   ( sleep 20; kill "$pid" ) >/dev/null 2>&1 &
@@ -231,9 +234,7 @@ assert "green checks wait until GitHub reports the pull request mergeable" "[ $r
 
 scenario
 checks "$PENDING" "$GREEN" '[{"name":"go-tests","bucket":"pass"},{"name":"ci-sharded","bucket":"pass"}]'
-: > "$tmp/log"
-PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" POLL_SECONDS=0 RETRY_SECONDS=0 \
-  env -u REQUIRED_CHECKS bash "$S" 7 "$tmp/handled" >"$tmp/out" 2>&1; rc=$?
+REQUIRED_CHECKS='unset' wait_for
 assert "with REQUIRED_CHECKS unset, ci-sharded is required" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -qx 'waiting: 1 checks pending, ci-sharded not reported yet' \"$tmp/out\" && grep -qx 'waiting: ci-sharded not reported yet' \"$tmp/out\""
 
 scenario

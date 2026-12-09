@@ -252,7 +252,9 @@ for line in 'kind load docker-image "${IMAGE}" --name continuo' \
   "kind load	docker-image fixture-unbuilt:latest --name continuo" \
   'kind load image-archive fixture-unbuilt.tar --name continuo' \
   'KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image fixture-unbuilt:latest --name continuo' \
-  'if true; then kind load docker-image fixture-unbuilt:latest --name continuo; fi'; do
+  'if true; then kind load docker-image fixture-unbuilt:latest --name continuo; fi' \
+  'out="$(kind load docker-image fixture-unbuilt:latest --name continuo)"' \
+  'log_info "loaded: `kind load docker-image fixture-unbuilt:latest --name continuo`"'; do
   load_line "$d" "$(printf '%b' "$line")"; run "$d"
   assert "a load line in another form fails, naming the line and the form: $line" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh:1 ' '$tmp/out' && grep -qF 'kind load docker-image <image>... --name <cluster>' '$tmp/out'"
 done
