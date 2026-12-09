@@ -17,7 +17,16 @@
 #   - every image scripts/lib/registry.sh pushes to the local registry by name
 #     (CONTINUO_JOB_IMAGES and the fixture images) is the local tag of a target
 #     of the e2e group and of the provision group, which
-#     tests/e2e/provision-k8s-test-env.sh builds.
+#     tests/e2e/provision-k8s-test-env.sh builds;
+#   - every image scripts/setup.sh loads into kind (`kind load docker-image`)
+#     is the local tag of a target of the e2e group, which ci-sharded's e2e
+#     shards pull before they run it, and every image
+#     tests/e2e/provision-k8s-test-env.sh loads is the local tag of a target
+#     of the provision group, which it builds. So an image is never built
+#     beside the bake file, where a shard would not have it. Both scripts must
+#     exist, a comment line loads nothing, and a load line must read
+#     `kind load docker-image <image>... --name <cluster> [|| ...]`, with
+#     literal image names, since any other form can hide an image.
 #
 # Usage: scripts/check-stack-images.sh [repo dir]   (default: this repository)
 set -uo pipefail
@@ -38,9 +47,75 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
   && printf '%s\n' $CONTINUO_JOB_IMAGES "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE") \
   | jq -R . | jq -s .)" || { echo "check-stack-images: could not read the image names of scripts/lib/registry.sh" >&2; exit 1; }
 
-violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" --argjson p "$provision_def" '
+# kind_loads <script>: one JSON string per image <script> loads into kind,
+# "!<line number>" for a line that loads images in another form than
+#   kind load docker-image <image>... --name <cluster> [|| ... | && ...]
+# with each image a literal name that starts with a letter or a digit, and the
+# cluster a literal name or one variable ("${VARIABLE}", $VARIABLE), and an
+# optional trailing comment, or "missing" when <script> does not exist. A shell line can hide an image in many ways (a variable, an
+# option, a continued line, a command before or after it), so every line that
+# runs kind with `load` later on it (both as whole words, outside quotes and
+# comments or inside a command substitution), other than a comment line, must
+# have that one form, and its tail must not run kind again.
+kind_loads() {
+  if [ ! -f "$DIR/$1" ]; then
+    jq -n '"missing"'
+    return
+  fi
+  awk '
+    # unquoted: text with every quoted string and any trailing comment
+    # emptied, so a message or a comment that mentions kind runs nothing.
+    function unquoted(text) {
+      gsub(/"[^"]*"/, "\"\"", text)
+      gsub(/\047[^\047]*\047/, "\047\047", text)
+      sub(/(^|[[:space:]])#.*$/, "", text)
+      return text
+    }
+    # kind_and_load: whether text holds kind and then load, as whole words.
+    function kind_and_load(text) {
+      return text ~ /(^|[^[:alnum:]_.\/-])kind[[:space:]]/ && text ~ /(^|[^[:alnum:]_])load([^[:alnum:]_]|$)/
+    }
+    # runs_kind: whether text runs kind with load later on it: outside quotes
+    # and comments, or inside a command substitution, $(...) or `...`, which
+    # bash runs inside double quotes too.
+    function runs_kind(text,    rest) {
+      if (kind_and_load(unquoted(text))) return 1
+      rest = text
+      while (match(rest, /\$\([^)]*\)|`[^`]*`/)) {
+        if (kind_and_load(substr(rest, RSTART, RLENGTH))) return 1
+        rest = substr(rest, RSTART + RLENGTH)
+      }
+      return 0
+    }
+    /^[[:space:]]*#/ || !runs_kind($0) { next }
+    /^[[:space:]]*kind load docker-image( [A-Za-z0-9][A-Za-z0-9._\/:@-]*)+ --name ([A-Za-z0-9._-]+|"?\$\{?[A-Z_]+\}?"?)( (\|\||&&) .*|[[:space:]]+#.*)?$/ {
+      # The tail is what follows the first --name and its value.
+      tail = substr($0, index($0, " --name ") + 8)
+      sub(/^[^ ]+/, "", tail)
+      if (!runs_kind(tail)) {
+        for (i = 1; $i != "docker-image"; i++) {}
+        for (j = i + 1; $j != "--name"; j++) print $j
+        next
+      }
+    }
+    { print "!" NR }' "$DIR/$1" | jq -R .
+}
+setup_loads="$(kind_loads scripts/setup.sh | jq -s .)" &&
+  provision_loads="$(kind_loads tests/e2e/provision-k8s-test-env.sh | jq -s .)" ||
+  { echo "check-stack-images: could not read the kind load lines of the setup scripts" >&2; exit 1; }
+
+violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" --argjson p "$provision_def" \
+  --argjson setup_loads "$setup_loads" --argjson provision_loads "$provision_loads" '
   # The targets of a group, its nested groups expanded.
   def members($def; $g): [$def.group[$g].targets[] | if $def.group[.] then members($def; .)[] else . end];
+  # A violation for an image (.) that $script loads into kind and that no
+  # target of $group builds, given the local tags $built of that group.
+  def kind_load($script; $group; $built):
+    . as $img
+    | if . == "missing" then "\($script) is missing, so the images it loads into kind cannot be checked"
+      elif startswith("!") then "\($script):\(.[1:]) loads images into kind in a form this guard cannot read; write it as: kind load docker-image <image>... --name <cluster> [|| ...]"
+      elif any($built[]; . == $img) then empty
+      else "\($script) loads \(.) into kind, but no target of the \($group) group of docker-bake.hcl builds it" end;
   members($r; "e2e") as $e2e
   | members($l; "stack") as $stack
   | ($c.services | to_entries | map(select(.value.build))) as $builds
@@ -71,6 +146,13 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
       ([members($p; "provision")[] | ($p.target[.].tags // [])[0]] as $built
         | $reg[] | select(. != "") | . as $img | select(any($built[]; . == $img) | not)
         | "scripts/lib/registry.sh pushes \($img), but no target of the provision group builds it"),
+      # Every image scripts/setup.sh loads into kind is one the e2e group
+      # builds, and every one tests/e2e/provision-k8s-test-env.sh loads is
+      # one the provision group builds.
+      ([$e2e[] | ($l.target[.].tags // [])[0]] as $built
+        | $setup_loads[] | kind_load("scripts/setup.sh"; "e2e"; $built)),
+      ([members($p; "provision")[] | ($p.target[.].tags // [])[0]] as $built
+        | $provision_loads[] | kind_load("tests/e2e/provision-k8s-test-env.sh"; "provision"; $built)),
       # No two targets share a local tag.
       ([$stack[] | . as $t | {t: $t, tag: (($l.target[$t].tags // [])[0] // "" | sub(":latest$"; ""))}]
         | map(select(.tag != "")) | group_by(.tag)[] | select(length > 1)

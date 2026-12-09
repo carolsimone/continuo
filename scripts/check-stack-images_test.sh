@@ -5,8 +5,10 @@
 # differs from the image compose gives the service (one behind a profile too), two targets with one local
 # tag, a target with no local tag, a target whose registry tag or cache does
 # not follow the target's name, and a target the registry would not label with
-# its run, and an image scripts/lib/registry.sh pushes to the local registry
-# that the e2e or the provision group does not build.
+# its run, an image scripts/lib/registry.sh pushes to the local registry that
+# the e2e or the provision group does not build, and an image scripts/setup.sh
+# or tests/e2e/provision-k8s-test-env.sh loads into kind that its group does
+# not build.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/check-stack-images.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -45,6 +47,9 @@ PY_FIXTURE_IMAGE="fixture-job:latest"
 PY_MISMATCH_IMAGE="fixture-job:latest"
 NAMED_USER_IMAGE="fixture-job:latest"
 SH
+  mkdir -p "$d/tests/e2e"
+  : > "$d/scripts/setup.sh"
+  : > "$d/tests/e2e/provision-k8s-test-env.sh"
   echo "$d"
 }
 
@@ -169,5 +174,89 @@ target \"job\" {
 }"
 run "$d"
 assert "a target not labelled with its run in the registry fails" "[ $rc -ne 0 ] && grep -q 'org.continuo.ci-run' '$tmp/out'"
+
+# kind_loads <dir> <setup images> <provision images>: writes the kind load
+# lines of <dir>/scripts/setup.sh and <dir>/tests/e2e/provision-k8s-test-env.sh,
+# in the form each script uses.
+kind_loads(){
+  for img in $2; do echo "kind load docker-image ${img} --name \"\${CLUSTER_NAME}\""; done > "$1/scripts/setup.sh"
+  for img in $3; do echo "kind load docker-image ${img} --name continuo || { log_error \"failed\"; exit 1; }"; done > "$1/tests/e2e/provision-k8s-test-env.sh"
+}
+# load_line <dir> <line>: writes <line> as the whole of <dir>/scripts/setup.sh.
+load_line(){ printf '%s\n' "$2" > "$1/scripts/setup.sh"; }
+
+d="$(fixture kindgood)"; bake "$d" '"api", "job"' "$api
+$job"
+kind_loads "$d" "fixture-job:latest fixture-api" "fixture-job:latest"
+run "$d"
+assert "images loaded into kind that their groups build pass" "[ $rc -eq 0 ]"
+
+d="$(fixture kindsetup)"; bake "$d" '"api", "job"' "$api
+$job"
+kind_loads "$d" "fixture-job:latest fixture-proxy:latest" "fixture-job:latest"
+run "$d"
+assert "an image scripts/setup.sh loads into kind that the e2e group does not build fails" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh loads fixture-proxy:latest into kind, but no target of the e2e group' '$tmp/out'"
+
+d="$(fixture kindprovision)"; bake "$d" '"api", "job"' "$api
+$job"
+kind_loads "$d" "fixture-job:latest" "fixture-job:latest fixture-api"
+run "$d"
+assert "an image the provision script loads into kind that the provision group does not build fails" "[ $rc -ne 0 ] && grep -q 'tests/e2e/provision-k8s-test-env.sh loads fixture-api into kind' '$tmp/out' && grep -q 'provision' '$tmp/out'"
+
+d="$(fixture kindnone)"; bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "scripts that load nothing into kind pass" "[ $rc -eq 0 ]"
+
+d="$(fixture kindmissing)"; bake "$d" '"api", "job"' "$api
+$job"
+rm "$d/scripts/setup.sh"
+run "$d"
+assert "a missing scripts/setup.sh fails, naming it" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh is missing' '$tmp/out'"
+
+d="$(fixture kindform)"; bake "$d" '"api", "job"' "$api
+$job"
+load_line "$d" 'kind load docker-image fixture-job:latest fixture-unbuilt:latest --name continuo && echo loaded'
+run "$d"
+assert "every image of a load line in the form is checked" "[ $rc -ne 0 ] && grep -q 'loads fixture-unbuilt:latest into kind' '$tmp/out' && ! grep -q 'loads fixture-job' '$tmp/out'"
+load_line "$d" '  # kind load docker-image fixture-commented:latest --name x'
+run "$d"
+assert "a commented load line is not read" "[ $rc -eq 0 ]"
+# Lines these scripts plausibly hold, which must not be refused.
+for line in 'kind load docker-image fixture-job:latest --name continuo || { log_error "failed to load fixture-job into kind cluster continuo"; exit 1; }' \
+  'kind load docker-image fixture-job:latest --name ${CLUSTER_NAME}' \
+  'kind load docker-image fixture-job:latest --name "$CLUSTER_NAME"' \
+  'kind load docker-image fixture-job:latest --name continuo  # the job image' \
+  'echo "Could not load the images into the kind cluster"' \
+  'echo "Downloading kind ${KIND_VERSION}..."' \
+  'kind create cluster --name "${CLUSTER_NAME}" --config kind-config.yaml' \
+  'log_info "Loading the controller and worker images into kind..."'; do
+  load_line "$d" "$line"; run "$d"
+  assert "a plausible line passes: $line" "[ $rc -eq 0 ]"
+done
+
+# Every other way of writing a load line fails, naming its line and the form.
+for line in 'kind load docker-image "${IMAGE}" --name continuo' \
+  'kind load docker-image --quiet fixture-job:latest --name continuo' \
+  'kind load docker-image fixture-job:latest --name kind\' \
+  'kind load docker-image fixture-job:latest' \
+  'kind load docker-image fixture-job:latest --name continuo >/dev/null 2>&1' \
+  'kind load docker-image fixture-job:latest --name continuo; echo done' \
+  'echo "step #1 done"; kind load docker-image fixture-unbuilt:latest --name continuo' \
+  '$(kind load docker-image fixture-unbuilt:latest --name continuo)' \
+  '  (kind load docker-image fixture-unbuilt:latest --name continuo)' \
+  'kind load docker-image fixture-job:latest --name continuo && kind load docker-image fixture-unbuilt:latest --name continuo' \
+  'kind load docker-image fixture-job:latest --name continuo || true; kind load docker-image fixture-unbuilt:latest --name continuo' \
+  'kind -v 3 load docker-image fixture-unbuilt:latest --name continuo' \
+  'kind  load docker-image fixture-unbuilt:latest --name continuo' \
+  "kind load	docker-image fixture-unbuilt:latest --name continuo" \
+  'kind load image-archive fixture-unbuilt.tar --name continuo' \
+  'KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image fixture-unbuilt:latest --name continuo' \
+  'if true; then kind load docker-image fixture-unbuilt:latest --name continuo; fi' \
+  'out="$(kind load docker-image fixture-unbuilt:latest --name continuo)"' \
+  'log_info "loaded: `kind load docker-image fixture-unbuilt:latest --name continuo`"'; do
+  load_line "$d" "$(printf '%b' "$line")"; run "$d"
+  assert "a load line in another form fails, naming the line and the form: $line" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh:1 ' '$tmp/out' && grep -qF 'kind load docker-image <image>... --name <cluster>' '$tmp/out'"
+done
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi
