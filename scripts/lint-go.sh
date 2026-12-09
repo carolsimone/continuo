@@ -42,6 +42,15 @@ fi
 [[ "${go_version}" =~ ^[0-9]+\.[0-9]+$ ]] && go_version="${go_version}.0"
 export GOTOOLCHAIN="go${go_version}"
 
+# On macOS golangci-lint reads the packages without cgo, the way every image
+# builds its binaries (CGO_ENABLED=0 in each Dockerfile), so a host whose C
+# toolchain cannot link still lints. Elsewhere cgo stays as the host has it,
+# the Makefile's rule too. A CGO_ENABLED the caller sets always wins. HOST_OS
+# is the host's kernel name; a test sets it to check both cases.
+if [ "${HOST_OS:-$(uname -s)}" = Darwin ]; then
+  export CGO_ENABLED="${CGO_ENABLED-0}"
+fi
+
 # The first go command starts go.work's Go version, downloading it when the
 # machine lacks it; a version that cannot start (GOPROXY=off with no cached
 # copy, no network) stops the script here, before anything is built.

@@ -24,7 +24,12 @@ import (
 // findings and reason would be lost), version 5 (which drops a recipe's
 // secret keys, so a python-csv node would run without the keys to read its
 // CSV) or version 6 (which drops a recipe's files, so a Job would run
-// without its inputs and its outputs would never be stored).
+// without its inputs and its outputs would never be stored). A change to
+// the messages or the service of pkg/proto/worker/v1 fails
+// TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
+// is raised and the new contract's digest recorded for it, and an edit of
+// worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
+// fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
 const ProtocolVersion uint32 = 7
 
 // RecipeVersion is the version of the recipe format this build writes or
