@@ -31,7 +31,8 @@ import (
 func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
 	for _, name := range goldenCases {
 		t.Run(name, func(t *testing.T) {
-			jobs, admin, s := workerJobs(t)
+			f := workerJobs(t)
+			jobs, admin, s := f.jobs, f.admin, f.settings
 			r := readGoldenRecipe(t, name)
 			_, adopted, err := jobs.Create(context.Background(), "a-1", 1041, r)
 			require.NoError(t, err)
@@ -46,7 +47,8 @@ func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
 // again adopts the Job of its name and returns that Job's creation time; a
 // Job of the name that carries other labels is taken, and left as it was.
 func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
-	jobs, admin, s := workerJobs(t)
+	f := workerJobs(t)
+	jobs, admin, s := f.jobs, f.admin, f.settings
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
 
@@ -93,7 +95,7 @@ func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 // server: the largest record the budgets allow fits the 256 KiB Kubernetes
 // allows for all of a Job's annotations, which the API server enforces.
 func TestTheSealedRecordAndTheNotesSurviveAReadFromTheAPIServer(t *testing.T) {
-	jobs, _, _ := workerJobs(t)
+	jobs := workerJobs(t).jobs
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
 	_, _, err := jobs.Create(ctx, "a-1", 1041, r)
@@ -147,7 +149,8 @@ func largestRecord() attempt.Record {
 // List returns only the Jobs labelled with the worker's id, with their notes;
 // a note that does not parse is listed as absent.
 func TestListListsOnlyTheWorkersJobsWithTheirNotes(t *testing.T) {
-	jobs, admin, s := workerJobs(t)
+	f := workerJobs(t)
+	jobs, admin, s := f.jobs, f.admin, f.settings
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
 	_, _, err := jobs.Create(ctx, "a-1", 1041, r)
@@ -188,7 +191,8 @@ func TestListListsOnlyTheWorkersJobsWithTheirNotes(t *testing.T) {
 // Delete deletes a Job in the foreground, its pods first; deleting a Job that
 // is gone is no error.
 func TestDeleteDeletesInTheForegroundAndAGoneJobIsNoError(t *testing.T) {
-	jobs, admin, s := workerJobs(t)
+	f := workerJobs(t)
+	jobs, admin, s := f.jobs, f.admin, f.settings
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
 	_, _, err := jobs.Create(ctx, "a-1", 1041, r)
@@ -220,7 +224,8 @@ func TestDeleteDeletesInTheForegroundAndAGoneJobIsNoError(t *testing.T) {
 // Jobs that changed and of the Job each of its labelled pods belongs to; it
 // sends nothing of another worker's Job.
 func TestWatchSendsTheNameOfEachJobWhoseJobOrPodsChanged(t *testing.T) {
-	jobs, admin, s := workerJobs(t)
+	f := workerJobs(t)
+	jobs, admin, s := f.jobs, f.admin, f.settings
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	require.NoError(t, jobs.Watch(ctx), "the watch's first list of the worker's Jobs and pods")

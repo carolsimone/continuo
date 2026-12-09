@@ -368,10 +368,11 @@ func workerJobTTL(t *testing.T, ctx context.Context) time.Duration {
 	return deploymentEnvSeconds(t, ctx, "worker", "JOB_TTL_SECONDS")
 }
 
-// deploymentEnvSeconds returns the environment value name of a container of
-// the Deployment of the default namespace, a whole number of seconds; a
-// Deployment that sets none fails the test.
-func deploymentEnvSeconds(t *testing.T, ctx context.Context, deploymentName, name string) time.Duration {
+// deploymentEnvSeconds returns the value a container of the Deployment
+// deploymentName, in the default namespace, gives the environment variable
+// envName, read as a whole number of seconds; a Deployment that sets none
+// fails the test.
+func deploymentEnvSeconds(t *testing.T, ctx context.Context, deploymentName, envName string) time.Duration {
 	t.Helper()
 	out, err := exec.CommandContext(ctx, "kubectl", "get", "deployment", deploymentName, //nolint:gosec // the tests pass fixed Deployment names
 		"-n", "default", "-o", "json").Output()
@@ -393,15 +394,15 @@ func deploymentEnvSeconds(t *testing.T, ctx context.Context, deploymentName, nam
 	require.NoError(t, json.Unmarshal(out, &deployment), "decode the %s Deployment", deploymentName)
 	for _, c := range deployment.Spec.Template.Spec.Containers {
 		for _, e := range c.Env {
-			if e.Name != name {
+			if e.Name != envName {
 				continue
 			}
 			seconds, err := strconv.Atoi(e.Value)
-			require.NoError(t, err, "%s=%q is not a whole number of seconds", name, e.Value)
+			require.NoError(t, err, "%s=%q is not a whole number of seconds", envName, e.Value)
 			return time.Duration(seconds) * time.Second
 		}
 	}
-	require.FailNow(t, fmt.Sprintf("the %s Deployment sets no %s", deploymentName, name))
+	require.FailNow(t, fmt.Sprintf("the %s Deployment sets no %s", deploymentName, envName))
 	return 0
 }
 

@@ -78,20 +78,43 @@ func takeWorkerOffline(t *testing.T, ctx context.Context, clients *testClients) 
 // connection's epoch is that report's.
 func waitForWorkerSnapshotHandled(t *testing.T, ctx context.Context, clients *testClients, after int64) int64 {
 	t.Helper()
-	var last struct {
-		Epoch      int64 `db:"epoch"`
-		Held       bool  `db:"held"`
-		ClockKnown bool  `db:"clock_known"`
-	}
+	var last workerLease
 	pollUntilDescribed(t, ctx, 3*time.Minute, 500*time.Millisecond, func() (bool, error) {
-		err := clients.executionDB.GetContext(ctx, &last, `
-			SELECT epoch, held_by_instance IS NOT NULL AND valid_until > now() AS held, clock_offset_seconds IS NOT NULL AS clock_known
-			  FROM worker_connections WHERE tenant_id = 'default' AND worker_id = 'worker'`)
-		return err == nil && last.Held && last.Epoch > after && last.ClockKnown, err
+		l, err := readWorkerLease(ctx, clients)
+		last = l
+		return err == nil && l.HeldBy.Valid && l.ValidUntilFuture && l.Epoch > after && l.ClockOffsetKnown, err
 	}, func() string {
-		return fmt.Sprintf("the worker never reported its clock on a connection above epoch %d: %+v", after, last)
+		return fmt.Sprintf("the worker never reported its clock on a connection above epoch %d: %s", after, last)
 	})
 	return last.Epoch
+}
+
+// offlineRun is a run of the deadline fixture started while the worker was
+// offline: the worker's lease before it went offline, the fixture's task and
+// the Run intent of its attempt 0, still unsent.
+type offlineRun struct {
+	connected workerLease
+	taskID    uuid.UUID
+	run       runIntent
+}
+
+// startRunWhileWorkerOffline waits until the worker is connected, takes it
+// offline and starts a run of the deadline fixture, whose attempt 0 is
+// handed to the worker with a Run that waits unsent.
+func startRunWhileWorkerOffline(t *testing.T, ctx context.Context, clients *testClients) offlineRun {
+	t.Helper()
+	cleanupTestData(t, ctx, clients, deadlineScheduleName)
+	waitForRunControllerLiveRelease(t, ctx, clients, seedTopology(t, ctx, clients))
+	o := offlineRun{connected: waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)}
+	takeWorkerOffline(t, ctx, clients)
+	resp, err := clients.runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: uuid.NewString(), ScheduleName: deadlineScheduleName})
+	require.NoError(t, err, "StartRun(%s)", deadlineScheduleName)
+	runID, err := uuid.Parse(resp.RunId)
+	require.NoError(t, err)
+	o.taskID = taskOfRun(t, ctx, clients, runID, deadlineTable)
+	o.run = waitForRunIntent(t, ctx, clients, o.taskID, 0)
+	require.False(t, o.run.Number.Valid, "no instance holds the worker's lease, so the Run is not sent")
+	return o
 }
 
 // workerLogLine is one line the worker logged.
@@ -194,22 +217,14 @@ func TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry(t *t
 		}
 	})
 
-	cleanupTestData(t, ctx, clients, deadlineScheduleName)
-	waitForRunControllerLiveRelease(t, ctx, clients, seedTopology(t, ctx, clients))
-	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
-
-	takeWorkerOffline(t, ctx, clients)
-	resp, err := clients.runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: uuid.NewString(), ScheduleName: deadlineScheduleName})
-	require.NoError(t, err, "StartRun(%s)", deadlineScheduleName)
-	runID, err := uuid.Parse(resp.RunId)
-	require.NoError(t, err)
-	taskID := taskOfRun(t, ctx, clients, runID, deadlineTable)
-	run := waitForRunIntent(t, ctx, clients, taskID, 0)
-	require.False(t, run.Number.Valid, "no instance holds the worker's lease, so the Run is not sent")
+	o := startRunWhileWorkerOffline(t, ctx, clients)
+	taskID, run := o.taskID, o.run
 	require.NotEmpty(t, run.JobName)
 
-	// Another attempt's Job of that name: suspended, so Kubernetes runs no pod
-	// of it, and without the worker's label, so no worker follows it.
+	// Another attempt's Job of that name, as execution-controller's own path
+	// creates one: suspended, so Kubernetes runs no pod of it, and without the
+	// worker's label, since every Job that carries it is the worker's own to
+	// follow, judge and delete.
 	foreignJob = run.JobName
 	otherTask := uuid.NewString()
 	manifest, err := json.Marshal(map[string]any{
@@ -230,7 +245,7 @@ func TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry(t *t
 	// The worker must be back before the Run's start-by time (the start
 	// timeout after the launch), or it refuses the Run start_by_passed.
 	scale(t, ctx, "worker", 1)
-	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
+	back := waitForWorkerConnected(t, ctx, clients, o.connected.Epoch, 3*time.Minute)
 	t.Logf("the worker is back at epoch %d", back.Epoch)
 
 	ended := waitForTaskEnded(t, ctx, clients, taskID, deadlineTable, 5*time.Minute)
@@ -272,6 +287,9 @@ func TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry(t *t
 //	  the proxy: nothing is stored, and the saved "done up to" stays below the
 //	  Run
 //	→ the worker pod is deleted, then the proxy released: the record is lost
+//	  (a worker that keeps running would answer from memory instead, listing
+//	  the record in its snapshot and skipping the Run sent again, so only a
+//	  new worker process refuses again)
 //	→ the new pod connects, the Run is sent again, and the new pod refuses it
 //	  again with the same answer
 //	→ execution-controller stores the record and the "done up to" it carries
@@ -297,17 +315,8 @@ func TestE2E_Worker_ARefusalNeverStoredIsSentAgainAndRefusedAgain(t *testing.T) 
 		}
 	})
 
-	cleanupTestData(t, ctx, clients, deadlineScheduleName)
-	waitForRunControllerLiveRelease(t, ctx, clients, seedTopology(t, ctx, clients))
-	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
-
-	takeWorkerOffline(t, ctx, clients)
-	resp, err := clients.runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: uuid.NewString(), ScheduleName: deadlineScheduleName})
-	require.NoError(t, err, "StartRun(%s)", deadlineScheduleName)
-	runID, err := uuid.Parse(resp.RunId)
-	require.NoError(t, err)
-	taskID := taskOfRun(t, ctx, clients, runID, deadlineTable)
-	run := waitForRunIntent(t, ctx, clients, taskID, 0)
+	o := startRunWhileWorkerOffline(t, ctx, clients)
+	taskID, run := o.taskID, o.run
 
 	tx, err := clients.executionDB.BeginTxx(ctx, nil)
 	require.NoError(t, err)
@@ -324,7 +333,7 @@ func TestE2E_Worker_ARefusalNeverStoredIsSentAgainAndRefusedAgain(t *testing.T) 
 	require.NoError(t, tx.Commit())
 
 	scale(t, ctx, "worker", 1)
-	epoch := waitForWorkerSnapshotHandled(t, ctx, clients, connected.Epoch)
+	epoch := waitForWorkerSnapshotHandled(t, ctx, clients, o.connected.Epoch)
 	pods := workerPods(t, ctx)
 	require.Len(t, pods, 1)
 	first := pods[0]
@@ -343,20 +352,14 @@ func TestE2E_Worker_ARefusalNeverStoredIsSentAgainAndRefusedAgain(t *testing.T) 
 	refused := waitForWorkerRefusal(t, ctx, first, number)
 	t.Logf("worker pod %s refused intent %d: %s", first, number, refused)
 
-	// The refusal's exit record waits in the proxy: nothing is stored, and the
-	// saved "done up to" is below the Run.
+	// The refusal's exit record waits in the proxy, so nothing is stored; and
+	// sending the Run did not move the saved "done up to" past it.
 	exit, err := exitOf(ctx, clients, run.Deployment)
 	require.NoError(t, err)
 	require.Empty(t, exit.Digest, "the refusal's exit record cannot have passed the proxy")
-	doneUpTo := func() (int64, error) {
-		var done int64
-		err := clients.executionDB.GetContext(ctx, &done,
-			`SELECT done_up_to FROM worker_connections WHERE tenant_id = 'default' AND worker_id = 'worker'`)
-		return done, err
-	}
-	done, err := doneUpTo()
+	lease, err := readWorkerLease(ctx, clients)
 	require.NoError(t, err)
-	require.Less(t, done, run.Number.Int64, "the worker's \"done up to\" stays below a refusal not stored")
+	require.Less(t, lease.DoneUpTo, run.Number.Int64, "the worker's \"done up to\" stays below a refusal not stored")
 
 	out, err := kubectlOut(ctx, "delete", "pod", first, "--wait=true")
 	require.NoError(t, err, out)
@@ -395,10 +398,17 @@ func TestE2E_Worker_ARefusalNeverStoredIsSentAgainAndRefusedAgain(t *testing.T) 
 	exit, err = exitOf(ctx, clients, run.Deployment)
 	require.NoError(t, err)
 	require.Equal(t, string(model.WorkerEndingRefused), exit.Ending)
-	done, err = doneUpTo()
+	lease, err = readWorkerLease(ctx, clients)
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, done, run.Number.Int64, "the saved \"done up to\" covers the Run once its refusal is stored")
+	require.GreaterOrEqual(t, lease.DoneUpTo, run.Number.Int64, "the saved \"done up to\" covers the Run once its refusal is stored")
 }
+
+// The worker's notes on a Job that the tests read: the sealed exit record and
+// when execution-controller stored it.
+const (
+	exitAnnotation         = "continuo-worker/exit"
+	exitStoredAtAnnotation = "continuo-worker/exit-stored-at"
+)
 
 // sealedRecord is the part of the exit record the worker seals on a Job
 // (annotation continuo-worker/exit) the test reads.
@@ -417,7 +427,7 @@ type sealedRecord struct {
 //	  it; Kubernetes' own time-to-live is the debugging window
 //	  (JOB_TTL_SECONDS) plus a week
 //	→ the stored time is moved back past the debugging window
-//	→ the worker's next cleanup, at most a minute later, deletes the Job.
+//	→ the worker's next cleanup, which runs once a minute, deletes the Job.
 func TestE2E_Worker_AJobIsKeptForTheDebuggingWindowOnceItsRecordIsStored(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -455,15 +465,15 @@ func TestE2E_Worker_AJobIsKeptForTheDebuggingWindowOnceItsRecordIsStored(t *test
 			return false, err
 		}
 		job = jobs.Items[0]
-		return job.Metadata.Annotations["continuo-worker/exit-stored-at"] != "", nil
+		return job.Metadata.Annotations[exitStoredAtAnnotation] != "", nil
 	}, fmt.Sprintf("the Job of task %s never carried the time its exit record was stored", taskID))
 	var sealed sealedRecord
-	require.NoError(t, json.Unmarshal([]byte(job.Metadata.Annotations["continuo-worker/exit"]), &sealed),
+	require.NoError(t, json.Unmarshal([]byte(job.Metadata.Annotations[exitAnnotation]), &sealed),
 		"the Job %s carries the sealed exit record", job.Metadata.Name)
 	require.Equal(t, exit.Digest, sealed.Digest, "the record sealed on the Job is the one execution-controller stored")
 	require.Equal(t, deployment.String(), sealed.Attempt)
 	require.Equal(t, exit.Ending, sealed.Ending)
-	storedAt, err := time.Parse(time.RFC3339Nano, job.Metadata.Annotations["continuo-worker/exit-stored-at"])
+	storedAt, err := time.Parse(time.RFC3339Nano, job.Metadata.Annotations[exitStoredAtAnnotation])
 	require.NoError(t, err)
 	require.NotNil(t, job.Spec.TTLSecondsAfterFinished)
 	require.Equal(t, int64((ttl + 7*24*time.Hour).Seconds()), *job.Spec.TTLSecondsAfterFinished,
@@ -471,12 +481,13 @@ func TestE2E_Worker_AJobIsKeptForTheDebuggingWindowOnceItsRecordIsStored(t *test
 	t.Logf("Job %s keeps its record, stored at %s, for the debugging window of %s", job.Metadata.Name, storedAt.Format(time.RFC3339), ttl)
 
 	movedBack := time.Now().Add(-ttl - time.Minute).UTC().Format(time.RFC3339Nano)
-	out, err := kubectlOut(ctx, "annotate", "job", job.Metadata.Name, "continuo-worker/exit-stored-at="+movedBack, "--overwrite")
+	out, err := kubectlOut(ctx, "annotate", "job", job.Metadata.Name, exitStoredAtAnnotation+"="+movedBack, "--overwrite")
 	require.NoError(t, err, out)
+	// One cleanup interval, and the seconds its listing and deletion take.
 	moved := time.Now()
-	pollUntil(t, ctx, 2*time.Minute, time.Second, func() (bool, error) {
+	pollUntil(t, ctx, 80*time.Second, time.Second, func() (bool, error) {
 		got, ok, err := getK8sJob(ctx, job.Metadata.Name)
 		return err == nil && (!ok || got.Metadata.DeletionTimestamp != nil), err
-	}, fmt.Sprintf("the worker's cleanup never deleted Job %s once its debugging window passed", job.Metadata.Name))
+	}, fmt.Sprintf("the worker's next cleanup did not delete Job %s once its debugging window passed", job.Metadata.Name))
 	t.Logf("the worker deleted Job %s %s after its stored time moved back", job.Metadata.Name, time.Since(moved).Round(time.Second))
 }

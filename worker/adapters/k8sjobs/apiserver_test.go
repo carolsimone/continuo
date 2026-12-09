@@ -52,11 +52,9 @@ import (
 // Role does not allow fails here as it would in a cluster.
 
 const (
-	// etcdImage is the etcd the API server keeps its objects in: the version
-	// kubeadm pairs with the Kubernetes version of the e2e kind cluster.
-	etcdImage = "registry.k8s.io/etcd:3.6.4-0"
 	// versionsFile names the Kubernetes version of the e2e kind cluster
-	// (KUBERNETES_VERSION), the version the API server here runs.
+	// (KUBERNETES_VERSION), the version the API server here runs, and the
+	// etcd it keeps its objects in (ETCD_VERSION).
 	versionsFile = "../../../scripts/lib/versions.sh"
 	// chartWorkerTemplate is the chart's template of the worker, which holds
 	// the worker's Role.
@@ -80,8 +78,9 @@ var apiServer struct {
 	err        error
 }
 
-// TestMain stops the API server once the package's tests end: Ryuk is
-// disabled in this repository, so nothing else removes its containers.
+// TestMain stops the API server once the package's tests end, so its
+// containers are removed where Ryuk, the reaper of testcontainers, is off
+// (TESTCONTAINERS_RYUK_DISABLED, as on macOS with colima).
 func TestMain(m *testing.M) { os.Exit(runTests(m)) }
 
 func runTests(m *testing.M) int {
@@ -126,7 +125,7 @@ func clientConfig(token string) *rest.Config {
 func startAPIServer() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	version, err := kubernetesVersion()
+	versions, err := readVersions()
 	if err != nil {
 		return err
 	}
@@ -142,7 +141,7 @@ func startAPIServer() error {
 
 	etcd, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:      etcdImage,
+			Image:      "registry.k8s.io/etcd:" + versions.etcd,
 			Entrypoint: []string{"/usr/local/bin/etcd"},
 			Cmd: []string{"--data-dir=/var/lib/etcd", "--listen-client-urls=http://0.0.0.0:2379",
 				"--advertise-client-urls=http://etcd:2379", "--unsafe-no-fsync"},
@@ -162,7 +161,7 @@ func startAPIServer() error {
 	pool.AppendCertsFromPEM(caPEM)
 	server, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:      "registry.k8s.io/kube-apiserver:" + version,
+			Image:      "registry.k8s.io/kube-apiserver:" + versions.kubernetes,
 			Entrypoint: []string{"/usr/local/bin/kube-apiserver"},
 			Cmd: []string{
 				"--etcd-servers=http://etcd:2379",
@@ -191,7 +190,7 @@ func startAPIServer() error {
 	})
 	apiServer.containers = appendStarted(apiServer.containers, server)
 	if err != nil {
-		return fmt.Errorf("start kube-apiserver %s: %w", version, err)
+		return fmt.Errorf("start kube-apiserver %s: %w", versions.kubernetes, err)
 	}
 	host, err := server.Host(ctx)
 	if err != nil {
@@ -218,17 +217,33 @@ func appendStarted(containers []testcontainers.Container, c testcontainers.Conta
 	return append(containers, c)
 }
 
-// kubernetesVersion reads KUBERNETES_VERSION from the versions file.
-func kubernetesVersion() (string, error) {
+// versions are the image tags of the API server and of etcd.
+type versions struct {
+	kubernetes, etcd string
+}
+
+// readVersions reads KUBERNETES_VERSION and ETCD_VERSION from the versions
+// file.
+func readVersions() (versions, error) {
 	raw, err := os.ReadFile(versionsFile)
 	if err != nil {
-		return "", fmt.Errorf("read the Kubernetes version: %w", err)
+		return versions{}, fmt.Errorf("read the Kubernetes and etcd versions: %w", err)
 	}
-	m := regexp.MustCompile(`(?m)^KUBERNETES_VERSION="(v[0-9][0-9.]*)"$`).FindSubmatch(raw)
-	if m == nil {
-		return "", fmt.Errorf("%s names no KUBERNETES_VERSION", versionsFile)
+	read := func(name string) (string, error) {
+		m := regexp.MustCompile(`(?m)^` + name + `="([^"$]+)"$`).FindSubmatch(raw)
+		if m == nil {
+			return "", fmt.Errorf("%s names no %s", versionsFile, name)
+		}
+		return string(m[1]), nil
 	}
-	return string(m[1]), nil
+	var v versions
+	if v.kubernetes, err = read("KUBERNETES_VERSION"); err != nil {
+		return versions{}, err
+	}
+	if v.etcd, err = read("ETCD_VERSION"); err != nil {
+		return versions{}, err
+	}
+	return v, nil
 }
 
 // apiServerFiles makes the API server's files: a serving certificate for
@@ -290,11 +305,20 @@ func apiServerFiles() (files []testcontainers.ContainerFile, caPEM []byte, err e
 // namespaces counts the namespaces the tests made, so each test has its own.
 var namespaces atomic.Int64
 
-// workerJobs returns the adapter in a namespace of the test's own, running as
-// the worker's ServiceAccount under the chart's Role, an admin client, and
-// the adapter's settings. The namespace also holds the ServiceAccount the
-// Jobs' pods run under.
-func workerJobs(t *testing.T) (*k8sjobs.Jobs, kubernetes.Interface, k8sjobs.Settings) {
+// workerFixture is the adapter of one test and what the test reads it with.
+type workerFixture struct {
+	// jobs is the adapter, running as the worker's ServiceAccount under the
+	// chart's Role.
+	jobs *k8sjobs.Jobs
+	// admin is a client as a user in system:masters.
+	admin kubernetes.Interface
+	// settings are the adapter's settings; their namespace is the test's own.
+	settings k8sjobs.Settings
+}
+
+// workerJobs returns the fixture of a test: the adapter in a namespace of the
+// test's own, which also holds the ServiceAccount the Jobs' pods run under.
+func workerJobs(t *testing.T) workerFixture {
 	t.Helper()
 	admin := adminClient(t)
 	ctx := context.Background()
@@ -337,7 +361,7 @@ func workerJobs(t *testing.T) (*k8sjobs.Jobs, kubernetes.Interface, k8sjobs.Sett
 	t.Cleanup(func() {
 		assert.Empty(t, refused.list(), "requests of the worker the chart's Role does not allow")
 	})
-	return k8sjobs.New(worker, settings), admin, settings
+	return workerFixture{jobs: k8sjobs.New(worker, settings), admin: admin, settings: settings}
 }
 
 // refusals records the requests the API server refused for want of

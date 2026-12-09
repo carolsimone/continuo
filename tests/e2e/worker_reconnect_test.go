@@ -1,9 +1,7 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -100,18 +98,8 @@ func workerPods(t *testing.T, ctx context.Context) []string {
 func waitForJobEnded(t *testing.T, ctx context.Context, name string, timeout time.Duration) {
 	t.Helper()
 	pollUntil(t, ctx, timeout, 2*time.Second, func() (bool, error) {
-		out, err := exec.CommandContext(ctx, "kubectl", "get", "job", name, "-n", "default", "--ignore-not-found", "-o", "json").Output() //nolint:gosec // the Job's name is one the test read from Kubernetes
-		if err != nil {
-			return false, err
-		}
-		if len(bytes.TrimSpace(out)) == 0 {
-			return true, nil
-		}
-		var job k8sJob
-		if err := json.Unmarshal(out, &job); err != nil {
-			return false, err
-		}
-		return job.finished(), nil
+		job, ok, err := getK8sJob(ctx, name)
+		return err == nil && (!ok || job.finished()), err
 	}, fmt.Sprintf("Job %s never ended", name))
 }
 
@@ -379,13 +367,7 @@ func TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns(t *te
 	a := startRunningAttempt(t, ctx, clients)
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 
-	scale(t, ctx, "worker", 0)
-	var last workerLease
-	pollUntilDescribed(t, ctx, 2*time.Minute, 500*time.Millisecond, func() (bool, error) {
-		l, err := readWorkerLease(ctx, clients)
-		last = l
-		return err == nil && !l.HeldBy.Valid && len(workerPods(t, ctx)) == 0, err
-	}, func() string { return "the worker never went offline: " + last.String() })
+	takeWorkerOffline(t, ctx, clients)
 
 	callCancelEndpoint(t, ctx, a.runID.String(), "cancel while the worker is offline")
 
