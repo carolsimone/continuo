@@ -199,7 +199,7 @@ Pick the highest level that can check the behaviour:
 
 A **fake** is a small working implementation of a port that keeps its state in memory, such as `objectstoretest.Memory` or run-controller's `uow.FakeUnitOfWork`.
 A test that uses a fake checks what the code under test left behind: the state the fake holds and what it was asked to publish, not which calls it received.
-Where the real adapter can run in a test, a contract test holds the fake to the same behaviour, as `pkg/objectstore`'s contract tests do for `objectstoretest.Memory`.
+Where the real adapter can run in a test, a contract test holds the fake to the same behaviour, as `pkg/objectstore`'s contract tests do for `objectstoretest.Memory` and run-controller's `repositorytest` suite does for `uow.FakeScheduleRepository`.
 
 A **mock** is a test double that is told which calls to expect and checks them: `go-sqlmock`, `unittest.mock`, `vi.mock`, or `vi.fn` with `toHaveBeenCalledWith`.
 Mocks are allowed in edge cases but are never the default.

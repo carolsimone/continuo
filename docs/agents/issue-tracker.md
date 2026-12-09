@@ -28,7 +28,7 @@ Every issue that asks for a code change has a `## Tests` section, as the "Tests"
 ## Tests
 
 - **End to end**: none, because the change stays inside run-controller.
-- **Integration** (run-controller, real Postgres): a run that is cancelled reads back as cancelled through `RunRepository`, its tasks included.
+- **Integration** (run-controller, real Postgres): a run that is cancelled reads back as cancelled through `RunRepository`.
 - **Unit with fakes** (`uow.FakeUnitOfWork`): a failed attempt with retries left leaves exactly one new attempt dispatched.
 - **Mocks**: none.
 ```
