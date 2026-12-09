@@ -4,8 +4,9 @@
 //
 // roles.go declares one-method role interfaces: Reader and Writer for whole
 // objects held in memory, StreamReader and StreamWriter for objects too large
-// to hold whole, Lister, Deleter and PrefixDeleter, and ReadWriter for an
-// adapter that both reads and writes. An adapter depends on the narrowest role
+// to hold whole, Stater for an object's size and version without reading it,
+// Lister, Deleter and PrefixDeleter, and ReadWriter for an adapter that both
+// reads and writes. An adapter depends on the narrowest role
 // it uses and never on *Client. Only a component's main builds a Client, with
 // New, and passes it to each adapter as the role that adapter uses. Client is
 // the one production implementation of every role.

@@ -324,10 +324,10 @@ func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnect
 	case opened.Absent:
 		return header(&workerv1.FetchHeader{Absent: true})
 	case opened.Unchanged:
-		return header(&workerv1.FetchHeader{Unchanged: true, Version: opened.Version, Size: uint64(opened.Size)})
+		return header(&workerv1.FetchHeader{Unchanged: true, Version: opened.Version, Size: opened.Size})
 	}
 	defer func() { _ = opened.Body.Close() }()
-	if err := header(&workerv1.FetchHeader{Version: opened.Version, Size: uint64(opened.Size)}); err != nil {
+	if err := header(&workerv1.FetchHeader{Version: opened.Version, Size: opened.Size}); err != nil {
 		return err
 	}
 	buf := make([]byte, workerprotocol.FileChunkBytes)

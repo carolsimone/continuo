@@ -42,10 +42,16 @@ type Config struct {
 	// Streams is how many transfers to and from execution-controller run at
 	// once (WORKER_FILE_STREAMS). Default 8.
 	Streams int
+	// PodWait is how long a request waits for Kubernetes to show the address
+	// of the pod it came from before its link is refused: a pod's first
+	// container can start a moment before the API shows the pod's address.
+	// Default 5 seconds.
+	PodWait time.Duration
 }
 
 // Service serves the Jobs' files; see the package documentation.
 type Service struct {
+	cfg     Config
 	links   filelink.Signer
 	pods    ports.PodAddresses
 	files   ports.Files
@@ -73,15 +79,23 @@ func New(cfg Config, links filelink.Signer, pods ports.PodAddresses, files ports
 	if cfg.Streams <= 0 {
 		cfg.Streams = 8
 	}
-	return &Service{links: links, pods: pods, files: files, cache: cache, spool: spool, logger: logger, now: time.Now,
+	if cfg.PodWait <= 0 {
+		cfg.PodWait = 5 * time.Second
+	}
+	return &Service{cfg: cfg, links: links, pods: pods, files: files, cache: cache, spool: spool, logger: logger, now: time.Now,
 		streams: make(chan struct{}, cfg.Streams), flights: map[string]*flight{}}
 }
 
 var _ ports.Outputs = (*Service)(nil)
 
+// podAddressPoll is how often a request reads the pods while it waits for
+// the address of the pod it came from (Config.PodWait).
+const podAddressPoll = 250 * time.Millisecond
+
 // check returns the link of token when the pod at peer, an IP address, may
 // use it in direction out: the link is this worker's, unchanged, not
-// expired, of that direction, and peer is a pod of its Job.
+// expired, of that direction, and peer is a pod of its Job, waited for up to
+// Config.PodWait.
 func (s *Service) check(ctx context.Context, token, peer string, out bool) (filelink.Link, error) {
 	l, err := s.links.Check(token, s.now())
 	if err != nil {
@@ -90,15 +104,28 @@ func (s *Service) check(ctx context.Context, token, peer string, out bool) (file
 	if l.Out != out {
 		return filelink.Link{}, fmt.Errorf("%w: it is a link for the other direction", filelink.ErrRefused)
 	}
-	addrs, err := s.pods.PodAddresses(ctx, l.Job)
-	if err != nil {
-		return filelink.Link{}, fmt.Errorf("%w: the pods of Job %s cannot be read: %v", ErrUnavailable, l.Job, err)
-	}
 	ip := net.ParseIP(peer)
-	if ip == nil || !slices.ContainsFunc(addrs, func(a string) bool { return ip.Equal(net.ParseIP(a)) }) {
-		return filelink.Link{}, fmt.Errorf("%w: only a pod of Job %s may use its links, and %s is none", filelink.ErrRefused, l.Job, peer)
+	if ip == nil {
+		return filelink.Link{}, fmt.Errorf("%w: %q is no address", filelink.ErrRefused, peer)
 	}
-	return l, nil
+	deadline := time.Now().Add(s.cfg.PodWait)
+	for {
+		addrs, err := s.pods.PodAddresses(ctx, l.Job)
+		if err != nil {
+			return filelink.Link{}, fmt.Errorf("%w: the pods of Job %s cannot be read: %v", ErrUnavailable, l.Job, err)
+		}
+		if slices.ContainsFunc(addrs, func(a string) bool { return ip.Equal(net.ParseIP(a)) }) {
+			return l, nil
+		}
+		if !time.Now().Before(deadline) {
+			return filelink.Link{}, fmt.Errorf("%w: only a pod of Job %s may use its links, and %s is none", filelink.ErrRefused, l.Job, peer)
+		}
+		select {
+		case <-time.After(podAddressPoll):
+		case <-ctx.Done():
+			return filelink.Link{}, fmt.Errorf("%w: waiting for the pods of Job %s: %v", ErrUnavailable, l.Job, ctx.Err())
+		}
+	}
 }
 
 // slot takes one of the transfers that may run at once, waiting while all

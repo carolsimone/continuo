@@ -64,7 +64,8 @@ func (c *Cache) Open(key string) (io.ReadCloser, string, bool, error) {
 	}
 	f, err := os.Open(k.path)
 	if errors.Is(err, os.ErrNotExist) {
-		c.forget(key)
+		delete(c.kept, key)
+		c.total -= k.size
 		return nil, "", false, nil
 	}
 	if err != nil {
@@ -99,7 +100,9 @@ func (c *Cache) Keep(key, version string, body io.Reader) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if old, ok := c.kept[key]; ok && old.path != path {
-		c.forget(key)
+		// The earlier copy goes from the index whether or not its file could
+		// be removed, so the index never names a file the limit forgot.
+		_ = c.forget(key)
 	} else if ok {
 		c.total -= old.size
 	}

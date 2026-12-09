@@ -43,7 +43,7 @@ type Opened struct {
 	Absent    bool
 	Unchanged bool
 	Version   string
-	Size      int64
+	Size      uint64
 	Body      io.ReadCloser
 }
 
@@ -56,12 +56,17 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 	if err != nil || refused != "" {
 		return Opened{Refused: refused}, err
 	}
-	version, size, err := s.deps.Store.Version(ctx, place.Location)
+	version, stored, err := s.deps.Store.Version(ctx, place.Location)
 	switch {
 	case errors.Is(err, ports.ErrFileNotStored):
 		return Opened{Absent: true}, nil
 	case err != nil:
 		return Opened{}, fmt.Errorf("read the version of input %s of attempt %s: %w", file, attempt, err)
+	case stored < 0:
+		return Opened{}, fmt.Errorf("input %s of attempt %s: the store reports a size of %d bytes", file, attempt, stored)
+	}
+	size := uint64(stored)
+	switch {
 	case have != "" && have == version:
 		return Opened{Unchanged: true, Version: version, Size: size}, nil
 	}

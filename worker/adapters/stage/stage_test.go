@@ -37,8 +37,10 @@ func (p *port) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch name {
-	case "cache", "spec":
-		_, _ = w.Write([]byte(name + " bytes"))
+	case "cache":
+		_, _ = io.WriteString(w, "cache bytes")
+	case "spec":
+		_, _ = io.WriteString(w, "spec bytes")
 	case "absent":
 		http.Error(w, "no file", http.StatusNotFound)
 	case "refused":
@@ -76,7 +78,7 @@ func TestStageInStagesEachInputAndSaysWhatBecameOfIt(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, stage.In(context.Background(), &out))
 
-	data, err := os.ReadFile(filepath.Join(dir, "partial_parse.msgpack"))
+	data, err := os.ReadFile(filepath.Join(dir, "partial_parse.msgpack")) //nolint:gosec // G304: a file under the test's own temporary folder.
 	require.NoError(t, err)
 	assert.Equal(t, "cache bytes", string(data))
 	info, err := os.Stat(filepath.Join(dir, "partial_parse.msgpack"))

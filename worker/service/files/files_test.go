@@ -205,6 +205,9 @@ type fixture struct {
 
 func newFixture(t *testing.T, cfg files.Config) *fixture {
 	t.Helper()
+	if cfg.PodWait == 0 {
+		cfg.PodWait = 300 * time.Millisecond
+	}
 	links, err := filelink.NewSigner()
 	require.NoError(t, err)
 	f := &fixture{links: links, store: newStore(), cache: newMemCache(), spool: &memSpool{held: map[string][]byte{}},
@@ -268,7 +271,7 @@ func TestFiftyPodsOfOneReleaseCauseOneDownload(t *testing.T) {
 	for i := range 50 {
 		addrs[jobOf(i)] = []string{podOf(i)}
 	}
-	f.svc = files.New(files.Config{}, f.links, addrs, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
+	f.svc = files.New(files.Config{PodWait: 300 * time.Millisecond}, f.links, addrs, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
 
 	f.store.hold = make(chan struct{})
 	var wg sync.WaitGroup
@@ -415,4 +418,34 @@ type zeros struct{}
 func (zeros) Read(p []byte) (int, error) {
 	clear(p)
 	return len(p), nil
+}
+
+// lateAddress shows the pod's address only from its third read on, as the
+// API shows a pod's address a moment after its first container started.
+type lateAddress struct{ reads atomic.Int32 }
+
+func (l *lateAddress) PodAddresses(context.Context, string) ([]string, error) {
+	if l.reads.Add(1) < 3 {
+		return nil, nil
+	}
+	return []string{podX}, nil
+}
+
+// A pod whose address Kubernetes does not show yet is waited for, a few
+// seconds at most, before its link is refused.
+func TestAPodWhoseAddressShowsLateIsWaitedFor(t *testing.T) {
+	f := newFixture(t, files.Config{})
+	f.store.put("parse-cache", []byte("cache"), "v1")
+	late := &lateAddress{}
+	f.svc = files.New(files.Config{PodWait: time.Second}, f.links, late, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
+	body, err := f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("cache"), read(t, body))
+
+	start := time.Now()
+	_, err = f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podY)
+	require.ErrorIs(t, err, filelink.ErrRefused)
+	waited := time.Since(start)
+	assert.GreaterOrEqual(t, waited, time.Second, "it waited for the address before it refused")
+	assert.Less(t, waited, 3*time.Second, "a pod that is no pod of the Job is refused once the wait is over")
 }
