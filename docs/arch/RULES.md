@@ -61,6 +61,6 @@ Done when the component appears in every shared file whose subject it touches, a
 - **Mermaid sequence diagrams carry no raw `;` or `#`** in a message, a note or a block label: `;` ends a statement and breaks the whole diagram, and `#` drops the rest of the line.
   Write `,` or `<br/>` instead, or the entity codes `#59;` and `#35;` inside a quoted string.
 - **One sentence per line.**
-  Every file of the pack declares the rule on the line under its title, and `make guards` fails a file of the pack that does not (`TestEveryArchPackFileDeclaresOneSentencePerLine`).
+  Every Markdown file of the pack declares the rule on the line under its title, and `make guards` fails one that does not declare it (`TestEveryArchPackFileDeclaresOneSentencePerLine`).
   A paragraph, a list item or a quote puts each sentence on a line of its own, so git merges edits to different sentences and a diff shows which sentence changed.
   A table row, a code block and a diagram stay as they are, and `make guards` fails any other line that starts a second sentence (`TestOneSentencePerLine`).

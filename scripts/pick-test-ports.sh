@@ -18,10 +18,10 @@
 #   1. the ports PORTS_FILE remembers, so a later run in the worktree finds its
 #      stack where it left it;
 #   2. the defaults, 5432, 6379, 7687 and 7474;
-#   3. the defaults plus one offset, a multiple of 10 from 10 to 20000, tried
-#      from the offset the worktree's name hashes to, so two worktrees start
-#      their search in different places and the same worktree always starts in
-#      the same one.
+#   3. the defaults plus one offset, a multiple of 10 from 10 to 20000: the
+#      offset the worktree's name hashes to, then the 199 after it, so two
+#      worktrees start their search in different places and the same worktree
+#      always starts in the same one.
 # A port is usable when nothing listens on it, or when this worktree's own
 # stack publishes it (`docker compose port`, a compose project being named
 # after the worktree's directory), since that stack is the one to reuse.
@@ -89,9 +89,16 @@ is_port() {
   [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
 }
 
-# set_usable CANDIDATE...: succeeds when every port of the candidates the
-# caller did not name is usable.
-set_usable() {
+# named[i] is the port the caller named for port i, empty when it named none;
+# candidate[i] is the port chosen for port i, and how says where the choice
+# came from.
+named=()
+candidate=()
+how=""
+
+# all_usable PORT...: succeeds when every port of PORTS, one for each of the four
+# ports, is usable, except those the caller named, which are never checked.
+all_usable() {
   local i
   for i in 0 1 2 3; do
     [ -n "${named[$i]}" ] || usable "$i" "$1" || return 1
@@ -106,9 +113,10 @@ offset_ports() {
   echo "${out[@]}"
 }
 
-main() {
-  local file="$1" worktree="$2" i value how=""
-  named=()
+# read_named: fills named from the environment, and fails on a value that is no
+# port number.
+read_named() {
+  local i value
   for i in 0 1 2 3; do
     value="${!NAMES[$i]:-}"
     if [ -n "$value" ] && ! is_port "$value"; then
@@ -117,54 +125,72 @@ main() {
     fi
     named+=("$value")
   done
+}
 
-  local candidate=()
+# search_offsets WORKTREE: sets candidate to the first set of the defaults plus
+# an offset in which every port is usable, trying TRIES offsets from the one the
+# name of the worktree hashes to; fails when there is none.
+search_offsets() {
+  local start k offset
+  start="$(printf '%s' "$1" | cksum | cut -d' ' -f1)"
+  for ((k = 0; k < TRIES; k++)); do
+    offset=$((((start + k) % OFFSET_SLOTS + 1) * OFFSET_STEP))
+    # shellcheck disable=SC2207
+    candidate=($(offset_ports "$offset"))
+    if all_usable "${candidate[@]}"; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# choose FILE WORKTREE: sets candidate and how, from the ports FILE remembers,
+# else the defaults, else an offset of the defaults.
+choose() {
+  local file="$1" i complete=1
   local remembered_ports=()
-  for i in 0 1 2 3; do remembered_ports+=("$(remembered "$file" "${NAMES[$i]}")"); done
-  local complete=1
   for i in 0 1 2 3; do
+    remembered_ports+=("$(remembered "$file" "${NAMES[$i]}")")
     [ -n "${named[$i]}" ] || is_port "${remembered_ports[$i]}" || complete=0
   done
-
-  if [ "$complete" = 1 ] && set_usable "${remembered_ports[@]}"; then
+  if [ "$complete" = 1 ] && all_usable "${remembered_ports[@]}"; then
     candidate=("${remembered_ports[@]}")
     how="remembered in $file"
-  elif set_usable "${DEFAULTS[@]}"; then
+  elif all_usable "${DEFAULTS[@]}"; then
     candidate=("${DEFAULTS[@]}")
     how="defaults"
+  elif search_offsets "$2"; then
+    how="free ports chosen from the name of the worktree"
   else
-    local start k offset
-    start="$(printf '%s' "$worktree" | cksum | cut -d' ' -f1)"
-    for ((k = 0; k < TRIES; k++)); do
-      offset=$((((start + k) % OFFSET_SLOTS + 1) * OFFSET_STEP))
-      # shellcheck disable=SC2207
-      candidate=($(offset_ports "$offset"))
-      if set_usable "${candidate[@]}"; then
-        how="free ports chosen from the name of the worktree"
-        break
-      fi
-      candidate=()
-    done
-    if [ "${#candidate[@]}" -eq 0 ]; then
-      echo "no free host ports for the test dependencies after $TRIES tries: name them, for example" \
-        "make test-deps-up PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474" >&2
-      return 1
-    fi
+    echo "no free host ports for the test dependencies after $TRIES tries: name them, for example" \
+      "make test-deps-up PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474" >&2
+    return 1
   fi
+}
 
-  local line="" lines=""
+# write FILE: writes the ports to use to FILE and names them in one line, the
+# ports the caller named taking the place of the chosen ones.
+write() {
+  local file="$1" i line="" lines="" unnamed=0
   for i in 0 1 2 3; do
-    [ -z "${named[$i]}" ] || candidate[i]="${named[$i]}"
+    if [ -n "${named[$i]}" ]; then candidate[i]="${named[$i]}"; else unnamed=1; fi
     line+="${NAMES[$i]}=${candidate[$i]} "
     lines+="${NAMES[$i]} ?= ${candidate[$i]}"$'\n'
   done
-  case "$(printf '%s' "${named[@]}")" in
-    "") ;;
-    *) how="named by the caller, and for the others: $how" ;;
-  esac
+  if [ "$unnamed" = 0 ]; then
+    how="named by the caller"
+  elif [ -n "$(printf '%s' "${named[@]}")" ]; then
+    how="named by the caller, and for the others: $how"
+  fi
   printf '%s' "$lines" >"$file.$$"
   mv "$file.$$" "$file"
   echo "test ports: ${line% } ($how)" >&2
+}
+
+main() {
+  read_named
+  choose "$1" "$2"
+  write "$1"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

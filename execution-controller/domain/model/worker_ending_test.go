@@ -115,7 +115,9 @@ func (b endingsCaseBox) end(init bool) model.ContainerEnd {
 
 // reportedMessage is the message an attempt that ended with the facts f
 // reports when it fails: the facts' message, else the fallback message of its
-// reason. An attempt that succeeded or was stopped reports none.
+// reason, as the observer (Observer.settleEnded) and the worker's reports
+// (workerreports.Service.settle) settle an attempt. An attempt that succeeded or
+// was stopped reports none.
 func reportedMessage(f model.AttemptFacts) string {
 	v := model.Classify(f)
 	if v.Succeeded || v.Stopped {

@@ -118,6 +118,7 @@ assert "the other ports are still chosen" \
 rm -f "$file"; busy
 pick issue-1 PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474
 assert "four named ports are written as they are" "[ \"\$(ports)\" = '25432 26379 27687 27474' ]"
+assert "the line says all four were named" "grep -q '(named by the caller)' '$tmp/out'"
 rm -f "$file"
 pick issue-1 PG_HOST_PORT=not-a-port
 assert "a named port that is no port number fails" "[ $rc -ne 0 ] && grep -q 'PG_HOST_PORT' '$tmp/out'"

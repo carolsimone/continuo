@@ -71,9 +71,10 @@ func readTable(t *testing.T) endingsTable {
 // For every Kubernetes ending execution-controller's own watch handles, the
 // worker describes it by the table's word and text: while the pod waits, a
 // start error or the start timeout ends the attempt; once it ended, what its
-// pods show, the pod's own message being the text, none when the pod says
-// nothing. An attempt the worker ended itself keeps that judgement once it
-// deleted the Job and the pod shows its container unknown.
+// pods show, the pod's own message being the text; a Job that is gone with no
+// pod message has the worker's own sentence, and any other ending whose pod says
+// nothing has no text. An attempt the worker ended itself keeps that judgement
+// once it deleted the Job and the pod shows its container unknown.
 func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 	table := readTable(t)
 	timeout := time.Duration(table.StartTimeoutSeconds) * time.Second

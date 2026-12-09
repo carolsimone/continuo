@@ -305,7 +305,7 @@ func TestOneSentencePerLine_ATableRowIsNotChecked(t *testing.T) {
 
 // Every Markdown file of the architecture pack declares the rule, so a new
 // file of the pack cannot start with paragraphs on one line.
-func TestArchPackFilesWithoutTheRule_NamesEveryMarkdownFileThatDoesNotDeclareIt(t *testing.T) {
+func TestArchFilesWithoutTheRule_NamesEveryMarkdownFileThatDoesNotDeclareIt(t *testing.T) {
 	root := trackedRepo(t, map[string]string{
 		"docs/arch/a.md":            "# A\n" + declares + "\nText.\n",
 		"docs/arch/components/b.md": "# B\n\nText.\n",
