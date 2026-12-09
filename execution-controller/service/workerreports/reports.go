@@ -274,9 +274,14 @@ func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
 // seed load the record shows succeeded (viewprobe.Probe), judged on the
 // facts the attempt would settle on: the attempt is read, rec recorded on
 // that copy, which is never saved, and the read's transaction is rolled back
-// before the probe runs. It returns nil, and probes nothing, for an attempt
-// that is not the worker's, that already ended or whose record is stored.
+// before the probe runs. It returns nil, and probes nothing, for a record
+// with no dependents check findings (no result block of the dependents-check
+// init container), which it reads nothing for, and for an attempt that is
+// not the worker's, that already ended or whose record is stored.
 func (s *Service) probeBefore(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) ([]seedreload.Probe, error) {
+	if rec.InitResultBlock(model.DependentsCheckContainer) == "" {
+		return nil, nil
+	}
 	var d *model.Deployment
 	err := s.inTx(ctx, worker, attempt, func(_ uow.UnitOfWork, loaded *model.Deployment) error {
 		if loaded.ExitDigest() != "" || !loaded.AwaitingResult() {
@@ -315,7 +320,8 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 	}
 	f := model.AttemptFacts{Reason: reason, LogMessage: reports.TruncateMessage(message, s.deps.ErrorMessageMaxLen),
 		NothingToDo: model.DbtFoundNothing(rec.LastLines, d.NodeType())}
-	if p := model.ReadDependentsCheck(rec.InitResultBlock(model.DependentsCheckContainer), d.Command().DependentsCheck, true); p != nil {
+	block := rec.InitResultBlock(model.DependentsCheckContainer)
+	if p := model.ReadDependentsCheck(block, d.Command().DependentsCheck, d.Mode() == model.ModeProduction); p != nil {
 		f.DependentsCheck = p.Findings
 		if p.Reason != "" {
 			f.Reason, f.LogMessage = p.Reason, reports.TruncateMessage(p.Message, s.deps.ErrorMessageMaxLen)

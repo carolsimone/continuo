@@ -186,9 +186,12 @@ services:
       - ERROR_MESSAGE_MAX_LENGTH=4096
       # Every image a Job runs comes from the local registry kind pulls from
       # (scripts/lib/registry.sh), which scripts/setup.sh fills.
-      # VALIDATION_IMAGE_PULL_POLICY is left unset, so continuo's own images are
-      # pulled with the production default, Always: a pod reads the tag from the
-      # registry again and runs the image the last setup pushed. Team dbt images
+      # VALIDATION_IMAGE_PULL_POLICY is left unset, so continuo's own images in
+      # the Jobs execution-controller creates itself are pulled with the
+      # production default, Always: a pod reads the tag from the registry again
+      # and runs the image the last setup pushed. The worker's Jobs pull an
+      # image only when the node lacks it; setup.sh pulls every image it pushed
+      # onto the nodes again. Team dbt images
       # are <DOCKERHUB_USERNAME>/<project>:<image_tag>, the chart's
       # global.teamImagePrefix.
       - DOCKERHUB_USERNAME=localhost:5001

@@ -80,8 +80,9 @@ var errNotARecipe = errors.Join(errors.New("the pod spec holds what a recipe can
 // its emptyDir volumes as scratch folders and each container, init then main,
 // with its profile. A recipe holds no pull policy: the worker pulls a
 // container's image only when the node lacks it, which runs the same image
-// as any other policy for an image named by digest, the way the release
-// names a team's image and the chart names continuo's. A volume that is not a
+// as any other policy for an image named by digest (a team's image whose
+// digest its release recorded, continuo's images in a published chart); an
+// image named by tag runs what the node holds of that tag. A volume that is not a
 // plain emptyDir, an environment value read from a Secret or a ConfigMap, an
 // envFrom other than a whole Secret, a security context that is not one of
 // the three profiles, and any container field a recipe has no place for are

@@ -145,11 +145,16 @@ func (w *Watch) Observe(jobName string) model.JobObservation {
 // ObserveLive reads jobName's Job and its pods from the API, past the cache: a
 // GET of the Job and a LIST of the pods its job-name label names (the current
 // label, else the legacy one). The observer reads it before it settles an
-// attempt, since the pod watch can trail the Job watch.
+// attempt, since the pod watch can trail the Job watch. Like the watch, it
+// never shows a Job of the worker (recipe.WorkerLabel) nor its pods: the
+// worker follows and stops those itself.
 func (w *Watch) ObserveLive(ctx context.Context, jobName string) (model.JobObservation, error) {
 	job, err := w.cs.BatchV1().Jobs(w.namespace).Get(ctx, jobName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		job, err = nil, nil
+	}
+	if job != nil && job.Labels[recipe.WorkerLabel] != "" {
+		job = nil
 	}
 	if err != nil {
 		return model.JobObservation{}, fmt.Errorf("read Job %s: %w", jobName, err)
@@ -204,7 +209,7 @@ func (w *Watch) ObserveRun(ctx context.Context, runID string) (model.RunObservat
 
 // livePods lists the pods whose label names jobName.
 func (w *Watch) livePods(ctx context.Context, label, jobName string) ([]*corev1.Pod, error) {
-	list, err := w.cs.CoreV1().Pods(w.namespace).List(ctx, metav1.ListOptions{LabelSelector: label + "=" + jobName})
+	list, err := w.cs.CoreV1().Pods(w.namespace).List(ctx, metav1.ListOptions{LabelSelector: label + "=" + jobName + ",!" + recipe.WorkerLabel})
 	if err != nil {
 		return nil, err
 	}

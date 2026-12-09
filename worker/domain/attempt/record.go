@@ -78,9 +78,10 @@ const (
 	MaxResultBlockBytes      = 96 << 10
 	MaxPlatformTextBytes     = 8 << 10
 	MaxContainerMessageBytes = 2 << 10
-	// MaxInitResultBlocksBytes is what the result blocks of every init
-	// container of the record take together.
-	MaxInitResultBlocksBytes = 32 << 10
+	// MaxResultBlocksBytes is what every result block of the record takes
+	// together, the main container's (within MaxResultBlockBytes) and the
+	// init containers', which share what the main container's leaves.
+	MaxResultBlocksBytes = 128 << 10
 )
 
 // TextCost is how many bytes s takes escaped in a quoted string: six for a
@@ -142,19 +143,25 @@ func keepEnd(s string, n int) string {
 
 // Bounded returns r within the budgets: the platform text and each
 // container's message keep their start within MaxPlatformTextBytes and
-// MaxContainerMessageBytes; a result block over MaxResultBlockBytes is left
-// out, the platform text saying so and how large it was (the whole block
-// stays in the attempt's log); and the init containers' result blocks are
-// kept, in the order the containers run, while together they fit
-// MaxInitResultBlocksBytes, each one that does not fit left out, the platform
-// text saying so. A main container's end carries no result block. Printed
-// bounds the last lines.
+// MaxContainerMessageBytes; a main container's result block over
+// MaxResultBlockBytes is left out, the platform text saying so and how large
+// it was (the whole block stays in the attempt's log); and the init
+// containers' result blocks are kept, in the order the containers run, while
+// together they fit what the main container's block leaves of
+// MaxResultBlocksBytes, each one that does not fit left out, the platform
+// text naming its container. A main container's end carries no result
+// block. Printed bounds the last lines.
 func (r Record) Bounded() Record {
 	r.PlatformText = keepStart(r.PlatformText, MaxPlatformTextBytes)
 	var notes []string
+	r.ResultBlock = strings.ToValidUTF8(r.ResultBlock, "\ufffd")
+	if TextCost(r.ResultBlock) > MaxResultBlockBytes {
+		notes = append(notes, fmt.Sprintf("the result block was %d bytes, more than an exit record carries; the attempt's log holds it", len(r.ResultBlock)))
+		r.ResultBlock = ""
+	}
 	if r.Containers != nil {
 		ends := make([]ContainerEnd, len(r.Containers))
-		initBudget := MaxInitResultBlocksBytes
+		initBudget := MaxResultBlocksBytes - TextCost(r.ResultBlock)
 		for i, c := range r.Containers {
 			c.Message = keepStart(c.Message, MaxContainerMessageBytes)
 			c.ResultBlock = strings.ToValidUTF8(c.ResultBlock, "\ufffd")
@@ -171,11 +178,6 @@ func (r Record) Bounded() Record {
 			ends[i] = c
 		}
 		r.Containers = ends
-	}
-	r.ResultBlock = strings.ToValidUTF8(r.ResultBlock, "\ufffd")
-	if TextCost(r.ResultBlock) > MaxResultBlockBytes {
-		notes = append(notes, fmt.Sprintf("the result block was %d bytes, more than an exit record carries; the attempt's log holds it", len(r.ResultBlock)))
-		r.ResultBlock = ""
 	}
 	for _, note := range notes {
 		if r.PlatformText == "" {

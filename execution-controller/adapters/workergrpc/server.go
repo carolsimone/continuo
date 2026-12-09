@@ -555,7 +555,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				log.Warn("Worker sent a message this protocol does not expect now", "message", fmt.Sprintf("%T", m.GetBody()))
 			}
 		case done := <-exits.done:
-			delete(exits.storing, done.attempt)
+			exits.finished(done.attempt)
 			if done.stored != nil && !lost() && !queue(done.stored) {
 				return endedFor(domain.DisconnectStoppedReading)
 			}
@@ -727,6 +727,10 @@ type storedExit struct {
 func newExits() *exits {
 	return &exits{storing: map[string]bool{}, done: make(chan storedExit)}
 }
+
+// finished notes that the record of attempt is no longer being stored, so
+// the record sent again is stored.
+func (x *exits) finished(attempt string) { delete(x.storing, attempt) }
 
 // store stores e with storeFn in a goroutine of its own, unless the record of
 // e's attempt is being stored.

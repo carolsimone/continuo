@@ -197,7 +197,7 @@ func TestTheLargestRecordFitsTheJobsAnnotations(t *testing.T) {
 	var ends []attempt.ContainerEnd
 	for i := 0; i < 4; i++ {
 		ends = append(ends, attempt.ContainerEnd{Name: "c", Init: true, Terminated: true, Message: strings.Repeat("m", 4096),
-			ResultBlock: strings.Repeat("\"", attempt.MaxInitResultBlocksBytes/8)})
+			ResultBlock: strings.Repeat("\"", (attempt.MaxResultBlocksBytes-attempt.MaxResultBlockBytes)/8)})
 	}
 	rec := attempt.Record{Attempt: "a-1", Ending: pkgmodel.WorkerEndingNone, Containers: ends,
 		ResultBlock: strings.Repeat("\"", attempt.MaxResultBlockBytes/2), LastLines: strings.Repeat("\x01", attempt.MaxLastLinesBytes/6),

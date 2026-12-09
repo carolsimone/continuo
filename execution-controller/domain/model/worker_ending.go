@@ -154,8 +154,9 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 		f.StartedAt = main.StartedAt
 		if main.Terminated {
 			main.endFacts(&f)
-			if r, ok := namedReason(main.Message, fullRefreshReasons, seedLoadMacroReasons, loadRefusedReasons); ok && main.ExitCode != 0 && f.Reason == "" && f.WorkerStop != WorkerStopStopped {
-				f.Reason, f.Message = r, main.Message
+			named, ok := namedReason(main.Message, fullRefreshReasons, seedLoadMacroReasons, loadRefusedReasons)
+			if ok && main.ExitCode != 0 && f.Reason == "" && f.WorkerStop != WorkerStopStopped {
+				f.Reason, f.Message = named, main.Message
 			}
 		}
 	}

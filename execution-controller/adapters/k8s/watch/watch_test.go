@@ -140,6 +140,23 @@ func TestWatch_ObserveLiveReadsTheAPIPastTheCache(t *testing.T) {
 	assert.Empty(t, gone.Pods)
 }
 
+// ObserveLive never shows a Job of the worker nor its pods, as the watch
+// never does: the worker follows and stops them, so a dispatch handled
+// without a record of the attempt never adopts one onto execution-controller's
+// own path.
+func TestWatch_ObserveLiveLeavesOutAJobOfTheWorker(t *testing.T) {
+	workerJob, workerPod := job("svc-s-w-7f3e1a2b"), pod("svc-s-w-7f3e1a2b-x1", "svc-s-w-7f3e1a2b")
+	workerJob.Labels[recipe.WorkerLabel] = "worker"
+	workerPod.Labels[recipe.WorkerLabel] = "worker"
+	w, err := New(fake.NewClientset(workerJob, workerPod), ns, NewQueue())
+	require.NoError(t, err)
+
+	obs, err := w.ObserveLive(context.Background(), "svc-s-w-7f3e1a2b")
+	require.NoError(t, err)
+	assert.False(t, obs.JobPresent)
+	assert.Empty(t, obs.Pods)
+}
+
 // JobNames lists every Job the cache holds, the ones that exist when it
 // starts and the ones created since; the observer's resync queues them all.
 func TestWatch_JobNamesListsEveryCachedJob(t *testing.T) {

@@ -100,22 +100,23 @@ func TestABoundedRecordFitsTheAnnotations(t *testing.T) {
 	assert.Equal(t, small, small.Bounded())
 }
 
-// The init containers' result blocks travel while together they fit their
-// budget, in the order the containers run; a block that does not fit is left
-// out with a note naming its container, and a main container's end carries
-// none. A block takes part in the digest.
-func TestInitResultBlocksShareABudget(t *testing.T) {
-	half := strings.Repeat("{", attempt.MaxInitResultBlocksBytes/2)
-	rec := attempt.Record{Containers: []attempt.ContainerEnd{
+// The init containers' result blocks travel while together they fit what
+// the main container's block leaves of MaxResultBlocksBytes, in the order
+// the containers run; a block that does not fit is left out with a note
+// naming its container, and a main container's end carries none. A block
+// takes part in the digest.
+func TestInitResultBlocksShareTheResultBlockBudget(t *testing.T) {
+	half := strings.Repeat("{", (attempt.MaxResultBlocksBytes-attempt.MaxResultBlockBytes)/2)
+	rec := attempt.Record{ResultBlock: strings.Repeat("{", attempt.MaxResultBlockBytes), Containers: []attempt.ContainerEnd{
 		{Name: "first", Init: true, ResultBlock: half},
 		{Name: "second", Init: true, ResultBlock: half + "{"},
-		{Name: "third", Init: true, ResultBlock: "{}"},
+		{Name: "third", Init: true, ResultBlock: half},
 		{Name: "dbt-job", ResultBlock: "{}"},
 	}}.Bounded()
 
 	assert.Equal(t, half, rec.Containers[0].ResultBlock)
 	assert.Empty(t, rec.Containers[1].ResultBlock, "over what the budget has left")
-	assert.Equal(t, "{}", rec.Containers[2].ResultBlock, "a later block that fits still travels")
+	assert.Equal(t, half, rec.Containers[2].ResultBlock, "a later block that fits still travels")
 	assert.Empty(t, rec.Containers[3].ResultBlock, "the main container's block is the record's")
 	assert.Contains(t, rec.PlatformText, "the result block of init container second was")
 
@@ -124,6 +125,13 @@ func TestInitResultBlocksShareABudget(t *testing.T) {
 	other.Containers = append([]attempt.ContainerEnd(nil), rec.Containers...)
 	other.Containers[2].ResultBlock = "{ }"
 	assert.NotEqual(t, sealed.Digest, other.Sealed().Digest)
+
+	// A record whose main container printed no block leaves the whole budget
+	// to the init containers: a dependents check that lists many objects.
+	large := strings.Repeat("{", attempt.MaxResultBlocksBytes-1)
+	alone := attempt.Record{Containers: []attempt.ContainerEnd{{Name: "dependents-check", Init: true, ResultBlock: large},
+		{Name: "dbt-job"}}}.Bounded()
+	assert.Equal(t, large, alone.Containers[0].ResultBlock)
 }
 
 // Text that is not valid UTF-8, and the line and paragraph separators, cost
