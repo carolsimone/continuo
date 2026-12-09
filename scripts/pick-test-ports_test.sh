@@ -135,12 +135,24 @@ rm -f "$file"
 pick issue-1 PG_HOST_PORT=7000 REDIS_HOST_PORT=7000
 assert "two ports named alike fail" "[ $rc -ne 0 ] && grep -q 'PG_HOST_PORT' '$tmp/out' && grep -q 'REDIS_HOST_PORT' '$tmp/out'"
 assert "two ports named alike write no ports file" "[ ! -e '$file' ]"
+rm -f "$file"
+pick issue-1 PG_HOST_PORT=06379
+assert "a named port with a leading zero fails" "[ $rc -ne 0 ] && grep -q 'PG_HOST_PORT' '$tmp/out'"
 
 # Ports remembered in the file are reused while they are free.
 printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\n' > "$file"
 busy
 pick issue-1
 assert "free remembered ports are reused, though the defaults are free too" "[ \"\$(ports)\" = '25432 26379 27687 27474' ]"
+
+# Ports remembered that two services share are no set to reuse: such a file is
+# what a named port that equalled another port's default used to leave behind.
+printf 'PG_HOST_PORT ?= 6379\nREDIS_HOST_PORT ?= 6379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\n' > "$file"
+busy
+pick issue-1
+assert "remembered ports that two services share are chosen again" \
+  "[ $rc -eq 0 ] && [ \"\$(ports | tr ' ' '\n' | sort | uniq | wc -l)\" -eq 4 ]"
+printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\n' > "$file"
 
 # Ports remembered and in use by the worktree's own stack are reused: the stack
 # runs on them, so they are no clash.

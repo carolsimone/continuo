@@ -186,10 +186,10 @@ GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 # file to choose again.
 #
 # A port set on the command line or in the environment is used as it is, never
-# checked, and written to the file, so a port named in use fails at the start of
-# the stack, not here; the script never gives another port the same number. The
-# script also gets the COMPOSE_PROJECT_NAME set there, so it finds the stack the
-# recipe's compose calls start. Set all four to name a stack by hand:
+# checked for use, and written to the file, so a port named in use fails at the
+# start of the stack, not here. No other port takes its number, and two ports
+# named alike fail. The script also gets the COMPOSE_PROJECT_NAME set there, so
+# it finds the stack the recipe's compose calls start. Set all four to name a stack by hand:
 #   make test-go COMPONENT=pkg PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 \
 #     NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474
 TEST_PORTS_FILE ?= .test-ports

@@ -87,7 +87,9 @@ them with no ports named, for example `make test-go SKIP_DEPS=1`. Delete the fil
 choose again.
 
 To name the ports yourself, set them on the command line or in the environment. A named
-port is used as it is and never checked:
+port is used as it is and never checked for use, no other port takes its number, and two
+ports named alike fail. A `COMPOSE_PROJECT_NAME` set there too is the project whose stack
+is reused:
 
 ```bash
 make test-go COMPONENT=pkg PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 \

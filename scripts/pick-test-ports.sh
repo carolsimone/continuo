@@ -13,8 +13,9 @@
 #
 # A port the caller named (PG_HOST_PORT, REDIS_HOST_PORT, NEO4J_HOST_PORT,
 # NEO4J_HTTP_HOST_PORT set in the environment) is used as it is and never
-# checked: the caller asked for it. Every other port is the first of these that
-# is usable, the four chosen together:
+# checked for use: the caller asked for it. No other port takes its number, and
+# two ports named alike fail. Every other port is the first of these that is
+# usable, the four chosen together, and the ports of the set differ:
 #   1. the ports PORTS_FILE remembers, so a later run in the worktree finds its
 #      stack where it left it;
 #   2. the defaults, 5432, 6379, 7687 and 7474;
@@ -85,12 +86,24 @@ remembered() {
   sed -n "s/^$2 ?= \([0-9][0-9]*\)\$/\1/p" "$1" | tail -n 1
 }
 
-# is_port VALUE: succeeds when VALUE is a port number.
+# is_port VALUE: succeeds when VALUE is a port number, written with no leading
+# zero, so that two spellings of one number cannot pass for two ports.
 is_port() {
   case "$1" in
-    '' | *[!0-9]*) return 1 ;;
+    '' | 0* | *[!0-9]*) return 1 ;;
   esac
   [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+# distinct PORT...: succeeds when no two of the PORTs are the same.
+distinct() {
+  local a b
+  for a in "$@"; do
+    shift
+    for b in "$@"; do
+      [ "$a" != "$b" ] || return 1
+    done
+  done
 }
 
 # named[i] is the port the caller named for port i, empty when it named none;
@@ -173,12 +186,13 @@ search_offsets() {
 # else the defaults, else an offset of the defaults.
 choose() {
   local file="$1" i complete=1
-  local remembered_ports=()
+  local remembered_ports=() effective=()
   for i in "${!NAMES[@]}"; do
     remembered_ports+=("$(remembered "$file" "${NAMES[$i]}")")
     [ -n "${named[$i]}" ] || is_port "${remembered_ports[$i]}" || complete=0
+    effective+=("${named[$i]:-${remembered_ports[$i]}}")
   done
-  if [ "$complete" = 1 ] && all_usable "${remembered_ports[@]}"; then
+  if [ "$complete" = 1 ] && distinct "${effective[@]}" && all_usable "${remembered_ports[@]}"; then
     candidate=("${remembered_ports[@]}")
     how="remembered in $file"
   elif all_usable "${DEFAULTS[@]}"; then
