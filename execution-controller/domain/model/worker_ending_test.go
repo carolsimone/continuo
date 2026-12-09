@@ -165,3 +165,34 @@ func TestEveryWorkerEndingHasAMeaning(t *testing.T) {
 	_, known := model.ReasonOfEnding("melted")
 	assert.False(t, known)
 }
+
+// continuo-dbt names why it refused a seed's load on the dbt container's
+// termination message: the record's facts carry that reason, as the Job
+// watch's do, only for the main container that failed and only when no stop
+// of the worker ended the attempt.
+func TestARecordTakesTheReasonContinuoDbtNamesOnItsTerminationMessage(t *testing.T) {
+	msg := "seed_full_refresh_kept_table: dbt kept the table of analytics.fx and only inserted its rows (INSERT)"
+	rec := func(ending pkgmodel.WorkerEnding, init bool, exit int32) model.ExitRecord {
+		return model.ExitRecord{Ending: ending, Containers: []model.ContainerEnd{
+			{Name: "continuo-dbt-setup", Init: true, Terminated: true},
+			{Name: "dbt-job", Init: init, Terminated: true, ExitCode: exit, Reason: "Error", Message: msg}}}
+	}
+	f := rec(pkgmodel.WorkerEndingNone, false, 3).Facts(false)
+	assert.Equal(t, pkgmodel.FailureReasonSeedFullRefreshKeptTable, f.Reason)
+	assert.Equal(t, msg, f.Message)
+
+	assert.Empty(t, rec(pkgmodel.WorkerEndingNone, false, 0).Facts(false).Reason, "a container that exited 0")
+	assert.Empty(t, rec(pkgmodel.WorkerEndingStopped, false, 143).Facts(true).Reason, "an attempt the worker stopped")
+	assert.Empty(t, model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Containers: []model.ContainerEnd{
+		{Name: "dependents-check", Init: true, Terminated: true, ExitCode: 3, Message: msg},
+		{Name: "dbt-job"}}}.Facts(false).Reason, "an init container never names one")
+}
+
+// The result block of an init container is read by the container's name.
+func TestARecordGivesTheResultBlockOfAnInitContainer(t *testing.T) {
+	rec := model.ExitRecord{ResultBlock: "main", Containers: []model.ContainerEnd{
+		{Name: "dependents-check", Init: true, ResultBlock: "check"}, {Name: "dbt-job"}}}
+	assert.Equal(t, "check", rec.InitResultBlock("dependents-check"))
+	assert.Empty(t, rec.InitResultBlock("dbt-job"), "the main container's block is the record's")
+	assert.Empty(t, rec.InitResultBlock("continuo-dbt-setup"))
+}

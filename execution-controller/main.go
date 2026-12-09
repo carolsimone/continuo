@@ -371,7 +371,7 @@ func main() {
 		cfg.MaxConcurrentJobs, logger,
 		deployer.DispatcherConfig{Tick: 5 * time.Second, BatchSize: 50, Waker: dispatcherWaker,
 			ErrorMessageMaxLen: cfg.ErrorMessageMaxLength, StopMetrics: observerMetrics, Terminator: jobControl,
-			// Every dbt run goes to the tenant's worker: the launch writes its
+			// Every attempt of a dbt task goes to the tenant's worker: the launch writes its
 			// recipe into a Run intent and notifies every instance once it
 			// commits. The worker may create the Job until the start timeout
 			// has passed.
@@ -393,6 +393,11 @@ func main() {
 	}
 	runWorker("deploy_dispatcher", deployDispatcher.Run)
 
+	// The view probe of a late-binding seed load runs as a Job of
+	// execution-controller's own: the worker reports probe before they store
+	// the load's exit record, and the observer for a seed load whose Job
+	// execution-controller created itself before the upgrade.
+	viewProber := k8s.NewViewProber(k8sClient, cfg.K8sNamespace, logger)
 	// The observer follows every created Job to its end: it records what each
 	// attempt shows, ends one that cannot start, and reports its result once
 	// its pods are finished or gone. Every minute it queues every started
@@ -409,7 +414,7 @@ func main() {
 		Lookup:      jobWatch,
 		Terminator:  jobControl,
 		Logs:        jobControl,
-		Prober:      k8s.NewViewProber(k8sClient, cfg.K8sNamespace, logger),
+		Prober:      viewProber,
 		Uploader:    logUploader,
 		Queue:       observations,
 		Outcomes:    outcomes.NewRecorder(logger),
@@ -518,7 +523,7 @@ func main() {
 	// run, as the observer settles the attempts execution-controller runs.
 	workerReports := workerreports.New(workerreports.Deps{
 		NewUoW: uowFactory, Uploader: logUploader, StopMetrics: observerMetrics,
-		Intents: postgres.NewIntentNotifier(pgDB), Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
+		Intents: postgres.NewIntentNotifier(pgDB), Prober: viewProber, Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
 	})
 	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerConnections, workerCertificateLifetime)
 	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,

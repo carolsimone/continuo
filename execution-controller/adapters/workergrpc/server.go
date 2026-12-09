@@ -504,6 +504,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 	intents := &outbox{sessions: s.sessions, conn: conn, log: log,
 		sentUpTo: max(conn.Lease.DoneUpTo, helloDoneUpTo), due: true}
 	snap := &snapshot{}
+	exits := newExits()
 	for {
 		var retry <-chan time.Time
 		if !lost() && intents.flush(ctx, out) {
@@ -547,13 +548,16 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 				}
 				intents.ready, intents.due = true, true
 			case m.GetExit() != nil && !lost():
-				if stored := s.exit(ctx, log, id, m.GetExit()); stored != nil && !queue(stored) {
-					return endedFor(domain.DisconnectStoppedReading)
-				}
+				exits.store(ctx, m.GetExit(), func(e *workerv1.Exit) *workerv1.ToWorker { return s.exit(ctx, log, id, e) })
 			case (m.GetProgress() != nil || m.GetExit() != nil || m.GetSnapshotDone() != nil) && lost():
 				log.Debug("A connection that lost the worker's lease takes no report; the worker sends it again on its newer connection")
 			default:
 				log.Warn("Worker sent a message this protocol does not expect now", "message", fmt.Sprintf("%T", m.GetBody()))
+			}
+		case done := <-exits.done:
+			exits.finished(done.attempt)
+			if done.stored != nil && !lost() && !queue(done.stored) {
+				return endedFor(domain.DisconnectStoppedReading)
 			}
 		case err := <-recvErr:
 			if errors.Is(err, context.Canceled) || status.Code(err) == codes.Canceled {
@@ -697,4 +701,50 @@ func helloFromProto(h *workerv1.Hello) domain.Hello {
 		DoneUpTo:         h.GetDoneUpTo(),
 		CheckReport:      checksFromProto(h.GetChecks()),
 	}
+}
+
+// exits stores a control stream's exit records off its loop, one goroutine
+// per record: storing a record can wait on the view probe of a late-binding
+// seed load (workerreports.Service.Exit, up to viewprobe.Timeout), and the
+// loop keeps exchanging heartbeats and taking other reports meanwhile. A
+// record sent again while its attempt's record is being stored is skipped:
+// the one being stored answers it. Each goroutine hands its ExitStored answer,
+// nil when the record was not stored, to the loop on done; once the stream's
+// context ends it hands nothing, and the worker sends the record again on its
+// next connection.
+type exits struct {
+	storing map[string]bool
+	done    chan storedExit
+}
+
+// storedExit is the answer to the exit record of attempt, nil when it was
+// not stored.
+type storedExit struct {
+	attempt string
+	stored  *workerv1.ToWorker
+}
+
+func newExits() *exits {
+	return &exits{storing: map[string]bool{}, done: make(chan storedExit)}
+}
+
+// finished notes that the record of attempt is no longer being stored, so
+// the record sent again is stored.
+func (x *exits) finished(attempt string) { delete(x.storing, attempt) }
+
+// store stores e with storeFn in a goroutine of its own, unless the record of
+// e's attempt is being stored.
+func (x *exits) store(ctx context.Context, e *workerv1.Exit, storeFn func(*workerv1.Exit) *workerv1.ToWorker) {
+	attempt := e.GetAttempt()
+	if x.storing[attempt] {
+		return
+	}
+	x.storing[attempt] = true
+	go func() {
+		answer := storedExit{attempt: attempt, stored: storeFn(e)}
+		select {
+		case x.done <- answer:
+		case <-ctx.Done():
+		}
+	}()
 }

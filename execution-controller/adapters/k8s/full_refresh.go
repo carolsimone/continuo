@@ -7,10 +7,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// terminationLog is where the team container writes its termination message,
-// Kubernetes' default path, which the Job observation reads back.
-const terminationLog = "/dev/termination-log"
-
 // seedLoadEngine is the engine continuo-dbt's --seed-load names: its seed load
 // macro is a seed materialization for the trino adapter, and only an install
 // whose warehouse engine is trino marks its seed tasks for it
@@ -33,7 +29,9 @@ type seedMacros struct {
 // refresh macro dbt creates the seed's table again (on Postgres it drops it),
 // and with the seed load macro the load replaces the table in one commit,
 // never dropping it. continuo-dbt writes a refusal to the container's
-// termination message. projectDir is the relative --project-dir command names,
+// termination message, at Kubernetes' default path (/dev/termination-log),
+// which the container keeps, so the Job's own watch and the worker's exit
+// record both read it. projectDir is the relative --project-dir command names,
 // empty when it names none; partialParsePath is the project's resolved
 // partial_parse.msgpack path, whose directory is the project's target
 // directory, where dbt writes run_results.json.
@@ -41,8 +39,6 @@ func withSeedMacros(spec *corev1.PodSpec, command []string, projectDir string, m
 	c := &spec.Containers[0]
 	c.Command = seedMacrosCommand(overlayWorkDir, command, projectDir, macros)
 	setEnv(c, "DBT_TARGET_PATH", targetPath(overlayWorkDir, partialParsePath))
-	c.TerminationMessagePath = terminationLog
-	c.TerminationMessagePolicy = corev1.TerminationMessageReadFile
 	spec.Volumes = append(spec.Volumes, workdirVolume(c.Name))
 	c.VolumeMounts = append(c.VolumeMounts, workdirVolumeMount(c.Name))
 	withContinuoDbt(spec, c.Name)

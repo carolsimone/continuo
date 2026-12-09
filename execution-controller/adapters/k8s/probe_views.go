@@ -32,8 +32,9 @@ const (
 	probeDeadline = 30 * time.Second
 	// probeJobTTL is how long a finished probe Job stays if its deletion fails.
 	probeJobTTL = int32(120)
-	// maxProbeJobNameLen keeps a probe Job name, which Kubernetes copies into
-	// the pod's job-name label, well under that label's 63 characters.
+	// maxProbeJobNameLen keeps a probe Job name (this head, "-" and the 5
+	// characters Kubernetes adds), which Kubernetes copies into the pod's
+	// job-name label, under that label's 63 characters.
 	maxProbeJobNameLen = 52
 )
 
@@ -52,13 +53,19 @@ func NewViewProber(client *K8sClient, namespace string, logger *slog.Logger) por
 	return &viewProber{client: client, namespace: namespace, logger: logger}
 }
 
-// ProbeViews creates the probe Job, waits for it to end, reads its log and
-// deletes it. A Job of the same name already there (CreateJob creates nothing
-// then) is waited on instead.
+// ProbeViews creates a probe Job of its own, waits for it to end, reads its
+// log and deletes it. Kubernetes completes the Job's name from its
+// generateName, so two probes of one attempt (one exit record handled on a
+// worker's old connection and on its new one) never share a Job, and the end
+// of one never deletes the Job the other waits on.
 func (p *viewProber) ProbeViews(ctx context.Context, req ports.ProbeRequest) (string, error) {
-	job, err := probeJob(req, p.namespace)
+	spec, err := probeJob(req, p.namespace)
 	if err != nil {
 		return "", err
+	}
+	job, err := p.client.clientset.BatchV1().Jobs(p.namespace).Create(ctx, spec, metav1.CreateOptions{})
+	if err != nil {
+		return "", fmt.Errorf("create probe job %s: %w", spec.GenerateName, err)
 	}
 	defer func() {
 		// The caller's context may have ended; the Job is deleted regardless.
@@ -68,9 +75,6 @@ func (p *viewProber) ProbeViews(ctx context.Context, req ports.ProbeRequest) (st
 			p.logger.WarnContext(ctx, "Failed to delete the probe Job; its TTL removes it", "job_name", job.Name, "error", err)
 		}
 	}()
-	if err := p.client.CreateJob(ctx, job); err != nil {
-		return "", fmt.Errorf("create probe job %s: %w", job.Name, err)
-	}
 	failed, err := p.wait(ctx, job.Name)
 	if err != nil {
 		return "", err
@@ -144,7 +148,7 @@ func probeJob(req ports.ProbeRequest, namespace string) (*batchv1.Job, error) {
 	spec.Containers = []corev1.Container{container}
 	withTmps(&spec)
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: probeJobName(req.JobName), Namespace: namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{GenerateName: probeJobName(req.JobName) + "-", Namespace: namespace, Labels: labels},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoffLimit,
 			TTLSecondsAfterFinished: &ttl,
@@ -157,8 +161,9 @@ func probeJob(req ports.ProbeRequest, namespace string) (*batchv1.Job, error) {
 	}, nil
 }
 
-// probeJobName derives the probe Job's name from the attempt's Job name:
-// deterministic, DNS-1123-safe and at most maxProbeJobNameLen characters. A
+// probeJobName derives the head of the probe Job's name from the attempt's
+// Job name: deterministic, DNS-1123-safe and at most maxProbeJobNameLen
+// characters, to which Kubernetes adds "-" and a 5-character suffix. A
 // longer name keeps a readable head and a 10-character digest of the parent,
 // so two parents that share a head never share a probe.
 func probeJobName(parent string) string {

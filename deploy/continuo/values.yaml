@@ -591,7 +591,7 @@ execution:
 # certificate that names the tenant and the worker, and the worker keeps both
 # in its identity Secret (<release>-worker-identity), so a restarted pod is the
 # same worker. Its Role reaches that Secret and its registration Secret, by
-# name, and no other Secret, and the Jobs it runs every dbt run in, their pods
+# name, and no other Secret, and the Jobs it runs every dbt task in, their pods
 # and the pods' logs.
 worker:
   # The worker's id, which its certificate names: 1 to 63 lowercase letters,
@@ -1136,6 +1136,10 @@ components:
       K8S_NAMESPACE: __RELEASE_NAMESPACE__
       LOG_TAIL_LINES: "50"
       ERROR_MESSAGE_MAX_LENGTH: "4096"
+      # The pull policy of continuo's own images in the Jobs execution-controller
+      # creates itself (release check legs, the schema Jobs and the view
+      # probe). The worker's Jobs do not read it: a recipe names no pull
+      # policy, and the worker pulls an image only when the node lacks it.
       VALIDATION_IMAGE_PULL_POLICY: Always
       # The chart fills it from validation.engine and validation.imageTag, whose
       # gate refuses a runner older than v0.18.0; any other value fails the render.

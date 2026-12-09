@@ -12,7 +12,6 @@ import (
 	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	corev1 "k8s.io/api/core/v1"
 )
 
 // trinoSeedParams is the Job of a load of the fx seed on Trino: the plain seed
@@ -43,8 +42,8 @@ func TestBuildPodSpec_ASeedLoadMarkedForTheSeedLoadMacroRunsContinuoDbt(t *testi
 	assert.Equal(t, []string{continuoDbtPath, "--workdir=/work", "--seed-load=trino", "--",
 		"customname-dbt", "seed", "--select", "seed_fx_rates_eur"}, team.Command)
 	assert.Equal(t, "/work/project/target", teamEnv(team)["DBT_TARGET_PATH"], "dbt writes its run results where continuo-dbt reads them")
-	assert.Equal(t, corev1.TerminationMessageReadFile, team.TerminationMessagePolicy)
-	assert.Equal(t, "/dev/termination-log", team.TerminationMessagePath)
+	assert.Empty(t, team.TerminationMessagePath, "Kubernetes' default path, /dev/termination-log, where continuo-dbt writes its refusal")
+	assert.Empty(t, team.TerminationMessagePolicy, "Kubernetes' default policy reads that file")
 	assert.Contains(t, team.VolumeMounts, workdirVolumeMount(team.Name))
 	assert.Contains(t, spec.Volumes, workdirVolume(team.Name))
 

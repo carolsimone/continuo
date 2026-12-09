@@ -45,6 +45,21 @@ type ContainerEnd struct {
 	Message    string
 	StartedAt  *time.Time
 	FinishedAt *time.Time
+	// ResultBlock is the text an init container printed between the result
+	// block markers; the main container's is the record's ResultBlock.
+	ResultBlock string
+}
+
+// InitResultBlock is the result block the init container of the name
+// printed, empty when the record names no such init container or it printed
+// none.
+func (r ExitRecord) InitResultBlock(name string) string {
+	for _, c := range r.Containers {
+		if c.Init && c.Name == name {
+			return c.ResultBlock
+		}
+	}
+	return ""
 }
 
 // decidedEndings are the worker's endings that stand for a failure reason
@@ -110,7 +125,11 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // Classify against a stop as Kubernetes' words are), and the message: the deciding
 // container's reason and message, else the record's platform text. An
 // ending execution-controller does not know leaves the reason to the exit
-// code.
+// code. A main container that failed naming one of fullRefreshReasons,
+// seedLoadMacroReasons or loadRefusedReasons on its termination message (the
+// container's message) decides the attempt's reason, as continuo-dbt names
+// why it refused a seed's load; Deployment.Observe keeps that reason only for
+// an attempt whose dispatch runs that step.
 func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd}
 	reason, _ := ReasonOfEnding(r.Ending)
@@ -135,6 +154,10 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 		f.StartedAt = main.StartedAt
 		if main.Terminated {
 			main.endFacts(&f)
+			named, ok := namedReason(main.Message, fullRefreshReasons, seedLoadMacroReasons, loadRefusedReasons)
+			if ok && main.ExitCode != 0 && f.Reason == "" && f.WorkerStop != WorkerStopStopped {
+				f.Reason, f.Message = named, main.Message
+			}
 		}
 	}
 	for _, c := range r.Containers {

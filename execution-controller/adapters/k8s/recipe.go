@@ -15,21 +15,25 @@ import (
 
 var _ ports.RecipeBuilder = (*Deployer)(nil)
 
-// RunRecipe returns the recipe of the Job of one dbt run, which the worker
-// follows. It is built from the same code as the Job Deploy creates, so the
-// labels, the containers and their names, commands, environment, folders and
-// security profiles are the ones Deploy gives the Job, with one change: no hydrate-parse-cache init
-// container, so the pod holds no storage keys and dbt parses the project in
-// full. The recipe's deadline is the Job's activeDeadlineSeconds and its
-// start timeout the observer's. A dispatch Deploy refuses is refused the same
-// way; a Python node's run has no recipe.
-func (d *Deployer) RunRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
+// TaskRecipe returns the recipe of the Job of one attempt of a dbt task,
+// whatever its operation, which the worker follows. It is built from the same
+// code as the Job Deploy creates, so the labels, the containers and their
+// names, commands, environment, folders and security profiles are the ones
+// Deploy gives the Job: the continuo-dbt-setup init container of a seed load
+// that runs continuo-dbt, the dependents-check init container of a seed load
+// that carries a dependents check, and the dbt container. One change: no
+// hydrate-parse-cache init container, so the pod holds no storage keys and dbt
+// parses the project in full. The recipe's deadline is the Job's
+// activeDeadlineSeconds and its start timeout the observer's. A dispatch
+// Deploy refuses is refused the same way; a Python node's attempt has no
+// recipe.
+func (d *Deployer) TaskRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
 	params, err := d.queryParams(spec)
 	if err != nil {
 		return recipe.Recipe{}, err
 	}
 	if params.NodeType.IsPython() {
-		return recipe.Recipe{}, fmt.Errorf("%w: job %s runs a Python node, whose run has no recipe", pkgevents.ErrPermanent, spec.JobName)
+		return recipe.Recipe{}, fmt.Errorf("%w: job %s runs a Python node, whose attempt has no recipe", pkgevents.ErrPermanent, spec.JobName)
 	}
 	argv, err := d.client.commands.NodeCommand(params.ProjectName, params.Operation, params.NodeType, params.TableName)
 	if err != nil {
@@ -74,10 +78,15 @@ var errNotARecipe = errors.Join(errors.New("the pod spec holds what a recipe can
 
 // recipeFromPodSpec returns the recipe of spec, a pod spec jobPodSpec began:
 // its emptyDir volumes as scratch folders and each container, init then main,
-// with its profile. A volume that is not a plain emptyDir, an environment
-// value read from a Secret or a ConfigMap, an envFrom other than a whole
-// Secret, a security context that is not one of the three profiles, and any
-// container field a recipe has no place for are errNotARecipe.
+// with its profile. A recipe holds no pull policy: the worker pulls a
+// container's image only when the node lacks it, which runs the same image
+// as any other policy for an image named by digest (a team's image whose
+// digest its release recorded, continuo's images in a published chart); an
+// image named by tag runs what the node holds of that tag. A volume that is not a
+// plain emptyDir, an environment value read from a Secret or a ConfigMap, an
+// envFrom other than a whole Secret, a security context that is not one of
+// the three profiles, and any container field a recipe has no place for are
+// errNotARecipe.
 func recipeFromPodSpec(spec corev1.PodSpec) (recipe.Recipe, error) {
 	r := recipe.Recipe{Version: recipe.Version}
 	for _, v := range spec.Volumes {
@@ -107,9 +116,6 @@ func recipeContainer(c corev1.Container, init bool) (recipe.Container, error) {
 	plain.VolumeMounts, plain.SecurityContext, plain.ImagePullPolicy = nil, nil, ""
 	if !reflect.DeepEqual(plain, corev1.Container{}) {
 		return recipe.Container{}, fmt.Errorf("%w: container %s sets a field a recipe has no place for", errNotARecipe, c.Name)
-	}
-	if c.ImagePullPolicy != corev1.PullIfNotPresent {
-		return recipe.Container{}, fmt.Errorf("%w: container %s pulls its image %q, not if not present", errNotARecipe, c.Name, c.ImagePullPolicy)
 	}
 	profile, ok := profileOf(c.SecurityContext)
 	if !ok {

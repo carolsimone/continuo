@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
@@ -26,7 +28,9 @@ import (
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
+	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
@@ -58,12 +62,35 @@ func (n *notifiedWorkers) Notify(_ context.Context, id workerconn.Identity) erro
 	return nil
 }
 
+// fakeProber answers every view probe with a fixed log or error and keeps
+// the requests it got.
+type fakeProber struct {
+	mu       sync.Mutex
+	log      string
+	err      error
+	requests []ports.ProbeRequest
+}
+
+func (p *fakeProber) ProbeViews(_ context.Context, req ports.ProbeRequest) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.requests = append(p.requests, req)
+	return p.log, p.err
+}
+
+func (p *fakeProber) asked() []ports.ProbeRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]ports.ProbeRequest(nil), p.requests...)
+}
+
 type fixture struct {
 	db       *sqlx.DB
 	svc      *workerreports.Service
 	uploads  map[string]string
 	stops    *countedStops
 	notified *notifiedWorkers
+	prober   *fakeProber
 	lease    workerconn.Lease
 	uploadMu sync.Mutex
 }
@@ -72,7 +99,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
-	f := &fixture{db: db, uploads: map[string]string{}, stops: &countedStops{}, notified: &notifiedWorkers{}}
+	f := &fixture{db: db, uploads: map[string]string{}, stops: &countedStops{}, notified: &notifiedWorkers{}, prober: &fakeProber{}}
 	uploader := &fakes.FakeLogUploader{UploadLogFunc: func(_ context.Context, key, content string) error {
 		f.uploadMu.Lock()
 		defer f.uploadMu.Unlock()
@@ -81,7 +108,7 @@ func newFixture(t *testing.T) *fixture {
 	}}
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
-		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Logger: logger(), ErrorMessageMaxLen: 2000,
+		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Prober: f.prober, Logger: logger(), ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acme, Instance: "ec-1"}, 45*time.Second)
@@ -93,11 +120,37 @@ func newFixture(t *testing.T) *fixture {
 // handed stores an attempt of acme's dbt model handed to acme's worker.
 func (f *fixture) handed(t *testing.T) *model.Deployment {
 	t.Helper()
+	return f.handedTask(t, command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
+		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
+		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1", Attempt: 2})
+}
+
+// handedSeed stores an attempt of acme's seed analytics.fx_rates handed to
+// acme's worker, whose dependents check runs in mode; change, when set,
+// changes the dispatch first.
+func (f *fixture) handedSeed(t *testing.T, mode seedreload.DependentsCheckMode, change func(*command.DeployTask)) *model.Deployment {
+	t.Helper()
+	family := warehouse.SchemaBound
+	if mode == seedreload.ReportMode {
+		family = warehouse.LateBinding
+	}
+	cmd := command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
+		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fx_rates",
+		JobName: "prod-fx-rates-" + uuid.NewString()[:6], NodeType: "dbt-seed", ImageTag: "v1", Attempt: 0,
+		DependentsCheck: &seedreload.DependentsCheck{Mode: mode, Family: family, Relation: "analytics.fx_rates",
+			Allowed: []string{"analytics.fx_rates_current"}}}
+	if change != nil {
+		change(&cmd)
+	}
+	return f.handedTask(t, cmd)
+}
+
+// handedTask stores the attempt cmd dispatches, handed to acme's worker.
+func (f *fixture) handedTask(t *testing.T, cmd command.DeployTask) *model.Deployment {
+	t.Helper()
 	ctx := context.Background()
 	repo := postgres.NewDeploymentsRepository(f.db, logger())
-	d := model.NewDeployment(command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
-		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
-		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1", Attempt: 2}, nil, time.Now())
+	d := model.NewDeployment(cmd, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, d))
 	require.NoError(t, d.Reserve())
 	require.NoError(t, d.AssignToWorker(acme.WorkerID, time.Now().Add(15*time.Minute)))
@@ -143,6 +196,129 @@ func ended(exit int32, lastLines string) model.ExitRecord {
 	return model.ExitRecord{Ending: ending, Digest: "sha256:" + uuid.NewString(), LastLines: lastLines,
 		Containers: []model.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: exit, Reason: "Completed",
 			StartedAt: &start, FinishedAt: &end}}}
+}
+
+// dependentsCheckBlock is the result block a seed's dependents check prints,
+// with status and reason, listing bi.fx_rates_report outside the allowed set
+// and analytics.fx_rates_current inside it.
+func dependentsCheckBlock(status, reason string) string {
+	message, failures := "", 0
+	if status == "error" {
+		message, failures = reason+": bi.fx_rates_report (view, owner bi)", 1
+	}
+	return fmt.Sprintf(`{"schema_version":1,"status":%q,"message":%q,"failures":%d,"unique_id":"analytics.fx_rates","reason":%q,`+
+		`"op":"dependents_check","drop_semantics":"cascade","completeness":"exact","checked":true,"dependents":[`+
+		`{"schema":"analytics","name":"fx_rates_current","kind":"view","owner":"analytics","depth":1,"allowed":true},`+
+		`{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":false}]}`,
+		status, message, failures, reason)
+}
+
+// fxRatesFindings is what dependentsCheckBlock lists, as a report carries it.
+func fxRatesFindings(t *testing.T, probes ...seedreload.Probe) string {
+	t.Helper()
+	raw, err := json.Marshal(pkgevents.DependentsCheckFindingsOf(&seedreload.Findings{DropSemantics: "cascade", Completeness: "exact",
+		Checked: true, Probes: probes, Dependents: []seedreload.Dependent{
+			{Schema: "analytics", Name: "fx_rates_current", Kind: "view", Owner: "analytics", Depth: 1, Allowed: true},
+			{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi", Depth: 1}}}))
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// withDependentsCheck is rec with the dependents-check init container that
+// ran first, exited exit and printed block.
+func withDependentsCheck(rec model.ExitRecord, exit int32, block string) model.ExitRecord {
+	start := time.Now().Add(-2 * time.Minute).Truncate(time.Second)
+	check := model.ContainerEnd{Name: model.DependentsCheckContainer, Init: true, Terminated: true, ExitCode: exit,
+		StartedAt: &start, FinishedAt: &start, ResultBlock: block}
+	rec.Containers = append([]model.ContainerEnd{check}, rec.Containers...)
+	return rec
+}
+
+// A check that stopped a seed's load before dbt ran fails the attempt with
+// the check's reason, and its report carries the findings, as when
+// execution-controller's own Job watch reads the check's log.
+func TestExit_ADependentsCheckThatStoppedTheLoadFailsTheAttemptWithItsReason(t *testing.T) {
+	f := newFixture(t)
+	d := f.handedSeed(t, seedreload.CheckMode, nil)
+	rec := withDependentsCheck(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:" + uuid.NewString(),
+		Containers: []model.ContainerEnd{{Name: "dbt-job"}}}, 1, dependentsCheckBlock("error", "unowned_dependents"))
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonUnownedDependents), reports[0].FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInvalid), reports[0].FailureClass)
+	assert.Equal(t, "unowned_dependents: bi.fx_rates_report (view, owner bi)", reports[0].ErrorMessage)
+	got, err := json.Marshal(reports[0].DependentsCheck)
+	require.NoError(t, err)
+	assert.JSONEq(t, fxRatesFindings(t), string(got))
+	assert.Empty(t, f.prober.asked())
+}
+
+// A report-mode check never decides the attempt: a seed load that succeeded
+// reports what its check found, and the views outside the allowed set are
+// probed before the report goes, the probe's answers in it.
+func TestExit_ALateBindingLoadThatSucceededReportsItsFindingsAndProbes(t *testing.T) {
+	f := newFixture(t)
+	f.prober.log = validationresult.SentinelBegin + "\n" + `{"schema_version":1,"status":"success","message":"","failures":0,` +
+		`"unique_id":"analytics.fx_rates","op":"probe_views","checked":true,` +
+		`"views":[{"schema":"bi","name":"fx_rates_report","ok":false,"error":"VIEW_IS_STALE"}]}` + "\n" + validationresult.SentinelEnd
+	d := f.handedSeed(t, seedreload.ReportMode, func(c *command.DeployTask) { c.SeedLoadMacro = true })
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(),
+		withDependentsCheck(ended(0, "Completed successfully"), 0, dependentsCheckBlock("success", ""))))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
+	got, err := json.Marshal(reports[0].DependentsCheck)
+	require.NoError(t, err)
+	assert.JSONEq(t, fxRatesFindings(t, seedreload.Probe{Schema: "bi", Name: "fx_rates_report", Error: "VIEW_IS_STALE"}), string(got))
+	require.Len(t, f.prober.asked(), 1)
+	assert.Equal(t, ports.ProbeRequest{JobName: d.JobName(), NodeID: "analytics.fx_rates", Views: []string{"bi.fx_rates_report"}},
+		f.prober.asked()[0])
+}
+
+// A probe that cannot run marks each view not probed; the attempt still
+// succeeds. A load that failed probes nothing.
+func TestExit_AProbeThatCannotRunMarksTheViewsNotProbedAndAFailedLoadProbesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.prober.err = errors.New("deadline exceeded")
+	d := f.handedSeed(t, seedreload.ReportMode, nil)
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(),
+		withDependentsCheck(ended(0, ""), 0, dependentsCheckBlock("success", ""))))
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
+	require.NotNil(t, reports[0].DependentsCheck)
+	require.Len(t, reports[0].DependentsCheck.Probes, 1)
+	assert.Equal(t, "not probed: deadline exceeded", reports[0].DependentsCheck.Probes[0].Error)
+
+	failed := f.handedSeed(t, seedreload.ReportMode, nil)
+	require.NoError(t, f.svc.Exit(context.Background(), acme, failed.ID(),
+		withDependentsCheck(ended(1, "Database Error"), 0, dependentsCheckBlock("success", ""))))
+	assert.Len(t, f.prober.asked(), 1, "only the load that succeeded was probed")
+}
+
+// continuo-dbt names why it refused an operator's full refresh of a seed on
+// the dbt container's termination message: the attempt fails with that
+// reason, which run-controller never retries.
+func TestExit_AFullRefreshContinuoDbtRefusedFailsWithItsReason(t *testing.T) {
+	f := newFixture(t)
+	d := f.handedSeed(t, seedreload.CheckMode, func(c *command.DeployTask) { c.OverridesFullRefreshSetting = true })
+	rec := withDependentsCheck(ended(3, "dbt seed done"), 0, dependentsCheckBlock("success", ""))
+	rec.Containers[1].Reason = "Error"
+	rec.Containers[1].Message = "seed_full_refresh_kept_table: dbt kept the table of analytics.fx_rates and only inserted its rows (INSERT)"
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonSeedFullRefreshKeptTable), reports[0].FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInvalid), reports[0].FailureClass)
 }
 
 // The worker's acceptance records the Job as created and saves its "done up

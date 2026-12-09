@@ -12,7 +12,7 @@ A sentence ends at `.`, `?` or `!`, with any closing `)`, `"`, `'`, `”`, `’`
 * `run-controller` — owns runs, tasks, schedules and a copy of every promoted topology, and serves `run.v1.RunService`.
 * `catalog` — owns the Neo4j graph (live topology, code versions, failure precedents, data contracts) and serves `catalog.v1.CatalogQuery`.
 * `execution-controller` — runs each attempt of a task, and each leg of a release check, as one Kubernetes Job.
-* `worker` — runs continuo's Jobs where the data lives: every dbt run execution-controller hands it, from its Run intent to its sealed exit record.
+* `worker` — runs continuo's Jobs where the data lives: every dbt task execution-controller hands it, whatever its operation, from its Run intent to its sealed exit record.
 * `release-controller` — manages the release check lifecycle, the live release and each project's production pointer.
 * `remediation` — classifies a rejected release's failing nodes and emits one heal trigger per round.
 * `agent-remediation` — proposes a fix for a rejected release with an LLM, verifies it with a release check and opens the fix PR; also how to add a remediation type.

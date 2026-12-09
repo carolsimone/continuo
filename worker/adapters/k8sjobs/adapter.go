@@ -223,18 +223,18 @@ func (j *Jobs) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
-// ReadLog reads the log of the main container of the Job's first pod; a Job
-// with no pod has none.
-func (j *Jobs) ReadLog(ctx context.Context, name string) (string, bool, error) {
+// ReadLog reads the log of the container of the name, init or main, of the
+// Job's first pod; a Job with no pod has none.
+func (j *Jobs) ReadLog(ctx context.Context, name, container string) (string, bool, error) {
 	pods, err := j.pods(ctx, name)
-	if err != nil || len(pods) == 0 || len(pods[0].Spec.Containers) == 0 {
+	if err != nil || len(pods) == 0 {
 		return "", err == nil, err
 	}
 	pod := pods[0]
 	stream, err := j.clientset.CoreV1().Pods(j.settings.Namespace).GetLogs(pod.Name,
-		&corev1.PodLogOptions{Container: pod.Spec.Containers[0].Name}).Stream(ctx)
+		&corev1.PodLogOptions{Container: container}).Stream(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("read the log of pod %s: %w", pod.Name, err)
+		return "", false, fmt.Errorf("read the log of container %s of pod %s: %w", container, pod.Name, err)
 	}
 	defer func() { _ = stream.Close() }()
 	var buf bytes.Buffer
@@ -356,6 +356,8 @@ type containerJSON struct {
 	Message    string     `json:"message,omitempty"`
 	StartedAt  *time.Time `json:"started_at,omitempty"`
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// ResultBlock is the result block an init container printed.
+	ResultBlock string `json:"result_block,omitempty"`
 }
 
 type outputJSON struct {

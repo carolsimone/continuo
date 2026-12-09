@@ -457,9 +457,12 @@ func TestTaskDispatchHandler_QueuesAFullRefreshWhoseBlockDefinesTheCommand(t *te
 
 // A full refresh whose block no longer defines the command, with a Job of the
 // attempt that survives its lost record (made while the block defined the
-// command), adopts the Job rather than refusing the attempt: refusing it would
-// end the task while its pod may still write the table. The cache can trail
-// the API, so a Job only a live read shows is adopted too.
+// command), keeps the attempt rather than refusing it: refusing it would end
+// the task while its pod may still write the table. A Job execution-controller's
+// own watch holds is adopted, and so is one only a live read shows of an
+// attempt run-controller knows as dispatched. An attempt run-controller knows
+// as running whose Job the watch does not hold runs through the worker, so it
+// is claimed from the tenant's worker, which follows its Job.
 func TestTaskDispatchHandler_AFullRefreshTheBlockNoLongerDefinesAdoptsItsSurvivingJob(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	undefined := fakeResolver{blocks: map[string]bool{"finance/dbt-model": false}}
@@ -478,8 +481,9 @@ func TestTaskDispatchHandler_AFullRefreshTheBlockNoLongerDefinesAdoptsItsSurvivi
 				}
 				repo := &stubDeploymentsRepo{}
 				out := &recordingOutbox{}
+				intents := &recordingIntents{worker: "worker-1"}
 				u := newFakeUoW(repo, &recordingCancelledRepo{})
-				u.Outbox = out
+				u.Outbox, u.WorkerIntents = out, intents
 
 				require.NoError(t, handlers.NewTaskDispatchHandler(cache, live, undefined, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
 
@@ -488,6 +492,8 @@ func TestTaskDispatchHandler_AFullRefreshTheBlockNoLongerDefinesAdoptsItsSurvivi
 				assert.Equal(t, model.StatusStarting, stored.Status(), "the record is rebuilt and follows the Job")
 				require.Len(t, out.created, 1)
 				assert.Equal(t, "queued", decodeReport(t, out.created[0])["status"])
+				claimed := known == pkgmodel.AttemptStatusRunning && where == "only in a live read"
+				assert.Equal(t, claimed, len(intents.claims) == 1, "claimed from the worker")
 			})
 		}
 	}

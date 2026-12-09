@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 )
@@ -39,9 +38,9 @@ func (o *Observer) readLogs(ctx context.Context, d *model.Deployment) model.Atte
 	blockMessage, blockReason := model.ResultBlockFailure(block)
 	f := model.AttemptFacts{NothingToDo: model.DbtFoundNothing(tail, d.NodeType()), LogMessage: o.truncate(blockMessage), Reason: blockReason}
 	if p := o.readDependentsCheck(ioCtx, d); p != nil {
-		f.DependentsCheck = p.findings
-		if p.reason != "" {
-			f.Reason, f.LogMessage = p.reason, o.truncate(p.message)
+		f.DependentsCheck = p.Findings
+		if p.Reason != "" {
+			f.Reason, f.LogMessage = p.Reason, o.truncate(p.Message)
 		}
 	}
 	if f.LogMessage == "" {
@@ -67,16 +66,6 @@ func (o *Observer) readLogs(ctx context.Context, d *model.Deployment) model.Atte
 	return f
 }
 
-// dependentsCheckResult is what a seed attempt's dependents check container printed.
-type dependentsCheckResult struct {
-	findings *seedreload.Findings
-	// reason is why the dependents check stopped the load, decided only for a
-	// check-mode block that did not succeed and names a reason; message is
-	// that block's message.
-	reason  pkgmodel.FailureReason
-	message string
-}
-
 // dependentsCheckOf is the dependents check d's pod runs: a production attempt's seed
 // dispatch asks for one, and so may a seed-build leg's request. Any other
 // deployment runs none.
@@ -91,14 +80,11 @@ func dependentsCheckOf(d *model.Deployment) *seedreload.DependentsCheck {
 	}
 }
 
-// readDependentsCheck reads the log of d's dependents-check container and parses
-// its result block. It returns nil when d's command carries no dependents check, the
-// log cannot be read or it holds no dependents check block, which leaves the
-// attempt to the usual classification of its exit code. The mode is the one in
-// d's command, not the block's: a report-mode block never decides a reason, and
-// a seed-build leg's pod always runs in report mode, so its findings are
-// recorded and never a reason.
-func (o *Observer) readDependentsCheck(ctx context.Context, d *model.Deployment) *dependentsCheckResult {
+// readDependentsCheck reads the log of d's dependents-check container and
+// reads its result block (model.ReadDependentsCheck). It returns nil when d's
+// command carries no dependents check, the log cannot be read or it holds no
+// dependents check block.
+func (o *Observer) readDependentsCheck(ctx context.Context, d *model.Deployment) *model.DependentsCheckResult {
 	dependentsCheck := dependentsCheckOf(d)
 	if dependentsCheck == nil {
 		return nil
@@ -109,25 +95,5 @@ func (o *Observer) readDependentsCheck(ctx context.Context, d *model.Deployment)
 		return nil
 	}
 	_, raw := validationresult.Split(log)
-	if raw == "" {
-		return nil
-	}
-	p, err := validationresult.ParseWarehouseRead([]byte(raw))
-	if err != nil || p.Op != validationresult.OpDependentsCheck {
-		return nil
-	}
-	res := &dependentsCheckResult{findings: findingsOf(p)}
-	if d.Mode() == model.ModeProduction && dependentsCheck.Mode == seedreload.CheckMode && p.Status != "success" {
-		res.reason, res.message = model.ReasonFromResultBlock(p.Reason), p.Message
-	}
-	return res
-}
-
-// findingsOf is what the dependents check block p found in the warehouse.
-func findingsOf(p *validationresult.WarehouseRead) *seedreload.Findings {
-	f := &seedreload.Findings{DropSemantics: p.DropSemantics, Completeness: p.Completeness, Checked: p.Checked}
-	for _, d := range p.Dependents {
-		f.Dependents = append(f.Dependents, seedreload.Dependent(d))
-	}
-	return f
+	return model.ReadDependentsCheck(raw, dependentsCheck, d.Mode() == model.ModeProduction)
 }

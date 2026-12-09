@@ -41,7 +41,7 @@ func newJobs(t *testing.T, objects ...any) (*k8sjobs.Jobs, *fake.Clientset) {
 // attempt's Job holds is taken.
 func TestCreateCreatesAdoptsOrFindsTheNameTaken(t *testing.T) {
 	jobs, cs := newJobs(t)
-	r := readGoldenRecipe(t)
+	r := readGoldenRecipe(t, "dbt-run")
 	ctx := context.Background()
 
 	_, adopted, err := jobs.Create(ctx, "a-1", 1041, r)
@@ -102,12 +102,13 @@ func TestObserveReadsTheJobAndItsPods(t *testing.T) {
 func TestTheNotesOnAJobAreReadBack(t *testing.T) {
 	jobs, _ := newJobs(t)
 	ctx := context.Background()
-	r := readGoldenRecipe(t)
+	r := readGoldenRecipe(t, "dbt-run")
 	_, _, err := jobs.Create(ctx, "a-1", 1041, r)
 	require.NoError(t, err)
 	at := time.Date(2026, 12, 6, 10, 4, 51, 0, time.UTC)
 	rec := attempt.Record{Attempt: "a-1", Intent: 1041, Ending: pkgmodel.WorkerEndingNone, LastLines: "done",
-		Containers: []attempt.ContainerEnd{{Name: "dbt-job", Terminated: true, StartedAt: &at, FinishedAt: &at}},
+		Containers: []attempt.ContainerEnd{{Name: "dependents-check", Init: true, Terminated: true, StartedAt: &at, FinishedAt: &at,
+			ResultBlock: `{"op": "dependents_check"}`}, {Name: "dbt-job", Terminated: true, StartedAt: &at, FinishedAt: &at}},
 		Output:     []attempt.OutputTotal{{Container: "dbt-job", Bytes: 4, Complete: true}}}.Sealed()
 
 	held, err := jobs.List(ctx)
@@ -144,7 +145,7 @@ func TestTheNotesOnAJobAreReadBack(t *testing.T) {
 func TestTheJudgedEndingIsNotedOnTheJobAndReadBack(t *testing.T) {
 	jobs, cs := newJobs(t)
 	ctx := context.Background()
-	r := readGoldenRecipe(t)
+	r := readGoldenRecipe(t, "dbt-run")
 	_, _, err := jobs.Create(ctx, "a-1", 1041, r)
 	require.NoError(t, err)
 
@@ -168,17 +169,19 @@ func TestTheJudgedEndingIsNotedOnTheJobAndReadBack(t *testing.T) {
 	assert.Nil(t, held[0].Judged, "a note that does not parse is no judgement")
 }
 
-// The log is the main container's.
-func TestReadLogReadsTheMainContainer(t *testing.T) {
+// The log is the named container's, init or main.
+func TestReadLogReadsTheNamedContainer(t *testing.T) {
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-x", Namespace: "continuo-jobs", Labels: map[string]string{"job-name": "job-1"}},
-		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dbt-job"}}}}
+		Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "dependents-check"}}, Containers: []corev1.Container{{Name: "dbt-job"}}}}
 	jobs, _ := newJobs(t, pod)
-	log, complete, err := jobs.ReadLog(context.Background(), "job-1")
-	require.NoError(t, err)
-	assert.True(t, complete)
-	assert.Equal(t, "fake logs", log, "the fake clientset's log of every container")
+	for _, container := range []string{"dbt-job", "dependents-check"} {
+		log, complete, err := jobs.ReadLog(context.Background(), "job-1", container)
+		require.NoError(t, err)
+		assert.True(t, complete)
+		assert.Equal(t, "fake logs", log, "the fake clientset's log of every container")
+	}
 
-	none, _, err := jobs.ReadLog(context.Background(), "job-2")
+	none, _, err := jobs.ReadLog(context.Background(), "job-2", "dbt-job")
 	require.NoError(t, err)
 	assert.Empty(t, none, "a Job with no pod has no log")
 }
@@ -188,12 +191,13 @@ func TestReadLogReadsTheMainContainer(t *testing.T) {
 func TestTheLargestRecordFitsTheJobsAnnotations(t *testing.T) {
 	jobs, cs := newJobs(t)
 	ctx := context.Background()
-	r := readGoldenRecipe(t)
+	r := readGoldenRecipe(t, "dbt-run")
 	_, _, err := jobs.Create(ctx, "a-1", 1, r)
 	require.NoError(t, err)
 	var ends []attempt.ContainerEnd
 	for i := 0; i < 4; i++ {
-		ends = append(ends, attempt.ContainerEnd{Name: "c", Terminated: true, Message: strings.Repeat("m", 4096)})
+		ends = append(ends, attempt.ContainerEnd{Name: "c", Init: true, Terminated: true, Message: strings.Repeat("m", 4096),
+			ResultBlock: strings.Repeat("\"", (attempt.MaxResultBlocksBytes-attempt.MaxResultBlockBytes)/8)})
 	}
 	rec := attempt.Record{Attempt: "a-1", Ending: pkgmodel.WorkerEndingNone, Containers: ends,
 		ResultBlock: strings.Repeat("\"", attempt.MaxResultBlockBytes/2), LastLines: strings.Repeat("\x01", attempt.MaxLastLinesBytes/6),
