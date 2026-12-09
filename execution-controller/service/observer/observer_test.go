@@ -11,6 +11,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/service/viewprobe"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
@@ -349,7 +350,7 @@ func TestProbeViews_AProbeThatCannotRunMarksEachViewNotProbed(t *testing.T) {
 	}
 }
 
-// The probe is bounded by probeTimeout, whatever the prober does with its context.
+// The probe is bounded by viewprobe.Timeout, whatever the prober does with its context.
 func TestProbeViews_BoundsTheProbeByItsTimeout(t *testing.T) {
 	var deadline time.Time
 	prober := &fakeProber{onProbe: func(ctx context.Context) { deadline, _ = ctx.Deadline() }, log: probeBlock(true, `[]`)}
@@ -357,7 +358,7 @@ func TestProbeViews_BoundsTheProbeByItsTimeout(t *testing.T) {
 
 	observerWithProber(prober).probeViews(context.Background(), seedDeployment(seedreload.ReportMode), succeededFacts(reportFindings()))
 
-	assert.WithinDuration(t, before.Add(probeTimeout), deadline, 2*time.Second)
+	assert.WithinDuration(t, before.Add(viewprobe.Timeout), deadline, 2*time.Second)
 }
 
 // seedBuildDeployment is a seed-build leg whose pod runs a dependents check in mode.

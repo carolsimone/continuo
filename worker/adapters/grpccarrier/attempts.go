@@ -92,7 +92,7 @@ func exitToProto(r attempt.Record) *workerv1.Exit {
 		LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Intent: r.Intent, DoneUpTo: r.DoneUpTo}
 	for _, c := range r.Containers {
 		end := &workerv1.ContainerEnd{Name: c.Name, Init: c.Init, Terminated: c.Terminated, ExitCode: c.ExitCode,
-			Reason: c.Reason, Message: c.Message}
+			Reason: c.Reason, Message: c.Message, ResultBlock: c.ResultBlock}
 		if c.StartedAt != nil {
 			end.StartedAt = timestamppb.New(*c.StartedAt)
 		}

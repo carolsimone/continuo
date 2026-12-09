@@ -100,6 +100,32 @@ func TestABoundedRecordFitsTheAnnotations(t *testing.T) {
 	assert.Equal(t, small, small.Bounded())
 }
 
+// The init containers' result blocks travel while together they fit their
+// budget, in the order the containers run; a block that does not fit is left
+// out with a note naming its container, and a main container's end carries
+// none. A block takes part in the digest.
+func TestInitResultBlocksShareABudget(t *testing.T) {
+	half := strings.Repeat("{", attempt.MaxInitResultBlocksBytes/2)
+	rec := attempt.Record{Containers: []attempt.ContainerEnd{
+		{Name: "first", Init: true, ResultBlock: half},
+		{Name: "second", Init: true, ResultBlock: half + "{"},
+		{Name: "third", Init: true, ResultBlock: "{}"},
+		{Name: "dbt-job", ResultBlock: "{}"},
+	}}.Bounded()
+
+	assert.Equal(t, half, rec.Containers[0].ResultBlock)
+	assert.Empty(t, rec.Containers[1].ResultBlock, "over what the budget has left")
+	assert.Equal(t, "{}", rec.Containers[2].ResultBlock, "a later block that fits still travels")
+	assert.Empty(t, rec.Containers[3].ResultBlock, "the main container's block is the record's")
+	assert.Contains(t, rec.PlatformText, "the result block of init container second was")
+
+	sealed := rec.Sealed()
+	other := rec
+	other.Containers = append([]attempt.ContainerEnd(nil), rec.Containers...)
+	other.Containers[2].ResultBlock = "{ }"
+	assert.NotEqual(t, sealed.Digest, other.Sealed().Digest)
+}
+
 // Text that is not valid UTF-8, and the line and paragraph separators, cost
 // what they take escaped, so invalid bytes cannot push a record past the
 // annotation limit.

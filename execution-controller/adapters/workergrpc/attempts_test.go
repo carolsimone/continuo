@@ -6,8 +6,10 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
@@ -27,6 +30,8 @@ import (
 	"github.com/carolsimone/continuo/pkg/outbox"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/seedreload"
+	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
@@ -48,6 +53,13 @@ func (noStops) JobReaped(string) {}
 // reports.
 func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	t.Helper()
+	return startWorkProbing(t, nil)
+}
+
+// startWorkProbing is startWork, with the views of a late-binding seed load
+// probed by prober.
+func startWorkProbing(t *testing.T, prober ports.ViewProber) (*harness, wakeSignal, *fakes.FakeLogUploader) {
+	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
 	signal := wakeSignal{ch: make(chan struct{}, 1)}
@@ -55,7 +67,7 @@ func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	reports := workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
-		Uploader: uploader, StopMetrics: noStops{}, Logger: quiet,
+		Uploader: uploader, StopMetrics: noStops{}, Prober: prober, Logger: quiet,
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},
@@ -197,6 +209,79 @@ func exit(attempt, digest string, exitCode int32) *workerv1.FromWorker {
 		Version: 1, Attempt: attempt, Digest: digest, Ending: "none", Intent: 1,
 		Containers: []*workerv1.ContainerEnd{{Name: "dbt-job", Terminated: true, ExitCode: exitCode,
 			StartedAt: timestamppb.Now(), FinishedAt: timestamppb.Now()}}}}}
+}
+
+// heldProber holds every view probe until release is closed, and counts the
+// probes it was asked for.
+type heldProber struct {
+	release chan struct{}
+	asked   atomic.Int32
+}
+
+func (p *heldProber) ProbeViews(ctx context.Context, _ ports.ProbeRequest) (string, error) {
+	p.asked.Add(1)
+	select {
+	case <-p.release:
+		return "", errors.New("no probe in this test")
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// assignSeedToWorker stores an attempt of tenant default's seed analytics.fx_rates,
+// whose dependents check runs in report mode, handed to its worker.
+func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
+	t.Helper()
+	ctx := context.Background()
+	repo := postgres.NewDeploymentsRepository(db, slog.Default())
+	d := model.NewDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),
+		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fx_rates",
+		JobName: "prod-fx-rates-" + uuid.NewString()[:6], NodeType: "dbt-seed", ImageTag: "v1",
+		DependentsCheck: &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding,
+			Relation: "analytics.fx_rates"}}, nil, time.Now())
+	require.NoError(t, repo.Add(ctx, d))
+	require.NoError(t, d.Reserve())
+	require.NoError(t, d.AssignToWorker("worker", time.Now().Add(15*time.Minute)))
+	require.NoError(t, repo.Save(ctx, d))
+	return d
+}
+
+// A late-binding seed load whose views are being probed keeps no other
+// report of the worker waiting: the probe runs off the connection's loop, so
+// another attempt's exit record is stored and answered meanwhile, and the
+// record sent again during the probe starts no second probe. Once the probe ends, the seed's record is answered too.
+func TestAProbedExitRecordKeepsNoOtherReportWaiting(t *testing.T) {
+	prober := &heldProber{release: make(chan struct{})}
+	h, _, _ := startWorkProbing(t, prober)
+	cert := h.register(t, "worker")
+	seed := assignSeedToWorker(t, h.db)
+	other := assignToWorker(t, h.db)
+	stream, cancel := connect(t, h, cert, 0)
+	defer cancel()
+
+	start := timestamppb.Now()
+	block := `{"schema_version":1,"status":"success","message":"","failures":0,"unique_id":"analytics.fx_rates",` +
+		`"op":"dependents_check","drop_semantics":"cascade","completeness":"exact","checked":true,"dependents":[` +
+		`{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":false}]}`
+	seedExit := exit(seed.ID().String(), "sha256:seed", 0)
+	seedExit.GetExit().JobSucceeded = true
+	seedExit.GetExit().Containers = append([]*workerv1.ContainerEnd{{Name: "dependents-check", Init: true, Terminated: true,
+		StartedAt: start, FinishedAt: start, ResultBlock: block}}, seedExit.GetExit().Containers...)
+	require.NoError(t, stream.Send(seedExit))
+	require.Eventually(t, func() bool { return prober.asked.Load() == 1 }, 10*time.Second, 10*time.Millisecond, "the probe started")
+	require.NoError(t, stream.Send(seedExit))
+	require.NoError(t, stream.Send(exit(other.ID().String(), "sha256:other", 0)))
+
+	stored := recvExitStored(t, stream)
+	assert.Equal(t, other.ID().String(), stored.GetAttempt(), "answered while the seed's views are probed")
+	assert.Equal(t, int32(1), prober.asked.Load(), "the record sent again started no second probe")
+
+	close(prober.release)
+	stored = recvExitStored(t, stream)
+	assert.Equal(t, seed.ID().String(), stored.GetAttempt())
+	var status string
+	require.NoError(t, h.db.Get(&status, `SELECT status FROM deployments WHERE id = $1`, seed.ID()))
+	assert.Equal(t, "done", status)
 }
 
 // After Welcome the instance numbers the worker's unsent Run and sends it,

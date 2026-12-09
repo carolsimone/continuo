@@ -294,7 +294,7 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 	}
 	for _, c := range e.GetContainers() {
 		end := model.ContainerEnd{Name: c.GetName(), Init: c.GetInit(), Terminated: c.GetTerminated(),
-			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage()}
+			ExitCode: c.GetExitCode(), Reason: c.GetReason(), Message: c.GetMessage(), ResultBlock: c.GetResultBlock()}
 		if c.GetStartedAt() != nil {
 			t := c.GetStartedAt().AsTime()
 			end.StartedAt = &t

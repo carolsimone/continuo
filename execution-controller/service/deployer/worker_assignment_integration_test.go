@@ -31,7 +31,7 @@ import (
 // fakeRecipes writes a one-container recipe named after the Job, or fails.
 type fakeRecipes struct{ err error }
 
-func (f fakeRecipes) RunRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
+func (f fakeRecipes) TaskRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
 	if f.err != nil {
 		return recipe.Recipe{}, f.err
 	}
@@ -78,11 +78,18 @@ func registerWorker(t *testing.T, db *sqlx.DB) workerconn.Identity {
 // seedOperation inserts a pending dbt model attempt of operation op.
 func seedOperation(t *testing.T, db *sqlx.DB, op string) uuid.UUID {
 	t.Helper()
+	return seedTask(t, db, "dbt-model", op)
+}
+
+// seedTask stores a reserved-to-be attempt of a node of nodeType whose
+// operation is op.
+func seedTask(t *testing.T, db *sqlx.DB, nodeType, op string) uuid.UUID {
+	t.Helper()
 	id := uuid.New()
 	payload, err := json.Marshal(serialization.DeployTaskFromDomain(command.DeployTask{
 		TaskID: uuid.New().String(), RunID: uuid.New().String(), ScheduleName: "daily", ProjectName: "dbt",
 		SchemaName: "public", TableName: "orders", JobName: "dbt-public-orders-" + uuid.NewString()[:8],
-		NodeType: "dbt-model", ImageTag: "sha-abc", Operation: op, TimeoutSeconds: 3600,
+		NodeType: nodeType, ImageTag: "sha-abc", Operation: op, TimeoutSeconds: 3600,
 	}))
 	require.NoError(t, err)
 	_, err = db.Exec(`INSERT INTO deployments (id, task_id, run_id, job_params, next_attempt_at, tenant_id)
@@ -137,19 +144,30 @@ func TestLaunch_HandsADbtRunToTheWorkerWhileTheWorkerIsOffline(t *testing.T) {
 	assert.Zero(t, outboxCountByType(t, db, event.EventTypeTaskStatusReport), "nothing is reported until the worker answers")
 }
 
-// Every other operation stays on execution-controller's own Job path.
-func TestLaunch_KeepsATestOnExecutionControllersOwnPath(t *testing.T) {
+// Every operation of a dbt task is handed to the worker, and a Python node's
+// attempt stays on execution-controller's own Job path.
+func TestLaunch_HandsEveryDbtOperationToTheWorkerAndKeepsAPythonNode(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
 	registerWorker(t, db)
-	id := seedOperation(t, db, "test")
+	var dbt []uuid.UUID
+	for _, op := range []string{"test", "build", "full_refresh"} {
+		dbt = append(dbt, seedOperation(t, db, op))
+	}
+	python := seedTask(t, db, "python-node", "")
 	fk := &fakeDeployer{}
 
 	require.NoError(t, workerDispatcher(db, fk, fakeRecipes{}, &recordingNotifier{}).ProcessBatch(context.Background()))
 
-	assert.Equal(t, 1, fk.calls())
+	assert.Equal(t, 1, fk.calls(), "only the Python node's Job is created by execution-controller")
+	for _, id := range dbt {
+		var row handedRow
+		require.NoError(t, db.Get(&row, `SELECT status, worker_id, start_by, deployed_at FROM deployments WHERE id = $1`, id))
+		require.NotNil(t, row.WorkerID)
+		assert.Equal(t, "worker", *row.WorkerID)
+	}
 	var worker *string
-	require.NoError(t, db.Get(&worker, `SELECT worker_id FROM deployments WHERE id = $1`, id))
+	require.NoError(t, db.Get(&worker, `SELECT worker_id FROM deployments WHERE id = $1`, python))
 	assert.Nil(t, worker)
 }
 

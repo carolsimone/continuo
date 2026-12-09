@@ -27,9 +27,9 @@ type Jobs interface {
 	Observe(ctx context.Context, name string) (attempt.Observation, error)
 	// Delete deletes the Job and, before it goes, every pod of it.
 	Delete(ctx context.Context, name string) error
-	// ReadLog reads the log of the main container of the Job's pod; complete
-	// is false when some of it could not be read.
-	ReadLog(ctx context.Context, name string) (log string, complete bool, err error)
+	// ReadLog reads the log of the container of the name, init or main, of
+	// the Job's pod; complete is false when some of it could not be read.
+	ReadLog(ctx context.Context, name, container string) (log string, complete bool, err error)
 	// Judge notes on the Job how the worker judged the attempt it is about to
 	// end by deleting the Job.
 	Judge(ctx context.Context, name string, j attempt.Judged) error

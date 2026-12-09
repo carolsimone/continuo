@@ -63,8 +63,8 @@ func TestBuildPodSpec_ALoadThatOverridesTheFullRefreshSettingRunsContinuoDbt(t *
 		assert.NotContains(t, value, "should_full_refresh", name)
 	}
 	assert.Equal(t, "a1c3e5f7-2b4d-4f60-8a1c-3e5f7b9d1a2c", env["TASK_ID"], "the ordinary dbt env stays")
-	assert.Equal(t, corev1.TerminationMessageReadFile, team.TerminationMessagePolicy)
-	assert.Equal(t, "/dev/termination-log", team.TerminationMessagePath)
+	assert.Empty(t, team.TerminationMessagePath, "Kubernetes' default path, /dev/termination-log, where continuo-dbt writes its refusal")
+	assert.Empty(t, team.TerminationMessagePolicy, "Kubernetes' default policy reads that file")
 	assert.Contains(t, team.VolumeMounts, workdirVolumeMount(team.Name))
 	assert.Contains(t, spec.Volumes, workdirVolume(team.Name))
 	assert.Contains(t, team.VolumeMounts, corev1.VolumeMount{Name: "parse-cache", MountPath: "/project/target"},

@@ -81,7 +81,8 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	rec := attempt.Record{Attempt: "a-7", Intent: 7, DoneUpTo: 7, Ending: pkgmodel.WorkerEndingRefused,
 		Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: "text", LogLocation: "logs/x", ResultBlock: "{}",
 		LastLines: "last", JobSucceeded: true, Digest: "sha256:d",
-		Containers: []attempt.ContainerEnd{{Name: "dbt-job", Init: true, Terminated: true, ExitCode: 3, Reason: "Error", Message: "m", StartedAt: &at, FinishedAt: &at}},
+		Containers: []attempt.ContainerEnd{{Name: "dbt-job", Init: true, Terminated: true, ExitCode: 3, Reason: "Error", Message: "m", StartedAt: &at, FinishedAt: &at,
+			ResultBlock: `{"op": "dependents_check"}`}},
 		Output:     []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
 	require.NoError(t, stream.Send(protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-7", AcceptedIntent: 7, DoneUpTo: 7,
 		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}}}))
@@ -106,8 +107,9 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	assert.Equal(t, []uint64{7, 7}, []uint64{e.GetIntent(), e.GetDoneUpTo()})
 	require.Len(t, e.GetContainers(), 1)
 	c := e.GetContainers()[0]
-	assert.Equal(t, []any{"dbt-job", true, true, int32(3), "Error", "m", at, at},
-		[]any{c.GetName(), c.GetInit(), c.GetTerminated(), c.GetExitCode(), c.GetReason(), c.GetMessage(), c.GetStartedAt().AsTime(), c.GetFinishedAt().AsTime()})
+	assert.Equal(t, []any{"dbt-job", true, true, int32(3), "Error", "m", at, at, `{"op": "dependents_check"}`},
+		[]any{c.GetName(), c.GetInit(), c.GetTerminated(), c.GetExitCode(), c.GetReason(), c.GetMessage(), c.GetStartedAt().AsTime(),
+			c.GetFinishedAt().AsTime(), c.GetResultBlock()})
 	require.Len(t, e.GetOutput(), 1)
 	assert.Equal(t, uint64(9), e.GetOutput()[0].GetBytes())
 

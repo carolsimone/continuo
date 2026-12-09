@@ -401,6 +401,10 @@ message ContainerEnd {
   // When the container started running, unset when it never did.
   google.protobuf.Timestamp started_at = 7;
   google.protobuf.Timestamp finished_at = 8;
+  // The text an init container printed between the result block markers
+  // (pkg/validationresult), empty when it printed none; a main container's
+  // is the record's result_block.
+  string result_block = 9;
 }
 
 message OutputTotal {

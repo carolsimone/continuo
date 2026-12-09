@@ -21,14 +21,12 @@ type workerAssignment struct {
 }
 
 // GoesToWorker reports whether the attempt cmd dispatches runs through the
-// worker: a dbt task (a model, seed or snapshot) whose operation is run, with
-// no dependents check, no seed load macro and no override of a seed's full
-// refresh setting. Every other attempt runs on execution-controller's own
-// Job path.
+// worker: every attempt of a dbt task (a model, seed or snapshot), whatever
+// its operation, with its dependents check, its seed load macro and its
+// override of a seed's full refresh setting. A Python node's attempt runs on
+// execution-controller's own Job path.
 func GoesToWorker(cmd command.DeployTask) bool {
-	nt := pkgmodel.NodeType(cmd.NodeType)
-	return isRunOperation(cmd.Operation) && nt.Runtime() == pkgmodel.NodeRuntimeDbt &&
-		cmd.DependentsCheck == nil && !cmd.SeedLoadMacro && !cmd.OverridesFullRefreshSetting
+	return pkgmodel.NodeType(cmd.NodeType).Runtime() == pkgmodel.NodeRuntimeDbt
 }
 
 // AssignToWorker hands a reserved attempt of a task to the worker workerID,

@@ -2135,8 +2135,12 @@ type ContainerEnd struct {
 	Reason     string `protobuf:"bytes,5,opt,name=reason,proto3" json:"reason,omitempty"`
 	Message    string `protobuf:"bytes,6,opt,name=message,proto3" json:"message,omitempty"`
 	// When the container started running, unset when it never did.
-	StartedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
-	FinishedAt    *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	StartedAt  *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	FinishedAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	// The text an init container printed between the result block markers
+	// (pkg/validationresult), empty when it printed none; a main container's
+	// is the record's result_block.
+	ResultBlock   string `protobuf:"bytes,9,opt,name=result_block,json=resultBlock,proto3" json:"result_block,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2225,6 +2229,13 @@ func (x *ContainerEnd) GetFinishedAt() *timestamppb.Timestamp {
 		return x.FinishedAt
 	}
 	return nil
+}
+
+func (x *ContainerEnd) GetResultBlock() string {
+	if x != nil {
+		return x.ResultBlock
+	}
+	return ""
 }
 
 type OutputTotal struct {
@@ -2808,7 +2819,7 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\rjob_succeeded\x18\f \x01(\bR\fjobSucceeded\x12\x16\n" +
 	"\x06intent\x18\r \x01(\x04R\x06intent\x12\x1c\n" +
 	"\n" +
-	"done_up_to\x18\x0e \x01(\x04R\bdoneUpTo\"\x9d\x02\n" +
+	"done_up_to\x18\x0e \x01(\x04R\bdoneUpTo\"\xc0\x02\n" +
 	"\fContainerEnd\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04init\x18\x02 \x01(\bR\x04init\x12\x1e\n" +
@@ -2821,7 +2832,8 @@ const file_proto_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
 	"started_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12;\n" +
 	"\vfinished_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"finishedAt\"]\n" +
+	"finishedAt\x12!\n" +
+	"\fresult_block\x18\t \x01(\tR\vresultBlock\"]\n" +
 	"\vOutputTotal\x12\x1c\n" +
 	"\tcontainer\x18\x01 \x01(\tR\tcontainer\x12\x14\n" +
 	"\x05bytes\x18\x02 \x01(\x04R\x05bytes\x12\x1a\n" +

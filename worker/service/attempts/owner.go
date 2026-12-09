@@ -707,15 +707,31 @@ func mainName(obs attempt.Observation) string {
 
 // finish delivers the log of an attempt that ended, seals its exit record on
 // its Job (when the Job still exists) and sends it. A log that cannot be
-// stored within StoreWait is left out, and the record says so.
+// stored within StoreWait is left out, and the record says so. Each init
+// container that ran has its log read for the result block it printed, which
+// travels on its end in the record.
 func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	log, complete := "", false
-	if obs.Started() {
+	main := mainName(obs)
+	if obs.Started() && main != "" {
 		var err error
-		log, complete, err = o.jobs.ReadLog(ctx, h.name)
+		log, complete, err = o.jobs.ReadLog(ctx, h.name, main)
 		if err != nil {
 			o.logger.Warn("Reading the attempt's log failed", "job_name", h.name, "error", err)
 		}
+	}
+	ends := obs.ContainerEnds()
+	for i, c := range ends {
+		if !c.Init || (c.StartedAt == nil && !c.Terminated) {
+			continue
+		}
+		initLog, _, err := o.jobs.ReadLog(ctx, h.name, c.Name)
+		if err != nil {
+			o.logger.Warn("Reading the log of an init container failed; its result block is left out", "job_name", h.name,
+				"container", c.Name, "error", err)
+			continue
+		}
+		ends[i].ResultBlock, _ = attempt.Printed(initLog)
 	}
 	o.mu.Lock()
 	judged := h.judged
@@ -723,9 +739,9 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	ending, text := obs.Ending(judged)
 	block, last := attempt.Printed(log)
 	rec := attempt.Record{Attempt: h.attempt, Intent: h.intent, Ending: ending, PlatformText: text,
-		Containers: obs.ContainerEnds(), LogLocation: o.deliver(ctx, h, log), ResultBlock: block, LastLines: last,
+		Containers: ends, LogLocation: o.deliver(ctx, h, log), ResultBlock: block, LastLines: last,
 		JobSucceeded: obs.JobSucceeded}
-	if main := mainName(obs); main != "" {
+	if main != "" {
 		rec.Output = []attempt.OutputTotal{{Container: main, Bytes: uint64(len(log)), Complete: complete}}
 	}
 	rec = rec.Bounded().Sealed()

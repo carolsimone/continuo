@@ -22,20 +22,24 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	"github.com/carolsimone/continuo/execution-controller/service/viewprobe"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/google/uuid"
 )
 
 // Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
-// it commits; ErrorMessageMaxLen cuts the failure message an attempt reports
-// (0 keeps it whole).
+// it commits; Prober probes the views a late-binding seed load may have left
+// stale (viewprobe.Probe); ErrorMessageMaxLen cuts the failure message an
+// attempt reports (0 keeps it whole).
 type Deps struct {
 	NewUoW             func() uow.UnitOfWork
 	Uploader           ports.LogUploader
 	StopMetrics        ports.StopMetrics
 	Intents            ports.IntentNotifier
+	Prober             ports.ViewProber
 	Logger             *slog.Logger
 	ErrorMessageMaxLen int
 }
@@ -210,12 +214,19 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 // means, in one transaction: it saves the "done up to" the record carries
 // with it (a record that has no Job), records the record's
 // ending, digest and facts, classifies the attempt (model.Classify), reports
-// it succeeded, stopped or failed and frees its Job capacity. A nil error
-// means the record is stored, or needs no storing: a record already stored,
-// one of an attempt that already ended, and one of an attempt that is not the
-// worker's; the worker is then answered ExitStored.
+// it succeeded, stopped or failed and frees its Job capacity. A late-binding
+// seed load that succeeded has the views its dependents check found outside
+// the allowed set probed first, outside any transaction, since the probe
+// waits on a Job (up to viewprobe.Timeout); the report carries their
+// answers. A nil error means the record is stored, or needs no storing: a
+// record already stored, one of an attempt that already ended, and one of an
+// attempt that is not the worker's; the worker is then answered ExitStored.
 func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) error {
-	err := s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
+	probes, err := s.probeBefore(ctx, worker, attempt, rec)
+	if err != nil {
+		return fmt.Errorf("store the exit record of attempt %s: %w", attempt, err)
+	}
+	err = s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
 		if rec.DoneUpTo > 0 {
 			if err := u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, rec.DoneUpTo); err != nil {
 				return err
@@ -232,10 +243,10 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 			s.deps.Logger.Warn("The worker named an ending execution-controller does not know; its exit code decides",
 				"attempt", attempt, "ending", rec.Ending)
 		}
-		if _, err := d.RecordExit(rec); err != nil {
+		if err := s.record(d, rec); err != nil {
 			return err
 		}
-		d.Observe(s.printedFacts(d, rec))
+		d.RecordProbes(probes)
 		return s.settle(ctx, u, d)
 	})
 	if errors.Is(err, errNotTheWorkers) {
@@ -249,11 +260,54 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 	return nil
 }
 
-// printedFacts returns what the main container printed, as the record
-// carries it: the failure its result block names, else its last lines, as
-// the failure message; whether dbt matched no node; and the keys of the log
-// and the result block when the log was stored (Deliver) where this
-// attempt's log goes.
+// record records rec on d: its ending, digest and facts, then what its
+// containers printed (printedFacts).
+func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
+	if _, err := d.RecordExit(rec); err != nil {
+		return err
+	}
+	d.Observe(s.printedFacts(d, rec))
+	return nil
+}
+
+// probeBefore probes, before Exit's transaction, the views of a late-binding
+// seed load the record shows succeeded (viewprobe.Probe), judged on the
+// facts the attempt would settle on: the attempt is read, rec recorded on
+// that copy, which is never saved, and the read's transaction is rolled back
+// before the probe runs. It returns nil, and probes nothing, for an attempt
+// that is not the worker's, that already ended or whose record is stored.
+func (s *Service) probeBefore(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) ([]seedreload.Probe, error) {
+	var d *model.Deployment
+	err := s.inTx(ctx, worker, attempt, func(_ uow.UnitOfWork, loaded *model.Deployment) error {
+		if loaded.ExitDigest() != "" || !loaded.AwaitingResult() {
+			return errNoProbe
+		}
+		if err := s.record(loaded, rec); err != nil {
+			return err
+		}
+		d = loaded
+		return errNoProbe
+	})
+	if d == nil {
+		if errors.Is(err, errNoProbe) || errors.Is(err, errNotTheWorkers) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return viewprobe.Probe(ctx, s.deps.Prober, s.deps.Logger, d, d.Facts()), nil
+}
+
+// errNoProbe rolls back probeBefore's read: it writes nothing.
+var errNoProbe = errors.New("the read before a probe writes nothing")
+
+// printedFacts returns what the containers printed, as the record carries
+// it: the failure the main container's result block names, else its last
+// lines, as the failure message; whether dbt matched no node; what the
+// seed's dependents check found, from the result block of the
+// dependents-check init container (model.ReadDependentsCheck), and, when it
+// stopped the load, its reason and message, which win over the main
+// container's; and the keys of the log and the result block when the log was
+// stored (Deliver) where this attempt's log goes.
 func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.AttemptFacts {
 	message, reason := model.ResultBlockFailure(rec.ResultBlock)
 	if message == "" {
@@ -261,6 +315,12 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 	}
 	f := model.AttemptFacts{Reason: reason, LogMessage: reports.TruncateMessage(message, s.deps.ErrorMessageMaxLen),
 		NothingToDo: model.DbtFoundNothing(rec.LastLines, d.NodeType())}
+	if p := model.ReadDependentsCheck(rec.InitResultBlock(model.DependentsCheckContainer), d.Command().DependentsCheck, true); p != nil {
+		f.DependentsCheck = p.Findings
+		if p.Reason != "" {
+			f.Reason, f.LogMessage = p.Reason, reports.TruncateMessage(p.Message, s.deps.ErrorMessageMaxLen)
+		}
+	}
 	if rec.LogLocation != "" && rec.LogLocation == model.LogKey(d) {
 		f.LogKey = rec.LogLocation
 		if rec.ResultBlock != "" {

@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "job": {
+    "name": "prod-sales-analytics-fct-orders-3f9c2a-a2",
+    "kind": "task",
+    "labels": {
+      "app": "dbt-job",
+      "attempt": "2",
+      "project_name": "sales",
+      "run-id": "9a1b4f20-0000-4000-8000-000000000002",
+      "schedule": "daily",
+      "schema_name": "analytics",
+      "table_name": "fct_orders",
+      "task-id": "3f9c2a7e-0000-4000-8000-000000000001"
+    },
+    "start_timeout_seconds": 900,
+    "deadline_seconds": 4500,
+    "stop_on_start_error": true
+  },
+  "scratch": [
+    "parse-cache",
+    "dbt-logs",
+    "tmp-dbt-job"
+  ],
+  "containers": [
+    {
+      "name": "dbt-job",
+      "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "command": [
+        "dbt",
+        "test",
+        "--select",
+        "fct_orders"
+      ],
+      "env": [
+        {
+          "name": "TASK_ID",
+          "value": "3f9c2a7e-0000-4000-8000-000000000001"
+        },
+        {
+          "name": "TASK_ATTEMPT",
+          "value": "2"
+        },
+        {
+          "name": "SCHEDULE_ID",
+          "value": "9a1b4f20-0000-4000-8000-000000000002"
+        },
+        {
+          "name": "SCHEDULE_NAME",
+          "value": "daily"
+        },
+        {
+          "name": "PROJECT_NAME",
+          "value": "sales"
+        },
+        {
+          "name": "SCHEMA",
+          "value": "analytics"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "fct_orders"
+        },
+        {
+          "name": "JOB_NAME",
+          "value": "prod-sales-analytics-fct-orders-3f9c2a-a2"
+        },
+        {
+          "name": "DBT_TARGET_PATH",
+          "value": "/project/target"
+        },
+        {
+          "name": "DBT_LOG_PATH",
+          "value": "/dbt-logs"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "parse-cache",
+          "path": "/project/target"
+        },
+        {
+          "scratch": "dbt-logs",
+          "path": "/dbt-logs"
+        },
+        {
+          "scratch": "tmp-dbt-job",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "base"
+    }
+  ]
+}

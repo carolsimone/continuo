@@ -41,10 +41,6 @@ const (
 	// uploads, a view probe, one transaction and a few Kubernetes calls.
 	processTimeout = 2 * time.Minute
 
-	// probeTimeout bounds the probe of the views a seed's load may have left
-	// stale.
-	probeTimeout = 40 * time.Second
-
 	// liveRecheck is when an attempt the cache shows ended, but a live read
 	// does not, is checked again; the watch event that catches the cache up
 	// usually comes sooner.

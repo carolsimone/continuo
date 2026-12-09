@@ -13,6 +13,7 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
@@ -23,9 +24,11 @@ import (
 
 // fakeJob is one Job of fakeJobs.
 type fakeJob struct {
-	held     ports.HeldJob
-	obs      attempt.Observation
-	log      string
+	held ports.HeldJob
+	obs  attempt.Observation
+	log  string
+	// initLogs is what each init container printed, by its name.
+	initLogs map[string]string
 	deleted  bool
 	sealed   *attempt.Record
 	storedAt *time.Time
@@ -47,7 +50,7 @@ type fakeJobs struct {
 	// late does.
 	createDelay time.Duration
 	savedButErr bool
-	changes   chan string
+	changes     chan string
 	// judgeErr makes every Judge fail; judges counts the calls.
 	judgeErr error
 	judges   int
@@ -145,10 +148,25 @@ func (f *fakeJobs) Delete(_ context.Context, name string) error {
 	return nil
 }
 
-func (f *fakeJobs) ReadLog(_ context.Context, name string) (string, bool, error) {
+// ReadLog returns the log the test set for container, an init container's
+// (setInitLog), else the main container's.
+func (f *fakeJobs) ReadLog(_ context.Context, name, container string) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if log, ok := f.jobs[name].initLogs[container]; ok {
+		return log, true, nil
+	}
 	return f.jobs[name].log, true, nil
+}
+
+// setInitLog sets what the Job's init container printed.
+func (f *fakeJobs) setInitLog(name, container, log string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.jobs[name].initLogs == nil {
+		f.jobs[name].initLogs = map[string]string{}
+	}
+	f.jobs[name].initLogs[container] = log
 }
 
 func (f *fakeJobs) Seal(_ context.Context, name string, rec attempt.Record) error {
@@ -364,6 +382,55 @@ func TestAnAttemptIsFollowedToItsSealedRecord(t *testing.T) {
 	r.owner.Stored(protocol.ExitStored{Attempt: "a-1", Digest: rec.Digest})
 	require.Eventually(t, func() bool { return r.jobs.job("job-1").deleted }, 5*time.Second, 10*time.Millisecond,
 		"deleted once the debugging window passed")
+}
+
+// endedAfterInit is a Job whose pod ran the init container init, which
+// exited initExit, and then, when initExit is 0, its main container, which
+// exited 0.
+func endedAfterInit(init string, initExit int32) attempt.Observation {
+	at := time.Now()
+	obs := ended(0)
+	obs.Pods[0].Inits = []attempt.Container{{Name: init, StartedAt: &at, Terminated: true, ExitCode: initExit, FinishedAt: &at}}
+	if initExit != 0 {
+		obs.JobFailed, obs.JobSucceeded = true, false
+		obs.Pods[0].Phase = attempt.PhaseFailed
+		obs.Pods[0].Main = attempt.Container{Name: "dbt-job", WaitingReason: "PodInitializing"}
+	}
+	return obs
+}
+
+// The result block an init container printed travels on that container's
+// end in the exit record, apart from the main container's, which stays the
+// record's own: a check that stopped the pod before the main container ran,
+// and one that let it run.
+func TestTheResultBlockOfAnInitContainerTravelsOnItsEnd(t *testing.T) {
+	block := `{"op": "dependents_check", "status": "failed", "reason": "unowned_dependents"}`
+	initLog := "checking dependents\n" + validationresult.SentinelBegin + "\n" + block + "\n" + validationresult.SentinelEnd + "\nbye"
+	for name, c := range map[string]struct {
+		initExit  int32
+		mainLog   string
+		mainBlock string
+	}{
+		"the check stopped the pod": {initExit: 1},
+		"the check let the pod run": {mainLog: validationresult.SentinelBegin + "\n{\"op\": \"main\"}\n" + validationresult.SentinelEnd,
+			mainBlock: `{"op": "main"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := start(t, newFakeJobs())
+			require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+			r.next(t)
+			r.jobs.setInitLog("job-1", "dependents-check", initLog)
+			r.jobs.set("job-1", endedAfterInit("dependents-check", c.initExit), c.mainLog)
+			rec := r.nextExit(t)
+
+			require.Len(t, rec.Containers, 2)
+			assert.Equal(t, "dependents-check", rec.Containers[0].Name)
+			assert.Equal(t, block, rec.Containers[0].ResultBlock)
+			assert.Empty(t, rec.Containers[1].ResultBlock, "the main container's block is the record's")
+			assert.Equal(t, c.mainBlock, rec.ResultBlock)
+			assert.Equal(t, rec.Digest, rec.Sealed().Digest)
+		})
+	}
 }
 
 // A Job that cannot start is deleted at once, and its attempt ends with the
