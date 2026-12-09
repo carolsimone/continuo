@@ -35,6 +35,9 @@ Every Markdown file of `docs/arch` declares the rule on the line under its title
 * `migrations/` (`db/`) — Flyway SQL migrations for all component databases.
 * `dbt/base`, `dbt/projects/*` — the dbt base image the e2e project images build on, and those per-project dbt images, which execution-controller's K8s Jobs run in the e2e suite. The base image runs as user 1000 (named by number, so Kubernetes can check it is not root) and is not published: a team builds its own dbt image on any base. `dbt/tests/test_continuo_dbt.py` and `test_full_refresh_macro.py` pin `continuo-dbt` (`execution-controller/cmd/continuo-dbt`), which the `dbt-compile-and-load` image copies from the `continuo-dbt` image; `execution-controller/Dockerfile.continuo-dbt` builds that image (a static binary on `scratch`), which deploy.yml's build-publish matrix publishes as `continuo-dbt` and each release retags.
 
+# Review
+A reviewer checks a diff against `CODING_STANDARDS.md` (the judgement calls no guard can make) beside this file, each component's `AGENTS.md` and `docs/arch/RULES.md`.
+
 # CLI (`cli/`)
 The rules of the `continuo` CLI (public gRPC only, self-describing commands, `describe`, chat flags, request ids) live in `cli/AGENTS.md`.
 

@@ -35,7 +35,7 @@ exit 0
 STUB
 cat > "$tmp/bin/go" <<'STUB'
 #!/usr/bin/env bash
-env | grep -E '^(POSTGRES_PORT|REDIS_ADDR|NEO4J_URI|RELEASE_TEST_PG_DSN)=' >> "$STUB_LOG"
+env | grep -E '^(POSTGRES_PORT|REDIS_ADDR|NEO4J_URI|RELEASE_TEST_PG_DSN|CGO_ENABLED)=' >> "$STUB_LOG"
 printf 'go %s\n' "$*" >> "$STUB_LOG"
 STUB
 chmod +x "$tmp/bin/compose" "$tmp/bin/go" "$tmp/bin/probe"
@@ -51,7 +51,7 @@ own(){ printf '%s\n' "$@" > "$tmp/own"; }
 busy; own
 run(){
   : > "$tmp/log"
-  env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT \
+  env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u CGO_ENABLED \
     PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_BUSY="$tmp/busy" STUB_OWN="$tmp/own" TEST_PORTS_PROBE="$tmp/bin/probe" \
     make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" "$@" >"$tmp/out" 2>&1
   rc=$?
@@ -83,6 +83,20 @@ run test-go COMPONENT=run-controller "${ports[@]}"
 assert "run-controller's Redis address follows the Redis port" "logged REDIS_ADDR=localhost:26379"
 run test-go COMPONENT=dead-letter-controller "${ports[@]}"
 assert "dead-letter-controller's Redis address follows the Redis port" "logged REDIS_ADDR=localhost:26379"
+
+# On macOS the Go commands build without cgo, as every image does, so a host
+# whose C toolchain cannot link still builds and tests; elsewhere cgo stays as
+# the host has it (Linux needs it for -race), and a CGO_ENABLED the caller sets
+# always wins.
+run test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Darwin
+assert "on macOS go test builds without cgo" "logged CGO_ENABLED=0"
+run test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Linux
+assert "on Linux go test keeps the host's cgo" "! grep -q '^CGO_ENABLED=' \"$tmp/log\""
+: > "$tmp/log"
+env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT CGO_ENABLED=1 \
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
+  make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Darwin >"$tmp/out" 2>&1
+assert "a CGO_ENABLED the caller sets wins on macOS" "logged CGO_ENABLED=1"
 
 # PKGS, RUN and SKIP_DEPS narrow a run: the packages and tests go test gets,
 # and no compose call at all.
