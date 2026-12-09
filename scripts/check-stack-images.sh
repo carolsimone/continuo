@@ -19,11 +19,13 @@
 #     of the e2e group and of the provision group, which
 #     tests/e2e/provision-k8s-test-env.sh builds;
 #   - every image scripts/setup.sh loads into kind (`kind load docker-image`)
-#     is the local tag of a target of the stack group, which it builds, and
-#     every image tests/e2e/provision-k8s-test-env.sh loads is the local tag
-#     of a target of the provision group, so an image is never built beside
-#     the bake file, where ci-sharded's e2e shards, which pull the e2e group,
-#     would not have it.
+#     is the local tag of a target of the e2e group, which ci-sharded's e2e
+#     shards pull before they run it, and every image
+#     tests/e2e/provision-k8s-test-env.sh loads is the local tag of a target
+#     of the provision group, which it builds. So an image is never built
+#     beside the bake file, where a shard would not have it. Both scripts must
+#     exist; a commented line loads nothing, and an image named by a variable
+#     fails, since the guard cannot read its name.
 #
 # Usage: scripts/check-stack-images.sh [repo dir]   (default: this repository)
 set -uo pipefail
@@ -44,9 +46,46 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
   && printf '%s\n' $CONTINUO_JOB_IMAGES "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE") \
   | jq -R . | jq -s .)" || { echo "check-stack-images: could not read the image names of scripts/lib/registry.sh" >&2; exit 1; }
 
-violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" --argjson p "$provision_def" '
+# kind_loads <script>: one JSON string per image <script> loads into kind,
+# "$<token>" for an image named by a variable, or "missing" when <script> does
+# not exist. Every word after `kind load docker-image` up to the first option
+# or shell operator is an image; a line whose first word is # loads nothing.
+kind_loads() {
+  if [ ! -f "$DIR/$1" ]; then
+    jq -n '"missing"'
+    return
+  fi
+  awk '
+    $1 ~ /^#/ { next }
+    {
+      for (i = 1; i + 2 <= NF; i++) {
+        if ($i != "kind" || $(i + 1) != "load" || $(i + 2) != "docker-image") continue
+        for (j = i + 3; j <= NF; j++) {
+          w = $j
+          if (w ~ /^-/ || w == "||" || w == "&&" || w == ";" || w == "|" || w == "{") break
+          if (w == "\\") continue
+          gsub(/["\047]/, "", w)
+          print (w ~ /\$/ ? "$" w : w)
+        }
+      }
+    }' "$DIR/$1" | jq -R .
+}
+setup_loads="$(kind_loads scripts/setup.sh | jq -s .)" &&
+  provision_loads="$(kind_loads tests/e2e/provision-k8s-test-env.sh | jq -s .)" ||
+  { echo "check-stack-images: could not read the kind load lines of the setup scripts" >&2; exit 1; }
+
+violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjson l "$local_def" --argjson r "$remote_def" --argjson reg "$registry_images" --argjson p "$provision_def" \
+  --argjson setup_loads "$setup_loads" --argjson provision_loads "$provision_loads" '
   # The targets of a group, its nested groups expanded.
   def members($def; $g): [$def.group[$g].targets[] | if $def.group[.] then members($def; .)[] else . end];
+  # A violation for an image (.) that $script loads into kind and that no
+  # target of $group builds, given the local tags $built of that group.
+  def kind_load($script; $group; $built):
+    . as $img
+    | if . == "missing" then "\($script) is missing, so the images it loads into kind cannot be checked"
+      elif startswith("$") then "\($script) names an image by a variable (\(.[1:])) in kind load docker-image; name it literally so this guard can check it"
+      elif any($built[]; . == $img) then empty
+      else "\($script) loads \(.) into kind, but no target of the \($group) group of docker-bake.hcl builds it" end;
   members($r; "e2e") as $e2e
   | members($l; "stack") as $stack
   | ($c.services | to_entries | map(select(.value.build))) as $builds
@@ -77,6 +116,13 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
       ([members($p; "provision")[] | ($p.target[.].tags // [])[0]] as $built
         | $reg[] | select(. != "") | . as $img | select(any($built[]; . == $img) | not)
         | "scripts/lib/registry.sh pushes \($img), but no target of the provision group builds it"),
+      # Every image scripts/setup.sh loads into kind is one the e2e group
+      # builds, and every one tests/e2e/provision-k8s-test-env.sh loads is
+      # one the provision group builds.
+      ([$e2e[] | ($l.target[.].tags // [])[0]] as $built
+        | $setup_loads[] | kind_load("scripts/setup.sh"; "e2e"; $built)),
+      ([members($p; "provision")[] | ($p.target[.].tags // [])[0]] as $built
+        | $provision_loads[] | kind_load("tests/e2e/provision-k8s-test-env.sh"; "provision"; $built)),
       # No two targets share a local tag.
       ([$stack[] | . as $t | {t: $t, tag: (($l.target[$t].tags // [])[0] // "" | sub(":latest$"; ""))}]
         | map(select(.tag != "")) | group_by(.tag)[] | select(length > 1)
@@ -92,24 +138,6 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
             (select(([$d["cache-to"][]? | select(.type == "registry" and .ref == "registry.example/cache:\($t)" and .mode == "max")] | length) != 1)
               | "target \($t) does not write the registry cache registry.example/cache:\($t) with mode=max") ))
     )')" || { echo "check-stack-images: could not read the bake definition" >&2; exit 1; }
-
-# kind_load_violations <script> <group> <bake definition>: one violation per
-# image <script> loads into kind that is no target of <group> tags locally.
-kind_load_violations() {
-  local script="$1" group="$2" def="$3" built img
-  [ -f "$DIR/$script" ] || return 0
-  built="$(jq -r --arg g "$group" '
-    def members($def; $g): [$def.group[$g].targets[] | if $def.group[.] then members($def; .)[] else . end];
-    members(.; $g)[] as $t | (.target[$t].tags // [])[0] // empty' <<<"$def")" || return 1
-  grep -oE 'kind load docker-image [^[:space:]]+' "$DIR/$script" | awk '{ print $4 }' | tr -d "\"'" |
-    while IFS= read -r img; do
-      grep -qxF "$img" <<<"$built" ||
-        echo "${script} loads ${img} into kind, but no target of the ${group} group of docker-bake.hcl builds it"
-    done
-}
-kind_violations="$(kind_load_violations scripts/setup.sh stack "$local_def"; kind_load_violations tests/e2e/provision-k8s-test-env.sh provision "$provision_def")" ||
-  { echo "check-stack-images: could not read the bake definition" >&2; exit 1; }
-violations="$(printf '%s\n%s\n' "$violations" "$kind_violations" | grep .)"
 
 if [ -n "$violations" ]; then
   while IFS= read -r v; do echo "STACK IMAGES VIOLATION: ${v}" >&2; done <<<"$violations"

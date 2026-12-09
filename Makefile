@@ -381,7 +381,7 @@ test-topology:
 #   tag per target, and in the registry under <target>-<tag> with a registry
 #   cache and the run's label, every image scripts/lib/registry.sh pushes
 #   by name must be one it builds, and every image setup.sh or
-#   provision-k8s-test-env.sh loads into kind must be one their group (stack,
+#   provision-k8s-test-env.sh loads into kind must be one their group (e2e,
 #   provision) builds. Its _test.sh runs it against fixture
 #   repositories; it also holds the provision group, which
 #   provision-k8s-test-env.sh builds, to those images. stack-images_test.sh
@@ -503,10 +503,12 @@ test-topology:
 # wait-for-pr_test.sh runs wait-for-pr.sh, the wait on a pull request's checks
 # and new review comments, against a stub gh that prints gh's hint on every
 # call: green, red and pending checks, green checks that wait for every
-# required check, a conflicting pull request, each kind of new comment, an
-# approval and a handled id that are not reported, a comment that lands as the
-# checks end, retried and exhausted gh failures, and no hint text in the
-# output.
+# required check (ci-sharded by default) and for GitHub to report the pull
+# request mergeable, a conflicting pull request (which still records the
+# comments already there, and reports a new one first), each kind of new
+# comment, an approval and a handled id that are not reported, a comment that
+# lands as the checks end, retried and exhausted gh failures, and no hint text
+# in the output.
 # The scripts ci-sharded.yml runs, each against stub commands:
 # ci-disk-usage_test.sh (the disk report of each CI stage),
 # run-with-deadline_test.sh (the deadline that kills every process a step
@@ -549,8 +551,8 @@ test-topology:
 # which fails on a name retired-names.yaml lists in any tracked file, and
 # TestOneSentencePerLine, which fails on a line that starts a second sentence
 # in a file that declares "One sentence per line", and
-# TestDocumentsNameOnlyTestsThatExist, which fails on a Go test name in a
-# Markdown or YAML file that no _test.go file declares) and
+# TestDocumentsNameOnlyTestsThatExist, which fails on a test name in a
+# Markdown or YAML file or a Makefile that no test file declares) and
 # tests/e2e/stub-llm (the canned model the remediation e2e scenarios read as
 # an LLM's answers, whose tests run against the real contract fixtures on
 # disk), and tests/e2e/worker-proxy (the forward proxy between the worker and

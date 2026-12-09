@@ -47,6 +47,9 @@ PY_FIXTURE_IMAGE="fixture-job:latest"
 PY_MISMATCH_IMAGE="fixture-job:latest"
 NAMED_USER_IMAGE="fixture-job:latest"
 SH
+  mkdir -p "$d/tests/e2e"
+  : > "$d/scripts/setup.sh"
+  : > "$d/tests/e2e/provision-k8s-test-env.sh"
   echo "$d"
 }
 
@@ -175,7 +178,6 @@ assert "a target not labelled with its run in the registry fails" "[ $rc -ne 0 ]
 # kind_loads <dir> <setup images> <provision images>: writes the kind load
 # lines of <dir>/scripts/setup.sh and <dir>/tests/e2e/provision-k8s-test-env.sh.
 kind_loads(){
-  mkdir -p "$1/tests/e2e"
   for img in $2; do echo "kind load docker-image ${img} --name \"\${CLUSTER_NAME}\""; done > "$1/scripts/setup.sh"
   for img in $3; do echo "kind load docker-image ${img} --name continuo || { exit 1; }"; done > "$1/tests/e2e/provision-k8s-test-env.sh"
 }
@@ -190,12 +192,34 @@ d="$(fixture kindsetup)"; bake "$d" '"api", "job"' "$api
 $job"
 kind_loads "$d" "fixture-job:latest fixture-proxy:latest" "fixture-job:latest"
 run "$d"
-assert "an image scripts/setup.sh loads into kind that the stack group does not build fails" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh loads fixture-proxy:latest into kind' '$tmp/out' && grep -q 'stack' '$tmp/out'"
+assert "an image scripts/setup.sh loads into kind that the e2e group does not build fails" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh loads fixture-proxy:latest into kind, but no target of the e2e group' '$tmp/out'"
 
 d="$(fixture kindprovision)"; bake "$d" '"api", "job"' "$api
 $job"
 kind_loads "$d" "fixture-job:latest" "fixture-job:latest fixture-api"
 run "$d"
 assert "an image the provision script loads into kind that the provision group does not build fails" "[ $rc -ne 0 ] && grep -q 'tests/e2e/provision-k8s-test-env.sh loads fixture-api into kind' '$tmp/out' && grep -q 'provision' '$tmp/out'"
+
+d="$(fixture kindnone)"; bake "$d" '"api", "job"' "$api
+$job"
+run "$d"
+assert "scripts that load nothing into kind pass" "[ $rc -eq 0 ]"
+
+d="$(fixture kindmissing)"; bake "$d" '"api", "job"' "$api
+$job"
+rm "$d/scripts/setup.sh"
+run "$d"
+assert "a missing scripts/setup.sh fails, naming it" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh is missing' '$tmp/out'"
+
+d="$(fixture kindforms)"; bake "$d" '"api", "job"' "$api
+$job"
+cat > "$d/scripts/setup.sh" <<'SH'
+# kind load docker-image fixture-commented:latest --name x
+kind load docker-image fixture-job:latest fixture-second:latest --name x
+kind load docker-image "${IMAGE}" --name x
+SH
+run "$d"
+assert "every image of a load line is checked, a commented line is not" "[ $rc -ne 0 ] && grep -q 'loads fixture-second:latest into kind' '$tmp/out' && ! grep -q 'fixture-commented' '$tmp/out'"
+assert "an image named by a variable fails, asking for a literal name" "grep -q 'names an image by a variable' '$tmp/out' && grep -qF '\${IMAGE}' '$tmp/out'"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

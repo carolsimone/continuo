@@ -220,7 +220,7 @@ in the image store. `tests/e2e/provision-k8s-test-env.sh` builds the images it
 loads and pushes, the `provision` group of the same file. `scripts/check-stack-images.sh` (`make guards`) fails
 when `docker-bake.hcl` leaves out a service `docker-compose.yml` builds, tags
 one under another name than compose gives it, builds no image under a name
-`scripts/lib/registry.sh` pushes, or builds no image that `setup.sh` (its `stack`
+`scripts/lib/registry.sh` pushes, or builds no image that `setup.sh` (its `e2e`
 group) or `provision-k8s-test-env.sh` (its `provision` group) loads into kind.
 
 The `plan` job splits the tests with `scripts/e2e-shards.py` (run as `uv run --project scripts scripts/e2e-shards.py`, so its Python is the one `scripts/pyproject.toml` names), using the time

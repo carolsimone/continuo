@@ -80,7 +80,7 @@ comment(){ printf '{"id":%s,"body":"a finding","html_url":"https://x/c%s"}' "$1"
 # check is go-tests unless REQUIRED_CHECKS says otherwise.
 wait_for(){
   : > "$tmp/log"
-  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" REQUIRED_CHECKS="${REQUIRED_CHECKS:-go-tests}" \
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" REQUIRED_CHECKS="${REQUIRED_CHECKS-go-tests}" \
     POLL_SECONDS=0 RETRY_SECONDS=0 MAX_ERRORS="${MAX_ERRORS:-3}" bash "$S" 7 "$tmp/handled" >"$tmp/out" 2>&1 &
   local pid=$!
   ( sleep 20; kill "$pid" ) >/dev/null 2>&1 &
@@ -201,6 +201,39 @@ checks '[{"name":"CodeQL","bucket":"pass"}]'
 mergeable UNKNOWN CONFLICTING
 REQUIRED_CHECKS=ci-sharded wait_for
 assert "a pull request that conflicts with its base ends the wait with its own exit code" "[ $rc -eq 5 ] && grep -qx 'conflict: the pull request conflicts with its base branch, so its workflows cannot start; merge the base branch and push' \"$tmp/out\""
+
+scenario
+checks '[{"name":"CodeQL","bucket":"pass"}]'
+inline "[$(comment 25)]"
+mergeable CONFLICTING
+REQUIRED_CHECKS=ci-sharded wait_for
+assert "a conflict on the first poll still records the comments already there as handled" "[ $rc -eq 5 ] && grep -qx 'inline 25' \"$tmp/handled\""
+
+scenario
+printf '%s\n' 'inline 26' > "$tmp/handled"
+checks '[{"name":"CodeQL","bucket":"pass"}]'
+inline "[$(comment 26), $(comment 27)]"
+mergeable CONFLICTING
+REQUIRED_CHECKS=ci-sharded wait_for
+assert "a comment that arrives while the pull request conflicts is reported before the conflict" "[ $rc -eq 3 ] && grep -q '^new comment: inline 27 ' \"$tmp/out\""
+
+scenario
+checks '[{"name":"CodeQL","bucket":"pass"}]'
+REQUIRED_CHECKS='' wait_for
+assert "an empty REQUIRED_CHECKS requires no check" "[ $rc -eq 0 ] && grep -q '^checks green' \"$tmp/out\""
+
+scenario
+checks '[{"name":"CodeQL","bucket":"pass"}]'
+mergeable UNKNOWN UNKNOWN MERGEABLE
+REQUIRED_CHECKS='' wait_for
+assert "green checks wait until GitHub reports the pull request mergeable" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -qx 'waiting: GitHub has not reported whether the pull request merges' \"$tmp/out\""
+
+scenario
+checks "$PENDING" "$GREEN" '[{"name":"go-tests","bucket":"pass"},{"name":"ci-sharded","bucket":"pass"}]'
+: > "$tmp/log"
+PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" POLL_SECONDS=0 RETRY_SECONDS=0 \
+  env -u REQUIRED_CHECKS bash "$S" 7 "$tmp/handled" >"$tmp/out" 2>&1; rc=$?
+assert "with REQUIRED_CHECKS unset, ci-sharded is required" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -qx 'waiting: 1 checks pending, ci-sharded not reported yet' \"$tmp/out\" && grep -qx 'waiting: ci-sharded not reported yet' \"$tmp/out\""
 
 scenario
 checks "$PENDING" "$GREEN"

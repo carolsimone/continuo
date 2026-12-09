@@ -189,6 +189,19 @@ caught:
   its test covers the case where what it looks for is absent and asserts that message.
   Under `set -euo pipefail`, a `grep` inside `$(…)` that matches nothing ends the script
   before it prints a word.
+- **Two checks of one value agree on every branch.** When a test pins two checks of the same
+  value to each other (a chart's `values.schema.json` pattern and the component's own check
+  of the setting, say), its examples come from the code of both checks, branch by branch:
+  each form one side refuses (another scheme, a missing part, a path, a query), both ends
+  of every range and one value past each (port 0, 1, 65535, 65536), and every character one
+  side's pattern admits that the other may refuse (`?`, `#`, a space). A proxy setting the
+  chart accepted and the worker refused, for example, rendered and then stopped the worker
+  at startup.
+- **An end-to-end test waits for the state it asserts.** An assertion on state another
+  process sets on its own schedule polls until the state holds (`pollUntilDescribed` in
+  `tests/e2e`), even right after a signal that usually comes first. A worker's lease, for
+  example, is written before the Welcome that makes the worker report its connection open,
+  so one read of its status right after the lease races.
 - **What a job reads outlives the job that reads it.** When a workflow or script reads an
   artifact, a cache or a run another workflow made, compare how long that is kept with how
   late the reader may come. A refresh that took its shard count from artifacts kept 14
