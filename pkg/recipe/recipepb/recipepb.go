@@ -7,7 +7,7 @@
 // recipe, or to a type it holds, without a place in this mapping fails it, and
 // it holds each direction on its own to a recipe and a message written by
 // hand, so a mistake made in both directions at once (two fields swapped) does
-// not cancel out and builds that differ keep reading each other's recipes.
+// not cancel out across a round trip.
 package recipepb
 
 import (

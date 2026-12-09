@@ -62,8 +62,9 @@ func (f *filler) fill(path string, v reflect.Value) {
 	}
 }
 
-// requireNoZero fails on any field, at any level, that holds its zero value,
-// so a hole in the filler cannot hide a field the mapping drops.
+// requireNoZero fails on any field, at any level, that holds its zero value
+// (of a list, its first element is read), so a hole in the filler or the pinned
+// recipe cannot hide a field the mapping drops.
 func requireNoZero(t *testing.T, path string, v reflect.Value) {
 	t.Helper()
 	require.False(t, v.IsZero(), "%s is zero", path)
@@ -73,9 +74,7 @@ func requireNoZero(t *testing.T, path string, v reflect.Value) {
 			requireNoZero(t, path+"."+v.Type().Field(i).Name, v.Field(i))
 		}
 	case reflect.Slice:
-		for i := range v.Len() {
-			requireNoZero(t, fmt.Sprintf("%s[%d]", path, i), v.Index(i))
-		}
+		requireNoZero(t, path+"[0]", v.Index(0))
 	case reflect.Map:
 		for _, k := range v.MapKeys() {
 			requireNoZero(t, fmt.Sprintf("%s[%v]", path, k), v.MapIndex(k))
@@ -84,8 +83,8 @@ func requireNoZero(t *testing.T, path string, v reflect.Value) {
 }
 
 // requireEveryFieldSet fails on a field of the message, at any level, that
-// the message leaves unset: a field of the wire message that nothing of the
-// recipe feeds.
+// the message leaves unset (of a list, its first element is read): a field of
+// the wire message that nothing of the recipe feeds.
 func requireEveryFieldSet(t *testing.T, path string, m protoreflect.Message) {
 	t.Helper()
 	fields := m.Descriptor().Fields()
@@ -102,10 +101,7 @@ func requireEveryFieldSet(t *testing.T, path string, m protoreflect.Message) {
 				return true
 			})
 		case fd.IsList() && fd.Message() != nil:
-			list := m.Get(fd).List()
-			for j := range list.Len() {
-				requireEveryFieldSet(t, fmt.Sprintf("%s[%d]", here, j), list.Get(j).Message())
-			}
+			requireEveryFieldSet(t, here+"[0]", m.Get(fd).List().Get(0).Message())
 		case fd.Message() != nil:
 			requireEveryFieldSet(t, here, m.Get(fd).Message())
 		}
@@ -135,12 +131,13 @@ func TestARecipeWithEveryFieldSetSurvivesTheWire(t *testing.T) {
 
 // pinnedRecipe and pinnedMessage are one recipe written twice by hand, each
 // field with a value of its own: once as a recipe, once as the message a
-// worker of any build reads it as. Neither is made by the mapping, so a mistake
-// the mapping makes in both directions at once (two fields of one type swapped,
-// say) cannot cancel out across a round trip, and a worker and an
-// execution-controller of different builds keep reading each other's recipes.
-// The pair sets every field of every type, so it is not a recipe Check accepts
-// (an output has no cache key).
+// worker reads it as. Neither is made by the mapping, so a mistake the mapping
+// makes in both directions at once (two fields of one type swapped, say)
+// cannot cancel out across a round trip. Every list holds two elements, so a
+// reversed or dropped element shows, and the first element of each list sets
+// every field of its type, so the pair is a fixture of the mapping and not a
+// recipe Check accepts. It pins what each field means; the numbers of the
+// fields on the wire are pinned by TestTheWorkerContractChangesOnlyWithItsProtocolVersion.
 func pinnedRecipe() recipe.Recipe {
 	return recipe.Recipe{
 		Version: 1,
@@ -148,17 +145,25 @@ func pinnedRecipe() recipe.Recipe {
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
 			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
 		},
-		Scratch: []string{"scratch-a"},
+		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []recipe.Container{{
-			Name: "container-name", Init: true, Image: "registry/image@sha256:abc", Command: []string{"cmd", "arg"},
-			Env:        []recipe.EnvVar{{Name: "ENV_NAME", Value: "env-value"}},
-			Secrets:    []string{"secret-name"},
-			SecretKeys: []recipe.SecretKey{{Env: "KEY_ENV", Secret: "key-secret", Key: "key-name"}}, //nolint:gosec // G101: names of a Secret and its key, not a value
-			Mounts:     []recipe.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}},
+			Name: "init-name", Init: true, Image: "registry/init@sha256:abc", Command: []string{"cmd", "arg"},
+			Env:        []recipe.EnvVar{{Name: "ENV_NAME", Value: "env-value"}, {Name: "ENV_TWO", Value: "env-two"}},
+			Secrets:    []string{"secret-one", "secret-two"},
+			SecretKeys: []recipe.SecretKey{{Env: "KEY_ENV", Secret: "key-secret", Key: "key-name"}, {Env: "KEY_TWO", Secret: "key-secret-two", Key: "key-two"}}, //nolint:gosec // G101: names of a Secret and its key, not a value
+			Mounts:     []recipe.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}, {Scratch: "scratch-b", Path: "/mount/two"}},
 			Profile:    recipe.ProfileBase,
+		}, {
+			Name: "main-name", Image: "registry/main@sha256:def", Profile: recipe.ProfileNonroot,
 		}},
-		Inputs:  []recipe.File{{ID: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key"}},
-		Outputs: []recipe.File{{ID: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache"}},
+		Inputs: []recipe.File{
+			{ID: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key"},
+			{ID: "input-two", Scratch: "scratch-b", Name: "input-two.bin"},
+		},
+		Outputs: []recipe.File{
+			{ID: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache"},
+			{ID: "output-two", Scratch: "scratch-a", Name: "output-two.json", Optional: true},
+		},
 	}
 }
 
@@ -169,22 +174,30 @@ func pinnedMessage() *workerv1.Recipe {
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
 			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
 		},
-		Scratch: []string{"scratch-a"},
+		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []*workerv1.RecipeContainer{{
-			Name: "container-name", Init: true, Image: "registry/image@sha256:abc", Command: []string{"cmd", "arg"},
-			Env:        []*workerv1.EnvVar{{Name: "ENV_NAME", Value: "env-value"}},
-			Secrets:    []string{"secret-name"},
-			SecretKeys: []*workerv1.RecipeSecretKey{{Env: "KEY_ENV", Secret: "key-secret", Key: "key-name"}}, //nolint:gosec // G101: names of a Secret and its key, not a value
-			Mounts:     []*workerv1.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}},
+			Name: "init-name", Init: true, Image: "registry/init@sha256:abc", Command: []string{"cmd", "arg"},
+			Env:        []*workerv1.EnvVar{{Name: "ENV_NAME", Value: "env-value"}, {Name: "ENV_TWO", Value: "env-two"}},
+			Secrets:    []string{"secret-one", "secret-two"},
+			SecretKeys: []*workerv1.RecipeSecretKey{{Env: "KEY_ENV", Secret: "key-secret", Key: "key-name"}, {Env: "KEY_TWO", Secret: "key-secret-two", Key: "key-two"}}, //nolint:gosec // G101: names of a Secret and its key, not a value
+			Mounts:     []*workerv1.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}, {Scratch: "scratch-b", Path: "/mount/two"}},
 			Profile:    "base",
+		}, {
+			Name: "main-name", Image: "registry/main@sha256:def", Profile: "nonroot",
 		}},
-		Inputs:  []*workerv1.RecipeFile{{Id: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key"}},
-		Outputs: []*workerv1.RecipeFile{{Id: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache"}},
+		Inputs: []*workerv1.RecipeFile{
+			{Id: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key"},
+			{Id: "input-two", Scratch: "scratch-b", Name: "input-two.bin"},
+		},
+		Outputs: []*workerv1.RecipeFile{
+			{Id: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache"},
+			{Id: "output-two", Scratch: "scratch-a", Name: "output-two.json", Optional: true},
+		},
 	}
 }
 
 // Each direction is held to the pinned pair on its own, so the mapping cannot
-// agree with itself on a reading another build does not share. The pair holds
+// agree with itself on a reading another build does not share. The pair sets
 // every field, so a field added to the recipe or the message fails here until
 // it is added to both literals.
 func TestEachDirectionOfTheMappingMatchesThePinnedPair(t *testing.T) {
