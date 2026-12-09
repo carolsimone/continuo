@@ -93,7 +93,8 @@ func In(ctx context.Context, out io.Writer) error {
 }
 
 // Out hands every output Env lists to the worker and prints, for each one it
-// could not hand over, why. It fails only on an Env it cannot read: the
+// could not hand over, why: absent for one the containers did not write,
+// missing for one the worker did not take. It fails only on an Env it cannot read: the
 // worker says which outputs are missing.
 func Out(ctx context.Context, out io.Writer) error {
 	files, err := decode()
@@ -102,8 +103,11 @@ func Out(ctx context.Context, out io.Writer) error {
 	}
 	for _, f := range files {
 		if err := withTries(ctx, func() error { return put(ctx, f) }); err != nil {
-			_, _ = fmt.Fprintln(out, attempt.StageLine(attempt.FileEnd{File: f.ID, Output: true,
-				State: pkgmodel.WorkerFileStateMissing, Detail: err.Error()}))
+			state := pkgmodel.WorkerFileStateMissing
+			if errors.Is(err, errNotWritten) {
+				state = pkgmodel.WorkerFileStateAbsent
+			}
+			_, _ = fmt.Fprintln(out, attempt.StageLine(attempt.FileEnd{File: f.ID, Output: true, State: state, Detail: err.Error()}))
 			continue
 		}
 		_, _ = fmt.Fprintf(out, "stage-out: handed %s to the worker\n", f.ID)
@@ -111,8 +115,12 @@ func Out(ctx context.Context, out io.Writer) error {
 	return nil
 }
 
-// errAbsent is get's error for an input no file is stored for.
-var errAbsent = errors.New("no file is stored for it")
+// errAbsent is get's error for an input no file is stored for, and
+// errNotWritten put's for an output the containers did not write.
+var (
+	errAbsent     = errors.New("no file is stored for it")
+	errNotWritten = errors.New("the containers did not write")
+)
 
 // final marks an error that trying again does not change.
 type final struct{ err error }
@@ -184,7 +192,7 @@ func get(ctx context.Context, f File) error {
 func put(ctx context.Context, f File) error {
 	body, err := os.Open(f.Path)
 	if errors.Is(err, os.ErrNotExist) {
-		return finalf("the containers did not write %s", f.Path)
+		return final{fmt.Errorf("%w %s", errNotWritten, f.Path)}
 	}
 	if err != nil {
 		return finalf("read %s: %v", f.Path, err)

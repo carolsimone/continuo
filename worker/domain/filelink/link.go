@@ -39,22 +39,29 @@ var ErrRefused = errors.New("the link is refused")
 // ErrExpired is the error, wrapped, of a link whose time has passed.
 var ErrExpired = errors.New("the link has expired")
 
-// keyBytes is the size of a signing key.
-const keyBytes = 32
+// KeyBytes is the size of a signing key.
+const KeyBytes = 32
 
 // Signer makes and checks links with one key.
 type Signer struct {
 	key []byte
 }
 
-// NewSigner returns a Signer with a new random key: links made before the
-// worker started again no longer work.
-func NewSigner() (Signer, error) {
-	key := make([]byte, keyBytes)
+// NewKey returns a new random signing key.
+func NewKey() ([]byte, error) {
+	key := make([]byte, KeyBytes)
 	if _, err := rand.Read(key); err != nil {
-		return Signer{}, fmt.Errorf("make the file link key: %w", err)
+		return nil, fmt.Errorf("make the file link key: %w", err)
 	}
-	return Signer{key: key}, nil
+	return key, nil
+}
+
+// NewSigner returns a Signer with key, which must be KeyBytes long.
+func NewSigner(key []byte) (Signer, error) {
+	if len(key) != KeyBytes {
+		return Signer{}, fmt.Errorf("a file link key is %d bytes, not %d", KeyBytes, len(key))
+	}
+	return Signer{key: append([]byte(nil), key...)}, nil
 }
 
 // Token returns the link's token: its fields and their signature, in a form

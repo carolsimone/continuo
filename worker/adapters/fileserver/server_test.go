@@ -2,6 +2,7 @@ package fileserver_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -35,8 +36,11 @@ var errsByToken = map[string]error{
 
 func (s *svc) OpenInput(_ context.Context, token, peer string) (io.ReadCloser, error) {
 	s.peer = peer
-	if token == "ok" {
+	switch token {
+	case "ok":
 		return io.NopCloser(strings.NewReader("body")), nil
+	case "cut":
+		return io.NopCloser(io.MultiReader(strings.NewReader(strings.Repeat("x", 64<<10)), failingReader{})), nil
 	}
 	return nil, errsByToken[token]
 }
@@ -95,4 +99,22 @@ func TestTheFilePortAnswersEachFailureWithItsStatus(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("execution-controller's stream broke")
+}
+
+// A file whose transfer breaks halfway reaches the pod as a broken response,
+// never as a whole file, so the stage-in step does not stage half of it.
+func TestAnInputCutOffHalfwayIsABrokenResponse(t *testing.T) {
+	srv := httptest.NewServer(fileserver.Handler(&svc{}, slog.New(slog.DiscardHandler)))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/files/cut")
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	_, err = io.ReadAll(resp.Body)
+	require.Error(t, err, "the pod sees the transfer break")
 }

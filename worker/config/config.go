@@ -264,16 +264,7 @@ func workerID(v *pkgconfig.Validator) string {
 // jobCapacity reads WORKER_JOB_CAPACITY, a whole number from 1 to
 // MaxJobCapacity; unset selects defaultJobCapacity.
 func jobCapacity(v *pkgconfig.Validator) uint32 {
-	raw := os.Getenv("WORKER_JOB_CAPACITY")
-	if raw == "" {
-		return defaultJobCapacity
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > MaxJobCapacity {
-		v.Add(fmt.Sprintf("WORKER_JOB_CAPACITY (invalid value %q: expected a whole number from 1 to %d)", raw, MaxJobCapacity))
-		return defaultJobCapacity
-	}
-	return uint32(n)
+	return uint32(wholeNumber(v, "WORKER_JOB_CAPACITY", defaultJobCapacity, 1, MaxJobCapacity)) //nolint:gosec // G115: wholeNumber keeps it within 1 to MaxJobCapacity.
 }
 
 // jobTTL reads JOB_TTL_SECONDS, whole seconds from minJobTTL to maxJobTTL;

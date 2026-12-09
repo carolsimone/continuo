@@ -4,6 +4,7 @@ import (
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/parsecache"
 )
 
 // ExitRecord is the worker's sealed exit record of one attempt, as
@@ -54,16 +55,16 @@ type FileEnd struct {
 // optional input the worker stages into the dbt container's target folder.
 const ParseCacheInput = "parse-cache"
 
-// The parse cache states an attempt records (AttemptFacts.ParseCache):
-// staged into the pod, or left out, dbt parsing the project in full.
-const (
-	ParseCacheHydrated = "hydrated"
-	ParseCacheDegraded = "degraded"
-)
+// ParseCacheDegraded is the parse cache state an attempt records
+// (AttemptFacts.ParseCache) when it ran without the parse cache, dbt parsing
+// the project in full; parsecache.Hydrated is the state of one that ran with
+// it.
+const ParseCacheDegraded = "degraded"
 
 // parseCacheFacts sets f's parse cache state from what became of the
-// recipe's parse cache: hydrated once the worker staged it, degraded, with
-// why, otherwise; a record that names no parse cache sets nothing.
+// recipe's parse cache: parsecache.Hydrated once the worker staged it,
+// ParseCacheDegraded, with why, otherwise; a record that names no parse
+// cache sets nothing.
 func (r ExitRecord) parseCacheFacts(f *AttemptFacts) {
 	for _, file := range r.Files {
 		if file.Output || file.File != ParseCacheInput {
@@ -71,7 +72,7 @@ func (r ExitRecord) parseCacheFacts(f *AttemptFacts) {
 		}
 		switch file.State {
 		case pkgmodel.WorkerFileStateStaged:
-			f.ParseCache, f.ParseCacheReason = ParseCacheHydrated, ""
+			f.ParseCache, f.ParseCacheReason = parsecache.Hydrated, ""
 		case pkgmodel.WorkerFileStateAbsent:
 			f.ParseCache, f.ParseCacheReason = ParseCacheDegraded, "no parse cache is stored for this image"
 		default:

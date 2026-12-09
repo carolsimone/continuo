@@ -111,3 +111,18 @@ func TestTheSpoolRefusesWhatItCannotHold(t *testing.T) {
 	require.Error(t, s.Hold("a", "../escape", strings.NewReader("x"), 10))
 	require.Error(t, s.Hold("..", "x", strings.NewReader("x"), 10))
 }
+
+// Outputs held before the worker's container started again are still held,
+// so an attempt that ended meanwhile hands them on.
+func TestTheSpoolKeepsWhatItHeldAcrossARestart(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "outputs")
+	s, err := diskfiles.NewSpool(dir)
+	require.NoError(t, err)
+	require.NoError(t, s.Hold("a1", "manifest", strings.NewReader("{}"), 10))
+	again, err := diskfiles.NewSpool(dir)
+	require.NoError(t, err)
+	body, ok, err := again.Open("a1", "manifest")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "{}", readAll(t, body))
+}

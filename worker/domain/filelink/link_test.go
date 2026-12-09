@@ -19,9 +19,27 @@ func parseCache() filelink.Link {
 
 func signer(t *testing.T) filelink.Signer {
 	t.Helper()
-	s, err := filelink.NewSigner()
+	key, err := filelink.NewKey()
+	require.NoError(t, err)
+	s, err := filelink.NewSigner(key)
 	require.NoError(t, err)
 	return s
+}
+
+// A worker that starts again with the key it kept checks the links it made
+// before; a key of the wrong size is refused.
+func TestASignerWithTheSameKeyChecksTheLinksOfAnother(t *testing.T) {
+	key, err := filelink.NewKey()
+	require.NoError(t, err)
+	before, err := filelink.NewSigner(key)
+	require.NoError(t, err)
+	after, err := filelink.NewSigner(key)
+	require.NoError(t, err)
+	got, err := after.Check(before.Token(parseCache()), at)
+	require.NoError(t, err)
+	assert.Equal(t, parseCache(), got)
+	_, err = filelink.NewSigner(key[:16])
+	require.Error(t, err)
 }
 
 func TestALinkSaysWhatItWasMadeFor(t *testing.T) {
@@ -58,8 +76,7 @@ func TestAChangedLinkIsRefused(t *testing.T) {
 	}
 }
 
-// A link of another worker, or of this worker before it started again,
-// is refused: each signer makes its own random key.
+// A link of another worker, whose key is its own, is refused.
 func TestALinkOfAnotherSignerIsRefused(t *testing.T) {
 	_, err := signer(t).Check(signer(t).Token(parseCache()), at)
 	require.ErrorIs(t, err, filelink.ErrRefused)

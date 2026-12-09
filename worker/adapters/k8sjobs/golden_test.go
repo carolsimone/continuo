@@ -43,7 +43,9 @@ var goldenNow = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
 func goldenSettings(t *testing.T) k8sjobs.Settings {
 	t.Helper()
-	links, err := filelink.NewSigner()
+	key, err := filelink.NewKey()
+	require.NoError(t, err)
+	links, err := filelink.NewSigner(key)
 	require.NoError(t, err)
 	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job",
 		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}}

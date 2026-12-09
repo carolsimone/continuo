@@ -217,8 +217,8 @@ func TestARecordGivesTheResultBlockOfAnInitContainer(t *testing.T) {
 	assert.Empty(t, rec.InitResultBlock("continuo-dbt-setup"))
 }
 
-// The parse cache the worker staged, or why it did not, is recorded as the
-// parse-cache init container's report was: hydrated, or degraded with why.
+// The parse cache the worker staged is recorded hydrated, and one it did not
+// stage degraded, with why.
 func TestARecordTellsWhetherTheParseCacheWasStaged(t *testing.T) {
 	for name, c := range map[string]struct {
 		files          []model.FileEnd

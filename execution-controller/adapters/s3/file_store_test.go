@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
-	"github.com/carolsimone/continuo/pkg/objectstore"
 	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,5 +55,9 @@ func TestTheFileStoreStoresNothingOfAFailedBody(t *testing.T) {
 	require.ErrorContains(t, err, "the worker's connection broke")
 	_, _, err = store.Version(context.Background(), parseCacheURI)
 	require.ErrorIs(t, err, ports.ErrFileNotStored)
-	require.ErrorIs(t, store.Write(context.Background(), "https://elsewhere/x", strings.NewReader("x")), objectstore.ErrInvalidRef)
+	require.ErrorIs(t, store.Write(context.Background(), "https://elsewhere/x", strings.NewReader("x")), ports.ErrFileLocationInvalid)
+	_, _, err = store.Version(context.Background(), "s3://bucket-only")
+	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
+	_, err = store.Open(context.Background(), "s3://bucket/")
+	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
 }

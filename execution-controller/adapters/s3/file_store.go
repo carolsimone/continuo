@@ -28,15 +28,31 @@ var _ ports.FileStore = (*FileStore)(nil)
 // NewFileStore returns the FileStore over objects.
 func NewFileStore(objects FileObjects) *FileStore { return &FileStore{objects: objects} }
 
+// parseLocation reads a location once; one that names no object is
+// ports.ErrFileLocationInvalid.
+func parseLocation(location string) (objectstore.Ref, error) {
+	ref, err := objectstore.ParseRef(location)
+	if err == nil {
+		err = ref.Validate()
+	}
+	if errors.Is(err, objectstore.ErrInvalidRef) {
+		return objectstore.Ref{}, fmt.Errorf("%w: %s", ports.ErrFileLocationInvalid, location)
+	}
+	return ref, err
+}
+
 // Version implements ports.FileStore with the object's version and size.
 func (s *FileStore) Version(ctx context.Context, location string) (string, int64, error) {
-	ref, err := objectstore.ParseRef(location)
+	ref, err := parseLocation(location)
 	if err != nil {
 		return "", 0, err
 	}
 	v, err := s.objects.Stat(ctx, ref)
-	if errors.Is(err, objectstore.ErrNotFound) {
+	switch {
+	case errors.Is(err, objectstore.ErrNotFound):
 		return "", 0, fmt.Errorf("%w: %s", ports.ErrFileNotStored, location)
+	case errors.Is(err, objectstore.ErrInvalidRef):
+		return "", 0, fmt.Errorf("%w: %s", ports.ErrFileLocationInvalid, location)
 	}
 	if err != nil {
 		return "", 0, err
@@ -46,7 +62,7 @@ func (s *FileStore) Version(ctx context.Context, location string) (string, int64
 
 // Open implements ports.FileStore.
 func (s *FileStore) Open(ctx context.Context, location string) (io.ReadCloser, error) {
-	ref, err := objectstore.ParseRef(location)
+	ref, err := parseLocation(location)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +76,7 @@ func (s *FileStore) Open(ctx context.Context, location string) (io.ReadCloser, e
 // Write implements ports.FileStore with one streamed upload, aborted when
 // body fails.
 func (s *FileStore) Write(ctx context.Context, location string, body io.Reader) error {
-	ref, err := objectstore.ParseRef(location)
+	ref, err := parseLocation(location)
 	if err != nil {
 		return err
 	}

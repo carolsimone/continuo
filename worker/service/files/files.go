@@ -63,6 +63,9 @@ type Service struct {
 
 	mu      sync.Mutex
 	flights map[string]*flight
+	// tooLarge are the cache keys whose file was larger than the cache's
+	// limit: their requests fetch the file with no try at keeping it.
+	tooLarge map[string]bool
 }
 
 // flight is one revalidation of a cached input that the requests for the
@@ -83,10 +86,13 @@ func New(cfg Config, links filelink.Signer, pods ports.PodAddresses, files ports
 		cfg.PodWait = 5 * time.Second
 	}
 	return &Service{cfg: cfg, links: links, pods: pods, files: files, cache: cache, spool: spool, logger: logger, now: time.Now,
-		streams: make(chan struct{}, cfg.Streams), flights: map[string]*flight{}}
+		streams: make(chan struct{}, cfg.Streams), flights: map[string]*flight{}, tooLarge: map[string]bool{}}
 }
 
-var _ ports.Outputs = (*Service)(nil)
+var (
+	_ ports.Outputs  = (*Service)(nil)
+	_ ports.JobFiles = (*Service)(nil)
+)
 
 // podAddressPoll is how often a request reads the pods while it waits for
 // the address of the pod it came from (Config.PodWait).
@@ -108,7 +114,7 @@ func (s *Service) check(ctx context.Context, token, peer string, out bool) (file
 	if ip == nil {
 		return filelink.Link{}, fmt.Errorf("%w: %q is no address", filelink.ErrRefused, peer)
 	}
-	deadline := time.Now().Add(s.cfg.PodWait)
+	deadline := s.now().Add(s.cfg.PodWait)
 	for {
 		addrs, err := s.pods.PodAddresses(ctx, l.Job)
 		if err != nil {
@@ -117,7 +123,7 @@ func (s *Service) check(ctx context.Context, token, peer string, out bool) (file
 		if slices.ContainsFunc(addrs, func(a string) bool { return ip.Equal(net.ParseIP(a)) }) {
 			return l, nil
 		}
-		if !time.Now().Before(deadline) {
+		if !s.now().Before(deadline) {
 			return filelink.Link{}, fmt.Errorf("%w: only a pod of Job %s may use its links, and %s is none", filelink.ErrRefused, l.Job, peer)
 		}
 		select {
@@ -142,7 +148,9 @@ func (s *Service) slot(ctx context.Context) (func(), error) {
 // OpenInput returns the input file the link token names, for the pod at
 // peer, and its size. An input with a cache key is served from the copy the
 // worker keeps, once execution-controller confirmed it is still the stored
-// version; requests for the same key share that one check. The caller
+// version; requests for the same key share that one check. A file larger
+// than the cache's limit is fetched for each request, and its key is
+// remembered so no later request tries to keep it. The caller
 // closes the body. Errors: filelink.ErrRefused and ErrExpired for a link the
 // pod may not use, ErrAbsent, and ErrUnavailable.
 func (s *Service) OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error) {
@@ -150,13 +158,24 @@ func (s *Service) OpenInput(ctx context.Context, token, peer string) (io.ReadClo
 	if err != nil {
 		return nil, err
 	}
-	if l.CacheKey != "" {
+	if l.CacheKey != "" && !s.knownTooLarge(l.CacheKey) {
 		body, err := s.cached(ctx, l)
 		if !errors.Is(err, ports.ErrTooLargeToKeep) {
 			return body, err
 		}
+		s.mu.Lock()
+		s.tooLarge[l.CacheKey] = true
+		s.mu.Unlock()
 	}
 	return s.fetch(ctx, l)
+}
+
+// knownTooLarge reports whether the file of key was larger than the cache's
+// limit.
+func (s *Service) knownTooLarge(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tooLarge[key]
 }
 
 // fetch asks execution-controller for the link's input, holding a transfer
@@ -306,7 +325,8 @@ func (s *Service) ReceiveOutput(ctx context.Context, token, peer string, body io
 // Store hands execution-controller every output of the attempt that the
 // stage-out step staged out, each tried again with a growing wait until it is
 // stored, refused, or ctx ends, and returns what became of each output, in
-// the order of outputs: stored with its location, or missing with why. It
+// the order of outputs: stored with its location, or missing with why; an
+// optional output the containers did not write is left out. It
 // then releases what it held of the attempt.
 func (s *Service) Store(ctx context.Context, att string, outputs []recipe.File, printed []attempt.FileEnd) []attempt.FileEnd {
 	defer func() {
@@ -320,14 +340,18 @@ func (s *Service) Store(ctx context.Context, att string, outputs []recipe.File, 
 	}
 	ends := make([]attempt.FileEnd, 0, len(outputs))
 	for _, out := range outputs {
-		ends = append(ends, s.storeOne(ctx, att, out, said[out.ID]))
+		if end, ok := s.storeOne(ctx, att, out, said[out.ID]); ok {
+			ends = append(ends, end)
+		}
 	}
 	return ends
 }
 
-// storeOne hands over one output; said is what the stage-out step said of it.
-func (s *Service) storeOne(ctx context.Context, att string, out recipe.File, said attempt.FileEnd) attempt.FileEnd {
-	end := attempt.FileEnd{File: out.ID, Output: true, State: pkgmodel.WorkerFileStateMissing}
+// storeOne hands over one output; said is what the stage-out step said of
+// it. ok is false for an optional output the containers did not write,
+// which is not missing.
+func (s *Service) storeOne(ctx context.Context, att string, out recipe.File, said attempt.FileEnd) (end attempt.FileEnd, ok bool) {
+	end = attempt.FileEnd{File: out.ID, Output: true, State: pkgmodel.WorkerFileStateMissing}
 	body, held, err := s.spool.Open(att, out.ID)
 	if held {
 		_ = body.Close()
@@ -336,12 +360,14 @@ func (s *Service) storeOne(ctx context.Context, att string, out recipe.File, sai
 		switch {
 		case err != nil:
 			end.Detail = "the worker could not read what the stage-out step handed it: " + err.Error()
+		case out.Optional && said.State == pkgmodel.WorkerFileStateAbsent:
+			return attempt.FileEnd{}, false
 		case said.Detail != "":
 			end.Detail = said.Detail
 		default:
 			end.Detail = "the stage-out step did not hand it to the worker"
 		}
-		return end
+		return end, true
 	}
 	wait := time.Second
 	for {
@@ -349,10 +375,10 @@ func (s *Service) storeOne(ctx context.Context, att string, out recipe.File, sai
 		switch {
 		case err == nil && refused == "":
 			end.State, end.Location = pkgmodel.WorkerFileStateStored, location
-			return end
+			return end, true
 		case refused != "":
 			end.Detail = "execution-controller refused it: " + refused
-			return end
+			return end, true
 		}
 		s.logger.Warn("Handing an output to execution-controller failed; trying again", "attempt", att, "file", out.ID, "error", err)
 		select {
@@ -360,7 +386,7 @@ func (s *Service) storeOne(ctx context.Context, att string, out recipe.File, sai
 			wait = min(wait*2, 15*time.Second)
 		case <-ctx.Done():
 			end.Detail = "it could not be stored in time: " + err.Error()
-			return end
+			return end, true
 		}
 	}
 }

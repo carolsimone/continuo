@@ -125,6 +125,7 @@ func TestStageOutHandsOverEachOutputAndNamesTheOnesNotWritten(t *testing.T) {
 	require.Len(t, ends, 1)
 	assert.Equal(t, "extras", ends[0].File)
 	assert.True(t, ends[0].Output)
+	assert.Equal(t, pkgmodel.WorkerFileStateAbsent, ends[0].State, "the containers did not write it")
 	assert.Equal(t, "the containers did not write "+filepath.Join(dir, "extras.json"), ends[0].Detail)
 }
 

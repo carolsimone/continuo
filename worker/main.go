@@ -113,9 +113,16 @@ func main() {
 	// The worker's Jobs: it watches them and their pods, finds the ones it
 	// created before a restart by their labels and notes, and follows each
 	// attempt to its sealed exit record.
-	links, err := filelink.NewSigner()
+	// The worker signs its Jobs' file links with a key it keeps in its
+	// identity Secret, so a restart breaks no link of a Job already running.
+	linkKey, err := secrets.FileLinkKey(ctx, filelink.NewKey)
 	if err != nil {
-		logger.Error("Failed to make the file link key", "error", err)
+		logger.Error("Failed to read the file link key", "error", err)
+		os.Exit(1)
+	}
+	links, err := filelink.NewSigner(linkKey)
+	if err != nil {
+		logger.Error("The file link key in the identity Secret is unusable; delete its key "+k8ssecrets.FileLinkKey+" to make a new one", "error", err)
 		os.Exit(1)
 	}
 	jobs := k8sjobs.New(clientset, k8sjobs.Settings{Namespace: cfg.Namespace, WorkerID: cfg.WorkerID,

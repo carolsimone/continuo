@@ -44,7 +44,8 @@ type Record struct {
 	LastLines    string
 	JobSucceeded bool
 	// Files says what became of each file the recipe names: each input the
-	// stage-in step reported on, then each output.
+	// stage-in step reported on, then each output but an optional one the
+	// containers did not write.
 	Files []FileEnd
 	// Digest identifies what the record says; Sealed sets it.
 	Digest string

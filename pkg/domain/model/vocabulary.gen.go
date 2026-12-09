@@ -726,7 +726,7 @@ type WorkerFileState string
 const (
 	// WorkerFileStateStaged — the input reached its scratch folder before the recipe's first container ran.
 	WorkerFileStateStaged WorkerFileState = "staged"
-	// WorkerFileStateAbsent — the store holds no file where execution-controller keeps the input, so it was not staged; the Job runs without an optional input and does not start without a required one.
+	// WorkerFileStateAbsent — the store holds no file where execution-controller keeps the input, so it was not staged; the Job runs without an optional input and does not start without a required one. On a line of the stage-out step, the containers did not write the output; an optional output not written is not missing.
 	WorkerFileStateAbsent WorkerFileState = "absent"
 	// WorkerFileStateFailed — the input could not be staged (the worker or execution-controller could not be reached in time, or the file could not be written); the FileEnd's detail says why.
 	WorkerFileStateFailed WorkerFileState = "failed"

@@ -208,7 +208,9 @@ func newFixture(t *testing.T, cfg files.Config) *fixture {
 	if cfg.PodWait == 0 {
 		cfg.PodWait = 300 * time.Millisecond
 	}
-	links, err := filelink.NewSigner()
+	key, err := filelink.NewKey()
+	require.NoError(t, err)
+	links, err := filelink.NewSigner(key)
 	require.NoError(t, err)
 	f := &fixture{links: links, store: newStore(), cache: newMemCache(), spool: &memSpool{held: map[string][]byte{}},
 		expiry: time.Now().Add(time.Hour)}
@@ -339,6 +341,12 @@ func TestAFileTooLargeToKeepIsServedWithoutACopy(t *testing.T) {
 	body, err := f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
 	require.NoError(t, err)
 	assert.Equal(t, []byte("larger"), read(t, body))
+	first := f.store.downloads.Load()
+
+	body, err = f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
+	require.NoError(t, err)
+	assert.Equal(t, []byte("larger"), read(t, body))
+	assert.Equal(t, first+1, f.store.downloads.Load(), "a key known too large to keep is fetched once per request, with no try at keeping it")
 }
 
 // No more transfers to and from execution-controller run at once than the
@@ -377,13 +385,16 @@ func TestStoreHandsOverTheOutputsAndSaysWhatIsMissing(t *testing.T) {
 	require.NoError(t, f.svc.ReceiveOutput(ctx, link("manifest"), podX, bytes.NewReader([]byte("{}"))))
 	f.store.failures = 1
 
-	ends := f.svc.Store(ctx, "a", []recipe.File{{ID: "manifest"}, {ID: "extras"}, {ID: "sql", Optional: true}},
-		[]attempt.FileEnd{{File: "extras", Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "the containers did not write /work/extras.json"}})
+	ends := f.svc.Store(ctx, "a", []recipe.File{{ID: "manifest"}, {ID: "extras"}, {ID: "sql", Optional: true}, {ID: "notes", Optional: true}},
+		[]attempt.FileEnd{
+			{File: "extras", Output: true, State: pkgmodel.WorkerFileStateAbsent, Detail: "the containers did not write /work/extras.json"},
+			{File: "notes", Output: true, State: pkgmodel.WorkerFileStateAbsent, Detail: "the containers did not write /work/notes.txt"},
+		})
 	assert.Equal(t, []attempt.FileEnd{
 		{File: "manifest", Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://continuo/a/manifest"},
 		{File: "extras", Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "the containers did not write /work/extras.json"},
 		{File: "sql", Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "the stage-out step did not hand it to the worker"},
-	}, ends)
+	}, ends, "an optional output the containers did not write is not missing")
 	assert.Equal(t, []byte("{}"), f.store.outputs["a/manifest"], "a transfer that failed is tried again")
 	_, held, _ := f.spool.Open("a", "manifest")
 	assert.False(t, held, "the held outputs are released")

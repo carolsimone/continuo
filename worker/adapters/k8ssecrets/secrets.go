@@ -14,6 +14,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 )
@@ -24,6 +25,8 @@ const (
 	CertificateKey = "tls.crt"
 	TokenKey       = "token"
 	CAKey          = "ca.crt"
+	// FileLinkKey holds the key the worker signs its Jobs' file links with.
+	FileLinkKey = "file-link-key"
 )
 
 // Secrets reads and writes the worker's two Secrets.
@@ -70,6 +73,40 @@ func (s *Secrets) Save(ctx context.Context, id identity.Identity) error {
 		return fmt.Errorf("write the identity Secret %s/%s: %w", s.namespace, s.identityName, err)
 	}
 	return nil
+}
+
+// FileLinkKey returns the key the worker signs its Jobs' file links with,
+// kept in the identity Secret so a restarted worker keeps checking the links
+// of the Jobs already running. The first call makes it (newKey) and writes
+// it, keeping every other key of the Secret; a write that loses a race with
+// another writer reads the Secret again.
+func (s *Secrets) FileLinkKey(ctx context.Context, newKey func() ([]byte, error)) ([]byte, error) {
+	secrets := s.client.CoreV1().Secrets(s.namespace)
+	for try := 0; ; try++ {
+		sec, err := secrets.Get(ctx, s.identityName, metav1.GetOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("read the identity Secret %s/%s: %w", s.namespace, s.identityName, err)
+		}
+		if key := sec.Data[FileLinkKey]; len(key) > 0 {
+			return key, nil
+		}
+		key, err := newKey()
+		if err != nil {
+			return nil, err
+		}
+		if sec.Data == nil {
+			sec.Data = map[string][]byte{}
+		}
+		sec.Data[FileLinkKey] = key
+		_, err = secrets.Update(ctx, sec, metav1.UpdateOptions{})
+		switch {
+		case err == nil:
+			return key, nil
+		case k8serrors.IsConflict(err) && try < 3:
+			continue
+		}
+		return nil, fmt.Errorf("write the file link key into the identity Secret %s/%s: %w", s.namespace, s.identityName, err)
+	}
 }
 
 // RegistrationSecret is the RegistrationSource of these Secrets.

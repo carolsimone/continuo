@@ -617,7 +617,7 @@ vocabularies:
         description: the input reached its scratch folder before the recipe's first container ran.
       - value: absent
         const: Absent
-        description: the store holds no file where execution-controller keeps the input, so it was not staged; the Job runs without an optional input and does not start without a required one.
+        description: the store holds no file where execution-controller keeps the input, so it was not staged; the Job runs without an optional input and does not start without a required one. On a line of the stage-out step, the containers did not write the output; an optional output not written is not missing.
       - value: failed
         const: Failed
         description: the input could not be staged (the worker or execution-controller could not be reached in time, or the file could not be written); the FileEnd's detail says why.

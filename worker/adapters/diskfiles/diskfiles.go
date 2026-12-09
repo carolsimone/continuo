@@ -155,19 +155,18 @@ func hashOf(s string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// Spool implements ports.OutputSpool in one folder, a folder per attempt. It
-// forgets what it held when the worker starts again: New empties the folder.
+// Spool implements ports.OutputSpool in one folder, a folder per attempt.
+// What it holds outlives a restart of the worker's container, so the outputs
+// of an attempt that ended meanwhile are still handed on; the worker
+// releases them once it built the attempt's exit record.
 type Spool struct {
 	dir string
 }
 
 var _ ports.OutputSpool = (*Spool)(nil)
 
-// NewSpool returns a Spool in dir, emptied.
+// NewSpool returns a Spool in dir, keeping what dir holds.
 func NewSpool(dir string) (*Spool, error) {
-	if err := os.RemoveAll(dir); err != nil {
-		return nil, fmt.Errorf("empty the output spool %s: %w", dir, err)
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("make the output spool %s: %w", dir, err)
 	}

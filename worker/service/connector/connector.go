@@ -537,11 +537,9 @@ func (c *Connector) takeIntent(ctx context.Context, in protocol.Intent) error {
 // DeliverLog hands execution-controller an attempt's log on the open
 // connection; with none open it fails, to be tried again.
 func (c *Connector) DeliverLog(ctx context.Context, attemptID, log string) (string, string, error) {
-	c.mu.Lock()
-	stream := c.current
-	c.mu.Unlock()
-	if stream == nil {
-		return "", "", errors.New("no connection to execution-controller is open")
+	stream, err := c.open()
+	if err != nil {
+		return "", "", err
 	}
 	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindLog, "", strings.NewReader(log))
 }

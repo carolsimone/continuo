@@ -152,11 +152,24 @@ type OutputSpool interface {
 // OutputSpool was given.
 var ErrTooLarge = errors.New("the file is larger than the limit")
 
+// JobFiles serves the files of the worker's Jobs on its file port, for the
+// pod at peer (an IP address) that holds the link token. Errors:
+// filelink.ErrRefused and filelink.ErrExpired for a link the pod may not
+// use, an input no file is stored for, ErrTooLarge for an output over the
+// limit, and a transfer to try again.
+type JobFiles interface {
+	// OpenInput returns the input file the link names; the caller closes it.
+	OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error)
+	// ReceiveOutput holds body as the output file the link names.
+	ReceiveOutput(ctx context.Context, token, peer string, body io.Reader) error
+}
+
 // Outputs hands execution-controller the outputs of an attempt that ended.
 type Outputs interface {
 	// Store hands over every output of attempt the stage-out step staged
 	// out, trying again until ctx ends, and returns, in the order of
-	// outputs, what became of each one. printed is what the stage-out step
+	// outputs, what became of each one, leaving out an optional one the
+	// containers did not write. printed is what the stage-out step
 	// said of each file, which explains an output it did not stage out.
 	// Store releases what the worker held of the attempt's outputs.
 	Store(ctx context.Context, attempt string, outputs []recipe.File, printed []attempt.FileEnd) []attempt.FileEnd

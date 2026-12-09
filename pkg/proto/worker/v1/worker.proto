@@ -434,8 +434,9 @@ message Exit {
   // (a Run that got none, or an unknown attempt's Claim or StopRun), so
   // execution-controller saves it with the record.
   uint64 done_up_to = 14;
-  // What became of each file the recipe names: every output, and each input
-  // the worker's stage-in step reported on.
+  // What became of each file the recipe names: each input the worker's
+  // stage-in step reported on, and every output but an optional one the
+  // containers did not write.
   repeated FileEnd files = 15;
 }
 

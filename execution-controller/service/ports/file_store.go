@@ -24,3 +24,7 @@ type FileStore interface {
 
 // ErrFileNotStored is the error, wrapped, of a file no object is stored for.
 var ErrFileNotStored = errors.New("no file is stored at the location")
+
+// ErrFileLocationInvalid is the error, wrapped, of a location that names no
+// object: trying again cannot pass.
+var ErrFileLocationInvalid = errors.New("the location names no object")

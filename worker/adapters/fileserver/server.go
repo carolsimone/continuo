@@ -3,7 +3,9 @@
 // output over with PUT /files/<link>, where <link> is the token of the link
 // the worker made for that Job, file and direction. It reads the caller's
 // address from the connection and leaves every decision to the files
-// service: which pod may use a link, where a file comes from and goes.
+// service: which pod may use a link, where a file comes from and goes. A
+// transfer that breaks halfway breaks the response off, so a pod never takes
+// half a file for the whole of it.
 package fileserver
 
 import (
@@ -21,19 +23,11 @@ import (
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
-// Files is what the file port asks of the files service.
-type Files interface {
-	OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error)
-	ReceiveOutput(ctx context.Context, token, peer string, body io.Reader) error
-}
-
-var _ Files = (*files.Service)(nil)
-
 // Path is the path under which every link is served.
 const Path = "/files/"
 
 // Handler serves the file port's two calls.
-func Handler(svc Files, logger *slog.Logger) http.Handler {
+func Handler(svc ports.JobFiles, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+Path+"{token}", func(w http.ResponseWriter, r *http.Request) {
 		body, err := svc.OpenInput(r.Context(), r.PathValue("token"), peerOf(r))
@@ -44,7 +38,10 @@ func Handler(svc Files, logger *slog.Logger) http.Handler {
 		defer func() { _ = body.Close() }()
 		w.Header().Set("Content-Type", "application/octet-stream")
 		if _, err := io.Copy(w, body); err != nil {
-			logger.Warn("Sending a file to a pod failed", "from", r.RemoteAddr, "error", err)
+			logger.Warn("Sending a file to a pod failed; its response is broken off", "from", r.RemoteAddr, "error", err)
+			// Breaking the response off tells the pod the transfer failed: a
+			// response that ended cleanly would read as the whole file.
+			panic(http.ErrAbortHandler)
 		}
 	})
 	mux.HandleFunc("PUT "+Path+"{token}", func(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +90,7 @@ type Server struct {
 }
 
 // NewServer returns the server of the file port on port.
-func NewServer(port string, svc Files, logger *slog.Logger) *Server {
+func NewServer(port string, svc ports.JobFiles, logger *slog.Logger) *Server {
 	return &Server{logger: logger, httpServer: &http.Server{
 		Addr: ":" + port, Handler: Handler(svc, logger), ReadHeaderTimeout: 10 * time.Second,
 	}}

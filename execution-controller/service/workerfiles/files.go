@@ -60,6 +60,8 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 	switch {
 	case errors.Is(err, ports.ErrFileNotStored):
 		return Opened{Absent: true}, nil
+	case errors.Is(err, ports.ErrFileLocationInvalid):
+		return Opened{Refused: invalidPlace(file, attempt, err)}, nil
 	case err != nil:
 		return Opened{}, fmt.Errorf("read the version of input %s of attempt %s: %w", file, attempt, err)
 	case stored < 0:
@@ -90,9 +92,18 @@ func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt
 		return "", refused, err
 	}
 	if err := s.deps.Store.Write(ctx, place.Location, body); err != nil {
+		if errors.Is(err, ports.ErrFileLocationInvalid) {
+			return "", invalidPlace(file, attempt, err), nil
+		}
 		return "", "", fmt.Errorf("store output %s of attempt %s: %w", file, attempt, err)
 	}
 	return place.Location, "", nil
+}
+
+// invalidPlace is the refusal of a file whose place names no object, which
+// trying again cannot fix.
+func invalidPlace(file string, attempt uuid.UUID, err error) string {
+	return fmt.Sprintf("the place execution-controller keeps for file %q of attempt %s names no object: %v", file, attempt, err)
 }
 
 // place returns where execution-controller keeps the file of the id that the

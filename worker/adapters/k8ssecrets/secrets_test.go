@@ -57,3 +57,32 @@ func TestTheRegistrationSecretGivesTheTokenAndTheAuthority(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no token and no ca.crt")
 }
+
+// The file link key is made once and kept in the identity Secret beside its
+// other keys: a restarted worker reads the same key, and saving its identity
+// keeps it.
+func TestTheFileLinkKeyIsMadeOnceAndKept(t *testing.T) {
+	client := fake.NewClientset(secret("worker-identity", map[string][]byte{"note": []byte("kept")}))
+	s := k8ssecrets.New(client, "ns", "worker-identity", "worker-registration")
+	ctx := context.Background()
+	made := 0
+	newKey := func() ([]byte, error) {
+		made++
+		return []byte("0123456789abcdef0123456789abcdef"), nil
+	}
+
+	key, err := s.FileLinkKey(ctx, newKey)
+	require.NoError(t, err)
+	require.NoError(t, s.Save(ctx, identity.Identity{Key: []byte("KEY"), Certificate: []byte("CERT")}))
+	again, err := k8ssecrets.New(client, "ns", "worker-identity", "worker-registration").FileLinkKey(ctx, newKey)
+	require.NoError(t, err)
+	assert.Equal(t, key, again)
+	assert.Equal(t, 1, made, "the key is made once")
+	sec, err := client.CoreV1().Secrets("ns").Get(ctx, "worker-identity", metav1.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []byte("kept"), sec.Data["note"])
+	assert.Equal(t, key, sec.Data[k8ssecrets.FileLinkKey])
+
+	_, err = k8ssecrets.New(client, "ns", "missing", "worker-registration").FileLinkKey(ctx, newKey)
+	require.ErrorContains(t, err, "ns/missing")
+}

@@ -2173,8 +2173,9 @@ type Exit struct {
 	// (a Run that got none, or an unknown attempt's Claim or StopRun), so
 	// execution-controller saves it with the record.
 	DoneUpTo uint64 `protobuf:"varint,14,opt,name=done_up_to,json=doneUpTo,proto3" json:"done_up_to,omitempty"`
-	// What became of each file the recipe names: every output, and each input
-	// the worker's stage-in step reported on.
+	// What became of each file the recipe names: each input the worker's
+	// stage-in step reported on, and every output but an optional one the
+	// containers did not write.
 	Files         []*FileEnd `protobuf:"bytes,15,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
