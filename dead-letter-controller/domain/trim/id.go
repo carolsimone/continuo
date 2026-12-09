@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/carolsimone/continuo/pkg/num"
 )
 
 // StreamID is a Redis stream entry id, "<ms>-<seq>".
@@ -60,8 +62,7 @@ func (a StreamID) Next() StreamID {
 
 // Time is when an entry with id a was added.
 func (a StreamID) Time() time.Time {
-	seconds := int64(a.Ms / 1000) //nolint:gosec // G115: MaxUint64/1000 is less than MaxInt64
-	return time.Unix(seconds, int64(a.Ms%1000)*int64(time.Millisecond)).UTC()
+	return time.Unix(num.ClampInt64(a.Ms/1000), int64(a.Ms%1000)*int64(time.Millisecond)).UTC()
 }
 
 // Entry is one stream entry.

@@ -44,6 +44,19 @@ Done when every test in the diff meets the section, or is reported.
 A test that waits on a context, a channel or a goroutine bounds the wait with a deadline, so a broken test fails instead of hanging until the package's timeout.
 A helper that runs in a goroutine reports with `assert`, not `require`: `require` stops only that goroutine, and the test then waits for work that never comes.
 
+## Numbers parsed from text
+
+A number parsed from a string into a type narrower than `int`, or of another sign, is parsed at that size and sign: `strconv.ParseUint(s, 10, 32)` for a `uint32`, `strconv.ParseInt(s, 10, 16)` for an `int16`.
+Its range is checked in the same function, before the conversion, when the type's own range is wider than the values the setting allows.
+A setting that is narrower than `int` has that type in its config struct, so the conversion happens where the value is parsed and never in a caller.
+Never parse with `strconv.Atoi`, or `ParseInt(s, 10, 64)`, and convert the result somewhere else, even when the bound is checked one call away.
+
+CodeQL's `go/incorrect-integer-conversion` fails the pull request on such a conversion.
+It reads no `//nolint` and does not follow a bound across calls, so `//nolint:gosec // G115` on the conversion silences the linter and leaves the CodeQL alert.
+Report each conversion of a parsed value to a narrower or differently signed integer type that does not follow this rule, and each `G115` marker on a value parsed from a string.
+
+Done when `git grep -n 'G115' -- '*.go'` shows no marker on a value parsed from a string.
+
 ## Changes that reach beyond the diff
 
 - **An identifier that changes is followed to every place it is a key.** When a change adds
