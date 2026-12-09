@@ -596,8 +596,8 @@ services:
   # worker-dev profile, so a plain `docker compose build` or `up` (CI's
   # included) neither builds nor starts it:
   # `docker compose --profile worker-dev up -d worker`. execution-controller
-  # hands every dbt run to the worker: with no worker ever registered, a dbt
-  # run started here fails create_failed once its launch tries are spent, and
+  # hands every task's attempt to the worker: with no worker ever registered,
+  # a run started here fails create_failed once its launch tries are spent, and
   # with a registered worker that is not connected, it waits in starting until
   # the worker connects.
   worker:
