@@ -19,8 +19,9 @@ import (
 
 // filler gives every field of a value, at every level, a non-zero value of its
 // own: a string names its field's path, a number counts up, a bool is true, a
-// slice holds one element and a map one entry. Every value is different, so a
-// mapping that crosses two fields shows. A kind of field the filler does not
+// slice holds one element and a map one entry. Every string and number differs
+// from every other, so a mapping that crosses two fields of one of those types
+// shows. A kind of field the filler does not
 // know fails the test, so a new kind of field has to be taught here.
 type filler struct {
 	t    *testing.T
@@ -74,6 +75,7 @@ func requireNoZero(t *testing.T, path string, v reflect.Value) {
 			requireNoZero(t, path+"."+v.Type().Field(i).Name, v.Field(i))
 		}
 	case reflect.Slice:
+		require.NotZero(t, v.Len(), "%s is an empty list", path)
 		requireNoZero(t, path+"[0]", v.Index(0))
 	case reflect.Map:
 		for _, k := range v.MapKeys() {
@@ -129,9 +131,9 @@ func TestARecipeWithEveryFieldSetSurvivesTheWire(t *testing.T) {
 	assert.Equal(t, want, recipepb.FromProto(&received))
 }
 
-// pinnedRecipe and pinnedMessage are one recipe written twice by hand, each
-// field with a value of its own: once as a recipe, once as the message a
-// worker reads it as. Neither is made by the mapping, so a mistake the mapping
+// pinnedRecipe and pinnedMessage are one recipe written twice by hand, with
+// values that differ wherever two fields of one type could be crossed: once as
+// a recipe, once as the message a worker reads it as. Neither is made by the mapping, so a mistake the mapping
 // makes in both directions at once (two fields of one type swapped, say)
 // cannot cancel out across a round trip. Every list holds two elements, so a
 // reversed or dropped element shows, and the first element of each list sets
