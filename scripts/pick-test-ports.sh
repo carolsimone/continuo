@@ -22,9 +22,13 @@
 #      offset the worktree's name hashes to, then the 199 after it, so two
 #      worktrees start their search in different places and the same worktree
 #      always starts in the same one.
-# A port is usable when nothing listens on it, or when this worktree's own
-# stack publishes it (`docker compose port`, a compose project being named
-# after the worktree's directory), since that stack is the one to reuse.
+# A port is usable when it differs from every port the caller named, and either
+# nothing listens on it on 127.0.0.1 (where Docker, and colima's forwarding of
+# its ports, publish them) or this worktree's own stack publishes it
+# (`docker compose port`; a compose project is named after the worktree's
+# directory, or by COMPOSE_PROJECT_NAME), since that stack is the one to reuse.
+# A service that listens only on another address of the machine is not seen:
+# name the ports then.
 # Offset ports stay below 32768, the start of the ranges the operating system
 # gives to outgoing connections, and no two services' ports can meet at one
 # offset.
@@ -96,12 +100,25 @@ named=()
 candidate=()
 how=""
 
+# taken_by_named PORT: succeeds when the caller named PORT for one of the ports.
+taken_by_named() {
+  local n
+  for n in "${named[@]}"; do
+    [ -z "$n" ] || [ "$n" != "$1" ] || return 0
+  done
+  return 1
+}
+
 # all_usable PORT PORT PORT PORT: succeeds when each of the four PORTs is usable
-# for its port, except one the caller named, which is never checked.
+# for its port: taken by no port the caller named, and free or this stack's own.
+# A port the caller named is never checked.
 all_usable() {
   local i
   for i in "${!NAMES[@]}"; do
-    [ -n "${named[$i]}" ] || usable "$i" "$1" || return 1
+    if [ -z "${named[$i]}" ]; then
+      ! taken_by_named "$1" || return 1
+      usable "$i" "$1" || return 1
+    fi
     shift
   done
 }
@@ -114,9 +131,9 @@ offset_ports() {
 }
 
 # read_named: fills named from the environment, and fails on a value that is no
-# port number.
+# port number and on two ports named alike, which Compose cannot publish.
 read_named() {
-  local i value
+  local i j value
   for i in "${!NAMES[@]}"; do
     value="${!NAMES[$i]:-}"
     if [ -n "$value" ] && ! is_port "$value"; then
@@ -124,6 +141,14 @@ read_named() {
       return 1
     fi
     named+=("$value")
+  done
+  for i in "${!NAMES[@]}"; do
+    for j in "${!NAMES[@]}"; do
+      if [ "$i" -lt "$j" ] && [ -n "${named[$i]}" ] && [ "${named[$i]}" = "${named[$j]}" ]; then
+        echo "${NAMES[$i]} and ${NAMES[$j]} are both ${named[$i]}: two services cannot publish one host port" >&2
+        return 1
+      fi
+    done
   done
 }
 

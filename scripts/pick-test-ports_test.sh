@@ -123,6 +123,19 @@ rm -f "$file"
 pick issue-1 PG_HOST_PORT=not-a-port
 assert "a named port that is no port number fails" "[ $rc -ne 0 ] && grep -q 'PG_HOST_PORT' '$tmp/out'"
 
+# A port the caller named is taken by no other port: the default Redis port is
+# not chosen while Postgres is named 6379, and two ports named alike fail.
+rm -f "$file"; busy
+pick issue-1 PG_HOST_PORT=6379
+assert "a named port passes with a default that equals it free" "[ $rc -eq 0 ]"
+assert "the named port stays" "[ \"\$(nth 1 \"\$(ports)\")\" = 6379 ]"
+assert "no other port takes the named one" "[ \"\$(ports | tr ' ' '\n' | sort | uniq | wc -l)\" -eq 4 ]"
+assert "the ports not named move together past the clash" "[ \"\$(nth 2 \"\$(ports)\")\" != 6379 ]"
+rm -f "$file"
+pick issue-1 PG_HOST_PORT=7000 REDIS_HOST_PORT=7000
+assert "two ports named alike fail" "[ $rc -ne 0 ] && grep -q 'PG_HOST_PORT' '$tmp/out' && grep -q 'REDIS_HOST_PORT' '$tmp/out'"
+assert "two ports named alike write no ports file" "[ ! -e '$file' ]"
+
 # Ports remembered in the file are reused while they are free.
 printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\n' > "$file"
 busy

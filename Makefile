@@ -187,13 +187,15 @@ GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 #
 # A port set on the command line or in the environment is used as it is, never
 # checked, and written to the file, so a port named in use fails at the start of
-# the stack, not here. Set all four to name a stack by hand:
+# the stack, not here; the script never gives another port the same number. The
+# script also gets the COMPOSE_PROJECT_NAME set there, so it finds the stack the
+# recipe's compose calls start. Set all four to name a stack by hand:
 #   make test-go COMPONENT=pkg PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 \
 #     NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474
 TEST_PORTS_FILE ?= .test-ports
 test_ports_named = $(if $(filter-out undefined,$(origin $(1))),'$(1)=$($(1))')
 ifneq ($(if $(filter 1,$(SKIP_DEPS)),,$(filter test-deps-up test-go,$(MAKECMDGOALS))),)
-TEST_PORTS_PICKED := $(shell env $(foreach port,PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT,$(call test_ports_named,$(port))) \
+TEST_PORTS_PICKED := $(shell env $(foreach var,PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT COMPOSE_PROJECT_NAME,$(call test_ports_named,$(var))) \
   DOCKER_COMPOSE='$(DOCKER_COMPOSE)' bash '$(CURDIR)/scripts/pick-test-ports.sh' '$(TEST_PORTS_FILE)' '$(notdir $(CURDIR))' && echo picked)
 ifneq ($(TEST_PORTS_PICKED),picked)
 $(error the host ports of the test dependencies could not be chosen, see above)

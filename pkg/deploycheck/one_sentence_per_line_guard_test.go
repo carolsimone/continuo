@@ -127,6 +127,12 @@ func checkOneSentencePerLine(root string) ([]sentenceFinding, error) {
 	return findings, nil
 }
 
+// declaresUnderTitle reports whether lines open with a title and the line under
+// it starts with oneSentenceRule, as the files of the architecture pack do.
+func declaresUnderTitle(lines []string) bool {
+	return len(lines) > 1 && strings.HasPrefix(lines[0], "# ") && strings.HasPrefix(lines[1], oneSentenceRule)
+}
+
 func declaresOneSentencePerLine(lines []string) bool {
 	for _, l := range lines {
 		if strings.HasPrefix(l, oneSentenceRule) {
@@ -322,7 +328,8 @@ func backtickRun(b []byte, i int) int {
 const archPackDir = "docs/arch/"
 
 // archFilesWithoutTheRule returns each tracked Markdown file of the
-// architecture pack, in its folders too, that does not declare oneSentenceRule.
+// architecture pack, in its folders too, whose line under its title does not
+// start with oneSentenceRule.
 func archFilesWithoutTheRule(root string) ([]string, error) {
 	files, err := trackedFiles(root)
 	if err != nil {
@@ -337,7 +344,7 @@ func archFilesWithoutTheRule(root string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ok && !declaresOneSentencePerLine(strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")) {
+		if ok && !declaresUnderTitle(strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")) {
 			missing = append(missing, f)
 		}
 	}

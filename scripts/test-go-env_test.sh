@@ -20,6 +20,8 @@ cat > "$tmp/bin/compose" <<'STUB'
 #!/usr/bin/env bash
 printf 'compose %s\n' "$*" >> "$STUB_LOG"
 if [ "$1" = port ]; then
+  # A stack runs under one compose project: only a call that names it sees the stack.
+  [ -z "${STUB_PROJECT:-}" ] || [ "${COMPOSE_PROJECT_NAME:-}" = "$STUB_PROJECT" ] || exit 1
   host="$(awk -v s="$2" -v p="$3" '$1 == s && $2 == p { print $3 }' "$STUB_OWN")"
   [ -n "$host" ] || exit 1
   echo "0.0.0.0:$host"
@@ -171,6 +173,15 @@ own "postgres 5432 25432" "redis 6379 26379" "neo4j 7687 27687" "neo4j 7474 2747
 run test-deps-up
 assert "a stack that runs in the worktree is reused" "[ $rc -eq 0 ] && logged 'ports 25432 26379 27687 27474'"
 assert "its ports stay remembered" "[ \"\$(remembered)\" = '25432 26379 27687 27474' ]"
+
+# A compose project named on the command line is the project whose stack is
+# reused, as it is for the compose calls of the recipe.
+printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\n' > "$ports_file"
+busy 25432 26379 27687 27474
+own "postgres 5432 25432" "redis 6379 26379" "neo4j 7687 27687" "neo4j 7474 27474"
+STUB_PROJECT=custom run test-deps-up COMPOSE_PROJECT_NAME=custom
+assert "the stack of the named compose project is reused" "[ $rc -eq 0 ] && logged 'ports 25432 26379 27687 27474'"
+assert "the compose project named is not another stack's" "[ \"\$(remembered)\" = '25432 26379 27687 27474' ]"
 
 # With no free port at all, test-deps-up fails before it starts anything.
 rm -f "$ports_file"; own
