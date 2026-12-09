@@ -35,7 +35,7 @@ exit 0
 STUB
 cat > "$tmp/bin/go" <<'STUB'
 #!/usr/bin/env bash
-env | grep -E '^(POSTGRES_PORT|REDIS_ADDR|NEO4J_URI|RELEASE_TEST_PG_DSN|CGO_ENABLED)=' >> "$STUB_LOG"
+env | grep -E '^(POSTGRES_PORT|REDIS_ADDR|NEO4J_URI|RELEASE_TEST_PG_DSN|CGO_ENABLED|TESTCONTAINERS_RYUK_DISABLED)=' >> "$STUB_LOG"
 printf 'go %s\n' "$*" >> "$STUB_LOG"
 STUB
 chmod +x "$tmp/bin/compose" "$tmp/bin/go" "$tmp/bin/probe"
@@ -51,7 +51,7 @@ own(){ printf '%s\n' "$@" > "$tmp/own"; }
 busy; own
 run(){
   : > "$tmp/log"
-  env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u CGO_ENABLED \
+  env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT -u CGO_ENABLED -u TESTCONTAINERS_RYUK_DISABLED \
     PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_BUSY="$tmp/busy" STUB_OWN="$tmp/own" TEST_PORTS_PROBE="$tmp/bin/probe" \
     make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" "$@" >"$tmp/out" 2>&1
   rc=$?
@@ -97,6 +97,19 @@ env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_POR
   PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
   make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Darwin >"$tmp/out" 2>&1
 assert "a CGO_ENABLED the caller sets wins on macOS" "logged CGO_ENABLED=1"
+
+# On macOS the testcontainers reaper (Ryuk) dies at start under colima, so
+# make test-go turns it off itself; elsewhere it stays on, and a value the
+# caller sets always wins.
+run test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Darwin
+assert "on macOS go test runs with the testcontainers reaper off" "logged TESTCONTAINERS_RYUK_DISABLED=true"
+run test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Linux
+assert "on Linux go test keeps the testcontainers reaper on" "! grep -q '^TESTCONTAINERS_RYUK_DISABLED=' \"$tmp/log\""
+: > "$tmp/log"
+env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT TESTCONTAINERS_RYUK_DISABLED=false \
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
+  make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" test-go COMPONENT=pkg SKIP_DEPS=1 HOST_OS=Darwin >"$tmp/out" 2>&1
+assert "a TESTCONTAINERS_RYUK_DISABLED the caller sets wins on macOS" "logged TESTCONTAINERS_RYUK_DISABLED=false"
 
 # PKGS, RUN and SKIP_DEPS narrow a run: the packages and tests go test gets,
 # and no compose call at all.

@@ -32,6 +32,15 @@ DEADCODE_VERSION="v0.51.0"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
+# On macOS deadcode reads the packages without cgo, the way every image builds
+# its binaries (CGO_ENABLED=0 in each Dockerfile), so a host whose C toolchain
+# cannot link still checks. Elsewhere cgo stays as the host has it, the
+# Makefile's rule too. A CGO_ENABLED the caller sets always wins. HOST_OS is the
+# host's kernel name; a test sets it to check both cases.
+if [ "${HOST_OS:-$(uname -s)}" = Darwin ]; then
+  export CGO_ENABLED="${CGO_ENABLED-0}"
+fi
+
 if [ -n "${DEADCODE:-}" ]; then
   bin="$DEADCODE"
   [ -x "$bin" ] || { echo "deadcode: DEADCODE=${bin} is not an executable file" >&2; exit 1; }

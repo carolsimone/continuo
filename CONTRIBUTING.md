@@ -72,9 +72,11 @@ and dbt.
 The Go tests run on the host. `make test-go` covers every component and `make test-go
 COMPONENT=pkg` one of them. Both first run `make test-deps-up`, which starts Postgres,
 Neo4j and Redis, rebuilds the one-shot jobs that migrate them and create the Redis
-streams, and runs those jobs. On macOS every Go command `make` runs, and `scripts/lint-go.sh`,
-builds without cgo (`CGO_ENABLED=0`, as every image does), so a C toolchain that cannot
-link does not stop them; set `CGO_ENABLED` yourself to override it.
+streams, and runs those jobs. On macOS every Go command `make` runs, and `scripts/lint-go.sh` and
+`scripts/check-dead-go.sh`, builds without cgo (`CGO_ENABLED=0`, as every image does), so a
+C toolchain that cannot link does not stop them; set `CGO_ENABLED` yourself to override it.
+On macOS `make` also sets `TESTCONTAINERS_RYUK_DISABLED=true`, because the testcontainers
+reaper (Ryuk) dies as it starts under colima; set the variable yourself to override it.
 
 Several worktrees can run their stacks side by side. With no port named, `make
 test-deps-up` (and `make test-go`, which runs it) picks free host ports for Postgres,
@@ -123,9 +125,9 @@ runs those once. The tests get none of your shell's database settings (`POSTGRES
 running stack. `COUNT=` sets the number of runs. A base that does not exist (an unfetched
 `origin/main`), and a package `go list` cannot read, fail the run.
 
-On macOS with colima, set `TESTCONTAINERS_RYUK_DISABLED=true`. Tests terminate the
-containers they start, even when they fail, but a run that is killed or times out leaves
-them running. This removes them, along with those of any test run still in progress:
+On macOS `make` turns the testcontainers reaper (Ryuk) off, so only the tests remove the
+containers they start. Tests terminate them, even when they fail, but a run that is killed
+or times out leaves them running. This removes them, along with those of any test run still in progress:
 
 ```bash
 docker ps -aq --filter label=org.testcontainers=true | xargs -r docker rm -f
