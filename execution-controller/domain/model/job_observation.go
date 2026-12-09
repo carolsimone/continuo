@@ -223,6 +223,16 @@ func imageUserMessage(c ContainerObservation) (sentence string, isUser bool) {
 	return "", false
 }
 
+// jobMissingMessage is the message of an attempt whose Job is gone from
+// Kubernetes and whose pods show nothing of how it ended.
+const jobMissingMessage = "the Job is gone from Kubernetes and nothing seen of the attempt shows how it ended"
+
+// JobMissingFacts are the facts of an attempt whose Job is gone from
+// Kubernetes with nothing seen of how it ended: job_missing, with its message.
+func JobMissingFacts() AttemptFacts {
+	return AttemptFacts{Reason: pkgmodel.FailureReasonJobMissing, Message: jobMissingMessage}
+}
+
 // Facts returns the facts this observation shows; now dates a pod first seen
 // awaiting its stop.
 func (o JobObservation) Facts(now time.Time) AttemptFacts {

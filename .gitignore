@@ -21,7 +21,7 @@ coverage.*
 *.coverprofile
 profile.cov
 
-# The host ports make test-deps-up started this worktree's test databases on.
+# The host ports make test-deps-up chose for this worktree's test databases.
 /.test-ports
 
 # env file

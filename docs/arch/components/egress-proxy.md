@@ -1,8 +1,10 @@
 # egress-proxy
+One sentence per line, so git merges edits to different sentences.
 
 ## Purpose
 
-`egress-proxy` is the forward proxy that `agent-chat` and `agent-remediation` reach the outside world through. It admits a connection only to a host name and port on its allowlist, so a model that decides what happens next cannot talk to an address nobody listed.
+`egress-proxy` is the forward proxy that `agent-chat` and `agent-remediation` reach the outside world through.
+It admits a connection only to a host name and port on its allowlist, so a model that decides what happens next cannot talk to an address nobody listed.
 
 It is responsible for:
 - accepting `CONNECT host:port` tunnels (HTTPS) and absolute-form `GET|POST|... http://host:port/path` requests (plain HTTP) on one listener
@@ -10,9 +12,12 @@ It is responsible for:
 - bounding its own resource use: a cap on concurrent tunnels and forwarded requests, a no-progress timeout on both, a request-header timeout, and a dial timeout
 - logging every refusal and counting every decision as Prometheus series
 
-It does not authenticate callers, inspect traffic, hold API keys, follow redirects, chain to another proxy, or cache anything. It carries bytes for the destinations the allowlist names and refuses the rest.
+It does not authenticate callers, inspect traffic, hold API keys, follow redirects, chain to another proxy, or cache anything.
+It carries bytes for the destinations the allowlist names and refuses the rest.
 
-**Runtime**: Go component, no database, no Redis, no S3, no Kubernetes API, no gRPC. Proxy listener on port 3128 (`EGRESS_PROXY_LISTEN_PORT`), HTTP health on port 8093 (`EGRESS_PROXY_HEALTH_PORT`: `/health`, `/ready`, `/livez`), Prometheus on `METRICS_PORT` (default 9464). The docker-compose stack and the Helm chart both run it, and both route `agent-chat` and `agent-remediation` through it (`HTTP_PROXY` and `HTTPS_PROXY` point at `http://egress-proxy:3128`).
+**Runtime**: Go component, no database, no Redis, no S3, no Kubernetes API, no gRPC.
+Proxy listener on port 3128 (`EGRESS_PROXY_LISTEN_PORT`), HTTP health on port 8093 (`EGRESS_PROXY_HEALTH_PORT`: `/health`, `/ready`, `/livez`), Prometheus on `METRICS_PORT` (default 9464).
+The docker-compose stack and the Helm chart both run it, and both route `agent-chat` and `agent-remediation` through it (`HTTP_PROXY` and `HTTPS_PROXY` point at `http://egress-proxy:3128`).
 
 ## Package Structure
 
@@ -28,21 +33,42 @@ It does not authenticate callers, inspect traffic, hold API keys, follow redirec
 | Concrete implementations | `egress-proxy/adapters/http` | the health server (`Listen`, `Start`, `Shutdown`) |
 | Wiring | `egress-proxy/main.go` | configuration, the closed reason list, shutdown order |
 
-`domain/*` imports only the standard library, `service/*` imports no `adapters/*` package, and no package names a stream or consumer group. The component has no `config.ComponentName`: it runs no stream consumer.
+`domain/*` imports only the standard library, `service/*` imports no `adapters/*` package, and no package names a stream or consumer group.
+The component has no `config.ComponentName`: it runs no stream consumer.
 
 ## Request Flow
 
 For every request the proxy decides in this order, and the first failing step ends the request:
 
-1. **Parse.** A `CONNECT` target is read from the request's authority form; a path-form target, a missing port, and a port outside 1-65535 answer `400` (`bad_request`). An absolute-form request must use the `http` scheme; any other request, and any request carrying an `Upgrade` header, answers `405` (`unsupported`). A target whose host is an IP address literal is refused as `not_allowed`, because allowlist entries name hosts.
-2. **Name check.** The host, with ASCII case folded and one trailing dot removed, must match an entry's host and the request's port must equal that entry's port. `*.example.com` matches any name below `example.com`, not `example.com` itself. A name with a non-ASCII byte matches nothing. No match answers `403` (`not_allowed`) and no lookup happens.
-3. **Capacity.** The request takes a slot from a pool of `EGRESS_MAX_TUNNELS`, shared by tunnels and forwarded requests. A full pool answers `503` (`capacity`).
-4. **Lookup.** The name is resolved once, A and AAAA. A failure, an empty answer, or an invalid address answers `502` (`resolve_failed`).
-5. **Address check.** Each resolved address is unwrapped (zone dropped, IPv4-mapped IPv6 to IPv4, the NAT64 prefix `64:ff9b::/96` to the embedded IPv4) and classified. Loopback, unspecified, link-local and cloud-metadata addresses are always refused, whatever the entry says (`private_address` or `metadata`, `403`). A private address is refused unless the entry allows private addresses. Every address must pass; one bad address in a mixed answer refuses the request before anything is dialed.
-6. **Connect.** The proxy dials the checked addresses in order, with no second lookup. A failure answers `502` (`dial_failed`).
-7. **Relay.** A tunnel answers `200 Connection established` only after the dial succeeded, then forwards the bytes the client sent behind the `CONNECT` request, then copies in both directions. A forwarded request goes through a reverse proxy whose transport dials only through `Authorizer.Connect`.
+1. **Parse.**
+   A `CONNECT` target is read from the request's authority form; a path-form target, a missing port, and a port outside 1-65535 answer `400` (`bad_request`).
+   An absolute-form request must use the `http` scheme; any other request, and any request carrying an `Upgrade` header, answers `405` (`unsupported`).
+   A target whose host is an IP address literal is refused as `not_allowed`, because allowlist entries name hosts.
+2. **Name check.**
+   The host, with ASCII case folded and one trailing dot removed, must match an entry's host and the request's port must equal that entry's port.
+   `*.example.com` matches any name below `example.com`, not `example.com` itself.
+   A name with a non-ASCII byte matches nothing.
+   No match answers `403` (`not_allowed`) and no lookup happens.
+3. **Capacity.**
+   The request takes a slot from a pool of `EGRESS_MAX_TUNNELS`, shared by tunnels and forwarded requests.
+   A full pool answers `503` (`capacity`).
+4. **Lookup.**
+   The name is resolved once, A and AAAA.
+   A failure, an empty answer, or an invalid address answers `502` (`resolve_failed`).
+5. **Address check.**
+   Each resolved address is unwrapped (zone dropped, IPv4-mapped IPv6 to IPv4, the NAT64 prefix `64:ff9b::/96` to the embedded IPv4) and classified.
+   Loopback, unspecified, link-local and cloud-metadata addresses are always refused, whatever the entry says (`private_address` or `metadata`, `403`).
+   A private address is refused unless the entry allows private addresses.
+   Every address must pass; one bad address in a mixed answer refuses the request before anything is dialed.
+6. **Connect.**
+   The proxy dials the checked addresses in order, with no second lookup.
+   A failure answers `502` (`dial_failed`).
+7. **Relay.**
+   A tunnel answers `200 Connection established` only after the dial succeeded, then forwards the bytes the client sent behind the `CONNECT` request, then copies in both directions.
+   A forwarded request goes through a reverse proxy whose transport dials only through `Authorizer.Connect`.
 
-Responses to the client carry only `egress-proxy: <reason>`. Resolved addresses appear in the log, never in a response.
+Responses to the client carry only `egress-proxy: <reason>`.
+Resolved addresses appear in the log, never in a response.
 
 ### Address classes
 
@@ -68,7 +94,9 @@ entries:
     allowPrivate: true
 ```
 
-The file is read once at startup. The proxy refuses to start on an unknown field, a second YAML document, an empty file, no entries, a port outside 1-65535, an IP address as a host, a bare `*`, a wildcard anywhere but the first label or with fewer than two labels after it, a label that is not 1-63 letters, digits and inner hyphens, a name over 253 bytes, a non-ASCII name, or a name whose last label is all digits or `0x` plus hex digits. Two entries for one host and port merge, and `allowPrivate` is true if either sets it.
+The file is read once at startup.
+The proxy refuses to start on an unknown field, a second YAML document, an empty file, no entries, a port outside 1-65535, an IP address as a host, a bare `*`, a wildcard anywhere but the first label or with fewer than two labels after it, a label that is not 1-63 letters, digits and inner hyphens, a name over 253 bytes, a non-ASCII name, or a name whose last label is all digits or `0x` plus hex digits.
+Two entries for one host and port merge, and `allowPrivate` is true if either sets it.
 
 ### How the chart builds it
 
@@ -85,15 +113,22 @@ The file is read once at startup. The proxy refuses to start on an unknown field
 | `egress.allowedDomains` | as written | false |
 | `egress.privateDomains` | as written | true |
 
-A URL whose host is an IP address is left out: the proxy admits names only, so the chart makes that address a direct destination. A URL whose host the proxy would refuse as a name (an underscore, no host, a port outside 1-65535) fails the render naming the setting. `egress.*Domains` entries are validated as written and fail the render when invalid. The Deployment, Service and ConfigMap render only when `egress.enabled` is not false and the list has at least one entry. The Deployment carries a digest of the ConfigMap, so a change to the list rolls the proxy.
+A URL whose host is an IP address is left out: the proxy admits names only, so the chart makes that address a direct destination.
+A URL whose host the proxy would refuse as a name (an underscore, no host, a port outside 1-65535) fails the render naming the setting.
+`egress.*Domains` entries are validated as written and fail the render when invalid.
+The Deployment, Service and ConfigMap render only when `egress.enabled` is not false and the list has at least one entry.
+The Deployment carries a digest of the ConfigMap, so a change to the list rolls the proxy.
 
 ### Agent environment and network policies (chart)
 
-While the proxy renders, the chart sets `HTTP_PROXY` and `HTTPS_PROXY` (`http://egress-proxy:3128`) and `NO_PROXY` on `agent-chat` and `agent-remediation`. A `components` entry for either agent that sets those variables, `LLM_BASE_URL`, `S3_ENDPOINT_URL` or a literal `LLM_PROVIDER` fails the render while `egress.enabled` is true, through `env` or `secretEnv`; `GITHUB_BASE_URL` is read from `env` only and fails through `secretEnv`.
+While the proxy renders, the chart sets `HTTP_PROXY` and `HTTPS_PROXY` (`http://egress-proxy:3128`) and `NO_PROXY` on `agent-chat` and `agent-remediation`.
+A `components` entry for either agent that sets those variables, `LLM_BASE_URL`, `S3_ENDPOINT_URL` or a literal `LLM_PROVIDER` fails the render while `egress.enabled` is true, through `env` or `secretEnv`; `GITHUB_BASE_URL` is read from `env` only and fails through `secretEnv`.
 
-`NO_PROXY` lists `localhost`, `127.0.0.1` and `::1`; the release's own Services in every form and on every port; every other in-cluster address the agents are given (the `global.*GrpcAddr` values and the addresses and URLs in their `env`) as `host:port`, left out only when the allowlist admits that host and port with private addresses allowed; and every direct destination. An address written `<name>.<namespace>` without `.svc` is not treated as in-cluster and goes through the proxy.
+`NO_PROXY` lists `localhost`, `127.0.0.1` and `::1`; the release's own Services in every form and on every port; every other in-cluster address the agents are given (the `global.*GrpcAddr` values and the addresses and URLs in their `env`) as `host:port`, left out only when the allowlist admits that host and port with private addresses allowed; and every direct destination.
+An address written `<name>.<namespace>` without `.svc` is not treated as in-cluster and goes through the proxy.
 
-Direct destinations are `egress.directDestinations`, every IP address the agents are given (a URL host, a host:port, a `global.*GrpcAddr`), and an external Postgres or Redis host that is a public IP address. Loopback and listen addresses need no rule; link-local and cloud-metadata addresses, malformed addresses and ports outside 1-65535 fail the render.
+Direct destinations are `egress.directDestinations`, every IP address the agents are given (a URL host, a host:port, a `global.*GrpcAddr`), and an external Postgres or Redis host that is a public IP address.
+Loopback and listen addresses need no rule; link-local and cloud-metadata addresses, malformed addresses and ports outside 1-65535 fail the render.
 
 With `networkPolicy.enabled` and `egress.enabled` the chart renders:
 
@@ -103,7 +138,8 @@ With `networkPolicy.enabled` and `egress.enabled` the chart renders:
 | `egress-proxy-egress` | `egress-proxy` | DNS; the allowlisted ports to public addresses (private, loopback, link-local and metadata ranges excluded); the ports of `allowPrivate` entries to the private ranges and pods of any namespace. Rendered only while the proxy renders. |
 | `allow-egress-proxy` | `egress-proxy` | ingress on port 3128 from the two agents. Rendered only while the proxy renders. |
 
-A NetworkPolicy port is matched after Service address translation, so a rule for an address reached through a Service uses the pod's port. With `networkPolicy.enabled` false the agents use the proxy but nothing stops a direct connection.
+A NetworkPolicy port is matched after Service address translation, so a rule for an address reached through a Service uses the pod's port.
+With `networkPolicy.enabled` false the agents use the proxy but nothing stops a direct connection.
 
 ## Timeouts and limits
 
@@ -116,13 +152,19 @@ A NetworkPolicy port is matched after Service address translation, so a rule for
 | Read of an unread request body when a request is refused | the header timeout (10 s); the refusal is answered at once with `Connection: close`, so a client that promises a body and never sends it holds its socket for at most that long |
 | Concurrent tunnels and forwarded requests | `EGRESS_MAX_TUNNELS`, default 1024 |
 
-A client that sends a clean end-of-stream still receives the destination's reply (half-close). A client reset, a read or write error, an idle expiry and a shutdown close both sides at once.
+A client that sends a clean end-of-stream still receives the destination's reply (half-close).
+A client reset, a read or write error, an idle expiry and a shutdown close both sides at once.
 
 ## Observability
 
-Series (see `docs/arch/metrics.md`): `continuo_egress_requests_total{decision,reason}`, `continuo_egress_bytes_total{direction}`, `continuo_egress_active_tunnels`. Every `decision` x `reason` pair and both directions are exported at 0 from startup. No series is labelled by host: refused hosts are unbounded, and the log names them.
+Series (see `docs/arch/metrics.md`): `continuo_egress_requests_total{decision,reason}`, `continuo_egress_bytes_total{direction}`, `continuo_egress_active_tunnels`.
+Every `decision` x `reason` pair and both directions are exported at 0 from startup.
+No series is labelled by host: refused hosts are unbounded, and the log names them.
 
-Logs are JSON on stdout. Every refusal is one `WARN egress denied` line with `host`, `port`, `client` (remote address), `method`, `reason` and `detail` (which may hold resolved addresses). Each completed tunnel is an `INFO tunnel closed` line, each forwarded request an `INFO request forwarded` line, with duration and byte counts. A request abandoned because its client left or the proxy is shutting down is an `INFO request cancelled` line and is not counted as a decision.
+Logs are JSON on stdout.
+Every refusal is one `WARN egress denied` line with `host`, `port`, `client` (remote address), `method`, `reason` and `detail` (which may hold resolved addresses).
+Each completed tunnel is an `INFO tunnel closed` line, each forwarded request an `INFO request forwarded` line, with duration and byte counts.
+A request abandoned because its client left or the proxy is shutting down is an `INFO request cancelled` line and is not counted as a decision.
 
 Requests that `net/http` rejects before the handler runs (a malformed request line, duplicate `Host` headers, an invalid authority such as `CONNECT host:+443`) answer `400`, tunnel nothing, and appear in neither the metrics nor the `egress denied` log.
 
@@ -140,7 +182,8 @@ Requests that `net/http` rejects before the handler runs (a malformed request li
 
 ## Lifecycle
 
-Startup: configuration is read and validated, the allowlist is loaded (any problem exits 1 before anything binds), then the health, metrics and proxy listeners bind (a taken port exits 1), and readiness turns true only when the proxy listens. Shutdown, on SIGTERM: the proxy stops accepting, waits for tunnels and forwarded requests until `SHUTDOWN_GRACE` ends, then cancels request contexts and closes what is still open; the metrics and health servers stop after it.
+Startup: configuration is read and validated, the allowlist is loaded (any problem exits 1 before anything binds), then the health, metrics and proxy listeners bind (a taken port exits 1), and readiness turns true only when the proxy listens.
+Shutdown, on SIGTERM: the proxy stops accepting, waits for tunnels and forwarded requests until `SHUTDOWN_GRACE` ends, then cancels request contexts and closes what is still open; the metrics and health servers stop after it.
 
 ## Configuration
 

@@ -1,6 +1,8 @@
 # Remediation Decision Flow
+One sentence per line, so git merges edits to different sentences.
 
-> **Status:** load-bearing. Describes every branch a **rejected release** can
+> **Status:** load-bearing.
+> Describes every branch a **rejected release** can
 > take, from the reject reason in `release-controller` to the pull request
 > opened by `ui`: which gate drops it, how it is classified, how it is grouped,
 > which type and which LLM prompt handle it, how the fix is verified, and when
@@ -8,7 +10,8 @@
 >
 > Complements `components/agent-remediation.md` (per-type prose),
 > `components/remediation.md` (classifier) and `05-error-classification.md`
-> (stream error classes, unrelated to this flow). Line numbers drift; the
+> (stream error classes, unrelated to this flow).
+> Line numbers drift; the
 > function and file names are the stable anchors.
 
 Paths are relative to the repo root unless prefixed `AR/` (`agent-remediation/`).
@@ -37,13 +40,15 @@ flowchart TD
 ```
 
 Each node a human must fix carries a reason code, and a remediation that ends
-with such nodes writes one `remediation.handed_over:v1`. Every decision lives
+with such nodes writes one `remediation.handed_over:v1`.
+Every decision lives
 in a flow file and type files as named steps, and each is recorded in a journal
 row (section 15).
 
 ## 2. Where a release is rejected (`release-controller`)
 
-Reject codes: `pkg/domain/model/vocabulary.gen.go:70-95`. Healable set
+Reject codes: `pkg/domain/model/vocabulary.gen.go:70-95`.
+Healable set
 (`Healable()`, `:152-166`) decides which reasons may start remediation at all.
 
 | # | Site | Condition | `reason` | Healable | Emits `release.rejected`? |
@@ -59,7 +64,8 @@ Reject codes: `pkg/domain/model/vocabulary.gen.go:70-95`. Healable set
 | 9 | none in Go | `upgrade_interrupted` appears only in a migration comment | `upgrade_interrupted` | no | not found |
 
 A fix's release check never emits `release.rejected`: `emitReleaseRejected` returns
-early when the check kind is not `candidate` (`finish.go:76`). A failed
+early when the check kind is not `candidate` (`finish.go:76`).
+A failed
 fix's release check ends as `failed`, not `rejected`.
 
 ### `release.rejected:v1` payload, by shape
@@ -76,47 +82,60 @@ Encoder: `release-controller/adapters/serialization/release_rejected.go`.
 | unbuildable upstream | `release_id, reason, error_detail` only | none |
 
 The validation shape carries no `error_detail`, by design: its evidence is per
-node. execution-controller sends no error text, so release-controller writes the
+node.
+execution-controller sends no error text, so release-controller writes the
 stored `fail_detail` (public name `reject_detail`) of a validation, compile or
 seed rejection from the topology: the nodes that failed with their project, how
 many more were skipped because an upstream failed, and the changed upstream
 nodes that did not fail (validation: stored only, never on the event; seed and
-compile: also on the event's `error_detail`). The why of each node stays in its
+compile: also on the event's `error_detail`).
+The why of each node stays in its
 dbt or runner log.
 
 `validation_op`, a value of the contract's `validation_op` vocabulary, says
 how the validation leg prepared each node: `build_from_sql`,
 `build_from_columns`, `check_binds`, or `build_from_prod` for an unchanged
-upstream built empty from its production table, a dormant node included. A
+upstream built empty from its production table, a dormant node included.
+A
 build from production that fails failed on its production table, not on the
 release's code, and `release.DecideValidationRejection` decides the rejection
-from that. When only builds from production failed, the reason is
+from that.
+When only builds from production failed, the reason is
 `upstream_build_from_prod_failed`, `failing_nodes` names those nodes, and the
 detail is `Could not build <ids> from their production tables. Run them, then
 release again.` (`from its production table` and `Run it` for one node).
 `<ids>` names up to five nodes in id order and counts the rest (`a, b, c, d, e
-and 7 more`). When a built node failed
+and 7 more`).
+When a built node failed
 too, the reason stays `validation_failed`, the nodes built from production leave `failing_nodes`,
-and the detail ends with that sentence. `failing_nodes` is sorted by id.
+and the detail ends with that sentence.
+`failing_nodes` is sorted by id.
 
 ### Where `changed_ancestors` and `project` come from
 
-`handle_validation_result.go` stamps every failing validation node. `project`
-and `file_path` come from the candidate topology. `changed_ancestors` comes
+`handle_validation_result.go` stamps every failing validation node.
+`project`
+and `file_path` come from the candidate topology.
+`changed_ancestors` comes
 from `release.ChangedAncestors(topo, nodeID, changedSet)`
 (`domain/release/topology_walker.go`): a breadth-first walk over
 `UpstreamUniqueIDs`, across project boundaries, keeping ancestors in the
-changed set, each with its `project`, `file_path` and minimum hop `depth`. The
+changed set, each with its `project`, `file_path` and minimum hop `depth`.
+The
 changed set is `DerivedChangedNodeIDs(topo, live)`: candidate nodes whose
-content hash differs from the live release, or that are new. Removed nodes are not
+content hash differs from the live release, or that are new.
+Removed nodes are not
 included, and neither is an `unknown-external` node, which has no content and is never
-changed. An empty live release makes every other node changed.
+changed.
+An empty live release makes every other node changed.
 
 ## 3. Binding: what `remediation` forwards
 
-`remediation/adapters/redis/release_rejected_binding.go`. `release.rejected:v1`
+`remediation/adapters/redis/release_rejected_binding.go`.
+`release.rejected:v1`
 uses this handler, with the tenant its `tenant_id` field names (the default
-tenant when it names none). `round.requested:v1`
+tenant when it names none).
+`round.requested:v1`
 (`round_requested_binding.go`) decodes its envelope and passes the
 `rejection` it carries to the same code, stamped with its round and stored
 under the envelope's tenant.
@@ -147,10 +166,13 @@ marks not healable (`parse_rehearsal_failed`, `artifact_upload_failed`,
 `nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed`) before
 it reads a node, so such a rejection leaves no decision row, only a DEBUG log
 line naming its release, stage and reason (`release rejection has no failed
-node to classify`, which every rejection that yields no failed node logs). An
+node to classify`, which every rejection that yields no failed node logs).
+An
 empty reason,
-or one this build does not declare, goes on to the stage check. `ClassifyParse`
-drops a parse node whose kind is not healable (`parse:not_healable`). Only a
+or one this build does not declare, goes on to the stage check.
+`ClassifyParse`
+drops a parse node whose kind is not healable (`parse:not_healable`).
+Only a
 producer newer than this build reaches that drop: topology-controller reports
 failed nodes only for the two healable kinds (`candidate_manifest_handler.py`
 builds a `FailedNode` only from `UnqualifiedTableReferenceError` and
@@ -160,7 +182,8 @@ as it receives it (`handleParseFailed`).
 ## 4. Classifier
 
 `remediation/service/handlers/classify.go` and
-`remediation/domain/failure/classify.go`. One decision row is recorded per node,
+`remediation/domain/failure/classify.go`.
+One decision row is recorded per node,
 for emit and drop alike; the natural key `(source, release_id,
 round, node_id)` with `ON CONFLICT DO NOTHING` makes redelivery a
 no-op.
@@ -191,35 +214,44 @@ Notes:
 
 - Compile with an empty `file_path` extracts the path from the log.
 - The structured path has no test-needle step.
-- **Signature** (`signature.go`): `sha256(category|normalized message)`. The
+- **Signature** (`signature.go`): `sha256(category|normalized message)`.
+  The
   message is lowercased, the echoed `LINE n:` statement is cut, and
   `candidate_<x>`, UUIDs, timestamps, row counts, line and column numbers and
-  leftover digits are replaced by placeholders. Two nodes failing the same way
+  leftover digits are replaced by placeholders.
+  Two nodes failing the same way
   therefore share a signature even across different schemas.
 - **Emit rule** (`classify_rejection.go`): a node joins the batch when its
-  decision row was newly inserted, whatever the decision. A dropped node is
+  decision row was newly inserted, whatever the decision.
+  A dropped node is
   carried marked `unfixable`, with the reason `classifier_infra` (an infra
   needle) or `classifier_unhealable_parse` (`parse:not_healable`) and what
   failed as its detail: the failure's key error line (the excerpt, capped at
   4 KiB; the parser's detail for a parse node), or the matched rule when the
-  classification holds no line. The matched rule stays in the node's `reason`
-  and in its `classification_decision` row. One `heal.triggered:v1` per release per
+  classification holds no line.
+  The matched rule stays in the node's `reason`
+  and in its `classification_decision` row.
+  One `heal.triggered:v1` per release per
   round, carrying every newly recorded node, stored under the tenant of the
-  consumed message. If no node is newly recorded, no event is written.
+  consumed message.
+  If no node is newly recorded, no event is written.
 - Event id: `uuid5(ns, releaseID)` for round 1, `uuid5(ns, releaseID|round|N)`
-  for later rounds. The transaction commits decisions and the outbox row
+  for later rounds.
+  The transaction commits decisions and the outbox row
   together.
 
 ### `heal.triggered:v1` payload
 
 The entry carries the envelope (`event_id`, the outbox row's id; `tenant_id`;
 `occurred_at`; `producer` `remediation`; `schema_version` `1`) beside
-`payload` and `outbox_entry_id`. Payload top level: `source, release_id,
+`payload` and `outbox_entry_id`.
+Payload top level: `source, release_id,
 round, repo, commit_sha, code_bundle_uri, classified_at, nodes[]`.
 Node: `node_id, relation_id, category, error_signature, reason, error_excerpt,
 dbt_log_uri, candidate_artifact_uri, file_path, project, node_type,
 other_project, other_file_path, changed_ancestors[]` and, on a dropped node
-only, `unfixable` (`{reason, detail}`). `source` is the first recorded node's
+only, `unfixable` (`{reason, detail}`).
+`source` is the first recorded node's
 source, a value of the `remediation_source` vocabulary.
 
 ## 5. Grouping the failing set (`AR/domain/cluster`)
@@ -227,7 +259,8 @@ source, a value of the `remediation_source` vocabulary.
 Production call (`AR/service/runner/try.go`, `groupClusters`):
 `coalesceUpstream(Group(nodes, view, CrossProjectCause{}, SharedUpstreamCause{}))`.
 `Group` runs the strategies **in that order**, then turns every unclaimed node
-into an independent cluster. It uses the trigger only, with no I/O.
+into an independent cluster.
+It uses the trigger only, with no I/O.
 
 ```mermaid
 flowchart TD
@@ -251,12 +284,14 @@ flowchart TD
 ```
 
 Only three kinds exist: `independent`, `shared_upstream`,
-`cross_project_upstream`. Parse, compile, seed, duplicate-table, python and csv
+`cross_project_upstream`.
+Parse, compile, seed, duplicate-table, python and csv
 are **not** kinds; a flow type selects them by trigger `source` plus `node_type`
 (section 7).
 
 An all-test cluster is never a fix target: a test binds again once the model it
-guards is fixed, and a wrong test is a human edit. Members fall through to
+guards is fixed, and a wrong test is a human edit.
+Members fall through to
 independent clusters, where no type matches a `dbt-test` target and the node is
 handed over with `no_type`.
 
@@ -264,7 +299,8 @@ handed over with `no_type`.
 
 The consumer of `heal.triggered:v1` hands each trigger to
 `Runner.Accept`, which records it as a **remediation** (one per tenant, release
-and round) and returns. A worker then drives the remediation one committed step
+and round) and returns.
+A worker then drives the remediation one committed step
 at a time (section 15).
 
 ### Preconditions, evaluated in order
@@ -283,7 +319,8 @@ at a time (section 15).
 
 The try number is the count of the round's terminal rows (not `generating`
 or `verifying`, and not the round's hand-over row), plus 1, so it restarts at 1
-in each round. The budget applies per release per round.
+in each round.
+The budget applies per release per round.
 
 ### Per-cluster outcome
 
@@ -310,22 +347,26 @@ After all clusters:
 ### Fix statuses
 
 `generating`, `awaiting_approval`, `verifying`, `proposed`, `skipped`, `failed`, `handed_over`
-(`AR/domain/fix/fix.go`). There is no `ready`, `unverifiable` or
+(`AR/domain/fix/fix.go`).
+There is no `ready`, `unverifiable` or
 `exhausted` status.
 
 ### Repo gating
 
-`PROJECT_REPO_MAP_PATH` maps project name to repository path. With no entry the
+`PROJECT_REPO_MAP_PATH` maps project name to repository path.
+With no entry the
 context steps that read source decline the cluster ("project has no repository
 path mapping"); an edit with no mapping is refused by the cross-cluster check
-`edits_map_to_a_project`. An empty or unreadable map file yields an empty map
+`edits_map_to_a_project`.
+An empty or unreadable map file yields an empty map
 and the same result for every project.
 
 ## 7. Types
 
 Each cluster is matched to the first type, in the flow's `types` order, whose
 `match` selects its cluster shape, the trigger's source and the target node's
-type (`AR/domain/flow`, `Match.Selects`). The built-in types are the files
+type (`AR/domain/flow`, `Match.Selects`).
+The built-in types are the files
 under `AR/files/types/`.
 
 ```mermaid
@@ -361,7 +402,8 @@ flowchart TD
 | csv-validation | as python-validation; the log names the missing header columns |
 
 Every type also reads the earlier tries at the failure (`previous_tries`, section
-15). The runner is the only cleaner of model input: it replaces each
+15).
+The runner is the only cleaner of model input: it replaces each
 credential, private key and email address in every text the model is shown with
 a numbered placeholder, and puts a value back into the draft only where the code
 showed it (section 15, "What reaches the model").
@@ -370,9 +412,12 @@ showed it (section 15, "What reaches the model").
 
 All providers (`anthropic`, `openai`, `openai-compatible`) make a **single-shot,
 non-streaming, forced tool call**, `max_tokens` 16000
-(`AR/adapters/llm/`). There is no tool-using loop; the model cannot read
-anything it was not handed. A Redis cache keyed `sha256(model|idempotencyKey|request)`
-wraps a prompt logger (a cache hit logs nothing). The idempotency key is derived
+(`AR/adapters/llm/`).
+There is no tool-using loop; the model cannot read
+anything it was not handed.
+A Redis cache keyed `sha256(model|idempotencyKey|request)`
+wraps a prompt logger (a cache hit logs nothing).
+The idempotency key is derived
 from the remediation, try, cluster and draft.
 
 ### Prompt catalog
@@ -393,7 +438,8 @@ from the remediation, try, cluster and draft.
 | csv-contract | 1 | `csvContractFixSystemPrompt`: **the CSV file is the source of truth**; correct the contract to the file's header; the `csv` read key may be re-pointed but never deleted | `propose_csv_fix`: same fields |
 
 The only two **conditional system-prompt clauses** in the whole agent are
-`crossProjectClause` and the python no-reads rewrite. Every other conditional is
+`crossProjectClause` and the python no-reads rewrite.
+Every other conditional is
 a section of the user message that is omitted when empty: own-change diff,
 release-upstream diffs, recent upstream history, precedents, earlier tries,
 runner log.
@@ -406,28 +452,36 @@ Appended iff the cluster kind is `cross_project_upstream`:
 > release: a fix in their own project can never ship before this change.
 > Repair the changed model so it keeps what it now produces AND keeps the column
 > or relation the downstream models read — keep both, typically by selecting the
-> old name alongside the new one. Do not revert the change and do not edit the
+> old name alongside the new one.
+> Do not revert the change and do not edit the
 > downstream models.
 
 Consequence: on a cross-project break the fix **adds the old name beside
-the new one**; it does not revert. The PR rationale says so (section 10).
+the new one**; it does not revert.
+The PR rationale says so (section 10).
 
 ### Precedents
 
 Stored in catalog's graph as `FailurePrecedent` nodes with signature, resolution
-(version or fix) and PR provenance. Retrieved by `GetPrecedents` (limit 10,
+(version or fix) and PR provenance.
+Retrieved by `GetPrecedents` (limit 10,
 by error signature first, then by category and reason if empty), ranked resolved
-first then newest. The same release and node is filtered out. The first 5
+first then newest.
+The same release and node is filtered out.
+The first 5
 resolved precedents render with full diff and PR URL; the rest are one-liners.
-A precedent a human amended before merge is labelled as such. Every system
+A precedent a human amended before merge is labelled as such.
+Every system
 prompt except dbt validation step 2 tells the model to weigh them "only where
 [they] fit the code you are shown".
 
 ### Output checks after the model answers
 
-The model's answer is a draft. Every check below is a pre-flight check of the
+The model's answer is a draft.
+Every check below is a pre-flight check of the
 type, run over a patched checkout, and every finding of one pass reaches the
-model in its revision (section 15, "Drafts"). A cluster whose last draft is
+model in its revision (section 15, "Drafts").
+A cluster whose last draft is
 still refused ends by its shape with `drafts_spent`.
 
 | Type | Check | On a finding |
@@ -468,25 +522,33 @@ stateDiagram-v2
   handed_over --> [*]
 ```
 
-- **Submission.** The gate `release_check` submits one release check per edited
+- **Submission.**
+  The gate `release_check` submits one release check per edited
   project. dbt: edits become a deterministic `source-overlay.tar.gz` uploaded
-  to `<project>/<checkId>/`; python: the packed `odcs-bundle.json`. Its id is
+  to `<project>/<checkId>/`; python: the packed `odcs-bundle.json`.
+  Its id is
   `CheckID(release, project, round, try)` (`AR/service/steps/gate/check_id.go`),
   `verify-<release>-<project>-r<round>-t<try>`, at
-  most 52 characters, so resubmission is idempotent. Each check carries the
+  most 52 characters, so resubmission is idempotent.
+  Each check carries the
   failing release's image tag and `VerifiesReleaseID`.
-- **What a check does.** The full compile, parse, seed and validate path with the
+- **What a check does.**
+  The full compile, parse, seed and validate path with the
   overlay applied, **without promotion**.
-- **Check approval.** With `agentRemediation.approveBeforeCheck` on
+- **Check approval.**
+  With `agentRemediation.approveBeforeCheck` on
   (`AGENT_REMEDIATION_APPROVE_BEFORE_CHECK`), nothing is submitted until a person
   answers: the try and its fix row wait as `awaiting_approval`, the fix row
-  showing the drafts, with no deadline and claimed by no worker. The release
+  showing the drafts, with no deadline and claimed by no worker.
+  The release
   page's Run the check submits them as above; Reject fails the fix row, hands each
   drafted node over with `check_rejected` and ends the remediation, with no
-  next try. The answer is recorded once on the fix row (`check_approval`,
+  next try.
+  The answer is recorded once on the fix row (`check_approval`,
   `check_approval_by`, `check_approval_at`) through
   `RemediationFixes.AnswerCheckApproval`, and kept whatever the row becomes.
-- **Gate poller.** Polls every 15 s (`RELEASE_CHECK_POLL_INTERVAL`), times out at
+- **Gate poller.**
+  Polls every 15 s (`RELEASE_CHECK_POLL_INTERVAL`), times out at
   20 min (`RELEASE_CHECK_TIMEOUT`).
 
 | Gate observation | Outcome |
@@ -497,10 +559,12 @@ stateDiagram-v2
 | status read errors | not a failure until 20 min after the gate step started; five failed polls in a row end the remediation as a `system_failure` |
 | compare-and-set misses | no-op, nothing emitted |
 
-- **Retry.** The next try opens from the remediation's stored trigger over the
+- **Retry.**
+  The next try opens from the remediation's stored trigger over the
   whole failing set, once the failed fix row is committed, so the try
   count and the budget are correct.
-- **Failure feedback.** The verify error reaches the model in every type: the
+- **Failure feedback.**
+  The verify error reaches the model in every type: the
   `previous_tries` step shows the last 3 earlier tries at a cluster's failure,
   with the diffs they applied and why each was refused (section 15).
 
@@ -522,12 +586,15 @@ sequenceDiagram
 ```
 
 - Route: `POST /api/remediation/fixes/:id/pull-request`
-  (`ui/src/server/routes/remediation.ts`). Returns 503 unless the GitHub App
+  (`ui/src/server/routes/remediation.ts`).
+  Returns 503 unless the GitHub App
   (`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`) is
-  configured. A personal access token cannot open the PR.
+  configured.
+  A personal access token cannot open the PR.
 - Base branch is hard-coded `main`; the head branch is cut from `main`'s head
   once every file the fix edits is the same at the fix's `commit_sha` and on
-  `main`. A file that changed on `main` refuses the pull request, naming the file,
+  `main`.
+  A file that changed on `main` refuses the pull request, naming the file,
   so a fix never overwrites a newer version.
 - One PR per owning project.
 - Body (`ui/src/server/routes/pr-body.ts`): nodes, release, error signature,
@@ -551,7 +618,8 @@ sequenceDiagram
 
 The `remediation` component never counts rounds and has no hand-over path: it
 records each node as emit or drop, and forwards both, a dropped node marked
-`unfixable`. A new round is user-initiated through `RetryRemediation`
+`unfixable`.
+A new round is user-initiated through `RetryRemediation`
 (`release-controller/service/handlers/retry_remediation.go`), which requires the
 release `rejected`, kind `candidate`, a healable reason, a stored payload,
 rounds below 3, the current round to have a fix row, and no open fix.
@@ -592,14 +660,16 @@ Change: `finance.fx_transactions_eur` renamed `amount_eur` to
 
 ## 14. Open questions
 
-- `reject_detail` now says which nodes did not pass, not why. The why is only in
+- `reject_detail` now says which nodes did not pass, not why.
+  The why is only in
   the logs and in execution-controller's own attempt facts, which are not sent to
   release-controller.
 - `DerivedChangedNodeIDs` ignores removed nodes, so a deleted model that a
   consumer still reads is not a "changed ancestor"; whether such a break reaches
   a type was not traced.
 - The cross-project rule compares `Project` on the failing node and on the
-  ancestor. It does not check that the failing node is outside the release's own
+  ancestor.
+  It does not check that the failing node is outside the release's own
   project, and how the topology fills `ProjectName` was not traced.
 - Whether code rejects a plain revert on a cross-project break was not checked;
   its release check would pass one.
@@ -607,13 +677,18 @@ Change: `finance.fx_transactions_eur` renamed `amount_eur` to
 ## 15. Steps, drafts and hand-over
 
 The consumer of `heal.triggered:v1` records each trigger as a
-**remediation**, under the envelope's tenant, and returns. A worker then drives
-it one committed step at a time. The outcomes are the ones of sections 6 to 9:
+**remediation**, under the envelope's tenant, and returns.
+A worker then drives
+it one committed step at a time.
+The outcomes are the ones of sections 6 to 9:
 fix rows (stamped with `fix.remediation_id`), statuses, release
-checks and `fix.proposed:v1`. Each node the runner leaves to a human
+checks and `fix.proposed:v1`.
+Each node the runner leaves to a human
 carries a reason code, and a remediation that ends with such nodes writes one
-`remediation.handed_over:v1`. Each decision lives in a flow file and type files,
-as named steps, and is recorded in a journal row. The full description is
+`remediation.handed_over:v1`.
+Each decision lives in a flow file and type files,
+as named steps, and is recorded in a journal row.
+The full description is
 `components/agent-remediation.md`, "Remediations of committed steps".
 
 **Decisions at each level**
@@ -659,117 +734,162 @@ flowchart TD
   END -->|"cross project"| SK(["fell back, members skipped, no fallback"])
 ```
 
-**Step stages.** A cluster runs the flow's `context` steps, the type's `context`
-steps, the type's prompt and the type's `preflight` checks. A try then runs the
-flow's `across_clusters` checks, its `gate` and its `output`. A file may place a
+**Step stages.**
+A cluster runs the flow's `context` steps, the type's `context`
+steps, the type's prompt and the type's `preflight` checks.
+A try then runs the
+flow's `across_clusters` checks, its `gate` and its `output`.
+A file may place a
 step only at a stage the step declares, and the startup check refuses anything
-else naming file and line. A type's `agent.drafts` is how many drafts a cluster has in a try (at least 1, 3 in every built-in type).
+else naming file and line.
+A type's `agent.drafts` is how many drafts a cluster has in a try (at least 1, 3 in every built-in type).
 
-**Drafts.** The context steps run once per try. The prompt step and the pre-flight pass run once per draft: a
+**Drafts.**
+The context steps run once per try.
+The prompt step and the pre-flight pass run once per draft: a
 pass that finds something sends the cluster back to the prompt step while it has a draft left, and the next
-draft is a revision. The revision is one new request made of the last request of the draft before, the
+draft is a revision.
+The revision is one new request made of the last request of the draft before, the
 answer the model gave to it and one line per finding of the pass, so the model corrects its own answer with
 everything the checks found; the model port stays a single call, and each draft has its own idempotency
-key. The model's refusals (an empty, unchanged or low-confidence answer, a file it was not shown, a
+key.
+The model's refusals (an empty, unchanged or low-confidence answer, a file it was not shown, a
 contract the packaging tool refuses) are findings of the pre-flight checks, so they reach a revision
-instead of ending the cluster. A cluster whose last draft is still refused ends by its shape: a single
+instead of ending the cluster.
+A cluster whose last draft is still refused ends by its shape: a single
 cluster is handed over with its members `failed`, a shared-upstream cluster falls back to one cluster per
 member, and a cross-project cluster skips its members.
 
-**Earlier tries.** The flow's `previous_tries` context step lists the earlier tries at a cluster's failing
+**Earlier tries.**
+The flow's `previous_tries` context step lists the earlier tries at a cluster's failing
 nodes in the release: the runner's tries of this round and the rounds before it, read from their journals,
-and the fix rows with no remediation id (a row the startup sweep failed is left out, since no gate judged it). The first-draft request of every prompt step carries the last 3, each
+and the fix rows with no remediation id (a row the startup sweep failed is left out, since no gate judged it).
+The first-draft request of every prompt step carries the last 3, each
 with its diffs, how each of its clusters ended (status, code and reason), what its pre-flight and
 cross-cluster checks found and why its gate failed, so the model is told what each earlier try changed and
 why it was refused.
 
-**What reaches the model.** Each kind of evidence has a data class (`code`,
+**What reaches the model.**
+Each kind of evidence has a data class (`code`,
 `logs` or `rows`), and the flow's `model_may_see` (`[code, logs]`) says which
 classes a model may be shown: the startup check refuses a flow whose steps
-provide, or whose prompts read, evidence of another class. The runner cleans
+provide, or whose prompts read, evidence of another class.
+The runner cleans
 every string of the evidence it hands a prompt step, and on a revision the
 findings of the earlier drafts, replacing each credential, private key and email
 address with a numbered placeholder (`[redacted:email:1]`), so no request holds
-one. It restores the model's draft before pre-flight: a placeholder becomes its
+one.
+It restores the model's draft before pre-flight: a placeholder becomes its
 value again only when the file being edited, or code the cluster was shown, held
-that value, so a value only a log held never reaches a file or a pull request. A
+that value, so a value only a log held never reaches a file or a pull request.
+A
 placeholder the model was never shown, a placeholder for a value only a log held
 in a file or a path, and a redaction marker an edit adds are findings of the
 pass (`unknown_placeholder`): a revision while a draft is left,
 `drafts_spent` in the last.
 
-**The edit scope.** A fix may not change a CI file, a file that builds the
+**The edit scope.**
+A fix may not change a CI file, a file that builds the
 project's image, a dependency list, a connection profile or a file continuo
-reserves for its release check, whatever the type files list. The runner checks every draft for it first in the pre-flight pass:
+reserves for its release check, whatever the type files list.
+The runner checks every draft for it first in the pre-flight pass:
 an edit of such a file, or one that moves it away, is the finding
-`edit_out_of_scope`, which names the file. The model can drop the edit in its
+`edit_out_of_scope`, which names the file.
+The model can drop the edit in its
 revision; a fix that needs the change is handed over `drafts_spent`, with the
-finding as its reason. `dbt_project.yml` stays editable, since the fix of a
+finding as its reason.
+`dbt_project.yml` stays editable, since the fix of a
 duplicate table may rename a model there.
 
-**Approvers.** Each node the remediation settles at its end, fixed or handed
-over, gets its owner as its approver. The flow's `approver` step (`node_owner`)
+**Approvers.**
+Each node the remediation settles at its end, fixed or handed
+over, gets its owner as its approver.
+The flow's `approver` step (`node_owner`)
 reads it from the release's code bundle (a dbt node's `meta.owner`, a python
 node's ODCS `team.name`), else from the ODCS contract file the cluster that
 worked the node gathered (for a node a later try carried as settled, the
 cluster of the earlier try that settled it), else
 records that the node has none; a bundle it cannot read is logged and read as
-naming no owner, so an owner never stops the end. The approvers are stored on the try's
+naming no owner, so an owner never stops the end.
+The approvers are stored on the try's
 fix row, returned with the fix and with the pull request's claim, and
-named on `remediation.handed_over:v1`. When a user opens the pull request, ui
+named on `remediation.handed_over:v1`.
+When a user opens the pull request, ui
 asks the owners of the fixed nodes to review it.
 
-**Metrics.** The runner counts each cluster a try worked, each pre-flight
+**Metrics.**
+The runner counts each cluster a try worked, each pre-flight
 pass, each node's outcome when its remediation ends (`fixed`, or `handed_over`
 with its code), each remediation it stops as a system failure, the time of each
 committed step and the tokens of each model call, by the flow and the type of
-the cluster. `remediation` counts the classifier's decisions. The series are in
+the cluster.
+`remediation` counts the classifier's decisions.
+The series are in
 `metrics.md`.
 
-**Hand-over.** Every node the runner leaves to a human carries a code of the `handover_reason` vocabulary
+**Hand-over.**
+Every node the runner leaves to a human carries a code of the `handover_reason` vocabulary
 on its outcome, beside its message: `classifier_infra` or `classifier_unhealable_parse` for a node the
 trigger marks unfixable (`skipped`, no model call, the failure's key error line as its message, cleaned of credentials and email addresses), `no_type`, `declined` (a step that gives no reason reads
 `step <name> declined the fix`), `drafts_spent`, `no_repository`, `unverifiable_edits`, and on
 the round's `handed_over` hand-over row, written once its tries are spent, `tries_spent` or `unverifiable_edits`, with the message `tried <n>
-times; the last try failed: <why>` (`tried 1 time` when n is 1). A cross-project cluster's members keep the code of what ended the
-upstream fix, `declined` or `drafts_spent`. A node settled with `declined`, `no_type` or a
+times; the last try failed: <why>` (`tried 1 time` when n is 1).
+A cross-project cluster's members keep the code of what ended the
+upstream fix, `declined` or `drafts_spent`.
+A node settled with `declined`, `no_type` or a
 classifier code is carried into every later try as a cluster already handed over and is never grouped
-again; a `drafts_spent` node is grouped again in the next try. A trigger whose every node is
-unfixable gives one skipped try (a `skipped` fix row). At every end with a coded node, in the transaction that ends
+again; a `drafts_spent` node is grouped again in the next try.
+A trigger whose every node is
+unfixable gives one skipped try (a `skipped` fix row).
+At every end with a coded node, in the transaction that ends
 the remediation, the flow's `on_give_up` output `hand_over` writes one `remediation.handed_over:v1` naming
-each such node with its code, its message and its owner; its id is derived from the remediation, so it is written once. The message of every coded outcome is cleaned of credentials and email addresses where the runner records it.
+each such node with its code, its message and its owner; its id is derived from the remediation, so it is written once.
+The message of every coded outcome is cleaned of credentials and email addresses where the runner records it.
 
-**What survives a stop.** Every step commits its journal row with what it
+**What survives a stop.**
+Every step commits its journal row with what it
 changes, so a restart continues at the first step with no done row, and the
-model's idempotency key makes a repeated call free. A lease keeps two processes
+model's idempotency key makes a repeated call free.
+A lease keeps two processes
 off one remediation: the worker renews it every third of its five minutes while
-it drives, and the gate poller does the same while it polls. A step stopped after ten minutes counts as a failure. Five
+it drives, and the gate poller does the same while it polls.
+A step stopped after ten minutes counts as a failure.
+Five
 failures in a row of one step, five failures in a row of the remediation itself
 (it could not be loaded, or its next try could not open), or a drafting or
 checking try past its deadline end the remediation as `system_failure`: its try
 stays in its status, its fix row is failed with a reason that names the
 dead letter, and the heal trigger is dead-lettered on `consumer.dead_letter:v1`
-in the same transaction. Nothing drives, polls or sweeps a remediation that is
-not `running`. A redrive of the dead letter resumes the same remediation and
-try with its failures cleared, so no committed step runs again. The runner checks these rules
+in the same transaction.
+Nothing drives, polls or sweeps a remediation that is
+not `running`.
+A redrive of the dead letter resumes the same remediation and
+try with its failures cleared, so no committed step runs again.
+The runner checks these rules
 before every step, before a try opens and before every gate poll, so a drive
 that keeps its lease stops at the deadline, and the sweeper checks them every
-minute for the remediations nobody drives. A verifying try has no deadline that
+minute for the remediations nobody drives.
+A verifying try has no deadline that
 ends it: the gate's own timeouts do, and five failed polls in a row.
 
-**Files.** `agent-remediation/files/` holds the flow `rejected-release`
+**Files.**
+`agent-remediation/files/` holds the flow `rejected-release`
 (ten types with `drafts: 3` each, the context step `previous_tries`, three cross-cluster checks, the gate `release_check`, `tries: 3`,
 `model_may_see: [code, logs]`, the approver `node_owner`, outputs `pull_request` and `hand_over`) and a fixture for each type and each flow
-scenario. An install's own flow, type and fixture files load over them at
+scenario.
+An install's own flow, type and fixture files load over them at
 startup from `AGENT_REMEDIATION_FILES_DIR` (default `/etc/continuo-remediation-files`,
 filled by the chart from `agentRemediation.files`): a file with the
 `kind` and `name` of a built-in replaces it whole, with no merge of lists, and
-any other file is added. Every heal trigger runs the flow named
+any other file is added.
+Every heal trigger runs the flow named
 `rejected-release`, so an install adds a type by replacing that flow file with the type listed in its
 `types`; a flow of another name is loaded and checked but no trigger runs it,
-and startup warns `flow <name>: no heal trigger runs it`. An install file at the
+and startup warns `flow <name>: no heal trigger runs it`.
+An install file at the
 path of a built-in file must replace what that file defines, so a path names
-one loaded file across flows, types and fixtures. A remediation runs the files
+one loaded file across flows, types and fixtures.
+A remediation runs the files
 loaded at startup, so a cluster whose type an install removed while it was in
 flight fails its plan step until the remediation ends as a system failure; a
 redrive once the type is back resumes it.
@@ -778,7 +898,8 @@ built-in files and then a directory of such files over them, validates the resul
 and runs the conformance scenarios over it, each flow played as itself and each
 type in `rejected-release` when that flow lists it, else in the first flow by
 name that lists it, and `remediation-check steps` lists
-the steps a file may name. It leaves out the built-in fixture of a built-in type
+the steps a file may name.
+It leaves out the built-in fixture of a built-in type
 no loaded flow lists, with a warning, plays every other built-in fixture, and
 fails an install fixture that nothing plays (one of a type no flow lists, or of
 a flow no file defines).

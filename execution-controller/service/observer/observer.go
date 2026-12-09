@@ -344,8 +344,7 @@ func (o *Observer) processAbsent(ctx context.Context, dep *model.Deployment, obs
 		// A pod of the missing Job has not finished: wait for it.
 		return o.record(ctx, dep, live, now)
 	}
-	return o.settleEnded(ctx, dep, obs, live, model.AttemptFacts{Reason: pkgmodel.FailureReasonJobMissing,
-		Message: "the Job is gone from Kubernetes and nothing seen of the attempt shows how it ended"}, now)
+	return o.settleEnded(ctx, dep, obs, live, model.JobMissingFacts(), now)
 }
 
 // record stores what obs shows of an attempt that has not ended. A starting

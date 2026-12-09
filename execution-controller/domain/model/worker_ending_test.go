@@ -33,12 +33,18 @@ type endingsCase struct {
 		Inits   []endingsCaseBox `json:"inits"`
 		Main    endingsCaseBox   `json:"main"`
 	} `json:"pods"`
-	StartTimeoutPassed bool   `json:"start_timeout_passed"`
-	Ending             string `json:"ending"`
-	PlatformText       string `json:"platform_text"`
-	FailureReason      string `json:"failure_reason"`
-	Succeeded          bool   `json:"succeeded"`
-	FailedContainer    string `json:"failed_container"`
+	// AfterDeletion is the main container as Kubernetes shows it once the
+	// worker deleted the Job of an attempt it ended itself.
+	AfterDeletion      *endingsCaseBox `json:"after_deletion"`
+	StartTimeoutPassed bool            `json:"start_timeout_passed"`
+	Ending             string          `json:"ending"`
+	PlatformText       string          `json:"platform_text"`
+	FailureReason      string          `json:"failure_reason"`
+	Succeeded          bool            `json:"succeeded"`
+	FailedContainer    string          `json:"failed_container"`
+	// Message is what the attempt reports when it fails; the table names it
+	// for every case, empty for an attempt that succeeded.
+	Message *string `json:"message"`
 }
 
 type endingsCaseBox struct {
@@ -84,14 +90,20 @@ func (b endingsCaseBox) observation() model.ContainerObservation {
 }
 
 // record is the exit record the worker sends for c: its word, its text, and
-// what each container of the pod showed.
+// what each container of the pod showed, the main container as it shows once
+// the worker deleted the Job of an attempt it ended itself.
 func (c endingsCase) record() model.ExitRecord {
 	r := model.ExitRecord{Ending: pkgmodel.WorkerEnding(c.Ending), PlatformText: c.PlatformText, JobSucceeded: c.Job.Succeeded}
 	for _, p := range c.Pods {
 		for _, i := range p.Inits {
 			r.Containers = append(r.Containers, i.end(true))
 		}
-		r.Containers = append(r.Containers, p.Main.end(false))
+		main := p.Main
+		if c.AfterDeletion != nil {
+			main = *c.AfterDeletion
+			main.Name = p.Main.Name
+		}
+		r.Containers = append(r.Containers, main.end(false))
 	}
 	return r
 }
@@ -101,11 +113,30 @@ func (b endingsCaseBox) end(init bool) model.ContainerEnd {
 		Reason: b.Reason, Message: b.Message, StartedAt: b.StartedAt, FinishedAt: b.FinishedAt}
 }
 
-// watchVerdict is how execution-controller's own Job watch decides c: a start error or the
-// start timeout ends the attempt while it waits, any other ending is
+// reportedMessage is the message an attempt that ended with the facts f
+// reports when it fails: the facts' message, else the fallback message of its
+// reason, as the observer (Observer.settleEnded) and the worker's reports
+// (workerreports.Service.settle) settle an attempt. An attempt that succeeded or
+// was stopped reports none.
+func reportedMessage(f model.AttemptFacts) string {
+	v := model.Classify(f)
+	if v.Succeeded || v.Stopped {
+		return ""
+	}
+	merged, _ := f.Merge(model.AttemptFacts{Reason: v.Reason, Message: model.FallbackMessage(v.Reason)})
+	return merged.Message
+}
+
+// watchVerdict is how execution-controller's own Job watch decides c, and the
+// message the attempt reports: a Job gone, a start error or the start timeout
+// ends the attempt on a message of the watch's own, any other ending is
 // classified from what was seen.
 func watchVerdict(c endingsCase, timeout time.Duration) (model.Verdict, string) {
 	obs := c.observation()
+	if !obs.JobPresent {
+		f := model.JobMissingFacts()
+		return model.Classify(f), reportedMessage(f)
+	}
 	if reason, msg, ok := obs.StartError(); ok {
 		return model.Verdict{Reason: reason}, msg
 	}
@@ -113,27 +144,28 @@ func watchVerdict(c endingsCase, timeout time.Duration) (model.Verdict, string) 
 		return model.Verdict{Reason: pkgmodel.FailureReasonStartTimeout}, obs.StartTimeoutMessage(timeout)
 	}
 	f := obs.Facts(time.Now())
-	return model.Classify(f), f.Message
+	return model.Classify(f), reportedMessage(f)
 }
 
-// For every Kubernetes ending execution-controller's own Job watch handles, the worker's word, read
-// by execution-controller, gives that watch's failure reason and message.
-func TestTheWorkersWordGivesTheWatchsFailureReason(t *testing.T) {
+// For every Kubernetes ending execution-controller's own Job watch handles, the
+// table names the failure reason and the message the attempt reports, and the
+// watch and the worker's word, read by execution-controller, both give them.
+func TestTheWorkersWordGivesTheWatchsFailureReasonAndMessage(t *testing.T) {
 	table := readEndingsTable(t)
 	timeout := time.Duration(table.StartTimeoutSeconds) * time.Second
 	for _, c := range table.Cases {
 		t.Run(c.Name, func(t *testing.T) {
+			require.NotNil(t, c.Message, "the table names the message of every case, empty for an attempt that succeeded")
 			watched, watchedMessage := watchVerdict(c, timeout)
 			require.Equal(t, c.Succeeded, watched.Succeeded, "the table matches the watch")
 			require.Equal(t, pkgmodel.FailureReason(c.FailureReason), watched.Reason, "the table matches the watch")
+			require.Equal(t, *c.Message, watchedMessage, "the table matches the message the watch reports")
 
 			facts := c.record().Facts(false)
 			got := model.Classify(facts)
 			assert.Equal(t, watched, got)
 			assert.Equal(t, c.FailedContainer, facts.FailedContainer)
-			if c.PlatformText != "" {
-				assert.Equal(t, watchedMessage, facts.Message, "the attempt reports the watch's message")
-			}
+			assert.Equal(t, *c.Message, reportedMessage(facts), "the worker's record gives the message the watch reports")
 		})
 	}
 }
