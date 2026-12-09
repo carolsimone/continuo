@@ -266,9 +266,7 @@ spec:
   hard:
     pods: "0"
 `, noPodsQuota)
-	apply := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
-	apply.Stdin = strings.NewReader(quota)
-	out, err := apply.CombinedOutput()
+	out, err := kubectlApply(ctx, []byte(quota))
 	require.NoError(t, err, "apply ResourceQuota %s: %s", noPodsQuota, out)
 	pollUntil(t, ctx, time.Minute, time.Second, func() (bool, error) {
 		hard, err := exec.CommandContext(ctx, "kubectl", "get", "resourcequota", noPodsQuota,

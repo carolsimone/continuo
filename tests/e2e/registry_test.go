@@ -64,9 +64,7 @@ spec:
           imagePullPolicy: Always
           command: ["dbt", "--version"]
 `, job, image.ByDigest)
-	apply := exec.CommandContext(ctx, "kubectl", "apply", "-f", "-")
-	apply.Stdin = strings.NewReader(manifest)
-	out, err := apply.CombinedOutput()
+	out, err := kubectlApply(ctx, []byte(manifest))
 	require.NoError(t, err, "apply Job %s: %s", job, out)
 
 	// The Job ends succeeded or failed (backoffLimit 0), so the wait stops at
