@@ -200,7 +200,9 @@ func containsAll(slice, elements []string) bool {
 type k8sJob struct {
 	Metadata struct {
 		Name              string            `json:"name"`
+		UID               string            `json:"uid"`
 		Labels            map[string]string `json:"labels"`
+		Annotations       map[string]string `json:"annotations"`
 		CreationTimestamp time.Time         `json:"creationTimestamp"`
 		DeletionTimestamp *time.Time        `json:"deletionTimestamp"`
 	} `json:"metadata"`
@@ -212,8 +214,9 @@ type k8sJob struct {
 		} `json:"conditions"`
 	} `json:"status"`
 	Spec struct {
-		ActiveDeadlineSeconds *int64 `json:"activeDeadlineSeconds"`
-		Template              struct {
+		ActiveDeadlineSeconds   *int64 `json:"activeDeadlineSeconds"`
+		TTLSecondsAfterFinished *int64 `json:"ttlSecondsAfterFinished"`
+		Template                struct {
 			Spec struct {
 				InitContainers []struct {
 					Name    string   `json:"name"`
@@ -354,9 +357,25 @@ func waitForAttemptJob(t *testing.T, ctx context.Context, taskID uuid.UUID, n in
 // fails the test rather than leave it to wait out the component's default.
 func jobStartTimeout(t *testing.T, ctx context.Context) time.Duration {
 	t.Helper()
-	out, err := exec.CommandContext(ctx, "kubectl", "get", "deployment", "execution-controller",
+	return deploymentEnvSeconds(t, ctx, "execution-controller", "JOB_START_TIMEOUT_SECONDS")
+}
+
+// workerJobTTL returns how long the cluster's worker keeps a finished Job once
+// execution-controller stored its exit record: the worker Deployment's
+// JOB_TTL_SECONDS (tests/e2e/k8s/worker-deployment.yaml).
+func workerJobTTL(t *testing.T, ctx context.Context) time.Duration {
+	t.Helper()
+	return deploymentEnvSeconds(t, ctx, "worker", "JOB_TTL_SECONDS")
+}
+
+// deploymentEnvSeconds returns the environment value name of a container of
+// the Deployment of the default namespace, a whole number of seconds; a
+// Deployment that sets none fails the test.
+func deploymentEnvSeconds(t *testing.T, ctx context.Context, deploymentName, name string) time.Duration {
+	t.Helper()
+	out, err := exec.CommandContext(ctx, "kubectl", "get", "deployment", deploymentName, //nolint:gosec // the tests pass fixed Deployment names
 		"-n", "default", "-o", "json").Output()
-	require.NoError(t, err, "read the execution-controller Deployment")
+	require.NoError(t, err, "read the %s Deployment", deploymentName)
 	var deployment struct {
 		Spec struct {
 			Template struct {
@@ -371,18 +390,18 @@ func jobStartTimeout(t *testing.T, ctx context.Context) time.Duration {
 			} `json:"template"`
 		} `json:"spec"`
 	}
-	require.NoError(t, json.Unmarshal(out, &deployment), "decode the execution-controller Deployment")
+	require.NoError(t, json.Unmarshal(out, &deployment), "decode the %s Deployment", deploymentName)
 	for _, c := range deployment.Spec.Template.Spec.Containers {
 		for _, e := range c.Env {
-			if e.Name != "JOB_START_TIMEOUT_SECONDS" {
+			if e.Name != name {
 				continue
 			}
 			seconds, err := strconv.Atoi(e.Value)
-			require.NoError(t, err, "JOB_START_TIMEOUT_SECONDS=%q is not a whole number of seconds", e.Value)
+			require.NoError(t, err, "%s=%q is not a whole number of seconds", name, e.Value)
 			return time.Duration(seconds) * time.Second
 		}
 	}
-	require.FailNow(t, "the execution-controller Deployment sets no JOB_START_TIMEOUT_SECONDS")
+	require.FailNow(t, fmt.Sprintf("the %s Deployment sets no %s", deploymentName, name))
 	return 0
 }
 
