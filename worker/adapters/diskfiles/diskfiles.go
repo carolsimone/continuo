@@ -21,22 +21,23 @@ import (
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
-// Cache implements ports.FileCache in one folder. It writes one copy at a
-// time, whole beside the copies before they make room for it, so the folder
-// holds at most twice its limit. It forgets what it kept when the worker
-// starts again: NewCache empties the folder.
+// Cache implements ports.FileCache in one folder. Before it writes a copy it
+// reserves the copy's size within its limit, dropping the copies used
+// longest ago, so the copies it keeps and the ones being written never take
+// more than the limit, while copies of different keys are written side by
+// side. It forgets what it kept when the worker starts again: NewCache
+// empties the folder.
 type Cache struct {
 	dir   string
 	limit int64
 	now   func() time.Time
 
-	// writing lets one copy be written at a time, so the folder holds at
-	// most the limit and the one copy being written.
-	writing sync.Mutex
-
-	mu    sync.Mutex
-	kept  map[string]*copyOf
-	total int64
+	mu   sync.Mutex
+	kept map[string]*copyOf
+	// total is what the kept copies take, and reserved what the copies being
+	// written will take.
+	total    int64
+	reserved int64
 }
 
 // copyOf is one kept copy.
@@ -81,41 +82,57 @@ func (c *Cache) Open(key string) (io.ReadCloser, string, bool, error) {
 	return f, k.version, true, nil
 }
 
-// Keep implements ports.FileCache.
-func (c *Cache) Keep(key, version string, body io.Reader) error {
-	c.writing.Lock()
-	defer c.writing.Unlock()
-	name := hashOf(key) + "-" + hashOf(version)
+// Keep implements ports.FileCache. The earlier copy under key goes first,
+// from the index whether or not its file could be removed (a reader that
+// opened it keeps reading it), and room for size bytes is reserved; a body
+// that holds another number of bytes keeps nothing.
+func (c *Cache) Keep(key, version string, size int64, body io.Reader) error {
+	if size > c.limit {
+		return fmt.Errorf("%w: %s is %d bytes, more than %d", ports.ErrTooLargeToKeep, key, size, c.limit)
+	}
+	c.mu.Lock()
+	_ = c.forget(key)
+	if !c.makeRoom(size) {
+		c.mu.Unlock()
+		return fmt.Errorf("%w: %d bytes of copies are being written", ports.ErrNoRoomNow, c.reserved)
+	}
+	c.reserved += size
+	c.mu.Unlock()
+	path, err := c.write(key, version, size, body)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.reserved -= size
+	if err != nil {
+		return err
+	}
+	c.kept[key] = &copyOf{path: path, version: version, size: size, lastUsed: c.now()}
+	c.total += size
+	return nil
+}
+
+// write writes body, which must hold size bytes, beside its place and
+// renames it into place once whole, returning the place.
+func (c *Cache) write(key, version string, size int64, body io.Reader) (string, error) {
 	tmp, err := os.CreateTemp(c.dir, ".keep-*")
 	if err != nil {
-		return fmt.Errorf("keep a copy of %s: %w", key, err)
+		return "", fmt.Errorf("keep a copy of %s: %w", key, err)
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
-	n, err := io.Copy(tmp, io.LimitReader(body, c.limit+1))
+	n, err := io.Copy(tmp, io.LimitReader(body, size+1))
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
 	switch {
 	case err != nil:
-		return fmt.Errorf("keep a copy of %s: %w", key, err)
-	case n > c.limit:
-		return fmt.Errorf("%w: %s is larger than %d bytes", ports.ErrTooLargeToKeep, key, c.limit)
+		return "", fmt.Errorf("keep a copy of %s: %w", key, err)
+	case n != size:
+		return "", fmt.Errorf("keep a copy of %s: it holds %d bytes, not the %d it was said to", key, n, size)
 	}
-	path := filepath.Join(c.dir, name)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	// The earlier copy under key goes first, from the index whether or not
-	// its file could be removed (a reader that opened it keeps reading it),
-	// then room is made for the new one, so the copies never take more than
-	// the limit once it is in place.
-	_ = c.forget(key)
-	c.makeRoom(n)
+	path := filepath.Join(c.dir, hashOf(key)+"-"+hashOf(version))
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("keep a copy of %s: %w", key, err)
+		return "", fmt.Errorf("keep a copy of %s: %w", key, err)
 	}
-	c.kept[key] = &copyOf{path: path, version: version, size: n, lastUsed: c.now()}
-	c.total += n
-	return nil
+	return path, nil
 }
 
 // Drop implements ports.FileCache.
@@ -140,9 +157,10 @@ func (c *Cache) forget(key string) error {
 }
 
 // makeRoom drops the copies used longest ago until n more bytes fit the
-// limit beside them; the caller holds c.mu.
-func (c *Cache) makeRoom(n int64) {
-	for c.total+n > c.limit {
+// limit beside the kept copies and the ones being written, and reports
+// whether they do; the caller holds c.mu.
+func (c *Cache) makeRoom(n int64) bool {
+	for c.total+c.reserved+n > c.limit {
 		oldest := ""
 		for key, k := range c.kept {
 			if oldest == "" || k.lastUsed.Before(c.kept[oldest].lastUsed) {
@@ -150,10 +168,11 @@ func (c *Cache) makeRoom(n int64) {
 			}
 		}
 		if oldest == "" {
-			return
+			return false
 		}
 		_ = c.forget(oldest)
 	}
+	return true
 }
 
 func hashOf(s string) string {

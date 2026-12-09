@@ -29,13 +29,13 @@ func TestTheCacheKeepsACopyAndReplacesItWithANewerVersion(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok)
 
-	require.NoError(t, c.Keep("parse-cache/sales", "v1", strings.NewReader("first")))
+	require.NoError(t, c.Keep("parse-cache/sales", "v1", 5, strings.NewReader("first")))
 	old, version, ok, err := c.Open("parse-cache/sales")
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "v1", version)
 
-	require.NoError(t, c.Keep("parse-cache/sales", "v2", strings.NewReader("second")))
+	require.NoError(t, c.Keep("parse-cache/sales", "v2", 6, strings.NewReader("second")))
 	assert.Equal(t, "first", readAll(t, old), "a copy already open keeps reading what it opened")
 	body, version, ok, err := c.Open("parse-cache/sales")
 	require.NoError(t, err)
@@ -53,12 +53,12 @@ func TestTheCacheKeepsACopyAndReplacesItWithANewerVersion(t *testing.T) {
 func TestTheCacheStaysWithinItsLimit(t *testing.T) {
 	c, err := diskfiles.NewCache(filepath.Join(t.TempDir(), "cache"), 10)
 	require.NoError(t, err)
-	require.NoError(t, c.Keep("a", "v1", strings.NewReader("aaaa")))
-	require.NoError(t, c.Keep("b", "v1", strings.NewReader("bbbb")))
+	require.NoError(t, c.Keep("a", "v1", 4, strings.NewReader("aaaa")))
+	require.NoError(t, c.Keep("b", "v1", 4, strings.NewReader("bbbb")))
 	body, _, ok, _ := c.Open("a")
 	require.True(t, ok)
 	_ = body.Close()
-	require.NoError(t, c.Keep("c", "v1", strings.NewReader("cccc")))
+	require.NoError(t, c.Keep("c", "v1", 4, strings.NewReader("cccc")))
 
 	_, _, keptA, _ := c.Open("a")
 	_, _, keptB, _ := c.Open("b")
@@ -67,7 +67,7 @@ func TestTheCacheStaysWithinItsLimit(t *testing.T) {
 	assert.False(t, keptB, "b was used longest ago")
 	assert.True(t, keptC)
 
-	err = c.Keep("d", "v1", bytes.NewReader(make([]byte, 11)))
+	err = c.Keep("d", "v1", 11, bytes.NewReader(make([]byte, 11)))
 	require.ErrorIs(t, err, ports.ErrTooLargeToKeep)
 	_, _, keptD, _ := c.Open("d")
 	assert.False(t, keptD)
@@ -77,7 +77,7 @@ func TestACacheStartsEmpty(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cache")
 	c, err := diskfiles.NewCache(dir, 100)
 	require.NoError(t, err)
-	require.NoError(t, c.Keep("a", "v1", strings.NewReader("a")))
+	require.NoError(t, c.Keep("a", "v1", 1, strings.NewReader("a")))
 	again, err := diskfiles.NewCache(dir, 100)
 	require.NoError(t, err)
 	_, _, ok, _ := again.Open("a")
@@ -137,12 +137,12 @@ func TestTheCacheNeverHoldsMoreThanItsLimit(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cache")
 	c, err := diskfiles.NewCache(dir, 10)
 	require.NoError(t, err)
-	require.NoError(t, c.Keep("a", "v1", strings.NewReader("aaaaaa")))
-	require.NoError(t, c.Keep("a", "v2", strings.NewReader("aaaaaaaa")))
+	require.NoError(t, c.Keep("a", "v1", 6, strings.NewReader("aaaaaa")))
+	require.NoError(t, c.Keep("a", "v2", 8, strings.NewReader("aaaaaaaa")))
 	_, version, ok, _ := c.Open("a")
 	require.True(t, ok, "a newer copy of the same key replaces the older one within the limit")
 	assert.Equal(t, "v2", version)
-	require.NoError(t, c.Keep("b", "v1", strings.NewReader("bbbbbb")))
+	require.NoError(t, c.Keep("b", "v1", 6, strings.NewReader("bbbbbb")))
 	_, _, keptA, _ := c.Open("a")
 	assert.False(t, keptA, "a made room for b")
 	entries, err := os.ReadDir(dir)
@@ -154,4 +154,38 @@ func TestTheCacheNeverHoldsMoreThanItsLimit(t *testing.T) {
 		total += info.Size()
 	}
 	assert.LessOrEqual(t, total, int64(10))
+}
+
+// Copies of different keys are written side by side, each within the room
+// it reserved: while one is written, another that fits is kept, and one the
+// reservations leave no room for is not.
+func TestCopiesOfDifferentKeysAreWrittenSideBySideWithinTheLimit(t *testing.T) {
+	c, err := diskfiles.NewCache(filepath.Join(t.TempDir(), "cache"), 10)
+	require.NoError(t, err)
+	slowR, slowW := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- c.Keep("slow", "v1", 6, slowR) }()
+	_, _ = slowW.Write([]byte("sss"))
+
+	require.NoError(t, c.Keep("quick", "v1", 4, strings.NewReader("qqqq")), "a copy that fits beside the reserved room is kept at once")
+	err = c.Keep("big", "v1", 5, strings.NewReader("bbbbb"))
+	require.ErrorIs(t, err, ports.ErrNoRoomNow, "the copy being written keeps its room, even once the kept copies made way")
+
+	_, _ = slowW.Write([]byte("sss"))
+	require.NoError(t, slowW.Close())
+	require.NoError(t, <-done)
+	_, _, ok, _ := c.Open("slow")
+	assert.True(t, ok)
+}
+
+// A body that holds another number of bytes than it was said to keeps
+// nothing.
+func TestACopyOfTheWrongSizeIsNotKept(t *testing.T) {
+	c, err := diskfiles.NewCache(filepath.Join(t.TempDir(), "cache"), 10)
+	require.NoError(t, err)
+	require.Error(t, c.Keep("a", "v1", 3, strings.NewReader("aaaa")))
+	require.Error(t, c.Keep("a", "v1", 5, strings.NewReader("aaaa")))
+	_, _, ok, _ := c.Open("a")
+	assert.False(t, ok)
+	require.NoError(t, c.Keep("b", "v1", 10, strings.NewReader("bbbbbbbbbb")), "a failed copy gave its room back")
 }

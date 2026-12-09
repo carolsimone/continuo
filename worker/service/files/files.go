@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"slices"
 	"sync"
@@ -188,7 +189,8 @@ func (s *Service) slot(ctx context.Context) (func(), error) {
 // worker keeps, once execution-controller confirmed it is still the stored
 // version; requests for the same key share that one check. A file larger
 // than the cache's limit is fetched for each request, and its key is
-// remembered so no later request tries to keep it. The caller
+// remembered so no later request tries to keep it; one the copies being
+// written leave no room for is served without a copy. The caller
 // closes the body. Errors: as ports.JobFiles names them.
 func (s *Service) OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error) {
 	l, err := s.check(ctx, token, peer, false)
@@ -197,12 +199,15 @@ func (s *Service) OpenInput(ctx context.Context, token, peer string) (io.ReadClo
 	}
 	if l.CacheKey != "" && !s.knownTooLarge(l.CacheKey) {
 		body, err := s.cached(ctx, l)
-		if !errors.Is(err, ports.ErrTooLargeToKeep) {
+		switch {
+		case errors.Is(err, ports.ErrTooLargeToKeep):
+			s.mu.Lock()
+			s.tooLarge[l.CacheKey] = s.now()
+			s.mu.Unlock()
+		case errors.Is(err, ports.ErrNoRoomNow):
+		default:
 			return body, err
 		}
-		s.mu.Lock()
-		s.tooLarge[l.CacheKey] = s.now()
-		s.mu.Unlock()
 	}
 	return s.fetch(ctx, l)
 }
@@ -336,8 +341,8 @@ func (s *Service) refresh(ctx context.Context, l filelink.Link) error {
 		return nil
 	}
 	defer func() { _ = f.Body.Close() }()
-	if err := s.cache.Keep(l.CacheKey, f.Version, f.Body); err != nil {
-		if errors.Is(err, ports.ErrTooLargeToKeep) {
+	if err := s.cache.Keep(l.CacheKey, f.Version, int64(min(f.Size, uint64(math.MaxInt64))), f.Body); err != nil { //nolint:gosec // G115: min keeps it within int64.
+		if errors.Is(err, ports.ErrTooLargeToKeep) || errors.Is(err, ports.ErrNoRoomNow) {
 			return err
 		}
 		return fmt.Errorf("%w: keep %s of attempt %s: %v", ports.ErrFileUnavailable, l.File, l.Attempt, err)

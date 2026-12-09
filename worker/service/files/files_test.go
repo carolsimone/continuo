@@ -129,13 +129,13 @@ func (c *memCache) Open(key string) (io.ReadCloser, string, bool, error) {
 	return io.NopCloser(bytes.NewReader(body)), c.vers[key], true, nil
 }
 
-func (c *memCache) Keep(key, version string, body io.Reader) error {
+func (c *memCache) Keep(key, version string, size int64, body io.Reader) error {
+	if size > int64(c.limit) {
+		return ports.ErrTooLargeToKeep
+	}
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return err
-	}
-	if len(data) > c.limit {
-		return ports.ErrTooLargeToKeep
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

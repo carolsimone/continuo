@@ -118,17 +118,19 @@ type Fetched struct {
 }
 
 // FileCache keeps, on the worker's disk, the inputs that never change, each
-// under its recipe's cache key, within a size limit. It is safe for
+// under its recipe's cache key, within a size limit that the copies being
+// written count against too. It is safe for
 // concurrent use.
 type FileCache interface {
 	// Open returns the copy kept under key, with its version; ok is false
 	// when none is kept. The caller closes body.
 	Open(key string) (body io.ReadCloser, version string, ok bool, err error)
-	// Keep stores body under key at version: once the body is read whole,
-	// the earlier copy under key and the copies used longest ago make room
-	// for it within the limit. A file larger than the limit is not kept
-	// (ErrTooLargeToKeep).
-	Keep(key, version string, body io.Reader) error
+	// Keep stores body, size bytes, under key at version, replacing an
+	// earlier copy: room for it is reserved within the limit first, the
+	// copies used longest ago making room. A file larger than the limit is
+	// ErrTooLargeToKeep, and one the copies being written leave no room for
+	// ErrNoRoomNow.
+	Keep(key, version string, size int64, body io.Reader) error
 	// Drop forgets the copy kept under key.
 	Drop(key string) error
 }
@@ -136,6 +138,10 @@ type FileCache interface {
 // ErrTooLargeToKeep is the error, wrapped, of a file larger than the
 // FileCache's limit: the worker serves it without keeping a copy.
 var ErrTooLargeToKeep = errors.New("the file is larger than the cache's limit")
+
+// ErrNoRoomNow is the error, wrapped, of a copy the copies being written
+// leave no room for: the worker serves the file without keeping it.
+var ErrNoRoomNow = errors.New("no room in the cache while other copies are written")
 
 // OutputSpool holds, on the worker's disk, the outputs a stage-out step
 // staged out, until the worker handed them to execution-controller. It is
