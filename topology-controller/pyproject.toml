@@ -3,11 +3,11 @@ name = "topology-controller"
 version = "0.1.0"
 requires-python = "==3.14.*"
 dependencies = [
-    "sqlglot>=30.37.0",
+    "sqlglot>=30.38.0",
     "redis>=8.2.0",
     "grpcio>=1.86.0",
     "protobuf>=7.36.2",
-    "boto3>=1.44.18",
+    "boto3>=1.44.19",
     "prometheus-client==0.26.0",
     "continuo-contracts==0.5.0",
 ]
