@@ -91,11 +91,13 @@ func (c *Cache) Keep(key, version string, size int64, body io.Reader) error {
 		return fmt.Errorf("%w: %s is %d bytes, more than %d", ports.ErrTooLargeToKeep, key, size, c.limit)
 	}
 	c.mu.Lock()
-	_ = c.forget(key)
-	if !c.makeRoom(size) {
+	if c.reserved+size > c.limit {
+		// No kept copy could make room: they stay.
 		c.mu.Unlock()
 		return fmt.Errorf("%w: %d bytes of copies are being written", ports.ErrNoRoomNow, c.reserved)
 	}
+	_ = c.forget(key)
+	c.makeRoom(size)
 	c.reserved += size
 	c.mu.Unlock()
 	path, err := c.write(key, version, size, body)
@@ -105,6 +107,8 @@ func (c *Cache) Keep(key, version string, size int64, body io.Reader) error {
 	if err != nil {
 		return err
 	}
+	// A copy of key another Keep made meanwhile gives way to this one.
+	_ = c.forget(key)
 	c.kept[key] = &copyOf{path: path, version: version, size: size, lastUsed: c.now()}
 	c.total += size
 	return nil
@@ -157,9 +161,9 @@ func (c *Cache) forget(key string) error {
 }
 
 // makeRoom drops the copies used longest ago until n more bytes fit the
-// limit beside the kept copies and the ones being written, and reports
-// whether they do; the caller holds c.mu.
-func (c *Cache) makeRoom(n int64) bool {
+// limit beside the kept copies and the ones being written, which the caller
+// has checked leave room for n; the caller holds c.mu.
+func (c *Cache) makeRoom(n int64) {
 	for c.total+c.reserved+n > c.limit {
 		oldest := ""
 		for key, k := range c.kept {
@@ -168,11 +172,10 @@ func (c *Cache) makeRoom(n int64) bool {
 			}
 		}
 		if oldest == "" {
-			return false
+			return
 		}
 		_ = c.forget(oldest)
 	}
-	return true
 }
 
 func hashOf(s string) string {

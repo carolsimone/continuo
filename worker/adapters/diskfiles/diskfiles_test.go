@@ -169,7 +169,9 @@ func TestCopiesOfDifferentKeysAreWrittenSideBySideWithinTheLimit(t *testing.T) {
 
 	require.NoError(t, c.Keep("quick", "v1", 4, strings.NewReader("qqqq")), "a copy that fits beside the reserved room is kept at once")
 	err = c.Keep("big", "v1", 5, strings.NewReader("bbbbb"))
-	require.ErrorIs(t, err, ports.ErrNoRoomNow, "the copy being written keeps its room, even once the kept copies made way")
+	require.ErrorIs(t, err, ports.ErrNoRoomNow, "the copy being written keeps its room")
+	_, _, quick, _ := c.Open("quick")
+	assert.True(t, quick, "a copy that is not kept throws out no kept copy")
 
 	_, _ = slowW.Write([]byte("sss"))
 	require.NoError(t, slowW.Close())

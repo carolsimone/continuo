@@ -113,6 +113,9 @@ type memCache struct {
 	files map[string][]byte
 	vers  map[string]string
 	limit int
+	// noRoom makes every Keep find no room, as while other copies are
+	// written.
+	noRoom bool
 }
 
 func newMemCache() *memCache {
@@ -132,6 +135,9 @@ func (c *memCache) Open(key string) (io.ReadCloser, string, bool, error) {
 func (c *memCache) Keep(key, version string, size int64, body io.Reader) error {
 	if size > int64(c.limit) {
 		return ports.ErrTooLargeToKeep
+	}
+	if c.noRoom {
+		return ports.ErrNoRoomNow
 	}
 	data, err := io.ReadAll(body)
 	if err != nil {
@@ -541,3 +547,31 @@ func TestAKeyFoundTooLargeIsTriedAgainLater(t *testing.T) {
 type listed []ports.HeldJob
 
 func (l listed) List(context.Context) ([]ports.HeldJob, error) { return l, nil }
+
+// A file the copies being written leave no room for is served without a
+// copy to every pod that waits for it, and its key is tried again at the next
+// request, not remembered as too large.
+func TestAFileWithNoRoomNowIsServedAndTriedAgainNextTime(t *testing.T) {
+	f := newFixture(t, files.Config{})
+	f.cache.noRoom = true
+	f.store.put("parse-cache", []byte("cache"), "v1")
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			body, err := f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
+			if assert.NoError(t, err) {
+				assert.Equal(t, []byte("cache"), read(t, body))
+			}
+		})
+	}
+	wg.Wait()
+
+	f.cache.mu.Lock()
+	f.cache.noRoom = false
+	f.cache.mu.Unlock()
+	body, err := f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
+	require.NoError(t, err)
+	_ = read(t, body)
+	_, _, kept, _ := f.cache.Open("parse-cache/sales/sha256-4be1")
+	assert.True(t, kept, "once there is room the copy is kept")
+}
