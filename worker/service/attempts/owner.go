@@ -711,10 +711,10 @@ func mainName(obs attempt.Observation) string {
 	return ""
 }
 
-// finish delivers the log and the outputs of an attempt that ended, seals its
-// exit record on its Job (when the Job still exists) and sends it. A log or
-// an output that cannot be stored within StoreWait is left out, and the
-// record says so. Each init container that ran has its log read for the
+// finish delivers the log and the outputs of an attempt that ended, side by
+// side, seals its exit record on its Job (when the Job still exists) and
+// sends it. A log or an output that cannot be stored within StoreWait is
+// left out, and the record says so. Each init container that ran has its log read for the
 // result block it printed, which travels on its end in the record; the
 // stage-in step's log says what became of each input, and the stage-out
 // step's why it did not stage out an output.
@@ -750,10 +750,18 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.mu.Unlock()
 	ending, text := obs.Ending(judged)
 	block, last := attempt.Printed(log)
+	// The log and the outputs are handed over side by side within one
+	// StoreWait, so a log that cannot be stored leaves the outputs their time.
 	storeCtx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
 	defer cancel()
-	location := o.deliver(storeCtx, h, log)
+	var location string
+	delivered := make(chan struct{})
+	go func() {
+		defer close(delivered)
+		location = o.deliver(storeCtx, h, log)
+	}()
 	files = append(files, o.storeOutputs(storeCtx, h, obs)...)
+	<-delivered
 	rec := attempt.Record{Attempt: h.attempt, Intent: h.intent, Ending: ending, PlatformText: text,
 		Containers: ends, LogLocation: location, ResultBlock: block, LastLines: last,
 		JobSucceeded: obs.JobSucceeded, Files: files}

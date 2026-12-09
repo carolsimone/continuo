@@ -240,17 +240,23 @@ func (f *fakeJobs) job(name string) fakeJob {
 type fakeFiles struct {
 	mu   sync.Mutex
 	logs map[string]string
+	// failing makes every delivery fail, as while the log store is down.
+	failing bool
 }
 
 func (f *fakeFiles) DeliverLog(_ context.Context, att, log string) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failing {
+		return "", "", errors.New("the log store cannot be reached")
+	}
 	f.logs[att] = log
 	return "logs/" + att + ".log", "", nil
 }
 
 // fakeOutputs holds every output until it is released, answers each held
-// one stored and every other one missing, and records what it was asked.
+// one stored and every other one missing, missing too once its context
+// ended, and records what it was asked.
 type fakeOutputs struct {
 	mu       sync.Mutex
 	asked    []recipe.File
@@ -258,12 +264,16 @@ type fakeOutputs struct {
 	released []string
 }
 
-func (f *fakeOutputs) Store(_ context.Context, att string, outputs []recipe.File, printed []attempt.FileEnd) []attempt.FileEnd {
+func (f *fakeOutputs) Store(ctx context.Context, att string, outputs []recipe.File, printed []attempt.FileEnd) []attempt.FileEnd {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked, f.printed = outputs, printed
 	ends := make([]attempt.FileEnd, 0, len(outputs))
 	for _, o := range outputs {
+		if ctx.Err() != nil {
+			ends = append(ends, attempt.FileEnd{File: o.ID, Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "it could not be stored in time"})
+			continue
+		}
 		if slices.Contains(f.released, att) {
 			ends = append(ends, attempt.FileEnd{File: o.ID, Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "released"})
 			continue
@@ -702,4 +712,25 @@ func TestOutputsAreReleasedOnlyOnceTheRecordIsSealed(t *testing.T) {
 	stored.mu.Lock()
 	defer stored.mu.Unlock()
 	assert.Equal(t, []string{"a-1"}, stored.released, "released once, after the record was sealed")
+}
+
+// A log that cannot be stored does not use up the outputs' time: both are
+// handed over side by side within StoreWait, so the outputs are stored and
+// the record goes without the log.
+func TestAFailingLogLeavesTheOutputsTheirTime(t *testing.T) {
+	stored := &fakeOutputs{}
+	r := startWithOutputs(t, newFakeJobs(), attempts.Config{StoreWait: 300 * time.Millisecond}, stored)
+	r.files.mu.Lock()
+	r.files.failing = true
+	r.files.mu.Unlock()
+	in := run(1, "a-1", "job-1")
+	in.Run.Recipe.Scratch = []string{"out"}
+	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}
+	require.NoError(t, r.owner.Take(context.Background(), in))
+	r.next(t)
+	r.jobs.set("job-1", endedWithStageOut(true), "done")
+	rec := r.nextExit(t)
+	assert.Empty(t, rec.LogLocation, "the log could not be stored")
+	require.Len(t, rec.Files, 1)
+	assert.Equal(t, pkgmodel.WorkerFileStateStored, rec.Files[0].State)
 }

@@ -83,9 +83,14 @@ func startFilesWith(t *testing.T, wrap func(ports.FileStore, *objectstoretest.Me
 		NewUoW: func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
 		Store:  store, Logger: quiet,
 	})
+	signal := wakeSignal{ch: make(chan struct{}, 1)}
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
-		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), wakeSignal{ch: make(chan struct{}, 1)})},
+		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},
 		[]workergrpc.Option{workergrpc.WithFiles(files)})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = h.sessions.Run(ctx) }()
+	h.wake = signal
 	return h, mem, store
 }
 
@@ -105,8 +110,9 @@ func assignWithFiles(t *testing.T, db *sqlx.DB) *model.Deployment {
 	plan := domain.RunPlan{Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: d.JobName(), Kind: recipe.KindTask,
 		StartTimeoutSeconds: 900, DeadlineSeconds: 4500}, Scratch: []string{"parse-cache", "out"},
 		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Profile: recipe.ProfileBase}},
-		Inputs:     []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true}},
-		Outputs:    []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}},
+		Inputs: []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
+			CacheKey: "parse-cache/sales/v1"}},
+		Outputs: []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}},
 		Files: map[string]domain.FilePlace{"parse-cache": {Location: parseCacheAt}, "manifest": {Location: manifestAt, Output: true}}}
 	require.NoError(t, plan.Check())
 	require.NoError(t, postgres.NewWorkerIntentRepository(db).AddRun(ctx, domain.RunIntent{
@@ -255,4 +261,28 @@ func TestAFileReplacedWhileItIsOpenedIsFetchedAgain(t *testing.T) {
 	header, data := fetch(t, client, d.ID().String(), "parse-cache", "")
 	assert.Equal(t, "a newer file of another size", string(data))
 	assert.Equal(t, uint64(len(data)), header.GetSize())
+}
+
+// A Run whose recipe names files reaches the worker with every input and
+// output, by id, scratch folder, name, whether it is optional and its cache
+// key, and never with where a file is stored.
+func TestARunReachesTheWorkerWithTheFilesItsRecipeNames(t *testing.T) {
+	h, _ := startFiles(t)
+	cert := h.register(t, "worker")
+	stream, cancel := connect(t, h, cert, 0)
+	defer cancel()
+	d := assignWithFiles(t, h.db)
+	h.wake.ch <- struct{}{}
+
+	in := recvIntent(t, stream)
+	require.Equal(t, d.ID().String(), in.GetRun().GetAttempt())
+	r := in.GetRun().GetRecipe()
+	require.Len(t, r.GetInputs(), 1)
+	assert.Equal(t, []any{"parse-cache", "parse-cache", "partial_parse.msgpack", true},
+		[]any{r.GetInputs()[0].GetId(), r.GetInputs()[0].GetScratch(), r.GetInputs()[0].GetName(), r.GetInputs()[0].GetOptional()})
+	require.Len(t, r.GetOutputs(), 1)
+	assert.Equal(t, []any{"manifest", "out", "manifest.json", false},
+		[]any{r.GetOutputs()[0].GetId(), r.GetOutputs()[0].GetScratch(), r.GetOutputs()[0].GetName(), r.GetOutputs()[0].GetOptional()})
+	assert.Equal(t, "parse-cache/sales/v1", r.GetInputs()[0].GetCacheKey())
+	assert.NotContains(t, in.String(), "s3://", "the worker never learns where a file is stored")
 }

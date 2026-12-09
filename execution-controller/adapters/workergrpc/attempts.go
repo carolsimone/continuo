@@ -394,7 +394,20 @@ func recipeToProto(r recipe.Recipe) *workerv1.Recipe {
 		}
 		out.Containers = append(out.Containers, pc)
 	}
+	for _, f := range r.Inputs {
+		out.Inputs = append(out.Inputs, fileToProto(f))
+	}
+	for _, f := range r.Outputs {
+		out.Outputs = append(out.Outputs, fileToProto(f))
+	}
 	return out
+}
+
+// fileToProto is a file of a recipe as the Run intent carries it: its id,
+// scratch folder, name, whether it is optional and its cache key, never
+// where it is stored.
+func fileToProto(f recipe.File) *workerv1.RecipeFile {
+	return &workerv1.RecipeFile{Id: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey}
 }
 
 func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {

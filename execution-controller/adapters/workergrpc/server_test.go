@@ -50,6 +50,9 @@ type harness struct {
 	sessions *workerconn.Sessions
 	server   *workergrpc.Server
 	logs     *syncBuffer
+	// wake signals the sessions that a worker has new intents, when the
+	// harness's sessions listen for it.
+	wake wakeSignal
 }
 
 // workerPKI is the worker certificate authority and the server TLS settings

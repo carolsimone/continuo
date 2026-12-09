@@ -318,3 +318,26 @@ func TestAStopArrivesInUnderTwoSecondsDuringA50MBTransfer(t *testing.T) {
 		t.Fatal("closing the body did not end the transfer")
 	}
 }
+
+// A Run's recipe files reach the worker with their id, scratch folder,
+// name, whether they are optional and their cache key.
+func TestARunsFilesCrossTheCarrier(t *testing.T) {
+	f := startFakeEC(t)
+	f.afterWelcome = []*workerv1.ToWorker{{Protocol: 1, Body: &workerv1.ToWorker_Intent{Intent: &workerv1.Intent{Number: 7, Epoch: 3,
+		Kind: &workerv1.Intent_Run{Run: &workerv1.Run{Attempt: "a-7", StartBy: timestamppb.Now(), Recipe: &workerv1.Recipe{Version: 1,
+			Job:     &workerv1.RecipeJob{Name: "job-1", Kind: "task"},
+			Inputs:  []*workerv1.RecipeFile{{Id: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true, CacheKey: "parse-cache/sales/v1"}},
+			Outputs: []*workerv1.RecipeFile{{Id: "manifest", Scratch: "out", Name: "manifest.json"}},
+		}}}}}}}
+	stream, _ := openStream(t, f)
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
+	_, err := stream.Recv()
+	require.NoError(t, err)
+	in, err := stream.Recv()
+	require.NoError(t, err)
+	require.NotNil(t, in.Intent)
+	require.NotNil(t, in.Intent.Run)
+	r := in.Intent.Run.Recipe
+	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true, CacheKey: "parse-cache/sales/v1"}}, r.Inputs)
+	assert.Equal(t, []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}, r.Outputs)
+}
