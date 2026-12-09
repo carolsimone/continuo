@@ -1,6 +1,17 @@
 # Use docker compose plugin if available (CI), fall back to standalone binary (macOS/Colima)
 DOCKER_COMPOSE := $(shell docker compose version > /dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 
+# On macOS every Go command make runs builds without cgo, the way every image
+# builds its binaries (CGO_ENABLED=0 in each Dockerfile), so a host whose C
+# toolchain cannot link (a Command Line Tools SDK the linker does not read)
+# still builds and tests. Elsewhere cgo stays as the host has it: on Linux the
+# race detector needs it. A CGO_ENABLED the caller sets always wins. HOST_OS
+# is the host's kernel name; a test sets it to check both cases.
+HOST_OS ?= $(shell uname -s)
+ifeq ($(HOST_OS),Darwin)
+export CGO_ENABLED ?= 0
+endif
+
 # Pinned validation-runner image (postgres engine, used by e2e). The full ref
 # lives in ONE variable so a version bump edits a single line here;
 # scripts/check-validation-image-pin.sh reads the literal off this assignment
