@@ -192,19 +192,25 @@ A new component needs its `area/<name>` label created in the repository and its 
 # Tests
 Every behaviour a change adds or fixes has a test that runs the real code path.
 The test is planned in the issue, before the code is written.
-Pick the highest level that can check the behaviour:
+Test each behaviour at the level where it lives:
 1. **End to end** (`tests/e2e/`), for a flow that crosses components.
 2. **Integration**, against the real dependency of the local stack (Postgres, Redis, Neo4j and MinIO from `docker-compose.yml`, the `kind` cluster from `scripts/setup.sh`), for an adapter.
 3. **Unit with fakes**, for domain and application code.
 
+A higher level does not stand in for a lower one.
+An end-to-end test is the slowest and flakiest suite, so it checks the flow, and the cases of each step are unit or integration tests.
+
 A **fake** is a small working implementation of a port that keeps its state in memory, such as `objectstoretest.Memory` or run-controller's `uow.FakeUnitOfWork`.
 A test that uses a fake checks what the code under test left behind: the state the fake holds and what it was asked to publish, not which calls it received.
-Where the real adapter can run in a test, a contract test holds the fake to the same behaviour, as `pkg/objectstore`'s contract tests do for `objectstoretest.Memory` and run-controller's `repositorytest` suite does for `uow.FakeScheduleRepository`.
+A new fake, or a new method on a fake, comes with a contract test that runs the same assertions against the fake and the real adapter, as `pkg/objectstore`'s contract tests do for `objectstoretest.Memory` and run-controller's `repositorytest` suite does for `uow.FakeScheduleRepository`.
+A fake whose real adapter cannot run in a test, such as one of a third-party API, says so in its doc comment.
 
-A **mock** is a test double that is told which calls to expect and checks them: `go-sqlmock`, `unittest.mock`, `vi.mock`, or `vi.fn` with `toHaveBeenCalledWith`.
+A **mock** is a test double that is told which calls to expect and checks them: `go-sqlmock`, `unittest.mock` (`MagicMock`, `patch`) and `vi.mock`.
+A `vi.fn` passed as a callback the code under test receives, such as a React component's `onSend`, is not a mock: the callback is that code's output, so checking its calls checks its interface.
 Mocks are allowed in edge cases but are never the default.
 A test uses one only when neither a fake nor the real dependency can reach the behaviour, and a comment in the test says why.
-Where a skill's own testing guide allows more mocks, this section wins.
+Where a skill's own testing guide allows more mocks or asks for a higher level, this section wins.
+`CODING_STANDARDS.md` lists what a reviewer checks in a test.
 
 Every issue that asks for a code change has a `## Tests` section: for each behaviour, the level of its test, what it checks, and the fakes or real dependencies it needs.
 A planned mock names the edge case that needs it.
