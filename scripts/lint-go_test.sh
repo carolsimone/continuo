@@ -40,11 +40,13 @@ esac
 echo "unexpected go call: $*" >&2; exit 2
 STUB
 # The binary the tool call names. Each run is logged with the GOTOOLCHAIN and
-# GOWORK it sees and the module it runs in.
+# GOWORK it sees and the module it runs in, and, in a log of its own, with the
+# CGO_ENABLED it sees.
 cat > "$tmp/built/golangci-lint" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
-  run) echo "${GOTOOLCHAIN:-<unset>} $(basename "$PWD") GOWORK=${GOWORK:-<unset>}" >> "$STUB_LOG" ;;
+  run) echo "${GOTOOLCHAIN:-<unset>} $(basename "$PWD") GOWORK=${GOWORK:-<unset>}" >> "$STUB_LOG"
+       echo "CGO_ENABLED=${CGO_ENABLED:-<unset>}" >> "$STUB_LOG.cgo" ;;
   *) echo "unexpected golangci-lint call: $*" >&2; exit 2 ;;
 esac
 STUB
@@ -67,8 +69,8 @@ repo(){
 }
 # lint: runs the fixture's script with --ci; the exit code lands in $rc.
 lint(){
-  : > "$tmp/log"; : > "$tmp/tool-log"
-  PATH="$tmp/bin:$PATH" STUB_BUILT="$tmp/built" STUB_LOG="$tmp/log" STUB_TOOL_LOG="$tmp/tool-log" \
+  : > "$tmp/log"; : > "$tmp/log.cgo"; : > "$tmp/tool-log"
+  env -u CGO_ENABLED PATH="$tmp/bin:$PATH" STUB_BUILT="$tmp/built" STUB_LOG="$tmp/log" STUB_TOOL_LOG="$tmp/tool-log" \
     bash "$tmp/repo/scripts/lint-go.sh" --ci >"$tmp/out" 2>"$tmp/err"
   rc=$?
 }
@@ -140,5 +142,18 @@ repo 'use ./mod'
 lint
 assert "a go.work with no Go version fails before linting" \
   "[ $rc -ne 0 ] && [ ! -s '$tmp/log' ] && grep -q 'go.work names no Go version' '$tmp/err'"
+
+# On macOS golangci-lint reads the packages without cgo, as every image builds
+# them, so a host whose C toolchain cannot link still lints; elsewhere cgo
+# stays as the host has it, and a CGO_ENABLED the caller sets always wins.
+repo $'go 1.26.11\n\nuse ./mod'
+HOST_OS=Darwin lint
+assert "on macOS golangci-lint runs without cgo" "[ $rc -eq 0 ] && grep -qx 'CGO_ENABLED=0' '$tmp/log.cgo'"
+HOST_OS=Linux lint
+assert "on Linux golangci-lint keeps the host's cgo" "[ $rc -eq 0 ] && grep -qx 'CGO_ENABLED=<unset>' '$tmp/log.cgo'"
+: > "$tmp/log"; : > "$tmp/log.cgo"
+HOST_OS=Darwin CGO_ENABLED=1 PATH="$tmp/bin:$PATH" STUB_BUILT="$tmp/built" STUB_LOG="$tmp/log" STUB_TOOL_LOG="$tmp/tool-log" \
+  bash "$tmp/repo/scripts/lint-go.sh" --ci >"$tmp/out" 2>"$tmp/err"
+assert "a CGO_ENABLED the caller sets wins on macOS" "grep -qx 'CGO_ENABLED=1' '$tmp/log.cgo'"
 
 exit "$fail"

@@ -21,7 +21,10 @@ import (
 // Jobs would keep running), version 4 (which drops the result block of a
 // seed's dependents check, so the check's findings and reason would be lost)
 // or version 5 (which drops a recipe's secret keys, so a python-csv node
-// would run without the keys to read its CSV).
+// would run without the keys to read its CSV). A change to the messages or
+// the service of pkg/proto/worker/v1 fails
+// TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
+// is raised and the new contract's digest recorded for it.
 const ProtocolVersion uint32 = 6
 
 // RecipeVersion is the version of the recipe format this build writes or
