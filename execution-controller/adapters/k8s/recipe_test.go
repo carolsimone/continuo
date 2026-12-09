@@ -9,8 +9,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-// secretKeyEnv is the environment value name read from the key key of the
-// Secret secret.
+// secretKeyEnv is an environment value, called name, that Kubernetes reads
+// from one key of a Secret.
 func secretKeyEnv(name, secret, key string) corev1.EnvVar {
 	return corev1.EnvVar{Name: name, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
 		LocalObjectReference: corev1.LocalObjectReference{Name: secret}, Key: key}}}

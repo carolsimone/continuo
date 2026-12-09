@@ -354,8 +354,9 @@ func promotePythonContractRelease(t *testing.T, ctx context.Context, clients *te
 
 // TestE2E_PythonNodeRun_MaterializesAndReportsFailures proves a Python node's
 // run through the worker end to end. It promotes the python fixture project,
-// then runs each of its nodes, each in a Job the worker creates: the conforming script node materializes real
-// rows in the warehouse through the harness, the non-conforming one fails
+// then runs each of its nodes, each in a Job the worker creates: the
+// conforming script node materializes real rows in the warehouse through the
+// harness, the non-conforming one fails
 // with the harness's deterministic error class reaching the control plane as
 // structured JSON rather than scraped text, and the python-csv node — a
 // scriptless node in the same mixed topology — fetches its declared S3 source
