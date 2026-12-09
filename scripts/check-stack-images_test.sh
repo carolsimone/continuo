@@ -176,11 +176,14 @@ run "$d"
 assert "a target not labelled with its run in the registry fails" "[ $rc -ne 0 ] && grep -q 'org.continuo.ci-run' '$tmp/out'"
 
 # kind_loads <dir> <setup images> <provision images>: writes the kind load
-# lines of <dir>/scripts/setup.sh and <dir>/tests/e2e/provision-k8s-test-env.sh.
+# lines of <dir>/scripts/setup.sh and <dir>/tests/e2e/provision-k8s-test-env.sh,
+# in the form each script uses.
 kind_loads(){
   for img in $2; do echo "kind load docker-image ${img} --name \"\${CLUSTER_NAME}\""; done > "$1/scripts/setup.sh"
-  for img in $3; do echo "kind load docker-image ${img} --name continuo || { exit 1; }"; done > "$1/tests/e2e/provision-k8s-test-env.sh"
+  for img in $3; do echo "kind load docker-image ${img} --name continuo || { log_error \"failed\"; exit 1; }"; done > "$1/tests/e2e/provision-k8s-test-env.sh"
 }
+# load_line <dir> <line>: writes <line> as the whole of <dir>/scripts/setup.sh.
+load_line(){ printf '%s\n' "$2" > "$1/scripts/setup.sh"; }
 
 d="$(fixture kindgood)"; bake "$d" '"api", "job"' "$api
 $job"
@@ -211,52 +214,28 @@ rm "$d/scripts/setup.sh"
 run "$d"
 assert "a missing scripts/setup.sh fails, naming it" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh is missing' '$tmp/out'"
 
-d="$(fixture kindforms)"; bake "$d" '"api", "job"' "$api
+d="$(fixture kindform)"; bake "$d" '"api", "job"' "$api
 $job"
-cat > "$d/scripts/setup.sh" <<'SH'
-# kind load docker-image fixture-commented:latest --name x
-kind load docker-image fixture-job:latest fixture-second:latest --name x
-kind load docker-image "${IMAGE}" --name x
-SH
+load_line "$d" 'kind load docker-image fixture-job:latest fixture-unbuilt:latest --name continuo && echo loaded'
 run "$d"
-assert "every image of a load line is checked, a commented line is not" "[ $rc -ne 0 ] && grep -q 'loads fixture-second:latest into kind' '$tmp/out' && ! grep -q 'fixture-commented' '$tmp/out'"
-assert "an image named by a variable fails, asking for a literal name" "grep -q 'names an image by a variable' '$tmp/out' && grep -qF '\${IMAGE}' '$tmp/out'"
-
-d="$(fixture kindoptions)"; bake "$d" '"api", "job"' "$api
-$job"
-cat > "$d/scripts/setup.sh" <<'SH'
-kind load docker-image --name "${CLUSTER_NAME}" fixture-flagged:latest
-kind load docker-image --nodes=n1 fixture-job:latest >/dev/null 2>&1 # loads the job image
-SH
+assert "every image of a load line in the form is checked" "[ $rc -ne 0 ] && grep -q 'loads fixture-unbuilt:latest into kind' '$tmp/out' && ! grep -q 'loads fixture-job' '$tmp/out'"
+load_line "$d" '  # kind load docker-image fixture-commented:latest --name x'
 run "$d"
-assert "an image after an option is checked, and a redirect or comment is no image" "[ $rc -ne 0 ] && grep -q 'loads fixture-flagged:latest into kind' '$tmp/out' && ! grep -q 'loads fixture-job' '$tmp/out' && ! grep -q 'dev/null' '$tmp/out' && ! grep -q 'loads #' '$tmp/out'"
+assert "a commented load line is not read" "[ $rc -eq 0 ]"
 
-d="$(fixture kindcontinued)"; bake "$d" '"api", "job"' "$api
-$job"
-printf 'kind load docker-image \\\n  fixture-job:latest\n' > "$d/scripts/setup.sh"
-run "$d"
-assert "a load line continued with a backslash fails, asking for one line" "[ $rc -ne 0 ] && grep -q 'continues a kind load docker-image line' '$tmp/out'"
-
-# load_line <dir> <line>: writes <line> as the whole of <dir>/scripts/setup.sh.
-load_line(){ printf '%s\n' "$2" > "$1/scripts/setup.sh"; }
-
-d="$(fixture kindprobe)"; bake "$d" '"api", "job"' "$api
-$job"
-for line in 'kind load docker-image --quiet fixture-unbuilt:latest' 'kind load docker-image -q fixture-unbuilt:latest' \
-  'kind load docker-image fixture-job:latest fixture-unbuilt:latest &>/dev/null' \
-  'kind load docker-image fixture-unbuilt:latest||exit 1'; do
+# Every other way of writing a load line fails, naming its line and the form.
+for line in 'kind load docker-image "${IMAGE}" --name continuo' \
+  'kind load docker-image --quiet fixture-job:latest --name continuo' \
+  'kind load docker-image fixture-job:latest --name kind\' \
+  'kind load docker-image fixture-job:latest' \
+  'kind load docker-image fixture-job:latest --name continuo >/dev/null 2>&1' \
+  'kind load docker-image fixture-job:latest --name continuo; echo done' \
+  'kind load docker-image fixture-job:latest --name continuo # loads the job image' \
+  'echo "step #1 done"; kind load docker-image fixture-unbuilt:latest --name continuo' \
+  '$(kind load docker-image fixture-unbuilt:latest --name continuo)' \
+  '  (kind load docker-image fixture-unbuilt:latest --name continuo)'; do
   load_line "$d" "$line"; run "$d"
-  assert "the unbuilt image of: $line fails, naming only it" "[ $rc -ne 0 ] && grep -q 'loads fixture-unbuilt:latest into kind' '$tmp/out' && [ \"\$(grep -c 'into kind' '$tmp/out')\" -eq 1 ]"
+  assert "a load line in another form fails, naming the line and the form: $line" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh:1 ' '$tmp/out' && grep -qF 'kind load docker-image <image>... --name <cluster>' '$tmp/out'"
 done
-for line in 'kind load docker-image fixture-job:latest # was kind load docker-image old:1' \
-  'kind load docker-image fixture-job:latest; echo done' 'kind load docker-image fixture-job:latest|| exit 1' \
-  'kind load docker-image --name=x --nodes n1 fixture-job:latest'; do
-  load_line "$d" "$line"; run "$d"
-  assert "nothing but built images in: $line passes" "[ $rc -eq 0 ]"
-done
-load_line "$d" 'kind load docker-image --verbosity 3 fixture-job:latest'; run "$d"
-assert "an option the guard does not know fails, naming it and nothing after it" "[ $rc -ne 0 ] && grep -q 'option --verbosity' '$tmp/out' && ! grep -q 'loads 3 into kind' '$tmp/out'"
-printf 'kind load docker-image --name \\\n  x fixture-job:latest\n' > "$d/scripts/setup.sh"; run "$d"
-assert "a continuation where an option's value goes fails, asking for one line" "[ $rc -ne 0 ] && grep -q 'continues a kind load docker-image line' '$tmp/out'"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi
