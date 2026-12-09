@@ -355,7 +355,8 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // than workerprotocol.ClockOffsetLimit off the database's, with clock_off,
 // since the worker cannot judge its start-by time; and one that arrives after
 // its start-by time, by the worker's own clock, with start_by_passed: none
-// creates a Job, so no Job of an attempt starts after its start-by time. A Run
+// creates a Job, and no creation try starts after the start-by time (create).
+// A Run
 // whose Job the worker follows is reported accepted again, whatever its
 // start-by time and the clock, and one
 // whose attempt already has a sealed record has the record sent again.
@@ -442,7 +443,8 @@ var errStartByPassed = errors.New("the Run's start-by time passed before its Job
 // Kubernetes refuses it, CreateTries times in all, and returns when the Job
 // was created: an adopted Job's start timeout counts from its own creation.
 // With byStartBy (an attempt the worker does not follow yet), no try starts
-// after the Run's start-by time (errStartByPassed). A try already under way
+// after the Run's start-by time (errStartByPassed); a Job an earlier failed
+// try left in Kubernetes is adopted instead (savedByAFailedTry). A try already under way
 // is never cut: Kubernetes might still save a Job whose request the worker
 // gave up on, and nothing would delete it. A Job such a try creates after the
 // start-by time is accepted, or, when execution-controller already failed
@@ -455,6 +457,9 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64, by
 	var err error
 	for try := 1; try <= o.cfg.CreateTries; try++ {
 		if bounded && o.now().After(run.StartBy) {
+			if try > 1 {
+				return o.savedByAFailedTry(ctx, run)
+			}
 			return time.Time{}, false, errStartByPassed
 		}
 		createdAt, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe)
@@ -473,6 +478,24 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64, by
 		}
 	}
 	return time.Time{}, false, err
+}
+
+// savedByAFailedTry returns the Job of the Run's attempt that a failed try may
+// have left in Kubernetes (the try failed though Kubernetes saved the Job), as
+// adopted, listing the worker's Jobs until Kubernetes answers; it returns
+// errStartByPassed when there is none. The next try would have adopted such a
+// Job, so the Run is not refused beside it.
+func (o *Owner) savedByAFailedTry(ctx context.Context, run *protocol.Run) (time.Time, bool, error) {
+	jobs, ok := o.listUntilAnswered(ctx, o.logger.With("attempt", run.Attempt))
+	if !ok {
+		return time.Time{}, false, ctx.Err()
+	}
+	for _, j := range jobs {
+		if j.Attempt == run.Attempt && j.Name == run.Recipe.Job.Name {
+			return j.CreatedAt, true, nil
+		}
+	}
+	return time.Time{}, false, errStartByPassed
 }
 
 // noJob answers, with rec, a Run the worker acted on without creating a

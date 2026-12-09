@@ -42,6 +42,11 @@ type fakeJobs struct {
 	taken     map[string]bool // names another attempt's Job holds
 	createErr error
 	creates   int
+	// createDelay makes each Create take that long; savedButErr makes a
+	// Create that fails save the Job first, as a call Kubernetes answered too
+	// late does.
+	createDelay time.Duration
+	savedButErr bool
 	changes   chan string
 	// judgeErr makes every Judge fail; judges counts the calls.
 	judgeErr error
@@ -66,7 +71,11 @@ func newFakeJobs() *fakeJobs {
 	return &fakeJobs{jobs: map[string]*fakeJob{}, taken: map[string]bool{}, changes: make(chan string, 64)}
 }
 
-func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe) (time.Time, bool, error) {
+func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe.Recipe) (createdAt time.Time, adopted bool, err error) {
+	f.mu.Lock()
+	delay := f.createDelay
+	f.mu.Unlock()
+	time.Sleep(delay)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.creates++
@@ -74,12 +83,20 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 	if f.taken[name] {
 		return time.Time{}, false, fmt.Errorf("%w: %s", ports.ErrNameTaken, name)
 	}
-	if f.createErr != nil {
+	if f.createErr != nil && !f.savedButErr {
 		return time.Time{}, false, f.createErr
 	}
 	if j, ok := f.jobs[name]; ok {
+		if f.createErr != nil {
+			return time.Time{}, false, f.createErr
+		}
 		return j.held.CreatedAt, true, nil
 	}
+	defer func() {
+		if f.createErr != nil {
+			err = f.createErr
+		}
+	}()
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Intent: intent, CreatedAt: time.Now(),
 		StartTimeout: time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
 		StopOnStartError: r.Job.StopOnStartError}, obs: attempt.Observation{JobPresent: true}}

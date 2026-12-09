@@ -646,3 +646,40 @@ func TestACreateRetryAfterTheStartByIsNotMade(t *testing.T) {
 	assert.Equal(t, 1, jobs.creates, "the second try would come after the start-by time")
 	jobs.mu.Unlock()
 }
+
+// A creation try that started before the Run's start-by time and ends after
+// it is not cut: the Job it created is accepted.
+func TestACreateTryUnderWayAtTheStartByIsAccepted(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createDelay = 800 * time.Millisecond
+	r := start(t, jobs)
+	soon := run(1, "a-1", "job-1")
+	soon.Run.StartBy = time.Now().Add(500 * time.Millisecond)
+
+	require.NoError(t, r.owner.Take(context.Background(), soon))
+
+	p := r.next(t).Progress
+	require.NotNil(t, p, "the Job the try created is accepted")
+	assert.Equal(t, uint64(1), p.AcceptedIntent)
+}
+
+// A try that failed though Kubernetes saved the Job (its answer came too
+// late) leaves a Job of the attempt: once the start-by time passes, the
+// worker adopts that Job instead of refusing the Run beside it.
+func TestAJobAFailedTrySavedIsAdoptedAfterTheStartBy(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createErr = errors.New("the API server timed out")
+	jobs.savedButErr = true
+	r := startWith(t, jobs, attempts.Config{CreateBackoff: time.Second})
+	soon := run(1, "a-1", "job-1")
+	soon.Run.StartBy = time.Now().Add(500 * time.Millisecond)
+
+	require.NoError(t, r.owner.Take(context.Background(), soon))
+
+	p := r.next(t).Progress
+	require.NotNil(t, p, "the saved Job is adopted, not refused")
+	assert.Equal(t, uint64(1), p.AcceptedIntent)
+	jobs.mu.Lock()
+	assert.Equal(t, 1, jobs.creates, "no try starts after the start-by time")
+	jobs.mu.Unlock()
+}
