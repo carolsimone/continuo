@@ -31,19 +31,31 @@ type FakeUnitOfWork struct {
 	afterCommit []func()
 }
 
-func (f *FakeUnitOfWork) OutboxRepo() pkgoutbox.Repository                 { return f.Outbox }
-func (f *FakeUnitOfWork) DeploymentsRepo() repository.DeploymentRepository { return f.Deployments }
+func (f *FakeUnitOfWork) OutboxRepo() pkgoutbox.Repository { return set("Outbox", f.Outbox) }
+func (f *FakeUnitOfWork) DeploymentsRepo() repository.DeploymentRepository {
+	return set("Deployments", f.Deployments)
+}
 func (f *FakeUnitOfWork) ValidationAggregateRepo() repository.ValidationAggregateRepository {
-	return f.ValidationAggregate
+	return set("ValidationAggregate", f.ValidationAggregate)
 }
 func (f *FakeUnitOfWork) CancelledRunsRepo() repository.CancelledRunsRepository {
-	return f.Cancelled
+	return set("Cancelled", f.Cancelled)
 }
 func (f *FakeUnitOfWork) WorkerIntentsRepo() repository.WorkerIntentRepository {
-	return f.WorkerIntents
+	return set("WorkerIntents", f.WorkerIntents)
 }
 func (f *FakeUnitOfWork) MessageProcessingRepo() messageprocessing.Repository {
-	return f.MessageProcessing
+	return set("MessageProcessing", f.MessageProcessing)
+}
+
+// set returns repo, the repository the fake's field holds, and panics naming
+// the field when the test left it unset: a nil repository would otherwise
+// fail later with a nil pointer dereference far from its cause.
+func set[R any](field string, repo R) R {
+	if any(repo) == nil {
+		panic("FakeUnitOfWork." + field + " is not set: the code under test asked for it, so give the test one")
+	}
+	return repo
 }
 
 func (f *FakeUnitOfWork) Begin(_ context.Context) error {
