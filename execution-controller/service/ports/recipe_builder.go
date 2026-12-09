@@ -5,9 +5,10 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
-// RecipeBuilder writes the recipe of the Job of one attempt of a dbt task,
-// whatever its operation, which the worker follows. A dispatch whose Job cannot run is refused with the error the
-// Deployer would return, permanent ones wrapping events.ErrPermanent.
+// RecipeBuilder writes the recipe of the Job of one attempt of a task, a dbt
+// task's whatever its operation or a Python node's run or build, which the
+// worker follows. A dispatch whose Job cannot run is refused with the error
+// the Deployer would return, permanent ones wrapping events.ErrPermanent.
 type RecipeBuilder interface {
 	TaskRecipe(spec deploy.JobSpec) (recipe.Recipe, error)
 }

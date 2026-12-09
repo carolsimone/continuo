@@ -2,11 +2,11 @@ package e2e
 
 import (
 	"context"
-	"github.com/carolsimone/continuo/pkg/recipe"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/require"
 )
 

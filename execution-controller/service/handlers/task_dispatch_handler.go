@@ -23,8 +23,8 @@ import (
 // an attempt older than one it holds creates nothing; a dispatch that cannot
 // run is recorded failed; a dispatch whose Job exists without a record has
 // its record rebuilt; a new dispatch run-controller still knows as dispatched is
-// queued for its Job; and an attempt run-controller knows as acknowledged that it
-// holds neither a record nor a Job the cache shows of is claimed from the
+// queued for its Job; and an attempt run-controller knows as acknowledged, of
+// which it holds no record and the cache shows no Job, is claimed from the
 // tenant's worker, which runs every attempt of a task. A dispatch of a fenced run
 // (one run-controller cancelled) that is not held creates no Job: the attempt is
 // stored stopped, or, when its Job exists, adopted to be stopped. A full
