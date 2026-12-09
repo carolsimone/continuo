@@ -9,6 +9,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports"
@@ -580,4 +581,105 @@ func TestARunPastItsStartByIsRefused(t *testing.T) {
 	p := r.next(t).Progress
 	require.NotNil(t, p, "the followed attempt is reported, not refused")
 	assert.Equal(t, uint64(3), p.AcceptedIntent, "the Run acted on")
+}
+
+// While the worker's clock is more than 10 seconds off the database's, it
+// cannot judge a start-by time: a Run is refused with clock_off, naming the
+// offset, and no Job is created. 5 seconds off, the Run starts.
+func TestARunIsRefusedWhileTheClockIsOff(t *testing.T) {
+	var gauge clock.Gauge
+	now := time.Now()
+	gauge.Note(now, now.Add(15*time.Second))
+	jobs := newFakeJobs()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(&gauge))
+
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalClockOff, rec.Refusal)
+	assert.Equal(t, "worker not ready: its clock is 15s ahead of continuo's database clock, more than 10s off", rec.PlatformText)
+	jobs.mu.Lock()
+	assert.Zero(t, jobs.creates, "no Job is created while the clock is off")
+	jobs.mu.Unlock()
+
+	gauge.Note(now, now.Add(5*time.Second))
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
+	p := r.next(t).Progress
+	require.NotNil(t, p, "5 seconds off, the Run starts")
+	assert.Equal(t, uint64(2), p.AcceptedIntent)
+}
+
+// A Run of an attempt whose Job the worker already follows is reported
+// accepted again, even while the clock is off: its Job exists.
+func TestARunOfAFollowedAttemptIsAcceptedWhileTheClockIsOff(t *testing.T) {
+	var gauge clock.Gauge
+	jobs := newFakeJobs()
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithClock(&gauge))
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+
+	now := time.Now()
+	gauge.Note(now, now.Add(-20*time.Second))
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-1", "job-1")))
+
+	p := r.next(t).Progress
+	require.NotNil(t, p, "the followed attempt is reported, not refused")
+	assert.Equal(t, uint64(2), p.AcceptedIntent)
+}
+
+// No creation try starts after the Run's start-by time: a retry that would
+// come after it is not made, and the Run is refused with start_by_passed.
+func TestACreateRetryAfterTheStartByIsNotMade(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createErr = errors.New("the API server refused the Job")
+	r := startWith(t, jobs, attempts.Config{CreateBackoff: 3 * time.Second})
+	soon := run(1, "a-1", "job-1")
+	soon.Run.StartBy = time.Now().Add(2 * time.Second)
+
+	require.NoError(t, r.owner.Take(context.Background(), soon))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalStartByPassed, rec.Refusal)
+	jobs.mu.Lock()
+	assert.Equal(t, 1, jobs.creates, "the second try would come after the start-by time")
+	jobs.mu.Unlock()
+}
+
+// A creation try that started before the Run's start-by time and ends after
+// it is not cut: the Job it created is accepted.
+func TestACreateTryUnderWayAtTheStartByIsAccepted(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createDelay = 3 * time.Second
+	r := start(t, jobs)
+	soon := run(1, "a-1", "job-1")
+	soon.Run.StartBy = time.Now().Add(2 * time.Second)
+
+	require.NoError(t, r.owner.Take(context.Background(), soon))
+
+	p := r.next(t).Progress
+	require.NotNil(t, p, "the Job the try created is accepted")
+	assert.Equal(t, uint64(1), p.AcceptedIntent)
+}
+
+// A try that failed though Kubernetes saved the Job (its answer came too
+// late) leaves a Job of the attempt: once the start-by time passes, the
+// worker adopts that Job instead of refusing the Run beside it.
+func TestAJobAFailedTrySavedIsAdoptedAfterTheStartBy(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createErr = errors.New("the API server timed out")
+	jobs.savedButErr = true
+	r := startWith(t, jobs, attempts.Config{CreateBackoff: 3 * time.Second})
+	soon := run(1, "a-1", "job-1")
+	soon.Run.StartBy = time.Now().Add(2 * time.Second)
+
+	require.NoError(t, r.owner.Take(context.Background(), soon))
+
+	p := r.next(t).Progress
+	require.NotNil(t, p, "the saved Job is adopted, not refused")
+	assert.Equal(t, uint64(1), p.AcceptedIntent)
+	jobs.mu.Lock()
+	assert.Equal(t, 1, jobs.creates, "no try starts after the start-by time")
+	jobs.mu.Unlock()
 }

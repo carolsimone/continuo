@@ -8,7 +8,15 @@
 //     name the client asked for, signed by its own authority, whose name is
 //     AuthorityName.
 //
-// It logs one line per CONNECT to stderr.
+// CONTROL_ADDR (default :3130) lets a test break the tunnels on purpose:
+//
+//   - POST /hold: from now on no byte a client sends through a tunnel reaches
+//     its target; it waits in the tunnel. Bytes from the target still reach
+//     the client.
+//   - POST /release: every tunnel that was open while held is closed, so the
+//     bytes it held are lost, and new tunnels pass bytes both ways again.
+//
+// It logs one line per CONNECT, hold and release to stderr.
 package main
 
 import (
@@ -25,6 +33,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -49,8 +58,16 @@ func main() {
 		logger.Error("listen on the inspecting port", "error", err)
 		os.Exit(1)
 	}
-	logger.Info("worker-proxy listening", "tunnel", tunnel.Addr().String(), "inspect", inspect.Addr().String())
-	go serve(tunnel, func(c net.Conn, target string) { tunnelTo(c, target, logger) }, logger)
+	g := newGate()
+	control := &http.Server{Addr: envOr("CONTROL_ADDR", ":3130"), Handler: controlHandler(g, logger), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := control.ListenAndServe(); err != nil {
+			logger.Error("serve the control port", "error", err)
+			os.Exit(1)
+		}
+	}()
+	logger.Info("worker-proxy listening", "tunnel", tunnel.Addr().String(), "inspect", inspect.Addr().String(), "control", control.Addr)
+	go serve(tunnel, func(c net.Conn, target string) { tunnelTo(c, target, logger, g) }, logger)
 	serve(inspect, func(c net.Conn, _ string) { authority.answer(c) }, logger)
 }
 
@@ -82,8 +99,9 @@ func serve(ln net.Listener, handle func(net.Conn, string), logger *slog.Logger) 
 	}
 }
 
-// tunnelTo connects to target and copies bytes both ways, unopened.
-func tunnelTo(c net.Conn, target string, logger *slog.Logger) {
+// tunnelTo connects to target and copies bytes both ways, unopened; g decides
+// whether the client's bytes go on (see gate).
+func tunnelTo(c net.Conn, target string, logger *slog.Logger, g *gate) {
 	up, err := net.DialTimeout("tcp", target, 10*time.Second)
 	if err != nil {
 		logger.Warn("dial the CONNECT target", "target", target, "error", err)
@@ -94,10 +112,128 @@ func tunnelTo(c net.Conn, target string, logger *slog.Logger) {
 	if _, err := io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
 		return
 	}
+	t := g.open(c, up)
+	defer g.closed(t)
 	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(up, c); done <- struct{}{} }()
+	go func() { g.copyUp(t, up, c); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(c, up); done <- struct{}{} }()
 	<-done
+}
+
+// gate is what the control port asks of every tunnel. While it is held, a
+// byte a client sends waits in its tunnel and never reaches the target, and
+// every tunnel open meanwhile is marked; release closes each marked tunnel,
+// so the bytes it held are lost, and lets new tunnels pass bytes again.
+type gate struct {
+	mu      sync.Mutex
+	cond    *sync.Cond
+	held    bool
+	tunnels map[*tunnel]bool
+}
+
+// tunnel is one open tunnel: the client's connection and the target's, and
+// whether it was open while the gate was held.
+type tunnel struct {
+	client, target net.Conn
+	marked, cut    bool
+}
+
+func newGate() *gate {
+	g := &gate{tunnels: map[*tunnel]bool{}}
+	g.cond = sync.NewCond(&g.mu)
+	return g
+}
+
+func (g *gate) open(client, target net.Conn) *tunnel {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := &tunnel{client: client, target: target, marked: g.held}
+	g.tunnels[t] = true
+	return t
+}
+
+func (g *gate) closed(t *tunnel) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.tunnels, t)
+}
+
+// hold keeps every client's bytes from their targets until release.
+func (g *gate) hold() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.held = true
+	for t := range g.tunnels {
+		t.marked = true
+	}
+}
+
+// release closes every tunnel that was open while held and lets bytes pass.
+func (g *gate) release() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.held = false
+	for t := range g.tunnels {
+		if t.marked {
+			t.cut = true
+			_ = t.client.Close()
+			_ = t.target.Close()
+		}
+	}
+	g.cond.Broadcast()
+}
+
+func (g *gate) isHeld() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.held
+}
+
+// pass waits while the gate is held and reports whether the bytes t read
+// may go on: not once release cut t.
+func (g *gate) pass(t *tunnel) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for g.held && !t.cut {
+		g.cond.Wait()
+	}
+	return !t.cut
+}
+
+// copyUp copies the client's bytes to the target, each read only once the
+// gate lets it pass.
+func (g *gate) copyUp(t *tunnel, dst io.Writer, src io.Reader) {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			if !g.pass(t) {
+				return
+			}
+			if _, werr := dst.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// controlHandler serves the control port: POST /hold and POST /release.
+func controlHandler(g *gate, logger *slog.Logger) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /hold", func(w http.ResponseWriter, _ *http.Request) {
+		g.hold()
+		logger.Info("holding every client's bytes")
+		_, _ = io.WriteString(w, "held\n")
+	})
+	mux.HandleFunc("POST /release", func(w http.ResponseWriter, _ *http.Request) {
+		g.release()
+		logger.Info("released: the tunnels open while held are closed")
+		_, _ = io.WriteString(w, "released\n")
+	})
+	return mux
 }
 
 // authority signs the certificates the inspecting port shows.

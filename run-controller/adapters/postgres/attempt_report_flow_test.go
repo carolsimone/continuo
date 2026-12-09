@@ -127,6 +127,29 @@ func TestAttemptReport_ARetryIsDispatchedInTheTransactionThatRecordsTheFailure(t
 	assert.Equal(t, before+1, f.outboxRows(t), "the retry's dispatch is written with it")
 }
 
+// The retry budget is read from the stored failures: with a budget of 2, two
+// control_plane_unavailable failures use none of it, so the task fails only on
+// its third failure of another reason, at attempt 4.
+func TestAttemptReport_AControlPlaneOutageIsRetriedWithoutUsingTheBudget(t *testing.T) {
+	db := newTestDB(t)
+	tenant := storeFailureSchedule(t, db)
+	f := statusFlow{db: db, tenant: tenant, r: startScheduleRun(t, db, tenant, "e2e-schedule-failure", model.OperationRun)}
+	key := "e2e_schema.ftable_a"
+
+	f.report(t, key, 0, run.AttemptFailed, model.FailureReasonControlPlaneUnavailable)
+	f.report(t, key, 1, run.AttemptFailed, model.FailureReasonWorkerOffline)
+	f.report(t, key, 2, run.AttemptFailed, model.FailureReasonControlPlaneUnavailable)
+	f.report(t, key, 3, run.AttemptFailed, model.FailureReasonExitCode)
+	_, status, attempt := f.task(t, key)
+	assert.Equal(t, run.TaskStatusDispatched, status)
+	assert.Equal(t, int32(4), attempt)
+
+	f.report(t, key, 4, run.AttemptFailed, model.FailureReasonExitCode)
+	_, status, attempt = f.task(t, key)
+	assert.Equal(t, run.TaskStatusFailed, status)
+	assert.Equal(t, int32(4), attempt)
+}
+
 // The answer to a question about a long attempt moves its next check to 30
 // minutes after the database clock and nothing else.
 func TestAttemptReport_AnEqualRankReportMovesOnlyTheNextCheck(t *testing.T) {

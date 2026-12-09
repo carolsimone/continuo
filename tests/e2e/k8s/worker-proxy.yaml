@@ -2,7 +2,10 @@
 # (tests/e2e/worker-proxy). The worker tunnels through port 3128, unopened, as
 # through a customer's proxy that excludes execution-controller's address from
 # inspection; port 3129 opens the traffic, as a proxy that inspects it does,
-# which TestE2E_Worker_AnInspectingProxyIsNamed points the worker at.
+# which TestE2E_Worker_AnInspectingProxyIsNamed points the worker at; port 3130
+# (the pod only, no Service) holds and releases the tunnels, which
+# TestE2E_Worker_AnUnansweredRunFailsWorkerOfflineAndItsRetryWaitsForTheStop
+# calls with kubectl exec to lose the worker's answer to a Run.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -41,6 +44,8 @@ spec:
               name: tunnel
             - containerPort: 3129
               name: inspect
+            - containerPort: 3130
+              name: control
           readinessProbe:
             tcpSocket:
               port: 3128

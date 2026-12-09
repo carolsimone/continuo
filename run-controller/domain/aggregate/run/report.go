@@ -63,6 +63,27 @@ func Retryable(class model.FailureClass) bool {
 	return false
 }
 
+// UsesRetryBudget reports whether a failed attempt of reason counts against
+// its task's retry budget. A failure caused by an outage on continuo's own
+// side (control_plane_unavailable) does not, because the customer did nothing
+// wrong; every other failure does. Each retry of such a failure waits for its
+// own start-by time, so even a long outage never retries in a tight loop.
+func UsesRetryBudget(reason model.FailureReason) bool {
+	return reason != model.FailureReasonControlPlaneUnavailable
+}
+
+// RetriesUsed counts the failures among reasons, the failure reasons of a
+// task's failed attempts, that use its retry budget (UsesRetryBudget).
+func RetriesUsed(reasons []model.FailureReason) int32 {
+	var used int32
+	for _, r := range reasons {
+		if UsesRetryBudget(r) {
+			used++
+		}
+	}
+	return used
+}
+
 // NextCheckAfter is how long run-controller waits, from now, before it asks
 // execution-controller about an attempt in status s that has already been
 // asked about checksSent times. An attempt still dispatched is asked about

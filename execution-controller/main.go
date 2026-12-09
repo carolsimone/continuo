@@ -22,6 +22,7 @@ import (
 	s3adapter "github.com/carolsimone/continuo/execution-controller/adapters/s3"
 	"github.com/carolsimone/continuo/execution-controller/adapters/workergrpc"
 	"github.com/carolsimone/continuo/execution-controller/config"
+	ecmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	domainworkerconn "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
@@ -538,6 +539,24 @@ func main() {
 			case <-ticker.C:
 				if _, err := workerReports.SettleStopsOfOfflineWorkers(ctx); err != nil {
 					logger.Error("Settling the stopped attempts of offline workers failed", "error", err)
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	// Every ecmodel.UnansweredRunCheckInterval, each attempt whose Run the
+	// worker has not answered workerprotocol.UnansweredRunMargin after its
+	// start-by time fails worker_offline or control_plane_unavailable, with
+	// its Run withdrawn or a Stop of it written.
+	runWorker("unanswered_runs_settler", func(ctx context.Context) error {
+		ticker := time.NewTicker(ecmodel.UnansweredRunCheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if _, err := workerReports.FailUnansweredRuns(ctx); err != nil {
+					logger.Error("Failing the unanswered Runs of workers failed", "error", err)
 				}
 			case <-ctx.Done():
 				return ctx.Err()

@@ -200,6 +200,29 @@ func TestALateRunFailsWorkerOffline(t *testing.T) {
 	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(asked.Facts()))
 }
 
+// A Run the worker refused because its clock is more than 10 seconds off
+// (clock_off) ran no Job: the attempt fails worker_not_ready, an
+// infrastructure failure run-controller retries, or ends stopped when a stop
+// was asked for.
+func TestARunRefusedForAClockOffFailsWorkerNotReady(t *testing.T) {
+	off := assigned(t)
+	_, err := off.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalClockOff,
+		PlatformText: "the worker's clock is 15s ahead of continuo's database clock", Digest: "sha256:clock"})
+	require.NoError(t, err)
+	v := model.Classify(off.Facts())
+	assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonWorkerNotReady}, v)
+	assert.Equal(t, pkgmodel.FailureClassInfra, v.Reason.Class())
+	assert.Equal(t, "the worker's clock is 15s ahead of continuo's database clock", off.Facts().Message)
+
+	asked := assigned(t)
+	_, err = asked.Stop(time.Now())
+	require.NoError(t, err)
+	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalClockOff,
+		Digest: "sha256:clock-stopped"})
+	require.NoError(t, err)
+	assert.Equal(t, model.Verdict{Stopped: true}, model.Classify(asked.Facts()))
+}
+
 // An attempt the worker holds nothing of (unknown_attempt) is lost, unless a
 // stop was asked for: then a StopRun named it, and nothing of it can run, so
 // it ends stopped.

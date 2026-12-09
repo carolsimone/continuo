@@ -146,6 +146,21 @@ func (f *fakeTaskStatusTaskCollection) LoadAttempt(_ context.Context, id uuid.UU
 	return a, ok, nil
 }
 
+// FailureReasons returns the reason of each stored failed attempt of the
+// task, in attempt order.
+func (f *fakeTaskStatusTaskCollection) FailureReasons(_ context.Context, id uuid.UUID) ([]model.FailureReason, error) {
+	var out []model.FailureReason
+	for n := int32(0); ; n++ {
+		a, ok := f.attemptRows[statusAttemptKey{id, n}]
+		if !ok {
+			return out, nil
+		}
+		if a.Status == run.AttemptFailed && a.FailureReason != nil {
+			out = append(out, model.FailureReason(*a.FailureReason))
+		}
+	}
+}
+
 func (f *fakeTaskStatusTaskCollection) SaveAttempt(_ context.Context, a run.Attempt) error {
 	if f.attemptRows == nil {
 		f.attemptRows = map[statusAttemptKey]run.Attempt{}

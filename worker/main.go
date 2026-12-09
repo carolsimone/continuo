@@ -27,6 +27,7 @@ import (
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/config"
+	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"k8s.io/client-go/kubernetes"
@@ -101,7 +102,11 @@ func main() {
 		logger.Error("Failed to watch the worker's Jobs", "error", err)
 		os.Exit(1)
 	}
-	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger)
+	// The connector notes each heartbeat's clock offset on gauge, and the owner
+	// refuses every Run with clock_off while it is more than
+	// workerprotocol.ClockOffsetLimit off.
+	gauge := &clock.Gauge{}
+	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge))
 	if err := owner.Restore(ctx); err != nil {
 		logger.Error("Failed to read the worker's Jobs", "error", err)
 		os.Exit(1)
@@ -110,7 +115,7 @@ func main() {
 	conn := connector.New(connector.Config{
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
-		connector.WithObserver(workermetrics.New(metricsReg)), connector.WithStatus(status), connector.WithAttempts(owner))
+		connector.WithObserver(workermetrics.New(metricsReg)), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge))
 	lifecycleManager.Go(func() { owner.Run(ctx, conn) })
 
 	liveReg.RegisterWorker("connector")

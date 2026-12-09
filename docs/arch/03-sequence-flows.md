@@ -1534,6 +1534,42 @@ Step by step:
 - A worker that stays offline: every 30 seconds execution-controller settles each `terminating` attempt of a worker with no working connection once its start-by time plus the deadline its Run's recipe gave its Job (the start timeout plus the task's timeout) and 30 seconds has passed, since Kubernetes' Job deadline means no pod of it can run. The attempt ends `stopped` with the error message `worker offline since <time>`, and a record the worker sends later is answered stored and changes nothing.
 - A worker that speaks protocol 3 ignores a StopRun, so execution-controller refuses it `protocol_unsupported`.
 
+## 20. An Unanswered Run Fails Fast, and Its Retry Waits for the Stop
+
+A Run execution-controller handed to the worker may never be answered: the worker is offline, its answer is lost with its connection, or continuo's control plane does not deliver the Run. execution-controller fails such an attempt 30 seconds after the Run's start-by time, and the Stop it writes keeps the retry from running beside a Job the worker may have created.
+
+```mermaid
+sequenceDiagram
+  participant RC as run-controller
+  participant EC as execution-controller
+  participant PG as Postgres continuo_execution
+  participant W as worker
+  participant K as Kubernetes (the worker's cluster)
+
+  EC->>W: Intent(Run of attempt 0, start_by)
+  W->>K: create attempt 0's Job
+  Note over W,EC: the connection drops: the worker's accepted never arrives
+  Note over EC,PG: every 5 s, unanswered_runs_settler: attempt 0 starting, not accepted, no exit record
+  Note over EC,PG: start_by + 30 s, one transaction: model.UnansweredRun.Judge → worker_offline<br/>the Run had a number, so a Stop of attempt 0 is written (no number)<br/>attempt 0 failed infra worker_offline, row done
+  EC->>RC: task.status.updated:v1 (failed, infra, worker_offline)
+  RC->>EC: task.dispatch:v1 (attempt 1)
+  Note over EC,PG: attempt 1 handed to the worker: its Run written after the Stop
+  W->>EC: Hello, snapshot, SnapshotDone
+  EC->>W: Intent(Stop of attempt 0), then Intent(Run of attempt 1)
+  W->>K: delete attempt 0's Job, wait until no pod of it can run
+  W->>K: create attempt 1's Job
+```
+
+Step by step:
+
+1. Every 5 seconds execution-controller locks, each in a transaction of its own and with its Run intent, every attempt handed to a worker whose Run the worker has not answered (`starting`, no `deployed_at`, no exit record) once 30 seconds (`workerprotocol.UnansweredRunMargin`) have passed since its start-by time.
+2. `model.UnansweredRun.Judge` reads the worker's lease row. It fails the attempt `control_plane_unavailable` when continuo's control plane kept the Run from the worker: the judgement came more than 30 seconds after the Run was due (execution-controller or Postgres was down then), an instance holds the worker's lease without having renewed it and it ran out no more than 105 seconds ago, or the worker was connected since before the start-by time and the Run was never sent. Otherwise the fault is on the worker's side (no connection at the start-by time, or a connected worker that did not answer the Run sent to it), and it fails `worker_offline`.
+3. In the same transaction an unsent Run is withdrawn for that reason, so it is never sent. A sent Run gets a Stop of the attempt instead, since the worker may have created its Job before its answer was lost.
+4. The attempt is reported failed (`infra`). run-controller retries it; a `control_plane_unavailable` retry uses none of the task's retry budget, and each retry waits for its own start-by time.
+5. The worker acts on intents in number order. The Stop was written before the retry's Run, so it is numbered first: the worker deletes the old attempt's Job and waits until no pod of it can run before it creates the retry's Job. A Stop of an attempt that never got a Job finds nothing, and the retry simply runs.
+
+- The worker never creates a Job after the Run's start-by time by its own clock (`start_by_passed`), and refuses every Run with `clock_off` while its clock is more than 10 seconds off the database's, whose time execution-controller's heartbeats carry, the first right after Welcome. So the 30-second margin leaves at least 20 seconds for an answer to arrive, and the worker never starts a Job execution-controller has given up on.
+
 ## Why These Diagrams Are Not Enough On Their Own
 
 These diagrams show timing and ordering well, but they do not fully show:

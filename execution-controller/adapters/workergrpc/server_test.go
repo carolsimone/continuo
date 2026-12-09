@@ -420,6 +420,29 @@ func TestHeartbeatsCarryTheDatabaseClockAndSilenceClosesTheConnection(t *testing
 	assert.Equal(t, map[string]int64{"missed_heartbeats": 1}, h.disconnects(t, "worker", 1))
 }
 
+// The first message after Welcome is a heartbeat, sent at once rather than a
+// heartbeat interval later, so the worker knows how far its clock is off the
+// database's before any intent reaches it and can refuse a Run with clock_off.
+func TestTheFirstMessageAfterWelcomeIsAHeartbeatWithTheDatabaseClock(t *testing.T) {
+	h := start(t, "", heartbeat(time.Minute, 5*time.Minute))
+	cert := h.register(t, "worker")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	stream, err := h.dial(t, cert).Attempts(ctx)
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(hello("worker", 1)))
+	welcome, err := stream.Recv()
+	require.NoError(t, err)
+	require.NotNil(t, welcome.GetWelcome().GetAccepted())
+
+	first, err := stream.Recv()
+	require.NoError(t, err, "a heartbeat arrives long before the one-minute heartbeat interval")
+	require.NotNil(t, first.GetHeartbeat(), "got %T", first.GetBody())
+	var dbNow time.Time
+	require.NoError(t, h.db.Get(&dbNow, `SELECT now()`))
+	assert.WithinDuration(t, dbNow, first.GetHeartbeat().GetSentAt().AsTime(), 2*time.Second)
+}
+
 // A worker that keeps sending heartbeats keeps its connection.
 func TestHeartbeatsKeepTheConnection(t *testing.T) {
 	h := start(t, "", heartbeat(100*time.Millisecond, 300*time.Millisecond))

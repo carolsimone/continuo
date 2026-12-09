@@ -171,7 +171,8 @@ func (o *Owner) stopTargets(ctx context.Context, log *slog.Logger, runID string,
 }
 
 // listUntilAnswered lists the worker's Jobs, again every StopPoll while
-// Kubernetes fails to answer, and reports false when the worker ends first.
+// Kubernetes fails to answer, holding up the intent being acted on, and
+// reports false when the worker ends first.
 func (o *Owner) listUntilAnswered(ctx context.Context, log *slog.Logger) ([]ports.HeldJob, bool) {
 	warn := o.warnEvery()
 	for {
@@ -180,7 +181,7 @@ func (o *Owner) listUntilAnswered(ctx context.Context, log *slog.Logger) ([]port
 			return jobs, true
 		}
 		if warn() {
-			log.Warn("Listing the worker's Jobs failed; the stop waits and lists them again", "error", err)
+			log.Warn("Listing the worker's Jobs failed; the worker waits and lists them again", "error", err)
 		}
 		select {
 		case <-time.After(o.cfg.StopPoll):

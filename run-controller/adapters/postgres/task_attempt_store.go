@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/run-controller/domain/aggregate/run"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -190,4 +191,21 @@ func requestStops(ctx context.Context, tx *sqlx.Tx, tenantID string, runID uuid.
 	}
 	slices.SortFunc(targets, func(x, y run.StopTarget) int { return strings.Compare(x.TaskID.String(), y.TaskID.String()) })
 	return targets, nil
+}
+
+// failureReasons reads the failure reason of every failed task_attempts row
+// of the tenant's task, in attempt order, in the bound transaction.
+func failureReasons(ctx context.Context, tx *sqlx.Tx, tenantID string, taskID uuid.UUID) ([]model.FailureReason, error) {
+	var reasons []string
+	if err := tx.SelectContext(ctx, &reasons, `
+		SELECT coalesce(failure_reason, '') FROM task_attempts
+		WHERE tenant_id = $1 AND task_id = $2 AND status = $3
+		ORDER BY attempt`, tenantID, taskID, string(run.AttemptFailed)); err != nil {
+		return nil, fmt.Errorf("read the failures of task_id %s: %w", taskID, err)
+	}
+	out := make([]model.FailureReason, len(reasons))
+	for i, r := range reasons {
+		out[i] = model.FailureReason(r)
+	}
+	return out, nil
 }

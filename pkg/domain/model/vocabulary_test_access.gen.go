@@ -19,8 +19,8 @@ func VocabularyValuesForTest() map[string][]string {
 		"WorkerConnectionRefusal": {"token_refused", "worker_id_invalid", "certificate_request_invalid", "protocol_unsupported", "version_unsupported", "hello_expected", "worker_mismatch", "worker_removed"},
 		"WorkerLeaveReason": {"shutdown", "connection_max_age"},
 		"WorkerEnding": {"none", "killed_by_signal", "out_of_memory", "evicted", "node_lost", "vanished", "launch_failed", "image_pull_failed", "invalid_image", "missing_config", "image_user", "create_failed", "start_timeout", "deadline_exceeded", "name_taken", "refused", "stopped", "unknown_attempt"},
-		"WorkerRefusal": {"recipe_unsupported", "run_fenced", "start_by_passed"},
-		"IntentWithdrawalReason": {"run_cancelled"},
+		"WorkerRefusal": {"recipe_unsupported", "run_fenced", "start_by_passed", "clock_off"},
+		"IntentWithdrawalReason": {"run_cancelled", "worker_offline", "control_plane_unavailable"},
 		"NodeRuntime": {"dbt", "python", "external"},
 		"NodeType": {"dbt-model", "dbt-seed", "dbt-snapshot", "python-node", "python-csv", "python-api", "dbt-test", "unknown-external"},
 		"RunStatus": {"pending", "running", "cancelling", "succeeded", "failed", "cancelled", "skipped"},
@@ -28,6 +28,6 @@ func VocabularyValuesForTest() map[string][]string {
 		"Operation": {"run", "test", "build", "full_refresh"},
 		"AttemptStatus": {"dispatched", "queued", "running", "succeeded", "failed", "stopped"},
 		"FailureClass": {"task", "resource", "infra", "start", "timeout", "invalid"},
-		"FailureReason": {"exit_code", "oom_killed", "evicted", "node_lost", "job_missing", "worker_offline", "attempt_lost", "create_failed", "image_pull", "invalid_image", "missing_config", "create_container", "image_user", "start_timeout", "deadline_exceeded", "dbt_nothing_to_do", "invalid_node_type", "malformed_dispatch", "job_name_collision", "recipe_refused", "image_contract_mismatch", "seed_full_refresh_disabled", "seed_full_refresh_macro_conflict", "seed_full_refresh_kept_table", "seed_load_macro_conflict", "seed_table_replace_unsupported", "seed_load_macro_unused", "seed_load_refused", "unowned_dependents", "engine_mismatch", "seed_full_refresh_undefined", "full_refresh_undefined", "warehouse_unreachable"},
+		"FailureReason": {"exit_code", "oom_killed", "evicted", "node_lost", "job_missing", "worker_offline", "worker_not_ready", "control_plane_unavailable", "attempt_lost", "create_failed", "image_pull", "invalid_image", "missing_config", "create_container", "image_user", "start_timeout", "deadline_exceeded", "dbt_nothing_to_do", "invalid_node_type", "malformed_dispatch", "job_name_collision", "recipe_refused", "image_contract_mismatch", "seed_full_refresh_disabled", "seed_full_refresh_macro_conflict", "seed_full_refresh_kept_table", "seed_load_macro_conflict", "seed_table_replace_unsupported", "seed_load_macro_unused", "seed_load_refused", "unowned_dependents", "engine_mismatch", "seed_full_refresh_undefined", "full_refresh_undefined", "warehouse_unreachable"},
 	}
 }

@@ -185,6 +185,40 @@ func TestRecordAttemptReport_ThreeAttemptsThenTheTaskFails(t *testing.T) {
 	assert.Len(t, tc.skipped, 6, "ftable_c to ftable_h all read ftable_a")
 }
 
+// A failure caused by an outage on continuo's control plane, control_plane_unavailable,
+// is retried without using the task's retry budget: with a budget of 2, two
+// such failures and then two task failures are all retried, and only the
+// third task failure ends the task.
+func TestRecordAttemptReport_AControlPlaneOutageUsesNoRetryBudget(t *testing.T) {
+	r, tc, g := startedFailureRun(t)
+	id := taskOf(r, "ftable_a")
+
+	assert.Len(t, report(t, r, tc, g, "ftable_a", 0, run.AttemptFailed, model.FailureReasonControlPlaneUnavailable), 1)
+	assert.Len(t, report(t, r, tc, g, "ftable_a", 1, run.AttemptFailed, model.FailureReasonExitCode), 1)
+	assert.Len(t, report(t, r, tc, g, "ftable_a", 2, run.AttemptFailed, model.FailureReasonControlPlaneUnavailable), 1)
+	assert.Len(t, report(t, r, tc, g, "ftable_a", 3, run.AttemptFailed, model.FailureReasonExitCode), 1)
+	assert.Equal(t, run.TaskStatusDispatched, tc.statuses[id], "two of the four failures used the budget of 2")
+
+	assert.Empty(t, report(t, r, tc, g, "ftable_a", 4, run.AttemptFailed, model.FailureReasonExitCode))
+
+	assert.Equal(t, run.TaskStatusFailed, tc.statuses[id])
+	assert.Equal(t, int32(4), tc.attempts[id])
+}
+
+// The worker's own infrastructure failures are retried within the budget like
+// any other: worker_offline and worker_not_ready use it up.
+func TestRecordAttemptReport_AnOfflineOrNotReadyWorkerUsesTheRetryBudget(t *testing.T) {
+	r, tc, g := startedFailureRun(t)
+	id := taskOf(r, "ftable_a")
+
+	assert.Len(t, report(t, r, tc, g, "ftable_a", 0, run.AttemptFailed, model.FailureReasonWorkerOffline), 1)
+	assert.Len(t, report(t, r, tc, g, "ftable_a", 1, run.AttemptFailed, model.FailureReasonWorkerNotReady), 1)
+	assert.Empty(t, report(t, r, tc, g, "ftable_a", 2, run.AttemptFailed, model.FailureReasonWorkerOffline))
+
+	assert.Equal(t, run.TaskStatusFailed, tc.statuses[id])
+	assert.Equal(t, int32(2), tc.attempts[id])
+}
+
 // A failure run-controller would never retry fails the task at once, budget or not: a
 // timeout would take as long again, and an invalid dispatch can never run.
 func TestRecordAttemptReport_ANonRetryableFailureFailsTheTaskWithBudgetLeft(t *testing.T) {

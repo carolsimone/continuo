@@ -252,7 +252,8 @@ The vocabularies that carry a failure or the status of an attempt are:
 - **`failure_reason`** (`model.FailureReason`) and **`failure_class`**
   (`model.FailureClass`) — how an attempt of a task ended. A `failure_reason`
   says why an attempt failed — `exit_code` (`task`); `oom_killed`, `evicted`
-  (`resource`); `node_lost`, `job_missing`, `worker_offline`, `attempt_lost`, `create_failed`,
+  (`resource`); `node_lost`, `job_missing`, `worker_offline`, `worker_not_ready`,
+  `control_plane_unavailable`, `attempt_lost`, `create_failed`,
   `warehouse_unreachable` (`infra`); `image_pull`, `invalid_image`,
   `missing_config`, `create_container` (`start`); `start_timeout`,
   `deadline_exceeded` (`timeout`); `dbt_nothing_to_do`, `invalid_node_type`,
@@ -444,15 +445,20 @@ stream:
 - **`worker_refusal`** (`model.WorkerRefusal`) — why the worker refused a Run
   before it created a Job: `recipe_unsupported`, `run_fenced` (a StopRun of
   the Run's run reached the worker first, so execution-controller ends the
-  attempt stopped, not failed) and `start_by_passed` (the Run reached the
+  attempt stopped, not failed), `start_by_passed` (the Run reached the
   worker after its start-by time, read as the failure reason
-  `worker_offline`, `infra`, or as stopped when a stop was asked for). It travels as `refusal` on the `Exit` message
-  whose ending is `refused`.
+  `worker_offline`, `infra`, or as stopped when a stop was asked for) and
+  `clock_off` (the worker's clock is more than 10 seconds off the database's,
+  read as `worker_not_ready`, `infra`, or as stopped when a stop was asked
+  for). It travels as `refusal` on the `Exit` message whose ending is
+  `refused`.
 
 One vocabulary names why execution-controller withdrew a worker intent before
 it was sent, so it never reaches the worker: `intent_withdrawal_reason`
-(`model.IntentWithdrawalReason`), with the one value `run_cancelled` (the
-attempt's run was cancelled before its Run intent got a number). It is stored
+(`model.IntentWithdrawalReason`): `run_cancelled` (the attempt's run was
+cancelled before its Run intent got a number), `worker_offline` and
+`control_plane_unavailable` (the Run was still unsent 30 seconds after its
+start-by time, and its attempt fails for that reason). It is stored
 in `worker_intents.withdrawn_because`, whose check constraint a schema test
 pins to the vocabulary.
 

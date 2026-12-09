@@ -488,6 +488,17 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			ReconnectAfter: durationpb.New(domain.LeaveReconnectAfter), Reason: string(reason),
 		}}})
 	}
+	heartbeat := func() bool {
+		return queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
+			Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(s.sessions.Now())},
+		}})
+	}
+	// The first heartbeat goes right after Welcome, ahead of every intent, so
+	// the worker knows how far its clock is off the database's before it
+	// judges any Run's start-by time.
+	if !heartbeat() {
+		return endedFor(domain.DisconnectStoppedReading)
+	}
 	// The worker's intents above the higher of the "done up to" execution-controller
 	// saved and the one the worker said in Hello are sent once Welcome went.
 	intents := &outbox{sessions: s.sessions, conn: conn, log: log,
@@ -556,9 +567,7 @@ func (s *Server) converse(ctx context.Context, stream workerv1.WorkerConnection_
 			if unwritten != nil && !lost() && s.report(ctx, log, conn, unwritten) {
 				unwritten = nil
 			}
-			if !lost() && !queue(&workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Heartbeat{
-				Heartbeat: &workerv1.Heartbeat{SentAt: timestamppb.New(s.sessions.Now())},
-			}}) {
+			if !lost() && !heartbeat() {
 				return endedFor(domain.DisconnectStoppedReading)
 			}
 		case err := <-sendErr:

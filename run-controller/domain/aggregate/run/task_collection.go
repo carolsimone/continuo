@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/run-controller/domain/topology"
 	"github.com/google/uuid"
 )
@@ -42,6 +43,11 @@ type TaskCollection interface {
 	// next check is NextCheckIn after the database clock when that is set,
 	// unchanged when it is not, and cleared once the attempt is final.
 	SaveAttempt(ctx context.Context, a Attempt) error
+
+	// FailureReasons returns the failure reason of every failed attempt of
+	// the task, in attempt order, as the transaction sees them (an attempt
+	// SaveAttempt just stored as failed included).
+	FailureReasons(ctx context.Context, taskID uuid.UUID) ([]model.FailureReason, error)
 
 	// AddAttempts inserts the attempts run-controller has just dispatched, in one
 	// statement: each with its DispatchedAt (the database clock when nil), no

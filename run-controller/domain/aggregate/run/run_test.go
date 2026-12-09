@@ -399,6 +399,27 @@ func (f *fakeTaskCollection) LoadAttempt(_ context.Context, id uuid.UUID, attemp
 	a, ok := f.attemptRows[attemptKey{id, attempt}]
 	return a, ok, nil
 }
+// FailureReasons returns the reason of each stored failed attempt of the
+// task, in attempt order.
+func (f *fakeTaskCollection) FailureReasons(_ context.Context, id uuid.UUID) ([]model.FailureReason, error) {
+	keys := []attemptKey{}
+	for k, a := range f.attemptRows {
+		if k.task == id && a.Status == run.AttemptFailed {
+			keys = append(keys, k)
+		}
+	}
+	slices.SortFunc(keys, func(a, b attemptKey) int { return int(a.attempt - b.attempt) })
+	out := make([]model.FailureReason, 0, len(keys))
+	for _, k := range keys {
+		reason := model.FailureReason("")
+		if r := f.attemptRows[k].FailureReason; r != nil {
+			reason = model.FailureReason(*r)
+		}
+		out = append(out, reason)
+	}
+	return out, nil
+}
+
 func (f *fakeTaskCollection) SaveAttempt(_ context.Context, a run.Attempt) error {
 	f.attemptRows[attemptKey{a.TaskID, a.Number}] = a
 	f.saves = append(f.saves, a)

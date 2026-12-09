@@ -335,6 +335,93 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 	return settled, nil
 }
 
+// FailUnansweredRuns fails each attempt whose Run the worker has not
+// answered once workerprotocol.UnansweredRunMargin has passed since its
+// start-by time, each in a transaction of its own (failUnansweredRun), so an
+// attempt that cannot be failed keeps no other from failing on time: it is
+// logged and left for the next pass. Every attempt of a pass is judged at the
+// database's time when the pass began, so a long pass cannot make its last
+// attempts look judged late. It returns how many attempts it failed, and the
+// errors of those it could not fail.
+func (s *Service) FailUnansweredRuns(ctx context.Context) (int, error) {
+	failed := 0
+	var skip []uuid.UUID
+	var errs []error
+	var passStart time.Time
+	for {
+		attempt, ended, err := s.failUnansweredRun(ctx, skip, &passStart)
+		switch {
+		case err != nil && attempt == uuid.Nil:
+			return failed, errors.Join(append(errs, fmt.Errorf("fail the unanswered Runs of workers: %w", err))...)
+		case attempt == uuid.Nil:
+			return failed, errors.Join(errs...)
+		case err != nil:
+			errs = append(errs, fmt.Errorf("fail the unanswered Run of attempt %s: %w", attempt, err))
+		case ended:
+			failed++
+		}
+		skip = append(skip, attempt)
+	}
+}
+
+// failUnansweredRun fails, in one transaction, the first unanswered attempt
+// skip does not name, judged at passStart (set to the database's time at the
+// pass's first lock), its Run intent locked with it so no instance numbers the
+// Run meanwhile (model.UnansweredRun.Judge decides the reason: worker_offline
+// or control_plane_unavailable). A Run never sent is withdrawn for that
+// reason, so it is never sent later. A Run that was sent may have reached the
+// worker, which may have created its Job before its answer was lost: a Stop of
+// the attempt is written instead, numbered before any Run of the retry, so the
+// worker deletes that Job before the retry starts and the two never run side
+// by side. The attempt is reported failed, which run-controller retries, and
+// its Job capacity is freed. It returns the attempt it locked, uuid.Nil once
+// none is left, and whether it failed it.
+func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID, passStart *time.Time) (uuid.UUID, bool, error) {
+	var attempt uuid.UUID
+	ended := false
+	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
+		run, now, ok, err := u.DeploymentsRepo().LockUnansweredRun(ctx, skip)
+		if err != nil || !ok {
+			return err
+		}
+		if passStart.IsZero() {
+			*passStart = now
+		}
+		d := run.Deployment
+		attempt = d.ID()
+		reason, message, due := run.Judge(*passStart)
+		if !due {
+			return nil
+		}
+		withdrawn := false
+		if !run.RunSent {
+			if withdrawn, err = u.WorkerIntentsRepo().WithdrawUnsentRun(ctx, d.ID(), model.WithdrawalReasonOf(reason)); err != nil {
+				return err
+			}
+		}
+		if !withdrawn {
+			id := workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}
+			if err := u.WorkerIntentsRepo().AddStop(ctx, id, d.ID()); err != nil {
+				return err
+			}
+			u.AfterCommit(func() { workerintents.Notify(s.deps.Intents, s.deps.Logger, id, workerconn.IntentKindStop) })
+		}
+		if err := d.FailUnanswered(reason, message); err != nil {
+			return err
+		}
+		if err := s.settle(ctx, u, d); err != nil {
+			return err
+		}
+		cmd := d.Command()
+		s.deps.Logger.Warn("An attempt's Run went unanswered past its start-by time; the attempt fails",
+			"task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID(), "start_by", d.StartBy(),
+			"failure_reason", reason, "run_withdrawn", withdrawn, "message", message)
+		ended = true
+		return nil
+	})
+	return attempt, ended && err == nil, err
+}
+
 // StoreLog stores the log the worker delivered for an attempt as
 // execution-controller stores a log it reads itself: its text, with the
 // result block cut out, under the attempt's log key, and the result block,

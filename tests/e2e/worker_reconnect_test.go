@@ -428,3 +428,154 @@ func TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns(t *te
 	waitForJobEnded(t, ctx, a.job.Metadata.Name, time.Minute)
 	verifySchedulerCancelled(t, ctx, clients, a.runID)
 }
+
+// postToProxyControl posts to path on worker-proxy's control port
+// (tests/e2e/worker-proxy), from inside the proxy pod. The namespace comes
+// before "--", so nothing follows the command wget runs.
+func postToProxyControl(ctx context.Context, path string) (string, error) {
+	url := "http://127.0.0.1:3130/" + path
+	out, err := exec.CommandContext(ctx, "kubectl", "exec", "-n", "default", "deploy/worker-proxy", "--", "wget", "-q", "-O", "-", "--post-data=", url).CombinedOutput() //nolint:gosec // path is hold or release, fixed by the tests
+	return strings.TrimSpace(string(out)), err
+}
+
+// proxyControl asks worker-proxy to hold or release the tunnels.
+func proxyControl(t *testing.T, ctx context.Context, action string) {
+	t.Helper()
+	out, err := postToProxyControl(ctx, action)
+	require.NoError(t, err, out)
+}
+
+// TestE2E_Worker_AnUnansweredRunFailsWorkerOfflineAndItsRetryWaitsForTheStop
+// proves that a Run whose answer never arrives fails fast, and that its retry
+// never runs beside it:
+//
+//	the proxy holds every byte the worker sends → the run starts, and the
+//	worker gets the Run and creates the Job, but its "accepted" waits in the
+//	proxy → the worker is scaled to zero and the proxy released, so the
+//	answer is lost and the worker is offline
+//	→ 30 seconds after the Run's start-by time, not before, attempt 0 fails
+//	  infra:worker_offline, and a Stop of it is written in the same
+//	  transaction, since the Run was sent
+//	→ run-controller retries; the worker returns and gets the Stop of attempt
+//	  0, numbered before the Run of attempt 1: it deletes attempt 0's Job and
+//	  waits until its pod is gone before it creates attempt 1's
+//	→ attempt 1 runs to the fixture's deadline.
+func TestE2E_Worker_AnUnansweredRunFailsWorkerOfflineAndItsRetryWaitsForTheStop(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Skipping E2E test in short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	defer cancel()
+	clients := setupClients(t, ctx)
+	defer cleanupTestData(t, ctx, clients, deadlineScheduleName)
+	defer endDeadlineQuery(t, clients)
+	verifyComponentsHealthy(t)
+	verifyK8sAvailable(t, ctx)
+	t.Cleanup(func() {
+		if out, err := postToProxyControl(context.Background(), "release"); err != nil {
+			t.Logf("release the proxy: %v: %s", err, out)
+		}
+		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
+			t.Logf("scale the worker back to one replica: %v: %s", err, out)
+		}
+	})
+
+	cleanupTestData(t, ctx, clients, deadlineScheduleName)
+	waitForRunControllerLiveRelease(t, ctx, clients, seedTopology(t, ctx, clients))
+	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
+
+	proxyControl(t, ctx, "hold")
+	resp, err := clients.runClient.StartRun(ctx, &runv1.StartRunRequest{RequestId: uuid.NewString(), ScheduleName: deadlineScheduleName})
+	require.NoError(t, err, "StartRun(%s)", deadlineScheduleName)
+	runID, err := uuid.Parse(resp.RunId)
+	require.NoError(t, err)
+	taskID := taskOfRun(t, ctx, clients, runID, deadlineTable)
+	job := waitForAttemptJob(t, ctx, taskID, 0, 40*time.Second)
+
+	scale(t, ctx, "worker", 0)
+	pollUntil(t, ctx, 3*time.Minute, time.Second, func() (bool, error) {
+		return len(workerPods(t, ctx)) == 0, nil
+	}, "the worker pod never went away")
+	proxyControl(t, ctx, "release")
+
+	// execution-controller never heard that the Job exists: the attempt waits
+	// for an answer, starting and not accepted.
+	type attemptRow struct {
+		ID        uuid.UUID  `db:"id"`
+		Status    string     `db:"status"`
+		Accepted  bool       `db:"accepted"`
+		StartBy   time.Time  `db:"start_by"`
+		OutcomeAt *time.Time `db:"outcome_at"`
+	}
+	read := func() (attemptRow, error) {
+		var row attemptRow
+		err := clients.executionDB.GetContext(ctx, &row, `SELECT id, status, deployed_at IS NOT NULL AS accepted, start_by, outcome_at
+			FROM deployments WHERE task_id = $1 AND attempt = 0 AND mode = 'production'`, taskID)
+		return row, err
+	}
+	first, err := read()
+	require.NoError(t, err)
+	require.False(t, first.Accepted, "the worker's answer was lost in the proxy")
+
+	var rows []string
+	pollUntilDescribed(t, ctx, 3*time.Minute, time.Second, func() (bool, error) {
+		var err error
+		rows, err = attemptRows(ctx, clients, taskID)
+		return err == nil && len(rows) > 0 && rows[0] == "0:failed:infra:worker_offline", err
+	}, func() string { return fmt.Sprintf("attempt 0 never failed worker_offline: %v", rows) })
+	failed, err := read()
+	require.NoError(t, err)
+	require.NotNil(t, failed.OutcomeAt)
+	require.GreaterOrEqual(t, failed.OutcomeAt.Sub(failed.StartBy), 30*time.Second,
+		"an unanswered Run fails 30 seconds after its start-by time, not at it")
+	type intent struct {
+		Kind     string `db:"kind"`
+		Numbered bool   `db:"numbered"`
+	}
+	var intents []intent
+	require.NoError(t, clients.executionDB.SelectContext(ctx, &intents, `SELECT kind, number IS NOT NULL AS numbered
+		FROM worker_intents WHERE deployment_id = $1 ORDER BY id`, first.ID))
+	require.Equal(t, []intent{{Kind: "run", Numbered: true}, {Kind: "stop", Numbered: false}}, intents,
+		"the Run was sent, so the failure wrote a Stop, which waits for the worker")
+
+	scale(t, ctx, "worker", 1)
+	back := waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
+	// The Stop must reach the worker before attempt 0's own deadline (the start
+	// timeout plus the fixture's one-minute task timeout), or the Job ends on
+	// its own and the Stop finds nothing to stop; the log shows the margin.
+	t.Logf("the worker is back at epoch %d, %s after attempt 0's Job was created; its deadline is %s after",
+		back.Epoch, time.Since(job.Metadata.CreationTimestamp).Round(time.Second), jobStartTimeout(t, ctx)+deadlineTimeoutMinutes*time.Minute)
+
+	retry := waitForAttemptJob(t, ctx, taskID, 1, 5*time.Minute)
+	pods, err := getK8sPods(ctx, fmt.Sprintf("task-id=%s,attempt=0", taskID))
+	require.NoError(t, err)
+	// A pod of attempt 0 still listed has finished, and its containers ended no
+	// later than attempt 1's Job was created (both times to the second).
+	for _, p := range pods.Items {
+		require.NotContains(t, []string{"Pending", "Running"}, p.Status.Phase,
+			"attempt 0's pod %s still runs beside attempt 1's Job %s", p.Metadata.Name, retry.Metadata.Name)
+		for _, c := range append(p.Status.InitContainerStatuses, p.Status.ContainerStatuses...) {
+			if end := c.State.Terminated; end != nil {
+				require.False(t, end.FinishedAt.After(retry.Metadata.CreationTimestamp),
+					"attempt 0's container %s ended at %s, after attempt 1's Job was created at %s", c.Name, end.FinishedAt, retry.Metadata.CreationTimestamp)
+			}
+		}
+	}
+	old, err := getK8sJobs(ctx, fmt.Sprintf("task-id=%s,attempt=0", taskID))
+	require.NoError(t, err)
+	if len(old.Items) == 0 || !old.Items[0].finished() {
+		t.Logf("attempt 0's Job was stopped by the worker's Stop (gone or being deleted, not ended by its own deadline)")
+	} else {
+		t.Logf("attempt 0's Job had already ended on its own deadline before the Stop reached the worker; the Stop found nothing to stop")
+	}
+	var stopBeforeRetry bool
+	require.NoError(t, clients.executionDB.GetContext(ctx, &stopBeforeRetry, `
+		SELECT s.number < r.number FROM worker_intents s, worker_intents r, deployments d
+		WHERE s.deployment_id = $1 AND s.kind = 'stop'
+		  AND d.task_id = $2 AND d.attempt = 1 AND d.mode = 'production' AND r.deployment_id = d.id AND r.kind = 'run'`,
+		first.ID, taskID))
+	require.True(t, stopBeforeRetry, "the worker acts on attempt 0's Stop before attempt 1's Run")
+
+	ended := waitForTaskEnded(t, ctx, clients, taskID, deadlineTable, 10*time.Minute)
+	require.Equal(t, []string{"0:failed:infra:worker_offline", "1:failed:timeout:deadline_exceeded"}, ended.attempts)
+}
