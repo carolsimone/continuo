@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/carolsimone/continuo/worker/adapters/diskfiles"
@@ -172,6 +173,11 @@ func TestCopiesOfDifferentKeysAreWrittenSideBySideWithinTheLimit(t *testing.T) {
 	require.ErrorIs(t, err, ports.ErrNoRoomNow, "the copy being written keeps its room")
 	_, _, quick, _ := c.Open("quick")
 	assert.True(t, quick, "a copy that is not kept throws out no kept copy")
+	err = c.Keep("quick", "v2", 5, strings.NewReader("QQQQQ"))
+	require.ErrorIs(t, err, ports.ErrNoRoomNow)
+	_, version, quick, _ := c.Open("quick")
+	assert.True(t, quick, "a newer copy that finds no room leaves the earlier one of its key")
+	assert.Equal(t, "v1", version)
 
 	_, _ = slowW.Write([]byte("sss"))
 	require.NoError(t, slowW.Close())
@@ -190,4 +196,20 @@ func TestACopyOfTheWrongSizeIsNotKept(t *testing.T) {
 	_, _, ok, _ := c.Open("a")
 	assert.False(t, ok)
 	require.NoError(t, c.Keep("b", "v1", 10, strings.NewReader("bbbbbbbbbb")), "a failed copy gave its room back")
+}
+
+// Two copies of one key and version written at once share their place, and
+// the one kept last stays readable.
+func TestTwoCopiesOfOneVersionWrittenAtOnceStayReadable(t *testing.T) {
+	c, err := diskfiles.NewCache(filepath.Join(t.TempDir(), "cache"), 100)
+	require.NoError(t, err)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() { assert.NoError(t, c.Keep("a", "v1", 4, strings.NewReader("aaaa"))) })
+	}
+	wg.Wait()
+	body, _, ok, err := c.Open("a")
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "aaaa", readAll(t, body))
 }

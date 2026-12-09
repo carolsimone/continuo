@@ -82,10 +82,11 @@ func (c *Cache) Open(key string) (io.ReadCloser, string, bool, error) {
 	return f, k.version, true, nil
 }
 
-// Keep implements ports.FileCache. The earlier copy under key goes first,
-// from the index whether or not its file could be removed (a reader that
-// opened it keeps reading it), and room for size bytes is reserved; a body
-// that holds another number of bytes keeps nothing.
+// Keep implements ports.FileCache. Once room for size bytes can be
+// reserved, the earlier copy under key goes, from the index whether or not
+// its file could be removed (a reader that opened it keeps reading it); a
+// copy refused with ErrNoRoomNow leaves it in place, and a body that holds
+// another number of bytes keeps nothing.
 func (c *Cache) Keep(key, version string, size int64, body io.Reader) error {
 	if size > c.limit {
 		return fmt.Errorf("%w: %s is %d bytes, more than %d", ports.ErrTooLargeToKeep, key, size, c.limit)
@@ -107,8 +108,14 @@ func (c *Cache) Keep(key, version string, size int64, body io.Reader) error {
 	if err != nil {
 		return err
 	}
-	// A copy of key another Keep made meanwhile gives way to this one.
-	_ = c.forget(key)
+	// A copy of key another Keep made meanwhile gives way to this one; one
+	// at this very place is the same file, which stays.
+	if old, ok := c.kept[key]; ok && old.path == path {
+		delete(c.kept, key)
+		c.total -= old.size
+	} else {
+		_ = c.forget(key)
+	}
 	c.kept[key] = &copyOf{path: path, version: version, size: size, lastUsed: c.now()}
 	c.total += size
 	return nil

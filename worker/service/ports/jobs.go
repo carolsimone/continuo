@@ -129,7 +129,7 @@ type FileCache interface {
 	// earlier copy: room for it is reserved within the limit first, the
 	// copies used longest ago making room. A file larger than the limit is
 	// ErrTooLargeToKeep, and one the copies being written leave no room for
-	// ErrNoRoomNow.
+	// ErrNoRoomNow, which keeps every copy, the earlier one under key too.
 	Keep(key, version string, size int64, body io.Reader) error
 	// Drop forgets the copy kept under key.
 	Drop(key string) error
