@@ -53,12 +53,17 @@ type Memory struct {
 	reads            []Read
 	puts             []Write
 	requests         int
+	// stores counts every object stored, so each store gives its object a
+	// version no earlier store had.
+	stores int
 }
 
-// stored is an object in a Memory: its bytes and when it was stored.
+// stored is an object in a Memory: its bytes, when it was stored, and its
+// version, which every store of the object changes.
 type stored struct {
 	body     []byte
 	modified time.Time
+	version  int
 }
 
 var (
@@ -69,6 +74,7 @@ var (
 	_ objectstore.StreamReader  = (*Memory)(nil)
 	_ objectstore.Lister        = (*Memory)(nil)
 	_ objectstore.Deleter       = (*Memory)(nil)
+	_ objectstore.Stater        = (*Memory)(nil)
 )
 
 // NewMemory returns an empty Memory whose default bucket is defaultBucket.
@@ -140,8 +146,30 @@ func (m *Memory) Put(_ context.Context, ref objectstore.Ref, body []byte, conten
 // store keeps body, which it owns, at ref and records the write. The caller
 // holds m.mu.
 func (m *Memory) store(ref objectstore.Ref, body []byte, contentType string) {
-	m.objects[ref] = stored{body: body, modified: time.Now()}
+	m.stores++
+	m.objects[ref] = stored{body: body, modified: time.Now(), version: m.stores}
 	m.puts = append(m.puts, Write{Ref: ref, Body: bytes.Clone(body), ContentType: contentType})
+}
+
+// Stat implements objectstore.Stater: the object's size and a version that
+// each store of it changes. A FailGet error applies to it, and it counts as a
+// request.
+func (m *Memory) Stat(_ context.Context, ref objectstore.Ref) (objectstore.Version, error) {
+	if err := ref.Validate(); err != nil {
+		return objectstore.Version{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ref = m.resolve(ref)
+	m.requests++
+	if err := m.failGet[ref]; err != nil {
+		return objectstore.Version{}, err
+	}
+	obj, ok := m.objects[ref]
+	if !ok {
+		return objectstore.Version{}, fmt.Errorf("%w: %s", objectstore.ErrNotFound, ref)
+	}
+	return objectstore.Version{Size: int64(len(obj.body)), Version: fmt.Sprintf("v%d", obj.version)}, nil
 }
 
 // GetStream implements objectstore.StreamReader. The stream reads a copy of the

@@ -625,6 +625,15 @@ services:
       # own once their exit record is stored.
       - JOB_SERVICE_ACCOUNT=continuo-job
       - JOB_TTL_SECONDS=1800
+      # The stage steps of the worker's Jobs run the worker's prod image and
+      # reach its file port here. A Job pod in kind reaches this container
+      # through its node's address, which no link of a Job accepts, so here a
+      # dbt task runs without its parse cache (parse_cache degraded); the e2e
+      # suite runs the worker in kind, where staging works.
+      - WORKER_IMAGE=continuo-worker:latest
+      - WORKER_FILE_PORT=8099
+      - WORKER_FILE_URL=http://worker:8099
+      - WORKER_FILE_DIR=/tmp/worker-files
     volumes:
       - ./worker:/app/worker
       - ./pkg:/app/pkg

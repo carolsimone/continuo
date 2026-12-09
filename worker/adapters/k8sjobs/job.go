@@ -7,12 +7,18 @@
 package k8sjobs
 
 import (
+	"encoding/json"
 	"maps"
+	"path"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/carolsimone/continuo/worker/adapters/stage"
+	"github.com/carolsimone/continuo/worker/domain/filelink"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +36,17 @@ type Settings struct {
 	// JobTTL is how long the worker keeps a finished Job once its exit record
 	// is stored (JOB_TTL_SECONDS).
 	JobTTL time.Duration
+	// Steps is how the worker's stage-in and stage-out steps run.
+	Steps Steps
+}
+
+// Steps is how the worker's stage-in and stage-out steps run in a Job's pod:
+// from the worker's own image (WORKER_IMAGE), reaching the file port at URL
+// (WORKER_FILE_URL) through links Links makes.
+type Steps struct {
+	Image string
+	URL   string
+	Links filelink.Signer
 }
 
 // The worker's notes on a Job: the attempt it runs, the Run intent the
@@ -45,7 +62,14 @@ const (
 	annotationJudged           = "continuo-worker/judged"
 	annotationExit             = "continuo-worker/exit"
 	annotationExitStoredAt     = "continuo-worker/exit-stored-at"
+	// annotationOutputs lists the recipe's outputs, so a restarted worker
+	// knows which ones the attempt's exit record says what became of.
+	annotationOutputs = "continuo-worker/outputs"
 )
+
+// stageRoot is where the stage steps mount each scratch folder they move a
+// file in or out of: <stageRoot>/<scratch folder>.
+const stageRoot = "/stage"
 
 // lastResortMargin is how much longer than the worker's debugging window
 // (Settings.JobTTL) Kubernetes' own time-to-live of a finished Job is: a
@@ -55,30 +79,38 @@ const lastResortMargin = 7 * 24 * time.Hour
 // nonrootUID is the user continuo's own images run as.
 const nonrootUID = int64(65532)
 
-// JobOf returns the Job r describes for attempt, created for Run intent
-// intent: its labels and the worker's label on the Job and its pod, the
-// worker's notes, no retry inside Kubernetes, the recipe's deadline as the
-// Job's active deadline, Kubernetes' own time-to-live a week past the
+// JobOf returns the Job r describes for attempt, created at now for Run
+// intent intent: its labels and the worker's label on the Job and its pod,
+// the worker's notes, no retry inside Kubernetes, the recipe's deadline as
+// the Job's active deadline, Kubernetes' own time-to-live a week past the
 // worker's debugging window, a pod that never restarts and runs under the Job
 // ServiceAccount with no token mounted and Kubernetes' Restricted settings,
 // an emptyDir for each scratch folder, and each container with the security
-// context of its profile.
-func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64) *batchv1.Job {
+// context of its profile. A recipe with inputs gets the stage-in step first;
+// one with outputs runs every container of its own as an init container and
+// gets the stage-out step as the pod's main container, so it runs once the
+// recipe's last container succeeded. Each step's links work until the Job's
+// deadline.
+func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.Time) *batchv1.Job {
 	labels := map[string]string{recipe.WorkerLabel: s.WorkerID}
 	maps.Copy(labels, r.Job.Labels)
 	podLabels := maps.Clone(labels)
 	backoffLimit, ttl := int32(0), int32((s.JobTTL + lastResortMargin).Seconds())
 	deadline := int64(r.Job.DeadlineSeconds)
+	annotations := map[string]string{
+		annotationAttempt:          attempt,
+		annotationIntent:           strconv.FormatUint(intent, 10),
+		annotationStartTimeout:     strconv.FormatUint(uint64(r.Job.StartTimeoutSeconds), 10),
+		annotationDeadline:         strconv.FormatUint(uint64(r.Job.DeadlineSeconds), 10),
+		annotationStopOnStartError: strconv.FormatBool(r.Job.StopOnStartError),
+	}
+	if len(r.Outputs) > 0 {
+		annotations[annotationOutputs] = encodeOutputs(r.Outputs)
+	}
+	expires := now.Add(time.Duration(r.Job.DeadlineSeconds) * time.Second)
 	return &batchv1.Job{
 		ObjectMeta: metav1.ObjectMeta{
-			Name: r.Job.Name, Namespace: s.Namespace, Labels: labels,
-			Annotations: map[string]string{
-				annotationAttempt:          attempt,
-				annotationIntent:           strconv.FormatUint(intent, 10),
-				annotationStartTimeout:     strconv.FormatUint(uint64(r.Job.StartTimeoutSeconds), 10),
-				annotationDeadline:         strconv.FormatUint(uint64(r.Job.DeadlineSeconds), 10),
-				annotationStopOnStartError: strconv.FormatBool(r.Job.StopOnStartError),
-			},
+			Name: r.Job.Name, Namespace: s.Namespace, Labels: labels, Annotations: annotations,
 		},
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoffLimit,
@@ -86,13 +118,13 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64) *batchv1.
 			ActiveDeadlineSeconds:   &deadline,
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: podLabels},
-				Spec:       podSpec(s, r),
+				Spec:       podSpec(s, r, attempt, expires),
 			},
 		},
 	}
 }
 
-func podSpec(s Settings, r recipe.Recipe) corev1.PodSpec {
+func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) corev1.PodSpec {
 	noToken, nonRoot := false, true
 	grace := int64(workerprotocol.PodStopGrace.Seconds())
 	spec := corev1.PodSpec{
@@ -109,14 +141,81 @@ func podSpec(s Settings, r recipe.Recipe) corev1.PodSpec {
 		spec.Volumes = append(spec.Volumes, corev1.Volume{Name: name,
 			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 	}
+	if len(r.Inputs) > 0 {
+		spec.InitContainers = append(spec.InitContainers, stepContainer(s, r, attempt, expires, false))
+	}
 	for _, c := range r.Containers {
-		if c.Init {
+		if c.Init || len(r.Outputs) > 0 {
 			spec.InitContainers = append(spec.InitContainers, container(c))
 		} else {
 			spec.Containers = append(spec.Containers, container(c))
 		}
 	}
+	if len(r.Outputs) > 0 {
+		spec.Containers = append(spec.Containers, stepContainer(s, r, attempt, expires, true))
+	}
 	return spec
+}
+
+// stepContainer is the stage-in step (out false), which reads every input of
+// r into its scratch folder, or the stage-out step, which hands every output
+// to the worker. It runs the worker's image as continuo's own images run, and
+// mounts each scratch folder it moves a file in or out of at
+// <stageRoot>/<folder>, read-only for stage-out. Each file's link names the
+// Job, the attempt, the file and the direction, and works until expires.
+func stepContainer(s Settings, r recipe.Recipe, attempt string, expires time.Time, out bool) corev1.Container {
+	files, name, command := r.Inputs, recipe.StageInContainer, "stage-in"
+	if out {
+		files, name, command = r.Outputs, recipe.StageOutContainer, "stage-out"
+	}
+	var listed []stage.File
+	var folders []string
+	for _, f := range files {
+		token := s.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: attempt, File: f.ID, Out: out,
+			CacheKey: f.CacheKey, Expires: expires})
+		listed = append(listed, stage.File{ID: f.ID, URL: strings.TrimRight(s.Steps.URL, "/") + filelink.Path + token,
+			Path: path.Join(stageRoot, f.Scratch, f.Name), Optional: f.Optional})
+		if !slices.Contains(folders, f.Scratch) {
+			folders = append(folders, f.Scratch)
+		}
+	}
+	c := recipe.Container{Name: name, Image: s.Steps.Image, Command: []string{"worker", command},
+		Env: []recipe.EnvVar{{Name: stage.Env, Value: stage.Encode(listed)}}, Profile: recipe.ProfileNonroot}
+	for _, folder := range folders {
+		c.Mounts = append(c.Mounts, recipe.Mount{Scratch: folder, Path: path.Join(stageRoot, folder), ReadOnly: out})
+	}
+	return container(c)
+}
+
+// outputNote is one output as the Job's outputs note lists it.
+type outputNote struct {
+	ID       string `json:"id"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
+// encodeOutputs is the Job's note of the recipe's outputs.
+func encodeOutputs(outputs []recipe.File) string {
+	notes := make([]outputNote, 0, len(outputs))
+	for _, f := range outputs {
+		notes = append(notes, outputNote{ID: f.ID, Optional: f.Optional})
+	}
+	// An outputNote always marshals.
+	raw, _ := json.Marshal(notes)
+	return string(raw)
+}
+
+// decodeOutputs reads the Job's note of the recipe's outputs; a note that
+// does not parse lists none.
+func decodeOutputs(raw string) []recipe.File {
+	var notes []outputNote
+	if raw == "" || json.Unmarshal([]byte(raw), &notes) != nil {
+		return nil
+	}
+	out := make([]recipe.File, 0, len(notes))
+	for _, n := range notes {
+		out = append(out, recipe.File{ID: n.ID, Optional: n.Optional})
+	}
+	return out
 }
 
 // container is the container c of a recipe: its plain environment values,

@@ -5,10 +5,12 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
+	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
@@ -29,8 +31,24 @@ var goldenCases = []string{
 	"python-node", "python-csv", "python-api",
 }
 
-func goldenSettings() k8sjobs.Settings {
-	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job"}
+// goldenImage and goldenFileURL are the worker's image and the address of its
+// file port, which its stage steps run from and reach.
+const (
+	goldenImage   = "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1"
+	goldenFileURL = "http://worker-files.continuo:8098"
+)
+
+// goldenNow is when the golden Jobs are created.
+var goldenNow = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+
+func goldenSettings(t *testing.T) k8sjobs.Settings {
+	t.Helper()
+	key, err := filelink.NewKey()
+	require.NoError(t, err)
+	links, err := filelink.NewSigner(key)
+	require.NoError(t, err)
+	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job",
+		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}}
 }
 
 func readGoldenRecipe(t *testing.T, name string) recipe.Recipe {
@@ -44,8 +62,13 @@ func readGoldenRecipe(t *testing.T, name string) recipe.Recipe {
 
 // plannedChanges applies to execution-controller's Job of a task the changes
 // the worker's Job makes on purpose:
-//   - no hydrate-parse-cache init container, nor its /tmp: the parse cache is
-//     not staged, so the pod holds no storage keys and dbt parses in full;
+//   - in place of the hydrate-parse-cache init container and its /tmp, the
+//     worker's stage-in step, first, run from the worker's image as
+//     continuo's own images run, which reads the parse cache through the
+//     worker's file port with a link that works until the Job's deadline, so
+//     the pod holds no storage keys (continuo-dbt copies the project, the
+//     staged parse cache with it, only when the dbt container runs, after
+//     every init container);
 //   - every image pulled only when the node lacks it: a recipe holds no pull
 //     policy, and an image named by digest is the same image whatever the
 //     policy;
@@ -59,11 +82,24 @@ func readGoldenRecipe(t *testing.T, name string) recipe.Recipe {
 //   - Kubernetes' own time-to-live a week past the worker's debugging window
 //     (none in these settings), a last resort: the worker deletes the Job
 //     once its exit record is stored and the debugging window passed.
-func plannedChanges(job *batchv1.Job) {
+func plannedChanges(t *testing.T, s k8sjobs.Settings, job *batchv1.Job) {
+	t.Helper()
 	spec := &job.Spec.Template.Spec
-	spec.InitContainers = slices.DeleteFunc(spec.InitContainers, func(c corev1.Container) bool { return c.Name == "hydrate-parse-cache" })
-	if len(spec.InitContainers) == 0 {
-		spec.InitContainers = nil
+	for i, c := range spec.InitContainers {
+		if c.Name != "hydrate-parse-cache" {
+			continue
+		}
+		token := s.Steps.Links.Token(filelink.Link{Job: job.Name, Attempt: "3f9c2a7e-attempt", File: "parse-cache",
+			CacheKey: "parse-cache/sales/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+			Expires:  goldenNow.Add(4500 * time.Second)})
+		files := `[{"file":"parse-cache","url":"` + goldenFileURL + `/files/` + token +
+			`","path":"/stage/parse-cache/partial_parse.msgpack","optional":true}]`
+		stageIn := c.DeepCopy()
+		stageIn.Name, stageIn.Image, stageIn.Command = "stage-in", goldenImage, []string{"worker", "stage-in"}
+		stageIn.Env = []corev1.EnvVar{{Name: "CONTINUO_STAGE_FILES", Value: files}}
+		stageIn.VolumeMounts = []corev1.VolumeMount{{Name: "parse-cache", MountPath: "/stage/parse-cache"}}
+		spec.InitContainers = append([]corev1.Container{*stageIn}, slices.Delete(spec.InitContainers, i, i+1)...)
+		break
 	}
 	spec.Volumes = slices.DeleteFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Name == "tmp-hydrate-parse-cache" })
 	for _, list := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
@@ -96,9 +132,10 @@ func TestTheJobOfEachGoldenRecipeIsExecutionControllersJob(t *testing.T) {
 			require.NoError(t, err)
 			var ecJob batchv1.Job
 			require.NoError(t, json.Unmarshal(raw, &ecJob))
-			plannedChanges(&ecJob)
+			settings := goldenSettings(t)
+			plannedChanges(t, settings, &ecJob)
 
-			got := k8sjobs.JobOf(goldenSettings(), readGoldenRecipe(t, name), "3f9c2a7e-attempt", 1041)
+			got := k8sjobs.JobOf(settings, readGoldenRecipe(t, name), "3f9c2a7e-attempt", 1041, goldenNow)
 
 			want, err := json.MarshalIndent(ecJob, "", "  ")
 			require.NoError(t, err)

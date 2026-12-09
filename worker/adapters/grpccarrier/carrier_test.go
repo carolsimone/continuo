@@ -64,6 +64,14 @@ type fakeEC struct {
 	snapshotEnds int
 	exits        []*workerv1.Exit
 	delivered    []*workerv1.FileChunk
+	// push carries messages the fake sends on the control stream after
+	// afterWelcome, at the moment a test chooses.
+	push chan *workerv1.ToWorker
+	// fetchable are the inputs Fetch serves, by file id, each at version
+	// "v1"; fetchGate, when set, is closed by a test to let Fetch send its
+	// data.
+	fetchable map[string][]byte
+	fetchGate chan struct{}
 }
 
 // startFakeEC starts a fakeEC; each tune changes its TLS settings.
@@ -159,6 +167,15 @@ func (f *fakeEC) Attempts(s workerv1.WorkerConnection_AttemptsServer) error {
 	}
 	if closeNow {
 		return nil
+	}
+	if f.push != nil {
+		go func() {
+			for m := range f.push {
+				if s.Send(m) != nil {
+					return
+				}
+			}
+		}()
 	}
 	if after != nil {
 		for _, m := range after {

@@ -49,8 +49,10 @@ func TestExecutionSchemaMatchesContract(t *testing.T) {
 	require.Empty(t, columns("cancelled_schedules"), "the guard table is cancelled_runs")
 	require.ElementsMatch(t, []string{"id", "message_processing_id", "task_id", "run_id", "tenant_id", "job_params", "status", "retry_count", "max_retries", "next_attempt_at", "created_at", "deployed_at", "error_message", "mode", "release_id", "node_id", "outcome", "dbt_log_uri", "outcome_at", "run_results_uri", "failed_container", "state_changed_at", "job_name", "facts", "attempt", "last_report", "worker_id", "start_by", "exit_ending", "exit_digest"}, names(columns("deployments")))
 	require.ElementsMatch(t, []string{"id", "tenant_id", "worker_id", "number", "deployment_id", "kind", "start_by", "recipe",
-		"created_at", "numbered_at", "withdrawn_at", "withdrawn_because", "run_id", "attempts"}, names(columns("worker_intents")))
+		"created_at", "numbered_at", "withdrawn_at", "withdrawn_because", "run_id", "attempts", "files"}, names(columns("worker_intents")))
 	require.Equal(t, "YES", columns("worker_intents")["deployment_id"].Nullable, "a StopRun is about a run, not one attempt")
+	require.Equal(t, col{Name: "files", Type: "jsonb", Nullable: "YES"}, columns("worker_intents")["files"],
+		"a Run intent keeps where each file of its recipe is kept, NULL when it names none")
 	require.Equal(t, "0", *columns("worker_connections")["last_intent"].Default)
 	require.ElementsMatch(t, []string{"scope", "created_at"}, names(columns("admission_capacity")))
 	require.ElementsMatch(t, []string{"release_id", "aggregate_emitted_at", "mode"}, names(columns("validation_aggregates")))

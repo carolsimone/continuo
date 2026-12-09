@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,11 @@ func setRequired(t *testing.T) {
 	t.Setenv("EXECUTION_CONTROLLER_SERVER_NAME", "")
 	t.Setenv("WORKER_ID", "")
 	t.Setenv("WORKER_JOB_CAPACITY", "")
+	t.Setenv("WORKER_IMAGE", "ghcr.io/carolsimone/worker@sha256:77a1")
+	t.Setenv("WORKER_FILE_URL", "http://worker.continuo.svc:8099")
+	for _, key := range []string{"WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_STREAMS"} {
+		t.Setenv(key, "")
+	}
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
 		t.Setenv(key, "")
 	}
@@ -41,6 +47,49 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "8097", cfg.HTTPPort)
 	assert.Equal(t, "continuo-job", cfg.JobServiceAccount)
 	assert.Equal(t, 30*time.Minute, cfg.JobTTL, "a finished Job is kept 30 minutes once its exit record is stored")
+	assert.Equal(t, "8099", cfg.FilePort)
+	assert.Equal(t, "http://worker.continuo.svc:8099", cfg.FileURL)
+	assert.Equal(t, "/worker-files", cfg.FileDir)
+	assert.Equal(t, int64(2<<30), cfg.FileCacheBytes)
+	assert.Equal(t, 8, cfg.FileStreams)
+}
+
+func TestLoad_ReadsTheFileSettings(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WORKER_FILE_PORT", "9000")
+	t.Setenv("WORKER_FILE_URL", "http://10.96.0.12:9000/")
+	t.Setenv("WORKER_FILE_DIR", "/data")
+	t.Setenv("WORKER_FILE_CACHE_BYTES", "1073741824")
+	t.Setenv("WORKER_FILE_STREAMS", "32")
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	assert.Empty(t, v.Missing())
+	assert.Equal(t, []any{"9000", "http://10.96.0.12:9000", "/data", int64(1 << 30), 32},
+		[]any{cfg.FilePort, cfg.FileURL, cfg.FileDir, cfg.FileCacheBytes, cfg.FileStreams})
+}
+
+func TestLoad_RefusesFileSettingsTheWorkerCannotUse(t *testing.T) {
+	for key, bad := range map[string]string{
+		"WORKER_FILE_PORT":        "0",
+		"WORKER_FILE_URL":         "https://worker:8098",
+		"WORKER_FILE_CACHE_BYTES": "1000",
+		"WORKER_FILE_STREAMS":     "0",
+	} {
+		t.Run(key, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv(key, bad)
+			v := &pkgconfig.Validator{}
+			config.Load(v)
+			assert.Contains(t, strings.Join(v.Missing(), " "), key)
+		})
+	}
+	for _, bad := range []string{"worker:8098", "http://worker", "http://worker:8098/files", "http://u:p@worker:8098"} {
+		setRequired(t)
+		t.Setenv("WORKER_FILE_URL", bad)
+		v := &pkgconfig.Validator{}
+		config.Load(v)
+		assert.Contains(t, strings.Join(v.Missing(), " "), "WORKER_FILE_URL", bad)
+	}
 }
 
 func TestLoad_ReadsTheJobTTL(t *testing.T) {
@@ -56,7 +105,8 @@ func TestLoad_ReadsTheJobTTL(t *testing.T) {
 }
 
 func TestLoad_RequiresTheAddressNamespaceAndSecrets(t *testing.T) {
-	for _, key := range []string{"EXECUTION_CONTROLLER_ADDR", "K8S_NAMESPACE", "WORKER_IDENTITY_SECRET", "WORKER_REGISTRATION_SECRET", "JOB_SERVICE_ACCOUNT"} {
+	for _, key := range []string{"EXECUTION_CONTROLLER_ADDR", "K8S_NAMESPACE", "WORKER_IDENTITY_SECRET", "WORKER_REGISTRATION_SECRET",
+		"JOB_SERVICE_ACCOUNT", "WORKER_IMAGE", "WORKER_FILE_URL"} {
 		t.Run(key, func(t *testing.T) {
 			setRequired(t)
 			t.Setenv(key, "")
@@ -114,6 +164,43 @@ func TestWorkerIDAndJobCapacityMatchTheChart(t *testing.T) {
 	assert.Equal(t, config.WorkerIDPattern, w.ID.Pattern)
 	assert.Equal(t, 1, w.JobCapacity.Minimum)
 	assert.Equal(t, config.MaxJobCapacity, w.JobCapacity.Maximum)
+}
+
+// The chart's worker.files ranges are the ones the worker accepts, and its
+// defaults the worker's own: a value the chart allowed but the worker refused
+// would render and then stop the worker at startup.
+func TestTheFileSettingsMatchTheChart(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.schema.json"))
+	require.NoError(t, err)
+	type bounds struct {
+		Minimum int64 `json:"minimum"`
+		Maximum int64 `json:"maximum"`
+	}
+	var schema struct {
+		Properties struct {
+			Worker struct {
+				Properties struct {
+					Files struct {
+						Properties struct {
+							CacheBytes bounds `json:"cacheBytes"`
+							Streams    bounds `json:"streams"`
+						} `json:"properties"`
+					} `json:"files"`
+				} `json:"properties"`
+			} `json:"worker"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	f := schema.Properties.Worker.Properties.Files.Properties
+	assert.Equal(t, bounds{config.MinFileCacheBytes, config.MaxFileCacheBytes}, f.CacheBytes)
+	assert.Equal(t, bounds{1, config.MaxFileStreams}, f.Streams)
+
+	values, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.yaml"))
+	require.NoError(t, err)
+	setRequired(t)
+	cfg := config.Load(&pkgconfig.Validator{})
+	assert.Contains(t, string(values), "    cacheBytes: "+strconv.FormatInt(cfg.FileCacheBytes, 10)+"\n")
+	assert.Contains(t, string(values), "    streams: "+strconv.Itoa(cfg.FileStreams)+"\n")
 }
 
 // The worker dials execution-controller through the proxy HTTPS_PROXY (or

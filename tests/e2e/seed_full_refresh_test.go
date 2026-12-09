@@ -104,8 +104,9 @@ func TestSeedFullRefresh_AnOperatorsFullRefreshOverridesAFalseSetting(t *testing
 	require.NoError(t, err)
 	require.NotEmpty(t, jobs.Items, "the seed's Job of run %s", refresh)
 	spec := jobs.Items[0].Spec.Template.Spec
-	require.NotEmpty(t, spec.InitContainers)
-	setup := spec.InitContainers[0]
+	require.GreaterOrEqual(t, len(spec.InitContainers), 2)
+	assert.Equal(t, "stage-in", spec.InitContainers[0].Name, "the worker's stage-in step runs first, staging the parse cache")
+	setup := spec.InitContainers[1]
 	assert.Equal(t, "continuo-dbt-setup", setup.Name)
 	assert.Equal(t, []string{"/continuo-dbt", "install", "/continuo-bin/continuo-dbt"}, setup.Command,
 		"the setup step copies continuo-dbt from continuo's own image into the pod")

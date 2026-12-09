@@ -1412,14 +1412,15 @@ Call: include "continuo.egress.allowlistAdmits" (dict "host" $h "port" $p "allow
 {{- end -}}
 
 {{/* The names of every Service the chart can render for a workload (each
-`components` entry, egress-proxy, and the bundled Postgres, Redis, Neo4j, MinIO
-and Dex) in the forms a client may use: <name>, <name>.<namespace>,
+`components` entry, egress-proxy, the worker's file port, and the bundled
+Postgres, Redis, Neo4j, MinIO and Dex) in the forms a client may use: <name>, <name>.<namespace>,
 <name>.<namespace>.svc and <name>.<namespace>.svc.cluster.local, as a JSON list.
 They are pods of the release's namespace. */}}
 {{- define "continuo.egress.releaseServiceHosts" -}}
 {{- $ns := .Release.Namespace -}}
 {{- $services := list "egress-proxy" -}}
 {{- range .Values.components }}{{ $services = append $services (.name | toString | lower) }}{{ end -}}
+{{- if eq (include "continuo.worker.enabled" .) "true" }}{{ $services = append $services "worker" }}{{ end -}}
 {{- $services = concat $services (list (include "continuo.postgresql.fullname" .) (include "continuo.redis.fullname" .) (include "continuo.neo4j.fullname" .) (include "continuo.minio.fullname" .) (include "continuo.dex.fullname" .)) -}}
 {{- $local := list -}}
 {{- range uniq $services -}}
@@ -2676,6 +2677,33 @@ metrics port is 8097, so the worker's two listeners never collide.
 */}}
 {{- define "continuo.worker.httpPort" -}}
 {{- if eq (include "continuo.metrics.port" . | int) 8097 }}8098{{ else }}8097{{ end -}}
+{{- end -}}
+
+{{/*
+The port of the worker's file port (WORKER_FILE_PORT), where the stage steps
+of its Jobs read and write files: 8099, or 8100 when the metrics port is 8099,
+so it never collides with the worker's health server (8097 or 8098) or its
+metrics port.
+*/}}
+{{- define "continuo.worker.filePort" -}}
+{{- if eq (include "continuo.metrics.port" . | int) 8099 }}8100{{ else }}8099{{ end -}}
+{{- end -}}
+
+{{/*
+The worker's file settings (worker.files), each with the default values.yaml
+gives it, so a release upgraded with --reuse-values from a chart that had no
+such block still renders.
+*/}}
+{{- define "continuo.worker.fileCacheBytes" -}}
+{{- dig "files" "cacheBytes" 2147483648 (.Values.worker | default dict) | int64 -}}
+{{- end -}}
+
+{{- define "continuo.worker.fileStreams" -}}
+{{- dig "files" "streams" 8 (.Values.worker | default dict) | int -}}
+{{- end -}}
+
+{{- define "continuo.worker.fileDiskSizeLimit" -}}
+{{- dig "files" "diskSizeLimit" "6Gi" (.Values.worker | default dict) -}}
 {{- end -}}
 
 {{/* The folder execution-controller reads the worker PKI from. */}}

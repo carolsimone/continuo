@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -61,6 +62,8 @@ type fakeJobs struct {
 	// listed counts the List calls, and listErr makes each fail.
 	listed  int
 	listErr error
+	// sealFailures is how many Seal calls fail before one passes.
+	sealFailures int
 }
 
 // failListing makes List fail with err until it is called with nil.
@@ -172,6 +175,10 @@ func (f *fakeJobs) setInitLog(name, container, log string) {
 func (f *fakeJobs) Seal(_ context.Context, name string, rec attempt.Record) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.sealFailures > 0 {
+		f.sealFailures--
+		return errors.New("Kubernetes refused the note")
+	}
 	f.jobs[name].sealed = &rec
 	return nil
 }
@@ -233,13 +240,54 @@ func (f *fakeJobs) job(name string) fakeJob {
 type fakeFiles struct {
 	mu   sync.Mutex
 	logs map[string]string
+	// failing makes every delivery fail, as while the log store is down.
+	failing bool
 }
 
 func (f *fakeFiles) DeliverLog(_ context.Context, att, log string) (string, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failing {
+		return "", "", errors.New("the log store cannot be reached")
+	}
 	f.logs[att] = log
 	return "logs/" + att + ".log", "", nil
+}
+
+// fakeOutputs holds every output until it is released, answers each held
+// one stored and every other one missing, missing too once its context
+// ended, and records what it was asked.
+type fakeOutputs struct {
+	mu       sync.Mutex
+	asked    []recipe.File
+	printed  []attempt.FileEnd
+	released []string
+}
+
+func (f *fakeOutputs) Store(ctx context.Context, att string, outputs []recipe.File, printed []attempt.FileEnd) []attempt.FileEnd {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked, f.printed = outputs, printed
+	ends := make([]attempt.FileEnd, 0, len(outputs))
+	for _, o := range outputs {
+		if ctx.Err() != nil {
+			ends = append(ends, attempt.FileEnd{File: o.ID, Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "it could not be stored in time"})
+			continue
+		}
+		if slices.Contains(f.released, att) {
+			ends = append(ends, attempt.FileEnd{File: o.ID, Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "released"})
+			continue
+		}
+		ends = append(ends, attempt.FileEnd{File: o.ID, Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://continuo/" + att + "/" + o.ID})
+	}
+	return ends
+}
+
+func (f *fakeOutputs) Release(att string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.released = append(f.released, att)
+	return nil
 }
 
 type rig struct {
@@ -256,6 +304,13 @@ func start(t *testing.T, jobs *fakeJobs) rig {
 // startWith starts an owner whose clocks are the test's, with cfg's settings
 // where it sets any: a zero field keeps the test's value.
 func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config, opts ...attempts.Option) rig {
+	t.Helper()
+	return startWithOutputs(t, jobs, cfg, nil, opts...)
+}
+
+// startWithOutputs is startWith with the owner handing outputs over through
+// outputs.
+func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs ports.Outputs, opts ...attempts.Option) rig {
 	t.Helper()
 	files := &fakeFiles{logs: map[string]string{}}
 	base := attempts.Config{Check: 10 * time.Millisecond, Resend: time.Hour, JobTTL: 50 * time.Millisecond,
@@ -282,7 +337,7 @@ func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config, opts ...attemp
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, o.Restore(ctx))
-	go o.Run(ctx, files)
+	go o.Run(ctx, files, outputs)
 	return rig{owner: o, jobs: jobs, files: files}
 }
 
@@ -551,4 +606,131 @@ func TestARefusalNeverStoredIsRefusedAgain(t *testing.T) {
 	assert.Equal(t, refused.Refusal, again.Refusal)
 	assert.Equal(t, refused.PlatformText, again.PlatformText)
 	assert.Equal(t, uint64(4), again.DoneUpTo)
+}
+
+// The stage-in step's log says what became of each input, and the record
+// carries it.
+func TestTheRecordSaysWhatBecameOfEachInput(t *testing.T) {
+	r := start(t, newFakeJobs())
+	in := run(1, "a-1", "job-1")
+	in.Run.Recipe.Scratch = []string{"parse-cache"}
+	in.Run.Recipe.Inputs = []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true}}
+	require.NoError(t, r.owner.Take(context.Background(), in))
+	r.next(t)
+	staged := attempt.FileEnd{File: "parse-cache", State: pkgmodel.WorkerFileStateStaged}
+	r.jobs.setInitLog("job-1", recipe.StageInContainer, attempt.StageLine(staged))
+	r.jobs.set("job-1", endedAfterInit(recipe.StageInContainer, 0), "done")
+	rec := r.nextExit(t)
+	assert.Equal(t, []attempt.FileEnd{staged}, rec.Files)
+	assert.Equal(t, rec.Digest, rec.Sealed().Digest)
+}
+
+// endedWithStageOut is a Job whose recipe's main container exited 0 and
+// whose stage-out step then ran, when stageOutRan.
+func endedWithStageOut(stageOutRan bool) attempt.Observation {
+	at := time.Now()
+	obs := ended(0)
+	step := attempt.Container{Name: recipe.StageOutContainer}
+	if stageOutRan {
+		step = attempt.Container{Name: recipe.StageOutContainer, StartedAt: &at, Terminated: true, FinishedAt: &at}
+	} else {
+		obs.Pods[0].Main.ExitCode, obs.JobSucceeded, obs.JobFailed = 1, false, true
+		obs.Pods[0].Phase = attempt.PhaseFailed
+	}
+	obs.Pods[0].StageOut = &step
+	return obs
+}
+
+// An attempt whose recipe has outputs hands them over before its record is
+// sealed, telling ports.Outputs what the stage-out step printed, and the
+// record says what became of each one; when the recipe's containers did not
+// all succeed, the stage-out step did not run and says so.
+func TestTheRecordWaitsForTheOutputsAndSaysWhatBecameOfThem(t *testing.T) {
+	outputs := []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}, {ID: "extras", Scratch: "out", Name: "extras.json"}}
+	for name, ran := range map[string]bool{"the stage-out step ran": true, "it did not run": false} {
+		t.Run(name, func(t *testing.T) {
+			stored := &fakeOutputs{}
+			r := startWithOutputs(t, newFakeJobs(), attempts.Config{}, stored)
+			in := run(1, "a-1", "job-1")
+			in.Run.Recipe.Scratch = []string{"out"}
+			in.Run.Recipe.Outputs = outputs
+			require.NoError(t, r.owner.Take(context.Background(), in))
+			r.next(t)
+			said := attempt.FileEnd{File: "extras", Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "the containers did not write /stage/out/extras.json"}
+			r.jobs.setInitLog("job-1", recipe.StageOutContainer, "stage-out: handed manifest to the worker\n"+attempt.StageLine(said))
+			r.jobs.set("job-1", endedWithStageOut(ran), "done")
+			rec := r.nextExit(t)
+
+			stored.mu.Lock()
+			defer stored.mu.Unlock()
+			assert.Equal(t, outputs, stored.asked)
+			if ran {
+				assert.Equal(t, []attempt.FileEnd{said}, stored.printed)
+			} else {
+				require.Len(t, stored.printed, 2)
+				assert.Contains(t, stored.printed[0].Detail, "the stage-out step did not run")
+			}
+			require.Len(t, rec.Files, 2)
+			assert.Equal(t, "s3://continuo/a-1/manifest", rec.Files[0].Location)
+		})
+	}
+}
+
+// A restarted worker reads a Job's outputs from its notes, and with no way
+// to hand them over, the record says each one is missing.
+func TestARestartedWorkerKnowsTheOutputsOfAJob(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
+		StartTimeout: time.Hour, Deadline: time.Hour, Outputs: []recipe.File{{ID: "manifest"}}}, obs: endedWithStageOut(true)}
+	r := start(t, jobs)
+	rec := r.nextExit(t)
+	require.Len(t, rec.Files, 1)
+	assert.Equal(t, attempt.FileEnd{File: "manifest", Output: true, State: pkgmodel.WorkerFileStateMissing,
+		Detail: "this worker hands over no outputs"}, rec.Files[0])
+}
+
+// The outputs an attempt's stage-out step handed over are released only once
+// its exit record is sealed: a record that could not be sealed at first is
+// built again with every output still stored.
+func TestOutputsAreReleasedOnlyOnceTheRecordIsSealed(t *testing.T) {
+	stored := &fakeOutputs{}
+	jobs := newFakeJobs()
+	r := startWithOutputs(t, jobs, attempts.Config{}, stored)
+	in := run(1, "a-1", "job-1")
+	in.Run.Recipe.Scratch = []string{"out"}
+	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}
+	require.NoError(t, r.owner.Take(context.Background(), in))
+	r.next(t)
+	jobs.mu.Lock()
+	jobs.sealFailures = 1
+	jobs.mu.Unlock()
+	r.jobs.set("job-1", endedWithStageOut(true), "done")
+	rec := r.nextExit(t)
+
+	require.Len(t, rec.Files, 1)
+	assert.Equal(t, pkgmodel.WorkerFileStateStored, rec.Files[0].State, "the second try still finds the output")
+	stored.mu.Lock()
+	defer stored.mu.Unlock()
+	assert.Equal(t, []string{"a-1"}, stored.released, "released once, after the record was sealed")
+}
+
+// A log that cannot be stored does not use up the outputs' time: both are
+// handed over side by side within StoreWait, so the outputs are stored and
+// the record goes without the log.
+func TestAFailingLogLeavesTheOutputsTheirTime(t *testing.T) {
+	stored := &fakeOutputs{}
+	r := startWithOutputs(t, newFakeJobs(), attempts.Config{StoreWait: 300 * time.Millisecond}, stored)
+	r.files.mu.Lock()
+	r.files.failing = true
+	r.files.mu.Unlock()
+	in := run(1, "a-1", "job-1")
+	in.Run.Recipe.Scratch = []string{"out"}
+	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}
+	require.NoError(t, r.owner.Take(context.Background(), in))
+	r.next(t)
+	r.jobs.set("job-1", endedWithStageOut(true), "done")
+	rec := r.nextExit(t)
+	assert.Empty(t, rec.LogLocation, "the log could not be stored")
+	require.Len(t, rec.Files, 1)
+	assert.Equal(t, pkgmodel.WorkerFileStateStored, rec.Files[0].State)
 }

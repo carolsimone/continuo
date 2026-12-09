@@ -64,9 +64,12 @@ const probeUniqueID = "e2e_schema.rel_probe"
 // production table. Every baseline project gets a production pointer so that
 // assembly can reconstruct the full manifest list at advance-time.
 //
-// After promotion, the test also drives a real production run of rel_probe
-// via StartSingleNodeRun: the run goes through the worker and pulls the
-// promoted image by its digest.
+// After promotion, the test also drives two real production runs of rel_probe
+// via StartSingleNodeRun, which go through the worker: the first pulls the
+// promoted image by its digest and runs with the parse cache the compile leg
+// just stored for that image, which the worker's stage-in step staged
+// (parse_cache='hydrated'); deleting that file and running again must still
+// succeed, recording parse_cache='degraded'.
 func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -74,8 +77,9 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 
 	// additive polls: assertValidationRequestedNodes(8m) + waitForReleasePromoted(10m)
 	// + waitForTopologySwap(2m) + waitForNodeVersion(2m) + waitForLiveIndexOf(2m)
-	// + verifySchedulerSucceeded(2m) = 26m, and 2m for building the CLI.
-	ctx, cancel := context.WithTimeout(context.Background(), 28*time.Minute)
+	// + 2x(verifySchedulerSucceeded 2m + waitForParseCache 3m) = 34m, and 2m
+	// for building the CLI.
+	ctx, cancel := context.WithTimeout(context.Background(), 36*time.Minute)
 	defer cancel()
 
 	clients := setupClients(t, ctx)
@@ -224,15 +228,51 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	assertReleaseHistoryAndPerNodeLog(t, ctx, clients, releaseID, probeUniqueID)
 	t.Log("✅ release validated, promoted, and Neo4j topology swapped to the new release")
 
-	// 9. The first production run of rel_probe after promotion goes through
-	//    the worker, which pulls the promoted image by its digest.
+	// 9. The compile leg that just validated rel_probe stored the prod-context
+	//    partial-parse file for service-1's image, under its digest. The
+	//    topology swap (step 7) stamped rel_probe's :Node with that image, so
+	//    the first production run of rel_probe after promotion goes through
+	//    the worker, pulls the promoted image by its digest, and runs with that
+	//    parse cache: its recipe names it as an optional input, and the
+	//    worker's stage-in step reads it through the worker's file port.
 	firstRunID, firstScheduleName := startRelProbeRun(t, ctx, clients)
 	defer cleanupSingleNodeRun(t, ctx, clients, firstRunID, firstScheduleName)
 	verifySchedulerSucceeded(t, ctx, clients, firstRunID)
 	// The promoted release's node carries the digest, so the run's Job pulled
 	// the image by digest.
 	assertJobRunsImage(t, ctx, "run-id="+firstRunID.String(), "dbt-job", changedImage.ByDigest)
-	t.Log("✅ post-promote run succeeded through the worker on the promoted image")
+	waitForParseCache(t, ctx, clients.runControllerDB, firstRunID, "hydrated", 3*time.Minute)
+	t.Log("✅ post-promote run succeeded through the worker on the promoted image, with the staged parse cache")
+
+	// 10. With the stored file deleted, the run still succeeds and records
+	//     parse_cache='degraded': execution-controller answers the worker
+	//     that no file is stored, so the worker drops the copy it kept and the
+	//     stage-in step leaves the optional input out, and dbt parses the
+	//     project in full.
+	deleteParseCacheProdArtifact(t, ctx, clients, changedProject, changedImage.Digest())
+	secondRunID, secondScheduleName := startRelProbeRun(t, ctx, clients)
+	defer cleanupSingleNodeRun(t, ctx, clients, secondRunID, secondScheduleName)
+	verifySchedulerSucceeded(t, ctx, clients, secondRunID)
+	waitForParseCache(t, ctx, clients.runControllerDB, secondRunID, "degraded", 3*time.Minute)
+	t.Log("✅ the run succeeded without the parse cache once its file was deleted")
+}
+
+// deleteParseCacheProdArtifact removes the prod-context partial-parse file of
+// the project's image named by imageDigest from MinIO, at the key the compile
+// leg writes it to and execution-controller reads it from for a release that
+// names its image's digest:
+// s3://<bucket>/<project>/parse-cache/sha256-<hex>/partial_parse.msgpack (see
+// execution-controller/service/artifacts.ParseCacheProdURI).
+func deleteParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *testClients, project, imageDigest string) {
+	t.Helper()
+	require.NotEmpty(t, imageDigest, "the release names its image's digest, so the cache sits under it")
+	key := fmt.Sprintf("%s/parse-cache/%s/partial_parse.msgpack", project, strings.ReplaceAll(imageDigest, ":", "-"))
+	_, err := clients.s3Client.DeleteObject(ctx, &s3.DeleteObjectInput{
+		Bucket: aws.String(e2eS3Bucket),
+		Key:    aws.String(key),
+	})
+	require.NoError(t, err, "delete parse cache prod artifact s3://%s/%s", e2eS3Bucket, key)
+	t.Logf("deleted parse cache prod artifact s3://%s/%s", e2eS3Bucket, key)
 }
 
 // startRelProbeRun starts a "latest"-mode single-node run of rel_probe

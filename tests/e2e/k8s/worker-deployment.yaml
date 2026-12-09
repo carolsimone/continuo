@@ -3,7 +3,9 @@
 # two Secrets, by name, and the Jobs it runs attempts in, their pods and the
 # pods' logs. scripts/worker-pki.sh creates the Secrets. Its
 # connection to execution-controller tunnels through the forward proxy of
-# worker-proxy.yaml, so every e2e run proves the worker behind a proxy.
+# worker-proxy.yaml, so every e2e run proves the worker behind a proxy. Its
+# file port is on the Service worker, where the stage steps of its Jobs read
+# and write files.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -95,6 +97,8 @@ spec:
               name: health
             - containerPort: 9464
               name: metrics
+            - containerPort: 8099
+              name: files
           env:
             - name: EXECUTION_CONTROLLER_ADDR
               value: "execution-controller:50057"
@@ -119,6 +123,17 @@ spec:
               value: "9464"
             - name: LOG_LEVEL
               value: "INFO"
+            # The stage steps of the worker's Jobs run its own image, which
+            # provision-k8s-test-env.sh loads into every kind node, and reach
+            # its file port through the Service worker.
+            - name: WORKER_IMAGE
+              value: "continuo-worker:latest"
+            - name: WORKER_FILE_PORT
+              value: "8099"
+            - name: WORKER_FILE_URL
+              value: "http://worker.default.svc:8099"
+            - name: WORKER_FILE_DIR
+              value: "/worker-files"
           readinessProbe:
             httpGet:
               path: /ready
@@ -133,3 +148,23 @@ spec:
             initialDelaySeconds: 10
             periodSeconds: 10
             failureThreshold: 3
+          volumeMounts:
+            - name: worker-files
+              mountPath: /worker-files
+      volumes:
+        - name: worker-files
+          emptyDir:
+            sizeLimit: 6Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: worker
+  namespace: default
+spec:
+  selector:
+    app: worker
+  ports:
+    - name: files
+      port: 8099
+      targetPort: 8099

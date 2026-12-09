@@ -515,6 +515,30 @@
           "description": "execution-controller's worker port."
         },
         "resources": {"type": "object"},
+        "files": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The files the worker's Jobs read and write through the worker: the cache of the inputs that never change, the transfers that run at once and the size of the worker's file folder.",
+          "properties": {
+            "cacheBytes": {
+              "type": "integer",
+              "minimum": 67108864,
+              "maximum": 1099511627776,
+              "description": "How many bytes the copies of the inputs that never change may take (WORKER_FILE_CACHE_BYTES)."
+            },
+            "streams": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256,
+              "description": "How many file transfers between the worker and execution-controller run at once (WORKER_FILE_STREAMS)."
+            },
+            "diskSizeLimit": {
+              "type": "string",
+              "pattern": "^[0-9]+(Ki|Mi|Gi|Ti)$",
+              "description": "The size limit of the worker's file folder, an emptyDir."
+            }
+          }
+        },
         "proxy": {
           "type": "object",
           "additionalProperties": false,

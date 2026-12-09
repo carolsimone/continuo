@@ -1665,7 +1665,7 @@ sequenceDiagram
   RC->>ST: release.promoted:v1
   Note over ST: 5. the seed reconcile decides build, Planner.Seeds plans a promote_seed run<br/>withSeedReloads: recorded and live seed_columns_hash differ, so the change is columns<br/>+full_refresh: true keeps the seed's task on run (reason: columns changed, +full_refresh: true re-creates the table on every load)<br/>ViewClosure adds fx_rates_current and fx_rates_latest_eur, each waiting for what it reads<br/>only the seed is ready: one task.dispatch:v1 with dependents_check mode check, allowed both views
   ST->>EC: task.dispatch:v1 (seed, operation run, plan_reason, dependents_check)
-  Note over EC: 6. the seed's Job: hydrate-parse-cache, then the dependents-check init container, then the team container running the block's seed command
+  Note over EC: 6. the seed's Job, which the tenant's worker creates (Flow 17): stage-in (the parse cache), then the dependents-check init container, then the team container running the block's seed command
   EC->>WH: 7. dependents-check (check mode) lists every object that depends on the seed's table
   alt every dependant is in allowed or acknowledged
     Note over EC: the runner prints its block (checked, dependents all allowed) and exits 0
@@ -1718,7 +1718,7 @@ sequenceDiagram
   EC-->>W: Registered(certificate naming tenant and worker, valid 24 h)
   W->>K: update identity Secret (tls.key, tls.crt)
   W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection)
-  EC->>EC: Judge: worker matches the certificate, protocol 6, same minor version or the one before
+  EC->>EC: Judge: worker matches the certificate, protocol 7, same minor version or the one before
   EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
   PG-->>EC: epoch, done_up_to, now()
   EC-->>W: Welcome(epoch, done up to)
@@ -1738,7 +1738,7 @@ sequenceDiagram
 
 - A worker that shows a certificate the worker certificate authority did not sign, or an expired one, is refused at the TLS handshake or with `UNAUTHENTICATED`; it registers again before its next connection, keeping its key.
 - A Hello execution-controller does not take is answered with a Welcome refusal (`protocol_unsupported` and `version_unsupported` name the version to upgrade to) and takes no lease; the worker logs it and waits longer before its next try.
-  A worker of protocol 2 or older, which sends no snapshot, is refused `protocol_unsupported`.
+  A worker of protocol 6 or older is refused `protocol_unsupported`: protocol 2 and older send no snapshot, and protocol 6 drops a recipe's files.
 - A restarted worker pod finds its key and certificate in the identity Secret and connects without registering, taking the lease at the next epoch.
 - Once a third or less of its certificate's validity is left, the worker sends a certificate request on the control stream and keeps the certificate execution-controller answers with; an expired certificate makes it register again.
 - Every 100 to 120 minutes, and when the instance shuts down (spread over a few seconds), execution-controller sends Leave; the worker closes the stream and connects again after the delay Leave names, perhaps to another instance.
@@ -1784,7 +1784,7 @@ sequenceDiagram
 ## 17. A Task Through the Worker
 
 execution-controller hands every attempt of a task (a dbt task's run, test, build or full refresh, a seed load that runs continuo-dbt, a seed load with a dependents check, and a Python node's run or build) to the tenant's worker.
-The launch writes the decision and commits without calling the worker or Kubernetes; the worker creates the Job, follows it, and returns one exit record, which execution-controller stores and decides in one transaction.
+The launch writes the decision and commits without calling the worker or Kubernetes; the worker creates the Job, stages its files through itself, follows it, and returns one exit record, which execution-controller stores and decides in one transaction.
 
 ```mermaid
 sequenceDiagram
@@ -1793,17 +1793,25 @@ sequenceDiagram
   participant EC2 as execution-controller (the instance holding the worker's lease)
   participant W as worker
   participant K as Kubernetes (the worker's cluster)
+  participant J as the Job's pod
   participant S3 as object storage
   participant R as Redis
 
-  Note over EC1,PG: launch (1 tx, row lock): the tenant's worker, the recipe from the Job code (no parse cache staged),<br/>worker_intents: Run, no number, start_by, deployments reserved → starting, worker_id
+  Note over EC1,PG: launch (1 tx, row lock): the tenant's worker, the recipe from the Job code (a dbt task's parse cache named as the optional input parse-cache),<br/>worker_intents: Run, no number, start_by, recipe, files (where parse-cache is stored), deployments reserved → starting, worker_id
   EC1->>PG: commit, then NOTIFY worker_intents (tenant/worker)
   PG-->>EC2: notification wakes the connections it holds
   Note over EC2,PG: 1 tx: lock the lease row at its epoch, number the unsent intents from last_intent
   EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe)
-  W->>K: create the Job (labels + continuo.dev/worker, notes) or adopt one of the same name and labels
+  W->>K: create the Job (labels + continuo.dev/worker, notes, the stage-in init container first) or adopt one of the same name and labels
   W->>EC2: Progress(attempt, accepted_intent, done_up_to)
   EC2->>PG: done_up_to rises, deployed_at set
+  J->>W: stage-in: GET /files/token (the parse-cache link, only for a pod of this Job, until its deadline)
+  W->>EC2: Fetch(attempt, parse-cache, the version of its copy), one per cache key for all waiting pods
+  EC2->>PG: the Run intent's files: where parse-cache is kept
+  EC2->>S3: HeadObject (size, entity tag), then GetObject unless the worker's copy is current
+  EC2-->>W: FetchHeader(unchanged, absent, or version and size), then the bytes in 1 MiB chunks
+  W-->>J: the file, from its one disk copy per cache key
+  Note over J: writes partial_parse.msgpack into the parse-cache folder, prints staged,<br/>then the recipe's containers run, dbt reading the parse cache
   K-->>W: watch: the main container started
   W->>EC2: Progress(attempt, running since)
   EC2->>PG: starting → running, running report in the outbox
@@ -1813,11 +1821,11 @@ sequenceDiagram
   EC2->>S3: logs/task-executions/…/<deployment>.log (and the result block)
   EC2-->>W: FileStored(location)
   W->>K: seal the exit record on the Job (annotation)
-  W->>EC2: Exit(ending, containers with each init container's result block, last 50 lines with row dumps cut, location, digest)
+  W->>EC2: Exit(ending, containers with each init container's result block, last 50 lines with row dumps cut, location, files: parse-cache staged, digest)
   opt a report-mode seed load that succeeded, with views outside the allowed set
     EC2->>K: the probe-views Job execution-controller creates itself (under 40 s, outside any transaction)
   end
-  Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts, dependents check findings and probes → model.Classify → report, row done (capacity released)
+  Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts (parse_cache hydrated), dependents check findings and probes → model.Classify → report, row done (capacity released)
   EC2-->>W: ExitStored(attempt, digest)
   EC2->>R: publish task.status.updated:v1
   W->>K: note the record stored, delete the Job after JOB_TTL_SECONDS
@@ -1825,19 +1833,21 @@ sequenceDiagram
 
 Step by step:
 
-1. The launch, in the transaction that holds the row's lock, finds the tenant's worker, builds the recipe from the same code that builds the Job execution-controller would create for the attempt, a dbt task's `continuo-dbt-setup` and `dependents-check` init containers included, a Python node's one `python-job` container with a python-csv node's storage keys named as single keys of the Job storage Secret, writes the Run intent with no number and moves the row to `starting`.
+1. The launch, in the transaction that holds the row's lock, finds the tenant's worker, builds the recipe from the same code that builds the Job execution-controller would create for the attempt, a dbt task's `continuo-dbt-setup` and `dependents-check` init containers included, a Python node's one `python-job` container with a python-csv node's storage keys named as single keys of the Job storage Secret, and, for a dbt task, the parse cache of its image as the optional input `parse-cache`, writes the Run intent with no number and with where that file is stored (`worker_intents.files`), and moves the row to `starting`.
    It commits whether or not the worker is connected, then notifies `worker_intents`.
 2. Every instance wakes the connections it holds.
    The one holding the worker's lease numbers the worker's unsent intents in one transaction under the lease row's lock, at its epoch, and sends each with the epoch.
 3. The worker acts on intents in number order.
    It creates the attempt's Job, or adopts one of the same name and labels, and reports the Run accepted with its "done up to", which execution-controller saves.
+   For a recipe with inputs the Job's first init container is the stage-in step, which reads each input from the worker's file port through a link only a pod of that Job may use; the worker asks execution-controller for it with `Fetch`, sharing one `Fetch` and one disk copy per cache key, so the pods of one release cause one download (see `components/worker.md`, "Staging").
+   An optional input that is absent or cannot be read is left out, and dbt parses the project in full.
 4. The worker follows the Job with live reads.
    It reports the main container's start, which execution-controller reports as `running`.
    A start error, the start timeout or the deadline make the worker delete the Job and keep the word it judged.
-5. Once the attempt ended, the worker delivers the main container's log, which execution-controller stores under the attempt's log key as it stores a log it reads itself, reads each init container's log for the result block it printed, seals the exit record on the Job and sends it.
+5. Once the attempt ended, the worker delivers the main container's log, which execution-controller stores under the attempt's log key as it stores a log it reads itself, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), reads each init container's log for the result block it printed and the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
    A `report`-mode seed load the record shows succeeded, with dependents outside the allowed set, has those views probed first, outside any transaction, by a Job execution-controller creates itself (`service/viewprobe`).
-7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and the probes' answers and frees its Job capacity, then answers ExitStored.
+7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and the probes' answers and frees its Job capacity, then answers ExitStored.
    The worker deletes the Job once `JOB_TTL_SECONDS` passed.
 
 - A Run the worker acts on without creating a Job (a refused recipe, a name another attempt's Job holds, a Job Kubernetes refused three times) is answered by an exit record that carries the worker's "done up to".

@@ -184,5 +184,14 @@
       ],
       "profile": "base"
     }
+  ],
+  "inputs": [
+    {
+      "id": "parse-cache",
+      "scratch": "parse-cache",
+      "name": "partial_parse.msgpack",
+      "optional": true,
+      "cache_key": "parse-cache/sales/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
+    }
   ]
 }

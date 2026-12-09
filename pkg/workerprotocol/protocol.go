@@ -11,23 +11,26 @@ import (
 
 // ProtocolVersion is the version of the worker protocol this build speaks.
 // This version carries the Run, Stop, StopRun and Claim intents, Progress,
-// Exit, ExitStored, Deliver and the worker's snapshot, which ends with
+// Exit, ExitStored, Deliver, Fetch and the worker's snapshot, which ends with
 // SnapshotDone: execution-controller sends a worker no intent before it has
 // handled that message; an exit record carries, on each init container's
-// end, the result block that container printed; and a recipe's containers
-// carry the single keys of Secrets they read. It refuses a worker that speaks
-// only version 1 (which acts on no intent), version 2 (which sends no
-// snapshot), version 3 (which does not act on StopRun, so a cancelled run's
-// Jobs would keep running), version 4 (which drops the result block of a
-// seed's dependents check, so the check's findings and reason would be lost)
-// or version 5 (which drops a recipe's secret keys, so a python-csv node
-// would run without the keys to read its CSV). A change to the messages or
-// the service of pkg/proto/worker/v1 fails
+// end, the result block that container printed, and what became of each file
+// the recipe names; a recipe's containers carry the single keys of Secrets
+// they read; and a recipe names the files the worker stages in and out. It
+// refuses a worker that speaks only version 1 (which acts on no intent),
+// version 2 (which sends no snapshot), version 3 (which does not act on
+// StopRun, so a cancelled run's Jobs would keep running), version 4 (which
+// drops the result block of a seed's dependents check, so the check's
+// findings and reason would be lost), version 5 (which drops a recipe's
+// secret keys, so a python-csv node would run without the keys to read its
+// CSV) or version 6 (which drops a recipe's files, so a Job would run
+// without its inputs and its outputs would never be stored). A change to
+// the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 6
+const ProtocolVersion uint32 = 7
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.
@@ -91,11 +94,21 @@ const UnansweredRunMargin = 30 * time.Second
 // ExitVersion is the version of the exit record format the worker writes.
 const ExitVersion uint32 = 1
 
-// FileKindLog is the kind of file Deliver hands over for an attempt's log.
-const FileKindLog = "log"
+// FileKindLog is the kind of file Deliver hands over for an attempt's log,
+// and FileKindOutput the kind it hands over for an output the attempt's
+// recipe names.
+const (
+	FileKindLog    = "log"
+	FileKindOutput = "output"
+)
 
-// MaxFileBytes is the largest file Deliver takes; a larger one is refused.
+// MaxFileBytes is the largest log Deliver takes; a larger one is refused.
 const MaxFileBytes = 128 << 20
+
+// MaxOutputBytes is the largest output Deliver takes; a larger one is
+// refused. execution-controller writes an output to the store as it arrives,
+// never holding it whole.
+const MaxOutputBytes = 1 << 30
 
 // FileChunkBytes is how many bytes of a file one FileChunk carries at most.
 const FileChunkBytes = 1 << 20

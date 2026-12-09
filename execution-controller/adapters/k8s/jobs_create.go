@@ -679,8 +679,8 @@ func buildPodSpec(params JobParams, command []string, partialParsePath string) (
 
 // dbtPodSpec is buildPodSpec, with the hydrate-parse-cache init container
 // only when hydrate is true: the recipe of a dbt task the worker follows
-// (Deployer.TaskRecipe) stages no parse cache, so dbt parses the project in
-// full.
+// (Deployer.TaskRecipe) leaves it out and names the parse cache as an input,
+// which the worker's stage-in step stages.
 func dbtPodSpec(params JobParams, command []string, partialParsePath string, hydrate bool) (corev1.PodSpec, error) {
 	if params.ImageTag == "" {
 		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from job params for project %s",

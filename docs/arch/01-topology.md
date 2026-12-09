@@ -26,6 +26,7 @@ flowchart LR
 
   subgraph ExecutionSide
     WK[worker]
+    WJ[the pods of the worker's Jobs]
   end
 
   subgraph Storage
@@ -78,6 +79,7 @@ flowchart LR
   EC --> S3
   WK -->|"gRPC :50057, mutual TLS"| EC
   WK -->|"its two Secrets, its Jobs, their pods and logs"| K8S
+  WJ -->|"HTTP :8099, file port, stage-in and stage-out"| WK
   CAT --> S3
   ST --> S3
   MC --> S3
@@ -175,6 +177,7 @@ flowchart TD
 | Run fence (the runs `run-controller` cancelled, which no gate starts work for) | `execution-controller` | Postgres (`cancelled_runs`) |
 | Workers' leases and connections (which instance holds each worker's connection, its version, clock offset and renewals, its disconnects by reason and its offline spells), the deny list of removed workers, and the intents each worker is sent | `execution-controller` | Postgres (`worker_connections`, `worker_disconnects`, `worker_offline_spells`, `worker_removals`, `worker_intents`) |
 | The Jobs of the attempts a worker runs (every attempt of a dbt task or a Python node): creating each from its recipe, following it, and its sealed exit record until execution-controller stores it | `worker` | Kubernetes (Jobs labelled `continuo.dev/worker`, their annotations) |
+| The files a worker's Jobs read and write: staging them into and out of each pod through the worker's file port, one disk copy of each input that never changes, and each output until execution-controller stored it | `worker` (where each file is stored: `execution-controller`, in the Run intent's `files`) | the worker's file folder (`WORKER_FILE_DIR`, an emptyDir); file port 8099 |
 | Candidate manifest/contract parsing, the unknown-external node of each table no node builds, and S3 upload | `topology-controller` | Redis + S3 (`candidate-sql/<release_id>/candidate_<unique_id>.json` per python node, its validation spec (a dbt node and an unknown-external node have none: a dbt node's validation reads the compiled SQL its project's compile Job stored); `code-bundles/<release_id>/bundle.json` per release; `tenants/default/topologies/<release_id>/topology.json.gz` per release; `tenants/default/topologies/<release_id>/contracts.json.gz`, the contract bundle, written once per release that parses ok) |
 | UI/API facade, public `/api/v1` release API, caller authentication and authorization (login sessions, bearer-token verification, CI bindings) | `ui` | Redis (plain `continuo:uisession:` keys, `AUTH_MODE=oidc`); CI bindings are read from a config file rendered from Helm values; gRPC reads/writes to `run-controller` and reads from `catalog`; HTTP to `release-controller` |
 | LLM agent conversations and tool execution | `agent-chat` | Postgres `continuo_agent_chat` (`threads`, `messages`, `pending_actions`) |
@@ -204,6 +207,7 @@ flowchart TD
   The cron loop fires each schedule's latest due slot once, in a transaction that locks the row, starts the slot's run (`runs.scheduled_for`, one run per slot) and moves the next fire on; a schedule with no cron runs only when someone starts it.
   A dbt model or snapshot with an owner and no tag belongs to no schedule: it is a dormant node, and no cron fires it for its own sake (a cron run whose seed load drops the seed's table still rebuilds a dormant view below that seed).
 - `execution-controller` runs exactly one attempt per dispatch, whatever the number of deliveries, as one Kubernetes Job bounded by `activeDeadlineSeconds`, and never retries a task.
+- The pods of a worker's Jobs read and write continuo's files only through the worker (staging): a recipe names each file by an id, `execution-controller` alone keeps where it is stored (`worker_intents.files`), and the worker reads an input from it with `Fetch` and hands it an output with `Deliver`, so no such pod holds continuo's storage keys, apart from a python-csv node's keys to read its own CSV source (see `components/worker.md`, "Staging").
 - `catalog` owns the node topology, the code-version graph, the contract history and the failure-precedent case base in Neo4j, every node under its tenant (`tenant_id`); it keeps no Postgres, recording the messages each of its consumer groups processed as markers in the Neo4j transaction that writes their data.
   It serves node, code-version, contract and precedent reads, and writes each tenant's live contracts folder to S3.
   The schedule graph and the topology tiles are served by `run-controller` from its own copy of the live release.

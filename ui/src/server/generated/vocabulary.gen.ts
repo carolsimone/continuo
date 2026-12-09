@@ -43,6 +43,9 @@ export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 
 export type IntentWithdrawalReason = 'run_cancelled' | 'worker_offline' | 'control_plane_unavailable';
 export const INTENT_WITHDRAWAL_REASONS: readonly IntentWithdrawalReason[] = ['run_cancelled', 'worker_offline', 'control_plane_unavailable'];
 
+export type WorkerFileState = 'staged' | 'absent' | 'failed' | 'stored' | 'missing';
+export const WORKER_FILE_STATES: readonly WorkerFileState[] = ['staged', 'absent', 'failed', 'stored', 'missing'];
+
 export type NodeRuntime = 'dbt' | 'python' | 'external';
 export const NODE_RUNTIMES: readonly NodeRuntime[] = ['dbt', 'python', 'external'];
 

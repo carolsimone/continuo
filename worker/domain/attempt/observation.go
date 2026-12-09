@@ -48,8 +48,11 @@ type Pod struct {
 	// Deleting is true once the pod carries a deletion timestamp.
 	Deleting bool
 	Inits    []Container
-	// Main is the pod's one main container.
+	// Main is the recipe's main container.
 	Main Container
+	// StageOut is the worker's stage-out step, which runs once the recipe's
+	// main container succeeded; nil in the pod of a recipe with no outputs.
+	StageOut *Container
 }
 
 // Finished reports whether the pod can never run again.
@@ -92,6 +95,17 @@ func (o Observation) MainRunningSince() (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+// StageOutRan reports whether a pod's stage-out step started: the recipe's
+// containers all succeeded.
+func (o Observation) StageOutRan() bool {
+	for _, p := range o.Pods {
+		if p.StageOut != nil && (p.StageOut.StartedAt != nil || p.StageOut.Terminated) {
+			return true
+		}
+	}
+	return false
 }
 
 // Ended reports whether the attempt has ended: no pod of it can run again,
@@ -145,7 +159,11 @@ const (
 // when there is none.
 func (o Observation) StartError() (ending pkgmodel.WorkerEnding, text string, ok bool) {
 	for _, p := range o.Pods {
-		for _, c := range append(append([]Container{}, p.Inits...), p.Main) {
+		containers := append(append([]Container{}, p.Inits...), p.Main)
+		if p.StageOut != nil {
+			containers = append(containers, *p.StageOut)
+		}
+		for _, c := range containers {
 			e, found := startErrors[c.WaitingReason]
 			if !found {
 				continue

@@ -48,8 +48,9 @@ type Config struct {
 	// tries, doubled after each. Defaults 3 and 1 second.
 	CreateTries   int
 	CreateBackoff time.Duration
-	// StoreWait is how long an exit record waits for its log to be stored
-	// before it goes without it. Default 2 minutes.
+	// StoreWait is how long an exit record waits for its log and its
+	// outputs to be stored before it goes without the ones still missing.
+	// Default 2 minutes.
 	StoreWait time.Duration
 	// DeadlineGrace is how long past a Job's deadline the worker waits for
 	// Kubernetes to stop it before it deletes the Job itself. Default 30
@@ -98,11 +99,12 @@ const intentQueue = 256
 
 // Owner owns the worker's attempts; see the package documentation.
 type Owner struct {
-	cfg    Config
-	jobs   ports.Jobs
-	files  ports.Files
-	logger *slog.Logger
-	now    func() time.Time
+	cfg     Config
+	jobs    ports.Jobs
+	logs    ports.Logs
+	outputs ports.Outputs
+	logger  *slog.Logger
+	now     func() time.Time
 	// clock tells how far the worker's clock is off the database's.
 	clock *clock.Gauge
 
@@ -138,6 +140,9 @@ type held struct {
 	startTimeout     time.Duration
 	deadline         time.Duration
 	stopOnStartError bool
+	// outputs are the recipe's outputs, which the attempt's exit record says
+	// what became of.
+	outputs []recipe.File
 	// judged is how the worker judged the attempt when it ended it itself,
 	// nil until it did.
 	judged *attempt.Judged
@@ -151,7 +156,7 @@ type held struct {
 // heldOf returns the attempt the worker follows for the Job j describes.
 func heldOf(j ports.HeldJob) *held {
 	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, intent: j.Intent, createdAt: j.CreatedAt,
-		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, judged: j.Judged}
+		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, outputs: j.Outputs, judged: j.Judged}
 }
 
 // unstored is an exit record waiting to be stored; job is the Job it is
@@ -207,10 +212,11 @@ func (o *Owner) Restore(ctx context.Context) error {
 }
 
 // Run acts on intents, follows the held attempts, delivers their logs
-// through files, sends again the records that wait to be stored and deletes
-// the Jobs whose window passed, until ctx ends.
-func (o *Owner) Run(ctx context.Context, files ports.Files) {
-	o.files = files
+// through logs and hands their outputs over through outputs, sends again
+// the records that wait to be stored and deletes the Jobs whose window
+// passed, until ctx ends. With nil outputs an attempt's outputs are missing.
+func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs) {
+	o.logs, o.outputs = logs, outputs
 	go o.actOnIntents(ctx)
 	check := time.NewTicker(o.cfg.Check)
 	defer check.Stop()
@@ -426,7 +432,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	if _, ok := o.held[j.Name]; !ok {
 		o.held[j.Name] = &held{name: j.Name, attempt: run.Attempt, run: runID, intent: number, createdAt: createdAt,
 			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
-			stopOnStartError: j.StopOnStartError}
+			stopOnStartError: j.StopOnStartError, outputs: run.Recipe.Outputs}
 	}
 	done := o.ledger.DoneUpTo()
 	o.mu.Unlock()
@@ -705,11 +711,13 @@ func mainName(obs attempt.Observation) string {
 	return ""
 }
 
-// finish delivers the log of an attempt that ended, seals its exit record on
-// its Job (when the Job still exists) and sends it. A log that cannot be
-// stored within StoreWait is left out, and the record says so. Each init
-// container that ran has its log read for the result block it printed, which
-// travels on its end in the record.
+// finish delivers the log and the outputs of an attempt that ended, side by
+// side, seals its exit record on its Job (when the Job still exists) and
+// sends it. A log or an output that cannot be stored within StoreWait is
+// left out, and the record says so. Each init container that ran has its log read for the
+// result block it printed, which travels on its end in the record; the
+// stage-in step's log says what became of each input, and the stage-out
+// step's why it did not stage out an output.
 func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	log, complete := "", false
 	main := mainName(obs)
@@ -721,6 +729,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		}
 	}
 	ends := obs.ContainerEnds()
+	var files []attempt.FileEnd
 	for i, c := range ends {
 		if !c.Init || (c.StartedAt == nil && !c.Terminated) {
 			continue
@@ -732,15 +741,30 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 			continue
 		}
 		ends[i].ResultBlock, _ = attempt.Printed(initLog)
+		if c.Name == recipe.StageInContainer {
+			files = attempt.PrintedFiles(initLog)
+		}
 	}
 	o.mu.Lock()
 	judged := h.judged
 	o.mu.Unlock()
 	ending, text := obs.Ending(judged)
 	block, last := attempt.Printed(log)
+	// The log and the outputs are handed over side by side within one
+	// StoreWait, so a log that cannot be stored leaves the outputs their time.
+	storeCtx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
+	defer cancel()
+	var location string
+	delivered := make(chan struct{})
+	go func() {
+		defer close(delivered)
+		location = o.deliver(storeCtx, h, log)
+	}()
+	files = append(files, o.storeOutputs(storeCtx, h, obs)...)
+	<-delivered
 	rec := attempt.Record{Attempt: h.attempt, Intent: h.intent, Ending: ending, PlatformText: text,
-		Containers: ends, LogLocation: o.deliver(ctx, h, log), ResultBlock: block, LastLines: last,
-		JobSucceeded: obs.JobSucceeded}
+		Containers: ends, LogLocation: location, ResultBlock: block, LastLines: last,
+		JobSucceeded: obs.JobSucceeded, Files: files}
 	if main != "" {
 		rec.Output = []attempt.OutputTotal{{Container: main, Bytes: uint64(len(log)), Complete: complete}}
 	}
@@ -757,6 +781,12 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		}
 		job = h.name
 	}
+	if len(h.outputs) > 0 && o.outputs != nil {
+		if err := o.outputs.Release(h.attempt); err != nil {
+			o.logger.Warn("Releasing the attempt's held outputs failed; they go once its Job is gone and the worker starts again",
+				"job_name", h.name, "error", err)
+		}
+	}
 	o.mu.Lock()
 	delete(o.held, h.name)
 	o.unstored[h.attempt] = &unstored{record: rec, job: job}
@@ -765,18 +795,54 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.emit(protocol.Outgoing{Exit: &rec})
 }
 
+// storeOutputs hands execution-controller the outputs of h's attempt, which
+// its stage-out step staged out, until ctx ends, and returns what became of
+// each one; it reads the stage-out step's log for why it did not stage one
+// out.
+func (o *Owner) storeOutputs(ctx context.Context, h *held, obs attempt.Observation) []attempt.FileEnd {
+	if len(h.outputs) == 0 {
+		return nil
+	}
+	if o.outputs == nil {
+		ends := make([]attempt.FileEnd, 0, len(h.outputs))
+		for _, f := range h.outputs {
+			ends = append(ends, attempt.FileEnd{File: f.ID, Output: true, State: pkgmodel.WorkerFileStateMissing,
+				Detail: "this worker hands over no outputs"})
+		}
+		return ends
+	}
+	var printed []attempt.FileEnd
+	if obs.StageOutRan() {
+		stageOutLog, _, err := o.jobs.ReadLog(ctx, h.name, recipe.StageOutContainer)
+		if err != nil {
+			o.logger.Warn("Reading the log of the stage-out step failed", "job_name", h.name, "error", err)
+		}
+		printed = attempt.PrintedFiles(stageOutLog)
+	} else {
+		for _, f := range h.outputs {
+			printed = append(printed, attempt.FileEnd{File: f.ID, Output: true, State: pkgmodel.WorkerFileStateMissing,
+				Detail: "the stage-out step did not run: the recipe's containers did not all succeed"})
+		}
+	}
+	ends := o.outputs.Store(ctx, h.attempt, h.outputs, printed)
+	for _, e := range ends {
+		if e.State != pkgmodel.WorkerFileStateStored {
+			o.logger.Warn("An output of the attempt is missing", "job_name", h.name, "file", e.File, "detail", e.Detail)
+		}
+	}
+	return ends
+}
+
 // deliver hands execution-controller the attempt's log, trying again until
-// it is stored, refused, or StoreWait has passed, and returns where it was
+// it is stored, refused, or ctx ends (StoreWait), and returns where it was
 // stored (empty when it was not).
 func (o *Owner) deliver(ctx context.Context, h *held, log string) string {
 	if log == "" {
 		return ""
 	}
-	ctx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)
-	defer cancel()
 	wait := time.Second
 	for {
-		location, refused, err := o.files.DeliverLog(ctx, h.attempt, log)
+		location, refused, err := o.logs.DeliverLog(ctx, h.attempt, log)
 		switch {
 		case err == nil && refused == "":
 			return location

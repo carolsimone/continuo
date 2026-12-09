@@ -303,7 +303,7 @@ func parseCacheState(msg string) (state, reason string) {
 	case msg == parsecache.Hydrated:
 		return parsecache.Hydrated, ""
 	case strings.HasPrefix(msg, parsecache.DegradedPrefix):
-		return "degraded", strings.TrimPrefix(msg, parsecache.DegradedPrefix)
+		return ParseCacheDegraded, strings.TrimPrefix(msg, parsecache.DegradedPrefix)
 	default:
 		return "unknown", ""
 	}

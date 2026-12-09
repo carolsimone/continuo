@@ -149,6 +149,15 @@ class IntentWithdrawalReason(StrEnum):
     CONTROL_PLANE_UNAVAILABLE = "control_plane_unavailable"
 
 
+class WorkerFileState(StrEnum):
+    """What became of one file an attempt's recipe names, an input the worker stages into the pod or an output it stages out of it. Travels as `state` on each FileEnd of the worker protocol's Exit message (pkg/proto/worker/v1)."""
+    STAGED = "staged"
+    ABSENT = "absent"
+    FAILED = "failed"
+    STORED = "stored"
+    MISSING = "missing"
+
+
 class NodeRuntime(StrEnum):
     """The toolchain that builds a graph node, or external when nothing in continuo builds it."""
     DBT = "dbt"

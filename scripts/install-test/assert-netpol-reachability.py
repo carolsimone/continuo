@@ -110,6 +110,10 @@ REQUIRED_EDGES = [
      "the streams-init Job creates every stream and consumer group of the release"),
 ]
 
+# The worker's file port in every topology this checker renders: none sets
+# metrics.port to 8099, which would move it to 8100.
+WORKER_FILE_PORT = 8099
+
 # Datastores the chart can bundle; an edge to one is checked only while the
 # render holds it.
 DATASTORES = ("postgresql", "redis", "neo4j", "minio")
@@ -662,6 +666,19 @@ def main(argv):
         checks["edges"] += 1
         if ingress_allowed(policies, facts.pod(source), facts.pod(dest), port):
             failures.append(f"ingress {source} -> {dest}:{port} is admitted, want refused  ({why})")
+    if "worker" in facts.workloads:
+        # The stage steps of the worker's Jobs read and write files on the
+        # worker's file port: a pod of one of its Jobs (labelled
+        # continuo.dev/worker) reaches it, and no other pod does.
+        worker = facts.pod("worker")
+        job_pod = Pod(facts.namespace, {"app": "dbt-job", "continuo.dev/worker": "worker"}, "a pod of the worker's Job")
+        for source, want in ((job_pod, True), (Pod(facts.namespace, {"app": "dbt-job"}, "a dbt Job pod of no worker"), False),
+                             (facts.pod("ui"), False)):
+            checks["edges"] += 1
+            if ingress_allowed(policies, source, worker, WORKER_FILE_PORT) != want:
+                failures.append(f"ingress {source.name} -> worker:{WORKER_FILE_PORT} is "
+                                f"{'refused' if want else 'admitted'}, want {'admitted' if want else 'refused'}  "
+                                "(only the pods of the worker's Jobs reach its file port)")
     if facts.proxy:
         proxy_pod = facts.pod(PROXY)
         outsiders = [Pod(OTHER_NAMESPACE, {INSTANCE: facts.instance, NAME: agent},

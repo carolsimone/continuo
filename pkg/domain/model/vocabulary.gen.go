@@ -718,6 +718,52 @@ func (v IntentWithdrawalReason) IsValid() bool {
 	return false
 }
 
+// WorkerFileState — What became of one file an attempt's recipe names, an input the worker stages into the pod or an output it stages out of it. Travels as `state` on each FileEnd of the worker protocol's Exit message (pkg/proto/worker/v1).
+// Values come from the vocabulary "worker_file_state" in contract.yaml, in
+// declaration order.
+type WorkerFileState string
+
+const (
+	// WorkerFileStateStaged — the input reached its scratch folder before the recipe's first container ran.
+	WorkerFileStateStaged WorkerFileState = "staged"
+	// WorkerFileStateAbsent — the store holds no file where execution-controller keeps the input, so it was not staged; the Job runs without an optional input and does not start without a required one. On a line of the stage-out step, the containers did not write the output; an optional output not written is not missing.
+	WorkerFileStateAbsent WorkerFileState = "absent"
+	// WorkerFileStateFailed — the input could not be staged (the worker or execution-controller could not be reached in time, or the file could not be written); the FileEnd's detail says why.
+	WorkerFileStateFailed WorkerFileState = "failed"
+	// WorkerFileStateStored — execution-controller stored the output where it keeps it.
+	WorkerFileStateStored WorkerFileState = "stored"
+	// WorkerFileStateMissing — the output was not stored - the containers did not write it, the steps that stage it out did not run, or storing it took longer than the wait; the FileEnd's detail says which.
+	WorkerFileStateMissing WorkerFileState = "missing"
+)
+
+// WorkerFileStates returns every value in contract.yaml declaration order.
+func WorkerFileStates() []WorkerFileState {
+	return []WorkerFileState{
+		WorkerFileStateStaged,
+		WorkerFileStateAbsent,
+		WorkerFileStateFailed,
+		WorkerFileStateStored,
+		WorkerFileStateMissing,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v WorkerFileState) IsValid() bool {
+	switch v {
+	case WorkerFileStateStaged:
+		return true
+	case WorkerFileStateAbsent:
+		return true
+	case WorkerFileStateFailed:
+		return true
+	case WorkerFileStateStored:
+		return true
+	case WorkerFileStateMissing:
+		return true
+	}
+	return false
+}
+
 // NodeRuntime — The toolchain that builds a graph node, or external when nothing in continuo builds it.
 // Values come from the vocabulary "node_runtime" in contract.yaml, in
 // declaration order.

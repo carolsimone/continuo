@@ -22,7 +22,7 @@ import (
 const minPartSize = 5 << 20
 
 // fakeS3 emulates path-style S3 for this package's tests. It serves
-// GetObject, PutObject, DeleteObject, ListObjectsV2, DeleteObjects and the
+// GetObject, HeadObject, PutObject, DeleteObject, ListObjectsV2, DeleteObjects and the
 // four multipart calls (create, upload part, complete, abort) over objects
 // keyed "<bucket>/<key>". A listing returns keys in order with their sizes and
 // modification times, at most pageSize a page (every key when pageSize is 0),
@@ -91,6 +91,8 @@ func (f *fakeS3) handle(w http.ResponseWriter, r *http.Request) {
 		f.deleteObject(w, bucket+"/"+key)
 	case r.Method == http.MethodGet:
 		f.getObject(w, r, bucket+"/"+key)
+	case r.Method == http.MethodHead:
+		f.headObject(w, bucket+"/"+key)
 	case r.Method == http.MethodPut:
 		f.putObject(w, r, bucket+"/"+key)
 	default:
@@ -107,6 +109,21 @@ func (f *fakeS3) getObject(w http.ResponseWriter, r *http.Request, path string) 
 		return
 	}
 	objectstoretest.Object(obj.body)(w, r)
+}
+
+// headObject answers HeadObject: the object's size and the ETag of its
+// content, or a 404 with no body, as S3 answers a HEAD of a missing key.
+func (f *fakeS3) headObject(w http.ResponseWriter, path string) {
+	f.mu.Lock()
+	obj, ok := f.objects[path]
+	f.mu.Unlock()
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(obj.body)))
+	w.Header().Set("ETag", `"`+etag(obj.body)+`"`)
+	w.WriteHeader(http.StatusOK)
 }
 
 func (f *fakeS3) putObject(w http.ResponseWriter, r *http.Request, path string) {

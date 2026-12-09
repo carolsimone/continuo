@@ -11,6 +11,16 @@ type recipeJSON struct {
 	Job        jobJSON         `json:"job"`
 	Scratch    []string        `json:"scratch,omitempty"`
 	Containers []containerJSON `json:"containers"`
+	Inputs     []fileJSON      `json:"inputs,omitempty"`
+	Outputs    []fileJSON      `json:"outputs,omitempty"`
+}
+
+type fileJSON struct {
+	ID       string `json:"id"`
+	Scratch  string `json:"scratch"`
+	Name     string `json:"name"`
+	Optional bool   `json:"optional,omitempty"`
+	CacheKey string `json:"cache_key,omitempty"`
 }
 
 type jobJSON struct {
@@ -71,6 +81,12 @@ func Encode(r Recipe) ([]byte, error) {
 		}
 		out.Containers = append(out.Containers, cj)
 	}
+	for _, f := range r.Inputs {
+		out.Inputs = append(out.Inputs, fileJSON(f))
+	}
+	for _, f := range r.Outputs {
+		out.Outputs = append(out.Outputs, fileJSON(f))
+	}
 	raw, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("encode recipe %s: %w", r.Job.Name, err)
@@ -101,6 +117,12 @@ func Decode(raw []byte) (Recipe, error) {
 			c.Mounts = append(c.Mounts, Mount(m))
 		}
 		r.Containers = append(r.Containers, c)
+	}
+	for _, f := range in.Inputs {
+		r.Inputs = append(r.Inputs, File(f))
+	}
+	for _, f := range in.Outputs {
+		r.Outputs = append(r.Outputs, File(f))
 	}
 	return r, nil
 }

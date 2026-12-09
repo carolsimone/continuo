@@ -1,10 +1,12 @@
 // Package recipe is the description of one Job that execution-controller
 // writes and the worker follows: its containers, the empty folders they
-// share and its time limits. A recipe names Secrets, and keys of Secrets, only
-// by name and never holds a password or a storage key. The one storage address
-// it carries is a python-csv node's S3_ENDPOINT_URL, the store the node reads
-// its own CSV source from. Check says whether
-// the worker can follow a recipe; Encode and Decode give its JSON form, which
+// share, the files the worker stages in and out of those folders, and its
+// time limits. A recipe names Secrets, and keys of Secrets, only by name and
+// never holds a password or a storage key. It names each file by an id and
+// never by where the file is stored: only execution-controller knows that.
+// The one storage address it carries is a python-csv node's S3_ENDPOINT_URL,
+// the store the node reads its own CSV source from. Check says whether the
+// worker can follow a recipe; Encode and Decode give its JSON form, which
 // execution-controller stores with the Run intent.
 package recipe
 
@@ -12,7 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 // Version is the recipe format version execution-controller writes and the
@@ -32,6 +36,18 @@ const WorkerLabel = "continuo.dev/worker"
 // StopRun of that run reaches it, and refuses a later Run whose recipe names
 // that run.
 const RunLabel = "run-id"
+
+// The names of the containers the worker adds to the pod of a recipe that
+// names files: StageInContainer, first, stages the inputs into their scratch
+// folders, and StageOutContainer, after the recipe's last container, stages
+// the outputs out of theirs. A recipe names no container of its own so.
+const (
+	StageInContainer  = "stage-in"
+	StageOutContainer = "stage-out"
+)
+
+// MaxCacheKeyBytes bounds a File's CacheKey.
+const MaxCacheKeyBytes = 256
 
 // Profile is a container's security profile.
 type Profile string
@@ -61,6 +77,33 @@ type Recipe struct {
 	// Containers lists every init container, in the order they run, then the
 	// one main container.
 	Containers []Container
+	// Inputs are the files the worker stages into their scratch folders
+	// before the first container runs, Outputs the files it stages out of
+	// theirs after the last container ended.
+	Inputs  []File
+	Outputs []File
+}
+
+// File is one file the worker stages for the Job. The worker asks
+// execution-controller for an input, and hands it an output, by the file's
+// ID; execution-controller alone knows where the file is stored.
+type File struct {
+	// ID names the file in the recipe and on the worker connection: 1 to 63
+	// lowercase letters, digits or '-', starting and ending with a letter or
+	// a digit.
+	ID string
+	// Scratch is the scratch folder the file is in, and Name its name there:
+	// a plain file name, never a path.
+	Scratch string
+	Name    string
+	// Optional marks an input the Job runs without when the store holds no
+	// such file or it cannot be fetched, and an output that is not missing
+	// when the containers did not write it.
+	Optional bool
+	// CacheKey is set on an input that never changes: the worker keeps one
+	// copy of it under this key, so every attempt that names the key shares
+	// one download. It names no storage address. Empty on an output.
+	CacheKey string
 }
 
 // Job is the Job's own part of a recipe.
@@ -132,10 +175,14 @@ func (r Recipe) Main() Container {
 // format version, a Job without a name, a start timeout or a deadline, a
 // label the worker sets itself, a scratch folder named twice, no main
 // container or one that is not last, two containers of one name, a container
-// without a name or an image, a profile not in Profiles, a secret key without
-// an environment name, a Secret or a key, or whose environment name the
-// container already sets, or a mount of a scratch folder r does not name or at
-// a path that is not absolute.
+// without a name or an image, or named as a container the worker adds
+// (StageInContainer, StageOutContainer), a profile not in Profiles, a secret
+// key without an environment name, a Secret or a key, or whose environment
+// name the container already sets, a mount of a scratch folder r does not
+// name or at a path that is not absolute, or a file (File) with an id that is
+// no plain word or that another file has, in a scratch folder r does not
+// name, with a name that is no plain file name, at the place of another
+// file, or with a cache key that is too long or on an output.
 func (r Recipe) Check() error {
 	var problems []error
 	if r.Version != Version {
@@ -174,7 +221,50 @@ func (r Recipe) Check() error {
 	if mains != 1 {
 		problems = append(problems, fmt.Errorf("%d main containers, not 1", mains))
 	}
+	problems = append(problems, r.checkFiles(scratch)...)
 	return errors.Join(problems...)
+}
+
+// fileID is the form of a File's ID.
+var fileID = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// checkFiles returns what is wrong with r's inputs and outputs, given its
+// scratch folders.
+func (r Recipe) checkFiles(scratch map[string]bool) []error {
+	var problems []error
+	ids, places := map[string]bool{}, map[string]bool{}
+	for _, list := range []struct {
+		files  []File
+		output bool
+	}{{r.Inputs, false}, {r.Outputs, true}} {
+		for _, f := range list.files {
+			switch {
+			case !fileID.MatchString(f.ID):
+				problems = append(problems, fmt.Errorf("the file id %q is not 1 to 63 lowercase letters, digits or '-'", f.ID))
+			case ids[f.ID]:
+				problems = append(problems, fmt.Errorf("two files have the id %q", f.ID))
+			}
+			ids[f.ID] = true
+			if !scratch[f.Scratch] {
+				problems = append(problems, fmt.Errorf("file %q is in %q, which the recipe's scratch folders do not name", f.ID, f.Scratch))
+			}
+			if f.Name == "" || f.Name == "." || f.Name == ".." || strings.ContainsAny(f.Name, "/\\\x00") {
+				problems = append(problems, fmt.Errorf("file %q is named %q, not a plain file name", f.ID, f.Name))
+			}
+			place := f.Scratch + "/" + f.Name
+			if places[place] {
+				problems = append(problems, fmt.Errorf("two files are at %s", place))
+			}
+			places[place] = true
+			switch {
+			case list.output && f.CacheKey != "":
+				problems = append(problems, fmt.Errorf("output %q has a cache key, which only an input has", f.ID))
+			case len(f.CacheKey) > MaxCacheKeyBytes:
+				problems = append(problems, fmt.Errorf("file %q has a cache key longer than %d bytes", f.ID, MaxCacheKeyBytes))
+			}
+		}
+	}
+	return problems
 }
 
 // check returns what is wrong with c, given the scratch folders of its
@@ -184,6 +274,8 @@ func (c Container) check(scratch, names map[string]bool) []error {
 	switch {
 	case c.Name == "":
 		problems = append(problems, errors.New("a container has no name"))
+	case c.Name == StageInContainer || c.Name == StageOutContainer:
+		problems = append(problems, fmt.Errorf("a container is named %q, as a container the worker adds", c.Name))
 	case names[c.Name]:
 		problems = append(problems, fmt.Errorf("two containers are named %q", c.Name))
 	}

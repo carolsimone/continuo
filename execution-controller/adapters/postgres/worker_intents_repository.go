@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -64,13 +65,48 @@ func (r *workerIntentRepository) AddRun(ctx context.Context, in workerconn.RunIn
 	if err != nil {
 		return err
 	}
+	var files []byte
+	if len(in.Files) > 0 {
+		places := make(map[string]filePlaceJSON, len(in.Files))
+		for id, p := range in.Files {
+			places[id] = filePlaceJSON{Location: p.Location, Output: p.Output}
+		}
+		if files, err = json.Marshal(places); err != nil {
+			return fmt.Errorf("encode the file places of attempt %s: %w", in.Attempt, err)
+		}
+	}
 	if _, err := r.exec.ExecContext(ctx, `
-		INSERT INTO worker_intents (tenant_id, worker_id, deployment_id, kind, start_by, recipe)
-		VALUES ($1, $2, $3, $4, $5, $6)`,
-		in.TenantID, in.WorkerID, in.Attempt, runIntentKind, in.StartBy, raw); err != nil {
+		INSERT INTO worker_intents (tenant_id, worker_id, deployment_id, kind, start_by, recipe, files)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		in.TenantID, in.WorkerID, in.Attempt, runIntentKind, in.StartBy, raw, files); err != nil {
 		return fmt.Errorf("write the Run intent of attempt %s for worker %s/%s: %w", in.Attempt, in.TenantID, in.WorkerID, err)
 	}
 	return nil
+}
+
+func (r *workerIntentRepository) RunFile(ctx context.Context, id workerconn.Identity, attempt uuid.UUID, file string) (workerconn.FilePlace, bool, error) {
+	var raw []sql.NullString
+	if err := r.exec.SelectContext(ctx, &raw, `
+		SELECT files::text FROM worker_intents
+		WHERE tenant_id = $1 AND worker_id = $2 AND deployment_id = $3 AND kind = $4`,
+		id.TenantID, id.WorkerID, attempt, runIntentKind); err != nil {
+		return workerconn.FilePlace{}, false, fmt.Errorf("read the file places of attempt %s: %w", attempt, err)
+	}
+	if len(raw) == 0 || !raw[0].Valid {
+		return workerconn.FilePlace{}, false, nil
+	}
+	var places map[string]filePlaceJSON
+	if err := json.Unmarshal([]byte(raw[0].String), &places); err != nil {
+		return workerconn.FilePlace{}, false, fmt.Errorf("read the file places of attempt %s: %w", attempt, err)
+	}
+	place, ok := places[file]
+	return workerconn.FilePlace{Location: place.Location, Output: place.Output}, ok, nil
+}
+
+// filePlaceJSON is one file place as worker_intents.files holds it.
+type filePlaceJSON struct {
+	Location string `json:"location"`
+	Output   bool   `json:"output,omitempty"`
 }
 
 func (r *workerIntentRepository) AddStop(ctx context.Context, id workerconn.Identity, attempt uuid.UUID) error {

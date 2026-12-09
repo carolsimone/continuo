@@ -290,3 +290,32 @@ func podSpec(serviceAccount string) corev1.PodSpec {
 	return corev1.PodSpec{ServiceAccountName: serviceAccount, AutomountServiceAccountToken: &automount,
 		Containers: []corev1.Container{{Name: "main", Image: "registry.k8s.io/pause:3.10"}}}
 }
+
+// A recipe with outputs makes a Job the API server accepts, its own
+// containers run as init containers and the stage-out step as the pod's main
+// container, and List reads the outputs back from the Job's notes; a sealed
+// record says what became of each file, and that survives a read too.
+func TestAJobWithOutputsAndARecordWithFilesSurviveTheAPIServer(t *testing.T) {
+	jobs := newWorkerFixture(t).jobs
+	ctx := context.Background()
+	r := readGoldenRecipe(t, "dbt-run")
+	r.Scratch = append(r.Scratch, "out")
+	r.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}, {ID: "extras", Scratch: "out", Name: "extras.json", Optional: true}}
+	require.NoError(t, r.Check())
+	_, _, err := jobs.Create(ctx, "a-1", 1041, r)
+	require.NoError(t, err)
+
+	rec := attempt.Record{Attempt: "a-1", Intent: 1041, Ending: pkgmodel.WorkerEndingNone, Files: []attempt.FileEnd{
+		{File: "parse-cache", State: pkgmodel.WorkerFileStateStaged},
+		{File: "manifest", Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://continuo/sales/r42/manifest.json"},
+		{File: "extras", Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "the stage-out step did not hand it to the worker"},
+	}}.Sealed()
+	require.NoError(t, jobs.Seal(ctx, r.Job.Name, rec))
+
+	held, err := jobs.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, held, 1)
+	assert.Equal(t, []recipe.File{{ID: "manifest"}, {ID: "extras", Optional: true}}, held[0].Outputs)
+	require.NotNil(t, held[0].Sealed)
+	assert.Equal(t, rec, *held[0].Sealed)
+}

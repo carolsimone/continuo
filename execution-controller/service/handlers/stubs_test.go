@@ -174,6 +174,10 @@ type recordingIntents struct {
 	claims []uuid.UUID
 }
 
+func (r *recordingIntents) RunFile(context.Context, workerconn.Identity, uuid.UUID, string) (workerconn.FilePlace, bool, error) {
+	return workerconn.FilePlace{}, false, nil
+}
+
 func (r *recordingIntents) WorkerOf(context.Context, string) (string, bool, error) {
 	return r.worker, r.worker != "", nil
 }

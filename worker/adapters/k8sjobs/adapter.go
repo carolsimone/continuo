@@ -18,9 +18,11 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
+	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -39,9 +41,14 @@ type Jobs struct {
 	clientset kubernetes.Interface
 	settings  Settings
 	changes   chan string
+	// pods reads the pods the watch holds; nil until Watch started.
+	podLister corelisters.PodLister
 }
 
-var _ ports.Jobs = (*Jobs)(nil)
+var (
+	_ ports.Jobs         = (*Jobs)(nil)
+	_ ports.PodAddresses = (*Jobs)(nil)
+)
 
 // New returns the adapter over clientset.
 func New(clientset kubernetes.Interface, settings Settings) *Jobs {
@@ -92,11 +99,54 @@ func (j *Jobs) Watch(ctx context.Context) error {
 	if _, err := podInformer.AddEventHandler(handler); err != nil {
 		return fmt.Errorf("watch the pods of the worker's Jobs: %w", err)
 	}
+	lister := factory.Core().V1().Pods().Lister()
 	factory.Start(ctx.Done())
 	if !cache.WaitForCacheSync(ctx.Done(), jobInformer.HasSynced, podInformer.HasSynced) {
 		return fmt.Errorf("watch the worker's Jobs: %w", ctx.Err())
 	}
+	j.podLister = lister
 	return nil
+}
+
+// PodAddresses returns the IP address of every pod of the Job of the name
+// that is still running or about to: a finished pod's address may already
+// belong to another pod. It reads the watch's copy of the pods, and reads
+// them live when that copy shows no address yet, as for a pod the watch has
+// not seen get one.
+func (j *Jobs) PodAddresses(ctx context.Context, job string) ([]string, error) {
+	if j.podLister != nil {
+		pods, err := j.podLister.Pods(j.settings.Namespace).List(labels.SelectorFromSet(labels.Set{jobNameLabel: job}))
+		if err == nil {
+			if addrs := addressesOf(pods); len(addrs) > 0 {
+				return addrs, nil
+			}
+		}
+	}
+	live, err := j.podsOf(ctx, job)
+	if err != nil {
+		return nil, err
+	}
+	pods := make([]*corev1.Pod, 0, len(live))
+	for i := range live {
+		pods = append(pods, &live[i])
+	}
+	return addressesOf(pods), nil
+}
+
+func addressesOf(pods []*corev1.Pod) []string {
+	var out []string
+	for _, p := range pods {
+		if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		for _, ip := range p.Status.PodIPs {
+			out = append(out, ip.IP)
+		}
+		if len(p.Status.PodIPs) == 0 && p.Status.PodIP != "" {
+			out = append(out, p.Status.PodIP)
+		}
+	}
+	return out
 }
 
 // Changes receives the name of a Job whose Job or pods changed.
@@ -107,7 +157,7 @@ func (j *Jobs) Changes() <-chan string { return j.changes }
 // does not is ports.ErrNameTaken. It returns the Job's creation time, the
 // local time when the API answers none.
 func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe) (time.Time, bool, error) {
-	job := JobOf(j.settings, r, att, intent)
+	job := JobOf(j.settings, r, att, intent, time.Now())
 	created, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Create(ctx, job, metav1.CreateOptions{})
 	if err == nil {
 		return creationOf(created), false, nil
@@ -157,7 +207,7 @@ func (j *Jobs) Observe(ctx context.Context, name string) (attempt.Observation, e
 			}
 		}
 	}
-	pods, err := j.pods(ctx, name)
+	pods, err := j.podsOf(ctx, name)
 	if err != nil {
 		return attempt.Observation{}, err
 	}
@@ -167,7 +217,7 @@ func (j *Jobs) Observe(ctx context.Context, name string) (attempt.Observation, e
 	return o, nil
 }
 
-func (j *Jobs) pods(ctx context.Context, name string) ([]corev1.Pod, error) {
+func (j *Jobs) podsOf(ctx context.Context, name string) ([]corev1.Pod, error) {
 	list, err := j.clientset.CoreV1().Pods(j.settings.Namespace).List(ctx, metav1.ListOptions{LabelSelector: jobNameLabel + "=" + name})
 	if err != nil {
 		return nil, fmt.Errorf("list the pods of Job %s: %w", name, err)
@@ -175,13 +225,27 @@ func (j *Jobs) pods(ctx context.Context, name string) ([]corev1.Pod, error) {
 	return list.Items, nil
 }
 
+// podOf reads a pod of the worker's Job. In the pod of a recipe with
+// outputs, whose main container is the stage-out step, the recipe's main
+// container is the last init container: it is read as the pod's main
+// container, and the stage-out step on its own.
 func podOf(p corev1.Pod) attempt.Pod {
 	out := attempt.Pod{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Message: p.Status.Message,
 		Deleting: p.DeletionTimestamp != nil}
-	for _, c := range p.Spec.InitContainers {
+	inits := p.Spec.InitContainers
+	stagesOut := len(p.Spec.Containers) > 0 && p.Spec.Containers[0].Name == recipe.StageOutContainer && len(inits) > 0
+	if stagesOut {
+		inits = inits[:len(inits)-1]
+	}
+	for _, c := range inits {
 		out.Inits = append(out.Inits, containerOf(c.Name, p.Status.InitContainerStatuses))
 	}
-	if len(p.Spec.Containers) > 0 {
+	switch {
+	case stagesOut:
+		out.Main = containerOf(p.Spec.InitContainers[len(inits)].Name, p.Status.InitContainerStatuses)
+		stageOut := containerOf(recipe.StageOutContainer, p.Status.ContainerStatuses)
+		out.StageOut = &stageOut
+	case len(p.Spec.Containers) > 0:
 		out.Main = containerOf(p.Spec.Containers[0].Name, p.Status.ContainerStatuses)
 	}
 	return out
@@ -226,7 +290,7 @@ func (j *Jobs) Delete(ctx context.Context, name string) error {
 // ReadLog reads the log of the container of the name, init or main, of the
 // Job's first pod; a Job with no pod has none.
 func (j *Jobs) ReadLog(ctx context.Context, name, container string) (string, bool, error) {
-	pods, err := j.pods(ctx, name)
+	pods, err := j.podsOf(ctx, name)
 	if err != nil || len(pods) == 0 {
 		return "", err == nil, err
 	}
@@ -295,6 +359,7 @@ func (j *Jobs) List(ctx context.Context) ([]ports.HeldJob, error) {
 		h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], Run: job.Labels[recipe.RunLabel], CreatedAt: job.CreationTimestamp.Time,
 			StopOnStartError: a[annotationStopOnStartError] == "true"}
 		h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
+		h.Outputs = decodeOutputs(a[annotationOutputs])
 		h.StartTimeout = seconds(a[annotationStartTimeout])
 		h.Deadline = seconds(a[annotationDeadline])
 		if raw := a[annotationJudged]; raw != "" {
@@ -344,6 +409,7 @@ type recordJSON struct {
 	ResultBlock  string          `json:"result_block,omitempty"`
 	LastLines    string          `json:"last_lines,omitempty"`
 	JobSucceeded bool            `json:"job_succeeded,omitempty"`
+	Files        []fileJSON      `json:"files,omitempty"`
 	Digest       string          `json:"digest"`
 }
 
@@ -360,6 +426,15 @@ type containerJSON struct {
 	ResultBlock string `json:"result_block,omitempty"`
 }
 
+// fileJSON is what became of one file, as a sealed record holds it.
+type fileJSON struct {
+	File     string `json:"file"`
+	Output   bool   `json:"output,omitempty"`
+	State    string `json:"state"`
+	Detail   string `json:"detail,omitempty"`
+	Location string `json:"location,omitempty"`
+}
+
 type outputJSON struct {
 	Container string `json:"container"`
 	Bytes     uint64 `json:"bytes"`
@@ -373,6 +448,9 @@ func recordToJSON(r attempt.Record) recordJSON {
 	for _, c := range r.Containers {
 		out.Containers = append(out.Containers, containerJSON(c))
 	}
+	for _, f := range r.Files {
+		out.Files = append(out.Files, fileJSON{File: f.File, Output: f.Output, State: string(f.State), Detail: f.Detail, Location: f.Location})
+	}
 	for _, o := range r.Output {
 		out.Output = append(out.Output, outputJSON(o))
 	}
@@ -385,6 +463,10 @@ func (r recordJSON) toDomain() attempt.Record {
 		ResultBlock: r.ResultBlock, LastLines: r.LastLines, JobSucceeded: r.JobSucceeded, Digest: r.Digest}
 	for _, c := range r.Containers {
 		out.Containers = append(out.Containers, attempt.ContainerEnd(c))
+	}
+	for _, f := range r.Files {
+		out.Files = append(out.Files, attempt.FileEnd{File: f.File, Output: f.Output, State: pkgmodel.WorkerFileState(f.State),
+			Detail: f.Detail, Location: f.Location})
 	}
 	for _, o := range r.Output {
 		out.Output = append(out.Output, attempt.OutputTotal(o))

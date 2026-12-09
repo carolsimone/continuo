@@ -22,6 +22,7 @@ const (
 	WorkerConnection_Register_FullMethodName = "/worker.v1.WorkerConnection/Register"
 	WorkerConnection_Attempts_FullMethodName = "/worker.v1.WorkerConnection/Attempts"
 	WorkerConnection_Deliver_FullMethodName  = "/worker.v1.WorkerConnection/Deliver"
+	WorkerConnection_Fetch_FullMethodName    = "/worker.v1.WorkerConnection/Fetch"
 )
 
 // WorkerConnectionClient is the client API for WorkerConnection service.
@@ -60,12 +61,20 @@ type WorkerConnectionClient interface {
 	// a new one, so a worker holds at most one control stream at a time.
 	Attempts(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[FromWorker, ToWorker], error)
 	// Deliver hands execution-controller one file the worker holds for an
-	// attempt: the first chunk names the attempt and the kind of file, and
-	// every chunk carries the next bytes. execution-controller stores the file
-	// once the worker closes its side, and answers where it stored it, or why it
+	// attempt: the first chunk names the attempt and the kind of file (and,
+	// for an output, the id the attempt's recipe gives it), and every chunk
+	// carries the next bytes. execution-controller stores the file once the
+	// worker closes its side, and answers where it stored it, or why it
 	// refused it. It shares the connection of the control stream, so a large
 	// file never holds back an intent.
 	Deliver(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[FileChunk, FileStored], error)
+	// Fetch hands the worker one input of an attempt it runs, the file the
+	// attempt's recipe names by id: execution-controller answers one
+	// FetchHeader, then, when it sends the file, the file's bytes in data
+	// chunks. Only execution-controller knows where the file is stored. It
+	// shares the connection of the control stream, and HTTP/2 gives each call
+	// its own flow control, so a large file never holds back an intent.
+	Fetch(ctx context.Context, in *FetchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FetchChunk], error)
 }
 
 type workerConnectionClient struct {
@@ -112,6 +121,25 @@ func (c *workerConnectionClient) Deliver(ctx context.Context, opts ...grpc.CallO
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerConnection_DeliverClient = grpc.ClientStreamingClient[FileChunk, FileStored]
 
+func (c *workerConnectionClient) Fetch(ctx context.Context, in *FetchRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FetchChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkerConnection_ServiceDesc.Streams[2], WorkerConnection_Fetch_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[FetchRequest, FetchChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerConnection_FetchClient = grpc.ServerStreamingClient[FetchChunk]
+
 // WorkerConnectionServer is the server API for WorkerConnection service.
 // All implementations must embed UnimplementedWorkerConnectionServer
 // for forward compatibility.
@@ -148,12 +176,20 @@ type WorkerConnectionServer interface {
 	// a new one, so a worker holds at most one control stream at a time.
 	Attempts(grpc.BidiStreamingServer[FromWorker, ToWorker]) error
 	// Deliver hands execution-controller one file the worker holds for an
-	// attempt: the first chunk names the attempt and the kind of file, and
-	// every chunk carries the next bytes. execution-controller stores the file
-	// once the worker closes its side, and answers where it stored it, or why it
+	// attempt: the first chunk names the attempt and the kind of file (and,
+	// for an output, the id the attempt's recipe gives it), and every chunk
+	// carries the next bytes. execution-controller stores the file once the
+	// worker closes its side, and answers where it stored it, or why it
 	// refused it. It shares the connection of the control stream, so a large
 	// file never holds back an intent.
 	Deliver(grpc.ClientStreamingServer[FileChunk, FileStored]) error
+	// Fetch hands the worker one input of an attempt it runs, the file the
+	// attempt's recipe names by id: execution-controller answers one
+	// FetchHeader, then, when it sends the file, the file's bytes in data
+	// chunks. Only execution-controller knows where the file is stored. It
+	// shares the connection of the control stream, and HTTP/2 gives each call
+	// its own flow control, so a large file never holds back an intent.
+	Fetch(*FetchRequest, grpc.ServerStreamingServer[FetchChunk]) error
 	mustEmbedUnimplementedWorkerConnectionServer()
 }
 
@@ -172,6 +208,9 @@ func (UnimplementedWorkerConnectionServer) Attempts(grpc.BidiStreamingServer[Fro
 }
 func (UnimplementedWorkerConnectionServer) Deliver(grpc.ClientStreamingServer[FileChunk, FileStored]) error {
 	return status.Error(codes.Unimplemented, "method Deliver not implemented")
+}
+func (UnimplementedWorkerConnectionServer) Fetch(*FetchRequest, grpc.ServerStreamingServer[FetchChunk]) error {
+	return status.Error(codes.Unimplemented, "method Fetch not implemented")
 }
 func (UnimplementedWorkerConnectionServer) mustEmbedUnimplementedWorkerConnectionServer() {}
 func (UnimplementedWorkerConnectionServer) testEmbeddedByValue()                          {}
@@ -226,6 +265,17 @@ func _WorkerConnection_Deliver_Handler(srv interface{}, stream grpc.ServerStream
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkerConnection_DeliverServer = grpc.ClientStreamingServer[FileChunk, FileStored]
 
+func _WorkerConnection_Fetch_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(FetchRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(WorkerConnectionServer).Fetch(m, &grpc.GenericServerStream[FetchRequest, FetchChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkerConnection_FetchServer = grpc.ServerStreamingServer[FetchChunk]
+
 // WorkerConnection_ServiceDesc is the grpc.ServiceDesc for WorkerConnection service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -249,6 +299,11 @@ var WorkerConnection_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "Deliver",
 			Handler:       _WorkerConnection_Deliver_Handler,
 			ClientStreams: true,
+		},
+		{
+			StreamName:    "Fetch",
+			Handler:       _WorkerConnection_Fetch_Handler,
+			ServerStreams: true,
 		},
 	},
 	Metadata: "proto/worker/v1/worker.proto",

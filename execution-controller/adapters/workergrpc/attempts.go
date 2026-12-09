@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
@@ -30,6 +31,13 @@ type Option func(*Server)
 // takes none: it logs each such message and answers Deliver with a refusal.
 func WithReports(reports *workerreports.Service) Option {
 	return func(s *Server) { s.reports = reports }
+}
+
+// WithFiles makes the worker port serve the workers' files through files:
+// the inputs their Jobs read (Fetch) and the outputs they write (Deliver).
+// Without it the port refuses both.
+func WithFiles(files *workerfiles.Service) Option {
+	return func(s *Server) { s.files = files }
 }
 
 // intentRetry is how soon a control stream tries again to queue the intents
@@ -173,10 +181,13 @@ func (s *Server) exit(ctx context.Context, log *slog.Logger, id domain.Identity,
 }
 
 // Deliver stores a file a worker hands over for one of its attempts: the
-// attempt's log (workerprotocol.FileKindLog), the one kind it takes. A file
-// larger than workerprotocol.MaxFileBytes, of another kind, or of an attempt that is not
-// the worker's is refused with a message; a store that fails is UNAVAILABLE,
-// and the worker tries again.
+// attempt's log (workerprotocol.FileKindLog), up to workerprotocol.MaxFileBytes, or an
+// output its recipe names (workerprotocol.FileKindOutput), written to the
+// store as it arrives, up to workerprotocol.MaxOutputBytes. A file of
+// another kind, a larger one, or one the worker may not write (another
+// worker's attempt, or a file its recipe does not name as an output) is
+// refused with a message; a store that fails is UNAVAILABLE, and the worker
+// tries again.
 func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	ctx := stream.Context()
 	id := identityFrom(ctx)
@@ -186,18 +197,27 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 		return err
 	}
 	refuse := func(why string) error {
-		log.Warn("File refused", "attempt", first.GetAttempt(), "kind", first.GetKind(), "reason", why)
+		log.Warn("File refused", "attempt", first.GetAttempt(), "kind", first.GetKind(), "file", first.GetFile(), "reason", why)
 		return stream.SendAndClose(&workerv1.FileStored{Refused: why})
-	}
-	if first.GetKind() != workerprotocol.FileKindLog {
-		return refuse(fmt.Sprintf("execution-controller takes no file of kind %q", first.GetKind()))
-	}
-	if s.reports == nil {
-		return refuse("this worker port takes no files")
 	}
 	attempt, err := uuid.Parse(first.GetAttempt())
 	if err != nil {
 		return refuse(fmt.Sprintf("attempt %q is no attempt id", first.GetAttempt()))
+	}
+	switch first.GetKind() {
+	case workerprotocol.FileKindLog:
+		return s.deliverLog(stream, log, id, attempt, first, refuse)
+	case workerprotocol.FileKindOutput:
+		return s.deliverOutput(stream, log, id, attempt, first, refuse)
+	}
+	return refuse(fmt.Sprintf("execution-controller takes no file of kind %q", first.GetKind()))
+}
+
+// deliverLog stores the attempt's log, read whole from the stream.
+func (s *Server) deliverLog(stream workerv1.WorkerConnection_DeliverServer, log *slog.Logger, id domain.Identity,
+	attempt uuid.UUID, first *workerv1.FileChunk, refuse func(string) error) error {
+	if s.reports == nil {
+		return refuse("this worker port takes no files")
 	}
 	data := append([]byte(nil), first.GetData()...)
 	for {
@@ -213,7 +233,7 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 		}
 		data = append(data, chunk.GetData()...)
 	}
-	location, refused, err := s.reports.StoreLog(ctx, id, attempt, string(data))
+	location, refused, err := s.reports.StoreLog(stream.Context(), id, attempt, string(data))
 	if err != nil {
 		log.Error("Storing a delivered log failed", "attempt", attempt, "error", err)
 		return status.Error(codes.Unavailable, "execution-controller could not store the file; deliver it again")
@@ -223,6 +243,111 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	}
 	log.Info("Log stored", "attempt", attempt, "bytes", len(data), "location", location)
 	return stream.SendAndClose(&workerv1.FileStored{Location: location})
+}
+
+// errOutputTooLarge is what reading an output past
+// workerprotocol.MaxOutputBytes fails with, so nothing of it is stored.
+var errOutputTooLarge = fmt.Errorf("the file is larger than %d bytes", workerprotocol.MaxOutputBytes)
+
+// deliverOutput stores an output of the attempt as its chunks arrive.
+func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, log *slog.Logger, id domain.Identity,
+	attempt uuid.UUID, first *workerv1.FileChunk, refuse func(string) error) error {
+	if s.files == nil {
+		return refuse("this worker port takes no outputs")
+	}
+	body := &chunkReader{stream: stream, pending: first.GetData()}
+	location, refused, err := s.files.Store(stream.Context(), id, attempt, first.GetFile(), body)
+	switch {
+	case refused != "":
+		return refuse(refused)
+	case errors.Is(err, errOutputTooLarge):
+		return refuse(errOutputTooLarge.Error())
+	case err != nil:
+		log.Error("Storing a delivered output failed", "attempt", attempt, "file", first.GetFile(), "error", err)
+		return status.Error(codes.Unavailable, "execution-controller could not store the file; deliver it again")
+	}
+	log.Info("Output stored", "attempt", attempt, "file", first.GetFile(), "bytes", body.read, "location", location)
+	return stream.SendAndClose(&workerv1.FileStored{Location: location})
+}
+
+// chunkReader reads the bytes of a Deliver call's chunks as they arrive,
+// failing with errOutputTooLarge past workerprotocol.MaxOutputBytes.
+type chunkReader struct {
+	stream  workerv1.WorkerConnection_DeliverServer
+	pending []byte
+	read    int64
+}
+
+func (r *chunkReader) Read(p []byte) (int, error) {
+	for len(r.pending) == 0 {
+		chunk, err := r.stream.Recv()
+		if err != nil {
+			return 0, err
+		}
+		r.pending = chunk.GetData()
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	if r.read += int64(n); r.read > workerprotocol.MaxOutputBytes {
+		return 0, errOutputTooLarge
+	}
+	return n, nil
+}
+
+// Fetch sends a worker one input of one of its attempts: a header (absent,
+// unchanged since the version the worker keeps, refused, or the file's
+// version and size), then the file's bytes in chunks of
+// workerprotocol.FileChunkBytes. A store that fails is UNAVAILABLE, and the
+// worker tries again.
+func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnection_FetchServer) error {
+	ctx := stream.Context()
+	id := identityFrom(ctx)
+	log := s.logger.With("tenant", id.TenantID, "worker", id.WorkerID, "attempt", req.GetAttempt(), "file", req.GetFile())
+	header := func(h *workerv1.FetchHeader) error {
+		return stream.Send(&workerv1.FetchChunk{Body: &workerv1.FetchChunk_Header{Header: h}})
+	}
+	if s.files == nil {
+		return header(&workerv1.FetchHeader{Refused: "this worker port serves no files"})
+	}
+	attempt, err := uuid.Parse(req.GetAttempt())
+	if err != nil {
+		return header(&workerv1.FetchHeader{Refused: fmt.Sprintf("attempt %q is no attempt id", req.GetAttempt())})
+	}
+	opened, err := s.files.Open(ctx, id, attempt, req.GetFile(), req.GetHave())
+	switch {
+	case err != nil:
+		log.Error("Opening an input for the worker failed", "error", err)
+		return status.Error(codes.Unavailable, "execution-controller could not read the file; fetch it again")
+	case opened.Refused != "":
+		log.Warn("Input refused", "reason", opened.Refused)
+		return header(&workerv1.FetchHeader{Refused: opened.Refused})
+	case opened.Absent:
+		return header(&workerv1.FetchHeader{Absent: true})
+	case opened.Unchanged:
+		return header(&workerv1.FetchHeader{Unchanged: true, Version: opened.Version, Size: opened.Size})
+	}
+	defer func() { _ = opened.Body.Close() }()
+	if err := header(&workerv1.FetchHeader{Version: opened.Version, Size: opened.Size}); err != nil {
+		return err
+	}
+	buf := make([]byte, workerprotocol.FileChunkBytes)
+	for sent := int64(0); ; {
+		n, readErr := io.ReadFull(opened.Body, buf)
+		if n > 0 {
+			if err := stream.Send(&workerv1.FetchChunk{Body: &workerv1.FetchChunk_Data{Data: buf[:n]}}); err != nil {
+				return err
+			}
+			sent += int64(n)
+		}
+		switch {
+		case errors.Is(readErr, io.EOF), errors.Is(readErr, io.ErrUnexpectedEOF):
+			log.Info("Input sent", "bytes", sent, "version", opened.Version)
+			return nil
+		case readErr != nil:
+			log.Error("Reading an input for the worker failed", "error", readErr)
+			return status.Error(codes.Unavailable, "execution-controller could not read the file; fetch it again")
+		}
+	}
 }
 
 // intentToProto is the message that sends in, numbered and at epoch; it
@@ -269,7 +394,20 @@ func recipeToProto(r recipe.Recipe) *workerv1.Recipe {
 		}
 		out.Containers = append(out.Containers, pc)
 	}
+	for _, f := range r.Inputs {
+		out.Inputs = append(out.Inputs, fileToProto(f))
+	}
+	for _, f := range r.Outputs {
+		out.Outputs = append(out.Outputs, fileToProto(f))
+	}
 	return out
+}
+
+// fileToProto is a file of a recipe as the Run intent carries it: its id,
+// scratch folder, name, whether it is optional and its cache key, never
+// where it is stored.
+func fileToProto(f recipe.File) *workerv1.RecipeFile {
+	return &workerv1.RecipeFile{Id: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey}
 }
 
 func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
@@ -307,6 +445,10 @@ func exitFromProto(e *workerv1.Exit) (uuid.UUID, model.ExitRecord, error) {
 			end.FinishedAt = &t
 		}
 		rec.Containers = append(rec.Containers, end)
+	}
+	for _, f := range e.GetFiles() {
+		rec.Files = append(rec.Files, model.FileEnd{File: f.GetFile(), Output: f.GetOutput(),
+			State: pkgmodel.WorkerFileState(f.GetState()), Detail: f.GetDetail(), Location: f.GetLocation()})
 	}
 	return attempt, rec, nil
 }
