@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -50,9 +51,23 @@ func waitForRunIntent(t *testing.T, ctx context.Context, clients *testClients, t
 	pollUntil(t, ctx, 2*time.Minute, 500*time.Millisecond, func() (bool, error) {
 		var err error
 		in, err = readRunIntent(ctx, clients, taskID, n)
-		return err == nil, nil
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil, err
 	}, fmt.Sprintf("execution-controller wrote no Run intent of attempt %d of task %s", n, taskID))
 	return in
+}
+
+// scaleBackToOneWhenDone scales the Deployment back to one replica once the
+// test ends, whatever it scaled it to.
+func scaleBackToOneWhenDone(t *testing.T, deployment string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if out, err := kubectlOut(context.Background(), "scale", "deployment/"+deployment, "--replicas=1"); err != nil {
+			t.Logf("scale %s back to one replica: %v: %s", deployment, err, out)
+		}
+	})
 }
 
 // takeWorkerOffline scales the worker to zero and waits until its pod is gone
@@ -69,9 +84,9 @@ func takeWorkerOffline(t *testing.T, ctx context.Context, clients *testClients) 
 	}, func() string { return "the worker never went offline: " + last.String() })
 }
 
-// waitForWorkerSnapshotHandled waits until the worker holds its lease at an
-// epoch above after and execution-controller handled the end of its snapshot
-// on that connection, and returns the epoch. The worker sends its check
+// waitForWorkerSnapshotHandled waits until an execution-controller instance
+// holds the worker's lease at an epoch above after and handled the end of the
+// worker's snapshot on that connection, and returns the epoch. The worker sends its check
 // results (its clock offset) right after its snapshot, on the same stream,
 // and execution-controller handles a connection's messages in order; a new
 // worker pod's Hello names no clock offset, so the offset stored at the
@@ -117,6 +132,25 @@ func startRunWhileWorkerOffline(t *testing.T, ctx context.Context, clients *test
 	return o
 }
 
+// postponeStartBy moves the start-by time of the attempt of an unsent Run
+// ten minutes on, in its Run and in the attempt's row, so neither the worker
+// (start_by_passed) nor execution-controller (an unanswered Run) acts on it
+// while the test brings the worker back.
+func postponeStartBy(t *testing.T, ctx context.Context, clients *testClients, run runIntent) {
+	t.Helper()
+	tx, err := clients.executionDB.BeginTxx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	moved, err := tx.ExecContext(ctx, `UPDATE worker_intents SET start_by = now() + interval '10 minutes' WHERE id = $1 AND number IS NULL`, run.ID)
+	require.NoError(t, err)
+	rows, err := moved.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(1), rows, "the Run was still unsent when the test moved its start-by time")
+	_, err = tx.ExecContext(ctx, `UPDATE deployments SET start_by = now() + interval '10 minutes' WHERE id = $1`, run.Deployment)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+}
+
 // workerLogLine is one line the worker logged.
 type workerLogLine struct {
 	Msg    string `json:"msg"`
@@ -155,37 +189,14 @@ func waitForWorkerRefusal(t *testing.T, ctx context.Context, pod string, number 
 	return refusal
 }
 
-// kubectlApply applies the manifest in the default namespace.
-func kubectlApply(ctx context.Context, manifest []byte) (string, error) {
-	cmd := exec.CommandContext(ctx, "kubectl", "apply", "-n", "default", "-f", "-")
-	cmd.Stdin = bytes.NewReader(manifest)
-	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
-}
-
-// getK8sJob reads the Job of the name, or reports that it is gone.
-func getK8sJob(ctx context.Context, name string) (k8sJob, bool, error) {
-	out, err := exec.CommandContext(ctx, "kubectl", "get", "job", name, "-n", "default", "--ignore-not-found", "-o", "json").Output() //nolint:gosec // the Job's name is one the test read from execution-controller or Kubernetes
-	if err != nil {
-		return k8sJob{}, false, err
-	}
-	if len(bytes.TrimSpace(out)) == 0 {
-		return k8sJob{}, false, nil
-	}
-	var job k8sJob
-	if err := json.Unmarshal(out, &job); err != nil {
-		return k8sJob{}, false, err
-	}
-	return job, true, nil
-}
-
 // TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry
 // proves that the worker never adopts, changes or deletes a Job that is not
 // its attempt's:
 //
 //	the worker is offline → a run of the deadline fixture starts, and its
-//	Run waits unsent → a Job of the name the attempt's Run names is created,
-//	with other task-id and attempt labels and none of the worker's
+//	Run waits unsent; its start-by time moves ten minutes on, so the worker
+//	has time to come back → a Job of the name the attempt's Run names is
+//	created, with other task-id and attempt labels and none of the worker's
 //	→ the worker returns and gets the Run: Kubernetes has a Job of the name,
 //	  whose labels are not the recipe's, so the worker creates none and seals
 //	  the exit record name_taken
@@ -204,11 +215,9 @@ func TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry(t *t
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
+	scaleBackToOneWhenDone(t, "worker")
 	var foreignJob string
 	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
-		}
 		if foreignJob == "" {
 			return
 		}
@@ -220,6 +229,7 @@ func TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry(t *t
 	o := startRunWhileWorkerOffline(t, ctx, clients)
 	taskID, run := o.taskID, o.run
 	require.NotEmpty(t, run.JobName)
+	postponeStartBy(t, ctx, clients, run)
 
 	// Another attempt's Job of that name, as execution-controller's own path
 	// creates one: suspended, so Kubernetes runs no pod of it, and without the
@@ -242,8 +252,6 @@ func TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry(t *t
 	require.NoError(t, err)
 	require.True(t, ok, "the other attempt's Job %s exists", foreignJob)
 
-	// The worker must be back before the Run's start-by time (the start
-	// timeout after the launch), or it refuses the Run start_by_passed.
 	scale(t, ctx, "worker", 1)
 	back := waitForWorkerConnected(t, ctx, clients, o.connected.Epoch, 3*time.Minute)
 	t.Logf("the worker is back at epoch %d", back.Epoch)
@@ -306,31 +314,24 @@ func TestE2E_Worker_ARefusalNeverStoredIsSentAgainAndRefusedAgain(t *testing.T) 
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
+	scaleBackToOneWhenDone(t, "worker")
 	t.Cleanup(func() {
 		if out, err := postToProxyControl(context.Background(), "release"); err != nil {
 			t.Logf("release the proxy: %v: %s", err, out)
-		}
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
 		}
 	})
 
 	o := startRunWhileWorkerOffline(t, ctx, clients)
 	taskID, run := o.taskID, o.run
 
-	tx, err := clients.executionDB.BeginTxx(ctx, nil)
-	require.NoError(t, err)
-	parked, err := tx.ExecContext(ctx, `
-		UPDATE worker_intents
-		   SET worker_id = 'e2e-parked', recipe = jsonb_set(recipe, '{version}', '999'), start_by = now() + interval '10 minutes'
+	postponeStartBy(t, ctx, clients, run)
+	parked, err := clients.executionDB.ExecContext(ctx, `
+		UPDATE worker_intents SET worker_id = 'e2e-parked', recipe = jsonb_set(recipe, '{version}', '999')
 		 WHERE id = $1 AND number IS NULL`, run.ID)
 	require.NoError(t, err)
 	rows, err := parked.RowsAffected()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), rows, "the Run was still unsent when the test wrote it")
-	_, err = tx.ExecContext(ctx, `UPDATE deployments SET start_by = now() + interval '10 minutes' WHERE id = $1`, run.Deployment)
-	require.NoError(t, err)
-	require.NoError(t, tx.Commit())
 
 	scale(t, ctx, "worker", 1)
 	epoch := waitForWorkerSnapshotHandled(t, ctx, clients, o.connected.Epoch)

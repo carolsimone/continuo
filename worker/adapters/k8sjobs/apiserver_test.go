@@ -316,9 +316,9 @@ type workerFixture struct {
 	settings k8sjobs.Settings
 }
 
-// workerJobs returns the fixture of a test: the adapter in a namespace of the
+// newWorkerFixture returns the fixture of a test: the adapter in a namespace of the
 // test's own, which also holds the ServiceAccount the Jobs' pods run under.
-func workerJobs(t *testing.T) workerFixture {
+func newWorkerFixture(t *testing.T) workerFixture {
 	t.Helper()
 	admin := adminClient(t)
 	ctx := context.Background()

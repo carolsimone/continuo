@@ -1,12 +1,14 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"os/exec"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -269,6 +271,30 @@ func getK8sJobs(ctx context.Context, labelSelector string) (*k8sJobList, error) 
 		return nil, err
 	}
 	return &jobList, nil
+}
+
+// getK8sJob reads the Job of the name, or reports that it is gone.
+func getK8sJob(ctx context.Context, name string) (k8sJob, bool, error) {
+	out, err := exec.CommandContext(ctx, "kubectl", "get", "job", name, "-n", "default", "--ignore-not-found", "-o", "json").Output() //nolint:gosec // the Job's name is one the test read from execution-controller or Kubernetes
+	if err != nil {
+		return k8sJob{}, false, err
+	}
+	if len(bytes.TrimSpace(out)) == 0 {
+		return k8sJob{}, false, nil
+	}
+	var job k8sJob
+	if err := json.Unmarshal(out, &job); err != nil {
+		return k8sJob{}, false, err
+	}
+	return job, true, nil
+}
+
+// kubectlApply applies the manifest in the default namespace.
+func kubectlApply(ctx context.Context, manifest []byte) (string, error) {
+	cmd := exec.CommandContext(ctx, "kubectl", "apply", "-n", "default", "-f", "-")
+	cmd.Stdin = bytes.NewReader(manifest)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
 }
 
 // k8sPodList is the part of kubectl get pods JSON output the tests read.
