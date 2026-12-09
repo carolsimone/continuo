@@ -17,11 +17,17 @@ import "strings"
 // for ":" (sha256-<hex>) so the key holds no colon, and by its tag otherwise,
 // so two images that share a tag never share a cache.
 func ParseCacheProdURI(bucket, project, imageTag, imageDigest string) string {
-	image := imageTag
+	return "s3://" + bucket + "/" + project + "/parse-cache/" + ParseCacheImage(imageTag, imageDigest) + "/partial_parse.msgpack"
+}
+
+// ParseCacheImage is how the prod-context parse cache's address names its
+// image: by its digest, with "-" for ":", when the release named one, and by
+// its tag otherwise.
+func ParseCacheImage(imageTag, imageDigest string) string {
 	if imageDigest != "" {
-		image = strings.ReplaceAll(imageDigest, ":", "-")
+		return strings.ReplaceAll(imageDigest, ":", "-")
 	}
-	return "s3://" + bucket + "/" + project + "/parse-cache/" + image + "/partial_parse.msgpack"
+	return imageTag
 }
 
 // ParseCacheCandidateURI is the canonical S3 URI of the candidate-context

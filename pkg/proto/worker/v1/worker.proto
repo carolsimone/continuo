@@ -41,12 +41,21 @@ service WorkerConnection {
   rpc Attempts(stream FromWorker) returns (stream ToWorker);
 
   // Deliver hands execution-controller one file the worker holds for an
-  // attempt: the first chunk names the attempt and the kind of file, and
-  // every chunk carries the next bytes. execution-controller stores the file
-  // once the worker closes its side, and answers where it stored it, or why it
+  // attempt: the first chunk names the attempt and the kind of file (and,
+  // for an output, the id the attempt's recipe gives it), and every chunk
+  // carries the next bytes. execution-controller stores the file once the
+  // worker closes its side, and answers where it stored it, or why it
   // refused it. It shares the connection of the control stream, so a large
   // file never holds back an intent.
   rpc Deliver(stream FileChunk) returns (FileStored);
+
+  // Fetch hands the worker one input of an attempt it runs, the file the
+  // attempt's recipe names by id: execution-controller answers one
+  // FetchHeader, then, when it sends the file, the file's bytes in data
+  // chunks. Only execution-controller knows where the file is stored. It
+  // shares the connection of the control stream, and HTTP/2 gives each call
+  // its own flow control, so a large file never holds back an intent.
+  rpc Fetch(FetchRequest) returns (stream FetchChunk);
 }
 
 message RegisterRequest {
@@ -260,6 +269,30 @@ message Recipe {
   // The containers in the order they run: every init container, then the
   // one main container.
   repeated RecipeContainer containers = 4;
+  // The files the worker stages into their scratch folders before the first
+  // container runs.
+  repeated RecipeFile inputs = 5;
+  // The files the worker stages out of their scratch folders after the last
+  // container ended.
+  repeated RecipeFile outputs = 6;
+}
+
+// RecipeFile is one file the worker stages for the Job. The recipe names it
+// by id and never by where it is stored: the worker asks execution-controller
+// for an input (Fetch), and hands it an output (Deliver), by that id.
+message RecipeFile {
+  // 1 to 63 lowercase letters, digits or '-'.
+  string id = 1;
+  // The scratch folder the file is in, and its plain file name there.
+  string scratch = 2;
+  string name = 3;
+  // True for an input the Job runs without when it cannot be staged, and an
+  // output that is not missing when the containers did not write it.
+  bool optional = 4;
+  // Set on an input that never changes: the worker keeps one copy of it
+  // under this key, which every attempt naming the key shares. It names no
+  // storage address.
+  string cache_key = 5;
 }
 
 message RecipeJob {
@@ -401,6 +434,24 @@ message Exit {
   // (a Run that got none, or an unknown attempt's Claim or StopRun), so
   // execution-controller saves it with the record.
   uint64 done_up_to = 14;
+  // What became of each file the recipe names: every output, and each input
+  // the worker's stage-in step reported on.
+  repeated FileEnd files = 15;
+}
+
+// FileEnd says what became of one file an attempt's recipe names.
+message FileEnd {
+  // The id the recipe gives the file.
+  string file = 1;
+  // True for an output, false for an input.
+  bool output = 2;
+  // A word of the worker_file_state vocabulary (pkg/streams/contract.yaml):
+  // staged, absent or failed for an input, stored or missing for an output.
+  string state = 3;
+  // Why an input was not staged, or an output not stored, for a person.
+  string detail = 4;
+  // Where execution-controller stored an output (Deliver's answer).
+  string location = 5;
 }
 
 message ContainerEnd {
@@ -442,9 +493,50 @@ message FileChunk {
   // The attempt the file belongs to, set on the first chunk.
   string attempt = 1;
   // The kind of file, set on the first chunk: log, the attempt's log
-  // (pkg/workerprotocol.FileKindLog).
+  // (pkg/workerprotocol.FileKindLog), or output, an output the attempt's
+  // recipe names (pkg/workerprotocol.FileKindOutput).
   string kind = 2;
   bytes data = 3;
+  // The id the attempt's recipe gives the output, set on the first chunk of
+  // an output.
+  string file = 4;
+}
+
+// FetchRequest asks for one input of an attempt.
+message FetchRequest {
+  string attempt = 1;
+  // The id the attempt's recipe gives the input.
+  string file = 2;
+  // The version of the copy the worker keeps of an input that never
+  // changes (the version a FetchHeader named), empty when it keeps none.
+  string have = 3;
+}
+
+// FetchChunk is one message of Fetch's answer: the header first, then the
+// file's bytes.
+message FetchChunk {
+  oneof body {
+    FetchHeader header = 1;
+    bytes data = 2;
+  }
+}
+
+// FetchHeader opens Fetch's answer. With none of absent, unchanged and
+// refused set, the file's bytes follow.
+message FetchHeader {
+  // True when the store holds no file where execution-controller keeps the
+  // input; no bytes follow.
+  bool absent = 1;
+  // True when the stored file is still the version the request named, so the
+  // worker's copy is current; no bytes follow.
+  bool unchanged = 2;
+  // Why execution-controller refused the request, for a person; empty when
+  // it took it. No bytes follow a refusal.
+  string refused = 3;
+  // The stored file's version, which changes whenever the file does.
+  string version = 4;
+  // The file's size in bytes.
+  uint64 size = 5;
 }
 
 // FileStored answers Deliver.

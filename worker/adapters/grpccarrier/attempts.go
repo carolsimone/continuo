@@ -2,40 +2,125 @@ package grpccarrier
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // Deliver hands execution-controller one file of an attempt on the control
-// stream's connection, in chunks of workerprotocol.FileChunkBytes.
-func (s *stream) Deliver(ctx context.Context, att, kind string, data []byte) (string, string, error) {
+// stream's connection, read from body in chunks of
+// workerprotocol.FileChunkBytes; the first chunk names the attempt, the kind
+// and, for an output, the recipe's id of the file. A refusal that ends the
+// call while chunks are still sent is answered as the refusal.
+func (s *stream) Deliver(ctx context.Context, att, kind, file string, body io.Reader) (string, string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	up, err := workerv1.NewWorkerConnectionClient(s.conn).Deliver(ctx)
 	if err != nil {
 		return "", "", fmt.Errorf("open a file stream: %w", classify(err))
 	}
-	first := true
-	for first || len(data) > 0 {
-		n := min(len(data), workerprotocol.FileChunkBytes)
-		chunk := &workerv1.FileChunk{Data: data[:n]}
-		if first {
-			chunk.Attempt, chunk.Kind = att, kind
+	buf := make([]byte, workerprotocol.FileChunkBytes)
+	for first := true; ; first = false {
+		n, readErr := io.ReadFull(body, buf)
+		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			return "", "", fmt.Errorf("read the file: %w", readErr)
 		}
-		if err := up.Send(chunk); err != nil {
-			return "", "", fmt.Errorf("send the file: %w", classify(err))
+		if n > 0 || first {
+			chunk := &workerv1.FileChunk{Data: buf[:n]}
+			if first {
+				chunk.Attempt, chunk.Kind, chunk.File = att, kind, file
+			}
+			if err := up.Send(chunk); err != nil {
+				if errors.Is(err, io.EOF) {
+					break // execution-controller ended the call; its answer says why
+				}
+				return "", "", fmt.Errorf("send the file: %w", classify(err))
+			}
 		}
-		data, first = data[n:], false
+		if readErr != nil {
+			break
+		}
 	}
 	stored, err := up.CloseAndRecv()
 	if err != nil {
 		return "", "", fmt.Errorf("deliver the file: %w", classify(err))
 	}
 	return stored.GetLocation(), stored.GetRefused(), nil
+}
+
+// Fetch asks execution-controller for one input of an attempt on the control
+// stream's connection: it reads the answer's header, then hands the caller a
+// body that reads the data chunks as they arrive. Closing the body ends the
+// call.
+func (s *stream) Fetch(ctx context.Context, att, file, have string) (ports.Fetched, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	down, err := workerv1.NewWorkerConnectionClient(s.conn).Fetch(ctx, &workerv1.FetchRequest{Attempt: att, File: file, Have: have})
+	if err != nil {
+		cancel()
+		return ports.Fetched{}, fmt.Errorf("open a file stream: %w", classify(err))
+	}
+	first, err := down.Recv()
+	if err != nil {
+		cancel()
+		return ports.Fetched{}, fmt.Errorf("fetch the file: %w", classify(err))
+	}
+	h := first.GetHeader()
+	if h == nil {
+		cancel()
+		return ports.Fetched{}, errors.New("fetch the file: execution-controller's answer starts with no header")
+	}
+	out := ports.Fetched{Absent: h.GetAbsent(), Unchanged: h.GetUnchanged(), Refused: h.GetRefused(),
+		Version: h.GetVersion(), Size: h.GetSize()}
+	if out.Absent || out.Unchanged || out.Refused != "" {
+		cancel()
+		return out, nil
+	}
+	out.Body = &fetchBody{down: down, cancel: cancel, left: h.GetSize()}
+	return out, nil
+}
+
+// fetchBody reads the data chunks of one Fetch answer; a call that ends
+// before the size the header named is a read error.
+type fetchBody struct {
+	down    workerv1.WorkerConnection_FetchClient
+	cancel  context.CancelFunc
+	pending []byte
+	left    uint64
+}
+
+func (b *fetchBody) Read(p []byte) (int, error) {
+	for len(b.pending) == 0 {
+		msg, err := b.down.Recv()
+		switch {
+		case errors.Is(err, io.EOF) && b.left == 0:
+			return 0, io.EOF
+		case errors.Is(err, io.EOF):
+			return 0, fmt.Errorf("fetch the file: the answer ended %d bytes short", b.left)
+		case err != nil:
+			return 0, fmt.Errorf("fetch the file: %w", classify(err))
+		}
+		b.pending = msg.GetData()
+		if uint64(len(b.pending)) > b.left {
+			return 0, errors.New("fetch the file: the answer is longer than its header said")
+		}
+		b.left -= uint64(len(b.pending))
+	}
+	n := copy(p, b.pending)
+	b.pending = b.pending[n:]
+	return n, nil
+}
+
+func (b *fetchBody) Close() error {
+	b.cancel()
+	return nil
 }
 
 // intentFromProto reads an intent; a Run whose attempt or recipe is missing,
@@ -78,7 +163,17 @@ func recipeFromProto(r *workerv1.Recipe) recipe.Recipe {
 		}
 		out.Containers = append(out.Containers, rc)
 	}
+	for _, f := range r.GetInputs() {
+		out.Inputs = append(out.Inputs, fileFromProto(f))
+	}
+	for _, f := range r.GetOutputs() {
+		out.Outputs = append(out.Outputs, fileFromProto(f))
+	}
 	return out
+}
+
+func fileFromProto(f *workerv1.RecipeFile) recipe.File {
+	return recipe.File{ID: f.GetId(), Scratch: f.GetScratch(), Name: f.GetName(), Optional: f.GetOptional(), CacheKey: f.GetCacheKey()}
 }
 
 func progressToProto(p protocol.Progress) *workerv1.Progress {
@@ -106,6 +201,10 @@ func exitToProto(r attempt.Record) *workerv1.Exit {
 	}
 	for _, o := range r.Output {
 		out.Output = append(out.Output, &workerv1.OutputTotal{Container: o.Container, Bytes: o.Bytes, Complete: o.Complete})
+	}
+	for _, f := range r.Files {
+		out.Files = append(out.Files, &workerv1.FileEnd{File: f.File, Output: f.Output, State: string(f.State),
+			Detail: f.Detail, Location: f.Location})
 	}
 	return out
 }

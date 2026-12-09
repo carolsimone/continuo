@@ -21,6 +21,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/adapters/pki"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	"github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
@@ -91,6 +92,7 @@ type Server struct {
 	registrar  *workerconn.Registrar
 	sessions   *workerconn.Sessions
 	reports    *workerreports.Service
+	files      *workerfiles.Service
 	logger     *slog.Logger
 	pacing     Pacing
 

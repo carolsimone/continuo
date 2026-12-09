@@ -1,0 +1,202 @@
+//go:build integration
+
+package workergrpc_test
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	s3adapter "github.com/carolsimone/continuo/execution-controller/adapters/s3"
+	"github.com/carolsimone/continuo/execution-controller/adapters/workergrpc"
+	"github.com/carolsimone/continuo/execution-controller/domain/command"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
+	ectest "github.com/carolsimone/continuo/execution-controller/test"
+	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
+	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	parseCacheAt = "s3://continuo-artifacts/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
+	manifestAt   = "s3://continuo-artifacts/sales/r42/manifest.json"
+)
+
+// startFiles serves the worker port with the workers' files kept in a
+// memory store.
+func startFiles(t *testing.T) (*harness, *objectstoretest.Memory) {
+	t.Helper()
+	db, cleanup := ectest.SetupPostgres(t)
+	t.Cleanup(cleanup)
+	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	mem := objectstoretest.NewMemory("continuo-artifacts")
+	files := workerfiles.New(workerfiles.Deps{
+		NewUoW: func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
+		Store:  s3adapter.NewFileStore(mem), Logger: quiet,
+	})
+	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
+		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), wakeSignal{ch: make(chan struct{}, 1)})},
+		[]workergrpc.Option{workergrpc.WithFiles(files)})
+	return h, mem
+}
+
+// assignWithFiles stores an attempt handed to worker, whose Run's recipe
+// names the parse cache as an input and the manifest as an output.
+func assignWithFiles(t *testing.T, db *sqlx.DB) *model.Deployment {
+	t.Helper()
+	ctx := context.Background()
+	repo := postgres.NewDeploymentsRepository(db, slog.Default())
+	d := model.NewDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),
+		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
+		JobName: "prod-fct-orders-" + uuid.NewString()[:6], NodeType: "dbt-model", ImageTag: "v1"}, nil, time.Now())
+	require.NoError(t, repo.Add(ctx, d))
+	require.NoError(t, d.Reserve())
+	require.NoError(t, d.AssignToWorker("worker", time.Now().Add(15*time.Minute)))
+	require.NoError(t, repo.Save(ctx, d))
+	plan := domain.RunPlan{Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: d.JobName(), Kind: recipe.KindTask,
+		StartTimeoutSeconds: 900, DeadlineSeconds: 4500}, Scratch: []string{"parse-cache", "out"},
+		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Profile: recipe.ProfileBase}},
+		Inputs:     []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true}},
+		Outputs:    []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}},
+		Files: map[string]domain.FilePlace{"parse-cache": {Location: parseCacheAt}, "manifest": {Location: manifestAt, Output: true}}}
+	require.NoError(t, plan.Check())
+	require.NoError(t, postgres.NewWorkerIntentRepository(db).AddRun(ctx, domain.RunIntent{
+		Identity: domain.Identity{TenantID: "default", WorkerID: "worker"}, Attempt: d.ID(), StartBy: *d.StartBy(),
+		Recipe: plan.Recipe, Files: plan.Files,
+	}))
+	return d
+}
+
+// fetch asks for one input and returns the answer's header and its bytes.
+func fetch(t *testing.T, client workerv1.WorkerConnectionClient, attempt, file, have string) (*workerv1.FetchHeader, []byte) {
+	t.Helper()
+	down, err := client.Fetch(context.Background(), &workerv1.FetchRequest{Attempt: attempt, File: file, Have: have})
+	require.NoError(t, err)
+	first, err := down.Recv()
+	require.NoError(t, err)
+	var data []byte
+	for {
+		chunk, err := down.Recv()
+		if errors.Is(err, io.EOF) {
+			return first.GetHeader(), data
+		}
+		require.NoError(t, err)
+		data = append(data, chunk.GetData()...)
+	}
+}
+
+// A worker reads an input its Run's recipe names, by the recipe's id: the
+// header names its version and size and the bytes follow in chunks; a copy at
+// the stored version is answered unchanged, and a file no longer stored
+// absent.
+func TestTheWorkerFetchesAnInputItsRecipeNames(t *testing.T) {
+	h, mem := startFiles(t)
+	cert := h.register(t, "worker")
+	d := assignWithFiles(t, h.db)
+	client := h.dial(t, cert)
+	body := strings.Repeat("p", 2*workerprotocol.FileChunkBytes+7)
+	ref, err := objectstore.ParseRef(parseCacheAt)
+	require.NoError(t, err)
+
+	header, _ := fetch(t, client, d.ID().String(), "parse-cache", "")
+	assert.True(t, header.GetAbsent(), "no parse cache is stored yet")
+
+	require.NoError(t, mem.Put(context.Background(), ref, []byte(body), "application/octet-stream"))
+	header, data := fetch(t, client, d.ID().String(), "parse-cache", "")
+	assert.NotEmpty(t, header.GetVersion())
+	assert.Equal(t, uint64(len(body)), header.GetSize())
+	assert.Equal(t, body, string(data))
+
+	again, data := fetch(t, client, d.ID().String(), "parse-cache", header.GetVersion())
+	assert.True(t, again.GetUnchanged())
+	assert.Empty(t, data)
+
+	require.NoError(t, mem.Delete(context.Background(), ref))
+	gone, _ := fetch(t, client, d.ID().String(), "parse-cache", header.GetVersion())
+	assert.True(t, gone.GetAbsent())
+}
+
+// A worker reads only the inputs the Run intents written for it name: a file
+// the recipe does not name, an output, and another worker's attempt are
+// refused.
+func TestAWorkerFetchesOnlyTheInputsOfItsOwnRuns(t *testing.T) {
+	h, mem := startFiles(t)
+	cert := h.register(t, "worker")
+	d := assignWithFiles(t, h.db)
+	ref, _ := objectstore.ParseRef(parseCacheAt)
+	require.NoError(t, mem.Put(context.Background(), ref, []byte("cache"), "application/octet-stream"))
+
+	for name, c := range map[string]struct {
+		cert    func() *tls.Certificate
+		attempt string
+		file    string
+	}{
+		"a file the recipe does not name": {attempt: d.ID().String(), file: "overlay"},
+		"an output":                       {attempt: d.ID().String(), file: "manifest"},
+		"another worker's attempt":        {attempt: d.ID().String(), file: "parse-cache", cert: func() *tls.Certificate { return h.register(t, "worker-2") }},
+		"no attempt id":                   {attempt: "fct_orders", file: "parse-cache"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			who := cert
+			if c.cert != nil {
+				who = c.cert()
+			}
+			header, data := fetch(t, h.dial(t, who), c.attempt, c.file, "")
+			assert.NotEmpty(t, header.GetRefused())
+			assert.Empty(t, data)
+		})
+	}
+}
+
+// A worker hands over an output its Run's recipe names: execution-controller
+// writes it where it keeps it as the chunks arrive, and answers that place.
+// An input, or a file the recipe does not name, is refused.
+func TestTheWorkerDeliversAnOutputItsRecipeNames(t *testing.T) {
+	h, mem := startFiles(t)
+	cert := h.register(t, "worker")
+	d := assignWithFiles(t, h.db)
+	deliver := func(file string, chunks ...string) *workerv1.FileStored {
+		up, err := h.dial(t, cert).Deliver(context.Background())
+		require.NoError(t, err)
+		for i, c := range chunks {
+			chunk := &workerv1.FileChunk{Data: []byte(c)}
+			if i == 0 {
+				chunk.Attempt, chunk.Kind, chunk.File = d.ID().String(), workerprotocol.FileKindOutput, file
+			}
+			if err := up.Send(chunk); err != nil {
+				break
+			}
+		}
+		stored, err := up.CloseAndRecv()
+		require.NoError(t, err)
+		return stored
+	}
+
+	stored := deliver("manifest", `{"nodes":`, ` {}}`)
+	assert.Empty(t, stored.GetRefused())
+	assert.Equal(t, manifestAt, stored.GetLocation())
+	ref, _ := objectstore.ParseRef(manifestAt)
+	got, err := mem.Get(context.Background(), ref, 1024)
+	require.NoError(t, err)
+	assert.Equal(t, `{"nodes": {}}`, string(got))
+
+	assert.NotEmpty(t, deliver("parse-cache", "x").GetRefused(), "an input is no output")
+	assert.NotEmpty(t, deliver("extras", "x").GetRefused(), "a file the recipe does not name")
+}

@@ -33,6 +33,51 @@ type ExitRecord struct {
 	// worker's "done up to" sent with a record that has no Job.
 	Intent   uint64
 	DoneUpTo uint64
+	// Files says what became of each file the recipe names: each input the
+	// worker's stage-in step reported on, then each output.
+	Files []FileEnd
+}
+
+// FileEnd says what became of one file an attempt's recipe names: its id,
+// whether it is an output, a word of the worker_file_state vocabulary, why
+// an input was not staged or an output not stored, and where an output was
+// stored.
+type FileEnd struct {
+	File     string
+	Output   bool
+	State    pkgmodel.WorkerFileState
+	Detail   string
+	Location string
+}
+
+// ParseCacheInput is the id a dbt task's recipe gives its parse cache, the
+// optional input the worker stages into the dbt container's target folder.
+const ParseCacheInput = "parse-cache"
+
+// The parse cache states an attempt records (AttemptFacts.ParseCache):
+// staged into the pod, or left out, dbt parsing the project in full.
+const (
+	ParseCacheHydrated = "hydrated"
+	ParseCacheDegraded = "degraded"
+)
+
+// parseCacheFacts sets f's parse cache state from what became of the
+// recipe's parse cache: hydrated once the worker staged it, degraded, with
+// why, otherwise; a record that names no parse cache sets nothing.
+func (r ExitRecord) parseCacheFacts(f *AttemptFacts) {
+	for _, file := range r.Files {
+		if file.Output || file.File != ParseCacheInput {
+			continue
+		}
+		switch file.State {
+		case pkgmodel.WorkerFileStateStaged:
+			f.ParseCache, f.ParseCacheReason = ParseCacheHydrated, ""
+		case pkgmodel.WorkerFileStateAbsent:
+			f.ParseCache, f.ParseCacheReason = ParseCacheDegraded, "no parse cache is stored for this image"
+		default:
+			f.ParseCache, f.ParseCacheReason = ParseCacheDegraded, file.Detail
+		}
+	}
 }
 
 // ContainerEnd is what one container of the attempt's pod showed.
@@ -126,13 +171,15 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // record's platform text for an ending the worker decided outright, else the
 // deciding container's reason and message, else the record's platform text. An
 // ending execution-controller does not know leaves the reason to the exit
-// code. A main container that failed naming one of fullRefreshReasons,
+// code. The parse cache's state is read from the record's files
+// (parseCacheFacts). A main container that failed naming one of fullRefreshReasons,
 // seedLoadMacroReasons or loadRefusedReasons on its termination message (the
 // container's message) decides the attempt's reason, as continuo-dbt names
 // why it refused a seed's load; Deployment.Observe keeps that reason only for
 // an attempt whose dispatch runs that step.
 func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	f := AttemptFacts{JobSucceeded: r.JobSucceeded, WorkerStop: WorkerStopOwnEnd}
+	r.parseCacheFacts(&f)
 	reason, _ := ReasonOfEnding(r.Ending)
 	if byRefusal, ok := refusalReasons[r.Refusal]; ok && r.Ending == pkgmodel.WorkerEndingRefused {
 		reason = byRefusal

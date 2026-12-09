@@ -43,6 +43,34 @@ func (f *fakeEC) Deliver(s workerv1.WorkerConnection_DeliverServer) error {
 	return s.SendAndClose(&workerv1.FileStored{Location: "files/" + att + "/" + strconv.Itoa(len(data))})
 }
 
+// Fetch serves f.fetchable: a file the fake holds, at version v1, in chunks
+// of workerprotocol.FileChunkBytes; "unchanged" for a request that has v1;
+// absent for one it does not hold.
+func (f *fakeEC) Fetch(req *workerv1.FetchRequest, s workerv1.WorkerConnection_FetchServer) error {
+	data, ok := f.fetchable[req.GetFile()]
+	h := &workerv1.FetchHeader{Version: "v1", Size: uint64(len(data))}
+	switch {
+	case !ok:
+		h = &workerv1.FetchHeader{Absent: true}
+	case req.GetHave() == "v1":
+		h = &workerv1.FetchHeader{Unchanged: true, Version: "v1"}
+	}
+	if err := s.Send(&workerv1.FetchChunk{Body: &workerv1.FetchChunk_Header{Header: h}}); err != nil || h.GetAbsent() || h.GetUnchanged() {
+		return err
+	}
+	if f.fetchGate != nil {
+		<-f.fetchGate
+	}
+	for len(data) > 0 {
+		n := min(len(data), workerprotocol.FileChunkBytes)
+		if err := s.Send(&workerv1.FetchChunk{Body: &workerv1.FetchChunk_Data{Data: data[:n]}}); err != nil {
+			return err
+		}
+		data = data[n:]
+	}
+	return nil
+}
+
 // A Run intent reaches the worker with its whole recipe; the worker's
 // progress and exit record reach execution-controller with every field; and
 // a file crosses in chunks on the stream's connection.
@@ -116,7 +144,7 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	assert.Equal(t, uint64(9), e.GetOutput()[0].GetBytes())
 
 	big := strings.Repeat("x", workerprotocol.FileChunkBytes+3)
-	location, refused, err := stream.Deliver(t.Context(), "a-7", workerprotocol.FileKindLog, []byte(big))
+	location, refused, err := stream.Deliver(t.Context(), "a-7", workerprotocol.FileKindLog, "", strings.NewReader(big))
 	require.NoError(t, err)
 	assert.Empty(t, refused)
 	assert.Equal(t, "files/a-7/"+strconv.Itoa(len(big)), location)
@@ -197,4 +225,96 @@ func TestASnapshotCrossesTheCarrier(t *testing.T) {
 	defer f.mu.Unlock()
 	assert.True(t, f.progress[0].GetSnapshot(), "the snapshot's progress carries the mark")
 	assert.False(t, f.progress[1].GetSnapshot(), "any other progress does not")
+}
+
+// An input crosses as its header, then its bytes in chunks; an input the
+// store does not hold is absent, and one whose copy is current is unchanged.
+// An output crosses with its recipe id, and a Run's recipe names its files.
+func TestFilesCrossTheCarrierBothWays(t *testing.T) {
+	f := startFakeEC(t)
+	big := strings.Repeat("p", 2*workerprotocol.FileChunkBytes+5)
+	f.fetchable = map[string][]byte{"parse-cache": []byte(big)}
+	stream, _ := openStream(t, f)
+
+	got, err := stream.Fetch(t.Context(), "a-1", "parse-cache", "")
+	require.NoError(t, err)
+	assert.Equal(t, "v1", got.Version)
+	assert.Equal(t, uint64(len(big)), got.Size)
+	data, err := io.ReadAll(got.Body)
+	require.NoError(t, err)
+	require.NoError(t, got.Body.Close())
+	assert.Equal(t, big, string(data))
+
+	got, err = stream.Fetch(t.Context(), "a-1", "parse-cache", "v1")
+	require.NoError(t, err)
+	assert.True(t, got.Unchanged)
+	assert.Nil(t, got.Body)
+	got, err = stream.Fetch(t.Context(), "a-1", "overlay", "")
+	require.NoError(t, err)
+	assert.True(t, got.Absent)
+
+	location, refused, err := stream.Deliver(t.Context(), "a-1", workerprotocol.FileKindOutput, "manifest", strings.NewReader("{}"))
+	require.NoError(t, err)
+	assert.Empty(t, refused)
+	assert.Equal(t, "files/a-1/2", location)
+	f.mu.Lock()
+	first := f.delivered[0]
+	f.mu.Unlock()
+	assert.Equal(t, []string{"a-1", "output", "manifest"}, []string{first.GetAttempt(), first.GetKind(), first.GetFile()})
+
+	empty, _, err := stream.Deliver(t.Context(), "a-2", workerprotocol.FileKindOutput, "empty", strings.NewReader(""))
+	require.NoError(t, err)
+	assert.Equal(t, "files/a-2/0", empty, "an empty file crosses as one chunk that names it")
+}
+
+// A Stop sent while a 50 MB file moves on the same connection, which the
+// worker reads slowly, arrives in under two seconds: each call has its own
+// flow control, so the file never holds the control stream back.
+func TestAStopArrivesInUnderTwoSecondsDuringA50MBTransfer(t *testing.T) {
+	f := startFakeEC(t)
+	f.fetchable = map[string][]byte{"parse-cache": make([]byte, 50<<20)}
+	f.push = make(chan *workerv1.ToWorker, 1)
+	stream, _ := openStream(t, f)
+	require.NoError(t, stream.Send(protocol.Outgoing{Hello: &protocol.Hello{WorkerID: "worker", ProtocolVersions: []uint32{workerprotocol.ProtocolVersion}}}))
+	_, err := stream.Recv()
+	require.NoError(t, err)
+	_, err = stream.Recv() // the fake's heartbeat
+	require.NoError(t, err)
+
+	got, err := stream.Fetch(t.Context(), "a-1", "parse-cache", "")
+	require.NoError(t, err)
+	read := make(chan int64, 1)
+	go func() {
+		// A slow pod: 64 KiB every 10 ms, far below what the fake sends.
+		var n int64
+		buf := make([]byte, 64<<10)
+		for {
+			m, err := got.Body.Read(buf)
+			n += int64(m)
+			if err != nil {
+				read <- n
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	time.Sleep(500 * time.Millisecond) // the transfer is under way and its windows are full
+
+	sent := time.Now()
+	f.push <- &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: &workerv1.Intent{
+		Number: 9, Epoch: 3, Kind: &workerv1.Intent_Stop{Stop: &workerv1.Stop{Attempt: "a-1"}}}}}
+	in, err := stream.Recv()
+	require.NoError(t, err)
+	arrived := time.Since(sent)
+	require.NotNil(t, in.Intent)
+	assert.Equal(t, &protocol.Stop{Attempt: "a-1"}, in.Intent.Stop)
+	assert.Less(t, arrived, 2*time.Second, "the Stop arrived %s after it was sent", arrived)
+
+	require.NoError(t, got.Body.Close())
+	select {
+	case n := <-read:
+		assert.Less(t, n, int64(50<<20), "the file was still moving when the Stop arrived")
+	case <-time.After(5 * time.Second):
+		t.Fatal("closing the body did not end the transfer")
+	}
 }

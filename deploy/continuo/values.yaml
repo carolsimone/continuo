@@ -606,6 +606,28 @@ worker:
   port: 50057
   # Empty: requests 50m / 64Mi, limits 500m / 256Mi.
   resources: {}
+  # The files the worker's Jobs read and write go through the worker, so no
+  # Job pod holds continuo's storage keys. Each Job gets a stage-in step,
+  # which reads its inputs (a dbt task's parse cache) from the worker's file
+  # port, and, when its recipe has outputs, a stage-out step, which hands them
+  # to the worker; both run the worker's image. The worker asks
+  # execution-controller for each input and keeps one copy of an input that
+  # never changes, so the pods of one release cause one download. Its file
+  # port (8099, or 8100 when metrics.port is 8099) is on the Service worker;
+  # with networkPolicy.enabled only the pods of the worker's Jobs reach it.
+  files:
+    # How many bytes the copies of the inputs that never change may take on
+    # the worker's disk, from 67108864 (64 MiB) to 1099511627776 (1 TiB); the
+    # copy used longest ago goes first. Reaches the worker as
+    # WORKER_FILE_CACHE_BYTES.
+    cacheBytes: 2147483648
+    # How many file transfers between the worker and execution-controller run
+    # at once, from 1 to 256 (WORKER_FILE_STREAMS).
+    streams: 8
+    # The size limit of the worker's file folder, an emptyDir that holds the
+    # copies and the outputs waiting to be handed on: larger than cacheBytes.
+    # Install-time only: it sizes a volume.
+    diskSizeLimit: 4Gi
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts
   # only the worker certificate authority: a proxy that inspects the traffic

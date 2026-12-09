@@ -43,6 +43,9 @@ type Record struct {
 	ResultBlock  string
 	LastLines    string
 	JobSucceeded bool
+	// Files says what became of each file the recipe names: each input the
+	// stage-in step reported on, then each output.
+	Files []FileEnd
 	// Digest identifies what the record says; Sealed sets it.
 	Digest string
 }
@@ -150,9 +153,18 @@ func keepEnd(s string, n int) string {
 // together they fit what the main container's block leaves of
 // MaxResultBlocksBytes, each one that does not fit left out, the platform
 // text naming its container. A main container's end carries no result
-// block. Printed bounds the last lines.
+// block, and each file's detail keeps its start within MaxFileDetailBytes.
+// Printed bounds the last lines.
 func (r Record) Bounded() Record {
 	r.PlatformText = keepStart(r.PlatformText, MaxPlatformTextBytes)
+	if r.Files != nil {
+		files := make([]FileEnd, len(r.Files))
+		for i, f := range r.Files {
+			f.Detail = keepStart(f.Detail, MaxFileDetailBytes)
+			files[i] = f
+		}
+		r.Files = files
+	}
 	var notes []string
 	r.ResultBlock = strings.ToValidUTF8(r.ResultBlock, "\ufffd")
 	if TextCost(r.ResultBlock) > MaxResultBlockBytes {
@@ -255,6 +267,11 @@ func (r Record) Sealed() Record {
 	}
 	for _, o := range r.Output {
 		for _, v := range []any{o.Container, o.Bytes, o.Complete} {
+			field(v)
+		}
+	}
+	for _, f := range r.Files {
+		for _, v := range []any{f.File, f.Output, f.State, f.Detail, f.Location} {
 			field(v)
 		}
 	}

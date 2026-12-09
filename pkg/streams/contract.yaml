@@ -608,6 +608,26 @@ vocabularies:
         const: ControlPlaneUnavailable
         description: the attempt's Run was still unsent 30 seconds after its start-by time because continuo's control plane could not deliver it; the attempt fails control_plane_unavailable.
 
+  - name: worker_file_state
+    const: WorkerFileState
+    description: What became of one file an attempt's recipe names, an input the worker stages into the pod or an output it stages out of it. Travels as `state` on each FileEnd of the worker protocol's Exit message (pkg/proto/worker/v1).
+    values:
+      - value: staged
+        const: Staged
+        description: the input reached its scratch folder before the recipe's first container ran.
+      - value: absent
+        const: Absent
+        description: the store holds no file where execution-controller keeps the input, so it was not staged; the Job runs without an optional input and does not start without a required one.
+      - value: failed
+        const: Failed
+        description: the input could not be staged (the worker or execution-controller could not be reached in time, or the file could not be written); the FileEnd's detail says why.
+      - value: stored
+        const: Stored
+        description: execution-controller stored the output where it keeps it.
+      - value: missing
+        const: Missing
+        description: the output was not stored - the containers did not write it, the steps that stage it out did not run, or storing it took longer than the wait; the FileEnd's detail says which.
+
   - name: node_runtime
     const: NodeRuntime
     description: The toolchain that builds a graph node, or external when nothing in continuo builds it.

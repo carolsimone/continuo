@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awss3 "github.com/aws/aws-sdk-go-v2/service/s3"
@@ -193,6 +194,29 @@ func (c *Client) GetStream(ctx context.Context, ref Ref) (io.ReadCloser, error) 
 		return nil, fmt.Errorf("get %s: %w", ref, err)
 	}
 	return out.Body, nil
+}
+
+// Stat implements Stater with one HeadObject request: the object's
+// Content-Length and its entity tag, which S3 changes whenever the object
+// changes. A Ref that names no object is refused before any request.
+func (c *Client) Stat(ctx context.Context, ref Ref) (Version, error) {
+	if err := ref.Validate(); err != nil {
+		return Version{}, err
+	}
+	ref = c.resolve(ref)
+	out, err := c.s3.HeadObject(ctx, &awss3.HeadObjectInput{
+		Bucket: aws.String(ref.Bucket),
+		Key:    aws.String(ref.Key),
+	})
+	if err != nil {
+		var nf *s3types.NotFound
+		var nsk *s3types.NoSuchKey
+		if errors.As(err, &nf) || errors.As(err, &nsk) {
+			return Version{}, fmt.Errorf("%w: %s", ErrNotFound, ref)
+		}
+		return Version{}, fmt.Errorf("head %s: %w", ref, err)
+	}
+	return Version{Size: aws.ToInt64(out.ContentLength), Version: strings.Trim(aws.ToString(out.ETag), `"`)}, nil
 }
 
 // List implements Lister. It reads the prefix in the default bucket page by

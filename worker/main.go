@@ -5,37 +5,54 @@
 // heartbeats, reports its clock offset, and connects again with a growing
 // wait when the connection ends. It tunnels through the proxy HTTPS_PROXY
 // names, and when a proxy opens the traffic it says so in its log and on
-// /status. Its own metrics are served on METRICS_PORT.
+// /status. Its own metrics are served on METRICS_PORT, and the files its Jobs
+// read and write on WORKER_FILE_PORT.
+//
+// Run as "worker stage-in" or "worker stage-out", the same binary is the
+// stage step of a Job's pod (adapters/stage): it moves the files its
+// environment lists through the worker's file port, and exits.
 package main
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	nethttp "net/http"
 	"net/url"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"strings"
+	"syscall"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/pkg/lifecycle"
 	"github.com/carolsimone/continuo/pkg/liveness"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
+	"github.com/carolsimone/continuo/worker/adapters/diskfiles"
+	"github.com/carolsimone/continuo/worker/adapters/fileserver"
 	"github.com/carolsimone/continuo/worker/adapters/grpccarrier"
 	"github.com/carolsimone/continuo/worker/adapters/http"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/adapters/k8ssecrets"
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
+	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/carolsimone/continuo/worker/domain/clock"
+	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/connector"
+	"github.com/carolsimone/continuo/worker/service/files"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
 func main() {
+	if len(os.Args) > 1 {
+		os.Exit(runStep(os.Args[1]))
+	}
 	// The logger writes at the level LOG_LEVEL names. An unknown level is
 	// recorded on v, and the missing-configuration check below stops the
 	// component once this logger can report it.
@@ -96,8 +113,14 @@ func main() {
 	// The worker's Jobs: it watches them and their pods, finds the ones it
 	// created before a restart by their labels and notes, and follows each
 	// attempt to its sealed exit record.
+	links, err := filelink.NewSigner()
+	if err != nil {
+		logger.Error("Failed to make the file link key", "error", err)
+		os.Exit(1)
+	}
 	jobs := k8sjobs.New(clientset, k8sjobs.Settings{Namespace: cfg.Namespace, WorkerID: cfg.WorkerID,
-		JobServiceAccount: cfg.JobServiceAccount, JobTTL: cfg.JobTTL})
+		JobServiceAccount: cfg.JobServiceAccount, JobTTL: cfg.JobTTL,
+		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}})
 	if err := jobs.Watch(ctx); err != nil {
 		logger.Error("Failed to watch the worker's Jobs", "error", err)
 		os.Exit(1)
@@ -116,7 +139,32 @@ func main() {
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
 		connector.WithObserver(workermetrics.New(metricsReg)), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge))
-	lifecycleManager.Go(func() { owner.Run(ctx, conn) })
+	// The files the Jobs read and write move through the worker: the copies
+	// of the inputs that never change, and the outputs it holds until it hands
+	// them on, live in its file folder.
+	cache, err := diskfiles.NewCache(filepath.Join(cfg.FileDir, "cache"), cfg.FileCacheBytes)
+	if err != nil {
+		logger.Error("Failed to prepare the file cache", "error", err)
+		os.Exit(1)
+	}
+	spool, err := diskfiles.NewSpool(filepath.Join(cfg.FileDir, "outputs"))
+	if err != nil {
+		logger.Error("Failed to prepare the output spool", "error", err)
+		os.Exit(1)
+	}
+	fileService := files.New(files.Config{Streams: cfg.FileStreams}, links, jobs, conn, cache, spool, logger)
+	fileServer := fileserver.NewServer(cfg.FilePort, fileService, logger)
+	if err := fileServer.Listen(); err != nil {
+		logger.Error("Failed to bind the file port", "port", cfg.FilePort, "error", err)
+		os.Exit(1)
+	}
+	go func() {
+		if err := fileServer.Start(); err != nil {
+			logger.Error("File port error", "error", err)
+		}
+	}()
+	lifecycleManager.RegisterShutdownHandler(fileServer.Shutdown)
+	lifecycleManager.Go(func() { owner.Run(ctx, conn, fileService) })
 
 	liveReg.RegisterWorker("connector")
 	lifecycleManager.Go(func() {
@@ -133,6 +181,29 @@ func main() {
 	startup.Done()
 	<-lifecycleManager.Done()
 	logger.Info("worker component stopped")
+}
+
+// runStep runs the stage step a Job's pod names, and returns its exit code:
+// 0 once it moved its files, 1 when it failed, and 2 for a step this binary
+// does not know.
+func runStep(step string) int {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	var err error
+	switch step {
+	case "stage-in":
+		err = stage.In(ctx, os.Stdout)
+	case "stage-out":
+		err = stage.Out(ctx, os.Stdout)
+	default:
+		_, _ = fmt.Fprintf(os.Stderr, "worker: unknown step %q; run with no argument, or as stage-in or stage-out\n", step)
+		return 2
+	}
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "worker %s: %v\n", step, err)
+		return 1
+	}
+	return 0
 }
 
 func kubernetesClient() (kubernetes.Interface, error) {

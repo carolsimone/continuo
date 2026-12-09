@@ -216,3 +216,26 @@ func TestARecordGivesTheResultBlockOfAnInitContainer(t *testing.T) {
 	assert.Empty(t, rec.InitResultBlock("dbt-job"), "the main container's block is the record's")
 	assert.Empty(t, rec.InitResultBlock("continuo-dbt-setup"))
 }
+
+// The parse cache the worker staged, or why it did not, is recorded as the
+// parse-cache init container's report was: hydrated, or degraded with why.
+func TestARecordTellsWhetherTheParseCacheWasStaged(t *testing.T) {
+	for name, c := range map[string]struct {
+		files          []model.FileEnd
+		state, because string
+	}{
+		"staged": {files: []model.FileEnd{{File: model.ParseCacheInput, State: pkgmodel.WorkerFileStateStaged}}, state: "hydrated"},
+		"absent": {files: []model.FileEnd{{File: model.ParseCacheInput, State: pkgmodel.WorkerFileStateAbsent}},
+			state: "degraded", because: "no parse cache is stored for this image"},
+		"failed": {files: []model.FileEnd{{File: model.ParseCacheInput, State: pkgmodel.WorkerFileStateFailed, Detail: "the worker answered 503"}},
+			state: "degraded", because: "the worker answered 503"},
+		"another file": {files: []model.FileEnd{{File: "overlay", State: pkgmodel.WorkerFileStateStaged}}},
+		"no file":      {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Files: c.files}.Facts(false)
+			assert.Equal(t, c.state, f.ParseCache)
+			assert.Equal(t, c.because, f.ParseCacheReason)
+		})
+	}
+}

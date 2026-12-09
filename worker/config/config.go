@@ -33,6 +33,18 @@ const (
 	// MaxJobCapacity is the largest WORKER_JOB_CAPACITY, the chart's
 	// worker.jobCapacity maximum.
 	MaxJobCapacity = 10000
+	// defaultFileCacheBytes, MinFileCacheBytes and MaxFileCacheBytes are how
+	// many bytes the copies of the inputs that never change may take on the
+	// worker's disk (WORKER_FILE_CACHE_BYTES): its default and the range the
+	// worker accepts, the chart's worker.files.cacheBytes range.
+	defaultFileCacheBytes = 2 << 30
+	MinFileCacheBytes     = 64 << 20
+	MaxFileCacheBytes     = 1 << 40
+	// defaultFileStreams and MaxFileStreams are how many file transfers to
+	// and from execution-controller run at once (WORKER_FILE_STREAMS); the
+	// chart's worker.files.streams reaches up to MaxFileStreams.
+	defaultFileStreams = 8
+	MaxFileStreams     = 256
 )
 
 // WorkerIDPattern is what a worker id must match: 1 to 63 lowercase letters,
@@ -86,6 +98,22 @@ type Config struct {
 	MetricsPort int
 	// ShutdownGrace bounds the graceful shutdown (SHUTDOWN_GRACE).
 	ShutdownGrace time.Duration
+	// Image is the worker's own image (WORKER_IMAGE), which runs the stage-in
+	// and stage-out steps of its Jobs.
+	Image string
+	// FilePort serves the files of the worker's Jobs (WORKER_FILE_PORT), and
+	// FileURL is the address the Jobs' pods reach it at (WORKER_FILE_URL,
+	// http://host:port).
+	FilePort string
+	FileURL  string
+	// FileDir is the folder of the copies of the inputs that never change and
+	// of the outputs the worker holds (WORKER_FILE_DIR); FileCacheBytes is
+	// how many bytes those copies may take (WORKER_FILE_CACHE_BYTES), and
+	// FileStreams how many file transfers to and from execution-controller
+	// run at once (WORKER_FILE_STREAMS).
+	FileDir        string
+	FileCacheBytes int64
+	FileStreams    int
 }
 
 // Load reads the configuration, recording missing and invalid values on v.
@@ -115,7 +143,54 @@ func Load(v *pkgconfig.Validator) Config {
 		HTTPPort:                      pkgconfig.EnvOrDefault("HTTP_PORT", "8097"),
 		MetricsPort:                   pkgconfig.LoadMetricsPort(v),
 		ShutdownGrace:                 pkgconfig.EnvDurationOrDefault("SHUTDOWN_GRACE", 15*time.Second),
+		Image:                         v.Require("WORKER_IMAGE"),
+		FilePort:                      filePort(v),
+		FileURL:                       fileURL(v),
+		FileDir:                       pkgconfig.EnvOrDefault("WORKER_FILE_DIR", "/worker-files"),
+		FileCacheBytes:                int64(wholeNumber(v, "WORKER_FILE_CACHE_BYTES", defaultFileCacheBytes, MinFileCacheBytes, MaxFileCacheBytes)),
+		FileStreams:                   wholeNumber(v, "WORKER_FILE_STREAMS", defaultFileStreams, 1, MaxFileStreams),
 	}
+}
+
+// filePort reads WORKER_FILE_PORT, 8099 when unset.
+func filePort(v *pkgconfig.Validator) string {
+	port := pkgconfig.EnvOrDefault("WORKER_FILE_PORT", "8099")
+	if !validPort(port) {
+		v.Add(fmt.Sprintf("WORKER_FILE_PORT (invalid value %q: expected a whole number from 1 to 65535)", port))
+	}
+	return port
+}
+
+// fileURL reads WORKER_FILE_URL, required: the http:// address, with its
+// port and no path, at which the pods of the worker's Jobs reach its file
+// port.
+func fileURL(v *pkgconfig.Validator) string {
+	raw := v.Require("WORKER_FILE_URL")
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Hostname() == "" || !validPort(u.Port()) ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		v.Add(fmt.Sprintf("WORKER_FILE_URL (invalid value %q: expected http://host:port, with no path)", raw))
+		return ""
+	}
+	return "http://" + u.Host
+}
+
+// wholeNumber reads the environment variable name, a whole number from lo
+// to hi; unset selects def.
+func wholeNumber(v *pkgconfig.Validator, name string, def, lo, hi int) int {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < lo || n > hi {
+		v.Add(fmt.Sprintf("%s (invalid value %q: expected a whole number from %d to %d)", name, raw, lo, hi))
+		return def
+	}
+	return n
 }
 
 // proxyFor returns the host:port of the proxy the worker tunnels through to

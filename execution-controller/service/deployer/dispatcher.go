@@ -327,7 +327,12 @@ func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.Deploym
 		return nil, d.failCreation(ctx, repo, outboxRepo, dep,
 			fmt.Errorf("no worker of tenant %s is registered, and every task goes through the tenant's worker", tenant))
 	}
-	r, err := d.worker.Recipes.TaskRecipe(dep.Command().ToJobSpec())
+	plan, err := d.worker.Recipes.TaskRecipe(dep.Command().ToJobSpec())
+	if err == nil {
+		if checkErr := plan.Check(); checkErr != nil {
+			err = errors.Join(pkgevents.ErrPermanent, fmt.Errorf("the recipe names files it keeps nowhere: %w", checkErr))
+		}
+	}
 	if err != nil {
 		return nil, d.failCreation(ctx, repo, outboxRepo, dep, err)
 	}
@@ -336,7 +341,8 @@ func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.Deploym
 		return nil, err
 	}
 	id := workerconn.Identity{TenantID: tenant, WorkerID: worker}
-	if err := intents.AddRun(ctx, workerconn.RunIntent{Identity: id, Attempt: dep.ID(), StartBy: startBy, Recipe: r}); err != nil {
+	if err := intents.AddRun(ctx, workerconn.RunIntent{Identity: id, Attempt: dep.ID(), StartBy: startBy,
+		Recipe: plan.Recipe, Files: plan.Files}); err != nil {
 		return nil, err
 	}
 	cmd := dep.Command()

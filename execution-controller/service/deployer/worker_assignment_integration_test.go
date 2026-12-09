@@ -32,13 +32,15 @@ import (
 // fakeRecipes writes a one-container recipe named after the Job, or fails.
 type fakeRecipes struct{ err error }
 
-func (f fakeRecipes) TaskRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
+func (f fakeRecipes) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 	if f.err != nil {
-		return recipe.Recipe{}, f.err
+		return workerconn.RunPlan{}, f.err
 	}
-	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: spec.JobName, Kind: recipe.KindTask,
-		StartTimeoutSeconds: 900, DeadlineSeconds: 4500},
-		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/dbt@sha256:aa", Profile: recipe.ProfileBase}}}, nil
+	return workerconn.RunPlan{Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: spec.JobName, Kind: recipe.KindTask,
+		StartTimeoutSeconds: 900, DeadlineSeconds: 4500}, Scratch: []string{"parse-cache"},
+		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/dbt@sha256:aa", Profile: recipe.ProfileBase}},
+		Inputs:     []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true}}},
+		Files: map[string]workerconn.FilePlace{"parse-cache": {Location: "s3://continuo-artifacts/sales/parse-cache/v1/partial_parse.msgpack"}}}, nil
 }
 
 // recordingNotifier records which workers were told of a new intent.
@@ -134,13 +136,25 @@ func TestLaunch_HandsADbtRunToTheWorkerWhileTheWorkerIsOffline(t *testing.T) {
 		Number *int64 `db:"number"`
 		Kind   string `db:"kind"`
 		Recipe []byte `db:"recipe"`
+		Files  []byte `db:"files"`
 	}
-	require.NoError(t, db.Get(&intent, `SELECT number, kind, recipe FROM worker_intents WHERE deployment_id = $1`, id))
+	require.NoError(t, db.Get(&intent, `SELECT number, kind, recipe, files FROM worker_intents WHERE deployment_id = $1`, id))
 	assert.Nil(t, intent.Number, "numbered only when sent")
 	assert.Equal(t, "run", intent.Kind)
 	r, err := recipe.Decode(intent.Recipe)
 	require.NoError(t, err)
 	assert.Equal(t, "dbt-job", r.Main().Name)
+	assert.Equal(t, "parse-cache", r.Inputs[0].ID, "the recipe names the parse cache by its id")
+	assert.NotContains(t, string(intent.Recipe), "s3://", "the recipe never says where a file is stored")
+	assert.JSONEq(t, `{"parse-cache": {"location": "s3://continuo-artifacts/sales/parse-cache/v1/partial_parse.msgpack"}}`,
+		string(intent.Files), "the Run intent keeps where execution-controller keeps it")
+	place, found, err := postgres.NewWorkerIntentRepository(db).RunFile(context.Background(), worker, id, "parse-cache")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, workerconn.FilePlace{Location: "s3://continuo-artifacts/sales/parse-cache/v1/partial_parse.msgpack"}, place)
+	_, found, err = postgres.NewWorkerIntentRepository(db).RunFile(context.Background(), workerconn.Identity{TenantID: worker.TenantID, WorkerID: "other"}, id, "parse-cache")
+	require.NoError(t, err)
+	assert.False(t, found, "another worker reads no place of this worker's Run")
 	assert.Equal(t, []workerconn.Identity{worker}, notifier.notified)
 	assert.Zero(t, outboxCountByType(t, db, event.EventTypeTaskStatusReport), "nothing is reported until the worker answers")
 }

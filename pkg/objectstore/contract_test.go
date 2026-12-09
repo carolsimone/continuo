@@ -507,3 +507,36 @@ func TestRoles_OpenWriterRefusesAnInvalidRef(t *testing.T) {
 		})
 	}
 }
+
+func TestRoles_StatTellsSizeAndAVersionThatChangesWithTheObject(t *testing.T) {
+	for name, s := range subjects(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			stater, ok := s.store.(objectstore.Stater)
+			require.True(t, ok, "the subject implements Stater")
+			ref := objectstore.Ref{Key: "a/cache.msgpack"}
+
+			_, err := stater.Stat(ctx, ref)
+			require.ErrorIs(t, err, objectstore.ErrNotFound, "a missing object is not found")
+
+			require.NoError(t, s.store.Put(ctx, ref, []byte("first"), "application/octet-stream"))
+			first, err := stater.Stat(ctx, ref)
+			require.NoError(t, err)
+			assert.Equal(t, int64(5), first.Size)
+			assert.NotEmpty(t, first.Version)
+
+			again, err := stater.Stat(ctx, objectstore.Ref{Bucket: "continuo", Key: "a/cache.msgpack"})
+			require.NoError(t, err)
+			assert.Equal(t, first, again, "the same object keeps its version, and an empty bucket is the default one")
+
+			require.NoError(t, s.store.Put(ctx, ref, []byte("second!"), "application/octet-stream"))
+			changed, err := stater.Stat(ctx, ref)
+			require.NoError(t, err)
+			assert.Equal(t, int64(7), changed.Size)
+			assert.NotEqual(t, first.Version, changed.Version, "a changed object has another version")
+
+			_, err = stater.Stat(ctx, objectstore.Ref{})
+			require.ErrorIs(t, err, objectstore.ErrInvalidRef)
+		})
+	}
+}

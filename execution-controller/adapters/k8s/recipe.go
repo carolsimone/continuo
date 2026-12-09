@@ -4,9 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path"
 	"reflect"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -16,48 +21,61 @@ import (
 var _ ports.RecipeBuilder = (*Deployer)(nil)
 
 // TaskRecipe returns the recipe of the Job of one attempt of a task, which
-// the worker follows: a dbt task, whatever its operation, or a Python node's
-// run or build. It is built from the same code as the Job Deploy creates, so
-// the labels, the containers and their names, commands, environment, folders
-// and security profiles are the ones Deploy gives the Job: for a dbt task, the
-// continuo-dbt-setup init container of a seed load that runs continuo-dbt, the
-// dependents-check init container of a seed load that carries a dependents
-// check, and the dbt container; for a Python node, its one python-job
-// container. One change for a dbt task: no hydrate-parse-cache init container,
-// so the pod holds no storage keys and dbt parses the project in full. The
-// recipe's deadline is the Job's activeDeadlineSeconds and its start timeout
-// the observer's. A dispatch Deploy refuses is refused the same way.
-func (d *Deployer) TaskRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
+// the worker follows, a dbt task's whatever its operation or a Python node's
+// run or build, with where execution-controller keeps each file it names. It
+// is built from the same code as the Job Deploy creates, so the labels, the
+// containers and their names, commands, environment, folders and security
+// profiles are the ones Deploy gives the Job: for a dbt task, the
+// continuo-dbt-setup init container of a seed load that runs continuo-dbt,
+// the dependents-check init container of a seed load that carries a
+// dependents check, and the dbt container; for a Python node, its one
+// python-job container. One change for a dbt task: in place of the
+// hydrate-parse-cache init container, the recipe names the parse cache of the
+// project's image as an optional input (model.ParseCacheInput), which the
+// worker stages into the dbt container's target folder, so the pod holds no
+// storage keys; with no S3_BUCKET it names none. The recipe's deadline is the
+// Job's activeDeadlineSeconds and its start timeout the observer's. A
+// dispatch Deploy refuses is refused the same way.
+func (d *Deployer) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 	params, err := d.queryParams(spec)
 	if err != nil {
-		return recipe.Recipe{}, err
+		return workerconn.RunPlan{}, err
 	}
 	podSpec, err := d.taskPodSpec(params)
 	if err != nil {
-		return recipe.Recipe{}, fmt.Errorf("failed to build pod spec: %w", err)
+		return workerconn.RunPlan{}, fmt.Errorf("failed to build pod spec: %w", err)
 	}
 	r, err := recipeFromPodSpec(podSpec)
 	if err != nil {
-		return recipe.Recipe{}, fmt.Errorf("job %s: %w", spec.JobName, err)
+		return workerconn.RunPlan{}, fmt.Errorf("job %s: %w", spec.JobName, err)
 	}
 	startTimeout, err := recipeSeconds(int64(d.startTimeout.Seconds()))
 	if err != nil {
-		return recipe.Recipe{}, fmt.Errorf("job %s: start timeout: %w", spec.JobName, err)
+		return workerconn.RunPlan{}, fmt.Errorf("job %s: start timeout: %w", spec.JobName, err)
 	}
 	deadline, err := recipeSeconds(params.ActiveDeadlineSeconds)
 	if err != nil {
-		return recipe.Recipe{}, fmt.Errorf("job %s: deadline: %w", spec.JobName, err)
+		return workerconn.RunPlan{}, fmt.Errorf("job %s: deadline: %w", spec.JobName, err)
 	}
 	r.Job = recipe.Job{
 		Name: params.JobName, Kind: recipe.KindTask, Labels: queryJobLabels(params),
 		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
 	}
-	return r, nil
+	plan := workerconn.RunPlan{Recipe: r}
+	if bucket := os.Getenv("S3_BUCKET"); bucket != "" && !params.NodeType.IsPython() {
+		image := artifacts.ParseCacheImage(params.ImageTag, params.ImageDigest)
+		plan.Recipe.Inputs = []recipe.File{{ID: model.ParseCacheInput, Scratch: parseCacheVolume,
+			Name: path.Base(d.client.commands.PartialParsePath(params.ProjectName)), Optional: true,
+			CacheKey: "parse-cache/" + params.ProjectName + "/" + image}}
+		plan.Files = map[string]workerconn.FilePlace{model.ParseCacheInput: {
+			Location: artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag, params.ImageDigest)}}
+	}
+	return plan, nil
 }
 
 // taskPodSpec is the pod spec of a task's attempt as its recipe holds it: a
 // Python node's pod (buildPythonPodSpec), or a dbt task's pod with no
-// hydrate-parse-cache init container.
+// hydrate-parse-cache init container, the worker staging the parse cache.
 func (d *Deployer) taskPodSpec(params JobParams) (corev1.PodSpec, error) {
 	if params.NodeType.IsPython() {
 		return buildPythonPodSpec(params)

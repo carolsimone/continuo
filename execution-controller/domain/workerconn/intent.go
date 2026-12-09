@@ -2,6 +2,7 @@ package workerconn
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -18,6 +19,53 @@ type RunIntent struct {
 	Attempt uuid.UUID
 	StartBy time.Time
 	Recipe  recipe.Recipe
+	// Files are where execution-controller keeps each file the recipe names,
+	// by the recipe's id for it. The recipe itself never says where.
+	Files map[string]FilePlace
+}
+
+// FilePlace is where execution-controller keeps one file a Run's recipe
+// names: Location, an object-storage URI (s3://bucket/key), and whether the
+// file is an output, which the worker's Deliver writes there, or an input,
+// which the worker's Fetch reads from there.
+type FilePlace struct {
+	Location string
+	Output   bool
+}
+
+// RunPlan is the recipe of one attempt's Job and where execution-controller
+// keeps each file it names.
+type RunPlan struct {
+	Recipe recipe.Recipe
+	Files  map[string]FilePlace
+}
+
+// Check reports what is wrong with p: a file of the recipe with no place, or
+// a place of the other direction, and a place the recipe names no file for.
+func (p RunPlan) Check() error {
+	var problems []error
+	named := map[string]bool{}
+	for _, list := range []struct {
+		files  []recipe.File
+		output bool
+	}{{p.Recipe.Inputs, false}, {p.Recipe.Outputs, true}} {
+		for _, f := range list.files {
+			named[f.ID] = true
+			place, ok := p.Files[f.ID]
+			switch {
+			case !ok || place.Location == "":
+				problems = append(problems, fmt.Errorf("file %q of the recipe has no place", f.ID))
+			case place.Output != list.output:
+				problems = append(problems, fmt.Errorf("file %q has a place of the other direction", f.ID))
+			}
+		}
+	}
+	for id := range p.Files {
+		if !named[id] {
+			problems = append(problems, fmt.Errorf("the place of file %q names no file of the recipe", id))
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // The kinds of intent, as worker_intents.kind holds them.

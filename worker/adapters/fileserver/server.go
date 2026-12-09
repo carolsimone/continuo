@@ -1,0 +1,126 @@
+// Package fileserver is the worker's file port: the stage-in step of a Job
+// reads each input with GET /files/<link>, and the stage-out step hands each
+// output over with PUT /files/<link>, where <link> is the token of the link
+// the worker made for that Job, file and direction. It reads the caller's
+// address from the connection and leaves every decision to the files
+// service: which pod may use a link, where a file comes from and goes.
+package fileserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/carolsimone/continuo/worker/domain/filelink"
+	"github.com/carolsimone/continuo/worker/service/files"
+	"github.com/carolsimone/continuo/worker/service/ports"
+)
+
+// Files is what the file port asks of the files service.
+type Files interface {
+	OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error)
+	ReceiveOutput(ctx context.Context, token, peer string, body io.Reader) error
+}
+
+var _ Files = (*files.Service)(nil)
+
+// Path is the path under which every link is served.
+const Path = "/files/"
+
+// Handler serves the file port's two calls.
+func Handler(svc Files, logger *slog.Logger) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+Path+"{token}", func(w http.ResponseWriter, r *http.Request) {
+		body, err := svc.OpenInput(r.Context(), r.PathValue("token"), peerOf(r))
+		if err != nil {
+			fail(w, logger, r, err)
+			return
+		}
+		defer func() { _ = body.Close() }()
+		w.Header().Set("Content-Type", "application/octet-stream")
+		if _, err := io.Copy(w, body); err != nil {
+			logger.Warn("Sending a file to a pod failed", "from", r.RemoteAddr, "error", err)
+		}
+	})
+	mux.HandleFunc("PUT "+Path+"{token}", func(w http.ResponseWriter, r *http.Request) {
+		if err := svc.ReceiveOutput(r.Context(), r.PathValue("token"), peerOf(r), r.Body); err != nil {
+			fail(w, logger, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	return mux
+}
+
+// peerOf is the IP address the request came from.
+func peerOf(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// fail answers err: 403 for a link the caller may not use, 404 for an input
+// no file is stored for, 413 for an output over the limit, and 503 for a
+// transfer that may pass when tried again.
+func fail(w http.ResponseWriter, logger *slog.Logger, r *http.Request, err error) {
+	code := http.StatusServiceUnavailable
+	switch {
+	case errors.Is(err, filelink.ErrRefused), errors.Is(err, filelink.ErrExpired):
+		code = http.StatusForbidden
+	case errors.Is(err, files.ErrAbsent):
+		code = http.StatusNotFound
+	case errors.Is(err, ports.ErrTooLarge):
+		code = http.StatusRequestEntityTooLarge
+	}
+	if code != http.StatusNotFound {
+		logger.Warn("A file request was not served", "method", r.Method, "from", r.RemoteAddr, "status", code, "error", err)
+	}
+	http.Error(w, err.Error(), code)
+}
+
+// Server is the file port's HTTP server.
+type Server struct {
+	httpServer *http.Server
+	listener   net.Listener
+	logger     *slog.Logger
+}
+
+// NewServer returns the server of the file port on port.
+func NewServer(port string, svc Files, logger *slog.Logger) *Server {
+	return &Server{logger: logger, httpServer: &http.Server{
+		Addr: ":" + port, Handler: Handler(svc, logger), ReadHeaderTimeout: 10 * time.Second,
+	}}
+}
+
+// Listen binds the file port, so a taken port stops the worker at startup.
+func (s *Server) Listen() error {
+	ln, err := net.Listen("tcp", s.httpServer.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on file port %s: %w", s.httpServer.Addr, err)
+	}
+	s.listener = ln
+	return nil
+}
+
+// Start serves on the port Listen bound until Shutdown, then returns nil.
+func (s *Server) Start() error {
+	s.logger.Info("Starting the file port", "addr", s.listener.Addr().String())
+	if err := s.httpServer.Serve(s.listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// Shutdown stops the file port once the transfers under way ended, or ctx
+// did.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.logger.Info("Shutting down the file port")
+	return s.httpServer.Shutdown(ctx)
+}

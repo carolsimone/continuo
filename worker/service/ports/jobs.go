@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -65,15 +66,100 @@ type HeldJob struct {
 	// StoredAt is when execution-controller stored that record, nil until it
 	// did.
 	StoredAt *time.Time
+	// Outputs are the files the recipe's stage-out step stages out, with
+	// whether each is optional; none for a recipe that names no output.
+	Outputs []recipe.File
 }
 
-// Files hands execution-controller the files the worker holds for its
-// attempts.
+// PodAddresses tells which pods may use the links of a Job.
+type PodAddresses interface {
+	// PodAddresses returns the IP address of every pod of the Job of the name
+	// that has one.
+	PodAddresses(ctx context.Context, job string) ([]string, error)
+}
+
+// Files moves the files of the worker's attempts between the worker and
+// execution-controller, on the open connection. Every error is a transfer to
+// try again; a refusal is execution-controller's answer, which trying again
+// does not change.
 type Files interface {
 	// DeliverLog hands over the log of attempt and returns where
-	// execution-controller stored it (empty for an empty log). refused is
-	// execution-controller's refusal; an error is a delivery to try again.
+	// execution-controller stored it (empty for an empty log), or
+	// execution-controller's refusal.
 	DeliverLog(ctx context.Context, attempt, log string) (location, refused string, err error)
+	// Fetch asks for the input file of attempt, the id its recipe gives
+	// it; have is the version of the copy the worker keeps of it, empty when
+	// it keeps none. The caller closes the Body of an answer that has one.
+	Fetch(ctx context.Context, attempt, file, have string) (Fetched, error)
+	// DeliverOutput hands over the output file of attempt and returns where
+	// execution-controller stored it, or its refusal.
+	DeliverOutput(ctx context.Context, attempt, file string, body io.Reader) (location, refused string, err error)
+}
+
+// Fetched is execution-controller's answer to Fetch. With none of Absent,
+// Unchanged and Refused set, Body reads the file, Size bytes of it, at
+// Version.
+type Fetched struct {
+	// Absent is true when no file is stored where execution-controller keeps
+	// the input.
+	Absent bool
+	// Unchanged is true when the stored file is still the version the
+	// request named.
+	Unchanged bool
+	// Refused is why execution-controller refused the request.
+	Refused string
+	// Version is the stored file's version, which changes whenever the file
+	// does.
+	Version string
+	Size    uint64
+	Body    io.ReadCloser
+}
+
+// FileCache keeps, on the worker's disk, the inputs that never change, each
+// under its recipe's cache key, within a size limit. It is safe for
+// concurrent use.
+type FileCache interface {
+	// Open returns the copy kept under key, with its version; ok is false
+	// when none is kept. The caller closes body.
+	Open(key string) (body io.ReadCloser, version string, ok bool, err error)
+	// Keep stores body under key at version, replacing an earlier copy, and
+	// drops the copies used longest ago while the copies take more than the
+	// limit. A file larger than the limit is not kept (ErrTooLargeToKeep).
+	Keep(key, version string, body io.Reader) error
+	// Drop forgets the copy kept under key.
+	Drop(key string) error
+}
+
+// ErrTooLargeToKeep is the error, wrapped, of a file larger than the
+// FileCache's limit: the worker serves it without keeping a copy.
+var ErrTooLargeToKeep = errors.New("the file is larger than the cache's limit")
+
+// OutputSpool holds, on the worker's disk, the outputs a stage-out step
+// staged out, until the worker handed them to execution-controller. It is
+// safe for concurrent use.
+type OutputSpool interface {
+	// Hold writes body as the output file of attempt, replacing an earlier
+	// one; a body larger than limit is ErrTooLarge and nothing is held.
+	Hold(attempt, file string, body io.Reader, limit int64) error
+	// Open returns the output held for attempt; ok is false when none is.
+	// The caller closes body.
+	Open(attempt, file string) (body io.ReadCloser, ok bool, err error)
+	// Release removes every output held for attempt.
+	Release(attempt string) error
+}
+
+// ErrTooLarge is the error, wrapped, of an output larger than the limit the
+// OutputSpool was given.
+var ErrTooLarge = errors.New("the file is larger than the limit")
+
+// Outputs hands execution-controller the outputs of an attempt that ended.
+type Outputs interface {
+	// Store hands over every output of attempt the stage-out step staged
+	// out, trying again until ctx ends, and returns, in the order of
+	// outputs, what became of each one. printed is what the stage-out step
+	// said of each file, which explains an output it did not stage out.
+	// Store releases what the worker held of the attempt's outputs.
+	Store(ctx context.Context, attempt string, outputs []recipe.File, printed []attempt.FileEnd) []attempt.FileEnd
 }
 
 // Attempts owns the attempts the worker runs, for the connector: it takes

@@ -1,6 +1,7 @@
 package recipe_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -9,6 +10,13 @@ import (
 )
 
 func dbtRun() recipe.Recipe {
+	r := plainDbtRun()
+	r.Inputs = []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
+		CacheKey: "parse-cache/svc/sha256-4be1"}}
+	return r
+}
+
+func plainDbtRun() recipe.Recipe {
 	return recipe.Recipe{
 		Version: recipe.Version,
 		Job: recipe.Job{
@@ -65,6 +73,24 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 		"two secret keys of one name": func(r *recipe.Recipe) {
 			r.Containers[0].SecretKeys = append(r.Containers[0].SecretKeys, r.Containers[0].SecretKeys[0])
 		},
+		"a container named as the stage-in step": func(r *recipe.Recipe) { r.Containers[0].Name = recipe.StageInContainer },
+		"a container named as the stage-out step": func(r *recipe.Recipe) {
+			r.Containers[0].Name = recipe.StageOutContainer
+		},
+		"a file id that is no plain word": func(r *recipe.Recipe) { r.Inputs[0].ID = "Parse_Cache" },
+		"two files of one id": func(r *recipe.Recipe) {
+			r.Outputs = []recipe.File{{ID: "parse-cache", Scratch: "dbt-logs", Name: "x"}}
+		},
+		"a file in no scratch folder": func(r *recipe.Recipe) { r.Inputs[0].Scratch = "elsewhere" },
+		"a file named as a path":      func(r *recipe.Recipe) { r.Inputs[0].Name = "../partial_parse.msgpack" },
+		"a file with no name":         func(r *recipe.Recipe) { r.Inputs[0].Name = "" },
+		"two files at one place": func(r *recipe.Recipe) {
+			r.Outputs = []recipe.File{{ID: "copy", Scratch: "parse-cache", Name: "partial_parse.msgpack"}}
+		},
+		"an output with a cache key": func(r *recipe.Recipe) {
+			r.Outputs = []recipe.File{{ID: "m", Scratch: "dbt-logs", Name: "m.json", CacheKey: "k"}}
+		},
+		"a cache key that is too long": func(r *recipe.Recipe) { r.Inputs[0].CacheKey = strings.Repeat("k", recipe.MaxCacheKeyBytes+1) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := dbtRun()

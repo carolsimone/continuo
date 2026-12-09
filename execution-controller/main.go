@@ -31,6 +31,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgdb "github.com/carolsimone/continuo/pkg/db"
@@ -525,9 +526,13 @@ func main() {
 		NewUoW: uowFactory, Uploader: logUploader, StopMetrics: observerMetrics,
 		Intents: postgres.NewIntentNotifier(pgDB), Prober: viewProber, Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
 	})
+	// The files the workers' Jobs read and write: the worker asks for each
+	// input and hands over each output by the id its Run's recipe gives it,
+	// and only execution-controller knows where each one is stored.
+	workerFiles := workerfiles.New(workerfiles.Deps{NewUoW: uowFactory, Store: s3adapter.NewFileStore(objectStore), Logger: logger})
 	workerRegistrar := workerconn.NewRegistrar(workerPort.Token, workerPort.Authority, workerConnections, workerCertificateLifetime)
 	workerServer, err := workergrpc.NewServer(fmt.Sprintf(":%d", cfg.WorkerGRPCPort), workerPort.TLS, workerRegistrar, workerSessions,
-		workergrpc.DefaultPacing(), logger, workergrpc.WithReports(workerReports))
+		workergrpc.DefaultPacing(), logger, workergrpc.WithReports(workerReports), workergrpc.WithFiles(workerFiles))
 	if err != nil {
 		logger.Error("Failed to open the worker port", "port", cfg.WorkerGRPCPort, "error", err)
 		os.Exit(1)

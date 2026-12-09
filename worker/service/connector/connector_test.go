@@ -72,7 +72,11 @@ type fakeStream struct {
 }
 
 // Deliver stores the file and answers the location logs/<attempt>.log.
-func (s *fakeStream) Deliver(_ context.Context, attempt, _ string, data []byte) (string, string, error) {
+func (s *fakeStream) Deliver(_ context.Context, attempt, _, _ string, body io.Reader) (string, string, error) {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return "", "", err
+	}
 	s.filesMu.Lock()
 	defer s.filesMu.Unlock()
 	if s.files == nil {
@@ -80,6 +84,11 @@ func (s *fakeStream) Deliver(_ context.Context, attempt, _ string, data []byte) 
 	}
 	s.files[attempt] = string(data)
 	return "logs/" + attempt + ".log", "", nil
+}
+
+// Fetch answers that no file is stored for the input.
+func (s *fakeStream) Fetch(context.Context, string, string, string) (ports.Fetched, error) {
+	return ports.Fetched{Absent: true}, nil
 }
 
 func (s *fakeStream) delivered(attempt string) string {

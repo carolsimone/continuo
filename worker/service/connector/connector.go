@@ -11,8 +11,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"time"
 
@@ -541,7 +543,38 @@ func (c *Connector) DeliverLog(ctx context.Context, attemptID, log string) (stri
 	if stream == nil {
 		return "", "", errors.New("no connection to execution-controller is open")
 	}
-	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindLog, []byte(log))
+	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindLog, "", strings.NewReader(log))
+}
+
+// Fetch asks execution-controller for an input of an attempt on the open
+// connection; with none open it fails, to be tried again.
+func (c *Connector) Fetch(ctx context.Context, attemptID, file, have string) (ports.Fetched, error) {
+	stream, err := c.open()
+	if err != nil {
+		return ports.Fetched{}, err
+	}
+	return stream.Fetch(ctx, attemptID, file, have)
+}
+
+// DeliverOutput hands execution-controller an output of an attempt on the
+// open connection; with none open it fails, to be tried again.
+func (c *Connector) DeliverOutput(ctx context.Context, attemptID, file string, body io.Reader) (string, string, error) {
+	stream, err := c.open()
+	if err != nil {
+		return "", "", err
+	}
+	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindOutput, file, body)
+}
+
+// open returns the open control stream, whose connection carries the file
+// streams.
+func (c *Connector) open() (ports.Stream, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.current == nil {
+		return nil, errors.New("no connection to execution-controller is open")
+	}
+	return c.current, nil
 }
 
 // changed reports whether now differs from told enough to report: another

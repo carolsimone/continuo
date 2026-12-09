@@ -82,6 +82,21 @@ type StreamReader interface {
 	GetStream(ctx context.Context, ref Ref) (io.ReadCloser, error)
 }
 
+// Version is what Stat tells of one stored object: its size in bytes and its
+// version, an opaque word that changes whenever the object does.
+type Version struct {
+	Size    int64
+	Version string
+}
+
+// Stater tells the size and version of one object without reading it. A Ref
+// with an empty Bucket names the default bucket. A missing object is
+// ErrNotFound and a Ref that names no object ErrInvalidRef. Any other error
+// keeps its cause.
+type Stater interface {
+	Stat(ctx context.Context, ref Ref) (Version, error)
+}
+
 // Lister lists the objects of the default bucket whose key begins with prefix,
 // in key order. Nothing matching is an empty list, not an error, and an empty
 // prefix lists the whole bucket.
@@ -106,4 +121,5 @@ var (
 	_ StreamReader  = (*Client)(nil)
 	_ Lister        = (*Client)(nil)
 	_ Deleter       = (*Client)(nil)
+	_ Stater        = (*Client)(nil)
 )

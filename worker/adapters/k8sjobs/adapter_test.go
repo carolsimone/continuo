@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/filelink"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,7 +35,7 @@ func newJobs(t *testing.T, objects ...any) (*k8sjobs.Jobs, *fake.Clientset) {
 			require.NoError(t, err)
 		}
 	}
-	return k8sjobs.New(cs, goldenSettings()), cs
+	return k8sjobs.New(cs, goldenSettings(t)), cs
 }
 
 // A Run's Job is created once; a Run sent again adopts it; a name another
@@ -109,7 +110,8 @@ func TestTheNotesOnAJobAreReadBack(t *testing.T) {
 	rec := attempt.Record{Attempt: "a-1", Intent: 1041, Ending: pkgmodel.WorkerEndingNone, LastLines: "done",
 		Containers: []attempt.ContainerEnd{{Name: "dependents-check", Init: true, Terminated: true, StartedAt: &at, FinishedAt: &at,
 			ResultBlock: `{"op": "dependents_check"}`}, {Name: "dbt-job", Terminated: true, StartedAt: &at, FinishedAt: &at}},
-		Output:     []attempt.OutputTotal{{Container: "dbt-job", Bytes: 4, Complete: true}}}.Sealed()
+		Output: []attempt.OutputTotal{{Container: "dbt-job", Bytes: 4, Complete: true}},
+		Files:  []attempt.FileEnd{{File: "parse-cache", State: pkgmodel.WorkerFileStateAbsent}}}.Sealed()
 
 	held, err := jobs.List(ctx)
 	require.NoError(t, err)
@@ -211,4 +213,97 @@ func TestTheLargestRecordFitsTheJobsAnnotations(t *testing.T) {
 		total += len(k) + len(v)
 	}
 	assert.Less(t, total, 256<<10, "Kubernetes' limit for a Job's annotations")
+}
+
+// A recipe with outputs runs every container of its own as an init
+// container and the stage-out step last, as the pod's main container, and
+// its Job notes the outputs, which List reads back.
+func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
+	settings := goldenSettings(t)
+	r := readGoldenRecipe(t, "dbt-run")
+	r.Scratch = append(r.Scratch, "out")
+	r.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}, {ID: "extras", Scratch: "out", Name: "extras.json", Optional: true}}
+	require.NoError(t, r.Check())
+
+	job := k8sjobs.JobOf(settings, r, "a-1", 7, goldenNow)
+	spec := job.Spec.Template.Spec
+	names := []string{}
+	for _, c := range spec.InitContainers {
+		names = append(names, c.Name)
+	}
+	assert.Equal(t, []string{"stage-in", "dbt-job"}, names, "the recipe's main container runs as the last init container")
+	require.Len(t, spec.Containers, 1)
+	out := spec.Containers[0]
+	assert.Equal(t, "stage-out", out.Name)
+	assert.Equal(t, []string{"worker", "stage-out"}, out.Command)
+	assert.Equal(t, goldenImage, out.Image)
+	assert.Equal(t, []corev1.VolumeMount{{Name: "out", MountPath: "/stage/out", ReadOnly: true}}, out.VolumeMounts)
+	require.Len(t, out.Env, 1)
+	token := settings.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: "a-1", File: "manifest", Out: true, Expires: goldenNow.Add(4500 * time.Second)})
+	assert.Contains(t, out.Env[0].Value, `{"file":"manifest","url":"`+goldenFileURL+`/files/`+token+`","path":"/stage/out/manifest.json"}`)
+	assert.Contains(t, out.Env[0].Value, `"path":"/stage/out/extras.json","optional":true}`)
+	assert.Equal(t, `[{"id":"manifest"},{"id":"extras","optional":true}]`, job.Annotations["continuo-worker/outputs"])
+
+	jobs, _ := newJobs(t)
+	_, _, err := jobs.Create(context.Background(), "a-1", 7, r)
+	require.NoError(t, err)
+	held, err := jobs.List(context.Background())
+	require.NoError(t, err)
+	require.Len(t, held, 1)
+	assert.Equal(t, []recipe.File{{ID: "manifest"}, {ID: "extras", Optional: true}}, held[0].Outputs)
+}
+
+// In the pod of a recipe with outputs, the recipe's main container, the last
+// init container, is read as the pod's main container, and the stage-out
+// step on its own.
+func TestObserveReadsTheRecipesMainContainerBeforeTheStageOutStep(t *testing.T) {
+	started := metav1.NewTime(time.Date(2026, 12, 9, 10, 2, 9, 0, time.UTC))
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-1-x", Namespace: "continuo-jobs", Labels: map[string]string{"job-name": "job-1"}},
+		Spec: corev1.PodSpec{InitContainers: []corev1.Container{{Name: "stage-in"}, {Name: "compile"}},
+			Containers: []corev1.Container{{Name: "stage-out"}}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning,
+			InitContainerStatuses: []corev1.ContainerStatus{
+				{Name: "stage-in", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{StartedAt: started, FinishedAt: started}}},
+				{Name: "compile", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, StartedAt: started, FinishedAt: started}}}},
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "stage-out", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}}}}}}
+	jobs, _ := newJobs(t, pod)
+	o, err := jobs.Observe(context.Background(), "job-1")
+	require.NoError(t, err)
+	require.Len(t, o.Pods, 1)
+	p := o.Pods[0]
+	assert.Equal(t, "compile", p.Main.Name)
+	assert.True(t, p.Main.Terminated)
+	require.Len(t, p.Inits, 1)
+	assert.Equal(t, "stage-in", p.Inits[0].Name)
+	require.NotNil(t, p.StageOut)
+	assert.Equal(t, started.Time, *p.StageOut.StartedAt)
+	assert.True(t, o.StageOutRan())
+	assert.True(t, o.Decided(), "the recipe's main container ended: a stop no longer changes the attempt's end")
+	assert.False(t, o.Ended(), "the attempt ends once the stage-out step finished too")
+}
+
+// The pods that may use a Job's links are its pods that are running or about
+// to: a finished pod's address may already belong to another pod, and a pod
+// of another Job never counts.
+func TestPodAddressesNameTheJobsUnfinishedPods(t *testing.T) {
+	pod := func(name, job, ip string, phase corev1.PodPhase) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "continuo-jobs", Labels: map[string]string{"job-name": job}},
+			Status: corev1.PodStatus{Phase: phase, PodIP: ip, PodIPs: []corev1.PodIP{{IP: ip}}}}
+	}
+	jobs, _ := newJobs(t, pod("x-1", "job-x", "10.244.0.17", corev1.PodRunning),
+		pod("x-0", "job-x", "10.244.0.9", corev1.PodFailed),
+		pod("y-1", "job-y", "10.244.0.18", corev1.PodPending))
+	got, err := jobs.PodAddresses(context.Background(), "job-x")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.244.0.17"}, got)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, jobs.Watch(ctx))
+	got, err = jobs.PodAddresses(context.Background(), "job-y")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.244.0.18"}, got, "read from the watch's copy once it runs")
+	got, err = jobs.PodAddresses(context.Background(), "job-z")
+	require.NoError(t, err)
+	assert.Empty(t, got)
 }
