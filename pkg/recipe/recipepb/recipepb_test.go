@@ -133,6 +133,69 @@ func TestARecipeWithEveryFieldSetSurvivesTheWire(t *testing.T) {
 	assert.Equal(t, want, recipepb.FromProto(&received))
 }
 
+// pinnedRecipe and pinnedMessage are one recipe written twice by hand, each
+// field with a value of its own: once as a recipe, once as the message a
+// worker of any build reads it as. Neither is made by the mapping, so a mistake
+// the mapping makes in both directions at once (two fields of one type swapped,
+// say) cannot cancel out across a round trip, and a worker and an
+// execution-controller of different builds keep reading each other's recipes.
+// The pair sets every field of every type, so it is not a recipe Check accepts
+// (an output has no cache key).
+func pinnedRecipe() recipe.Recipe {
+	return recipe.Recipe{
+		Version: 1,
+		Job: recipe.Job{
+			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
+			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
+		},
+		Scratch: []string{"scratch-a"},
+		Containers: []recipe.Container{{
+			Name: "container-name", Init: true, Image: "registry/image@sha256:abc", Command: []string{"cmd", "arg"},
+			Env:        []recipe.EnvVar{{Name: "ENV_NAME", Value: "env-value"}},
+			Secrets:    []string{"secret-name"},
+			SecretKeys: []recipe.SecretKey{{Env: "KEY_ENV", Secret: "key-secret", Key: "key-name"}}, //nolint:gosec // G101: names of a Secret and its key, not a value
+			Mounts:     []recipe.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}},
+			Profile:    recipe.ProfileBase,
+		}},
+		Inputs:  []recipe.File{{ID: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key"}},
+		Outputs: []recipe.File{{ID: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache"}},
+	}
+}
+
+func pinnedMessage() *workerv1.Recipe {
+	return &workerv1.Recipe{
+		Version: 1,
+		Job: &workerv1.RecipeJob{
+			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
+			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
+		},
+		Scratch: []string{"scratch-a"},
+		Containers: []*workerv1.RecipeContainer{{
+			Name: "container-name", Init: true, Image: "registry/image@sha256:abc", Command: []string{"cmd", "arg"},
+			Env:        []*workerv1.EnvVar{{Name: "ENV_NAME", Value: "env-value"}},
+			Secrets:    []string{"secret-name"},
+			SecretKeys: []*workerv1.RecipeSecretKey{{Env: "KEY_ENV", Secret: "key-secret", Key: "key-name"}}, //nolint:gosec // G101: names of a Secret and its key, not a value
+			Mounts:     []*workerv1.Mount{{Scratch: "scratch-a", Path: "/mount/path", ReadOnly: true}},
+			Profile:    "base",
+		}},
+		Inputs:  []*workerv1.RecipeFile{{Id: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key"}},
+		Outputs: []*workerv1.RecipeFile{{Id: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache"}},
+	}
+}
+
+// Each direction is held to the pinned pair on its own, so the mapping cannot
+// agree with itself on a reading another build does not share. The pair holds
+// every field, so a field added to the recipe or the message fails here until
+// it is added to both literals.
+func TestEachDirectionOfTheMappingMatchesThePinnedPair(t *testing.T) {
+	requireNoZero(t, "pinnedRecipe", reflect.ValueOf(pinnedRecipe()))
+	requireEveryFieldSet(t, "pinnedMessage", pinnedMessage().ProtoReflect())
+
+	encoded := recipepb.ToProto(pinnedRecipe())
+	assert.True(t, proto.Equal(pinnedMessage(), encoded), "ToProto wrote\n%v\nwhere the pinned message is\n%v", encoded, pinnedMessage())
+	assert.Equal(t, pinnedRecipe(), recipepb.FromProto(pinnedMessage()))
+}
+
 // The golden recipes are the recipes execution-controller writes for each kind
 // of task; each survives the wire too.
 func TestEveryGoldenRecipeSurvivesTheWire(t *testing.T) {

@@ -4,7 +4,10 @@
 // FromProto, so the two ends read one mapping: a field one maps and the other
 // forgets cannot exist. recipepb_test.go fills every field of recipe.Recipe by
 // reflection and sends the recipe over the wire, so a field added to the
-// recipe, or to a type it holds, without a place in this mapping fails it.
+// recipe, or to a type it holds, without a place in this mapping fails it, and
+// it holds each direction on its own to a recipe and a message written by
+// hand, so a mistake made in both directions at once (two fields swapped) does
+// not cancel out and builds that differ keep reading each other's recipes.
 package recipepb
 
 import (
