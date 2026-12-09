@@ -73,6 +73,10 @@ var (
 	// heading is an ATX heading line, in a quote too, a title rather than
 	// prose, which the guard does not check.
 	heading = regexp.MustCompile(`^ {0,3}(?:>\s*)*#{1,6}(?:\s|$)`)
+	// tableRow is a row of a table: a line that starts with a pipe, after any
+	// indentation and quote markers. A row cannot be split over lines, so the
+	// guard does not check it.
+	tableRow = regexp.MustCompile(`^\s*(?:>\s*)*\|`)
 	// codeFence is a line that may open or close a fenced code block: a run
 	// of three or more backticks or tildes, after any indentation, quote
 	// markers and list marker, so a fence inside a list item or a quote
@@ -155,10 +159,11 @@ type proseLine struct {
 }
 
 // proseLines reads lines as the guard checks them. Fenced code blocks, fence
-// lines and headings are not checked. A fenced block opened inside a quote
-// ends when its quote does, even with no closing fence. Every other line is
-// prose, grouped into paragraphs: a paragraph ends at a blank line, a fence, a
-// heading, a line that starts a list item or a line that opens a deeper quote;
+// lines, headings and table rows are not checked. A fenced block opened
+// inside a quote ends when its quote does, even with no closing fence. Every
+// other line is prose, grouped into paragraphs: a paragraph ends at a blank
+// line, a fence, a heading, a table row, a line that starts a list item or a
+// line that opens a deeper quote;
 // a line with fewer quote markers continues the paragraph, as Markdown's lazy
 // continuation of a quote does. Inline
 // code is masked across the lines of one paragraph, so a code span may cross
@@ -200,7 +205,7 @@ func proseLines(lines []string) []proseLine {
 		if fence != "" {
 			continue
 		}
-		if heading.MatchString(line) || blankLine.MatchString(line) {
+		if heading.MatchString(line) || blankLine.MatchString(line) || tableRow.MatchString(line) {
 			flush()
 			continue
 		}
@@ -311,4 +316,30 @@ func backtickRun(b []byte, i int) int {
 		n++
 	}
 	return n
+}
+
+// archPackDir is the folder of the architecture pack.
+const archPackDir = "docs/arch/"
+
+// archFilesWithoutTheRule returns each tracked Markdown file of the
+// architecture pack, in its folders too, that does not declare oneSentenceRule.
+func archFilesWithoutTheRule(root string) ([]string, error) {
+	files, err := trackedFiles(root)
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, f := range files {
+		if !strings.HasPrefix(f, archPackDir) || path.Ext(f) != ".md" {
+			continue
+		}
+		content, ok, err := readTrackedFile(root, f)
+		if err != nil {
+			return nil, err
+		}
+		if ok && !declaresOneSentencePerLine(strings.Split(strings.ReplaceAll(string(content), "\r\n", "\n"), "\n")) {
+			missing = append(missing, f)
+		}
+	}
+	return missing, nil
 }

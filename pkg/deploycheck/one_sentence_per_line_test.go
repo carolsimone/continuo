@@ -281,3 +281,54 @@ func TestOneSentencePerLine(t *testing.T) {
 		t.Error(f)
 	}
 }
+
+// A table row cannot be split over lines, so a row is no prose: the guard
+// reads none of its cells, in a quote or after indentation too, while the prose
+// around the table is checked.
+func TestOneSentencePerLine_ATableRowIsNotChecked(t *testing.T) {
+	got := sentenceFindingsIn(t, map[string]string{
+		"AGENTS.md": declares +
+			"Before the table. Then prose.\n" +
+			"\n" +
+			"| Name | What it does |\n" +
+			"|---|---|\n" +
+			"| `a` | Reads a stream. Writes a table. |\n" +
+			"  | `b` | Indented. Row. |\n" +
+			"> | `c` | Quoted. Row. |\n" +
+			"\n" +
+			"After the table. A second sentence.\n",
+	})
+	assertFindings(t, got,
+		`AGENTS.md:2: a second sentence starts at "Then prose."; this file declares "One sentence per line", so give it a line of its own`,
+		`AGENTS.md:10: a second sentence starts at "A second sentence."; this file declares "One sentence per line", so give it a line of its own`)
+}
+
+// Every Markdown file of the architecture pack declares the rule, so a new
+// file of the pack cannot start with paragraphs on one line.
+func TestArchPackFilesWithoutTheRule_NamesEveryMarkdownFileThatDoesNotDeclareIt(t *testing.T) {
+	root := trackedRepo(t, map[string]string{
+		"docs/arch/a.md":            "# A\n" + declares + "\nText.\n",
+		"docs/arch/components/b.md": "# B\n\nText.\n",
+		"docs/arch/components/c.md": "# C\nProse that says One sentence per line mid-line.\n",
+		"docs/arch/diagrams/d.html": "<p>Not Markdown.</p>\n",
+		"docs/guide.md":             "# Outside the pack\n",
+	})
+	got, err := archFilesWithoutTheRule(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFindings(t, got, "docs/arch/components/b.md", "docs/arch/components/c.md")
+}
+
+// Every Markdown file of the architecture pack declares oneSentenceRule, so
+// TestOneSentencePerLine checks it.
+func TestEveryArchPackFileDeclaresOneSentencePerLine(t *testing.T) {
+	missing, err := archFilesWithoutTheRule(repoRoot(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range missing {
+		t.Errorf("%s: this file of the architecture pack does not declare %q; put the line %q under its title",
+			f, oneSentenceRule, oneSentenceRule+", so git merges edits to different sentences.")
+	}
+}
