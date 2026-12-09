@@ -14,12 +14,15 @@ import (
 // Exit, ExitStored, Deliver and the worker's snapshot, which ends with
 // SnapshotDone: execution-controller sends a worker no intent before it has
 // handled that message; an exit record carries, on each init container's
-// end, the result block that container printed. It refuses a worker that
-// speaks only version 1 (which acts on no intent), version 2 (which sends no
+// end, the result block that container printed; and a recipe's containers
+// carry the single keys of Secrets they read. It refuses a worker that speaks
+// only version 1 (which acts on no intent), version 2 (which sends no
 // snapshot), version 3 (which does not act on StopRun, so a cancelled run's
-// Jobs would keep running) or version 4 (which drops the result block of a
-// seed's dependents check, so the check's findings and reason would be lost).
-const ProtocolVersion uint32 = 5
+// Jobs would keep running), version 4 (which drops the result block of a
+// seed's dependents check, so the check's findings and reason would be lost)
+// or version 5 (which drops a recipe's secret keys, so a python-csv node
+// would run without the keys to read its CSV).
+const ProtocolVersion uint32 = 6
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.

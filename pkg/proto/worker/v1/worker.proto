@@ -249,8 +249,8 @@ message Run {
 }
 
 // Recipe describes the one Job of an attempt: its containers, the empty
-// folders they share and its time limits. It names Secrets only by name and
-// never holds a password, a storage key or a storage address.
+// folders they share and its time limits. It names Secrets, and keys of
+// Secrets, only by name and never holds a password or a storage key.
 message Recipe {
   // The recipe format version (pkg/workerprotocol.RecipeVersion).
   uint32 version = 1;
@@ -298,6 +298,20 @@ message RecipeContainer {
   // read-only root filesystem) or base_writable_root (base with a writable
   // root filesystem).
   string profile = 8;
+  // Single keys of Secrets, each of which becomes one environment value of
+  // the container, after env, in order.
+  repeated RecipeSecretKey secret_keys = 9;
+}
+
+// RecipeSecretKey is one environment value Kubernetes reads from one key of
+// a Secret: the recipe names the Secret and the key, never the value.
+message RecipeSecretKey {
+  // The environment variable's name.
+  string env = 1;
+  // The Secret's name.
+  string secret = 2;
+  // The key of the Secret whose value the variable takes.
+  string key = 3;
 }
 
 message EnvVar {

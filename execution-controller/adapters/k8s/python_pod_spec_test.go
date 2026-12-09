@@ -112,16 +112,16 @@ func TestBuildPythonPodSpec_ImageIsVerbatim(t *testing.T) {
 	assert.Equal(t, "ghcr.io/acme/marketing-py:12-abc1234", spec.Containers[0].Image)
 }
 
-// TestBuildPythonPodSpec_RunsTheImageEntrypoint verifies no command is set: the
-// base image's entrypoint is the harness the whole contract is built around,
-// and overriding it would bypass the sole write sink.
-func TestBuildPythonPodSpec_RunsTheImageEntrypoint(t *testing.T) {
+// TestBuildPythonPodSpec_RunsTheRuntimeHarnessByName verifies the container
+// names its command, continuo-runtime run, the harness the whole contract is
+// built around, rather than relying on the image's own start command.
+func TestBuildPythonPodSpec_RunsTheRuntimeHarnessByName(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
 
 	spec, err := buildPythonPodSpec(pythonParams())
 	require.NoError(t, err)
 
-	assert.Nil(t, spec.Containers[0].Command)
+	assert.Equal(t, []string{"continuo-runtime", "run"}, spec.Containers[0].Command)
 	assert.Nil(t, spec.Containers[0].Args)
 }
 

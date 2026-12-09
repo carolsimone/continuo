@@ -591,8 +591,8 @@ execution:
 # certificate that names the tenant and the worker, and the worker keeps both
 # in its identity Secret (<release>-worker-identity), so a restarted pod is the
 # same worker. Its Role reaches that Secret and its registration Secret, by
-# name, and no other Secret, and the Jobs it runs every dbt task in, their pods
-# and the pods' logs.
+# name, and no other Secret, and the Jobs it runs every dbt task and Python
+# node in, their pods and the pods' logs.
 worker:
   # The worker's id, which its certificate names: 1 to 63 lowercase letters,
   # digits or '-', starting and ending with a letter or a digit.

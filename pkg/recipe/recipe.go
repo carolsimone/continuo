@@ -1,7 +1,9 @@
 // Package recipe is the description of one Job that execution-controller
 // writes and the worker follows: its containers, the empty folders they
-// share and its time limits. A recipe names Secrets only by name and never
-// holds a password, a storage key or a storage address. Check says whether
+// share and its time limits. A recipe names Secrets, and keys of Secrets, only
+// by name and never holds a password or a storage key. The one storage address
+// it carries is a python-csv node's S3_ENDPOINT_URL, the store the node reads
+// its own CSV source from. Check says whether
 // the worker can follow a recipe; Encode and Decode give its JSON form, which
 // execution-controller stores with the Run intent.
 package recipe
@@ -88,8 +90,20 @@ type Container struct {
 	Env     []EnvVar
 	// Secrets name the Secrets whose keys become the container's environment.
 	Secrets []string
-	Mounts  []Mount
-	Profile Profile
+	// SecretKeys name single keys of Secrets, each of which becomes one
+	// environment value of the container, after Env.
+	SecretKeys []SecretKey
+	Mounts     []Mount
+	Profile    Profile
+}
+
+// SecretKey is one environment value of a container that Kubernetes reads
+// from the key Key of the Secret Secret: the recipe names both, never the
+// value.
+type SecretKey struct {
+	Env    string
+	Secret string
+	Key    string
 }
 
 // EnvVar is one plain environment value.
@@ -118,8 +132,10 @@ func (r Recipe) Main() Container {
 // format version, a Job without a name, a start timeout or a deadline, a
 // label the worker sets itself, a scratch folder named twice, no main
 // container or one that is not last, two containers of one name, a container
-// without a name or an image, a profile not in Profiles, or a mount of a
-// scratch folder r does not name or at a path that is not absolute.
+// without a name or an image, a profile not in Profiles, a secret key without
+// an environment name, a Secret or a key, or whose environment name the
+// container already sets, or a mount of a scratch folder r does not name or at
+// a path that is not absolute.
 func (r Recipe) Check() error {
 	var problems []error
 	if r.Version != Version {
@@ -177,6 +193,19 @@ func (c Container) check(scratch, names map[string]bool) []error {
 	}
 	if !slices.Contains(Profiles(), c.Profile) {
 		problems = append(problems, fmt.Errorf("container %q has the unknown profile %q", c.Name, c.Profile))
+	}
+	envNames := map[string]bool{}
+	for _, e := range c.Env {
+		envNames[e.Name] = true
+	}
+	for _, k := range c.SecretKeys {
+		switch {
+		case k.Env == "" || k.Secret == "" || k.Key == "":
+			problems = append(problems, fmt.Errorf("container %q names a secret key without an environment name, a Secret or a key", c.Name))
+		case envNames[k.Env]:
+			problems = append(problems, fmt.Errorf("container %q sets %s twice", c.Name, k.Env))
+		}
+		envNames[k.Env] = true
 	}
 	for _, m := range c.Mounts {
 		if !scratch[m.Scratch] {

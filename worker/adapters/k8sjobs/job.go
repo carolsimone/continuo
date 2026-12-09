@@ -119,11 +119,19 @@ func podSpec(s Settings, r recipe.Recipe) corev1.PodSpec {
 	return spec
 }
 
+// container is the container c of a recipe: its plain environment values,
+// then each secret key as a value Kubernetes reads from that key of that
+// Secret, which must exist, so the worker writes only the names and never
+// reads a value.
 func container(c recipe.Container) corev1.Container {
 	out := corev1.Container{Name: c.Name, Image: c.Image, ImagePullPolicy: corev1.PullIfNotPresent,
 		Command: c.Command, SecurityContext: securityContext(c.Profile)}
 	for _, e := range c.Env {
 		out.Env = append(out.Env, corev1.EnvVar{Name: e.Name, Value: e.Value})
+	}
+	for _, k := range c.SecretKeys {
+		out.Env = append(out.Env, corev1.EnvVar{Name: k.Env, ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{
+			LocalObjectReference: corev1.LocalObjectReference{Name: k.Secret}, Key: k.Key}}})
 	}
 	for _, secret := range c.Secrets {
 		out.EnvFrom = append(out.EnvFrom, corev1.EnvFromSource{SecretRef: &corev1.SecretEnvSource{

@@ -91,6 +91,40 @@ var goldenCases = []struct {
 	}},
 }
 
+// goldenPythonRun is the dispatch of the python-node golden files: the first
+// attempt of a Python node's run, its image recorded by digest and its
+// content hash carried. The Job storage Secret names its keys other than the
+// defaults, so a python-csv recipe shows which key each value comes from.
+func goldenPythonRun(t *testing.T) deploy.JobSpec {
+	spec := goldenDbtRun(t)
+	t.Setenv("JOB_S3_ACCESS_KEY_ID_KEY", "s3-access-key-id")
+	t.Setenv("JOB_S3_SECRET_ACCESS_KEY_KEY", "s3-secret-access-key")
+	spec.JobName, spec.TaskID = "prod-crm-analytics-churn-score-7d21e0-a1", "7d21e0b4-0000-4000-8000-000000000003"
+	spec.ProjectName, spec.TableName, spec.NodeType = "crm", "churn_score", "python-node"
+	spec.ImageTag = "registry.acme.com/crm-python:v7"
+	spec.ImageDigest = "sha256:9a07c0ffee9a07c0ffee9a07c0ffee9a07c0ffee9a07c0ffee9a07c0ffee9a07"
+	spec.ContentHash = "sha256:5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3a"
+	spec.Attempt, spec.Operation = 1, "" // a run: the operation vocabulary names it with the empty value
+	return spec
+}
+
+// pythonGoldenCases are the dispatches of the golden files of the three
+// Python kinds the worker runs, by the name of their golden files.
+var pythonGoldenCases = []struct {
+	name   string
+	change func(deploy.JobSpec) deploy.JobSpec
+}{
+	{"python-node", func(s deploy.JobSpec) deploy.JobSpec { return s }},
+	// A python-csv node reads its CSV itself, with the Job storage keys.
+	{"python-csv", func(s deploy.JobSpec) deploy.JobSpec { s.NodeType = "python-csv"; return s }},
+	// A python-api node gets its own continuo-api-<name> Secret, and a build
+	// dispatches as a run.
+	{"python-api", func(s deploy.JobSpec) deploy.JobSpec {
+		s.NodeType, s.SecretRef, s.Operation = "python-api", "continuo-api-crm", "build"
+		return s
+	}},
+}
+
 func goldenDeployer() *Deployer {
 	return NewDeployer(newQueryTestClient(), "continuo-jobs", 15*time.Minute, 30*time.Minute)
 }
@@ -108,6 +142,102 @@ func TestTheRecipeOfEachDbtTaskIsItsGoldenRecipe(t *testing.T) {
 			compareGolden(t, c.name+".recipe.json", raw)
 		})
 	}
+}
+
+// The recipe of each Python kind is its golden recipe, which the worker turns
+// into a Job.
+func TestTheRecipeOfEachPythonKindIsItsGoldenRecipe(t *testing.T) {
+	for _, c := range pythonGoldenCases {
+		t.Run(c.name, func(t *testing.T) {
+			r, err := goldenDeployer().TaskRecipe(c.change(goldenPythonRun(t)))
+			require.NoError(t, err)
+			require.NoError(t, r.Check(), "the worker can follow the recipe")
+			raw, err := recipe.Encode(r)
+			require.NoError(t, err)
+			compareGolden(t, c.name+".recipe.json", raw)
+		})
+	}
+}
+
+// Today's Job of each Python kind is kept as a golden file, which the
+// worker's test compares, apart from the planned changes, with the Job it
+// builds from the golden recipe.
+func TestExecutionControllersJobOfEachPythonKindIsItsGoldenJob(t *testing.T) {
+	for _, c := range pythonGoldenCases {
+		t.Run(c.name, func(t *testing.T) {
+			spec := c.change(goldenPythonRun(t))
+			d := goldenDeployer()
+			require.NoError(t, d.Deploy(context.Background(), spec))
+			job, err := d.client.clientset.BatchV1().Jobs("continuo-jobs").Get(context.Background(), spec.JobName, metav1.GetOptions{})
+			require.NoError(t, err)
+			raw, err := json.MarshalIndent(job, "", "  ")
+			require.NoError(t, err)
+			compareGolden(t, c.name+".execution-controller-job.json", raw)
+		})
+	}
+}
+
+// A Python node's recipe names its command, continuo-runtime run, rather than
+// relying on the image's own start command, and carries the run's values: a
+// python-csv node's storage keys by Secret and key, never by value.
+func TestThePythonRecipeNamesItsCommandAndItsValues(t *testing.T) {
+	for _, c := range pythonGoldenCases {
+		r, err := goldenDeployer().TaskRecipe(c.change(goldenPythonRun(t)))
+		require.NoError(t, err)
+		main := r.Main()
+		assert.Equal(t, "python-job", main.Name, c.name)
+		assert.Equal(t, []string{"continuo-runtime", "run"}, main.Command, c.name)
+		env := map[string]string{}
+		for _, e := range main.Env {
+			env[e.Name] = e.Value
+		}
+		assert.Equal(t, "analytics.churn_score", env["NODE_ID"], c.name)
+		assert.Equal(t, "churn_score", env["TABLE_NAME"], c.name)
+		assert.Equal(t, "analytics", env["TARGET_SCHEMA"], c.name)
+		assert.Equal(t, "1", env["TASK_ATTEMPT"], c.name)
+		assert.Equal(t, "sha256:5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3a", env["CONTENT_HASH"], c.name)
+		assert.NotContains(t, env, "AWS_ACCESS_KEY_ID", c.name)
+		assert.NotContains(t, env, "AWS_SECRET_ACCESS_KEY", c.name)
+	}
+	r, err := goldenDeployer().TaskRecipe(goldenPythonRun(t))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"continuo-warehouse"}, r.Main().Secrets, "python-node: the warehouse Secret only")
+	assert.Empty(t, r.Main().SecretKeys, "python-node: no storage keys")
+
+	csv := goldenPythonRun(t)
+	csv.NodeType = "python-csv"
+	r, err = goldenDeployer().TaskRecipe(csv)
+	require.NoError(t, err)
+	assert.Equal(t, []recipe.SecretKey{
+		{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "s3-access-key-id"}, //nolint:gosec // G101: names of a Secret and its key, not a value
+		{Env: "AWS_SECRET_ACCESS_KEY", Secret: "continuo-job-s3", Key: "s3-secret-access-key"}, //nolint:gosec // G101: names of a Secret and its key, not a value
+	}, r.Main().SecretKeys, "python-csv: the Job storage keys, by Secret and key")
+
+	api := goldenPythonRun(t)
+	api.NodeType, api.SecretRef = "python-api", "continuo-api-crm"
+	r, err = goldenDeployer().TaskRecipe(api)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"continuo-api-crm", "continuo-warehouse"}, r.Main().Secrets,
+		"python-api: its API Secret first, so a warehouse key wins a duplicate name")
+}
+
+// A Python node's dispatch for an operation it does not support, or without
+// an image, is refused before any recipe, as a launch of it is.
+func TestTaskRecipeRefusesWhatAPythonNodeDoesNotSupport(t *testing.T) {
+	for _, op := range []string{"test", "full_refresh"} {
+		spec := goldenPythonRun(t)
+		spec.Operation = op
+		_, err := goldenDeployer().TaskRecipe(spec)
+		assert.ErrorIs(t, err, pkgevents.ErrPermanent, op)
+	}
+	spec := goldenPythonRun(t)
+	spec.ImageTag = ""
+	_, err := goldenDeployer().TaskRecipe(spec)
+	assert.ErrorIs(t, err, pkgevents.ErrPermanent, "no image")
+	spec = goldenPythonRun(t)
+	spec.NodeType, spec.SecretRef = "python-node", "continuo-api-crm"
+	_, err = goldenDeployer().TaskRecipe(spec)
+	assert.ErrorIs(t, err, pkgevents.ErrPermanent, "a secret_ref on a node type that allows none")
 }
 
 // Today's Job of each kind of dbt task is kept as a golden file, which the

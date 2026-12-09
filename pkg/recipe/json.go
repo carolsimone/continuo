@@ -23,14 +23,21 @@ type jobJSON struct {
 }
 
 type containerJSON struct {
-	Name    string      `json:"name"`
-	Init    bool        `json:"init,omitempty"`
-	Image   string      `json:"image"`
-	Command []string    `json:"command,omitempty"`
-	Env     []envJSON   `json:"env,omitempty"`
-	Secrets []string    `json:"secrets,omitempty"`
-	Mounts  []mountJSON `json:"mounts,omitempty"`
-	Profile string      `json:"profile"`
+	Name       string          `json:"name"`
+	Init       bool            `json:"init,omitempty"`
+	Image      string          `json:"image"`
+	Command    []string        `json:"command,omitempty"`
+	Env        []envJSON       `json:"env,omitempty"`
+	Secrets    []string        `json:"secrets,omitempty"`
+	SecretKeys []secretKeyJSON `json:"secret_keys,omitempty"`
+	Mounts     []mountJSON     `json:"mounts,omitempty"`
+	Profile    string          `json:"profile"`
+}
+
+type secretKeyJSON struct {
+	Env    string `json:"env"`
+	Secret string `json:"secret"`
+	Key    string `json:"key"`
 }
 
 type envJSON struct {
@@ -55,6 +62,9 @@ func Encode(r Recipe) ([]byte, error) {
 		cj := containerJSON{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command, Secrets: c.Secrets, Profile: string(c.Profile)}
 		for _, e := range c.Env {
 			cj.Env = append(cj.Env, envJSON(e))
+		}
+		for _, k := range c.SecretKeys {
+			cj.SecretKeys = append(cj.SecretKeys, secretKeyJSON(k))
 		}
 		for _, m := range c.Mounts {
 			cj.Mounts = append(cj.Mounts, mountJSON(m))
@@ -83,6 +93,9 @@ func Decode(raw []byte) (Recipe, error) {
 		c := Container{Name: cj.Name, Init: cj.Init, Image: cj.Image, Command: cj.Command, Secrets: cj.Secrets, Profile: Profile(cj.Profile)}
 		for _, e := range cj.Env {
 			c.Env = append(c.Env, EnvVar(e))
+		}
+		for _, k := range cj.SecretKeys {
+			c.SecretKeys = append(c.SecretKeys, SecretKey(k))
 		}
 		for _, m := range cj.Mounts {
 			c.Mounts = append(c.Mounts, Mount(m))

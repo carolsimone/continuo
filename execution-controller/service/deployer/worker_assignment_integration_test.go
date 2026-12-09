@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -144,31 +145,34 @@ func TestLaunch_HandsADbtRunToTheWorkerWhileTheWorkerIsOffline(t *testing.T) {
 	assert.Zero(t, outboxCountByType(t, db, event.EventTypeTaskStatusReport), "nothing is reported until the worker answers")
 }
 
-// Every operation of a dbt task is handed to the worker, and a Python node's
-// attempt stays on execution-controller's own Job path.
-func TestLaunch_HandsEveryDbtOperationToTheWorkerAndKeepsAPythonNode(t *testing.T) {
+// Every dbt operation and every Python kind's run and build is handed to the
+// tenant's worker: execution-controller creates no Job of its own for any of
+// them.
+func TestLaunch_HandsEveryDbtOperationAndEveryPythonKindToTheWorker(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
 	registerWorker(t, db)
-	var dbt []uuid.UUID
+	var handed []uuid.UUID
 	for _, op := range []string{"test", "build", "full_refresh"} {
-		dbt = append(dbt, seedOperation(t, db, op))
+		handed = append(handed, seedOperation(t, db, op))
 	}
-	python := seedTask(t, db, "python-node", "")
+	for _, nodeType := range []string{"python-node", "python-csv", "python-api"} {
+		handed = append(handed, seedTask(t, db, nodeType, ""), seedTask(t, db, nodeType, "build"))
+	}
 	fk := &fakeDeployer{}
 
 	require.NoError(t, workerDispatcher(db, fk, fakeRecipes{}, &recordingNotifier{}).ProcessBatch(context.Background()))
 
-	assert.Equal(t, 1, fk.calls(), "only the Python node's Job is created by execution-controller")
-	for _, id := range dbt {
+	assert.Zero(t, fk.calls(), "execution-controller creates no Job itself")
+	for _, id := range handed {
 		var row handedRow
 		require.NoError(t, db.Get(&row, `SELECT status, worker_id, start_by, deployed_at FROM deployments WHERE id = $1`, id))
 		require.NotNil(t, row.WorkerID)
 		assert.Equal(t, "worker", *row.WorkerID)
 	}
-	var worker *string
-	require.NoError(t, db.Get(&worker, `SELECT worker_id FROM deployments WHERE id = $1`, python))
-	assert.Nil(t, worker)
+	var runs int
+	require.NoError(t, db.Get(&runs, `SELECT count(*) FROM worker_intents`))
+	assert.Equal(t, len(handed), runs, "one Run intent each")
 }
 
 // A tenant without a worker cannot run a dbt run: the launch is retried with
@@ -204,16 +208,30 @@ func TestLaunch_ATenantWithoutAWorkerWaitsWhileTriesRemain(t *testing.T) {
 	assert.Zero(t, count)
 }
 
-// A dispatch the recipe builder refuses for good fails at once.
+// A dispatch the recipe builder refuses for good fails at once, with no Run
+// intent: a dbt task's, and a Python node's for an operation it does not
+// support, which the builder refuses as a permanent error.
 func TestLaunch_ARecipeRefusedForGoodFailsTheAttempt(t *testing.T) {
-	db, cleanup := setupPostgres(t)
-	defer cleanup()
-	registerWorker(t, db)
-	id := seedOperation(t, db, "")
-	refused := fakeRecipes{err: errors.Join(deploy.ErrMalformedDispatch, pkgevents.ErrPermanent)}
+	for name, c := range map[string]struct {
+		nodeType, op string
+		err          error
+	}{
+		"a dbt run":          {"dbt-model", "", errors.Join(deploy.ErrMalformedDispatch, pkgevents.ErrPermanent)},
+		"a Python node test": {"python-node", "test", fmt.Errorf("%w: operation \"test\" is not supported for python node", pkgevents.ErrPermanent)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db, cleanup := setupPostgres(t)
+			defer cleanup()
+			registerWorker(t, db)
+			id := seedTask(t, db, c.nodeType, c.op)
 
-	require.NoError(t, workerDispatcher(db, &fakeDeployer{}, refused, &recordingNotifier{}).ProcessBatch(context.Background()))
+			require.NoError(t, workerDispatcher(db, &fakeDeployer{}, fakeRecipes{err: c.err}, &recordingNotifier{}).ProcessBatch(context.Background()))
 
-	assert.Equal(t, "failed", countStatusOf(t, db, id))
-	assert.Equal(t, string(pkgmodel.FailureReasonMalformedDispatch), failedReport(t, db).FailureReason)
+			assert.Equal(t, "failed", countStatusOf(t, db, id))
+			assert.Equal(t, string(pkgmodel.FailureReasonMalformedDispatch), failedReport(t, db).FailureReason)
+			var runs int
+			require.NoError(t, db.Get(&runs, `SELECT count(*) FROM worker_intents`))
+			assert.Zero(t, runs)
+		})
+	}
 }

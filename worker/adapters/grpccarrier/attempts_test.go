@@ -53,14 +53,16 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 		Labels: map[string]string{"app": "dbt-job"}, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
 		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Command: []string{"dbt", "run"},
 			Env: []recipe.EnvVar{{Name: "TASK_ID", Value: "t"}}, Secrets: []string{"wh"},
-			Mounts: []recipe.Mount{{Scratch: "parse-cache", Path: "/project/target", ReadOnly: true}}, Profile: recipe.ProfileBase}}}
+			SecretKeys: []recipe.SecretKey{{Env: "AWS_ACCESS_KEY_ID", Secret: "job-s3", Key: "id"}, {Env: "AWS_SECRET_ACCESS_KEY", Secret: "job-s3", Key: "secret"}},
+			Mounts:     []recipe.Mount{{Scratch: "parse-cache", Path: "/project/target", ReadOnly: true}}, Profile: recipe.ProfileBase}}}
 	f.afterWelcome = []*workerv1.ToWorker{
 		{Protocol: 1, Body: &workerv1.ToWorker_Intent{Intent: &workerv1.Intent{Number: 7, Epoch: 3, Kind: &workerv1.Intent_Run{Run: &workerv1.Run{
 			Attempt: "a-7", StartBy: timestamppb.New(startBy), Recipe: &workerv1.Recipe{Version: 1, Scratch: r.Scratch,
 				Job: &workerv1.RecipeJob{Name: "job-1", Kind: "task", Labels: r.Job.Labels, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
 				Containers: []*workerv1.RecipeContainer{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Command: []string{"dbt", "run"},
 					Env: []*workerv1.EnvVar{{Name: "TASK_ID", Value: "t"}}, Secrets: []string{"wh"},
-					Mounts: []*workerv1.Mount{{Scratch: "parse-cache", Path: "/project/target", ReadOnly: true}}, Profile: "base"}}},
+					SecretKeys: []*workerv1.RecipeSecretKey{{Env: "AWS_ACCESS_KEY_ID", Secret: "job-s3", Key: "id"}, {Env: "AWS_SECRET_ACCESS_KEY", Secret: "job-s3", Key: "secret"}},
+					Mounts:     []*workerv1.Mount{{Scratch: "parse-cache", Path: "/project/target", ReadOnly: true}}, Profile: "base"}}},
 		}}}}},
 		{Protocol: 1, Body: &workerv1.ToWorker_ExitStored{ExitStored: &workerv1.ExitStored{Attempt: "a-6", Digest: "sha256:6"}}},
 	}
@@ -83,7 +85,7 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 		LastLines: "last", JobSucceeded: true, Digest: "sha256:d",
 		Containers: []attempt.ContainerEnd{{Name: "dbt-job", Init: true, Terminated: true, ExitCode: 3, Reason: "Error", Message: "m", StartedAt: &at, FinishedAt: &at,
 			ResultBlock: `{"op": "dependents_check"}`}},
-		Output:     []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
+		Output: []attempt.OutputTotal{{Container: "dbt-job", Bytes: 9, Complete: true}}}
 	require.NoError(t, stream.Send(protocol.Outgoing{Progress: &protocol.Progress{Attempt: "a-7", AcceptedIntent: 7, DoneUpTo: 7,
 		Running: &protocol.ContainerRunning{Container: "dbt-job", Main: true, Since: at}}}))
 	require.NoError(t, stream.Send(protocol.Outgoing{Exit: &rec}))

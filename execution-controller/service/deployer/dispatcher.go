@@ -68,9 +68,9 @@ type DispatcherConfig struct {
 	// once the launch commits; nil leaves it to the observer, which deletes
 	// the Job of a terminating deployment on its next observation of it.
 	Terminator ports.JobTerminator
-	// Worker hands every attempt of a dbt task (model.GoesToWorker) to the
-	// tenant's worker; nil runs every attempt on execution-controller's own
-	// Job path.
+	// Worker hands every attempt of a task, a dbt task's or a Python
+	// node's (model.GoesToWorker), to the tenant's worker; nil runs every
+	// attempt on execution-controller's own Job path.
 	Worker *WorkerPath
 }
 
@@ -298,13 +298,13 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 }
 
 // goesToWorker reports whether dep's attempt runs through the worker: an
-// attempt of a dbt task (model.GoesToWorker), when the dispatcher hands
-// attempts to the worker.
+// attempt of a dbt task or of a Python node (model.GoesToWorker), when the
+// dispatcher hands attempts to the worker.
 func (d *Dispatcher) goesToWorker(dep *model.Deployment) bool {
 	return d.worker != nil && dep.Mode() == model.ModeProduction && model.GoesToWorker(dep.Command())
 }
 
-// assignToWorker hands a reserved attempt of a dbt task to the tenant's worker, in the
+// assignToWorker hands a reserved attempt of a task to the tenant's worker, in the
 // launch's transaction and with no call to the worker or to Kubernetes: it
 // writes the attempt's recipe into a Run intent, with no number and a
 // start-by time StartTimeout from now, and moves the row to starting. It
@@ -325,7 +325,7 @@ func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.Deploym
 	}
 	if !found {
 		return nil, d.failCreation(ctx, repo, outboxRepo, dep,
-			fmt.Errorf("no worker of tenant %s is registered, and every dbt task goes through the tenant's worker", tenant))
+			fmt.Errorf("no worker of tenant %s is registered, and every task goes through the tenant's worker", tenant))
 	}
 	r, err := d.worker.Recipes.TaskRecipe(dep.Command().ToJobSpec())
 	if err != nil {

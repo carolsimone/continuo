@@ -15,31 +15,24 @@ import (
 
 var _ ports.RecipeBuilder = (*Deployer)(nil)
 
-// TaskRecipe returns the recipe of the Job of one attempt of a dbt task,
-// whatever its operation, which the worker follows. It is built from the same
-// code as the Job Deploy creates, so the labels, the containers and their
-// names, commands, environment, folders and security profiles are the ones
-// Deploy gives the Job: the continuo-dbt-setup init container of a seed load
-// that runs continuo-dbt, the dependents-check init container of a seed load
-// that carries a dependents check, and the dbt container. One change: no
-// hydrate-parse-cache init container, so the pod holds no storage keys and dbt
-// parses the project in full. The recipe's deadline is the Job's
-// activeDeadlineSeconds and its start timeout the observer's. A dispatch
-// Deploy refuses is refused the same way; a Python node's attempt has no
-// recipe.
+// TaskRecipe returns the recipe of the Job of one attempt of a task, which
+// the worker follows: a dbt task, whatever its operation, or a Python node's
+// run or build. It is built from the same code as the Job Deploy creates, so
+// the labels, the containers and their names, commands, environment, folders
+// and security profiles are the ones Deploy gives the Job: for a dbt task, the
+// continuo-dbt-setup init container of a seed load that runs continuo-dbt, the
+// dependents-check init container of a seed load that carries a dependents
+// check, and the dbt container; for a Python node, its one python-job
+// container. One change for a dbt task: no hydrate-parse-cache init container,
+// so the pod holds no storage keys and dbt parses the project in full. The
+// recipe's deadline is the Job's activeDeadlineSeconds and its start timeout
+// the observer's. A dispatch Deploy refuses is refused the same way.
 func (d *Deployer) TaskRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
 	params, err := d.queryParams(spec)
 	if err != nil {
 		return recipe.Recipe{}, err
 	}
-	if params.NodeType.IsPython() {
-		return recipe.Recipe{}, fmt.Errorf("%w: job %s runs a Python node, whose attempt has no recipe", pkgevents.ErrPermanent, spec.JobName)
-	}
-	argv, err := d.client.commands.NodeCommand(params.ProjectName, params.Operation, params.NodeType, params.TableName)
-	if err != nil {
-		return recipe.Recipe{}, fmt.Errorf("failed to build pod spec: %w", err)
-	}
-	podSpec, err := dbtPodSpec(params, argv, d.client.commands.PartialParsePath(params.ProjectName), false)
+	podSpec, err := d.taskPodSpec(params)
 	if err != nil {
 		return recipe.Recipe{}, fmt.Errorf("failed to build pod spec: %w", err)
 	}
@@ -60,6 +53,20 @@ func (d *Deployer) TaskRecipe(spec deploy.JobSpec) (recipe.Recipe, error) {
 		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
 	}
 	return r, nil
+}
+
+// taskPodSpec is the pod spec of a task's attempt as its recipe holds it: a
+// Python node's pod (buildPythonPodSpec), or a dbt task's pod with no
+// hydrate-parse-cache init container.
+func (d *Deployer) taskPodSpec(params JobParams) (corev1.PodSpec, error) {
+	if params.NodeType.IsPython() {
+		return buildPythonPodSpec(params)
+	}
+	argv, err := d.client.commands.NodeCommand(params.ProjectName, params.Operation, params.NodeType, params.TableName)
+	if err != nil {
+		return corev1.PodSpec{}, err
+	}
+	return dbtPodSpec(params, argv, d.client.commands.PartialParsePath(params.ProjectName), false)
 }
 
 // recipeSeconds is seconds as a recipe holds it; a value that is not
@@ -123,10 +130,18 @@ func recipeContainer(c corev1.Container, init bool) (recipe.Container, error) {
 	}
 	rc := recipe.Container{Name: c.Name, Init: init, Image: c.Image, Command: c.Command, Profile: profile}
 	for _, e := range c.Env {
-		if e.ValueFrom != nil {
+		if e.ValueFrom == nil {
+			if len(rc.SecretKeys) > 0 {
+				return recipe.Container{}, fmt.Errorf("%w: container %s sets %s after a value read from a Secret key", errNotARecipe, c.Name, e.Name)
+			}
+			rc.Env = append(rc.Env, recipe.EnvVar{Name: e.Name, Value: e.Value})
+			continue
+		}
+		key, ok := secretKeyOf(e)
+		if !ok {
 			return recipe.Container{}, fmt.Errorf("%w: container %s reads %s from elsewhere", errNotARecipe, c.Name, e.Name)
 		}
-		rc.Env = append(rc.Env, recipe.EnvVar{Name: e.Name, Value: e.Value})
+		rc.SecretKeys = append(rc.SecretKeys, key)
 	}
 	for _, from := range c.EnvFrom {
 		if from.SecretRef == nil || from.ConfigMapRef != nil || from.Prefix != "" || from.SecretRef.Optional != nil {
@@ -141,6 +156,18 @@ func recipeContainer(c corev1.Container, init bool) (recipe.Container, error) {
 		rc.Mounts = append(rc.Mounts, recipe.Mount{Scratch: m.Name, Path: m.MountPath, ReadOnly: m.ReadOnly})
 	}
 	return rc, nil
+}
+
+// secretKeyOf is the secret key of the recipe that e, an environment value
+// read from elsewhere, is: one that reads a key of a Secret that must exist,
+// and nothing else.
+func secretKeyOf(e corev1.EnvVar) (recipe.SecretKey, bool) {
+	ref := e.ValueFrom.SecretKeyRef
+	if ref == nil || ref.Optional != nil || e.Value != "" ||
+		!reflect.DeepEqual(*e.ValueFrom, corev1.EnvVarSource{SecretKeyRef: ref}) {
+		return recipe.SecretKey{}, false
+	}
+	return recipe.SecretKey{Env: e.Name, Secret: ref.Name, Key: ref.Key}, true
 }
 
 // profileOf names the profile whose security context sc is.

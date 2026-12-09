@@ -26,8 +26,8 @@ func (o *Observer) readLogs(ctx context.Context, d *model.Deployment) model.Atte
 	if err != nil {
 		o.deps.Logger.Warn("Failed to read the pod log", "job_name", d.JobName(), "error", err)
 	}
-	// The result block, printed by validation pods and python-family
-	// containers, is cut out of the text log. The full log and the tail are
+	// The result block, which a validation pod prints, is cut out of the
+	// text log. The full log and the tail are
 	// read separately and each can fail on its own, so a block missing from an
 	// empty full log is looked for in the tail, for the message only.
 	cleanLog, structured := validationresult.Split(fullLog)

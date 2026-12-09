@@ -371,7 +371,7 @@ func main() {
 		cfg.MaxConcurrentJobs, logger,
 		deployer.DispatcherConfig{Tick: 5 * time.Second, BatchSize: 50, Waker: dispatcherWaker,
 			ErrorMessageMaxLen: cfg.ErrorMessageMaxLength, StopMetrics: observerMetrics, Terminator: jobControl,
-			// Every attempt of a dbt task goes to the tenant's worker: the launch writes its
+			// Every attempt of a task goes to the tenant's worker: the launch writes its
 			// recipe into a Run intent and notifies every instance once it
 			// commits. The worker may create the Job until the start timeout
 			// has passed.

@@ -14,9 +14,10 @@ import (
 )
 
 // Every attempt of a dbt task goes through the worker, whatever its operation
-// and whatever its pod runs before or around dbt; a Python node's or an
-// external node's stays on execution-controller's own path.
-func TestEveryDbtTaskGoesToTheWorker(t *testing.T) {
+// and whatever its pod runs before or around dbt, and so does every attempt of
+// a Python node, of each of its three kinds; an external node's, which runs no
+// Job, does not.
+func TestEveryDbtTaskAndEveryPythonNodeGoesToTheWorker(t *testing.T) {
 	run := deployableCmd()
 	for name, c := range map[string]struct {
 		change func(*command.DeployTask)
@@ -29,7 +30,10 @@ func TestEveryDbtTaskGoesToTheWorker(t *testing.T) {
 		"a dbt test":                {func(c *command.DeployTask) { c.Operation = "test" }, true},
 		"a dbt build":               {func(c *command.DeployTask) { c.Operation = "build" }, true},
 		"a full refresh":            {func(c *command.DeployTask) { c.Operation = "full_refresh" }, true},
-		"a Python node":             {func(c *command.DeployTask) { c.NodeType = "python-node" }, false},
+		"a Python node":             {func(c *command.DeployTask) { c.NodeType = "python-node" }, true},
+		"a python-csv node":         {func(c *command.DeployTask) { c.NodeType = "python-csv" }, true},
+		"a python-api node":         {func(c *command.DeployTask) { c.NodeType = "python-api" }, true},
+		"a Python node's build":     {func(c *command.DeployTask) { c.NodeType = "python-node"; c.Operation = "build" }, true},
 		"an external node":          {func(c *command.DeployTask) { c.NodeType = "external" }, false},
 		"a seed with a dependents check": {func(c *command.DeployTask) {
 			c.NodeType = "dbt-seed"

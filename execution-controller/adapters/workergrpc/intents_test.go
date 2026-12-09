@@ -43,6 +43,30 @@ func TestIntentToProtoCarriesEachKindAsItsOwnMessage(t *testing.T) {
 	assert.Nil(t, stopRun.GetIntent().GetStop())
 }
 
+// A Run's recipe crosses with every part of each container, the single keys
+// of Secrets it names included, in order.
+func TestIntentToProtoCarriesTheRecipesSecretKeys(t *testing.T) {
+	r := recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: "job-1"}, Containers: []recipe.Container{{
+		Name: "python-job", Image: "acme/crm@sha256:aa", Command: []string{"continuo-runtime", "run"},
+		Env: []recipe.EnvVar{{Name: "NODE_ID", Value: "analytics.churn"}}, Secrets: []string{"continuo-warehouse"},
+		SecretKeys: []recipe.SecretKey{
+			{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "s3-access-key-id"}, //nolint:gosec // G101: names of a Secret and its key, not a value
+			{Env: "AWS_SECRET_ACCESS_KEY", Secret: "continuo-job-s3", Key: "s3-secret-access-key"}, //nolint:gosec // G101: names of a Secret and its key, not a value
+		},
+		Profile: recipe.ProfileBaseWritableRoot,
+	}}}
+	run, err := intentToProto(domain.Intent{Number: 3, Kind: domain.IntentKindRun, Attempt: uuid.New(), StartBy: time.Now(), Recipe: r}, 7)
+	require.NoError(t, err)
+	c := run.GetIntent().GetRun().GetRecipe().GetContainers()[0]
+	assert.Equal(t, []string{"continuo-runtime", "run"}, c.GetCommand())
+	require.Len(t, c.GetSecretKeys(), 2)
+	assert.Equal(t, "AWS_ACCESS_KEY_ID", c.GetSecretKeys()[0].GetEnv())
+	assert.Equal(t, "continuo-job-s3", c.GetSecretKeys()[0].GetSecret())
+	assert.Equal(t, "s3-access-key-id", c.GetSecretKeys()[0].GetKey())
+	assert.Equal(t, "AWS_SECRET_ACCESS_KEY", c.GetSecretKeys()[1].GetEnv())
+	assert.Equal(t, "s3-secret-access-key", c.GetSecretKeys()[1].GetKey())
+}
+
 // An intent of a kind the protocol does not carry is an error, never a Run
 // with an empty recipe.
 func TestIntentToProtoRefusesAKindItDoesNotCarry(t *testing.T) {

@@ -352,10 +352,11 @@ func promotePythonContractRelease(t *testing.T, ctx context.Context, clients *te
 	return releaseID, cleanup
 }
 
-// TestE2E_PythonNodeRun_MaterializesAndReportsFailures proves execution-controller's
-// python runtime dispatch end to end. It promotes the python fixture project,
-// then runs each of its nodes: the conforming script node materializes real
-// rows in the warehouse through the harness, the non-conforming one fails
+// TestE2E_PythonNodeRun_MaterializesAndReportsFailures proves a Python node's
+// run through the worker end to end. It promotes the python fixture project,
+// then runs each of its nodes, each in a Job the worker creates: the
+// conforming script node materializes real rows in the warehouse through the
+// harness, the non-conforming one fails
 // with the harness's deterministic error class reaching the control plane as
 // structured JSON rather than scraped text, and the python-csv node — a
 // scriptless node in the same mixed topology — fetches its declared S3 source
@@ -391,6 +392,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		// The release named the fixture image's digest, so the node's Job
 		// pulled its repository by that digest.
 		assertJobRunsImage(t, ctx, "run-id="+runID.String(), "python-job", recordedJobImage(t, pyFixtureSource).ByDigest)
+		assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
 
 		var count int
 		require.NoError(t, clients.dbtDB.QueryRowContext(ctx,
@@ -443,6 +445,9 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
 
 		verifySchedulerSucceeded(t, ctx, clients, runID)
+		// The worker's Job reads the storage keys from the Job storage Secret
+		// by key, so the harness fetched its CSV itself.
+		assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
 
 		type orderRow struct {
 			OrderID int     `db:"order_id"`
@@ -486,6 +491,7 @@ func TestE2E_PythonNodeRun_MaterializesAndReportsFailures(t *testing.T) {
 		defer cleanupSingleNodeRun(t, ctx, clients, runID, scheduleName)
 
 		verifySchedulerSucceeded(t, ctx, clients, runID)
+		assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
 
 		var present int
 		require.NoError(t, clients.dbtDB.QueryRowContext(ctx,

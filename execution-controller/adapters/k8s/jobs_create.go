@@ -803,14 +803,21 @@ var pythonKindEnv = map[pkg_model.NodeType]func() []corev1.EnvVar{
 // its run pod.
 const pythonJobContainer = "python-job"
 
+// pythonRunCommand is the command of a Python node's container: the
+// continuo-python-runtime harness's run, which every image built on that
+// runtime holds.
+var pythonRunCommand = []string{"continuo-runtime", "run"}
+
 // buildPythonPodSpec constructs the PodSpec for a python-node run Job.
 //
-// The pod is a single container running the node's own image verbatim: the
-// release's image_tag is a complete registry reference, built by the domain
-// repository FROM the engine-matched continuo-python-runtime base, and that
-// image's entrypoint is the harness that selects the node from the contract
-// files baked inside it. execution-controller therefore sets no command and resolves no
-// dbt command dialect.
+// The pod is a single container running the node's own image: the release's
+// image_tag is a complete registry reference, built by the domain repository
+// FROM the engine-matched continuo-python-runtime base, whose CLI,
+// continuo-runtime, is the harness that selects the node from the contract
+// files baked inside the image. The container runs that harness by name,
+// pythonRunCommand, rather than relying on the image's own start command, so
+// the command is the same whatever the image declares. execution-controller
+// resolves no dbt command dialect.
 //
 // The environment is four variables: the three the harness requires,
 // NODE_ID (whose trailing schema.table segments select the node), TABLE_NAME
@@ -829,8 +836,9 @@ const pythonJobContainer = "python-job"
 // initContainer and no shared volume. A domain image never receives S3
 // credentials — its contract files travel inside the image itself — except a
 // python-csv node, whose harness fetches its own source and so gets the same
-// four S3 credential env vars the validation pods use. Which env each python
-// kind gets on top of the four normative variables is declared in
+// four S3 credential env vars the validation pods use, after the others,
+// since its two keys are read from the Job storage Secret by key. Which env
+// each python kind gets on top of the normative variables is declared in
 // pythonKindEnv.
 func buildPythonPodSpec(p JobParams) (corev1.PodSpec, error) {
 	switch p.Operation {
@@ -884,16 +892,17 @@ func buildPythonPodSpec(p JobParams) (corev1.PodSpec, error) {
 		return corev1.PodSpec{}, fmt.Errorf("%w: no pod env declared for python node type %q (%s.%s)",
 			events.ErrPermanent, p.NodeType, p.SchemaName, p.TableName)
 	}
-	env = append(env, kindEnv()...)
 	if p.ContentHash != "" {
 		env = append(env, corev1.EnvVar{Name: "CONTENT_HASH", Value: p.ContentHash})
 	}
+	env = append(env, kindEnv()...)
 
 	spec := jobPodSpec()
 	spec.Containers = []corev1.Container{{
 		Name:            pythonJobContainer,
 		Image:           image,
 		ImagePullPolicy: corev1.PullIfNotPresent,
+		Command:         pythonRunCommand,
 		Env:             env,
 		EnvFrom:         envFrom,
 		SecurityContext: baseProfileWritableRoot(),
