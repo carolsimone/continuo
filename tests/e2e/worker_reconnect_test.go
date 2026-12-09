@@ -429,12 +429,19 @@ func TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns(t *te
 	verifySchedulerCancelled(t, ctx, clients, a.runID)
 }
 
-// proxyControl asks worker-proxy's control port to hold or release the
-// tunnels (tests/e2e/worker-proxy), from inside the proxy pod.
+// postToProxyControl posts to path on worker-proxy's control port
+// (tests/e2e/worker-proxy), from inside the proxy pod. The namespace comes
+// before "--", so nothing follows the command wget runs.
+func postToProxyControl(ctx context.Context, path string) (string, error) {
+	url := "http://127.0.0.1:3130/" + path
+	out, err := exec.CommandContext(ctx, "kubectl", "exec", "-n", "default", "deploy/worker-proxy", "--", "wget", "-q", "-O", "-", "--post-data=", url).CombinedOutput() //nolint:gosec // path is hold or release, fixed by the tests
+	return strings.TrimSpace(string(out)), err
+}
+
+// proxyControl asks worker-proxy to hold or release the tunnels.
 func proxyControl(t *testing.T, ctx context.Context, action string) {
 	t.Helper()
-	out, err := kubectlOut(ctx, "exec", "deploy/worker-proxy", "--",
-		"wget", "-q", "-O", "-", "--post-data=", "http://127.0.0.1:3130/"+action)
+	out, err := postToProxyControl(ctx, action)
 	require.NoError(t, err, out)
 }
 
@@ -465,8 +472,7 @@ func TestE2E_Worker_AnUnansweredRunFailsWorkerOfflineAndItsRetryWaitsForTheStop(
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
 	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "exec", "deploy/worker-proxy", "--",
-			"wget", "-q", "-O", "-", "--post-data=", "http://127.0.0.1:3130/release"); err != nil {
+		if out, err := postToProxyControl(context.Background(), "release"); err != nil {
 			t.Logf("release the proxy: %v: %s", err, out)
 		}
 		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {

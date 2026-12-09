@@ -627,3 +627,41 @@ func TestARunOfAFollowedAttemptIsAcceptedWhileTheClockIsOff(t *testing.T) {
 	require.NotNil(t, p, "the followed attempt is reported, not refused")
 	assert.Equal(t, uint64(2), p.AcceptedIntent)
 }
+
+// No Job is created after the Run's start-by time, however long creating it
+// takes: a try that would come after it is not made, and the Run is refused
+// with start_by_passed.
+func TestACreateRetryAfterTheStartByIsNotMade(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createErr = errors.New("the API server refused the Job")
+	r := startWith(t, jobs, attempts.Config{CreateBackoff: 200 * time.Millisecond})
+	soon := run(1, "a-1", "job-1")
+	soon.Run.StartBy = time.Now().Add(100 * time.Millisecond)
+
+	require.NoError(t, r.owner.Take(context.Background(), soon))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalStartByPassed, rec.Refusal)
+	jobs.mu.Lock()
+	assert.Equal(t, 1, jobs.creates, "the second try would come after the start-by time")
+	jobs.mu.Unlock()
+}
+
+// A create call that does not return is cut at the Run's start-by time, and
+// the Run is refused with start_by_passed: a Job Kubernetes created after all
+// is deleted by the Stop execution-controller writes when it fails the
+// attempt.
+func TestACreateThatHangsIsCutAtTheStartBy(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createHangs = true
+	r := start(t, jobs)
+	soon := run(1, "a-1", "job-1")
+	soon.Run.StartBy = time.Now().Add(100 * time.Millisecond)
+
+	require.NoError(t, r.owner.Take(context.Background(), soon))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalStartByPassed, rec.Refusal)
+}

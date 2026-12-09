@@ -52,7 +52,8 @@ func (s *scriptedDeployments) Save(_ context.Context, d *model.Deployment) error
 	return nil
 }
 
-// recordingIntents records the Runs withdrawn and the Stops written.
+// recordingIntents records the Runs withdrawn; the test's Runs are all unsent,
+// so it writes no Stop.
 type recordingIntents struct {
 	repository.WorkerIntentRepository
 	withdrawn map[uuid.UUID]pkgmodel.IntentWithdrawalReason

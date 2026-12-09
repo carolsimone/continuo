@@ -403,11 +403,17 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		o.resend()
 		return
 	}
-	createdAt, adopted, err := o.create(ctx, run, number)
+	createdAt, adopted, err := o.create(ctx, run, number, !followed)
 	switch {
 	case errors.Is(err, ports.ErrNameTaken):
 		log.Warn("A Job of the name exists for another attempt; no Job is created", "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
+		return
+	case errors.Is(err, errStartByPassed):
+		log.Warn("Creating the Job did not finish by the Run's start-by time; no Job is created", "start_by", run.StartBy)
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
+				"creating the Job did not finish by the Run's start-by time %s", run.StartBy.UTC().Format(time.RFC3339))})
 		return
 	case err != nil:
 		log.Error("Kubernetes refused the Job on every try", "tries", o.cfg.CreateTries, "error", err)
@@ -428,14 +434,28 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	o.emit(protocol.Outgoing{Progress: &protocol.Progress{Attempt: run.Attempt, AcceptedIntent: number, DoneUpTo: done}})
 }
 
+// errStartByPassed is create's error once the Run's start-by time passed
+// before a Job was created.
+var errStartByPassed = errors.New("the Run's start-by time passed before its Job was created")
+
 // create creates the Run's Job, trying again with a growing wait while
 // Kubernetes refuses it, CreateTries times in all, and returns when the Job
 // was created: an adopted Job's start timeout counts from its own creation.
-func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (time.Time, bool, error) {
+// With byStartBy (an attempt the worker does not follow yet), no try starts
+// after the Run's start-by time, and each call to Kubernetes is cut at it, so
+// no Job of the attempt is created later (errStartByPassed); a Job Kubernetes
+// created after all is deleted by the Stop execution-controller writes when
+// it fails the attempt. Without it (a Run sent again for a Job the worker
+// follows) the Job is adopted whatever the time.
+func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64, byStartBy bool) (time.Time, bool, error) {
 	wait := o.cfg.CreateBackoff
+	bounded := byStartBy && !run.StartBy.IsZero()
 	var err error
 	for try := 1; try <= o.cfg.CreateTries; try++ {
-		createdAt, adopted, createErr := o.jobs.Create(ctx, run.Attempt, number, run.Recipe)
+		if bounded && o.now().After(run.StartBy) {
+			return time.Time{}, false, errStartByPassed
+		}
+		createdAt, adopted, createErr := o.createBy(ctx, run, number, bounded)
 		err = createErr
 		if err == nil || errors.Is(err, ports.ErrNameTaken) {
 			return createdAt, adopted, err
@@ -451,6 +471,21 @@ func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (t
 		}
 	}
 	return time.Time{}, false, err
+}
+
+// createBy makes one call to create the Run's Job, cut at the Run's start-by
+// time when bounded.
+func (o *Owner) createBy(ctx context.Context, run *protocol.Run, number uint64, bounded bool) (time.Time, bool, error) {
+	if !bounded {
+		return o.jobs.Create(ctx, run.Attempt, number, run.Recipe)
+	}
+	byCtx, cancel := context.WithDeadline(ctx, run.StartBy)
+	defer cancel()
+	createdAt, adopted, err := o.jobs.Create(byCtx, run.Attempt, number, run.Recipe)
+	if err != nil && ctx.Err() == nil && byCtx.Err() != nil {
+		return time.Time{}, false, errStartByPassed
+	}
+	return createdAt, adopted, err
 }
 
 // noJob answers, with rec, a Run the worker acted on without creating a
