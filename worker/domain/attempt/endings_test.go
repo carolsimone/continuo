@@ -32,6 +32,9 @@ type endingsTable struct {
 			Inits   []box  `json:"inits"`
 			Main    box    `json:"main"`
 		} `json:"pods"`
+		// AfterDeletion is the main container as Kubernetes shows it once the
+		// worker deleted the Job of an attempt it ended itself.
+		AfterDeletion      *box   `json:"after_deletion"`
 		StartTimeoutPassed bool   `json:"start_timeout_passed"`
 		Ending             string `json:"ending"`
 		PlatformText       string `json:"platform_text"`
@@ -68,7 +71,9 @@ func readTable(t *testing.T) endingsTable {
 // For every Kubernetes ending execution-controller's own watch handles, the
 // worker describes it by the table's word and text: while the pod waits, a
 // start error or the start timeout ends the attempt; once it ended, what its
-// pods show.
+// pods show, the pod's own message being the text, none when the pod says
+// nothing. An attempt the worker ended itself keeps that judgement once it
+// deleted the Job and the pod shows its container unknown.
 func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 	table := readTable(t)
 	timeout := time.Duration(table.StartTimeoutSeconds) * time.Second
@@ -86,17 +91,31 @@ func TestTheWorkerDescribesEveryEndingByItsWord(t *testing.T) {
 
 			var ending pkgmodel.WorkerEnding
 			var text string
+			judgedByWorker := false
 			if word, msg, ok := o.StartError(); ok {
-				ending, text = word, msg
+				ending, text, judgedByWorker = word, msg, true
 			} else if c.StartTimeoutPassed && !o.Started() {
-				ending, text = pkgmodel.WorkerEndingStartTimeout, o.StartTimeoutText(timeout)
+				ending, text, judgedByWorker = pkgmodel.WorkerEndingStartTimeout, o.StartTimeoutText(timeout), true
 			} else {
 				require.True(t, o.Ended(), "the attempt ended")
 				ending, text = o.Ending(nil)
 			}
 			assert.Equal(t, pkgmodel.WorkerEnding(c.Ending), ending)
-			if c.PlatformText != "" {
-				assert.Equal(t, c.PlatformText, text)
+			assert.Equal(t, c.PlatformText, text)
+
+			if judgedByWorker && c.AfterDeletion != nil {
+				deleted := o
+				deleted.JobDeleting = true
+				deleted.Pods = nil
+				for _, p := range o.Pods {
+					name := p.Main.Name
+					p.Main = c.AfterDeletion.container()
+					p.Main.Name = name
+					deleted.Pods = append(deleted.Pods, p)
+				}
+				stands, standsText := deleted.Ending(&attempt.Judged{Ending: ending, Text: text})
+				assert.Equal(t, ending, stands, "the worker's judgement stands over what the deleted pod shows")
+				assert.Equal(t, text, standsText)
 			}
 		})
 	}

@@ -208,6 +208,10 @@ func (j Judged) Bounded() Judged {
 	return j
 }
 
+// jobGoneText is the text of an attempt whose Job someone else deleted and
+// whose pods say nothing of how it ended.
+const jobGoneText = "the Job is gone from Kubernetes and nothing seen of the attempt shows how it ended"
+
 // Kubernetes words Ending reads.
 const (
 	reasonDeadlineExceeded = "DeadlineExceeded"
@@ -228,7 +232,8 @@ const (
 // init container that failed) killed for its memory; the pod evicted; that
 // container's exit (killed_by_signal for a signal's exit code, none
 // otherwise); the Job's success; a Job gone that the worker did not delete
-// (vanished); and a node lost with the pod.
+// (vanished, with the pod's text, else jobGoneText); and a node lost with the
+// pod.
 func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 	if judged != nil {
 		return judged.Ending, judged.Text
@@ -261,6 +266,9 @@ func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 		return pkgmodel.WorkerEndingNone, podText
 	}
 	if !o.JobPresent {
+		if podText == "" {
+			podText = jobGoneText
+		}
 		return pkgmodel.WorkerEndingVanished, podText
 	}
 	return pkgmodel.WorkerEndingNodeLost, podText
