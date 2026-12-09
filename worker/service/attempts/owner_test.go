@@ -43,8 +43,10 @@ type fakeJobs struct {
 	createErr error
 	creates   int
 	// createHangs makes Create wait until its context ends, as a Kubernetes
-	// API that does not answer does.
-	createHangs bool
+	// API that does not answer does; createdThenHangs creates the Job first,
+	// as an API that created it but whose answer never came does.
+	createHangs      bool
+	createdThenHangs bool
 	changes   chan string
 	// judgeErr makes every Judge fail; judges counts the calls.
 	judgeErr error
@@ -71,13 +73,17 @@ func newFakeJobs() *fakeJobs {
 
 func (f *fakeJobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe) (time.Time, bool, error) {
 	f.mu.Lock()
-	hangs := f.createHangs
+	hangs, created := f.createHangs, f.createdThenHangs
 	f.mu.Unlock()
-	if hangs {
-		<-ctx.Done()
+	if hangs || created {
 		f.mu.Lock()
 		f.creates++
+		if created {
+			f.jobs[r.Job.Name] = &fakeJob{held: ports.HeldJob{Name: r.Job.Name, Attempt: att, Intent: intent, CreatedAt: time.Now(),
+				Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second}, obs: attempt.Observation{JobPresent: true}}
+		}
 		f.mu.Unlock()
+		<-ctx.Done()
 		return time.Time{}, false, ctx.Err()
 	}
 	f.mu.Lock()

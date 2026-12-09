@@ -634,9 +634,9 @@ func TestARunOfAFollowedAttemptIsAcceptedWhileTheClockIsOff(t *testing.T) {
 func TestACreateRetryAfterTheStartByIsNotMade(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.createErr = errors.New("the API server refused the Job")
-	r := startWith(t, jobs, attempts.Config{CreateBackoff: 200 * time.Millisecond})
+	r := startWith(t, jobs, attempts.Config{CreateBackoff: time.Second})
 	soon := run(1, "a-1", "job-1")
-	soon.Run.StartBy = time.Now().Add(100 * time.Millisecond)
+	soon.Run.StartBy = time.Now().Add(500 * time.Millisecond)
 
 	require.NoError(t, r.owner.Take(context.Background(), soon))
 
@@ -649,19 +649,42 @@ func TestACreateRetryAfterTheStartByIsNotMade(t *testing.T) {
 }
 
 // A create call that does not return is cut at the Run's start-by time, and
-// the Run is refused with start_by_passed: a Job Kubernetes created after all
-// is deleted by the Stop execution-controller writes when it fails the
-// attempt.
+// the Run is refused with start_by_passed.
 func TestACreateThatHangsIsCutAtTheStartBy(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.createHangs = true
 	r := start(t, jobs)
 	soon := run(1, "a-1", "job-1")
-	soon.Run.StartBy = time.Now().Add(100 * time.Millisecond)
+	soon.Run.StartBy = time.Now().Add(500 * time.Millisecond)
 
 	require.NoError(t, r.owner.Take(context.Background(), soon))
 
 	rec := r.nextExit(t)
 	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
 	assert.Equal(t, pkgmodel.WorkerRefusalStartByPassed, rec.Refusal)
+	jobs.mu.Lock()
+	assert.Equal(t, 1, jobs.creates, "the call was made, and cut")
+	jobs.mu.Unlock()
+}
+
+// A Job Kubernetes created though the call that asked for it was cut at the
+// start-by time is deleted by the worker, which waits until no pod of it can
+// run before it refuses the Run with start_by_passed, so no Job of the
+// attempt runs after its start-by time: execution-controller writes no Stop
+// for a refused Run.
+func TestAJobCreatedByACutCallIsDeletedBeforeTheRefusal(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createdThenHangs = true
+	r := start(t, jobs)
+	soon := run(1, "a-1", "job-1")
+	soon.Run.StartBy = time.Now().Add(500 * time.Millisecond)
+
+	require.NoError(t, r.owner.Take(context.Background(), soon))
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerRefusalStartByPassed, rec.Refusal)
+	j := jobs.job("job-1")
+	assert.True(t, j.deleted, "the Job the cut call created is deleted")
+	require.NotNil(t, j.held.Judged)
+	assert.Equal(t, pkgmodel.WorkerEndingStopped, j.held.Judged.Ending)
 }
