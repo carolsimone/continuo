@@ -10,7 +10,7 @@ require (
 	google.golang.org/grpc v1.83.2
 	google.golang.org/protobuf v1.36.12
 	k8s.io/api v0.35.11
-	k8s.io/apimachinery v0.35.11
+	k8s.io/apimachinery v0.35.12
 	k8s.io/client-go v0.35.11
 )
 
