@@ -393,6 +393,10 @@ func TestE2E_Worker_ARefusalNeverStoredIsSentAgainAndRefusedAgain(t *testing.T) 
 	require.GreaterOrEqual(t, lease.DoneUpTo, run.Number.Int64, "the saved \"done up to\" covers the Run once its refusal is stored")
 }
 
+// workerCleanupInterval is how often the worker deletes the Jobs whose
+// debugging window passed (worker/service/attempts.Config.Cleanup).
+const workerCleanupInterval = time.Minute
+
 // The worker's notes on a Job that the tests read: the sealed exit record and
 // when execution-controller stored it.
 const (
@@ -416,8 +420,11 @@ type sealedRecord struct {
 //	  execution-controller stored, and the time execution-controller stored
 //	  it; Kubernetes' own time-to-live is the debugging window
 //	  (JOB_TTL_SECONDS) plus a week
+//	→ the stored time is moved back to two minutes short of the debugging
+//	  window → after one full cleanup interval (the worker cleans up once a
+//	  minute) the Job is still there
 //	→ the stored time is moved back past the debugging window
-//	→ the worker's next cleanup, which runs once a minute, deletes the Job.
+//	→ the worker's next cleanup deletes the Job.
 func TestE2E_Worker_AJobIsKeptForTheDebuggingWindowOnceItsRecordIsStored(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -470,12 +477,25 @@ func TestE2E_Worker_AJobIsKeptForTheDebuggingWindowOnceItsRecordIsStored(t *test
 		"Kubernetes deletes the Job only a week past the debugging window, when the worker never did")
 	t.Logf("Job %s keeps its record, stored at %s, for the debugging window of %s", job.Metadata.Name, storedAt.Format(time.RFC3339), ttl)
 
-	movedBack := time.Now().Add(-ttl - time.Minute).UTC().Format(time.RFC3339Nano)
-	out, err := kubectlOut(ctx, "annotate", "job", job.Metadata.Name, exitStoredAtAnnotation+"="+movedBack, "--overwrite")
-	require.NoError(t, err, out)
+	storedAgo := func(ago time.Duration) {
+		t.Helper()
+		at := time.Now().Add(-ago).UTC().Format(time.RFC3339Nano)
+		out, err := kubectlOut(ctx, "annotate", "job", job.Metadata.Name, exitStoredAtAnnotation+"="+at, "--overwrite")
+		require.NoError(t, err, out)
+	}
+
+	// Within its debugging window the Job outlives a whole cleanup interval.
+	storedAgo(ttl - 2*time.Minute)
+	time.Sleep(workerCleanupInterval + 10*time.Second)
+	kept, ok, err := getK8sJob(ctx, job.Metadata.Name)
+	require.NoError(t, err)
+	require.True(t, ok, "the worker deleted Job %s within its debugging window", job.Metadata.Name)
+	require.Nil(t, kept.Metadata.DeletionTimestamp, "the worker is deleting Job %s within its debugging window", job.Metadata.Name)
+
+	storedAgo(ttl + time.Minute)
 	// One cleanup interval, and the seconds its listing and deletion take.
 	moved := time.Now()
-	pollUntil(t, ctx, 80*time.Second, time.Second, func() (bool, error) {
+	pollUntil(t, ctx, workerCleanupInterval+20*time.Second, time.Second, func() (bool, error) {
 		got, ok, err := getK8sJob(ctx, job.Metadata.Name)
 		return err == nil && (!ok || got.Metadata.DeletionTimestamp != nil), err
 	}, fmt.Sprintf("the worker's next cleanup did not delete Job %s once its debugging window passed", job.Metadata.Name))

@@ -11,11 +11,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"fmt"
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"regexp"
 	"slices"
@@ -27,6 +29,8 @@ import (
 
 	"github.com/carolsimone/continuo/pkg/testdeps"
 	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
+	"github.com/moby/moby/api/types/container"
+	dockernetwork "github.com/moby/moby/api/types/network"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
@@ -59,9 +63,6 @@ const (
 	// chartWorkerTemplate is the chart's template of the worker, which holds
 	// the worker's Role.
 	chartWorkerTemplate = "../../../deploy/continuo/templates/worker/deployment.yaml"
-	// adminToken is the static token of the user in system:masters that sets
-	// up each test's namespace.
-	adminToken = "test-admin-token" //nolint:gosec // G101: the static token of the throwaway API server these tests start
 	// serverFiles is where the API server's certificate, keys and token file
 	// are copied in its container.
 	serverFiles = "/etc/kubernetes/test"
@@ -70,7 +71,10 @@ const (
 // apiServer is the package's API server: its containers, its address and the
 // certificate it serves.
 var apiServer struct {
-	once       sync.Once
+	once sync.Once
+	// adminToken is the static token, made for each run, of the user in
+	// system:masters that sets up each test's namespace.
+	adminToken string
 	network    *testcontainers.DockerNetwork
 	containers []testcontainers.Container
 	host       string
@@ -112,7 +116,7 @@ func adminClient(t *testing.T) kubernetes.Interface {
 	if apiServer.err != nil {
 		testdeps.Unavailable(t, "the test Kubernetes API server did not start: %v", apiServer.err)
 	}
-	cs, err := kubernetes.NewForConfig(clientConfig(adminToken))
+	cs, err := kubernetes.NewForConfig(clientConfig(apiServer.adminToken))
 	require.NoError(t, err)
 	return cs
 }
@@ -176,8 +180,14 @@ func startAPIServer() error {
 				"--authorization-mode=RBAC",
 				"--service-cluster-ip-range=10.96.0.0/16",
 			},
-			Files:          files,
-			ExposedPorts:   []string{"6443/tcp"},
+			Files:        files,
+			ExposedPorts: []string{"6443/tcp"},
+			// Published on the loopback interface only.
+			HostConfigModifier: func(hc *container.HostConfig) {
+				hc.PortBindings = dockernetwork.PortMap{dockernetwork.MustParsePort("6443/tcp"): {
+					{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: "0"},
+				}}
+			},
 			Networks:       []string{nw.Name},
 			NetworkAliases: map[string][]string{nw.Name: {"kube-apiserver"}},
 			// /readyz answers 200 once the server's post-start hooks ran, the
@@ -249,8 +259,13 @@ func readVersions() (versions, error) {
 // apiServerFiles makes the API server's files: a serving certificate for
 // 127.0.0.1 and localhost (also the certificate clients trust, returned as
 // caPEM), the key it signs ServiceAccount tokens with, and the token file
-// that names the admin user.
+// that names the admin user with a random token of this run.
 func apiServerFiles() (files []testcontainers.ContainerFile, caPEM []byte, err error) {
+	token := make([]byte, 32)
+	if _, err := rand.Read(token); err != nil {
+		return nil, nil, err
+	}
+	apiServer.adminToken = hex.EncodeToString(token)
 	servingKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -293,7 +308,7 @@ func apiServerFiles() (files []testcontainers.ContainerFile, caPEM []byte, err e
 		"serving.key":         pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: servingKeyDER}),
 		"service-account.key": pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: signingKeyDER}),
 		"service-account.pub": pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: signingPubDER}),
-		"tokens.csv":          []byte(adminToken + `,test-admin,test-admin,"system:masters"` + "\n"),
+		"tokens.csv":          []byte(apiServer.adminToken + `,test-admin,test-admin,"system:masters"` + "\n"),
 	}
 	for name, content := range contents {
 		files = append(files, testcontainers.ContainerFile{Reader: bytes.NewReader(content),
