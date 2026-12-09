@@ -1,4 +1,5 @@
 # dead-letter-controller
+One sentence per line, so git merges edits to different sentences.
 
 ## Purpose
 
@@ -15,7 +16,10 @@ It is responsible for:
 
 It does not decide whether a dead letter should be redriven, and it does not run any other component's handler: a redrive only puts the original fields back on the stream.
 
-**Runtime**: Go component. The image holds two binaries: the component, and `/streams-init`, which is not part of the component process (see "streams-init"). gRPC on port 50055 (`DEAD_LETTER_GRPC_PORT`), HTTP health on port 8096 (`DEAD_LETTER_HTTP_PORT`: `/health`, `/ready`, `/livez`), Prometheus on `METRICS_PORT` (default 9464). Depends on Postgres (`continuo_dead_letter`, including an advisory lock for the trim loop) and Redis. It uses no S3 and no Kubernetes API, and makes no outbound gRPC calls.
+**Runtime**: Go component.
+The image holds two binaries: the component, and `/streams-init`, which is not part of the component process (see "streams-init"). gRPC on port 50055 (`DEAD_LETTER_GRPC_PORT`), HTTP health on port 8096 (`DEAD_LETTER_HTTP_PORT`: `/health`, `/ready`, `/livez`), Prometheus on `METRICS_PORT` (default 9464).
+Depends on Postgres (`continuo_dead_letter`, including an advisory lock for the trim loop) and Redis.
+It uses no S3 and no Kubernetes API, and makes no outbound gRPC calls.
 
 ## Package Structure
 
@@ -45,7 +49,8 @@ It does not decide whether a dead letter should be redriven, and it does not run
 | `dead_letters` | One row per dead letter. `dedup_key` is unique. Columns: `source` (`consumer`, `outbox` or `quarantine`), `failure_kind` (`permanent`, `transient_exhausted` or `trimmed`), `stream`, `consumer_group` (empty for an outbox dead letter), `original_message_id`, `producer`, `error`, `delivery_count`, `fields` (JSONB: the stream fields a redrive publishes), `redrivable`, `original_event_type`, `failed_outbox_id`, `original_at`, `recorded_at`, and `status` (`open` or `redriven`) with `redriven_by`, `redrive_reason` and `redriven_at`, which are all set exactly when the status is `redriven` (a check constraint). Partial index on open rows by `recorded_at`; indexes on `(stream, recorded_at)` and `original_at`. |
 | `dead_letter_outbox` | The component's transactional outbox, in the shared outbox table shape. One row per redrive (`event_type` `dead_letter_redrive`), plus the dead-letter rows of the component's own relay. An `AFTER INSERT` trigger sends a `pg_notify` on the channel `dead_letter_outbox`, which wakes the relay. |
 
-The database is provisioned and migrated by the shared Flyway job from `db/migration/dead_letter`, like the other component databases. The pool allows 12 open and 5 idle connections (`DB_MAX_OPEN_CONNS` and `DB_MAX_IDLE_CONNS` override them).
+The database is provisioned and migrated by the shared Flyway job from `db/migration/dead_letter`, like the other component databases.
+The pool allows 12 open and 5 idle connections (`DB_MAX_OPEN_CONNS` and `DB_MAX_IDLE_CONNS` override them).
 
 ## Inbound Interfaces
 
@@ -58,7 +63,11 @@ Both streams are read at their prefixed keys, `continuo:consumer.dead_letter:v1`
 | `consumer.dead_letter:v1` | `dead-letter-controller-consumer-dead-letters` | Decodes the entry and stores a `consumer` dead letter keyed `consumer\|<stream>\|<group>\|<message id>`. It is redrivable when the entry carries the original fields. |
 | `outbox.dead_letter:v1` | `dead-letter-controller-outbox-dead-letters` | Decodes the entry and stores an `outbox` dead letter keyed `outbox\|<outbox table>\|<failed outbox id>`. It is redrivable when `original_fields` is present. `producer` holds the outbox table. |
 
-Both consumers run without dead-lettering (`pkg/redis.WithoutDeadLetters`). Storing an entry is idempotent: a second insert of the same key keeps the first row and counts nothing. A store failure is returned, so the entry stays pending and is stored when the database recovers; the pending entry is retried on every reclaim sweep, never written to a dead-letter stream. An entry that cannot be decoded is stored as an unreadable dead letter (`unreadable|<stream>|<dedup message id>`, `permanent`, not redrivable, raw fields kept for inspection) and acknowledged. Both consumers read only the prefixed key of their stream, and an entry's dedup message id is its entry ID followed by `@` and that key (`pkg/redis.DedupMessageID`).
+Both consumers run without dead-lettering (`pkg/redis.WithoutDeadLetters`).
+Storing an entry is idempotent: a second insert of the same key keeps the first row and counts nothing.
+A store failure is returned, so the entry stays pending and is stored when the database recovers; the pending entry is retried on every reclaim sweep, never written to a dead-letter stream.
+An entry that cannot be decoded is stored as an unreadable dead letter (`unreadable|<stream>|<dedup message id>`, `permanent`, not redrivable, raw fields kept for inspection) and acknowledged.
+Both consumers read only the prefixed key of their stream, and an entry's dedup message id is its entry ID followed by `@` and that key (`pkg/redis.DedupMessageID`).
 
 ### gRPC `DeadLetterService` (port 50055)
 
@@ -72,21 +81,41 @@ The component is cluster-internal and unauthenticated; it is reached only throug
 
 ### Maintenance mode
 
-`MAINTENANCE_ENABLED` is read once at startup from the shared ConfigMap; the component refuses to start unless the value is exactly `true` or `false` (see `docs/arch/04-component-ownership.md`, "Maintenance Mode Convention"). While it is `true`, `RedriveDeadLetters` answers gRPC `UNAVAILABLE` with the message `continuo is in maintenance mode: new work is not accepted until it is turned off` and the trailer `continuo-maintenance: true`, because a redrive re-admits work. `ListDeadLetters` and `GetDeadLetter` still work, and the trim loop keeps running.
+`MAINTENANCE_ENABLED` is read once at startup from the shared ConfigMap; the component refuses to start unless the value is exactly `true` or `false` (see `docs/arch/04-component-ownership.md`, "Maintenance Mode Convention").
+While it is `true`, `RedriveDeadLetters` answers gRPC `UNAVAILABLE` with the message `continuo is in maintenance mode: new work is not accepted until it is turned off` and the trailer `continuo-maintenance: true`, because a redrive re-admits work.
+`ListDeadLetters` and `GetDeadLetter` still work, and the trim loop keeps running.
 
 ## Redrive
 
-`Redriver.Redrive` runs one transaction: it locks the listed rows (`SELECT … FOR UPDATE`), checks each, and for every open dead letter marks it `redriven` (actor, reason, time) and writes one `dead_letter_outbox` row addressed to the dead letter's original stream. The commit makes both durable together; the relay then publishes the row. The result lists the dead letters in the order of the request, without duplicates.
+`Redriver.Redrive` runs one transaction: it locks the listed rows (`SELECT … FOR UPDATE`), checks each, and for every open dead letter marks it `redriven` (actor, reason, time) and writes one `dead_letter_outbox` row addressed to the dead letter's original stream.
+The commit makes both durable together; the relay then publishes the row.
+The result lists the dead letters in the order of the request, without duplicates.
 
-`RedrivePublisher` XADDs the stored fields to the prefixed key of the original stream (`continuo:<stream>`) with `NOMKSTREAM`, so it never creates a stream: a stream missing from Redis fails the publish with `stream <key> does not exist; the streams-init step creates it`, and the outbox retries the row. It adds `redriven_from` (the dead letter's id), `redrive_group` when the dead letter is addressed to one group, and `outbox_entry_id` (the outbox row's id, for consumer-side dedup). Consumers route these fields before their handlers run; see `docs/arch/streams.md`, "Dead-letter streams and redrive".
+`RedrivePublisher` XADDs the stored fields to the prefixed key of the original stream (`continuo:<stream>`) with `NOMKSTREAM`, so it never creates a stream: a stream missing from Redis fails the publish with `stream <key> does not exist; the streams-init step creates it`, and the outbox retries the row.
+It adds `redriven_from` (the dead letter's id), `redrive_group` when the dead letter is addressed to one group, and `outbox_entry_id` (the outbox row's id, for consumer-side dedup).
+Consumers route these fields before their handlers run; see `docs/arch/streams.md`, "Dead-letter streams and redrive".
 
 ## streams-init
 
-`streams-init` (`dead-letter-controller/cmd/streams-init`, built into the image as `/streams-init`) is the only creator of Redis streams and consumer groups. It runs once, to completion, before the components need the streams, and exits 0 or 1.
+`streams-init` (`dead-letter-controller/cmd/streams-init`, built into the image as `/streams-init`) is the only creator of Redis streams and consumer groups.
+It runs once, to completion, before the components need the streams, and exits 0 or 1.
 
-`streamsinit.Run` first signs in as every Redis login its `ports.RedisLogins` lists, whether or not creation is turned on. The command builds that list from `REDIS_LOGINS_DIR` with the `adapters/loginfiles` adapter. Each file there is one login: its name is the username and its content the password, with one trailing newline trimmed and an empty file an error; an entry whose name starts with `.` (the `..data` link and timestamped directory of a mounted Secret) and a directory are skipped, and a symbolic link is followed. `StreamAdmin.CheckLogin` opens a connection of its own to the same Redis as that login and sends `PING`; a `NOPERM` answer still counts as signed in, since the rule only refuses the command. Each login that signs in is logged (`redis login signs in`), then `every redis login signs in` with the count. Every login that cannot sign in, or whose file cannot be read, is collected, and the run fails before it creates anything with one error listing each as `redis login <login>: <Redis's answer>; create it as described in deploy/CREDENTIALS.md`; a directory that cannot be read fails it with `read the Redis logins of REDIS_LOGINS_DIR: ...`. An empty `REDIS_LOGINS_DIR` checks no login.
+`streamsinit.Run` first signs in as every Redis login its `ports.RedisLogins` lists, whether or not creation is turned on.
+The command builds that list from `REDIS_LOGINS_DIR` with the `adapters/loginfiles` adapter.
+Each file there is one login: its name is the username and its content the password, with one trailing newline trimmed and an empty file an error; an entry whose name starts with `.` (the `..data` link and timestamped directory of a mounted Secret) and a directory are skipped, and a symbolic link is followed.
+`StreamAdmin.CheckLogin` opens a connection of its own to the same Redis as that login and sends `PING`; a `NOPERM` answer still counts as signed in, since the rule only refuses the command.
+Each login that signs in is logged (`redis login signs in`), then `every redis login signs in` with the count.
+Every login that cannot sign in, or whose file cannot be read, is collected, and the run fails before it creates anything with one error listing each as `redis login <login>: <Redis's answer>; create it as described in deploy/CREDENTIALS.md`; a directory that cannot be read fails it with `read the Redis logins of REDIS_LOGINS_DIR: ...`.
+An empty `REDIS_LOGINS_DIR` checks no login.
 
-It then walks `streams.Groups` in name order. For every group it runs `XGROUP CREATE <continuo:stream> <group> 0 MKSTREAM`, so a group reads its stream from the first entry; a group that already exists (`BUSYGROUP`) is left as it is. A stream that has no group is created by creating a temporary group named `streams-init` with `MKSTREAM` and destroying it at once, which leaves an empty stream with no group; a stream that exists is not touched. Retired streams are not created. It logs one `stream ready` line per stream with the number of groups it created, and returns the first error with the stream and group named. Running it again creates nothing. A cancelled context ends the run with its error. With `REDIS_INIT_CREATE_STREAMS=false` it signs in and creates nothing.
+It then walks `streams.Groups` in name order.
+For every group it runs `XGROUP CREATE <continuo:stream> <group> 0 MKSTREAM`, so a group reads its stream from the first entry; a group that already exists (`BUSYGROUP`) is left as it is.
+A stream that has no group is created by creating a temporary group named `streams-init` with `MKSTREAM` and destroying it at once, which leaves an empty stream with no group; a stream that exists is not touched.
+Retired streams are not created.
+It logs one `stream ready` line per stream with the number of groups it created, and returns the first error with the stream and group named.
+Running it again creates nothing.
+A cancelled context ends the run with its error.
+With `REDIS_INIT_CREATE_STREAMS=false` it signs in and creates nothing.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -98,29 +127,56 @@ It then walks `streams.Groups` in name order. For every group it runs `XGROUP CR
 | `REDIS_INIT_CREATE_STREAMS` | `true` | `false` makes the command create nothing and exit 0 once the login check has passed, connecting to Redis only when `REDIS_LOGINS_DIR` is set: the streams and groups come from outside the release (a Redis login that may not run `XGROUP CREATE ... MKSTREAM`). The Redis owner then runs `/streams-init` with a login that may, and this left at `true`. The chart value is `redisInit.createStreams` |
 | `LOG_LEVEL` | `info` | log level |
 
-Whenever it creates streams or checks logins, the command connects through `pkg/redis.Connect`: it waits up to 30 seconds for Redis to answer `PING` (1 s doubling to 5 s), so a Redis that is still starting is waited for and an unreachable one fails the run, then runs the permission fence of `REDIS_ACL_MODE`. With creation turned off and no `REDIS_LOGINS_DIR` it never connects.
+Whenever it creates streams or checks logins, the command connects through `pkg/redis.Connect`: it waits up to 30 seconds for Redis to answer `PING` (1 s doubling to 5 s), so a Redis that is still starting is waited for and an unreachable one fails the run, then runs the permission fence of `REDIS_ACL_MODE`.
+With creation turned off and no `REDIS_LOGINS_DIR` it never connects.
 
 Where it runs:
-- **Helm, `redis.enabled=false`** (an external Redis, which exists before the release): a `pre-install,pre-upgrade` hook Job (weight -4, after the migration hook), so the streams exist, and every login has signed in, before the components roll. In `credentials.redis.mode=shared` the Redis address and the shared password are given to the Job inline, and a small hook Secret (weight -10) carries the password when it resolves to the chart's own credentials Secret, because a hook cannot read a Secret the release creates as a regular resource. In `perComponent` the Job signs in as `continuo_redis_migrate` from its login's `existingSecret`, which exists before the release.
-- **Helm, bundled Redis**: a regular Job of the release, named per revision, with a `wait-for-redis` init container (signed in as `continuo_redis_migrate` in `perComponent`). Pre-install hooks run before any release resource, Redis included, so it cannot be a hook; the components wait for their groups, so they need no ordering against it.
-- **Helm, `perComponent` (either Redis)**: the Job sets `REDIS_USERNAME`, `REDIS_PASSWORD` from the `streams-init` login's Secret and, when at least one login's password is in a Secret, `REDIS_LOGINS_DIR=/var/run/secrets/continuo/redis-logins`, a projected volume of the Redis password key of every component in `continuo.redis.clientComponents`, each file named after the login's username. A login whose password reaches its component only as a company file (`credentials.files`) is not mounted; that component's own start checks it. The Job reads no ConfigMap of the release, so it sets `REDIS_ACL_MODE` itself, from `credentials.redis.mode`, and the command checks its own login's reach as every component does.
-- **docker-compose**: the one-shot `streams-init` service (`go run ./cmd/streams-init` from this component's `Dockerfile.dev`), which `make test-deps-up` also runs, signed in as `continuo_redis_migrate` with `REDIS_ACL_MODE=perComponent` and no `REDIS_LOGINS_DIR`. The kind e2e stack gets its streams through this compose Redis.
+- **Helm, `redis.enabled=false`** (an external Redis, which exists before the release): a `pre-install,pre-upgrade` hook Job (weight -4, after the migration hook), so the streams exist, and every login has signed in, before the components roll.
+  In `credentials.redis.mode=shared` the Redis address and the shared password are given to the Job inline, and a small hook Secret (weight -10) carries the password when it resolves to the chart's own credentials Secret, because a hook cannot read a Secret the release creates as a regular resource.
+  In `perComponent` the Job signs in as `continuo_redis_migrate` from its login's `existingSecret`, which exists before the release.
+- **Helm, bundled Redis**: a regular Job of the release, named per revision, with a `wait-for-redis` init container (signed in as `continuo_redis_migrate` in `perComponent`).
+  Pre-install hooks run before any release resource, Redis included, so it cannot be a hook; the components wait for their groups, so they need no ordering against it.
+- **Helm, `perComponent` (either Redis)**: the Job sets `REDIS_USERNAME`, `REDIS_PASSWORD` from the `streams-init` login's Secret and, when at least one login's password is in a Secret, `REDIS_LOGINS_DIR=/var/run/secrets/continuo/redis-logins`, a projected volume of the Redis password key of every component in `continuo.redis.clientComponents`, each file named after the login's username.
+  A login whose password reaches its component only as a company file (`credentials.files`) is not mounted; that component's own start checks it.
+  The Job reads no ConfigMap of the release, so it sets `REDIS_ACL_MODE` itself, from `credentials.redis.mode`, and the command checks its own login's reach as every component does.
+- **docker-compose**: the one-shot `streams-init` service (`go run ./cmd/streams-init` from this component's `Dockerfile.dev`), which `make test-deps-up` also runs, signed in as `continuo_redis_migrate` with `REDIS_ACL_MODE=perComponent` and no `REDIS_LOGINS_DIR`.
+  The kind e2e stack gets its streams through this compose Redis.
 
-No component depends on it for starting: consumers wait up to five minutes for their groups, and producers retry a missing stream. After Redis loses its data, `streams-init` runs again; consumers stop until it has.
+No component depends on it for starting: consumers wait up to five minutes for their groups, and producers retry a missing stream.
+After Redis loses its data, `streams-init` runs again; consumers stop until it has.
 
 ## Trim loop
 
-Stream IDs retain Redis's unsigned 64-bit millisecond and sequence components. `StreamID.Time` converts whole seconds and the remaining milliseconds separately into a UTC time, preserving millisecond precision across the full unsigned range without signed wraparound.
+Stream IDs retain Redis's unsigned 64-bit millisecond and sequence components.
+`StreamID.Time` converts whole seconds and the remaining milliseconds separately into a UTC time, preserving millisecond precision across the full unsigned range without signed wraparound.
 
-The `Trimmer` is the only thing that bounds Redis stream length: no publisher caps a stream. It runs once at startup and then every 5 minutes (`trimmer.Interval`), and a run first takes a Postgres advisory lock (`pg_try_advisory_lock`) through `TrimLock`, so with several replicas one trims at a time and the others skip the run. A run covers every stream in `pkg/streams/contract.yaml`, at its prefixed key (`continuo:<stream>`):
+The `Trimmer` is the only thing that bounds Redis stream length: no publisher caps a stream.
+It runs once at startup and then every 5 minutes (`trimmer.Interval`), and a run first takes a Postgres advisory lock (`pg_try_advisory_lock`) through `TrimLock`, so with several replicas one trims at a time and the others skip the run.
+A run covers every stream in `pkg/streams/contract.yaml`, at its prefixed key (`continuo:<stream>`):
 
-1. **Plan.** `StreamInspector.Snapshot` reads `XINFO GROUPS` for the stream, and `trim.PlanTrim` considers only the consumer groups the contract declares for it (`streams.Groups`). A group needs everything from the smaller of its oldest pending id and the successor of its last-delivered id; the trim id is the smallest of those over the contract groups present in Redis. A group in Redis the contract does not declare is ignored (and logged); it never holds trimming back. A contract group that is absent from Redis (its component has not started) is not waited for: while one is absent, or when no contract group is present, the stream is trimmed to the retention cap and no further, with nothing quarantined for the absent group. When a present group needs only entries newer than the cap and none is absent, the trim id is the smallest need; otherwise it is the cap.
-2. **Quarantine.** The retention cap is `STREAM_RETENTION` (default 72h). For each present group that still needs entries older than the cap, `StreamInspector.NeededEntries` reads them (skipping an entry a previous redrive addressed to a different group, which this group ignores when consuming) and the trimmer stores each as a `quarantine` dead letter with `failure_kind` `trimmed`, keyed `quarantine|<stream>|<group>|<message id>`, holding the entry's fields, addressed to that group and redrivable inside the replay horizon. Only rows newly stored in a run spend the per-stream budget, so entries stored by an earlier run never starve a later group. The cap therefore deletes an entry only after its payload is stored; if the store fails, the stream is left untrimmed for the run and the loop continues with the next stream.
-3. **Budget.** At most 50,000 entries are quarantined per stream per run. A run that reaches the budget lowers the trim id to the first entry it did not store, and the next run continues from there.
-4. **Trim.** `XTRIM MINID` removes everything below the trim id. The removed count is added to `continuo_stream_trimmed_entries_total`.
-5. **Retired streams.** The loop then `DEL`etes the Redis key of every name in the contract's `retired_streams` (`trimmer.Config.Retired`, wired from `streams.Retired`), by name only and never by key scan, at the prefixed key, logging a warning for each key it deleted. The list is empty, so the step deletes nothing.
+1. **Plan.**
+   `StreamInspector.Snapshot` reads `XINFO GROUPS` for the stream, and `trim.PlanTrim` considers only the consumer groups the contract declares for it (`streams.Groups`).
+   A group needs everything from the smaller of its oldest pending id and the successor of its last-delivered id; the trim id is the smallest of those over the contract groups present in Redis.
+   A group in Redis the contract does not declare is ignored (and logged); it never holds trimming back.
+   A contract group that is absent from Redis (its component has not started) is not waited for: while one is absent, or when no contract group is present, the stream is trimmed to the retention cap and no further, with nothing quarantined for the absent group.
+   When a present group needs only entries newer than the cap and none is absent, the trim id is the smallest need; otherwise it is the cap.
+2. **Quarantine.**
+   The retention cap is `STREAM_RETENTION` (default 72h).
+   For each present group that still needs entries older than the cap, `StreamInspector.NeededEntries` reads them (skipping an entry a previous redrive addressed to a different group, which this group ignores when consuming) and the trimmer stores each as a `quarantine` dead letter with `failure_kind` `trimmed`, keyed `quarantine|<stream>|<group>|<message id>`, holding the entry's fields, addressed to that group and redrivable inside the replay horizon.
+   Only rows newly stored in a run spend the per-stream budget, so entries stored by an earlier run never starve a later group.
+   The cap therefore deletes an entry only after its payload is stored; if the store fails, the stream is left untrimmed for the run and the loop continues with the next stream.
+3. **Budget.**
+   At most 50,000 entries are quarantined per stream per run.
+   A run that reaches the budget lowers the trim id to the first entry it did not store, and the next run continues from there.
+4. **Trim.**
+   `XTRIM MINID` removes everything below the trim id.
+   The removed count is added to `continuo_stream_trimmed_entries_total`.
+5. **Retired streams.**
+   The loop then `DEL`etes the Redis key of every name in the contract's `retired_streams` (`trimmer.Config.Retired`, wired from `streams.Retired`), by name only and never by key scan, at the prefixed key, logging a warning for each key it deleted.
+   The list is empty, so the step deletes nothing.
 
-A run that completes without an error sets `continuo_stream_trim_last_success_timestamp_seconds`. The trim loop reads and writes only Redis streams and `dead_letters`; it adds no outbound call and no table.
+A run that completes without an error sets `continuo_stream_trim_last_success_timestamp_seconds`.
+The trim loop reads and writes only Redis streams and `dead_letters`; it adds no outbound call and no table.
 
 ## Decisions
 
@@ -140,11 +196,16 @@ A run that completes without an error sets `continuo_stream_trim_last_success_ti
 
 ## Observability
 
-Series (see `docs/arch/metrics.md`): `continuo_dead_letters_total`, `continuo_dead_letters_redriven_total`, `continuo_dead_letters_expired_total`, `continuo_dead_letter_backlog`, `continuo_dead_letter_oldest_open_age_seconds`, `continuo_stream_trimmed_entries_total`, `continuo_stream_quarantined_total`, `continuo_stream_length`, `continuo_redis_used_memory_bytes`, `continuo_redis_maxmemory_bytes`, `continuo_stream_trim_last_success_timestamp_seconds`, `continuo_consumer_lag` and `continuo_consumer_pending` for every contract consumer group, plus the shared consumer, outbox and `go_sql_*` series. The lag, pending and stream-length series read the prefixed keys only. The trim loop logs a `WARN` for each batch of entries it quarantines, for each retired stream it deletes and for each consumer group in Redis that the contract does not declare. One `INFO` line is logged per stored dead letter (`Dead letter stored`) and per redrive (`Dead letter redriven`, with actor and reason), and one `WARN` per expired dead letter.
+Series (see `docs/arch/metrics.md`): `continuo_dead_letters_total`, `continuo_dead_letters_redriven_total`, `continuo_dead_letters_expired_total`, `continuo_dead_letter_backlog`, `continuo_dead_letter_oldest_open_age_seconds`, `continuo_stream_trimmed_entries_total`, `continuo_stream_quarantined_total`, `continuo_stream_length`, `continuo_redis_used_memory_bytes`, `continuo_redis_maxmemory_bytes`, `continuo_stream_trim_last_success_timestamp_seconds`, `continuo_consumer_lag` and `continuo_consumer_pending` for every contract consumer group, plus the shared consumer, outbox and `go_sql_*` series.
+The lag, pending and stream-length series read the prefixed keys only.
+The trim loop logs a `WARN` for each batch of entries it quarantines, for each retired stream it deletes and for each consumer group in Redis that the contract does not declare.
+One `INFO` line is logged per stored dead letter (`Dead letter stored`) and per redrive (`Dead letter redriven`, with actor and reason), and one `WARN` per expired dead letter.
 
 ## Lifecycle
 
-Startup order: the health and metrics listeners come up first, then Postgres and Redis (Redis is waited for with backoff), then the outbox relay and its `LISTEN` connection, the retention sweeper (prunes processed `dead_letter_outbox` rows), the expirer, the two consumers, the trim loop (unless `STREAM_TRIM_ENABLED=false`) and the gRPC server. Readiness stays false until everything runs. Shutdown follows `pkg/lifecycle.ApplicationLifecycle`: stop intake, drain tracked goroutines (consumers, relay, expirer, trim loop), then close the gRPC server, Redis and Postgres.
+Startup order: the health and metrics listeners come up first, then Postgres and Redis (Redis is waited for with backoff), then the outbox relay and its `LISTEN` connection, the retention sweeper (prunes processed `dead_letter_outbox` rows), the expirer, the two consumers, the trim loop (unless `STREAM_TRIM_ENABLED=false`) and the gRPC server.
+Readiness stays false until everything runs.
+Shutdown follows `pkg/lifecycle.ApplicationLifecycle`: stop intake, drain tracked goroutines (consumers, relay, expirer, trim loop), then close the gRPC server, Redis and Postgres.
 
 ## Configuration
 

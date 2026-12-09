@@ -1,4 +1,5 @@
 # Architecture pack rules
+One sentence per line, so git merges edits to different sentences.
 
 This folder is the architecture pack: a description of what the system does today, written for a reader who knows nothing about it.
 The pack ranks below the code, the tests and the repository's own instructions: where it disagrees with them, it is the pack that is wrong, and you fix it.
@@ -51,6 +52,15 @@ Done when the component appears in every shared file whose subject it touches, a
 
 ## How to write
 
-- **Current state.** Write in the present tense what the system does now. The pack holds no history ("previously", "used to", "was renamed", "after the change"), no plans ("will be added", "planned", "TODO") and no removed feature. A runtime "will" ("the consumer retries once the store answers") is fine, and so is describing a value that is absent today as absent.
-- **Self-contained.** A reference names the mechanism (the function, the field, the setting), never a section number or an edit that only makes sense next to another text.
-- **Mermaid sequence diagrams carry no raw `;` or `#`** in a message, a note or a block label: `;` ends a statement and breaks the whole diagram, and `#` drops the rest of the line. Write `,` or `<br/>` instead, or the entity codes `#59;` and `#35;` inside a quoted string.
+- **Current state.**
+  Write in the present tense what the system does now.
+  The pack holds no history ("previously", "used to", "was renamed", "after the change"), no plans ("will be added", "planned", "TODO") and no removed feature.
+  A runtime "will" ("the consumer retries once the store answers") is fine, and so is describing a value that is absent today as absent.
+- **Self-contained.**
+  A reference names the mechanism (the function, the field, the setting), never a section number or an edit that only makes sense next to another text.
+- **Mermaid sequence diagrams carry no raw `;` or `#`** in a message, a note or a block label: `;` ends a statement and breaks the whole diagram, and `#` drops the rest of the line.
+  Write `,` or `<br/>` instead, or the entity codes `#59;` and `#35;` inside a quoted string.
+- **One sentence per line.**
+  Every file of the pack declares the rule on the line under its title, and `make guards` fails a file of the pack that does not (`TestEveryArchPackFileDeclaresOneSentencePerLine`).
+  A paragraph, a list item or a quote puts each sentence on a line of its own, so git merges edits to different sentences and a diff shows which sentence changed.
+  A table row, a code block and a diagram stay as they are, and `make guards` fails any other line that starts a second sentence (`TestOneSentencePerLine`).

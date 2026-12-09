@@ -1,4 +1,5 @@
 # Error Classification
+One sentence per line, so git merges edits to different sentences.
 
 > **Status:** load-bearing — describes the contract by which components
 > distinguish permanent (non-retryable), infrastructure (a dependency is
@@ -8,10 +9,12 @@
 ## `pkg/events.ErrPermanent`
 
 Single sentinel `var ErrPermanent = errors.New("permanent: retry will not help")`
-in `pkg/events/errors.go`. Handlers wrap it via
+in `pkg/events/errors.go`.
+Handlers wrap it via
 `fmt.Errorf("%w: <reason>", events.ErrPermanent)` when input is
 deterministically bad — validation failures, structurally corrupt data,
-schema mismatches. Consumers and outbox processors recognise it via
+schema mismatches.
+Consumers and outbox processors recognise it via
 `errors.Is`.
 
 The wrap chain is preserved through `errors.Join` (verified by
@@ -58,11 +61,13 @@ Add new emitters to this table as they land.
 
 ## Stream consumer resilience
 
-`pkg/redis.StreamConsumer` (`pkg/redis/streamconsumer.go`, with the classifier in `pkg/redis/errclass.go`) decides what happens to a message from the class of the error its handler returns. It never drops a message: a message it gives up on is written to `consumer.dead_letter:v1` first (see `docs/arch/streams.md`), and a message it cannot decide about stays pending.
+`pkg/redis.StreamConsumer` (`pkg/redis/streamconsumer.go`, with the classifier in `pkg/redis/errclass.go`) decides what happens to a message from the class of the error its handler returns.
+It never drops a message: a message it gives up on is written to `consumer.dead_letter:v1` first (see `docs/arch/streams.md`), and a message it cannot decide about stays pending.
 
 ### Handler error classes
 
-`pkg/redis.Classify(err, extra ...InfraClassifier)` maps a handler error to one of three `ErrorClass` values. `ErrPermanent` is checked first, so a handler that gives up explicitly is never retried, whatever else is in the error chain.
+`pkg/redis.Classify(err, extra ...InfraClassifier)` maps a handler error to one of three `ErrorClass` values.
+`ErrPermanent` is checked first, so a handler that gives up explicitly is never retried, whatever else is in the error chain.
 
 | Class | Members | Consumer behaviour |
 |---|---|---|
@@ -72,32 +77,66 @@ Add new emitters to this table as they land.
 
 An error is `ClassInfrastructure` when it is, or wraps:
 
-- a Postgres error (any error exposing `SQLState()`) whose SQLSTATE is in class `08` (connection exception), `53` (insufficient resources) or `57` (operator intervention) other than `57014`. Any other SQLSTATE is not infrastructure.
+- a Postgres error (any error exposing `SQLState()`) whose SQLSTATE is in class `08` (connection exception), `53` (insufficient resources) or `57` (operator intervention) other than `57014`.
+  Any other SQLSTATE is not infrastructure.
 - a `*net.OpError`, a `*net.DNSError` or `driver.ErrBadConn`;
 - one of the socket errnos `ECONNREFUSED`, `ECONNRESET`, `ECONNABORTED`, `EPIPE`, `ETIMEDOUT`, `EHOSTUNREACH`, `ENETUNREACH`;
 - an error exposing `HTTPStatusCode()` of 500 or more, which covers the AWS SDK's response errors and so an S3 5xx;
 - a Redis error reply beginning `LOADING `, `BUSY `, `MASTERDOWN `, `TRYAGAIN `, `CLUSTERDOWN ` or `ERR max number of clients reached`;
-- anything a function registered with `WithInfraClassifier` accepts. catalog registers `neo4jinfra.IsUnavailable` (`catalog/adapters/neo4j/unavailable.go`) on every consumer: a `neo4j.ConnectivityError`, the server code `Neo.TransientError.General.DatabaseUnavailable`, a `neo4j.TransactionExecutionLimit` whose retried errors include either, and `uow.ErrWritesPaused` — the write found the tenant's backup lease held by a backup or a restore, so the consumer pauses and re-runs the message once the lease ends, writes no dead letter and counts no delivery.
+- anything a function registered with `WithInfraClassifier` accepts.
+  catalog registers `neo4jinfra.IsUnavailable` (`catalog/adapters/neo4j/unavailable.go`) on every consumer: a `neo4j.ConnectivityError`, the server code `Neo.TransientError.General.DatabaseUnavailable`, a `neo4j.TransactionExecutionLimit` whose retried errors include either, and `uow.ErrWritesPaused` — the write found the tenant's backup lease held by a backup or a restore, so the consumer pauses and re-runs the message once the lease ends, writes no dead letter and counts no delivery.
 
-`57014` (`query_canceled`) is counted, not infrastructure: a handler's own deadline cancels its queries with it, and reading it as an outage would pause a slow handler forever. The classifier matches concrete error types and never the `net.Error` interface, because `context.DeadlineExceeded` implements that interface too.
+`57014` (`query_canceled`) is counted, not infrastructure: a handler's own deadline cancels its queries with it, and reading it as an outage would pause a slow handler forever.
+The classifier matches concrete error types and never the `net.Error` interface, because `context.DeadlineExceeded` implements that interface too.
 
 ### Handler deadline
 
-Every handler invocation runs under a context deadline: `DefaultHandlerTimeout` (30 s) unless `WithHandlerTimeout` or `SetHandlerTimeout` sets another. A handler that returns an error after its own deadline ended the call, while the component's context is still live, counts as `ClassTransient` whatever error the cut-off produced (a Postgres `57014`, a dial still waiting, `context.DeadlineExceeded`) unless the error wraps `ErrPermanent`. A message no handler can finish in time is therefore dead-lettered on its fifth delivery instead of pausing its stream forever. The consumer logs `Handler exceeded its timeout` for each such call.
+Every handler invocation runs under a context deadline: `DefaultHandlerTimeout` (30 s) unless `WithHandlerTimeout` or `SetHandlerTimeout` sets another.
+A handler that returns an error after its own deadline ended the call, while the component's context is still live, counts as `ClassTransient` whatever error the cut-off produced (a Postgres `57014`, a dial still waiting, `context.DeadlineExceeded`) unless the error wraps `ErrPermanent`.
+A message no handler can finish in time is therefore dead-lettered on its fifth delivery instead of pausing its stream forever.
+The consumer logs `Handler exceeded its timeout` for each such call.
 
 ### Delivery paths and the delivery limit
 
-- **First delivery (`processOne`).** The handler runs; a transient error is retried once after 100 ms (`readPathSchedule`). If both attempts fail the message stays pending for the reclaim sweep. A permanent error is dead-lettered at once with `delivery_count` 1.
-- **Reclaim (`reclaimPending`, `settleReclaimed`).** Once at start and then every 2 minutes (`reclaimInterval`), `XAUTOCLAIM` takes the entries that have been idle for at least the reclaim gate (`reclaimGate`), 100 per page. Each message runs the handler once (`reclaimSchedule`) and is settled before the next one starts: ACKed on success, dead-lettered on a permanent error or on a transient one whose delivery count has reached `maxDeliveries`, otherwise left pending. A message that keeps failing is retried at the larger of the sweep interval and the reclaim gate, since a sweep takes only entries idle at least that long. Acknowledging each message as it settles means a pause on one message never keeps another's finished work in the pending list. The consumer holds the page's unsettled messages while it works through them (see **Messages in hand**).
-- **Delivery count.** The consumer reads the pending entry's counter: the first read is delivery 1 and each reclaim adds one. `maxDeliveries` is 5, so a message whose handler keeps failing transiently is dead-lettered on the sweep that makes its fifth delivery. Infrastructure pauses never add to the counter. A counter Redis cannot return reads as 0, which never dead-letters a transient failure.
+- **First delivery (`processOne`).**
+  The handler runs; a transient error is retried once after 100 ms (`readPathSchedule`).
+  If both attempts fail the message stays pending for the reclaim sweep.
+  A permanent error is dead-lettered at once with `delivery_count` 1.
+- **Reclaim (`reclaimPending`, `settleReclaimed`).**
+  Once at start and then every 2 minutes (`reclaimInterval`), `XAUTOCLAIM` takes the entries that have been idle for at least the reclaim gate (`reclaimGate`), 100 per page.
+  Each message runs the handler once (`reclaimSchedule`) and is settled before the next one starts: ACKed on success, dead-lettered on a permanent error or on a transient one whose delivery count has reached `maxDeliveries`, otherwise left pending.
+  A message that keeps failing is retried at the larger of the sweep interval and the reclaim gate, since a sweep takes only entries idle at least that long.
+  Acknowledging each message as it settles means a pause on one message never keeps another's finished work in the pending list.
+  The consumer holds the page's unsettled messages while it works through them (see **Messages in hand**).
+- **Delivery count.**
+  The consumer reads the pending entry's counter: the first read is delivery 1 and each reclaim adds one.
+  `maxDeliveries` is 5, so a message whose handler keeps failing transiently is dead-lettered on the sweep that makes its fifth delivery.
+  Infrastructure pauses never add to the counter.
+  A counter Redis cannot return reads as 0, which never dead-letters a transient failure.
 
-**Messages in hand.** A consumer has in hand the unsettled messages of the read batch it is processing and of the reclaim page it is settling. A message is in hand from the moment it is read or claimed until it settles: acknowledged, dead-lettered and then acknowledged, or left pending for the sweep. For the duration of each batch or page one holder goroutine re-claims exactly the messages still in hand with `XCLAIM … JUSTID` at min-idle 0 every `pauseSlice` (5 s). `JUSTID` restarts each entry's idle time without counting a delivery, so a message in hand never reaches the reclaim gate, whether it is running, paused on an outage, being retried inline, or waiting behind slower siblings in its batch, worker lanes or page, and a peer replica's sweep does not take it. A message the consumer has left pending for the sweep is no longer in hand: it keeps aging until the sweep takes it, however many other messages are in hand. The holder is best-effort: a failed re-claim is logged and the next tick tries again, and `XCLAIM` skips an id that is no longer pending, so an acknowledged entry is never re-created. A holder stops with its batch or page, and with the component's context, so a message still in hand at shutdown stays pending and ages.
+**Messages in hand.**
+A consumer has in hand the unsettled messages of the read batch it is processing and of the reclaim page it is settling.
+A message is in hand from the moment it is read or claimed until it settles: acknowledged, dead-lettered and then acknowledged, or left pending for the sweep.
+For the duration of each batch or page one holder goroutine re-claims exactly the messages still in hand with `XCLAIM … JUSTID` at min-idle 0 every `pauseSlice` (5 s).
+`JUSTID` restarts each entry's idle time without counting a delivery, so a message in hand never reaches the reclaim gate, whether it is running, paused on an outage, being retried inline, or waiting behind slower siblings in its batch, worker lanes or page, and a peer replica's sweep does not take it.
+A message the consumer has left pending for the sweep is no longer in hand: it keeps aging until the sweep takes it, however many other messages are in hand.
+The holder is best-effort: a failed re-claim is logged and the next tick tries again, and `XCLAIM` skips an id that is no longer pending, so an acknowledged entry is never re-created.
+A holder stops with its batch or page, and with the component's context, so a message still in hand at shutdown stays pending and ages.
 
-**Reclaim gate.** `pkg/redis` owns the gate, so no component computes one. `reclaimGate` is the handler timeout the consumer runs with plus one minute (`reclaimMargin`), unless `WithReclaimMinIdle` set it explicitly; an explicit value, 0 included, wins. Only pkg/redis tests set one, to exercise the reclaim path inside a single process; the holder protects messages in hand only from a gate longer than `pauseSlice`. It is evaluated at each sweep, so a handler timeout set after construction (`SetHandlerTimeout`) moves the gate with it, and a consumer given a longer timeout needs no gate of its own. The gate is how long a message nobody holds waits before a sweep takes it: a message left pending by a crashed, stopped or stuck consumer is taken over by another replica only once it has been idle for the handler timeout plus one minute (90 s for a consumer on the default 30 s timeout), and a message this consumer left pending after a transient failure is retried by its own sweep after the same idle time. The gate sits a minute above the handler timeout so that, should a re-claim fail, a handler invocation that starts on a freshly delivered message still ends before a peer's sweep may take that message.
+**Reclaim gate.**
+`pkg/redis` owns the gate, so no component computes one.
+`reclaimGate` is the handler timeout the consumer runs with plus one minute (`reclaimMargin`), unless `WithReclaimMinIdle` set it explicitly; an explicit value, 0 included, wins.
+Only pkg/redis tests set one, to exercise the reclaim path inside a single process; the holder protects messages in hand only from a gate longer than `pauseSlice`.
+It is evaluated at each sweep, so a handler timeout set after construction (`SetHandlerTimeout`) moves the gate with it, and a consumer given a longer timeout needs no gate of its own.
+The gate is how long a message nobody holds waits before a sweep takes it: a message left pending by a crashed, stopped or stuck consumer is taken over by another replica only once it has been idle for the handler timeout plus one minute (90 s for a consumer on the default 30 s timeout), and a message this consumer left pending after a transient failure is retried by its own sweep after the same idle time.
+The gate sits a minute above the handler timeout so that, should a re-claim fail, a handler invocation that starts on a freshly delivered message still ends before a peer's sweep may take that message.
 
 ### Infrastructure pause
 
-On `ClassInfrastructure` the consumer waits, then runs the same message again, for as long as the dependency stays unreachable. The n-th wait is 1 s doubled n-1 times and capped at 60 s (`infraBackoff`); `Infrastructure error — pausing consumer` is logged with the pause number and delay. The wait is cut into 5 s slices (`pauseSlice`), and each slice advances the liveness heartbeat, so a long outage never reads as a wedged loop. The pause holds nothing itself: the paused message and the rest of its read batch, worker lanes or reclaim page are in hand, so the holder keeps all of them below the reclaim gate for as long as the pause lasts (see **Messages in hand**).
+On `ClassInfrastructure` the consumer waits, then runs the same message again, for as long as the dependency stays unreachable.
+The n-th wait is 1 s doubled n-1 times and capped at 60 s (`infraBackoff`); `Infrastructure error — pausing consumer` is logged with the pause number and delay.
+The wait is cut into 5 s slices (`pauseSlice`), and each slice advances the liveness heartbeat, so a long outage never reads as a wedged loop.
+The pause holds nothing itself: the paused message and the rest of its read batch, worker lanes or reclaim page are in hand, so the holder keeps all of them below the reclaim gate for as long as the pause lasts (see **Messages in hand**).
 
 The pause ends when the handler stops returning an infrastructure error: success ACKs the message; any other class follows its own rule.
 
@@ -105,19 +144,36 @@ The pause ends when the handler stops returning an infrastructure error: success
 
 `deadLetterAndAck` builds the entry with `events.ConsumerDeadLetterFields`, appends it to `continuo:consumer.dead_letter:v1` with no length cap and `NOMKSTREAM` (a missing stream is an error, so the write is retried until `streams-init` has created it), and acknowledges the original only after that `XADD` succeeded.
 
-- **A failed write.** The message stays pending and the consumer pauses with the same capped backoff and slicing as above, then retries the write. The handler is never run again for a dead-letter write.
-- **After the write.** One `ERROR` line is logged per dead letter: `Message dead-lettered — ACKing to drop from PEL` (`logDeadLettered`), carrying `stream`, `group`, `message_id`, `failure_kind`, `deliveries`, `dead_letter_event_id` and `error`.
-- **A failed ACK.** The message stays pending. The dead letter is already written, and writing it again for the same message repeats the deterministic `event_id`.
+- **A failed write.**
+  The message stays pending and the consumer pauses with the same capped backoff and slicing as above, then retries the write.
+  The handler is never run again for a dead-letter write.
+- **After the write.**
+  One `ERROR` line is logged per dead letter: `Message dead-lettered — ACKing to drop from PEL` (`logDeadLettered`), carrying `stream`, `group`, `message_id`, `failure_kind`, `deliveries`, `dead_letter_event_id` and `error`.
+- **A failed ACK.**
+  The message stays pending.
+  The dead letter is already written, and writing it again for the same message repeats the deterministic `event_id`.
 
 ### Shutdown
 
-When the component's context ends while a message is being handled, paused on, or dead-lettered, the message stays pending: it is neither dead-lettered nor acknowledged, including a permanent error returned during shutdown, since a shutdown is not a verdict on the message. The holder stops with the context, so the message ages in the pending list and a reclaim sweep takes it once it has been idle for the reclaim gate. Once an outcome is decided the rest runs on a context detached from shutdown and bounded by the handler timeout (`settleContext`): a handler that returned success is ACKed, and a dead letter that was written is ACKed and announced to the drop handler, even when shutdown began in between. A message is therefore never handled or dead-lettered twice because of a shutdown.
+When the component's context ends while a message is being handled, paused on, or dead-lettered, the message stays pending: it is neither dead-lettered nor acknowledged, including a permanent error returned during shutdown, since a shutdown is not a verdict on the message.
+The holder stops with the context, so the message ages in the pending list and a reclaim sweep takes it once it has been idle for the reclaim gate.
+Once an outcome is decided the rest runs on a context detached from shutdown and bounded by the handler timeout (`settleContext`): a handler that returned success is ACKed, and a dead letter that was written is ACKed and announced to the drop handler, even when shutdown began in between.
+A message is therefore never handled or dead-lettered twice because of a shutdown.
 
 ### Component name, liveness budget and per-component configuration
 
-- **`SetComponent`.** Every consumer is told the component it runs in (`SetComponent(config.ComponentName)`); the name is the `producer` of each dead letter it writes, and `Start` returns an error when it is unset. topology-controller's `Consumer` refuses an empty `component_name` the same way: its constructor raises `ValueError`. `TestMainsThatRunConsumersNameTheirComponent` (`pkg/streams/consumer_component_name_test.go`) walks every component's `main.go` and fails when one that runs stream consumers never makes the call, and `TestDeadLetterProducersMatchTheComponentNames` (`pkg/streams/dead_letter_producers_test.go`) fails when the components' name constants and the `producers` of `consumer.dead_letter:v1` in `contract.yaml` are not the same set.
-- **`HeartbeatBudget`.** `consumer.HeartbeatBudget()` is the handler timeout plus 2 minutes. Each component passes it to `Healthy` as the staleness bound of its worker liveness probe. The heartbeat advances once per read-loop iteration, once per handler attempt and once per pause slice, so in-flight work and pauses stay inside the budget while a wedged goroutine does not. The holder never advances the heartbeat. A handler that ignores its deadline keeps its message, and the unsettled rest of its batch or page, in hand; liveness is what recovers them: the probe fails once the heartbeat is older than the budget, the pod restarts, the holder stops with it, and a peer's sweep takes the messages once they have been idle for the reclaim gate.
-- **Per-component settings.** The reclaim gate of every Go consumer is derived from its handler deadline (the deadline plus one minute); topology-controller's is fixed.
+- **`SetComponent`.**
+  Every consumer is told the component it runs in (`SetComponent(config.ComponentName)`); the name is the `producer` of each dead letter it writes, and `Start` returns an error when it is unset.
+  topology-controller's `Consumer` refuses an empty `component_name` the same way: its constructor raises `ValueError`.
+  `TestMainsThatRunConsumersNameTheirComponent` (`pkg/streams/consumer_component_name_test.go`) walks every component's `main.go` and fails when one that runs stream consumers never makes the call, and `TestDeadLetterProducersMatchTheComponentNames` (`pkg/streams/dead_letter_producers_test.go`) fails when the components' name constants and the `producers` of `consumer.dead_letter:v1` in `contract.yaml` are not the same set.
+- **`HeartbeatBudget`.**
+  `consumer.HeartbeatBudget()` is the handler timeout plus 2 minutes.
+  Each component passes it to `Healthy` as the staleness bound of its worker liveness probe.
+  The heartbeat advances once per read-loop iteration, once per handler attempt and once per pause slice, so in-flight work and pauses stay inside the budget while a wedged goroutine does not.
+  The holder never advances the heartbeat.
+  A handler that ignores its deadline keeps its message, and the unsettled rest of its batch or page, in hand; liveness is what recovers them: the probe fails once the heartbeat is older than the budget, the pod restarts, the holder stops with it, and a peer's sweep takes the messages once they have been idle for the reclaim gate.
+- **Per-component settings.**
+  The reclaim gate of every Go consumer is derived from its handler deadline (the deadline plus one minute); topology-controller's is fixed.
 
 | Component | Handler deadline | Reclaim idle gate | Infrastructure classifier |
 |---|---|---|---|
@@ -131,22 +187,57 @@ When the component's context ends while a message is being handled, paused on, o
 
 ### Startup wait for the consumer group
 
-A consumer never creates its consumer group: the `streams-init` step does (see `docs/arch/components/dead-letter-controller.md`, "streams-init"). `Start` polls `XINFO GROUPS` on `continuo:<stream>` until the group exists, so a process that starts before `streams-init` has run, or during a Redis outage, does not die at once. The wait is bounded by `StartupPolicy` (5 minutes, the delay starting at 1 s and doubling up to 10 s) and advances the liveness heartbeat on every poll, so a consumer waiting through an outage reads as alive. When the budget is spent `Start` returns an error that names the key and the `streams-init` step (`consumer group "<group>" on "continuo:<stream>" does not exist; the streams-init step creates it`, or `could not confirm consumer group ...` when the last poll failed), which the caller records via `liveness.Registry.WorkerExited`, so it surfaces on the readiness endpoint and is logged loudly instead of waiting forever behind a green health check.
+A consumer never creates its consumer group: the `streams-init` step does (see `docs/arch/components/dead-letter-controller.md`, "streams-init").
+`Start` polls `XINFO GROUPS` on `continuo:<stream>` until the group exists, so a process that starts before `streams-init` has run, or during a Redis outage, does not die at once.
+The wait is bounded by `StartupPolicy` (5 minutes, the delay starting at 1 s and doubling up to 10 s) and advances the liveness heartbeat on every poll, so a consumer waiting through an outage reads as alive.
+When the budget is spent `Start` returns an error that names the key and the `streams-init` step (`consumer group "<group>" on "continuo:<stream>" does not exist; the streams-init step creates it`, or `could not confirm consumer group ...` when the last poll failed), which the caller records via `liveness.Registry.WorkerExited`, so it surfaces on the readiness endpoint and is logged loudly instead of waiting forever behind a green health check.
 
-The error is classified. A **permanent** error — a Redis reply-error code of `WRONGTYPE` (the stream key exists as a non-stream type) or `unknown command` / `unknown subcommand` (the server does not implement `XINFO`) — ends the wait at once. Everything else is polled again: every network/connection error and every transient server state (connection refused, i/o timeout, `LOADING`, `CLUSTERDOWN`), and the auth-class codes `WRONGPASS` / `NOAUTH` / `NOPERM` (which can be a password-rotation or ACL-propagation race, so restarting the fleet on them is wrong). Classification uses `goredis.HasErrorPrefix` against the RESP reply-error code, so a wrapped error or a non-Redis error whose text merely contains a token is never misclassified.
+The error is classified.
+A **permanent** error — a Redis reply-error code of `WRONGTYPE` (the stream key exists as a non-stream type) or `unknown command` / `unknown subcommand` (the server does not implement `XINFO`) — ends the wait at once.
+Everything else is polled again: every network/connection error and every transient server state (connection refused, i/o timeout, `LOADING`, `CLUSTERDOWN`), and the auth-class codes `WRONGPASS` / `NOAUTH` / `NOPERM` (which can be a password-rotation or ACL-propagation race, so restarting the fleet on them is wrong).
+Classification uses `goredis.HasErrorPrefix` against the RESP reply-error code, so a wrapped error or a non-Redis error whose text merely contains a token is never misclassified.
 
 A group that disappears while the consumer runs ends it: a read that answers `NOGROUP` makes `Start` return an error (`Consumer group no longer exists`), and no loop recreates the group.
 
 ### Python consumer
 
-`topology-controller/adapters/redis/consumer.py` (`Consumer`) follows the same contract for `release.requested:v1`, with its classifier in `adapters/redis/error_class.py`, the message parser in `adapters/redis/release_requested_binding.py` and the dead-letter entry builder in `adapters/redis/dead_letter.py`. `Consumer` takes the component name as a required `component_name` argument (`topology-controller`), the producer of its dead letters, and raises `ValueError` when it is empty, as the Go consumers' `Start` refuses to run without `SetComponent`.
+`topology-controller/adapters/redis/consumer.py` (`Consumer`) follows the same contract for `release.requested:v1`, with its classifier in `adapters/redis/error_class.py`, the message parser in `adapters/redis/release_requested_binding.py` and the dead-letter entry builder in `adapters/redis/dead_letter.py`.
+`Consumer` takes the component name as a required `component_name` argument (`topology-controller`), the producer of its dead letters, and raises `ValueError` when it is empty, as the Go consumers' `Start` refuses to run without `SetComponent`.
 
-- **Classes.** `PermanentMessageError` (a `ValueError` subclass declared in `topology-controller/service/errors.py`, raised by `parse_release_requested`) is permanent: a payload that is missing, not UTF-8, not JSON, not an object, or whose `release_id` / `manifest_keys` entries have the wrong shape. Infrastructure is `redis.exceptions.ConnectionError` and `TimeoutError`, botocore's `EndpointConnectionError`, `ConnectTimeoutError`, `ReadTimeoutError`, `ConnectionClosedError`, `IncompleteReadError` (a response body that ended before its `Content-Length`) and `ResponseStreamingError` (a connection that broke while the body was being read), the built-in `ConnectionError`, `TimeoutError` and `socket.gaierror`, and a botocore `ClientError` whose HTTP status is 500 or more. A bare `OSError` is not infrastructure, so a failed local file write stays transient. A transfer-retry wrapper takes the class of the failure it carries in `last_exception`: boto3's `RetriesExceededError`, which `download_file` raises once the transfer's own retries are spent, and s3transfer's `RetriesExceededError` beneath it. An S3 connection that keeps dropping during a manifest download, so that the body arrives truncated, is therefore infrastructure, while a download that keeps failing with a 404 is transient. A wrapper around a wrapper is opened repeatedly, up to 8 deep; a wrapper that carries no exception stays transient; and only these wrappers are opened, so the `__cause__` and `__context__` of any other exception are not followed. Everything else is transient.
-- **Group wait and keys.** `start()` never creates the group: it polls `XINFO GROUPS` on `continuo:release.requested:v1` for up to 5 minutes (1 s delay doubling to 10 s, the heartbeat advancing on each poll) and raises an error naming the key and the `streams-init` step when the group does not appear; `main()` records it and exits 1, so the pod restarts. The consumer reads and settles messages (ACK, claim) on that key only. A `NOGROUP` reply during the loop ends `start()` with the same exit. The dead-letter write is an `XADD ... NOMKSTREAM` to `continuo:consumer.dead_letter:v1`; a missing stream raises `MissingStreamError`, which `classify` files as infrastructure (as for the candidate publisher's append): the consumer pauses and runs the message again until `streams-init` has created the stream.
-- **Delivery and pause.** The consumer reads the pending entry's `times_delivered`. A transient error on delivery 5 or later is dead-lettered (`transient_exhausted`); an earlier one leaves the message pending for the next `XAUTOCLAIM` pass (60 s idle gate, run on every loop pass). An infrastructure error pauses with the same 1 s doubling to 60 s backoff, in 5 s slices that each refresh `last_heartbeat` and re-claim the messages in hand with one `XCLAIM … JUSTID` at min-idle 0, and runs the same message again without counting a delivery. A failing dead-letter write pauses the same way. The messages in hand are those of the batch being dispatched (`XREADGROUP`, up to 10 messages) or the page being dispatched (`XAUTOCLAIM`, up to 10 messages) that have not settled: the message paused on and the siblings still waiting for their turn. A message that settled — acknowledged, dead-lettered and then acknowledged, or left pending because a transient failure was not yet on its fifth delivery or because its `XACK` failed — is out of hand, so a message left pending keeps aging toward the 60 s gate however often later messages pause. The set is empty again when the batch or page ends, also when it ends on an exception. The hold runs only while the consumer is paused; there is no holder thread, so a handler that is running is not held.
-- **Dead letter.** The entry carries the same fields and the same decoded payload as the Go entry: `tests/fixtures/consumer_dead_letter_v1.json` is pinned to `pkg/events/testdata/consumer_dead_letter_v1.json` by `TestSharedFixtures_PythonCopiesAreIdentical` (`pkg/streams/shared_fixtures_test.go`, in the whole-repository guard suite), and each suite compares the entry it builds with the fixture as decoded JSON, not as bytes. The encodings differ in detail: Go's `json.Marshal` escapes `<`, `>` and `&` in the payload and Python's does not, and the Python `error` text also carries the exception type. The write is retried with backoff while it fails, never re-running the handler, and the ACK follows it. The same `Message dead-lettered — ACKing to drop from PEL` line is logged once per dead letter.
-- **ACK failure.** A failed `XACK` is logged and leaves the message pending for the reclaim sweep; it never aborts the batch the message came from.
-- **No handler deadline.** A Python thread cannot be interrupted safely, so the consumer sets none. The `last_heartbeat` liveness probe on `/health` and `/ready` is the backstop against a handler that never returns. The candidate handler refreshes the heartbeat (`Consumer.refresh_heartbeat`) after each manifest's parse and each node of its resolve and build loops, so a long release stays inside the 60 s staleness bound and a node that hangs does not. The two stretches that call nothing (from the start through the first manifest's parse, every manifest's download included, and from the last node's build through the code bundle, the topology artifact and the publish) must each end within that bound.
+- **Classes.**
+  `PermanentMessageError` (a `ValueError` subclass declared in `topology-controller/service/errors.py`, raised by `parse_release_requested`) is permanent: a payload that is missing, not UTF-8, not JSON, not an object, or whose `release_id` / `manifest_keys` entries have the wrong shape.
+  Infrastructure is `redis.exceptions.ConnectionError` and `TimeoutError`, botocore's `EndpointConnectionError`, `ConnectTimeoutError`, `ReadTimeoutError`, `ConnectionClosedError`, `IncompleteReadError` (a response body that ended before its `Content-Length`) and `ResponseStreamingError` (a connection that broke while the body was being read), the built-in `ConnectionError`, `TimeoutError` and `socket.gaierror`, and a botocore `ClientError` whose HTTP status is 500 or more.
+  A bare `OSError` is not infrastructure, so a failed local file write stays transient.
+  A transfer-retry wrapper takes the class of the failure it carries in `last_exception`: boto3's `RetriesExceededError`, which `download_file` raises once the transfer's own retries are spent, and s3transfer's `RetriesExceededError` beneath it.
+  An S3 connection that keeps dropping during a manifest download, so that the body arrives truncated, is therefore infrastructure, while a download that keeps failing with a 404 is transient.
+  A wrapper around a wrapper is opened repeatedly, up to 8 deep; a wrapper that carries no exception stays transient; and only these wrappers are opened, so the `__cause__` and `__context__` of any other exception are not followed.
+  Everything else is transient.
+- **Group wait and keys.**
+  `start()` never creates the group: it polls `XINFO GROUPS` on `continuo:release.requested:v1` for up to 5 minutes (1 s delay doubling to 10 s, the heartbeat advancing on each poll) and raises an error naming the key and the `streams-init` step when the group does not appear; `main()` records it and exits 1, so the pod restarts.
+  The consumer reads and settles messages (ACK, claim) on that key only.
+  A `NOGROUP` reply during the loop ends `start()` with the same exit.
+  The dead-letter write is an `XADD ... NOMKSTREAM` to `continuo:consumer.dead_letter:v1`; a missing stream raises `MissingStreamError`, which `classify` files as infrastructure (as for the candidate publisher's append): the consumer pauses and runs the message again until `streams-init` has created the stream.
+- **Delivery and pause.**
+  The consumer reads the pending entry's `times_delivered`.
+  A transient error on delivery 5 or later is dead-lettered (`transient_exhausted`); an earlier one leaves the message pending for the next `XAUTOCLAIM` pass (60 s idle gate, run on every loop pass).
+  An infrastructure error pauses with the same 1 s doubling to 60 s backoff, in 5 s slices that each refresh `last_heartbeat` and re-claim the messages in hand with one `XCLAIM … JUSTID` at min-idle 0, and runs the same message again without counting a delivery.
+  A failing dead-letter write pauses the same way.
+  The messages in hand are those of the batch being dispatched (`XREADGROUP`, up to 10 messages) or the page being dispatched (`XAUTOCLAIM`, up to 10 messages) that have not settled: the message paused on and the siblings still waiting for their turn.
+  A message that settled — acknowledged, dead-lettered and then acknowledged, or left pending because a transient failure was not yet on its fifth delivery or because its `XACK` failed — is out of hand, so a message left pending keeps aging toward the 60 s gate however often later messages pause.
+  The set is empty again when the batch or page ends, also when it ends on an exception.
+  The hold runs only while the consumer is paused; there is no holder thread, so a handler that is running is not held.
+- **Dead letter.**
+  The entry carries the same fields and the same decoded payload as the Go entry: `tests/fixtures/consumer_dead_letter_v1.json` is pinned to `pkg/events/testdata/consumer_dead_letter_v1.json` by `TestSharedFixtures_PythonCopiesAreIdentical` (`pkg/streams/shared_fixtures_test.go`, in the whole-repository guard suite), and each suite compares the entry it builds with the fixture as decoded JSON, not as bytes.
+  The encodings differ in detail: Go's `json.Marshal` escapes `<`, `>` and `&` in the payload and Python's does not, and the Python `error` text also carries the exception type.
+  The write is retried with backoff while it fails, never re-running the handler, and the ACK follows it.
+  The same `Message dead-lettered — ACKing to drop from PEL` line is logged once per dead letter.
+- **ACK failure.**
+  A failed `XACK` is logged and leaves the message pending for the reclaim sweep; it never aborts the batch the message came from.
+- **No handler deadline.**
+  A Python thread cannot be interrupted safely, so the consumer sets none.
+  The `last_heartbeat` liveness probe on `/health` and `/ready` is the backstop against a handler that never returns.
+  The candidate handler refreshes the heartbeat (`Consumer.refresh_heartbeat`) after each manifest's parse and each node of its resolve and build loops, so a long release stays inside the 60 s staleness bound and a node that hangs does not.
+  The two stretches that call nothing (from the start through the first manifest's parse, every manifest's download included, and from the last node's build through the code bundle, the topology artifact and the publish) must each end within that bound.
 
 ## Topology artifact failures
 
@@ -189,184 +280,245 @@ differently:
 - **Permanent** (`errors.Is(err, events.ErrPermanent)`) — the payload is
   deterministically bad for a *known* `event_type` (an undecodable JSON
   payload, or an out-of-range numeric field on an otherwise well-formed
-  payload); retrying can never succeed. The row goes terminal on attempt #1 —
+  payload); retrying can never succeed.
+  The row goes terminal on attempt #1 —
   `retry_count` is left untouched, since bumping it would misrepresent a
   single dead-on-arrival row as a row that was actually retried.
 - **Transient** (everything else — Redis `XADD`/connection errors, timeouts,
   and an `event_type` the publisher's type-switch does not recognise) —
-  treated as recoverable. An unrecognised `event_type` is deliberately
+  treated as recoverable.
+  An unrecognised `event_type` is deliberately
   transient rather than permanent: during a rolling deployment an old replica
   can dequeue a row for an `event_type` only a newer (already-deployed)
   replica knows how to publish, so dead-lettering it on attempt #1 would
-  discard a row a peer replica could have handled moments later. The row is
+  discard a row a peer replica could have handled moments later.
+  The row is
   rescheduled via `ScheduleRetry`, which bumps `retry_count`, stamps
   `next_attempt_at = clock_timestamp() + backoff(attempt)`, records the error,
-  and moves the row to the `scheduled` status. `clock_timestamp()` (the
+  and moves the row to the `scheduled` status.
+  `clock_timestamp()` (the
   statement wall-clock) is used rather than `NOW()` (fixed at transaction
   start) so a batch whose publish attempts outlast the first backoff interval
-  still schedules a real delay instead of a deadline already in the past. A
+  still schedules a real delay instead of a deadline already in the past.
+  A
   backed-off row goes terminal only once `retry_count + 1 >= MaxAttempts`.
 
-**One retry budget.** Every outbox row of every component is published at most
-`MaxAttempts` (13) times. The `max_retries` column of an outbox table is
+**One retry budget.**
+Every outbox row of every component is published at most
+`MaxAttempts` (13) times.
+The `max_retries` column of an outbox table is
 written with 13 and never read: the processor applies `MaxAttempts` directly.
 
-**Due-gate, scheduled status, and backoff curve.** The claim selects rows with
+**Due-gate, scheduled status, and backoff curve.**
+The claim selects rows with
 `status IN ('pending', 'scheduled')` that are due —
-`next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp()`. A fresh
+`next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp()`.
+A fresh
 `pending` row (never attempted, `next_attempt_at` NULL) is always eligible; a
 transiently-failed `scheduled` row becomes eligible only once its backoff
-elapses. The distinct `scheduled` status keeps a backed-off row out of any
+elapses.
+The distinct `scheduled` status keeps a backed-off row out of any
 reader that selects only `status = 'pending'`, so a replica without the
-due-gate cannot reclaim the row and retry it before its backoff elapses. The
+due-gate cannot reclaim the row and retry it before its backoff elapses.
+The
 delay is capped exponential growth — `base * 2^(attempt-1)` clamped to a
 maximum — defaulting to a 1-second base and a 5-minute cap, so the twelve
 waits between the thirteen attempts are 1 s, 2 s, 4 s, ... 256 s, then 5
 minutes three times: about 24 minutes in total, long enough to ride out a
 real Redis outage or restart without manual intervention before the row goes
-terminal. A publisher appends with `XADD ... NOMKSTREAM` to the prefixed key, never creating the stream: while the stream is missing (before `streams-init` has run, or after Redis lost its data) the append fails with `stream <key> does not exist; the streams-init step creates it` (`pkg/redis.MissingStreamError`), which is a transient error, so the row follows this retry curve and, if the stream stays missing for all thirteen attempts, is dead-lettered `transient_exhausted`. A retry is an `UPDATE`, which sends no notification, so a row whose
+terminal.
+A publisher appends with `XADD ... NOMKSTREAM` to the prefixed key, never creating the stream: while the stream is missing (before `streams-init` has run, or after Redis lost its data) the append fails with `stream <key> does not exist; the streams-init step creates it` (`pkg/redis.MissingStreamError`), which is a transient error, so the row follows this retry curve and, if the stream stays missing for all thirteen attempts, is dead-lettered `transient_exhausted`.
+A retry is an `UPDATE`, which sends no notification, so a row whose
 retry came due publishes at the next wake or fallback poll after its deadline.
 
-**Per-aggregate FIFO.** Every outbox table publishes the rows of one aggregate
-— the lane `(aggregate_type, aggregate_id)` — in creation order. Rows are
+**Per-aggregate FIFO.**
+Every outbox table publishes the rows of one aggregate
+— the lane `(aggregate_type, aggregate_id)` — in creation order.
+Rows are
 ordered by `(created_at, id)`.
 
-- **Ordering clock.** `Create` stamps `created_at` itself, from a per-process
+- **Ordering clock.**
+  `Create` stamps `created_at` itself, from a per-process
   clock that is strictly increasing at microsecond precision (the precision
-  Postgres stores); a caller cannot set it. The rows one process writes
-  therefore keep their creation order in `created_at`. Rows of one aggregate
+  Postgres stores); a caller cannot set it.
+  The rows one process writes
+  therefore keep their creation order in `created_at`.
+  Rows of one aggregate
   written by two processes (replicas, a rolling update) or across a backward
   clock step can publish out of order by up to the difference between the
   clocks.
-- **Claim.** `GetPendingBatch` runs in the batch transaction. Its first query
+- **Claim.**
+  `GetPendingBatch` runs in the batch transaction.
+  Its first query
   takes up to `BatchSize` due rows in `(created_at, id)` order through the
   partial index `idx_<table>_claimable` with `FOR UPDATE SKIP LOCKED`, and
   leaves out every row that has an older sibling — one that comes first in
   `(created_at, id)` order, so of two rows with the same `created_at` the
   lower id is the older — which is `scheduled` and not yet due, so a long queue behind one retrying row cannot fill the batch and
-  hold up other aggregates. The probe for that sibling uses
+  hold up other aggregates.
+  The probe for that sibling uses
   `idx_<table>_open_by_aggregate`.
-- **Withholding.** A second query in the same transaction finds each claimed
+- **Withholding.**
+  A second query in the same transaction finds each claimed
   row whose aggregate still has an older open row (`pending` or `scheduled`)
   outside the batch — a row another relay holds, or one whose retry came due
   after the claim read it — and withholds that row together with every
-  younger row of its aggregate in the batch. Withheld rows are left
+  younger row of its aggregate in the batch.
+  Withheld rows are left
   untouched; the transaction's end releases them.
-- **Refill.** When a claim fills its page but withholding leaves the batch
+- **Refill.**
+  When a claim fills its page but withholding leaves the batch
   short of `BatchSize`, `GetPendingBatch` claims again for the remaining room,
   so rows held up behind another relay cannot fill the batch and keep it from
-  rows it may publish. A later claim leaves out the rows the transaction
+  rows it may publish.
+  A later claim leaves out the rows the transaction
   already claimed (`SKIP LOCKED` skips only rows other transactions lock) and
   every aggregate it withheld, whose younger rows are neither returned nor
   locked; both are filters on the same in-order scan of
-  `idx_<table>_claimable`. Its rows go through the same withholding check,
+  `idx_<table>_claimable`.
+  Its rows go through the same withholding check,
   with every row claimed so far counting as inside the batch, and the kept
-  rows are appended in claim order. A later claim returns no row older than a
+  rows are appended in claim order.
+  A later claim returns no row older than a
   row of its aggregate an earlier claim kept, since such a row was then held
   by another relay (which withheld its aggregate) or waiting out a retry
   (which kept its younger rows out of the claim), so the rows of one aggregate
-  stay in `(created_at, id)` order. A batch runs at most 10 claims
-  (`maxClaimRounds`). A batch whose claims keep no row publishes nothing,
+  stay in `(created_at, id)` order.
+  A batch runs at most 10 claims
+  (`maxClaimRounds`).
+  A batch whose claims keep no row publishes nothing,
   which ends the drain; the relay claims again at its next wake or tick.
-- **Publish.** The rows of one aggregate inside a batch publish together, in
-  order. On the one-row-at-a-time path (publishers that do not implement
+- **Publish.**
+  The rows of one aggregate inside a batch publish together, in
+  order.
+  On the one-row-at-a-time path (publishers that do not implement
   `BatchPublisher`, such as execution-controller's), a row that fails holds
   back the younger rows of its aggregate in the same batch: they are not
   sent, stay `pending` and untouched, and publish once the failed row
-  publishes on a retry or is dead-lettered. On the pipelined path (`BatchPublisher`: run-controller, which
+  publishes on a retry or is dead-lettered.
+  On the pipelined path (`BatchPublisher`: run-controller, which
   sends a whole batch in one Redis round trip) a pipeline cannot stop part
   way, so a younger row sent in the same pipeline as a failed elder may reach
   its stream before the elder's retry.
-- **Drain.** A drain runs batches back to back for as long as a batch
+- **Drain.**
+  A drain runs batches back to back for as long as a batch
   settles rows — publishes them, reschedules them for a retry, or
   dead-letters them — because each settled row moves the queue on: a
   published or dead-lettered row can unblock the younger rows of its
   aggregate, and a rescheduled row leaves the claim, with the younger rows of
   its aggregate, until its retry is due, so the next batch reaches the rows
-  queued behind them. Rescheduling sends no notification, so a batch of
+  queued behind them.
+  Rescheduling sends no notification, so a batch of
   failures does not leave deliverable rows behind it waiting for the fallback
-  tick. Withheld rows and rows held back behind a failed elder are not
-  settled. The drain stops at the first batch that settles nothing, such as
+  tick.
+  Withheld rows and rows held back behind a failed elder are not
+  settled.
+  The drain stops at the first batch that settles nothing, such as
   one that claims nothing or withholds every row it claims.
-- **Batch atomicity.** The successful rows of a batch are marked `processed`
-  in one `MarkProcessedBatch` UPDATE. A failed `MarkProcessedBatch`, like a
+- **Batch atomicity.**
+  The successful rows of a batch are marked `processed`
+  in one `MarkProcessedBatch` UPDATE.
+  A failed `MarkProcessedBatch`, like a
   failed terminal write (dead-letter INSERT or `MarkFailed`), rolls the whole
   batch back: its rows are republished on a later drain and consumers
   deduplicate by `event_id`.
 
-**Wake-up and fallback poll.** Each outbox table has a statement-level `AFTER
+**Wake-up and fallback poll.**
+Each outbox table has a statement-level `AFTER
 INSERT` trigger, `<table>_notify`, that calls `pg_notify('<table>', '')`.
 Postgres delivers the notification when the inserting transaction commits,
-once per transaction however many rows it inserted. Each relay holds one
+once per transaction however many rows it inserted.
+Each relay holds one
 dedicated `pq.Listener` connection per pod, outside the connection pool, on
 the channel named after its table; its `PostgresWaker` turns each notification
 into a wake signal whose channel holds at most one pending signal, so signals
-that arrive while one is pending merge. A relay drains on start, on each wake,
-and on each fallback tick of 5 seconds (`pkg/outbox.FallbackTick`). The tick exists because a retry
+that arrive while one is pending merge.
+A relay drains on start, on each wake,
+and on each fallback tick of 5 seconds (`pkg/outbox.FallbackTick`).
+The tick exists because a retry
 coming due is an `UPDATE` and sends no notification, and because
 notifications sent while the listener was disconnected are lost: after a
-reconnect the waker signals once. A listener that hears nothing for 90 seconds
-pings its connection, so a dead one is re-established. The listener retries a
+reconnect the waker signals once.
+A listener that hears nothing for 90 seconds
+pings its connection, so a dead one is re-established.
+The listener retries a
 lost or refused connection with a backoff of 1 s doubling to 5 s, the fallback
 tick, so wake-ups resume within about 5 seconds of Postgres answering again.
 At boot the listener waits, logging each failed attempt, until Postgres
 accepts the `LISTEN`; a shutdown signal during that wait stops the component
-without waiting for Postgres. Closing the listener waits for a connection
+without waiting for Postgres.
+Closing the listener waits for a connection
 attempt or ping in progress, so shutdown stops waiting for it at the shutdown
 deadline (`run-controller`, `execution-controller`) or after 5 seconds
 (`release-controller`, `remediation`, `agent-remediation`).
 
-`LISTEN` needs a session-mode connection. Behind a transaction-mode pooler it
-does not work, and the relays publish on the 5 s poll alone. Commits that
-queue a notification serialise briefly on Postgres's notify lock. `run-controller`'s
+`LISTEN` needs a session-mode connection.
+Behind a transaction-mode pooler it
+does not work, and the relays publish on the 5 s poll alone.
+Commits that
+queue a notification serialise briefly on Postgres's notify lock.
+`run-controller`'s
 lease waker listens the same way, through a `PostgresWaker` on the
 `node_leases` channel, and falls back to its 60 s pass (see
 `docs/arch/components/run-controller.md`, "Lease waker"), and so does its cron loop, on
 the `schedules` channel, which then sees a schedule edit on its next pass, at
 most 60 s later (see `docs/arch/components/run-controller.md`, "Schedules and the cron loop").
 
-**Mandatory durable dead-letter.** Every terminal outcome — permanent, or
+**Mandatory durable dead-letter.**
+Every terminal outcome — permanent, or
 transient with the retry budget exhausted — writes a dead-letter row in the
 same transaction that marks the original row `failed`, so the signal is
-durable even if the process crashes immediately afterward. The dead-letter
+durable even if the process crashes immediately afterward.
+The dead-letter
 row is itself an ordinary outbox row targeting the single canonical stream
 `outbox.dead_letter:v1` (`streams.OutboxDeadLetterV1`), so it publishes
 through the same processor loop as any other row — immediately if Redis is
-reachable, or once Redis heals. Its payload (`pkgoutbox.DeadLetterPayload`)
+reachable, or once Redis heals.
+Its payload (`pkgoutbox.DeadLetterPayload`)
 carries `original_event_type`, `original_stream`, `original_aggregate_id`,
 `failure_kind` (`permanent` or `transient_exhausted`), `error`, `attempts`,
-and `failed_outbox_id`. A loop guard — the dead-letter row's
+and `failed_outbox_id`.
+A loop guard — the dead-letter row's
 `aggregate_type`/`event_type` are set to the sentinel `outbox_dead_letter` —
-stops a dead-letter row from ever being dead-lettered itself. An optional
+stops a dead-letter row from ever being dead-lettered itself.
+An optional
 `TerminalFailureHook`, on a component that wires one, still fires as a
 best-effort additional side effect alongside the mandatory dead-letter write;
 it is not the delivery mechanism.
 
-**Operational, not domain.** `outbox.dead_letter:v1` is an
+**Operational, not domain.**
+`outbox.dead_letter:v1` is an
 infrastructure/operational signal — "this outbox row could not be
 delivered" — distinct from a domain `<event>.failed:v1` compensation event,
 which represents a business-meaningful terminal outcome (e.g. a task that
-failed on its last allowed attempt). `dead-letter-controller` stores it. Its
+failed on its last allowed attempt).
+`dead-letter-controller` stores it.
+Its
 consumer-side counterpart is `consumer.dead_letter:v1`, which holds the stream
-messages a consumer gave up on (see **Stream consumer resilience**). Producers are every
+messages a consumer gave up on (see **Stream consumer resilience**).
+Producers are every
 outbox-owning component's `pkg/outbox.Processor`: `run-controller`,
 `execution-controller`, `release-controller`, `remediation`,
 `agent-remediation`.
 
-**Dead-letter backlog visibility.** A wedged-loop heartbeat (see **Stream
+**Dead-letter backlog visibility.**
+A wedged-loop heartbeat (see **Stream
 consumer resilience** above) cannot see a *live* processor that is simply
 failing every row it publishes (e.g. a bad payload or a permanently
 misconfigured downstream) — each row still goes terminal (`'failed'`) and the
-loop keeps ticking. `pkgoutbox.Processor` exposes `DeadLetterBacklog(ctx)`,
+loop keeps ticking.
+`pkgoutbox.Processor` exposes `DeadLetterBacklog(ctx)`,
 which counts rows with `status = 'failed'` (the terminal state; the
 dead-letter row it wrote alongside each one stays `'pending'` until it
-publishes, and is not counted). This is deliberately **not** wired into any
+publishes, and is not counted).
+This is deliberately **not** wired into any
 component's readiness or liveness probe: all replicas of a component share the
 same outbox table, so gating pod health on the backlog would take the whole
 Service out of rotation over a single stuck row — a data/ops condition that
 needs a human to redrive, not a pod restart or an endpoint pull.
 `DeadLetterBacklog` — backed by the repository's `CountTerminal` — is the API a
-redrive or alerting reader of the backlog calls. Visibility is the durable
+redrive or alerting reader of the backlog calls.
+Visibility is the durable
 `outbox.dead_letter:v1` event plus a structured `ERROR`
 log (`"Outbox entry dead-lettered"`, with `failure_kind`, `entry_id`,
 `original_event_type`, `original_stream`, `attempts`, `error`) emitted at the
@@ -375,23 +527,29 @@ moment a row goes terminal.
 ## When NOT to use it
 
 - **Transient errors** (a handler bug that fails intermittently, a downstream
-  rejection that clears). Return the error unwrapped: the message stays
+  rejection that clears).
+  Return the error unwrapped: the message stays
   pending and is retried once inline on its first delivery (100 ms), then once
   per reclaim sweep, until its fifth delivery fails and it is dead-lettered
   with `failure_kind=transient_exhausted`.
 - **An unreachable dependency** (connection refused, a Postgres connection-class
-  error, a Neo4j `ServiceUnavailable`, an S3 5xx). Return it unwrapped too.
+  error, a Neo4j `ServiceUnavailable`, an S3 5xx).
+  Return it unwrapped too.
   Wrapping it in `ErrPermanent` would dead-letter a message that succeeds as
   soon as the dependency answers; left alone, the consumer classifies it as
   infrastructure and pauses without counting a delivery.
-- **Errors where the cause is unknown.** Wrap only when you're sure
+- **Errors where the cause is unknown.**
+  Wrap only when you're sure
   retry will never succeed.
-- **Programmer errors** (panics, nil pointer derefs). Let the runtime
+- **Programmer errors** (panics, nil pointer derefs).
+  Let the runtime
   handle those — wrapping with a sentinel hides the stack trace.
 
 ## run-controller: run-creating refusals
 
-`run-controller` plans a run in the transaction that creates it (`run-controller/service/runstart.Planner` over the selectors in `run-controller/domain/runplan`). A selection that cannot make a valid run is a refusal: a `runplan` sentinel error that the selector wraps with the node or value that caused it, or a `runstart` sentinel the planner returns before it selects (`ErrSourceHasNoRelease`, `ErrLiveReleaseMoved`). This is a run-outcome classification, distinct from the `ErrPermanent` sentinel above, which governs message-consumer routing.
+`run-controller` plans a run in the transaction that creates it (`run-controller/service/runstart.Planner` over the selectors in `run-controller/domain/runplan`).
+A selection that cannot make a valid run is a refusal: a `runplan` sentinel error that the selector wraps with the node or value that caused it, or a `runstart` sentinel the planner returns before it selects (`ErrSourceHasNoRelease`, `ErrLiveReleaseMoved`).
+This is a run-outcome classification, distinct from the `ErrPermanent` sentinel above, which governs message-consumer routing.
 
 | Refusal | Raised when | gRPC code |
 |---|---|---|
@@ -408,19 +566,42 @@ moment a row goes terminal.
 | `runstart.ErrSourceHasNoRelease` | a rerun or rebase's source run names no release, so there is no graph to plan against | `FailedPrecondition` |
 | `runstart.ErrLiveReleaseMoved` | a rebase's `expected_release_id` is not empty and names a release other than the live one: the caller previewed a selection the rebase would no longer make | `FailedPrecondition`, message exactly `the live release changed; preview again` |
 
-**Manual runs.** `StartRun`, `StartRerun`, `StartRebase`, `StartSingleNodeRun` and `PreviewRebase` map a refusal through one function, `Server.commandError` (`run-controller/internal/grpc/runservice/commands.go`), which also maps a missing source run to `NotFound`, a source that cannot be rebased or a schedule with an active run (`StartRebase` only) to `FailedPrecondition`, `ErrLiveReleaseMoved` to `FailedPrecondition` with its exact text, which the ui compares to answer HTTP 409 `release_moved`, and a schedule name longer than 50 characters (`run.ErrScheduleNameTooLong`) to `InvalidArgument` with the message `schedule_name must be at most 50 characters long, not <n>`. `run.MaxScheduleNameChars` (50, the width of `runs.schedule_name`, which a schema test pins to it) is the longest schedule name a run carries: every run constructor refuses a longer one through `run.ValidateScheduleName`, and `StartRunHandler` checks a trigger's name with it before it reads anything, so a `StartRun` of such a name is `InvalidArgument` whether or not the live release carries it. The RPC's transaction rolls back, so no run exists and nothing is dispatched. One refusal is benign: a whole-schedule `test` run (`StartRun`) whose nodes carry no data tests (`ErrNoTests`) is recorded and finished `skipped` instead, and the RPC succeeds. A request id reused with other parameters answers `AlreadyExists`, and a claim of a request id lost to concurrent calls that kept rolling back answers `Aborted` (safe to resend with the same id); neither writes anything. Any other error, a Postgres outage included, answers `Internal`. The ui maps `NotFound`, `InvalidArgument`, `FailedPrecondition`, `AlreadyExists` and `Aborted` to HTTP 404, 400, 409, 409 and 503 (`sendGrpcError` adds `Retry-After: 1` to the 503, so the browser's retry sends the same request id).
+**Manual runs.**
+`StartRun`, `StartRerun`, `StartRebase`, `StartSingleNodeRun` and `PreviewRebase` map a refusal through one function, `Server.commandError` (`run-controller/internal/grpc/runservice/commands.go`), which also maps a missing source run to `NotFound`, a source that cannot be rebased or a schedule with an active run (`StartRebase` only) to `FailedPrecondition`, `ErrLiveReleaseMoved` to `FailedPrecondition` with its exact text, which the ui compares to answer HTTP 409 `release_moved`, and a schedule name longer than 50 characters (`run.ErrScheduleNameTooLong`) to `InvalidArgument` with the message `schedule_name must be at most 50 characters long, not <n>`.
+`run.MaxScheduleNameChars` (50, the width of `runs.schedule_name`, which a schema test pins to it) is the longest schedule name a run carries: every run constructor refuses a longer one through `run.ValidateScheduleName`, and `StartRunHandler` checks a trigger's name with it before it reads anything, so a `StartRun` of such a name is `InvalidArgument` whether or not the live release carries it.
+The RPC's transaction rolls back, so no run exists and nothing is dispatched.
+One refusal is benign: a whole-schedule `test` run (`StartRun`) whose nodes carry no data tests (`ErrNoTests`) is recorded and finished `skipped` instead, and the RPC succeeds.
+A request id reused with other parameters answers `AlreadyExists`, and a claim of a request id lost to concurrent calls that kept rolling back answers `Aborted` (safe to resend with the same id); neither writes anything.
+Any other error, a Postgres outage included, answers `Internal`.
+The ui maps `NotFound`, `InvalidArgument`, `FailedPrecondition`, `AlreadyExists` and `Aborted` to HTTP 404, 400, 409, 409 and 503 (`sendGrpcError` adds `Retry-After: 1` to the 503, so the browser's retry sends the same request id).
 
-**Cron fires.** A cron fire has no caller to refuse, so `StartRunHandler.HandleCronFire` records the run, stamped with its slot, and finishes it without tasks (`Run.MarkDispatchTerminal`) as `failed` with `failure_reason` `empty_selection` (`ErrEmptySelection`) or `invalid_node_type` (`ErrInvalidNodeType`), logging the refusal at WARN with the run id and counting it under the same `continuo_cron_fires_total` outcome. A fire whose slot already has its run (`run.ErrSlotTaken`, from the insert's `ON CONFLICT` on `uq_runs_scheduled_for`) writes nothing, counts no outcome and still moves the schedule's next fire. A fire that fails otherwise — a planner error, a Postgres error on the run's insert, or its 30-second bound — rolls back and keeps its slot due, and the schedule is not tried again until its backoff has passed (one minute from the end of the failed fire, doubled by each failure up to fifteen; an operator's edit or a successful fire ends it); the pass counts it under `continuo_cron_fires_total{outcome="failed"}` (nothing when the loop's own context has ended), returns its error with the others of the pass, which the loop logs at ERROR, and fires the other schedules, and a later pass fires the slot. A row whose schedule name is longer than 50 characters, the longest a run carries, fails this way at every pass that tries it, until the row is removed: `run.NewPendingRun` refuses the name (`run.ErrScheduleNameTooLong`), so no run is written. `UpsertSchedule` never stores such a name, so only a row written outside the schedule commands holds one. A run another caller started between the fire's active-run check and its insert (`run.ErrScheduleHasActiveRun`) is not a failure: the fire rolls back, is logged at INFO and counts nothing, and a later pass consumes the slot as `skipped_active` or, once that run has ended, starts the slot's run.
+**Cron fires.**
+A cron fire has no caller to refuse, so `StartRunHandler.HandleCronFire` records the run, stamped with its slot, and finishes it without tasks (`Run.MarkDispatchTerminal`) as `failed` with `failure_reason` `empty_selection` (`ErrEmptySelection`) or `invalid_node_type` (`ErrInvalidNodeType`), logging the refusal at WARN with the run id and counting it under the same `continuo_cron_fires_total` outcome.
+A fire whose slot already has its run (`run.ErrSlotTaken`, from the insert's `ON CONFLICT` on `uq_runs_scheduled_for`) writes nothing, counts no outcome and still moves the schedule's next fire.
+A fire that fails otherwise — a planner error, a Postgres error on the run's insert, or its 30-second bound — rolls back and keeps its slot due, and the schedule is not tried again until its backoff has passed (one minute from the end of the failed fire, doubled by each failure up to fifteen; an operator's edit or a successful fire ends it); the pass counts it under `continuo_cron_fires_total{outcome="failed"}` (nothing when the loop's own context has ended), returns its error with the others of the pass, which the loop logs at ERROR, and fires the other schedules, and a later pass fires the slot.
+A row whose schedule name is longer than 50 characters, the longest a run carries, fails this way at every pass that tries it, until the row is removed: `run.NewPendingRun` refuses the name (`run.ErrScheduleNameTooLong`), so no run is written.
+`UpsertSchedule` never stores such a name, so only a row written outside the schedule commands holds one.
+A run another caller started between the fire's active-run check and its insert (`run.ErrScheduleHasActiveRun`) is not a failure: the fire rolls back, is logged at INFO and counts nothing, and a later pass consumes the slot as `skipped_active` or, once that run has ended, starts the slot's run.
 
-**Schedule commands.** `UpsertSchedule`, `DeleteSchedule` and `PreviewSchedule` map their errors through one function, `Server.scheduleError` (`run-controller/internal/grpc/runservice/schedules.go`): `schedules.ErrInvalid` (a name `run.ValidateScheduleName` refuses: an empty one, or one longer than 50 characters, the longest a run carries, which also matches `run.ErrScheduleNameTooLong`; a negative `expected_version`; or a cron or timezone `CronParser.Parse` refuses) is `InvalidArgument` with the refusal's own message, `schedule_name must be at most 50 characters long, not <n>` for a long name and the parser's for a cron or zone; `schedule.ErrUnknownName` (a first cron for a name no model of the live release carries) is `NotFound`; `schedule.ErrStaleVersion` (an `expected_version` above 0 the schedule is not at, or an `expected_version` 0 edit overtaken by other saves three times in a row) is `Aborted`, message `schedule was changed by another edit`; anything else is logged and `Internal`. The ui maps them to HTTP 400, 404, 409 `stale_version` and 500, and the CLI to `usage`, `not_found`, `conflict` and `internal`.
+**Schedule commands.**
+`UpsertSchedule`, `DeleteSchedule` and `PreviewSchedule` map their errors through one function, `Server.scheduleError` (`run-controller/internal/grpc/runservice/schedules.go`): `schedules.ErrInvalid` (a name `run.ValidateScheduleName` refuses: an empty one, or one longer than 50 characters, the longest a run carries, which also matches `run.ErrScheduleNameTooLong`; a negative `expected_version`; or a cron or timezone `CronParser.Parse` refuses) is `InvalidArgument` with the refusal's own message, `schedule_name must be at most 50 characters long, not <n>` for a long name and the parser's for a cron or zone; `schedule.ErrUnknownName` (a first cron for a name no model of the live release carries) is `NotFound`; `schedule.ErrStaleVersion` (an `expected_version` above 0 the schedule is not at, or an `expected_version` 0 edit overtaken by other saves three times in a row) is `Aborted`, message `schedule was changed by another edit`; anything else is logged and `Internal`.
+The ui maps them to HTTP 400, 404, 409 `stale_version` and 500, and the CLI to `usage`, `not_found`, `conflict` and `internal`.
 
-**Refused tasks.** A seed task the seed reload rules refuse in any other run (a cron or `StartRun` run, a promote-seed run, a rerun or a rebase: a schema-bound seed set to `+full_refresh: false` whose columns changed and that no operator's full refresh asked for) does not refuse the run. `Run.Start` creates the run with that task stored `failed` and an attempt 0 failed `invalid` / `seed_full_refresh_disabled`, whose error message is the task's plan reason; no container starts, every pending task below it is stored `skipped`, and a run with nothing else to execute finalizes `failed` at once. Like any `invalid` failure it is never retried. `continuo_seed_reloads_total{outcome="refused"}` and `continuo_seed_reload_stops_total{reason="seed_full_refresh_disabled"}` count it, and it is logged at WARN once the run commits.
+**Refused tasks.**
+A seed task the seed reload rules refuse in any other run (a cron or `StartRun` run, a promote-seed run, a rerun or a rebase: a schema-bound seed set to `+full_refresh: false` whose columns changed and that no operator's full refresh asked for) does not refuse the run.
+`Run.Start` creates the run with that task stored `failed` and an attempt 0 failed `invalid` / `seed_full_refresh_disabled`, whose error message is the task's plan reason; no container starts, every pending task below it is stored `skipped`, and a run with nothing else to execute finalizes `failed` at once.
+Like any `invalid` failure it is never retried.
+`continuo_seed_reloads_total{outcome="refused"}` and `continuo_seed_reload_stops_total{reason="seed_full_refresh_disabled"}` count it, and it is logged at WARN once the run commits.
 
 A node whose project, schema or table cannot name a Kubernetes Job (`domain.ComputeJobName`) is an error, not a refusal: the planning transaction rolls back, so no run exists, and a request for a manual run answers `Internal`.
 
 ## execution-controller: how an attempt ended
 
-execution-controller decides how each attempt of a Job ended once no pod of it can run again — every pod the Job watch's cache holds is in phase `Succeeded` or `Failed`, or none is left — and the Job finished, is being deleted or is gone. This is an attempt-outcome classification, distinct from the `ErrPermanent` sentinel above, which governs message routing. Its values come from two vocabularies of `pkg/streams/contract.yaml`: `failure_reason` (`model.FailureReason`), why an attempt failed, and `failure_class` (`model.FailureClass`), the kind of failure each reason is filed under (`FailureReason.Class()`). The observer keeps the decided reason and its class in the row's attempt facts (`deployments.facts`: `failure_reason`, `failure_class`), logs both on its `Attempt ended` line, and carries both on the attempt's `failed` report (`task.status.updated:v1`), which `run-controller` refuses as a permanent parse error when the class is not the reason's. `run-controller` stores both on the attempt's `task_attempts` row and decides by the class whether the task runs again (`run.Retryable`):
+execution-controller decides how each attempt of a Job ended once no pod of it can run again — every pod the Job watch's cache holds is in phase `Succeeded` or `Failed`, or none is left — and the Job finished, is being deleted or is gone.
+This is an attempt-outcome classification, distinct from the `ErrPermanent` sentinel above, which governs message routing.
+Its values come from two vocabularies of `pkg/streams/contract.yaml`: `failure_reason` (`model.FailureReason`), why an attempt failed, and `failure_class` (`model.FailureClass`), the kind of failure each reason is filed under (`FailureReason.Class()`).
+The observer keeps the decided reason and its class in the row's attempt facts (`deployments.facts`: `failure_reason`, `failure_class`), logs both on its `Attempt ended` line, and carries both on the attempt's `failed` report (`task.status.updated:v1`), which `run-controller` refuses as a permanent parse error when the class is not the reason's.
+`run-controller` stores both on the attempt's `task_attempts` row and decides by the class whether the task runs again (`run.Retryable`):
 
 | `failure_class` | Retried by `run-controller` while the task has retries left | Why |
 |---|---|---|
@@ -431,9 +612,16 @@ execution-controller decides how each attempt of a Job ended once no pod of it c
 | `timeout` | no | it would take as long again |
 | `invalid` | no | the dispatch can never produce its result |
 
-A task's retries are its `max_retries`, stamped from `TASK_MAX_RETRIES` (default 2) when its run is created; a retry is dispatched in the transaction that records the failure, under the next attempt's own Job name. execution-controller never retries a task.
+A task's retries are its `max_retries`, stamped from `TASK_MAX_RETRIES` (default 2) when its run is created; a retry is dispatched in the transaction that records the failure, under the next attempt's own Job name.
+execution-controller never retries a task.
 
-A reason the observer decided itself — a start error, the start timeout or a missing Job — stands, and so does a reason the pod named in its result block (`image_contract_mismatch`, which a Python node's attempt carries in the worker's exit record) or a check-mode dependents check named in its own block (`unowned_dependents`, `engine_mismatch`, `warehouse_unreachable`; the observer reads the `dependents-check` container's log separately and maps the block's reason through `model.ReasonFromResultBlock`), or a failed main container named on its termination message (`seed_full_refresh_macro_conflict`, `seed_full_refresh_kept_table`, and on Trino `seed_load_macro_conflict`, `seed_table_replace_unsupported`, `seed_load_macro_unused`, `seed_load_refused`; `podFacts` reads it through `namedReason`). Otherwise an attempt execution-controller runs itself that was asked to stop because its run was cancelled (`stop_requested_at` in its facts, recorded by the run fence) ends `stopped` unless the facts show it succeeded, or show a failure that ended it before the stop was requested: `stopped` is an `attempt_status`, not a failure, so its report carries no `failure_reason` or `failure_class`, and `run-controller` never retries it — the task becomes `cancelled`. A failure that came first is classified by the table below and reported `failed` with its own reason and class, and the task becomes `failed`, never retried. It is read from `finished_at`, the container's Kubernetes timestamp (whole seconds, the node's clock), against `stop_requested_at` (execution-controller's clock), compared by second: a finish in an earlier second than the request's is the attempt's own failure; one in the request's own second is the stop's doing only when it is a plain exit code 143 (SIGTERM, which the Job's deletion sends) or 137 (SIGKILL, after the grace period) with no memory kill, eviction or deadline explaining it; a later finish, or none recorded (the pods were gone first), is the stop's doing. An attempt of a fenced run with neither a Job nor an unfinished pod is recorded `stopped` at once, by the fence, the dispatch handler or the launch; one whose Job exists, a pending or reserved row's included, has the Job deleted and is classified once its pods are gone. For an attempt with no stop request, `model.Classify` (`execution-controller/domain/model/classify.go`) reads the attempt's facts in the order of the table below, from `deadline_exceeded` down, and the first row that matches decides. An attempt succeeds when its main container exited 0 with no container failing and its log tail does not show dbt's `Nothing to do`, or when no exit code was seen but the Job reported success (`Complete` or `SuccessCriteriaMet`).
+A reason the observer decided itself — a start error, the start timeout or a missing Job — stands, and so does a reason the pod named in its result block (`image_contract_mismatch`, which a Python node's attempt carries in the worker's exit record) or a check-mode dependents check named in its own block (`unowned_dependents`, `engine_mismatch`, `warehouse_unreachable`; the observer reads the `dependents-check` container's log separately and maps the block's reason through `model.ReasonFromResultBlock`), or a failed main container named on its termination message (`seed_full_refresh_macro_conflict`, `seed_full_refresh_kept_table`, and on Trino `seed_load_macro_conflict`, `seed_table_replace_unsupported`, `seed_load_macro_unused`, `seed_load_refused`; `podFacts` reads it through `namedReason`).
+Otherwise an attempt execution-controller runs itself that was asked to stop because its run was cancelled (`stop_requested_at` in its facts, recorded by the run fence) ends `stopped` unless the facts show it succeeded, or show a failure that ended it before the stop was requested: `stopped` is an `attempt_status`, not a failure, so its report carries no `failure_reason` or `failure_class`, and `run-controller` never retries it — the task becomes `cancelled`.
+A failure that came first is classified by the table below and reported `failed` with its own reason and class, and the task becomes `failed`, never retried.
+It is read from `finished_at`, the container's Kubernetes timestamp (whole seconds, the node's clock), against `stop_requested_at` (execution-controller's clock), compared by second: a finish in an earlier second than the request's is the attempt's own failure; one in the request's own second is the stop's doing only when it is a plain exit code 143 (SIGTERM, which the Job's deletion sends) or 137 (SIGKILL, after the grace period) with no memory kill, eviction or deadline explaining it; a later finish, or none recorded (the pods were gone first), is the stop's doing.
+An attempt of a fenced run with neither a Job nor an unfinished pod is recorded `stopped` at once, by the fence, the dispatch handler or the launch; one whose Job exists, a pending or reserved row's included, has the Job deleted and is classified once its pods are gone.
+For an attempt with no stop request, `model.Classify` (`execution-controller/domain/model/classify.go`) reads the attempt's facts in the order of the table below, from `deadline_exceeded` down, and the first row that matches decides.
+An attempt succeeds when its main container exited 0 with no container failing and its log tail does not show dbt's `Nothing to do`, or when no exit code was seen but the Job reported success (`Complete` or `SuccessCriteriaMet`).
 
 | `failure_reason` | `failure_class` | Decided when |
 |---|---|---|
@@ -478,13 +666,30 @@ Ten more reasons are decided before an attempt has a Job, by the dispatch handle
 | `control_plane_unavailable` | `infra` | the worker has not answered the attempt's Run 30 seconds after its start-by time, and continuo's control plane kept the Run from it: the judgement came more than 30 seconds after the Run was due (execution-controller or Postgres was down then), the worker was connected since before the start-by time and the Run was never sent, or an instance holds the worker's lease without having renewed it, its lease having run out no more than 105 seconds ago. The message starts `continuo could not deliver the Run in time; it runs again`. An unsent Run is withdrawn (`withdrawn_because` `control_plane_unavailable`); a sent one gets a Stop. `run-controller` retries it without counting it against the task's retry budget |
 | `attempt_lost` | `infra` | `run-controller` asked about an attempt it knows as acknowledged (`known_status` `queued` or `running`), and execution-controller holds neither its row nor its Job: neither the Job watch's cache nor a live read of the API shows a Job of the attempt or a pod of it that has not finished (an unfinished pod is waited for, with nothing reported); for an attempt of the worker, the worker answers a Claim of it with the ending `unknown_attempt` while no stop was asked for |
 
-**An attempt the worker runs.** Every attempt of a task, a dbt task's or a Python node's, goes through the worker, which describes how it ended in a `worker_ending` word and execution-controller decides the same reasons from it (`model.ExitRecord.Facts`, `model.ReasonOfEnding`, held to `pkg/workerprotocol/testdata/endings.json`, the table of every Kubernetes ending this watch handles, which names the word, the failure reason and the message the attempt reports, so an attempt the worker runs and one execution-controller runs itself end with the same reason and the same message): a start error, the start timeout and a deleted Job (`vanished`) are decided outright, as the observer decides them; a memory kill, an eviction, the deadline and a lost node are read by `Classify` as the observer reads Kubernetes' words; `none` and `killed_by_signal` leave the reason to the exit code. Whether a stop ended the attempt is the worker's word, not a comparison of two clocks (`AttemptFacts.WorkerStop`): the ending `stopped`, `refused` with the refusal `run_fenced` (a StopRun of the run reached the worker before the Run), and, when a stop was asked for, `vanished` or `unknown_attempt` (the worker holds nothing of an attempt a StopRun names) end the attempt `stopped`, with no failure; any other ending gives the attempt its own success or failure, even when the stop was asked for before the container ended by execution-controller's clock. An attempt of a worker asked to stop whose worker stays offline is settled `stopped` once no pod of it can run (its start-by time plus the deadline its Run's recipe gave its Job (the start timeout plus the task's timeout) and 30 seconds): its report carries no failure and the error message `worker offline since <RFC3339 time>`. A Run the worker refused because it arrived after its start-by time (`start_by_passed`) ran no Job: it fails `infra` / `worker_offline`, which run-controller retries, or ends `stopped` when a stop was asked for. A Run the worker refused while its clock was more than 10 seconds off the database's (`clock_off`) ran no Job either: it fails `infra` / `worker_not_ready`, or ends `stopped` when a stop was asked for. A Run the worker never answers fails `worker_offline` or `control_plane_unavailable` 30 seconds after its start-by time, with a Stop of the attempt written in the same transaction when the Run was sent, so the worker deletes a Job it created for it before the retry's Run, numbered after the Stop, starts. A Job Kubernetes refused on every one of the worker's three tries is `create_failed`, and a name another attempt's Job holds is `job_name_collision`, both without a live read by execution-controller. A main container that failed naming a full refresh, seed load macro or `seed_load_refused` reason on its termination message (continuo-dbt's refusal) gives the attempt that reason, as the observer reads it, and a dependents check that stopped a seed's load in `check` mode gives the reason its result block names, read from the result block the `dependents-check` init container's end carries (`model.ReadDependentsCheck`, the same reading the observer gives that container's log). A tenant with no registered worker cannot be assigned an attempt of a task: its launch is tried again with the growing wait and fails `infra` / `create_failed` once its tries are spent.
+**An attempt the worker runs.**
+Every attempt of a task, a dbt task's or a Python node's, goes through the worker, which describes how it ended in a `worker_ending` word and execution-controller decides the same reasons from it (`model.ExitRecord.Facts`, `model.ReasonOfEnding`, held to `pkg/workerprotocol/testdata/endings.json`, the table of every Kubernetes ending this watch handles, which names the word, the failure reason and the message the attempt reports, so an attempt the worker runs and one execution-controller runs itself end with the same reason and the same message): a start error, the start timeout and a deleted Job (`vanished`) are decided outright, as the observer decides them; a memory kill, an eviction, the deadline and a lost node are read by `Classify` as the observer reads Kubernetes' words; `none` and `killed_by_signal` leave the reason to the exit code.
+Whether a stop ended the attempt is the worker's word, not a comparison of two clocks (`AttemptFacts.WorkerStop`): the ending `stopped`, `refused` with the refusal `run_fenced` (a StopRun of the run reached the worker before the Run), and, when a stop was asked for, `vanished` or `unknown_attempt` (the worker holds nothing of an attempt a StopRun names) end the attempt `stopped`, with no failure; any other ending gives the attempt its own success or failure, even when the stop was asked for before the container ended by execution-controller's clock.
+An attempt of a worker asked to stop whose worker stays offline is settled `stopped` once no pod of it can run (its start-by time plus the deadline its Run's recipe gave its Job (the start timeout plus the task's timeout) and 30 seconds): its report carries no failure and the error message `worker offline since <RFC3339 time>`.
+A Run the worker refused because it arrived after its start-by time (`start_by_passed`) ran no Job: it fails `infra` / `worker_offline`, which run-controller retries, or ends `stopped` when a stop was asked for.
+A Run the worker refused while its clock was more than 10 seconds off the database's (`clock_off`) ran no Job either: it fails `infra` / `worker_not_ready`, or ends `stopped` when a stop was asked for.
+A Run the worker never answers fails `worker_offline` or `control_plane_unavailable` 30 seconds after its start-by time, with a Stop of the attempt written in the same transaction when the Run was sent, so the worker deletes a Job it created for it before the retry's Run, numbered after the Stop, starts.
+A Job Kubernetes refused on every one of the worker's three tries is `create_failed`, and a name another attempt's Job holds is `job_name_collision`, both without a live read by execution-controller.
+A main container that failed naming a full refresh, seed load macro or `seed_load_refused` reason on its termination message (continuo-dbt's refusal) gives the attempt that reason, as the observer reads it, and a dependents check that stopped a seed's load in `check` mode gives the reason its result block names, read from the result block the `dependents-check` init container's end carries (`model.ReadDependentsCheck`, the same reading the observer gives that container's log).
+A tenant with no registered worker cannot be assigned an attempt of a task: its launch is tried again with the growing wait and fails `infra` / `create_failed` once its tries are spent.
 
-**Ending an attempt that cannot run.** A start error is a condition Kubernetes never resolves by itself, and the start timeout bounds a pod that starts nothing; in both cases the observer ends the attempt itself: one transaction records the reason with Kubernetes' reason and message (for the timeout, `no container of the pod had started <timeout> after the Job was created`) and moves the row to `terminating`, which keeps its Job capacity; the Job is then deleted with foreground propagation. The attempt is reported failed only once every pod of it is gone, so the next attempt `run-controller` dispatches never runs beside the pod it replaces. A `terminating` row whose Job is still present without a deletion timestamp has its Job deleted again.
+**Ending an attempt that cannot run.**
+A start error is a condition Kubernetes never resolves by itself, and the start timeout bounds a pod that starts nothing; in both cases the observer ends the attempt itself: one transaction records the reason with Kubernetes' reason and message (for the timeout, `no container of the pod had started <timeout> after the Job was created`) and moves the row to `terminating`, which keeps its Job capacity; the Job is then deleted with foreground propagation.
+The attempt is reported failed only once every pod of it is gone, so the next attempt `run-controller` dispatches never runs beside the pod it replaces.
+A `terminating` row whose Job is still present without a deletion timestamp has its Job deleted again.
 
-**A pod that does not stop.** A pod that has not finished keeps its attempt open even when it carries a deletion timestamp or sits on a node that stopped reporting (phase `Unknown`), since its container may still be running; its log is read at once. After 15 minutes the attempt is counted in `continuo_attempts_awaiting_pod_stop` and each such pod is logged at ERROR. When the pod's node is lost, `kubectl delete pod --force --grace-period=0` on the pod ends the attempt as `node_lost`.
+**A pod that does not stop.**
+A pod that has not finished keeps its attempt open even when it carries a deletion timestamp or sits on a node that stopped reporting (phase `Unknown`), since its container may still be running; its log is read at once.
+After 15 minutes the attempt is counted in `continuo_attempts_awaiting_pod_stop` and each such pod is logged at ERROR.
+When the pod's node is lost, `kubectl delete pod --force --grace-period=0` on the pod ends the attempt as `node_lost`.
 
-**Facts outlive the pod.** Each observation adds to the row's attempt facts and never replaces one (`AttemptFacts.Merge`), and the facts are saved as they are seen, so an exit code or a termination reason seen before the pod disappeared still decides the verdict, and the first reason decided stands. A failed attempt's error message on its `failed` report is the log's — a non-`success` result block's message, else the log tail — or, when the log gave none, Kubernetes' message: a container's termination or waiting message, the pod's status message, or the message the observer writes for `start_timeout`, `job_missing` and `node_lost`.
+**Facts outlive the pod.**
+Each observation adds to the row's attempt facts and never replaces one (`AttemptFacts.Merge`), and the facts are saved as they are seen, so an exit code or a termination reason seen before the pod disappeared still decides the verdict, and the first reason decided stands.
+A failed attempt's error message on its `failed` report is the log's — a non-`success` result block's message, else the log tail — or, when the log gave none, Kubernetes' message: a container's termination or waiting message, the pod's status message, or the message the observer writes for `start_timeout`, `job_missing` and `node_lost`.
 
 ## catalog: writes, backups and restores
 
@@ -516,7 +721,8 @@ Any other failure of a backup (the store refuses the upload, the graph changed u
 
 ## Component startup: waiting for Postgres
 
-A component that keeps a Postgres database opens it through `pkg/db.Connect`, which waits for the server before anything else depends on it. `pkg/db.isStartupRetryable` decides each failed attempt:
+A component that keeps a Postgres database opens it through `pkg/db.Connect`, which waits for the server before anything else depends on it.
+`pkg/db.isStartupRetryable` decides each failed attempt:
 
 | Failure | Decision |
 |---|---|
@@ -525,7 +731,10 @@ A component that keeps a Postgres database opens it through `pkg/db.Connect`, wh
 | Any other server reply, such as `28P01` wrong password or missing role, `3D000` missing database, `28000` no matching `pg_hba` entry | The component exits 1 at once |
 | A failure outside the connection, such as an unreadable `POSTGRES_PASSWORD_FILE` or a TLS setup the server refuses | The component exits 1 at once |
 
-The wait starts at 250 ms between attempts and doubles up to 10 s, logging each retry at warning level, within a 5-minute budget. When the budget runs out the component exits 1 with the last failure, and a shutdown signal during the wait exits 0. `pkg/startupwait.Wait` holds the loop, which `pkg/redis.WaitForRedis` shares with its own classification. Readiness stays false and `/livez` answers throughout, since the health server and its startup gate come up first.
+The wait starts at 250 ms between attempts and doubles up to 10 s, logging each retry at warning level, within a 5-minute budget.
+When the budget runs out the component exits 1 with the last failure, and a shutdown signal during the wait exits 0.
+`pkg/startupwait.Wait` holds the loop, which `pkg/redis.WaitForRedis` shares with its own classification.
+Readiness stays false and `/livez` answers throughout, since the health server and its startup gate come up first.
 
 ## See also
 
