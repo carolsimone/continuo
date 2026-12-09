@@ -96,11 +96,11 @@ named=()
 candidate=()
 how=""
 
-# all_usable PORT...: succeeds when every port of PORTS, one for each of the four
-# ports, is usable, except those the caller named, which are never checked.
+# all_usable PORT PORT PORT PORT: succeeds when each of the four PORTs is usable
+# for its port, except one the caller named, which is never checked.
 all_usable() {
   local i
-  for i in 0 1 2 3; do
+  for i in "${!NAMES[@]}"; do
     [ -n "${named[$i]}" ] || usable "$i" "$1" || return 1
     shift
   done
@@ -109,7 +109,7 @@ all_usable() {
 # offset_ports OFFSET: the defaults plus OFFSET, as four words.
 offset_ports() {
   local i out=()
-  for i in 0 1 2 3; do out+=("$((DEFAULTS[i] + $1))"); done
+  for i in "${!NAMES[@]}"; do out+=("$((DEFAULTS[i] + $1))"); done
   echo "${out[@]}"
 }
 
@@ -117,7 +117,7 @@ offset_ports() {
 # port number.
 read_named() {
   local i value
-  for i in 0 1 2 3; do
+  for i in "${!NAMES[@]}"; do
     value="${!NAMES[$i]:-}"
     if [ -n "$value" ] && ! is_port "$value"; then
       echo "${NAMES[$i]}=$value is not a port number" >&2
@@ -149,7 +149,7 @@ search_offsets() {
 choose() {
   local file="$1" i complete=1
   local remembered_ports=()
-  for i in 0 1 2 3; do
+  for i in "${!NAMES[@]}"; do
     remembered_ports+=("$(remembered "$file" "${NAMES[$i]}")")
     [ -n "${named[$i]}" ] || is_port "${remembered_ports[$i]}" || complete=0
   done
@@ -172,7 +172,7 @@ choose() {
 # ports the caller named taking the place of the chosen ones.
 write() {
   local file="$1" i line="" lines="" unnamed=0
-  for i in 0 1 2 3; do
+  for i in "${!NAMES[@]}"; do
     if [ -n "${named[$i]}" ]; then candidate[i]="${named[$i]}"; else unnamed=1; fi
     line+="${NAMES[$i]}=${candidate[$i]} "
     lines+="${NAMES[$i]} ?= ${candidate[$i]}"$'\n'

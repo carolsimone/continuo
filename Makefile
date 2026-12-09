@@ -172,8 +172,9 @@ GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 # make test-deps-up, and make test-go when it starts the dependencies (SKIP_DEPS
 # is not 1), choose the ports with scripts/pick-test-ports.sh before the lines
 # below read them, so two worktrees run their stacks side by side with no port
-# named. A goal that only depends on them, such as ci, chooses none and reads
-# what the file remembers, else the defaults.
+# named. The choice happens while make reads this file, so make -n chooses too
+# and writes the file. A goal that only depends on them, such as ci, chooses none
+# and reads what the file remembers, else the defaults.
 #
 # The four ports are the first of these sets in which every port is free: the
 # ports TEST_PORTS_FILE (.test-ports in the worktree, not tracked) remembers, the

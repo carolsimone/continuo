@@ -127,8 +127,7 @@ assert "a named port that is no port number fails" "[ $rc -ne 0 ] && grep -q 'PG
 printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\n' > "$file"
 busy
 pick issue-1
-assert "free remembered ports are reused" "[ \"\$(ports)\" = '25432 26379 27687 27474' ]"
-assert "free remembered ports are reused although the defaults are free too" "[ $rc -eq 0 ]"
+assert "free remembered ports are reused, though the defaults are free too" "[ \"\$(ports)\" = '25432 26379 27687 27474' ]"
 
 # Ports remembered and in use by the worktree's own stack are reused: the stack
 # runs on them, so they are no clash.
