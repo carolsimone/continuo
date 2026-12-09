@@ -5,7 +5,8 @@
 # the real --jq filter with jq, so no network is touched. A line "fail" makes
 # the call fail, and every call prints gh's hint text on stderr. Like gh, `pr
 # checks` exits 1 when a check failed and 8 while one is pending, and a line
-# "none" answers as gh does for a pull request with no checks.
+# "none" answers as gh does for a pull request with no checks. "mergeable"
+# answers `pr view --json mergeable`.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/wait-for-pr.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-pr_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -34,6 +35,7 @@ for ((i = 1; i <= $#; i++)); do
 done
 case "$*" in
   "pr checks 7 "*) kind=checks ;;
+  "pr view 7 --json mergeable "*) kind=mergeable ;;
   "api --paginate repos/{owner}/{repo}/pulls/7/reviews "*) kind=reviews ;;
   "api --paginate repos/{owner}/{repo}/pulls/7/comments "*) kind=inline ;;
   "api --paginate repos/{owner}/{repo}/issues/7/comments "*) kind=conversation ;;
@@ -62,20 +64,23 @@ NONE=none
 scenario(){
   rm -rf "$tmp/stub"; mkdir -p "$tmp/stub"
   for kind in checks reviews inline conversation; do echo '[]' > "$tmp/stub/$kind"; done
+  echo '{"mergeable":"MERGEABLE"}' > "$tmp/stub/mergeable"
   rm -f "$tmp/handled"
 }
 checks(){ printf '%s\n' "$@" > "$tmp/stub/checks"; }
 reviews(){ printf '%s\n' "$@" > "$tmp/stub/reviews"; }
 inline(){ printf '%s\n' "$@" > "$tmp/stub/inline"; }
 conversation(){ printf '%s\n' "$@" > "$tmp/stub/conversation"; }
+mergeable(){ for m in "$@"; do printf '{"mergeable":"%s"}\n' "$m"; done > "$tmp/stub/mergeable"; }
 review(){ printf '{"id":%s,"body":"%s","html_url":"https://x/r%s"}' "$1" "$2" "$1"; }
 comment(){ printf '{"id":%s,"body":"a finding","html_url":"https://x/c%s"}' "$1" "$1"; }
 
 # wait_for: runs the script on pull request 7; exit code in $rc. A script that
-# never ends is killed, which fails the scenario's assertions.
+# never ends is killed, which fails the scenario's assertions. The required
+# check is go-tests unless REQUIRED_CHECKS says otherwise.
 wait_for(){
   : > "$tmp/log"
-  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" \
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" REQUIRED_CHECKS="${REQUIRED_CHECKS:-go-tests}" \
     POLL_SECONDS=0 RETRY_SECONDS=0 MAX_ERRORS="${MAX_ERRORS:-3}" bash "$S" 7 "$tmp/handled" >"$tmp/out" 2>&1 &
   local pid=$!
   ( sleep 20; kill "$pid" ) >/dev/null 2>&1 &
@@ -185,6 +190,29 @@ checks "$GREEN"
 mkdir -p "$tmp/a-folder"
 PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" bash "$S" 7 "$tmp/a-folder" >"$tmp/out" 2>&1; rc=$?
 assert "a handled path that is a folder is a usage error" "[ $rc -eq 2 ] && grep -q 'cannot read or write' \"$tmp/out\""
+
+scenario
+checks "$GREEN" "$GREEN" '[{"name":"go-tests","bucket":"pass"},{"name":"ci-sharded","bucket":"pass"},{"name":"pr-title","bucket":"pass"}]'
+REQUIRED_CHECKS='ci-sharded pr-title' wait_for
+assert "green checks wait until every required check is reported" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -qx 'waiting: ci-sharded pr-title not reported yet' \"$tmp/out\" && [ \"\$(grep -c '^checks green' \"$tmp/out\")\" -eq 1 ]"
+
+scenario
+checks '[{"name":"CodeQL","bucket":"pass"}]'
+mergeable UNKNOWN CONFLICTING
+REQUIRED_CHECKS=ci-sharded wait_for
+assert "a pull request that conflicts with its base ends the wait with its own exit code" "[ $rc -eq 5 ] && grep -qx 'conflict: the pull request conflicts with its base branch, so its workflows cannot start; merge the base branch and push' \"$tmp/out\""
+
+scenario
+checks "$PENDING" "$GREEN"
+mergeable UNKNOWN MERGEABLE
+wait_for
+assert "a mergeability GitHub has not worked out yet is no conflict" "[ $rc -eq 0 ] && grep -q '^checks green' \"$tmp/out\""
+
+scenario
+checks "$PENDING" "$GREEN"
+mergeable fail MERGEABLE
+wait_for
+assert "a failed mergeability call is retried" "[ $rc -eq 0 ] && grep -q '^checks green' \"$tmp/out\""
 
 if [ "$(id -u)" -ne 0 ]; then
   scenario

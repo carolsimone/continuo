@@ -5,8 +5,10 @@
 # differs from the image compose gives the service (one behind a profile too), two targets with one local
 # tag, a target with no local tag, a target whose registry tag or cache does
 # not follow the target's name, and a target the registry would not label with
-# its run, and an image scripts/lib/registry.sh pushes to the local registry
-# that the e2e or the provision group does not build.
+# its run, an image scripts/lib/registry.sh pushes to the local registry that
+# the e2e or the provision group does not build, and an image scripts/setup.sh
+# or tests/e2e/provision-k8s-test-env.sh loads into kind that its group does
+# not build.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/check-stack-images.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/check-stack-images_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -169,5 +171,31 @@ target \"job\" {
 }"
 run "$d"
 assert "a target not labelled with its run in the registry fails" "[ $rc -ne 0 ] && grep -q 'org.continuo.ci-run' '$tmp/out'"
+
+# kind_loads <dir> <setup images> <provision images>: writes the kind load
+# lines of <dir>/scripts/setup.sh and <dir>/tests/e2e/provision-k8s-test-env.sh.
+kind_loads(){
+  mkdir -p "$1/tests/e2e"
+  for img in $2; do echo "kind load docker-image ${img} --name \"\${CLUSTER_NAME}\""; done > "$1/scripts/setup.sh"
+  for img in $3; do echo "kind load docker-image ${img} --name continuo || { exit 1; }"; done > "$1/tests/e2e/provision-k8s-test-env.sh"
+}
+
+d="$(fixture kindgood)"; bake "$d" '"api", "job"' "$api
+$job"
+kind_loads "$d" "fixture-job:latest fixture-api" "fixture-job:latest"
+run "$d"
+assert "images loaded into kind that their groups build pass" "[ $rc -eq 0 ]"
+
+d="$(fixture kindsetup)"; bake "$d" '"api", "job"' "$api
+$job"
+kind_loads "$d" "fixture-job:latest fixture-proxy:latest" "fixture-job:latest"
+run "$d"
+assert "an image scripts/setup.sh loads into kind that the stack group does not build fails" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh loads fixture-proxy:latest into kind' '$tmp/out' && grep -q 'stack' '$tmp/out'"
+
+d="$(fixture kindprovision)"; bake "$d" '"api", "job"' "$api
+$job"
+kind_loads "$d" "fixture-job:latest" "fixture-job:latest fixture-api"
+run "$d"
+assert "an image the provision script loads into kind that the provision group does not build fails" "[ $rc -ne 0 ] && grep -q 'tests/e2e/provision-k8s-test-env.sh loads fixture-api into kind' '$tmp/out' && grep -q 'provision' '$tmp/out'"
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

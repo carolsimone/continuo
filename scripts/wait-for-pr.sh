@@ -11,8 +11,14 @@
 # the first poll writes into it every comment already there. Since the comments
 # are read after the checks, a comment that lands as the checks end is reported.
 #
-# Every passed or skipped check is green; a failed or cancelled check is red. A
-# pull request with no check yet, or any check still pending, is still waiting.
+# Every passed or skipped check is green once every check REQUIRED_CHECKS names
+# is among them; a failed or cancelled check is red. A pull request with no
+# check yet, a required check not reported yet, or any check still pending, is
+# still waiting: workflows start at different moments, so the first checks can
+# all pass before the required one exists. A pull request that conflicts with
+# its base branch never gets its pull_request workflows, so each poll also
+# reads its mergeability and ends the wait on CONFLICTING; UNKNOWN, while
+# GitHub works it out, is no conflict.
 #
 # A failed gh call is retried after RETRY_SECONDS; MAX_ERRORS failed calls in a
 # row end the wait. gh's stderr never reaches the output, except, when the wait
@@ -23,7 +29,9 @@
 #   checks green: <n> passed, <n> skipped
 #   checks red: <check> (<fail|cancel>)          one line per red check
 #   new comment: <review|inline|conversation> <id> <url>
-#   waiting: <n> checks pending | waiting: no checks yet   when the state changes
+#   conflict: the pull request conflicts with its base branch, ...
+#   waiting: <n> checks pending | waiting: no checks yet
+#     | waiting: <check>... not reported yet      when the state changes
 #   gh failed <n> times in a row (last error: <first line>); giving up
 #
 # Exit codes:
@@ -32,6 +40,7 @@
 #   2  usage error, or a handled file that cannot be read or written (a folder too)
 #   3  a comment that is not handled arrived (the checks may have ended too)
 #   4  gh failed MAX_ERRORS times in a row
+#   5  the pull request conflicts with its base branch
 #
 # Usage: wait-for-pr.sh <pull-request-number> <handled-file>
 #   Run it inside a clone of the repository, with gh signed in; gh resolves
@@ -42,6 +51,9 @@
 #   POLL_SECONDS   the pause between polls while checks are pending [120]
 #   RETRY_SECONDS  the pause before a failed gh call is tried again [15]
 #   MAX_ERRORS     failed gh calls in a row that end the wait [5]
+#   REQUIRED_CHECKS  the checks, space-separated, that must be reported before
+#                  the checks are green [ci-sharded, the check main's ruleset
+#                  requires]
 set -uo pipefail
 
 usage="usage: wait-for-pr.sh <pull-request-number> <handled-file>"
@@ -55,6 +67,7 @@ GH="${GH:-gh}"
 POLL_SECONDS="${POLL_SECONDS:-120}"
 RETRY_SECONDS="${RETRY_SECONDS:-15}"
 MAX_ERRORS="${MAX_ERRORS:-5}"
+REQUIRED_CHECKS="${REQUIRED_CHECKS-ci-sharded}"
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
 # refuse_handled: ends the script with exit code 2 because the handled file
 # cannot be read or written.
@@ -115,8 +128,18 @@ read_comments() {
 
 last=""
 while :; do
+  call "$work/mergeable" pr view "$PR" --json mergeable --jq .mergeable
+  if grep -qx CONFLICTING "$work/mergeable"; then
+    echo "conflict: the pull request conflicts with its base branch, so its workflows cannot start; merge the base branch and push"
+    exit 5
+  fi
   call "$work/checks" pr checks "$PR" --json name,bucket --jq '.[] | "\(.bucket)\t\(.name)"'
   checks="$(grep . "$work/checks")"
+  missing=""
+  for required in $REQUIRED_CHECKS; do
+    printf '%s\n' "$checks" | awk -F '\t' -v name="$required" '$2 == name { found = 1 } END { exit !found }' ||
+      missing="${missing:+$missing }$required"
+  done
   read_comments "$work/comments"
   found="$(cat "$work/comments")"
 
@@ -137,7 +160,7 @@ while :; do
     if [ -n "$red" ]; then
       state=red
       printf '%s\n' "$red"
-    elif [ "$pending" -eq 0 ]; then
+    elif [ "$pending" -eq 0 ] && [ -z "$missing" ]; then
       state=green
       echo "checks green: $(printf '%s\n' "$checks" | grep -c '^pass') passed, $(printf '%s\n' "$checks" | grep -c '^skipping') skipped"
     fi
@@ -153,8 +176,10 @@ while :; do
   esac
 
   summary="waiting: no checks yet"
-  if [ -n "$checks" ]; then
+  if [ -n "$checks" ] && [ "$pending" -gt 0 ]; then
     summary="waiting: ${pending} checks pending"
+  elif [ -n "$checks" ]; then
+    summary="waiting: ${missing} not reported yet"
   fi
   if [ "$summary" != "$last" ]; then
     echo "$summary"

@@ -17,7 +17,13 @@
 #   - every image scripts/lib/registry.sh pushes to the local registry by name
 #     (CONTINUO_JOB_IMAGES and the fixture images) is the local tag of a target
 #     of the e2e group and of the provision group, which
-#     tests/e2e/provision-k8s-test-env.sh builds.
+#     tests/e2e/provision-k8s-test-env.sh builds;
+#   - every image scripts/setup.sh loads into kind (`kind load docker-image`)
+#     is the local tag of a target of the stack group, which it builds, and
+#     every image tests/e2e/provision-k8s-test-env.sh loads is the local tag
+#     of a target of the provision group, so an image is never built beside
+#     the bake file, where ci-sharded's e2e shards, which pull the e2e group,
+#     would not have it.
 #
 # Usage: scripts/check-stack-images.sh [repo dir]   (default: this repository)
 set -uo pipefail
@@ -86,6 +92,24 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
             (select(([$d["cache-to"][]? | select(.type == "registry" and .ref == "registry.example/cache:\($t)" and .mode == "max")] | length) != 1)
               | "target \($t) does not write the registry cache registry.example/cache:\($t) with mode=max") ))
     )')" || { echo "check-stack-images: could not read the bake definition" >&2; exit 1; }
+
+# kind_load_violations <script> <group> <bake definition>: one violation per
+# image <script> loads into kind that is no target of <group> tags locally.
+kind_load_violations() {
+  local script="$1" group="$2" def="$3" built img
+  [ -f "$DIR/$script" ] || return 0
+  built="$(jq -r --arg g "$group" '
+    def members($def; $g): [$def.group[$g].targets[] | if $def.group[.] then members($def; .)[] else . end];
+    members(.; $g)[] as $t | (.target[$t].tags // [])[0] // empty' <<<"$def")" || return 1
+  grep -oE 'kind load docker-image [^[:space:]]+' "$DIR/$script" | awk '{ print $4 }' | tr -d "\"'" |
+    while IFS= read -r img; do
+      grep -qxF "$img" <<<"$built" ||
+        echo "${script} loads ${img} into kind, but no target of the ${group} group of docker-bake.hcl builds it"
+    done
+}
+kind_violations="$(kind_load_violations scripts/setup.sh stack "$local_def"; kind_load_violations tests/e2e/provision-k8s-test-env.sh provision "$provision_def")" ||
+  { echo "check-stack-images: could not read the bake definition" >&2; exit 1; }
+violations="$(printf '%s\n%s\n' "$violations" "$kind_violations" | grep .)"
 
 if [ -n "$violations" ]; then
   while IFS= read -r v; do echo "STACK IMAGES VIOLATION: ${v}" >&2; done <<<"$violations"
