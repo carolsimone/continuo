@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   detect-changes:
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     # actions: read lets the last-deployed-commit step list this workflow's runs.
     permissions:
       contents: read
@@ -233,7 +233,7 @@ jobs:
     # (publish-base.yml remains as a manual backfill entry point.)
     if: needs.detect-changes.outputs.base == 'true'
     needs: detect-changes
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
@@ -241,16 +241,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Isolate Docker client state
-        # Without this, a sibling job's docker/login-action post step (which logs
-        # out) drops the ghcr credentials this push still needs, and its buildx
-        # builder selection leaks into this job.
-        uses: ./.github/actions/isolate-docker-state
-
       - name: Set up QEMU
         # continuo-base is published for both architectures; the half that is
         # not this runner's own builds under emulation. Derived from the
-        # runner, so the same step works on the x86 and the arm64 box.
+        # runner, so the same step works on an x86 and an arm64 runner.
         uses: docker/setup-qemu-action@v3
         with:
           platforms: ${{ runner.arch == 'ARM64' && 'amd64' || 'arm64' }}
@@ -293,23 +287,9 @@ jobs:
     needs:
       - detect-changes
       - build-base
-    # Self-hosted, deliberately trading wall-clock for cost.
-    #
-    # This is a matrix (one job per image), so on GitHub-hosted it fans out for
-    # free — and it used to live there for exactly that reason. It is also the
-    # single largest consumer of billable Actions minutes: ~743 job-minutes/month
-    # of a ~2,029 total, against a 2,000-minute allowance. Keeping it hosted is
-    # what pushes the account into paid overage, and eliminating that bill is the
-    # goal that outranks speed here.
-    #
-    # The cost is real and was measured: the runner box runs runner_count=1, so
-    # these per-image jobs serialize (one agent = one job at a time) and queue
-    # behind PR CI — ~6x slower for a release. Accepted knowingly.
-    #
-    # This becomes free again the moment the box has several agents: raise
-    # runner_count (needs a larger server_type — see the sizing table in
-    # carolsimone/hetzner-cicd-runner) and the matrix fans out on-prem instead.
-    runs-on: self-hosted
+    # One job per image, each on its own GitHub-hosted runner, so the images
+    # build at the same time.
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
       packages: write
@@ -324,19 +304,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Isolate Docker client state
-        # These matrix legs run two-at-a-time across the agents under one OS user.
-        # On a shared ~/.docker the first leg to finish logs out from under the
-        # other, which then fails its push with "failed to fetch anonymous token".
-        uses: ./.github/actions/isolate-docker-state
-
       - name: Set up QEMU
         # binfmt registration for the architecture this runner is NOT. The
         # component images build their non-native half without emulation (the Go
         # images cross-compile; topology-controller installs the target's wheels
         # on the build platform), but the RUN steps of the other images' runtime
         # stages and the smoke step below execute the non-native variant.
-        # Derived from the runner, so x86 and arm64 boxes both work.
+        # Derived from the runner, so x86 and arm64 runners both work.
         uses: docker/setup-qemu-action@v3
         with:
           platforms: ${{ runner.arch == 'ARM64' && 'amd64' || 'arm64' }}

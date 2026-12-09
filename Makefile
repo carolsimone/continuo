@@ -389,10 +389,6 @@ test-topology:
 #   and SKIP_IMAGE_BUILD=1 (both refuse a profile service the bake file does
 #   not build). Both need docker with buildx and
 #   compose, and jq.
-# - check-docker-state-isolation: a workflow job that can run on a self-hosted
-#   runner and uses Docker must keep its ~/.docker (builder pointer, registry
-#   credentials) private to the job; a GitHub-hosted job runs on a machine of
-#   its own. Its _test.sh runs it against fixture workflows.
 # - check-kubeconfig-export: setup.sh must not reach a kubectl call without
 #   exporting the kind cluster's kubeconfig. Only `kind create cluster` writes
 #   that context, so an export left inside the create-only branch strands the
@@ -439,9 +435,8 @@ test-topology:
 # - check-workflows: actionlint, pinned in the script and run with go run,
 #   finds nothing in .github/workflows (expressions, the needs graph, runner
 #   labels, action inputs, and each run: block through shellcheck when it is
-#   installed); .github/actionlint.yaml names the self-hosted runner labels.
-#   Its _test.sh runs it against fixture workflows: a wrong one fails, naming
-#   the file and line, and a correct one passes.
+#   installed). Its _test.sh runs it against fixture workflows: a wrong one
+#   fails, naming the file and line, and a correct one passes.
 # - check-generated-streams: every file gen-streams writes from
 #   pkg/streams/contract.yaml (Go, Python and TypeScript) must equal what the
 #   generator produces from the contract, so a contract edit cannot land
@@ -571,8 +566,6 @@ guards:
 	bash scripts/flake-check_test.sh
 	bash scripts/check-ci-alignment.sh
 	bash scripts/check-ci-alignment_test.sh
-	bash scripts/check-docker-state-isolation.sh
-	bash scripts/check-docker-state-isolation_test.sh
 	bash scripts/check-kubeconfig-export.sh
 	bash scripts/check-release-tag-trigger.sh
 	bash scripts/check-release-tag-trigger_test.sh

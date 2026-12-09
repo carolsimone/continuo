@@ -3,8 +3,7 @@
 # graph, runner labels, action inputs, and each `run:` block through
 # shellcheck when shellcheck is installed (GitHub's runners have it). It runs
 # the pinned actionlint with `go run`, so nothing has to be installed; Go
-# builds it once and caches it. .github/actionlint.yaml names the labels of
-# continuo's self-hosted runners.
+# builds it once and caches it.
 #
 # Usage:
 #   bash scripts/check-workflows.sh            # every workflow under .github/workflows

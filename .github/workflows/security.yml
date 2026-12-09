@@ -42,8 +42,6 @@ permissions:
 jobs:
   govulncheck:
     name: Go vulnerabilities (blocking)
-    # Always GitHub-hosted, including for maintainer pull requests. These jobs
-    # have no reason to touch the self-hosted box, which has prod-deploy reach.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

@@ -13,9 +13,7 @@ env:
 
 jobs:
   publish:
-    # Self-hosted for the warm Docker layer cache (this only builds + pushes the
-    # base image). Triggered by manual dispatch (trusted), so no fork exposure.
-    runs-on: self-hosted
+    runs-on: ubuntu-24.04-arm
 
     permissions:
       contents: read
@@ -25,15 +23,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Isolate Docker client state
-        # Without this, a concurrent job's docker/login-action post step logs out
-        # and this push loses its ghcr credentials mid-flight.
-        uses: ./.github/actions/isolate-docker-state
-
       - name: Set up QEMU
         # continuo-base is published for both architectures; the half that is
         # not this runner's own builds under emulation. Derived from the
-        # runner, so the same step works on the x86 and the arm64 box.
+        # runner, so the same step works on an x86 and an arm64 runner.
         uses: docker/setup-qemu-action@v3
         with:
           platforms: ${{ runner.arch == 'ARM64' && 'amd64' || 'arm64' }}
