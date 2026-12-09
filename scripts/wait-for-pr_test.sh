@@ -6,7 +6,7 @@
 # the call fail, and every call prints gh's hint text on stderr. Like gh, `pr
 # checks` exits 1 when a check failed and 8 while one is pending, and a line
 # "none" answers as gh does for a pull request with no checks. "mergeable"
-# answers `pr view --json mergeable`.
+# answers `pr view --json state,mergeable`.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/wait-for-pr.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-pr_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -35,7 +35,7 @@ for ((i = 1; i <= $#; i++)); do
 done
 case "$*" in
   "pr checks 7 "*) kind=checks ;;
-  "pr view 7 --json mergeable "*) kind=mergeable ;;
+  "pr view 7 --json state,mergeable "*) kind=mergeable ;;
   "api --paginate repos/{owner}/{repo}/pulls/7/reviews "*) kind=reviews ;;
   "api --paginate repos/{owner}/{repo}/pulls/7/comments "*) kind=inline ;;
   "api --paginate repos/{owner}/{repo}/issues/7/comments "*) kind=conversation ;;
@@ -64,14 +64,15 @@ NONE=none
 scenario(){
   rm -rf "$tmp/stub"; mkdir -p "$tmp/stub"
   for kind in checks reviews inline conversation; do echo '[]' > "$tmp/stub/$kind"; done
-  echo '{"mergeable":"MERGEABLE"}' > "$tmp/stub/mergeable"
+  echo '{"state":"OPEN","mergeable":"MERGEABLE"}' > "$tmp/stub/mergeable"
   rm -f "$tmp/handled"
 }
 checks(){ printf '%s\n' "$@" > "$tmp/stub/checks"; }
 reviews(){ printf '%s\n' "$@" > "$tmp/stub/reviews"; }
 inline(){ printf '%s\n' "$@" > "$tmp/stub/inline"; }
 conversation(){ printf '%s\n' "$@" > "$tmp/stub/conversation"; }
-mergeable(){ for m in "$@"; do printf '{"mergeable":"%s"}\n' "$m"; done > "$tmp/stub/mergeable"; }
+mergeable(){ for m in "$@"; do printf '{"state":"OPEN","mergeable":"%s"}\n' "$m"; done > "$tmp/stub/mergeable"; }
+state(){ for st in "$@"; do printf '{"state":"%s","mergeable":"UNKNOWN"}\n' "$st"; done > "$tmp/stub/mergeable"; }
 review(){ printf '{"id":%s,"body":"%s","html_url":"https://x/r%s"}' "$1" "$2" "$1"; }
 comment(){ printf '{"id":%s,"body":"a finding","html_url":"https://x/c%s"}' "$1" "$1"; }
 
@@ -240,6 +241,18 @@ checks "$PENDING" "$GREEN"
 mergeable UNKNOWN MERGEABLE
 wait_for
 assert "a mergeability GitHub has not worked out yet is no conflict" "[ $rc -eq 0 ] && grep -q '^checks green' \"$tmp/out\""
+
+scenario
+checks "$PENDING"
+state OPEN MERGED
+wait_for
+assert "a pull request merged while the wait runs ends it with its own exit code" "[ $rc -eq 6 ] && grep -qx 'closed: the pull request is MERGED, so its checks no longer decide anything' \"$tmp/out\""
+
+scenario
+checks "$GREEN"
+state CLOSED
+wait_for
+assert "a closed pull request ends the wait, naming its state" "[ $rc -eq 6 ] && grep -qx 'closed: the pull request is CLOSED, so its checks no longer decide anything' \"$tmp/out\""
 
 scenario
 checks "$PENDING" "$GREEN"

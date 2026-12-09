@@ -222,4 +222,19 @@ run "$d"
 assert "every image of a load line is checked, a commented line is not" "[ $rc -ne 0 ] && grep -q 'loads fixture-second:latest into kind' '$tmp/out' && ! grep -q 'fixture-commented' '$tmp/out'"
 assert "an image named by a variable fails, asking for a literal name" "grep -q 'names an image by a variable' '$tmp/out' && grep -qF '\${IMAGE}' '$tmp/out'"
 
+d="$(fixture kindoptions)"; bake "$d" '"api", "job"' "$api
+$job"
+cat > "$d/scripts/setup.sh" <<'SH'
+kind load docker-image --name "${CLUSTER_NAME}" fixture-flagged:latest
+kind load docker-image --nodes=n1 fixture-job:latest >/dev/null 2>&1 # loads the job image
+SH
+run "$d"
+assert "an image after an option is checked, and a redirect or comment is no image" "[ $rc -ne 0 ] && grep -q 'loads fixture-flagged:latest into kind' '$tmp/out' && ! grep -q 'loads fixture-job' '$tmp/out' && ! grep -q 'dev/null' '$tmp/out' && ! grep -q 'loads #' '$tmp/out'"
+
+d="$(fixture kindcontinued)"; bake "$d" '"api", "job"' "$api
+$job"
+printf 'kind load docker-image \\\n  fixture-job:latest\n' > "$d/scripts/setup.sh"
+run "$d"
+assert "a load line continued with a backslash fails, asking for one line" "[ $rc -ne 0 ] && grep -q 'continues a kind load docker-image line' '$tmp/out'"
+
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

@@ -505,7 +505,8 @@ test-topology:
 # call: green, red and pending checks, green checks that wait for every
 # required check (ci-sharded by default) and for GitHub to report the pull
 # request mergeable, a conflicting pull request (which still records the
-# comments already there, and reports a new one first), each kind of new
+# comments already there, and reports a new one first), a merged or closed
+# pull request, each kind of new
 # comment, an approval and a handled id that are not reported, a comment that
 # lands as the checks end, retried and exhausted gh failures, and no hint text
 # in the output.

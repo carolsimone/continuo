@@ -19,7 +19,9 @@
 # moments, so the first checks can all pass before the required one exists. A
 # pull request that conflicts with its base branch never gets its
 # pull_request workflows, so each poll also reads its mergeability and ends
-# the wait on CONFLICTING. The default required check, ci-sharded, runs on a
+# the wait on CONFLICTING. It reads the pull request's state too: a merged or
+# closed pull request (whose mergeability GitHub reports as UNKNOWN) ends the
+# wait, since its checks no longer decide anything. The default required check, ci-sharded, runs on a
 # pull request into main; for another base, set REQUIRED_CHECKS.
 #
 # A failed gh call is retried after RETRY_SECONDS; MAX_ERRORS failed calls in a
@@ -32,6 +34,7 @@
 #   checks red: <check> (<fail|cancel>)          one line per red check
 #   new comment: <review|inline|conversation> <id> <url>
 #   conflict: the pull request conflicts with its base branch, ...
+#   closed: the pull request is <MERGED|CLOSED>, so its checks no longer decide anything
 #   waiting: no checks yet | waiting: <n> checks pending[, <check>... not
 #     reported yet] | waiting: <check>... not reported yet
 #     | waiting: GitHub has not reported whether the pull request merges
@@ -45,6 +48,7 @@
 #   3  a comment that is not handled arrived (the checks may have ended too)
 #   4  gh failed MAX_ERRORS times in a row
 #   5  the pull request conflicts with its base branch
+#   6  the pull request is merged or closed
 #
 # Usage: wait-for-pr.sh <pull-request-number> <handled-file>
 #   Run it inside a clone of the repository, with gh signed in; gh resolves
@@ -133,8 +137,8 @@ read_comments() {
 
 last=""
 while :; do
-  call "$work/mergeable" pr view "$PR" --json mergeable --jq .mergeable
-  mergeable="$(cat "$work/mergeable")"
+  call "$work/mergeable" pr view "$PR" --json state,mergeable --jq '"\(.state) \(.mergeable)"'
+  read -r pr_state mergeable <"$work/mergeable"
   call "$work/checks" pr checks "$PR" --json name,bucket --jq '.[] | "\(.bucket)\t\(.name)"'
   checks="$(grep . "$work/checks")"
   missing=""
@@ -171,6 +175,10 @@ while :; do
   if [ -n "$new" ]; then
     printf '%s\n' "$new" | sed 's/^/new comment: /'
     exit 3
+  fi
+  if [ "$pr_state" = MERGED ] || [ "$pr_state" = CLOSED ]; then
+    echo "closed: the pull request is ${pr_state}, so its checks no longer decide anything"
+    exit 6
   fi
   if [ "$mergeable" = CONFLICTING ]; then
     echo "conflict: the pull request conflicts with its base branch, so its workflows cannot start; merge the base branch and push"

@@ -25,7 +25,8 @@
 #     of the provision group, which it builds. So an image is never built
 #     beside the bake file, where a shard would not have it. Both scripts must
 #     exist; a commented line loads nothing, and an image named by a variable
-#     fails, since the guard cannot read its name.
+#     or a load line continued with a backslash fails, since the guard cannot
+#     read its image.
 #
 # Usage: scripts/check-stack-images.sh [repo dir]   (default: this repository)
 set -uo pipefail
@@ -46,10 +47,14 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
   && printf '%s\n' $CONTINUO_JOB_IMAGES "$PY_FIXTURE_IMAGE" "$PY_MISMATCH_IMAGE" "$NAMED_USER_IMAGE") \
   | jq -R . | jq -s .)" || { echo "check-stack-images: could not read the image names of scripts/lib/registry.sh" >&2; exit 1; }
 
-# kind_loads <script>: one JSON string per image <script> loads into kind,
-# "$<token>" for an image named by a variable, or "missing" when <script> does
-# not exist. Every word after `kind load docker-image` up to the first option
-# or shell operator is an image; a line whose first word is # loads nothing.
+# kind_loads <script>: one JSON string per image <script> loads into kind:
+# the image's name, "$<word>" for an image named by a variable, "\\" for a
+# load line continued on the next one, or "missing" when <script> does not
+# exist. The words after `kind load docker-image` are read up to the first
+# shell operator, redirect or comment: an option and, unless it is written
+# --option=value, the word after it are skipped (kind's --name and --nodes
+# take a value), and every other word is an image. A line whose first word is
+# # loads nothing.
 kind_loads() {
   if [ ! -f "$DIR/$1" ]; then
     jq -n '"missing"'
@@ -62,8 +67,9 @@ kind_loads() {
         if ($i != "kind" || $(i + 1) != "load" || $(i + 2) != "docker-image") continue
         for (j = i + 3; j <= NF; j++) {
           w = $j
-          if (w ~ /^-/ || w == "||" || w == "&&" || w == ";" || w == "|" || w == "{") break
-          if (w == "\\") continue
+          if (w ~ /^#/ || w ~ /^[0-9]*[<>]/ || w == "||" || w == "&&" || w == ";" || w == "|" || w == "{") break
+          if (w == "\\") { if (j == NF) print "\\"; continue }
+          if (w ~ /^-/) { if (w !~ /=/) j++; continue }
           gsub(/["\047]/, "", w)
           print (w ~ /\$/ ? "$" w : w)
         }
@@ -83,6 +89,7 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
   def kind_load($script; $group; $built):
     . as $img
     | if . == "missing" then "\($script) is missing, so the images it loads into kind cannot be checked"
+      elif . == "\\" then "\($script) continues a kind load docker-image line on the next one; write the images on one line so this guard can read them"
       elif startswith("$") then "\($script) names an image by a variable (\(.[1:])) in kind load docker-image; name it literally so this guard can check it"
       elif any($built[]; . == $img) then empty
       else "\($script) loads \(.) into kind, but no target of the \($group) group of docker-bake.hcl builds it" end;
