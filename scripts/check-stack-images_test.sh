@@ -222,6 +222,9 @@ assert "every image of a load line in the form is checked" "[ $rc -ne 0 ] && gre
 load_line "$d" '  # kind load docker-image fixture-commented:latest --name x'
 run "$d"
 assert "a commented load line is not read" "[ $rc -eq 0 ]"
+load_line "$d" 'kind load docker-image fixture-job:latest --name continuo || { log_error "failed to load fixture-job into kind"; exit 1; }'
+run "$d"
+assert "a tail that only mentions kind passes" "[ $rc -eq 0 ]"
 
 # Every other way of writing a load line fails, naming its line and the form.
 for line in 'kind load docker-image "${IMAGE}" --name continuo' \
@@ -233,8 +236,14 @@ for line in 'kind load docker-image "${IMAGE}" --name continuo' \
   'kind load docker-image fixture-job:latest --name continuo # loads the job image' \
   'echo "step #1 done"; kind load docker-image fixture-unbuilt:latest --name continuo' \
   '$(kind load docker-image fixture-unbuilt:latest --name continuo)' \
-  '  (kind load docker-image fixture-unbuilt:latest --name continuo)'; do
-  load_line "$d" "$line"; run "$d"
+  '  (kind load docker-image fixture-unbuilt:latest --name continuo)' \
+  'kind load docker-image fixture-job:latest --name continuo && kind load docker-image fixture-unbuilt:latest --name continuo' \
+  'kind load docker-image fixture-job:latest --name continuo || true; kind load docker-image fixture-unbuilt:latest --name continuo' \
+  'kind -v 3 load docker-image fixture-unbuilt:latest --name continuo' \
+  'kind  load docker-image fixture-unbuilt:latest --name continuo' \
+  "kind load	docker-image fixture-unbuilt:latest --name continuo" \
+  'kind load image-archive fixture-unbuilt.tar --name continuo'; do
+  load_line "$d" "$(printf '%b' "$line")"; run "$d"
   assert "a load line in another form fails, naming the line and the form: $line" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh:1 ' '$tmp/out' && grep -qF 'kind load docker-image <image>... --name <cluster>' '$tmp/out'"
 done
 

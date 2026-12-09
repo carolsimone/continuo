@@ -52,21 +52,30 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
 #   kind load docker-image <image>... --name <cluster> [|| ... | && ...]
 # with each image a literal name that starts with a letter or a digit, and the
 # cluster a literal name or one "${VARIABLE}", or "missing" when <script> does
-# not exist. A shell line can
-# hide an image in many ways (a variable, an option, a continued line, a
-# command before it), so every line that holds `kind load docker-image`,
-# other than a comment line, must have that one form.
+# not exist. A shell line can hide an image in many ways (a variable, an
+# option, a continued line, a command before or after it), so every line that
+# runs kind with `load` later on it, other than a comment line, must have that
+# one form, and its tail must not run kind again.
 kind_loads() {
   if [ ! -f "$DIR/$1" ]; then
     jq -n '"missing"'
     return
   fi
   awk '
-    /^[[:space:]]*#/ || !/kind load docker-image/ { next }
+    # kind as a command word: at the start or after a character that cannot
+    # end a longer word, and followed by a space or a tab.
+    function runs_kind(text) { return text ~ /(^|[^[:alnum:]_.\/-])kind[[:space:]]/ }
+    /^[[:space:]]*#/ { next }
+    !(runs_kind($0) && /load/) { next }
     /^[[:space:]]*kind load docker-image( [A-Za-z0-9][A-Za-z0-9._\/:@-]*)+ --name ([A-Za-z0-9._-]+|"\$\{[A-Z_]+\}")( (\|\||&&) .*)?$/ {
-      for (i = 1; $i != "docker-image"; i++) {}
-      for (j = i + 1; $j != "--name"; j++) print $j
-      next
+      # The tail is what follows the first --name and its value.
+      tail = substr($0, index($0, " --name ") + 8)
+      sub(/^[^ ]+/, "", tail)
+      if (!runs_kind(tail)) {
+        for (i = 1; $i != "docker-image"; i++) {}
+        for (j = i + 1; $j != "--name"; j++) print $j
+        next
+      }
     }
     { print "!" NR }' "$DIR/$1" | jq -R .
 }
