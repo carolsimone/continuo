@@ -84,6 +84,17 @@ func scale(t *testing.T, ctx context.Context, deployment string, replicas int) {
 	require.NoError(t, err, out)
 }
 
+// scaleBackToOneWhenDone scales the Deployment back to one replica once the
+// test ends, whatever it scaled it to.
+func scaleBackToOneWhenDone(t *testing.T, deployment string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if out, err := kubectlOut(context.Background(), "scale", "deployment/"+deployment, "--replicas=1"); err != nil {
+			t.Logf("scale %s back to one replica: %v: %s", deployment, err, out)
+		}
+	})
+}
+
 // workerPods names the worker's pods.
 func workerPods(t *testing.T, ctx context.Context) []string {
 	t.Helper()
@@ -128,11 +139,7 @@ func TestE2E_Worker_ADroppedConnectionLosesNoExitRecord(t *testing.T) {
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker-proxy", "--replicas=1"); err != nil {
-			t.Logf("scale the worker proxy back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker-proxy")
 	startTimeout := jobStartTimeout(t, ctx)
 
 	a := startRunningAttempt(t, ctx, clients)
@@ -235,11 +242,7 @@ func TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops(t *testing.T) {
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/execution-controller", "--replicas=1"); err != nil {
-			t.Logf("scale execution-controller back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "execution-controller")
 
 	scale(t, ctx, "execution-controller", 2)
 	out, err := kubectlOut(ctx, "rollout", "status", "deployment/execution-controller", "--timeout=5m")
@@ -288,11 +291,7 @@ func TestE2E_Worker_AJobDeletedWhileTheWorkerPodIsDownFailsJobMissing(t *testing
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker")
 
 	a := startRunningAttempt(t, ctx, clients)
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
@@ -358,11 +357,7 @@ func TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns(t *te
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker")
 
 	a := startRunningAttempt(t, ctx, clients)
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)

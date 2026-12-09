@@ -108,11 +108,7 @@ func TestE2E_Worker_RegistersConnectsAndKeepsItsIdentity(t *testing.T) {
 	defer cancel()
 	clients := setupClients(t, ctx)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker")
 
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 	require.Contains(t, executionControllerPods(t, ctx), connected.HeldBy.String,
@@ -238,11 +234,7 @@ func TestE2E_Worker_ItsConnectionIsMonitored(t *testing.T) {
 	defer cancel()
 	clients := setupClients(t, ctx)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker")
 
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 	var before workerMonitoring

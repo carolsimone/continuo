@@ -59,17 +59,6 @@ func waitForRunIntent(t *testing.T, ctx context.Context, clients *testClients, t
 	return in
 }
 
-// scaleBackToOneWhenDone scales the Deployment back to one replica once the
-// test ends, whatever it scaled it to.
-func scaleBackToOneWhenDone(t *testing.T, deployment string) {
-	t.Helper()
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/"+deployment, "--replicas=1"); err != nil {
-			t.Logf("scale %s back to one replica: %v: %s", deployment, err, out)
-		}
-	})
-}
-
 // takeWorkerOffline scales the worker to zero and waits until its pod is gone
 // and its lease is released, so execution-controller numbers none of its
 // intents.
@@ -86,11 +75,11 @@ func takeWorkerOffline(t *testing.T, ctx context.Context, clients *testClients) 
 
 // waitForWorkerSnapshotHandled waits until an execution-controller instance
 // holds the worker's lease at an epoch above after and handled the end of the
-// worker's snapshot on that connection, and returns the epoch. The worker sends its check
-// results (its clock offset) right after its snapshot, on the same stream,
-// and execution-controller handles a connection's messages in order; a new
-// worker pod's Hello names no clock offset, so the offset stored at the
-// connection's epoch is that report's.
+// worker's snapshot on that connection, and returns the epoch. The worker
+// sends its check results (its clock offset) right after its snapshot, on the
+// same stream, and execution-controller handles a connection's messages in
+// order; a new worker pod's Hello names no clock offset, so the offset stored
+// at the connection's epoch is that report's.
 func waitForWorkerSnapshotHandled(t *testing.T, ctx context.Context, clients *testClients, after int64) int64 {
 	t.Helper()
 	var last workerLease
