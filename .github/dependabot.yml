@@ -135,8 +135,8 @@ updates:
       prefix: chore(deps)
 
   # Actions are a supply-chain surface in their own right: a compromised or
-  # abandoned action runs with access to the workflow token and, in the deploy
-  # and release workflows, the self-hosted runners.
+  # abandoned action runs with access to the workflow token, which in the deploy
+  # and release workflows can push images and the chart.
   - package-ecosystem: github-actions
     directory: /
     schedule:

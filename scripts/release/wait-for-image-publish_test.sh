@@ -123,7 +123,6 @@ assert "a CHANGELOG-only release cut matches deploy.yml's release filter" "grep 
 assert "deploy.yml's build-publish runs on that filter" "grep -qF \"needs.detect-changes.outputs.release == 'true'\" \"$deploy\""
 job(){ awk -v job="  $1:" '$0 == job {on=1; next} on && /^  [A-Za-z0-9_-]+:$/ {on=0} on' "$release"; }
 assert "release.yml retags only after the wait" "grep -qE '^    needs: wait-for-images\$' <<< \"\$(job retag-images)\""
-assert "the wait holds no self-hosted runner, which the deploy run it waits for needs" "grep -qE '^    runs-on: ubuntu-latest\$' <<< \"\$(job wait-for-images)\""
 assert "the wait runs this script" "grep -qF 'scripts/release/wait-for-image-publish.sh' <<< \"\$(job wait-for-images)\""
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

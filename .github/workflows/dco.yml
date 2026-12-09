@@ -1,7 +1,7 @@
 name: dco
 
-# Runs on GitHub-hosted runners only. This must never route to the self-hosted box:
-# it executes for pull requests from forks, which are untrusted by definition.
+# It runs for pull requests from forks, which are untrusted by definition, so
+# it only reads the repository.
 on:
   pull_request:
     branches:

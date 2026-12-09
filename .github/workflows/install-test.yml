@@ -9,8 +9,7 @@ name: install-test
 # install the latest published main-branch images from ghcr — this proves the
 # install path; ci-sharded.yml's e2e suite proves the code.
 #
-# Always GitHub-hosted: needs no repo secrets (the ghcr images are public),
-# so it is fork-safe and never routes to the self-hosted box.
+# It needs no repo secrets (the ghcr images are public), so it is fork-safe.
 #
 # The kind cluster created by helm/kind-action enforces NetworkPolicies, so
 # the chart's default-deny and allow policies are behaviorally exercised
