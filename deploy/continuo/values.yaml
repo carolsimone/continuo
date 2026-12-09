@@ -625,9 +625,12 @@ worker:
     # at once, from 1 to 256 (WORKER_FILE_STREAMS).
     streams: 8
     # The size limit of the worker's file folder, an emptyDir that holds the
-    # copies and the outputs waiting to be handed on: larger than cacheBytes.
-    # Install-time only: it sizes a volume.
-    diskSizeLimit: 4Gi
+    # copies and the outputs waiting to be handed on: at least twice
+    # cacheBytes (a new copy is written whole beside the copies before the
+    # oldest make room for it) plus room for the outputs, or Kubernetes
+    # evicts the worker when the folder outgrows it. Install-time only: it
+    # sizes a volume.
+    diskSizeLimit: 6Gi
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts
   # only the worker certificate authority: a proxy that inspects the traffic

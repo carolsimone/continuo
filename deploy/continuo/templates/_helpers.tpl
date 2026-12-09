@@ -2703,7 +2703,7 @@ such block still renders.
 {{- end -}}
 
 {{- define "continuo.worker.fileDiskSizeLimit" -}}
-{{- dig "files" "diskSizeLimit" "4Gi" (.Values.worker | default dict) -}}
+{{- dig "files" "diskSizeLimit" "6Gi" (.Values.worker | default dict) -}}
 {{- end -}}
 
 {{/* The folder execution-controller reads the worker PKI from. */}}

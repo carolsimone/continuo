@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -176,6 +177,21 @@ func (s *memSpool) Open(att, file string) (io.ReadCloser, bool, error) {
 	return io.NopCloser(bytes.NewReader(data)), ok, nil
 }
 
+func (s *memSpool) Attempts() ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	seen := map[string]bool{}
+	var out []string
+	for k := range s.held {
+		att := k[:strings.Index(k, "/")]
+		if !seen[att] {
+			seen[att] = true
+			out = append(out, att)
+		}
+	}
+	return out, nil
+}
+
 func (s *memSpool) Release(att string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -214,7 +230,7 @@ func newFixture(t *testing.T, cfg files.Config) *fixture {
 	require.NoError(t, err)
 	f := &fixture{links: links, store: newStore(), cache: newMemCache(), spool: &memSpool{held: map[string][]byte{}},
 		expiry: time.Now().Add(time.Hour)}
-	f.svc = files.New(cfg, links, pods{jobX: {podX}, jobY: {podY}}, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
+	f.svc = files.New(context.Background(), cfg, links, pods{jobX: {podX}, jobY: {podY}}, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
 	return f
 }
 
@@ -273,7 +289,7 @@ func TestFiftyPodsOfOneReleaseCauseOneDownload(t *testing.T) {
 	for i := range 50 {
 		addrs[jobOf(i)] = []string{podOf(i)}
 	}
-	f.svc = files.New(files.Config{PodWait: 300 * time.Millisecond}, f.links, addrs, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
+	f.svc = files.New(context.Background(), files.Config{PodWait: 300 * time.Millisecond}, f.links, addrs, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
 
 	f.store.hold = make(chan struct{})
 	var wg sync.WaitGroup
@@ -327,7 +343,7 @@ func TestAChangedFileIsDownloadedAgainAndAGoneOneIsAbsent(t *testing.T) {
 	delete(f.store.stored, "parse-cache")
 	f.store.mu.Unlock()
 	_, err = f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
-	require.ErrorIs(t, err, files.ErrAbsent)
+	require.ErrorIs(t, err, ports.ErrFileAbsent)
 	_, _, kept, _ := f.cache.Open("parse-cache/sales/sha256-4be1")
 	assert.False(t, kept, "the copy of a file no longer stored is dropped")
 }
@@ -448,7 +464,7 @@ func TestAPodWhoseAddressShowsLateIsWaitedFor(t *testing.T) {
 	f := newFixture(t, files.Config{})
 	f.store.put("parse-cache", []byte("cache"), "v1")
 	late := &lateAddress{}
-	f.svc = files.New(files.Config{PodWait: time.Second}, f.links, late, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
+	f.svc = files.New(context.Background(), files.Config{PodWait: time.Second}, f.links, late, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
 	body, err := f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
 	require.NoError(t, err)
 	assert.Equal(t, []byte("cache"), read(t, body))
@@ -459,4 +475,61 @@ func TestAPodWhoseAddressShowsLateIsWaitedFor(t *testing.T) {
 	waited := time.Since(start)
 	assert.GreaterOrEqual(t, waited, time.Second, "it waited for the address before it refused")
 	assert.Less(t, waited, 3*time.Second, "a pod that is no pod of the Job is refused once the wait is over")
+}
+
+// At start-up the worker releases the outputs it held for attempts whose Job
+// is gone, which no exit record will hand on.
+func TestPruneOutputsReleasesTheOutputsOfAttemptsNoLongerHeld(t *testing.T) {
+	f := newFixture(t, files.Config{})
+	for _, att := range []string{"kept", "gone"} {
+		link := f.links.Token(filelink.Link{Job: jobX, Attempt: att, File: "manifest", Out: true, Expires: f.expiry})
+		require.NoError(t, f.svc.ReceiveOutput(context.Background(), link, podX, bytes.NewReader([]byte("{}"))))
+	}
+	require.NoError(t, f.svc.PruneOutputs(map[string]bool{"kept": true}))
+	_, kept, _ := f.spool.Open("kept", "manifest")
+	_, gone, _ := f.spool.Open("gone", "manifest")
+	assert.True(t, kept)
+	assert.False(t, gone)
+}
+
+// The log of an attempt takes one of the transfers that may run at once, as
+// every other file does.
+func TestALogTakesATransfer(t *testing.T) {
+	f := newFixture(t, files.Config{Streams: 1})
+	f.store.put("spec", []byte("spec"), "v1")
+	f.store.hold = make(chan struct{})
+	token := f.links.Token(filelink.Link{Job: jobX, Attempt: "a", File: "spec", Expires: f.expiry})
+	go func() {
+		if body, err := f.svc.OpenInput(context.Background(), token, podX); err == nil {
+			_ = body.Close()
+		}
+	}()
+	require.Eventually(t, func() bool { return f.store.inFlight.Load() == 1 }, 5*time.Second, time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	_, _, err := f.svc.DeliverLog(ctx, "a", "log")
+	require.ErrorIs(t, err, ports.ErrFileUnavailable, "the log waits for the one transfer, held by the input")
+	close(f.store.hold)
+}
+
+// A key found too large to keep is tried again once tooLargeKeep passed: a
+// key that names an image by tag can come to name a smaller file.
+func TestAKeyFoundTooLargeIsTriedAgainLater(t *testing.T) {
+	f := newFixture(t, files.Config{})
+	f.expiry = time.Now().Add(24 * time.Hour)
+	f.cache.limit = 3
+	f.store.put("parse-cache", []byte("larger"), "v1")
+	now := time.Now()
+	files.SetClock(f.svc, func() time.Time { return now })
+	body, err := f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
+	require.NoError(t, err)
+	_ = read(t, body)
+
+	f.cache.limit = 1 << 20
+	now = now.Add(2 * time.Hour)
+	body, err = f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
+	require.NoError(t, err)
+	_ = read(t, body)
+	_, _, kept, _ := f.cache.Open("parse-cache/sales/sha256-4be1")
+	assert.True(t, kept, "the key is kept once its file fits")
 }

@@ -19,17 +19,13 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/worker/domain/filelink"
-	"github.com/carolsimone/continuo/worker/service/files"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
-
-// Path is the path under which every link is served.
-const Path = "/files/"
 
 // Handler serves the file port's two calls.
 func Handler(svc ports.JobFiles, logger *slog.Logger) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+Path+"{token}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+filelink.Path+"{token}", func(w http.ResponseWriter, r *http.Request) {
 		body, err := svc.OpenInput(r.Context(), r.PathValue("token"), peerOf(r))
 		if err != nil {
 			fail(w, logger, r, err)
@@ -44,7 +40,7 @@ func Handler(svc ports.JobFiles, logger *slog.Logger) http.Handler {
 			panic(http.ErrAbortHandler)
 		}
 	})
-	mux.HandleFunc("PUT "+Path+"{token}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("PUT "+filelink.Path+"{token}", func(w http.ResponseWriter, r *http.Request) {
 		if err := svc.ReceiveOutput(r.Context(), r.PathValue("token"), peerOf(r), r.Body); err != nil {
 			fail(w, logger, r, err)
 			return
@@ -71,7 +67,7 @@ func fail(w http.ResponseWriter, logger *slog.Logger, r *http.Request, err error
 	switch {
 	case errors.Is(err, filelink.ErrRefused), errors.Is(err, filelink.ErrExpired):
 		code = http.StatusForbidden
-	case errors.Is(err, files.ErrAbsent):
+	case errors.Is(err, ports.ErrFileAbsent):
 		code = http.StatusNotFound
 	case errors.Is(err, ports.ErrTooLarge):
 		code = http.StatusRequestEntityTooLarge

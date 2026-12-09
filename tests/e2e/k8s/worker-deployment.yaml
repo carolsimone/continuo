@@ -154,7 +154,7 @@ spec:
       volumes:
         - name: worker-files
           emptyDir:
-            sizeLimit: 4Gi
+            sizeLimit: 6Gi
 ---
 apiVersion: v1
 kind: Service

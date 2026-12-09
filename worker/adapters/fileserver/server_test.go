@@ -13,7 +13,6 @@ import (
 
 	"github.com/carolsimone/continuo/worker/adapters/fileserver"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
-	"github.com/carolsimone/continuo/worker/service/files"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,9 +28,9 @@ type svc struct {
 var errsByToken = map[string]error{
 	"refused":     fmt.Errorf("%w: only a pod of Job x may use its links", filelink.ErrRefused),
 	"expired":     filelink.ErrExpired,
-	"absent":      files.ErrAbsent,
+	"absent":      ports.ErrFileAbsent,
 	"large":       ports.ErrTooLarge,
-	"unavailable": files.ErrUnavailable,
+	"unavailable": ports.ErrFileUnavailable,
 }
 
 func (s *svc) OpenInput(_ context.Context, token, peer string) (io.ReadCloser, error) {

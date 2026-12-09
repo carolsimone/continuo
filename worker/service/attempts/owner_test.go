@@ -242,14 +242,6 @@ func (f *fakeFiles) DeliverLog(_ context.Context, att, log string) (string, stri
 	return "logs/" + att + ".log", "", nil
 }
 
-func (f *fakeFiles) Fetch(context.Context, string, string, string) (ports.Fetched, error) {
-	return ports.Fetched{Absent: true}, nil
-}
-
-func (f *fakeFiles) DeliverOutput(context.Context, string, string, io.Reader) (string, string, error) {
-	return "", "", errors.New("the owner hands outputs over through ports.Outputs")
-}
-
 // fakeOutputs stores every output it is asked to, answering each one stored,
 // and records what it was asked.
 type fakeOutputs struct {

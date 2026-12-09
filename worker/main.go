@@ -110,9 +110,6 @@ func main() {
 	}
 	secrets := k8ssecrets.New(clientset, cfg.Namespace, cfg.IdentitySecret, cfg.RegistrationSecret)
 
-	// The worker's Jobs: it watches them and their pods, finds the ones it
-	// created before a restart by their labels and notes, and follows each
-	// attempt to its sealed exit record.
 	// The worker signs its Jobs' file links with a key it keeps in its
 	// identity Secret, so a restart breaks no link of a Job already running.
 	linkKey, err := secrets.FileLinkKey(ctx, filelink.NewKey)
@@ -125,6 +122,9 @@ func main() {
 		logger.Error("The file link key in the identity Secret is unusable; delete its key "+k8ssecrets.FileLinkKey+" to make a new one", "error", err)
 		os.Exit(1)
 	}
+	// The worker's Jobs: it watches them and their pods, finds the ones it
+	// created before a restart by their labels and notes, and follows each
+	// attempt to its sealed exit record.
 	jobs := k8sjobs.New(clientset, k8sjobs.Settings{Namespace: cfg.Namespace, WorkerID: cfg.WorkerID,
 		JobServiceAccount: cfg.JobServiceAccount, JobTTL: cfg.JobTTL,
 		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}})
@@ -159,7 +159,10 @@ func main() {
 		logger.Error("Failed to prepare the output spool", "error", err)
 		os.Exit(1)
 	}
-	fileService := files.New(files.Config{Streams: cfg.FileStreams}, links, jobs, conn, cache, spool, logger)
+	fileService := files.New(ctx, files.Config{Streams: cfg.FileStreams}, links, jobs, conn, cache, spool, logger)
+	if err := pruneOutputs(ctx, jobs, fileService); err != nil {
+		logger.Warn("Releasing the outputs of attempts whose Job is gone failed", "error", err)
+	}
 	fileServer := fileserver.NewServer(cfg.FilePort, fileService, logger)
 	if err := fileServer.Listen(); err != nil {
 		logger.Error("Failed to bind the file port", "port", cfg.FilePort, "error", err)
@@ -171,7 +174,7 @@ func main() {
 		}
 	}()
 	lifecycleManager.RegisterShutdownHandler(fileServer.Shutdown)
-	lifecycleManager.Go(func() { owner.Run(ctx, conn, fileService) })
+	lifecycleManager.Go(func() { owner.Run(ctx, fileService, fileService) })
 
 	liveReg.RegisterWorker("connector")
 	lifecycleManager.Go(func() {
@@ -188,6 +191,20 @@ func main() {
 	startup.Done()
 	<-lifecycleManager.Done()
 	logger.Info("worker component stopped")
+}
+
+// pruneOutputs releases the outputs the worker holds for attempts whose Job
+// is gone: no exit record will hand them on.
+func pruneOutputs(ctx context.Context, jobs *k8sjobs.Jobs, svc *files.Service) error {
+	held, err := jobs.List(ctx)
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, j := range held {
+		keep[j.Attempt] = true
+	}
+	return svc.PruneOutputs(keep)
 }
 
 // runStep runs the stage step a Job's pod names, and returns its exit code:

@@ -29,14 +29,6 @@ import (
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
-// ErrAbsent is the error, wrapped, of an input no file is stored for.
-var ErrAbsent = errors.New("no file is stored for the input")
-
-// ErrUnavailable is the error, wrapped, of a transfer the worker could not
-// make now: execution-controller could not be reached, or the file could not
-// be read or written. Trying again may pass.
-var ErrUnavailable = errors.New("the file cannot be moved now")
-
 // Config holds the service's limits; a zero field selects its default.
 type Config struct {
 	// Streams is how many transfers to and from execution-controller run at
@@ -51,6 +43,9 @@ type Config struct {
 
 // Service serves the Jobs' files; see the package documentation.
 type Service struct {
+	// stop ends the downloads the requests for one cache key share, which
+	// no single request's end ends: the worker's own context.
+	stop    context.Context
 	cfg     Config
 	links   filelink.Signer
 	pods    ports.PodAddresses
@@ -64,8 +59,9 @@ type Service struct {
 	mu      sync.Mutex
 	flights map[string]*flight
 	// tooLarge are the cache keys whose file was larger than the cache's
-	// limit: their requests fetch the file with no try at keeping it.
-	tooLarge map[string]bool
+	// limit, with when that was found: for tooLargeKeep their requests fetch
+	// the file with no try at keeping it.
+	tooLarge map[string]time.Time
 }
 
 // flight is one revalidation of a cached input that the requests for the
@@ -75,9 +71,15 @@ type flight struct {
 	err  error
 }
 
+// tooLargeKeep is how long a cache key whose file was larger than the
+// cache's limit is served without a try at keeping it: a key that names an
+// image by tag can come to name a smaller file.
+const tooLargeKeep = time.Hour
+
 // New returns the Service. files is execution-controller, through the open
-// connection.
-func New(cfg Config, links filelink.Signer, pods ports.PodAddresses, files ports.Files, cache ports.FileCache,
+// connection; the downloads the requests for one cache key share end with
+// stop.
+func New(stop context.Context, cfg Config, links filelink.Signer, pods ports.PodAddresses, files ports.Files, cache ports.FileCache,
 	spool ports.OutputSpool, logger *slog.Logger) *Service {
 	if cfg.Streams <= 0 {
 		cfg.Streams = 8
@@ -85,14 +87,42 @@ func New(cfg Config, links filelink.Signer, pods ports.PodAddresses, files ports
 	if cfg.PodWait <= 0 {
 		cfg.PodWait = 5 * time.Second
 	}
-	return &Service{cfg: cfg, links: links, pods: pods, files: files, cache: cache, spool: spool, logger: logger, now: time.Now,
-		streams: make(chan struct{}, cfg.Streams), flights: map[string]*flight{}, tooLarge: map[string]bool{}}
+	return &Service{stop: stop, cfg: cfg, links: links, pods: pods, files: files, cache: cache, spool: spool, logger: logger, now: time.Now,
+		streams: make(chan struct{}, cfg.Streams), flights: map[string]*flight{}, tooLarge: map[string]time.Time{}}
 }
 
 var (
 	_ ports.Outputs  = (*Service)(nil)
 	_ ports.JobFiles = (*Service)(nil)
+	_ ports.Logs     = (*Service)(nil)
 )
+
+// DeliverLog hands execution-controller the log of attempt in one of the
+// transfers that may run at once (ports.Logs).
+func (s *Service) DeliverLog(ctx context.Context, att, log string) (string, string, error) {
+	release, err := s.slot(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	defer release()
+	return s.files.DeliverLog(ctx, att, log)
+}
+
+// PruneOutputs releases every output held for an attempt keep does not name:
+// one whose Job is gone, which no exit record will hand on.
+func (s *Service) PruneOutputs(keep map[string]bool) error {
+	held, err := s.spool.Attempts()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, att := range held {
+		if !keep[att] {
+			errs = append(errs, s.spool.Release(att))
+		}
+	}
+	return errors.Join(errs...)
+}
 
 // podAddressPoll is how often a request reads the pods while it waits for
 // the address of the pod it came from (Config.PodWait).
@@ -118,7 +148,7 @@ func (s *Service) check(ctx context.Context, token, peer string, out bool) (file
 	for {
 		addrs, err := s.pods.PodAddresses(ctx, l.Job)
 		if err != nil {
-			return filelink.Link{}, fmt.Errorf("%w: the pods of Job %s cannot be read: %v", ErrUnavailable, l.Job, err)
+			return filelink.Link{}, fmt.Errorf("%w: the pods of Job %s cannot be read: %v", ports.ErrFileUnavailable, l.Job, err)
 		}
 		if slices.ContainsFunc(addrs, func(a string) bool { return ip.Equal(net.ParseIP(a)) }) {
 			return l, nil
@@ -129,7 +159,7 @@ func (s *Service) check(ctx context.Context, token, peer string, out bool) (file
 		select {
 		case <-time.After(podAddressPoll):
 		case <-ctx.Done():
-			return filelink.Link{}, fmt.Errorf("%w: waiting for the pods of Job %s: %v", ErrUnavailable, l.Job, ctx.Err())
+			return filelink.Link{}, fmt.Errorf("%w: waiting for the pods of Job %s: %v", ports.ErrFileUnavailable, l.Job, ctx.Err())
 		}
 	}
 }
@@ -141,7 +171,7 @@ func (s *Service) slot(ctx context.Context) (func(), error) {
 	case s.streams <- struct{}{}:
 		return func() { <-s.streams }, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("%w: waiting for a free transfer: %v", ErrUnavailable, ctx.Err())
+		return nil, fmt.Errorf("%w: waiting for a free transfer: %v", ports.ErrFileUnavailable, ctx.Err())
 	}
 }
 
@@ -151,8 +181,7 @@ func (s *Service) slot(ctx context.Context) (func(), error) {
 // version; requests for the same key share that one check. A file larger
 // than the cache's limit is fetched for each request, and its key is
 // remembered so no later request tries to keep it. The caller
-// closes the body. Errors: filelink.ErrRefused and ErrExpired for a link the
-// pod may not use, ErrAbsent, and ErrUnavailable.
+// closes the body. Errors: as ports.JobFiles names them.
 func (s *Service) OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error) {
 	l, err := s.check(ctx, token, peer, false)
 	if err != nil {
@@ -164,18 +193,23 @@ func (s *Service) OpenInput(ctx context.Context, token, peer string) (io.ReadClo
 			return body, err
 		}
 		s.mu.Lock()
-		s.tooLarge[l.CacheKey] = true
+		s.tooLarge[l.CacheKey] = s.now()
 		s.mu.Unlock()
 	}
 	return s.fetch(ctx, l)
 }
 
-// knownTooLarge reports whether the file of key was larger than the cache's
-// limit.
+// knownTooLarge reports whether the file of key was found larger than the
+// cache's limit within tooLargeKeep.
 func (s *Service) knownTooLarge(key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.tooLarge[key]
+	at, ok := s.tooLarge[key]
+	if ok && s.now().Sub(at) >= tooLargeKeep {
+		delete(s.tooLarge, key)
+		return false
+	}
+	return ok
 }
 
 // fetch asks execution-controller for the link's input, holding a transfer
@@ -188,7 +222,7 @@ func (s *Service) fetch(ctx context.Context, l filelink.Link) (io.ReadCloser, er
 	f, err := s.files.Fetch(ctx, l.Attempt, l.File, "")
 	if err != nil {
 		release()
-		return nil, fmt.Errorf("%w: fetch %s of attempt %s: %v", ErrUnavailable, l.File, l.Attempt, err)
+		return nil, fmt.Errorf("%w: fetch %s of attempt %s: %v", ports.ErrFileUnavailable, l.File, l.Attempt, err)
 	}
 	switch {
 	case f.Refused != "":
@@ -196,11 +230,11 @@ func (s *Service) fetch(ctx context.Context, l filelink.Link) (io.ReadCloser, er
 		return nil, fmt.Errorf("%w: execution-controller refused %s of attempt %s: %s", filelink.ErrRefused, l.File, l.Attempt, f.Refused)
 	case f.Absent:
 		release()
-		return nil, fmt.Errorf("%w: %s of attempt %s", ErrAbsent, l.File, l.Attempt)
+		return nil, fmt.Errorf("%w: %s of attempt %s", ports.ErrFileAbsent, l.File, l.Attempt)
 	case f.Unchanged:
 		release()
 		return nil, fmt.Errorf("%w: execution-controller answered %s of attempt %s unchanged, though the worker keeps no copy",
-			ErrUnavailable, l.File, l.Attempt)
+			ports.ErrFileUnavailable, l.File, l.Attempt)
 	}
 	return &heldBody{ReadCloser: f.Body, release: release}, nil
 }
@@ -227,9 +261,9 @@ func (s *Service) cached(ctx context.Context, l filelink.Link) (io.ReadCloser, e
 	body, _, ok, err := s.cache.Open(l.CacheKey)
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("%w: read the kept copy of %s: %v", ErrUnavailable, l.File, err)
+		return nil, fmt.Errorf("%w: read the kept copy of %s: %v", ports.ErrFileUnavailable, l.File, err)
 	case !ok:
-		return nil, fmt.Errorf("%w: the kept copy of %s went before it could be read", ErrUnavailable, l.File)
+		return nil, fmt.Errorf("%w: the kept copy of %s went before it could be read", ports.ErrFileUnavailable, l.File)
 	}
 	return body, nil
 }
@@ -246,8 +280,9 @@ func (s *Service) revalidate(ctx context.Context, l filelink.Link) error {
 	s.mu.Unlock()
 	if !joined {
 		// The flight serves every pod that waits for the key, so the first
-		// pod's request ending does not end it; the link's time bounds it.
-		flightCtx, cancel := context.WithDeadline(context.WithoutCancel(ctx), l.Expires)
+		// pod's request ending does not end it; the link's time and the
+		// worker's own end bound it.
+		flightCtx, cancel := context.WithDeadline(s.stop, l.Expires)
 		f.err = s.refresh(flightCtx, l)
 		cancel()
 		s.mu.Lock()
@@ -259,7 +294,7 @@ func (s *Service) revalidate(ctx context.Context, l filelink.Link) error {
 	case <-f.done:
 		return f.err
 	case <-ctx.Done():
-		return fmt.Errorf("%w: waiting for %s: %v", ErrUnavailable, l.File, ctx.Err())
+		return fmt.Errorf("%w: waiting for %s: %v", ports.ErrFileUnavailable, l.File, ctx.Err())
 	}
 }
 
@@ -279,7 +314,7 @@ func (s *Service) refresh(ctx context.Context, l filelink.Link) error {
 	defer release()
 	f, err := s.files.Fetch(ctx, l.Attempt, l.File, have)
 	if err != nil {
-		return fmt.Errorf("%w: fetch %s of attempt %s: %v", ErrUnavailable, l.File, l.Attempt, err)
+		return fmt.Errorf("%w: fetch %s of attempt %s: %v", ports.ErrFileUnavailable, l.File, l.Attempt, err)
 	}
 	switch {
 	case f.Refused != "":
@@ -288,7 +323,7 @@ func (s *Service) refresh(ctx context.Context, l filelink.Link) error {
 		if err := s.cache.Drop(l.CacheKey); err != nil {
 			s.logger.Warn("Dropping the kept copy of a file no longer stored failed", "cache_key", l.CacheKey, "error", err)
 		}
-		return fmt.Errorf("%w: %s of attempt %s", ErrAbsent, l.File, l.Attempt)
+		return fmt.Errorf("%w: %s of attempt %s", ports.ErrFileAbsent, l.File, l.Attempt)
 	case f.Unchanged:
 		return nil
 	}
@@ -297,7 +332,7 @@ func (s *Service) refresh(ctx context.Context, l filelink.Link) error {
 		if errors.Is(err, ports.ErrTooLargeToKeep) {
 			return err
 		}
-		return fmt.Errorf("%w: keep %s of attempt %s: %v", ErrUnavailable, l.File, l.Attempt, err)
+		return fmt.Errorf("%w: keep %s of attempt %s: %v", ports.ErrFileUnavailable, l.File, l.Attempt, err)
 	}
 	s.logger.Info("Kept a copy of a file that never changes", "cache_key", l.CacheKey, "version", f.Version, "bytes", f.Size)
 	return nil
@@ -307,7 +342,7 @@ func (s *Service) refresh(ctx context.Context, l filelink.Link) error {
 // pod at peer, until the attempt ended and the worker hands it to
 // execution-controller. Errors: filelink.ErrRefused and ErrExpired for a
 // link the pod may not use, ports.ErrTooLarge for a body over
-// workerprotocol.MaxOutputBytes, and ErrUnavailable.
+// workerprotocol.MaxOutputBytes, and ports.ErrFileUnavailable.
 func (s *Service) ReceiveOutput(ctx context.Context, token, peer string, body io.Reader) error {
 	l, err := s.check(ctx, token, peer, true)
 	if err != nil {
@@ -317,7 +352,7 @@ func (s *Service) ReceiveOutput(ctx context.Context, token, peer string, body io
 		if errors.Is(err, ports.ErrTooLarge) {
 			return err
 		}
-		return fmt.Errorf("%w: hold %s of attempt %s: %v", ErrUnavailable, l.File, l.Attempt, err)
+		return fmt.Errorf("%w: hold %s of attempt %s: %v", ports.ErrFileUnavailable, l.File, l.Attempt, err)
 	}
 	return nil
 }

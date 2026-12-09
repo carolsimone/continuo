@@ -19,6 +19,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
@@ -32,6 +33,8 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -43,18 +46,47 @@ const (
 // memory store.
 func startFiles(t *testing.T) (*harness, *objectstoretest.Memory) {
 	t.Helper()
+	h, mem, _ := startFilesWith(t, nil)
+	return h, mem
+}
+
+// replacing is a file store whose Open replaces the file it opens once it
+// opened it, as a compile leg that stores the file again at that moment does.
+type replacing struct {
+	ports.FileStore
+	mem  *objectstoretest.Memory
+	once bool
+}
+
+func (r *replacing) Open(ctx context.Context, location string) (io.ReadCloser, error) {
+	body, err := r.FileStore.Open(ctx, location)
+	if err == nil && !r.once {
+		r.once = true
+		ref, _ := objectstore.ParseRef(location)
+		_ = r.mem.Put(ctx, ref, []byte("a newer file of another size"), "application/octet-stream")
+	}
+	return body, err
+}
+
+// startFilesWith is startFiles, the store wrapped by wrap when it is set.
+func startFilesWith(t *testing.T, wrap func(ports.FileStore, *objectstoretest.Memory) ports.FileStore) (*harness, *objectstoretest.Memory, ports.FileStore) {
+	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	mem := objectstoretest.NewMemory("continuo-artifacts")
+	var store ports.FileStore = s3adapter.NewFileStore(mem)
+	if wrap != nil {
+		store = wrap(store, mem)
+	}
 	files := workerfiles.New(workerfiles.Deps{
 		NewUoW: func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
-		Store:  s3adapter.NewFileStore(mem), Logger: quiet,
+		Store:  store, Logger: quiet,
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), wakeSignal{ch: make(chan struct{}, 1)})},
 		[]workergrpc.Option{workergrpc.WithFiles(files)})
-	return h, mem
+	return h, mem, store
 }
 
 // assignWithFiles stores an attempt handed to worker, whose Run's recipe
@@ -199,4 +231,28 @@ func TestTheWorkerDeliversAnOutputItsRecipeNames(t *testing.T) {
 
 	assert.NotEmpty(t, deliver("parse-cache", "x").GetRefused(), "an input is no output")
 	assert.NotEmpty(t, deliver("extras", "x").GetRefused(), "a file the recipe does not name")
+}
+
+// A file replaced between reading its version and opening it is never sent
+// under the older version: the worker is told to fetch it again, and then
+// gets the newer file with its own version.
+func TestAFileReplacedWhileItIsOpenedIsFetchedAgain(t *testing.T) {
+	h, mem, _ := startFilesWith(t, func(s ports.FileStore, m *objectstoretest.Memory) ports.FileStore {
+		return &replacing{FileStore: s, mem: m}
+	})
+	cert := h.register(t, "worker")
+	d := assignWithFiles(t, h.db)
+	ref, _ := objectstore.ParseRef(parseCacheAt)
+	require.NoError(t, mem.Put(context.Background(), ref, []byte("first"), "application/octet-stream"))
+	client := h.dial(t, cert)
+
+	down, err := client.Fetch(context.Background(), &workerv1.FetchRequest{Attempt: d.ID().String(), File: "parse-cache"})
+	require.NoError(t, err)
+	_, err = down.Recv()
+	require.Error(t, err, "the answer to a request whose file changed meanwhile is an error the worker retries")
+	assert.Equal(t, codes.Unavailable, status.Code(err))
+
+	header, data := fetch(t, client, d.ID().String(), "parse-cache", "")
+	assert.Equal(t, "a newer file of another size", string(data))
+	assert.Equal(t, uint64(len(data)), header.GetSize())
 }

@@ -22,7 +22,7 @@ import (
 )
 
 // Cache implements ports.FileCache in one folder. It forgets what it kept
-// when the worker starts again: New empties the folder.
+// when the worker starts again: NewCache empties the folder.
 type Cache struct {
 	dir   string
 	limit int64
@@ -94,21 +94,19 @@ func (c *Cache) Keep(key, version string, body io.Reader) error {
 		return fmt.Errorf("%w: %s is larger than %d bytes", ports.ErrTooLargeToKeep, key, c.limit)
 	}
 	path := filepath.Join(c.dir, name)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// The earlier copy under key goes first, from the index whether or not
+	// its file could be removed (a reader that opened it keeps reading it),
+	// then room is made for the new one, so the copies never take more than
+	// the limit once it is in place.
+	_ = c.forget(key)
+	c.makeRoom(n)
 	if err := os.Rename(tmp.Name(), path); err != nil {
 		return fmt.Errorf("keep a copy of %s: %w", key, err)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if old, ok := c.kept[key]; ok && old.path != path {
-		// The earlier copy goes from the index whether or not its file could
-		// be removed, so the index never names a file the limit forgot.
-		_ = c.forget(key)
-	} else if ok {
-		c.total -= old.size
-	}
 	c.kept[key] = &copyOf{path: path, version: version, size: n, lastUsed: c.now()}
 	c.total += n
-	c.trim(key)
 	return nil
 }
 
@@ -133,13 +131,13 @@ func (c *Cache) forget(key string) error {
 	return nil
 }
 
-// trim drops the copies used longest ago, never keep, while the copies take
-// more than the limit; the caller holds c.mu.
-func (c *Cache) trim(keep string) {
-	for c.total > c.limit {
+// makeRoom drops the copies used longest ago until n more bytes fit the
+// limit beside them; the caller holds c.mu.
+func (c *Cache) makeRoom(n int64) {
+	for c.total+n > c.limit {
 		oldest := ""
 		for key, k := range c.kept {
-			if key != keep && (oldest == "" || k.lastUsed.Before(c.kept[oldest].lastUsed)) {
+			if oldest == "" || k.lastUsed.Before(c.kept[oldest].lastUsed) {
 				oldest = key
 			}
 		}
@@ -158,7 +156,8 @@ func hashOf(s string) string {
 // Spool implements ports.OutputSpool in one folder, a folder per attempt.
 // What it holds outlives a restart of the worker's container, so the outputs
 // of an attempt that ended meanwhile are still handed on; the worker
-// releases them once it built the attempt's exit record.
+// releases them once it built the attempt's exit record, and at start-up
+// those of attempts whose Job is gone.
 type Spool struct {
 	dir string
 }
@@ -228,6 +227,21 @@ func (s *Spool) Open(attempt, file string) (io.ReadCloser, bool, error) {
 		return nil, false, fmt.Errorf("open output %s of attempt %s: %w", file, attempt, err)
 	}
 	return f, true, nil
+}
+
+// Attempts implements ports.OutputSpool.
+func (s *Spool) Attempts() ([]string, error) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return nil, fmt.Errorf("list the output spool %s: %w", s.dir, err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+	return out, nil
 }
 
 // Release implements ports.OutputSpool.

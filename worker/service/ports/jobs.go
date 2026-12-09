@@ -146,7 +146,25 @@ type OutputSpool interface {
 	Open(attempt, file string) (body io.ReadCloser, ok bool, err error)
 	// Release removes every output held for attempt.
 	Release(attempt string) error
+	// Attempts lists the attempts it holds outputs of.
+	Attempts() ([]string, error)
 }
+
+// Logs hands execution-controller the log of an attempt that ended.
+type Logs interface {
+	// DeliverLog hands over the log of attempt and returns where
+	// execution-controller stored it (empty for an empty log), or its
+	// refusal; an error is a delivery to try again.
+	DeliverLog(ctx context.Context, attempt, log string) (location, refused string, err error)
+}
+
+// ErrFileAbsent is the error, wrapped, of an input no file is stored for.
+var ErrFileAbsent = errors.New("no file is stored for the input")
+
+// ErrFileUnavailable is the error, wrapped, of a file transfer the worker
+// could not make now: execution-controller could not be reached, or the file
+// could not be read or written. Trying again may pass.
+var ErrFileUnavailable = errors.New("the file cannot be moved now")
 
 // ErrTooLarge is the error, wrapped, of an output larger than the limit the
 // OutputSpool was given.
@@ -155,8 +173,8 @@ var ErrTooLarge = errors.New("the file is larger than the limit")
 // JobFiles serves the files of the worker's Jobs on its file port, for the
 // pod at peer (an IP address) that holds the link token. Errors:
 // filelink.ErrRefused and filelink.ErrExpired for a link the pod may not
-// use, an input no file is stored for, ErrTooLarge for an output over the
-// limit, and a transfer to try again.
+// use, ErrFileAbsent for an input no file is stored for, ErrTooLarge for an
+// output over the limit, and ErrFileUnavailable for a transfer to try again.
 type JobFiles interface {
 	// OpenInput returns the input file the link names; the caller closes it.
 	OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error)

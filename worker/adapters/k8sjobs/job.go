@@ -173,7 +173,7 @@ func stepContainer(s Settings, r recipe.Recipe, attempt string, expires time.Tim
 	for _, f := range files {
 		token := s.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: attempt, File: f.ID, Out: out,
 			CacheKey: f.CacheKey, Expires: expires})
-		listed = append(listed, stage.File{ID: f.ID, URL: strings.TrimRight(s.Steps.URL, "/") + "/files/" + token,
+		listed = append(listed, stage.File{ID: f.ID, URL: strings.TrimRight(s.Steps.URL, "/") + filelink.Path + token,
 			Path: path.Join(stageRoot, f.Scratch, f.Name), Optional: f.Optional})
 		if !slices.Contains(folders, f.Scratch) {
 			folders = append(folders, f.Scratch)

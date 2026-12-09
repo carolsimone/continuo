@@ -34,6 +34,9 @@ type Service struct {
 // New returns the Service.
 func New(deps Deps) *Service { return &Service{deps: deps} }
 
+// errChanged marks a file stored again while it was opened.
+var errChanged = errors.New("the file changed while it was opened")
+
 // Opened is the answer to Open. Refused says why the worker may not read the
 // file; Absent that no file is stored for it; Unchanged that the stored file
 // is still the version the worker keeps. With none of them set, Body reads the
@@ -49,8 +52,9 @@ type Opened struct {
 
 // Open opens the input file of the attempt for worker, unless the worker's
 // copy is current: have names the version the worker keeps, empty when it
-// keeps none. An error is a store or a database that failed, which the
-// worker tries again; the caller closes Body.
+// keeps none. An error is a store or a database that failed, or a file
+// stored again while it was opened, which the worker tries again; the caller
+// closes Body.
 func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, file, have string) (Opened, error) {
 	place, refused, err := s.place(ctx, worker, attempt, file, false)
 	if err != nil || refused != "" {
@@ -68,8 +72,7 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 		return Opened{}, fmt.Errorf("input %s of attempt %s: the store reports a size of %d bytes", file, attempt, stored)
 	}
 	size := uint64(stored)
-	switch {
-	case have != "" && have == version:
+	if have != "" && have == version {
 		return Opened{Unchanged: true, Version: version, Size: size}, nil
 	}
 	body, err := s.deps.Store.Open(ctx, place.Location)
@@ -78,6 +81,14 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 		return Opened{Absent: true}, nil
 	case err != nil:
 		return Opened{}, fmt.Errorf("open input %s of attempt %s: %w", file, attempt, err)
+	}
+	// A file stored again between reading its version and opening it would
+	// reach the worker under the older version, which the worker would then
+	// keep as current: such a request fails, and the worker asks again.
+	if again, _, err := s.deps.Store.Version(ctx, place.Location); err != nil || again != version {
+		_ = body.Close()
+		return Opened{}, fmt.Errorf("input %s of attempt %s changed while it was opened (version %s, then %s): %w",
+			file, attempt, version, again, errors.Join(err, errChanged))
 	}
 	return Opened{Version: version, Size: size, Body: body}, nil
 }

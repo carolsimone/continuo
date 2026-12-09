@@ -19,6 +19,10 @@ import (
 	"time"
 )
 
+// Path is the path of the worker's file port under which each link's token
+// is served: <file port URL><Path><token>.
+const Path = "/files/"
+
 // Link is what one link allows: the pods of Job, which runs Attempt, read
 // (Out false) or write (Out true) the recipe's file File until Expires. A
 // link to an input that never changes carries the recipe's CacheKey, so the

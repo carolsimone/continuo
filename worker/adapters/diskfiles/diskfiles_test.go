@@ -3,6 +3,7 @@ package diskfiles_test
 import (
 	"bytes"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -94,6 +95,9 @@ func TestTheSpoolHoldsOutputsPerAttemptUntilReleased(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "{}", readAll(t, body))
 
+	held, err := s.Attempts()
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"a1", "a2"}, held)
 	require.NoError(t, s.Release("a1"))
 	_, ok, err = s.Open("a1", "manifest")
 	require.NoError(t, err)
@@ -125,4 +129,29 @@ func TestTheSpoolKeepsWhatItHeldAcrossARestart(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "{}", readAll(t, body))
+}
+
+// Replacing a copy frees its room first, and room for a new copy is made
+// before it is kept, so the copies never take more than the limit.
+func TestTheCacheNeverHoldsMoreThanItsLimit(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "cache")
+	c, err := diskfiles.NewCache(dir, 10)
+	require.NoError(t, err)
+	require.NoError(t, c.Keep("a", "v1", strings.NewReader("aaaaaa")))
+	require.NoError(t, c.Keep("a", "v2", strings.NewReader("aaaaaaaa")))
+	_, version, ok, _ := c.Open("a")
+	require.True(t, ok, "a newer copy of the same key replaces the older one within the limit")
+	assert.Equal(t, "v2", version)
+	require.NoError(t, c.Keep("b", "v1", strings.NewReader("bbbbbb")))
+	_, _, keptA, _ := c.Open("a")
+	assert.False(t, keptA, "a made room for b")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	total := int64(0)
+	for _, e := range entries {
+		info, err := e.Info()
+		require.NoError(t, err)
+		total += info.Size()
+	}
+	assert.LessOrEqual(t, total, int64(10))
 }

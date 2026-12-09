@@ -22,7 +22,6 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
-	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -51,7 +50,7 @@ type Config struct {
 	CreateBackoff time.Duration
 	// StoreWait is how long an exit record waits for its log and its
 	// outputs to be stored before it goes without the ones still missing.
-	// Default workerprotocol.FileStoreWait, 2 minutes.
+	// Default 2 minutes.
 	StoreWait time.Duration
 	// DeadlineGrace is how long past a Job's deadline the worker waits for
 	// Kubernetes to stop it before it deletes the Job itself. Default 30
@@ -80,7 +79,7 @@ func (c Config) withDefaults() Config {
 	def(&c.JobTTL, 30*time.Minute)
 	def(&c.Cleanup, time.Minute)
 	def(&c.CreateBackoff, time.Second)
-	def(&c.StoreWait, workerprotocol.FileStoreWait)
+	def(&c.StoreWait, 2*time.Minute)
 	def(&c.DeadlineGrace, 30*time.Second)
 	def(&c.StopWarn, time.Minute)
 	def(&c.StopPoll, 500*time.Millisecond)
@@ -102,7 +101,7 @@ const intentQueue = 256
 type Owner struct {
 	cfg     Config
 	jobs    ports.Jobs
-	files   ports.Files
+	logs    ports.Logs
 	outputs ports.Outputs
 	logger  *slog.Logger
 	now     func() time.Time
@@ -213,11 +212,11 @@ func (o *Owner) Restore(ctx context.Context) error {
 }
 
 // Run acts on intents, follows the held attempts, delivers their logs
-// through files and hands their outputs over through outputs, sends again
+// through logs and hands their outputs over through outputs, sends again
 // the records that wait to be stored and deletes the Jobs whose window
 // passed, until ctx ends. With nil outputs an attempt's outputs are missing.
-func (o *Owner) Run(ctx context.Context, files ports.Files, outputs ports.Outputs) {
-	o.files, o.outputs = files, outputs
+func (o *Owner) Run(ctx context.Context, logs ports.Logs, outputs ports.Outputs) {
+	o.logs, o.outputs = logs, outputs
 	go o.actOnIntents(ctx)
 	check := time.NewTicker(o.cfg.Check)
 	defer check.Stop()
@@ -829,7 +828,7 @@ func (o *Owner) deliver(ctx context.Context, h *held, log string) string {
 	}
 	wait := time.Second
 	for {
-		location, refused, err := o.files.DeliverLog(ctx, h.attempt, log)
+		location, refused, err := o.logs.DeliverLog(ctx, h.attempt, log)
 		switch {
 		case err == nil && refused == "":
 			return location

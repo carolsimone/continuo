@@ -105,11 +105,6 @@ const MaxFileBytes = 128 << 20
 // never holding it whole.
 const MaxOutputBytes = 1 << 30
 
-// FileStoreWait is how long the worker waits for every output of an attempt
-// to be stored before it sends the attempt's exit record without the ones
-// still missing.
-const FileStoreWait = 2 * time.Minute
-
 // FileChunkBytes is how many bytes of a file one FileChunk carries at most.
 const FileChunkBytes = 1 << 20
 
