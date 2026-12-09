@@ -155,6 +155,26 @@ func TestTheEndingsBeforeAJobGiveTheWatchsReasons(t *testing.T) {
 	assert.Empty(t, stopped.Reason, "a Job deleted after a stop was asked for is the stop's doing")
 }
 
+// An ending the worker decided outright, such as a start error, carries the
+// worker's own sentence as the attempt's message, not what Kubernetes wrote on
+// the container once the worker deleted the Job: a container that never
+// started is shown terminated with ContainerStatusUnknown. Any other ending
+// keeps the failed container's words.
+func TestADecidedEndingCarriesTheWorkersSentenceAsItsMessage(t *testing.T) {
+	sentence := `the image of container python-job names its user "continuo" by name, so Kubernetes cannot check that it is not root: ` +
+		"name the user by number, a number other than 0, in the image (for example USER 1000)"
+	gone := model.ContainerEnd{Name: "python-job", Terminated: true, ExitCode: 137, Reason: "ContainerStatusUnknown",
+		Message: "The container could not be located when the pod was terminated"}
+	f := model.ExitRecord{Ending: pkgmodel.WorkerEndingImageUser, PlatformText: sentence, Containers: []model.ContainerEnd{gone}}.Facts(false)
+	assert.Equal(t, pkgmodel.FailureReasonImageUser, f.Reason)
+	assert.Equal(t, sentence, f.Message)
+
+	failed := model.ContainerEnd{Name: "python-job", Terminated: true, ExitCode: 1, Reason: "Error", Message: "boom"}
+	f = model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, PlatformText: "Job has reached the specified backoff limit",
+		Containers: []model.ContainerEnd{failed}}.Facts(false)
+	assert.Equal(t, "Error: boom", f.Message, "an ending the worker did not decide keeps the container's words")
+}
+
 // Every word of the worker_ending vocabulary has a meaning in
 // execution-controller.
 func TestEveryWorkerEndingHasAMeaning(t *testing.T) {

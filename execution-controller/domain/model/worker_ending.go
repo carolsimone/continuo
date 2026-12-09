@@ -122,8 +122,9 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // decides the attempt (the main container once it terminated, else the first
 // init container that failed), the first container that exited non-zero,
 // the failure reason the ending stands for (decided outright, or read by
-// Classify against a stop as Kubernetes' words are), and the message: the deciding
-// container's reason and message, else the record's platform text. An
+// Classify against a stop as Kubernetes' words are), and the message: the
+// record's platform text for an ending the worker decided outright, else the
+// deciding container's reason and message, else the record's platform text. An
 // ending execution-controller does not know leaves the reason to the exit
 // code. A main container that failed naming one of fullRefreshReasons,
 // seedLoadMacroReasons or loadRefusedReasons on its termination message (the
@@ -139,7 +140,7 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	if r.stoppedByWorker(stopRequested) {
 		f.WorkerStop, reason = WorkerStopStopped, ""
 	}
-	if _, decided := decidedEndings[r.Ending]; decided {
+	if decidedEnding(r.Ending) {
 		f.Reason = reason
 	} else {
 		f.EndingReason = reason
@@ -171,10 +172,20 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	if f.FailedContainer == "" && main != nil && main.Terminated && main.ExitCode != 0 {
 		f.FailedContainer = main.Name
 	}
-	if f.Message == "" {
+	if f.Message == "" || (f.Reason != "" && decidedEnding(r.Ending) && r.PlatformText != "") {
 		f.Message = r.PlatformText
 	}
 	return f
+}
+
+// decidedEnding reports whether the worker decided ending outright, in which
+// case its own sentence, the record's platform text, says why the attempt
+// ended: a container the worker never let start is shown terminated with
+// Kubernetes' ContainerStatusUnknown once its Job is deleted, which says
+// nothing of the cause.
+func decidedEnding(ending pkgmodel.WorkerEnding) bool {
+	_, decided := decidedEndings[ending]
+	return decided
 }
 
 // stoppedByWorker reports whether the record says a stop ended the attempt:
