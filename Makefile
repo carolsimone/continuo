@@ -162,22 +162,42 @@ GO_TEST_ALONE := pkg catalog
 GO_TEST_REST := $(filter-out $(GO_TEST_ALONE),$(GO_COMPONENTS) pkg)
 
 # The host ports the data dependencies publish, which docker-compose.yml reads
-# under the same names. Set them to run a second stack beside one that holds the
-# defaults, such as another worktree's:
+# under the same names. A worktree's compose project is named after its
+# directory, so two worktrees' stacks share nothing but these ports, and
+# COMPOSE_PROJECT_NAME names the project otherwise. Tests never point at another
+# worktree's database: an applied migration it does not know about fails its next
+# Flyway validation. These are not named REDIS_PORT and the like because those
+# are the components' own configuration, which tests read.
+#
+# make test-deps-up, and make test-go when it starts the dependencies (SKIP_DEPS
+# is not 1), choose the ports with scripts/pick-test-ports.sh before the lines
+# below read them, so two worktrees run their stacks side by side with no port
+# named. A goal that only depends on them, such as ci, chooses none and reads
+# what the file remembers, else the defaults.
+#
+# The four ports are the first of these sets in which every port is free: the
+# ports TEST_PORTS_FILE (.test-ports in the worktree, not tracked) remembers, the
+# defaults, the defaults moved by an offset that the worktree's directory name
+# gives. A port is free when nothing listens on it or when this worktree's own
+# stack publishes it, which is reused. The script writes the ports to
+# TEST_PORTS_FILE, so every later make in the worktree, such as
+# make test-go SKIP_DEPS=1, reads them, and prints them in one line. Delete the
+# file to choose again.
+#
+# A port set on the command line or in the environment is used as it is, never
+# checked, and written to the file, so a port named in use fails at the start of
+# the stack, not here. Set all four to name a stack by hand:
 #   make test-go COMPONENT=pkg PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 \
 #     NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474
-# A worktree's compose project is named after its directory, so the two stacks
-# share nothing else; COMPOSE_PROJECT_NAME names it otherwise. Tests never point
-# at another worktree's database: an applied migration it does not know about
-# fails its next Flyway validation. These are not named REDIS_PORT and the like
-# because those are the components' own configuration, which tests read.
-#
-# test-deps-up remembers the ports it started the dependencies on in
-# TEST_PORTS_FILE (.test-ports in the worktree, not tracked), and every later
-# make in the worktree reads them, so a second run needs no ports named. A port
-# set on the command line or in the environment wins over the remembered one;
-# delete the file to go back to the defaults.
 TEST_PORTS_FILE ?= .test-ports
+test_ports_named = $(if $(filter-out undefined,$(origin $(1))),'$(1)=$($(1))')
+ifneq ($(if $(filter 1,$(SKIP_DEPS)),,$(filter test-deps-up test-go,$(MAKECMDGOALS))),)
+TEST_PORTS_PICKED := $(shell env $(foreach port,PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT,$(call test_ports_named,$(port))) \
+  DOCKER_COMPOSE='$(DOCKER_COMPOSE)' bash '$(CURDIR)/scripts/pick-test-ports.sh' '$(TEST_PORTS_FILE)' '$(notdir $(CURDIR))' && echo picked)
+ifneq ($(TEST_PORTS_PICKED),picked)
+$(error the host ports of the test dependencies could not be chosen, see above)
+endif
+endif
 -include $(TEST_PORTS_FILE)
 PG_HOST_PORT ?= 5432
 REDIS_HOST_PORT ?= 6379
@@ -204,8 +224,6 @@ test-deps-up:
 	  $(DOCKER_COMPOSE) rm -fsv $$f >/dev/null 2>&1 || true; \
 	  $(DOCKER_COMPOSE) up --build --exit-code-from $$f --abort-on-container-exit $$f || exit 1; \
 	done
-	@printf '%s ?= %s\n' PG_HOST_PORT $(PG_HOST_PORT) REDIS_HOST_PORT $(REDIS_HOST_PORT) \
-	  NEO4J_HOST_PORT $(NEO4J_HOST_PORT) NEO4J_HTTP_HOST_PORT $(NEO4J_HTTP_HOST_PORT) > $(TEST_PORTS_FILE)
 
 .PHONY: test-deps-down
 test-deps-down:
@@ -477,9 +495,16 @@ test-topology:
 # single-architecture copy fails.
 # check-dead-go_test.sh runs check-dead-go.sh with a stub go and deadcode: a
 # deadcode built by another Go is never used, and DEADCODE overrides the choice.
-# test-go-env_test.sh runs test-deps-up and test-go with a stub compose and go: the
-# host ports reach compose and the tests, test-deps-up remembers them for later
-# runs, PKGS, RUN and SKIP_DEPS narrow a run, and each one-shot job is rebuilt.
+# test-go-env_test.sh runs test-deps-up and test-go with a stub compose, go and
+# port probe: the host ports reach compose and the tests, test-deps-up chooses
+# them when no port is named (free ones, in the same run as the tests that read
+# them) and remembers them for later runs, a stack of the worktree is reused, a
+# named port wins, no free port fails before anything starts, PKGS, RUN and
+# SKIP_DEPS narrow a run, and each one-shot job is rebuilt.
+# pick-test-ports_test.sh runs the script that chooses those ports with a stub
+# probe and compose: the defaults, else the ports remembered, else an offset of
+# the defaults that the worktree's name gives, each set whole; a named port is
+# kept; and the probe itself sees a real listener.
 # flake-check_test.sh runs flake-check.sh --list in a throwaway repository: it
 # picks the packages of every changed Go file, committed, uncommitted or new,
 # in their modules (a deleted file's too, while its package remains), leaves
@@ -546,7 +571,9 @@ test-topology:
 # cross-cutting static guards, among them pkg/deploycheck's TestNoRetiredNames,
 # which fails on a name retired-names.yaml lists in any tracked file, and
 # TestOneSentencePerLine, which fails on a line that starts a second sentence
-# in a file that declares "One sentence per line", and
+# (a table row aside) in a file that declares "One sentence per line",
+# TestEveryArchPackFileDeclaresOneSentencePerLine, which fails on a file of
+# docs/arch that does not declare it, and
 # TestDocumentsNameOnlyTestsThatExist, which fails on a test name in a
 # Markdown or YAML file or a Makefile that no test file declares) and
 # tests/e2e/stub-llm (the canned model the remediation e2e scenarios read as
@@ -572,6 +599,7 @@ guards:
 	bash scripts/check-dead-go.sh
 	bash scripts/check-dead-go_test.sh
 	bash scripts/test-go-env_test.sh
+	bash scripts/pick-test-ports_test.sh
 	bash scripts/flake-check_test.sh
 	bash scripts/check-ci-alignment.sh
 	bash scripts/check-ci-alignment_test.sh

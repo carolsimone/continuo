@@ -40,7 +40,7 @@ chmod +x "$tmp/bin/"*
 # stdout in $tmp/stdout, everything else in $tmp/out, calls in $tmp/log.
 mk(){
   : > "$tmp/log"
-  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" TEST_PORTS_PROBE=false \
     make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$tmp/test-ports" "$@" >"$tmp/stdout" 2>"$tmp/out"
   rc=$?
 }

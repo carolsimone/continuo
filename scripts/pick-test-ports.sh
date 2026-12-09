@@ -1,0 +1,176 @@
+#!/usr/bin/env bash
+# Chooses the host ports the test dependencies (Postgres, Redis, Neo4j) publish,
+# so two worktrees can run their stacks side by side with no port named.
+#
+# The Makefile runs it before it reads its ports, for `make test-deps-up` and
+# for `make test-go` when it starts the dependencies (SKIP_DEPS is not 1).
+#
+# Usage: bash scripts/pick-test-ports.sh PORTS_FILE WORKTREE_NAME
+#
+# PORTS_FILE is the file the Makefile includes (TEST_PORTS_FILE, .test-ports in
+# the worktree). The script writes it, in the Makefile's syntax, with the four
+# ports to use, and prints them in one line on standard error.
+#
+# A port the caller named (PG_HOST_PORT, REDIS_HOST_PORT, NEO4J_HOST_PORT,
+# NEO4J_HTTP_HOST_PORT set in the environment) is used as it is and never
+# checked: the caller asked for it. Every other port is the first of these that
+# is usable, the four chosen together:
+#   1. the ports PORTS_FILE remembers, so a later run in the worktree finds its
+#      stack where it left it;
+#   2. the defaults, 5432, 6379, 7687 and 7474;
+#   3. the defaults plus one offset, a multiple of 10 from 10 to 20000, tried
+#      from the offset the worktree's name hashes to, so two worktrees start
+#      their search in different places and the same worktree always starts in
+#      the same one.
+# A port is usable when nothing listens on it, or when this worktree's own
+# stack publishes it (`docker compose port`, a compose project being named
+# after the worktree's directory), since that stack is the one to reuse.
+# Offset ports stay below 32768, the start of the ranges the operating system
+# gives to outgoing connections, and no two services' ports can meet at one
+# offset.
+# The check and the start of the stack are two steps: two worktrees that choose
+# at the same moment can choose the same ports. The second stack then fails to
+# start with "port is already allocated", and running the command again chooses
+# others, since the ports are in use by then.
+#
+# Environment:
+#   DOCKER_COMPOSE      the compose command (default: docker compose)
+#   TEST_PORTS_PROBE    a command that exits 0 when a port, its argument, is in
+#                       use; the default connects to it on 127.0.0.1
+set -euo pipefail
+
+# Each port: the variable the Makefile and docker-compose.yml read, the compose
+# service that publishes it, the port inside the container, and its default.
+NAMES=(PG_HOST_PORT REDIS_HOST_PORT NEO4J_HOST_PORT NEO4J_HTTP_HOST_PORT)
+SERVICES=(postgres redis neo4j neo4j)
+INNER=(5432 6379 7687 7474)
+DEFAULTS=(5432 6379 7687 7474)
+
+# The offsets are multiples of OFFSET_STEP, OFFSET_SLOTS of them, and TRIES of
+# them are tried before the script gives up.
+OFFSET_STEP=10
+OFFSET_SLOTS=2000
+TRIES=200
+
+# port_in_use PORT: succeeds when something listens on PORT.
+port_in_use() {
+  if [ -n "${TEST_PORTS_PROBE:-}" ]; then
+    "$TEST_PORTS_PROBE" "$1"
+    return
+  fi
+  (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+}
+
+# published_by_own_stack INDEX PORT: succeeds when this worktree's compose
+# project publishes PORT for the service of port INDEX.
+published_by_own_stack() {
+  local out
+  # shellcheck disable=SC2086
+  out="$(${DOCKER_COMPOSE:-docker compose} port "${SERVICES[$1]}" "${INNER[$1]}" 2>/dev/null)" || return 1
+  [ "${out##*:}" = "$2" ]
+}
+
+# usable INDEX PORT: succeeds when PORT can serve port INDEX.
+usable() {
+  ! port_in_use "$2" || published_by_own_stack "$1" "$2"
+}
+
+# remembered FILE NAME: the port FILE holds for NAME, empty when it holds none.
+remembered() {
+  [ -f "$1" ] || return 0
+  sed -n "s/^$2 ?= \([0-9][0-9]*\)\$/\1/p" "$1" | tail -n 1
+}
+
+# is_port VALUE: succeeds when VALUE is a port number.
+is_port() {
+  case "$1" in
+    '' | *[!0-9]*) return 1 ;;
+  esac
+  [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+# set_usable CANDIDATE...: succeeds when every port of the candidates the
+# caller did not name is usable.
+set_usable() {
+  local i
+  for i in 0 1 2 3; do
+    [ -n "${named[$i]}" ] || usable "$i" "$1" || return 1
+    shift
+  done
+}
+
+# offset_ports OFFSET: the defaults plus OFFSET, as four words.
+offset_ports() {
+  local i out=()
+  for i in 0 1 2 3; do out+=("$((DEFAULTS[i] + $1))"); done
+  echo "${out[@]}"
+}
+
+main() {
+  local file="$1" worktree="$2" i value how=""
+  named=()
+  for i in 0 1 2 3; do
+    value="${!NAMES[$i]:-}"
+    if [ -n "$value" ] && ! is_port "$value"; then
+      echo "${NAMES[$i]}=$value is not a port number" >&2
+      return 1
+    fi
+    named+=("$value")
+  done
+
+  local candidate=()
+  local remembered_ports=()
+  for i in 0 1 2 3; do remembered_ports+=("$(remembered "$file" "${NAMES[$i]}")"); done
+  local complete=1
+  for i in 0 1 2 3; do
+    [ -n "${named[$i]}" ] || is_port "${remembered_ports[$i]}" || complete=0
+  done
+
+  if [ "$complete" = 1 ] && set_usable "${remembered_ports[@]}"; then
+    candidate=("${remembered_ports[@]}")
+    how="remembered in $file"
+  elif set_usable "${DEFAULTS[@]}"; then
+    candidate=("${DEFAULTS[@]}")
+    how="defaults"
+  else
+    local start k offset
+    start="$(printf '%s' "$worktree" | cksum | cut -d' ' -f1)"
+    for ((k = 0; k < TRIES; k++)); do
+      offset=$((((start + k) % OFFSET_SLOTS + 1) * OFFSET_STEP))
+      # shellcheck disable=SC2207
+      candidate=($(offset_ports "$offset"))
+      if set_usable "${candidate[@]}"; then
+        how="free ports chosen from the name of the worktree"
+        break
+      fi
+      candidate=()
+    done
+    if [ "${#candidate[@]}" -eq 0 ]; then
+      echo "no free host ports for the test dependencies after $TRIES tries: name them, for example" \
+        "make test-deps-up PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 NEO4J_HOST_PORT=27687 NEO4J_HTTP_HOST_PORT=27474" >&2
+      return 1
+    fi
+  fi
+
+  local line="" lines=""
+  for i in 0 1 2 3; do
+    [ -z "${named[$i]}" ] || candidate[i]="${named[$i]}"
+    line+="${NAMES[$i]}=${candidate[$i]} "
+    lines+="${NAMES[$i]} ?= ${candidate[$i]}"$'\n'
+  done
+  case "$(printf '%s' "${named[@]}")" in
+    "") ;;
+    *) how="named by the caller, and for the others: $how" ;;
+  esac
+  printf '%s' "$lines" >"$file.$$"
+  mv "$file.$$" "$file"
+  echo "test ports: ${line% } ($how)" >&2
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  if [ "$#" -ne 2 ]; then
+    echo "usage: pick-test-ports.sh PORTS_FILE WORKTREE_NAME" >&2
+    exit 2
+  fi
+  main "$@"
+fi

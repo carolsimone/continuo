@@ -8,9 +8,23 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/test-go-env_test.XXXXXX")"; trap 'rm -rf "$tmp
 assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
 
 mkdir -p "$tmp/bin"
+# The probe exits 0 for a port that is in use: one named in $STUB_BUSY, a line
+# each. compose port SERVICE PORT prints the host port the worktree's own stack
+# publishes, one named by a line "SERVICE PORT HOSTPORT" of $STUB_OWN, and fails
+# for a service that is not running.
+cat > "$tmp/bin/probe" <<'STUB'
+#!/usr/bin/env bash
+grep -qxF "$1" "$STUB_BUSY"
+STUB
 cat > "$tmp/bin/compose" <<'STUB'
 #!/usr/bin/env bash
 printf 'compose %s\n' "$*" >> "$STUB_LOG"
+if [ "$1" = port ]; then
+  host="$(awk -v s="$2" -v p="$3" '$1 == s && $2 == p { print $3 }' "$STUB_OWN")"
+  [ -n "$host" ] || exit 1
+  echo "0.0.0.0:$host"
+  exit 0
+fi
 printf 'ports %s %s %s %s\n' "$PG_HOST_PORT" "$REDIS_HOST_PORT" "$NEO4J_HOST_PORT" "$NEO4J_HTTP_HOST_PORT" >> "$STUB_LOG"
 if [ "$1" = up ] && [ -n "${STUB_FAILING_JOB:-}" ] && [ "${!#}" = "$STUB_FAILING_JOB" ]; then
   exit 3
@@ -22,20 +36,27 @@ cat > "$tmp/bin/go" <<'STUB'
 env | grep -E '^(POSTGRES_PORT|REDIS_ADDR|NEO4J_URI|RELEASE_TEST_PG_DSN)=' >> "$STUB_LOG"
 printf 'go %s\n' "$*" >> "$STUB_LOG"
 STUB
-chmod +x "$tmp/bin/compose" "$tmp/bin/go"
+chmod +x "$tmp/bin/compose" "$tmp/bin/go" "$tmp/bin/probe"
 
 # run ARGS...: runs make with the stubs, from a clean environment for every
-# variable under test; exit code in $rc, everything recorded in $tmp/log.
+# variable under test; exit code in $rc, everything recorded in $tmp/log, the
+# output of make and of the port choice in $tmp/out. No port is in use and no
+# stack runs unless busy or own say so.
 # The ports file lives in $tmp, so a test run never writes the worktree's own.
 ports_file="$tmp/test-ports"
+busy(){ printf '%s\n' "$@" > "$tmp/busy"; }
+own(){ printf '%s\n' "$@" > "$tmp/own"; }
+busy; own
 run(){
   : > "$tmp/log"
   env -u PG_HOST_PORT -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT \
-    PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
+    PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_BUSY="$tmp/busy" STUB_OWN="$tmp/own" TEST_PORTS_PROBE="$tmp/bin/probe" \
     make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" "$@" >"$tmp/out" 2>&1
   rc=$?
 }
 logged(){ grep -qxF "$1" "$tmp/log"; }
+# remembered: the four ports the ports file holds, in one line.
+remembered(){ sed -n 's/^[A-Z0-9_]* ?= //p' "$ports_file" | paste -sd' ' -; }
 
 run test-go COMPONENT=pkg
 assert "test-go passes" "[ $rc -eq 0 ]"
@@ -89,7 +110,7 @@ run test-go COMPONENT=pkg SKIP_DEPS=1 PG_HOST_PORT=35432
 assert "a port named on the command line wins over the remembered one" "logged POSTGRES_PORT=35432"
 : > "$tmp/log"
 env -u REDIS_HOST_PORT -u NEO4J_HOST_PORT -u NEO4J_HTTP_HOST_PORT PG_HOST_PORT=45432 \
-  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" \
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_BUSY="$tmp/busy" STUB_OWN="$tmp/own" TEST_PORTS_PROBE="$tmp/bin/probe" \
   make -s -C "$ROOT" DOCKER_COMPOSE="$tmp/bin/compose" TEST_PORTS_FILE="$ports_file" test-go COMPONENT=pkg SKIP_DEPS=1 >"$tmp/out" 2>&1
 assert "a port set in the environment wins over the remembered one" "logged POSTGRES_PORT=45432"
 rm -f "$ports_file"
@@ -109,6 +130,58 @@ run test-deps-up
 unset STUB_FAILING_JOB
 assert "a job that fails fails the target" "[ $rc -ne 0 ]"
 assert "a job that fails stops the jobs after it" "! grep -q 'streams-init' \"$tmp/log\""
+
+# With no port named, nothing remembered and the defaults in use (another
+# worktree's stack holds them), test-deps-up picks free ports itself, starts the
+# stack on them, remembers them and names them in one line.
+rm -f "$ports_file"; busy 5432 6379 7687 7474
+run test-deps-up
+assert "test-deps-up passes with the defaults in use" "[ $rc -eq 0 ]"
+chosen="$(remembered)"
+assert "the ports it remembers are no default" "[ -n \"\$chosen\" ] && [ \"\$chosen\" != '5432 6379 7687 7474' ]"
+assert "compose gets the ports it remembers" "logged \"ports \$chosen\""
+assert "no compose call gets a port in use" "! logged 'ports 5432 6379 7687 7474'"
+assert "one line names the ports it chose" "[ \$(grep -c '^test ports:' \"$tmp/out\") -eq 1 ]"
+run test-go COMPONENT=pkg SKIP_DEPS=1
+assert "a later run in the worktree uses the ports it chose" "logged POSTGRES_PORT=\${chosen%% *}"
+assert "a later run that starts nothing chooses nothing" "! grep -q '^test ports:' \"$tmp/out\""
+assert "a later run that starts nothing leaves the remembered ports alone" "[ \"\$(remembered)\" = \"\$chosen\" ]"
+
+# test-go, which runs test-deps-up first, reaches the dependencies on the ports
+# test-deps-up chose in that same run.
+rm -f "$ports_file"
+run test-go COMPONENT=pkg
+chosen="$(remembered)"
+assert "test-go passes with the defaults in use" "[ $rc -eq 0 ] && [ \"\$chosen\" != '5432 6379 7687 7474' ]"
+assert "test-go gives the tests the Postgres port it chose" "logged POSTGRES_PORT=\${chosen%% *}"
+assert "test-go gives the tests the Neo4j port it chose" "logged NEO4J_URI=bolt://localhost:\$(echo \$chosen | cut -d' ' -f3)"
+assert "test-go starts the stack on the ports it chose" "logged \"ports \$chosen\""
+
+# A port named on the command line wins, even one in use; the others are chosen.
+rm -f "$ports_file"
+run test-deps-up PG_HOST_PORT=5432
+assert "a named port in use is kept" "[ $rc -eq 0 ] && [ \"\$(remembered | cut -d' ' -f1)\" = 5432 ]"
+assert "the ports not named are chosen" "[ \"\$(remembered)\" != '5432 6379 7687 7474' ] && logged \"ports \$(remembered)\""
+
+# A stack already running in the worktree is reused on its remembered ports,
+# though those are in use too.
+printf 'PG_HOST_PORT ?= 25432\nREDIS_HOST_PORT ?= 26379\nNEO4J_HOST_PORT ?= 27687\nNEO4J_HTTP_HOST_PORT ?= 27474\n' > "$ports_file"
+busy 5432 6379 7687 7474 25432 26379 27687 27474
+own "postgres 5432 25432" "redis 6379 26379" "neo4j 7687 27687" "neo4j 7474 27474"
+run test-deps-up
+assert "a stack that runs in the worktree is reused" "[ $rc -eq 0 ] && logged 'ports 25432 26379 27687 27474'"
+assert "its ports stay remembered" "[ \"\$(remembered)\" = '25432 26379 27687 27474' ]"
+
+# With no free port at all, test-deps-up fails before it starts anything.
+rm -f "$ports_file"; own
+seq 1024 65535 > "$tmp/busy"
+run test-deps-up
+assert "test-deps-up fails when no ports are free" "[ $rc -ne 0 ]"
+assert "it starts nothing" "! grep -q '^compose up' \"$tmp/log\""
+assert "the error says how to name the ports" "grep -q 'PG_HOST_PORT' \"$tmp/out\""
+run test-go COMPONENT=pkg SKIP_DEPS=1
+assert "a run that starts nothing needs no free port" "[ $rc -eq 0 ] && logged POSTGRES_PORT=5432"
+busy
 
 compose="${ROOT}/docker-compose.yml"
 for mapping in '${PG_HOST_PORT:-5432}:5432' '${REDIS_HOST_PORT:-6379}:6379' \

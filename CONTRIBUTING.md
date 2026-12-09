@@ -74,7 +74,20 @@ COMPONENT=pkg` one of them. Both first run `make test-deps-up`, which starts Pos
 Neo4j and Redis, rebuilds the one-shot jobs that migrate them and create the Redis
 streams, and runs those jobs.
 
-To run them beside another worktree's stack, choose free host ports:
+Several worktrees can run their stacks side by side. With no port named, `make
+test-deps-up` (and `make test-go`, which runs it) picks free host ports for Postgres,
+Redis and Neo4j itself: the ports `.test-ports` remembers, else the defaults (5432, 6379,
+7687 and 7474), else the defaults moved by an offset that the worktree's directory name
+gives, until all four are free. A port is free when nothing listens on it, or when this
+worktree's own stack publishes it, so a stack that already runs is reused. The command
+prints the ports it chose in one line, such as `test ports: PG_HOST_PORT=5432 …`.
+
+It writes them to `.test-ports` (not tracked), so every later make in the worktree uses
+them with no ports named, for example `make test-go SKIP_DEPS=1`. Delete the file to
+choose again.
+
+To name the ports yourself, set them on the command line or in the environment. A named
+port is used as it is and never checked:
 
 ```bash
 make test-go COMPONENT=pkg PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 \
@@ -84,10 +97,6 @@ make test-go COMPONENT=pkg PG_HOST_PORT=25432 REDIS_HOST_PORT=26379 \
 Each worktree's compose project is named after its directory, so the stacks share
 nothing else. Never point tests at another worktree's database: a migration it does not
 know about fails its next Flyway validation.
-
-`make test-deps-up` remembers the ports in `.test-ports` (not tracked), so later runs in
-the same worktree use them with no ports named. A port on the command line wins; delete
-the file to go back to the defaults.
 
 To run some packages or tests of a component, against dependencies that are already up:
 
