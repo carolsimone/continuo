@@ -633,9 +633,9 @@ func TestARunOfAFollowedAttemptIsAcceptedWhileTheClockIsOff(t *testing.T) {
 func TestACreateRetryAfterTheStartByIsNotMade(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.createErr = errors.New("the API server refused the Job")
-	r := startWith(t, jobs, attempts.Config{CreateBackoff: time.Second})
+	r := startWith(t, jobs, attempts.Config{CreateBackoff: 3 * time.Second})
 	soon := run(1, "a-1", "job-1")
-	soon.Run.StartBy = time.Now().Add(500 * time.Millisecond)
+	soon.Run.StartBy = time.Now().Add(2 * time.Second)
 
 	require.NoError(t, r.owner.Take(context.Background(), soon))
 
@@ -651,10 +651,10 @@ func TestACreateRetryAfterTheStartByIsNotMade(t *testing.T) {
 // it is not cut: the Job it created is accepted.
 func TestACreateTryUnderWayAtTheStartByIsAccepted(t *testing.T) {
 	jobs := newFakeJobs()
-	jobs.createDelay = 800 * time.Millisecond
+	jobs.createDelay = 3 * time.Second
 	r := start(t, jobs)
 	soon := run(1, "a-1", "job-1")
-	soon.Run.StartBy = time.Now().Add(500 * time.Millisecond)
+	soon.Run.StartBy = time.Now().Add(2 * time.Second)
 
 	require.NoError(t, r.owner.Take(context.Background(), soon))
 
@@ -670,9 +670,9 @@ func TestAJobAFailedTrySavedIsAdoptedAfterTheStartBy(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.createErr = errors.New("the API server timed out")
 	jobs.savedButErr = true
-	r := startWith(t, jobs, attempts.Config{CreateBackoff: time.Second})
+	r := startWith(t, jobs, attempts.Config{CreateBackoff: 3 * time.Second})
 	soon := run(1, "a-1", "job-1")
-	soon.Run.StartBy = time.Now().Add(500 * time.Millisecond)
+	soon.Run.StartBy = time.Now().Add(2 * time.Second)
 
 	require.NoError(t, r.owner.Take(context.Background(), soon))
 

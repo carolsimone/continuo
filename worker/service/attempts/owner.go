@@ -356,10 +356,9 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // since the worker cannot judge its start-by time; and one that arrives after
 // its start-by time, by the worker's own clock, with start_by_passed: none
 // creates a Job, and no creation try starts after the start-by time (create).
-// A Run
-// whose Job the worker follows is reported accepted again, whatever its
-// start-by time and the clock, and one
-// whose attempt already has a sealed record has the record sent again.
+// A Run whose Job the worker follows is reported accepted again, whatever its
+// start-by time and the clock, and one whose attempt already has a sealed
+// record has the record sent again.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	log := o.logger.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	runID := run.Recipe.Job.Labels[recipe.RunLabel]
@@ -444,9 +443,9 @@ var errStartByPassed = errors.New("the Run's start-by time passed before its Job
 // was created: an adopted Job's start timeout counts from its own creation.
 // With byStartBy (an attempt the worker does not follow yet), no try starts
 // after the Run's start-by time (errStartByPassed); a Job an earlier failed
-// try left in Kubernetes is adopted instead (savedByAFailedTry). A try already under way
-// is never cut: Kubernetes might still save a Job whose request the worker
-// gave up on, and nothing would delete it. A Job such a try creates after the
+// try left in Kubernetes is adopted instead (savedByAFailedTry). A try
+// already under way is never cut: Kubernetes might still save a Job whose
+// request the worker gave up on, and nothing would delete it. A Job such a try creates after the
 // start-by time is accepted, or, when execution-controller already failed
 // the attempt unanswered, deleted by the Stop it wrote, which reaches the
 // worker before the retry's Run. Without byStartBy (a Run sent again for a
