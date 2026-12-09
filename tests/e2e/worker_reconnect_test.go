@@ -1,9 +1,7 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -86,6 +84,17 @@ func scale(t *testing.T, ctx context.Context, deployment string, replicas int) {
 	require.NoError(t, err, out)
 }
 
+// scaleBackToOneWhenDone scales the Deployment back to one replica once the
+// test ends, whatever it scaled it to.
+func scaleBackToOneWhenDone(t *testing.T, deployment string) {
+	t.Helper()
+	t.Cleanup(func() {
+		if out, err := kubectlOut(context.Background(), "scale", "deployment/"+deployment, "--replicas=1"); err != nil {
+			t.Logf("scale %s back to one replica: %v: %s", deployment, err, out)
+		}
+	})
+}
+
 // workerPods names the worker's pods.
 func workerPods(t *testing.T, ctx context.Context) []string {
 	t.Helper()
@@ -100,18 +109,8 @@ func workerPods(t *testing.T, ctx context.Context) []string {
 func waitForJobEnded(t *testing.T, ctx context.Context, name string, timeout time.Duration) {
 	t.Helper()
 	pollUntil(t, ctx, timeout, 2*time.Second, func() (bool, error) {
-		out, err := exec.CommandContext(ctx, "kubectl", "get", "job", name, "-n", "default", "--ignore-not-found", "-o", "json").Output() //nolint:gosec // the Job's name is one the test read from Kubernetes
-		if err != nil {
-			return false, err
-		}
-		if len(bytes.TrimSpace(out)) == 0 {
-			return true, nil
-		}
-		var job k8sJob
-		if err := json.Unmarshal(out, &job); err != nil {
-			return false, err
-		}
-		return job.finished(), nil
+		job, ok, err := getK8sJob(ctx, name)
+		return err == nil && (!ok || job.finished()), err
 	}, fmt.Sprintf("Job %s never ended", name))
 }
 
@@ -140,11 +139,7 @@ func TestE2E_Worker_ADroppedConnectionLosesNoExitRecord(t *testing.T) {
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker-proxy", "--replicas=1"); err != nil {
-			t.Logf("scale the worker proxy back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker-proxy")
 	startTimeout := jobStartTimeout(t, ctx)
 
 	a := startRunningAttempt(t, ctx, clients)
@@ -247,11 +242,7 @@ func TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops(t *testing.T) {
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/execution-controller", "--replicas=1"); err != nil {
-			t.Logf("scale execution-controller back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "execution-controller")
 
 	scale(t, ctx, "execution-controller", 2)
 	out, err := kubectlOut(ctx, "rollout", "status", "deployment/execution-controller", "--timeout=5m")
@@ -300,11 +291,7 @@ func TestE2E_Worker_AJobDeletedWhileTheWorkerPodIsDownFailsJobMissing(t *testing
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker")
 
 	a := startRunningAttempt(t, ctx, clients)
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
@@ -370,22 +357,12 @@ func TestE2E_Worker_ACancelWhileTheWorkerIsOfflineStopsItsJobWhenItReturns(t *te
 	defer endDeadlineQuery(t, clients)
 	verifyComponentsHealthy(t)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker")
 
 	a := startRunningAttempt(t, ctx, clients)
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 
-	scale(t, ctx, "worker", 0)
-	var last workerLease
-	pollUntilDescribed(t, ctx, 2*time.Minute, 500*time.Millisecond, func() (bool, error) {
-		l, err := readWorkerLease(ctx, clients)
-		last = l
-		return err == nil && !l.HeldBy.Valid && len(workerPods(t, ctx)) == 0, err
-	}, func() string { return "the worker never went offline: " + last.String() })
+	takeWorkerOffline(t, ctx, clients)
 
 	callCancelEndpoint(t, ctx, a.runID.String(), "cancel while the worker is offline")
 

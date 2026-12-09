@@ -27,6 +27,18 @@ A resource a caller creates by a fixed name is one any other caller with the sam
 When two callers can run at once (a retry, a reconnect, a second instance), each one either owns a resource of its own (`generateName`, a unique key) or adopts the shared one without deleting it.
 A `defer` that deletes a shared resource ends the work of every other caller that waits on it.
 
+## Tests
+
+Every test in the diff follows the "Tests" section of `AGENTS.md`.
+Report each test that:
+
+- uses a mock (`go-sqlmock`, `unittest.mock`, `vi.mock`) that the issue's `## Tests` section does not plan, or that has no comment naming the edge case no fake and no real dependency can reach;
+- uses a fake and checks which calls the fake received, instead of the state it holds or what it was asked to publish;
+- checks an adapter against a fake instead of its real dependency, or a flow that crosses components with no end-to-end test;
+- adds a fake, or a method to a fake, with no contract test that runs the same assertions against the real adapter, unless the fake's doc comment says its real adapter cannot run in a test.
+
+Done when every test in the diff meets the section, or is reported.
+
 ## Waiting in tests
 
 A test that waits on a context, a channel or a goroutine bounds the wait with a deadline, so a broken test fails instead of hanging until the package's timeout.

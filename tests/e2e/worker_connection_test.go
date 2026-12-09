@@ -21,18 +21,24 @@ type workerLease struct {
 	ValidUntilFuture  bool           `db:"valid_until_future"`
 	ValidUntilNull    bool           `db:"valid_until_null"`
 	DisconnectedSince sql.NullTime   `db:"disconnected_since"`
+	// ClockOffsetKnown is true once the connection stored the worker's clock
+	// offset, from its Hello or from its first check results.
+	ClockOffsetKnown bool `db:"clock_offset_known"`
+	// DoneUpTo is the worker's "done up to" execution-controller saved.
+	DoneUpTo int64 `db:"done_up_to"`
 }
 
 func (l workerLease) String() string {
-	return fmt.Sprintf("held_by=%q epoch=%d valid_until_future=%t valid_until_null=%t disconnected_since_set=%t",
-		l.HeldBy.String, l.Epoch, l.ValidUntilFuture, l.ValidUntilNull, l.DisconnectedSince.Valid)
+	return fmt.Sprintf("held_by=%q epoch=%d valid_until_future=%t valid_until_null=%t disconnected_since_set=%t clock_offset_known=%t done_up_to=%d",
+		l.HeldBy.String, l.Epoch, l.ValidUntilFuture, l.ValidUntilNull, l.DisconnectedSince.Valid, l.ClockOffsetKnown, l.DoneUpTo)
 }
 
 func readWorkerLease(ctx context.Context, clients *testClients) (workerLease, error) {
 	var l workerLease
 	err := clients.executionDB.GetContext(ctx, &l, `
 		SELECT held_by_instance, epoch, coalesce(valid_until > now(), false) AS valid_until_future,
-		       valid_until IS NULL AS valid_until_null, disconnected_since
+		       valid_until IS NULL AS valid_until_null, disconnected_since,
+		       clock_offset_seconds IS NOT NULL AS clock_offset_known, done_up_to
 		  FROM worker_connections WHERE tenant_id = 'default' AND worker_id = 'worker'`)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workerLease{}, nil
@@ -102,11 +108,7 @@ func TestE2E_Worker_RegistersConnectsAndKeepsItsIdentity(t *testing.T) {
 	defer cancel()
 	clients := setupClients(t, ctx)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker")
 
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 	require.Contains(t, executionControllerPods(t, ctx), connected.HeldBy.String,
@@ -232,11 +234,7 @@ func TestE2E_Worker_ItsConnectionIsMonitored(t *testing.T) {
 	defer cancel()
 	clients := setupClients(t, ctx)
 	verifyK8sAvailable(t, ctx)
-	t.Cleanup(func() {
-		if out, err := kubectlOut(context.Background(), "scale", "deployment/worker", "--replicas=1"); err != nil {
-			t.Logf("scale the worker back to one replica: %v: %s", err, out)
-		}
-	})
+	scaleBackToOneWhenDone(t, "worker")
 
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 	var before workerMonitoring
