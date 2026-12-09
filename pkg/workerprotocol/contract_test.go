@@ -46,8 +46,9 @@ func TestTheWorkerContractChangesOnlyWithItsProtocolVersion(t *testing.T) {
 	}
 }
 
-// The digest moves with every change on the wire, a field added to a message
-// or a field's number moved, and not with a comment.
+// The digest moves with every change on the wire (a field added to a message,
+// a field's number moved, a method's streaming changed), and not with a
+// comment.
 func TestTheContractDigestFollowsTheWire(t *testing.T) {
 	base := protodesc.ToFileDescriptorProto(workerv1.File_proto_worker_v1_worker_proto)
 	digestOf := func(change func(*descriptorpb.FileDescriptorProto)) string {
@@ -80,12 +81,17 @@ func TestTheContractDigestFollowsTheWire(t *testing.T) {
 			Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()})
 	})
 	moved := digestOf(func(fdp *descriptorpb.FileDescriptorProto) { containerEnd(fdp).Field[0].Number = proto.Int32(98) })
+	streamed := digestOf(func(fdp *descriptorpb.FileDescriptorProto) {
+		m := fdp.Service[0].Method[0]
+		m.ServerStreaming = proto.Bool(!m.GetServerStreaming())
+	})
 	commented := digestOf(func(fdp *descriptorpb.FileDescriptorProto) {
 		fdp.SourceCodeInfo = &descriptorpb.SourceCodeInfo{Location: []*descriptorpb.SourceCodeInfo_Location{
 			{Path: []int32{4, 0}, Span: []int32{1, 0, 1}, LeadingComments: proto.String(" another comment\n")}}}
 	})
-	if added == unchanged || moved == unchanged {
-		t.Errorf("a field added (%t) or moved (%t) keeps the digest", added == unchanged, moved == unchanged)
+	if added == unchanged || moved == unchanged || streamed == unchanged {
+		t.Errorf("a field added (%t), a field moved (%t) or a method's streaming changed (%t) keeps the digest",
+			added == unchanged, moved == unchanged, streamed == unchanged)
 	}
 	if commented != unchanged {
 		t.Error("a comment changes the digest")

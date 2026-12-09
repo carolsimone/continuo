@@ -48,7 +48,7 @@ export GOTOOLCHAIN="go${go_version}"
 # the Makefile's rule too. A CGO_ENABLED the caller sets always wins. HOST_OS
 # is the host's kernel name; a test sets it to check both cases.
 if [ "${HOST_OS:-$(uname -s)}" = Darwin ]; then
-  export CGO_ENABLED="${CGO_ENABLED:-0}"
+  export CGO_ENABLED="${CGO_ENABLED-0}"
 fi
 
 # The first go command starts go.work's Go version, downloading it when the
