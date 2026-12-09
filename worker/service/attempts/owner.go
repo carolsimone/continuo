@@ -773,6 +773,12 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		}
 		job = h.name
 	}
+	if len(h.outputs) > 0 && o.outputs != nil {
+		if err := o.outputs.Release(h.attempt); err != nil {
+			o.logger.Warn("Releasing the attempt's held outputs failed; they go once its Job is gone and the worker starts again",
+				"job_name", h.name, "error", err)
+		}
+	}
 	o.mu.Lock()
 	delete(o.held, h.name)
 	o.unstored[h.attempt] = &unstored{record: rec, job: job}

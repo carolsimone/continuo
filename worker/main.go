@@ -160,7 +160,7 @@ func main() {
 		os.Exit(1)
 	}
 	fileService := files.New(ctx, files.Config{Streams: cfg.FileStreams}, links, jobs, conn, cache, spool, logger)
-	if err := pruneOutputs(ctx, jobs, fileService); err != nil {
+	if err := fileService.PruneOutputs(ctx, jobs); err != nil {
 		logger.Warn("Releasing the outputs of attempts whose Job is gone failed", "error", err)
 	}
 	fileServer := fileserver.NewServer(cfg.FilePort, fileService, logger)
@@ -191,20 +191,6 @@ func main() {
 	startup.Done()
 	<-lifecycleManager.Done()
 	logger.Info("worker component stopped")
-}
-
-// pruneOutputs releases the outputs the worker holds for attempts whose Job
-// is gone: no exit record will hand them on.
-func pruneOutputs(ctx context.Context, jobs *k8sjobs.Jobs, svc *files.Service) error {
-	held, err := jobs.List(ctx)
-	if err != nil {
-		return err
-	}
-	keep := map[string]bool{}
-	for _, j := range held {
-		keep[j.Attempt] = true
-	}
-	return svc.PruneOutputs(keep)
 }
 
 // runStep runs the stage step a Job's pod names, and returns its exit code:

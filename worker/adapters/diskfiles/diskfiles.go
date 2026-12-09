@@ -21,12 +21,18 @@ import (
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
-// Cache implements ports.FileCache in one folder. It forgets what it kept
-// when the worker starts again: NewCache empties the folder.
+// Cache implements ports.FileCache in one folder. It writes one copy at a
+// time, whole beside the copies before they make room for it, so the folder
+// holds at most twice its limit. It forgets what it kept when the worker
+// starts again: NewCache empties the folder.
 type Cache struct {
 	dir   string
 	limit int64
 	now   func() time.Time
+
+	// writing lets one copy be written at a time, so the folder holds at
+	// most the limit and the one copy being written.
+	writing sync.Mutex
 
 	mu    sync.Mutex
 	kept  map[string]*copyOf
@@ -77,6 +83,8 @@ func (c *Cache) Open(key string) (io.ReadCloser, string, bool, error) {
 
 // Keep implements ports.FileCache.
 func (c *Cache) Keep(key, version string, body io.Reader) error {
+	c.writing.Lock()
+	defer c.writing.Unlock()
 	name := hashOf(key) + "-" + hashOf(version)
 	tmp, err := os.CreateTemp(c.dir, ".keep-*")
 	if err != nil {
@@ -156,7 +164,7 @@ func hashOf(s string) string {
 // Spool implements ports.OutputSpool in one folder, a folder per attempt.
 // What it holds outlives a restart of the worker's container, so the outputs
 // of an attempt that ended meanwhile are still handed on; the worker
-// releases them once it built the attempt's exit record, and at start-up
+// releases them once the attempt's exit record is sealed, and at start-up
 // those of attempts whose Job is gone.
 type Spool struct {
 	dir string

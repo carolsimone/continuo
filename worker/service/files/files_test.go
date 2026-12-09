@@ -413,7 +413,10 @@ func TestStoreHandsOverTheOutputsAndSaysWhatIsMissing(t *testing.T) {
 	}, ends, "an optional output the containers did not write is not missing")
 	assert.Equal(t, []byte("{}"), f.store.outputs["a/manifest"], "a transfer that failed is tried again")
 	_, held, _ := f.spool.Open("a", "manifest")
-	assert.False(t, held, "the held outputs are released")
+	assert.True(t, held, "Store keeps the held outputs, so a record built again finds them")
+	require.NoError(t, f.svc.Release("a"))
+	_, held, _ = f.spool.Open("a", "manifest")
+	assert.False(t, held, "Release removes them")
 }
 
 func TestStoreGivesUpOnARefusalAndWhenItsTimeRunsOut(t *testing.T) {
@@ -485,7 +488,7 @@ func TestPruneOutputsReleasesTheOutputsOfAttemptsNoLongerHeld(t *testing.T) {
 		link := f.links.Token(filelink.Link{Job: jobX, Attempt: att, File: "manifest", Out: true, Expires: f.expiry})
 		require.NoError(t, f.svc.ReceiveOutput(context.Background(), link, podX, bytes.NewReader([]byte("{}"))))
 	}
-	require.NoError(t, f.svc.PruneOutputs(map[string]bool{"kept": true}))
+	require.NoError(t, f.svc.PruneOutputs(context.Background(), listed{{Attempt: "kept"}}))
 	_, kept, _ := f.spool.Open("kept", "manifest")
 	_, gone, _ := f.spool.Open("gone", "manifest")
 	assert.True(t, kept)
@@ -533,3 +536,8 @@ func TestAKeyFoundTooLargeIsTriedAgainLater(t *testing.T) {
 	_, _, kept, _ := f.cache.Open("parse-cache/sales/sha256-4be1")
 	assert.True(t, kept, "the key is kept once its file fits")
 }
+
+// listed are the Jobs the worker lists.
+type listed []ports.HeldJob
+
+func (l listed) List(context.Context) ([]ports.HeldJob, error) { return l, nil }

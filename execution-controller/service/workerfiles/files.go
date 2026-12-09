@@ -34,9 +34,6 @@ type Service struct {
 // New returns the Service.
 func New(deps Deps) *Service { return &Service{deps: deps} }
 
-// errChanged marks a file stored again while it was opened.
-var errChanged = errors.New("the file changed while it was opened")
-
 // Opened is the answer to Open. Refused says why the worker may not read the
 // file; Absent that no file is stored for it; Unchanged that the stored file
 // is still the version the worker keeps. With none of them set, Body reads the
@@ -85,10 +82,15 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 	// A file stored again between reading its version and opening it would
 	// reach the worker under the older version, which the worker would then
 	// keep as current: such a request fails, and the worker asks again.
-	if again, _, err := s.deps.Store.Version(ctx, place.Location); err != nil || again != version {
+	again, _, err := s.deps.Store.Version(ctx, place.Location)
+	switch {
+	case err != nil:
 		_ = body.Close()
-		return Opened{}, fmt.Errorf("input %s of attempt %s changed while it was opened (version %s, then %s): %w",
-			file, attempt, version, again, errors.Join(err, errChanged))
+		return Opened{}, fmt.Errorf("read the version of input %s of attempt %s again: %w", file, attempt, err)
+	case again != version:
+		_ = body.Close()
+		return Opened{}, fmt.Errorf("input %s of attempt %s was stored again while it was opened (version %s, then %s)",
+			file, attempt, version, again)
 	}
 	return Opened{Version: version, Size: size, Body: body}, nil
 }

@@ -108,9 +108,17 @@ func (s *Service) DeliverLog(ctx context.Context, att, log string) (string, stri
 	return s.files.DeliverLog(ctx, att, log)
 }
 
-// PruneOutputs releases every output held for an attempt keep does not name:
-// one whose Job is gone, which no exit record will hand on.
-func (s *Service) PruneOutputs(keep map[string]bool) error {
+// PruneOutputs releases every output held for an attempt whose Job jobs no
+// longer lists, which no exit record will hand on.
+func (s *Service) PruneOutputs(ctx context.Context, jobs ports.JobLister) error {
+	listed, err := jobs.List(ctx)
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	for _, j := range listed {
+		keep[j.Attempt] = true
+	}
 	held, err := s.spool.Attempts()
 	if err != nil {
 		return err
@@ -357,18 +365,17 @@ func (s *Service) ReceiveOutput(ctx context.Context, token, peer string, body io
 	return nil
 }
 
+// Release removes the outputs held for the attempt, once its exit record is
+// sealed.
+func (s *Service) Release(att string) error { return s.spool.Release(att) }
+
 // Store hands execution-controller every output of the attempt that the
 // stage-out step staged out, each tried again with a growing wait until it is
 // stored, refused, or ctx ends, and returns what became of each output, in
 // the order of outputs: stored with its location, or missing with why; an
-// optional output the containers did not write is left out. It
-// then releases what it held of the attempt.
+// optional output the containers did not write is left out. It keeps what
+// it holds of the attempt until Release.
 func (s *Service) Store(ctx context.Context, att string, outputs []recipe.File, printed []attempt.FileEnd) []attempt.FileEnd {
-	defer func() {
-		if err := s.spool.Release(att); err != nil {
-			s.logger.Warn("Releasing an attempt's held outputs failed", "attempt", att, "error", err)
-		}
-	}()
 	said := map[string]attempt.FileEnd{}
 	for _, f := range printed {
 		said[f.File] = f

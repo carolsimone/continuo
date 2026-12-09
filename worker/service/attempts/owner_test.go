@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -61,6 +62,8 @@ type fakeJobs struct {
 	// listed counts the List calls, and listErr makes each fail.
 	listed  int
 	listErr error
+	// sealFailures is how many Seal calls fail before one passes.
+	sealFailures int
 }
 
 // failListing makes List fail with err until it is called with nil.
@@ -172,6 +175,10 @@ func (f *fakeJobs) setInitLog(name, container, log string) {
 func (f *fakeJobs) Seal(_ context.Context, name string, rec attempt.Record) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.sealFailures > 0 {
+		f.sealFailures--
+		return errors.New("Kubernetes refused the note")
+	}
 	f.jobs[name].sealed = &rec
 	return nil
 }
@@ -242,12 +249,13 @@ func (f *fakeFiles) DeliverLog(_ context.Context, att, log string) (string, stri
 	return "logs/" + att + ".log", "", nil
 }
 
-// fakeOutputs stores every output it is asked to, answering each one stored,
-// and records what it was asked.
+// fakeOutputs holds every output until it is released, answers each held
+// one stored and every other one missing, and records what it was asked.
 type fakeOutputs struct {
-	mu      sync.Mutex
-	asked   []recipe.File
-	printed []attempt.FileEnd
+	mu       sync.Mutex
+	asked    []recipe.File
+	printed  []attempt.FileEnd
+	released []string
 }
 
 func (f *fakeOutputs) Store(_ context.Context, att string, outputs []recipe.File, printed []attempt.FileEnd) []attempt.FileEnd {
@@ -256,9 +264,20 @@ func (f *fakeOutputs) Store(_ context.Context, att string, outputs []recipe.File
 	f.asked, f.printed = outputs, printed
 	ends := make([]attempt.FileEnd, 0, len(outputs))
 	for _, o := range outputs {
+		if slices.Contains(f.released, att) {
+			ends = append(ends, attempt.FileEnd{File: o.ID, Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "released"})
+			continue
+		}
 		ends = append(ends, attempt.FileEnd{File: o.ID, Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://continuo/" + att + "/" + o.ID})
 	}
 	return ends
+}
+
+func (f *fakeOutputs) Release(att string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.released = append(f.released, att)
+	return nil
 }
 
 type rig struct {
@@ -658,4 +677,29 @@ func TestARestartedWorkerKnowsTheOutputsOfAJob(t *testing.T) {
 	require.Len(t, rec.Files, 1)
 	assert.Equal(t, attempt.FileEnd{File: "manifest", Output: true, State: pkgmodel.WorkerFileStateMissing,
 		Detail: "this worker hands over no outputs"}, rec.Files[0])
+}
+
+// The outputs an attempt's stage-out step handed over are released only once
+// its exit record is sealed: a record that could not be sealed at first is
+// built again with every output still stored.
+func TestOutputsAreReleasedOnlyOnceTheRecordIsSealed(t *testing.T) {
+	stored := &fakeOutputs{}
+	jobs := newFakeJobs()
+	r := startWithOutputs(t, jobs, attempts.Config{}, stored)
+	in := run(1, "a-1", "job-1")
+	in.Run.Recipe.Scratch = []string{"out"}
+	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}
+	require.NoError(t, r.owner.Take(context.Background(), in))
+	r.next(t)
+	jobs.mu.Lock()
+	jobs.sealFailures = 1
+	jobs.mu.Unlock()
+	r.jobs.set("job-1", endedWithStageOut(true), "done")
+	rec := r.nextExit(t)
+
+	require.Len(t, rec.Files, 1)
+	assert.Equal(t, pkgmodel.WorkerFileStateStored, rec.Files[0].State, "the second try still finds the output")
+	stored.mu.Lock()
+	defer stored.mu.Unlock()
+	assert.Equal(t, []string{"a-1"}, stored.released, "released once, after the record was sealed")
 }

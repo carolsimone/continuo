@@ -39,10 +39,15 @@ type Jobs interface {
 	// MarkStored notes on the Job when execution-controller stored its exit
 	// record.
 	MarkStored(ctx context.Context, name string, at time.Time) error
-	// List returns every Job the worker created, with its notes.
-	List(ctx context.Context) ([]HeldJob, error)
+	JobLister
 	// Changes receives the name of a Job whose Job or pods changed.
 	Changes() <-chan string
+}
+
+// JobLister lists the Jobs the worker created.
+type JobLister interface {
+	// List returns every Job the worker created, with its notes.
+	List(ctx context.Context) ([]HeldJob, error)
 }
 
 // HeldJob is one Job the worker created, as its notes describe it.
@@ -83,10 +88,7 @@ type PodAddresses interface {
 // try again; a refusal is execution-controller's answer, which trying again
 // does not change.
 type Files interface {
-	// DeliverLog hands over the log of attempt and returns where
-	// execution-controller stored it (empty for an empty log), or
-	// execution-controller's refusal.
-	DeliverLog(ctx context.Context, attempt, log string) (location, refused string, err error)
+	Logs
 	// Fetch asks for the input file of attempt, the id its recipe gives
 	// it; have is the version of the copy the worker keeps of it, empty when
 	// it keeps none. The caller closes the Body of an answer that has one.
@@ -122,9 +124,10 @@ type FileCache interface {
 	// Open returns the copy kept under key, with its version; ok is false
 	// when none is kept. The caller closes body.
 	Open(key string) (body io.ReadCloser, version string, ok bool, err error)
-	// Keep stores body under key at version, replacing an earlier copy, and
-	// drops the copies used longest ago while the copies take more than the
-	// limit. A file larger than the limit is not kept (ErrTooLargeToKeep).
+	// Keep stores body under key at version: once the body is read whole,
+	// the earlier copy under key and the copies used longest ago make room
+	// for it within the limit. A file larger than the limit is not kept
+	// (ErrTooLargeToKeep).
 	Keep(key, version string, body io.Reader) error
 	// Drop forgets the copy kept under key.
 	Drop(key string) error
@@ -189,8 +192,12 @@ type Outputs interface {
 	// outputs, what became of each one, leaving out an optional one the
 	// containers did not write. printed is what the stage-out step
 	// said of each file, which explains an output it did not stage out.
-	// Store releases what the worker held of the attempt's outputs.
+	// Store keeps what the worker holds, so a record built again finds the
+	// outputs still there.
 	Store(ctx context.Context, attempt string, outputs []recipe.File, printed []attempt.FileEnd) []attempt.FileEnd
+	// Release removes what the worker holds of attempt's outputs, once its
+	// exit record is sealed.
+	Release(attempt string) error
 }
 
 // Attempts owns the attempts the worker runs, for the connector: it takes
