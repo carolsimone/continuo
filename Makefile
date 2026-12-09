@@ -506,6 +506,13 @@ test-topology:
 # titles are accepted and which labels each yields, and (against a stub gh)
 # the add and remove calls that keep a pull request's type labels equal to its
 # title.
+# ci-failed-tests_test.sh runs ci-failed-tests.sh, which prints the Go test
+# failures of one GitHub Actions job from its log, against a stub gh: a job id,
+# and a job URL read on its own host and repository; the log's timestamps and
+# colour codes stripped; a multiline assertion kept whole and the lines that
+# are no failure left out; a log with no Go test failure, a build error that
+# names "Error:" included (status 1); a log that cannot be read and an argument
+# that names no job (status 2).
 # wait-for-pr_test.sh runs wait-for-pr.sh, the wait on a pull request's checks
 # and new review comments, against a stub gh that prints gh's hint on every
 # call: green, red and pending checks, green checks that wait for every
@@ -620,6 +627,7 @@ guards:
 	bash scripts/release/mirror-quickstart-images_test.sh
 	bash scripts/pr-title-type_test.sh
 	bash scripts/sync-pr-type-labels_test.sh
+	bash scripts/ci-failed-tests_test.sh
 	bash scripts/wait-for-pr_test.sh
 	bash scripts/ci-disk-usage_test.sh
 	bash scripts/run-with-deadline_test.sh
