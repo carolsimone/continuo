@@ -394,8 +394,9 @@ func main() {
 	runWorker("deploy_dispatcher", deployDispatcher.Run)
 
 	// The view probe of a late-binding seed load runs as a Job of
-	// execution-controller's own, whether the load ran on its own Job path or
-	// through the worker.
+	// execution-controller's own: the worker reports probe before they store
+	// the load's exit record, and the observer for a seed load whose Job
+	// execution-controller created itself before the upgrade.
 	viewProber := k8s.NewViewProber(k8sClient, cfg.K8sNamespace, logger)
 	// The observer follows every created Job to its end: it records what each
 	// attempt shows, ends one that cannot start, and reports its result once
