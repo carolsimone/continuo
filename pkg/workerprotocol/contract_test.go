@@ -1,12 +1,16 @@
 package workerprotocol_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/bufbuild/protocompile"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"google.golang.org/protobuf/proto"
@@ -23,7 +27,7 @@ import (
 // previous build: a message either side starts to send or to rely on must come
 // with a new ProtocolVersion, which refuses the older peer.
 var contractDigests = map[uint32]string{
-	6: "sha256:fe3100f09bdfe088b9cb93513a949738f5a1ece46bd64504e2c97b71af936f15",
+	6: "sha256:53ef19c1d8069a851e8f04dcddda342fc0e933db66760886093039f6eb23a282",
 }
 
 // A change to the worker protocol's messages or service comes with a new
@@ -43,6 +47,58 @@ func TestTheWorkerContractChangesOnlyWithItsProtocolVersion(t *testing.T) {
 			"(pkg/workerprotocol/protocol.go), say in its comment why an older peer is refused, and record %d: %q in contractDigests; "+
 			"keep the version only when no side relies on the change yet, and record the new digest under it",
 			workerprotocol.ProtocolVersion, workerprotocol.ProtocolVersion+1, got)
+	}
+}
+
+// workerProtoSource is the worker protocol's source, relative to pkg; the Go
+// code of pkg/proto/worker/v1 is generated from it (pkg/generate_proto.sh).
+const workerProtoSource = "proto/worker/v1/worker.proto"
+
+// sourceDigest compiles path, relative to pkg, from its source and returns
+// its contract digest.
+func sourceDigest(t *testing.T, path string) string {
+	t.Helper()
+	compiler := protocompile.Compiler{Resolver: protocompile.WithStandardImports(&protocompile.SourceResolver{ImportPaths: []string{".."}})}
+	files, err := compiler.Compile(context.Background(), path)
+	if err != nil {
+		t.Fatalf("compile %s: %v", path, err)
+	}
+	return contractDigest(files[0])
+}
+
+// The Go code of the worker protocol is generated from its current source:
+// a change to worker.proto with no run of pkg/generate_proto.sh leaves the
+// built components on the old contract, and the version guard reading the
+// generated code would not see the change.
+func TestTheWorkerContractsGoCodeIsGeneratedFromItsSource(t *testing.T) {
+	if got, want := contractDigest(workerv1.File_proto_worker_v1_worker_proto), sourceDigest(t, workerProtoSource); got != want {
+		t.Fatalf("pkg/proto/worker/v1's Go code does not match %s: run pkg/generate_proto.sh and commit what it writes", workerProtoSource)
+	}
+}
+
+// A changed source moves the digest the freshness check compares, so an edit
+// that was not generated fails it.
+func TestAChangedSourceMovesItsDigest(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", workerProtoSource))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	changed := filepath.Join(dir, "worker.proto")
+	edited := strings.Replace(string(raw), "message ContainerEnd {", "message ContainerEnd {\n  string added_in_source = 99;", 1)
+	if edited == string(raw) {
+		t.Fatal("worker.proto declares no ContainerEnd")
+	}
+	if err := os.WriteFile(changed, []byte(edited), 0o600); err != nil { //nolint:gosec // G703: a file in the test's own temporary folder.
+		t.Fatal(err)
+	}
+	compiler := protocompile.Compiler{Resolver: protocompile.WithStandardImports(&protocompile.SourceResolver{ImportPaths: []string{dir}})}
+	files, err := compiler.Compile(context.Background(), "worker.proto")
+	if err != nil {
+		t.Fatalf("compile the changed source: %v", err)
+	}
+	if contractDigest(files[0]) == sourceDigest(t, workerProtoSource) {
+		t.Fatal("a field added to the source keeps the digest")
 	}
 }
 
@@ -81,6 +137,17 @@ func TestTheContractDigestFollowsTheWire(t *testing.T) {
 			Type: descriptorpb.FieldDescriptorProto_TYPE_STRING.Enum()})
 	})
 	moved := digestOf(func(fdp *descriptorpb.FileDescriptorProto) { containerEnd(fdp).Field[0].Number = proto.Int32(98) })
+	unpacked := digestOf(func(fdp *descriptorpb.FileDescriptorProto) {
+		for _, m := range fdp.MessageType {
+			for _, f := range m.Field {
+				if f.GetLabel() == descriptorpb.FieldDescriptorProto_LABEL_REPEATED && f.GetType() == descriptorpb.FieldDescriptorProto_TYPE_UINT32 {
+					f.Options = &descriptorpb.FieldOptions{Packed: proto.Bool(false)}
+					return
+				}
+			}
+		}
+		t.Fatal("worker.proto declares no repeated uint32 field to unpack")
+	})
 	streamed := digestOf(func(fdp *descriptorpb.FileDescriptorProto) {
 		m := fdp.Service[0].Method[0]
 		m.ServerStreaming = proto.Bool(!m.GetServerStreaming())
@@ -89,9 +156,9 @@ func TestTheContractDigestFollowsTheWire(t *testing.T) {
 		fdp.SourceCodeInfo = &descriptorpb.SourceCodeInfo{Location: []*descriptorpb.SourceCodeInfo_Location{
 			{Path: []int32{4, 0}, Span: []int32{1, 0, 1}, LeadingComments: proto.String(" another comment\n")}}}
 	})
-	if added == unchanged || moved == unchanged || streamed == unchanged {
-		t.Errorf("a field added (%t), a field moved (%t) or a method's streaming changed (%t) keeps the digest",
-			added == unchanged, moved == unchanged, streamed == unchanged)
+	if added == unchanged || moved == unchanged || unpacked == unchanged || streamed == unchanged {
+		t.Errorf("a field added (%t), a field moved (%t), a field's packed encoding changed (%t) or a method's streaming changed (%t) keeps the digest",
+			added == unchanged, moved == unchanged, unpacked == unchanged, streamed == unchanged)
 	}
 	if commented != unchanged {
 		t.Error("a comment changes the digest")
@@ -100,7 +167,8 @@ func TestTheContractDigestFollowsTheWire(t *testing.T) {
 
 // contractDigest is a SHA-256 of what the file declares on the wire: each
 // message and enum, nested ones included, in declaration order, with each
-// field's name, number, kind, cardinality, oneof and the type it names, each
+// field's name, number, kind, cardinality, oneof, the type it names and
+// whether it is packed, each
 // enum value's name and number, and each service method's name, types and
 // streaming. Comments and options take no part.
 func contractDigest(f protoreflect.FileDescriptor) string {
@@ -133,7 +201,7 @@ func contractDigest(f protoreflect.FileDescriptor) string {
 				if o := fd.ContainingOneof(); o != nil {
 					oneof = string(o.Name())
 				}
-				fmt.Fprintf(&b, "  field %s %d %s %s %s %s\n", fd.Name(), fd.Number(), fd.Kind(), fd.Cardinality(), typ, oneof)
+				fmt.Fprintf(&b, "  field %s %d %s %s %s %s packed=%t\n", fd.Name(), fd.Number(), fd.Kind(), fd.Cardinality(), typ, oneof, fd.IsPacked())
 			}
 			enums(m.Enums())
 			messages(m.Messages())

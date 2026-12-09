@@ -24,7 +24,9 @@ import (
 // would run without the keys to read its CSV). A change to the messages or
 // the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
-// is raised and the new contract's digest recorded for it.
+// is raised and the new contract's digest recorded for it, and an edit of
+// worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
+// fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
 const ProtocolVersion uint32 = 6
 
 // RecipeVersion is the version of the recipe format this build writes or
