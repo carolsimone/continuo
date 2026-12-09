@@ -52,7 +52,7 @@
   "TestE2E_ReleasePromote_PerProjectLeavesOthersIntact": 31.14,
   "TestE2E_ReleasePromote_PythonContractSkipsCompileAndPromotes": 15.16,
   "TestE2E_ReleasePromote_RejectsColumnBreakAcrossProjects": 39.94,
-  "TestE2E_ReleasePromote_ValidatesAndSwapsTopology": 100.0,
+  "TestE2E_ReleasePromote_ValidatesAndSwapsTopology": 66.56,
   "TestE2E_ReleaseValidation_TestThatNoLongerBindsRejects": 34.72,
   "TestE2E_ReleaseValidation_TestsBindAndArePromotedInvisibly": 33.54,
   "TestE2E_RemediationRetry_RoundTwo": 139.29,
