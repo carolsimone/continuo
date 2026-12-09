@@ -386,6 +386,33 @@ func TestExit_FailedReportsTheLastLinesItCarries(t *testing.T) {
 	assert.Equal(t, strings.Join(rows, "\n"), f.load(t, d.ID()).Facts().LogMessage, "the attempt's facts keep the same message")
 }
 
+// A Python node's harness that finds its image does not hash to the content
+// hash its dispatch carried prints a result block naming
+// image_contract_mismatch, which the exit record carries: the attempt fails
+// invalid image_contract_mismatch, with the block's message, and run-controller
+// never retries it.
+func TestExit_APythonImageThatIsNotTheReleasedCodeFailsImageContractMismatch(t *testing.T) {
+	f := newFixture(t)
+	d := f.handedTask(t, command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
+		ScheduleName: "daily", ProjectName: "crm", SchemaName: "analytics", TableName: "churn_score",
+		JobName: "prod-churn-score-" + uuid.NewString()[:6], NodeType: "python-node", ImageTag: "registry.acme.com/crm-python:v7",
+		ContentHash: "sha256:5c3a", Attempt: 1})
+	rec := ended(1, "contract hash mismatch")
+	rec.Containers[0].Name = "python-job"
+	rec.ResultBlock = `{"schema_version":1,"status":"error","message":"the image's contract does not hash to sha256:5c3a",` +
+		`"failures":1,"unique_id":"analytics.churn_score","reason":"image_contract_mismatch"}`
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	r := reports[0]
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, r.Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonImageContractMismatch), r.FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInvalid), r.FailureClass)
+	assert.Equal(t, "the image's contract does not hash to sha256:5c3a", r.ErrorMessage)
+}
+
 // A refused Run's "done up to" is saved with its exit record; the attempt
 // fails recipe_refused, which run-controller never retries.
 func TestExit_ARefusalSavesItsDoneUpToWithTheRecord(t *testing.T) {

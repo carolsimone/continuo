@@ -70,6 +70,9 @@ func recipeFromProto(r *workerv1.Recipe) recipe.Recipe {
 		for _, e := range c.GetEnv() {
 			rc.Env = append(rc.Env, recipe.EnvVar{Name: e.GetName(), Value: e.GetValue()})
 		}
+		for _, k := range c.GetSecretKeys() {
+			rc.SecretKeys = append(rc.SecretKeys, recipe.SecretKey{Env: k.GetEnv(), Secret: k.GetSecret(), Key: k.GetKey()})
+		}
 		for _, m := range c.GetMounts() {
 			rc.Mounts = append(rc.Mounts, recipe.Mount{Scratch: m.GetScratch(), Path: m.GetPath(), ReadOnly: m.GetReadOnly()})
 		}

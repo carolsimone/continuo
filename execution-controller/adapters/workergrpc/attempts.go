@@ -261,6 +261,9 @@ func recipeToProto(r recipe.Recipe) *workerv1.Recipe {
 		for _, e := range c.Env {
 			pc.Env = append(pc.Env, &workerv1.EnvVar{Name: e.Name, Value: e.Value})
 		}
+		for _, k := range c.SecretKeys {
+			pc.SecretKeys = append(pc.SecretKeys, &workerv1.RecipeSecretKey{Env: k.Env, Secret: k.Secret, Key: k.Key})
+		}
 		for _, m := range c.Mounts {
 			pc.Mounts = append(pc.Mounts, &workerv1.Mount{Scratch: m.Scratch, Path: m.Path, ReadOnly: m.ReadOnly})
 		}

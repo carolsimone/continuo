@@ -24,8 +24,8 @@ import (
 // run is recorded failed; a dispatch whose Job exists without a record has
 // its record rebuilt; a new dispatch run-controller still knows as dispatched is
 // queued for its Job; and an attempt run-controller knows as acknowledged that it
-// holds no trace of, neither a record nor a Job nor a pod the cache or a live
-// read of the API shows, is reported attempt_lost. A dispatch of a fenced run
+// holds neither a record nor a Job the cache shows of is claimed from the
+// tenant's worker, which runs every attempt of a task. A dispatch of a fenced run
 // (one run-controller cancelled) that is not held creates no Job: the attempt is
 // stored stopped, or, when its Job exists, adopted to be stopped. A full
 // refresh whose dbt-commands block defines no full refresh command for its
@@ -38,13 +38,12 @@ import (
 // counted once the transaction commits. On an install that gives seed tasks
 // the seed load macro (a Trino warehouse), every attempt that loads a seed is
 // stored marked for it (model.MarkSeedLoadMacro). A question about an
-// acknowledged attempt of the tenant's worker (model.GoesToWorker) with no
-// record reads no Job from Kubernetes, since the Job is in the worker's
-// cluster: its record is rebuilt waiting for the worker, a Claim of it is
-// written for the tenant's worker in the same transaction, and the worker
-// answers with what it holds of the attempt, or says it holds nothing (the
-// attempt is then lost). A tenant with no worker has its attempt reported
-// lost at once.
+// acknowledged attempt with no record reads no Job from Kubernetes, since the
+// Job is in the worker's cluster: its record is rebuilt waiting for the
+// worker, a Claim of it is written for the tenant's worker in the same
+// transaction, and the worker answers with what it holds of the attempt, or
+// says it holds nothing (the attempt is then lost, attempt_lost). A tenant
+// with no worker has its attempt reported lost at once.
 type TaskDispatchHandler struct {
 	jobs          ports.JobCache
 	lookup        ports.JobLookup
@@ -122,15 +121,15 @@ func (h *TaskDispatchHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 
 	action := model.DecideDispatch(found, laterHeld, problem, refusal, cached.RunsAttempt(cmd.TaskID, cmd.Attempt),
 		cached.HasUnfinishedPod(), evt.KnownStatus)
-	if action == model.ReportLost && model.GoesToWorker(cmd) {
+	if action == model.ReportLost {
 		return h.claim(ctx, u, cmd, procID, evt.KnownStatus, now)
 	}
-	if action == model.ReportLost || (action == model.RefuseInvalid && problem == "") {
+	if action == model.RefuseInvalid && problem == "" {
 		// The cache can trail the API, so a Job or a pod it does not hold may
-		// still run: the attempt is reported lost, or refused for a command
-		// the configuration no longer defines, only once a live read finds
-		// neither. A read that fails leaves the dispatch unanswered, and its
-		// message is delivered again.
+		// still run: the attempt is refused for a command the configuration
+		// no longer defines only once a live read finds neither. A read that
+		// fails leaves the dispatch unanswered, and its message is delivered
+		// again.
 		live, err := h.lookup.ObserveLive(ctx, cmd.JobName)
 		if err != nil {
 			return fmt.Errorf("read Job %s of attempt %d of task %s: %w", cmd.JobName, cmd.Attempt, cmd.TaskID, err)
@@ -165,8 +164,6 @@ func (h *TaskDispatchHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 			"nothing is reported until the pod is gone; run-controller asks again",
 			"task_id", cmd.TaskID, "attempt", cmd.Attempt, "job_name", cmd.JobName, "known_status", evt.KnownStatus)
 		return nil
-	case model.ReportLost:
-		return h.reportLost(ctx, u, cmd, procID, evt.KnownStatus, now)
 	}
 	return fmt.Errorf("dispatch of attempt %d of task %s: no action %d", cmd.Attempt, cmd.TaskID, action)
 }

@@ -1,0 +1,107 @@
+{
+  "metadata": {
+    "name": "prod-crm-analytics-churn-score-7d21e0-a1",
+    "namespace": "continuo-jobs",
+    "labels": {
+      "app": "dbt-job",
+      "attempt": "1",
+      "project_name": "crm",
+      "run-id": "9a1b4f20-0000-4000-8000-000000000002",
+      "runtime": "python",
+      "schedule": "daily",
+      "schema_name": "analytics",
+      "table_name": "churn_score",
+      "task-id": "7d21e0b4-0000-4000-8000-000000000003"
+    }
+  },
+  "spec": {
+    "activeDeadlineSeconds": 4500,
+    "backoffLimit": 0,
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "dbt-job",
+          "attempt": "1",
+          "project_name": "crm",
+          "run-id": "9a1b4f20-0000-4000-8000-000000000002",
+          "runtime": "python",
+          "schedule": "daily",
+          "schema_name": "analytics",
+          "table_name": "churn_score",
+          "task-id": "7d21e0b4-0000-4000-8000-000000000003"
+        }
+      },
+      "spec": {
+        "containers": [
+          {
+            "name": "python-job",
+            "image": "registry.acme.com/crm-python@sha256:9a07c0ffee9a07c0ffee9a07c0ffee9a07c0ffee9a07c0ffee9a07c0ffee9a07",
+            "command": [
+              "continuo-runtime",
+              "run"
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "continuo-api-crm"
+                }
+              },
+              {
+                "secretRef": {
+                  "name": "continuo-warehouse"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "NODE_ID",
+                "value": "analytics.churn_score"
+              },
+              {
+                "name": "TABLE_NAME",
+                "value": "churn_score"
+              },
+              {
+                "name": "TARGET_SCHEMA",
+                "value": "analytics"
+              },
+              {
+                "name": "TASK_ATTEMPT",
+                "value": "1"
+              },
+              {
+                "name": "CONTENT_HASH",
+                "value": "sha256:5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3ac0ffee5c3a"
+              }
+            ],
+            "resources": {},
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsNonRoot": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "restartPolicy": "Never",
+        "serviceAccountName": "continuo-job",
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    },
+    "ttlSecondsAfterFinished": 1800
+  },
+  "status": {}
+}

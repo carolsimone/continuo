@@ -145,7 +145,7 @@ sequenceDiagram
   participant ST as run-controller
   participant PG as run-controller Postgres
 
-  EC->>EC: Job watch event → observer: the pod Succeeded, the Job Complete → attempt ended → model.Classify → succeeded
+  EC->>EC: the worker's exit record (Flow 17), or for a Job execution-controller created itself a Job watch event → observer: the pod Succeeded, the Job Complete → attempt ended → model.Classify → succeeded
   Note over EC: upload pod log and run results to S3 (outside the transaction)<br/>one transaction: deployment row facts + outcome=ok, running → done, capacity released<br/>+ execution_outbox: the succeeded report (every fact of the attempt), kept as last_report
   EC->>R: publish task.status.updated:v1 (succeeded)
   R->>ST: consume task.status.updated:v1 (run-controller-task-status-updated)
@@ -153,12 +153,12 @@ sequenceDiagram
   Note over ST,PG: TaskGraph.ReadyCandidates — the pending, undispatched tasks of the run that read this node directly<br/>over the run's release edges, each with its node, Job name and the statuses of its upstream tasks in the run<br/>every upstream succeeded → a run that writes its nodes: TaskCollection.TakeLeases claims each ready task's node lease, a task that gets none stays pending (WaitForLeases)<br/>→ TaskCollection.MarkDispatched (status='pending' AND dispatched_at IS NULL → dispatched) for the others<br/>→ attempt 0 of each task it changed (AddAttempts, one statement) + TaskDispatched, in key order<br/>TaskCollection.ReleaseLease — the ended task's own node lease is deleted, after the leases above are taken<br/>terminal_task_count == total_task_count → status=succeeded|failed, completed_at<br/>SaveRun + run_controller_outbox: one task.dispatch:v1 per task dispatched<br/>run's operation writes the table → node_materializations records the node's content_hash in the run's release
   ST->>R: publish task.dispatch:v1 (attempt 0 of each task the success made ready)
   R->>EC: consume task.dispatch:v1
-  Note over EC: CreateAttempt — deployments (pending) + queued report → claim → launch: an attempt of a dbt task is handed to the worker (Flow 17),<br/>a Python node's attempt gets its Job (CreateQueryJob, starting) and the observer reports running when its main container starts
+  Note over EC: CreateAttempt — deployments (pending) + queued report → claim → launch: an attempt of a dbt task or a Python node is handed to the worker (Flow 17),<br/>which reports running when its main container starts
 ```
 
 Step by step:
 
-1. The Job watch sees the attempt's pod succeed and the Job complete; the observer confirms with a live read that every pod is finished, and `model.Classify` decides `succeeded`. An attempt of a dbt task ends through the worker instead: its exit record reaches execution-controller, which decides from it the same way (Flow 17).
+1. Every attempt of a task ends through the worker: its exit record reaches execution-controller, which decides from it with `model.Classify` (Flow 17). For a Job execution-controller created itself, the Job watch sees the attempt's pod succeed and the Job complete, the observer confirms with a live read that every pod is finished, and `model.Classify` decides `succeeded`.
 2. Outside any transaction the observer uploads the pod log (and a result block, when the pod printed one); then one transaction records the facts and `outcome=ok` on the deployment row, moves it `running` → `done` (freeing its capacity), and writes the `succeeded` report, carrying the queue, start and finish times, the duration, the exit code and the S3 keys.
 3. The relay publishes the report on `task.status.updated:v1` (aggregate the task, so a task's reports arrive in the order written).
 4. `run-controller` consumes it on `run-controller-task-status-updated`, deduplicated on the message id and the carried `outbox_entry_id`.
@@ -170,9 +170,9 @@ Step by step:
 
 Readiness is decided in the report's transaction, over the edges of the release the run is stamped with, so a promotion that lands mid-run never changes which tasks a run waits on. The run row is held `FOR UPDATE`, so the reports of one run apply one at a time; and `MarkDispatched` changes only a task that is still `pending` with `dispatched_at IS NULL`, so a redelivered success, or two upstream successes in a row, dispatch each downstream task once. A task that is ready but whose node's write lease another task holds, or another pending task waits for, stays `pending` with `wait_reason` `node_lease` until the lease waker grants it the node. A replayed `succeeded` report finds the attempt already final and changes nothing. An inherited task (Flow 4, Flow 10) is stored `SUCCEEDED`, so it counts as a satisfied upstream. A run whose `planned_at` is `NULL` dispatches no ready task and skips nothing (`run-controller` cancels such runs at startup — see Flow 6). A run's terminal status is its `runs` row; finalization publishes no event.
 
-**Python-family Job and its Secret.** A python-family node (`python-node`, `python-csv`, `python-api`) is dispatched as a single-container `python-job` pod instead of a dbt pod. The pod's `envFrom` lists the warehouse Secret; a `python-api` node whose `task.dispatch:v1` carries `secret_ref` (the node's `secret_ref` in the run's release) additionally lists that `continuo-api-*` Secret first, so the sources are `[api Secret, warehouse Secret]` and the warehouse Secret wins a duplicate key. Every attempt's dispatch carries `secret_ref` from the run's release, and `deployments.job_params` keeps it, so each `-r<attempt>` Job of a retried task gets the same Secret. A Secret that does not exist leaves the pod in `CreateContainerConfigError`, a start error: the observer deletes the Job and, once its pod is gone, reports the attempt failed (`missing_config`). Validation Jobs never reference the api Secret.
+**Python-family Job and its Secret.** A python-family node (`python-node`, `python-csv`, `python-api`) is dispatched through the worker (Flow 17) as a single-container `python-job` pod instead of a dbt pod, whose container runs `continuo-runtime run`. The pod's `envFrom` lists the warehouse Secret; a `python-api` node whose `task.dispatch:v1` carries `secret_ref` (the node's `secret_ref` in the run's release) additionally lists that `continuo-api-*` Secret first, so the sources are `[api Secret, warehouse Secret]` and the warehouse Secret wins a duplicate key. Every attempt's dispatch carries `secret_ref` from the run's release, and `deployments.job_params` keeps it, so each `-r<attempt>` Job of a retried task gets the same Secret. A `python-csv` node's container reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from two keys of the Job storage Secret: its recipe names the Secret and the keys, never the values, and the worker writes them into the Job as `secretKeyRef` values, so the node reads its CSV directly with those keys and the CSV never passes through continuo. A Secret that does not exist leaves the pod in `CreateContainerConfigError`, a start error: the worker deletes the Job and its exit record says `missing_config`, which execution-controller reports as the attempt's failure. Validation Jobs never reference the api Secret.
 
-**Python-family Job and its content hash.** Every dispatch also carries the node's `content_hash` in the run's release, which `deployments.job_params` keeps, and a python-family pod receives it as `CONTENT_HASH`. The harness hashes the contract, script, imports and assets baked into the image. When they do not hash to `CONTENT_HASH` it refuses to run and prints a result block whose `reason` is `image_contract_mismatch`. The observer reads that reason from the block and reports the attempt failed `invalid` / `image_contract_mismatch`, so `run-controller` fails the task without a retry: every attempt would run the same image.
+**Python-family Job and its content hash.** Every dispatch also carries the node's `content_hash` in the run's release, which `deployments.job_params` keeps, and a python-family pod receives it as `CONTENT_HASH`. The harness hashes the contract, script, imports and assets baked into the image. When they do not hash to `CONTENT_HASH` it refuses to run and prints a result block whose `reason` is `image_contract_mismatch`. The worker's exit record carries the block, and execution-controller reads that reason from it (`model.ResultBlockFailure`) and reports the attempt failed `invalid` / `image_contract_mismatch`, so `run-controller` fails the task without a retry: every attempt would run the same image.
 
 ## 3. Retry and Terminal Failure Path
 
@@ -1348,7 +1348,7 @@ sequenceDiagram
   EC-->>W: Registered(certificate naming tenant and worker, valid 24 h)
   W->>K: update identity Secret (tls.key, tls.crt)
   W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection)
-  EC->>EC: Judge: worker matches the certificate, protocol 5, same minor version or the one before
+  EC->>EC: Judge: worker matches the certificate, protocol 6, same minor version or the one before
   EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
   PG-->>EC: epoch, done_up_to, now()
   EC-->>W: Welcome(epoch, done up to)
@@ -1407,9 +1407,9 @@ sequenceDiagram
 - An instance that froze and came back finds its lease gone at its first renewal; the messages it reads from the old connection end with the connection, so it counts no takeover either.
 - The worker checks the epoch too: an intent or Welcome with an older epoch than it has seen, or an intent before Welcome, closes the connection that carried it.
 
-## 17. A dbt Task Through the Worker
+## 17. A Task Through the Worker
 
-execution-controller hands every attempt of a dbt task (run, test, build or full refresh, a seed load that runs continuo-dbt, a seed load with a dependents check) to the tenant's worker. The launch writes the decision and commits without calling the worker or Kubernetes; the worker creates the Job, follows it, and returns one exit record, which execution-controller stores and decides in one transaction.
+execution-controller hands every attempt of a task (a dbt task's run, test, build or full refresh, a seed load that runs continuo-dbt, a seed load with a dependents check, and a Python node's run or build) to the tenant's worker. The launch writes the decision and commits without calling the worker or Kubernetes; the worker creates the Job, follows it, and returns one exit record, which execution-controller stores and decides in one transaction.
 
 ```mermaid
 sequenceDiagram
@@ -1450,7 +1450,7 @@ sequenceDiagram
 
 Step by step:
 
-1. The launch, in the transaction that holds the row's lock, finds the tenant's worker, builds the recipe from the same code that builds the Job execution-controller would create for the attempt, its `continuo-dbt-setup` and `dependents-check` init containers included, writes the Run intent with no number and moves the row to `starting`. It commits whether or not the worker is connected, then notifies `worker_intents`.
+1. The launch, in the transaction that holds the row's lock, finds the tenant's worker, builds the recipe from the same code that builds the Job execution-controller would create for the attempt, a dbt task's `continuo-dbt-setup` and `dependents-check` init containers included, a Python node's one `python-job` container with a python-csv node's storage keys named as single keys of the Job storage Secret, writes the Run intent with no number and moves the row to `starting`. It commits whether or not the worker is connected, then notifies `worker_intents`.
 2. Every instance wakes the connections it holds. The one holding the worker's lease numbers the worker's unsent intents in one transaction under the lease row's lock, at its epoch, and sends each with the epoch.
 3. The worker acts on intents in number order. It creates the attempt's Job, or adopts one of the same name and labels, and reports the Run accepted with its "done up to", which execution-controller saves.
 4. The worker follows the Job with live reads. It reports the main container's start, which execution-controller reports as `running`. A start error, the start timeout or the deadline make the worker delete the Job and keep the word it judged.

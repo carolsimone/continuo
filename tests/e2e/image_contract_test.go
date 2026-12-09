@@ -56,9 +56,10 @@ var pyMismatchReleasedContract []byte
 //     image, whose baked contract reads another column, and promotes;
 //  3. StartRun(e2e-py-mismatch) runs the node: the harness recomputes the
 //     node's content_hash from the image, finds it differs from the CONTENT_HASH
-//     execution-controller passes, and refuses to start, so the task fails with
-//     failure class invalid and reason image_contract_mismatch after one
-//     attempt, since run-controller retries no invalid failure.
+//     the worker's Job passes, and refuses to start, printing a result block
+//     that the worker's exit record carries, so the task fails with failure
+//     class invalid and reason image_contract_mismatch after one attempt,
+//     since run-controller retries no invalid failure.
 func TestE2E_PythonImageContractMismatch_FailsInvalid(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -150,6 +151,7 @@ func TestE2E_PythonImageContractMismatch_FailsInvalid(t *testing.T) {
 		"one attempt, failed %s %s: run-controller retries no invalid failure",
 		pkgmodel.FailureClassInvalid, pkgmodel.FailureReasonImageContractMismatch)
 	verifySchedulerFailed(t, ctx, clients, runID)
+	assertJobRanOnTheWorker(t, ctx, "run-id="+runID.String())
 	t.Logf("✅ %s failed %s after one attempt: its image holds another contract than release %s",
 		pyMismatchUniqueID, want, releaseID)
 }

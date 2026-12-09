@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"context"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"os"
 	"strings"
 	"testing"
@@ -127,4 +128,22 @@ func assertJobRunsImage(t *testing.T, ctx context.Context, selector, container, 
 		}
 	}
 	require.FailNowf(t, "container missing", "Job %s has no container %s", job.Metadata.Name, container)
+}
+
+// assertJobRanOnTheWorker requires that the Job the label selector names (the
+// newest when several match) is one the worker created, which carries the
+// worker's label, not one execution-controller created itself.
+func assertJobRanOnTheWorker(t *testing.T, ctx context.Context, selector string) {
+	t.Helper()
+	jobs, err := getK8sJobs(ctx, selector)
+	require.NoError(t, err, "list the Jobs labelled %s", selector)
+	require.NotEmpty(t, jobs.Items, "no Job is labelled %s", selector)
+	job := jobs.Items[0]
+	for _, j := range jobs.Items[1:] {
+		if j.Metadata.CreationTimestamp.After(job.Metadata.CreationTimestamp) {
+			job = j
+		}
+	}
+	require.Equal(t, "worker", job.Metadata.Labels[recipe.WorkerLabel], "Job %s was created by the worker", job.Metadata.Name)
+	t.Logf("✅ Job %s ran through the worker", job.Metadata.Name)
 }

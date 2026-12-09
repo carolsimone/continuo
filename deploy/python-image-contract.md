@@ -44,16 +44,18 @@ stays free for an immutable `<version>@sha256:<digest>` pin.
 
 The base is dual-role: the same image serves the release check's validation Jobs
 (which execution-controller runs with an explicit `validation-op` command) and your
-domain image (which uses the base's default command, the node harness). You
+domain image (whose Job runs the node harness, `continuo-runtime run`). You
 never set a command yourself.
 
 ## What your container must do
 
-execution-controller sets **no command**: your image's entrypoint is the runtime
-harness, which looks up the node named by `NODE_ID` in the contract files baked
-into the image, imports its `script`, runs it, conforms the returned dataframe
-to the declared columns, and performs the only write. Overriding the entrypoint
-bypasses that sole write sink.
+The node's Job, which the tenant's worker creates, runs the command
+`continuo-runtime run`, the runtime harness, whatever your image's `ENTRYPOINT`
+and `CMD` say: your image must keep the `continuo-runtime` CLI on its `PATH`,
+which every image built on the continuo-python-runtime base does. The harness
+looks up the node named by `NODE_ID` in the contract files baked into the
+image, imports its `script`, runs it, conforms the returned dataframe to the
+declared columns, and performs the only write.
 
 ## Environment your container receives
 
@@ -80,9 +82,16 @@ key of the same name wins. An explicitly set variable (`NODE_ID`, `TABLE_NAME`,
 `CONTRACT_DIR` and `APP_ROOT` are **not** set by execution-controller — the runtime base
 image declares them, because the image owns its own layout.
 
-Nothing else is injected. In particular your image never receives S3
-credentials, and the pod has no init containers and no mounted volumes: your
-contract files and scripts travel inside the image itself.
+A `python-csv` node's container also receives the four variables its harness
+needs to read the node's CSV source itself: `S3_ENDPOINT_URL` and
+`AWS_DEFAULT_REGION`, and `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
+which Kubernetes reads from two keys of the install's Job storage Secret
+(`execution.jobS3Secret`); continuo names the Secret and the keys, never the
+values, and the CSV never passes through continuo.
+
+Nothing else is injected. In particular the image of any other node never
+receives S3 credentials, and the pod has no init containers and no mounted
+volumes: your contract files and scripts travel inside the image itself.
 
 ## Run as a non-root user
 

@@ -16,15 +16,17 @@ import (
 )
 
 // goldenDir holds the golden files execution-controller's tests write: for
-// each kind of dbt task, <case>.recipe.json, its recipe, and
-// <case>.execution-controller-job.json, execution-controller's Job of the
+// each kind of dbt task and each Python kind, <case>.recipe.json, its recipe,
+// and <case>.execution-controller-job.json, execution-controller's Job of the
 // same attempt.
 const goldenDir = "../../../pkg/recipe/testdata/"
 
-// goldenCases are the kinds of dbt task the golden files describe.
+// goldenCases are the kinds of dbt task and the Python kinds the golden files
+// describe.
 var goldenCases = []string{
 	"dbt-run", "dbt-test", "dbt-build", "dbt-full-refresh",
 	"seed-dependents-check", "seed-full-refresh-override", "seed-load-report",
+	"python-node", "python-csv", "python-api",
 }
 
 func goldenSettings() k8sjobs.Settings {
@@ -40,8 +42,8 @@ func readGoldenRecipe(t *testing.T, name string) recipe.Recipe {
 	return r
 }
 
-// plannedChanges applies to execution-controller's Job of a dbt task the
-// changes the worker's Job makes on purpose:
+// plannedChanges applies to execution-controller's Job of a task the changes
+// the worker's Job makes on purpose:
 //   - no hydrate-parse-cache init container, nor its /tmp: the parse cache is
 //     not staged, so the pod holds no storage keys and dbt parses in full;
 //   - every image pulled only when the node lacks it: a recipe holds no pull
@@ -85,8 +87,8 @@ func plannedChanges(job *batchv1.Job) {
 }
 
 // The Job the worker builds from each golden recipe equals
-// execution-controller's Job of the same dbt task, apart from the planned
-// changes.
+// execution-controller's Job of the same task, apart from the planned changes:
+// a python-csv node's storage keys reach its container by Secret and key.
 func TestTheJobOfEachGoldenRecipeIsExecutionControllersJob(t *testing.T) {
 	for _, name := range goldenCases {
 		t.Run(name, func(t *testing.T) {
