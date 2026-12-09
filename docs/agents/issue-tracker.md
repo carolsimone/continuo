@@ -20,6 +20,21 @@ Infer the repo from `git remote -v`; `gh` does this automatically when run insid
 
 File issues only into the user's own repo. Never file into `mattpocock/skills` (the repo these skills come from) unless the user owns it. In a fork, `gh` can default to the upstream parent, so before the first `gh issue create` of a session, check the target with `gh repo view --json nameWithOwner` and confirm it with the user if it is not their repo.
 
+## The tests of an issue
+
+Every issue that asks for a code change has a `## Tests` section, as the "Tests" section of `AGENTS.md` asks: the level of each test, what it checks, and the fakes or real dependencies it needs. A skill whose own issue template has no such section adds it after the acceptance criteria. A spec's "Testing Decisions" section counts as its `## Tests` section.
+
+```markdown
+## Tests
+
+- **End to end**: none, because the change stays inside run-controller.
+- **Integration** (run-controller, real Postgres): a run that is cancelled reads back as cancelled through `RunRepository`, its tasks included.
+- **Unit with fakes** (`uow.FakeUnitOfWork`): a failed attempt with retries left leaves exactly one new attempt dispatched.
+- **Mocks**: none.
+```
+
+A planned mock is listed under **Mocks** with the edge case that needs it: why neither a fake nor the real dependency can reach the behaviour.
+
 ## Pull requests as a triage surface
 
 **PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/matt-triage` reads this flag.)_

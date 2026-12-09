@@ -189,6 +189,28 @@ The `pr-labels` workflow (`.github/workflows/pr-labels.yml`) labels every pull r
 
 A new component needs its `area/<name>` label created in the repository and its rule added to `.github/labeler.yml`.
 
+# Tests
+Every behaviour a change adds or fixes has a test that runs the real code path.
+The test is planned in the issue, before the code is written.
+Pick the highest level that can check the behaviour:
+1. **End to end** (`tests/e2e/`), for a flow that crosses components.
+2. **Integration**, against the real dependency of the local stack (Postgres, Redis, Neo4j and MinIO from `docker-compose.yml`, the `kind` cluster from `scripts/setup.sh`), for an adapter.
+3. **Unit with fakes**, for domain and application code.
+
+A **fake** is a small working implementation of a port that keeps its state in memory, such as `objectstoretest.Memory` or run-controller's `uow.FakeUnitOfWork`.
+A test that uses a fake checks what the code under test left behind: the state the fake holds and what it was asked to publish, not which calls it received.
+Where the real adapter can run in a test, a contract test holds the fake to the same behaviour, as `pkg/objectstore`'s contract tests do for `objectstoretest.Memory`.
+
+A **mock** is a test double that is told which calls to expect and checks them: `go-sqlmock`, `unittest.mock`, `vi.mock`, or `vi.fn` with `toHaveBeenCalledWith`.
+Mocks are allowed in edge cases but are never the default.
+A test uses one only when neither a fake nor the real dependency can reach the behaviour, and a comment in the test says why.
+Where a skill's own testing guide allows more mocks, this section wins.
+
+Every issue that asks for a code change has a `## Tests` section: for each behaviour, the level of its test, what it checks, and the fakes or real dependencies it needs.
+A planned mock names the edge case that needs it.
+A spec's "Testing Decisions" section counts as its `## Tests` section.
+`docs/agents/issue-tracker.md` shows an example.
+
 # How to run it
 Everything needs to run against docker images within my host machine. I use MacOS M4 and colima to be precise.
 All should be added to the `docker-compose.yml` file at the root of the project.
