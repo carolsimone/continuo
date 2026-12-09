@@ -21,8 +21,10 @@
 # pull_request workflows, so each poll also reads its mergeability and ends
 # the wait on CONFLICTING. It reads the pull request's state too: a merged or
 # closed pull request (whose mergeability GitHub reports as UNKNOWN) ends the
-# wait, since its checks no longer decide anything. The default required check, ci-sharded, runs on a
-# pull request into main; for another base, set REQUIRED_CHECKS.
+# wait, since its checks no longer decide anything. The default required
+# check, ci-sharded, runs on a pull request into main; for another base, set
+# REQUIRED_CHECKS. The lines of red or green checks come first, also when the
+# wait then ends on a new comment, a conflict or a closed pull request.
 #
 # A failed gh call is retried after RETRY_SECONDS; MAX_ERRORS failed calls in a
 # row end the wait. gh's stderr never reaches the output, except, when the wait

@@ -48,13 +48,15 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
   | jq -R . | jq -s .)" || { echo "check-stack-images: could not read the image names of scripts/lib/registry.sh" >&2; exit 1; }
 
 # kind_loads <script>: one JSON string per image <script> loads into kind:
-# the image's name, "$<word>" for an image named by a variable, "\\" for a
-# load line continued on the next one, or "missing" when <script> does not
-# exist. The words after `kind load docker-image` are read up to the first
-# shell operator, redirect or comment: an option and, unless it is written
-# --option=value, the word after it are skipped (kind's --name and --nodes
-# take a value), and every other word is an image. A line whose first word is
-# # loads nothing.
+# the image's name, "$<word>" for an image named by a variable, "?<option>"
+# for an option this guard does not read, "\\" for a load line continued on
+# the next one, or "missing" when <script> does not exist. The words after
+# `kind load docker-image` are read up to a shell operator (alone or written
+# against a word, as in img:1||), a redirect or a comment, which ends the
+# line. kind's --name and --nodes take the next word as their value unless
+# written --name=value, -q and --quiet take none, any other option ends the
+# line (whether it takes a value is unknown), and every other word is an
+# image. A line whose first word is # loads nothing.
 kind_loads() {
   if [ ! -f "$DIR/$1" ]; then
     jq -n '"missing"'
@@ -64,15 +66,29 @@ kind_loads() {
     $1 ~ /^#/ { next }
     {
       for (i = 1; i + 2 <= NF; i++) {
+        if ($i ~ /^#/) break
         if ($i != "kind" || $(i + 1) != "load" || $(i + 2) != "docker-image") continue
+        comment = 0
         for (j = i + 3; j <= NF; j++) {
           w = $j
-          if (w ~ /^#/ || w ~ /^[0-9]*[<>]/ || w == "||" || w == "&&" || w == ";" || w == "|" || w == "{") break
+          if (w ~ /^#/) { comment = 1; break }
+          if (w ~ /^[0-9]*&?[<>]/ || w ~ /^(\|\||&&|;|\||&|\{|\})$/) break
           if (w == "\\") { if (j == NF) print "\\"; continue }
-          if (w ~ /^-/) { if (w !~ /=/) j++; continue }
+          if (w == "--name" || w == "--nodes") {
+            if (j + 1 == NF && $(j + 1) == "\\") { print "\\"; j++; continue }
+            j++
+            continue
+          }
+          if (w ~ /^--(name|nodes)=/ || w == "-q" || w == "--quiet") continue
+          if (w ~ /^-/) { print "?" w; break }
+          ended = 0
+          if (match(w, /(\|\||&&|;|\||&)/)) { w = substr(w, 1, RSTART - 1); ended = 1 }
           gsub(/["\047]/, "", w)
-          print (w ~ /\$/ ? "$" w : w)
+          if (w != "") print (w ~ /\$/ ? "$" w : w)
+          if (ended) break
         }
+        if (comment) break
+        i = j
       }
     }' "$DIR/$1" | jq -R .
 }
@@ -90,6 +106,7 @@ violations="$(jq -nr --argjson c "$compose" --argjson ca "$compose_all" --argjso
     . as $img
     | if . == "missing" then "\($script) is missing, so the images it loads into kind cannot be checked"
       elif . == "\\" then "\($script) continues a kind load docker-image line on the next one; write the images on one line so this guard can read them"
+      elif startswith("?") then "\($script) passes the option \(.[1:]) to kind load docker-image, which this guard does not read; use --name, --nodes or --quiet, or teach the guard the option"
       elif startswith("$") then "\($script) names an image by a variable (\(.[1:])) in kind load docker-image; name it literally so this guard can check it"
       elif any($built[]; . == $img) then empty
       else "\($script) loads \(.) into kind, but no target of the \($group) group of docker-bake.hcl builds it" end;

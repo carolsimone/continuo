@@ -237,4 +237,26 @@ printf 'kind load docker-image \\\n  fixture-job:latest\n' > "$d/scripts/setup.s
 run "$d"
 assert "a load line continued with a backslash fails, asking for one line" "[ $rc -ne 0 ] && grep -q 'continues a kind load docker-image line' '$tmp/out'"
 
+# load_line <dir> <line>: writes <line> as the whole of <dir>/scripts/setup.sh.
+load_line(){ printf '%s\n' "$2" > "$1/scripts/setup.sh"; }
+
+d="$(fixture kindprobe)"; bake "$d" '"api", "job"' "$api
+$job"
+for line in 'kind load docker-image --quiet fixture-unbuilt:latest' 'kind load docker-image -q fixture-unbuilt:latest' \
+  'kind load docker-image fixture-job:latest fixture-unbuilt:latest &>/dev/null' \
+  'kind load docker-image fixture-unbuilt:latest||exit 1'; do
+  load_line "$d" "$line"; run "$d"
+  assert "the unbuilt image of: $line fails, naming only it" "[ $rc -ne 0 ] && grep -q 'loads fixture-unbuilt:latest into kind' '$tmp/out' && [ \"\$(grep -c 'into kind' '$tmp/out')\" -eq 1 ]"
+done
+for line in 'kind load docker-image fixture-job:latest # was kind load docker-image old:1' \
+  'kind load docker-image fixture-job:latest; echo done' 'kind load docker-image fixture-job:latest|| exit 1' \
+  'kind load docker-image --name=x --nodes n1 fixture-job:latest'; do
+  load_line "$d" "$line"; run "$d"
+  assert "nothing but built images in: $line passes" "[ $rc -eq 0 ]"
+done
+load_line "$d" 'kind load docker-image --verbosity 3 fixture-job:latest'; run "$d"
+assert "an option the guard does not know fails, naming it and nothing after it" "[ $rc -ne 0 ] && grep -q 'option --verbosity' '$tmp/out' && ! grep -q 'loads 3 into kind' '$tmp/out'"
+printf 'kind load docker-image --name \\\n  x fixture-job:latest\n' > "$d/scripts/setup.sh"; run "$d"
+assert "a continuation where an option's value goes fails, asking for one line" "[ $rc -ne 0 ] && grep -q 'continues a kind load docker-image line' '$tmp/out'"
+
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi
