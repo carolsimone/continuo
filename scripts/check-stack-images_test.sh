@@ -222,9 +222,18 @@ assert "every image of a load line in the form is checked" "[ $rc -ne 0 ] && gre
 load_line "$d" '  # kind load docker-image fixture-commented:latest --name x'
 run "$d"
 assert "a commented load line is not read" "[ $rc -eq 0 ]"
-load_line "$d" 'kind load docker-image fixture-job:latest --name continuo || { log_error "failed to load fixture-job into kind"; exit 1; }'
-run "$d"
-assert "a tail that only mentions kind passes" "[ $rc -eq 0 ]"
+# Lines these scripts plausibly hold, which must not be refused.
+for line in 'kind load docker-image fixture-job:latest --name continuo || { log_error "failed to load fixture-job into kind cluster continuo"; exit 1; }' \
+  'kind load docker-image fixture-job:latest --name ${CLUSTER_NAME}' \
+  'kind load docker-image fixture-job:latest --name "$CLUSTER_NAME"' \
+  'kind load docker-image fixture-job:latest --name continuo  # the job image' \
+  'echo "Could not load the images into the kind cluster"' \
+  'echo "Downloading kind ${KIND_VERSION}..."' \
+  'kind create cluster --name "${CLUSTER_NAME}" --config kind-config.yaml' \
+  'log_info "Loading the controller and worker images into kind..."'; do
+  load_line "$d" "$line"; run "$d"
+  assert "a plausible line passes: $line" "[ $rc -eq 0 ]"
+done
 
 # Every other way of writing a load line fails, naming its line and the form.
 for line in 'kind load docker-image "${IMAGE}" --name continuo' \
@@ -233,7 +242,6 @@ for line in 'kind load docker-image "${IMAGE}" --name continuo' \
   'kind load docker-image fixture-job:latest' \
   'kind load docker-image fixture-job:latest --name continuo >/dev/null 2>&1' \
   'kind load docker-image fixture-job:latest --name continuo; echo done' \
-  'kind load docker-image fixture-job:latest --name continuo # loads the job image' \
   'echo "step #1 done"; kind load docker-image fixture-unbuilt:latest --name continuo' \
   '$(kind load docker-image fixture-unbuilt:latest --name continuo)' \
   '  (kind load docker-image fixture-unbuilt:latest --name continuo)' \
@@ -242,7 +250,9 @@ for line in 'kind load docker-image "${IMAGE}" --name continuo' \
   'kind -v 3 load docker-image fixture-unbuilt:latest --name continuo' \
   'kind  load docker-image fixture-unbuilt:latest --name continuo' \
   "kind load	docker-image fixture-unbuilt:latest --name continuo" \
-  'kind load image-archive fixture-unbuilt.tar --name continuo'; do
+  'kind load image-archive fixture-unbuilt.tar --name continuo' \
+  'KIND_EXPERIMENTAL_PROVIDER=podman kind load docker-image fixture-unbuilt:latest --name continuo' \
+  'if true; then kind load docker-image fixture-unbuilt:latest --name continuo; fi'; do
   load_line "$d" "$(printf '%b' "$line")"; run "$d"
   assert "a load line in another form fails, naming the line and the form: $line" "[ $rc -ne 0 ] && grep -q 'scripts/setup.sh:1 ' '$tmp/out' && grep -qF 'kind load docker-image <image>... --name <cluster>' '$tmp/out'"
 done

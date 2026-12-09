@@ -51,23 +51,34 @@ registry_images="$( (source "$DIR/scripts/lib/registry.sh" \
 # "!<line number>" for a line that loads images in another form than
 #   kind load docker-image <image>... --name <cluster> [|| ... | && ...]
 # with each image a literal name that starts with a letter or a digit, and the
-# cluster a literal name or one "${VARIABLE}", or "missing" when <script> does
-# not exist. A shell line can hide an image in many ways (a variable, an
+# cluster a literal name or one variable ("${VARIABLE}", $VARIABLE), and an
+# optional trailing comment, or "missing" when <script> does not exist. A shell line can hide an image in many ways (a variable, an
 # option, a continued line, a command before or after it), so every line that
-# runs kind with `load` later on it, other than a comment line, must have that
-# one form, and its tail must not run kind again.
+# runs kind with `load` later on it (both as whole words outside quotes and
+# comments), other than a comment line, must have that one form, and its tail
+# must not run kind again.
 kind_loads() {
   if [ ! -f "$DIR/$1" ]; then
     jq -n '"missing"'
     return
   fi
   awk '
-    # kind as a command word: at the start or after a character that cannot
-    # end a longer word, and followed by a space or a tab.
-    function runs_kind(text) { return text ~ /(^|[^[:alnum:]_.\/-])kind[[:space:]]/ }
-    /^[[:space:]]*#/ { next }
-    !(runs_kind($0) && /load/) { next }
-    /^[[:space:]]*kind load docker-image( [A-Za-z0-9][A-Za-z0-9._\/:@-]*)+ --name ([A-Za-z0-9._-]+|"\$\{[A-Z_]+\}")( (\|\||&&) .*)?$/ {
+    # unquoted: text with every quoted string and any trailing comment
+    # emptied, so a message or a comment that mentions kind runs nothing.
+    function unquoted(text) {
+      gsub(/"[^"]*"/, "\"\"", text)
+      gsub(/\047[^\047]*\047/, "\047\047", text)
+      sub(/(^|[[:space:]])#.*$/, "", text)
+      return text
+    }
+    # runs_kind: whether text runs kind with load later on it, kind and load
+    # as whole words.
+    function runs_kind(text) {
+      text = unquoted(text)
+      return text ~ /(^|[^[:alnum:]_.\/-])kind[[:space:]]/ && text ~ /(^|[^[:alnum:]_])load([^[:alnum:]_]|$)/
+    }
+    /^[[:space:]]*#/ || !runs_kind($0) { next }
+    /^[[:space:]]*kind load docker-image( [A-Za-z0-9][A-Za-z0-9._\/:@-]*)+ --name ([A-Za-z0-9._-]+|"?\$\{?[A-Z_]+\}?"?)( (\|\||&&) .*|[[:space:]]+#.*)?$/ {
       # The tail is what follows the first --name and its value.
       tail = substr($0, index($0, " --name ") + 8)
       sub(/^[^ ]+/, "", tail)
