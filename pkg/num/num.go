@@ -22,8 +22,8 @@ func ClampInt32[T ~int | ~int64](n T) int32 {
 // silently wrapping to a negative number. Use for an unsigned quantity that is
 // far below the int64 bound in practice, such as a count of milliseconds
 // divided down to seconds.
-func ClampInt64[T ~uint | ~uint64](n T) int64 {
-	if uint64(n) > math.MaxInt64 {
+func ClampInt64(n uint64) int64 {
+	if n > math.MaxInt64 {
 		return math.MaxInt64
 	}
 	return int64(n) //nolint:gosec // G115: bounds-checked above

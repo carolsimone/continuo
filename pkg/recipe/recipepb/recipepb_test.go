@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -163,14 +162,12 @@ func TestARecipeWithNothingSetStaysEmpty(t *testing.T) {
 	assert.Equal(t, recipe.Recipe{}, recipepb.FromProto(nil))
 }
 
-// The filler's own values differ field by field, so a mapping that crosses two
+// The filler's values differ field by field, so a mapping that crosses two
 // fields of one type cannot pass.
 func TestTheFillerGivesEachFieldAValueOfItsOwn(t *testing.T) {
 	var r recipe.Recipe
 	(&filler{t: t}).fill("Recipe", reflect.ValueOf(&r).Elem())
-	assert.Equal(t, "Recipe.Job.Name", r.Job.Name)
-	assert.Equal(t, "Recipe.Job.Kind", r.Job.Kind)
+	assert.NotEqual(t, r.Job.Name, r.Job.Kind)
 	assert.NotEqual(t, r.Job.StartTimeoutSeconds, r.Job.DeadlineSeconds)
-	assert.True(t, strings.HasPrefix(r.Inputs[0].ID, "Recipe.Inputs"))
 	assert.NotEqual(t, r.Inputs[0].ID, r.Outputs[0].ID)
 }

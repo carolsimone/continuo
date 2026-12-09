@@ -130,7 +130,7 @@ func taskMaxRetries(v *pkgconfig.Validator) int32 {
 		return DefaultTaskMaxRetries
 	}
 	n, err := strconv.ParseInt(raw, 10, 32)
-	if err != nil || n < int64(MinTaskMaxRetries) || n > int64(MaxTaskMaxRetries) {
+	if err != nil || n < MinTaskMaxRetries || n > MaxTaskMaxRetries {
 		v.Add(fmt.Sprintf("%s (invalid value %q: expected a whole number from %d to %d)",
 			taskMaxRetriesKey, raw, MinTaskMaxRetries, MaxTaskMaxRetries))
 		return DefaultTaskMaxRetries

@@ -45,7 +45,7 @@ func TestClampInt32_Int64Input(t *testing.T) {
 	}
 }
 
-func TestClampInt64_Uint64Input(t *testing.T) {
+func TestClampInt64(t *testing.T) {
 	tests := []struct {
 		name string
 		in   uint64
@@ -63,11 +63,5 @@ func TestClampInt64_Uint64Input(t *testing.T) {
 				t.Errorf("ClampInt64(%d) = %d, want %d", tt.in, got, tt.want)
 			}
 		})
-	}
-}
-
-func TestClampInt64_UintInput(t *testing.T) {
-	if got := ClampInt64(uint(42)); got != 42 {
-		t.Errorf("ClampInt64(42) = %d, want 42", got)
 	}
 }
