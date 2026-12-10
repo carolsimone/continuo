@@ -57,8 +57,9 @@ type DeploymentRepository interface {
 	// since when its worker is offline and the deadline its Run intent's
 	// recipe gave its Job; and the database's time.
 	LockStopsOfOfflineWorkers(ctx context.Context) ([]model.OfflineStop, time.Time, error)
-	// LockUnansweredRun returns the first production deployment, by id, not
-	// named in skip, handed to a worker whose Run awaits the worker's answer
+	// LockUnansweredRun returns the first production deployment or schema Job
+	// try (model.UnansweredRunModes), by id, not named in skip, handed to a
+	// worker whose Run awaits the worker's answer
 	// (starting, the Job not accepted, no exit record) and whose start-by time
 	// is at least workerprotocol.UnansweredRunMargin past, locked with its Run
 	// intent for the rest of the transaction, skipping one another transaction
