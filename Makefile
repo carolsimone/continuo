@@ -559,6 +559,31 @@ test-topology:
 # comment, an approval and a handled id that are not reported, a comment that
 # lands as the checks end, retried and exhausted gh failures, and no hint text
 # in the output.
+# wait-for-dev-deploy_test.sh runs wait-for-dev-deploy.sh, the wait until dev
+# runs a continuo commit, against a stub gh that answers continuo-infra's
+# deploy runs (applying --limit and --status), the attempts a re-run
+# replaced, and GitHub's compare API from a list of commits, and prints gh's
+# hint on every call: a deploy of the commit, or of a later commit that
+# includes it, that succeeds (a short sha too, and older than the 30 runs
+# created last); a successful deploy of an earlier commit, before or after
+# the commit's own and by a re-run too, that ends nothing and is named in the
+# waiting line; a failed deploy of an earlier commit, which ends nothing; a
+# failed deploy (failure, timed_out, startup_failure), which still waits for
+# a later deploy that includes the commit and is running, but not for a
+# running deploy of an earlier commit; a failed deploy of a later commit,
+# which leaves dev on the commit; a skipped deploy; the newer of a failed and
+# a skipped deploy deciding; a cancelled deploy, which waits and names it; a
+# run whose title names no full sha, left out; a deployed sha GitHub does not
+# know, which includes nothing; a run with no start time, which starts when
+# it was created; an earlier successful attempt of a re-run run, counted at
+# the time it started on every poll, and GitHub asked once for each attempt,
+# one it does not hold too; a waiting line printed once per change; GitHub
+# asked once per commit whether it includes the commit; the timeout, in
+# minutes (with or without an m) and in seconds, which ends the pause between
+# polls, while a failed call is still retried after its pause, past the
+# timeout and at a timeout of 0 too; retried and exhausted gh failures, the
+# count of failures in a row reset by a call that works, and no hint text in
+# the output; a sha that is no commit of continuo; and the usage errors.
 # The scripts ci-sharded.yml runs, each against stub commands:
 # ci-disk-usage_test.sh (the disk report of each CI stage),
 # run-with-deadline_test.sh (the deadline that kills every process a step
@@ -668,6 +693,7 @@ guards:
 	bash scripts/sync-pr-type-labels_test.sh
 	bash scripts/ci-failed-tests_test.sh
 	bash scripts/wait-for-pr_test.sh
+	bash scripts/wait-for-dev-deploy_test.sh
 	bash scripts/ci-disk-usage_test.sh
 	bash scripts/run-with-deadline_test.sh
 	bash scripts/ci-configure-docker_test.sh
