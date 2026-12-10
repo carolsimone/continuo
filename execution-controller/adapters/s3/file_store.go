@@ -149,30 +149,23 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 		case <-ctx.Done():
 			continue
 		}
-		body, err := memberBody(h, tr)
-		if err == nil {
-			var ref objectstore.Ref
-			if ref, err = parseLocation(location + h.Name); err != nil {
-				err = fmt.Errorf("%w: member %q names no object: %v", ports.ErrFileArchiveInvalid, h.Name, err)
-			}
-			if err == nil {
-				wg.Add(1)
-				go func(name string, ref objectstore.Ref) {
-					defer func() { <-writers; wg.Done() }()
-					if err := s.objects.Put(ctx, ref, body, "application/octet-stream"); err != nil {
-						fail(fmt.Errorf("store member %s of %s: %w", name, location, err))
-						return
-					}
-					mu.Lock()
-					stored++
-					mu.Unlock()
-				}(h.Name, ref)
-				continue
-			}
+		ref, body, err := readMember(h, tr, location)
+		if err != nil {
+			<-writers
+			fail(err)
+			break
 		}
-		<-writers
-		fail(err)
-		break
+		wg.Add(1)
+		go func(name string) {
+			defer func() { <-writers; wg.Done() }()
+			if err := s.objects.Put(ctx, ref, body, "application/octet-stream"); err != nil {
+				fail(fmt.Errorf("store member %s of %s: %w", name, location, err))
+				return
+			}
+			mu.Lock()
+			stored++
+			mu.Unlock()
+		}(h.Name)
 	}
 	wg.Wait()
 	if failed == nil && ctx.Err() != nil {
@@ -180,6 +173,22 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 	}
 	return stored, failed
 }
+
+// readMember reads the member h of tr (memberBody) and the object it is kept
+// as in the folder location; a member whose name names no object is
+// ports.ErrFileArchiveInvalid.
+func readMember(h *tar.Header, tr *tar.Reader, location string) (objectstore.Ref, []byte, error) {
+	body, err := memberBody(h, tr)
+	if err != nil {
+		return objectstore.Ref{}, nil, err
+	}
+	ref, err := parseLocation(location + h.Name)
+	if err != nil {
+		return objectstore.Ref{}, nil, fmt.Errorf("%w: member %q names no object: %v", ports.ErrFileArchiveInvalid, h.Name, err)
+	}
+	return ref, body, nil
+}
+
 // memberBody reads the member h of tr, a regular file whose name is a plain
 // file name, of at most maxMemberBytes; any other member is
 // ports.ErrFileArchiveInvalid.

@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/pkg/objectstore"
@@ -157,4 +160,104 @@ func TestTheFileStoreRefusesAnArchiveWhoseMemberIsNoPlainFile(t *testing.T) {
 	_, err = NewFileStore(mem).WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"})))
 	require.ErrorContains(t, err, "store down")
 	require.NotErrorIs(t, err, ports.ErrFileArchiveInvalid)
+}
+
+// gatedPuts is an object store whose Put waits until the test lets it go,
+// counting how many members are being stored at once: each Put holds its
+// member's bytes until it returns.
+type gatedPuts struct {
+	FileObjects
+	mu      sync.Mutex
+	now     int
+	most    int
+	release chan struct{}
+}
+
+func (g *gatedPuts) Put(ctx context.Context, ref objectstore.Ref, body []byte, contentType string) error {
+	g.mu.Lock()
+	g.now++
+	g.most = max(g.most, g.now)
+	g.mu.Unlock()
+	<-g.release
+	g.mu.Lock()
+	g.now--
+	g.mu.Unlock()
+	return g.FileObjects.Put(ctx, ref, body, contentType)
+}
+
+// countingReader counts the bytes read through it.
+type countingReader struct {
+	mu   sync.Mutex
+	r    io.Reader
+	read int
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.mu.Lock()
+	c.read += n
+	c.mu.Unlock()
+	return n, err
+}
+
+func (c *countingReader) total() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.read
+}
+
+// An archive of more members than writers is stored with at most
+// memberWriters members in memory at once: while every writer is busy, no
+// further member's bytes are read from the archive, and every member is
+// stored in the end. An invalid member that follows valid ones while their
+// writers still run refuses the archive, and every writer that started
+// finishes.
+func TestTheFileStoreHoldsAtMostItsWritersMembersAtOnce(t *testing.T) {
+	const bodyBytes = 4096 // a multiple of the tar block, so a member is its header and its body
+	body := strings.Repeat("x", bodyBytes)
+	members := make([][2]string, 0, 3*memberWriters)
+	for i := range 3 * memberWriters {
+		members = append(members, [2]string{fmt.Sprintf("model.sales.m%02d.sql", i), body})
+	}
+	gated := &gatedPuts{FileObjects: objectstoretest.NewMemory(defaultBucket), release: make(chan struct{})}
+	archive := &countingReader{r: bytes.NewReader(tarOf(t, members...))}
+	done := make(chan struct{})
+	var stored int
+	var err error
+	go func() {
+		defer close(done)
+		stored, err = NewFileStore(gated).WriteFolder(context.Background(), compiledFolder, archive)
+	}()
+	require.Eventually(t, func() bool { gated.mu.Lock(); defer gated.mu.Unlock(); return gated.now == memberWriters },
+		5*time.Second, 5*time.Millisecond, "every writer is busy")
+	time.Sleep(50 * time.Millisecond)
+	const header = 512
+	assert.LessOrEqual(t, archive.total(), memberWriters*(header+bodyBytes)+header,
+		"while every writer is busy, only the next member's header is read, never its body")
+	close(gated.release)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("WriteFolder did not finish")
+	}
+	require.NoError(t, err)
+	assert.Equal(t, 3*memberWriters, stored)
+	assert.Equal(t, memberWriters, gated.most)
+
+	gated = &gatedPuts{FileObjects: objectstoretest.NewMemory(defaultBucket), release: make(chan struct{})}
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err = NewFileStore(gated).WriteFolder(context.Background(), compiledFolder,
+			bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"}, [2]string{"b.sql", "x"}, [2]string{"../c.sql", "x"})))
+	}()
+	require.Eventually(t, func() bool { gated.mu.Lock(); defer gated.mu.Unlock(); return gated.now == 2 },
+		5*time.Second, 5*time.Millisecond, "the valid members' writers run")
+	close(gated.release)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("WriteFolder did not finish once its writers could")
+	}
+	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
 }
