@@ -30,6 +30,24 @@ export const EXTERNAL_INTO_ONE_BOX_GRAPH: ScheduleGraph = {
   ],
 };
 
+// Two unknown-external tables, raw.customers and raw.orders, each feeding its
+// own node of the project shop, whose nodes all sit in one box.
+export const TWO_SOURCES_INTO_ONE_BOX_GRAPH: ScheduleGraph = {
+  nodes: [
+    graphNode('.raw.customers', 'unknown-external'),
+    graphNode('.raw.orders', 'unknown-external'),
+    graphNode('shop.staging.stg_customers'),
+    graphNode('shop.staging.stg_orders'),
+    graphNode('shop.marts.orders_by_customer'),
+  ],
+  edges: [
+    edge('.raw.customers', 'shop.staging.stg_customers'),
+    edge('.raw.orders', 'shop.staging.stg_orders'),
+    edge('shop.staging.stg_customers', 'shop.marts.orders_by_customer'),
+    edge('shop.staging.stg_orders', 'shop.marts.orders_by_customer'),
+  ],
+};
+
 // Two dormant upstreams of the schedule's nodes: one that last ran on
 // 2026-11-30 and one that never ran.
 export const DORMANT_NODE_GRAPH: ScheduleGraph = {

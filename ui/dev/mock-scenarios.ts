@@ -10,6 +10,7 @@ import {
   EXTERNAL_INTO_ONE_BOX_GRAPH,
   LARGE_GRAPH,
   ONE_BOX_GRAPH,
+  TWO_SOURCES_INTO_ONE_BOX_GRAPH,
 } from '../tests/client/fixtures/schedule-graphs';
 import { edge, graphNode } from '../tests/client/fixtures/random-graph';
 
@@ -250,6 +251,12 @@ const SPECS: ScheduleSpec[] = [
     description: 'An unknown-external table feeding two nodes of one box',
     graph: EXTERNAL_INTO_ONE_BOX_GRAPH,
     plans: [succeeded(DAY), succeeded(2 * DAY)],
+  },
+  {
+    name: 'sources', cron: '45 5 * * *', cron_words: 'At 05:45', timezone: 'Europe/Berlin',
+    description: 'Two unknown-external tables, each feeding its own node of one box',
+    graph: TWO_SOURCES_INTO_ONE_BOX_GRAPH,
+    plans: [succeeded(DAY)],
   },
   {
     name: 'orders', cron: '0 3 * * 1', cron_words: 'At 03:00, only on Monday', timezone: 'Europe/Berlin',

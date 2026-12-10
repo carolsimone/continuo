@@ -33,6 +33,15 @@ export const ROWS_SIZES = {
   openPadBottom: 12,
   // Below this horizontal room between two ends, an arrow runs up or down.
   minArrowRun: 16,
+  // With a `read from outside` row, a gutter between the label column and the
+  // first column, which the arrows from that row to the first column run
+  // down, each outside chip's in a lane of its own: the gutter's least width,
+  // where the first lane runs, how far apart the lanes are, and the room
+  // between the last lane and the first column.
+  gutterMinWidth: 36,
+  laneStart: 8,
+  laneGap: 4,
+  laneClearance: 20,
 } as const;
 
 export interface RowsRow {
@@ -121,8 +130,15 @@ export function layoutProjectRows(
     Math.max(size.labelMinWidth, Math.ceil(size.labelChromeWidth + longestLabel * size.labelCharWidth)),
   );
 
+  // One lane per outside chip, in the order they stack, the top chip's
+  // furthest left, so no chip's arrow crosses another chip's lane on its way
+  // into the gutter.
+  const laneX = (index: number) => labelWidth + size.laneStart + index * size.laneGap;
+  const gutterWidth = unboxedIds.length === 0
+    ? 0
+    : Math.max(size.gutterMinWidth, laneX(unboxedIds.length - 1) - labelWidth + size.laneClearance);
   const columnLefts: number[] = [];
-  let x = labelWidth;
+  let x = labelWidth + gutterWidth;
   for (const width of columnWidths) {
     columnLefts.push(x);
     x += width + size.columnGap;
@@ -214,9 +230,20 @@ export function layoutProjectRows(
       if (inOpenBox(from) || inOpenBox(to)) addArrow(endOf(from), endOf(to));
     }
   }
+  // An arrow from the read from outside row to an end with no room beside it
+  // runs down its chip's lane of the gutter; every other arrow is a curve.
+  const laneIndex = new Map(unboxedIds.map((id, i) => [id, i]));
+  const pathOf = (from: string, to: string): string => {
+    const start = rectOf.get(from)!;
+    const end = rectOf.get(to)!;
+    const lane = laneIndex.get(from);
+    return lane !== undefined && !sideBySide(start, end)
+      ? gutterArrowPath(start, end, laneX(lane))
+      : arrowPath(start, end);
+  };
   const arrows: RowsArrow[] = [...ends.values()]
     .sort((a, b) => compareIds(a[0], b[0]) || compareIds(a[1], b[1]))
-    .map(([from, to]) => ({ from, to, path: arrowPath(rectOf.get(from)!, rectOf.get(to)!) }));
+    .map(([from, to]) => ({ from, to, path: pathOf(from, to) }));
 
   return { width, height, labelWidth, rows, bands, boxes, chips, arrows };
 }
@@ -253,11 +280,17 @@ function openBoxLayout(box: Box, edges: readonly GraphEdge[]): OpenBoxLayout {
   };
 }
 
+// Whether an arrow has room to run from the right side of its start to the
+// left side of its end.
+function sideBySide(from: Rect, to: Rect): boolean {
+  return to.x - (from.x + from.width) >= ROWS_SIZES.minArrowRun;
+}
+
 // A curve from the right side of its start to the left side of its end, or,
 // when the two have no room between them side by side, from the bottom of the
 // upper one to the top of the lower one.
 function arrowPath(from: Rect, to: Rect): string {
-  if (to.x - (from.x + from.width) >= ROWS_SIZES.minArrowRun) {
+  if (sideBySide(from, to)) {
     const sx = from.x + from.width;
     const sy = from.y + from.height / 2;
     const ex = to.x;
@@ -272,4 +305,22 @@ function arrowPath(from: Rect, to: Rect): string {
   const ey = down ? to.y : to.y + to.height;
   const dy = Math.max(20, Math.abs(ey - sy) / 2) * (down ? 1 : -1);
   return `M${sx},${sy} C${sx},${sy + dy} ${ex},${ey - dy} ${ex},${ey}`;
+}
+
+// An arrow from a read from outside chip to an end with no room beside it:
+// out of the chip's left side at its middle, left into the chip's lane of the
+// gutter, along the lane, then right into the end's left side at its middle,
+// so each end gets its own arrowhead and no arrow passes behind a node. The
+// arrows of one chip share its lane and branch off at their ends.
+function gutterArrowPath(from: Rect, to: Rect, laneX: number): string {
+  const sx = from.x;
+  const sy = from.y + from.height / 2;
+  const ex = to.x;
+  const ey = to.y + to.height / 2;
+  const dir = ey >= sy ? 1 : -1;
+  // A corner's radius is half the lane gap, so the arrow runs level again
+  // before it crosses the next lane.
+  const r = Math.min(ROWS_SIZES.laneGap / 2, Math.abs(ey - sy) / 2);
+  return `M${sx},${sy} L${laneX + r},${sy} Q${laneX},${sy} ${laneX},${sy + dir * r} `
+    + `L${laneX},${ey - dir * r} Q${laneX},${ey} ${laneX + r},${ey} L${ex},${ey}`;
 }
