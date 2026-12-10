@@ -50,6 +50,12 @@ _ENGINE_DIALECTS = {
 }
 
 
+def supported_engines() -> tuple[str, ...]:
+    """Return the warehouse engines this component can read, in the order
+    _ENGINE_DIALECTS lists them."""
+    return tuple(_ENGINE_DIALECTS)
+
+
 def _warehouse_engine() -> str:
     """Return the configured WAREHOUSE_ENGINE, postgres when unset or empty."""
     return os.environ.get("WAREHOUSE_ENGINE", "") or "postgres"

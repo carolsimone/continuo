@@ -513,7 +513,9 @@ servers:
   explicitly. When it is empty, continuo uses `validation.warehouseDatabase`,
   and that is the name of a Postgres database.
 - On DuckDB, `host`, `port` and `database` name the Postgres that holds the
-  DuckLake catalog.
+  DuckLake catalog. ODCS's `duckdb` server takes no `host` or `port`, so the
+  entry holds the three in its `database`, the path DuckDB attaches the lake
+  with: `{server: warehouse, type: duckdb, database: "ducklake:postgres:dbname=lake host=lake-catalog.internal port=5432", schema: analytics}`.
 - With no `host` (the default), no file has a `servers` entry.
 - With a `host`, `port` must be a whole number from 1 to 65535. Otherwise the
   chart does not render and catalog does not start.

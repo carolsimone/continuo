@@ -83,7 +83,8 @@ type Plan struct {
 // PlanSeed decides the load of req.Seed and, when it creates the seed's table
 // again, walks down the graph to find the views to rebuild.
 func PlanSeed(req Request, g Graph) Plan {
-	p := Plan{Seed: req.Seed, Family: req.Family, SeedLoadMacro: seedLoadMacro(req.Engine), Load: planLoad(req)}
+	macro := seedLoadMacro(req.Engine)
+	p := Plan{Seed: req.Seed, Family: req.Family, SeedLoadMacro: macro, Load: planLoad(req, macro)}
 	if !p.Load.DropsTable || p.Load.Refusal != "" {
 		return p
 	}
@@ -103,8 +104,10 @@ func PlanSeed(req Request, g Graph) Plan {
 // operator's full refresh of a seed whose +full_refresh is false overrides the
 // setting for that one run; an automatic load never does, so a column change
 // of such a seed is refused. A full refresh or a column change of a seed that
-// leaves the setting unset runs the full_refresh operation.
-func planLoad(req Request) Load {
+// leaves the setting unset runs the full_refresh operation. macro says whether
+// the engine's seed load runs continuo's seed load macro, which only the
+// reason of an override names.
+func planLoad(req Request, macro bool) Load {
 	operator := req.Trigger == TriggerFullRefresh
 	columns := req.Change == ChangeColumns
 	var lead string
@@ -128,7 +131,7 @@ func planLoad(req Request) Load {
 	switch setting := req.Seed.FullRefresh; {
 	case setting != nil && !*setting && operator:
 		return Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
-			Reason: join(lead, overriddenReason(seedLoadMacro(req.Engine)))}
+			Reason: join(lead, overriddenReason(macro))}
 	case setting != nil && !*setting && columns:
 		return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
 			Reason: join(lead, "+full_refresh: false keeps the table, so no command can apply the change")}

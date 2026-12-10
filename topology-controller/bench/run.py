@@ -32,7 +32,7 @@ from adapters.sources.s3 import S3Source
 from adapters.topology_artifact_writer import TopologyArtifactWriter
 from bench.estate import Estate, generate_estate
 from bench.memory_s3 import MemoryS3
-from config.config import _ENGINE_DIALECTS, system_relations_for
+from config.config import supported_engines, system_relations_for
 from domain.contract_vocabulary import ParseFailureKind
 from domain.model import ContractBundleRef, FailedNode, TopologyArtifactRef
 from service.candidate_manifest_handler import CandidateManifestHandler
@@ -50,7 +50,7 @@ _COMPONENT_DIR = Path(__file__).resolve().parent.parent
 _PACKAGES = ("sqlglot", "PyYAML", "jsonschema", "continuo-contracts", "prometheus-client")
 _STDERR_TAIL_LINES = 50
 # The engines topology-controller supports, each of which names its own dialect.
-_DIALECTS = tuple(_ENGINE_DIALECTS)
+_DIALECTS = supported_engines()
 
 
 class RecordingPublisher:

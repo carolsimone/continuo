@@ -39,7 +39,7 @@ func runFullRefreshPreview(t *testing.T, fake client.RunClient, cfg *config.Conf
 // analytics.seed_table_1, which sets +full_refresh: false, on Postgres.
 func seedPlan() *runv1.PreviewSingleNodeRunResponse {
 	return &runv1.PreviewSingleNodeRunResponse{
-		ReleaseId: "rel-9", PromotionSeq: 9, Operation: "full_refresh", DropSemantics: "schema_bound",
+		ReleaseId: "rel-9", PromotionSeq: 9, Operation: "full_refresh", DropSemantics: "schema_bound", DropsSeedTable: true,
 		Tasks: []*runv1.PlannedTask{
 			{ProjectName: "project-1", SchemaName: "analytics", TableName: "seed_table_1", NodeType: "dbt-seed", Operation: "run",
 				PlanReason:                  "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again",
@@ -146,12 +146,13 @@ func TestFullRefreshPreview_HumanModeWritesTheSteps(t *testing.T) {
 }
 
 // On Trino the seed load macro replaces the seed's table in one commit
-// (replaces_seed_table), so the step says so instead of a drop, and a rebuilt
-// view may be stale rather than missing, as views bind late there.
+// (late_binding, drops_seed_table false), so the step says so instead of a
+// drop, and a rebuilt view may be stale rather than missing, as views bind late
+// there. A run-controller older than drops_seed_table sends the same.
 func TestFullRefreshPreview_HumanModeSaysTheSeedLoadMacroReplacesTheTable(t *testing.T) {
 	plan := seedPlan()
 	plan.DropSemantics = "late_binding"
-	plan.ReplacesSeedTable = true
+	plan.DropsSeedTable = false
 	fake := &fakeNodeRunController{previewResp: plan}
 
 	_, stderr, exit := runFullRefreshPreview(t, fake, &config.Config{Timeout: 2 * time.Second, Human: true},
@@ -170,7 +171,7 @@ func TestFullRefreshPreview_HumanModeSaysTheSeedLoadMacroReplacesTheTable(t *tes
 func TestFullRefreshPreview_HumanModeSaysADuckDBLoadDropsTheTable(t *testing.T) {
 	plan := seedPlan()
 	plan.DropSemantics = "late_binding"
-	plan.ReplacesSeedTable = false
+	plan.DropsSeedTable = true
 	fake := &fakeNodeRunController{previewResp: plan}
 
 	_, stderr, exit := runFullRefreshPreview(t, fake, &config.Config{Timeout: 2 * time.Second, Human: true},

@@ -48,12 +48,21 @@ type scheduledNode struct {
 	Materialized string `json:"materialized"`
 }
 
+// replacesSeedTable reports whether the previewed seed load replaces its table
+// in one commit instead of dropping it: a late_binding load whose table is not
+// dropped (Trino's seed load macro). A run-controller older than
+// drops_seed_table never sets it, so its late_binding loads read as replaced,
+// as they did before.
+func replacesSeedTable(r *runv1.PreviewSingleNodeRunResponse) bool {
+	return r.GetDropSemantics() == "late_binding" && !r.GetDropsSeedTable()
+}
+
 // toFullRefreshPlan renders r. A refusal's code is the CLI error code
 // node full-refresh exits with for it.
 func toFullRefreshPlan(r *runv1.PreviewSingleNodeRunResponse) fullRefreshPlan {
 	p := fullRefreshPlan{
 		ReleaseID: r.GetReleaseId(), PromotionSeq: r.GetPromotionSeq(), Operation: r.GetOperation(), DropSemantics: r.GetDropSemantics(),
-		ReplacesSeedTable: r.GetReplacesSeedTable(),
+		ReplacesSeedTable: replacesSeedTable(r),
 		Tasks:             make([]plannedTask, 0, len(r.GetTasks())), RefreshOnSchedule: make([]scheduledNode, 0, len(r.GetRefreshOnSchedule())),
 	}
 	for _, t := range r.GetTasks() {

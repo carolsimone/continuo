@@ -158,6 +158,13 @@ func TestLoad_WarehouseFamily(t *testing.T) {
 
 	t.Setenv("WAREHOUSE_ENGINE", "duckdb")
 	v = &pkgconfig.Validator{}
+	cfg = Load(v)
+	assert.Equal(t, "duckdb", cfg.WarehouseEngine)
+	assert.Equal(t, warehouse.LateBinding, cfg.WarehouseFamily)
+	assert.NotContains(t, strings.Join(v.Missing(), ","), "WAREHOUSE_ENGINE")
+
+	t.Setenv("WAREHOUSE_ENGINE", "snowflake")
+	v = &pkgconfig.Validator{}
 	Load(v)
 	assert.Contains(t, strings.Join(v.Missing(), ","), "WAREHOUSE_ENGINE (unsupported")
 }

@@ -45,7 +45,7 @@ operations (`run`, `seed`, `snapshot`, `seed_build`, `test`, `build`,
 Your `seed` command is the plain load, plain `dbt seed`, not `--full-refresh`.
 It is what execution-controller runs for every automatic, scheduled or
 promoted-release seed load. On Postgres and DuckDB it truncates the table and
-inserts the rows, or drops the table with cascade and creates it again when the seed sets
+inserts the rows, or drops the table (with cascade on Postgres) and creates it again when the seed sets
 `+full_refresh: true`. On Trino execution-controller runs it through
 `continuo-dbt` with continuo's seed load macro, which replaces the table in one
 commit and never drops it.

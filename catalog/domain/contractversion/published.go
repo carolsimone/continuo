@@ -22,7 +22,8 @@ type Server struct {
 	Port int
 	// Database is the database name, or the catalog name when Type is trino.
 	// On duckdb it is the database of the DuckLake catalog's Postgres, which
-	// Host and Port reach.
+	// Host and Port reach; the entry publishes the three as the lake's attach
+	// path.
 	Database string
 }
 
@@ -71,26 +72,57 @@ func PublishingFingerprint(server *Server, ontologyBaseURL string, sum func([]by
 	})
 }
 
-// entry is the server's `servers` list entry for a contract in schema. The
-// database key is `catalog` for trino. An empty database or schema is left out.
+// entry is the server's `servers` list entry for a contract in schema, in the
+// shape ODCS v3.2.0 gives its server type, whose Server object admits no key
+// the type does not define: host, port and database on postgres, host, port
+// and catalog (the database) on trino, and on duckdb only database, the
+// DuckLake attach path (duckLakePath) that holds the host, port and database
+// of the catalog's Postgres. An empty database or schema is left out.
 func (s Server) entry(schema string) map[string]any {
 	e := map[string]any{
 		"server": "warehouse",
 		"type":   s.Type,
-		"host":   s.Host,
-		"port":   s.Port,
 	}
-	databaseKey := "database"
-	if s.Type == "trino" {
-		databaseKey = "catalog"
-	}
-	if s.Database != "" {
-		e[databaseKey] = s.Database
+	switch s.Type {
+	case "duckdb":
+		e["database"] = s.duckLakePath()
+	case "trino":
+		e["host"], e["port"] = s.Host, s.Port
+		if s.Database != "" {
+			e["catalog"] = s.Database
+		}
+	default:
+		e["host"], e["port"] = s.Host, s.Port
+		if s.Database != "" {
+			e["database"] = s.Database
+		}
 	}
 	if schema != "" {
 		e["schema"] = schema
 	}
 	return e
+}
+
+// duckLakePath is the path DuckDB attaches the DuckLake with,
+// ducklake:postgres:dbname=<database> host=<host> port=<port>, its keywords
+// those libpq reads; an empty database is left out.
+func (s Server) duckLakePath() string {
+	var keywords []string
+	if s.Database != "" {
+		keywords = append(keywords, "dbname="+libpqValue(s.Database))
+	}
+	keywords = append(keywords, "host="+libpqValue(s.Host), "port="+strconv.Itoa(s.Port))
+	return "ducklake:postgres:" + strings.Join(keywords, " ")
+}
+
+// libpqValue writes v as a libpq connection-string value: as it is, or, when
+// it is empty or holds a blank, a single quote or a backslash, in single
+// quotes with each quote and backslash escaped by a backslash.
+func libpqValue(v string) string {
+	if v != "" && !strings.ContainsAny(v, " \t\n\r\f\v'\\") {
+		return v
+	}
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
 }
 
 // Provenance is the facts of the promotion that made a contract version

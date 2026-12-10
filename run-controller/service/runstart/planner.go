@@ -45,6 +45,19 @@ type Selection struct {
 	SeedReloads []runplan.SeedReload
 }
 
+// SeedLoadMacro reports whether the load of seed runs continuo's seed load
+// macro, which replaces its table in one commit instead of dropping it: the
+// value its seed reload plan holds, false for a seed the selection does not
+// reload.
+func (s Selection) SeedLoadMacro(seed topology.NodeKey) bool {
+	for _, r := range s.SeedReloads {
+		if r.Seed == seed {
+			return r.Plan.SeedLoadMacro
+		}
+	}
+	return false
+}
+
 // RefreshOnSchedule returns the nodes below the seeds whose loads drop their
 // tables that no task of the plan rebuilds or runs, so each refreshes on its
 // own schedule: one entry per node, sorted by key.

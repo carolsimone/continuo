@@ -235,7 +235,11 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
           release_id:          response.release_id,
           operation:           response.operation,
           drop_semantics:      response.drop_semantics,
-          replaces_seed_table: Boolean(response.replaces_seed_table),
+          // A late_binding load whose table is not dropped replaces it in one
+          // commit (Trino's seed load macro). A run-controller older than
+          // drops_seed_table never sets it, so its late_binding loads read as
+          // replaced, as they did before.
+          replaces_seed_table: response.drop_semantics === 'late_binding' && !response.drops_seed_table,
           tasks:               response.tasks ?? [],
           refresh_on_schedule: response.refresh_on_schedule ?? [],
           refusal:             response.refusal ?? null,

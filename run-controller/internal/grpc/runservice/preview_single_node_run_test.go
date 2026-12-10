@@ -114,7 +114,7 @@ func TestPreviewSingleNodeRun_AnswersWithThePlan(t *testing.T) {
 	assert.Equal(t, int64(9), got.GetPromotionSeq())
 	assert.Equal(t, "full_refresh", got.GetOperation())
 	assert.Equal(t, "schema_bound", got.GetDropSemantics())
-	assert.False(t, got.GetReplacesSeedTable(), "a schema_bound load drops the seed's table")
+	assert.True(t, got.GetDropsSeedTable(), "a schema_bound load drops the seed's table")
 	assert.Nil(t, got.GetRefusal())
 	require.Len(t, got.GetTasks(), 2)
 	assert.Equal(t, &runv1.PlannedTask{
@@ -130,18 +130,20 @@ func TestPreviewSingleNodeRun_AnswersWithThePlan(t *testing.T) {
 		got.GetRefreshOnSchedule())
 }
 
-// The preview says whether the seed's load replaces its table in one commit
-// (Trino's seed load macro) or drops it and creates it again, which a
-// late_binding family alone does not tell: DuckDB's views bind late too, and
-// its load drops the table.
-func TestPreviewSingleNodeRun_SaysWhetherTheSeedsTableIsReplaced(t *testing.T) {
+// The preview says whether the seed's load drops its table before it creates
+// it again, which a late_binding family alone does not tell: DuckDB's views
+// bind late too, and its load drops the table, while Trino's seed load macro
+// replaces it in one commit. A run-controller older than the field never sets
+// it, which a reader takes as the rule before it: a late_binding load replaces
+// the table.
+func TestPreviewSingleNodeRun_SaysWhetherTheSeedsTableIsDropped(t *testing.T) {
 	for _, c := range []struct {
-		engine   string
-		macro    bool
-		replaced bool
+		engine  string
+		macro   bool
+		dropped bool
 	}{
-		{"trino", true, true},
-		{"duckdb", false, false},
+		{"trino", true, false},
+		{"duckdb", false, true},
 	} {
 		t.Run(c.engine, func(t *testing.T) {
 			sel := seedFullRefresh()
@@ -156,7 +158,7 @@ func TestPreviewSingleNodeRun_SaysWhetherTheSeedsTableIsReplaced(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, "late_binding", got.GetDropSemantics())
-			assert.Equal(t, c.replaced, got.GetReplacesSeedTable())
+			assert.Equal(t, c.dropped, got.GetDropsSeedTable())
 		})
 	}
 }
@@ -181,7 +183,7 @@ func TestPreviewSingleNodeRun_ATaskWithoutItsOwnOperationHasTheRuns(t *testing.T
 	require.Len(t, got.GetTasks(), 1)
 	assert.Equal(t, "full_refresh", got.GetTasks()[0].GetOperation())
 	assert.Empty(t, got.GetDropSemantics())
-	assert.False(t, got.GetReplacesSeedTable())
+	assert.False(t, got.GetDropsSeedTable(), "no task creates a table again")
 	assert.Empty(t, got.GetRefreshOnSchedule())
 }
 

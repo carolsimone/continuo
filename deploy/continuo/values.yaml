@@ -743,8 +743,11 @@ catalog:
 # validation.engine (WAREHOUSE_ENGINE), postgres, trino or duckdb. `host` and `port` are
 # where a reader of the files reaches the warehouse, which need not be the
 # address the pods use. `database` is the warehouse database, and the catalog
-# name on trino; on duckdb the three name the Postgres that holds the DuckLake
-# catalog and its database. Empty (the default) uses validation.warehouseDatabase. A
+# name on trino. On duckdb the three name the Postgres that holds the DuckLake
+# catalog and its database, and the entry carries them as the one key ODCS's
+# duckdb server takes, {server, type, database, schema}, database being the path
+# DuckDB attaches the lake with: ducklake:postgres:dbname=<database>
+# host=<host> port=<port>. Empty (the default) uses validation.warehouseDatabase. A
 # `host` that is empty or only blanks (the default is empty) publishes no
 # servers entry, and `port` and `database` are then ignored. With a host,
 # `port` must be a whole number from 1 to 65535 and a database that is not

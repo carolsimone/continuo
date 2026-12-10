@@ -109,7 +109,7 @@ type Config struct {
 	Backup BackupConfig
 
 	// WarehouseEngine is WAREHOUSE_ENGINE, the install's warehouse engine
-	// (postgres or trino; an unset value is postgres). Catalog derives the
+	// (postgres, trino or duckdb; an unset value is postgres). Catalog derives the
 	// published servers entry's type from it and stops at boot on an engine it
 	// cannot map.
 	WarehouseEngine string

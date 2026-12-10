@@ -112,9 +112,9 @@ describe('proto wire: run.proto', () => {
     expect(requestRoundTrip('StartSingleNodeRun', sent)).toEqual({ ...sent, acknowledged_dependents: [] });
   });
 
-  it('PreviewSingleNodeRun response decodes field 8 as replaces_seed_table, false when absent', () => {
-    expect(decodeResponse('PreviewSingleNodeRun', [0x40, 1]).replaces_seed_table).toBe(true);
-    expect(decodeResponse('PreviewSingleNodeRun', []).replaces_seed_table).toBe(false);
+  it('PreviewSingleNodeRun response decodes field 8 as drops_seed_table, false when absent', () => {
+    expect(decodeResponse('PreviewSingleNodeRun', [0x40, 1]).drops_seed_table).toBe(true);
+    expect(decodeResponse('PreviewSingleNodeRun', []).drops_seed_table).toBe(false);
   });
 
   it('GetRunGraph decodes fields 3 and 4 as run_promotion_seq and latest_promotion_seq', () => {

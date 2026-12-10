@@ -31,7 +31,7 @@
 # seed is the plain load that every automatic, scheduled and promoted-release
 # seed load runs. What it does to the table depends on the warehouse. On
 # Postgres and DuckDB it truncates the table and inserts the rows, or, when the seed sets
-# `+full_refresh: true`, drops the table with CASCADE and creates it again from
+# `+full_refresh: true`, drops the table (with CASCADE on Postgres) and creates it again from
 # the CSV. On Trino the Job runs seed through continuo-dbt, continuo's own
 # program (see below), in a copy of the project to which continuo-dbt adds its
 # seed load macro, a seed materialization for the trino adapter: the

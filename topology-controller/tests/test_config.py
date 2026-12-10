@@ -106,6 +106,11 @@ def test_supported_engines_match_the_chart(monkeypatch):
     assert set(_ENGINE_DIALECTS) == {"postgres", "trino", "duckdb"}
 
 
+def test_supported_engines_lists_the_mapped_engines():
+    from config.config import supported_engines
+    assert supported_engines() == ("postgres", "trino", "duckdb")
+
+
 def test_system_relations_cover_exactly_the_supported_engines():
     """Every engine with a dialect also has a system-relation list, and the
     chart accepts no other engine, so an unknown-external table is never judged against

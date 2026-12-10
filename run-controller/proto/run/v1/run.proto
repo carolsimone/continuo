@@ -643,12 +643,13 @@ message PreviewSingleNodeRunResponse {
   // refusal is set when StartSingleNodeRun would refuse the request; the
   // response then carries no task.
   SingleNodeRunRefusal refusal = 7;
-  // replaces_seed_table is true when the seed's load replaces its table in
-  // one commit and never drops it (Trino, through continuo's seed load
-  // macro), and false when a load that creates the table again drops it
-  // first (Postgres, DuckDB). Set beside drop_semantics; false when no task
-  // creates a table again.
-  bool replaces_seed_table = 8;
+  // drops_seed_table is true when the seed's load drops its table before it
+  // creates it again (Postgres, DuckDB), and false when continuo's seed load
+  // macro replaces it in one commit and never drops it (Trino) or no task
+  // creates a table again. Set beside drop_semantics. A run-controller older
+  // than this field never sets it, so a reader takes a late_binding load with
+  // the field false as one that replaces the table, the rule before it.
+  bool drops_seed_table = 8;
 }
 
 message StartRebaseRequest {
