@@ -97,12 +97,28 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 
 // Store stores everything body holds as the output file of the attempt for
 // worker and returns where it went, or why the worker may not write it. An
-// error is a store, a database or a body that failed, which the worker tries
-// again.
+// output kept in a folder (workerconn.FilePlace.Folder) is a tar archive whose
+// members are stored each as a file of its own in that folder; an archive
+// that cannot be kept so is refused. An error is a store, a database or a
+// body that failed, which the worker tries again.
 func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, file string, body io.Reader) (location, refused string, err error) {
 	place, refused, err := s.place(ctx, worker, attempt, file, true)
 	if err != nil || refused != "" {
 		return "", refused, err
+	}
+	if place.Folder {
+		stored, err := s.deps.Store.WriteFolder(ctx, place.Location, body)
+		switch {
+		case errors.Is(err, ports.ErrFileArchiveInvalid):
+			return "", fmt.Sprintf("output %s of attempt %s is no archive execution-controller can keep member by member: %v", file, attempt, err), nil
+		case errors.Is(err, ports.ErrFileLocationInvalid):
+			return "", invalidPlace(file, attempt, err), nil
+		case err != nil:
+			return "", "", fmt.Errorf("store output %s of attempt %s: %w", file, attempt, err)
+		}
+		s.deps.Logger.Info("Stored an archive of the worker's member by member", "attempt", attempt, "file", file,
+			"location", place.Location, "members", stored)
+		return place.Location, "", nil
 	}
 	if err := s.deps.Store.Write(ctx, place.Location, body); err != nil {
 		if errors.Is(err, ports.ErrFileLocationInvalid) {

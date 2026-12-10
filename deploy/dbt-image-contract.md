@@ -158,11 +158,12 @@ the release check).
 
 Your image never receives S3 credentials. The compile Job runs your `compile`
 and `parse` commands as they are, as plain commands, with dbt's target path
-set to a scratch folder of the pod (`DBT_TARGET_PATH=/dbt-target/compile`, and
-`/dbt-target/parse-prod` or `/dbt-target/parse-candidate` for the parse cache).
-A continuo-owned sidecar container in the same Job reads what dbt wrote there
-and uploads it: the manifest to
-`s3://<bucket>/<project>/<release-id>/manifest.json`, and each node's compiled
+set to a scratch folder of the pod (`DBT_TARGET_PATH=/compile-target`, and
+`/parse-prod-target` or `/parse-candidate-target` for the parse cache).
+continuo's worker stages out what dbt wrote there, and a continuo-owned
+container in the same Job, which holds no storage keys either, writes each
+node's compiled code into one archive the worker stages out with it: the
+manifest is stored at `s3://<bucket>/<project>/<release-id>/manifest.json`, and each node's compiled
 code beside it under `compiled/<unique_id>.sql`. The parse command runs twice,
 the second time with dbt's whole debug log in one file (`DBT_LOG_PATH`,
 `DBT_LOG_LEVEL_FILE=debug`, `DBT_LOG_FILE_MAX_BYTES=0`), which a continuo

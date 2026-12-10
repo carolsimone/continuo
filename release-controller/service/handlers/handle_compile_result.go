@@ -24,14 +24,16 @@ type HandleCompileResultInput struct {
 // detail from the per-node failed_container attribution, read against the
 // container names pkg/compileleg declares for the compile Job. The containers
 // of the parse-export leg (the export, the rehearsal and the check of each
-// context) and the upload container are continuo's own steps — their failures
-// must never be presented as dbt SQL errors, or the remediation agent is
-// misled into proposing a model fix for a problem no model change can solve.
+// context) and the steps that move the Job's files (the worker's stage-in and
+// stage-out and the outputs container, compileleg.IsFileStep) are continuo's
+// own steps — their failures must never be presented as dbt SQL errors, or the
+// remediation agent is misled into proposing a model fix for a problem no
+// model change can solve.
 //
 // The compile leg enqueues exactly one compile Deployment per release (one
 // node, named for the project), and that pod's initContainers run
-// sequentially — the first failure terminates the pod, so the "upload" main
-// container never runs. A compile pod therefore reports at most one failed
+// sequentially — the first failure terminates the pod, so no later container
+// runs. A compile pod therefore reports at most one failed
 // container, so perNode carries at most one entry with FailedContainer set;
 // this loop returning on the first match is not order-dependent in practice.
 // The iteration remains defensive for malformed or future multi-entry
@@ -42,7 +44,7 @@ func compileRejection(perNode []NodeResult) (reason pkg_model.RejectReason, deta
 		case compileleg.IsParseContainer(n.FailedContainer):
 			return pkg_model.RejectReasonParseRehearsalFailed,
 				"the project re-parses under run-pod conditions — typically an env_var() read at parse time whose value differs between compile and run pods, or partial parse disabled in the project (flags: partial_parse: false / --no-partial-parse); this is not a SQL error"
-		case n.FailedContainer == compileleg.UploadContainer:
+		case compileleg.IsFileStep(n.FailedContainer):
 			return pkg_model.RejectReasonArtifactUploadFailed,
 				"internal artifact publication failed; no change to the dbt project will fix this"
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 )
 
@@ -66,26 +65,12 @@ func (o *Observer) readLogs(ctx context.Context, d *model.Deployment) model.Atte
 	return f
 }
 
-// dependentsCheckOf is the dependents check d's pod runs: a production attempt's seed
-// dispatch asks for one, and so may a seed-build leg's request. Any other
-// deployment runs none.
-func dependentsCheckOf(d *model.Deployment) *seedreload.DependentsCheck {
-	switch d.Mode() {
-	case model.ModeProduction:
-		return d.Command().DependentsCheck
-	case model.ModeSeedBuild:
-		return d.ValidationCommand().DependentsCheck
-	default:
-		return nil
-	}
-}
-
 // readDependentsCheck reads the log of d's dependents-check container and
 // reads its result block (model.ReadDependentsCheck). It returns nil when d's
 // command carries no dependents check, the log cannot be read or it holds no
 // dependents check block.
 func (o *Observer) readDependentsCheck(ctx context.Context, d *model.Deployment) *model.DependentsCheckResult {
-	dependentsCheck := dependentsCheckOf(d)
+	dependentsCheck := d.DependentsCheck()
 	if dependentsCheck == nil {
 		return nil
 	}

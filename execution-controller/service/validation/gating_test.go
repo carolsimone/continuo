@@ -186,7 +186,7 @@ func markOk(t *testing.T, d *model.Deployment) {
 func TestSettleNodeTerminal_FailureSkipsTransitiveDescendants_EmitsFailedAggregate(t *testing.T) {
 	log := &callLog{}
 	a1 := validationNode(t, "rel", "a1", model.StatusReserved)
-	require.NoError(t, a1.FailValidation("boom", time.Now())) // a1 already terminal failed
+	require.NoError(t, a1.FailLegBeforeStart("boom", time.Now())) // a1 already terminal failed
 	a2 := validationNode(t, "rel", "a2", model.StatusBlocked, "a1")
 	a3 := validationNode(t, "rel", "a3", model.StatusBlocked, "a2")
 	repo := newChainDepRepo(log, a1, a2, a3)
@@ -211,7 +211,7 @@ func TestSettleNodeTerminal_FailureSkipsTransitiveDescendants_EmitsFailedAggrega
 func TestSettleNodeTerminal_LocksBeforePropagationAndEmit(t *testing.T) {
 	log := &callLog{}
 	a1 := validationNode(t, "rel", "a1", model.StatusReserved)
-	require.NoError(t, a1.FailValidation("boom", time.Now()))
+	require.NoError(t, a1.FailLegBeforeStart("boom", time.Now()))
 	a2 := validationNode(t, "rel", "a2", model.StatusBlocked, "a1")
 	repo := newChainDepRepo(log, a1, a2)
 	outboxRepo := &captureOutbox{}
@@ -327,7 +327,7 @@ func TestSettleNodeTerminal_PerNodeRowOmitsAnUnmeasurableDuration(t *testing.T) 
 	skewed := validationNode(t, "rel-1", "node.s", model.StatusRunning)
 	require.NoError(t, skewed.RecordOutcome("ok", "", "", "", skewed.DeployedAt().Add(-3*time.Second)))
 	neverStarted := validationNode(t, "rel-1", "node.n", model.StatusReserved)
-	require.NoError(t, neverStarted.FailValidation("not deployable", time.Now()))
+	require.NoError(t, neverStarted.FailLegBeforeStart("not deployable", time.Now()))
 
 	for _, tc := range []struct {
 		name    string
@@ -373,7 +373,7 @@ func TestSettleNodeTerminal_PerNodeRowOmitsAnUnmeasurableDuration(t *testing.T) 
 func TestSettleNodeTerminal_FailureEmitsSkippedProjectionForDescendants(t *testing.T) {
 	log := &callLog{}
 	a1 := validationNode(t, "rel", "a1", model.StatusReserved)
-	require.NoError(t, a1.FailValidation("boom", time.Now())) // a1 terminal failed
+	require.NoError(t, a1.FailLegBeforeStart("boom", time.Now())) // a1 terminal failed
 	a2 := validationNode(t, "rel", "a2", model.StatusBlocked, "a1")
 	a3 := validationNode(t, "rel", "a3", model.StatusBlocked, "a2")
 	repo := newChainDepRepo(log, a1, a2, a3)

@@ -1,13 +1,13 @@
 package k8s
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/stretchr/testify/assert"
@@ -15,7 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-func TestCreateSeedBuildJob_TeamImageDbtSeedIntoCandidate(t *testing.T) {
+func TestBuildSeedBuildPodSpec_TeamImageDbtSeedIntoCandidate(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	c := newValidationTestClient() // reuse the k8s fake-client constructor
 	p := ValidationJobParams{
@@ -24,39 +24,18 @@ func TestCreateSeedBuildJob_TeamImageDbtSeedIntoCandidate(t *testing.T) {
 		NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "abc123",
 		CandidateSchema: "_candidate_r", Namespace: "default",
 	}
-	require.NoError(t, c.CreateSeedBuildJob(context.Background(), p))
-	job := fetchJob(t, c, p.Namespace, p.JobName)
+	job := legJobOf(t, c, seedBuildLeg, p)
 	ctr := job.Spec.Template.Spec.Containers[0]
 	assert.Equal(t, "carolsimone/core:abc123", ctr.Image) // team image, not dbt-base
 	assert.Equal(t, []string{"dbt", "seed", "--select", "fx"}, ctr.Command)
 	assert.Equal(t, "_candidate_r", envByName(job.Spec.Template.Spec, "DBT_TARGET_SCHEMA"))
-	assert.Equal(t, "seed_build", job.Spec.Template.Labels["mode"])
 }
 
-// TestCreateSeedBuildJob_SetsTTLSecondsAfterFinished verifies that a seed-build
-// Job carries the client's finished-Job TTL as its TTLSecondsAfterFinished, so
-// Kubernetes deletes it (and its pod) that long after it finishes instead of
-// leaving finished pods around.
-func TestCreateSeedBuildJob_SetsTTLSecondsAfterFinished(t *testing.T) {
-	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
-	c := newValidationTestClient()
-	p := ValidationJobParams{
-		JobName: "seedbuild-fx-ttl", ReleaseID: "r", NodeID: "seed.core.fx",
-		ProjectName: "core", SchemaName: "analytics", TableName: "fx",
-		NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "abc123",
-		CandidateSchema: "_candidate_r", Namespace: "default",
-	}
-	require.NoError(t, c.CreateSeedBuildJob(context.Background(), p))
-	job := fetchJob(t, c, p.Namespace, p.JobName)
-	require.NotNil(t, job.Spec.TTLSecondsAfterFinished, "job must set TTLSecondsAfterFinished")
-	assert.Equal(t, testJobTTLSeconds, *job.Spec.TTLSecondsAfterFinished)
-}
-
-func TestCreateSeedBuildJob_EmptyImageTagErrors(t *testing.T) {
+func TestBuildSeedBuildPodSpec_EmptyImageTagErrors(t *testing.T) {
 	c := newValidationTestClient()
 	p := ValidationJobParams{JobName: "x", ProjectName: "core", TableName: "fx",
 		NodeType: pkg_model.NodeTypeDbtSeed, CandidateSchema: "_candidate_r", Namespace: "default"}
-	require.Error(t, c.CreateSeedBuildJob(context.Background(), p))
+	require.Error(t, legErr(c, seedBuildLeg, p))
 }
 
 // seedOverlayParams returns seed-build params for the release check
@@ -72,38 +51,41 @@ func seedOverlayParams() ValidationJobParams {
 	}
 }
 
-// TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir verifies the seed
-// leg gets the same overlay treatment as the compile leg: an "overlay"
-// initContainer fetches the proposed source into /shared/overlay and the paths
-// the fix removes into /shared/overlay-delete-paths, and the team image's seed
+// TestBuildSeedBuildPodSpec_SourceOverlayStagesProjectInWorkdir verifies the
+// seed leg gets the same overlay treatment as the compile leg: the worker
+// stages the fix's overlay into the shared folder, an "overlay" initContainer
+// with no storage keys lays the proposed source out in /shared/overlay and the
+// paths the fix removes in /shared/overlay-delete-paths, and the team image's seed
 // command stages the project into the writable workdir emptyDir, lays the
 // proposed files over the copy, removes the listed paths from it, and runs dbt
 // from there. Without this,
 // a proposed fix to a seed CSV is verified against the very file it replaces
 // and can never pass.
-func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
+func TestBuildSeedBuildPodSpec_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	t.Setenv("S3_BUCKET", "")
 	c := newValidationTestClient()
 	p := seedOverlayParams()
-	require.NoError(t, c.CreateSeedBuildJob(context.Background(), p))
-	spec := fetchJob(t, c, p.Namespace, p.JobName).Spec.Template.Spec
+	plan, err := legPlanOf(c, seedBuildLeg, p)
+	require.NoError(t, err)
+	spec := plan.spec
 
 	require.Equal(t, []string{"continuo-dbt-setup", "overlay"}, containerNames(spec.InitContainers),
-		"the setup step copies continuo-dbt from continuo's image, then the overlay is fetched")
+		"the setup step copies continuo-dbt from continuo's image, then the overlay is laid out")
+	assert.Equal(t, []recipe.File{{ID: "overlay", Scratch: "shared", Name: "overlay.tar.gz", CacheKey: "overlay/core/verify-rel-1-core-a1"}},
+		plan.inputs, "the worker stages the overlay, required, into the shared folder, one copy for every Job of the release")
+	assert.Equal(t, p.SourceOverlayURI, plan.files["overlay"].Location)
 	overlay := spec.InitContainers[1]
 	assert.Equal(t, "overlay", overlay.Name)
 	assert.Equal(t, "carolsimone/s3-sidecar:latest", overlay.Image)
-	assert.Equal(t, []string{"python", "/overlay_fetcher.py"}, overlay.Command)
-	assert.Equal(t, p.SourceOverlayURI, envOf(overlay, "SOURCE_OVERLAY_URI"))
+	assert.Equal(t, []string{"python", "/overlay_unpacker.py"}, overlay.Command)
+	assert.Equal(t, "/shared/overlay.tar.gz", envOf(overlay, "OVERLAY_ARCHIVE"))
 	assert.Equal(t, "/shared/overlay", envOf(overlay, "OVERLAY_DEST"))
 	assert.Equal(t, "/shared/overlay-delete-paths", envOf(overlay, "OVERLAY_DELETE_LIST"),
 		"the delete list lies outside /shared/overlay, so staging never copies it into the project")
 	assert.Equal(t, []string{"shared /shared"}, mountsOf(overlay))
-	for _, e := range s3CredEnvVars() {
-		assert.Equal(t, e.Value, envOf(overlay, e.Name), "overlay container must forward s3CredEnvVars()")
-	}
+	assert.Len(t, overlay.Env, 3, "the overlay container holds no storage keys")
 
 	require.Len(t, spec.Containers, 1)
 	team := spec.Containers[0]
@@ -137,22 +119,22 @@ func TestCreateSeedBuildJob_SourceOverlayStagesProjectInWorkdir(t *testing.T) {
 }
 
 // TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist verifies that when both
-// the overlay and the parse-cache hydration apply, the overlay fetcher runs
-// first and both volumes/mounts survive — neither leg overwrites the other's
-// wiring.
+// the overlay and the candidate parse cache apply, the worker stages both and
+// both volumes/mounts survive — neither leg overwrites the other's wiring.
 func TestBuildSeedBuildPodSpec_OverlayAndParseCacheCoexist(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	t.Setenv("S3_BUCKET", "continuo")
-	spec, err := buildSeedBuildPodSpec(seedOverlayParams(),
+	plan, err := buildSeedBuildPodSpec(seedOverlayParams(),
 		[]string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
+	spec := plan.spec
 
-	names := make([]string, len(spec.InitContainers))
-	for i, ic := range spec.InitContainers {
-		names[i] = ic.Name
+	assert.Equal(t, []string{"continuo-dbt-setup", "overlay"}, containerNames(spec.InitContainers))
+	ids := []string{}
+	for _, f := range plan.inputs {
+		ids = append(ids, f.ID)
 	}
-	require.Equal(t, []string{"continuo-dbt-setup", "overlay", "hydrate-parse-cache"}, names,
-		"the overlay must be laid down before the parse cache is hydrated")
+	assert.Equal(t, []string{"overlay", "parse-cache"}, ids, "the worker stages both before every container")
 
 	assert.ElementsMatch(t, []string{"shared", "workdir-dbt-job", "parse-cache", "dbt-logs", "continuo-bin"}, volumeNames(spec))
 
@@ -186,7 +168,7 @@ func TestBuildSeedBuildPodSpec_NoOverlayIsByteIdentical(t *testing.T) {
 		NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "abc123",
 		CandidateSchema: "_candidate_rel_1", Namespace: "default",
 	}
-	spec, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
+	spec, err := seedBuildPodOf(p, []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 
 	got, err := json.Marshal(spec)
@@ -211,11 +193,11 @@ func TestBuildSeedBuildPodSpec_RunsAReportDependentsCheckAgainstProduction(t *te
 	setDependentsCheckEnv(t)
 	p := seedBuildParams()
 	p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.SchemaBound, Relation: "analytics.seed_fx_rates_eur", Allowed: []string{"analytics.fx_rates_current"}}
-	spec, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
+	spec, err := seedBuildPodOf(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	pre := spec.InitContainers[len(spec.InitContainers)-1]
 	assert.Equal(t, model.DependentsCheckContainer, pre.Name)
-	assert.Equal(t, "hydrate-parse-cache", spec.InitContainers[0].Name)
+	assert.Len(t, spec.InitContainers, 1, "the worker, not an init container, stages the parse cache")
 	assert.Subset(t, pre.Env, []corev1.EnvVar{
 		{Name: "VALIDATION_OP", Value: "dependents_check"},
 		{Name: "DEPENDENTS_CHECK_MODE", Value: "report"}, {Name: "DEPENDENTS_CHECK_ENGINE_FAMILY", Value: "schema_bound"},
@@ -235,7 +217,7 @@ func TestBuildSeedBuildPodSpec_RunsTheDependentsCheckInReportModeAsAPlainCommand
 	setDependentsCheckEnv(t)
 	p := seedBuildParams()
 	p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound, Relation: "analytics.seed_fx_rates_eur"}
-	spec, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
+	spec, err := seedBuildPodOf(p, []string{"dbt", "seed", "--select", "seed_fx_rates_eur"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	pre := spec.InitContainers[len(spec.InitContainers)-1]
 	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, pre.Command)
@@ -244,21 +226,21 @@ func TestBuildSeedBuildPodSpec_RunsTheDependentsCheckInReportModeAsAPlainCommand
 	assert.Equal(t, seedreload.CheckMode, p.DependentsCheck.Mode, "the request's own dependents check is left as it was")
 }
 
-// A seed-build pod runs the dependents check after the overlay and the parse-cache
-// hydration, and a leg whose request carries none gets no dependents check container.
+// A seed-build pod runs the dependents check after the overlay, and a leg
+// whose request carries none gets no dependents check container.
 func TestBuildSeedBuildPodSpec_TheDependentsCheckRunsAfterEveryOtherInitContainer(t *testing.T) {
 	setDependentsCheckEnv(t)
 	p := seedOverlayParams()
 	p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding, Relation: "analytics.fx"}
-	spec, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
+	spec, err := seedBuildPodOf(p, []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	names := make([]string, len(spec.InitContainers))
 	for i, ic := range spec.InitContainers {
 		names[i] = ic.Name
 	}
-	assert.Equal(t, []string{"continuo-dbt-setup", "overlay", "hydrate-parse-cache", model.DependentsCheckContainer}, names)
+	assert.Equal(t, []string{"continuo-dbt-setup", "overlay", model.DependentsCheckContainer}, names)
 
-	spec, err = buildSeedBuildPodSpec(seedOverlayParams(), []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
+	spec, err = seedBuildPodOf(seedOverlayParams(), []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	for _, ic := range spec.InitContainers {
 		assert.NotEqual(t, model.DependentsCheckContainer, ic.Name)
@@ -270,6 +252,6 @@ func TestBuildSeedBuildPodSpec_ADependentsCheckOfNoSchemaAndTableIsPermanent(t *
 	setDependentsCheckEnv(t)
 	p := seedBuildParams()
 	p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.SchemaBound, Relation: "seed_fx_rates_eur"}
-	_, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack")
+	_, err := seedBuildPodOf(p, []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack")
 	require.ErrorIs(t, err, pkgevents.ErrPermanent)
 }

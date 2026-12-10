@@ -20,6 +20,14 @@ type FileStore interface {
 	// holding it whole, replacing any file there. Nothing is stored when body
 	// fails.
 	Write(ctx context.Context, location string, body io.Reader) error
+	// WriteFolder stores each member of archive, a tar archive of regular
+	// files, as a file of its own in the folder location names (a location
+	// that ends in /), under the member's name, replacing any file there, and
+	// returns how many it stored. A member that is no regular file, whose name
+	// is no plain file name or that is too large, and an archive that cannot
+	// be read as one, are ErrFileArchiveInvalid; the members stored before it
+	// stay.
+	WriteFolder(ctx context.Context, location string, archive io.Reader) (int, error)
 }
 
 // ErrFileNotStored is the error, wrapped, of a file no object is stored for.
@@ -28,3 +36,7 @@ var ErrFileNotStored = errors.New("no file is stored at the location")
 // ErrFileLocationInvalid is the error, wrapped, of a location that names no
 // object: trying again cannot pass.
 var ErrFileLocationInvalid = errors.New("the location names no object")
+
+// ErrFileArchiveInvalid is the error, wrapped, of an archive WriteFolder
+// cannot keep member by member: trying again cannot pass.
+var ErrFileArchiveInvalid = errors.New("the archive is no tar archive of plain files")

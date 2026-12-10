@@ -187,39 +187,6 @@ func TestDeploy_AnUnknownExternalNodeIsInvalid(t *testing.T) {
 	assert.ErrorIs(t, err, pkgevents.ErrPermanent)
 }
 
-// Every release-leg Job is stopped once the start timeout plus the install's
-// task timeout has passed since the Job started.
-func TestDeployLegs_TheJobGetsTheInstallsTaskTimeout(t *testing.T) {
-	ctx := context.Background()
-	leg := deploy.ValidationJobSpec{
-		JobName: "validate-rel1-node", ReleaseID: "rel1", NodeID: "svc.sch.tbl", ProjectName: "svc", SchemaName: "sch",
-		TableName: "tbl", NodeType: string(pkg_model.NodeTypeDbtModel), ImageTag: "img", CandidateSchema: "candidate_rel1",
-		CandidateArtifactURI: "s3://continuo/candidate-sql/rel1/svc.sch.tbl.sql", ManifestS3URI: "s3://continuo/manifests/svc/rel1/manifest.json",
-	}
-	want := int64(15*60 + 2*3600)
-	for name, deployLeg := range map[string]func(*Deployer) error{
-		"validation": func(d *Deployer) error { return d.DeployValidation(ctx, leg) },
-		"seed build": func(d *Deployer) error {
-			s := leg
-			s.NodeType = string(pkg_model.NodeTypeDbtSeed)
-			return d.DeploySeedBuild(ctx, s)
-		},
-		"compile": func(d *Deployer) error { s := leg; s.NodeType = ""; return d.DeployCompile(ctx, s) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Setenv("VALIDATION_WAREHOUSE_SECRET", "warehouse-conn")
-			t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0")
-			client := newValidationTestClient()
-
-			require.NoError(t, deployLeg(NewDeployer(client, "default", 15*time.Minute, 2*time.Hour)))
-
-			job := fetchJob(t, client, "default", leg.JobName)
-			require.NotNil(t, job.Spec.ActiveDeadlineSeconds)
-			assert.Equal(t, want, *job.Spec.ActiveDeadlineSeconds)
-		})
-	}
-}
-
 // seedJobParams are the Job params of a load of the seed
 // analytics.seed_fx_rates_eur.
 func seedJobParams() JobParams {

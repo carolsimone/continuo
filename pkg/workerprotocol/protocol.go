@@ -16,21 +16,27 @@ import (
 // handled that message; an exit record carries, on each init container's
 // end, the result block that container printed, and what became of each file
 // the recipe names; a recipe's containers carry the single keys of Secrets
-// they read; and a recipe names the files the worker stages in and out. It
+// they read; a recipe names the files the worker stages in and out; and the
+// attempt's log the worker delivers, with the record's last lines, is the
+// recipe's main container's or, when it never started, the log of the init
+// container whose failure kept it from starting. It
 // refuses a worker that speaks only version 1 (which acts on no intent),
 // version 2 (which sends no snapshot), version 3 (which does not act on
 // StopRun, so a cancelled run's Jobs would keep running), version 4 (which
 // drops the result block of a seed's dependents check, so the check's
 // findings and reason would be lost), version 5 (which drops a recipe's
 // secret keys, so a python-csv node would run without the keys to read its
-// CSV) or version 6 (which drops a recipe's files, so a Job would run
-// without its inputs and its outputs would never be stored). A change to
+// CSV), version 6 (which drops a recipe's files, so a Job would run
+// without its inputs and its outputs would never be stored) or version 7
+// (which delivers no log of an attempt whose init container failed, so a
+// release check's compile that failed in dbt would reach release-controller
+// and remediation without dbt's error). A change to
 // the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 7
+const ProtocolVersion uint32 = 8
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.

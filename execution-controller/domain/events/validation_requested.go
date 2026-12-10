@@ -24,8 +24,8 @@ import (
 // the node's validation Job reads to build the node as an empty table in the
 // candidate schema: for a dbt node the compiled SQL its project's compile Job
 // stored, for a python node the validation spec. Which shape it is follows
-// from NodeType. The Job's candidate-fetch init container stages it for the
-// runtime container, which points each table of CandidateTables at the
+// from NodeType. The worker stages it into the Job's pod for the runtime
+// container, which points each table of CandidateTables at the
 // candidate schema and builds the node without a dbt recompile. Empty for seed
 // nodes (unchanged seeds are built from prod; new/changed seeds are
 // pre-built).

@@ -7,6 +7,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -153,26 +154,23 @@ func TestBuildPodSpec_NoHydrationWithoutBucket(t *testing.T) {
 	assertDbtScratch(t, spec)
 }
 
-// TestBuildSeedBuildPodSpec_HydratesCandidateParseCache mirrors the prod test
-// for the seed-build Job, whose cache key is the release ID rather than the
-// image tag.
-func TestBuildSeedBuildPodSpec_HydratesCandidateParseCache(t *testing.T) {
+// TestBuildSeedBuildPodSpec_StagesTheCandidateParseCache: a seed build names
+// the release's candidate parse cache as an optional input, which the worker
+// stages into the dbt container's target folder before every container, one
+// copy for every seed build of the release; no container of the pod holds
+// storage keys, and the team container's command and env are those of a pod
+// without the parse cache.
+func TestBuildSeedBuildPodSpec_StagesTheCandidateParseCache(t *testing.T) {
 	t.Setenv("S3_BUCKET", "continuo")
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
-	t.Setenv("AWS_ACCESS_KEY_ID", "key")
-	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret")
-	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
+	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 
 	p := validationParams()
 	p.ReleaseID = "rel123"
 	p.ProjectName = "service-1"
 	command := []string{"dbt", "seed", "--select", p.TableName}
-	wantCommand := append([]string(nil), command...)
-	// Team container inline env is exactly the ValidationJobParams-derived vars
-	// plus DBT_TARGET_SCHEMA; the warehouse connection arrives via the
-	// warehouse-Secret envFrom.
 	wantEnv := []corev1.EnvVar{
 		{Name: "RELEASE_ID", Value: p.ReleaseID},
 		{Name: "NODE_ID", Value: p.NodeID},
@@ -185,36 +183,21 @@ func TestBuildSeedBuildPodSpec_HydratesCandidateParseCache(t *testing.T) {
 		{Name: "DBT_LOG_PATH", Value: "/dbt-logs"},
 	}
 
-	spec, err := buildSeedBuildPodSpec(p, command, "/project/target/partial_parse.msgpack")
+	plan, err := buildSeedBuildPodSpec(p, command, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 
-	require.Len(t, spec.InitContainers, 1)
-	init := spec.InitContainers[0]
-	assert.Equal(t, "hydrate-parse-cache", init.Name)
-	assert.Equal(t, s3SidecarImage(), init.Image)
-	assert.Equal(t, []string{"python", "/parse_cache_fetcher.py"}, init.Command)
-
-	wantURI := artifacts.ParseCacheCandidateURI("continuo", "service-1", "rel123")
-	gotInitEnv := envVarsByName(init.Env)
-	assert.Equal(t, wantURI, gotInitEnv["PARSE_CACHE_S3_URI"])
-	assert.Equal(t, "/parse-cache/partial_parse.msgpack", gotInitEnv["PARSE_CACHE_DEST"])
-	for _, e := range s3CredEnvVars() {
-		assert.Equal(t, e.Value, gotInitEnv[e.Name], "init container must forward s3CredEnvVars()")
-	}
-	// S3 creds must NEVER land on the team container.
-	teamEnv := envVarsByName(spec.Containers[0].Env)
-	for name := range teamEnv {
+	assert.Empty(t, plan.spec.InitContainers)
+	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
+		CacheKey: "parse-cache/service-1/candidate/rel123"}}, plan.inputs)
+	assert.Equal(t, artifacts.ParseCacheCandidateURI("continuo", "service-1", "rel123"), plan.files["parse-cache"].Location)
+	for name := range envVarsByName(plan.spec.Containers[0].Env) {
 		assert.False(t, strings.HasPrefix(name, "AWS_") || strings.HasPrefix(name, "S3_"),
 			"team container must not receive S3/AWS env var %s", name)
 	}
-
-	assertDbtScratch(t, spec)
-
-	// The team container's command and env are those of a pod without the
-	// parse cache.
-	assert.Equal(t, wantCommand, spec.Containers[0].Command)
-	assert.Equal(t, wantEnv, spec.Containers[0].Env)
-	assert.Equal(t, wantWarehouseEnvFrom(), spec.Containers[0].EnvFrom,
+	assertDbtScratch(t, plan.spec)
+	assert.Equal(t, command, plan.spec.Containers[0].Command)
+	assert.Equal(t, wantEnv, plan.spec.Containers[0].Env)
+	assert.Equal(t, wantWarehouseEnvFrom(), plan.spec.Containers[0].EnvFrom,
 		"dbt container attaches the warehouse Secret via envFrom")
 }
 
@@ -224,7 +207,7 @@ func TestBuildSeedBuildPodSpec_NoHydrationWithoutBucket(t *testing.T) {
 	t.Setenv("S3_BUCKET", "")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	p := validationParams()
-	spec, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack")
+	spec, err := seedBuildPodOf(p, []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	assert.Empty(t, spec.InitContainers)
 	assertDbtScratch(t, spec)
@@ -250,12 +233,12 @@ func TestWarehouseSecretEnvFromDriftGuard(t *testing.T) {
 	}, pkg_model.NodeTypeDbtModel.Command("orders"), "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 
-	seedSpec, err := buildSeedBuildPodSpec(validationParams(), []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack")
+	seedSpec, err := seedBuildPodOf(validationParams(), []string{"dbt", "seed"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 
 	p := validationParams()
 	p.ManifestS3URI = "s3://bucket/svc/rel/manifest.json"
-	compileSpec, err := buildCompilePodSpec(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+	compileSpec, err := compilePodOf(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.NoError(t, err)
 
 	containers := map[string]corev1.Container{
@@ -265,9 +248,9 @@ func TestWarehouseSecretEnvFromDriftGuard(t *testing.T) {
 	for _, name := range []string{"compile", "parse-prod", "parse-prod-rehearsal", "parse-candidate", "parse-candidate-rehearsal"} {
 		containers["compile initContainer "+name] = containerNamed(t, compileSpec, name)
 	}
-	// The compile extras, the parse checks and the upload run no dbt and get no
-	// warehouse Secret.
-	for _, name := range []string{"extras-script", "compile-extras", "parse-prod-check", "parse-candidate-check", "upload"} {
+	// The compile extras, the parse checks and the outputs container run no dbt
+	// and get no warehouse Secret.
+	for _, name := range []string{"extras-script", "compile-extras", "parse-prod-check", "parse-candidate-check", "outputs"} {
 		assert.Empty(t, containerNamed(t, compileSpec, name).EnvFrom, name)
 	}
 	for label, ctr := range containers {

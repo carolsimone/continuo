@@ -1,0 +1,302 @@
+package k8s
+
+import (
+	"testing"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/seedreload"
+	"github.com/carolsimone/continuo/pkg/warehouse"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/validation"
+)
+
+// goldenLegRelease is the release of the leg golden files, and the folder of
+// its manifest.
+const (
+	goldenLegRelease = "rel-669e6eb5"
+	goldenLegFolder  = "s3://continuo-artifacts/sales/rel-669e6eb5"
+)
+
+// goldenValidation is the request of the validation golden files: a dbt
+// model of the release, built from its compiled SQL in the candidate schema.
+func goldenValidation(t *testing.T) deploy.ValidationJobSpec {
+	goldenDbtRun(t)
+	return deploy.ValidationJobSpec{
+		JobName: "validate-sales-fct-orders-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales.analytics.fct_orders",
+		ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders", NodeType: "dbt-model",
+		ImageTag: "v42", CandidateSchema: "_candidate_e2e_rel_669e6eb5",
+		CandidateArtifactURI: goldenLegFolder + "/compiled/model.sales.fct_orders.sql",
+		CandidateTables:      [][2]string{{"analytics", "stg_orders"}},
+		ValidationOp:         "build_from_sql",
+	}
+}
+
+// goldenSeedBuild is the request of the seed-build golden files: the seed
+// analytics.fx_rates loaded into the candidate schema, its dependents checked
+// against production in report mode.
+func goldenSeedBuild(t *testing.T) deploy.ValidationJobSpec {
+	goldenDbtRun(t)
+	return deploy.ValidationJobSpec{
+		JobName: "seed-build-sales-fx-rates-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales.analytics.fx_rates",
+		ProjectName: "sales", SchemaName: "analytics", TableName: "fx_rates", NodeType: "dbt-seed",
+		ImageTag: "v42", ImageDigest: "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+		CandidateSchema: "_candidate_e2e_rel_669e6eb5",
+		DependentsCheck: &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound,
+			Relation: "analytics.fx_rates", Allowed: []string{"analytics.fx_rates_eur"}},
+	}
+}
+
+// goldenCompile is the request of the compile golden files: the project's
+// compile with the parse export of both contexts.
+func goldenCompile(t *testing.T) deploy.ValidationJobSpec {
+	goldenDbtRun(t)
+	return deploy.ValidationJobSpec{
+		JobName: "compile-sales-669e6eb5", ReleaseID: goldenLegRelease, NodeID: "sales", ProjectName: "sales",
+		ImageTag: "v42", ImageDigest: "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+		CandidateSchema:     "_candidate_e2e_rel_669e6eb5",
+		ManifestS3URI:       goldenLegFolder + "/manifest.json",
+		ParseProdS3URI:      "s3://continuo-artifacts/sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack",
+		ParseCandidateS3URI: goldenLegFolder + "/partial_parse.candidate.msgpack",
+	}
+}
+
+// goldenFixOverlay is where a fix's overlay of the golden release is kept.
+const goldenFixOverlay = "s3://continuo-artifacts/sales/rel-669e6eb5/source-overlay.tar.gz"
+
+// goldenLegs are the requests of the leg golden files, one for each shape of
+// a release check leg's Job, by the name of their golden files.
+var goldenLegs = []struct {
+	name string
+	mode model.Mode
+	spec func(*testing.T) deploy.ValidationJobSpec
+}{
+	{"validation-dbt", model.ModeValidation, goldenValidation},
+	// A Python node's validation reads its spec; a python-csv node's runtime
+	// also reads its CSV file's header, with the Job storage keys.
+	{"validation-python-csv", model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
+		s := goldenValidation(t)
+		s.JobName, s.NodeID, s.TableName, s.NodeType = "validate-sales-fx-csv-669e6eb5", "sales.analytics.fx_csv", "fx_csv", "python-csv"
+		s.ValidationOp, s.CandidateArtifactURI = "build_from_columns", "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"
+		return s
+	}},
+	// An unchanged upstream is built from production: it reads no file.
+	{"validation-from-prod", model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
+		s := goldenValidation(t)
+		s.JobName, s.NodeID, s.TableName = "validate-sales-stg-orders-669e6eb5", "sales.analytics.stg_orders", "stg_orders"
+		s.ValidationOp, s.ProdSchema, s.CandidateArtifactURI, s.CandidateTables = "build_from_prod", "analytics", "", nil
+		return s
+	}},
+	{"seed-build", model.ModeSeedBuild, goldenSeedBuild},
+	// A fix's seed build loads the seed the fix proposes, from a copy of the
+	// project with the fix's overlay laid over it.
+	{"seed-build-fix", model.ModeSeedBuild, func(t *testing.T) deploy.ValidationJobSpec {
+		s := goldenSeedBuild(t)
+		s.SourceOverlayURI = goldenFixOverlay
+		return s
+	}},
+	{"compile", model.ModeCompile, goldenCompile},
+	{"compile-fix", model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {
+		s := goldenCompile(t)
+		s.SourceOverlayURI = goldenFixOverlay
+		return s
+	}},
+}
+
+// The recipe of each shape of a release check leg's Job is its golden recipe,
+// which the worker turns into a Job.
+func TestTheRecipeOfEachLegIsItsGoldenRecipe(t *testing.T) {
+	for _, c := range goldenLegs {
+		t.Run(c.name, func(t *testing.T) {
+			plan, err := goldenDeployer().LegRecipe(c.mode, c.spec(t))
+			require.NoError(t, err)
+			require.NoError(t, plan.Recipe.Check(), "the worker can follow the recipe")
+			require.NoError(t, plan.Check(), "every file the recipe names has its place")
+			raw, err := recipe.Encode(plan.Recipe)
+			require.NoError(t, err)
+			compareGolden(t, c.name+".recipe.json", raw)
+		})
+	}
+}
+
+// Each leg keeps its files where the leg's request says, and only
+// execution-controller knows that: the recipe names them by id. The compiled
+// code of a compile is one archive, whose members are kept each as an object
+// of its own in the folder beside the manifest.
+func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
+	cases := map[string]map[string]workerconn.FilePlace{
+		"validation-dbt": {model.CandidateInput: {Location: goldenLegFolder + "/compiled/model.sales.fct_orders.sql"}},
+		"validation-python-csv": {model.CandidateInput: {
+			Location: "s3://continuo-artifacts/candidate-sql/rel-669e6eb5/fx_csv.json"}},
+		"validation-from-prod": nil,
+		"seed-build": {model.ParseCacheInput: {
+			Location: "s3://continuo-artifacts/sales/rel-669e6eb5/partial_parse.candidate.msgpack"}},
+		"seed-build-fix": {
+			model.ParseCacheInput: {Location: "s3://continuo-artifacts/sales/rel-669e6eb5/partial_parse.candidate.msgpack"},
+			model.OverlayInput:    {Location: goldenFixOverlay},
+		},
+		"compile": {
+			model.ManifestOutput:            {Location: goldenLegFolder + "/manifest.json", Output: true},
+			model.CompiledCodeOutput:        {Location: goldenLegFolder + "/compiled/", Output: true, Folder: true},
+			model.CompileExtrasOutput:       {Location: goldenLegFolder + "/compile-extras.json", Output: true},
+			model.ParseCacheProdOutput:      {Location: goldenCompile(t).ParseProdS3URI, Output: true},
+			model.ParseCacheCandidateOutput: {Location: goldenLegFolder + "/partial_parse.candidate.msgpack", Output: true},
+		},
+	}
+	for _, c := range goldenLegs {
+		want, ok := cases[c.name]
+		if !ok {
+			continue
+		}
+		t.Run(c.name, func(t *testing.T) {
+			plan, err := goldenDeployer().LegRecipe(c.mode, c.spec(t))
+			require.NoError(t, err)
+			if want == nil {
+				assert.Empty(t, plan.Files)
+				return
+			}
+			assert.Equal(t, want, plan.Files)
+		})
+	}
+}
+
+// Without a bucket the seed build names no parse cache: dbt parses the
+// project in full.
+func TestASeedBuildNamesNoParseCacheWithoutABucket(t *testing.T) {
+	spec := goldenSeedBuild(t)
+	t.Setenv("S3_BUCKET", "")
+	plan, err := goldenDeployer().LegRecipe(model.ModeSeedBuild, spec)
+	require.NoError(t, err)
+	assert.Empty(t, plan.Recipe.Inputs)
+	assert.Empty(t, plan.Files)
+}
+
+// No container of any leg's recipe holds continuo's storage keys or names a
+// storage address: the worker stages every file. The one exception is a
+// python-csv node's validation, whose runtime reads its own CSV source's
+// header with the Job storage keys, by Secret and key, at the store
+// S3_ENDPOINT_URL names.
+func TestNoLegRecipeHoldsStorageKeys(t *testing.T) {
+	for _, c := range goldenLegs {
+		t.Run(c.name, func(t *testing.T) {
+			plan, err := goldenDeployer().LegRecipe(c.mode, c.spec(t))
+			require.NoError(t, err)
+			for _, ctr := range plan.Recipe.Containers {
+				csvSource := c.name == "validation-python-csv" && ctr.Name == "dbt-job"
+				for _, e := range ctr.Env {
+					assert.NotContains(t, []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, e.Name, "container %s", ctr.Name)
+					if !csvSource {
+						assert.NotEqual(t, "S3_ENDPOINT_URL", e.Name, "container %s", ctr.Name)
+					}
+					assert.NotContains(t, e.Value, "s3://", "container %s names a storage address in %s", ctr.Name, e.Name)
+				}
+				if csvSource {
+					assert.Equal(t, []recipe.SecretKey{
+						{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "AWS_ACCESS_KEY_ID"},         //nolint:gosec // G101: names of a Secret and its key, no value
+						{Env: "AWS_SECRET_ACCESS_KEY", Secret: "continuo-job-s3", Key: "AWS_SECRET_ACCESS_KEY"}, //nolint:gosec // G101: names of a Secret and its key, no value
+					}, ctr.SecretKeys)
+					continue
+				}
+				assert.Empty(t, ctr.SecretKeys, "container %s", ctr.Name)
+			}
+		})
+	}
+}
+
+// A leg's Job carries the labels it carried as execution-controller's own
+// Job, valid label values the e2e tests and operators select it by, and never
+// the selector of execution-controller's own Job watch; its time limits are
+// the start timeout and the start timeout plus the leg's timeout.
+func TestALegsJobCarriesItsLabelsAndTimeLimits(t *testing.T) {
+	own, err := labels.Parse(JobSelector)
+	require.NoError(t, err)
+	for _, c := range goldenLegs {
+		t.Run(c.name, func(t *testing.T) {
+			plan, err := goldenDeployer().LegRecipe(c.mode, c.spec(t))
+			require.NoError(t, err)
+			job := plan.Recipe.Job
+			assert.Equal(t, "dbt-job", job.Labels["app"])
+			assert.Equal(t, string(c.mode), job.Labels["mode"])
+			assert.Equal(t, goldenLegRelease, job.Labels["release-id"])
+			assert.Equal(t, "sales", job.Labels["project_name"])
+			for k, v := range job.Labels {
+				assert.Empty(t, validation.IsValidLabelValue(v), "label %s=%q", k, v)
+			}
+			worker := labels.Set(job.Labels)
+			worker[recipe.WorkerLabel] = "worker"
+			assert.False(t, own.Matches(worker), "execution-controller's own Job watch leaves the worker's Job alone")
+			assert.Equal(t, uint32(15*60), job.StartTimeoutSeconds)
+			assert.Equal(t, uint32(45*60), job.DeadlineSeconds)
+			assert.True(t, job.StopOnStartError)
+		})
+	}
+}
+
+// A dbt test's node name, long and dotted, becomes a valid label value; the
+// runtime still gets it whole.
+func TestALongTableNameIsAValidLabelOfTheLegsJob(t *testing.T) {
+	s := goldenValidation(t)
+	s.ValidationOp, s.NodeType = "check_binds", "dbt-test"
+	s.TableName = "accepted_values_orders_status__placed__shipped__delivered__cancelled__returned__" +
+		"refunded__on_hold__backordered__partially_shipped"
+	plan, err := goldenDeployer().LegRecipe(model.ModeValidation, s)
+	require.NoError(t, err)
+	assert.Empty(t, validation.IsValidLabelValue(plan.Recipe.Job.Labels["table_name"]))
+	assert.Contains(t, plan.Recipe.Main().Env, recipe.EnvVar{Name: "TABLE_NAME", Value: s.TableName})
+}
+
+// A request whose Job cannot run is refused for good, before any recipe: a
+// node type the vocabulary does not declare, a validation op nobody knows, a
+// changed node with no compiled SQL, an install with no validation image or
+// warehouse Secret, a team image with no tag, and a mode that is no leg.
+func TestLegRecipeRefusesARequestWhoseJobCannotRun(t *testing.T) {
+	cases := map[string]struct {
+		mode   model.Mode
+		spec   func(*testing.T) deploy.ValidationJobSpec
+		before func(*testing.T)
+	}{
+		"unknown node type": {model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
+			s := goldenValidation(t)
+			s.NodeType = "dbt-macro"
+			return s
+		}, nil},
+		"unknown op": {model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
+			s := goldenValidation(t)
+			s.ValidationOp = "bogus_op"
+			return s
+		}, nil},
+		"no compiled SQL": {model.ModeValidation, func(t *testing.T) deploy.ValidationJobSpec {
+			s := goldenValidation(t)
+			s.CandidateArtifactURI = ""
+			return s
+		}, nil},
+		"no validation image": {model.ModeValidation, goldenValidation, func(t *testing.T) { t.Setenv("VALIDATION_IMAGE", "") }},
+		"no warehouse Secret": {model.ModeSeedBuild, goldenSeedBuild, func(t *testing.T) { t.Setenv("VALIDATION_WAREHOUSE_SECRET", "") }},
+		"no image tag": {model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {
+			s := goldenCompile(t)
+			s.ImageTag = ""
+			return s
+		}, nil},
+		"no manifest": {model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {
+			s := goldenCompile(t)
+			s.ManifestS3URI = "s3://continuo-artifacts/sales/rel-669e6eb5/other.json"
+			return s
+		}, nil},
+		"not a leg": {model.ModeProduction, goldenValidation, nil},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			spec := c.spec(t)
+			if c.before != nil {
+				c.before(t)
+			}
+			_, err := goldenDeployer().LegRecipe(c.mode, spec)
+			require.ErrorIs(t, err, pkgevents.ErrPermanent)
+		})
+	}
+}

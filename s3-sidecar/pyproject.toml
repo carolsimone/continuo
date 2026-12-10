@@ -13,5 +13,5 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-# Scripts live at the sidecar root; tests do bare `import compile_uploader` etc.
+# Scripts live at the sidecar root; tests do bare `import compiled_code` etc.
 pythonpath = ["."]

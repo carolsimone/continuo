@@ -271,3 +271,70 @@ func TestARecordTellsWhetherTheParseCacheWasStaged(t *testing.T) {
 		})
 	}
 }
+
+// stagedOut is a record whose every container succeeded, the worker's
+// stage-out step last, with files.
+func stagedOut(files ...model.FileEnd) model.ExitRecord {
+	at := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	return model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, JobSucceeded: true, Files: files, Containers: []model.ContainerEnd{
+		{Name: "outputs", Init: true, Terminated: true, StartedAt: &at, FinishedAt: &at},
+		{Name: "stage-out", Terminated: true, StartedAt: &at, FinishedAt: &at},
+	}}
+}
+
+// An output the worker did not store fails the attempt, though every
+// container succeeded: the worker's stage-out step is the container that
+// failed, and the message names each output and why it is missing.
+func TestAnOutputThatWasNotStoredFailsTheAttemptAtTheStageOutStep(t *testing.T) {
+	f := stagedOut(
+		model.FileEnd{File: model.ManifestOutput, Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://b/m.json"},
+		model.FileEnd{File: model.CompiledCodeOutput, Output: true, State: pkgmodel.WorkerFileStateMissing, Detail: "storing it took longer than 2m0s"},
+	).Facts(false)
+
+	assert.Equal(t, "stage-out", f.FailedContainer)
+	assert.Equal(t, "the output compiled-code was not stored: storing it took longer than 2m0s", f.Message)
+	verdict := model.Classify(f)
+	assert.False(t, verdict.Succeeded)
+	assert.Equal(t, pkgmodel.FailureReasonExitCode, verdict.Reason)
+
+	stored := stagedOut(model.FileEnd{File: model.ManifestOutput, Output: true, State: pkgmodel.WorkerFileStateStored}).Facts(false)
+	assert.Empty(t, stored.FailedContainer)
+	assert.True(t, model.Classify(stored).Succeeded, "every output stored")
+}
+
+// A container that failed before the stage-out step stays the one that
+// failed: the outputs it never wrote are missing because of it.
+func TestAFailedContainerWinsOverTheOutputsItLeftMissing(t *testing.T) {
+	at := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Containers: []model.ContainerEnd{
+		{Name: "compile", Init: true, Terminated: true, ExitCode: 2, Message: "Compilation Error", StartedAt: &at, FinishedAt: &at},
+		{Name: "stage-out"},
+	}, Files: []model.FileEnd{{File: model.ManifestOutput, Output: true, State: pkgmodel.WorkerFileStateMissing,
+		Detail: "the stage-out step did not run: the recipe's containers did not all succeed"}}}
+
+	f := rec.Facts(false)
+
+	assert.Equal(t, "compile", f.FailedContainer)
+	assert.Equal(t, "Compilation Error", f.Message)
+}
+
+// A validation whose node file is not stored never runs: the worker's
+// stage-in step fails, and the message says the release must be submitted
+// again, as the node's compiled SQL is stored by its project's compile Job.
+// Another required input that was not staged is named with why.
+func TestARequiredInputThatWasNotStagedSaysWhy(t *testing.T) {
+	at := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	stageIn := model.ContainerEnd{Name: "stage-in", Init: true, Terminated: true, ExitCode: 1, StartedAt: &at, FinishedAt: &at}
+	missing := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Containers: []model.ContainerEnd{stageIn, {Name: "dbt-job"}},
+		Files: []model.FileEnd{{File: model.CandidateInput, State: pkgmodel.WorkerFileStateAbsent}}}
+
+	f := missing.Facts(false)
+
+	assert.Equal(t, "stage-in", f.FailedContainer)
+	assert.Equal(t, "candidate_object_missing: the node's compiled SQL or validation spec is not stored where its release "+
+		"says; a dbt node's compiled SQL is stored by its project's compile Job, so release the project again", f.Message)
+
+	failed := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Containers: []model.ContainerEnd{stageIn, {Name: "dbt-job"}},
+		Files: []model.FileEnd{{File: model.OverlayInput, State: pkgmodel.WorkerFileStateFailed, Detail: "the worker answered 503"}}}
+	assert.Equal(t, "the input overlay was not staged: the worker answered 503", failed.Facts(false).Message)
+}

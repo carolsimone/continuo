@@ -364,8 +364,8 @@ test-agent-remediation-packaging:
 test-topology-controller:
 	docker exec topology-controller uv run pytest -v
 
-# continuo's own s3-sidecar scripts (compile_uploader, compile_extras,
-# parse_cache_fetcher, parse_rehearsal_check, overlay_fetcher, s3_common),
+# continuo's own s3-sidecar scripts (compiled_code, compile_extras,
+# parse_cache_fetcher, parse_rehearsal_check, overlay_unpacker, s3_common),
 # tested against boto3 and PyYAML in the uv image. The image's Python is the one
 # s3-sidecar/Dockerfile runs: change the image tag below when that moves.
 # The folder has no uv.lock, so the dependencies are named with --with.

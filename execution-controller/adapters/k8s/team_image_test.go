@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 )
@@ -92,40 +93,42 @@ func TestDeploy_AMalformedImageDigestIsRefusedForGood(t *testing.T) {
 }
 
 // The compile leg of a release whose project's image has a digest runs every
-// team-image container of its Job by that digest.
-func TestDeployCompile_EveryTeamImageContainerRunsTheImageByDigest(t *testing.T) {
+// team-image container of its recipe by that digest.
+func TestLegRecipe_EveryTeamImageContainerOfACompileRunsTheImageByDigest(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	client := newValidationTestClient()
 	d := NewDeployer(client, "default", 15*time.Minute, 24*time.Hour)
 
-	require.NoError(t, d.DeployCompile(context.Background(), deploy.ValidationJobSpec{
+	plan, err := d.LegRecipe(model.ModeCompile, deploy.ValidationJobSpec{
 		JobName: "compile-core-rel-1", ReleaseID: "rel-1", NodeID: "core", ProjectName: "core",
 		ImageTag: "abc123", ImageDigest: teamDigest, CandidateSchema: "_candidate_rel_1",
 		ManifestS3URI:       "s3://continuo/core/rel-1/manifest.json",
 		ParseProdS3URI:      "s3://continuo/core/parse-cache/abc123/partial_parse.msgpack",
 		ParseCandidateS3URI: "s3://continuo/core/rel-1/partial_parse.candidate.msgpack",
-	}))
+	})
+	require.NoError(t, err)
 
-	pod := fetchJob(t, client, "default", "compile-core-rel-1").Spec.Template.Spec
-	for _, name := range []string{"compile", "compile-extras", "parse-prod", "parse-prod-rehearsal"} {
-		assert.Equal(t, "carolsimone/core@"+teamDigest, containerNamed(t, pod, name).Image, name)
+	for _, c := range plan.Recipe.Containers {
+		switch c.Name {
+		case "compile", "compile-extras", "parse-prod", "parse-prod-rehearsal":
+			assert.Equal(t, "carolsimone/core@"+teamDigest, c.Image, c.Name)
+		}
 	}
 }
 
 // The seed-build leg runs the team image by digest when the release named one.
-func TestDeploySeedBuild_RunsTheTeamImageByDigest(t *testing.T) {
+func TestLegRecipe_ASeedBuildRunsTheTeamImageByDigest(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	client := newValidationTestClient()
 	d := NewDeployer(client, "default", 15*time.Minute, 24*time.Hour)
 
-	require.NoError(t, d.DeploySeedBuild(context.Background(), deploy.ValidationJobSpec{
+	plan, err := d.LegRecipe(model.ModeSeedBuild, deploy.ValidationJobSpec{
 		JobName: "seedbuild-fx", ReleaseID: "r", NodeID: "seed.core.fx", ProjectName: "core",
 		SchemaName: "analytics", TableName: "fx", NodeType: string(pkg_model.NodeTypeDbtSeed),
 		ImageTag: "abc123", ImageDigest: teamDigest, CandidateSchema: "_candidate_r",
-	}))
-
-	pod := fetchJob(t, client, "default", "seedbuild-fx").Spec.Template.Spec
-	assert.Equal(t, "carolsimone/core@"+teamDigest, pod.Containers[0].Image)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "carolsimone/core@"+teamDigest, plan.Recipe.Main().Image)
 }

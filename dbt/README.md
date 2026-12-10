@@ -80,7 +80,7 @@ The `dbt_upload` package provides three subcommands for compiling dbt projects a
 | Command   | What it does |
 |-----------|-------------|
 | `compile` | Run `dbt compile` for each project as its image compiles it: in `/app/build/<project>/staged-project`, a copy of the dbt base image's `/project` (its shared macros) with the project's files over it, writing the manifest to `/app/build/<project>/` |
-| `upload`  | Filter manifests (keep models, seeds, snapshots, tests and operations, strip `local_stub`), write each project's `compile-extras.json` with `/compile_extras.py` and the Python that runs dbt, and upload both to `<project>/<release_id>/` in S3, with each node's compiled code under `<project>/<release_id>/compiled/`, stored by the compile Job's own uploader (`/compile_uploader.py`), so a validation Job can read a node of this release |
+| `upload`  | Filter manifests (keep models, seeds, snapshots, tests and operations, strip `local_stub`), write each project's `compile-extras.json` with `/compile_extras.py` and the Python that runs dbt, and upload both to `<project>/<release_id>/` in S3, with each node's compiled code under `<project>/<release_id>/compiled/`, one object per member of the archive the compile Job's own outputs step (`/compiled_code.py`) writes, so a validation Job can read a node of this release |
 | `load`    | Compile + upload in one step (primary workflow) |
 
 ### Usage

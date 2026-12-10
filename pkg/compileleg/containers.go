@@ -1,11 +1,16 @@
 // Package compileleg names the containers of a release's compile Job.
-// execution-controller builds the Job and reports the first container of it
-// that failed as the compile leg's failed_container (compile.completed:v1);
-// release-controller reads that name back to tell why the compile leg failed,
-// so both components take the names from here.
+// execution-controller writes the Job's recipe, which the worker follows, and
+// reports the first container of it that failed as the compile leg's
+// failed_container (compile.completed:v1); release-controller reads that name
+// back to tell why the compile leg failed, so both components take the names
+// from here.
 package compileleg
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/carolsimone/continuo/pkg/recipe"
+)
 
 // ParseContext is the connection context one parse of the parse-export leg
 // runs in: prod, as a production run reads the project, or candidate, with the
@@ -18,8 +23,8 @@ const (
 )
 
 const (
-	// OverlayContainer fetches a fix's overlay, only in the compile Job of a
-	// fix's release check.
+	// OverlayContainer lays a fix's overlay, which the worker staged in, out
+	// beside the project, only in the compile Job of a fix's release check.
 	OverlayContainer = "overlay"
 	// ExtrasScriptContainer copies the compile extras script out of
 	// continuo's s3-sidecar image.
@@ -29,9 +34,22 @@ const (
 	// ExtrasContainer writes the compile extras: what the manifest does not
 	// carry about the project's seeds and its dbt install.
 	ExtrasContainer = "compile-extras"
-	// UploadContainer stores what the Job produced.
-	UploadContainer = "upload"
+	// OutputsContainer writes each node's compiled code into the archive the
+	// worker stages out with the Job's other outputs.
+	OutputsContainer = "outputs"
+	// StageInContainer and StageOutContainer are the worker's own steps of the
+	// pod: the first stages a fix's overlay in, the second stages every output
+	// out.
+	StageInContainer  = recipe.StageInContainer
+	StageOutContainer = recipe.StageOutContainer
 )
+
+// IsFileStep reports whether name is a step that moves the compile Job's
+// files, continuo's own: the worker's stage-in or stage-out, or the outputs
+// container. Its failure says nothing about the project.
+func IsFileStep(name string) bool {
+	return name == OutputsContainer || name == StageInContainer || name == StageOutContainer
+}
 
 // parsePrefix starts the name of every container of the parse-export leg.
 const parsePrefix = "parse-"

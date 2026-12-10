@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "job": {
+    "name": "seed-build-sales-fx-rates-669e6eb5",
+    "kind": "seed_build",
+    "labels": {
+      "app": "dbt-job",
+      "mode": "seed_build",
+      "node-id": "sales.analytics.fx_rates",
+      "project_name": "sales",
+      "release-id": "rel-669e6eb5",
+      "schema_name": "analytics",
+      "table_name": "fx_rates"
+    },
+    "start_timeout_seconds": 900,
+    "deadline_seconds": 2700,
+    "stop_on_start_error": true
+  },
+  "scratch": [
+    "parse-cache",
+    "dbt-logs",
+    "tmp-dependents-check",
+    "tmp-dbt-job"
+  ],
+  "containers": [
+    {
+      "name": "dependents-check",
+      "init": true,
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "VALIDATION_OP",
+          "value": "dependents_check"
+        },
+        {
+          "name": "DEPENDENTS_CHECK_MODE",
+          "value": "report"
+        },
+        {
+          "name": "DEPENDENTS_CHECK_ENGINE_FAMILY",
+          "value": "schema_bound"
+        },
+        {
+          "name": "PROD_SCHEMA",
+          "value": "analytics"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "fx_rates"
+        },
+        {
+          "name": "DEPENDENTS_CHECK_ALLOWED",
+          "value": "[\"analytics.fx_rates_eur\"]"
+        },
+        {
+          "name": "DEPENDENTS_CHECK_ACKNOWLEDGED",
+          "value": "[]"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "sales.analytics.fx_rates"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "tmp-dependents-check",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
+      "name": "dbt-job",
+      "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "command": [
+        "dbt",
+        "seed",
+        "--select",
+        "fx_rates"
+      ],
+      "env": [
+        {
+          "name": "RELEASE_ID",
+          "value": "rel-669e6eb5"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "sales.analytics.fx_rates"
+        },
+        {
+          "name": "PROJECT_NAME",
+          "value": "sales"
+        },
+        {
+          "name": "SCHEMA",
+          "value": "analytics"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "fx_rates"
+        },
+        {
+          "name": "JOB_NAME",
+          "value": "seed-build-sales-fx-rates-669e6eb5"
+        },
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        },
+        {
+          "name": "DBT_TARGET_PATH",
+          "value": "/project/target"
+        },
+        {
+          "name": "DBT_LOG_PATH",
+          "value": "/dbt-logs"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "parse-cache",
+          "path": "/project/target"
+        },
+        {
+          "scratch": "dbt-logs",
+          "path": "/dbt-logs"
+        },
+        {
+          "scratch": "tmp-dbt-job",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "base"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "parse-cache",
+      "scratch": "parse-cache",
+      "name": "partial_parse.msgpack",
+      "optional": true,
+      "cache_key": "parse-cache/sales/candidate/rel-669e6eb5"
+    }
+  ]
+}

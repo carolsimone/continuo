@@ -76,15 +76,6 @@ func (r *Recorder) Record(ctx context.Context, u uow.UnitOfWork, in NodeOutcome)
 		return fmt.Errorf("save %s deployment: %w", in.Mode, err)
 	}
 
-	depRepo, outboxRepo, aggRepo := u.DeploymentsRepo(), u.OutboxRepo(), u.ValidationAggregateRepo()
-	switch in.Mode {
-	case model.ModeValidation:
-		return validation.SettleNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, validation.DedupNamespace, in.ReleaseID, in.NodeID, in.Outcome, now)
-	case model.ModeSeedBuild:
-		return validation.SettleSeedBuildNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, in.ReleaseID, in.NodeID, in.Outcome, now)
-	case model.ModeCompile:
-		return validation.SettleCompileNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, in.ReleaseID, in.NodeID, in.Outcome, now)
-	default:
-		return fmt.Errorf("record outcome: unsupported mode %q", in.Mode)
-	}
+	return validation.SettleLegNodeTerminal(ctx, u.DeploymentsRepo(), u.OutboxRepo(), u.ValidationAggregateRepo(),
+		in.Mode, in.ReleaseID, in.NodeID, in.Outcome, now)
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Shared S3 helpers for the compile sidecar (compile_uploader.py).
+"""Shared S3 helpers for parse_cache_fetcher.py, the one s3-sidecar step that
+reaches the store itself.
 
-Provides URI parsing, env-var validation, and S3 client construction used by
-compile_uploader.py.
+Provides URI parsing, env-var validation, and S3 client construction.
 """
 import logging
 import os

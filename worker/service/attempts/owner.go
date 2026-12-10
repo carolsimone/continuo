@@ -702,6 +702,7 @@ func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 	}
 }
 
+// mainName names the recipe's main container of the attempt's pod.
 func mainName(obs attempt.Observation) string {
 	for _, p := range obs.Pods {
 		if p.Main.Name != "" {
@@ -713,19 +714,23 @@ func mainName(obs attempt.Observation) string {
 
 // finish delivers the log and the outputs of an attempt that ended, side by
 // side, seals its exit record on its Job (when the Job still exists) and
-// sends it. A log or an output that cannot be stored within StoreWait is
-// left out, and the record says so. Each init container that ran has its log read for the
+// sends it. The log is the one that stands for the attempt's
+// (attempt.Observation.LogContainer): the recipe's main container's, or,
+// when it never started, the log of the init container that failed; the
+// record's result block and last lines come from it. A log or an output that
+// cannot be stored within StoreWait is left out, and the record says so. The
+// record's result block is the main container's alone. Each init container that ran has its log read for the
 // result block it printed, which travels on its end in the record; the
 // stage-in step's log says what became of each input, and the stage-out
 // step's why it did not stage out an output.
 func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	log, complete := "", false
-	main := mainName(obs)
-	if obs.Started() && main != "" {
+	main := obs.LogContainer()
+	if main != "" {
 		var err error
 		log, complete, err = o.jobs.ReadLog(ctx, h.name, main)
 		if err != nil {
-			o.logger.Warn("Reading the attempt's log failed", "job_name", h.name, "error", err)
+			o.logger.Warn("Reading the attempt's log failed", "job_name", h.name, "container", main, "error", err)
 		}
 	}
 	ends := obs.ContainerEnds()
@@ -750,6 +755,11 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.mu.Unlock()
 	ending, text := obs.Ending(judged)
 	block, last := attempt.Printed(log)
+	if main != mainName(obs) {
+		// The record's result block is the main container's own; a failed
+		// init container's block travels on its end.
+		block = ""
+	}
 	// The log and the outputs are handed over side by side within one
 	// StoreWait, so a log that cannot be stored leaves the outputs their time.
 	storeCtx, cancel := context.WithTimeout(ctx, o.cfg.StoreWait)

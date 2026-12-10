@@ -417,13 +417,15 @@ message Exit {
   // How many bytes of output each container wrote.
   repeated OutputTotal output = 8;
   // Where execution-controller stored the attempt's log (Deliver's answer),
-  // empty when no log was stored.
+  // empty when no log was stored. The attempt's log is the recipe's main
+  // container's, or, when it never started, the log of the init container
+  // whose failure kept it from starting.
   string log_location = 9;
-  // The text the main container printed between the result block markers
-  // (pkg/validationresult), empty when it printed none.
+  // The text the recipe's main container printed between the result block
+  // markers (pkg/validationresult), empty when it printed none or never ran.
   string result_block = 10;
-  // The last lines the main container printed, with every long run of rows
-  // cut to its first rows and a count line (pkg/rowdump).
+  // The last lines of the attempt's log, with every long run of rows cut to
+  // its first rows and a count line (pkg/rowdump).
   string last_lines = 11;
   // True when the Job reported success.
   bool job_succeeded = 12;

@@ -85,15 +85,14 @@ func TestCreateQueryJob_UnknownProjectUsesBuiltin(t *testing.T) {
 		job.Spec.Template.Spec.Containers[0].Command)
 }
 
-func TestCreateSeedBuildJob_UsesSeedBuildTemplate_AndKeepsEnv(t *testing.T) {
+func TestBuildSeedBuildPodSpec_UsesSeedBuildTemplate_AndKeepsEnv(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	c := newDialectTestClient(t, customNameDialectYAML)
-	require.NoError(t, c.CreateSeedBuildJob(context.Background(), ValidationJobParams{
+	job := legJobOf(t, c, seedBuildLeg, ValidationJobParams{
 		JobName: "j3", ReleaseID: "rel1", NodeID: "customname.fx", ProjectName: "customname",
 		TableName: "fx", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "v1",
 		CandidateSchema: "_candidate_rel1", Namespace: "default",
-	}))
-	job := fetchJob(t, c, "default", "j3")
+	})
 	spec := job.Spec.Template.Spec
 	assert.Equal(t,
 		[]string{"customname-dbt", "seed", "--select", "fx", "--schema", "_candidate_rel1"},
@@ -105,18 +104,17 @@ func TestCreateSeedBuildJob_UsesSeedBuildTemplate_AndKeepsEnv(t *testing.T) {
 // The compile container runs the project's own compile command as it is: no
 // shell reads it, so a manifest path with a space needs no quoting, and dbt
 // writes the manifest into the scratch folder whatever manifest_path says.
-func TestCreateCompileJob_RunsTheProjectsCompileCommand(t *testing.T) {
+func TestBuildCompilePodSpec_RunsTheProjectsCompileCommand(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	c := newDialectTestClient(t, customNameDialectYAML)
-	require.NoError(t, c.CreateCompileJob(context.Background(), ValidationJobParams{
+	spec := legJobOf(t, c, compileLeg, ValidationJobParams{
 		JobName: "j4", ReleaseID: "rel1", NodeID: "customname", ProjectName: "customname",
 		ImageTag: "v1", ManifestS3URI: "s3://b/customname/rel1/manifest.json", Namespace: "default",
-	}))
-	spec := fetchJob(t, c, "default", "j4").Spec.Template.Spec
+	}).Spec.Template.Spec
 	compile := containerNamed(t, spec, "compile")
 	assert.Equal(t, []string{"customname-dbt", "compile", "--profiles-dir", "/project"}, compile.Command)
-	assert.Equal(t, "/dbt-target/compile", envOf(compile, "DBT_TARGET_PATH"))
-	assert.Equal(t, "/dbt-target/compile/manifest.json", envOf(containerNamed(t, spec, "upload"), "COMPILE_MANIFEST_PATH"))
+	assert.Equal(t, "/compile-target", envOf(compile, "DBT_TARGET_PATH"))
+	assert.Equal(t, "/compile-target/manifest.json", envOf(containerNamed(t, spec, "outputs"), "COMPILE_MANIFEST_PATH"))
 }
 
 func TestCreateQueryJob_TestOperation_RunsDbtTest(t *testing.T) {
@@ -132,14 +130,13 @@ func TestCreateQueryJob_TestOperation_RunsDbtTest(t *testing.T) {
 		job.Spec.Template.Spec.Containers[0].Command)
 }
 
-func TestCreateCompileJob_DefaultsToThePlainDbtCompile(t *testing.T) {
+func TestBuildCompilePodSpec_DefaultsToThePlainDbtCompile(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "")
 	c := newDialectTestClient(t, "")
-	require.NoError(t, c.CreateCompileJob(context.Background(), ValidationJobParams{
+	spec := legJobOf(t, c, compileLeg, ValidationJobParams{
 		JobName: "j5", ReleaseID: "rel1", NodeID: "svc", ProjectName: "svc",
 		ImageTag: "v1", ManifestS3URI: "s3://b/svc/rel1/manifest.json", Namespace: "default",
-	}))
-	spec := fetchJob(t, c, "default", "j5").Spec.Template.Spec
+	}).Spec.Template.Spec
 	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, containerNamed(t, spec, "compile").Command)
 }
 

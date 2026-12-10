@@ -57,13 +57,13 @@ func TestBuildPodSpec_ALoadThatOverridesTheFullRefreshSettingGetsContinuoDbtFrom
 func TestBuildSeedBuildPodSpec_AFixsSeedBuildGetsContinuoDbtFromContinuosImage(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v1.2.3")
-	spec, err := buildSeedBuildPodSpec(seedOverlayParams(), []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
+	spec, err := seedBuildPodOf(seedOverlayParams(), []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	assertContinuoDbtSetup(t, spec, "dbt-job")
 
 	p := seedOverlayParams()
 	p.SourceOverlayURI = ""
-	plain, err := buildSeedBuildPodSpec(p, []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
+	plain, err := seedBuildPodOf(p, []string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	require.NoError(t, err)
 	assertNoContinuoDbtSetup(t, plain)
 }
@@ -73,7 +73,7 @@ func TestBuildCompilePodSpec_AFixsCompileGetsContinuoDbtFromContinuosImage(t *te
 	spec := compilePod(t, withOverlay(withParseLeg(compileParams())))
 	assertContinuoDbtSetup(t, spec, "compile", "compile-extras", "parse-prod", "parse-prod-rehearsal",
 		"parse-candidate", "parse-candidate-rehearsal")
-	for _, name := range []string{"overlay", "extras-script", "parse-prod-check", "parse-candidate-check", "upload"} {
+	for _, name := range []string{"overlay", "extras-script", "parse-prod-check", "parse-candidate-check", "outputs"} {
 		assert.NotContains(t, mountsOf(containerNamed(t, spec, name)), "continuo-bin /continuo-bin ro", name)
 	}
 

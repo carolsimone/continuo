@@ -531,10 +531,10 @@ to discard a backup it cancels or that fails. topology-controller's reads on
 | | catalog, agent-remediation | `s3:GetObject` |
 | | release-controller | `s3:DeleteObject`, `s3:ListBucket` |
 | `candidate-sql/` (`candidate-sql/<release>/candidate_<node>.json`, a Python node's validation spec) | topology-controller | `s3:PutObject` |
-| | validation Jobs, agent-remediation | `s3:GetObject` |
+| | execution-controller (a validation's input, which the worker stages in), agent-remediation | `s3:GetObject` |
 | | release-controller | `s3:DeleteObject`, `s3:ListBucket` |
-| `<project>/<release>/compiled/` (each dbt node's compiled code) | the compile Job | `s3:PutObject` |
-| | validation Jobs, agent-remediation | `s3:GetObject`, `s3:ListBucket` |
+| `<project>/<release>/compiled/` (each dbt node's compiled code) | execution-controller (the compile Job's outputs, which the worker stages out) | `s3:PutObject` |
+| | execution-controller (a validation's input, which the worker stages in), agent-remediation | `s3:GetObject`, `s3:ListBucket` |
 | `tenants/<tenant>/backups/catalog/` (the backups) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket`, `s3:AbortMultipartUpload` |
 | `tenants/<tenant>/contracts/live/` (the live contracts folder, `<unique id>.odcs.yaml` and `_index.json`) | catalog | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:ListBucket` |
 
@@ -554,18 +554,19 @@ roles, give each role the actions of its own rows, so catalog's role gets the
 logs and results, dbt manifests and parse caches, chat archives and remediation
 fixes), which the table leaves out.
 
-The validation and compile Jobs write `<project>/<release>/compile-extras.json`
-beside the manifest they upload, so their key needs `s3:PutObject` on that key
-too. A key scoped to `*/manifest.json` alone fails the upload of the extras.
-The compile Job also stores each node's compiled code beside the manifest,
-under `<project>/<release>/compiled/` (`<unique_id>.sql`, `.py` for a Python
-model), so the key needs `s3:PutObject` on `<project>/<release>/compiled/*`
-as well; without it every compile leg fails `artifact_upload_failed`. A
-validation Job's `candidate-fetch` init container reads the compiled code of
-the node it validates from there, so the key needs `s3:GetObject` on
-`<project>/<release>/compiled/*`, and `s3:ListBucket` on those prefixes so a
-missing object reads as 404: the node then fails `candidate_object_missing`,
-which says to release the project again, rather than `candidate_fetch_failed`.
+No pod of a release check holds storage keys: the worker stages every file a
+leg reads and writes, and execution-controller stores and reads each one with
+its own key. It writes `<project>/<release>/compile-extras.json` beside the
+manifest of each compile, so its key needs `s3:PutObject` on that key too. A
+key scoped to `*/manifest.json` alone fails the upload of the extras. It also
+stores each node's compiled code beside the manifest, under
+`<project>/<release>/compiled/` (`<unique_id>.sql`, `.py` for a Python model),
+so the key needs `s3:PutObject` on `<project>/<release>/compiled/*` as well;
+without it every compile leg fails `artifact_upload_failed`. It reads the
+compiled code of the node a validation runs from there, so the key needs
+`s3:GetObject` on `<project>/<release>/compiled/*`, and `s3:ListBucket` on
+those prefixes so a missing object reads as 404: the node then fails
+`candidate_object_missing`, which says to release the project again.
 
 topology-controller also reads `<project>/<release>/compile-extras.json` beside
 each dbt manifest. With your own bucket, grant it `s3:GetObject` there and

@@ -362,9 +362,10 @@ status=failed:
   reason = compileRejection(per_node):
      any entry's failed_container is a parse-export container (compileleg.IsParseContainer:
        parse-<ctx>, parse-<ctx>-rehearsal, parse-<ctx>-check) → "parse_rehearsal_failed"
-     any entry's failed_container == compileleg.UploadContainer ("upload") → "artifact_upload_failed"
+     any entry's failed_container is a step that moves the pod's files (compileleg.IsFileStep:
+       the worker's "stage-in" and "stage-out", and "outputs") → "artifact_upload_failed"
      otherwise (failed_container empty, "compile", "compile-extras", "overlay" or "extras-script") → "compile_failed"
-  detail = the fixed sentence of compileRejection (parse-* / upload), else the event's error_detail,
+  detail = the fixed sentence of compileRejection (parse-* / file steps), else the event's error_detail,
            else SummarizeCompileFailure(failing nodes) = "dbt compile failed for: <project> and <project>"
   Reject(reason, detail, failing_nodes=[node_id of failed entries])
   emit release.rejected:v1 {release_id, stage="compile", reason, error_detail=detail, failing_nodes,

@@ -15,9 +15,11 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -27,28 +29,53 @@ import (
 // --- fakes -----------------------------------------------------------------
 
 type fakeValidationDeployer struct {
-	deployErr       error
-	deployCalls     int
-	validationCalls int
-	seedBuildCalls  int
-	compileCalls    int
+	deployErr   error
+	deployCalls int
 }
 
 func (f *fakeValidationDeployer) Deploy(context.Context, deploy.JobSpec) error {
 	f.deployCalls++
 	return f.deployErr
 }
-func (f *fakeValidationDeployer) DeployValidation(context.Context, deploy.ValidationJobSpec) error {
-	f.validationCalls++
-	return f.deployErr
+
+// fakeLegRecipes writes a one-container recipe of a leg named after its Job
+// and naming one input, or fails with err; it records each leg it wrote.
+type fakeLegRecipes struct {
+	err  error
+	legs []model.Mode
 }
-func (f *fakeValidationDeployer) DeploySeedBuild(context.Context, deploy.ValidationJobSpec) error {
-	f.seedBuildCalls++
-	return f.deployErr
+
+func (f *fakeLegRecipes) TaskRecipe(deploy.JobSpec) (workerconn.RunPlan, error) {
+	panic("a release check leg's node never asks for a task's recipe")
 }
-func (f *fakeValidationDeployer) DeployCompile(context.Context, deploy.ValidationJobSpec) error {
-	f.compileCalls++
-	return f.deployErr
+
+func (f *fakeLegRecipes) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (workerconn.RunPlan, error) {
+	f.legs = append(f.legs, mode)
+	if f.err != nil {
+		return workerconn.RunPlan{}, f.err
+	}
+	return workerconn.RunPlan{Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: spec.JobName, Kind: string(mode),
+		StartTimeoutSeconds: 900, DeadlineSeconds: 2700}, Scratch: []string{"candidate"},
+		Containers: []recipe.Container{{Name: "dbt-job", Image: "runtime@sha256:aa", Profile: recipe.ProfileNonroot}},
+		Inputs:     []recipe.File{{ID: model.CandidateInput, Scratch: "candidate", Name: "compiled.sql"}}},
+		Files: map[string]workerconn.FilePlace{model.CandidateInput: {Location: "s3://continuo/dbt/rel/compiled/x.sql"}}}, nil
+}
+
+// fakeLegIntents is the worker intent repository a leg's launch writes to:
+// the tenant's worker, when registered, and each Run intent written.
+type fakeLegIntents struct {
+	repository.WorkerIntentRepository
+	worker string
+	runs   []workerconn.RunIntent
+}
+
+func (f *fakeLegIntents) WorkerOf(context.Context, string) (string, bool, error) {
+	return f.worker, f.worker != "", nil
+}
+
+func (f *fakeLegIntents) AddRun(_ context.Context, in workerconn.RunIntent) error {
+	f.runs = append(f.runs, in)
+	return nil
 }
 
 // fakeDeploymentRepo is an in-memory DeploymentRepository sufficient for the
@@ -179,6 +206,13 @@ func silentDispatcher(dep deploy.Deployer) *Dispatcher {
 	}
 }
 
+// legDispatcher is a dispatcher that hands legs to the worker through recipes.
+func legDispatcher(recipes *fakeLegRecipes) *Dispatcher {
+	d := silentDispatcher(&fakeValidationDeployer{})
+	d.worker = &WorkerPath{Recipes: recipes, StartTimeout: 15 * time.Minute}
+	return d
+}
+
 func deployableValidation() command.ValidationDeployTask {
 	return command.ValidationDeployTask{
 		TenantID:  "acme",
@@ -189,100 +223,168 @@ func deployableValidation() command.ValidationDeployTask {
 	}
 }
 
-// --- Task 13: dispatchValidation -------------------------------------------
+// --- a leg's node goes to the worker ---------------------------------------
 
-func TestDispatcher_DispatchOne_ValidationMode_CallsDeployValidation(t *testing.T) {
-	fk := &fakeValidationDeployer{}
-	d := silentDispatcher(fk)
-	repo := &fakeDeploymentRepo{}
-	dep := model.NewValidationDeployment(deployableValidation(), nil, time.Now(), false)
-
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, &fakeOutboxRepo{}, &fakeAggRepo{}, dep))
-
-	assert.Equal(t, 1, fk.validationCalls, "DeployValidation invoked once")
-	assert.Equal(t, 0, fk.deployCalls, "production Deploy never invoked for a validation row")
+// legCases are the three legs, each with a node the dispatcher can hand to
+// the worker, an undeployable one, and the stream its aggregate goes to.
+var legCases = []struct {
+	mode       model.Mode
+	deployable func() *model.Deployment
+	broken     func() *model.Deployment
+	aggregate  string
+	// rows is how many rows settling the release's last node writes: a
+	// validation node's projection and the aggregate, or the aggregate alone.
+	rows int
+}{
+	{model.ModeValidation,
+		func() *model.Deployment {
+			return model.NewValidationDeployment(deployableValidation(), nil, time.Now(), false)
+		},
+		func() *model.Deployment {
+			return model.NewValidationDeployment(command.ValidationDeployTask{TenantID: "acme", ReleaseID: "rel_1", NodeID: "node_1"},
+				nil, time.Now(), false)
+		},
+		streams.ValidationResultV1, 2},
+	{model.ModeSeedBuild,
+		func() *model.Deployment { return model.NewSeedBuildDeployment(deployableSeedBuild(), nil, time.Now()) },
+		func() *model.Deployment {
+			return model.NewSeedBuildDeployment(command.ValidationDeployTask{TenantID: "acme", ReleaseID: "rel_sb_1", NodeID: "seed_node_1"},
+				nil, time.Now())
+		},
+		streams.SeedBuildCompletedV1, 1},
+	{model.ModeCompile,
+		func() *model.Deployment { return model.NewCompileDeployment(deployableCompile(), nil, time.Now()) },
+		func() *model.Deployment {
+			return model.NewCompileDeployment(command.ValidationDeployTask{TenantID: "acme", ReleaseID: "rel_c_1", NodeID: "compile_node_1"},
+				nil, time.Now())
+		},
+		streams.CompileCompletedV1, 1},
 }
 
-func TestDispatcher_DispatchOne_ValidationMode_OnSuccess_MarksStartedAndWritesNothing(t *testing.T) {
-	fk := &fakeValidationDeployer{}
-	d := silentDispatcher(fk)
-	repo := &fakeDeploymentRepo{}
-	outboxRepo := &fakeOutboxRepo{}
-	dep := model.NewValidationDeployment(deployableValidation(), nil, time.Now(), false)
+// A leg's node is handed to the tenant's worker: its recipe goes into a Run
+// intent with where each of its files is kept and a start-by time
+// StartTimeout away, the row moves to starting on that worker, and nothing is
+// reported: the worker's exit record settles the node.
+func TestDispatcher_DispatchLeg_HandsTheNodeToTheTenantsWorker(t *testing.T) {
+	for _, c := range legCases {
+		t.Run(string(c.mode), func(t *testing.T) {
+			recipes := &fakeLegRecipes{}
+			d := legDispatcher(recipes)
+			repo, outboxRepo, intents := &fakeDeploymentRepo{}, &fakeOutboxRepo{}, &fakeLegIntents{worker: "worker"}
+			dep := c.deployable()
+			require.NoError(t, dep.Reserve())
+			before := time.Now()
 
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, &fakeAggRepo{}, dep))
+			handed, err := d.dispatchLeg(context.Background(), repo, outboxRepo, &fakeAggRepo{}, intents, dep)
 
-	require.Len(t, repo.saved, 1)
-	assert.Equal(t, model.StatusStarting, repo.saved[0].Status(), "success marks the Job started")
-	assert.Equal(t, "", repo.saved[0].Outcome(), "no terminal outcome yet — the observer records it once the Job's attempt ends")
-	assert.Empty(t, outboxRepo.created, "the observer follows the Job; the dispatcher writes nothing")
+			require.NoError(t, err)
+			require.NotNil(t, handed)
+			assert.Equal(t, workerconn.Identity{TenantID: "acme", WorkerID: "worker"}, *handed)
+			assert.Equal(t, []model.Mode{c.mode}, recipes.legs)
+			require.Len(t, repo.saved, 1)
+			assert.Equal(t, model.StatusStarting, repo.saved[0].Status())
+			assert.Equal(t, "worker", repo.saved[0].WorkerID())
+			assert.Empty(t, repo.saved[0].Outcome())
+			require.Len(t, intents.runs, 1)
+			run := intents.runs[0]
+			assert.Equal(t, dep.ID(), run.Attempt)
+			assert.Equal(t, dep.JobName(), run.Recipe.Job.Name)
+			assert.Equal(t, "s3://continuo/dbt/rel/compiled/x.sql", run.Files[model.CandidateInput].Location)
+			assert.WithinDuration(t, before.Add(15*time.Minute), run.StartBy, 5*time.Second)
+			assert.Empty(t, outboxRepo.created, "the worker's exit record settles the node; the dispatcher writes nothing")
+		})
+	}
 }
 
-func TestDispatcher_DispatchOne_ValidationMode_OnPermanentFailure_RecordsOutcomeFailedAndAggregates(t *testing.T) {
-	fk := &fakeValidationDeployer{deployErr: errors.Join(errors.New("bad image"), pkgevents.ErrPermanent)}
-	d := silentDispatcher(fk)
-	failed := model.NewValidationDeployment(deployableValidation(), nil, time.Now(), false)
-	require.NoError(t, failed.Reserve())
-	require.NoError(t, failed.FailValidation("bad image", time.Now())) // the row as ListValidationResults would return it
-	repo := &fakeDeploymentRepo{pending: 0, results: []*model.Deployment{failed}}
-	outboxRepo := &fakeOutboxRepo{}
-	agg := &fakeAggRepo{won: true}
-	dep := model.NewValidationDeployment(deployableValidation(), nil, time.Now(), false)
+// A request whose Job cannot run fails its node at once, with the outcome
+// failed saved before the leg's gate counts the pending nodes, and the leg's
+// result written once it is the release's last node.
+func TestDispatcher_DispatchLeg_ARecipeRefusedForGoodFailsTheNodeAndSettlesTheLeg(t *testing.T) {
+	for _, c := range legCases {
+		t.Run(string(c.mode), func(t *testing.T) {
+			d := legDispatcher(&fakeLegRecipes{err: errors.Join(errors.New("bad image"), pkgevents.ErrPermanent)})
+			repo, outboxRepo, agg := &fakeDeploymentRepo{}, &fakeOutboxRepo{}, &fakeAggRepo{won: true}
+			intents := &fakeLegIntents{worker: "worker"}
+			dep := c.deployable()
+			repo.results = []*model.Deployment{dep}
+			require.NoError(t, dep.Reserve())
 
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, agg, dep))
+			handed, err := d.dispatchLeg(context.Background(), repo, outboxRepo, agg, intents, dep)
 
-	require.Len(t, repo.saved, 1)
-	assert.Equal(t, model.StatusFailed, repo.saved[0].Status(), "permanent deploy failure is terminal")
-	assert.Equal(t, "failed", repo.saved[0].Outcome(), "terminal outcome recorded as failed")
-	assert.Equal(t, 1, agg.claimCalls, "aggregate emit attempted once last node is terminal")
-	// SettleNodeTerminal writes two rows: the per-node projection for this node,
-	// then (since it is also the release's last pending node) the aggregate.
-	require.Len(t, outboxRepo.created, 2, "per-node projection + aggregate validation.result:v1 (kind=complete) row written")
-	assert.Equal(t, streams.ValidationResultV1, outboxRepo.created[0].StreamName)
-	assert.Equal(t, streams.ValidationResultV1, outboxRepo.created[1].StreamName)
+			require.NoError(t, err)
+			assert.Nil(t, handed, "no worker is told of a node that failed before it")
+			assert.Empty(t, intents.runs)
+			require.NotEmpty(t, repo.saved)
+			assert.Equal(t, model.StatusFailed, repo.saved[0].Status())
+			assert.Equal(t, "failed", repo.saved[0].Outcome())
+			assert.Contains(t, *repo.saved[0].ErrorMessage(), "bad image")
+			assert.Less(t, indexOf(repo.calls, "Save"), indexOf(repo.calls, "PendingValidationCount"),
+				"the outcome is saved before the leg's gate counts the pending nodes")
+			require.Len(t, outboxRepo.created, c.rows)
+			assert.Equal(t, c.aggregate, outboxRepo.created[len(outboxRepo.created)-1].StreamName)
+		})
+	}
 }
 
-func TestDispatcher_DispatchOne_ValidationMode_NotDeployable_SavesFailedBeforeGate(t *testing.T) {
-	// Regression: a validation node that fails before a Job is created must
-	// persist outcome='failed' BEFORE the aggregate gate reads
-	// PendingValidationCount, or the gate counts it as still pending and never
-	// emits — stranding the release (no later terminal observation ever re-runs
-	// the gate for a node that was never deployed).
-	d := silentDispatcher(&fakeValidationDeployer{})
-	// pending=0 models the DB state once this last node's outcome is persisted.
-	failed := model.NewValidationDeployment(deployableValidation(), nil, time.Now(), false)
-	require.NoError(t, failed.Reserve())
-	require.NoError(t, failed.FailValidation("not deployable", time.Now()))
-	repo := &fakeDeploymentRepo{pending: 0, results: []*model.Deployment{failed}}
-	outboxRepo := &fakeOutboxRepo{}
-	agg := &fakeAggRepo{won: true}
+// A node whose command cannot be read fails at once and settles its leg,
+// without asking for a recipe.
+func TestDispatcher_DispatchLeg_ANodeThatCannotBeDeployedFailsAtOnce(t *testing.T) {
+	for _, c := range legCases {
+		t.Run(string(c.mode), func(t *testing.T) {
+			recipes := &fakeLegRecipes{}
+			d := legDispatcher(recipes)
+			repo, outboxRepo, agg := &fakeDeploymentRepo{}, &fakeOutboxRepo{}, &fakeAggRepo{won: true}
+			dep := c.broken()
+			require.False(t, dep.IsDeployable())
+			repo.results = []*model.Deployment{dep}
+			require.NoError(t, dep.Reserve())
 
-	// A non-deployable validation row (empty command → IsDeployable() == false).
-	dep := model.NewValidationDeployment(command.ValidationDeployTask{
-		TenantID:  "acme",
-		ReleaseID: "rel_1", NodeID: "node_1",
-	}, nil, time.Now(), false)
-	require.False(t, dep.IsDeployable())
+			_, err := d.dispatchLeg(context.Background(), repo, outboxRepo, agg, &fakeLegIntents{worker: "worker"}, dep)
 
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, agg, dep))
+			require.NoError(t, err)
+			assert.Empty(t, recipes.legs)
+			require.NotEmpty(t, repo.saved)
+			assert.Equal(t, "failed", repo.saved[0].Outcome())
+			assert.Less(t, indexOf(repo.calls, "Save"), indexOf(repo.calls, "PendingValidationCount"))
+			require.Len(t, outboxRepo.created, c.rows)
+			assert.Equal(t, c.aggregate, outboxRepo.created[len(outboxRepo.created)-1].StreamName)
+		})
+	}
+}
 
-	require.Len(t, repo.saved, 1)
-	assert.Equal(t, "failed", repo.saved[0].Outcome(), "terminal outcome persisted")
-	// The fix: Save must come before the gate's PendingValidationCount read.
-	saveIdx := indexOf(repo.calls, "Save")
-	countIdx := indexOf(repo.calls, "PendingValidationCount")
-	require.GreaterOrEqual(t, saveIdx, 0, "Save was called")
-	require.GreaterOrEqual(t, countIdx, 0, "gate counted pending")
-	assert.Less(t, saveIdx, countIdx, "outcome is persisted before the aggregate gate counts pending")
-	// And with no other nodes pending, the aggregate fires — alongside the
-	// per-node projection SettleNodeTerminal always writes for the settled node.
-	require.Len(t, outboxRepo.created, 2, "aggregate validation.result:v1 (kind=complete) emitted for the last (failed) node")
-	assert.Equal(t, streams.ValidationResultV1, outboxRepo.created[0].StreamName)
-	assert.Equal(t, streams.ValidationResultV1, outboxRepo.created[1].StreamName)
+// A tenant with no registered worker leaves the node waiting with a growing
+// delay while it has tries left, holding no Job capacity, and fails it once
+// its tries are spent.
+func TestDispatcher_DispatchLeg_ATenantWithNoWorkerIsTriedAgainThenFails(t *testing.T) {
+	for _, c := range legCases {
+		t.Run(string(c.mode), func(t *testing.T) {
+			d := legDispatcher(&fakeLegRecipes{})
+			repo, outboxRepo, agg := &fakeDeploymentRepo{}, &fakeOutboxRepo{}, &fakeAggRepo{won: true}
+			dep := c.deployable()
+			repo.results = []*model.Deployment{dep}
+			require.NoError(t, dep.Reserve())
+
+			_, err := d.dispatchLeg(context.Background(), repo, outboxRepo, agg, &fakeLegIntents{}, dep)
+
+			require.NoError(t, err)
+			assert.Equal(t, model.StatusPending, dep.Status(), "a try is left")
+			assert.Equal(t, 1, dep.RetryCount())
+			assert.Contains(t, *dep.ErrorMessage(), "no worker of tenant acme is registered")
+			assert.Empty(t, outboxRepo.created)
+
+			for dep.RetriesLeft() {
+				require.NoError(t, dep.Reserve())
+				_, err = d.dispatchLeg(context.Background(), repo, outboxRepo, agg, &fakeLegIntents{}, dep)
+				require.NoError(t, err)
+			}
+			require.NoError(t, dep.Reserve())
+			_, err = d.dispatchLeg(context.Background(), repo, outboxRepo, agg, &fakeLegIntents{}, dep)
+			require.NoError(t, err)
+			assert.Equal(t, model.StatusFailed, dep.Status())
+			assert.Equal(t, "failed", dep.Outcome())
+			require.Len(t, outboxRepo.created, c.rows)
+		})
+	}
 }
 
 func indexOf(s []string, v string) int {
@@ -396,7 +498,7 @@ func validationNodeFor(releaseID, nodeID string, ups ...string) *model.Deploymen
 // only ran the aggregate gate, leaving B blocked forever so the count never
 // reached 0 and validation.completed never fired.
 func TestDispatcher_DispatchValidation_FailAtDispatch_SkipsDescendant_EmitsAggregate(t *testing.T) {
-	d := silentDispatcher(&fakeValidationDeployer{})
+	d := legDispatcher(&fakeLegRecipes{})
 
 	// A is not deployable (empty command); B is blocked downstream of A.
 	a := model.NewValidationDeployment(command.ValidationDeployTask{
@@ -412,7 +514,8 @@ func TestDispatcher_DispatchValidation_FailAtDispatch_SkipsDescendant_EmitsAggre
 	agg := &fakeAggRepo{won: true}
 
 	require.NoError(t, a.Reserve())
-	require.NoError(t, d.dispatchValidation(context.Background(), repo, outboxRepo, agg, a))
+	_, err := d.dispatchLeg(context.Background(), repo, outboxRepo, agg, &fakeLegIntents{worker: "worker"}, a)
+	require.NoError(t, err)
 
 	assert.Equal(t, model.StatusFailed, repo.statusOf("node_a"), "A failed at dispatch")
 	assert.Equal(t, "failed", repo.nodes["node_a"].Outcome())
@@ -585,8 +688,6 @@ func TestMaybeEmit_LockErrorAbortsBeforeClaim(t *testing.T) {
 	assert.Empty(t, outboxRepo.created, "no emission when the lock cannot be taken")
 }
 
-// --- Task B11: dispatchSeedBuild -------------------------------------------
-
 func deployableSeedBuild() command.ValidationDeployTask {
 	return command.ValidationDeployTask{
 		TenantID:  "acme",
@@ -597,92 +698,6 @@ func deployableSeedBuild() command.ValidationDeployTask {
 	}
 }
 
-func TestDispatcher_DispatchOne_SeedBuildMode_CallsDeploySeedBuild(t *testing.T) {
-	fk := &fakeValidationDeployer{}
-	d := silentDispatcher(fk)
-	repo := &fakeDeploymentRepo{}
-	dep := model.NewSeedBuildDeployment(deployableSeedBuild(), nil, time.Now())
-
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, &fakeOutboxRepo{}, &fakeAggRepo{}, dep))
-
-	assert.Equal(t, 1, fk.seedBuildCalls, "DeploySeedBuild invoked once")
-	assert.Equal(t, 0, fk.validationCalls, "DeployValidation never invoked for a seed-build row")
-	assert.Equal(t, 0, fk.deployCalls, "production Deploy never invoked for a seed-build row")
-}
-
-func TestDispatcher_DispatchOne_SeedBuildMode_OnSuccess_MarksStartedAndWritesNothing(t *testing.T) {
-	fk := &fakeValidationDeployer{}
-	d := silentDispatcher(fk)
-	repo := &fakeDeploymentRepo{}
-	outboxRepo := &fakeOutboxRepo{}
-	dep := model.NewSeedBuildDeployment(deployableSeedBuild(), nil, time.Now())
-
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, &fakeAggRepo{}, dep))
-
-	require.Len(t, repo.saved, 1)
-	assert.Equal(t, model.StatusStarting, repo.saved[0].Status(), "success marks the Job started")
-	assert.Equal(t, "", repo.saved[0].Outcome())
-	assert.Empty(t, outboxRepo.created, "the observer follows the Job; the dispatcher writes nothing")
-}
-
-func TestDispatcher_DispatchOne_SeedBuildMode_OnPermanentFailure_RecordsOutcomeFailedAndAggregates(t *testing.T) {
-	fk := &fakeValidationDeployer{deployErr: errors.Join(errors.New("bad image"), pkgevents.ErrPermanent)}
-	d := silentDispatcher(fk)
-	failed := model.NewSeedBuildDeployment(deployableSeedBuild(), nil, time.Now())
-	require.NoError(t, failed.Reserve())
-	require.NoError(t, failed.FailSeedBuild("bad image", time.Now()))
-	repo := &fakeDeploymentRepo{pending: 0, results: []*model.Deployment{failed}}
-	outboxRepo := &fakeOutboxRepo{}
-	agg := &fakeAggRepo{won: true}
-	dep := model.NewSeedBuildDeployment(deployableSeedBuild(), nil, time.Now())
-
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, agg, dep))
-
-	require.Len(t, repo.saved, 1)
-	assert.Equal(t, model.StatusFailed, repo.saved[0].Status(), "permanent deploy failure is terminal")
-	assert.Equal(t, "failed", repo.saved[0].Outcome(), "terminal outcome recorded as failed")
-	assert.Equal(t, 1, agg.claimCalls, "aggregate emit attempted once last node is terminal")
-	require.Len(t, outboxRepo.created, 1, "aggregate seed.build.completed:v1 row written")
-	assert.Equal(t, streams.SeedBuildCompletedV1, outboxRepo.created[0].StreamName)
-}
-
-func TestDispatcher_DispatchOne_SeedBuildMode_NotDeployable_SavesFailedBeforeGate(t *testing.T) {
-	d := silentDispatcher(&fakeValidationDeployer{})
-	failed := model.NewSeedBuildDeployment(deployableSeedBuild(), nil, time.Now())
-	require.NoError(t, failed.Reserve())
-	require.NoError(t, failed.FailSeedBuild("not deployable", time.Now()))
-	repo := &fakeDeploymentRepo{pending: 0, results: []*model.Deployment{failed}}
-	outboxRepo := &fakeOutboxRepo{}
-	agg := &fakeAggRepo{won: true}
-
-	// Non-deployable seed-build row (empty command → IsDeployable() == false).
-	dep := model.NewSeedBuildDeployment(command.ValidationDeployTask{
-		TenantID:  "acme",
-		ReleaseID: "rel_sb_1", NodeID: "seed_node_1",
-	}, nil, time.Now())
-	require.False(t, dep.IsDeployable())
-
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, agg, dep))
-
-	require.Len(t, repo.saved, 1)
-	assert.Equal(t, "failed", repo.saved[0].Outcome(), "terminal outcome persisted")
-	// Save must come before PendingValidationCount read so the gate counts correctly.
-	saveIdx := indexOf(repo.calls, "Save")
-	countIdx := indexOf(repo.calls, "PendingValidationCount")
-	require.GreaterOrEqual(t, saveIdx, 0, "Save was called")
-	require.GreaterOrEqual(t, countIdx, 0, "gate counted pending")
-	assert.Less(t, saveIdx, countIdx, "outcome is persisted before the aggregate gate counts pending")
-	// With no other nodes pending the aggregate fires.
-	require.Len(t, outboxRepo.created, 1, "aggregate seed.build.completed:v1 emitted for the last (failed) node")
-	assert.Equal(t, streams.SeedBuildCompletedV1, outboxRepo.created[0].StreamName)
-}
-
-// --- Task A6: dispatchCompile -------------------------------------------
-
 func deployableCompile() command.ValidationDeployTask {
 	return command.ValidationDeployTask{
 		TenantID:  "acme",
@@ -690,96 +705,6 @@ func deployableCompile() command.ValidationDeployTask {
 		ImageTag: "sha-c1", JobName: "compile-dbt-rel-c-1",
 		ManifestS3URI: "s3://continuo/dbt/rel_c_1/manifest.json",
 	}
-}
-
-func TestDispatcher_DispatchOne_CompileMode_CallsDeployCompile(t *testing.T) {
-	fk := &fakeValidationDeployer{}
-	d := silentDispatcher(fk)
-	repo := &fakeDeploymentRepo{}
-	dep := model.NewCompileDeployment(deployableCompile(), nil, time.Now())
-
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, &fakeOutboxRepo{}, &fakeAggRepo{}, dep))
-
-	assert.Equal(t, 1, fk.compileCalls, "DeployCompile invoked once")
-	assert.Equal(t, 0, fk.validationCalls, "DeployValidation never invoked for a compile row")
-	assert.Equal(t, 0, fk.deployCalls, "production Deploy never invoked for a compile row")
-	assert.Equal(t, 0, fk.seedBuildCalls, "DeploySeedBuild never invoked for a compile row")
-}
-
-func TestDispatcher_DispatchOne_CompileMode_OnSuccess_MarksStartedAndWritesNothing(t *testing.T) {
-	fk := &fakeValidationDeployer{}
-	d := silentDispatcher(fk)
-	repo := &fakeDeploymentRepo{}
-	outboxRepo := &fakeOutboxRepo{}
-	dep := model.NewCompileDeployment(deployableCompile(), nil, time.Now())
-
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, &fakeAggRepo{}, dep))
-
-	require.Len(t, repo.saved, 1)
-	assert.Equal(t, model.StatusStarting, repo.saved[0].Status(), "success marks the Job started")
-	assert.Empty(t, outboxRepo.created, "the observer follows the Job; the dispatcher writes nothing")
-}
-
-func TestDispatcher_DispatchOne_CompileMode_OnPermanentFailure_RecordsOutcomeFailedAndRunsGate(t *testing.T) {
-	fk := &fakeValidationDeployer{deployErr: errors.Join(errors.New("bad image"), pkgevents.ErrPermanent)}
-	d := silentDispatcher(fk)
-	failed := model.NewCompileDeployment(deployableCompile(), nil, time.Now())
-	require.NoError(t, failed.Reserve())
-	require.NoError(t, failed.FailCompile("bad image", time.Now()))
-	repo := &fakeDeploymentRepo{pending: 0, results: []*model.Deployment{failed}}
-	outboxRepo := &fakeOutboxRepo{}
-	agg := &fakeAggRepo{won: true}
-	dep := model.NewCompileDeployment(deployableCompile(), nil, time.Now())
-
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, agg, dep))
-
-	require.Len(t, repo.saved, 1)
-	assert.Equal(t, model.StatusFailed, repo.saved[0].Status(), "permanent deploy failure is terminal")
-	assert.Equal(t, "failed", repo.saved[0].Outcome(), "terminal outcome recorded as failed")
-	assert.Equal(t, 1, agg.lockCalls, "aggregate gate lock attempted once last node is terminal")
-	assert.Equal(t, 1, agg.claimCalls, "aggregate emit attempted once last node is terminal")
-	// The gate must emit EXACTLY ONE well-formed compile.completed:v1 row — never
-	// a malformed empty-stream row (which would also burn the emission sentinel and
-	// permanently block the real aggregate for this release).
-	require.Len(t, outboxRepo.created, 1, "aggregate compile.completed:v1 row written")
-	assert.Equal(t, streams.CompileCompletedV1, outboxRepo.created[0].StreamName)
-	assert.Equal(t, "compile_completed", outboxRepo.created[0].EventType)
-}
-
-func TestDispatcher_DispatchOne_CompileMode_NotDeployable_SavesFailedBeforeGate(t *testing.T) {
-	d := silentDispatcher(&fakeValidationDeployer{})
-	failed := model.NewCompileDeployment(deployableCompile(), nil, time.Now())
-	require.NoError(t, failed.Reserve())
-	require.NoError(t, failed.FailCompile("not deployable", time.Now()))
-	repo := &fakeDeploymentRepo{pending: 0, results: []*model.Deployment{failed}}
-	outboxRepo := &fakeOutboxRepo{}
-	agg := &fakeAggRepo{won: true}
-
-	// Non-deployable compile row (empty command → IsDeployable() == false).
-	dep := model.NewCompileDeployment(command.ValidationDeployTask{
-		TenantID:  "acme",
-		ReleaseID: "rel_c_1", NodeID: "compile_node_1",
-		// ImageTag intentionally empty → not deployable
-	}, nil, time.Now())
-	require.False(t, dep.IsDeployable())
-
-	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, agg, dep))
-
-	require.Len(t, repo.saved, 1)
-	assert.Equal(t, "failed", repo.saved[0].Outcome(), "terminal outcome persisted")
-	// Save must come before PendingValidationCount read so the gate counts correctly.
-	saveIdx := indexOf(repo.calls, "Save")
-	countIdx := indexOf(repo.calls, "PendingValidationCount")
-	require.GreaterOrEqual(t, saveIdx, 0, "Save was called")
-	require.GreaterOrEqual(t, countIdx, 0, "gate counted pending")
-	assert.Less(t, saveIdx, countIdx, "outcome is persisted before the aggregate gate counts pending")
-	// With no other nodes pending the aggregate fires exactly one well-formed row.
-	require.Len(t, outboxRepo.created, 1, "aggregate compile.completed:v1 emitted for the last (failed) node")
-	assert.Equal(t, streams.CompileCompletedV1, outboxRepo.created[0].StreamName)
 }
 
 func TestDispatcher_NormalProduction_NonDeployable_ReportsTheAttemptFailed(t *testing.T) {
@@ -795,7 +720,7 @@ func TestDispatcher_NormalProduction_NonDeployable_ReportsTheAttemptFailed(t *te
 	require.False(t, dep.IsDeployable())
 
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, &fakeAggRepo{}, dep))
+	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, dep))
 
 	assert.NotEmpty(t, outboxRepo.created, "normal production must report the failed attempt")
 	eventTypes := make([]string, 0, len(outboxRepo.created))

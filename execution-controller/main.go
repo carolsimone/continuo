@@ -390,6 +390,11 @@ func main() {
 	}
 	runWorker("deploy_dispatcher", deployDispatcher.Run)
 
+	// A release check leg's node outcome, from the worker's exit record or, for
+	// a node whose Job execution-controller created before the worker ran the
+	// legs, from the observer, settles its leg.
+	legOutcomes := outcomes.NewRecorder(logger)
+
 	// The observer follows every created Job to its end: it records what each
 	// attempt shows, ends one that cannot start, and reports its result once
 	// its pods are finished or gone. Every minute it queues every started
@@ -408,7 +413,7 @@ func main() {
 		Logs:        jobControl,
 		Uploader:    logUploader,
 		Queue:       observations,
-		Outcomes:    outcomes.NewRecorder(logger),
+		Outcomes:    legOutcomes,
 		Metrics:     observerMetrics,
 		StopMetrics: observerMetrics,
 		Logger:      logger,
@@ -514,7 +519,8 @@ func main() {
 	// run, as the observer settles the attempts execution-controller runs.
 	workerReports := workerreports.New(workerreports.Deps{
 		NewUoW: uowFactory, Uploader: logUploader, StopMetrics: observerMetrics,
-		Intents: postgres.NewIntentNotifier(pgDB), Jobs: workerJobs, Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
+		Intents: postgres.NewIntentNotifier(pgDB), Jobs: workerJobs, Outcomes: legOutcomes, Logger: logger,
+		ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
 	})
 	// The files the workers' Jobs read and write: the worker asks for each
 	// input and hands over each output by the id its Run's recipe gives it,

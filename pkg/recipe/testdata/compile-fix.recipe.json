@@ -1,0 +1,625 @@
+{
+  "version": 1,
+  "job": {
+    "name": "compile-sales-669e6eb5",
+    "kind": "compile",
+    "labels": {
+      "app": "dbt-job",
+      "mode": "compile",
+      "node-id": "sales",
+      "project_name": "sales",
+      "release-id": "rel-669e6eb5"
+    },
+    "start_timeout_seconds": 900,
+    "deadline_seconds": 2700,
+    "stop_on_start_error": true
+  },
+  "scratch": [
+    "shared",
+    "dbt-target",
+    "compile-target",
+    "workdir-compile",
+    "workdir-compile-extras",
+    "parse-prod-target",
+    "workdir-parse-prod",
+    "workdir-parse-prod-rehearsal",
+    "parse-candidate-target",
+    "workdir-parse-candidate",
+    "workdir-parse-candidate-rehearsal",
+    "continuo-bin",
+    "tmp-continuo-dbt-setup",
+    "tmp-overlay",
+    "tmp-extras-script",
+    "tmp-compile",
+    "tmp-compile-extras",
+    "tmp-parse-prod",
+    "tmp-parse-prod-rehearsal",
+    "tmp-parse-prod-check",
+    "tmp-parse-candidate",
+    "tmp-parse-candidate-rehearsal",
+    "tmp-parse-candidate-check",
+    "tmp-outputs"
+  ],
+  "containers": [
+    {
+      "name": "continuo-dbt-setup",
+      "init": true,
+      "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+      "command": [
+        "/continuo-dbt",
+        "install",
+        "/continuo-bin/continuo-dbt"
+      ],
+      "mounts": [
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin"
+        },
+        {
+          "scratch": "tmp-continuo-dbt-setup",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
+      "name": "overlay",
+      "init": true,
+      "image": "acme/s3-sidecar:latest",
+      "command": [
+        "python",
+        "/overlay_unpacker.py"
+      ],
+      "env": [
+        {
+          "name": "OVERLAY_ARCHIVE",
+          "value": "/shared/overlay.tar.gz"
+        },
+        {
+          "name": "OVERLAY_DEST",
+          "value": "/shared/overlay"
+        },
+        {
+          "name": "OVERLAY_DELETE_LIST",
+          "value": "/shared/overlay-delete-paths"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "shared",
+          "path": "/shared"
+        },
+        {
+          "scratch": "tmp-overlay",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
+      "name": "extras-script",
+      "init": true,
+      "image": "acme/s3-sidecar:latest",
+      "command": [
+        "cp",
+        "/compile_extras.py",
+        "/shared/compile_extras.py"
+      ],
+      "mounts": [
+        {
+          "scratch": "shared",
+          "path": "/shared"
+        },
+        {
+          "scratch": "tmp-extras-script",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
+      "name": "compile",
+      "init": true,
+      "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "command": [
+        "/continuo-bin/continuo-dbt",
+        "--workdir=/work",
+        "--overlay=/shared/overlay",
+        "--delete-list=/shared/overlay-delete-paths",
+        "--",
+        "dbt",
+        "compile",
+        "--profiles-dir",
+        "/project"
+      ],
+      "env": [
+        {
+          "name": "DBT_TARGET_PATH",
+          "value": "/compile-target"
+        },
+        {
+          "name": "DBT_LOG_PATH",
+          "value": "/dbt-target/compile-log"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "compile-target",
+          "path": "/compile-target"
+        },
+        {
+          "scratch": "dbt-target",
+          "path": "/dbt-target"
+        },
+        {
+          "scratch": "shared",
+          "path": "/shared",
+          "read_only": true
+        },
+        {
+          "scratch": "workdir-compile",
+          "path": "/work"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-compile",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "base"
+    },
+    {
+      "name": "compile-extras",
+      "init": true,
+      "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "command": [
+        "/continuo-bin/continuo-dbt",
+        "--workdir=/work",
+        "--overlay=/shared/overlay",
+        "--delete-list=/shared/overlay-delete-paths",
+        "--",
+        "python3",
+        "/shared/compile_extras.py",
+        "--manifest",
+        "/compile-target/manifest.json",
+        "--project-dir",
+        ".",
+        "--project",
+        "sales",
+        "--release-id",
+        "rel-669e6eb5",
+        "--out",
+        "/shared/compile-extras.json"
+      ],
+      "mounts": [
+        {
+          "scratch": "shared",
+          "path": "/shared"
+        },
+        {
+          "scratch": "compile-target",
+          "path": "/compile-target",
+          "read_only": true
+        },
+        {
+          "scratch": "workdir-compile-extras",
+          "path": "/work"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-compile-extras",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "base"
+    },
+    {
+      "name": "parse-prod",
+      "init": true,
+      "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "command": [
+        "/continuo-bin/continuo-dbt",
+        "--workdir=/work",
+        "--overlay=/shared/overlay",
+        "--delete-list=/shared/overlay-delete-paths",
+        "--",
+        "dbt",
+        "parse"
+      ],
+      "env": [
+        {
+          "name": "DBT_TARGET_PATH",
+          "value": "/parse-prod-target"
+        },
+        {
+          "name": "DBT_LOG_PATH",
+          "value": "/dbt-target/parse-prod-log"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "parse-prod-target",
+          "path": "/parse-prod-target"
+        },
+        {
+          "scratch": "dbt-target",
+          "path": "/dbt-target"
+        },
+        {
+          "scratch": "shared",
+          "path": "/shared",
+          "read_only": true
+        },
+        {
+          "scratch": "workdir-parse-prod",
+          "path": "/work"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-parse-prod",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "base"
+    },
+    {
+      "name": "parse-prod-rehearsal",
+      "init": true,
+      "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "command": [
+        "/continuo-bin/continuo-dbt",
+        "--workdir=/work",
+        "--overlay=/shared/overlay",
+        "--delete-list=/shared/overlay-delete-paths",
+        "--",
+        "dbt",
+        "parse"
+      ],
+      "env": [
+        {
+          "name": "DBT_TARGET_PATH",
+          "value": "/parse-prod-target"
+        },
+        {
+          "name": "DBT_LOG_LEVEL_FILE",
+          "value": "debug"
+        },
+        {
+          "name": "DBT_LOG_FILE_MAX_BYTES",
+          "value": "0"
+        },
+        {
+          "name": "DBT_LOG_PATH",
+          "value": "/dbt-target/parse-prod-rehearsal-log"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "parse-prod-target",
+          "path": "/parse-prod-target"
+        },
+        {
+          "scratch": "dbt-target",
+          "path": "/dbt-target"
+        },
+        {
+          "scratch": "shared",
+          "path": "/shared",
+          "read_only": true
+        },
+        {
+          "scratch": "workdir-parse-prod-rehearsal",
+          "path": "/work"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-parse-prod-rehearsal",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "base"
+    },
+    {
+      "name": "parse-prod-check",
+      "init": true,
+      "image": "acme/s3-sidecar:latest",
+      "command": [
+        "python",
+        "/parse_rehearsal_check.py"
+      ],
+      "env": [
+        {
+          "name": "PARSE_CONTEXT",
+          "value": "prod"
+        },
+        {
+          "name": "PARSE_CACHE_PATH",
+          "value": "/parse-prod-target/partial_parse.msgpack"
+        },
+        {
+          "name": "PARSE_REHEARSAL_LOG",
+          "value": "/dbt-target/parse-prod-rehearsal-log/dbt.log"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "parse-prod-target",
+          "path": "/parse-prod-target",
+          "read_only": true
+        },
+        {
+          "scratch": "dbt-target",
+          "path": "/dbt-target",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-parse-prod-check",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
+      "name": "parse-candidate",
+      "init": true,
+      "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "command": [
+        "/continuo-bin/continuo-dbt",
+        "--workdir=/work",
+        "--overlay=/shared/overlay",
+        "--delete-list=/shared/overlay-delete-paths",
+        "--",
+        "dbt",
+        "parse"
+      ],
+      "env": [
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        },
+        {
+          "name": "DBT_TARGET_PATH",
+          "value": "/parse-candidate-target"
+        },
+        {
+          "name": "DBT_LOG_PATH",
+          "value": "/dbt-target/parse-candidate-log"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "parse-candidate-target",
+          "path": "/parse-candidate-target"
+        },
+        {
+          "scratch": "dbt-target",
+          "path": "/dbt-target"
+        },
+        {
+          "scratch": "shared",
+          "path": "/shared",
+          "read_only": true
+        },
+        {
+          "scratch": "workdir-parse-candidate",
+          "path": "/work"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-parse-candidate",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "base"
+    },
+    {
+      "name": "parse-candidate-rehearsal",
+      "init": true,
+      "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "command": [
+        "/continuo-bin/continuo-dbt",
+        "--workdir=/work",
+        "--overlay=/shared/overlay",
+        "--delete-list=/shared/overlay-delete-paths",
+        "--",
+        "dbt",
+        "parse"
+      ],
+      "env": [
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        },
+        {
+          "name": "DBT_TARGET_PATH",
+          "value": "/parse-candidate-target"
+        },
+        {
+          "name": "DBT_LOG_LEVEL_FILE",
+          "value": "debug"
+        },
+        {
+          "name": "DBT_LOG_FILE_MAX_BYTES",
+          "value": "0"
+        },
+        {
+          "name": "DBT_LOG_PATH",
+          "value": "/dbt-target/parse-candidate-rehearsal-log"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "parse-candidate-target",
+          "path": "/parse-candidate-target"
+        },
+        {
+          "scratch": "dbt-target",
+          "path": "/dbt-target"
+        },
+        {
+          "scratch": "shared",
+          "path": "/shared",
+          "read_only": true
+        },
+        {
+          "scratch": "workdir-parse-candidate-rehearsal",
+          "path": "/work"
+        },
+        {
+          "scratch": "continuo-bin",
+          "path": "/continuo-bin",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-parse-candidate-rehearsal",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "base"
+    },
+    {
+      "name": "parse-candidate-check",
+      "init": true,
+      "image": "acme/s3-sidecar:latest",
+      "command": [
+        "python",
+        "/parse_rehearsal_check.py"
+      ],
+      "env": [
+        {
+          "name": "PARSE_CONTEXT",
+          "value": "candidate"
+        },
+        {
+          "name": "PARSE_CACHE_PATH",
+          "value": "/parse-candidate-target/partial_parse.msgpack"
+        },
+        {
+          "name": "PARSE_REHEARSAL_LOG",
+          "value": "/dbt-target/parse-candidate-rehearsal-log/dbt.log"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "parse-candidate-target",
+          "path": "/parse-candidate-target",
+          "read_only": true
+        },
+        {
+          "scratch": "dbt-target",
+          "path": "/dbt-target",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-parse-candidate-check",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    },
+    {
+      "name": "outputs",
+      "image": "acme/s3-sidecar:latest",
+      "command": [
+        "python",
+        "/compiled_code.py"
+      ],
+      "env": [
+        {
+          "name": "COMPILE_MANIFEST_PATH",
+          "value": "/compile-target/manifest.json"
+        },
+        {
+          "name": "COMPILED_CODE_ARCHIVE",
+          "value": "/shared/compiled-code.tar"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "shared",
+          "path": "/shared"
+        },
+        {
+          "scratch": "compile-target",
+          "path": "/compile-target",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-outputs",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "overlay",
+      "scratch": "shared",
+      "name": "overlay.tar.gz",
+      "cache_key": "overlay/sales/rel-669e6eb5"
+    }
+  ],
+  "outputs": [
+    {
+      "id": "manifest",
+      "scratch": "compile-target",
+      "name": "manifest.json"
+    },
+    {
+      "id": "compiled-code",
+      "scratch": "shared",
+      "name": "compiled-code.tar"
+    },
+    {
+      "id": "compile-extras",
+      "scratch": "shared",
+      "name": "compile-extras.json"
+    },
+    {
+      "id": "parse-cache-prod",
+      "scratch": "parse-prod-target",
+      "name": "partial_parse.msgpack"
+    },
+    {
+      "id": "parse-cache-candidate",
+      "scratch": "parse-candidate-target",
+      "name": "partial_parse.msgpack"
+    }
+  ]
+}

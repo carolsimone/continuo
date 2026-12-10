@@ -3,6 +3,8 @@
 package workergrpc_test
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -38,8 +40,9 @@ import (
 )
 
 const (
-	parseCacheAt = "s3://continuo-artifacts/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
-	manifestAt   = "s3://continuo-artifacts/sales/r42/manifest.json"
+	parseCacheAt   = "s3://continuo-artifacts/sales/parse-cache/sha256-4be1/partial_parse.msgpack"
+	manifestAt     = "s3://continuo-artifacts/sales/r42/manifest.json"
+	compiledCodeAt = "s3://continuo-artifacts/sales/r42/compiled/"
 )
 
 // startFiles serves the worker port with the workers' files kept in a
@@ -95,7 +98,8 @@ func startFilesWith(t *testing.T, wrap func(ports.FileStore, *objectstoretest.Me
 }
 
 // assignWithFiles stores an attempt handed to worker, whose Run's recipe
-// names the parse cache as an input and the manifest as an output.
+// names the parse cache as an input, and the manifest and an archive of
+// compiled code, kept in a folder, as outputs.
 func assignWithFiles(t *testing.T, db *sqlx.DB) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
@@ -112,8 +116,10 @@ func assignWithFiles(t *testing.T, db *sqlx.DB) *model.Deployment {
 		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Profile: recipe.ProfileBase}},
 		Inputs: []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
 			CacheKey: "parse-cache/sales/v1"}},
-		Outputs: []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}},
-		Files: map[string]domain.FilePlace{"parse-cache": {Location: parseCacheAt}, "manifest": {Location: manifestAt, Output: true}}}
+		Outputs: []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"},
+			{ID: "compiled-code", Scratch: "out", Name: "compiled-code.tar"}}},
+		Files: map[string]domain.FilePlace{"parse-cache": {Location: parseCacheAt}, "manifest": {Location: manifestAt, Output: true},
+			"compiled-code": {Location: compiledCodeAt, Output: true, Folder: true}}}
 	require.NoError(t, plan.Check())
 	require.NoError(t, postgres.NewWorkerIntentRepository(db).AddRun(ctx, domain.RunIntent{
 		Identity: domain.Identity{TenantID: "default", WorkerID: "worker"}, Attempt: d.ID(), StartBy: *d.StartBy(),
@@ -239,6 +245,50 @@ func TestTheWorkerDeliversAnOutputItsRecipeNames(t *testing.T) {
 	assert.NotEmpty(t, deliver("extras", "x").GetRefused(), "a file the recipe does not name")
 }
 
+// An output kept in a folder is a tar archive whose members execution-
+// controller stores each as an object of its own in that folder, answering
+// the folder; an archive it cannot keep member by member is refused.
+func TestTheWorkerDeliversAnArchiveKeptInAFolder(t *testing.T) {
+	h, mem := startFiles(t)
+	cert := h.register(t, "worker")
+	d := assignWithFiles(t, h.db)
+	deliver := func(body []byte) *workerv1.FileStored {
+		up, err := h.dial(t, cert).Deliver(context.Background())
+		require.NoError(t, err)
+		require.NoError(t, up.Send(&workerv1.FileChunk{Attempt: d.ID().String(), Kind: workerprotocol.FileKindOutput,
+			File: "compiled-code", Data: body}))
+		stored, err := up.CloseAndRecv()
+		require.NoError(t, err)
+		return stored
+	}
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	for name, text := range map[string]string{"model.sales.fct_orders.sql": "select 1", "model.sales.scores.py": "def model(dbt, s): ..."} {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(text)), Typeflag: tar.TypeReg}))
+		_, err := tw.Write([]byte(text))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tw.Close())
+
+	stored := deliver(archive.Bytes())
+
+	assert.Empty(t, stored.GetRefused())
+	assert.Equal(t, compiledCodeAt, stored.GetLocation())
+	for name, want := range map[string]string{"model.sales.fct_orders.sql": "select 1", "model.sales.scores.py": "def model(dbt, s): ..."} {
+		ref, _ := objectstore.ParseRef(compiledCodeAt + name)
+		got, err := mem.Get(context.Background(), ref, 1024)
+		require.NoError(t, err, name)
+		assert.Equal(t, want, string(got))
+	}
+
+	var broken bytes.Buffer
+	tw = tar.NewWriter(&broken)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "../escape.sql", Mode: 0o644, Size: 1, Typeflag: tar.TypeReg}))
+	_, _ = tw.Write([]byte("x"))
+	require.NoError(t, tw.Close())
+	assert.Contains(t, deliver(broken.Bytes()).GetRefused(), "no plain file name")
+}
+
 // A file replaced between reading its version and opening it is never sent
 // under the older version: the worker is told to fetch it again, and then
 // gets the newer file with its own version.
@@ -280,7 +330,7 @@ func TestARunReachesTheWorkerWithTheFilesItsRecipeNames(t *testing.T) {
 	require.Len(t, r.GetInputs(), 1)
 	assert.Equal(t, []any{"parse-cache", "parse-cache", "partial_parse.msgpack", true},
 		[]any{r.GetInputs()[0].GetId(), r.GetInputs()[0].GetScratch(), r.GetInputs()[0].GetName(), r.GetInputs()[0].GetOptional()})
-	require.Len(t, r.GetOutputs(), 1)
+	require.Len(t, r.GetOutputs(), 2)
 	assert.Equal(t, []any{"manifest", "out", "manifest.json", false},
 		[]any{r.GetOutputs()[0].GetId(), r.GetOutputs()[0].GetScratch(), r.GetOutputs()[0].GetName(), r.GetOutputs()[0].GetOptional()})
 	assert.Equal(t, "parse-cache/sales/v1", r.GetInputs()[0].GetCacheKey())

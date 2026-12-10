@@ -2156,13 +2156,15 @@ type Exit struct {
 	// How many bytes of output each container wrote.
 	Output []*OutputTotal `protobuf:"bytes,8,rep,name=output,proto3" json:"output,omitempty"`
 	// Where execution-controller stored the attempt's log (Deliver's answer),
-	// empty when no log was stored.
+	// empty when no log was stored. The attempt's log is the recipe's main
+	// container's, or, when it never started, the log of the init container
+	// whose failure kept it from starting.
 	LogLocation string `protobuf:"bytes,9,opt,name=log_location,json=logLocation,proto3" json:"log_location,omitempty"`
-	// The text the main container printed between the result block markers
-	// (pkg/validationresult), empty when it printed none.
+	// The text the recipe's main container printed between the result block
+	// markers (pkg/validationresult), empty when it printed none or never ran.
 	ResultBlock string `protobuf:"bytes,10,opt,name=result_block,json=resultBlock,proto3" json:"result_block,omitempty"`
-	// The last lines the main container printed, with every long run of rows
-	// cut to its first rows and a count line (pkg/rowdump).
+	// The last lines of the attempt's log, with every long run of rows cut to
+	// its first rows and a count line (pkg/rowdump).
 	LastLines string `protobuf:"bytes,11,opt,name=last_lines,json=lastLines,proto3" json:"last_lines,omitempty"`
 	// True when the Job reported success.
 	JobSucceeded bool `protobuf:"varint,12,opt,name=job_succeeded,json=jobSucceeded,proto3" json:"job_succeeded,omitempty"`

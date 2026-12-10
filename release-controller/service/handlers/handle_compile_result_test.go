@@ -181,11 +181,12 @@ func TestHandleCompileResult_KeepsEachNodesDuration(t *testing.T) {
 	assert.Equal(t, int64(3200), r.PerNodeResults()[0].DurationMS)
 }
 
-// TestHandleCompileResult_UploadContainerFailure_RejectsAsArtifactUploadFailed
-// verifies that a compile-leg failure attributed to the upload container is
-// reported as artifact_upload_failed — an internal publication failure, not
-// something any dbt project change can fix.
-func TestHandleCompileResult_UploadContainerFailure_RejectsAsArtifactUploadFailed(t *testing.T) {
+// TestHandleCompileResult_StageOutFailure_RejectsAsArtifactUploadFailed
+// verifies that a compile-leg failure attributed to the worker's stage-out
+// step (an output that was not stored) is reported as artifact_upload_failed —
+// an internal publication failure, not something any dbt project change can
+// fix.
+func TestHandleCompileResult_StageOutFailure_RejectsAsArtifactUploadFailed(t *testing.T) {
 	d, fakes := newTestDeps(t)
 	releaseID := "rel-upload"
 	putCompilingRelease(t, fakes, d, releaseID)
@@ -193,7 +194,7 @@ func TestHandleCompileResult_UploadContainerFailure_RejectsAsArtifactUploadFaile
 	in := handlers.HandleCompileResultInput{
 		ReleaseID:   releaseID,
 		Status:      "failed",
-		PerNode:     []handlers.NodeResult{{NodeID: "core", Status: "failed", FailedContainer: "upload"}},
+		PerNode:     []handlers.NodeResult{{NodeID: "core", Status: "failed", FailedContainer: "stage-out"}},
 		ErrorDetail: "some dbt compile detail that should be overridden",
 	}
 	require.NoError(t, handlers.HandleCompileResult(ctx(t), d, in))
@@ -263,7 +264,7 @@ func TestHandleCompileResult_MixedPerNode_PinsFirstMatchDeterminism(t *testing.T
 		Status:    "failed",
 		PerNode: []handlers.NodeResult{
 			{NodeID: "core", Status: "failed", FailedContainer: "parse-candidate"},
-			{NodeID: "core", Status: "failed", FailedContainer: "upload"},
+			{NodeID: "core", Status: "failed", FailedContainer: "outputs"},
 		},
 		ErrorDetail: "some dbt compile detail that should be overridden",
 	}

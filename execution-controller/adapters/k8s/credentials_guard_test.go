@@ -79,18 +79,18 @@ func jobPodSpecKinds(t *testing.T) map[string]corev1.PodSpec {
 	for _, op := range pkg_model.ValidationOps() {
 		p := validationParams()
 		p.ValidationOp = string(op)
-		spec, err = buildValidationPodSpec(p)
+		spec, err = validationPodOf(p)
 		add("validation "+string(op), spec, err)
 	}
 
 	seedBuild := seedOverlayParams()
 	seedBuild.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound,
 		Relation: "analytics.fx"}
-	spec, err = buildSeedBuildPodSpec(seedBuild,
+	spec, err = seedBuildPodOf(seedBuild,
 		[]string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	add("seed-build of a fix's release check", spec, err)
 	seedBuild.SourceOverlayURI = ""
-	spec, err = buildSeedBuildPodSpec(seedBuild,
+	spec, err = seedBuildPodOf(seedBuild,
 		[]string{"dbt", "seed", "--select", "fx"}, "/project/target/partial_parse.msgpack")
 	add("seed-build", spec, err)
 
@@ -104,10 +104,10 @@ func jobPodSpecKinds(t *testing.T) map[string]corev1.PodSpec {
 		ParseCandidateS3URI: "s3://continuo/core/rel-1/parse/candidate.msgpack",
 		SourceOverlayURI:    "s3://continuo/core/rel-1/source-overlay.tar.gz",
 	}
-	spec, err = buildCompilePodSpec(compile, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+	spec, err = compilePodOf(compile, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	add("compile of a fix's release check", spec, err)
 	compile.SourceOverlayURI = ""
-	spec, err = buildCompilePodSpec(compile, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+	spec, err = compilePodOf(compile, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	add("compile", spec, err)
 
 	spec, err = buildSchemaJobPodSpec(ensureSchemaOp, "_candidate_rel1")
