@@ -21,7 +21,7 @@ def test_an_object_the_bucket_already_holds_reads_back():
     # keeps it and puts nothing.
     first = ReleaseStore()
     first.contract_bundle_writer.write(tenant_id="default", release_id="rel-1", document=_DOCUMENT)
-    store = ReleaseStore(FakeS3())
+    store = ReleaseStore()
     store.s3.objects.update(first.s3.objects)
 
     store.contract_bundle_writer.write(tenant_id="default", release_id="rel-1", document=_DOCUMENT)

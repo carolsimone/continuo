@@ -66,7 +66,7 @@ class ReleaseStore:
     @property
     def stored(self) -> set[str]:
         """The kinds of the objects the bucket holds."""
-        return {_kind(key) for _bucket, key in self.s3.objects}
+        return {_kind(key) for bucket, key in self.s3.objects if bucket == BUCKET}
 
     @property
     def artifact_bytes(self) -> bytes:

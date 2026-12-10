@@ -708,7 +708,8 @@ def test_handle_calls_source_cleanup_even_on_upload_failure(tmp_path):
 
 def test_bundle_uploaded_once_per_release():
     """One code bundle is built and uploaded per release, covering every
-    published node; publish_ok receives the URI of the stored bundle."""
+    published node; publish_ok receives the URI of the stored bundle. A release
+    of two manifests writes each of its three objects once."""
     source = _make_source(
         "manifest_service1.json",
         "manifest_service2.json",
@@ -718,6 +719,7 @@ def test_bundle_uploaded_once_per_release():
 
     build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
+    assert store.put_order == ["code_bundle", "contract_bundle", "topology_artifact"]
     assert store.code_bundle_uri == "s3://continuo/code-bundles/rel-1/bundle.json"
     assert set(store.code_bundle["nodes"].keys()) == {node["unique_id"] for node in store.nodes}
     assert publisher.publish_ok.call_args.kwargs["code_bundle_uri"] == store.code_bundle_uri
@@ -806,6 +808,7 @@ def test_shared_code_namespaced_by_project_for_colliding_unit_ids(tmp_path, capl
         handler.handle(release_id="rel-namespaced")
 
     publisher.publish_failed.assert_not_called()
+    assert store.put_order.count("code_bundle") == 1, "one code bundle per release, whatever its manifests"
     bundle = store.code_bundle
 
     assert bundle["shared_code"]["service-a:macro.svc.m1"] == {
@@ -853,6 +856,7 @@ def test_shared_code_depends_on_entries_namespaced_consistently_with_keys(tmp_pa
         handler.handle(release_id="rel-depends-on")
 
     publisher.publish_failed.assert_not_called()
+    assert store.put_order.count("code_bundle") == 1, "one code bundle per release, whatever its manifests"
     bundle = store.code_bundle
 
     assert bundle["shared_code"]["service-a:macro.svc.m1"] == {
