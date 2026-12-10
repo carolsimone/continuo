@@ -257,14 +257,15 @@ func (a *archiveReader) cause(err error) error {
 }
 
 // end checks the end of the archive, which the tar reader reported after
-// reading from the offset before: the reader read the two end markers there,
-// the last endMarkerBytes it read are zero, and the rest of the delivery is
-// zero padding. The tar reader also reports the end when the delivery ends
-// after a member's padding, after a lone zero block, or after a member's
-// extended header (a long name), and only the two checks together refuse
-// each of those.
+// reading from the offset before: everything it read there is zero and holds
+// the two end markers, and the rest of the delivery is zero padding. In a
+// whole archive the reader reads there only the last member's padding and
+// the end markers; it also reports the end when the delivery ends after a
+// member's padding, after a lone zero block, or after a member's extended
+// header or long-name record, and each of those reads too little or bytes
+// that are not zero.
 func (a *archiveReader) end(before int64) error {
-	if a.read-before < endMarkerBytes || a.zeroTail < endMarkerBytes {
+	if a.read-before < endMarkerBytes || a.zeroTail < a.read-before {
 		return fmt.Errorf("%w: the archive ends without its end markers", ports.ErrFileArchiveInvalid)
 	}
 	ended := a.read

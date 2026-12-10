@@ -299,6 +299,10 @@ func TestTheFileStoreRefusesAnArchiveCutShortOrWithDataAfterItsEnd(t *testing.T)
 	_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder,
 		bytes.NewReader(withLongName[:cut]))
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid, "an archive cut after a member's extended header is refused")
+	crafted := append(append(whole[:len(whole)-endMarkerBytes:len(whole)-endMarkerBytes], longNameHeader(t, 1024)...),
+		make([]byte, 1024)...)
+	_, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(crafted))
+	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid, "a long-name record of zeros with no member after it is refused")
 	padded := append(append([]byte{}, whole...), make([]byte, 8192)...)
 	stored, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(padded))
 	require.NoError(t, err)
@@ -306,6 +310,21 @@ func TestTheFileStoreRefusesAnArchiveCutShortOrWithDataAfterItsEnd(t *testing.T)
 	stored, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(withLongName))
 	require.NoError(t, err)
 	assert.Equal(t, 2, stored, "a whole archive with an extended header is kept")
+}
+
+// longNameHeader is the header block of a GNU long-name record of size
+// bytes, the record that names the member after it.
+func longNameHeader(t *testing.T, size int) []byte {
+	t.Helper()
+	block := tarOf(t, [2]string{"././@LongLink", strings.Repeat("x", size)})[:512]
+	block[156] = tar.TypeGNULongName
+	copy(block[148:156], "        ")
+	sum := 0
+	for _, b := range block {
+		sum += int(b)
+	}
+	copy(block[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	return block
 }
 
 // brokenAfter reads n bytes of r, then fails as a connection that broke.
