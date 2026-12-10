@@ -428,7 +428,7 @@ With no file, the built-in complete plain-dbt default is used for every project:
 | `test` | `dbt test --select <node>` |
 | `build` | `dbt build --select <node>` — materializes and tests the node in one invocation |
 | `full_refresh` | `dbt run --full-refresh --select <node>` — rebuilds a `dbt-model` from scratch; optional, resolved for a task whose operation is `full_refresh`: an operator's single-node full refresh, or the rebuild of a Trino materialized view below a reloaded seed |
-| `seed_full_refresh` | `dbt seed --full-refresh --select <node>` — rebuilds a `dbt-seed` from scratch; optional, resolved for a seed task whose operation is `full_refresh`: an operator's single-node full refresh, or the load of a Postgres seed whose columns changed while it leaves `+full_refresh` unset; a distinct key from the plain `seed` |
+| `seed_full_refresh` | `dbt seed --full-refresh --select <node>` — rebuilds a `dbt-seed` from scratch; optional, resolved for a seed task whose operation is `full_refresh`: an operator's single-node full refresh, or the load of a seed whose columns changed while it leaves `+full_refresh` unset; a distinct key from the plain `seed` |
 | `compile` | `dbt compile --profiles-dir /project`, with `manifest_path` `/project/target/manifest.json`, whose directory is the project's target directory |
 | `parse` | `dbt parse` — the parse-export/rehearsal leg the compile Job runs twice per context, in its `parse-<ctx>` and `parse-<ctx>-rehearsal` init containers; takes no placeholders |
 

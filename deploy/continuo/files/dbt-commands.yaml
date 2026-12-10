@@ -37,9 +37,9 @@
 # seed load macro, a seed materialization for the trino adapter: the
 # load replaces the table in one commit (CREATE OR REPLACE TABLE ... AS SELECT
 # from a staging table beside the seed) and never drops it, keeps the table's
-# column types unless the load is a full refresh (a load whose CSV columns
-# changed is one, unless the seed sets +full_refresh: false), and needs a
-# catalog whose connector can replace a table. The same rules for the seed
+# columns and their types unless the load is a full refresh (a load that is not
+# one and whose CSV columns changed fails before it changes the table), and
+# needs a catalog whose connector can replace a table. The same rules for the seed
 # command apply as for the override below: no --target-path, --no-write-json,
 # absolute --project-dir or one outside the working directory.
 #
