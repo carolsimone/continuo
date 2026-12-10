@@ -272,11 +272,16 @@ earlier 8 1 cancelled 8
 wait_for "$B"
 assert "GitHub is asked once for each attempt a re-run replaced, over every poll" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && [ \"\$(grep -c 'actions/runs/8/attempts/1' \"$tmp/log\")\" -eq 1 ]"
 
+# The wait ends on the third poll's deploy, never on the clock: a deploy of D
+# started in minute 10 is the newest success only while the earlier attempt of
+# run 8 keeps its start in minute 8, not its re-run's in minute 12.
 scenario
-runs "[$(run 9 "$C" in_progress), $(run 8 "$A" completed startup_failure 12 2), $(run 7 "$B" completed success)]" "[$(run 9 "$C" completed cancelled), $(run 8 "$A" completed startup_failure 12 2), $(run 7 "$B" completed success)]"
+runs "[$(run 9 "$C" in_progress), $(run 8 "$A" completed startup_failure 12 2), $(run 7 "$B" completed success)]" \
+  "[$(run 9 "$C" completed cancelled), $(run 8 "$A" completed startup_failure 12 2), $(run 7 "$B" completed success)]" \
+  "[$(run 10 "$D" completed success), $(run 9 "$C" completed cancelled), $(run 8 "$A" completed startup_failure 12 2), $(run 7 "$B" completed success)]"
 earlier 8 1 success 8
-wait_for "$B" 1s
-assert "an earlier attempt keeps the time it started on every poll" "[ $rc -eq 2 ] && grep -qx 'waiting: the deploy of $C ended cancelled (https://x/runs/9); no deploy that includes $B is queued or running' \"$tmp/out\""
+wait_for "$B"
+assert "an earlier attempt keeps the time it started on every poll" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -qx 'waiting: the deploy of $C ended cancelled (https://x/runs/9); no deploy that includes $B is queued or running' \"$tmp/out\" && grep -qx 'deployed: dev runs $D, which includes $B (https://x/runs/10)' \"$tmp/out\""
 
 scenario
 runs "[$(run 9 "$C" in_progress), $(run 8 "$B" completed startup_failure 12 2)]" "[$(run 9 "$C" completed success), $(run 8 "$B" completed startup_failure 12 2)]"
