@@ -1691,7 +1691,7 @@ sequenceDiagram
 ```
 
 > On Trino (`late_binding`) the planner applies the same rule: the same load, the same rebuilds and a `check`-mode dependents check that stops the load on an object outside continuo nobody acknowledged; continuo-dbt's seed load macro replaces the table in one commit without dropping it, so the views stay in place and their outages open `stale`, and a materialized view below the seed is rebuilt with `full_refresh`.
-> The objects an operator acknowledged survive that load, so once it has succeeded the same worker drops them with a one-shot `drop-dependents` Job (`VALIDATION_OP=drop_dependents`), a dependents drop written in the transaction that stores the load's exit record, the load's report waiting for its answer for 40 seconds at most, and what the drop did to each object rides on the seed's final report as the findings' `drops`; a load that fails drops nothing.
+> The objects an operator acknowledged survive that load, so once it has succeeded the same worker drops them with a one-shot `drop-dependents` Job (`VALIDATION_OP=drop_dependents`), a dependents drop written in the transaction that stores the load's exit record, the load's report waiting for its answer for 55 seconds at most, and what the drop did to each object rides on the seed's final report as the findings' `drops`; a load that fails drops nothing.
 > With `+full_refresh` unset on Postgres, step 5 gives the seed's task `full_refresh` (reason `columns changed`), and step 6 runs the block's `seed_full_refresh` command, or fails the task `seed_full_refresh_undefined` before any container when the block has none.
 > With `+full_refresh: false`, step 5 refuses the seed's task: it is stored failed `seed_full_refresh_disabled` with no dispatch and both views skipped.
 > An operator's full refresh of that seed (`StartSingleNodeRun` with `operation=full_refresh`, or a rerun or rebase of one) is not refused: it overrides the setting for its run.
@@ -1830,7 +1830,7 @@ sequenceDiagram
     EC2-->>W: ExitStored(attempt, digest)
     EC2-->>W: Run(dependents drop: drop_dependents on the acknowledged objects)
     W->>EC2: Exit(drop, result block with what it did to each object)
-    Note over EC2,PG: 1 tx: the drop ends, the load's drops from the block (or failed: why) → model.Classify → report, row done<br/>no answer within 40 s → overdue_drops_settler reports each object failed
+    Note over EC2,PG: 1 tx: the drop ends, the load's drops from the block (or failed: why) → model.Classify → report, row done<br/>no answer within 55 s → overdue_drops_settler reports each object failed
   else every other attempt
     Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts (parse_cache hydrated), dependents check findings → model.Classify → report, row done (capacity released)
     EC2-->>W: ExitStored(attempt, digest)
@@ -1854,7 +1854,7 @@ Step by step:
    A start error, the start timeout or the deadline make the worker delete the Job and keep the word it judged.
 5. Once the attempt ended, the worker delivers the main container's log, which execution-controller stores under the attempt's log key as it stores a log it reads itself, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), reads each init container's log for the result block it printed and the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
-   A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped by a dependents drop the same worker runs: the record's transaction stores the record, writes the drop's try and its Run intent, and holds the load's report back until the drop's exit record arrives or 40 seconds pass (`model.Deployment.DependentsDropDue`, `workerreports.Service.SettleOverdueDrops`).
+   A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped by a dependents drop the same worker runs: the record's transaction stores the record, writes the drop's try and its Run intent, and holds the load's report back until the drop's exit record arrives or 55 seconds pass (`model.Deployment.DependentsDropDue`, `workerreports.Service.SettleOverdueDrops`).
 7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
    The worker deletes the Job once `JOB_TTL_SECONDS` passed.
 

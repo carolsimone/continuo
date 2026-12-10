@@ -8,6 +8,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/labels"
@@ -78,6 +79,11 @@ func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
 	const answerTime = 10 * time.Second
 	assert.LessOrEqual(t, model.DependentsDropStartWithin+time.Duration(deps.Job.DeadlineSeconds)*time.Second+answerTime, model.DependentsDropWait,
 		"created by its start-by time on a worker whose clock is right, a drop that runs to its deadline still answers before its seed load stops waiting")
+	// deliveryTime is what the Run needs to reach the worker once it is
+	// written: the notification, its numbering and the stream.
+	const deliveryTime = 5 * time.Second
+	assert.GreaterOrEqual(t, model.DependentsDropStartWithin, workerprotocol.ClockOffsetLimit+deliveryTime,
+		"a worker whose clock runs fast by as much as it may still finds the drop's Run before its start-by time")
 }
 
 // The labels of a worker Job are valid label values, and keep the Job out of

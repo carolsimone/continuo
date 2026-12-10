@@ -182,17 +182,17 @@ func TestExit_ADropThatCannotBeWrittenMarksEachObjectFailed(t *testing.T) {
 	assert.Nil(t, f.dropOf(t, d))
 }
 
-// A drop that has not answered 40 seconds after the load ended leaves each
+// A drop that has not answered 55 seconds after the load ended leaves each
 // object failed: the report goes, and the drop's Run, never sent, is
-// withdrawn. A drop still within its 40 seconds is left to answer, and the
+// withdrawn. A drop still within its 55 seconds is left to answer, and the
 // answer of one already given up on changes nothing.
-func TestSettleOverdueDrops_ReportsEachObjectFailedAfter40Seconds(t *testing.T) {
+func TestSettleOverdueDrops_ReportsEachObjectFailedAfter55Seconds(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	overdue := f.loadedFullRefresh(t)
 	waiting := f.loadedFullRefresh(t)
 	late := f.dropOf(t, overdue)
-	_, err := f.db.Exec(`UPDATE deployments SET created_at = now() - interval '41 seconds' WHERE id = $1`, late.ID())
+	_, err := f.db.Exec(`UPDATE deployments SET created_at = now() - interval '56 seconds' WHERE id = $1`, late.ID())
 	require.NoError(t, err)
 
 	settled, err := f.svc.SettleOverdueDrops(ctx)
@@ -202,7 +202,7 @@ func TestSettleOverdueDrops_ReportsEachObjectFailedAfter40Seconds(t *testing.T) 
 	reports := f.reports(t)
 	require.Len(t, reports, 1)
 	assert.Equal(t, overdue.Command().TaskID, reports[0].TaskID)
-	assert.Equal(t, failedDrops("the dependents drop did not answer within 40s"), reports[0].DependentsCheck.Drops)
+	assert.Equal(t, failedDrops("the dependents drop did not answer within 55s"), reports[0].DependentsCheck.Drops)
 	assert.Equal(t, string(pkgmodel.IntentWithdrawalReasonDropOverdue), f.runIntent(t, late))
 	assert.Equal(t, model.StatusStarting, f.dropOf(t, waiting).Status())
 
@@ -210,7 +210,7 @@ func TestSettleOverdueDrops_ReportsEachObjectFailedAfter40Seconds(t *testing.T) 
 	assert.Len(t, f.reports(t), 1, "a drop's late answer changes nothing")
 }
 
-// An unanswered dependents drop has one owner, the 40-second check: the
+// An unanswered dependents drop has one owner, the 55-second check: the
 // check of unanswered Runs leaves it alone, even once its start-by time and
 // margin have passed, so the report always says why the objects were not
 // dropped in the same words.
@@ -218,7 +218,7 @@ func TestFailUnansweredRuns_LeavesAnUnansweredDependentsDropToTheOverdueCheck(t 
 	f := newFixture(t)
 	ctx := context.Background()
 	drop := f.dropOf(t, f.loadedFullRefresh(t))
-	_, err := f.db.Exec(`UPDATE deployments SET created_at = now() - interval '41 seconds', start_by = now() - interval '31 seconds' WHERE id = $1`, drop.ID())
+	_, err := f.db.Exec(`UPDATE deployments SET created_at = now() - interval '56 seconds', start_by = now() - interval '31 seconds' WHERE id = $1`, drop.ID())
 	require.NoError(t, err)
 	_, err = f.db.Exec(`UPDATE worker_intents SET start_by = now() - interval '31 seconds' WHERE deployment_id = $1`, drop.ID())
 	require.NoError(t, err)
@@ -231,7 +231,7 @@ func TestFailUnansweredRuns_LeavesAnUnansweredDependentsDropToTheOverdueCheck(t 
 	require.NoError(t, err)
 	assert.Equal(t, 1, settled)
 	assert.Equal(t, string(pkgmodel.IntentWithdrawalReasonDropOverdue), f.runIntent(t, drop))
-	assert.Equal(t, failedDrops("the dependents drop did not answer within 40s"), f.reports(t)[0].DependentsCheck.Drops)
+	assert.Equal(t, failedDrops("the dependents drop did not answer within 55s"), f.reports(t)[0].DependentsCheck.Drops)
 }
 
 // A drop that dropped some objects and failed on others exits non-zero, and
@@ -258,10 +258,8 @@ func TestExit_ADropThatFailedOnSomeObjectsReportsEachObjectsOwnOutcome(t *testin
 }
 
 // The drop's exit record locks the seed load's row before the worker's
-// lease row, as every other exit record and progress report does (rows
-// first, the lease last), so it cannot deadlock with a transaction that
-// holds the seed load's row and then takes the lease, such as the load's
-// own exit record sent again on a new connection.
+// lease row, so it cannot deadlock with a transaction that holds the seed
+// load's row and then takes the lease.
 func TestExit_ADropsAnswerLocksTheSeedLoadBeforeTheLease(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -273,16 +271,20 @@ func TestExit_ADropsAnswerLocksTheSeedLoadBeforeTheLease(t *testing.T) {
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx, `SELECT id FROM deployments WHERE id = $1 FOR UPDATE`, d.ID())
 	require.NoError(t, err)
+	var holder int
+	require.NoError(t, tx.GetContext(ctx, &holder, `SELECT pg_backend_pid()`))
 
+	exitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	answered := make(chan error, 1)
 	go func() {
 		rec := dropped(dropBlock)
 		rec.DoneUpTo = 1
-		answered <- f.svc.Exit(ctx, acme, drop.ID(), rec)
+		answered <- f.svc.Exit(exitCtx, acme, drop.ID(), rec)
 	}()
 	require.Eventually(t, func() bool {
-		var waiting int
-		return f.db.Get(&waiting, `SELECT count(*) FROM pg_locks WHERE NOT granted`) == nil && waiting > 0
+		var blocked int
+		return f.db.Get(&blocked, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, holder) == nil && blocked > 0
 	}, 5*time.Second, 20*time.Millisecond, "the drop's answer waits for the seed load's row")
 
 	_, err = tx.ExecContext(ctx, `UPDATE worker_connections SET done_up_to = done_up_to WHERE tenant_id = $1 AND worker_id = $2`,
@@ -290,7 +292,12 @@ func TestExit_ADropsAnswerLocksTheSeedLoadBeforeTheLease(t *testing.T) {
 	require.NoError(t, err, "the lease is free while the drop's answer waits")
 	require.NoError(t, tx.Commit())
 
-	require.NoError(t, <-answered)
+	select {
+	case err := <-answered:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the drop's answer did not return after the seed load's row was released")
+	}
 	require.Len(t, f.reports(t), 1)
 }
 
@@ -299,11 +306,11 @@ func TestExit_ADropsAnswerLocksTheSeedLoadBeforeTheLease(t *testing.T) {
 func TestExit_ADropThatFailedSilentlyMarksEachObjectFailedWithWhy(t *testing.T) {
 	f := newFixture(t)
 	d := f.loadedFullRefresh(t)
-	require.NoError(t, f.svc.Exit(context.Background(), acme, f.dropOf(t, d).ID(), ended(1, "")))
+	silent := ended(1, "")
+	silent.Containers[0].Reason = ""
+	require.NoError(t, f.svc.Exit(context.Background(), acme, f.dropOf(t, d).ID(), silent))
 
 	reports := f.reports(t)
 	require.Len(t, reports, 1)
-	for _, drop := range reports[0].DependentsCheck.Drops {
-		assert.NotEmpty(t, drop.Error, "%s.%s", drop.Schema, drop.Name)
-	}
+	assert.Equal(t, failedDrops("the drop printed no result"), reports[0].DependentsCheck.Drops)
 }

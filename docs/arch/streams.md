@@ -567,7 +567,7 @@ cancelled before its Run intent got a number), `worker_offline` and
 `control_plane_unavailable` (the Run was still unsent 30 seconds after its
 start-by time, and its attempt fails for that reason), and `drop_overdue`
 (a dependents drop's Run was still unsent when its seed load stopped waiting
-for it, 40 seconds after the drop was written).
+for it, 55 seconds after the drop was written).
 It is stored
 in `worker_intents.withdrawn_because`, whose check constraint a schema test
 pins to the vocabulary.

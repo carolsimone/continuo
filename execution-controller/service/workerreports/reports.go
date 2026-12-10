@@ -213,9 +213,10 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 }
 
 // Exit stores the worker's exit record of an attempt and decides what it
-// means, in one transaction: it records the record's ending, digest and
-// facts, classifies the attempt (model.Classify), reports it succeeded,
-// stopped or failed and frees its Job capacity. A late-binding seed load that
+// means, in one transaction, which saves the "done up to" the record carries
+// with it (a record that has no Job) last: it records the record's ending,
+// digest and facts, classifies the attempt (model.Classify), reports it
+// succeeded, stopped or failed and frees its Job capacity. A late-binding seed load that
 // succeeded whose check named objects an operator acknowledged
 // (model.Deployment.DependentsDropDue) has them dropped: the transaction
 // writes the dependents drop, handed to the same worker, and the load's
@@ -224,16 +225,16 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 // Job's or a dependents drop's try is decided by what that try is for. A nil
 // error means the record is stored, or needs no storing: a record already
 // stored, one of an attempt that already ended, and one of an attempt that is
-// not the worker's; the worker is then answered ExitStored. Last, it saves the
-// "done up to" the record carries with it (a record that has no Job).
+// not the worker's; the worker is then answered ExitStored.
 func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) error {
 	err := s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
 		if err := s.decideExit(ctx, u, d, rec); err != nil {
 			return err
 		}
 		// The lease row is locked last, after every deployment row the
-		// record locks (a dependents drop's seed load included), as every
-		// other transaction on the worker's rows does, so none deadlocks.
+		// record locks, a dependents drop's seed load included, so the
+		// answer cannot deadlock with a transaction that holds that seed
+		// load's row and then takes the lease.
 		if rec.DoneUpTo > 0 {
 			return u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, rec.DoneUpTo)
 		}

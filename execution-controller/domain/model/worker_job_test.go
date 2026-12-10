@@ -70,7 +70,7 @@ func TestNextTry_WaitsLongerEachTimeUntilTheTriesAreSpent(t *testing.T) {
 	dependents, err := model.NewWorkerJob(model.ModeDependentsDrop, command.WorkerJob{TenantID: "acme", DropFor: "x", Schema: "a", Table: "b", Try: 1}, now)
 	require.NoError(t, err)
 	_, ok = dependents.NextTry(now)
-	assert.False(t, ok, "a dependents drop is tried once: its seed load waits for it no longer than 40 seconds")
+	assert.False(t, ok, "a dependents drop is tried once: its seed load waits for it no longer than 55 seconds")
 }
 
 func validationRow(t *testing.T, upstreams ...string) *model.Deployment {
