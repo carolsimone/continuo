@@ -7,7 +7,7 @@ import (
 	"io"
 
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
-	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/recipe/recipepb"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
@@ -129,7 +129,7 @@ func (b *fetchBody) Close() error {
 func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 	out := &protocol.Intent{Number: in.GetNumber(), Epoch: in.GetEpoch()}
 	if r := in.GetRun(); r != nil && r.GetAttempt() != "" && r.GetRecipe() != nil {
-		out.Run = &protocol.Run{Attempt: r.GetAttempt(), StartBy: r.GetStartBy().AsTime(), Recipe: recipeFromProto(r.GetRecipe())}
+		out.Run = &protocol.Run{Attempt: r.GetAttempt(), StartBy: r.GetStartBy().AsTime(), Recipe: recipepb.FromProto(r.GetRecipe())}
 	}
 	if s := in.GetStop(); s != nil && s.GetAttempt() != "" {
 		out.Stop = &protocol.Stop{Attempt: s.GetAttempt()}
@@ -141,39 +141,6 @@ func intentFromProto(in *workerv1.Intent) *protocol.Intent {
 		out.Claim = &protocol.Claim{Attempt: c.GetAttempt()}
 	}
 	return out
-}
-
-func recipeFromProto(r *workerv1.Recipe) recipe.Recipe {
-	j := r.GetJob()
-	out := recipe.Recipe{Version: r.GetVersion(), Scratch: r.GetScratch(), Job: recipe.Job{
-		Name: j.GetName(), Kind: j.GetKind(), Labels: j.GetLabels(), StartTimeoutSeconds: j.GetStartTimeoutSeconds(),
-		DeadlineSeconds: j.GetDeadlineSeconds(), StopOnStartError: j.GetStopOnStartError(),
-	}}
-	for _, c := range r.GetContainers() {
-		rc := recipe.Container{Name: c.GetName(), Init: c.GetInit(), Image: c.GetImage(), Command: c.GetCommand(),
-			Secrets: c.GetSecrets(), Profile: recipe.Profile(c.GetProfile())}
-		for _, e := range c.GetEnv() {
-			rc.Env = append(rc.Env, recipe.EnvVar{Name: e.GetName(), Value: e.GetValue()})
-		}
-		for _, k := range c.GetSecretKeys() {
-			rc.SecretKeys = append(rc.SecretKeys, recipe.SecretKey{Env: k.GetEnv(), Secret: k.GetSecret(), Key: k.GetKey()})
-		}
-		for _, m := range c.GetMounts() {
-			rc.Mounts = append(rc.Mounts, recipe.Mount{Scratch: m.GetScratch(), Path: m.GetPath(), ReadOnly: m.GetReadOnly()})
-		}
-		out.Containers = append(out.Containers, rc)
-	}
-	for _, f := range r.GetInputs() {
-		out.Inputs = append(out.Inputs, fileFromProto(f))
-	}
-	for _, f := range r.GetOutputs() {
-		out.Outputs = append(out.Outputs, fileFromProto(f))
-	}
-	return out
-}
-
-func fileFromProto(f *workerv1.RecipeFile) recipe.File {
-	return recipe.File{ID: f.GetId(), Scratch: f.GetScratch(), Name: f.GetName(), Optional: f.GetOptional(), CacheKey: f.GetCacheKey()}
 }
 
 func progressToProto(p protocol.Progress) *workerv1.Progress {

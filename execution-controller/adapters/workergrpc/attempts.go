@@ -15,7 +15,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
-	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/recipe/recipepb"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -357,7 +357,7 @@ func intentToProto(in domain.Intent, epoch uint64) (*workerv1.ToWorker, error) {
 	switch in.Kind {
 	case domain.IntentKindRun:
 		out.Kind = &workerv1.Intent_Run{Run: &workerv1.Run{
-			Attempt: in.Attempt.String(), StartBy: timestamppb.New(in.StartBy), Recipe: recipeToProto(in.Recipe),
+			Attempt: in.Attempt.String(), StartBy: timestamppb.New(in.StartBy), Recipe: recipepb.ToProto(in.Recipe),
 		}}
 	case domain.IntentKindStop:
 		out.Kind = &workerv1.Intent_Stop{Stop: &workerv1.Stop{Attempt: in.Attempt.String()}}
@@ -373,41 +373,6 @@ func intentToProto(in domain.Intent, epoch uint64) (*workerv1.ToWorker, error) {
 		return nil, fmt.Errorf("intent %d is of kind %q, which the worker protocol does not carry", in.Number, in.Kind)
 	}
 	return &workerv1.ToWorker{Protocol: workerprotocol.ProtocolVersion, Body: &workerv1.ToWorker_Intent{Intent: out}}, nil
-}
-
-func recipeToProto(r recipe.Recipe) *workerv1.Recipe {
-	out := &workerv1.Recipe{Version: r.Version, Scratch: r.Scratch, Job: &workerv1.RecipeJob{
-		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels, StartTimeoutSeconds: r.Job.StartTimeoutSeconds,
-		DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError,
-	}}
-	for _, c := range r.Containers {
-		pc := &workerv1.RecipeContainer{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command,
-			Secrets: c.Secrets, Profile: string(c.Profile)}
-		for _, e := range c.Env {
-			pc.Env = append(pc.Env, &workerv1.EnvVar{Name: e.Name, Value: e.Value})
-		}
-		for _, k := range c.SecretKeys {
-			pc.SecretKeys = append(pc.SecretKeys, &workerv1.RecipeSecretKey{Env: k.Env, Secret: k.Secret, Key: k.Key})
-		}
-		for _, m := range c.Mounts {
-			pc.Mounts = append(pc.Mounts, &workerv1.Mount{Scratch: m.Scratch, Path: m.Path, ReadOnly: m.ReadOnly})
-		}
-		out.Containers = append(out.Containers, pc)
-	}
-	for _, f := range r.Inputs {
-		out.Inputs = append(out.Inputs, fileToProto(f))
-	}
-	for _, f := range r.Outputs {
-		out.Outputs = append(out.Outputs, fileToProto(f))
-	}
-	return out
-}
-
-// fileToProto is a file of a recipe as the Run intent carries it: its id,
-// scratch folder, name, whether it is optional and its cache key, never
-// where it is stored.
-func fileToProto(f recipe.File) *workerv1.RecipeFile {
-	return &workerv1.RecipeFile{Id: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey}
 }
 
 func progressFromProto(p *workerv1.Progress) (domain.Progress, error) {
