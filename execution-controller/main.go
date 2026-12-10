@@ -390,9 +390,9 @@ func main() {
 	}
 	runWorker("deploy_dispatcher", deployDispatcher.Run)
 
-	// A release check leg's node outcome, from the worker's exit record or, for
-	// a node whose Job execution-controller created before the worker ran the
-	// legs, from the observer, settles its leg.
+	// A release check leg's node outcome settles its leg: from the worker's
+	// exit record, or, for a node whose Job execution-controller created
+	// itself (a row with no worker_id), from the observer.
 	legOutcomes := outcomes.NewRecorder(logger)
 
 	// The observer follows every created Job to its end: it records what each

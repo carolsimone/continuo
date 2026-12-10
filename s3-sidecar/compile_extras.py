@@ -16,8 +16,8 @@ the installed dbt distributions. The output is deterministic JSON (sorted keys):
 Usage: compile_extras.py --manifest PATH --project-dir DIR --project NAME
                          --release-id ID --out PATH
 A relative DIR is read from the working directory. The output is readable by
-every user (mode 644), since the compile Job's upload container runs as
-another user than the team image.
+every user (mode 644), since the worker's stage-out step, which hands it to
+execution-controller, runs as another user than the team image.
 Exit status: 0 on success, 1 (with one logged line) otherwise.
 """
 from __future__ import annotations
@@ -145,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with open(args.out, "w", encoding="utf-8") as f:
             json.dump(doc, f, sort_keys=True)
-        # The upload container that stores the file runs as another user.
+        # The worker's stage-out step, which hands the file over, runs as another user.
         os.chmod(args.out, 0o644)
     except OSError as exc:
         logger.error("cannot write %s: %s", args.out, exc)

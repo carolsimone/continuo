@@ -947,7 +947,7 @@ For compile, the evidence-producing reasons extract `file_path` from the dbt log
 
 **Rejection detail.**
 `fail_detail` (public name `reject_detail`) is the operator-facing explanation stored beside `fail_reason`.
-Where release-controller knows the cause without a log (parse, `duplicate_table`, `unbuildable_cross_project_upstream`, the parse and upload containers of the compile leg) it writes that cause.
+Where release-controller knows the cause without a log (parse, `duplicate_table`, `unbuildable_cross_project_upstream`, the parse-export containers and the file steps of the compile leg) it writes that cause.
 For `validation_failed`, `seed_build_failed` and a plain `compile_failed`, execution-controller sends no error text, so it writes a summary built from the topology: which nodes failed, with their project, how many more were skipped because an upstream failed, and the changed upstream nodes that passed.
 A producer's own text, when one is sent, wins.
 

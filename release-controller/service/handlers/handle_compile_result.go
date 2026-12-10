@@ -46,7 +46,7 @@ func compileRejection(perNode []NodeResult) (reason pkg_model.RejectReason, deta
 				"the project re-parses under run-pod conditions — typically an env_var() read at parse time whose value differs between compile and run pods, or partial parse disabled in the project (flags: partial_parse: false / --no-partial-parse); this is not a SQL error"
 		case compileleg.IsFileStep(n.FailedContainer):
 			return pkg_model.RejectReasonArtifactUploadFailed,
-				"internal artifact publication failed; no change to the dbt project will fix this"
+				"continuo could not move the compile Job's files (the worker's stage-in or stage-out step, or the outputs container); no change to the dbt project will fix this"
 		}
 	}
 	return pkg_model.RejectReasonCompileFailed, ""

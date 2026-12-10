@@ -340,37 +340,56 @@ func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.Deploym
 	if !dep.IsDeployable() {
 		return nil, d.failUndeployable(ctx, repo, outboxRepo, dep)
 	}
+	cmd := dep.Command()
+	handed, cause, err := d.handOver(ctx, repo, intents, dep, "task",
+		func() (workerconn.RunPlan, error) { return d.worker.Recipes.TaskRecipe(cmd.ToJobSpec()) },
+		"task_id", cmd.TaskID, "attempt", cmd.Attempt)
+	if cause != nil {
+		return nil, d.failCreation(ctx, repo, outboxRepo, dep, cause)
+	}
+	return handed, err
+}
+
+// handOver hands the reserved deployment dep, of a kind of work (a task, a
+// release check leg), to the tenant's worker: it writes the recipe recipe
+// returns, and where each file it names is kept, into a Run intent with no
+// number and a start-by time StartTimeout from now, moves the row to starting
+// on that worker and saves it, logging logArgs beside the hand-over. cause is
+// why it could not be handed over, which the caller records: a tenant with no
+// registered worker, or a recipe that cannot be written (wrapping
+// events.ErrPermanent when it never can, a recipe that names a file it keeps
+// nowhere included); err is a failure to read or write the database.
+func (d *Dispatcher) handOver(ctx context.Context, repo repository.DeploymentRepository, intents repository.WorkerIntentRepository,
+	dep *model.Deployment, kind string, recipe func() (workerconn.RunPlan, error), logArgs ...any) (handed *workerconn.Identity, cause, err error) {
 	tenant := dep.TenantID()
 	worker, found, err := intents.WorkerOf(ctx, tenant)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !found {
-		return nil, d.failCreation(ctx, repo, outboxRepo, dep,
-			fmt.Errorf("no worker of tenant %s is registered, and every task goes through the tenant's worker", tenant))
+		return nil, fmt.Errorf("no worker of tenant %s is registered, and every %s goes through the tenant's worker", tenant, kind), nil
 	}
-	plan, err := d.worker.Recipes.TaskRecipe(dep.Command().ToJobSpec())
+	plan, err := recipe()
 	if err == nil {
 		if checkErr := plan.Check(); checkErr != nil {
 			err = errors.Join(pkgevents.ErrPermanent, fmt.Errorf("the recipe names files it keeps nowhere: %w", checkErr))
 		}
 	}
 	if err != nil {
-		return nil, d.failCreation(ctx, repo, outboxRepo, dep, err)
+		return nil, err, nil
 	}
 	startBy := d.now().Add(d.worker.StartTimeout)
 	if err := dep.AssignToWorker(worker, startBy); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	id := workerconn.Identity{TenantID: tenant, WorkerID: worker}
 	if err := intents.AddRun(ctx, workerconn.RunIntent{Identity: id, Attempt: dep.ID(), StartBy: startBy,
 		Recipe: plan.Recipe, Files: plan.Files}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	cmd := dep.Command()
-	d.logger.Info("Attempt handed to the worker", "deployment_id", dep.ID(), "task_id", cmd.TaskID, "attempt", cmd.Attempt,
-		"job_name", dep.JobName(), "tenant", tenant, "worker", worker, "start_by", startBy)
-	return &id, repo.Save(ctx, dep)
+	d.logger.Info("Handed to the worker", append([]any{"kind", kind, "deployment_id", dep.ID(), "job_name", dep.JobName(),
+		"tenant", tenant, "worker", worker, "start_by", startBy}, logArgs...)...)
+	return &id, nil, repo.Save(ctx, dep)
 }
 
 // notifyWorker tells every execution-controller instance that the worker
@@ -582,37 +601,15 @@ func (d *Dispatcher) dispatchLeg(ctx context.Context, repo repository.Deployment
 		return nil, d.failLeg(ctx, repo, outboxRepo, aggRepo, dep,
 			errors.Join(pkgevents.ErrPermanent, fmt.Errorf("%s deployment not deployable", dep.Mode())))
 	}
-	tenant := dep.TenantID()
-	worker, found, err := intents.WorkerOf(ctx, tenant)
-	if err != nil {
-		return nil, err
+	handed, cause, err := d.handOver(ctx, repo, intents, dep, "release check leg",
+		func() (workerconn.RunPlan, error) {
+			return d.worker.Recipes.LegRecipe(dep.Mode(), dep.ValidationCommand().ToValidationJobSpec())
+		},
+		"mode", dep.Mode(), "release_id", dep.ReleaseID(), "node_id", dep.NodeID())
+	if cause != nil {
+		return nil, d.failLeg(ctx, repo, outboxRepo, aggRepo, dep, cause)
 	}
-	if !found {
-		return nil, d.failLeg(ctx, repo, outboxRepo, aggRepo, dep,
-			fmt.Errorf("no worker of tenant %s is registered, and every release check leg goes through the tenant's worker", tenant))
-	}
-	plan, err := d.worker.Recipes.LegRecipe(dep.Mode(), dep.ValidationCommand().ToValidationJobSpec())
-	if err == nil {
-		if checkErr := plan.Check(); checkErr != nil {
-			err = errors.Join(pkgevents.ErrPermanent, fmt.Errorf("the recipe names files it keeps nowhere: %w", checkErr))
-		}
-	}
-	if err != nil {
-		return nil, d.failLeg(ctx, repo, outboxRepo, aggRepo, dep, err)
-	}
-	startBy := d.now().Add(d.worker.StartTimeout)
-	if err := dep.AssignToWorker(worker, startBy); err != nil {
-		return nil, err
-	}
-	id := workerconn.Identity{TenantID: tenant, WorkerID: worker}
-	if err := intents.AddRun(ctx, workerconn.RunIntent{Identity: id, Attempt: dep.ID(), StartBy: startBy,
-		Recipe: plan.Recipe, Files: plan.Files}); err != nil {
-		return nil, err
-	}
-	d.logger.Info("Release check leg handed to the worker", "deployment_id", dep.ID(), "mode", dep.Mode(),
-		"release_id", dep.ReleaseID(), "node_id", dep.NodeID(), "job_name", dep.JobName(), "tenant", tenant,
-		"worker", worker, "start_by", startBy)
-	return &id, repo.Save(ctx, dep)
+	return handed, err
 }
 
 // failLeg records that a reserved leg's node could not be handed to the

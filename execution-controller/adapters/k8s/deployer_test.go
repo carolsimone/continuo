@@ -36,7 +36,7 @@ func TestDeploy_PythonNode_CreatesTheJob(t *testing.T) {
 	assert.Equal(t, "analytics.py_probe", envByName(podSpec, "NODE_ID"))
 }
 
-// TestCompileParamsFromSpec_MapsAllFields pins DeployCompile's spec→params
+// TestCompileParamsFromSpec_MapsAllFields pins the compile leg's spec→params
 // field threading: every field a fully-populated deploy.ValidationJobSpec
 // carries into a compile Job (including the parse-free fields CandidateSchema,
 // ParseProdS3URI, ParseCandidateS3URI, plus the pre-existing ManifestS3URI)
@@ -65,7 +65,7 @@ func TestCompileParamsFromSpec_MapsAllFields(t *testing.T) {
 	params, err := compileParamsFromSpec(spec, "default")
 	require.NoError(t, err)
 
-	// Fields DeployCompile threads through onto ValidationJobParams.
+	// Fields the compile leg threads through onto ValidationJobParams.
 	assert.Equal(t, "compile-svc-rel123", params.JobName)
 	assert.Equal(t, "rel123", params.ReleaseID)
 	assert.Equal(t, "svc.orders", params.NodeID)
@@ -79,9 +79,9 @@ func TestCompileParamsFromSpec_MapsAllFields(t *testing.T) {
 	assert.Equal(t, "s3://continuo/svc/rel123/source-overlay.tar.gz", params.SourceOverlayURI)
 	assert.Equal(t, "default", params.Namespace)
 
-	// Fields DeployCompile deliberately does NOT set (SchemaName/TableName/
-	// ValidationOp/ProdSchema/CandidateArtifactURI belong to DeployValidation and
-	// DeploySeedBuild, not the compile Job).
+	// Fields the compile leg deliberately does NOT set (SchemaName/TableName/
+	// ValidationOp/ProdSchema/CandidateArtifactURI belong to a validation or a
+	// seed build, not the compile Job).
 	assert.Empty(t, params.SchemaName)
 	assert.Empty(t, params.TableName)
 	assert.Empty(t, params.ValidationOp)

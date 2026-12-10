@@ -158,9 +158,6 @@ func (l *lossyCreate) Deploy(ctx context.Context, spec deploy.JobSpec) error {
 	}
 	return errors.New("the server was unable to return a response in the time allotted")
 }
-func (l *lossyCreate) DeployValidation(context.Context, deploy.ValidationJobSpec) error { return nil }
-func (l *lossyCreate) DeploySeedBuild(context.Context, deploy.ValidationJobSpec) error  { return nil }
-func (l *lossyCreate) DeployCompile(context.Context, deploy.ValidationJobSpec) error    { return nil }
 
 // A cancel that meets a launch holding the row waits for it. While the fence
 // waits, the launch creates the Job but loses the answer, so it leaves the

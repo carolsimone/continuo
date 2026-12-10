@@ -38,8 +38,7 @@ import posixpath
 import sys
 import tarfile
 
-logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="overlay_unpacker: %(message)s")
-log = logging.getLogger(__name__)
+log = logging.getLogger("overlay_unpacker")
 
 EXIT_CONFIG = 2
 EXIT_READ = 3
@@ -186,4 +185,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(name)s: %(message)s")
     main()

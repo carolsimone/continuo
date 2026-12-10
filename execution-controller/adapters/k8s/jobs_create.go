@@ -1140,8 +1140,10 @@ func validationImage(purpose string) (string, error) {
 	return image, nil
 }
 
-// validationImagePullPolicy resolves the pull policy applied to both the
-// validation main container and the compile leg's s3-sidecar upload container.
+// validationImagePullPolicy resolves the pull policy of the continuo images
+// (the validation runtime, the s3-sidecar, continuo-dbt) of the pods this
+// adapter builds; a recipe holds no pull policy, so it governs only the Jobs
+// execution-controller creates itself.
 //
 // The default is PullAlways so that when an image reference is a mutable tag a
 // re-push is picked up on the next Job. When both images are pinned to a fixed

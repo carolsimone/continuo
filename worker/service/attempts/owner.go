@@ -725,12 +725,12 @@ func mainName(obs attempt.Observation) string {
 // step's why it did not stage out an output.
 func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	log, complete := "", false
-	main := obs.LogContainer()
-	if main != "" {
+	logContainer := obs.LogContainer()
+	if logContainer != "" {
 		var err error
-		log, complete, err = o.jobs.ReadLog(ctx, h.name, main)
+		log, complete, err = o.jobs.ReadLog(ctx, h.name, logContainer)
 		if err != nil {
-			o.logger.Warn("Reading the attempt's log failed", "job_name", h.name, "container", main, "error", err)
+			o.logger.Warn("Reading the attempt's log failed", "job_name", h.name, "container", logContainer, "error", err)
 		}
 	}
 	ends := obs.ContainerEnds()
@@ -755,7 +755,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.mu.Unlock()
 	ending, text := obs.Ending(judged)
 	block, last := attempt.Printed(log)
-	if main != mainName(obs) {
+	if logContainer != mainName(obs) {
 		// The record's result block is the main container's own; a failed
 		// init container's block travels on its end.
 		block = ""
@@ -775,8 +775,8 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	rec := attempt.Record{Attempt: h.attempt, Intent: h.intent, Ending: ending, PlatformText: text,
 		Containers: ends, LogLocation: location, ResultBlock: block, LastLines: last,
 		JobSucceeded: obs.JobSucceeded, Files: files}
-	if main != "" {
-		rec.Output = []attempt.OutputTotal{{Container: main, Bytes: uint64(len(log)), Complete: complete}}
+	if logContainer != "" {
+		rec.Output = []attempt.OutputTotal{{Container: logContainer, Bytes: uint64(len(log)), Complete: complete}}
 	}
 	rec = rec.Bounded().Sealed()
 	job := ""
