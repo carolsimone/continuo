@@ -1852,7 +1852,7 @@ fi
 
 # The validation image gate refuses a runner that cannot run what continuo
 # sends it: below v0.15.0 the runner knows neither dependents_check, which
-# every seed load that drops its table runs first, nor build_from_prod, which
+# every seed load that creates its table again runs first, nor build_from_prod, which
 # every release check runs for an unchanged upstream; below v0.17.0 its
 # dependents check in report mode exits 2 when it cannot run the check, which
 # fails the load now that the check runs as a plain command; below v0.18.0 it

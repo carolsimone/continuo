@@ -42,7 +42,7 @@ func toProtoFindings(f *seedreload.Findings) *runv1.DependentsCheckFindings {
 		Completeness:  f.Completeness,
 		Checked:       f.Checked,
 		Dependents:    make([]*runv1.DependentObject, 0, len(f.Dependents)),
-		Probes:        make([]*runv1.ViewProbe, 0, len(f.Probes)),
+		Drops:         make([]*runv1.DependentDrop, 0, len(f.Drops)),
 	}
 	for _, d := range f.Dependents {
 		out.Dependents = append(out.Dependents, &runv1.DependentObject{
@@ -50,8 +50,8 @@ func toProtoFindings(f *seedreload.Findings) *runv1.DependentsCheckFindings {
 			Depth: num.ClampInt32(d.Depth), Allowed: d.Allowed,
 		})
 	}
-	for _, p := range f.Probes {
-		out.Probes = append(out.Probes, &runv1.ViewProbe{Schema: p.Schema, Name: p.Name, Ok: p.OK, Error: p.Error})
+	for _, d := range f.Drops {
+		out.Drops = append(out.Drops, &runv1.DependentDrop{Schema: d.Schema, Name: d.Name, Kind: d.Kind, Outcome: string(d.Outcome), Error: d.Error})
 	}
 	return out
 }

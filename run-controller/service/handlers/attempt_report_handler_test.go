@@ -1062,7 +1062,7 @@ func seedReloadCase(task run.Task, status run.AttemptStatus, reason model.Failur
 	return u, u.ViewOutageRepo.(*fakeViewOutages), rep
 }
 
-// The success of a seed load that drops its table opens an outage for each
+// The success of a seed load that creates its table again opens an outage for each
 // view the run rebuilds after it, at the clock's now: missing on a
 // schema_bound engine, which drops the views with the table, and stale on a
 // late_binding one, which leaves them naming a table that is reloaded.

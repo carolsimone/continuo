@@ -16,7 +16,7 @@ import (
 // granted task waited, the leases the lease waker repaired, and how each call
 // of a command that creates or cancels a run ended. It counts the outcomes of
 // the cron loop's fires and gauges the schedules scheduled, paused and unparsable.
-// It counts the seed loads that drop their table and ended, and the seed loads
+// It counts the seed loads that create their table again and ended, and the seed loads
 // the planner refused, by action and outcome, and the tasks of a seed reload a
 // seed rule stopped, by reason, and times how long each view a seed load left
 // missing or stale waited for its rebuild.
@@ -110,7 +110,7 @@ func NewRunMetrics(reg *pkgmetrics.Registry) *RunMetrics {
 		}, []string{"state"}),
 		seedReloads: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_seed_reloads_total",
-			Help: "Seed loads that drop the seed's table, or on Trino replace it (a seed task with a dependents check) that ended, and seed loads the planner refused, by action (load, or full_refresh when the seed's task fully refreshed it) and outcome: loaded, stopped (a seed rule stopped it before it changed the seed's table: its dependents check found an object the load would destroy, the project defines a macro continuo adds, the seed's Trino catalog cannot replace a table, or continuo-dbt refused the seed load), refused (no command can apply the load, so it never started a container) or failed. A seed load that drops nothing is not counted.",
+			Help: "Seed loads that create the seed's table again (a seed task with a dependents check) that ended, and seed loads the planner refused, by action (load, or full_refresh when the seed's task fully refreshed it) and outcome: loaded, stopped (a seed rule stopped it before it changed the seed's table: its dependents check found an object outside continuo nobody acknowledged, the project defines a macro continuo adds, the seed's Trino catalog cannot replace a table, or continuo-dbt refused the seed load), refused (no command can apply the load, so it never started a container) or failed. A seed load that keeps its table is not counted.",
 		}, []string{"action", "outcome"}),
 		seedReloadStops: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "continuo_seed_reload_stops_total",

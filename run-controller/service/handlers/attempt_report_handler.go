@@ -29,7 +29,7 @@ import (
 //   - a success records the version the task loaded into the warehouse, which
 //     the seed reconcile compares with the live release, and closes the
 //     node's view outage;
-//   - the success of a seed load that drops its table opens an outage for each
+//   - the success of a seed load that creates its table again opens an outage for each
 //     view the run rebuilds after it, missing on a schema_bound engine and
 //     stale on a late_binding one;
 //   - a seed load that ended counts its action and outcome, and a task of a
@@ -109,7 +109,7 @@ func (h *AttemptReportHandler) observeCancel(u uow.UnitOfWork, r *run.Run, event
 
 // recordTaskEnd records what the end of a task of r, a run that writes its
 // nodes, means for the warehouse: on success the version the task loaded, the
-// close of its node's outage and, for a seed load that drops its table, the
+// close of its node's outage and, for a seed load that creates its table again, the
 // outages of the views the run rebuilds after it; then the count of a seed
 // reload's task. A task whose row is gone records nothing.
 func (h *AttemptReportHandler) recordTaskEnd(ctx context.Context, u uow.UnitOfWork, r *run.Run, rep run.AttemptReport, ended run.TaskStatus) error {
@@ -156,7 +156,7 @@ func (h *AttemptReportHandler) closeOutage(ctx context.Context, u uow.UnitOfWork
 	return nil
 }
 
-// openRebuildOutages opens, when task is a seed load that drops its table, an
+// openRebuildOutages opens, when task is a seed load that creates its table again, an
 // outage for each view of r rebuilt after it, at the clock's now, in the state
 // the install's warehouse family leaves such a view in.
 func (h *AttemptReportHandler) openRebuildOutages(ctx context.Context, u uow.UnitOfWork, r *run.Run, task run.Task) error {

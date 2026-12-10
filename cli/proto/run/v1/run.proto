@@ -122,7 +122,7 @@ service RunService {
   // PreviewSingleNodeRun reports the run StartSingleNodeRun would create for
   // the same request, without creating it: the release it would run on, each
   // task with its operation and plan reason (a seed's load, the continuo views
-  // it rebuilds), the nodes below a seed whose load drops its table that
+  // it rebuilds), the nodes below a seed whose load creates its table again that
   // refresh only on their own schedule, and, when the start would refuse the
   // request, the refusal. It writes nothing: no run, no task and no command
   // record. It takes no request_id, and maintenance mode does not refuse it.
@@ -488,9 +488,12 @@ message DependentsCheckFindings {
   bool checked = 3;
   // dependents are the objects that depend on the seed's table.
   repeated DependentObject dependents = 4;
-  // probes are the answers of the probe of each view outside the allowed set
-  // that the dependents check found; empty when no probe ran.
-  repeated ViewProbe probes = 5;
+  reserved 5;
+  reserved "probes";
+  // drops are what the drop after a successful load on a late-binding
+  // warehouse did to each object an operator acknowledged; empty when no
+  // drop ran.
+  repeated DependentDrop drops = 6;
 }
 
 // DependentObject is one object in the warehouse that depends on a seed's table.
@@ -503,12 +506,14 @@ message DependentObject {
   bool allowed = 6;   // true when the run rebuilds the object or an operator named it
 }
 
-// ViewProbe is the answer of one view's probe after the seed's load.
-message ViewProbe {
+// DependentDrop is what the drop after a seed's load did to one object an
+// operator acknowledged.
+message DependentDrop {
   string schema = 1;
   string name = 2;
-  bool ok = 3;        // true when the view answered
-  string error = 4;   // the warehouse's error when it did not; empty otherwise
+  string kind = 3;     // the kind of object, as the warehouse names it; empty when it no longer reads the seed
+  string outcome = 4;  // dropped, skipped (it no longer reads the seed) or failed
+  string error = 5;    // why a failed drop failed; empty otherwise
 }
 
 // Schedule is the cron of one schedule, as stored.
@@ -595,21 +600,22 @@ message PlannedTask {
   // plan_reason is why the planner gave the task its operation or added it to
   // the run, as Task.plan_reason; empty for an ordinary task.
   string plan_reason = 6;
-  // rebuild_seed_key is the "<schema>.<table>" of the seed whose load drops
-  // the relation this task rebuilds; empty on every other task.
+  // rebuild_seed_key is the "<schema>.<table>" of the seed whose load creates
+  // its table again, so this task rebuilds its relation; empty on every other
+  // task.
   string rebuild_seed_key = 7;
   // overrides_full_refresh_setting is true on the task of a seed whose
   // +full_refresh: false the operator's full refresh overrides for this run,
-  // so the load drops the table and creates it again.
+  // so the load creates the table again.
   bool overrides_full_refresh_setting = 8;
   // dependents_check_mode is the mode of the dependents check a seed's load
-  // runs before it drops its table: "check" stops the load on an object
-  // outside continuo that reads the seed and is not acknowledged, "report"
-  // only reports. Empty on a task that drops no table.
+  // runs before it creates its table again: "check", which stops the load on
+  // an object outside continuo that reads the seed and is not acknowledged.
+  // Empty on a task whose load keeps its table.
   string dependents_check_mode = 9;
 }
 
-// ScheduledNode is a node below a seed whose load drops its table that the
+// ScheduledNode is a node below a seed whose load creates its table again that the
 // previewed run neither rebuilds nor runs: it refreshes on its own schedule.
 message ScheduledNode {
   string node_key = 1;       // "<schema>.<table>", lowercased
@@ -630,9 +636,9 @@ message PreviewSingleNodeRunResponse {
   repeated PlannedTask tasks = 4;                 // sorted by "<schema>.<table>"; empty when refused
   repeated ScheduledNode refresh_on_schedule = 5; // sorted by node_key
   // drop_semantics is how the warehouse treats the views of a table a seed's
-  // load drops: "schema_bound" drops them with it (each rebuild is missing
-  // until it ends), "late_binding" leaves them stale until rebuilt. Empty
-  // when no task drops a table.
+  // load creates again: "schema_bound" drops them with it (each rebuild is
+  // missing until it ends), "late_binding" leaves them stale until rebuilt.
+  // Empty when no task creates a table again.
   string drop_semantics = 6;
   // refusal is set when StartSingleNodeRun would refuse the request; the
   // response then carries no task.
@@ -892,7 +898,7 @@ message NodeSummary {
   int32 timeout_seconds = 12;   // the task timeout the tasks of the node get: its declared timeout in the live release, else the install default
   bool timeout_declared = 13;   // true when the live release declares the timeout of the node; false when its tasks get the install default
   string node_type = 14;        // the type of the node in the live release, such as dbt-model
-  bool dormant = 15;            // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed drops the seed's table includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
+  bool dormant = 15;            // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
 }
 
 message ListNodeNamesRequest {
@@ -982,7 +988,7 @@ message ScheduleGraphNode {
   string table_name = 3;
   string node_type = 4;
   string schedule_name = 5;  // the schedule the node belongs to, which differs from the requested one for an upstream node
-  bool dormant = 6;          // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed drops the seed's table includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
+  bool dormant = 6;          // true for a node continuo builds that belongs to no schedule: a run started by hand executes it, and any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed. A rerun or rebase of that run rebuilds it again if the rebuild did not finish
   string last_run_at = 7;    // RFC3339, when the latest run with a run or full_refresh task of the node was created, the last run ListNodes reports for operation run; empty when the node has no such task or is not dormant
 }
 

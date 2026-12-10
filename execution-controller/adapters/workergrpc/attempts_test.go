@@ -53,12 +53,12 @@ func (noStops) JobReaped(string) {}
 // reports.
 func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	t.Helper()
-	return startWorkProbing(t, nil)
+	return startWorkDropping(t, nil)
 }
 
-// startWorkProbing is startWork, with the views of a late-binding seed load
-// probed by prober.
-func startWorkProbing(t *testing.T, prober ports.ViewProber) (*harness, wakeSignal, *fakes.FakeLogUploader) {
+// startWorkDropping is startWork, with the objects an operator acknowledged
+// for a late-binding seed load dropped by dropper.
+func startWorkDropping(t *testing.T, dropper ports.DependentsDropper) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
@@ -67,7 +67,7 @@ func startWorkProbing(t *testing.T, prober ports.ViewProber) (*harness, wakeSign
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	reports := workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
-		Uploader: uploader, StopMetrics: noStops{}, Prober: prober, Logger: quiet,
+		Uploader: uploader, StopMetrics: noStops{}, Dropper: dropper, Logger: quiet,
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},
@@ -211,25 +211,28 @@ func exit(attempt, digest string, exitCode int32) *workerv1.FromWorker {
 			StartedAt: timestamppb.Now(), FinishedAt: timestamppb.Now()}}}}}
 }
 
-// heldProber holds every view probe until release is closed, and counts the
-// probes it was asked for.
-type heldProber struct {
+// heldDropper holds every drop until release is closed, and counts the drops
+// it was asked to run: the test checks that a record sent again starts no
+// second drop, which is the count of drops asked for, so the count is what the
+// code under test left behind.
+type heldDropper struct {
 	release chan struct{}
 	asked   atomic.Int32
 }
 
-func (p *heldProber) ProbeViews(ctx context.Context, _ ports.ProbeRequest) (string, error) {
+func (p *heldDropper) DropDependents(ctx context.Context, _ ports.DropRequest) ([]seedreload.Drop, error) {
 	p.asked.Add(1)
 	select {
 	case <-p.release:
-		return "", errors.New("no probe in this test")
+		return nil, errors.New("no drop in this test")
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return nil, ctx.Err()
 	}
 }
 
-// assignSeedToWorker stores an attempt of tenant default's seed analytics.fx_rates,
-// whose dependents check runs in report mode, handed to its worker.
+// assignSeedToWorker stores an attempt of tenant default's seed
+// analytics.fx_rates on a late-binding warehouse, whose operator acknowledged
+// bi.fx_rates_report, handed to its worker.
 func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
@@ -237,8 +240,8 @@ func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	d := model.NewDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fx_rates",
 		JobName: "prod-fx-rates-" + uuid.NewString()[:6], NodeType: "dbt-seed", ImageTag: "v1",
-		DependentsCheck: &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding,
-			Relation: "analytics.fx_rates"}}, nil, time.Now())
+		DependentsCheck: &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.LateBinding,
+			Relation: "analytics.fx_rates", Acknowledged: []string{"bi.fx_rates_report"}}}, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, d))
 	require.NoError(t, d.Reserve())
 	require.NoError(t, d.AssignToWorker("worker", time.Now().Add(15*time.Minute)))
@@ -246,13 +249,14 @@ func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	return d
 }
 
-// A late-binding seed load whose views are being probed keeps no other
-// report of the worker waiting: the probe runs off the connection's loop, so
-// another attempt's exit record is stored and answered meanwhile, and the
-// record sent again during the probe starts no second probe. Once the probe ends, the seed's record is answered too.
-func TestAProbedExitRecordKeepsNoOtherReportWaiting(t *testing.T) {
-	prober := &heldProber{release: make(chan struct{})}
-	h, _, _ := startWorkProbing(t, prober)
+// A late-binding seed load whose acknowledged objects are being dropped keeps
+// no other report of the worker waiting: the drop runs off the connection's
+// loop, so another attempt's exit record is stored and answered meanwhile,
+// and the record sent again during the drop starts no second drop. Once the
+// drop ends, the seed's record is answered too.
+func TestADroppingExitRecordKeepsNoOtherReportWaiting(t *testing.T) {
+	dropper := &heldDropper{release: make(chan struct{})}
+	h, _, _ := startWorkDropping(t, dropper)
 	cert := h.register(t, "worker")
 	seed := assignSeedToWorker(t, h.db)
 	other := assignToWorker(t, h.db)
@@ -262,21 +266,21 @@ func TestAProbedExitRecordKeepsNoOtherReportWaiting(t *testing.T) {
 	start := timestamppb.Now()
 	block := `{"schema_version":1,"status":"success","message":"","failures":0,"unique_id":"analytics.fx_rates",` +
 		`"op":"dependents_check","drop_semantics":"cascade","completeness":"exact","checked":true,"dependents":[` +
-		`{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":false}]}`
+		`{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":true}]}`
 	seedExit := exit(seed.ID().String(), "sha256:seed", 0)
 	seedExit.GetExit().JobSucceeded = true
 	seedExit.GetExit().Containers = append([]*workerv1.ContainerEnd{{Name: "dependents-check", Init: true, Terminated: true,
 		StartedAt: start, FinishedAt: start, ResultBlock: block}}, seedExit.GetExit().Containers...)
 	require.NoError(t, stream.Send(seedExit))
-	require.Eventually(t, func() bool { return prober.asked.Load() == 1 }, 10*time.Second, 10*time.Millisecond, "the probe started")
+	require.Eventually(t, func() bool { return dropper.asked.Load() == 1 }, 10*time.Second, 10*time.Millisecond, "the drop started")
 	require.NoError(t, stream.Send(seedExit))
 	require.NoError(t, stream.Send(exit(other.ID().String(), "sha256:other", 0)))
 
 	stored := recvExitStored(t, stream)
-	assert.Equal(t, other.ID().String(), stored.GetAttempt(), "answered while the seed's views are probed")
-	assert.Equal(t, int32(1), prober.asked.Load(), "the record sent again started no second probe")
+	assert.Equal(t, other.ID().String(), stored.GetAttempt(), "answered while the seed's acknowledged objects are dropped")
+	assert.Equal(t, int32(1), dropper.asked.Load(), "the record sent again started no second drop")
 
-	close(prober.release)
+	close(dropper.release)
 	stored = recvExitStored(t, stream)
 	assert.Equal(t, seed.ID().String(), stored.GetAttempt())
 	var status string

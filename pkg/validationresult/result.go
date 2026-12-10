@@ -89,18 +89,24 @@ const (
 	// OpDependentsCheck is the block of the check that lists what depends on a
 	// seed's table before the seed loads.
 	OpDependentsCheck = "dependents_check"
-	// OpProbeViews is the block of the probe that queries each view outside
-	// the allowed set that a seed's dependents check found.
-	OpProbeViews = "probe_views"
+	// OpDropDependents is the block of the op that drops, after a seed's load
+	// on a late_binding engine, the objects an operator acknowledged.
+	OpDropDependents = "drop_dependents"
 )
 
-// WarehouseRead is the result block of a warehouse-read op, a dependents check
-// or a view probe: a Result (its Status, Message, Failures and Reason) plus the
-// findings of the warehouse. A check-mode dependents check that stops the load has status error,
-// failures 1 and the reason that stopped it.
+// ReasonDropFailed is the reason of a drop_dependents block in which at least
+// one object could not be dropped: its Failed names each of them, and the
+// other objects were still dropped or skipped.
+const ReasonDropFailed = "drop_failed"
+
+// WarehouseRead is the result block of an op on what reads a seed's table, a
+// dependents check or a drop of the dependents: a Result (its Status, Message,
+// Failures and Reason) plus what the op found or did in the warehouse. A
+// check-mode dependents check that stops the load has status error, failures 1
+// and the reason that stopped it.
 type WarehouseRead struct {
 	Result
-	// Op is OpDependentsCheck or OpProbeViews.
+	// Op is OpDependentsCheck or OpDropDependents.
 	Op string `json:"op"`
 	// DropSemantics is how the engine treats a drop of a table that views read.
 	DropSemantics string `json:"drop_semantics"`
@@ -110,8 +116,14 @@ type WarehouseRead struct {
 	Checked bool `json:"checked"`
 	// Dependents are the objects that depend on the seed's table.
 	Dependents []Dependent `json:"dependents"`
-	// Views are the answers of a view probe.
-	Views []ProbedView `json:"views"`
+	// Dropped are the objects a drop of the dependents dropped, in the order
+	// dropped (deepest first).
+	Dropped []DroppedObject `json:"dropped"`
+	// Skipped are the objects, as requested, that a drop of the dependents
+	// left because the warehouse no longer lists them as reading the seed.
+	Skipped []string `json:"skipped"`
+	// Failed are the objects a drop of the dependents could not drop.
+	Failed []FailedDrop `json:"failed"`
 }
 
 // Dependent is one object of a dependents check's findings.
@@ -124,26 +136,36 @@ type Dependent struct {
 	Allowed bool   `json:"allowed"`
 }
 
-// ProbedView is the answer of a probe of one view.
-type ProbedView struct {
+// DroppedObject is one object a drop of the dependents dropped.
+type DroppedObject struct {
 	Schema string `json:"schema"`
 	Name   string `json:"name"`
-	OK     bool   `json:"ok"`
+	Kind   string `json:"kind"`
+	Depth  int    `json:"depth"`
+}
+
+// FailedDrop is one object a drop of the dependents could not drop, and the
+// first line of why.
+type FailedDrop struct {
+	Schema string `json:"schema"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Depth  int    `json:"depth"`
 	Error  string `json:"error"`
 }
 
-// ParseWarehouseRead decodes the dependents check or probe block in raw with the scan
-// Parse uses, and accepts the first candidate that Parse would accept and whose
-// op is OpDependentsCheck or OpProbeViews. An error is returned when there is
-// none.
+// ParseWarehouseRead decodes the dependents check or drop block in raw with
+// the scan Parse uses, and accepts the first candidate that Parse would accept
+// and whose op is OpDependentsCheck or OpDropDependents. An error is returned
+// when there is none.
 func ParseWarehouseRead(raw []byte) (*WarehouseRead, error) {
 	if p, ok := scanBlock(raw, func(p *WarehouseRead) bool {
 		return p.SchemaVersion == SchemaVersion && supportedRunStatuses[p.Status] &&
-			(p.Op == OpDependentsCheck || p.Op == OpProbeViews)
+			(p.Op == OpDependentsCheck || p.Op == OpDropDependents)
 	}); ok {
 		return p, nil
 	}
-	return nil, fmt.Errorf("no dependents check or view probe JSON object found in %d bytes", len(raw))
+	return nil, fmt.Errorf("no dependents check or dependents drop JSON object found in %d bytes", len(raw))
 }
 
 // scanBlock decodes a T from each '{' of raw in turn, ignoring what follows

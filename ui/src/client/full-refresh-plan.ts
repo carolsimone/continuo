@@ -13,7 +13,7 @@ export interface PlannedTask {
   // rebuilds; empty on every other task.
   rebuild_seed_key: string;
   overrides_full_refresh_setting: boolean;
-  // "check" or "report" on a seed's load that drops its table; empty otherwise.
+  // "check" on a seed's load that creates its table again; empty otherwise.
   dependents_check_mode: string;
 }
 

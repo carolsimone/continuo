@@ -793,7 +793,7 @@ is an invalid contract that names the node.
 - `ephemeral`: dbt writes no table. It pastes the model into each reader as a
   `WITH` part named `__dbt__cte__<name>`. continuo sees that part and makes the
   ephemeral model an upstream of the reader, when both are in the same project.
-- `view` and `materialized_view`: when a seed load drops the seed's table,
+- `view` and `materialized_view`: when a seed load creates the seed's table again,
   continuo rebuilds the views and materialized views below that seed in the
   same run. It walks through ephemeral models on the way.
   [Seeds that change](run-projects-in-continuo.md#seeds-that-change) has the

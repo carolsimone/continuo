@@ -38,7 +38,7 @@ const (
 	defaultLogIOTimeout   = 20 * time.Second
 
 	// processTimeout bounds the processing of one name: a log read and its
-	// uploads, a view probe, one transaction and a few Kubernetes calls.
+	// uploads, one transaction and a few Kubernetes calls.
 	processTimeout = 2 * time.Minute
 
 	// liveRecheck is when an attempt the cache shows ended, but a live read
@@ -82,7 +82,6 @@ type Deps struct {
 	Lookup      ports.JobLookup
 	Terminator  ports.JobTerminator
 	Logs        ports.PodLogReader
-	Prober      ports.ViewProber
 	Uploader    ports.LogUploader
 	Queue       ports.ObservationQueue
 	Outcomes    *outcomes.Recorder
@@ -421,9 +420,8 @@ func (o *Observer) finish(ctx context.Context, dep *model.Deployment, obs model.
 }
 
 // settleEnded settles an attempt a live read shows ended: it reads the log if
-// none is kept yet, probes the views a late-binding seed load may have left
-// stale, and, in one transaction, records what the cache and the live read
-// show. It adds unexplained only when the recorded facts cannot explain the
+// none is kept yet and, in one transaction, records what the cache and the
+// live read show. It adds unexplained only when the recorded facts cannot explain the
 // outcome, then classifies the attempt and writes its result. The row is locked
 // by then, so what every replica recorded counts.
 func (o *Observer) settleEnded(ctx context.Context, dep *model.Deployment, obs, live model.JobObservation,
@@ -432,15 +430,8 @@ func (o *Observer) settleEnded(ctx context.Context, dep *model.Deployment, obs, 
 	if dep.Facts().LogKey == "" && (obs.Started() || live.Started()) {
 		logs = o.readLogs(ctx, dep)
 	}
-	// The facts the transaction will settle on, as far as they can be known
-	// before it: the probe waits on a Job, which no transaction may do.
-	facts := dep.Facts()
-	endedFacts(func(f model.AttemptFacts) { facts, _ = facts.Merge(f) }, func() model.AttemptFacts { return facts },
-		obs, live, logs, unexplained, now)
-	probes := o.probeViews(ctx, dep, facts)
 	_, err := o.inTx(ctx, dep.JobName(), func(u uow.UnitOfWork, d *model.Deployment) error {
 		endedFacts(func(f model.AttemptFacts) { d.Observe(f) }, d.Facts, obs, live, logs, unexplained, now)
-		d.RecordProbes(probes)
 		verdict := model.Classify(d.Facts())
 		if !verdict.Succeeded && !verdict.Stopped {
 			d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})

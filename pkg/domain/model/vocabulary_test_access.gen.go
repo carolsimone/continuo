@@ -21,6 +21,7 @@ func VocabularyValuesForTest() map[string][]string {
 		"WorkerEnding": {"none", "killed_by_signal", "out_of_memory", "evicted", "node_lost", "vanished", "launch_failed", "image_pull_failed", "invalid_image", "missing_config", "image_user", "create_failed", "start_timeout", "deadline_exceeded", "name_taken", "refused", "stopped", "unknown_attempt"},
 		"WorkerRefusal": {"recipe_unsupported", "run_fenced", "start_by_passed", "clock_off"},
 		"IntentWithdrawalReason": {"run_cancelled", "worker_offline", "control_plane_unavailable"},
+		"DependentsDropOutcome": {"dropped", "skipped", "failed"},
 		"WorkerFileState": {"staged", "absent", "failed", "stored", "missing"},
 		"NodeRuntime": {"dbt", "python", "external"},
 		"NodeType": {"dbt-model", "dbt-seed", "dbt-snapshot", "python-node", "python-csv", "python-api", "dbt-test", "unknown-external"},

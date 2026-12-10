@@ -779,10 +779,10 @@ func TestPlanner_AScheduleNodeThatReadsARebuiltViewWaitsForTheRebuild(t *testing
 	assert.Equal(t, []topology.NodeKey{current, seed}, sel.Graph.Upstreams(summary))
 }
 
-// A run of the daily schedule whose load of the seed drops the seed's table
-// rebuilds the dormant views below the seed, though no schedule holds them: on
-// Postgres when the seed's columns changed, and on Trino on every load, the
-// seed's columns unchanged. A dormant table below the seed is no rebuild, and
+// A run of the daily schedule whose load of the seed creates the seed's table
+// again rebuilds the dormant views below the seed, though no schedule holds
+// them, on every engine: here because the seed's columns changed. A dormant
+// table below the seed is no rebuild, and
 // neither is the dormant view below that table: the walk stops at a table.
 // The stop at a table comes from ViewClosure, the walk of this test's fake
 // (graphTopology); TestViewClosure_ReachesADormantViewBelowASeed pins the same
@@ -822,9 +822,9 @@ func TestPlanner_ADormantViewBelowAReloadedSeedIsRebuilt(t *testing.T) {
 				latest:  "rebuild: dropped by the load of analytics.seed_fx_rates_eur, through analytics.fx_rates_current",
 			},
 		},
-		"trino, columns unchanged": {
+		"trino, columns changed": {
 			planner: runstart.Planner{Tasks: defaults, Family: warehouse.LateBinding, Engine: "trino"},
-			loaded:  "sha256:new",
+			loaded:  "sha256:old",
 			reasons: map[topology.NodeKey]string{
 				current: "rebuild: may be stale on Trino after the load of analytics.seed_fx_rates_eur",
 				latest:  "rebuild: may be stale on Trino after the load of analytics.seed_fx_rates_eur, through analytics.fx_rates_current",
@@ -857,6 +857,25 @@ func TestPlanner_ADormantViewBelowAReloadedSeedIsRebuilt(t *testing.T) {
 	}
 }
 
+// On Trino a scheduled load of a seed whose columns did not change keeps the
+// seed's table, as it does on Postgres: the run loads the seed and plans no
+// rebuild below it and no dependents check.
+func TestPlanner_ANormalScheduledLoadOnTrinoPlansNoRebuildAndNoDependentsCheck(t *testing.T) {
+	u, topo := fxUoW(nil)
+	topo.schedules = map[string][]topology.NodeKey{"daily": {table, seed}}
+	u.MaterializationRepo = loadedColumns{seed: "sha256:new"}
+	p := runstart.Planner{Tasks: defaults, Family: warehouse.LateBinding, Engine: "trino"}
+
+	sel, err := p.Schedule(context.Background(), u, tenant, "daily", model.OperationRun)
+
+	require.NoError(t, err)
+	assert.Equal(t, []topology.NodeKey{table, seed}, keysOf(sel.Plan.Tasks))
+	seedTask := taskOf(sel.Plan, seed)
+	assert.Nil(t, seedTask.DependentsCheck)
+	assert.Nil(t, seedTask.Operation)
+	assert.Empty(t, seedTask.Reason)
+}
+
 // A column change of a release that skipped validation says so at the end of
 // the seed's reason.
 func TestPlanner_ABootstrapReleaseMarksAColumnChangeUnvalidated(t *testing.T) {
@@ -869,9 +888,9 @@ func TestPlanner_ABootstrapReleaseMarksAColumnChangeUnvalidated(t *testing.T) {
 	assert.Equal(t, "columns changed; unvalidated: its release skipped validation", taskOf(sel.Plan, seed).Reason)
 }
 
-// What a seed's load drops depends on the warehouse family, so a planner
-// without one refuses to plan a seed's load; a run that loads no seed needs
-// none.
+// A seed's load plan names the warehouse family (in its rebuilds and its
+// dependents check), so a planner without one refuses to plan a seed's load;
+// a run that loads no seed needs none.
 func TestPlanner_RefusesToPlanASeedLoadWithoutAWarehouseFamily(t *testing.T) {
 	u, _ := fxUoW(nil)
 	_, err := runstart.Planner{Tasks: defaults}.Seeds(context.Background(), u, tenant, livePointer, []topology.NodeKey{seed})
@@ -979,7 +998,8 @@ func TestPlanner_ASingleNodeFullRefreshOfASeedIsAnOperatorsRequest(t *testing.T)
 // command, so it is refused and plans no run. On a late_binding warehouse the
 // full refresh overrides the setting too, so continuo-dbt's seed load
 // macro creates the table again with dbt's types, and its dependents check
-// only reports; a load of changed columns is refused there as well.
+// stops on what continuo does not rebuild there too; a load of changed columns
+// is refused there as well.
 func TestPlanner_SingleNodeFullRefreshOfAFalseSeedOverridesTheSettingOnEveryEngine(t *testing.T) {
 	ctx := context.Background()
 	target := run.NodeID{ProjectName: "svc", SchemaName: "analytics", TableName: "seed_fx_rates_eur"}
@@ -1012,7 +1032,8 @@ func TestPlanner_SingleNodeFullRefreshOfAFalseSeedOverridesTheSettingOnEveryEngi
 	assert.True(t, taskOf(sel.Plan, seed).OverridesFullRefreshSetting, "the seed load macro keeps the table's types unless the load is a full refresh")
 	assert.Equal(t, &runOp, taskOf(sel.Plan, seed).Operation)
 	require.NotNil(t, taskOf(sel.Plan, seed).DependentsCheck)
-	assert.Equal(t, seedreload.ReportMode, taskOf(sel.Plan, seed).DependentsCheck.Mode)
+	assert.Equal(t, seedreload.CheckMode, taskOf(sel.Plan, seed).DependentsCheck.Mode)
+	assert.Equal(t, warehouse.LateBinding, taskOf(sel.Plan, seed).DependentsCheck.Family)
 	assert.Equal(t, []topology.NodeKey{seed}, sel.Plan.Ready)
 
 	u, topo = fxUoW(nil)

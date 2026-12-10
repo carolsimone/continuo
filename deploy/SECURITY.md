@@ -18,7 +18,7 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   `readOnlyRootFilesystem` wherever the workload tolerates it.
 - **Job pods with no Kubernetes token, under the Restricted settings.** Every
   Job pod execution-controller creates (a task's, a release check leg's, a
-  schema Job's, the view probe's) runs under the Job ServiceAccount
+  schema Job's, the dependents drop's) runs under the Job ServiceAccount
   (`execution.jobServiceAccount`), which holds no Kubernetes permission and
   mounts no token, and no Job pod mounts one. Every container carries
   Kubernetes' Restricted settings (`runAsNonRoot`, `seccompProfile:

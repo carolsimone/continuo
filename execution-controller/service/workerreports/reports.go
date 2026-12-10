@@ -22,7 +22,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
-	"github.com/carolsimone/continuo/execution-controller/service/viewprobe"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
@@ -31,15 +30,16 @@ import (
 
 // Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
-// it commits; Prober probes the views a late-binding seed load may have left
-// stale (viewprobe.Probe); ErrorMessageMaxLen cuts the failure message an
-// attempt reports (0 keeps it whole).
+// it commits; Dropper drops the objects an operator acknowledged after a
+// late-binding seed load (model.Deployment.DependentsDropDue);
+// ErrorMessageMaxLen cuts the failure message an attempt reports (0 keeps it
+// whole).
 type Deps struct {
 	NewUoW             func() uow.UnitOfWork
 	Uploader           ports.LogUploader
 	StopMetrics        ports.StopMetrics
 	Intents            ports.IntentNotifier
-	Prober             ports.ViewProber
+	Dropper            ports.DependentsDropper
 	Logger             *slog.Logger
 	ErrorMessageMaxLen int
 }
@@ -215,14 +215,14 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 // with it (a record that has no Job), records the record's
 // ending, digest and facts, classifies the attempt (model.Classify), reports
 // it succeeded, stopped or failed and frees its Job capacity. A late-binding
-// seed load that succeeded has the views its dependents check found outside
-// the allowed set probed first, outside any transaction, since the probe
-// waits on a Job (up to viewprobe.Timeout); the report carries their
-// answers. A nil error means the record is stored, or needs no storing: a
+// seed load that succeeded has the objects an operator acknowledged dropped
+// first, outside any transaction, since the drop waits on a Job (up to
+// ports.DropTimeout); the report carries what the drop did to each of them. A nil
+// error means the record is stored, or needs no storing: a
 // record already stored, one of an attempt that already ended, and one of an
 // attempt that is not the worker's; the worker is then answered ExitStored.
 func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) error {
-	probes, err := s.probeBefore(ctx, worker, attempt, rec)
+	drops, err := s.dropBefore(ctx, worker, attempt, rec)
 	if err != nil {
 		return fmt.Errorf("store the exit record of attempt %s: %w", attempt, err)
 	}
@@ -246,7 +246,7 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 		if err := s.record(d, rec); err != nil {
 			return err
 		}
-		d.RecordProbes(probes)
+		d.RecordDrops(drops)
 		return s.settle(ctx, u, d)
 	})
 	if errors.Is(err, errNotTheWorkers) {
@@ -270,40 +270,62 @@ func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
 	return nil
 }
 
-// probeBefore probes, before Exit's transaction, the views of a late-binding
-// seed load the record shows succeeded (viewprobe.Probe), judged on the
-// facts the attempt would settle on: the attempt is read, rec recorded on
-// that copy, which is never saved, and the read's transaction is rolled back
-// before the probe runs. It returns nil, and probes nothing, for a record
-// with no dependents check findings (no result block of the dependents-check
-// init container), which it reads nothing for, and for an attempt that is
-// not the worker's, that already ended or whose record is stored.
-func (s *Service) probeBefore(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) ([]seedreload.Probe, error) {
+// dropBefore drops, before Exit's transaction, the objects an operator
+// acknowledged for a late-binding seed load the record shows succeeded
+// (model.Deployment.DependentsDropDue), judged on the facts the attempt
+// would settle on: the attempt is read, rec recorded on that copy, which is
+// never saved, and the read's transaction is rolled back before the drop
+// runs. It returns nil, and drops nothing, for a record with no dependents
+// check findings (no result block of the dependents-check init container),
+// which it reads nothing for, and for an attempt that is not the worker's,
+// that already ended or whose record is stored.
+func (s *Service) dropBefore(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) ([]seedreload.Drop, error) {
 	if rec.InitResultBlock(model.DependentsCheckContainer) == "" {
 		return nil, nil
 	}
 	var d *model.Deployment
 	err := s.inTx(ctx, worker, attempt, func(_ uow.UnitOfWork, loaded *model.Deployment) error {
 		if loaded.ExitDigest() != "" || !loaded.AwaitingResult() {
-			return errNoProbe
+			return errNoDrop
 		}
 		if err := s.record(loaded, rec); err != nil {
 			return err
 		}
 		d = loaded
-		return errNoProbe
+		return errNoDrop
 	})
 	if d == nil {
-		if errors.Is(err, errNoProbe) || errors.Is(err, errNotTheWorkers) {
+		if errors.Is(err, errNoDrop) || errors.Is(err, errNotTheWorkers) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	return viewprobe.Probe(ctx, s.deps.Prober, s.deps.Logger, d, d.Facts()), nil
+	return s.dropAcknowledged(ctx, d), nil
 }
 
-// errNoProbe rolls back probeBefore's read: it writes nothing.
-var errNoProbe = errors.New("the read before a probe writes nothing")
+// errNoDrop rolls back dropBefore's read: it writes nothing.
+var errNoDrop = errors.New("the read before a drop writes nothing")
+
+// dropAcknowledged runs the drop d.DependentsDropDue names, bounded by
+// ports.DropTimeout, and returns what it did to each object. A drop that cannot run
+// marks every object failed with why; it never fails the attempt, whose load
+// succeeded.
+func (s *Service) dropAcknowledged(ctx context.Context, d *model.Deployment) []seedreload.Drop {
+	drop, due := d.DependentsDropDue()
+	if !due {
+		return nil
+	}
+	dropCtx, cancel := context.WithTimeout(ctx, ports.DropTimeout)
+	defer cancel()
+	drops, err := s.deps.Dropper.DropDependents(dropCtx, ports.DropRequest{JobName: d.JobName(), DependentsDrop: drop})
+	if err == nil {
+		return drops
+	}
+	cmd := d.Command()
+	s.deps.Logger.Warn("The objects an operator acknowledged were not dropped after a seed load",
+		"run_id", cmd.RunID, "task_id", cmd.TaskID, "relation", drop.Schema+"."+drop.Table, "objects", drop.Objects, "error", err)
+	return drop.FailedWith(err.Error())
+}
 
 // printedFacts returns what the containers printed, as the record carries
 // it: the failure the main container's result block names, else its last

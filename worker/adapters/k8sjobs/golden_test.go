@@ -27,7 +27,7 @@ const goldenDir = "../../../pkg/recipe/testdata/"
 // describe.
 var goldenCases = []string{
 	"dbt-run", "dbt-test", "dbt-build", "dbt-full-refresh",
-	"seed-dependents-check", "seed-full-refresh-override", "seed-load-report",
+	"seed-dependents-check", "seed-full-refresh-override", "seed-load-trino",
 	"python-node", "python-csv", "python-api",
 }
 

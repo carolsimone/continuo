@@ -3,11 +3,9 @@ package k8s
 import (
 	"context"
 	"fmt"
-	"os"
 	"time"
 
 	validationmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
-	"github.com/carolsimone/continuo/pkg/events"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -35,10 +33,9 @@ const (
 // short-lived container that runs one DDL statement through the engine adapter and
 // exits. No S3, no candidate SQL, no table.
 func buildSchemaOpPodSpec(op, candidateSchema string) (corev1.PodSpec, error) {
-	image := os.Getenv("VALIDATION_IMAGE")
-	if image == "" {
-		return corev1.PodSpec{}, fmt.Errorf("%w: VALIDATION_IMAGE not configured (set it to the matching continuo-python-runtime-<engine> image) for schema op %s",
-			events.ErrPermanent, op)
+	image, err := validationImage("schema op " + op)
+	if err != nil {
+		return corev1.PodSpec{}, err
 	}
 	whFrom, err := warehouseSecretEnvFrom("schema op " + op)
 	if err != nil {
@@ -80,26 +77,39 @@ func schemaOpJob(op, candidateSchema, jobName, namespace string) (*batchv1.Job, 
 	if err != nil {
 		return nil, err
 	}
-	backoffLimit := int32(0)
-	ttl := int32(120)
-	activeDeadline := int64(SchemaOpJobTimeout / time.Second)
 	labels := map[string]string{
 		"app":              "continuo-schema-op",
 		"schema-op":        op,
 		"candidate-schema": sanitizeK8sLabel(candidateSchema),
 	}
+	return oneShotJob(metav1.ObjectMeta{Name: jobName, Namespace: namespace, Labels: labels}, SchemaOpJobTimeout, podSpec), nil
+}
+
+// oneShotJobTTL is how long a finished one-shot Job stays if its deletion
+// fails.
+const oneShotJobTTL = int32(120)
+
+// oneShotJob is a Job execution-controller creates for one short op of the
+// validation image and deletes once it has read the result: meta names it
+// and labels it (its pod template carries the same labels), Kubernetes never
+// runs it again (backoffLimit 0) and ends it after deadline, and a finished
+// Job whose deletion failed is removed after oneShotJobTTL.
+func oneShotJob(meta metav1.ObjectMeta, deadline time.Duration, podSpec corev1.PodSpec) *batchv1.Job {
+	backoffLimit := int32(0)
+	ttl := oneShotJobTTL
+	activeDeadline := int64(deadline / time.Second)
 	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{Name: jobName, Namespace: namespace, Labels: labels},
+		ObjectMeta: meta,
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            &backoffLimit,
 			TTLSecondsAfterFinished: &ttl,
 			ActiveDeadlineSeconds:   &activeDeadline,
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				ObjectMeta: metav1.ObjectMeta{Labels: meta.Labels},
 				Spec:       podSpec,
 			},
 		},
-	}, nil
+	}
 }
 
 // schemaOpJobTerminal reports whether the Job has reached a terminal state. Pod

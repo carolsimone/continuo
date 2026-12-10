@@ -216,10 +216,7 @@ describe('RunNodeTable', () => {
           { schema: 'bi', name: 'fx_rates_report', kind: 'view', owner: 'bi', depth: 1, allowed: false },
           { schema: 'e2e_schema', name: 'seed_table_1_view', kind: 'view', owner: 'core', depth: 1, allowed: true },
         ],
-        probes: [
-          { schema: 'bi', name: 'broken_view', ok: false, error: 'relation does not exist' },
-          { schema: 'bi', name: 'fine_view', ok: true, error: '' },
-        ],
+        drops: [],
       },
     })]);
     render(
@@ -229,9 +226,34 @@ describe('RunNodeTable', () => {
     expect(screen.queryByText('bi.fx_rates_report (view, owner bi)')).toBeNull();
     fireEvent.click(screen.getByText('seed_table_1').closest('tr')!);
     expect(screen.getByText('bi.fx_rates_report (view, owner bi)')).toBeInTheDocument();
-    expect(screen.getByText('bi.broken_view: relation does not exist')).toBeInTheDocument();
     expect(screen.queryByText(/seed_table_1_view/)).toBeNull();
-    expect(screen.queryByText(/fine_view/)).toBeNull();
+  });
+
+  // On a late-binding warehouse continuo drops the objects an operator
+  // acknowledged once the seed's load has succeeded; an object it could not
+  // drop is still there, so the attempt lists it with why.
+  it('lists the acknowledged objects the drop after the load could not remove', () => {
+    const attempts = groupAttemptsByTask([attempt('seed_table_1', 0, {
+      status: 'succeeded',
+      dependents_check: {
+        drop_semantics: 'late_binding', completeness: 'best_effort', checked: true,
+        dependents: [{ schema: 'bi', name: 'fx_rates_report', kind: 'view', owner: '', depth: 1, allowed: true }],
+        drops: [
+          { schema: 'bi', name: 'fx_rates_report', kind: 'view', outcome: 'failed', error: 'Access Denied' },
+          { schema: 'bi', name: 'fx_daily', kind: 'view', outcome: 'dropped', error: '' },
+          { schema: 'bi', name: 'old_view', kind: '', outcome: 'skipped', error: '' },
+        ],
+      },
+    })]);
+    render(
+      <RunNodeTable tasks={[task('seed_table_1', 'succeeded')]} attemptsByTask={attempts} edges={[]}
+        expandedProjects={new Set(['core'])} onProjectToggle={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByText('seed_table_1').closest('tr')!);
+    expect(screen.getByText('not dropped')).toBeInTheDocument();
+    expect(screen.getByText('bi.fx_rates_report: Access Denied')).toBeInTheDocument();
+    expect(screen.queryByText(/fx_daily/)).toBeNull();
+    expect(screen.queryByText(/old_view/)).toBeNull();
   });
 
   it('adds no findings row when the dependents check found nothing outside the allowed set', () => {
@@ -240,7 +262,7 @@ describe('RunNodeTable', () => {
       dependents_check: {
         drop_semantics: 'cascade', completeness: 'complete', checked: true,
         dependents: [{ schema: 'e2e_schema', name: 'v', kind: 'view', owner: 'core', depth: 1, allowed: true }],
-        probes: [],
+        drops: [{ schema: 'bi', name: 'fx_daily', kind: 'view', outcome: 'dropped', error: '' }],
       },
     })]);
     const { container } = render(

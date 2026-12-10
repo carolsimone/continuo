@@ -19,7 +19,7 @@ sequenceDiagram
   Cron->>ST: cronloop Pass(now) — ListDue: the due rows of schedules that are not paused, of every tenant, oldest next fire first, up to 100, no lock kept
   ST->>PG: begin transaction (one per due schedule, bounded by 30 s, under the row's tenant)
   Note over ST,PG: LoadForUpdate — lock the schedule's row<br/>Schedule.Due(now) → the latest due slot and the number of older slots it leaves unfired<br/>maintenance mode → the slot is consumed with no run (skipped_maintenance)<br/>StartRunHandler.HandleCronFire — the row authorises the fire, EnsureNoActiveRun (an active run → skipped_active, no run written)
-  Note over ST,PG: Planner.Schedule — LiveStamp: topology advisory lock, read live_release (release_id, promotion_seq)<br/>ScheduleGraph: the schedule's nodes in that release, their one-hop dbt-seed upstreams, the edges among them (an unknown-external node and a dormant node have no schedule and are no seed, so neither is in this graph)<br/>runplan.WholeSchedule{Operation}.Select → Plan{Tasks, Ready}<br/>withSeedReloads (every operation but test, a seed task to load): ViewClosure reads the views below each seed, whatever their schedule<br/>a load that drops the seed's table adds each view and materialized view below it, a dormant one included, as a rebuild task (Flow 14)
+  Note over ST,PG: Planner.Schedule — LiveStamp: topology advisory lock, read live_release (release_id, promotion_seq)<br/>ScheduleGraph: the schedule's nodes in that release, their one-hop dbt-seed upstreams, the edges among them (an unknown-external node and a dormant node have no schedule and are no seed, so neither is in this graph)<br/>runplan.WholeSchedule{Operation}.Select → Plan{Tasks, Ready}<br/>withSeedReloads (every operation but test, a seed task to load): ViewClosure reads the views below each seed, whatever their schedule<br/>a load that creates the seed's table again adds each view and materialized view below it, a dormant one included, as a rebuild task (Flow 14)
   alt selection refused — ErrEmptySelection (no live release, or no node of the schedule in it), ErrInvalidNodeType, ErrNoTests (operation=test)
     Note over ST,PG: NewPendingRun + SaveRun — runs INSERT stamped with the live release and scheduled_for = the slot<br/>Run.MarkDispatchTerminal → status=skipped (ErrNoTests) or status=failed with failure_reason empty_selection / invalid_node_type, refusal logged at WARN<br/>no task rows, no outbox row
   else selection planned
@@ -49,7 +49,7 @@ Step by step, for a planned run:
 1. A pass of the cron loop finds the schedule due and fires it in a transaction of its own, which locks the schedule's row and reads its latest due slot; `StartRunHandler.HandleCronFire` checks the active-run guard.
    (`StartRun` instead runs `StartInTransaction` in the transaction of `commands.Once`, which refuses a schedule name longer than 50 characters, the longest a run carries, with `INVALID_ARGUMENT` before it reads any schedule or the topology, then takes the topology lock and checks that a model of the live release carries the schedule's tag or the schedule has a row in `schedules`, then the active-run guard.)
 2. `Planner.Schedule` takes the topology lock, reads the live release and the schedule's graph in it, and `runplan.WholeSchedule` chooses the tasks and the ready ones.
-   `Planner.withSeedReloads` then applies the seed reload rules to a run that loads a seed (every operation but `test`): `TopologyRepository.ViewClosure` reads the views, materialized views and ephemeral nodes below each seed whatever their schedule, and a load that drops the seed's table adds each view and materialized view among them, a dormant one included, as a rebuild task that waits for the seed (Flow 14).
+   `Planner.withSeedReloads` then applies the seed reload rules to a run that loads a seed (every operation but `test`): `TopologyRepository.ViewClosure` reads the views, materialized views and ephemeral nodes below each seed whatever their schedule, and a load that creates the seed's table again adds each view and materialized view among them, a dormant one included, as a rebuild task that waits for the seed (Flow 14).
 3. `Run.Start` stores every task with the install's retry budget.
    On a run that writes its nodes each ready task claims its node's write lease, and one that gets none stays `pending` and waits (Flow 9a).
    `Run.Start` makes each other ready task `dispatched`, adds its attempt 0 (`dispatched`, first check due in 5 minutes) and records its `TaskDispatched`; the run becomes `running` with `planned_at` set, and one `task.dispatch:v1` row per task dispatched goes to `run_controller_outbox`.
@@ -574,7 +574,7 @@ The 5 minutes and the windows are fixed, not operator settings.
 
 An ad-hoc, one-task run for a single dbt node.
 Its synthesised schedule name is neither the schedule tag of a model of the live release nor a row of `schedules`, so `ListSchedules` does not list it.
-No schedule's run executes a dormant node (a node continuo builds that belongs to no schedule), except to rebuild a dormant view or materialized view below a seed: a run whose load of that seed drops the seed's table rebuilds it, and a rerun or rebase of that run rebuilds it again if the rebuild did not finish (Flow 14).
+No schedule's run executes a dormant node (a node continuo builds that belongs to no schedule), except to rebuild a dormant view or materialized view below a seed: a run whose load of that seed creates the seed's table again rebuilds it, and a rerun or rebase of that run rebuilds it again if the rebuild did not finish (Flow 14).
 Otherwise only a run started by hand executes it, and a single-node run does: the ui starts one from the node's page or from the ▶ on the dormant node in a schedule's graph, and a rerun of such a run runs the node again.
 
 ```mermaid
@@ -588,7 +588,7 @@ sequenceDiagram
   U->>UI: POST /api/nodes/:project/:schema/:table/run { request_id, source_run_id?, operation? }
   UI->>ST: StartSingleNodeRun(request_id, project_name, schema_name, table_name, metadata_source, source_run_id?, operation?)
   Note over ST: Server.StartSingleNodeRun — validate fields (INVALID_ARGUMENT on bad input)<br/>RunCommands.StartSingleNodeRun → commands.Once (claim the request id)<br/>release_of_run: GetRun(source) — absent → NotFound — not terminal → FailedPrecondition<br/>Run.HasTaskAt(node) — no such task → NotFound
-  Note over ST: StartSingleNodeRunHandler.HandleInTransaction — the transaction of commands.Once<br/>Planner.SingleNode — release: the source's (release_of_run — none → ErrSourceHasNoRelease) or the live one (latest)<br/>Graph(release, [node key]) → runplan.SingleNode{Key, ProjectName, Operation}.Select<br/>a seed target (operation other than test): the seed reload rules add the views a dropping load rebuilds (Flow 14)<br/>NewSingleNodeRun — kind='single_node_run', schedule_name='single-node-run-<8hex>', stamped with that release<br/>Planner.Start — one task, ready at creation → it claims its node's write lease (operation test claims none): with the lease, its attempt 0 and one task.dispatch:v1 (operation, timeout_seconds) in run_controller_outbox<br/>when another task holds the node, the task stays pending, waiting for the lease (Flow 9a)
+  Note over ST: StartSingleNodeRunHandler.HandleInTransaction — the transaction of commands.Once<br/>Planner.SingleNode — release: the source's (release_of_run — none → ErrSourceHasNoRelease) or the live one (latest)<br/>Graph(release, [node key]) → runplan.SingleNode{Key, ProjectName, Operation}.Select<br/>a seed target (operation other than test): the seed reload rules add the views a full refresh of the seed rebuilds (Flow 14)<br/>NewSingleNodeRun — kind='single_node_run', schedule_name='single-node-run-<8hex>', stamped with that release<br/>Planner.Start — one task, ready at creation → it claims its node's write lease (operation test claims none): with the lease, its attempt 0 and one task.dispatch:v1 (operation, timeout_seconds) in run_controller_outbox<br/>when another task holds the node, the task stays pending, waiting for the lease (Flow 9a)
   alt refused — ErrTargetNotFound (the node is not in the release, or another project owns it), ErrExternalNode (the node is an unknown-external node, checked before the project), ErrFullRefreshUnsupported, ErrSeedFullRefreshDisabled, ErrAcknowledgementNotAllowed, ErrNoTests, ErrInvalidNodeType, ErrSourceHasNoRelease
     ST-->>UI: NotFound | InvalidArgument | FailedPrecondition (commandError) — transaction rolled back, no run
     UI-->>U: 404 | 400 | 409
@@ -610,8 +610,8 @@ sequenceDiagram
 > A single-node test against a target with no known-positive `test_count` (a known zero or unset count) is refused with `ErrNoTests` (`FailedPrecondition`) — unlike a whole-schedule test (Flow 1), whose `ErrNoTests` records a `skipped` run.
 >
 > `operation=full_refresh` rebuilds the target from scratch: the project's `full_refresh` command for a `dbt-model` (`dbt run --full-refresh --select <node>` by default), or the project's `seed_full_refresh` command for a `dbt-seed` (`dbt seed --full-refresh --select <node>` by default — a distinct, optional key from the plain `seed` command; see `components/execution-controller.md`).
-> A seed's full refresh is an operator's request under the seed reload rules (Flow 14): the run also rebuilds the continuo views below the seed, the seed's own task runs `full_refresh` only for a schema-bound seed that leaves `+full_refresh` unset and `run` where the plain load already drops the table, and `acknowledged_dependents` names the objects outside continuo its dependents check may let the load drop.
-> A schema-bound seed set to `+full_refresh: false` is fully refreshed too: the operator's request overrides the setting for that run.
+> A seed's full refresh is an operator's request under the seed reload rules (Flow 14): the run also rebuilds the continuo views below the seed, the seed's own task runs `full_refresh` only for a seed that leaves `+full_refresh` unset and `run` where `+full_refresh: true` already creates the table again, and `acknowledged_dependents` names the objects outside continuo its dependents check lets the load go past, which are gone after the load.
+> A seed set to `+full_refresh: false` is fully refreshed too: the operator's request overrides the setting for that run.
 > The seed's task runs `run` (the plain `seed` command) and carries the mark `overrides_full_refresh_setting`, so continuo-dbt adds its full refresh macro to a copy of the project and dbt drops and creates the table (on Trino the seed load macro replaces it) (see "Full refresh, seed loads, and dependent views" in `components/execution-controller.md`).
 > A single-node run of another operation that must load changed columns of such a seed is refused with `ErrSeedFullRefreshDisabled` (`InvalidArgument`).
 > It is single-node only — `StartRun` rejects `operation=full_refresh` with `INVALID_ARGUMENT` before any transaction opens, since a full refresh is never fanned out across a schedule.
@@ -979,13 +979,13 @@ A succeeded task of a run that names a release (a promote-seed run, or a rerun o
 While maintenance mode is on no pass runs and no run is created.
 
 The run's operation is the default `operation=""` (`run`).
-Each task carries its own operation, which the seed reload rules set (Flow 14): a seed task keeps `run`, which `execution-controller`'s `CommandResolver` resolves to the project's plain `seed` key (`dbt seed --select <node>` by default, or the project's own dialect equivalent), except a Postgres seed whose columns changed while it leaves `+full_refresh` unset, which gets `full_refresh` and the project's optional `seed_full_refresh` key.
+Each task carries its own operation, which the seed reload rules set (Flow 14): a seed task keeps `run`, which `execution-controller`'s `CommandResolver` resolves to the project's plain `seed` key (`dbt seed --select <node>` by default, or the project's own dialect equivalent), except a seed whose columns changed while it leaves `+full_refresh` unset, which gets `full_refresh` and the project's optional `seed_full_refresh` key.
 What the plain load does depends on the warehouse: on Postgres it truncates and inserts, or drops the table with `cascade` and creates it again when the seed sets `+full_refresh: true`; on Trino execution-controller runs it with its seed load macro, which replaces the table in one commit, never drops it, and keeps its column types unless the load is a full refresh.
-Every run that loads a seed — cron and manual runs that load the seeds their nodes read, this promote-seed run, a single-node run, a rerun and a rebase — applies the same rules, so a load that drops the table also rebuilds the continuo views below the seed in the same run, a dormant one included.
+Every run that loads a seed — cron and manual runs that load the seeds their nodes read, this promote-seed run, a single-node run, a rerun and a rebase — applies the same rules, so a load that creates the table again also rebuilds the continuo views below the seed in the same run, a dormant one included.
 See **Full refresh, seed loads, and dependent views** in `components/execution-controller.md` and "Seed reloads" in `components/run-controller.md`.
 
 **Seed reload notices.**
-When the parse result arrives, release-controller stores on the release one notice per changed seed whose load will drop its table or be refused, built against production with the same rules, and sends each such seed that will load to the seed-build leg with a report-mode dependents check against its production table; the leg's findings update the notice.
+When the parse result arrives, release-controller stores on the release one notice per changed seed whose load will create its table again or be refused, built against production with the same rules, and sends each such seed that will load to the seed-build leg with a report-mode dependents check against its production table; the leg's findings update the notice.
 `GET /releases/{id}`, the release page and `continuo release notices` show them.
 A fix's release check and a rebaseline release get none, and a notice never rejects a release (Flow 14).
 
@@ -1637,7 +1637,7 @@ Details in `docs/arch/components/catalog.md`, "Backup: the scheduled backup and 
 
 ## 14. Seed Reload That Drops the Table (Postgres)
 
-A seed load that drops the seed's table rebuilds, in the same run, the continuo views below the seed.
+A seed's full refresh creates the seed's table again and rebuilds, in the same run, the continuo views below the seed; a plain load keeps the table on every warehouse and rebuilds nothing.
 The trace: finance promotes a release that adds the column `source` to `analytics.seed_fx_rates_eur`, a seed set to `+full_refresh: true`, which two continuo views read: `analytics.fx_rates_current` over the seed and `analytics.fx_rates_latest_eur` over that view.
 A view below the seed is rebuilt whatever its schedule: a dormant view, which belongs to no schedule, is rebuilt like the others, and a rerun or rebase of the run rebuilds it again if its rebuild did not finish.
 The warehouse is Postgres (`WAREHOUSE_ENGINE=postgres`, family `schema_bound`).
@@ -1688,7 +1688,8 @@ sequenceDiagram
   end
 ```
 
-> On Trino (`late_binding`) the planner plans every load as one that creates the table again, and gives the seed's task its operation by the schema-bound rules; its dependents check runs in `report` mode and never stops the load; continuo-dbt's seed load macro replaces the table in one commit without dropping it, so the views stay in place and their outages open `stale`; a materialized view below the seed is rebuilt with `full_refresh`; and once the load has succeeded execution-controller probes each view outside continuo the dependents check found, with a one-shot `probe-views` Job whose answers ride on the seed's final report.
+> On Trino (`late_binding`) the planner applies the same rule: the same load, the same rebuilds and a `check`-mode dependents check that stops the load on an object outside continuo nobody acknowledged; continuo-dbt's seed load macro replaces the table in one commit without dropping it, so the views stay in place and their outages open `stale`, and a materialized view below the seed is rebuilt with `full_refresh`.
+> The objects an operator acknowledged survive that load, so once it has succeeded execution-controller drops them with a one-shot `drop-dependents` Job (`VALIDATION_OP=drop_dependents`) before it stores the load's exit record, and what the drop did to each object rides on the seed's final report as the findings' `drops`; a load that fails drops nothing.
 > With `+full_refresh` unset on Postgres, step 5 gives the seed's task `full_refresh` (reason `columns changed`), and step 6 runs the block's `seed_full_refresh` command, or fails the task `seed_full_refresh_undefined` before any container when the block has none.
 > With `+full_refresh: false`, step 5 refuses the seed's task: it is stored failed `seed_full_refresh_disabled` with no dispatch and both views skipped.
 > An operator's full refresh of that seed (`StartSingleNodeRun` with `operation=full_refresh`, or a rerun or rebase of one) is not refused: it overrides the setting for its run.
@@ -1822,10 +1823,10 @@ sequenceDiagram
   EC2-->>W: FileStored(location)
   W->>K: seal the exit record on the Job (annotation)
   W->>EC2: Exit(ending, containers with each init container's result block, last 50 lines with row dumps cut, location, files: parse-cache staged, digest)
-  opt a report-mode seed load that succeeded, with views outside the allowed set
-    EC2->>K: the probe-views Job execution-controller creates itself (under 40 s, outside any transaction)
+  opt a late-binding seed load that succeeded, with objects an operator acknowledged
+    EC2->>K: the drop-dependents Job execution-controller creates itself (under 40 s, outside any transaction)
   end
-  Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts (parse_cache hydrated), dependents check findings and probes → model.Classify → report, row done (capacity released)
+  Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts (parse_cache hydrated), dependents check findings and drops → model.Classify → report, row done (capacity released)
   EC2-->>W: ExitStored(attempt, digest)
   EC2->>R: publish task.status.updated:v1
   W->>K: note the record stored, delete the Job after JOB_TTL_SECONDS
@@ -1846,8 +1847,8 @@ Step by step:
    A start error, the start timeout or the deadline make the worker delete the Job and keep the word it judged.
 5. Once the attempt ended, the worker delivers the main container's log, which execution-controller stores under the attempt's log key as it stores a log it reads itself, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), reads each init container's log for the result block it printed and the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
-   A `report`-mode seed load the record shows succeeded, with dependents outside the allowed set, has those views probed first, outside any transaction, by a Job execution-controller creates itself (`service/viewprobe`).
-7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and the probes' answers and frees its Job capacity, then answers ExitStored.
+   A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped first, outside any transaction, by a Job execution-controller creates itself (`model.Deployment.DependentsDropDue`, `workerreports.Service.dropBefore`).
+7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and what the drop did to each acknowledged object, and frees its Job capacity, then answers ExitStored.
    The worker deletes the Job once `JOB_TTL_SECONDS` passed.
 
 - A Run the worker acts on without creating a Job (a refused recipe, a name another attempt's Job holds, a Job Kubernetes refused three times) is answered by an exit record that carries the worker's "done up to".

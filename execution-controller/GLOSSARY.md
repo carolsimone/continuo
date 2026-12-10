@@ -51,9 +51,9 @@ _Avoid_: tombstone, cancel flag, block list
 
 ### After a seed reload
 
-**View probe**:
-A short check, after a seed reload in a warehouse that keeps views across a table's drop, that asks each view outside continuo whether it still answers.
-_Avoid_: health check, view test
+**Dependents drop**:
+The short Job, after a seed's full refresh succeeded on a warehouse that keeps views across a table's re-creation, that drops the objects outside continuo an operator acknowledged, as Postgres's cascade drops them inside the load.
+_Avoid_: cleanup, cascade
 
 ### Workers
 

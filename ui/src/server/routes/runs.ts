@@ -87,11 +87,12 @@ function toDependentsCheck(p: any) {
       depth: Number(d.depth ?? 0),
       allowed: Boolean(d.allowed),
     })),
-    probes: (p.probes ?? []).map((v: any) => ({
-      schema: v.schema,
-      name: v.name,
-      ok: Boolean(v.ok),
-      error: v.error,
+    drops: (p.drops ?? []).map((d: any) => ({
+      schema: d.schema,
+      name: d.name,
+      kind: d.kind,
+      outcome: d.outcome,
+      error: d.error,
     })),
   };
 }

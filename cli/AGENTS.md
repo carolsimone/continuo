@@ -12,7 +12,7 @@ New behavior composes public RPCs client-side; it does not reach into component 
 Every CLI command that starts a run, and `schedule cancel`, sends one UUID `request_id` per invocation (`CONTINUO_REQUEST_ID` when set, otherwise a fresh UUIDv4) to `run-controller`'s `run.v1.RunService`, and retries the command on `UNAVAILABLE` (not for maintenance mode) and `ABORTED` with the same id, so a lost response never starts a second run.
 `continuo schedule graph` reads the schedule graph from `RunService`, and its JSON carries the schedule name, its nodes (table, schema, project, node type and `dormant`) and its edges.
 `dormant` is true for a node continuo builds that belongs to no schedule.
-Only a run started by hand executes such a node, with one exception: a run whose load of a seed drops the seed's table rebuilds the dormant views and materialized views below that seed.
+Only a run started by hand executes such a node, with one exception: a run whose load of a seed creates the seed's table again (a full refresh) rebuilds the dormant views and materialized views below that seed.
 `continuo node list` lists every node the live release builds, one that never ran included (`task_count` 0 and no `last_run_at`), each with its `node_type` and `dormant`, and `--dormant` lists only the dormant nodes.
 
 `schedule set-cron <name> <cron> <timezone> [description]`, `schedule remove-cron <name>`, `schedule pause <name>` and `schedule resume <name>` edit a schedule's cron through `UpsertSchedule` and `DeleteSchedule`.

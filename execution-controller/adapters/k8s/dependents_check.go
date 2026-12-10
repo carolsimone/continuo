@@ -3,7 +3,6 @@ package k8s
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 
 	validationmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
@@ -24,10 +23,9 @@ import (
 // configured, or the relation does not split on its first dot into a schema
 // and a table.
 func dependentsCheckInitContainer(p seedreload.DependentsCheck, nodeID string) (corev1.Container, error) {
-	image := os.Getenv("VALIDATION_IMAGE")
-	if image == "" {
-		return corev1.Container{}, fmt.Errorf("%w: VALIDATION_IMAGE not configured (set it to the matching continuo-python-runtime-<engine> image) for the dependents check of node %s",
-			events.ErrPermanent, nodeID)
+	image, err := validationImage("the dependents check of node " + nodeID)
+	if err != nil {
+		return corev1.Container{}, err
 	}
 	schema, table, ok := validationmodel.SeedRelation(p.Relation)
 	if !ok {

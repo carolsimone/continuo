@@ -30,6 +30,15 @@ func TestFamilyOf(t *testing.T) {
 	}
 }
 
+func TestLeavesDependents(t *testing.T) {
+	if !LateBinding.LeavesDependents() {
+		t.Error("a late_binding engine leaves the objects that read a table in place")
+	}
+	if SchemaBound.LeavesDependents() {
+		t.Error("a schema_bound engine's cascade drops the objects that read a table")
+	}
+}
+
 // The chart refuses an install whose validation.engine is not in its list, so
 // an engine the chart accepts but this map lacks would stop run-controller at boot.
 func TestFamiliesMatchTheChartsEngines(t *testing.T) {

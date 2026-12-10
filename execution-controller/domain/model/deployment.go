@@ -463,17 +463,18 @@ func (d *Deployment) Observe(f AttemptFacts) bool {
 	return changed
 }
 
-// RecordProbes sets probes as the answers of the findings the attempt settles
-// on, when it has findings that hold none yet. The findings are copied, never
-// changed in place. It reports whether it set them.
-func (d *Deployment) RecordProbes(probes []seedreload.Probe) bool {
+// RecordDrops sets drops as what the drop after the seed's load did to the
+// acknowledged objects, on the findings the attempt settles on, when it has
+// findings that hold no drops yet. The findings are copied, never changed in
+// place. It reports whether it set them.
+func (d *Deployment) RecordDrops(drops []seedreload.Drop) bool {
 	f := d.facts.DependentsCheck
-	if len(probes) == 0 || f == nil || len(f.Probes) > 0 {
+	if len(drops) == 0 || f == nil || len(f.Drops) > 0 {
 		return false
 	}
-	probed := *f
-	probed.Probes = probes
-	d.facts.DependentsCheck = &probed
+	dropped := *f
+	dropped.Drops = drops
+	d.facts.DependentsCheck = &dropped
 	return true
 }
 

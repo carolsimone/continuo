@@ -158,7 +158,7 @@ func TestList_DormantFlagAndNeverRunNode(t *testing.T) {
 	long := strings.Join(strings.Fields(NewListCommand(nil, nil, nil, nil).Long), " ")
 	assert.Contains(t, long, `--dormant`, "the help names the flag")
 	assert.Contains(t, long, `"node_type":string,"dormant":bool`, "the help shows both fields in the output shape")
-	assert.Contains(t, long, "any run whose load of a seed drops the seed's table includes it only to rebuild it, as a view or materialized view below that seed",
+	assert.Contains(t, long, "any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed",
 		"the help says what a dormant node is, and which run includes one only to rebuild it")
 	assert.Contains(t, long, "dormant is true for a node continuo builds that belongs to no schedule", "the help says what dormant means")
 	assert.NotContains(t, long, "schedule tag", "an untagged seed takes the seed schedule and is not dormant, so the help never defines dormant by a missing tag")

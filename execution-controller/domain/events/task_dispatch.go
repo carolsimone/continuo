@@ -32,7 +32,7 @@ type TaskDispatch struct {
 	JobName        string
 	TimeoutSeconds int64
 	// DependentsCheck is the check a seed's pod runs against the warehouse
-	// before the load that drops its table; nil for every other task.
+	// before the load that creates its table again; nil for every other task.
 	DependentsCheck *seedreload.DependentsCheck
 	// OverridesFullRefreshSetting is true when the seed's load overrides its
 	// +full_refresh: false for this task: the team container runs the plain
