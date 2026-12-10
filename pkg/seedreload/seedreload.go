@@ -66,6 +66,12 @@ const (
 	TriggerFullRefresh Trigger = "full_refresh"
 )
 
+// SplitObject splits a "<schema>.<name>" object name on its first dot.
+func SplitObject(object string) (schema, name string) {
+	schema, name, _ = strings.Cut(object, ".")
+	return schema, name
+}
+
 // NormalizeObjects trims, lowercases, de-duplicates and sorts a list of
 // "<schema>.<name>" object names and drops the empty ones. The result is never nil.
 func NormalizeObjects(names []string) []string {

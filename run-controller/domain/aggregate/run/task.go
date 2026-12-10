@@ -36,7 +36,7 @@ type Task struct {
 	// its table; nil on every other task.
 	DependentsCheck *seedreload.DependentsCheck
 	// OverridesFullRefreshSetting is true on the task of a seed whose load
-	// drops its table although its +full_refresh: false keeps it on every
+	// creates its table again although its +full_refresh: false keeps it on every
 	// other load: an operator's full refresh. False on every other task.
 	OverridesFullRefreshSetting bool
 	// RebuildOf is the seed whose load drops the relation this task

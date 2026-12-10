@@ -141,7 +141,7 @@ app.kubernetes.io/name: {{ .name }}
      for a changed dbt test, so a release with a changed test would promote its
      bind unvalidated; v0.5.x-v0.14.x predate the dependents_check and
      build_from_prod ops (added in v0.15.0) — execution-controller runs
-     dependents_check before every seed load that drops its table and
+     dependents_check before every seed load that creates its table again and
      build_from_prod for every unchanged upstream a release check builds, so
      each such load and release check would fail. Together the three gates
      refuse every tag below v0.15.0. A
@@ -171,7 +171,7 @@ app.kubernetes.io/name: {{ .name }}
 {{- fail (printf "validation.imageTag=%q predates check_binds (dbt-test bind checks, added in v0.5.0): topology-controller already emits \"kind: check_binds\" nodes for a changed dbt test, but this runner does not run them and would report success without checking that the test binds, so a release with a changed test would promote its bind unvalidated. Re-pin validation.imageTag to \"v0.5.0\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- if regexMatch "^v0\\.([5-9]|1[0-4])\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates the dependents_check and build_from_prod ops (added in v0.15.0): execution-controller runs dependents_check before every seed load that drops its table and build_from_prod for every unchanged upstream a release check builds, and this runner knows neither op, so each such load and release check would fail. Re-pin validation.imageTag to \"v0.15.0\" or later, or drop the override to track the chart's default." $tag) -}}
+{{- fail (printf "validation.imageTag=%q predates the dependents_check and build_from_prod ops (added in v0.15.0): execution-controller runs dependents_check before every seed load that creates its table again and build_from_prod for every unchanged upstream a release check builds, and this runner knows neither op, so each such load and release check would fail. Re-pin validation.imageTag to \"v0.15.0\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- if regexMatch "^v0\\.1[56]\\." $bareTag -}}
 {{- fail (printf "validation.imageTag=%q predates the report-mode dependents check that exits 0 by itself (added in v0.17.0): execution-controller runs a seed's dependents check in report mode as its one plain command, and this runner exits 2 there when it cannot run the check, which fails the seed's load. Re-pin validation.imageTag to \"v0.18.0\" or later, or drop the override to track the chart's default." $tag) -}}

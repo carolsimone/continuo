@@ -11,8 +11,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/stretchr/testify/assert"
@@ -29,11 +31,12 @@ import (
 func TestDropJob_RunsTheDropOpOnTheAcknowledgedObjects(t *testing.T) {
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-trino:v0.18.0")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse-validation")
-	job, err := dropJob(ports.DropRequest{JobName: "finance-analytics-seed-fx-rates-eur-6f1c-0", Schema: "analytics", Table: "seed_fx_rates_eur",
-		Objects: []string{"bi.fx_rates_report"}}, "default")
+	job, err := dropJob(ports.DropRequest{JobName: "finance-analytics-seed-fx-rates-eur-6f1c-0",
+		DependentsDrop: model.DependentsDrop{Schema: "analytics", Table: "seed_fx_rates_eur", Objects: []string{"bi.fx_rates_report"}}}, "default")
 	require.NoError(t, err)
 	assert.Equal(t, "continuo-dependents-drop", job.Labels["app"])
-	assert.Equal(t, int64(30), *job.Spec.ActiveDeadlineSeconds, "under the 40 s the drop may take, so the log can still be read")
+	assert.Equal(t, int64(30), *job.Spec.ActiveDeadlineSeconds, "10 s under the 40 s the drop may take, so the log can still be read")
+	assert.Equal(t, 40*time.Second, ports.DropTimeout)
 	assert.Equal(t, int32(120), *job.Spec.TTLSecondsAfterFinished)
 	assert.Equal(t, int32(0), *job.Spec.BackoffLimit, "a drop that failed is never run again by Kubernetes")
 	require.Len(t, job.Spec.Template.Spec.Containers, 1)
@@ -58,8 +61,9 @@ func TestDropJobName_KeepsTwoLongParentsApart(t *testing.T) {
 
 func TestDropJob_RefusesAMissingImage(t *testing.T) {
 	t.Setenv("VALIDATION_IMAGE", "")
-	_, err := dropJob(ports.DropRequest{JobName: "j", Schema: "a", Table: "b", Objects: []string{"bi.v"}}, "default")
+	_, err := dropJob(ports.DropRequest{JobName: "j", DependentsDrop: model.DependentsDrop{Schema: "a", Table: "b", Objects: []string{"bi.v"}}}, "default")
 	require.Error(t, err)
+	assert.ErrorIs(t, err, events.ErrPermanent, "a missing image fails the attempt for good")
 }
 
 // The Job watch selects JobSelector; a drop Job and its pods must not match
@@ -69,7 +73,7 @@ func TestDropJob_IsInvisibleToTheJobWatch(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh")
 	sel, err := labels.Parse(JobSelector)
 	require.NoError(t, err)
-	job, err := dropJob(ports.DropRequest{JobName: "j", Schema: "a", Table: "b", Objects: []string{"bi.v"}}, "default")
+	job, err := dropJob(ports.DropRequest{JobName: "j", DependentsDrop: model.DependentsDrop{Schema: "a", Table: "b", Objects: []string{"bi.v"}}}, "default")
 	require.NoError(t, err)
 	assert.False(t, sel.Matches(labels.Set(job.Labels)))
 	assert.False(t, sel.Matches(labels.Set(job.Spec.Template.Labels)))
@@ -127,7 +131,7 @@ func dropTestDropper(t *testing.T, cs *fake.Clientset) *dependentsDropper {
 	return &dependentsDropper{client: c, namespace: "ns", logger: logger}
 }
 
-var dropReq = ports.DropRequest{JobName: "seed-job-0", Schema: "analytics", Table: "seed", Objects: []string{"bi.v"}}
+var dropReq = ports.DropRequest{JobName: "seed-job-0", DependentsDrop: model.DependentsDrop{Schema: "analytics", Table: "seed", Objects: []string{"bi.v"}}}
 
 // generatingClientset is a fake clientset that names a Job created with
 // generateName as the API server does: the prefix and a suffix of its own.

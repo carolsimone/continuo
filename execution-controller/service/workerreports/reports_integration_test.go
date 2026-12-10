@@ -92,7 +92,7 @@ func (w *fakeWarehouse) DropDependents(_ context.Context, req ports.DropRequest)
 	readers := w.reads[req.Schema+"."+req.Table]
 	drops := make([]seedreload.Drop, 0, len(req.Objects))
 	for _, object := range req.Objects {
-		schema, name, _ := strings.Cut(object, ".")
+		schema, name := seedreload.SplitObject(object)
 		kind, ok := readers[object]
 		if !ok {
 			drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Outcome: pkgmodel.DependentsDropOutcomeSkipped})
@@ -322,8 +322,8 @@ func TestExit_ALateBindingLoadThatSucceededDropsTheObjectsAnOperatorAcknowledged
 	require.NotNil(t, reports[0].DependentsCheck)
 	assert.Len(t, reports[0].DependentsCheck.Dependents, 2)
 	assert.ElementsMatch(t, []pkgevents.DependentDrop{
-		{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: "dropped"},
-		{Schema: "bi", Name: "fx_rates_old", Outcome: "skipped"},
+		{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: string(pkgmodel.DependentsDropOutcomeDropped)},
+		{Schema: "bi", Name: "fx_rates_old", Outcome: string(pkgmodel.DependentsDropOutcomeSkipped)},
 	}, reports[0].DependentsCheck.Drops)
 }
 
@@ -380,8 +380,8 @@ func TestExit_ADropThatCannotRunMarksEachObjectFailed(t *testing.T) {
 	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
 	require.NotNil(t, reports[0].DependentsCheck)
 	assert.Equal(t, []pkgevents.DependentDrop{
-		{Schema: "bi", Name: "fx_rates_old", Outcome: "failed", Error: "the drop Job did not end: context deadline exceeded"},
-		{Schema: "bi", Name: "fx_rates_report", Outcome: "failed", Error: "the drop Job did not end: context deadline exceeded"},
+		{Schema: "bi", Name: "fx_rates_old", Outcome: string(pkgmodel.DependentsDropOutcomeFailed), Error: "the drop Job did not end: context deadline exceeded"},
+		{Schema: "bi", Name: "fx_rates_report", Outcome: string(pkgmodel.DependentsDropOutcomeFailed), Error: "the drop Job did not end: context deadline exceeded"},
 	}, reports[0].DependentsCheck.Drops)
 }
 

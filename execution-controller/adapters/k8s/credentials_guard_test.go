@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	validationmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
@@ -114,8 +115,8 @@ func jobPodSpecKinds(t *testing.T) map[string]corev1.PodSpec {
 	spec, err = buildSchemaOpPodSpec(schemaOpEnsure, "_candidate_rel1")
 	add("schema op", spec, err)
 
-	drop, err := dropJob(ports.DropRequest{JobName: "finance-seed-fx", Schema: "analytics", Table: "seed_fx_rates_eur",
-		Objects: []string{"reporting.fx_rates_view"}}, "default")
+	drop, err := dropJob(ports.DropRequest{JobName: "finance-seed-fx", DependentsDrop: validationmodel.DependentsDrop{
+		Schema: "analytics", Table: "seed_fx_rates_eur", Objects: []string{"reporting.fx_rates_view"}}}, "default")
 	require.NoError(t, err, "drop dependents")
 	specs["drop dependents"] = drop.Spec.Template.Spec
 	return specs

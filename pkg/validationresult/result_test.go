@@ -185,7 +185,7 @@ func TestParseWarehouseRead_ReadsADropDependentsBlock(t *testing.T) {
 	if len(p.Skipped) != 1 || p.Skipped[0] != "bi.other" {
 		t.Fatalf("skipped = %+v", p.Skipped)
 	}
-	if want := (FailedDrop{DroppedObject: DroppedObject{Schema: "bi", Name: "fx_report", Kind: "view", Depth: 1}, Error: "permission denied"}); len(p.Failed) != 1 || p.Failed[0] != want {
+	if want := (FailedDrop{Schema: "bi", Name: "fx_report", Kind: "view", Depth: 1, Error: "permission denied"}); len(p.Failed) != 1 || p.Failed[0] != want {
 		t.Fatalf("failed = %+v", p.Failed)
 	}
 }

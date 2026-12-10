@@ -161,7 +161,7 @@ type RunServiceClient interface {
 	// PreviewSingleNodeRun reports the run StartSingleNodeRun would create for
 	// the same request, without creating it: the release it would run on, each
 	// task with its operation and plan reason (a seed's load, the continuo views
-	// it rebuilds), the nodes below a seed whose load drops its table that
+	// it rebuilds), the nodes below a seed whose load creates its table again that
 	// refresh only on their own schedule, and, when the start would refuse the
 	// request, the refusal. It writes nothing: no run, no task and no command
 	// record. It takes no request_id, and maintenance mode does not refuse it.
@@ -762,7 +762,7 @@ type RunServiceServer interface {
 	// PreviewSingleNodeRun reports the run StartSingleNodeRun would create for
 	// the same request, without creating it: the release it would run on, each
 	// task with its operation and plan reason (a seed's load, the continuo views
-	// it rebuilds), the nodes below a seed whose load drops its table that
+	// it rebuilds), the nodes below a seed whose load creates its table again that
 	// refresh only on their own schedule, and, when the start would refuse the
 	// request, the refusal. It writes nothing: no run, no task and no command
 	// record. It takes no request_id, and maintenance mode does not refuse it.

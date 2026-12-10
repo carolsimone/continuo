@@ -147,8 +147,11 @@ type DroppedObject struct {
 // FailedDrop is one object a drop of the dependents could not drop, and the
 // first line of why.
 type FailedDrop struct {
-	DroppedObject
-	Error string `json:"error"`
+	Schema string `json:"schema"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	Depth  int    `json:"depth"`
+	Error  string `json:"error"`
 }
 
 // ParseWarehouseRead decodes the dependents check or drop block in raw with

@@ -366,7 +366,7 @@ func checkModeDependentsCheck() *seedreload.DependentsCheck {
 		Relation: "analytics.seed_fx_rates_eur", Allowed: []string{"analytics.fx_rates_current"}, Acknowledged: []string{}}
 }
 
-// fxReloadPlan is the plan of a load of the seed that drops its table: the
+// fxReloadPlan is the plan of a load of the seed that creates its table again: the
 // seed loads with a full refresh and a dependents check, and the view it drops is
 // rebuilt after it.
 func fxReloadPlan(pf *seedreload.DependentsCheck) runplan.Plan {

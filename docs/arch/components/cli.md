@@ -163,7 +163,7 @@ When the live release is no longer `<release-id>`, run-controller refuses with `
 
 `node list` passes each `NodeSummary` through (`task_count` is the tasks in the node's stats window, at most 50): `last_status` is the newest task's status (`succeeded`, `failed`, `running`, `stopping`, `queued`, `dispatched`, `cancelled`, `skipped` or `pending`; its `Long` help names them all), `timeout_seconds` is the timeout the node's tasks get and `timeout_declared` says whether the live release declares it (`true`) or it is the install default (`false`); both fields are always present.
 `node_type` is the node's type in the live release and `dormant` is true for a node continuo builds that belongs to no schedule; both are always present.
-A run started by hand executes a dormant node (`node run`), and any run whose load of a seed drops the seed's table includes it only to rebuild it, as a view or materialized view below that seed; a rerun or rebase of that run rebuilds it again if the rebuild did not finish.
+A run started by hand executes a dormant node (`node run`), and any run whose load of a seed creates the seed's table again includes it only to rebuild it, as a view or materialized view below that seed; a rerun or rebase of that run rebuilds it again if the rebuild did not finish.
 A node that never ran has `task_count` 0, `last_status` `""` and no `last_run_at` or measured statistics, and is listed after the nodes that ran.
 The human table on stderr ends with a `DORMANT` column (`yes` or `-`).
 
@@ -282,7 +282,7 @@ The same id with other arguments is `ALREADY_EXISTS`, reported as `conflict` (ex
 The JSON keys that name a run are `run_id`, `last_run_id` and `run_status`; `has_active_run` says whether a run holds the schedule and `task_count` counts a node's tasks in its stats window.
 `schedule graph` emits `{schedule_name, nodes:[{table_name, schema_name, project_name, node_type, dormant}], edges:[{from_node_id, to_node_id}]}` and carries no owner, criticality, timestamps or status.
 `dormant` is always present: true for a node continuo builds that belongs to no schedule (the graph holds one only as an upstream of a node that reads it).
-A run started by hand (`node run`) executes such a node, and no cron or schedule run includes it, except to rebuild it as a dormant view or materialized view below a seed: a run whose load of that seed drops the seed's table rebuilds it, and a rerun or rebase of that run rebuilds it again if the rebuild did not finish.
+A run started by hand (`node run`) executes such a node, and no cron or schedule run includes it, except to rebuild it as a dormant view or materialized view below a seed: a run whose load of that seed creates the seed's table again rebuilds it, and a rerun or rebase of that run rebuilds it again if the rebuild did not finish.
 It is false for every other node, an `unknown-external` one included.
 A node of `node_type` `unknown-external` is a table no node builds: its `project_name` is empty, its id (in an edge) is `.<schema>.<table>`, nothing runs it, and the `node` commands, which take a project, cannot address it (`run-controller` refuses an empty project as `INVALID_ARGUMENT`, which the CLI reports as `usage`, exit 2).
 `run graph` lists tasks only, so it never lists an unknown-external node.

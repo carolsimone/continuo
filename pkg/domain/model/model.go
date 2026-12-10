@@ -52,7 +52,7 @@ func BuiltNodeTypes() []NodeType {
 
 // IsDormant reports whether a node of type t with this schedule is dormant: a
 // release builds it and it belongs to no schedule. A run started by hand
-// executes it, and any run whose load of a seed drops the seed's table includes
+// executes it, and any run whose load of a seed creates the seed's table again includes
 // it only to rebuild it, as a view or materialized view below that seed. A
 // rerun or rebase of such a run executes that rebuild again when the rebuild
 // did not finish. A dbt test, a table no node builds and an undeclared type are

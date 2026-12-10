@@ -74,7 +74,7 @@ func (s Selection) RefreshOnSchedule() []seedreload.Boundary {
 //
 // Every selection that loads a seed, in a run whose operation is not test,
 // applies the seed reload rules of Family, the install's warehouse family, and
-// Engine, its WAREHOUSE_ENGINE: a load that drops the seed's table rebuilds
+// Engine, its WAREHOUSE_ENGINE: a load that creates the seed's table again rebuilds
 // the views below it in the same run, and a load no command can apply is
 // refused. Start counts each refused task on Metrics and logs it on Logger
 // once the run's transaction commits; a nil Metrics or Logger skips that part.

@@ -492,7 +492,7 @@ release builds (runtime `dbt` or `python`, other than `dbt-test`),
 true for a built type with an empty schedule: a dormant node.
 Only a run
 started by hand executes a dormant node, with one exception: a run whose load
-of a seed drops the seed's table rebuilds the dormant views and materialized
+of a seed creates the seed's table again rebuilds the dormant views and materialized
 views below that seed.
 topology-controller's `is_dormant`
 (`domain/dormant.py`) is the same rule, and a shared fixture pins the two.
@@ -1206,7 +1206,7 @@ Each `seeds` entry of `seed.build.requested:v1` is `{unique_id, project_name,
 node_type, schema_name, table_name, image_tag}`, with `image_digest` when the
 seed's image has one (the seed-build Job then runs the team image by it), and,
 on a seed whose release
-notice predicts a load that drops its table and is not refused, `dependents_check`
+notice predicts a load that creates its table again and is not refused, `dependents_check`
 in the shape `task.dispatch:v1` carries it; execution-controller runs it in the
 seed-build pod against the seed's production relation, always in `report`
 mode.

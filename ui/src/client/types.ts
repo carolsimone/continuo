@@ -80,7 +80,7 @@ export interface GraphNode {
   node_type: string;   // a NodeType from src/server/generated/vocabulary.gen.ts, or "" when unknown
   schedule_name: string;
   // True for a node continuo builds that belongs to no schedule: a run started
-  // by hand executes it, and any run whose load of a seed drops the seed's table
+  // by hand executes it, and any run whose load of a seed creates the seed's table again
   // includes it only to rebuild it, as a view or materialized view below that
   // seed. A rerun or rebase of that run rebuilds it again if the rebuild did not
   // finish. False on a run graph.

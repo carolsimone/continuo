@@ -50,7 +50,7 @@ type DeployTask struct {
 	ContentHash string
 	// DependentsCheck is the check a seed's pod runs against the warehouse, in
 	// an init container after every other one and before dbt, ahead of the
-	// load that drops the seed's table; nil when the dispatch asks for none.
+	// load that creates the seed's table again; nil when the dispatch asks for none.
 	DependentsCheck *seedreload.DependentsCheck
 	// OverridesFullRefreshSetting is true when the seed's load overrides its
 	// +full_refresh: false for this task: the team container runs the plain

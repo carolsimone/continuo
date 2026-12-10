@@ -28,10 +28,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// DropTimeout bounds the drop of the objects an operator acknowledged after a
-// late-binding seed load.
-const DropTimeout = 40 * time.Second
-
 // Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
 // it commits; Dropper drops the objects an operator acknowledged after a
@@ -221,7 +217,7 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 // it succeeded, stopped or failed and frees its Job capacity. A late-binding
 // seed load that succeeded has the objects an operator acknowledged dropped
 // first, outside any transaction, since the drop waits on a Job (up to
-// DropTimeout); the report carries what the drop did to each of them. A nil
+// ports.DropTimeout); the report carries what the drop did to each of them. A nil
 // error means the record is stored, or needs no storing: a
 // record already stored, one of an attempt that already ended, and one of an
 // attempt that is not the worker's; the worker is then answered ExitStored.
@@ -311,7 +307,7 @@ func (s *Service) dropBefore(ctx context.Context, worker workerconn.Identity, at
 var errNoDrop = errors.New("the read before a drop writes nothing")
 
 // dropAcknowledged runs the drop d.DependentsDropDue names, bounded by
-// DropTimeout, and returns what it did to each object. A drop that cannot run
+// ports.DropTimeout, and returns what it did to each object. A drop that cannot run
 // marks every object failed with why; it never fails the attempt, whose load
 // succeeded.
 func (s *Service) dropAcknowledged(ctx context.Context, d *model.Deployment) []seedreload.Drop {
@@ -319,9 +315,9 @@ func (s *Service) dropAcknowledged(ctx context.Context, d *model.Deployment) []s
 	if !due {
 		return nil
 	}
-	dropCtx, cancel := context.WithTimeout(ctx, DropTimeout)
+	dropCtx, cancel := context.WithTimeout(ctx, ports.DropTimeout)
 	defer cancel()
-	drops, err := s.deps.Dropper.DropDependents(dropCtx, ports.DropRequest{JobName: d.JobName(), Schema: drop.Schema, Table: drop.Table, Objects: drop.Objects})
+	drops, err := s.deps.Dropper.DropDependents(dropCtx, ports.DropRequest{JobName: d.JobName(), DependentsDrop: drop})
 	if err == nil {
 		return drops
 	}

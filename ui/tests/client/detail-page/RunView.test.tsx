@@ -101,7 +101,7 @@ describe('RunView', () => {
     expect(onSelectRun).toHaveBeenCalledWith('r1');
   });
 
-  // A schedule's run whose seed load drops the seed's table rebuilds the
+  // A schedule's run whose seed load creates the seed's table again rebuilds the
   // dormant view below it. The run view reads the run's own graph, where no
   // node is dormant, and paints the view by its task: a failed rebuild shows
   // failed, with the rebuild's reason, and never with the dormant look.

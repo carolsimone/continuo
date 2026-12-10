@@ -474,7 +474,7 @@ validation:
   # Four more components read it. agent-remediation picks the SQL dialect it
   # packages a proposed python-node fix under. run-controller and
   # release-controller pick the engine family, which decides how a seed load
-  # that drops its table treats the views that read the table: on postgres
+  # that creates its table again treats the views that read the table: on postgres
   # (schema bound) the load stops before it drops an object continuo does not
   # own, and on trino (late binding) it goes ahead and the views are checked
   # afterwards. execution-controller gives every seed task on trino its seed

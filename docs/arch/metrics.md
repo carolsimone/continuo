@@ -244,7 +244,7 @@ What each series measures:
   The cron loop sets the gauge at the end of every pass.
   A schedule with no cron has no row and is in none.
 - The seed reload series are registered by `run-controller` (see `docs/arch/components/run-controller.md`, "Seed reloads").
-  `continuo_seed_reloads_total` counts each seed load that ended, once the transaction that recorded its end committed: a task that carries a dependents check (a load that drops the seed's table) when its report ends it, succeeded or failed for good, and a seed task the planner refused when the run that refused it commits.
+  `continuo_seed_reloads_total` counts each seed load that ended, once the transaction that recorded its end committed: a task that carries a dependents check (a load that creates the seed's table again) when its report ends it, succeeded or failed for good, and a seed task the planner refused when the run that refused it commits.
   A seed load that drops nothing carries no dependents check and is not counted.
   `continuo_seed_reload_stops_total` counts the tasks of a seed reload, a seed's load or a view's rebuild, that one of the six seed rules ended before they changed the warehouse, at the same moments.
   `continuo_view_outage_seconds` observes, once the transaction commits, the seconds from a seed load's success to the next success of a task of a view that load dropped or left stale (buckets 5, 15, 30, 60, 120, 300, 600, 1800, 3600, 7200, 21600 and 86400 s).

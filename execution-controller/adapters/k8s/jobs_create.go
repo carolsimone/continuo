@@ -1231,13 +1231,6 @@ func sharedVolumeMount() corev1.VolumeMount {
 	return corev1.VolumeMount{Name: "shared", MountPath: "/shared"}
 }
 
-// validationImagePullPolicy resolves the pull policy applied to both the
-// validation main container and the compile leg's s3-sidecar upload container.
-//
-// The default is PullAlways so that when an image reference is a mutable tag a
-// re-push is picked up on the next Job. When both images are pinned to a fixed
-// tag, PullAlways costs only a cheap digest check.
-//
 // validationImage returns VALIDATION_IMAGE, the engine's
 // continuo-python-runtime-<engine> image, which the SRE chooses at deploy
 // time (Helm or compose). execution-controller bakes in no engine, since a
@@ -1252,6 +1245,13 @@ func validationImage(purpose string) (string, error) {
 	return image, nil
 }
 
+// validationImagePullPolicy resolves the pull policy applied to both the
+// validation main container and the compile leg's s3-sidecar upload container.
+//
+// The default is PullAlways so that when an image reference is a mutable tag a
+// re-push is picked up on the next Job. When both images are pinned to a fixed
+// tag, PullAlways costs only a cheap digest check.
+//
 // A cluster that has no registry to pull from, whose images are loaded straight
 // into the node's image cache, sets VALIDATION_IMAGE_PULL_POLICY to IfNotPresent
 // or Never so the cached image is used instead of failing with ErrImagePull.

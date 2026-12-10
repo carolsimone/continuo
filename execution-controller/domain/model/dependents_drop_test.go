@@ -14,8 +14,8 @@ import (
 	"github.com/carolsimone/continuo/pkg/warehouse"
 )
 
-// seedLoad is a production attempt of a seed's full refresh whose check-mode
-// dependents check runs on family and names acknowledged.
+// seedLoad is a production attempt of a seed's full refresh whose dependents
+// check runs in mode on family and names acknowledged.
 func seedLoad(family warehouse.Family, mode seedreload.DependentsCheckMode, acknowledged ...string) *model.Deployment {
 	return model.NewDeployment(command.DeployTask{
 		TaskID: uuid.New().String(), RunID: uuid.New().String(), JobName: "finance-analytics-seed-fx-0",

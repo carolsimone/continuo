@@ -28,11 +28,10 @@ const (
 	// JobSelector, which a drop Job does not match, so its lifecycle is owned
 	// here and is never mistaken for an attempt.
 	dropAppLabel = "continuo-dependents-drop"
-	// dropDeadline is how long a drop pod may run before Kubernetes ends it.
-	// It is shorter than the 40 s the worker reports allow the whole drop
-	// (workerreports.DropTimeout), so a drop that runs to this deadline still
-	// leaves time to read its pod's log.
-	dropDeadline = 30 * time.Second
+	// dropDeadline is how long a drop Job may run before Kubernetes ends it:
+	// 10 seconds under ports.DropTimeout, the whole drop's budget, so a drop
+	// that runs to this deadline still leaves time to read its pod's log.
+	dropDeadline = ports.DropTimeout - 10*time.Second
 	// maxDropJobNameLen keeps a drop Job name (this head, "-" and the 5
 	// characters Kubernetes adds), which Kubernetes copies into the pod's
 	// job-name label, under that label's 63 characters.
@@ -155,7 +154,7 @@ func dropsOf(log string) ([]seedreload.Drop, error) {
 		drops = append(drops, seedreload.Drop{Schema: f.Schema, Name: f.Name, Kind: f.Kind, Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: f.Error})
 	}
 	for _, s := range p.Skipped {
-		schema, name, _ := strings.Cut(strings.TrimSpace(s), ".")
+		schema, name := seedreload.SplitObject(strings.TrimSpace(s))
 		drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Outcome: pkgmodel.DependentsDropOutcomeSkipped})
 	}
 	return drops, nil

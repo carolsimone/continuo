@@ -1,8 +1,6 @@
 package model
 
 import (
-	"strings"
-
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
@@ -20,7 +18,7 @@ type DependentsDrop struct {
 func (p DependentsDrop) FailedWith(why string) []seedreload.Drop {
 	drops := make([]seedreload.Drop, len(p.Objects))
 	for i, object := range p.Objects {
-		schema, name, _ := strings.Cut(object, ".")
+		schema, name := seedreload.SplitObject(object)
 		drops[i] = seedreload.Drop{Schema: schema, Name: name, Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: why}
 	}
 	return drops

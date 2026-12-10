@@ -7,7 +7,7 @@ import "time"
 // rule stopped, and times how long each view a seed load left missing or stale
 // waited for its rebuild.
 type SeedReloadMetrics interface {
-	// SeedReloadEnded counts one seed load that drops its table (a seed task
+	// SeedReloadEnded counts one seed load that creates its table again (a seed task
 	// with a dependents check) and ended, or one the planner refused: action is load
 	// or full_refresh, the operation the seed's task applied, and outcome is
 	// loaded, stopped (its dependents check stopped it), refused (no command can

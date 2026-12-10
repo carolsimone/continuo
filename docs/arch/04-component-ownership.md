@@ -390,7 +390,7 @@ The image owns no runtime state; it is only the packaging and entrypoint for tho
 - **A dormant node runs by hand, or as a rebuild below a seed.**
   A dormant node (`topology.Node.IsDormant`, which asks `model.IsDormant`: a node of a type a release builds whose `schedule_name` is empty) belongs to no schedule.
   The graph a cron fire, a `StartRun` or a rebase plans over (`TopologyRepository.ScheduleGraph`) holds the schedule's own nodes and the dbt-seed upstreams they read, so it never holds one, and a rerun repeats only its source run's tasks.
-  The one exception is a dormant view or materialized view below a seed: a run whose load of that seed drops the seed's table rebuilds it, since `Planner.withSeedReloads` reads the views below the seed through `TopologyRepository.ViewClosure` whatever their schedule.
+  The one exception is a dormant view or materialized view below a seed: a run whose load of that seed creates the seed's table again rebuilds it, since `Planner.withSeedReloads` reads the views below the seed through `TopologyRepository.ViewClosure` whatever their schedule.
   A rerun or rebase of that run rebuilds it again if the rebuild did not finish, even while the seed's load is inherited (`runplan.carryRebuilds`, `withOwedRebuilds`).
   Otherwise only a run started by hand executes it: `StartSingleNodeRun` runs a dormant node like any node, and a rerun of that run runs it again.
 - **A command that starts or cancels a run runs once per request id.**
@@ -422,7 +422,7 @@ The image owns no runtime state; it is only the packaging and entrypoint for tho
   `Run.Cancel` cancels the run's pending tasks, makes each task whose attempt is open `stopping` and asks that attempt to stop (`stop_requested_at`), and moves the run to `cancelling` — or to `cancelled` at once when nothing is in flight.
   A `cancelling` run holds its schedule (`uq_runs_active_per_schedule` covers it), dispatches, retries and skips nothing, and ends `cancelled` on the report that ends its last stopping task.
   The attempt reconcile sends the cancel again, naming each unanswered attempt, and sets `continuo_runs_cancelling` and `continuo_runs_cancelling_overdue` (cancelling for more than 15 minutes).
-- **A seed load that drops its table rebuilds the views it drops.**
+- **A seed's full refresh rebuilds the views below the seed.**
   Every run that loads a seed (every kind but a `test` run) applies `pkg/seedreload` with the warehouse family `WAREHOUSE_ENGINE` names (`run-controller` refuses to start on an engine with no family): the rule is the same on every warehouse: a plain load keeps the seed's table and plans nothing below it, and a full refresh (an operator's, `+full_refresh: true`, or a column change) brings the continuo views and materialized views below the seed into the same run, whatever their schedule and a dormant one included, ordered after the seed and the views they read, and gives the seed's task a `check`-mode dependents check that stops the load before dbt runs when an object outside those views and the operator's acknowledged list reads the seed.
   An automatic load no command can apply (a change of the columns of a seed set to `+full_refresh: false`) is refused before any container starts (`seed_full_refresh_disabled`), and a single-node run of such a seed fails its RPC with `InvalidArgument` and creates no run.
   An operator's full refresh of such a seed overrides the setting for its run instead: its task runs the plain `seed` command with the mark `tasks.overrides_full_refresh_setting`, which every dispatch carries, and execution-controller makes dbt drop and create the table with its full refresh macro.
@@ -634,7 +634,7 @@ The image owns no runtime state; it is only the packaging and entrypoint for tho
 - **Promotion refreshes the pointer.**
   Every promotion path (validation-passed, bootstrap, empty-diff) upserts the changed project's production pointer (canonical key + image tag + release id) in the same transaction that updates the live release.
 - **A notice predicts, the run decides.**
-  Each candidate release stores one seed reload notice per changed seed whose load drops its table or is refused, built with `pkg/seedreload` from the warehouse family `WAREHOUSE_ENGINE` names (release-controller refuses to start on an engine with no family) against production's topology, and updated with what the seed-build leg's report-mode dependents check found.
+  Each candidate release stores one seed reload notice per changed seed whose load creates its table again or is refused, built with `pkg/seedreload` from the warehouse family `WAREHOUSE_ENGINE` names (release-controller refuses to start on an engine with no family) against production's topology, and updated with what the seed-build leg's report-mode dependents check found.
   A fix's release check and a rebaseline release get none.
   The seed rules never reject a release; the dependents check of the run that loads the seed decides.
 - **Activation requires full coverage.**

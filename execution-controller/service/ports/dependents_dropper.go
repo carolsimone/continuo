@@ -2,19 +2,24 @@ package ports
 
 import (
 	"context"
+	"time"
 
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 )
+
+// DropTimeout bounds one drop of the objects an operator acknowledged, from
+// the request to the answer; an adapter that runs the drop as a Job ends it
+// sooner, so its log can still be read.
+const DropTimeout = 40 * time.Second
 
 // DropRequest asks for a drop of the objects that read a seed's table.
 type DropRequest struct {
 	// JobName is the Job of the attempt the drop belongs to; the drop's own
 	// Job name derives from it.
 	JobName string
-	// Schema and Table are the seed's relation.
-	Schema, Table string
-	// Objects holds the "<schema>.<name>" of each object to drop, lowercased.
-	Objects []string
+	// DependentsDrop names the seed's relation and the objects to drop.
+	model.DependentsDrop
 }
 
 // DependentsDropper drops, in the warehouse, each requested object that still
