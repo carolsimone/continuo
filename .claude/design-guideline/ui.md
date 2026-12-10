@@ -1565,7 +1565,8 @@ Rules:
   a box it opened closes once the match leaves it (the next keystroke
   matches a node elsewhere, matches nothing, or empties the search box). A
   box that was open before the search, or that the user opened, closed or
-  clicked a chip in since, is the user's and stays open.
+  clicked a chip in since, is the user's and stays open. A poll that takes
+  the search's box away and brings it back does not make it the user's.
 - **The selected node is named beside the graph, never over it.** Nothing
   floats over the graph. The `Selected node` card (`SelectedNodeCard`)
   sits at the top of the right column, above Past Runs, and its height
