@@ -243,14 +243,10 @@ assert "a pause between polls ends at the timeout, for one last poll" "[ $rc -eq
 
 scenario
 runs fail "[$(run 7 "$B" completed success)]"
-wait_for "$B" 0
-assert "with a timeout of 0, a failed gh call is still retried" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/7)' \"$tmp/out\""
-
-scenario
-runs fail "[$(run 7 "$B" completed success)]"
 # shellcheck disable=SC2034 # read inside assert's eval
 started_at="$(date +%s)"
 RETRY_SECONDS=2 wait_for "$B" 0
+assert "with a timeout of 0, a failed gh call is still retried" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/7)' \"$tmp/out\""
 assert "a retry past the timeout still waits RETRY_SECONDS first" "[ $rc -eq 0 ] && [ \"\$(($(date +%s) - started_at))\" -ge 2 ]"
 
 scenario
@@ -275,6 +271,12 @@ runs "[$(run 9 "$C" in_progress), $(run 8 "$B" completed startup_failure 12 2)]"
 earlier 8 1 cancelled 8
 wait_for "$B"
 assert "GitHub is asked once for each attempt a re-run replaced, over every poll" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && [ \"\$(grep -c 'actions/runs/8/attempts/1' \"$tmp/log\")\" -eq 1 ]"
+
+scenario
+runs "[$(run 9 "$C" in_progress), $(run 8 "$A" completed startup_failure 12 2), $(run 7 "$B" completed success)]" "[$(run 9 "$C" completed cancelled), $(run 8 "$A" completed startup_failure 12 2), $(run 7 "$B" completed success)]"
+earlier 8 1 success 8
+wait_for "$B" 1s
+assert "an earlier attempt keeps the time it started on every poll" "[ $rc -eq 2 ] && grep -qx 'waiting: the deploy of $C ended cancelled (https://x/runs/9); no deploy that includes $B is queued or running' \"$tmp/out\""
 
 scenario
 runs "[$(run 9 "$C" in_progress), $(run 8 "$B" completed startup_failure 12 2)]" "[$(run 9 "$C" completed success), $(run 8 "$B" completed startup_failure 12 2)]"

@@ -51,10 +51,11 @@
 #
 # A failed gh call is retried after RETRY_SECONDS, past the timeout too, and
 # MAX_ERRORS failed calls in a row end the wait; a call that answers resets
-# the count. So a gh outage at the timeout makes the last poll longer: each
-# of its gh calls can wait up to MAX_ERRORS - 1 times RETRY_SECONDS. A gh
-# api call that GitHub answers with HTTP 404 or 422 (no such commit or
-# attempt) is an answer, not a failure. gh's stderr never reaches the output,
+# the count. So gh failures that come and go at the timeout make the last
+# poll longer: each of its gh calls can wait up to MAX_ERRORS - 1 times
+# RETRY_SECONDS. A gh api call that GitHub answers with HTTP 404 or 422 (no
+# such commit or attempt) is an answer, not a failure. gh's stderr never
+# reaches the output,
 # except, when the wait gives up, the first line of the last call's stderr
 # that is not part of a hint (a "hint:" line and the indented lines after it).
 #
@@ -201,7 +202,7 @@ earlier_attempt() {
   attempt="$(awk -v id="$1" -v k="$2" '$1 == id && $2 == k { print $3 (NF > 3 ? " " $4 : "") }' "$work/attempts")"
   if [ -z "$attempt" ]; then
     if call "$work/attempt" api "repos/${infra_repo}/actions/runs/$1/attempts/$2" \
-      --jq '"\(if (.conclusion // "") == "" then "-" else .conclusion end) \(.run_started_at // .created_at)"'; then
+      --jq '"\(if (.conclusion // "") == "" then "-" else .conclusion end) \(.run_started_at)"'; then
       attempt="$(cat "$work/attempt")"
     else
       attempt=none
