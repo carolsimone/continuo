@@ -1,0 +1,79 @@
+package validation
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/pkg/outbox"
+)
+
+// legEmits names the emit configuration of each leg whose rows wait for a
+// candidate schema.
+var legEmits = map[model.Mode]emitConfig{
+	model.ModeValidation: validationEmit,
+	model.ModeSeedBuild:  seedBuildEmit,
+}
+
+// OpenSchemaGate queues every row of release's leg (model.ModeValidation or
+// model.ModeSeedBuild) held for its candidate schema, which now exists, as
+// it would have queued without the gate.
+func OpenSchemaGate(ctx context.Context, repo repository.DeploymentRepository, releaseID string, leg model.Mode, now time.Time) error {
+	return eachGatedRow(ctx, repo, releaseID, leg, func(d *model.Deployment) error { return d.OpenGate(now) })
+}
+
+// eachGatedRow changes each row of release's leg held for its candidate
+// schema with change, and saves it.
+func eachGatedRow(ctx context.Context, repo repository.DeploymentRepository, releaseID string, leg model.Mode,
+	change func(*model.Deployment) error) error {
+	rows, err := repo.ListValidationByRelease(ctx, releaseID, leg)
+	if err != nil {
+		return fmt.Errorf("list the %s rows of release %s: %w", leg, releaseID, err)
+	}
+	for _, d := range rows {
+		if d.Status() != model.StatusGated {
+			continue
+		}
+		if err := change(d); err != nil {
+			return err
+		}
+		if err := repo.Save(ctx, d); err != nil {
+			return fmt.Errorf("save %s: %w", d.NodeID(), err)
+		}
+	}
+	return nil
+}
+
+// FailSchemaGate ends, skipped with message, every row of release's leg held
+// for a candidate schema that could not be created, under the leg's
+// advisory lock, and emits the leg's result: a validation leg's per-node
+// rows first, then the result of the whole leg, which says the candidate
+// schema was not created and carries message as its error_detail.
+func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
+	aggRepo repository.ValidationAggregateRepository, releaseID string, leg model.Mode, message string, now time.Time) error {
+	cfg, ok := legEmits[leg]
+	if !ok {
+		return fmt.Errorf("the %s leg waits for no candidate schema", leg)
+	}
+	if err := aggRepo.LockRelease(ctx, releaseID, cfg.mode); err != nil {
+		return fmt.Errorf("lock release for the failed schema gate: %w", err)
+	}
+	var skipped []*model.Deployment
+	if err := eachGatedRow(ctx, repo, releaseID, leg, func(d *model.Deployment) error {
+		skipped = append(skipped, d)
+		return d.SkipForSchema(message, now)
+	}); err != nil {
+		return err
+	}
+	if leg == model.ModeValidation {
+		for _, d := range skipped {
+			if err := emitPerNodeResult(ctx, outboxRepo, d.TenantID(),
+				perNodeResultPayload(releaseID, d.NodeID(), d.Outcome(), "", "", 0)); err != nil {
+				return err
+			}
+		}
+	}
+	return emitAggregate(ctx, repo, outboxRepo, aggRepo, cfg, releaseID, message, now)
+}

@@ -35,13 +35,14 @@ func GoesToWorker(cmd command.DeployTask) bool {
 	}
 }
 
-// AssignToWorker hands a reserved attempt of a task to the worker workerID,
-// which may create its Job until startBy: the deployment moves to starting,
-// keeping its Job capacity, though no Job exists until the worker accepts
-// the Run (MarkAccepted).
+// AssignToWorker hands a reserved attempt of a task, or a reserved try of a
+// schema Job or a dependents drop, to the worker workerID, which may create its
+// Job until startBy: the deployment moves to starting, keeping its Job
+// capacity, though no Job exists until the worker accepts the Run
+// (MarkAccepted).
 func (d *Deployment) AssignToWorker(workerID string, startBy time.Time) error {
-	if d.mode != ModeProduction {
-		return fmt.Errorf("AssignToWorker called on %s deployment %s; only a task's attempt goes to the worker", d.mode, d.id)
+	if d.mode != ModeProduction && !d.mode.IsWorkerJob() {
+		return fmt.Errorf("AssignToWorker called on %s deployment %s; a release check leg does not go to the worker", d.mode, d.id)
 	}
 	if d.status != StatusReserved {
 		return fmt.Errorf("deployment %s is %q; only a reserved attempt is handed to the worker", d.id, d.status)

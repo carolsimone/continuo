@@ -1,4 +1,4 @@
-// Package k8s is the Kubernetes adapter: one clientset creates dbt, python, validation, seed-build, compile and schema-op Jobs (jobs_create.go, schema_ops.go), reads their pod logs (jobs_observe.go) and deletes a Job whose attempt execution-controller ends (job_control.go). The watch package observes every Job.
+// Package k8s is the Kubernetes adapter: one clientset creates the release check legs' Jobs (jobs_create.go), reads their pod logs (jobs_observe.go) and deletes a Job whose attempt execution-controller ends (job_control.go), and the Deployer writes the recipes of the Jobs the worker runs: a task's (recipe.go), a schema Job's and a dependents drop's (worker_job_recipe.go). The watch package observes every Job execution-controller creates.
 package k8s
 
 import (
@@ -204,15 +204,6 @@ func (c *K8sClient) createJob(ctx context.Context, job *batchv1.Job) (existed bo
 	)
 
 	return false, nil
-}
-
-func (c *K8sClient) deleteJob(ctx context.Context, namespace, jobName string) error {
-	policy := metav1.DeletePropagationBackground
-	err := c.clientset.BatchV1().Jobs(namespace).Delete(ctx, jobName, metav1.DeleteOptions{PropagationPolicy: &policy})
-	if err != nil && !errors.IsNotFound(err) {
-		return err
-	}
-	return nil
 }
 
 // setClientsetForTest swaps the clientset for a fake in unit tests.

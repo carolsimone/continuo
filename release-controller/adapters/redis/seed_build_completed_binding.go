@@ -20,6 +20,9 @@ type seedBuildResultDTO struct {
 	Status      string               `json:"status"` // "ok" | "failed"
 	PerNode     []stageNodeResultDTO `json:"per_node"`
 	ErrorDetail string               `json:"error_detail,omitempty"`
+	// CandidateSchemaNotCreated is true when no seed ran because the
+	// candidate schema could not be created.
+	CandidateSchemaNotCreated bool `json:"candidate_schema_not_created,omitempty"`
 }
 
 // toInput maps the decoded wire DTO to the handler's input.
@@ -29,6 +32,8 @@ func (d seedBuildResultDTO) toInput() handlers.HandleSeedBuildResultInput {
 		Status:      d.Status,
 		PerNode:     stageNodeResultsToInput(d.PerNode),
 		ErrorDetail: d.ErrorDetail,
+
+		CandidateSchemaNotCreated: d.CandidateSchemaNotCreated,
 	}
 }
 

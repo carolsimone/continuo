@@ -86,7 +86,7 @@ const (
 const (
 	// pyReleaseVerdictBudget covers a python release from POST to a terminal
 	// verdict: queue activation, the contract parse, candidate-artifact upload,
-	// the ensure-schema Job, one build_from_columns Job, and teardown. A python
+	// the schema Job the worker runs to create the candidate schema, one build_from_columns Job, and teardown. A python
 	// release skips the compile leg entirely, which is the slow half of the dbt
 	// budget the rest of this suite uses; the margin here is for cold Job
 	// scheduling in kind, and this is the first release of each test.

@@ -6,60 +6,66 @@ import (
 	"encoding/json"
 	"log/slog"
 
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"fmt"
+
+	"github.com/carolsimone/continuo/execution-controller/service/handlers"
+	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/pkg/events"
 	pkgredis "github.com/carolsimone/continuo/pkg/redis"
 	goredis "github.com/redis/go-redis/v9"
 )
 
-// dropCandidateSchema drops a release's candidate schema from the dbt warehouse
-// once a terminal release stream (release.rejected:v1 or release.promoted:v1)
-// names it.
-//
-// These consumers back up the kind-neutral release_check.finished:v1 teardown:
-// a candidate terminal that reached execution-controller on a terminal release
-// stream without a matching release_check.finished:v1 (a message left in the
-// group before that stream carried the teardown) still has its schema reclaimed
-// here. The drop is idempotent, so a run whose schema the finished-event or
-// validation-result path already reclaimed costs a harmless no-op.
-//
-// Teardown is best-effort: a cleaner failure is logged and the message is ACKed
-// (nil), because a leftover candidate schema must never block a release
-// decision. A cleaner failure that arrives with a done ctx (shutdown, or the
-// handler deadline) is returned instead, so the drop is retried rather than
-// acknowledged unfinished.
+// SchemaDrop has the candidate schema of releaseID (a release, or a fix's
+// release check) dropped: it writes the drop, handed to the worker, and
+// returns once that is committed, never waiting for the drop itself
+// (NewSchemaDrop).
+type SchemaDrop func(ctx context.Context, releaseID, schema string) error
+
+// NewSchemaDrop returns the SchemaDrop that writes the drop in a transaction
+// of its own through teardown.
+func NewSchemaDrop(uowFactory func() uow.UnitOfWork, teardown *handlers.SchemaTeardownHandler) SchemaDrop {
+	return func(ctx context.Context, releaseID, schema string) error {
+		u := uowFactory()
+		if err := u.Begin(ctx); err != nil {
+			return fmt.Errorf("begin uow: %w", err)
+		}
+		if err := teardown.Handle(ctx, u, releaseID, schema); err != nil {
+			_ = u.Rollback()
+			return err
+		}
+		return u.Commit()
+	}
+}
+
+// dropSchema has candidateSchema dropped once a teardown stream
+// (release.rejected:v1, release.promoted:v1, release_check.finished:v1 or
+// validation.result:v1) names it; a message that names none drops nothing.
+// A drop that cannot be written is returned, so the message is delivered
+// again; the drop itself, which the worker runs, is tried again later when it
+// fails.
 //
 // label is a short human-readable name used only in log messages (e.g.
 // "release-rejected teardown"); it must not be a raw stream-name literal — pass
 // a descriptive tag instead so the no-inlined-stream-names lint stays green.
-func dropCandidateSchema(ctx context.Context, cleaner ports.CandidateSchemaCleaner, logger *slog.Logger,
-	label, releaseID, candidateSchema string) error {
+func dropSchema(ctx context.Context, drop SchemaDrop, logger *slog.Logger, label, releaseID, candidateSchema string) error {
 	if candidateSchema == "" {
-		logger.Info("release terminal teardown: no candidate_schema, skipping",
-			"binding", label, "release_id", releaseID)
+		logger.Info("teardown: no candidate_schema, skipping", "binding", label, "release_id", releaseID)
 		return nil
 	}
-	if err := cleaner.DropCandidateSchema(ctx, candidateSchema); err != nil {
-		if ctx.Err() != nil {
-			return err
-		}
-		logger.Error("release terminal teardown: drop failed (best-effort)",
-			"binding", label, "release_id", releaseID,
-			"candidate_schema", candidateSchema, "error", err)
-		return nil
+	if err := drop(ctx, releaseID, candidateSchema); err != nil {
+		return fmt.Errorf("%s: write the drop of candidate schema %s: %w", label, candidateSchema, err)
 	}
-	logger.Info("release terminal teardown: candidate schema dropped",
-		"binding", label, "release_id", releaseID,
-		"candidate_schema", candidateSchema)
 	return nil
 }
 
 // NewReleaseRejectedTeardownBinding returns a pkg/redis.MessageHandler that
-// consumes release.rejected:v1 and drops the release's candidate schema if
-// present. Mirrors NewValidationResultTeardownBinding's terminal-row teardown
+// consumes release.rejected:v1 and has the release's candidate schema
+// dropped if it names one. It backs up the kind-neutral
+// release_check.finished:v1 teardown for a terminal that reached
+// execution-controller without one. Mirrors NewValidationResultTeardownBinding's terminal-row teardown
 // for the failed seed-build path. A missing or unparseable payload is logged
 // and acknowledged.
-func NewReleaseRejectedTeardownBinding(cleaner ports.CandidateSchemaCleaner, logger *slog.Logger) pkgredis.MessageHandler {
+func NewReleaseRejectedTeardownBinding(drop SchemaDrop, logger *slog.Logger) pkgredis.MessageHandler {
 	const label = "release-rejected teardown"
 	return func(ctx context.Context, msg goredis.XMessage) error {
 		raw := stringField(msg.Values, "payload")
@@ -77,21 +83,22 @@ func NewReleaseRejectedTeardownBinding(cleaner ports.CandidateSchemaCleaner, log
 				"binding", label, "message_id", msg.ID, "error", err)
 			return nil
 		}
-		return dropCandidateSchema(ctx, cleaner, logger, label, dto.ReleaseID, dto.CandidateSchema)
+		return dropSchema(ctx, drop, logger, label, dto.ReleaseID, dto.CandidateSchema)
 	}
 }
 
 // NewReleasePromotedTeardownBinding returns a pkg/redis.MessageHandler that
-// consumes release.promoted:v1 and drops the release's candidate schema. It
-// reads release_id and candidate_schema from the envelope payload and nothing
-// else. A real promotion names its candidate schema: the drop is a no-op for a
-// normal validation release (already torn down by the validation.result:v1
-// terminal row) and the live teardown for the seed-only zero-validation path.
+// consumes release.promoted:v1 and has the release's candidate schema
+// dropped. It reads release_id and candidate_schema from the envelope payload
+// and nothing else. A real promotion names its candidate schema: for a normal
+// validation release the drop the validation.result:v1 terminal row asked for
+// came first, and for the seed-only zero-validation path this is the live
+// teardown.
 // A topology announced with announce-topology names none, so nothing is
 // dropped. An entry without a readable envelope is logged and acknowledged,
 // like an unreadable release.rejected:v1 payload: the teardown never
 // dead-letters.
-func NewReleasePromotedTeardownBinding(cleaner ports.CandidateSchemaCleaner, logger *slog.Logger) pkgredis.MessageHandler {
+func NewReleasePromotedTeardownBinding(drop SchemaDrop, logger *slog.Logger) pkgredis.MessageHandler {
 	const label = "release-promoted teardown"
 	return func(ctx context.Context, msg goredis.XMessage) error {
 		_, p, err := events.DecodeReleasePromoted(stringFields(msg.Values))
@@ -100,7 +107,7 @@ func NewReleasePromotedTeardownBinding(cleaner ports.CandidateSchemaCleaner, log
 				"binding", label, "message_id", msg.ID, "error", err)
 			return nil
 		}
-		return dropCandidateSchema(ctx, cleaner, logger, label, p.ReleaseID, p.CandidateSchema)
+		return dropSchema(ctx, drop, logger, label, p.ReleaseID, p.CandidateSchema)
 	}
 }
 

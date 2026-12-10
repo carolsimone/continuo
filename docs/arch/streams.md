@@ -282,15 +282,16 @@ The vocabularies that carry a failure or the status of an attempt are:
   candidate release's or a fix's release check short of promotion.
   It travels as `reason`
   on `release.rejected:v1` and as the check's stored fail reason.
-  Of its fifteen
+  Of its sixteen
   values, six are healable — `compile_failed`, `seed_build_failed`, `validation_failed`,
   `duplicate_table`, `invalid_sql`, `unqualified_reference` — and those are
   exactly the rejections the remediation classifier turns into a heal trigger
   and that release-controller's retry endpoint accepts.
-  The other nine —
+  The other ten —
   `parse_rehearsal_failed`, `artifact_upload_failed`, `invalid_contract`, `invalid_artifact`,
   `internal_error`, `unbuildable_cross_project_upstream`,
-  `nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed` — are refused as not healable, since a retry of one
+  `nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed`,
+  `candidate_schema_not_created` (no node of the leg ran, since the warehouse refused the candidate schema) — are refused as not healable, since a retry of one
   would spend a round for nothing, and remediation's binding drops a
   rejection of any of them before it reads a node.
 
@@ -564,7 +565,9 @@ it was sent, so it never reaches the worker: `intent_withdrawal_reason`
 (`model.IntentWithdrawalReason`): `run_cancelled` (the attempt's run was
 cancelled before its Run intent got a number), `worker_offline` and
 `control_plane_unavailable` (the Run was still unsent 30 seconds after its
-start-by time, and its attempt fails for that reason).
+start-by time, and its attempt fails for that reason), and `drop_overdue`
+(a dependents drop's Run was still unsent when its seed load stopped waiting
+for it, 55 seconds after the drop was written).
 It is stored
 in `worker_intents.withdrawn_because`, whose check constraint a schema test
 pins to the vocabulary.
@@ -972,8 +975,8 @@ vocabulary's `healable` flag (`compile_failed`, `seed_build_failed`,
 — every other reason, including `invalid_contract`, `invalid_artifact`, `internal_error`,
 `parse_rehearsal_failed`, `artifact_upload_failed`,
 `unbuildable_cross_project_upstream`, `nothing_to_validate`,
-`upgrade_interrupted` and `upstream_build_from_prod_failed`, is refused here as not
-healable), it has
+`upgrade_interrupted`, `upstream_build_from_prod_failed` and
+`candidate_schema_not_created`, is refused here as not healable), it has
 a stored rejection payload at all (every reason's rejection handler stores
 one regardless of whether that reason later turns out to be healable), its round is below the cap
 (`MaxRounds = 3`), and agent-remediation's `ListFixes` reports
@@ -1216,6 +1219,11 @@ the findings when the seed's pod ran a dependents check, in the shape
 `task.status.updated:v1` carries them, and release-controller applies them to
 the seed's notice.
 The seeds of a fix's release check carry none.
+A seed-build result, and a validation result's `kind=complete` row, of a leg
+whose candidate schema execution-controller could not create carries
+`candidate_schema_not_created` (`true`) and the schema Job's message as
+`error_detail`, every node `skipped`; release-controller rejects it
+`candidate_schema_not_created`.
 
 **`task.dispatch:v1`** — dispatches one attempt of one task, from `run-controller` to
 execution-controller (group `execution-controller-task-dispatch`).

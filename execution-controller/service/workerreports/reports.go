@@ -18,20 +18,20 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/dependentsdrop"
 	workerintents "github.com/carolsimone/continuo/execution-controller/service/intents"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/google/uuid"
 )
 
 // Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
-// it commits; Dropper drops the objects an operator acknowledged after a
-// late-binding seed load (model.Deployment.DependentsDropDue);
+// it commits; Jobs writes and decides schema Jobs and dependents drops;
 // ErrorMessageMaxLen cuts the failure message an attempt reports (0 keeps it
 // whole).
 type Deps struct {
@@ -39,7 +39,7 @@ type Deps struct {
 	Uploader           ports.LogUploader
 	StopMetrics        ports.StopMetrics
 	Intents            ports.IntentNotifier
-	Dropper            ports.DependentsDropper
+	Jobs               *workerjobs.Service
 	Logger             *slog.Logger
 	ErrorMessageMaxLen int
 }
@@ -128,8 +128,10 @@ func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p wo
 					return err
 				}
 				changed = true
-				if err := reports.Write(ctx, u.OutboxRepo(), d, pkgmodel.AttemptStatusRunning, ""); err != nil {
-					return err
+				if d.Mode() == model.ModeProduction {
+					if err := reports.Write(ctx, u.OutboxRepo(), d, pkgmodel.AttemptStatusRunning, ""); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -211,43 +213,32 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 }
 
 // Exit stores the worker's exit record of an attempt and decides what it
-// means, in one transaction: it saves the "done up to" the record carries
-// with it (a record that has no Job), records the record's
-// ending, digest and facts, classifies the attempt (model.Classify), reports
-// it succeeded, stopped or failed and frees its Job capacity. A late-binding
-// seed load that succeeded has the objects an operator acknowledged dropped
-// first, outside any transaction, since the drop waits on a Job (up to
-// ports.DropTimeout); the report carries what the drop did to each of them. A nil
-// error means the record is stored, or needs no storing: a
-// record already stored, one of an attempt that already ended, and one of an
-// attempt that is not the worker's; the worker is then answered ExitStored.
+// means, in one transaction, which saves the "done up to" the record carries
+// with it (a record that has no Job) last: it records the record's ending,
+// digest and facts, classifies the attempt (model.Classify), reports it
+// succeeded, stopped or failed and frees its Job capacity. A late-binding seed load that
+// succeeded whose check named objects an operator acknowledged
+// (model.Deployment.DependentsDropDue) has them dropped: the transaction
+// writes the dependents drop, handed to the same worker, and the load's
+// report waits for the drop's answer (answerDrop), or for
+// model.DependentsDropWait (SettleOverdueDrops). The record of a schema
+// Job's or a dependents drop's try is decided by what that try is for. A nil
+// error means the record is stored, or needs no storing: a record already
+// stored, one of an attempt that already ended, and one of an attempt that is
+// not the worker's; the worker is then answered ExitStored.
 func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) error {
-	drops, err := s.dropBefore(ctx, worker, attempt, rec)
-	if err != nil {
-		return fmt.Errorf("store the exit record of attempt %s: %w", attempt, err)
-	}
-	err = s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
-		if rec.DoneUpTo > 0 {
-			if err := u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, rec.DoneUpTo); err != nil {
-				return err
-			}
-		}
-		if d.ExitDigest() != "" || !d.AwaitingResult() {
-			if d.ExitDigest() != rec.Digest {
-				s.deps.Logger.Info("An exit record arrived for an attempt that already ended; it is kept as it was",
-					"attempt", attempt, "stored_digest", d.ExitDigest(), "digest", rec.Digest)
-			}
-			return nil
-		}
-		if _, known := model.ReasonOfEnding(rec.Ending); !known {
-			s.deps.Logger.Warn("The worker named an ending execution-controller does not know; its exit code decides",
-				"attempt", attempt, "ending", rec.Ending)
-		}
-		if err := s.record(d, rec); err != nil {
+	err := s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
+		if err := s.decideExit(ctx, u, d, rec); err != nil {
 			return err
 		}
-		d.RecordDrops(drops)
-		return s.settle(ctx, u, d)
+		// The lease row is locked last, after every deployment row the
+		// record locks, a dependents drop's seed load included, so the
+		// answer cannot deadlock with a transaction that holds that seed
+		// load's row and then takes the lease.
+		if rec.DoneUpTo > 0 {
+			return u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, rec.DoneUpTo)
+		}
+		return nil
 	})
 	if errors.Is(err, errNotTheWorkers) {
 		s.deps.Logger.Warn("A worker sent the exit record of an attempt that is not its own; it is not stored",
@@ -260,6 +251,167 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 	return nil
 }
 
+// decideExit records the exit record rec of the attempt d, which awaits it,
+// and decides what it means; a record of an attempt that already ended is
+// left as it is.
+func (s *Service) decideExit(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, rec model.ExitRecord) error {
+	if d.ExitDigest() != "" || !d.AwaitingResult() {
+		if d.ExitDigest() != rec.Digest {
+			s.deps.Logger.Info("An exit record arrived for an attempt that already ended; it is kept as it was",
+				"attempt", d.ID(), "stored_digest", d.ExitDigest(), "digest", rec.Digest)
+		}
+		return nil
+	}
+	if _, known := model.ReasonOfEnding(rec.Ending); !known {
+		s.deps.Logger.Warn("The worker named an ending execution-controller does not know; its exit code decides",
+			"attempt", d.ID(), "ending", rec.Ending)
+	}
+	if err := s.record(d, rec); err != nil {
+		return err
+	}
+	if d.Mode() == model.ModeDependentsDrop {
+		return s.answerDrop(ctx, u, d, rec.ResultBlock)
+	}
+	if drop, due := d.DependentsDropDue(); due {
+		held, err := s.holdForDrop(ctx, u, d, drop)
+		if err != nil || held {
+			return err
+		}
+	}
+	return s.settle(ctx, u, d)
+}
+
+// holdForDrop writes the dependents drop for the seed load d, whose exit
+// record is recorded, and keeps d's report back until the drop answers: d is
+// saved with its record and stays unsettled. It reports false when the drop
+// cannot be written: each object is then marked failed with why, and the
+// caller settles d at once.
+func (s *Service) holdForDrop(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, drop model.DependentsDrop) (bool, error) {
+	id, err := s.deps.Jobs.Drop(ctx, workerjobs.StoreOf(u), d, drop)
+	if err != nil {
+		s.deps.Logger.Warn("The objects an operator acknowledged were not dropped after a seed load", "task_id", d.Command().TaskID,
+			"relation", drop.Relation(), "objects", drop.Objects, "error", err)
+		d.RecordDrops(drop.FailedWith(err.Error()))
+		return false, nil
+	}
+	if err := u.DeploymentsRepo().Save(ctx, d); err != nil {
+		return false, err
+	}
+	u.AfterCommit(func() { workerintents.Notify(s.deps.Intents, s.deps.Logger, id, workerconn.IntentKindRun) })
+	return true, nil
+}
+
+// answerDrop ends the dependents drop's try drop and settles the seed load it
+// answers for, when that load still waits: with what the drop did to each
+// object, read from block, the result block the drop printed, even when the
+// drop's Job failed (a drop that failed on some objects names the others),
+// or, when block names no object, each object failed with why: the Job's
+// failure message when it failed, else what block says. A load that no
+// longer waits (SettleOverdueDrops gave up on the drop) is left as it is.
+func (s *Service) answerDrop(ctx context.Context, u uow.UnitOfWork, drop *model.Deployment, block string) error {
+	verdict := classify(drop)
+	message := reports.FailureMessage(drop.Facts(), s.deps.ErrorMessageMaxLen)
+	if err := drop.EndTry(verdict, message, s.now()); err != nil {
+		return err
+	}
+	if err := u.DeploymentsRepo().Save(ctx, drop); err != nil {
+		return err
+	}
+	parent, due, err := s.waitingLoad(ctx, u, drop)
+	if err != nil || parent == nil {
+		return err
+	}
+	drops, err := dependentsdrop.Result(block)
+	if err != nil {
+		why := err.Error()
+		if !verdict.Succeeded && message != "" {
+			why = message
+		}
+		drops = due.FailedWith(why)
+	}
+	parent.RecordDrops(drops)
+	return s.settle(ctx, u, parent)
+}
+
+// waitingLoad locks the seed load the dependents drop drop answers for and
+// returns it with the drop it is due, or nil when its report no longer
+// waits for the drop.
+func (s *Service) waitingLoad(ctx context.Context, u uow.UnitOfWork, drop *model.Deployment) (*model.Deployment, model.DependentsDrop, error) {
+	id, err := uuid.Parse(drop.WorkerJob().DropFor)
+	if err != nil {
+		return nil, model.DependentsDrop{}, fmt.Errorf("dependents drop %s names no seed load: %w", drop.ID(), err)
+	}
+	parent, err := u.DeploymentsRepo().LoadForWorker(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.DependentsDrop{}, nil
+	}
+	if err != nil {
+		return nil, model.DependentsDrop{}, err
+	}
+	due, ok := parent.DependentsDropDue()
+	if !parent.AwaitingResult() || parent.ExitDigest() == "" || !ok {
+		return nil, model.DependentsDrop{}, nil
+	}
+	return parent, due, nil
+}
+
+// overdueDropReason is why a seed load's acknowledged objects are marked
+// failed when its dependents drop did not answer in time.
+var overdueDropReason = fmt.Sprintf("the dependents drop did not answer within %s", model.DependentsDropWait)
+
+// SettleOverdueDrops gives up, in one transaction, on every dependents drop
+// that has not answered model.DependentsDropWait after it was written: its
+// Run is withdrawn when it was never sent, or a Stop of it is written, the
+// drop's try ends stopped, and the seed load it answers for reports each
+// object failed. A drop's late answer is then not kept: the worker is
+// answered ExitStored and nothing changes. It returns how many drops it gave up on.
+func (s *Service) SettleOverdueDrops(ctx context.Context) (int, error) {
+	settled := 0
+	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
+		drops, err := u.DeploymentsRepo().LockOverdueDrops(ctx, model.DependentsDropWait)
+		if err != nil {
+			return err
+		}
+		for _, drop := range drops {
+			withdrawn, err := u.WorkerIntentsRepo().WithdrawUnsentRun(ctx, drop.ID(), pkgmodel.IntentWithdrawalReasonDropOverdue)
+			if err != nil {
+				return err
+			}
+			if !withdrawn {
+				id := workerconn.Identity{TenantID: drop.TenantID(), WorkerID: drop.WorkerID()}
+				if err := u.WorkerIntentsRepo().AddStop(ctx, id, drop.ID()); err != nil {
+					return err
+				}
+				u.AfterCommit(func() { workerintents.Notify(s.deps.Intents, s.deps.Logger, id, workerconn.IntentKindStop) })
+			}
+			if err := drop.EndTry(model.Verdict{Stopped: true}, "", s.now()); err != nil {
+				return err
+			}
+			if err := u.DeploymentsRepo().Save(ctx, drop); err != nil {
+				return err
+			}
+			parent, due, err := s.waitingLoad(ctx, u, drop)
+			if err != nil {
+				return err
+			}
+			if parent != nil {
+				parent.RecordDrops(due.FailedWith(overdueDropReason))
+				if err := s.settle(ctx, u, parent); err != nil {
+					return err
+				}
+			}
+			s.deps.Logger.Warn("A dependents drop did not answer in time; its seed load reports each object failed",
+				"drop", drop.ID(), "drop_for", drop.WorkerJob().DropFor, "run_withdrawn", withdrawn)
+			settled++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("settle the overdue dependents drops: %w", err)
+	}
+	return settled, nil
+}
+
 // record records rec on d: its ending, digest and facts, then what its
 // containers printed (printedFacts).
 func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
@@ -268,63 +420,6 @@ func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
 	}
 	d.Observe(s.printedFacts(d, rec))
 	return nil
-}
-
-// dropBefore drops, before Exit's transaction, the objects an operator
-// acknowledged for a late-binding seed load the record shows succeeded
-// (model.Deployment.DependentsDropDue), judged on the facts the attempt
-// would settle on: the attempt is read, rec recorded on that copy, which is
-// never saved, and the read's transaction is rolled back before the drop
-// runs. It returns nil, and drops nothing, for a record with no dependents
-// check findings (no result block of the dependents-check init container),
-// which it reads nothing for, and for an attempt that is not the worker's,
-// that already ended or whose record is stored.
-func (s *Service) dropBefore(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) ([]seedreload.Drop, error) {
-	if rec.InitResultBlock(model.DependentsCheckContainer) == "" {
-		return nil, nil
-	}
-	var d *model.Deployment
-	err := s.inTx(ctx, worker, attempt, func(_ uow.UnitOfWork, loaded *model.Deployment) error {
-		if loaded.ExitDigest() != "" || !loaded.AwaitingResult() {
-			return errNoDrop
-		}
-		if err := s.record(loaded, rec); err != nil {
-			return err
-		}
-		d = loaded
-		return errNoDrop
-	})
-	if d == nil {
-		if errors.Is(err, errNoDrop) || errors.Is(err, errNotTheWorkers) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return s.dropAcknowledged(ctx, d), nil
-}
-
-// errNoDrop rolls back dropBefore's read: it writes nothing.
-var errNoDrop = errors.New("the read before a drop writes nothing")
-
-// dropAcknowledged runs the drop d.DependentsDropDue names, bounded by
-// ports.DropTimeout, and returns what it did to each object. A drop that cannot run
-// marks every object failed with why; it never fails the attempt, whose load
-// succeeded.
-func (s *Service) dropAcknowledged(ctx context.Context, d *model.Deployment) []seedreload.Drop {
-	drop, due := d.DependentsDropDue()
-	if !due {
-		return nil
-	}
-	dropCtx, cancel := context.WithTimeout(ctx, ports.DropTimeout)
-	defer cancel()
-	drops, err := s.deps.Dropper.DropDependents(dropCtx, ports.DropRequest{JobName: d.JobName(), DependentsDrop: drop})
-	if err == nil {
-		return drops
-	}
-	cmd := d.Command()
-	s.deps.Logger.Warn("The objects an operator acknowledged were not dropped after a seed load",
-		"run_id", cmd.RunID, "task_id", cmd.TaskID, "relation", drop.Schema+"."+drop.Table, "objects", drop.Objects, "error", err)
-	return drop.FailedWith(err.Error())
 }
 
 // printedFacts returns what the containers printed, as the record carries
@@ -359,10 +454,12 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 }
 
 // settle classifies an attempt whose exit record is recorded and reports it.
+// A schema Job's try is decided by Jobs instead: it reports nothing to
+// run-controller.
 func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deployment) error {
-	verdict := model.Classify(d.Facts())
-	if !verdict.Succeeded && !verdict.Stopped {
-		d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
+	verdict := classify(d)
+	if d.Mode().IsWorkerJob() {
+		return s.settleWorkerJob(ctx, u, d)
 	}
 	status, err := reports.Finish(ctx, u.DeploymentsRepo(), u.OutboxRepo(), d, verdict,
 		reports.FailureMessage(d.Facts(), s.deps.ErrorMessageMaxLen), s.now())
@@ -379,16 +476,43 @@ func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deploym
 	return nil
 }
 
-// SettleStopsOfOfflineWorkers settles, in one transaction, each attempt of a
-// worker asked to stop that awaits its exit record while its worker has no
-// working connection, once the moment no pod of it can run has passed
-// (model.Deployment.NoPodRunsAfter, from the deadline its recipe gave its
-// Job): Kubernetes enforced the Job's deadline in the worker's cluster, so
-// the attempt ends stopped, its report noting since when the worker is
-// offline, and its Job capacity is freed. The worker's exit record, should it return, is answered stored and
-// changes nothing. It returns how many attempts it settled.
+// classify judges d by its facts (model.Classify) and, when it failed, notes
+// the fallback message of its reason, which a failure with no message of its
+// own reports.
+func classify(d *model.Deployment) model.Verdict {
+	verdict := model.Classify(d.Facts())
+	if !verdict.Succeeded && !verdict.Stopped {
+		d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
+	}
+	return verdict
+}
+
+// settleWorkerJob decides how a schema Job's or a dependents drop's try ended,
+// its facts recorded on d (a drop that ended with no exit record answers
+// nothing): the failure message is the one a task's attempt would report.
+func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *model.Deployment) error {
+	if d.Mode() == model.ModeDependentsDrop {
+		return s.answerDrop(ctx, u, d, "")
+	}
+	message := reports.FailureMessage(d.Facts(), s.deps.ErrorMessageMaxLen)
+	return s.deps.Jobs.Settle(ctx, workerjobs.StoreOf(u), d, message)
+}
+
+// SettleStopsOfOfflineWorkers settles each attempt of a worker asked to
+// stop, and each schema Job's or dependents drop's try, that awaits its exit
+// record while its worker has no working connection, once the moment no pod
+// of it can run has passed (model.Deployment.NoPodRunsAfter, from the
+// deadline its recipe gave its Job): Kubernetes enforced the Job's deadline
+// in the worker's cluster, so the attempts asked to stop end stopped in one
+// transaction, each report noting since when the worker is offline, and
+// then each try fails in a transaction of its own (failWhileOffline); each
+// frees its Job capacity. The worker's exit record, should it return, is
+// answered stored and changes nothing. It returns how many it settled, and
+// the errors of the tries it could not fail, which are left for the next
+// pass.
 func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) {
 	settled := 0
+	var tries []uuid.UUID
 	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
 		stops, now, err := u.DeploymentsRepo().LockStopsOfOfflineWorkers(ctx)
 		if err != nil {
@@ -397,6 +521,10 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 		for _, stop := range stops {
 			d := stop.Deployment
 			if at, ok := d.NoPodRunsAfter(stop.JobDeadline); !ok || now.Before(at) {
+				continue
+			}
+			if d.Mode().IsWorkerJob() {
+				tries = append(tries, d.ID())
 				continue
 			}
 			note, err := d.SettleStoppedWhileOffline(stop.OfflineSince, now)
@@ -420,11 +548,56 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 	if err != nil {
 		return 0, fmt.Errorf("settle the stopped attempts of offline workers: %w", err)
 	}
-	return settled, nil
+	// Each try fails in a transaction of its own, so one that cannot be
+	// decided (its leg's result cannot be written) is logged and left for
+	// the next pass, and keeps no other from settling.
+	var errs []error
+	for _, try := range tries {
+		failed, err := s.failWhileOffline(ctx, try)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("fail the try %s of an offline worker: %w", try, err))
+			continue
+		}
+		if failed {
+			settled++
+		}
+	}
+	return settled, errors.Join(errs...)
 }
 
-// FailUnansweredRuns fails each attempt whose Run the worker has not
-// answered once workerprotocol.UnansweredRunMargin has passed since its
+// failWhileOffline fails, in a transaction of its own, the schema Job's or
+// dependents drop's try id, whose worker has stayed offline past the moment no pod
+// of it can run, and decides what follows as for any failed try (settle): a
+// schema Job tries again, a dependents drop marks its objects failed. The try is
+// locked again only while its worker is still offline
+// (DeploymentRepository.LockOfflineTry), so a worker that reconnected since
+// the pass found it sends its exit record instead. It reports false, and
+// changes nothing, for a try that is no longer so.
+func (s *Service) failWhileOffline(ctx context.Context, id uuid.UUID) (bool, error) {
+	failed := false
+	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
+		stop, now, found, err := u.DeploymentsRepo().LockOfflineTry(ctx, id)
+		if err != nil || !found {
+			return err
+		}
+		d := stop.Deployment
+		if at, ok := d.NoPodRunsAfter(stop.JobDeadline); !ok || now.Before(at) {
+			return nil
+		}
+		note, err := d.FailWhileOffline(stop.OfflineSince)
+		if err != nil {
+			return err
+		}
+		s.deps.Logger.Warn("A try of the worker's stayed unanswered until no pod of it could run; it fails",
+			"mode", d.Mode(), "deployment_id", d.ID(), "worker", d.WorkerID(), "note", note)
+		failed = true
+		return s.settle(ctx, u, d)
+	})
+	return failed && err == nil, err
+}
+
+// FailUnansweredRuns fails each attempt, and each schema Job try
+// (model.UnansweredRunModes), whose Run the worker has not answered once workerprotocol.UnansweredRunMargin has passed since its
 // start-by time, each in a transaction of its own (failUnansweredRun), so an
 // attempt that cannot be failed keeps no other from failing on time: it is
 // logged and left for the next pass. Every attempt of a pass is judged at the
@@ -461,8 +634,9 @@ func (s *Service) FailUnansweredRuns(ctx context.Context) (int, error) {
 // worker, which may have created its Job before its answer was lost: a Stop of
 // the attempt is written instead, numbered before any Run of the retry, so the
 // worker deletes that Job before the retry starts and the two never run side
-// by side. The attempt is reported failed, which run-controller retries, and
-// its Job capacity is freed. It returns the attempt it locked, uuid.Nil once
+// by side. An attempt is reported failed, which run-controller retries, and a
+// schema Job's try is decided as any failed try (workerjobs), tried again and
+// reported to nobody; either frees its Job capacity. It returns the attempt it locked, uuid.Nil once
 // none is left, and whether it failed it.
 func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID, passStart *time.Time) (uuid.UUID, bool, error) {
 	var attempt uuid.UUID
@@ -502,7 +676,7 @@ func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID, passS
 		}
 		cmd := d.Command()
 		s.deps.Logger.Warn("An attempt's Run went unanswered past its start-by time; the attempt fails",
-			"task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID(), "start_by", d.StartBy(),
+			"mode", d.Mode(), "deployment_id", d.ID(), "task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID(), "start_by", d.StartBy(),
 			"failure_reason", reason, "run_withdrawn", withdrawn, "message", message)
 		ended = true
 		return nil
@@ -528,6 +702,11 @@ func (s *Service) StoreLog(ctx context.Context, worker workerconn.Identity, atte
 	}
 	if err != nil {
 		return "", "", err
+	}
+	if d.Mode().IsWorkerJob() {
+		// A schema Job's or a dependents drop's log is not kept: its exit record
+		// carries its last lines and its result block.
+		return "", "", nil
 	}
 	clean, block := validationresult.Split(log)
 	if block != "" {

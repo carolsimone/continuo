@@ -12,6 +12,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	ecredis "github.com/carolsimone/continuo/execution-controller/adapters/redis"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
@@ -39,10 +40,11 @@ func payloadXMessage(t *testing.T, msgID string, body map[string]any) goredis.XM
 func TestSeedBuildRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	registerWorker(t, db)
+	f := newLegFixture(t, db)
 	binding := ecredis.NewSeedBuildRequestedBinding(
-		func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger) },
-		handlers.NewSeedBuildRequestedHandler(logger), &recordingSchemaCreator{}, logger)
+		func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, f.logger) },
+		handlers.NewSeedBuildRequestedHandler(f.logger, f.jobs, f.notified), f.logger)
 	releaseID := "rel-seed-completed-1"
 	require.NoError(t, binding(context.Background(), payloadXMessage(t, "400-0", map[string]any{
 		"release_id": releaseID,
@@ -55,8 +57,12 @@ func TestSeedBuildRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 		"candidate_schema":  "_candidate_rel_seed_completed_1",
 	})))
 	assert.Equal(t, 1, countRows(t, db,
-		`SELECT COUNT(*) FROM deployments WHERE mode = 'seed_build' AND release_id = $1 AND tenant_id = $2`, releaseID, legTenant),
-		"the seed-build deployment is stored under the request's tenant")
+		`SELECT COUNT(*) FROM deployments WHERE mode = 'seed_build' AND release_id = $1 AND tenant_id = $2 AND status = 'gated'`, releaseID, legTenant),
+		"the seed-build deployment is stored under the request's tenant, held until the candidate schema exists")
+	tries := schemaTries(t, db, model.ModeSchemaCreate, releaseID)
+	require.Len(t, tries, 1)
+	assert.Equal(t, "seed_build", tries[0].Gates, "the schema Job opens the seed-build leg's gate")
+	assert.Equal(t, "starting", tries[0].Status)
 	assert.Equal(t, messageprocessing.StateCompleted, dedupState(t, db, streams.SeedBuildRequestedV1),
 		"the dedup row is marked completed in the handler's transaction")
 }

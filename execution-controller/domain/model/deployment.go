@@ -18,15 +18,64 @@ const defaultMaxRetries = 3
 // Mode is the dispatch path that produced this Deployment. A production
 // deploy is one attempt of a task, from task.dispatch:v1; validation, seed-build
 // and compile deploys originate from the candidate-release flow and carry a
-// per-node terminal outcome.
+// per-node terminal outcome. A schema Job (schema_create, schema_drop) creates
+// or drops a release check's candidate schema, and a dependents drop drops,
+// after a late-binding seed load, the objects an operator acknowledged: each is
+// one try of continuo's own Job, which the worker runs like any attempt.
 type Mode string
 
 const (
-	ModeProduction Mode = "production"
-	ModeValidation Mode = "validation"
-	ModeSeedBuild  Mode = "seed_build"
-	ModeCompile    Mode = "compile"
+	ModeProduction     Mode = "production"
+	ModeValidation     Mode = "validation"
+	ModeSeedBuild      Mode = "seed_build"
+	ModeCompile        Mode = "compile"
+	ModeSchemaCreate   Mode = "schema_create"
+	ModeSchemaDrop     Mode = "schema_drop"
+	ModeDependentsDrop Mode = "dependents_drop"
 )
+
+// ModeStrings converts modes to the text values the deployments table
+// stores.
+func ModeStrings(ms []Mode) []string {
+	out := make([]string, len(ms))
+	for i, m := range ms {
+		out[i] = string(m)
+	}
+	return out
+}
+
+// IsLeg reports whether the mode is a release check leg's: validation, seed
+// build or compile.
+func (m Mode) IsLeg() bool {
+	return m == ModeValidation || m == ModeSeedBuild || m == ModeCompile
+}
+
+// WorkerModes lists the modes whose deployments the worker runs: a task's
+// attempt, a schema Job's try and a dependents drop's try. The worker's reports
+// name deployments of these modes only.
+func WorkerModes() []Mode {
+	return append([]Mode{ModeProduction}, WorkerJobModes()...)
+}
+
+// UnansweredRunModes lists the modes whose Run the check of unanswered Runs
+// judges: every worker mode but the dependents drop, whose unanswered Run its
+// seed load's overdue check alone ends (DependentsDropWait), so a drop never
+// ends two ways.
+func UnansweredRunModes() []Mode {
+	return []Mode{ModeProduction, ModeSchemaCreate, ModeSchemaDrop}
+}
+
+// WorkerJobModes lists the modes of continuo's own Jobs the worker runs: the
+// schema Jobs and the dependents drop.
+func WorkerJobModes() []Mode {
+	return []Mode{ModeSchemaCreate, ModeSchemaDrop, ModeDependentsDrop}
+}
+
+// IsWorkerJob reports whether the mode is one of continuo's own Jobs that the
+// worker runs: a schema Job or a dependents drop.
+func (m Mode) IsWorkerJob() bool {
+	return slices.Contains(WorkerJobModes(), m)
+}
 
 // BackoffPolicy computes the delay before the next deploy attempt:
 // base * 2^retryCount, capped at Cap.
@@ -50,7 +99,8 @@ type Deployment struct {
 	messageProcessingID *uuid.UUID
 	mode                Mode
 	command             command.DeployTask           // populated only when mode == ModeProduction
-	validationCmd       command.ValidationDeployTask // populated only when mode == ModeValidation
+	validationCmd       command.ValidationDeployTask // populated only for a release check leg's mode
+	job                 command.WorkerJob            // populated only for a schema Job or a dependents drop
 	status              Status
 	retryCount          int
 	maxRetries          int
@@ -605,16 +655,22 @@ func (d *Deployment) recordStopRequest(now time.Time) {
 // under, or of the leg request a release check leg's deployment came from,
 // which the leg's results are published under.
 func (d *Deployment) TenantID() string {
-	if d.mode == ModeProduction {
+	switch {
+	case d.mode == ModeProduction:
 		return d.command.TenantID
+	case d.mode.IsWorkerJob():
+		return d.job.TenantID
 	}
 	return d.validationCmd.TenantID
 }
 
 // JobName is the name of the Kubernetes Job the deployment creates.
 func (d *Deployment) JobName() string {
-	if d.mode == ModeProduction {
+	switch {
+	case d.mode == ModeProduction:
 		return d.command.JobName
+	case d.mode.IsWorkerJob():
+		return d.job.JobName
 	}
 	return d.validationCmd.JobName
 }

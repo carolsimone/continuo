@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -20,8 +19,8 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
@@ -63,66 +62,14 @@ func (n *notifiedWorkers) Notify(_ context.Context, id workerconn.Identity) erro
 	return nil
 }
 
-// fakeWarehouse is a DependentsDropper over a warehouse it keeps in memory:
-// for each seed relation, the kind of each object that reads it.
-// DropDependents drops each requested object that reads the seed and skips
-// the others, as the validation image's drop_dependents op does; err, when
-// set, is a drop that could not run, which drops nothing. Its real adapter
-// (adapters/k8s) runs a Job of the validation image against a late-binding
-// warehouse, which no local test stack runs where a Job of the kind cluster
-// can reach it, so no contract test holds the two together.
-type fakeWarehouse struct {
-	mu    sync.Mutex
-	reads map[string]map[string]string
-	err   error
-}
-
-func newFakeWarehouse() *fakeWarehouse {
-	return &fakeWarehouse{reads: map[string]map[string]string{
-		"analytics.fx_rates": {"analytics.fx_rates_current": "view", "bi.fx_rates_report": "view"},
-	}}
-}
-
-func (w *fakeWarehouse) DropDependents(_ context.Context, req ports.DropRequest) ([]seedreload.Drop, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.err != nil {
-		return nil, w.err
-	}
-	readers := w.reads[req.Schema+"."+req.Table]
-	drops := make([]seedreload.Drop, 0, len(req.Objects))
-	for _, object := range req.Objects {
-		schema, name := seedreload.SplitObject(object)
-		kind, ok := readers[object]
-		if !ok {
-			drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Outcome: pkgmodel.DependentsDropOutcomeSkipped})
-			continue
-		}
-		delete(readers, object)
-		drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Kind: kind, Outcome: pkgmodel.DependentsDropOutcomeDropped})
-	}
-	return drops, nil
-}
-
-// readers returns the objects that read relation, sorted.
-func (w *fakeWarehouse) readers(relation string) []string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	out := make([]string, 0, len(w.reads[relation]))
-	for object := range w.reads[relation] {
-		out = append(out, object)
-	}
-	sort.Strings(out)
-	return out
-}
-
 type fixture struct {
 	db       *sqlx.DB
 	svc      *workerreports.Service
+	jobs     *workerjobs.Service
 	uploads  map[string]string
 	stops    *countedStops
 	notified *notifiedWorkers
-	wh       *fakeWarehouse
+	recipes  *jobRecipes
 	lease    workerconn.Lease
 	uploadMu sync.Mutex
 }
@@ -131,16 +78,18 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
-	f := &fixture{db: db, uploads: map[string]string{}, stops: &countedStops{}, notified: &notifiedWorkers{}, wh: newFakeWarehouse()}
+	f := &fixture{db: db, uploads: map[string]string{}, stops: &countedStops{}, notified: &notifiedWorkers{}, recipes: &jobRecipes{}}
 	uploader := &fakes.FakeLogUploader{UploadLogFunc: func(_ context.Context, key, content string) error {
 		f.uploadMu.Lock()
 		defer f.uploadMu.Unlock()
 		f.uploads[key] = content
 		return nil
 	}}
+	f.jobs = workerjobs.New(workerjobs.Deps{Recipes: f.recipes, Logger: logger()})
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
-		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Dropper: f.wh, Logger: logger(), ErrorMessageMaxLen: 2000,
+		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Logger: logger(),
+		ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acme, Instance: "ec-1"}, 45*time.Second)
@@ -282,107 +231,7 @@ func TestExit_ADependentsCheckThatStoppedTheLoadFailsTheAttemptWithItsReason(t *
 	got, err := json.Marshal(reports[0].DependentsCheck)
 	require.NoError(t, err)
 	assert.JSONEq(t, fxRatesFindings(t), string(got))
-	assert.Equal(t, []string{"analytics.fx_rates_current", "bi.fx_rates_report"}, f.wh.readers("analytics.fx_rates"))
-}
-
-// acknowledgedCheckBlock is the result block a late-binding seed's check-mode
-// dependents check prints when an operator acknowledged bi.fx_rates_report.
-const acknowledgedCheckBlock = `{"schema_version":1,"status":"success","message":"","failures":0,"unique_id":"analytics.fx_rates",` +
-	`"op":"dependents_check","mode":"check","engine_family":"late_binding","drop_semantics":"late_binding","completeness":"best_effort",` +
-	`"checked":true,"dependents":[` +
-	`{"schema":"analytics","name":"fx_rates_current","kind":"view","owner":"","depth":1,"allowed":true},` +
-	`{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"","depth":1,"allowed":true}]}`
-
-// lateBindingFullRefresh stores the attempt of a late-binding seed's full
-// refresh whose operator acknowledged bi.fx_rates_report and bi.fx_rates_old.
-func (f *fixture) lateBindingFullRefresh(t *testing.T) *model.Deployment {
-	t.Helper()
-	return f.handedSeed(t, warehouse.LateBinding, func(c *command.DeployTask) {
-		c.SeedLoadMacro = true
-		c.DependentsCheck.Acknowledged = []string{"bi.fx_rates_report", "bi.fx_rates_old"}
-	})
-}
-
-// On a late-binding warehouse the objects an operator acknowledged survive
-// the load, so once the load has succeeded execution-controller drops them,
-// as Postgres's cascade does inside the load, and the report carries what
-// the drop did to each object next to the check's findings. An object that
-// no longer reads the seed is skipped.
-func TestExit_ALateBindingLoadThatSucceededDropsTheObjectsAnOperatorAcknowledged(t *testing.T) {
-	f := newFixture(t)
-	d := f.lateBindingFullRefresh(t)
-
-	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(),
-		withDependentsCheck(ended(0, "Completed successfully"), 0, acknowledgedCheckBlock)))
-
-	assert.Equal(t, []string{"analytics.fx_rates_current"}, f.wh.readers("analytics.fx_rates"), "the acknowledged view is gone; continuo's view stays")
-	reports := f.reports(t)
-	require.Len(t, reports, 1)
-	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
-	require.NotNil(t, reports[0].DependentsCheck)
-	assert.Len(t, reports[0].DependentsCheck.Dependents, 2)
-	assert.ElementsMatch(t, []pkgevents.DependentDrop{
-		{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: string(pkgmodel.DependentsDropOutcomeDropped)},
-		{Schema: "bi", Name: "fx_rates_old", Outcome: string(pkgmodel.DependentsDropOutcomeSkipped)},
-	}, reports[0].DependentsCheck.Drops)
-}
-
-// On a late-binding warehouse too, an object outside continuo that no
-// operator acknowledged stops a full refresh before dbt runs: the attempt
-// fails with the check's reason and nothing is dropped.
-func TestExit_ALateBindingFullRefreshStopsOnAnObjectNobodyAcknowledged(t *testing.T) {
-	f := newFixture(t)
-	d := f.handedSeed(t, warehouse.LateBinding, func(c *command.DeployTask) { c.SeedLoadMacro = true })
-	rec := withDependentsCheck(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:" + uuid.NewString(),
-		Containers: []model.ContainerEnd{{Name: "dbt-job"}}}, 1, dependentsCheckBlock("error", "unowned_dependents"))
-
-	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
-
-	reports := f.reports(t)
-	require.Len(t, reports, 1)
-	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
-	assert.Equal(t, string(pkgmodel.FailureReasonUnownedDependents), reports[0].FailureReason)
-	assert.Equal(t, string(pkgmodel.FailureClassInvalid), reports[0].FailureClass)
-	require.NotNil(t, reports[0].DependentsCheck)
-	assert.Empty(t, reports[0].DependentsCheck.Drops)
-	assert.Equal(t, []string{"analytics.fx_rates_current", "bi.fx_rates_report"}, f.wh.readers("analytics.fx_rates"))
-}
-
-// A load that failed drops nothing, as on Postgres, where the failed load's
-// transaction rolls the cascade back.
-func TestExit_ALateBindingLoadThatFailedDropsNothing(t *testing.T) {
-	f := newFixture(t)
-	d := f.lateBindingFullRefresh(t)
-
-	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(),
-		withDependentsCheck(ended(1, "Database Error"), 0, acknowledgedCheckBlock)))
-
-	assert.Equal(t, []string{"analytics.fx_rates_current", "bi.fx_rates_report"}, f.wh.readers("analytics.fx_rates"))
-	reports := f.reports(t)
-	require.Len(t, reports, 1)
-	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
-	require.NotNil(t, reports[0].DependentsCheck)
-	assert.Empty(t, reports[0].DependentsCheck.Drops)
-}
-
-// A drop that cannot run marks each acknowledged object failed, with why;
-// the load itself succeeded, so the attempt still succeeds.
-func TestExit_ADropThatCannotRunMarksEachObjectFailed(t *testing.T) {
-	f := newFixture(t)
-	f.wh.err = errors.New("the drop Job did not end: context deadline exceeded")
-	d := f.lateBindingFullRefresh(t)
-
-	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(),
-		withDependentsCheck(ended(0, ""), 0, acknowledgedCheckBlock)))
-
-	reports := f.reports(t)
-	require.Len(t, reports, 1)
-	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
-	require.NotNil(t, reports[0].DependentsCheck)
-	assert.Equal(t, []pkgevents.DependentDrop{
-		{Schema: "bi", Name: "fx_rates_old", Outcome: string(pkgmodel.DependentsDropOutcomeFailed), Error: "the drop Job did not end: context deadline exceeded"},
-		{Schema: "bi", Name: "fx_rates_report", Outcome: string(pkgmodel.DependentsDropOutcomeFailed), Error: "the drop Job did not end: context deadline exceeded"},
-	}, reports[0].DependentsCheck.Drops)
+	assert.Nil(t, f.dropOf(t, d), "a check-mode load drops nothing")
 }
 
 // continuo-dbt names why it refused an operator's full refresh of a seed on

@@ -50,7 +50,7 @@ func TestIntentToProtoCarriesTheRecipesSecretKeys(t *testing.T) {
 		Name: "python-job", Image: "acme/crm@sha256:aa", Command: []string{"continuo-runtime", "run"},
 		Env: []recipe.EnvVar{{Name: "NODE_ID", Value: "analytics.churn"}}, Secrets: []string{"continuo-warehouse"},
 		SecretKeys: []recipe.SecretKey{
-			{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "s3-access-key-id"}, //nolint:gosec // G101: names of a Secret and its key, not a value
+			{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "s3-access-key-id"},         //nolint:gosec // G101: names of a Secret and its key, not a value
 			{Env: "AWS_SECRET_ACCESS_KEY", Secret: "continuo-job-s3", Key: "s3-secret-access-key"}, //nolint:gosec // G101: names of a Secret and its key, not a value
 		},
 		Profile: recipe.ProfileBaseWritableRoot,

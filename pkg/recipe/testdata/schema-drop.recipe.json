@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "job": {
+    "name": "drop-schema-candidate-e2e-rel-669e6eb5-4e5f6a7b",
+    "kind": "schema",
+    "labels": {
+      "app": "continuo-schema-op",
+      "candidate-schema": "candidate_e2e_rel_669e6eb5",
+      "schema-op": "drop_schema"
+    },
+    "start_timeout_seconds": 900,
+    "deadline_seconds": 1200,
+    "stop_on_start_error": true
+  },
+  "scratch": [
+    "tmp-schema-job"
+  ],
+  "containers": [
+    {
+      "name": "schema-job",
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        },
+        {
+          "name": "VALIDATION_OP",
+          "value": "drop_schema"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "tmp-schema-job",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    }
+  ]
+}

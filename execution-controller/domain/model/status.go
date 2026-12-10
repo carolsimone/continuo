@@ -14,6 +14,9 @@ type Status string
 const (
 	StatusPending Status = "pending"
 	StatusBlocked Status = "blocked"
+	// StatusGated is a release check leg's row waiting for its candidate
+	// schema: it holds no Job capacity until the schema Job succeeds.
+	StatusGated Status = "gated"
 	// StatusReserved holds Job capacity; the Job is not created yet.
 	StatusReserved Status = "reserved"
 	// StatusStarting holds Job capacity; the Job is created.
@@ -33,7 +36,7 @@ const (
 // constraint on deployments.status must list exactly these
 // (TestExecutionSchemaMatchesContract).
 func AllStatuses() []Status {
-	return []Status{StatusPending, StatusBlocked, StatusReserved, StatusStarting,
+	return []Status{StatusPending, StatusBlocked, StatusGated, StatusReserved, StatusStarting,
 		StatusRunning, StatusTerminating, StatusDone, StatusFailed, StatusSkipped}
 }
 
@@ -55,6 +58,9 @@ func (s Status) InFlight() bool { return slices.Contains(InFlightStatuses(), s) 
 //	pending     → terminating                the attempt was stopped, and a Job of it
 //	                                         that no launch recorded exists
 //	blocked     → pending | skipped          in-set upstreams succeeded | one failed
+//	gated       → pending | blocked          the candidate schema exists: the row
+//	                                         queues as it would have without the gate
+//	gated       → skipped                    the candidate schema could not be created
 //	reserved    → starting                   the Job was created
 //	reserved    → pending                    a transient deploy failure, or a stale
 //	                                         reservation, gives the capacity back
@@ -71,6 +77,7 @@ func (s Status) InFlight() bool { return slices.Contains(InFlightStatuses(), s) 
 var transitions = map[Status][]Status{
 	StatusPending:     {StatusReserved, StatusDone, StatusTerminating},
 	StatusBlocked:     {StatusPending, StatusSkipped},
+	StatusGated:       {StatusPending, StatusBlocked, StatusSkipped},
 	StatusReserved:    {StatusStarting, StatusPending, StatusFailed, StatusDone, StatusTerminating},
 	StatusStarting:    {StatusRunning, StatusTerminating, StatusDone},
 	StatusRunning:     {StatusTerminating, StatusDone},

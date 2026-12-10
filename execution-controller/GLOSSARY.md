@@ -49,10 +49,21 @@ _Avoid_: missing attempt, ghost attempt
 execution-controller's record that a run was cancelled. While it stands, nothing of that run starts, and any Job of it found later is removed.
 _Avoid_: tombstone, cancel flag, block list
 
+### Release check legs
+
+**Schema Job**:
+continuo's own Job that creates a release check's candidate schema before its leg's nodes run, or drops it once the check no longer needs it. The worker runs each try of it like an attempt.
+_Avoid_: schema op, pre-create, schema-op Job
+
+**Schema gate**:
+What holds a release check leg's nodes back until the schema Job has created their candidate schema. A created schema opens it; a schema that could not be created after three tries fails the leg.
+_Avoid_: schema barrier, schema lock
+
 ### After a seed reload
 
 **Dependents drop**:
 The short Job, after a seed's full refresh succeeded on a warehouse that keeps views across a table's re-creation, that drops the objects outside continuo an operator acknowledged, as Postgres's cascade drops them inside the load.
+The worker runs it, and the seed load's report waits for its answer for 55 seconds at most.
 _Avoid_: cleanup, cascade
 
 ### Workers

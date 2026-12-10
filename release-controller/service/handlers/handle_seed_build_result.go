@@ -23,6 +23,10 @@ type HandleSeedBuildResultInput struct {
 	Status      string // "ok" | "failed"
 	PerNode     []NodeResult
 	ErrorDetail string
+	// CandidateSchemaNotCreated says no seed ran because the candidate
+	// schema could not be created; ErrorDetail then carries the schema Job's
+	// message.
+	CandidateSchemaNotCreated bool
 }
 
 // HandleSeedBuildResult advances a SeedBuilding release. On success it emits
@@ -105,7 +109,13 @@ func handleSeedBuildFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 		detail = release.SummarizeSeedFailure(
 			failedNodes(failing, func(id string) string { return locByNodeID[id].project }))
 	}
-	if err := r.Fail(string(pkg_model.RejectReasonSeedBuildFailed), detail, failing, now); err != nil {
+	reason := pkg_model.RejectReasonSeedBuildFailed
+	if in.CandidateSchemaNotCreated {
+		// No seed ran: the warehouse refused the candidate schema, which no
+		// change to the release's code fixes.
+		reason = pkg_model.RejectReasonCandidateSchemaNotCreated
+	}
+	if err := r.Fail(string(reason), detail, failing, now); err != nil {
 		return fmt.Errorf("transition to rejected: %w", err)
 	}
 
@@ -125,7 +135,7 @@ func handleSeedBuildFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 	payload, err := d.Rejections.Encode(ports.ReleaseRejection{
 		Shape:           ports.RejectionShapeSeedBuild,
 		ReleaseID:       in.ReleaseID,
-		Reason:          pkg_model.RejectReasonSeedBuildFailed,
+		Reason:          reason,
 		ErrorDetail:     detail,
 		FailingNodes:    failing,
 		PerNode:         perNode,

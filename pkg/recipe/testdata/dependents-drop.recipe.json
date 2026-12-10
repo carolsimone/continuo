@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "job": {
+    "name": "drop-dependents-analytics-fx-rates-8c9d0e1f",
+    "kind": "dependents_drop",
+    "labels": {
+      "app": "continuo-dependents-drop"
+    },
+    "start_timeout_seconds": 20,
+    "deadline_seconds": 30,
+    "stop_on_start_error": true
+  },
+  "scratch": [
+    "tmp-drop-dependents"
+  ],
+  "containers": [
+    {
+      "name": "drop-dependents",
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "VALIDATION_OP",
+          "value": "drop_dependents"
+        },
+        {
+          "name": "PROD_SCHEMA",
+          "value": "analytics"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "fx_rates"
+        },
+        {
+          "name": "DROP_DEPENDENTS_OBJECTS",
+          "value": "[\"bi.fx_rates_report\"]"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "analytics.fx_rates"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "tmp-drop-dependents",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    }
+  ]
+}

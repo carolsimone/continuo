@@ -6,10 +6,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"os"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,9 +17,9 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
@@ -53,13 +51,6 @@ func (noStops) JobReaped(string) {}
 // reports.
 func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	t.Helper()
-	return startWorkDropping(t, nil)
-}
-
-// startWorkDropping is startWork, with the objects an operator acknowledged
-// for a late-binding seed load dropped by dropper.
-func startWorkDropping(t *testing.T, dropper ports.DependentsDropper) (*harness, wakeSignal, *fakes.FakeLogUploader) {
-	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
 	signal := wakeSignal{ch: make(chan struct{}, 1)}
@@ -67,7 +58,8 @@ func startWorkDropping(t *testing.T, dropper ports.DependentsDropper) (*harness,
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	reports := workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
-		Uploader: uploader, StopMetrics: noStops{}, Dropper: dropper, Logger: quiet,
+		Uploader: uploader, StopMetrics: noStops{}, Logger: quiet,
+		Jobs: workerjobs.New(workerjobs.Deps{Recipes: dropRecipes{}, Logger: quiet}),
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},
@@ -211,23 +203,13 @@ func exit(attempt, digest string, exitCode int32) *workerv1.FromWorker {
 			StartedAt: timestamppb.Now(), FinishedAt: timestamppb.Now()}}}}}
 }
 
-// heldDropper holds every drop until release is closed, and counts the drops
-// it was asked to run: the test checks that a record sent again starts no
-// second drop, which is the count of drops asked for, so the count is what the
-// code under test left behind.
-type heldDropper struct {
-	release chan struct{}
-	asked   atomic.Int32
-}
+// dropRecipes writes a one-container recipe named after a dependents drop's
+// Job.
+type dropRecipes struct{}
 
-func (p *heldDropper) DropDependents(ctx context.Context, _ ports.DropRequest) ([]seedreload.Drop, error) {
-	p.asked.Add(1)
-	select {
-	case <-p.release:
-		return nil, errors.New("no drop in this test")
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+func (dropRecipes) WorkerJobRecipe(_ model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
+	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: job.JobName, StartTimeoutSeconds: 30, DeadlineSeconds: 40},
+		Containers: []recipe.Container{{Name: "drop-dependents", Image: "runtime@sha256:aa", Profile: recipe.ProfileNonroot}}}, nil
 }
 
 // assignSeedToWorker stores an attempt of tenant default's seed
@@ -249,43 +231,39 @@ func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	return d
 }
 
-// A late-binding seed load whose acknowledged objects are being dropped keeps
-// no other report of the worker waiting: the drop runs off the connection's
-// loop, so another attempt's exit record is stored and answered meanwhile,
-// and the record sent again during the drop starts no second drop. Once the
-// drop ends, the seed's record is answered too.
-func TestADroppingExitRecordKeepsNoOtherReportWaiting(t *testing.T) {
-	dropper := &heldDropper{release: make(chan struct{})}
-	h, _, _ := startWorkDropping(t, dropper)
+// A late-binding seed load with acknowledged objects to drop is answered
+// ExitStored at once: its report waits for the dependents drop, whose Run
+// goes to the same worker, and no transaction waits for the drop.
+func TestALateBindingSeedLoadIsAnsweredStoredWhileItsReportWaitsForTheDrop(t *testing.T) {
+	h, signal, _ := startWork(t)
 	cert := h.register(t, "worker")
 	seed := assignSeedToWorker(t, h.db)
-	other := assignToWorker(t, h.db)
 	stream, cancel := connect(t, h, cert, 0)
 	defer cancel()
 
 	start := timestamppb.Now()
 	block := `{"schema_version":1,"status":"success","message":"","failures":0,"unique_id":"analytics.fx_rates",` +
-		`"op":"dependents_check","drop_semantics":"cascade","completeness":"exact","checked":true,"dependents":[` +
-		`{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":true}]}`
+		`"op":"dependents_check","mode":"check","engine_family":"late_binding","drop_semantics":"late_binding","completeness":"best_effort",` +
+		`"checked":true,"dependents":[{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":true}]}`
 	seedExit := exit(seed.ID().String(), "sha256:seed", 0)
 	seedExit.GetExit().JobSucceeded = true
 	seedExit.GetExit().Containers = append([]*workerv1.ContainerEnd{{Name: "dependents-check", Init: true, Terminated: true,
 		StartedAt: start, FinishedAt: start, ResultBlock: block}}, seedExit.GetExit().Containers...)
 	require.NoError(t, stream.Send(seedExit))
-	require.Eventually(t, func() bool { return dropper.asked.Load() == 1 }, 10*time.Second, 10*time.Millisecond, "the drop started")
-	require.NoError(t, stream.Send(seedExit))
-	require.NoError(t, stream.Send(exit(other.ID().String(), "sha256:other", 0)))
 
 	stored := recvExitStored(t, stream)
-	assert.Equal(t, other.ID().String(), stored.GetAttempt(), "answered while the seed's acknowledged objects are dropped")
-	assert.Equal(t, int32(1), dropper.asked.Load(), "the record sent again started no second drop")
-
-	close(dropper.release)
-	stored = recvExitStored(t, stream)
 	assert.Equal(t, seed.ID().String(), stored.GetAttempt())
 	var status string
 	require.NoError(t, h.db.Get(&status, `SELECT status FROM deployments WHERE id = $1`, seed.ID()))
-	assert.Equal(t, "done", status)
+	assert.NotEqual(t, "done", status, "the load's report waits for the drop")
+
+	signal.ch <- struct{}{}
+	dropRun := recvIntent(t, stream).GetRun()
+	require.NotNil(t, dropRun, "the drop's Run goes to the seed load's worker")
+	var dropFor string
+	require.NoError(t, h.db.Get(&dropFor, `SELECT job_params->>'drop_for' FROM deployments WHERE id = $1`, dropRun.GetAttempt()))
+	assert.Equal(t, seed.ID().String(), dropFor)
+	assert.Equal(t, "drop-dependents", dropRun.GetRecipe().GetContainers()[0].GetName())
 }
 
 // After Welcome the instance numbers the worker's unsent Run and sends it,

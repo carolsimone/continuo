@@ -483,3 +483,17 @@ func (*chainDepRepo) LoadByTaskAttempt(context.Context, string, int) (*model.Dep
 func (*chainDepRepo) HasAttemptAfter(context.Context, string, int) (bool, error) {
 	panic("HasAttemptAfter not used by these tests")
 }
+
+func (r *chainDepRepo) LockSchemaDrop(context.Context, string) (bool, error) { return false, nil }
+
+func (r *chainDepRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, time.Time{}, false, nil
+}
+
+func (r *chainDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *chainDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
+	return nil, nil
+}

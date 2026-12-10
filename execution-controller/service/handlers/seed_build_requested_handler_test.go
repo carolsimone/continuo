@@ -38,15 +38,15 @@ func TestSeedBuildRequestedHandler_EnqueuesOneSeedBuildDeploymentPerSeed(t *test
 	}
 
 	msgProcID := uuid.New()
-	h := handlers.NewSeedBuildRequestedHandler(discardLogger())
+	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
 	require.NoError(t, h.Handle(context.Background(), u, evt, msgProcID))
 	require.Len(t, depl.added, 1)
 
 	dep := depl.added[0]
 	assert.Equal(t, model.ModeSeedBuild, dep.Mode(),
 		"handler must enqueue ModeSeedBuild deployments, not ModeValidation")
-	assert.Equal(t, model.StatusPending, dep.Status(),
-		"seed-build deployments always start pending (no upstreams)")
+	assert.Equal(t, model.StatusGated, dep.Status(),
+		"a seed-build deployment waits for the candidate schema")
 	require.NotNil(t, dep.MessageProcessingID())
 	assert.Equal(t, msgProcID, *dep.MessageProcessingID())
 	assert.True(t, dep.IsDeployable(), "seed-build row must be immediately deployable")
@@ -87,14 +87,14 @@ func TestSeedBuildRequestedHandler_MultipleSeeds(t *testing.T) {
 		},
 	}
 
-	h := handlers.NewSeedBuildRequestedHandler(discardLogger())
+	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 2)
 
 	seen := map[string]bool{}
 	for _, dep := range depl.added {
 		assert.Equal(t, model.ModeSeedBuild, dep.Mode())
-		assert.Equal(t, model.StatusPending, dep.Status())
+		assert.Equal(t, model.StatusGated, dep.Status(), "every seed waits for the candidate schema")
 		seen[dep.ValidationCommand().NodeID] = true
 	}
 	assert.True(t, seen["seed.shop.a"])
@@ -114,7 +114,7 @@ func TestSeedBuildRequestedHandler_MsgProcIDNilAllowed(t *testing.T) {
 		},
 	}
 
-	h := handlers.NewSeedBuildRequestedHandler(discardLogger())
+	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 1)
 	// uuid.Nil msgProcID → nil pointer stored on deployment
@@ -142,7 +142,7 @@ func TestSeedBuildRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 		SourceOverlayURI: "s3://continuo/shop/verify-rel-seed-1-shop-a1/source-overlay.tar.gz",
 	}
 
-	h := handlers.NewSeedBuildRequestedHandler(discardLogger())
+	h := handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 2)
 	for _, dep := range depl.added {
@@ -164,7 +164,7 @@ func TestSeedBuildRequestedHandler_ThreadsEachSeedsImageDigest(t *testing.T) {
 		SeedIDsInOrder: []string{"seed.shop.country_codes"},
 	}
 
-	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger()).Handle(context.Background(), u, evt, uuid.Nil))
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil).Handle(context.Background(), u, evt, uuid.Nil))
 
 	require.Len(t, depl.added, 1)
 	assert.Equal(t, "sha256:6553655365536553655365536553655365536553655365536553655365536553", depl.added[0].ValidationCommand().ImageDigest)
@@ -186,7 +186,7 @@ func TestSeedBuildRequestedHandler_StoresEachSeedsDependentsCheck(t *testing.T) 
 		},
 	}
 
-	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger()).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil).Handle(context.Background(), u, evt, uuid.New()))
 
 	require.Len(t, depl.added, 2)
 	assert.Same(t, pf, depl.added[0].ValidationCommand().DependentsCheck)

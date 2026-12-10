@@ -9,7 +9,6 @@ import (
 	"log/slog"
 
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/messageprocessing"
@@ -46,16 +45,13 @@ func seedBuildDedupKey(releaseID string) uuid.UUID {
 // (the message is left pending for retry). On a duplicate the transaction is
 // committed (empty txn) and nil is returned so the consumer ACKs.
 //
-// Before enqueueing seeds, the binding creates the release's candidate schema in
-// the dbt warehouse exactly once via schemaCreator. Seeds build into this
-// schema; creating it here ensures it exists before any seed job races
-// `CREATE SCHEMA` on pg_namespace. Schema creation runs outside the UoW
-// transaction; a failure returns before any deployment row is enqueued and the
-// message is retried.
+// The handler holds the release's seeds behind their gate and writes the
+// schema Job that creates the candidate schema in the same transaction, so no
+// transaction waits for the schema Job: once it succeeds the seeds queue and
+// build into that schema.
 func NewSeedBuildRequestedBinding(
 	uowFactory func() uow.UnitOfWork,
 	handler *handlers.SeedBuildRequestedHandler,
-	schemaCreator ports.CandidateSchemaCreator,
 	logger *slog.Logger,
 ) pkgredis.MessageHandler {
 	return func(ctx context.Context, msg goredis.XMessage) error {
@@ -99,19 +95,6 @@ func NewSeedBuildRequestedBinding(
 			}
 			committed = true
 			return nil
-		}
-
-		// Create the candidate schema once, race-safely, before any seed is
-		// enqueued. A non-empty candidate_schema is always present on a real
-		// seed-build request; if absent (a malformed/legacy message) skip the
-		// pre-create.
-		if evt.CandidateSchema != "" {
-			if err := schemaCreator.EnsureCandidateSchema(ctx, evt.CandidateSchema); err != nil {
-				logger.Error("seed.build.requested: candidate schema pre-create failed",
-					"message_id", msg.ID, "release_id", evt.ReleaseID,
-					"candidate_schema", evt.CandidateSchema, "error", err)
-				return fmt.Errorf("ensure candidate schema %s: %w", evt.CandidateSchema, err)
-			}
 		}
 
 		if err := handler.Handle(ctx, u, evt, msgProcID); err != nil {

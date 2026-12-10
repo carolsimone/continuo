@@ -25,6 +25,7 @@ import (
 	ecmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	domainworkerconn "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/dependentsdrop"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/observer"
@@ -32,6 +33,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
+	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkgdb "github.com/carolsimone/continuo/pkg/db"
@@ -51,15 +53,9 @@ import (
 
 // consumerHandlerTimeout bounds each message handler invocation, so a hung
 // handler eventually returns control to the read loop. Handlers do short DB
-// writes and K8s API calls; 60s far exceeds any legitimate invocation. The
-// candidate-schema handlers are the exception, see schemaOpHandlerTimeout.
+// writes and K8s API calls, and none waits for a Job; 60s far exceeds any
+// legitimate invocation.
 const consumerHandlerTimeout = 60 * time.Second
-
-// schemaOpHandlerTimeout is the handler budget for consumers that block on a
-// candidate-schema engine-image Job: the k8s adapter waits up to
-// k8s.SchemaOpJobTimeout for the Job to terminate, so the message deadline must
-// sit above that wait.
-const schemaOpHandlerTimeout = k8s.SchemaOpJobTimeout + time.Minute
 
 // cancelledRunsSweepInterval is how often the fences of runs cancelled longer
 // ago than the replay horizon are deleted.
@@ -134,9 +130,6 @@ func main() {
 	}
 	runConsumer := func(name string, consumer *pkgredis.StreamConsumer) {
 		startConsumer(name, consumer, consumerHandlerTimeout)
-	}
-	runSchemaOpConsumer := func(name string, consumer *pkgredis.StreamConsumer) {
-		startConsumer(name, consumer, schemaOpHandlerTimeout)
 	}
 	// runWorker runs a background loop as a tracked goroutine registered with
 	// the liveness registry; a clean shutdown is not an error.
@@ -249,10 +242,15 @@ func main() {
 	}
 	jobWatch.Start(ctx)
 
-	// The candidate-schema lifecycle never connects to the warehouse: it runs a
-	// one-shot engine-image Job (ensure_schema/drop_schema) and blocks on it.
-	candidateSchemaCreator := k8s.NewCandidateSchemaCreator(k8sClient, cfg.K8sNamespace, logger)
-	candidateSchemaCleaner := k8s.NewCandidateSchemaCleaner(k8sClient, cfg.K8sNamespace, logger)
+	// A task's Job runs up to the start timeout plus the task's own timeout,
+	// a release leg's up to the start timeout plus the install's task timeout.
+	k8sDeployer := k8s.NewDeployer(k8sClient, cfg.K8sNamespace, cfg.JobStartTimeout, cfg.TaskTimeout)
+
+	// The schema Jobs that create and drop a release check's candidate schema,
+	// and the dependents drop after a late-binding seed load, are tries the worker runs: each is
+	// handed to the tenant's worker in the transaction that decides it, and
+	// execution-controller never connects to the warehouse.
+	workerJobs := workerjobs.New(workerjobs.Deps{Recipes: k8sDeployer, Logger: logger})
 
 	// The log uploader writes through the shared object-storage client as its
 	// objectstore.Writer role. Static S3 keys when both are set; otherwise the
@@ -283,8 +281,9 @@ func main() {
 		handlers.WithIntentNotifier(postgres.NewIntentNotifier(pgDB)))
 	runCancelledHandler := handlers.NewRunCancelledHandler(jobWatch, jobControl, observerMetrics, logger,
 		postgres.NewIntentNotifier(pgDB))
-	validationReqHandler := handlers.NewValidationRequestedHandler(logger)
-	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger)
+	validationReqHandler := handlers.NewValidationRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
+	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
+	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB)))
 	compileReqHandler := handlers.NewCompileRequestedHandler(logger)
 
 	newConsumer := func(stream, group string, binding pkgredis.MessageHandler) *pkgredis.StreamConsumer {
@@ -298,19 +297,19 @@ func main() {
 	runCancelledConsumer := newConsumer(streams.RunCancelledV1, streams.ExecutionControllerRunCancelled,
 		redis.NewRunCancelledBinding(uowFactory, runCancelledHandler, logger))
 	validationReqConsumer := newConsumer(streams.ValidationRequestedV1, streams.ExecutionControllerValidationRequested,
-		redis.NewValidationRequestedBinding(uowFactory, validationReqHandler, candidateSchemaCreator, logger))
+		redis.NewValidationRequestedBinding(uowFactory, validationReqHandler, logger))
 	seedBuildReqConsumer := newConsumer(streams.SeedBuildRequestedV1, streams.ExecutionControllerSeedBuildRequested,
-		redis.NewSeedBuildRequestedBinding(uowFactory, seedBuildReqHandler, candidateSchemaCreator, logger))
+		redis.NewSeedBuildRequestedBinding(uowFactory, seedBuildReqHandler, logger))
 	compileReqConsumer := newConsumer(streams.CompileRequestedV1, streams.ExecutionControllerCompileRequested,
 		redis.NewCompileRequestedBinding(uowFactory, compileReqHandler, logger))
 	validationResultTeardownConsumer := newConsumer(streams.ValidationResultV1, streams.ExecutionControllerValidationResultTeardown,
-		redis.NewValidationResultTeardownBinding(candidateSchemaCleaner, logger))
+		redis.NewValidationResultTeardownBinding(schemaDrop, logger))
 	releaseCheckFinishedTeardownConsumer := newConsumer(streams.ReleaseCheckFinishedV1, streams.ExecutionControllerReleaseCheckFinished,
-		redis.NewReleaseCheckFinishedTeardownBinding(candidateSchemaCleaner, logger))
+		redis.NewReleaseCheckFinishedTeardownBinding(schemaDrop, logger))
 	releasePromotedTeardownConsumer := newConsumer(streams.ReleasePromotedV1, streams.ExecutionControllerReleasePromoted,
-		redis.NewReleasePromotedTeardownBinding(candidateSchemaCleaner, logger))
+		redis.NewReleasePromotedTeardownBinding(schemaDrop, logger))
 	releaseRejectedTeardownConsumer := newConsumer(streams.ReleaseRejectedV1, streams.ExecutionControllerReleaseRejected,
-		redis.NewReleaseRejectedTeardownBinding(candidateSchemaCleaner, logger))
+		redis.NewReleaseRejectedTeardownBinding(schemaDrop, logger))
 
 	// ---- background workers ----
 
@@ -355,10 +354,6 @@ func main() {
 	newAdmissionRepo := func(exec pkgoutbox.Executor) repository.AdmissionRepository {
 		return postgres.NewAdmissionRepository(exec, logger)
 	}
-	// A task's Job runs up to the start timeout plus the task's own timeout,
-	// a release leg's up to the start timeout plus the install's task timeout.
-	k8sDeployer := k8s.NewDeployer(k8sClient, cfg.K8sNamespace, cfg.JobStartTimeout, cfg.TaskTimeout)
-
 	deployDispatcher := deployer.NewDispatcher(
 		pgDB, k8sDeployer, jobWatch,
 		newDeploymentRepo,
@@ -383,6 +378,7 @@ func main() {
 				},
 				Notifier:     postgres.NewIntentNotifier(pgDB),
 				StartTimeout: cfg.JobStartTimeout,
+				Jobs:         workerJobs,
 			}},
 	)
 
@@ -394,10 +390,6 @@ func main() {
 	}
 	runWorker("deploy_dispatcher", deployDispatcher.Run)
 
-	// The drop of the objects an operator acknowledged after a late-binding
-	// seed load runs as a Job of execution-controller's own: the worker
-	// reports drop them before they store the load's exit record.
-	dependentsDropper := k8s.NewDependentsDropper(k8sClient, cfg.K8sNamespace, logger)
 	// The observer follows every created Job to its end: it records what each
 	// attempt shows, ends one that cannot start, and reports its result once
 	// its pods are finished or gone. Every minute it queues every started
@@ -522,7 +514,7 @@ func main() {
 	// run, as the observer settles the attempts execution-controller runs.
 	workerReports := workerreports.New(workerreports.Deps{
 		NewUoW: uowFactory, Uploader: logUploader, StopMetrics: observerMetrics,
-		Intents: postgres.NewIntentNotifier(pgDB), Dropper: dependentsDropper, Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
+		Intents: postgres.NewIntentNotifier(pgDB), Jobs: workerJobs, Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
 	})
 	// The files the workers' Jobs read and write: the worker asks for each
 	// input and hands over each output by the id its Run's recipe gives it,
@@ -565,6 +557,24 @@ func main() {
 			case <-ticker.C:
 				if _, err := workerReports.FailUnansweredRuns(ctx); err != nil {
 					logger.Error("Failing the unanswered Runs of workers failed", "error", err)
+				}
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	})
+	// Every dependentsdrop.CheckInterval, a seed load whose dependents drop
+	// has not answered model.DependentsDropWait after it was written reports
+	// each acknowledged object failed, the drop's Run withdrawn or a Stop of
+	// it written.
+	runWorker("overdue_drops_settler", func(ctx context.Context) error {
+		ticker := time.NewTicker(dependentsdrop.CheckInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				if _, err := workerReports.SettleOverdueDrops(ctx); err != nil {
+					logger.Error("Settling the overdue dependents drops failed", "error", err)
 				}
 			case <-ctx.Done():
 				return ctx.Err()
@@ -615,13 +625,13 @@ func main() {
 
 	runConsumer("task_dispatch", taskDispatchConsumer)
 	runConsumer("run_cancelled", runCancelledConsumer)
-	runSchemaOpConsumer("validation_requested", validationReqConsumer)
-	runSchemaOpConsumer("seed_build_requested", seedBuildReqConsumer)
+	runConsumer("validation_requested", validationReqConsumer)
+	runConsumer("seed_build_requested", seedBuildReqConsumer)
 	runConsumer("compile_requested", compileReqConsumer)
-	runSchemaOpConsumer("validation_result_teardown", validationResultTeardownConsumer)
-	runSchemaOpConsumer("release_check_finished_teardown", releaseCheckFinishedTeardownConsumer)
-	runSchemaOpConsumer("release_promoted_teardown", releasePromotedTeardownConsumer)
-	runSchemaOpConsumer("release_rejected_teardown", releaseRejectedTeardownConsumer)
+	runConsumer("validation_result_teardown", validationResultTeardownConsumer)
+	runConsumer("release_check_finished_teardown", releaseCheckFinishedTeardownConsumer)
+	runConsumer("release_promoted_teardown", releasePromotedTeardownConsumer)
+	runConsumer("release_rejected_teardown", releaseRejectedTeardownConsumer)
 
 	// Everything is initialised and running: readiness may now turn true.
 	startup.Done()
