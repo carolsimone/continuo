@@ -93,6 +93,10 @@ type DeploymentRepository interface {
 	// schema is waiting or in flight, so a teardown asked again writes no
 	// second drop beside it.
 	SchemaDropUnderWay(ctx context.Context, schema string) (bool, error)
+	// CandidateSchemaTenant names the tenant of the release check releaseID,
+	// read from its rows that used a candidate schema (a schema Job's try, or
+	// a validation or seed-build row); found is false when it has none.
+	CandidateSchemaTenant(ctx context.Context, releaseID string) (tenantID string, found bool, err error)
 }
 
 // ValidationAggregateRepository guards single emission of a per-release leg

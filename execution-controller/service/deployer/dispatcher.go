@@ -20,6 +20,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
@@ -82,12 +83,14 @@ type IntentRepoFactory func(exec outbox.Executor) repository.WorkerIntentReposit
 // its recipe, NewIntents the repository its Run intent is written to,
 // Notifier tells every execution-controller instance of the intent once the
 // launch commits, and StartTimeout, counted from the launch, is the latest
-// time the worker may create the Job.
+// time the worker may create the Job. Jobs hands over a schema Job's try
+// that waited for its turn.
 type WorkerPath struct {
 	Recipes      ports.RecipeBuilder
 	NewIntents   IntentRepoFactory
 	Notifier     ports.IntentNotifier
 	StartTimeout time.Duration
+	Jobs         *workerjobs.Service
 }
 
 // Dispatcher admits deployments under a concurrency cap. The K8s deploy is a
@@ -281,6 +284,8 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 	switch {
 	case fenced:
 		effect, err = d.stopFenced(ctx, repo, outboxRepo, dep)
+	case dep.Mode().IsWorkerJob():
+		handed, err = d.launchWorkerJob(ctx, repo, outboxRepo, d.newAggRepo(tx), d.worker, tx, dep)
 	case d.goesToWorker(dep):
 		handed, err = d.assignToWorker(ctx, repo, outboxRepo, d.worker.NewIntents(tx), dep)
 	default:
@@ -302,6 +307,17 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 // dispatcher hands attempts to the worker.
 func (d *Dispatcher) goesToWorker(dep *model.Deployment) bool {
 	return d.worker != nil && dep.Mode() == model.ModeProduction && model.GoesToWorker(dep.Command())
+}
+
+// launchWorkerJob hands a reserved try of a schema Job to the tenant's
+// worker (workerjobs.Service.Launch), in the launch's transaction.
+func (d *Dispatcher) launchWorkerJob(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
+	aggRepo repository.ValidationAggregateRepository, worker *WorkerPath, tx outbox.Executor, dep *model.Deployment) (*workerconn.Identity, error) {
+	if worker == nil || worker.Jobs == nil {
+		return nil, fmt.Errorf("deployment %s is a %s try, and this dispatcher hands nothing to the worker", dep.ID(), dep.Mode())
+	}
+	return worker.Jobs.Launch(ctx, workerjobs.Store{Deployments: repo, Intents: worker.NewIntents(tx), Outbox: outboxRepo,
+		Aggregates: aggRepo}, dep)
 }
 
 // assignToWorker hands a reserved attempt of a task to the tenant's worker, in the

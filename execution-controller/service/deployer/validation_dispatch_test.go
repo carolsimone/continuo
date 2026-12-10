@@ -828,3 +828,7 @@ func (*chainDeploymentRepo) HasAttemptAfter(context.Context, string, int) (bool,
 func (r *fakeDeploymentRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
 
 func (r *chainDeploymentRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
+
+func (r *fakeDeploymentRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }
+
+func (r *chainDeploymentRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }

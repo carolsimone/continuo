@@ -69,12 +69,24 @@ func (s *Service) CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, 
 		CandidateSchema: schema, Gates: string(gates), Try: 1})
 }
 
-// DropSchema writes the first try of the schema Job that drops the candidate
-// schema of releaseID and hands it to the worker of tenantID, unless a drop
-// of that schema is already under way. It returns the worker to notify once
-// the transaction commits, nil when nothing was handed over.
-func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, tenantID, releaseID, schema string) (*workerconn.Identity, error) {
+// DropSchema writes the first try of the schema Job that drops schema, the
+// candidate schema of releaseID, and hands it to the worker of the tenant
+// whose release check used it, unless a drop of that schema is already under
+// way. A release check of which this install holds no row that used a
+// candidate schema created none here, so nothing is dropped. It returns the
+// worker to notify once the transaction commits, nil when nothing was handed
+// over.
+func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) (*workerconn.Identity, error) {
 	st := StoreOf(u)
+	tenantID, found, err := st.Deployments.CandidateSchemaTenant(ctx, releaseID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		s.deps.Logger.Info("No release check of this install used the candidate schema; nothing to drop",
+			"release_id", releaseID, "candidate_schema", schema)
+		return nil, nil
+	}
 	busy, err := st.Deployments.SchemaDropUnderWay(ctx, schema)
 	if err != nil || busy {
 		return nil, err

@@ -220,7 +220,9 @@ func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, _, r
 	return nil, nil
 }
 
-func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, _, releaseID, schema string) (*workerconn.Identity, error) {
+func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, releaseID, schema string) (*workerconn.Identity, error) {
 	r.dropped = append(r.dropped, releaseID+"/"+schema)
 	return nil, nil
 }
+
+func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }

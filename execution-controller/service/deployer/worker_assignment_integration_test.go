@@ -15,10 +15,12 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/serialization"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
+	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
@@ -248,4 +250,43 @@ func TestLaunch_ARecipeRefusedForGoodFailsTheAttempt(t *testing.T) {
 			assert.Zero(t, runs)
 		})
 	}
+}
+
+// namedJobRecipes writes a one-container recipe named after a schema Job's
+// or a view probe's Job.
+type namedJobRecipes struct{}
+
+func (namedJobRecipes) WorkerJobRecipe(_ model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
+	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: job.JobName, StartTimeoutSeconds: 60, DeadlineSeconds: 360},
+		Containers: []recipe.Container{{Name: "schema-op", Image: "runtime@sha256:aa", Profile: recipe.ProfileNonroot}}}, nil
+}
+
+// A schema Job's try that waited for its turn (a create or a drop tried
+// again) is handed to the tenant's worker once the dispatcher claims it: its
+// Run intent is written and every instance is told.
+func TestDispatcher_HandsAWaitingSchemaJobTryToTheTenantsWorker(t *testing.T) {
+	db, cleanup := setupPostgres(t)
+	defer cleanup()
+	worker := registerWorker(t, db)
+	notifier := &recordingNotifier{}
+	d := newTestDispatcherWith(db, &fakeDeployer{}, 50, deployer.DispatcherConfig{Worker: &deployer.WorkerPath{
+		Recipes: fakeRecipes{}, NewIntents: intentFactory, Notifier: notifier, StartTimeout: 15 * time.Minute,
+		Jobs: workerjobs.New(workerjobs.Deps{Recipes: namedJobRecipes{}, StartTimeout: 5 * time.Minute, Logger: testLogger()}),
+	}}, admissionFactory)
+	try, err := model.NewWorkerJob(model.ModeSchemaCreate, command.WorkerJob{TenantID: "default", ReleaseID: "rel-1",
+		CandidateSchema: "_candidate_rel_1", Gates: string(model.ModeValidation), Try: 2}, time.Now().Add(-time.Second))
+	require.NoError(t, err)
+	require.NoError(t, postgres.NewDeploymentsRepository(db, testLogger()).Add(context.Background(), try))
+
+	require.NoError(t, d.ProcessBatch(context.Background()))
+
+	var row handedRow
+	require.NoError(t, db.Get(&row, `SELECT status, worker_id, start_by, deployed_at FROM deployments WHERE id = $1`, try.ID()))
+	assert.Equal(t, "starting", row.Status)
+	require.NotNil(t, row.WorkerID)
+	assert.Equal(t, "worker", *row.WorkerID)
+	var runs int
+	require.NoError(t, db.Get(&runs, `SELECT count(*) FROM worker_intents WHERE deployment_id = $1 AND kind = 'run'`, try.ID()))
+	assert.Equal(t, 1, runs)
+	assert.Equal(t, []workerconn.Identity{worker}, notifier.notified)
 }

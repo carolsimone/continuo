@@ -21,6 +21,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
@@ -87,6 +88,7 @@ func (p *fakeProber) asked() []ports.ProbeRequest {
 type fixture struct {
 	db       *sqlx.DB
 	svc      *workerreports.Service
+	jobs     *workerjobs.Service
 	uploads  map[string]string
 	stops    *countedStops
 	notified *notifiedWorkers
@@ -106,9 +108,11 @@ func newFixture(t *testing.T) *fixture {
 		f.uploads[key] = content
 		return nil
 	}}
+	f.jobs = workerjobs.New(workerjobs.Deps{Recipes: namedRecipes{}, StartTimeout: 5 * time.Minute, Logger: logger()})
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
-		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Prober: f.prober, Logger: logger(), ErrorMessageMaxLen: 2000,
+		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Prober: f.prober, Jobs: f.jobs, Logger: logger(),
+		ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
 		workerconn.Taking{Identity: acme, Instance: "ec-1"}, 45*time.Second)

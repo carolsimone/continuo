@@ -528,6 +528,22 @@ func (r *deploymentsRepository) SchemaDropUnderWay(ctx context.Context, schema s
 	return len(found) > 0, nil
 }
 
+// CandidateSchemaTenant reads the tenant of the newest row of releaseID that
+// used a candidate schema.
+func (r *deploymentsRepository) CandidateSchemaTenant(ctx context.Context, releaseID string) (string, bool, error) {
+	var tenants []string
+	if err := r.exec.SelectContext(ctx, &tenants, `SELECT tenant_id FROM deployments
+		WHERE release_id = $1 AND mode = ANY($2)
+		ORDER BY created_at DESC
+		LIMIT 1`, releaseID, pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeValidation, model.ModeSeedBuild}))); err != nil {
+		return "", false, fmt.Errorf("read the tenant of release check %s: %w", releaseID, err)
+	}
+	if len(tenants) == 0 {
+		return "", false, nil
+	}
+	return tenants[0], true, nil
+}
+
 // workerModes binds model.WorkerModes as a text[] query parameter.
 func workerModes() any { return pq.Array(model.ModeStrings(model.WorkerModes())) }
 
@@ -549,16 +565,16 @@ func (r *deploymentsRepository) LoadForWorker(ctx context.Context, id uuid.UUID)
 	return r.toAggregate(rows[0]), nil
 }
 
-// LockAcceptedOnWorker locks and returns the production deployments of the
-// worker that it accepted and that still await an exit record.
+// LockAcceptedOnWorker locks and returns the deployments of the worker
+// (model.WorkerModes) that it accepted and that still await an exit record.
 func (r *deploymentsRepository) LockAcceptedOnWorker(ctx context.Context, tenantID, workerID string) ([]*model.Deployment, error) {
 	var rows []*deploymentRow
 	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
 		FROM deployments
-		WHERE mode = $1 AND tenant_id = $2 AND worker_id = $3 AND deployed_at IS NOT NULL AND exit_digest IS NULL
+		WHERE mode = ANY($1) AND tenant_id = $2 AND worker_id = $3 AND deployed_at IS NOT NULL AND exit_digest IS NULL
 		  AND status IN (`+awaitingSQL+`)
 		ORDER BY id
-		FOR UPDATE`, string(model.ModeProduction), tenantID, workerID); err != nil {
+		FOR UPDATE`, workerModes(), tenantID, workerID); err != nil {
 		return nil, fmt.Errorf("lock the attempts worker %s/%s accepted: %w", tenantID, workerID, err)
 	}
 	out := make([]*model.Deployment, len(rows))
@@ -674,13 +690,13 @@ func (r *deploymentsRepository) LockUnansweredRun(ctx context.Context, skip []uu
 		FROM deployments d
 		JOIN worker_intents i ON i.deployment_id = d.id AND i.kind = '`+workerconn.IntentKindRun+`' AND i.withdrawn_at IS NULL
 		LEFT JOIN worker_connections c ON c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
-		WHERE d.mode = $1 AND d.status = $2 AND d.worker_id IS NOT NULL
+		WHERE d.mode = ANY($1) AND d.status = $2 AND d.worker_id IS NOT NULL
 		  AND d.deployed_at IS NULL AND d.exit_digest IS NULL
 		  AND d.start_by IS NOT NULL AND d.start_by + make_interval(secs => $3) <= now()
 		  AND NOT (d.id = ANY(COALESCE($4::uuid[], '{}')))
 		ORDER BY d.id
 		LIMIT 1
-		FOR UPDATE OF d, i SKIP LOCKED`, string(model.ModeProduction), string(model.StatusStarting),
+		FOR UPDATE OF d, i SKIP LOCKED`, workerModes(), string(model.StatusStarting),
 		workerprotocol.UnansweredRunMargin.Seconds(), pq.Array(skip)); err != nil {
 		return model.UnansweredRun{}, time.Time{}, false, fmt.Errorf("lock an unanswered Run of a worker: %w", err)
 	}

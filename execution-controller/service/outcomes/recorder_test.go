@@ -255,3 +255,5 @@ func (*stubDeploymentsRepo) HasAttemptAfter(context.Context, string, int) (bool,
 }
 
 func (r *stubDeploymentsRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
+
+func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }

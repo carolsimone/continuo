@@ -23,6 +23,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/viewprobe"
+	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
@@ -31,7 +32,7 @@ import (
 
 // Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
-// it commits; Prober probes the views a late-binding seed load may have left
+// it commits; Jobs decides what the end of a schema Job's try means; Prober probes the views a late-binding seed load may have left
 // stale (viewprobe.Probe); ErrorMessageMaxLen cuts the failure message an
 // attempt reports (0 keeps it whole).
 type Deps struct {
@@ -40,6 +41,7 @@ type Deps struct {
 	StopMetrics        ports.StopMetrics
 	Intents            ports.IntentNotifier
 	Prober             ports.ViewProber
+	Jobs               *workerjobs.Service
 	Logger             *slog.Logger
 	ErrorMessageMaxLen int
 }
@@ -128,8 +130,10 @@ func (s *Service) Progress(ctx context.Context, worker workerconn.Identity, p wo
 					return err
 				}
 				changed = true
-				if err := reports.Write(ctx, u.OutboxRepo(), d, pkgmodel.AttemptStatusRunning, ""); err != nil {
-					return err
+				if d.Mode() == model.ModeProduction {
+					if err := reports.Write(ctx, u.OutboxRepo(), d, pkgmodel.AttemptStatusRunning, ""); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -337,10 +341,15 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 }
 
 // settle classifies an attempt whose exit record is recorded and reports it.
+// A schema Job's try is decided by Jobs instead: it reports nothing to
+// run-controller.
 func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deployment) error {
 	verdict := model.Classify(d.Facts())
 	if !verdict.Succeeded && !verdict.Stopped {
 		d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
+	}
+	if d.Mode().IsWorkerJob() {
+		return s.settleWorkerJob(ctx, u, d)
 	}
 	status, err := reports.Finish(ctx, u.DeploymentsRepo(), u.OutboxRepo(), d, verdict,
 		reports.FailureMessage(d.Facts(), s.deps.ErrorMessageMaxLen), s.now())
@@ -355,6 +364,13 @@ func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deploym
 		"worker", d.WorkerID(), "ending", d.ExitEnding(), "status", status,
 		"failure_class", d.Facts().Class(), "failure_reason", d.Facts().Reason)
 	return nil
+}
+
+// settleWorkerJob decides how a schema Job's try ended, its facts recorded
+// on d: the failure message is the one a task's attempt would report.
+func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *model.Deployment) error {
+	message := reports.FailureMessage(d.Facts(), s.deps.ErrorMessageMaxLen)
+	return s.deps.Jobs.Settle(ctx, workerjobs.StoreOf(u), d, message)
 }
 
 // SettleStopsOfOfflineWorkers settles, in one transaction, each attempt of a
@@ -506,6 +522,11 @@ func (s *Service) StoreLog(ctx context.Context, worker workerconn.Identity, atte
 	}
 	if err != nil {
 		return "", "", err
+	}
+	if d.Mode().IsWorkerJob() {
+		// A schema Job's or a view probe's log is not kept: its exit record
+		// carries its last lines and its result block.
+		return "", "", nil
 	}
 	clean, block := validationresult.Split(log)
 	if block != "" {

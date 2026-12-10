@@ -16,7 +16,7 @@ import (
 // notify once the transaction commits, nil when nothing was handed over.
 type CandidateSchemas interface {
 	CreateSchema(ctx context.Context, u uow.UnitOfWork, tenantID, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error)
-	DropSchema(ctx context.Context, u uow.UnitOfWork, tenantID, releaseID, schema string) (*workerconn.Identity, error)
+	DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) (*workerconn.Identity, error)
 }
 
 // createCandidateSchema writes, in u's transaction, the first try of the
@@ -44,4 +44,31 @@ func notifyAfterCommit(u uow.UnitOfWork, intents ports.IntentNotifier, logger *s
 	}
 	id := *handed
 	u.AfterCommit(func() { workerintents.Notify(intents, logger, id, workerconn.IntentKindRun) })
+}
+
+// SchemaTeardownHandler drops a release check's candidate schema once the
+// check no longer needs it: it writes the first try of the schema Job that
+// drops it, handed to the worker, in the caller's transaction, so nothing
+// waits for the drop. A failed drop is tried again later (workerjobs).
+type SchemaTeardownHandler struct {
+	logger  *slog.Logger
+	schemas CandidateSchemas
+	intents ports.IntentNotifier
+}
+
+// NewSchemaTeardownHandler constructs the handler.
+func NewSchemaTeardownHandler(logger *slog.Logger, schemas CandidateSchemas, intents ports.IntentNotifier) *SchemaTeardownHandler {
+	return &SchemaTeardownHandler{logger: logger, schemas: schemas, intents: intents}
+}
+
+// Handle writes the drop of schema, the candidate schema of releaseID, in u's
+// transaction, and tells every instance of the worker's new intent once it
+// commits.
+func (h *SchemaTeardownHandler) Handle(ctx context.Context, u uow.UnitOfWork, releaseID, schema string) error {
+	handed, err := h.schemas.DropSchema(ctx, u, releaseID, schema)
+	if err != nil {
+		return err
+	}
+	notifyAfterCommit(u, h.intents, h.logger, handed)
+	return nil
 }

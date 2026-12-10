@@ -216,3 +216,5 @@ func TestCompileAggregate_ScopedToMode(t *testing.T) {
 }
 
 func (r *modeScopedDepRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
+
+func (r *modeScopedDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }

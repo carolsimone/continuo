@@ -20,7 +20,7 @@ func TestReleaseCheckFinishedTeardownBinding_DropsCandidateSchemaForEitherKind(t
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var dropped string
-			cleaner := cleanerFunc(func(_ context.Context, schema string) error { dropped = schema; return nil })
+			cleaner := redis.SchemaDrop(func(_ context.Context, _, schema string) error { dropped = schema; return nil })
 			h := redis.NewReleaseCheckFinishedTeardownBinding(cleaner, slog.Default())
 			require.NoError(t, h(context.Background(), goredis.XMessage{Values: map[string]any{"payload": tc.payload}}))
 			require.NotEmpty(t, dropped)
@@ -28,16 +28,18 @@ func TestReleaseCheckFinishedTeardownBinding_DropsCandidateSchemaForEitherKind(t
 	}
 }
 
-func TestReleaseCheckFinishedTeardownBinding_BestEffortOnCleanerError(t *testing.T) {
-	cleaner := cleanerFunc(func(context.Context, string) error { return errors.New("boom") })
+// A drop that cannot be written is returned, so the message is delivered
+// again.
+func TestReleaseCheckFinishedTeardownBinding_ReturnsADropThatCannotBeWritten(t *testing.T) {
+	cleaner := redis.SchemaDrop(func(context.Context, string, string) error { return errors.New("boom") })
 	h := redis.NewReleaseCheckFinishedTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{"payload": `{"check_id":"r","candidate_schema":"_candidate_r"}`}}
-	require.NoError(t, h(context.Background(), msg), "a cleaner failure must be logged and ACKed, never redelivered")
+	require.Error(t, h(context.Background(), msg))
 }
 
 func TestReleaseCheckFinishedTeardownBinding_NoSchemaIsNoop(t *testing.T) {
 	called := false
-	cleaner := cleanerFunc(func(context.Context, string) error { called = true; return nil })
+	cleaner := redis.SchemaDrop(func(context.Context, string, string) error { called = true; return nil })
 	h := redis.NewReleaseCheckFinishedTeardownBinding(cleaner, slog.Default())
 	require.NoError(t, h(context.Background(), goredis.XMessage{Values: map[string]any{"payload": `{"check_id":"r"}`}}))
 	require.False(t, called)
