@@ -1537,7 +1537,8 @@ Rules:
   the chip's own lane of the gutter and turns right into its end's left
   side at the end's middle. The lanes are 4 px apart, the top chip's
   furthest left. The arrows of one chip share its lane and branch off at
-  their ends; arrows of two chips never merge. So each end gets its own
+  their ends; arrows of two chips share no lane and meet only at an end
+  both feed. So each end gets its own
   arrowhead, no arrow passes behind a node, and no reader takes one node or
   one outside table for another's source.
 - **Focus roles.** A chip takes the roles every node has. A closed box that
@@ -1572,8 +1573,8 @@ Rules:
   type icon and the name its chip shows, then `Depends on (<n>)` and
   `Required by (<n>)`, each with the focus role's colour dot and up to 10
   of those nodes in id order, then `+<n> more`. A listed node is a
-  `.btn .btn--secondary .btn--compact` named as its chip is and titled with
-  its full id;
+  `.btn .btn--secondary .btn--compact` named as its chip is, a long name
+  cut with an ellipsis, and titled with its full id;
   a click selects it as a click on its chip does. `Open node detail →`
   ends the card, except for an unknown-external node, which has no node
   page.

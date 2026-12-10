@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import DormantRunButton, { type RunErrorHandler } from './DormantRunButton';
 import { RequestIdHolder } from './request-id';
 import NodeTypeIcon, { isExternalNodeType } from './NodeTypeIcon';
-import { tableNameOf } from './detail-page-helpers';
-import { NAMES_LISTED, buildBoxes, compareIds, directNeighbours, type Box } from './graph-boxes';
+import { NAMES_LISTED, directNeighbours, tableNameOf } from './detail-page-helpers';
+import { buildBoxes, compareIds, type Box } from './graph-boxes';
 import { nodeLookOf } from './node-look';
 import { UNKNOWN_PROJECT_ACCENT, projectOfNode } from './project-helpers';
 import { layoutProjectRows, type Rect, type RowsBox, type RowsChip } from './project-rows-layout';
@@ -114,7 +114,6 @@ export default function ProjectRowsGraph({
   // the box of the selected node opens and stays open.
   useEffect(() => {
     const exists = new Set(boxGraph.boxes.map((b) => b.id));
-    if (searchOpened.current !== null && !exists.has(searchOpened.current)) searchOpened.current = null;
     setOpenBoxes((prev) => {
       const next = new Set([...prev].filter((id) => exists.has(id)));
       if (selectedBox && !onlyBox) next.add(selectedBox);

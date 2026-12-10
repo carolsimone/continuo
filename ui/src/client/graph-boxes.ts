@@ -144,22 +144,6 @@ export function buildBoxes<N extends { node_id: string }>(
   };
 }
 
-// The nodes a node reads directly (upstream, "depends on") and the nodes that
-// read it directly (downstream, "required by"), each once, in id order.
-export function directNeighbours(edges: readonly GraphEdge[], nodeId: string): { upstream: string[]; downstream: string[] } {
-  const upstream = new Set<string>();
-  const downstream = new Set<string>();
-  for (const e of edges) {
-    if (e.to_node_id === nodeId) upstream.add(e.from_node_id);
-    if (e.from_node_id === nodeId) downstream.add(e.to_node_id);
-  }
-  return { upstream: [...upstream].sort(compareIds), downstream: [...downstream].sort(compareIds) };
-}
-
-// The most node names a closed box's hover title and each list of the
-// Selected node card show before they say how many more there are.
-export const NAMES_LISTED = 10;
-
 // The edges between nodes the graph holds, each [runs first, reads its
 // output] once, sorted.
 export function edgePairs(edges: readonly GraphEdge[], known: { has(nodeId: string): boolean }): [string, string][] {

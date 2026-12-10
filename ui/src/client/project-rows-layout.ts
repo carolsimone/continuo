@@ -39,7 +39,7 @@ export const ROWS_SIZES = {
   // where the first lane runs, how far apart the lanes are, the room between
   // the last lane and the first column, and the radius of the arrows'
   // corners.
-  gutterWidth: 36,
+  gutterMinWidth: 36,
   laneStart: 8,
   laneGap: 4,
   laneClearance: 20,
@@ -135,10 +135,10 @@ export function layoutProjectRows(
   // One lane per outside chip, in the order they stack, the top chip's
   // furthest left, so no chip's arrow crosses another chip's lane on its way
   // into the gutter.
-  const laneOf = (index: number) => labelWidth + size.laneStart + index * size.laneGap;
+  const laneX = (index: number) => labelWidth + size.laneStart + index * size.laneGap;
   const gutterWidth = unboxedIds.length === 0
     ? 0
-    : Math.max(size.gutterWidth, laneOf(unboxedIds.length - 1) - labelWidth + size.laneClearance);
+    : Math.max(size.gutterMinWidth, laneX(unboxedIds.length - 1) - labelWidth + size.laneClearance);
   const columnLefts: number[] = [];
   let x = labelWidth + gutterWidth;
   for (const width of columnWidths) {
@@ -240,7 +240,7 @@ export function layoutProjectRows(
     const end = rectOf.get(to)!;
     const lane = laneIndex.get(from);
     return lane !== undefined && !sideBySide(start, end)
-      ? gutterArrowPath(start, end, laneOf(lane))
+      ? gutterArrowPath(start, end, laneX(lane))
       : arrowPath(start, end);
   };
   const arrows: RowsArrow[] = [...ends.values()]
@@ -314,13 +314,13 @@ function arrowPath(from: Rect, to: Rect): string {
 // gutter, along the lane, then right into the end's left side at its middle,
 // so each end gets its own arrowhead and no arrow passes behind a node. The
 // arrows of one chip share its lane and branch off at their ends.
-function gutterArrowPath(from: Rect, to: Rect, line: number): string {
+function gutterArrowPath(from: Rect, to: Rect, laneX: number): string {
   const sx = from.x;
   const sy = from.y + from.height / 2;
   const ex = to.x;
   const ey = to.y + to.height / 2;
   const dir = ey >= sy ? 1 : -1;
   const r = Math.min(ROWS_SIZES.gutterCorner, Math.abs(ey - sy) / 2);
-  return `M${sx},${sy} L${line + r},${sy} Q${line},${sy} ${line},${sy + dir * r} `
-    + `L${line},${ey - dir * r} Q${line},${ey} ${line + r},${ey} L${ex},${ey}`;
+  return `M${sx},${sy} L${laneX + r},${sy} Q${laneX},${sy} ${laneX},${sy + dir * r} `
+    + `L${laneX},${ey - dir * r} Q${laneX},${ey} ${laneX + r},${ey} L${ex},${ey}`;
 }

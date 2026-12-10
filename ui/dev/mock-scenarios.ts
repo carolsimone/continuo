@@ -8,9 +8,9 @@ import {
   DAILY_GRAPH,
   DORMANT_NODE_GRAPH,
   EXTERNAL_INTO_ONE_BOX_GRAPH,
-  TWO_SOURCES_INTO_ONE_BOX_GRAPH,
   LARGE_GRAPH,
   ONE_BOX_GRAPH,
+  TWO_SOURCES_INTO_ONE_BOX_GRAPH,
 } from '../tests/client/fixtures/schedule-graphs';
 import { edge, graphNode } from '../tests/client/fixtures/random-graph';
 

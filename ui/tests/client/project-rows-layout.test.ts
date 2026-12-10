@@ -4,7 +4,7 @@ import { ROWS_SIZES, layoutProjectRows, type RowsLayout } from '../../src/client
 import type { GraphEdge, GraphNode } from '../../src/client/types';
 import { DAILY_EDGES, DAILY_NODES } from './fixtures/daily-graph';
 import { edge, graphNode, seededRandom, shuffled } from './fixtures/random-graph';
-import { EXTERNAL_INTO_ONE_BOX_GRAPH } from './fixtures/schedule-graphs';
+import { EXTERNAL_INTO_ONE_BOX_GRAPH, TWO_SOURCES_INTO_ONE_BOX_GRAPH } from './fixtures/schedule-graphs';
 
 const byProject = (n: GraphNode): string | null =>
   n.node_type === 'unknown-external' ? null : n.node_id.split('.')[0];
@@ -36,13 +36,17 @@ function columnLefts(l: RowsLayout): number[] {
   return lefts;
 }
 
+type Point = [number, number];
+
+// The x,y pairs written in a piece of a path, in order.
+const pairsOf = (text: string): Point[] =>
+  [...text.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])] as Point);
+
 // The first and last points of an arrow's path.
-function pathEnds(path: string): { start: [number, number]; end: [number, number] } {
-  const points = [...path.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])] as [number, number]);
+function pathEnds(path: string): { start: Point; end: Point } {
+  const points = pairsOf(path);
   return { start: points[0], end: points[points.length - 1] };
 }
-
-type Point = [number, number];
 
 // A point of a Bézier curve with the given control points, by de Casteljau's
 // rule; two control points give a straight line.
@@ -62,7 +66,7 @@ function pathPoints(path: string): Point[] {
   const points: Point[] = [];
   let current: Point = [0, 0];
   for (const [, command, args] of path.matchAll(/([MLQC])([^MLQC]*)/g)) {
-    const pairs = [...args.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])] as Point);
+    const pairs = pairsOf(args);
     if (command === 'M') {
       current = pairs[0];
       points.push(current);
@@ -299,7 +303,7 @@ describe('layoutProjectRows, arrows from the read from outside row', () => {
     return points[Math.floor(points.length / 2)][0];
   };
 
-  it('gives each outside chip its own lane, so arrows of two chips never merge', () => {
+  it('gives each outside chip its own lane, so arrows of two chips share no lane', () => {
     const l = withSecond();
     const lane = (from: string, to: string) => laneOf(l.arrows.find((a) => a.from === from && a.to === to)!.path);
     // The arrows of one chip share its lane and branch off at their ends.
@@ -338,8 +342,10 @@ describe('layoutProjectRows, arrows from the read from outside row', () => {
     expect(gutterOf(6)).toBe(48);
   });
 
-  it('gives the same layout when the nodes and edges arrive in reverse order', () => {
+  it('gives the same layout, lanes included, when the nodes and edges arrive in reverse order', () => {
     expect(layout([...nodes].reverse(), [...edges].reverse(), ['crm@0'])).toEqual(layout(nodes, edges, ['crm@0']));
+    const two = TWO_SOURCES_INTO_ONE_BOX_GRAPH;
+    expect(layout([...two.nodes].reverse(), [...two.edges].reverse())).toEqual(layout(two.nodes, two.edges));
   });
 });
 

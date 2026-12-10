@@ -1,10 +1,13 @@
 import { useNavigate } from 'react-router';
 import NodeTypeIcon, { isExternalNodeType } from '../NodeTypeIcon';
-import { tableNameOf } from '../detail-page-helpers';
-import { NAMES_LISTED, directNeighbours } from '../graph-boxes';
+import { NAMES_LISTED, directNeighbours, tableNameOf } from '../detail-page-helpers';
 import { nodeLookOf } from '../node-look';
 import type { ScheduleGraph } from '../types';
 
+// One side of the selected node: upstream is what it depends on, downstream
+// what requires it.
+type Side = 'upstream' | 'downstream';
+const SIDE_LABELS: Record<Side, string> = { upstream: 'Depends on', downstream: 'Required by' };
 
 // The selected node of a schedule's latest graph, in the column beside the
 // graph: its name, the nodes it depends on and the nodes that require it, each
@@ -49,8 +52,8 @@ export default function SelectedNodeCard({ nodeId, graph, scheduleName, onNodeSe
           <NodeTypeIcon nodeType={nodeType} size={14} />
           {nameOf(nodeId)}
         </div>
-        <NodeList side="upstream" label="Depends on" ids={upstream} nameOf={nameOf} onNodeSelect={onNodeSelect} />
-        <NodeList side="downstream" label="Required by" ids={downstream} nameOf={nameOf} onNodeSelect={onNodeSelect} />
+        <NodeList side="upstream" ids={upstream} nameOf={nameOf} onNodeSelect={onNodeSelect} />
+        <NodeList side="downstream" ids={downstream} nameOf={nameOf} onNodeSelect={onNodeSelect} />
         {/* An unknown-external node has no node page. */}
         {scheduleName && !isExternalNodeType(nodeType) && (
           <a
@@ -69,11 +72,8 @@ export default function SelectedNodeCard({ nodeId, graph, scheduleName, onNodeSe
   );
 }
 
-// One side of the selected node: upstream is what it depends on, downstream
-// what requires it.
-function NodeList({ side, label, ids, nameOf, onNodeSelect }: {
-  side: 'upstream' | 'downstream';
-  label: string;
+function NodeList({ side, ids, nameOf, onNodeSelect }: {
+  side: Side;
   ids: string[];
   nameOf: (id: string) => string;
   onNodeSelect: (nodeId: string) => void;
@@ -82,7 +82,7 @@ function NodeList({ side, label, ids, nameOf, onNodeSelect }: {
     <div>
       <div className="selected-node-card__label">
         <span className={`graph-focus-dot graph-focus-dot--${side}`} />
-        {`${label} (${ids.length})`}
+        {`${SIDE_LABELS[side]} (${ids.length})`}
       </div>
       {ids.length > 0 && (
         <ul className="selected-node-card__nodes" data-side={side}>

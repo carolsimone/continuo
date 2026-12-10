@@ -26,7 +26,9 @@ export default function LatestView({
   projectColors: Map<string, string>;
   onNodeSelect: (nodeId: string | null) => void;
   runRequestIds: Map<string, RequestIdHolder>;
-  pastRuns: ComponentProps<typeof PastRunsPanel>;
+  // The Past Runs list, with the schedule's total run count, which the
+  // header and the folded bar show.
+  pastRuns: ComponentProps<typeof PastRunsPanel> & { total: number };
 }) {
   const [columnHidden, setColumnHidden] = useState(false);
   // Hide and the bar replace each other: the one that had focus hands it to
@@ -54,7 +56,6 @@ export default function LatestView({
     : 'Failed to load the dependency graph.';
 
   const graphReady = graphCardState === 'ready' && activeGraph !== null;
-  const runCount = pastRuns.total ?? pastRuns.runs.length;
 
   return (
     <div className="detail-layout">
@@ -103,7 +104,7 @@ export default function LatestView({
             title="Show Past Runs"
             onClick={(e) => toggleColumn(false, e.currentTarget)}
           >
-            <span>{`Past Runs (${runCount})`}</span>
+            <span>{`Past Runs (${pastRuns.total})`}</span>
           </button>
         </div>
       ) : (
@@ -120,7 +121,7 @@ export default function LatestView({
             <div className="section-header section-header--with-actions">
               <div className="section-header__main">
                 <span className="section-header__title">Past Runs</span>
-                <span className="section-header__count">{runCount}</span>
+                <span className="section-header__count">{pastRuns.total}</span>
               </div>
               <div className="section-header__actions">
                 <button

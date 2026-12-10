@@ -1,4 +1,5 @@
-import { GraphNode, RunGraph, RunSummary, ScheduleGraph, Task, TaskAttempt } from './types';
+import { GraphEdge, GraphNode, RunGraph, RunSummary, ScheduleGraph, Task, TaskAttempt } from './types';
+import { compareIds } from './graph-boxes';
 import { formatDuration } from './node-helpers';
 import { getDriftBadge, getDriftState, type DriftState } from './drift-helpers';
 import type { RunStatus } from '../server/generated/vocabulary.gen';
@@ -150,6 +151,22 @@ export function parseNodeId(nodeId: string): {
 export function tableNameOf(nodeId: string): string {
   return parseNodeId(nodeId).table_name || nodeId;
 }
+
+// The nodes a node reads directly (upstream, "depends on") and the nodes that
+// read it directly (downstream, "required by"), each once, in id order.
+export function directNeighbours(edges: readonly GraphEdge[], nodeId: string): { upstream: string[]; downstream: string[] } {
+  const upstream = new Set<string>();
+  const downstream = new Set<string>();
+  for (const e of edges) {
+    if (e.to_node_id === nodeId) upstream.add(e.from_node_id);
+    if (e.from_node_id === nodeId) downstream.add(e.to_node_id);
+  }
+  return { upstream: [...upstream].sort(compareIds), downstream: [...downstream].sort(compareIds) };
+}
+
+// The most node names a closed box's hover title and each list of the
+// Selected node card show before they say how many more there are.
+export const NAMES_LISTED = 10;
 
 // externalNodeName is how the latest graph and its Selected node card name an
 // unknown-external node: its schema and table, the only way to tell two such

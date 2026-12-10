@@ -497,6 +497,16 @@ describe('ProjectRowsGraph, the box a search opened', () => {
     expect(openBox(container, 'core@4')).not.toBeNull();
   });
 
+  it('leaves open a box the search opened once the user closes it and opens it again', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    type(container, 'd');
+    fireEvent.click(openBox(container, 'core@2')!.querySelector('.rows-open__header')!);
+    fireEvent.click(closedBox(container, 'core@2')!);
+    type(container, 'db');
+    expect(openBox(container, 'core@2')).not.toBeNull();
+    expect(openBox(container, 'core@4')).not.toBeNull();
+  });
+
   it('leaves open a box the search opened once the user clicks a chip in it', () => {
     const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
     type(container, 'd');
