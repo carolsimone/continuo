@@ -206,15 +206,6 @@ func (c *K8sClient) createJob(ctx context.Context, job *batchv1.Job) (existed bo
 	return false, nil
 }
 
-func (c *K8sClient) deleteJob(ctx context.Context, namespace, jobName string) error {
-	policy := metav1.DeletePropagationBackground
-	err := c.clientset.BatchV1().Jobs(namespace).Delete(ctx, jobName, metav1.DeleteOptions{PropagationPolicy: &policy})
-	if err != nil && !errors.IsNotFound(err) {
-		return err
-	}
-	return nil
-}
-
 // setClientsetForTest swaps the clientset for a fake in unit tests.
 func (c *K8sClient) setClientsetForTest(cs kubernetes.Interface) { c.clientset = cs }
 

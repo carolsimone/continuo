@@ -31,12 +31,6 @@ var goldenCases = []string{
 	"python-node", "python-csv", "python-api",
 }
 
-// workerJobGoldenCases are the golden recipes of continuo's own Jobs the
-// worker runs, the schema Jobs and the view probe, which execution-controller
-// created itself before; the worker's Job of each is held to the API server's
-// validation, as every golden recipe's is.
-var workerJobGoldenCases = []string{"schema-create", "schema-drop", "view-probe"}
-
 // goldenImage and goldenFileURL are the worker's image and the address of its
 // file port, which its stage steps run from and reach.
 const (

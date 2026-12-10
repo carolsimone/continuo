@@ -59,7 +59,7 @@ Healable set
 | 4 | `handle_parsed_manifest.go` | topology ref zero, artifact missing, checksum corrupt | `internal_error` | no | yes |
 | 5 | `handle_parsed_manifest.go` | two nodes claim one relation | `duplicate_table` | yes | yes (identity collisions carry no `per_node`, so no heal trigger) |
 | 6 | `handle_parsed_manifest.go` | changed node's upstream absent from candidate topology | `unbuildable_cross_project_upstream` | no | yes (payload has no per-node data) |
-| 7 | `handle_validation_result.go` | any failing node or aggregate not ok | `upstream_build_from_prod_failed` when every failed node is an unchanged upstream built from its production table (`build_from_prod`), else `validation_failed` | only `validation_failed` | yes |
+| 7 | `handle_validation_result.go` | any failing node or aggregate not ok | `candidate_schema_not_created` when the result says the candidate schema could not be created, else `upstream_build_from_prod_failed` when every failed node is an unchanged upstream built from its production table (`build_from_prod`), else `validation_failed` | only `validation_failed` | yes |
 | 8 | `handle_parsed_manifest.go` | a fix's release check with empty topology | `nothing_to_validate` | no | no, only `release_check.finished` |
 | 9 | none in Go | `upgrade_interrupted` appears only in a migration comment | `upgrade_interrupted` | no | not found |
 
@@ -163,8 +163,8 @@ flowchart TD
 The binding drops every reason the `reject_reason` vocabulary declares and
 marks not healable (`parse_rehearsal_failed`, `artifact_upload_failed`,
 `invalid_contract`, `invalid_artifact`, `internal_error`, `unbuildable_cross_project_upstream`,
-`nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed`) before
-it reads a node, so such a rejection leaves no decision row, only a DEBUG log
+`nothing_to_validate`, `upgrade_interrupted`, `upstream_build_from_prod_failed`,
+`candidate_schema_not_created`) before it reads a node, so such a rejection leaves no decision row, only a DEBUG log
 line naming its release, stage and reason (`release rejection has no failed
 node to classify`, which every rejection that yields no failed node logs).
 An
@@ -630,7 +630,7 @@ It writes the stored rejection, unchanged, with the next round on
 
 | Situation | Dropped at |
 |---|---|
-| `parse_rehearsal_failed`, `artifact_upload_failed`, `invalid_contract`, `invalid_artifact`, `internal_error`, `upstream_build_from_prod_failed` | binding (the reason is not healable) |
+| `parse_rehearsal_failed`, `artifact_upload_failed`, `invalid_contract`, `invalid_artifact`, `internal_error`, `upstream_build_from_prod_failed`, `candidate_schema_not_created` | binding (the reason is not healable) |
 | `unbuildable_cross_project_upstream`, `nothing_to_validate`, `upgrade_interrupted` | binding (or never emitted) |
 | a failed build of an unchanged upstream from production (`validation_op` `build_from_prod`) in a `validation_failed` rejection | binding (the node is skipped) |
 | a parse node whose kind is not healable | classifier (`parse:not_healable`): forwarded `unfixable` with `classifier_unhealable_parse`, handed over without a model call |

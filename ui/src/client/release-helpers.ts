@@ -70,6 +70,7 @@ const STAGE_LABELS: Record<string, string> = {
   upgrade_interrupted: 'Upgrade interrupted',
   // upstream_build_from_prod_failed, after reasonLabel drops its "_failed" suffix.
   upstream_build_from_prod: 'Could not build an upstream from production',
+  candidate_schema_not_created: 'Candidate schema not created',
 };
 
 // stageLabel maps a raw stage literal to its section display label, falling back

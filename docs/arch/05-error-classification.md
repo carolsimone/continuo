@@ -179,7 +179,7 @@ A message is therefore never handled or dead-lettered twice because of a shutdow
 |---|---|---|---|
 | `run-controller` | 30 s on every consumer except `release_promoted`, which allows 5 min (one message reads an S3 artifact, then loads a whole topology in one transaction) | 90 s; 6 min on `release_promoted` | shared classes only |
 | `catalog` | 5 min on `release_promoted`, `release_promoted_versions` and `release_promoted_contracts` (one message covers a whole release); 30 s on `heal_triggered_failure_precedents`, `fix_pr_opened_fixes` and `fix_pr_closed_provenance` | 6 min on the 5-minute consumers; 90 s on the others | `neo4jinfra.IsUnavailable` on every consumer (Neo4j unreachable or unavailable, and `uow.ErrWritesPaused`) |
-| `execution-controller` | 60 s on `task_dispatch`, `run_cancelled` and `compile_requested`; 6 min on the schema-operation consumers (`validation_requested`, `seed_build_requested`, `validation_result_teardown`, `release_check_finished_teardown`, `release_promoted_teardown`, `release_rejected_teardown`), whose handler can wait on a schema-operation Job | 2 min; 7 min on the schema-operation consumers | shared classes only |
+| `execution-controller` | 60 s on every consumer: no handler waits for a Job (a schema Job is a try the worker runs) | 2 min | shared classes only |
 | `release-controller` | 60 s | 2 min | shared classes only |
 | `remediation` | 60 s | 2 min | shared classes only |
 | `agent-remediation` | 5 min | 6 min | shared classes only |

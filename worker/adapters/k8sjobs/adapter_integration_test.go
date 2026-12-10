@@ -24,6 +24,11 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
+// workerJobGoldenCases are the golden recipes of continuo's own Jobs the
+// worker runs, the schema Jobs and the view probe; the worker's Job of each
+// is held to the API server's validation, as every golden recipe's is.
+var workerJobGoldenCases = []string{"schema-create", "schema-drop", "view-probe"}
+
 // The Job the worker builds from each golden recipe is one the API server
 // accepts, under the chart's Role: every container, profile, Secret reference
 // and folder of each kind of dbt task, each Python kind, each schema Job and

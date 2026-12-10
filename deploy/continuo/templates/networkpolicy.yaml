@@ -51,9 +51,10 @@ spec:
         - podSelector:
             matchLabels:
               app: dbt-job
-        # Candidate-schema lifecycle Jobs (execution-controller-scheduled engine-image pods
-        # running ensure_schema/drop_schema) carry app=continuo-schema-op — never
-        # app=dbt-job — and must reach the warehouse to run their DDL.
+        # Schema Jobs (the worker's pods of the validation image running
+        # ensure_schema/drop_schema on a candidate schema) carry
+        # app=continuo-schema-op — never app=dbt-job — and must reach the
+        # warehouse to run their DDL.
         - podSelector:
             matchLabels:
               app: continuo-schema-op

@@ -21,6 +21,11 @@ import (
 type HandleValidationResultInput struct {
 	ReleaseID       string `json:"release_id"`
 	AggregateStatus string `json:"aggregate_status"`
+	// CandidateSchemaNotCreated is true when no node ran because the
+	// candidate schema could not be created; ErrorDetail then carries the
+	// schema Job's message.
+	CandidateSchemaNotCreated bool   `json:"candidate_schema_not_created,omitempty"`
+	ErrorDetail               string `json:"error_detail,omitempty"`
 }
 
 // HandleValidationResult decides the terminal outcome of a release's validation
@@ -361,8 +366,9 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 		perNode = append(perNode, entry)
 	}
 
-	// execution-controller reports a node's outcome, never its error text, so the
-	// operator-facing detail is what the topology can say: which nodes failed,
+	// execution-controller reports a node's outcome, never its error text, so,
+	// unless the candidate schema could not be created, the operator-facing
+	// detail is what the topology can say: which nodes failed,
 	// how many were skipped because of them, and which changed nodes sit upstream
 	// of the failures. It reuses the ancestors gathered above, so explaining the
 	// rejection walks the graph once. A failed node built from production
@@ -370,6 +376,12 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	// domain decides the reason, detail and failing nodes from that.
 	summary := release.SummarizeValidationFailure(len(r.ValidationNodeIDs()), notPassed, upstream)
 	rejection := release.DecideValidationRejection(outcomes, rebuilt, failing, summary)
+	if in.CandidateSchemaNotCreated {
+		// No node ran: the warehouse refused the candidate schema, which no
+		// change to the release's code fixes.
+		rejection = release.ValidationRejection{Reason: pkg_model.RejectReasonCandidateSchemaNotCreated,
+			Detail: in.ErrorDetail, FailingNodes: rejection.FailingNodes}
+	}
 	if err := r.Fail(string(rejection.Reason), rejection.Detail, rejection.FailingNodes, now); err != nil {
 		return fmt.Errorf("transition to rejected: %w", err)
 	}

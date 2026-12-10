@@ -34,14 +34,6 @@ const (
 	ModeViewProbe    Mode = "view_probe"
 )
 
-// AllModes lists every mode a deployment can have. The migration's CHECK
-// constraint on deployments.mode must list exactly these
-// (TestExecutionSchemaMatchesContract).
-func AllModes() []Mode {
-	return []Mode{ModeProduction, ModeValidation, ModeSeedBuild, ModeCompile,
-		ModeSchemaCreate, ModeSchemaDrop, ModeViewProbe}
-}
-
 // ModeStrings converts modes to the text values the deployments table
 // stores.
 func ModeStrings(ms []Mode) []string {
