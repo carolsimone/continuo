@@ -290,10 +290,22 @@ func TestTheFileStoreRefusesAnArchiveCutShortOrWithDataAfterItsEnd(t *testing.T)
 			require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
 		})
 	}
+	long := strings.Repeat("n", 120) + ".sql"
+	withLongName := tarOf(t, [2]string{"a.sql", "select 1"}, [2]string{long, "select 2"})
+	record := []byte("path=" + long + "\n")
+	at := bytes.Index(withLongName, record)
+	require.Positive(t, at, "the long name is kept in an extended header")
+	cut := (at + len(record) + 511) / 512 * 512
+	_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder,
+		bytes.NewReader(withLongName[:cut]))
+	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid, "an archive cut after a member's extended header is refused")
 	padded := append(append([]byte{}, whole...), make([]byte, 8192)...)
 	stored, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(padded))
 	require.NoError(t, err)
 	assert.Equal(t, 2, stored)
+	stored, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(withLongName))
+	require.NoError(t, err)
+	assert.Equal(t, 2, stored, "a whole archive with an extended header is kept")
 }
 
 // brokenAfter reads n bytes of r, then fails as a connection that broke.
@@ -389,7 +401,8 @@ func TestTheBudgetServesItsWaitersInTurn(t *testing.T) {
 	require.NoError(t, err)
 	large := make(chan error, 1)
 	go func() { _, err := budget.acquire(ctx, 10); large <- err }()
-	time.Sleep(50 * time.Millisecond)
+	require.Eventually(t, func() bool { return len(budget.turn) == 1 }, 5*time.Second, time.Millisecond,
+		"the large member holds the turn")
 
 	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
