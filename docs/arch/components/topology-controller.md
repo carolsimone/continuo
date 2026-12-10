@@ -766,7 +766,8 @@ The dependency resolver parses each entry of `dependency_sqls` with the sqlglot 
 The engine comes from `WAREHOUSE_ENGINE`, which the chart sets on the shared ConfigMap from `validation.engine` (`postgres` by default).
 `main.py` resolves it to a dialect once at boot and injects it into `CandidateManifestHandler`, which passes it to the resolver, so each node's reads are parsed as the install's engine reads them.
 An engine with no dialect mapping fails `config.validate()` at startup rather than reading SQL with another engine's grammar.
-The engines it maps are `postgres`, `trino` and `duckdb`, each to the sqlglot dialect of its own name (`config._ENGINE_DIALECTS`), and `pkg/warehouse`'s `TestTopologyControllerMapsEveryEngineToItsDialect` holds that map to the engines continuo supports and to `pkg/warehouse.Dialect`, which agent-remediation packages under, which its `TestFamiliesMatchTheChartsEngines` holds to the chart's list.
+The engines it maps are `postgres`, `trino` and `duckdb`, each to the sqlglot dialect of its own name (`config._ENGINE_DIALECTS`), and `pkg/warehouse`'s `TestTopologyControllerMapsEveryEngineToItsDialect` holds that map to `pkg/warehouse.Dialect`, the dialect agent-remediation packages a fix under: the same engines, each to the same dialect.
+`pkg/warehouse`'s `TestFamiliesMatchTheChartsEngines` holds those engines to the chart's list.
 topology-controller renders no SQL: the validation runtime points a node's compiled SQL or declared reads at the candidate schema itself and prints the query again with the engine's own sqlglot dialect.
 
 The same engine decides which relations are the warehouse's own (`config._SYSTEM_RELATIONS`, a `SystemRelations` per engine, which `main.py` resolves once at boot with `warehouse_system_relations()` and injects into `CandidateManifestHandler`).

@@ -162,8 +162,8 @@ func TestLoad_SQLDialectDefaultsToPostgres(t *testing.T) {
 	assert.Equal(t, "postgres", cfg.SQLDialect)
 }
 
-// TestLoad_SQLDialectMapsSupportedEngines verifies every engine the chart's
-// validation.engine allows maps to a continuo-runtime --dialect value.
+// TestLoad_SQLDialectMapsSupportedEngines verifies that each supported engine
+// resolves to the continuo-runtime --dialect value of its own name.
 func TestLoad_SQLDialectMapsSupportedEngines(t *testing.T) {
 	for _, tc := range []struct{ engine, dialect string }{
 		{"postgres", "postgres"},

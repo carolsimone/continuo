@@ -98,9 +98,10 @@ def test_supported_engines_match_the_chart(monkeypatch):
     templates/_helpers.tpl fails an install whose validation.engine is not in
     its supported list; an engine the chart allows but this component cannot map
     would render fine and then crash topology-controller at boot. The chart is
-    not in this component's image, so pkg/warehouse's
-    TestTopologyControllerMapsEveryEngineToItsDialect reads this map and holds it to the
-    chart's list; this test names the same engines.
+    not in this component's image, so pkg/warehouse's Go test
+    TestTopologyControllerMapsEveryEngineToItsDialect reads this map and, with
+    TestFamiliesMatchTheChartsEngines, holds it to the chart's list; this test
+    names the same engines.
     """
     from config.config import _ENGINE_DIALECTS
     assert set(_ENGINE_DIALECTS) == {"postgres", "trino", "duckdb"}

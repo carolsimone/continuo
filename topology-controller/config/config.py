@@ -43,6 +43,10 @@ AWS_DEFAULT_REGION    = os.environ.get("AWS_DEFAULT_REGION", "")
 # startup fails rather than silently reading one engine's SQL under another
 # engine's rules and emitting the result to the warehouse: the postgres dialect
 # renders a cast as CAST(x AS TEXT), which Trino rejects.
+#
+# pkg/warehouse's Go test TestTopologyControllerMapsEveryEngineToItsDialect reads
+# this map and holds it to pkg/warehouse.Dialect, the dialect agent-remediation
+# packages a fix under, so a change here changes that table too.
 _ENGINE_DIALECTS = {
     "postgres": "postgres",
     "trino": "trino",

@@ -1,11 +1,9 @@
 package config
 
 import (
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
@@ -171,21 +169,16 @@ const defaultReleaseCheckTimeout = 20 * time.Minute
 const defaultReleaseCheckPollInterval = 15 * time.Second
 
 // resolveSQLDialect reads WAREHOUSE_ENGINE (the chart's validation.engine,
-// published to every component on the shared ConfigMap) and returns the
-// sqlglot dialect pkg/warehouse states for it, an unset value meaning postgres
-// (the engine an install that never chose one runs). pkg/warehouse holds its
+// published to every component on the shared ConfigMap) through
+// pkg/config.LoadWarehouse, an unset value meaning postgres, and returns the
+// sqlglot dialect pkg/warehouse states for it. pkg/warehouse holds its
 // dialects to topology-controller's, so a release topology-controller accepts
 // is never packaged here under a dialect it was not parsed with. An
-// unsupported engine records a validation failure on v and returns "", so
+// unsupported engine is recorded on v by LoadWarehouse and has no dialect, so
 // startup fails rather than packaging under another engine's rules.
 func resolveSQLDialect(v *pkgconfig.Validator) string {
-	engine := pkgconfig.EnvOrDefault("WAREHOUSE_ENGINE", "")
-	dialect, err := warehouse.Dialect(engine)
-	if err != nil {
-		v.Add(fmt.Sprintf("WAREHOUSE_ENGINE (unsupported %q: expected one of %s)",
-			engine, strings.Join(warehouse.Engines(), ", ")))
-		return ""
-	}
+	engine, _ := pkgconfig.LoadWarehouse(v)
+	dialect, _ := warehouse.Dialect(engine)
 	return dialect
 }
 
