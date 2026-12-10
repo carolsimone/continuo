@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# Test for wait-for-dev-deploy.sh. The real deploy runs of continuo-infra cannot
+# be replayed in a test, so a stub gh stands in for GitHub, and no network is
+# touched. It answers three kinds of call:
+#   - `run list` (the deploy runs) from the next line of $STUB/runs, repeating
+#     the last line once the file runs out; a line "fail" makes the call fail;
+#   - `api .../commits/<sha>` from $STUB/history, the commits of continuo's main
+#     branch, oldest first: the full sha of the one commit <sha> starts, or
+#     HTTP 422 as GitHub answers for no such commit;
+#   - `api .../compare/<base>...<head>` from the same history: identical, ahead
+#     when head comes after base, behind when it comes before, and HTTP 404 for
+#     a head that is no commit of continuo.
+# It applies the real --jq filter with jq, and every call prints gh's hint text
+# on stderr.
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/wait-for-dev-deploy.sh"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-dev-deploy_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
+assert(){ if eval "$2"; then echo "ok - $1"; else echo "NOT OK - $1"; fail=1; sed 's/^/    /' "$tmp/out"; fi; }
+
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "gh $*" >> "$STUB_LOG"
+# hint: the shape of gh's hint, a "hint:" line and indented lines, on stderr.
+hint(){
+  printf '%s\n' "hint: HINT if you need to wait for this run, use this instead of polling:" \
+    "    HINT gh run watch" "  - HINT line 3" >&2
+}
+# next FILE: prints FILE's next unread line, repeating the last one once it runs out.
+next(){
+  local count="$1.count" n
+  n="$(cat "$count" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$count"
+  sed -n "${n}p" "$1" | grep . || tail -n 1 "$1"
+}
+# position SHA: the line number of SHA in the history, or nothing.
+position(){ grep -n -x -- "$1" "$STUB/history" | cut -d: -f1 || true; }
+filter=""
+for ((i = 1; i <= $#; i++)); do
+  if [ "${!i}" = "--jq" ]; then j=$((i + 1)); filter="${!j}"; fi
+done
+hint
+case "$*" in
+  "run list --repo carolsimone/continuo-infra --workflow deploy.yml "*)
+    line="$(next "$STUB/runs")"
+    [ "$line" != fail ] || { echo "error connecting to api.github.com"; hint; exit 1; } >&2
+    ;;
+  "api repos/{owner}/{repo}/commits/"*)
+    sha="${2#repos/\{owner\}/\{repo\}/commits/}"
+    full="$(grep -m1 -- "^${sha}" "$STUB/history" || true)"
+    [ -n "$full" ] || { echo "gh: No commit found for SHA: ${sha} (HTTP 422)" >&2; exit 1; }
+    line="{\"sha\":\"${full}\"}"
+    ;;
+  "api repos/{owner}/{repo}/compare/"*)
+    range="${2#repos/\{owner\}/\{repo\}/compare/}"; range="${range%%\?*}"
+    base="$(position "${range%%...*}")"; head="$(position "${range##*...}")"
+    [ -n "$base" ] && [ -n "$head" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    if [ "$head" -eq "$base" ]; then st=identical; elif [ "$head" -gt "$base" ]; then st=ahead; else st=behind; fi
+    line="{\"status\":\"${st}\"}"
+    ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+printf '%s' "$line" | jq -r "$filter"
+STUB
+chmod +x "$tmp/bin/gh"
+
+# The commits of continuo's main branch, oldest first. B is the commit waited
+# for: A comes before it, C and D after it, so they include it.
+A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+C=cccccccccccccccccccccccccccccccccccccccc
+D=dddddddddddddddddddddddddddddddddddddddd
+
+# scenario: resets the stub with no deploy runs.
+scenario(){
+  rm -rf "$tmp/stub"; mkdir -p "$tmp/stub"
+  printf '%s\n' "$A" "$B" "$C" "$D" > "$tmp/stub/history"
+  echo '[]' > "$tmp/stub/runs"
+}
+# runs ANSWER...: one answer of `gh run list` per poll, each a list of runs.
+runs(){ printf '%s\n' "$@" > "$tmp/stub/runs"; }
+# run NUMBER COMMIT STATUS [CONCLUSION]: one deploy run, as gh run list prints it.
+run(){
+  printf '{"number":%s,"displayTitle":"deploy %s","status":"%s","conclusion":"%s","url":"https://x/runs/%s"}' \
+    "$1" "$2" "$3" "${4:-}" "$1"
+}
+
+# wait_for ARGS...: runs the script with ARGS; exit code in $rc. A script that
+# never ends is killed, which fails the scenario's assertions.
+wait_for(){
+  : > "$tmp/log"
+  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" \
+    POLL_SECONDS=0 RETRY_SECONDS=0 MAX_ERRORS="${MAX_ERRORS:-3}" bash "$S" "$@" >"$tmp/out" 2>&1 &
+  local pid=$!
+  ( sleep 20; kill "$pid" ) >/dev/null 2>&1 &
+  local watchdog=$!
+  wait "$pid"
+  rc=$?
+  kill "$watchdog" 2>/dev/null
+  wait "$watchdog" 2>/dev/null
+}
+# shellcheck disable=SC2329 # called inside assert's eval
+polls(){ grep -c '^gh run list' "$tmp/log"; }
+
+scenario
+runs "[$(run 7 "$B" queued)]" "[$(run 7 "$B" in_progress)]" "[$(run 7 "$B" completed success)]"
+wait_for "$B"
+assert "a deploy of the commit that succeeds after two pending answers ends the wait" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -qx 'deployed: dev runs $B (https://x/runs/7)' \"$tmp/out\""
+
+scenario
+runs "[$(run 6 "$A" completed success)]" "[$(run 9 "$D" completed success), $(run 8 "$B" completed cancelled), $(run 6 "$A" completed success)]"
+wait_for "$B"
+assert "a deploy of a later commit that includes the commit ends the wait" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && grep -qx 'deployed: dev runs $D, which includes $B (https://x/runs/9)' \"$tmp/out\""
+
+scenario
+runs "[$(run 6 "$A" completed success)]"
+wait_for "$B" 0
+assert "a deploy of an earlier commit is no deploy of the commit" "[ $rc -eq 2 ] && grep -qx 'timed out: no deploy that includes $B succeeded within 0 minutes' \"$tmp/out\""
+
+scenario
+runs "[$(run 9 "$A" completed success), $(run 8 "$B" completed success)]"
+wait_for "$B" 0
+assert "dev runs the commit of the newest successful deploy, so an earlier commit deployed after the commit ends nothing" "[ $rc -eq 2 ]"
+
+scenario
+runs "[$(run 9 "$C" completed success)]"
+wait_for "${B:0:9}"
+assert "a short sha names the commit it starts" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $C, which includes $B (https://x/runs/9)' \"$tmp/out\""
+
+scenario
+runs "[$(run 7 "$B" queued)]" "[$(run 7 "$B" completed failure)]"
+wait_for "$B"
+assert "a failed deploy of the commit ends the wait, naming the run" "[ $rc -eq 1 ] && grep -qx 'failed: the deploy of $B ended failure (https://x/runs/7), and no later deploy that includes $B succeeded' \"$tmp/out\""
+
+scenario
+runs "[$(run 7 "$B" completed timed_out)]"
+wait_for "$B"
+assert "a deploy that timed out has failed" "[ $rc -eq 1 ] && grep -q '^failed: the deploy of $B ended timed_out ' \"$tmp/out\""
+
+scenario
+runs "[$(run 8 "$C" in_progress), $(run 7 "$B" completed failure)]" "[$(run 8 "$C" completed success), $(run 7 "$B" completed failure)]"
+wait_for "$B"
+assert "a failed deploy of the commit waits for a later deploy that includes it and still runs" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && grep -qx 'deployed: dev runs $C, which includes $B (https://x/runs/8)' \"$tmp/out\" && ! grep -q '^failed' \"$tmp/out\""
+
+scenario
+runs "[$(run 8 "$C" completed failure), $(run 7 "$B" completed success)]"
+wait_for "$B"
+assert "a failed deploy of a later commit leaves dev on the commit" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/7)' \"$tmp/out\""
+
+scenario
+runs "[$(run 6 "$A" completed failure)]"
+wait_for "$B" 0
+assert "a failed deploy of an earlier commit ends nothing" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B has succeeded or is running' \"$tmp/out\""
+
+scenario
+runs "[$(run 7 "$B" completed skipped)]"
+wait_for "$B"
+assert "a skipped deploy of the commit ends the wait with its own exit code" "[ $rc -eq 3 ] && grep -qx \"skipped: the deploy of $B was skipped (https://x/runs/7): continuo-infra deploys nothing while its variable DEV_APPLY_ENABLED is not true\" \"$tmp/out\""
+
+scenario
+runs "[$(run 8 "$B" completed cancelled)]" "[$(run 9 "$D" queued), $(run 8 "$B" completed cancelled)]" "[$(run 9 "$D" in_progress), $(run 8 "$B" completed cancelled)]" "[$(run 9 "$D" completed success), $(run 8 "$B" completed cancelled)]"
+wait_for "$B"
+assert "a cancelled deploy of the commit waits for a later one" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $D, which includes $B (https://x/runs/9)' \"$tmp/out\""
+assert "a waiting line is printed once each time the state changes" "[ \"\$(grep -c '^waiting' \"$tmp/out\")\" -eq 3 ] && grep -qx 'waiting: no deploy that includes $B has succeeded or is running' \"$tmp/out\" && grep -qx 'waiting: the deploy of $D is queued (https://x/runs/9)' \"$tmp/out\" && grep -qx 'waiting: the deploy of $D is in_progress (https://x/runs/9)' \"$tmp/out\""
+
+scenario
+wait_for "$B" 0
+assert "nothing within the timeout ends the wait with its own exit code" "[ $rc -eq 2 ] && [ \"\$(polls)\" -eq 1 ] && grep -qx 'timed out: no deploy that includes $B succeeded within 0 minutes' \"$tmp/out\""
+
+scenario
+runs fail fail "[$(run 7 "$B" completed success)]"
+wait_for "$B"
+assert "a failed gh call is retried" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 3 ] && grep -qx 'deployed: dev runs $B (https://x/runs/7)' \"$tmp/out\""
+assert "gh's hint text never reaches the output" "! grep -q 'HINT' \"$tmp/out\""
+
+scenario
+runs fail fail fail
+MAX_ERRORS=3 wait_for "$B"
+assert "failures in a row past the limit end the wait with their own exit code" "[ $rc -eq 4 ] && grep -qx 'gh failed 3 times in a row (last error: error connecting to api.github.com); giving up' \"$tmp/out\""
+
+scenario
+runs fail fail "[]" fail fail "[$(run 7 "$B" completed success)]"
+MAX_ERRORS=3 wait_for "$B"
+assert "a call that works resets the count of failures in a row" "[ $rc -eq 0 ]"
+
+scenario
+runs "[$(run 9 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee completed success), $(run 8 "$B" completed success)]"
+wait_for "$B" 0
+assert "a deploy of a sha that is no commit of continuo is no deploy of the commit" "[ $rc -eq 2 ] && grep -q '^timed out' \"$tmp/out\""
+
+scenario
+runs "[$(run 9 "$C" completed success)]"
+wait_for 0123456789
+assert "a sha that is no commit of continuo is a usage error" "[ $rc -eq 5 ] && grep -qx '0123456789 is no commit of continuo on GitHub' \"$tmp/out\" && [ \"\$(polls)\" -eq 0 ]"
+
+for args in "" "$B 45 extra" "not-a-sha" "abc12" "$B soon"; do
+  scenario
+  # shellcheck disable=SC2086 # each case splits into its arguments
+  wait_for $args
+  assert "'${args}' is a usage error" "[ $rc -eq 5 ] && grep -q '^usage:' \"$tmp/out\""
+done
+
+exit "$fail"

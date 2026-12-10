@@ -559,6 +559,15 @@ test-topology:
 # comment, an approval and a handled id that are not reported, a comment that
 # lands as the checks end, retried and exhausted gh failures, and no hint text
 # in the output.
+# wait-for-dev-deploy_test.sh runs wait-for-dev-deploy.sh, the wait until dev
+# runs a continuo commit, against a stub gh that answers continuo-infra's
+# deploy runs and GitHub's compare API from a list of commits: a deploy of the
+# commit, or of a later commit that includes it, that succeeds (a short sha
+# too); a successful deploy of an earlier commit, before or after the commit's
+# own, that ends nothing; a failed or timed-out deploy, which still waits for a
+# later deploy that is running; a skipped deploy; a cancelled deploy, which
+# waits for the next; the timeout; retried and exhausted gh failures; a sha
+# that is no commit of continuo; and the usage errors.
 # The scripts ci-sharded.yml runs, each against stub commands:
 # ci-disk-usage_test.sh (the disk report of each CI stage),
 # run-with-deadline_test.sh (the deadline that kills every process a step
@@ -668,6 +677,7 @@ guards:
 	bash scripts/sync-pr-type-labels_test.sh
 	bash scripts/ci-failed-tests_test.sh
 	bash scripts/wait-for-pr_test.sh
+	bash scripts/wait-for-dev-deploy_test.sh
 	bash scripts/ci-disk-usage_test.sh
 	bash scripts/run-with-deadline_test.sh
 	bash scripts/ci-configure-docker_test.sh
