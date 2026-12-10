@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
-    "dev:mock": "PORT=18090 RUN_CONTROLLER_GRPC_ADDR=localhost:20151 CATALOG_GRPC_ADDR=localhost:20152 REMEDIATION_GRPC_ADDR=localhost:20154 EXECUTION_CONTROLLER_GRPC_ADDR=localhost:20158 RELEASE_CONTROLLER_URL=http://localhost:20155 CONFIG_FILE=config/cancel-config.json AUTH_MODE=dev MAINTENANCE_ENABLED=false AWS_ACCESS_KEY_ID=mock AWS_SECRET_ACCESS_KEY=mock concurrently -k -n backend,server,vite \"tsx dev/mock-api.ts\" \"tsx watch src/server/index.ts\" \"vite --config vite.mock.config.ts\"",
+    "dev:mock": "PORT=18090 RUN_CONTROLLER_GRPC_ADDR=localhost:20151 CATALOG_GRPC_ADDR=localhost:20152 REMEDIATION_GRPC_ADDR=localhost:20154 EXECUTION_CONTROLLER_GRPC_ADDR=localhost:20158 RELEASE_CONTROLLER_URL=http://localhost:20155 CONFIG_FILE=config/cancel-config.json AUTH_MODE=dev MAINTENANCE_ENABLED=false AWS_ACCESS_KEY_ID=mock AWS_SECRET_ACCESS_KEY=mock concurrently -k -n backend,server,vite \"node --import tsx dev/mock-api.ts\" \"node --import tsx src/server/index.ts\" \"vite --config vite.mock.config.ts\"",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "build": "npm run build:client && npm run build:server",
