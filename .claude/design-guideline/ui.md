@@ -1611,7 +1611,7 @@ Rules:
   state lasts until the page is left or reloaded and is stored nowhere.
   The toggle that had focus hands it to the one that replaces it. Only the
   latest view has this column; the run view keeps its layout.
-  On a window narrower than 800 px the column would leave the graph too
+  On a window 800 px wide or narrower the column would leave the graph too
   little width, so it moves under the graph at full width, the folded bar
   lies flat under the graph (40 px high), and neither sticks.
 - Nothing on the view is dragged or zoomed, and it has no minimap: it

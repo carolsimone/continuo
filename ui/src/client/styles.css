@@ -303,9 +303,10 @@ a.pill-sm--waiting:hover { background: #e2e8f0; color: #334155; }
 .past-runs-bar span { writing-mode: vertical-rl; }
 .past-runs-bar:hover { color: #4338ca; border-color: #a5b4fc; }
 
-/* Below 800 px a 320 px column would leave the graph too little width, so the
-   right column moves under the graph, both at full width, and the folded bar
-   lies flat under the graph. Neither sticks while the page scrolls. */
+/* At 800 px wide or less a 320 px column would leave the graph too little
+   width, so the right column moves under the graph, both at full width, and
+   the folded bar lies flat under the graph. Neither sticks while the page
+   scrolls. */
 @media (max-width: 800px) {
   .detail-layout { flex-direction: column; align-items: stretch; }
   .detail-graph-card,

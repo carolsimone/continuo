@@ -105,8 +105,9 @@ export default function ProjectRowsGraph({
   // The box the current search opened: closed before the search and not
   // touched by the user since. It closes once the match leaves it.
   const searchOpened = useRef<string | null>(null);
-  // The node the current search selected. Ending the search drops the
-  // selection only while it is still this node.
+  // The node the current search selected, until a selection is made any
+  // other way. Ending the search drops the selection only while the search
+  // still holds it, as it closes only a box it opened.
   const searchSelection = useRef<string | null>(null);
   const selectFromView = (nodeId: string | null) => {
     ownSelection.current = nodeId;
@@ -127,7 +128,10 @@ export default function ProjectRowsGraph({
   useEffect(() => {
     if (selectedNodeId === seenSelection.current) return;
     seenSelection.current = selectedNodeId;
-    if (selectedNodeId !== null && selectedNodeId !== ownSelection.current) setScrollTarget(selectedNodeId);
+    if (selectedNodeId !== ownSelection.current) {
+      if (selectedNodeId !== null) setScrollTarget(selectedNodeId);
+      searchSelection.current = null;
+    }
     ownSelection.current = null;
   }, [selectedNodeId]);
 
@@ -267,7 +271,9 @@ export default function ProjectRowsGraph({
     }
     const match = sortedIds.find((id) => id.toLowerCase().includes(term));
     followMatch(match && !onlyBox ? boxGraph.boxOf.get(match) ?? null : null);
-    searchSelection.current = match ?? null;
+    // A match that was the selection before the search is not the search's.
+    const heldBefore = match === selectedNodeId && searchSelection.current !== match;
+    searchSelection.current = match && !heldBefore ? match : null;
     if (!match) {
       selectFromView(null);
       return;
@@ -278,6 +284,7 @@ export default function ProjectRowsGraph({
 
   const selectChip = (nodeId: string) => {
     releaseFromSearch(boxGraph.boxOf.get(nodeId));
+    searchSelection.current = null;
     selectFromView(nodeId === selectedNodeId ? null : nodeId);
   };
   const boxById = new Map(boxGraph.boxes.map((b) => [b.id, b]));

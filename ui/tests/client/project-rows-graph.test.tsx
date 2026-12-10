@@ -456,6 +456,29 @@ describe('ProjectRowsGraph, selection', () => {
     expect(chip(container, 'finance.a.costs')!.className).toContain('rows-chip--selected');
   });
 
+  it('keeps a node the user selected again after the search when the search box is emptied', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect });
+    fireEvent.change(searchBox(container), { target: { value: 'reven' } });
+    fireEvent.click(chip(container, 'finance.a.revenue')!);
+    fireEvent.click(chip(container, 'finance.a.revenue')!);
+    onSelect.mockClear();
+    fireEvent.change(searchBox(container), { target: { value: '' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(chip(container, 'finance.a.revenue')!.className).toContain('rows-chip--selected');
+  });
+
+  it('keeps a node selected before the search, which the search matched, when the search box is emptied', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect, initialSelection: 'finance.a.revenue' });
+    fireEvent.change(searchBox(container), { target: { value: 'reven' } });
+    fireEvent.change(searchBox(container), { target: { value: 'revenu' } });
+    onSelect.mockClear();
+    fireEvent.change(searchBox(container), { target: { value: '' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(chip(container, 'finance.a.revenue')!.className).toContain('rows-chip--selected');
+  });
+
   it('drops the selection the search made when the search box is emptied', () => {
     const onSelect = vi.fn();
     const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect });

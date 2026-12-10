@@ -58,8 +58,9 @@ describe('latest page layout in styles.css', () => {
   });
 });
 
-// Below 800 px a 320 px column would leave the graph too little width.
-describe('latest page layout on a window narrower than 800 px', () => {
+// At 800 px wide or less a 320 px column would leave the graph too little
+// width.
+describe('latest page layout on a window 800 px wide or narrower', () => {
   const narrow = (selector: string) => declarationOf(selector, narrowRules);
 
   it('stacks the right column under the graph, both at full width', () => {
