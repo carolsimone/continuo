@@ -65,9 +65,10 @@ Run a component's tests inside its container, for example:
 docker exec -e REQUIRE_TEST_DEPS=1 topology-controller uv run pytest -v
 ```
 
-`REQUIRE_TEST_DEPS=1` turns a test that cannot reach its dependency (for
-topology-controller, the MinIO its `FakeS3` contract test runs against) into a
-failure instead of a skip.
+`REQUIRE_TEST_DEPS=1` turns a test whose dependency the environment does not
+name (for topology-controller, the MinIO its `FakeS3` contract test runs
+against, named by `S3_ENDPOINT_URL` and `S3_BUCKET`) into a failure instead of a
+skip.
 
 With the stack up, `make test-containers` runs every test that CI runs inside the
 stack's containers: agent-remediation's packaging test, topology-controller, s3-sidecar

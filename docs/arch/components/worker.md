@@ -219,7 +219,7 @@ The flow itself, as messages between the components, is flow 17 ("A Task Through
 | 16 | worker | ExitStored stops the resending; the Job is noted stored and deleted once `JOB_TTL_SECONDS` passed. | `Owner.Stored`, `Jobs.MarkStored`, `Owner.cleanup` | `worker/service/attempts/owner.go`, `worker/adapters/k8sjobs/adapter.go` |
 | 17 | execution-controller | The outbox relay publishes the row to `task.status.updated:v1`, which run-controller reads through the group `run-controller-task-status-updated`. | `outbox.Processor.publishEach`, `publisher.OutboxPublisher.Publish` | `pkg/outbox/processor.go`, `execution-controller/adapters/publisher/outbox_publisher.go` |
 
-The observer takes none of these steps: `Observer.Process` (`execution-controller/service/observer/observer.go`) returns at once for an attempt that runs on the worker, and the Job watch leaves out every Job labelled `continuo.dev/worker`, so the exit record is the only source of the attempt's end.
+The observer takes none of these steps: `Observer.Process` (`execution-controller/service/observer/observer.go`) reads the record of a Job it sees and returns without acting on it when the attempt runs on the worker, and the Job watch leaves out every Job labelled `continuo.dev/worker`, so the exit record is the only source of the attempt's end.
 An attempt whose exit record never arrives ends through `workerreports.Service.SnapshotDone` (an accepted attempt the worker's snapshot does not list fails as `job_missing`), `Service.FailUnansweredRuns` (a Run still unanswered after its start-by time) or `Service.SettleStopsOfOfflineWorkers`.
 
 ## Staging

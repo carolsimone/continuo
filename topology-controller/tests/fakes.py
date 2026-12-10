@@ -42,13 +42,15 @@ def _kind(key: str) -> str:
 
 
 class ReleaseStore:
-    """The three S3 adapters main.py gives the handler, CodeBundleUploader, ContractBundleWriter
-    and TopologyArtifactWriter, over one FakeS3, and what they stored there, read back as a reader
-    of the bucket reads it: the topology artifact and the contract bundle gunzipped and decoded,
-    the code bundle decoded.
+    """Three of the four S3 adapters main.py gives the handler, CodeBundleUploader,
+    ContractBundleWriter and TopologyArtifactWriter, over one FakeS3, and what they stored there,
+    read back as a reader of the bucket reads it: the topology artifact and the contract bundle
+    gunzipped and decoded, the code bundle decoded. The fourth, the Python spec uploader, is not
+    here: build_handler takes it as spec_uploader.
 
-    Each reader of one object asserts that the adapters sent one put for it. The contract bundle
-    writer waits no time between its conditional puts."""
+    The order of the writes, and that each object was written once, are read from FakeS3.puts,
+    the writes the adapters sent to the bucket, since what the bucket holds shows neither. The
+    contract bundle writer waits no time between its conditional puts."""
 
     def __init__(self, s3: FakeS3 | None = None) -> None:
         self.s3 = s3 if s3 is not None else FakeS3()
@@ -273,7 +275,8 @@ class FakeS3:
     writer's bytes between the writer's read and its put; put_error is raised by every
     put, or only by the puts to put_error_key when a test names one; put_errors are
     raised by the puts in order, one each; each of these is raised before anything
-    is stored."""
+    is stored. These error settings are outside the contract test: a real store cannot be
+    made to fail on demand."""
 
     def __init__(
         self,
