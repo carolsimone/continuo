@@ -1,0 +1,86 @@
+// Package recipepb maps a recipe (pkg/recipe) to and from its message on the
+// worker connection (worker.v1.Recipe). execution-controller encodes the
+// recipe of each Run intent with ToProto and the worker decodes it with
+// FromProto, so the two ends read one mapping: a field one maps and the other
+// forgets cannot exist. recipepb_test.go fills every field of recipe.Recipe by
+// reflection and sends the recipe over the wire, so a field added to the
+// recipe, or to a type it holds, without a place in this mapping fails it, and
+// it holds each direction on its own to a recipe and a message written by
+// hand, so a mistake made in both directions at once (two fields swapped) does
+// not cancel out across a round trip.
+package recipepb
+
+import (
+	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
+	"github.com/carolsimone/continuo/pkg/recipe"
+)
+
+// ToProto is r as the Run intent carries it. A file is carried by its id,
+// scratch folder, name, whether it is optional and its cache key, never by
+// where it is stored.
+func ToProto(r recipe.Recipe) *workerv1.Recipe {
+	out := &workerv1.Recipe{Version: r.Version, Scratch: r.Scratch, Job: &workerv1.RecipeJob{
+		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels, StartTimeoutSeconds: r.Job.StartTimeoutSeconds,
+		DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError,
+	}}
+	for _, c := range r.Containers {
+		pc := &workerv1.RecipeContainer{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command,
+			Secrets: c.Secrets, Profile: string(c.Profile)}
+		for _, e := range c.Env {
+			pc.Env = append(pc.Env, &workerv1.EnvVar{Name: e.Name, Value: e.Value})
+		}
+		for _, k := range c.SecretKeys {
+			pc.SecretKeys = append(pc.SecretKeys, &workerv1.RecipeSecretKey{Env: k.Env, Secret: k.Secret, Key: k.Key})
+		}
+		for _, m := range c.Mounts {
+			pc.Mounts = append(pc.Mounts, &workerv1.Mount{Scratch: m.Scratch, Path: m.Path, ReadOnly: m.ReadOnly})
+		}
+		out.Containers = append(out.Containers, pc)
+	}
+	for _, f := range r.Inputs {
+		out.Inputs = append(out.Inputs, fileToProto(f))
+	}
+	for _, f := range r.Outputs {
+		out.Outputs = append(out.Outputs, fileToProto(f))
+	}
+	return out
+}
+
+// FromProto is the recipe a Run intent carries; a missing message reads as a
+// recipe with nothing set.
+func FromProto(r *workerv1.Recipe) recipe.Recipe {
+	j := r.GetJob()
+	out := recipe.Recipe{Version: r.GetVersion(), Scratch: r.GetScratch(), Job: recipe.Job{
+		Name: j.GetName(), Kind: j.GetKind(), Labels: j.GetLabels(), StartTimeoutSeconds: j.GetStartTimeoutSeconds(),
+		DeadlineSeconds: j.GetDeadlineSeconds(), StopOnStartError: j.GetStopOnStartError(),
+	}}
+	for _, c := range r.GetContainers() {
+		rc := recipe.Container{Name: c.GetName(), Init: c.GetInit(), Image: c.GetImage(), Command: c.GetCommand(),
+			Secrets: c.GetSecrets(), Profile: recipe.Profile(c.GetProfile())}
+		for _, e := range c.GetEnv() {
+			rc.Env = append(rc.Env, recipe.EnvVar{Name: e.GetName(), Value: e.GetValue()})
+		}
+		for _, k := range c.GetSecretKeys() {
+			rc.SecretKeys = append(rc.SecretKeys, recipe.SecretKey{Env: k.GetEnv(), Secret: k.GetSecret(), Key: k.GetKey()})
+		}
+		for _, m := range c.GetMounts() {
+			rc.Mounts = append(rc.Mounts, recipe.Mount{Scratch: m.GetScratch(), Path: m.GetPath(), ReadOnly: m.GetReadOnly()})
+		}
+		out.Containers = append(out.Containers, rc)
+	}
+	for _, f := range r.GetInputs() {
+		out.Inputs = append(out.Inputs, fileFromProto(f))
+	}
+	for _, f := range r.GetOutputs() {
+		out.Outputs = append(out.Outputs, fileFromProto(f))
+	}
+	return out
+}
+
+func fileToProto(f recipe.File) *workerv1.RecipeFile {
+	return &workerv1.RecipeFile{Id: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey}
+}
+
+func fileFromProto(f *workerv1.RecipeFile) recipe.File {
+	return recipe.File{ID: f.GetId(), Scratch: f.GetScratch(), Name: f.GetName(), Optional: f.GetOptional(), CacheKey: f.GetCacheKey()}
+}

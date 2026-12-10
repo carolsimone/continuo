@@ -72,7 +72,7 @@ def test_main_fails_without_dbt_project_yml(tmp_path, monkeypatch):
     assert rc == 1
 
 
-# The script runs on the team image's Python, which can be 3.9, while these tests run on 3.12.
+# The script runs on the team image's Python, which can be 3.9, while these tests run on 3.13.
 def test_the_script_parses_as_python_3_9():
     ast.parse(pathlib.Path(compile_extras.__file__).read_text(), feature_version=(3, 9))
 

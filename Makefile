@@ -10,6 +10,13 @@ DOCKER_COMPOSE := $(shell docker compose version > /dev/null 2>&1 && echo "docke
 HOST_OS ?= $(shell uname -s)
 ifeq ($(HOST_OS),Darwin)
 export CGO_ENABLED ?= 0
+# On macOS with colima the testcontainers reaper (Ryuk) dies as it starts
+# ("can not get logs from container which is dead"), which fails every test that
+# starts a container. With it off, only the tests remove their containers; a
+# run that is killed leaves them (CONTRIBUTING.md has the command that removes
+# them). A TESTCONTAINERS_RYUK_DISABLED the caller sets always wins, and
+# elsewhere the reaper stays on.
+export TESTCONTAINERS_RYUK_DISABLED ?= true
 endif
 
 # Pinned validation-runner image (postgres engine, used by e2e). The full ref
@@ -249,10 +256,11 @@ test-deps-down:
 # requires POSTGRES_DB/USER/PASSWORD and defaults DB_SSLMODE; each component that keeps
 # Postgres uses its own database continuo_<svc> (catalog, egress-proxy and worker keep none, so
 # their db is empty). Creds (continuo_svc/continuo) come from docker-compose.yml.
-# Includes -tags integration (closes the coverage gap). On macOS add
-# TESTCONTAINERS_RYUK_DISABLED=true; on CI Linux runners RYUK works, so omit it.
-# With Ryuk off only the tests terminate their containers, so a run killed partway
-# leaves them running; CONTRIBUTING.md has the command that removes them.
+# Includes -tags integration (closes the coverage gap). On macOS it sets
+# TESTCONTAINERS_RYUK_DISABLED=true itself (see the top of this file); on CI Linux
+# runners Ryuk works, so it stays on. With Ryuk off only the tests terminate their
+# containers, so a run killed partway leaves them running; CONTRIBUTING.md has the
+# command that removes them.
 # release-controller pins GOFLAGS=-p=1: its adapters/postgres and
 # integration_test packages both TRUNCATE the same shared live-DB tables, so
 # running them as parallel package binaries (the default `go test ./...`
@@ -363,7 +371,7 @@ test-topology-controller:
 # The folder has no uv.lock, so the dependencies are named with --with.
 test-s3-sidecar:
 	docker run --rm -v "$(CURDIR)/s3-sidecar:/app" -w /app \
-	  ghcr.io/astral-sh/uv:python3.12-bookworm-slim \
+	  ghcr.io/astral-sh/uv:python3.13-bookworm-slim \
 	  sh -c "uv run --with boto3 --with pyyaml --with pytest pytest tests/ -v"
 
 # Every test under dbt/tests, unit and integration: the compile and S3 upload

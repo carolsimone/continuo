@@ -168,8 +168,10 @@ Variant rules:
   If a new use case appears, add it to this file first.
 - **`btn--icon`** is a square, icon-only `.btn` for an action on an element
   too small for a labelled button: the `▶` that runs a dormant node on the
-  graph (see "Nodes of no schedule"). It holds one glyph, its `aria-label`
-  and `title` name the action (`Run orders`, `Run orders by hand`), and it
+  graph (see "Nodes of no schedule"), and the `×` that clears the selection
+  in the `Selected node` card (see "Project boxes"). It holds one glyph, its
+  `aria-label` and `title` name the action (`Run orders`, `Run orders by
+  hand`, `Clear selection`), and it
   takes the same `.is-loading` / `.is-success` states, with the glyph
   unchanged since there is no room for words.
 
@@ -177,6 +179,17 @@ Variant rules:
   .btn--icon { justify-content: center; flex-shrink: 0; width: 20px; height: 20px;
                padding: 0; font-size: 9px; line-height: 1; }
   ```
+- **`btn--compact`** is a small labelled `.btn` for one of many short
+  choices in a list, such as the nodes the `Selected node` card lists (see
+  "Project boxes"). It changes only the padding and the font size.
+
+  ```css
+  .btn--compact { padding: 1px 6px; font-size: 11.5px; }
+  ```
+- A surface the user clicks as a whole keeps its own class instead of
+  `.btn`, because it is a panel, not an action button: a closed project box
+  (`button.rows-box`) and the folded Past Runs bar (`.past-runs-bar`, see
+  "Project boxes").
 
 State rules (apply to every action button without exception):
 
@@ -761,6 +774,23 @@ Rules:
 - Sub-line is optional. Use for one short metadata string. Never put
   actions in the sub-line — actions go in their own right-aligned
   slot containing only `.btn` elements.
+- A header with actions adds `.section-header--with-actions` (a flex row
+  with less vertical padding, so a `.btn` keeps the header's height) and
+  puts the buttons in `.section-header__actions` after
+  `.section-header__main`: `Hide ›` on Past Runs, `×` on the `Selected
+  node` card.
+
+  ```jsx
+  <div className="section-header section-header--with-actions">
+    <div className="section-header__main">
+      <span className="section-header__title">Past Runs</span>
+      <span className="section-header__count">12</span>
+    </div>
+    <div className="section-header__actions">
+      <button className="btn btn--secondary" title="Hide Past Runs">Hide ›</button>
+    </div>
+  </div>
+  ```
 - The existing `.detail-card-header` class is a back-compat alias for
   the title styling and is still allowed on card headers that have
   no count or sub-line.
@@ -997,7 +1027,7 @@ Rules:
   project accent is for the project. It never conveys state: status keeps
   the fill/border, and the project accent keeps a project box's left bar.
 - It renders wherever a *single* node is shown: a node chip of the latest
-  graph (`.rows-chip`, 14px), the graph focus legend title (12px), the node
+  graph (`.rows-chip`, 14px), the `Selected node` card's name (14px), the node
   detail header (15px). An aggregate surface — a closed project box — never
   carries it: a box holding dbt and Python nodes would claim to be one
   tool.
@@ -1071,9 +1101,9 @@ Rules:
   from the live release, as the node page's `Run this node` does
   (`useSingleNodeRun`), with no confirmation. Its press is its own: it does
   not select the node (its click and keys stop at the button). A click
-  elsewhere on the node selects it as on any node, and the focus legend's
-  `Open node detail →` opens its node page; an unknown-external node has no
-  node page.
+  elsewhere on the node selects it as on any node, and the `Selected node`
+  card's `Open node detail →` opens its node page; an unknown-external node
+  has no node page.
 - The press is one action: a press repeated after no answer sends the same
   request id until the server has given its final answer (the run started, or
   was refused). The graph names no run by its id, and its poll can show the
@@ -1497,24 +1527,93 @@ Rules:
 - **Arrows.** Curves in one SVG layer under the boxes and chips, from the
   right side of their start to the left side of their end. An arrow ends at
   a chip, or at a closed box as a whole, and two arrows with the same ends
-  are drawn as one. When two ends have no room side by side (the
-  `read from outside` row above a first-column box), the arrow runs down.
+  are drawn as one. When two ends have no room side by side, the arrow runs
+  down.
+- **The gutter.** When the graph has a `read from outside` row, the first
+  column starts 36 px right of the label column (4 px more for each outside
+  chip past three). An arrow from an outside chip to an end it has no room
+  to run beside (a closed box of the first column, or a chip in the first
+  column inside an open box there) leaves the chip's left side, runs down
+  the chip's own lane of the gutter and turns right into its end's left
+  side at the end's middle. The lanes are 4 px apart, the top chip's
+  furthest left, and an arrow's corners are tight (a radius of half the
+  lane gap).
+  The arrows of one chip share its lane and branch off at their ends.
+  Arrows of two chips share no lane: they cross straight, never inside a
+  bend, and run together only into an end both feed. So each end gets its own
+  arrowhead, no arrow passes behind a node, and no reader takes one node or
+  one outside table for another's source.
 - **Focus roles.** A chip takes the roles every node has. A closed box that
   holds a direct upstream node of the selected node reads "depends on"
   (`.rows-box--upstream`, an indigo ring), one that holds a direct
   downstream node "required by" (`.rows-box--downstream`, a green ring), one
   that holds both "depends on", and every other closed box is dimmed. An
   arrow into the selected node takes the "depends on" colour, one out of it
-  "required by", and every other arrow is dimmed. The focus legend counts
-  nodes, not boxes.
+  "required by", and every other arrow is dimmed. The `Selected node` card
+  counts and lists nodes, not boxes.
 - **Open boxes are user state.** They survive the poll, and a box that no
   longer exists drops out. The selected node's box opens, a search for a
   node opens its box and scrolls the graph's own area (never the page) to
   centre the node right of the label column, and closing the box of the
-  selected node unselects it. `Reset layout` shows once a box is open;
+  selected node unselects it. A selection made outside the graph, such as
+  in the `Selected node` card, scrolls to the node the same way; a click
+  on a chip scrolls nothing. `Reset layout` shows once a box is open;
   it closes every box and scrolls back to the start, and focus a keyboard
   press left on it moves to the search box (a click or tap leaves focus
   alone, so no phone keyboard opens).
+- **A search opens one box at a time.** Search runs on every keystroke, so
+  a box it opened closes once the match leaves it (the next keystroke
+  matches a node elsewhere, matches nothing, or empties the search box or
+  leaves only spaces in it). Ending the search drops the selection it made,
+  but not a selection the user made since, with a chip or the card. A
+  box that was open before the search, or that the user opened, closed or
+  clicked a chip in since, is the user's and stays open. A poll that takes
+  the search's box away and brings it back does not make it the user's.
+- **The selected node is named beside the graph, never over it.** Nothing
+  floats over the graph. The `Selected node` card (`SelectedNodeCard`)
+  sits at the top of the right column, above Past Runs, and its height
+  follows its content. It shows while a node is selected on the latest
+  graph (no past run selected) and the schedule has a last run. Its header
+  has `×` (`.btn--icon`), which clears the selection. It shows the node's
+  type icon and the name its chip shows, then `Depends on (<n>)` and
+  `Required by (<n>)`, each with the focus role's colour dot and up to 10
+  of those nodes in id order, then `+<n> more`. A listed node is a
+  `.btn .btn--secondary .btn--compact` named as its chip is, a long name
+  cut with an ellipsis, and titled with its full id;
+  a click selects it as a click on its chip does. `Open node detail →`
+  ends the card, except for an unknown-external node, which has no node
+  page.
+
+```jsx
+<section className="detail-card selected-node-card">
+  <div className="section-header section-header--with-actions">…Selected node … ×</div>
+  <div className="selected-node-card__body">
+    <div className="selected-node-card__name"><NodeTypeIcon nodeType="dbt-model" size={14} />fx_transactions_eur</div>
+    <div>
+      <div className="selected-node-card__label"><span className="graph-focus-dot graph-focus-dot--upstream" />Depends on (2)</div>
+      <ul className="selected-node-card__nodes" data-side="upstream">
+        <li><button className="btn btn--secondary btn--compact" title="core.analytics.seed_fx_transactions">seed_fx_transactions</button></li>
+        <li><button className="btn btn--secondary btn--compact" title="finance.analytics.seed_fx_rates_eur">seed_fx_rates_eur</button></li>
+      </ul>
+    </div>
+    <a className="selected-node-card__link" href="/node/…">Open node detail →</a>
+  </div>
+</section>
+```
+
+- **The right column is 320 px, and it folds.** A past run's row needs
+  about 320 px, so the column is fixed at that width
+  (`flex: 0 0 320px`) and the graph card takes the rest. `Hide ›` in the
+  Past Runs header folds the whole column, the card with it, into a 40 px
+  bar (`.past-runs-bar`) as tall and as sticky as the graph card, reading
+  `Past Runs (<n>)` vertically; a click on the bar shows the column again.
+  The graph keeps its focus colours while the column is hidden. The hidden
+  state lasts until the page is left or reloaded and is stored nowhere.
+  The toggle that had focus hands it to the one that replaces it. Only the
+  latest view has this column; the run view keeps its layout.
+  On a window 800 px wide or narrower the column would leave the graph too
+  little width, so it moves under the graph at full width, the folded bar
+  lies flat under the graph (40 px high), and neither sticks.
 - Nothing on the view is dragged or zoomed, and it has no minimap: it
   scrolls inside its card when it is larger than the card.
 
@@ -2006,7 +2105,9 @@ Rules:
 - Inline red error text next to buttons. Use `.info-strip--error`
   below the action row.
 - Fixed widths that break responsive flow (other than the
-  `.page-content--readable` opt-in cap).
+  `.page-content--readable` opt-in cap and the schedule latest page's
+  320 px right column, which moves under the graph on a window narrower
+  than 800 px, see "Project boxes").
 - Toast notifications, snackbars, or any feedback layer that doesn't
   match the button-colour + info-strip language.
 

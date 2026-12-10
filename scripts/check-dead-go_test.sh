@@ -30,6 +30,7 @@ case "$1" in
     cat > "$GOBIN/deadcode" <<EOF
 #!/usr/bin/env bash
 printf 'ran %s\n' "$GOBIN/deadcode" >> "$STUB_LOG"
+printf 'cgo %s\n' "\${CGO_ENABLED-unset}" >> "$STUB_LOG"
 EOF
     chmod +x "$GOBIN/deadcode" ;;
   *) echo "unexpected go call: $*" >&2; exit 2 ;;
@@ -51,7 +52,7 @@ chmod +x "$stale"
 # it installed and ran in $tmp/log.
 check(){
   : > "$tmp/log"
-  PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_GOPATH="$tmp/gopath" STUB_ROOT="$ROOT" STUB_GOVERSION="$1" \
+  env -u CGO_ENABLED PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_GOPATH="$tmp/gopath" STUB_ROOT="$ROOT" STUB_GOVERSION="$1" \
     bash "$S" >"$tmp/out" 2>"$tmp/err"
   rc=$?
 }
@@ -91,5 +92,17 @@ export DEADCODE="$stale"
 check go1.28.0
 unset DEADCODE
 assert "a deadcode that fails fails the check" "[ $rc -ne 0 ] && grep -q 'ran stale' \"$tmp/log\""
+
+# On macOS deadcode reads the packages without cgo, the way every image builds
+# its binaries, so a host whose C toolchain cannot link still checks. Elsewhere
+# cgo stays as the host has it, and a CGO_ENABLED the caller sets always wins.
+HOST_OS=Darwin check go1.27.2
+assert "on macOS deadcode runs without cgo" "[ $rc -eq 0 ] && grep -qx 'cgo 0' \"$tmp/log\""
+HOST_OS=Linux check go1.27.2
+assert "on Linux deadcode keeps the host's cgo" "[ $rc -eq 0 ] && grep -qx 'cgo unset' \"$tmp/log\""
+: > "$tmp/log"
+HOST_OS=Darwin CGO_ENABLED=1 PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB_GOPATH="$tmp/gopath" STUB_ROOT="$ROOT" STUB_GOVERSION=go1.27.2 \
+  bash "$S" >"$tmp/out" 2>"$tmp/err"
+assert "a CGO_ENABLED the caller sets wins on macOS" "grep -qx 'cgo 1' \"$tmp/log\""
 
 if [ "$fail" -eq 0 ]; then echo "ALL PASS"; else echo "FAILURES"; exit 1; fi

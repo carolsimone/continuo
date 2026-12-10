@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import DormantRunButton, { type RunErrorHandler } from './DormantRunButton';
 import { RequestIdHolder } from './request-id';
 import NodeTypeIcon, { isExternalNodeType } from './NodeTypeIcon';
-import { tableNameOf } from './detail-page-helpers';
+import { NAMES_LISTED, directNeighbours, tableNameOf } from './detail-page-helpers';
 import { buildBoxes, compareIds, type Box } from './graph-boxes';
 import { nodeLookOf } from './node-look';
 import { UNKNOWN_PROJECT_ACCENT, projectOfNode } from './project-helpers';
@@ -15,7 +15,6 @@ const groupOfNode = (node: GraphNode): string | null =>
   isExternalNodeType(node.node_type) ? null : projectOfNode(node.node_id);
 
 const nodesWord = (n: number) => (n === 1 ? '1 node' : `${n} nodes`);
-const TITLE_NAMES = 10;
 
 // The part a node or a closed box plays for the selected node: the node
 // itself, what it reads directly (upstream: "depends on"), what reads it
@@ -35,8 +34,8 @@ function boxTitle(box: Box, nodeById: Map<string, GraphNode>): string {
   const names = [...box.nodeIds]
     .sort(compareIds)
     .map((id) => tableNameOf(id) + (nodeById.get(id)?.dormant ? ' (dormant)' : ''));
-  const shown = names.slice(0, TITLE_NAMES);
-  if (names.length > TITLE_NAMES) shown.push(`and ${names.length - TITLE_NAMES} more`);
+  const shown = names.slice(0, NAMES_LISTED);
+  if (names.length > NAMES_LISTED) shown.push(`and ${names.length - NAMES_LISTED} more`);
   return shown.join('\n');
 }
 
@@ -86,8 +85,14 @@ export default function ProjectRowsGraph({
     setRunError(message === null ? null : { nodeId, message });
   }, []);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  // The node a search found, scrolled into view once its chip is drawn.
+  // The node a search found, or a node selected elsewhere on the page,
+  // scrolled into view once its chip is drawn.
   const [scrollTarget, setScrollTarget] = useState<string | null>(null);
+  // The node the view itself selected last, with a chip or a search, and the
+  // selection it last saw: a new selection the view did not make, such as one
+  // from the page's Selected node card, scrolls the graph to its node.
+  const ownSelection = useRef<string | null>(null);
+  const seenSelection = useRef(selectedNodeId);
   // The box whose toggle had focus when it opened or closed: its other toggle
   // takes the focus once drawn, so a keyboard user keeps their place.
   const [focusBox, setFocusBox] = useState<string | null>(null);
@@ -97,17 +102,38 @@ export default function ProjectRowsGraph({
     return holder;
   }, [runRequestIds]);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  // The box the current search opened: closed before the search and not
+  // touched by the user since. It closes once the match leaves it.
+  const searchOpened = useRef<string | null>(null);
+  // The node the current search selected, until a selection is made any
+  // other way. Ending the search drops the selection only while the search
+  // still holds it, as it closes only a box it opened.
+  const searchSelection = useRef<string | null>(null);
+  const selectFromView = (nodeId: string | null) => {
+    ownSelection.current = nodeId;
+    onNodeSelect(nodeId);
+  };
 
   // A box that no longer exists after a poll drops out of the open boxes, and
   // the box of the selected node opens and stays open.
   useEffect(() => {
+    const exists = new Set(boxGraph.boxes.map((b) => b.id));
     setOpenBoxes((prev) => {
-      const exists = new Set(boxGraph.boxes.map((b) => b.id));
       const next = new Set([...prev].filter((id) => exists.has(id)));
       if (selectedBox && !onlyBox) next.add(selectedBox);
       return sameSet(prev, next) ? prev : next;
     });
   }, [boxGraph, selectedBox, onlyBox]);
+
+  useEffect(() => {
+    if (selectedNodeId === seenSelection.current) return;
+    seenSelection.current = selectedNodeId;
+    if (selectedNodeId !== ownSelection.current) {
+      if (selectedNodeId !== null) setScrollTarget(selectedNodeId);
+      searchSelection.current = null;
+    }
+    ownSelection.current = null;
+  }, [selectedNodeId]);
 
   // The open boxes on screen: the selected node's box is open from the render
   // that selects it, before the effect above records it. An id of a box that
@@ -150,15 +176,8 @@ export default function ProjectRowsGraph({
 
   // The selected node's direct upstream and downstream nodes.
   const { upstream, downstream } = useMemo(() => {
-    const ups = new Set<string>();
-    const downs = new Set<string>();
-    if (selectedNodeId) {
-      for (const e of graphEdges) {
-        if (e.to_node_id === selectedNodeId) ups.add(e.from_node_id);
-        if (e.from_node_id === selectedNodeId) downs.add(e.to_node_id);
-      }
-    }
-    return { upstream: ups, downstream: downs };
+    const neighbours = selectedNodeId ? directNeighbours(graphEdges, selectedNodeId) : { upstream: [], downstream: [] };
+    return { upstream: new Set(neighbours.upstream), downstream: new Set(neighbours.downstream) };
   }, [graphEdges, selectedNodeId]);
 
   const nodeRole = (nodeId: string): FocusRole => {
@@ -188,8 +207,14 @@ export default function ProjectRowsGraph({
   };
 
   const openBox = (boxId: string) => setOpenBoxes((prev) => new Set(prev).add(boxId));
+  // A box the user opens, closes or clicks a chip in is theirs from then on,
+  // even when a search opened it: the search no longer closes it.
+  const releaseFromSearch = (boxId: string | undefined) => {
+    if (boxId !== undefined && boxId === searchOpened.current) searchOpened.current = null;
+  };
   // A box's toggle hands its focus to the box's other toggle, which replaces it.
   const toggleKeepingFocus = (boxId: string, toggle: HTMLElement, change: (boxId: string) => void) => {
+    releaseFromSearch(boxId);
     if (toggle === document.activeElement) setFocusBox(boxId);
     change(boxId);
   };
@@ -200,7 +225,7 @@ export default function ProjectRowsGraph({
       return next;
     });
     // A selection inside the box would point at a node no longer on screen.
-    if (selectedBox === boxId) onNodeSelect(null);
+    if (selectedBox === boxId) selectFromView(null);
   };
 
   // byKeyboard: the press came from Enter or Space (a click event with no
@@ -210,35 +235,58 @@ export default function ProjectRowsGraph({
     // it moves to the search box. A click or tap leaves focus alone: focusing
     // the search box would open a phone's keyboard.
     if (byKeyboard && button === document.activeElement) searchRef.current?.focus();
+    searchOpened.current = null;
     setOpenBoxes(new Set());
-    if (selectedBox) onNodeSelect(null);
+    if (selectedBox) selectFromView(null);
     scrollRef.current?.scrollTo({ left: 0, top: 0 });
   };
 
-  const search = (next: string) => {
-    const previous = searchQuery;
-    setSearchQuery(next);
-    // Emptying the search box drops the selection the search made. This is
-    // done on the change, never on mount, so a selection made elsewhere on
-    // the page survives the view mounting.
-    if (next === '') {
-      if (previous !== '') onNodeSelect(null);
-      return;
-    }
-    const term = next.trim().toLowerCase();
-    if (!term) return;
-    const match = sortedIds.find((id) => id.toLowerCase().includes(term));
-    if (!match) {
-      onNodeSelect(null);
-      return;
-    }
-    const boxId = boxGraph.boxOf.get(match);
-    if (boxId && !onlyBox) openBox(boxId);
-    setScrollTarget(match);
-    onNodeSelect(match);
+  // Moves the box the search opened along with the match: it closes once the
+  // match leaves it, and the match's box opens, counting as the search's only
+  // when it was closed. matchBox is null for no match, or a match in no box.
+  const followMatch = (matchBox: string | null) => {
+    const opened = searchOpened.current;
+    if (matchBox === opened) return;
+    searchOpened.current = matchBox !== null && !shownOpen.has(matchBox) ? matchBox : null;
+    setOpenBoxes((prev) => {
+      const next = new Set(prev);
+      if (opened !== null) next.delete(opened);
+      if (matchBox !== null) next.add(matchBox);
+      return sameSet(prev, next) ? prev : next;
+    });
   };
 
-  const selectChip = (nodeId: string) => onNodeSelect(nodeId === selectedNodeId ? null : nodeId);
+  const search = (next: string) => {
+    setSearchQuery(next);
+    const term = next.trim().toLowerCase();
+    // A search box emptied, or left with only spaces, ends the search: the
+    // box it opened closes, and the selection it made is dropped unless a
+    // selection was made since. This is done on the change, never on mount,
+    // so a selection made elsewhere on the page survives the view mounting.
+    if (!term) {
+      followMatch(null);
+      if (searchSelection.current !== null && searchSelection.current === selectedNodeId) selectFromView(null);
+      searchSelection.current = null;
+      return;
+    }
+    const match = sortedIds.find((id) => id.toLowerCase().includes(term));
+    followMatch(match && !onlyBox ? boxGraph.boxOf.get(match) ?? null : null);
+    // A match that was the selection before the search is not the search's.
+    const heldBefore = match === selectedNodeId && searchSelection.current !== match;
+    searchSelection.current = match && !heldBefore ? match : null;
+    if (!match) {
+      selectFromView(null);
+      return;
+    }
+    setScrollTarget(match);
+    selectFromView(match);
+  };
+
+  const selectChip = (nodeId: string) => {
+    releaseFromSearch(boxGraph.boxOf.get(nodeId));
+    searchSelection.current = null;
+    selectFromView(nodeId === selectedNodeId ? null : nodeId);
+  };
   const boxById = new Map(boxGraph.boxes.map((b) => [b.id, b]));
 
   return (

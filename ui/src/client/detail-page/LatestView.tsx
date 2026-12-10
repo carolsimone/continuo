@@ -1,15 +1,16 @@
-import type { ComponentProps } from 'react';
-import { useNavigate } from 'react-router';
-import NodeTypeIcon, { isExternalNodeType } from '../NodeTypeIcon';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import PastRunsPanel from '../PastRunsPanel';
 import ProjectRowsGraph from '../ProjectRowsGraph';
-import { externalNodeName, tableNameOf, type GraphState } from '../detail-page-helpers';
+import type { GraphState } from '../detail-page-helpers';
 import type { RequestIdHolder } from '../request-id';
 import type { ScheduleGraph } from '../types';
+import SelectedNodeCard from './SelectedNodeCard';
 
 // The latest layout, a topology-catalog view: the schedule's current
-// topology on the left, drawn as project rows, and its run history on the
-// right, with no live run status to summarise.
+// topology on the left, drawn as project rows, and a 320 px column on the
+// right with the selected node's card above the run history, with no live
+// run status to summarise. Hide folds the column into a bar until the page is
+// left or reloaded.
 export default function LatestView({
   name, activeGraph, graphCardState, graphBadge, graphBadgeClass, selectedNodeId, selectedRunId, lastRunId,
   projectColors, onNodeSelect, runRequestIds, pastRuns,
@@ -25,9 +26,25 @@ export default function LatestView({
   projectColors: Map<string, string>;
   onNodeSelect: (nodeId: string | null) => void;
   runRequestIds: Map<string, RequestIdHolder>;
-  pastRuns: ComponentProps<typeof PastRunsPanel>;
+  // The Past Runs list, with the schedule's total run count, which the
+  // header and the folded bar show.
+  pastRuns: ComponentProps<typeof PastRunsPanel> & { total: number };
 }) {
-  const navigate = useNavigate();
+  const [columnHidden, setColumnHidden] = useState(false);
+  // Hide and the bar replace each other: the one that had focus hands it to
+  // the other once drawn, so a keyboard user keeps their place.
+  const [moveFocus, setMoveFocus] = useState(false);
+  const hideRef = useRef<HTMLButtonElement | null>(null);
+  const barRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (!moveFocus) return;
+    setMoveFocus(false);
+    (columnHidden ? barRef : hideRef).current?.focus();
+  }, [moveFocus, columnHidden]);
+  const toggleColumn = (hidden: boolean, toggle: HTMLElement) => {
+    if (toggle === document.activeElement) setMoveFocus(true);
+    setColumnHidden(hidden);
+  };
 
   const graphEmptyMessage = selectedRunId
     ? 'No graph is available for this run.'
@@ -38,17 +55,7 @@ export default function LatestView({
     ? 'Failed to load the graph of the past run.'
     : 'Failed to load the dependency graph.';
 
-  const legendUpstreamIds = selectedNodeId && activeGraph
-    ? new Set(activeGraph.edges.filter((e) => e.to_node_id === selectedNodeId).map((e) => e.from_node_id))
-    : new Set<string>();
-
-  const selectedNodeType = selectedNodeId && activeGraph
-    ? activeGraph.nodes.find((n) => n.node_id === selectedNodeId)?.node_type ?? ''
-    : '';
-
-  const legendDownstreamIds = selectedNodeId && activeGraph
-    ? new Set(activeGraph.edges.filter((e) => e.from_node_id === selectedNodeId).map((e) => e.to_node_id))
-    : new Set<string>();
+  const graphReady = graphCardState === 'ready' && activeGraph !== null;
 
   return (
     <div className="detail-layout">
@@ -58,58 +65,15 @@ export default function LatestView({
           <span className={graphBadgeClass}>{graphBadge}</span>
         </div>
         <div className="graph-card-body">
-          {graphCardState === 'ready' && activeGraph ? (
-            <>
-              <ProjectRowsGraph
-                graphNodes={activeGraph.nodes}
-                graphEdges={activeGraph.edges}
-                selectedNodeId={selectedNodeId}
-                onNodeSelect={onNodeSelect}
-                projectColors={projectColors}
-                runRequestIds={runRequestIds}
-              />
-              {selectedNodeId && !selectedRunId && lastRunId && (
-                <div className="graph-focus-legend">
-                  <div className="graph-focus-legend-title">
-                    <NodeTypeIcon nodeType={selectedNodeType} size={12} />
-                    {isExternalNodeType(selectedNodeType)
-                      ? externalNodeName(selectedNodeId)
-                      : tableNameOf(selectedNodeId)}
-                  </div>
-                  <div className="graph-focus-legend-row">
-                    <div className="graph-focus-dot graph-focus-dot--selected" /> Selected
-                  </div>
-                  <div className="graph-focus-legend-row">
-                    <div className="graph-focus-dot graph-focus-dot--upstream" />
-                    Depends on ({legendUpstreamIds.size})
-                  </div>
-                  <div className="graph-focus-legend-row">
-                    <div className="graph-focus-dot graph-focus-dot--downstream" />
-                    Required by ({legendDownstreamIds.size})
-                  </div>
-                  <div className="graph-focus-legend-row">
-                    <div className="graph-focus-dot graph-focus-dot--dim" /> Unrelated
-                  </div>
-                  {/* An unknown-external node has no node page: a click on it only
-                      highlights the nodes it feeds. */}
-                  {selectedNodeId && name && !isExternalNodeType(selectedNodeType) && (
-                    <a
-                      className="graph-focus-open-link"
-                      href={`/node/${encodeURIComponent(selectedNodeId)}`}
-                      onClick={e => {
-                        e.preventDefault();
-                        navigate(
-                          `/node/${encodeURIComponent(selectedNodeId)}`,
-                          { state: { from: { type: 'schedule', name, mode: 'latest' } } },
-                        );
-                      }}
-                    >
-                      Open node detail →
-                    </a>
-                  )}
-                </div>
-              )}
-            </>
+          {graphReady ? (
+            <ProjectRowsGraph
+              graphNodes={activeGraph.nodes}
+              graphEdges={activeGraph.edges}
+              selectedNodeId={selectedNodeId}
+              onNodeSelect={onNodeSelect}
+              projectColors={projectColors}
+              runRequestIds={runRequestIds}
+            />
           ) : graphCardState === 'error' ? (
             <div className="graph-empty-state">
               <p className="graph-empty-title">Graph unavailable</p>
@@ -131,17 +95,50 @@ export default function LatestView({
         </div>
       </section>
 
-      <div className="detail-right-col">
-        <section className="detail-card">
-          <div className="section-header">
-            <div className="section-header__main">
-              <span className="section-header__title">Past Runs</span>
-              <span className="section-header__count">{pastRuns.total}</span>
+      {columnHidden ? (
+        <div className="detail-right-col detail-right-col--folded">
+          <button
+            ref={barRef}
+            type="button"
+            className="past-runs-bar"
+            title="Show Past Runs"
+            onClick={(e) => toggleColumn(false, e.currentTarget)}
+          >
+            <span>{`Past Runs (${pastRuns.total})`}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="detail-right-col">
+          {graphReady && selectedNodeId && !selectedRunId && lastRunId && (
+            <SelectedNodeCard
+              nodeId={selectedNodeId}
+              graph={activeGraph}
+              scheduleName={name}
+              onNodeSelect={onNodeSelect}
+            />
+          )}
+          <section className="detail-card">
+            <div className="section-header section-header--with-actions">
+              <div className="section-header__main">
+                <span className="section-header__title">Past Runs</span>
+                <span className="section-header__count">{pastRuns.total}</span>
+              </div>
+              <div className="section-header__actions">
+                <button
+                  ref={hideRef}
+                  type="button"
+                  className="btn btn--secondary"
+                  title="Hide Past Runs"
+                  onClick={(e) => toggleColumn(true, e.currentTarget)}
+                >
+                  Hide ›
+                </button>
+              </div>
             </div>
-          </div>
-          <PastRunsPanel {...pastRuns} />
-        </section>
-      </div>
+            <PastRunsPanel {...pastRuns} />
+          </section>
+        </div>
+      )}
     </div>
   );
 }

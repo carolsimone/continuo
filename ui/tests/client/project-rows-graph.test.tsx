@@ -59,14 +59,21 @@ interface HarnessProps {
   onSelect?: (nodeId: string | null) => void;
   // The dormant nodes' run request ids, which the schedule page holds.
   runRequestIds?: Map<string, RequestIdHolder>;
+  // A node that a "Select from outside" button selects, as the schedule
+  // page's Selected node card does.
+  outsideSelect?: string;
 }
 
 // Holds the selection the way the schedule page does: a click reports the node
 // to the page, and the page hands the selection back to the view.
-function Harness({ nodes, edges, initialSelection = null, onSelect, runRequestIds }: HarnessProps) {
+function Harness({ nodes, edges, initialSelection = null, onSelect, runRequestIds, outsideSelect }: HarnessProps) {
   const [selected, setSelected] = useState<string | null>(initialSelection);
   const [ownRunRequestIds] = useState(() => new Map<string, RequestIdHolder>());
   return (
+    <>
+    {outsideSelect && (
+      <button type="button" onClick={() => setSelected(outsideSelect)}>Select from outside</button>
+    )}
     <ProjectRowsGraph
       graphNodes={nodes}
       graphEdges={edges}
@@ -78,6 +85,7 @@ function Harness({ nodes, edges, initialSelection = null, onSelect, runRequestId
       projectColors={COLORS}
       runRequestIds={runRequestIds ?? ownRunRequestIds}
     />
+    </>
   );
 }
 
@@ -344,6 +352,26 @@ describe('ProjectRowsGraph, selection', () => {
     expect(resetButton()).not.toBeNull();
   });
 
+  it('opens the box of a node selected outside the view and scrolls the graph to it', async () => {
+    // jsdom lays nothing out and scrolls no page, so a spy on scrollIntoView,
+    // the call that would scroll the page, is the only way to see that the
+    // page stays where it is.
+    const pageScroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES, outsideSelect: 'finance.analytics.ltv_per_user' });
+    fireEvent.click(screen.getByRole('button', { name: 'Select from outside' }));
+    expect(openBox(container, 'finance@3')).not.toBeNull();
+    await waitFor(() => expect(scrolledTo(container)).toEqual(centreOf(chip(container, 'finance.analytics.ltv_per_user')!)));
+    expect(pageScroll).not.toHaveBeenCalled();
+  });
+
+  it('leaves the scroll alone when the user selects a chip on screen', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    fireEvent.click(closedBox(container, 'finance@3')!);
+    fireEvent.click(chip(container, 'finance.analytics.ltv_per_user')!);
+    expect(chip(container, 'finance.analytics.ltv_per_user')!.className).toContain('rows-chip--selected');
+    expect(scrolledTo(container)).toEqual({ left: 0, top: 0 });
+  });
+
   it('scrolls to a match already on screen at once, and never again on a later poll', async () => {
     const ext = graphNode('.raw.ad_spend', 'unknown-external');
     const nodes = [ext, ...WORKED_NODES];
@@ -404,6 +432,53 @@ describe('ProjectRowsGraph, selection', () => {
     expect(onSelect).toHaveBeenLastCalledWith('core.analytics.seed_card_transactions');
   });
 
+  it('keeps a selection made elsewhere after the search when the search box is emptied', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect, outsideSelect: 'core.a.margin' });
+    fireEvent.change(searchBox(container), { target: { value: 'reven' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select from outside' }));
+    onSelect.mockClear();
+    fireEvent.change(searchBox(container), { target: { value: '' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(chip(container, 'core.a.margin')!.className).toContain('rows-chip--selected');
+    // The box the search opened closes all the same.
+    expect(closedBox(container, 'finance@1')).not.toBeNull();
+  });
+
+  it('keeps a node the user clicked after the search when the search box is emptied', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect });
+    fireEvent.change(searchBox(container), { target: { value: 'reven' } });
+    fireEvent.click(chip(container, 'finance.a.costs')!);
+    onSelect.mockClear();
+    fireEvent.change(searchBox(container), { target: { value: '' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(chip(container, 'finance.a.costs')!.className).toContain('rows-chip--selected');
+  });
+
+  it('keeps a node the user selected again after the search when the search box is emptied', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect });
+    fireEvent.change(searchBox(container), { target: { value: 'reven' } });
+    fireEvent.click(chip(container, 'finance.a.revenue')!);
+    fireEvent.click(chip(container, 'finance.a.revenue')!);
+    onSelect.mockClear();
+    fireEvent.change(searchBox(container), { target: { value: '' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(chip(container, 'finance.a.revenue')!.className).toContain('rows-chip--selected');
+  });
+
+  it('keeps a node selected before the search, which the search matched, when the search box is emptied', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect, initialSelection: 'finance.a.revenue' });
+    fireEvent.change(searchBox(container), { target: { value: 'reven' } });
+    fireEvent.change(searchBox(container), { target: { value: 'revenu' } });
+    onSelect.mockClear();
+    fireEvent.change(searchBox(container), { target: { value: '' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(chip(container, 'finance.a.revenue')!.className).toContain('rows-chip--selected');
+  });
+
   it('drops the selection the search made when the search box is emptied', () => {
     const onSelect = vi.fn();
     const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect });
@@ -421,6 +496,93 @@ describe('ProjectRowsGraph, selection', () => {
     fireEvent.click(resetButton()!);
     expect(onSelect).toHaveBeenLastCalledWith(null);
     expect(container.querySelectorAll('.rows-open')).toHaveLength(0);
+  });
+});
+
+// On dev's daily graph `d` first matches daily_transactions, in core@2, and
+// `db` moves the match to dbt_daily_kpis, in core@4.
+describe('ProjectRowsGraph, the box a search opened', () => {
+  const type = (container: HTMLElement, ...values: string[]) => {
+    for (const value of values) fireEvent.change(searchBox(container), { target: { value } });
+  };
+
+  it('closes when the match moves to a node in another box', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    type(container, 'd');
+    expect(openBox(container, 'core@2')).not.toBeNull();
+    type(container, 'db', 'dbt', 'dbt_daily');
+    expect(openBox(container, 'core@4')).not.toBeNull();
+    expect(closedBox(container, 'core@2')).not.toBeNull();
+    expect(container.querySelectorAll('.rows-open')).toHaveLength(1);
+  });
+
+  it('closes when the search matches no node', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    type(container, 'd', 'dzz');
+    expect(container.querySelectorAll('.rows-open')).toHaveLength(0);
+    expect(resetButton()).toBeNull();
+  });
+
+  it('closes when the search box is emptied', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    type(container, 'd', '');
+    expect(container.querySelectorAll('.rows-open')).toHaveLength(0);
+  });
+
+  it('closes, and drops the selection the search made, when the search box holds only spaces', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES, onSelect });
+    type(container, 'd', '   ');
+    expect(container.querySelectorAll('.rows-open')).toHaveLength(0);
+    expect(onSelect).toHaveBeenLastCalledWith(null);
+  });
+
+  it('stays open while the match moves to another node of the same box', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    type(container, 'd', 'fx_c');
+    expect(openBox(container, 'core@2')).not.toBeNull();
+    expect(chip(container, 'core.analytics.fx_corridor_monthly')!.className).toContain('rows-chip--selected');
+  });
+
+  it('leaves open a box the user opened before the search', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    fireEvent.click(closedBox(container, 'core@2')!);
+    type(container, 'd', 'db');
+    expect(openBox(container, 'core@2')).not.toBeNull();
+    expect(openBox(container, 'core@4')).not.toBeNull();
+  });
+
+  it('closes a box the search opened that a poll took away and brought back, once the match leaves it', () => {
+    const { container, poll } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
+    type(container, 'costs');
+    expect(openBox(container, 'finance@1')).not.toBeNull();
+    const noFinance = WORKED_NODES.filter((n) => !n.node_id.startsWith('finance.'));
+    poll({ nodes: noFinance, edges: [edge('core.a.users', 'core.a.orders'), edge('core.a.orders', 'core.a.margin')] });
+    poll({ nodes: WORKED_NODES, edges: WORKED_EDGES });
+    // The selection the search made brings its box back open.
+    expect(openBox(container, 'finance@1')).not.toBeNull();
+    type(container, 'margin');
+    expect(closedBox(container, 'finance@1')).not.toBeNull();
+    expect(openBox(container, 'core@2')).not.toBeNull();
+  });
+
+  it('leaves open a box the search opened once the user closes it and opens it again', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    type(container, 'd');
+    fireEvent.click(openBox(container, 'core@2')!.querySelector('.rows-open__header')!);
+    fireEvent.click(closedBox(container, 'core@2')!);
+    type(container, 'db');
+    expect(openBox(container, 'core@2')).not.toBeNull();
+    expect(openBox(container, 'core@4')).not.toBeNull();
+  });
+
+  it('leaves open a box the search opened once the user clicks a chip in it', () => {
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
+    type(container, 'd');
+    fireEvent.click(chip(container, 'core.analytics.revenue_per_user')!);
+    type(container, 'db');
+    expect(openBox(container, 'core@2')).not.toBeNull();
+    expect(openBox(container, 'core@4')).not.toBeNull();
   });
 });
 

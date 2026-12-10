@@ -80,7 +80,7 @@ func TestLoad_ReadsS3(t *testing.T) {
 func TestLoad_TaskMaxRetries(t *testing.T) {
 	cases := []struct {
 		raw   string
-		want  int
+		want  int32
 		valid bool
 	}{
 		{raw: "", want: 2, valid: true},
@@ -89,6 +89,11 @@ func TestLoad_TaskMaxRetries(t *testing.T) {
 		{raw: "-1"},
 		{raw: "11"},
 		{raw: "two"},
+		// Past the 32 bits the setting is parsed at: 4294967297 would wrap to 1,
+		// a value the range allows, if it were cut to 32 bits after parsing.
+		{raw: "2147483648"},
+		{raw: "4294967297"},
+		{raw: "99999999999999999999"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.raw, func(t *testing.T) {

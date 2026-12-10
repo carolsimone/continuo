@@ -44,3 +44,24 @@ func TestClampInt32_Int64Input(t *testing.T) {
 		})
 	}
 }
+
+func TestClampInt64(t *testing.T) {
+	tests := []struct {
+		name string
+		in   uint64
+		want int64
+	}{
+		{"zero round-trips", 0, 0},
+		{"in-range value round-trips", 1_759_665_600_123, 1_759_665_600_123},
+		{"int64 max round-trips", math.MaxInt64, math.MaxInt64},
+		{"value above int64 max clamps to MaxInt64", uint64(math.MaxInt64) + 1, math.MaxInt64},
+		{"uint64 max clamps to MaxInt64", math.MaxUint64, math.MaxInt64},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ClampInt64(tt.in); got != tt.want {
+				t.Errorf("ClampInt64(%d) = %d, want %d", tt.in, got, tt.want)
+			}
+		})
+	}
+}

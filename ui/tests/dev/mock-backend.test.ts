@@ -57,6 +57,7 @@ describe('the mock of the ui API', () => {
       ['daily', 'succeeded', false, 46],
       ['hourly', 'running', true, 46],
       ['crm', 'succeeded', false, 4],
+      ['sources', 'succeeded', false, 3],
       ['orders', 'succeeded', false, 3],
       ['billing', 'succeeded', false, 4],
       ['large', 'succeeded', false, 491],
@@ -149,11 +150,11 @@ describe('the mock of the ui API', () => {
 
   it('serves the dashboard reads: topology tiles, the node count and no open fix', async () => {
     const topology = await request(app).get('/api/topology/schedules');
-    expect(topology.body.schedules).toHaveLength(7);
+    expect(topology.body.schedules).toHaveLength(8);
     expect(topology.body.dormant_node_count).toBeGreaterThan(2);
     const nodes = await request(app).get('/api/nodes?limit=1');
     expect(nodes.body.nodes).toHaveLength(1);
-    expect(nodes.body.total_count).toBe(561);
+    expect(nodes.body.total_count).toBe(564);
     const fixes = await request(app).get('/api/remediation/fixes?pr_state=open');
     expect(fixes.body).toEqual({ fixes: [] });
   });

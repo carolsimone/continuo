@@ -73,7 +73,7 @@ type Config struct {
 	// TaskMaxRetries is TASK_MAX_RETRIES: how many retries each task run-controller
 	// plans gets after its first attempt, stamped on the task when its run is
 	// created.
-	TaskMaxRetries int
+	TaskMaxRetries int32
 
 	// TaskTimeout is TASK_TIMEOUT_SECONDS: how long the container of a task
 	// whose node declares no timeout may run, sent on each such dispatch.
@@ -124,18 +124,18 @@ func Load(v *pkgconfig.Validator) Config {
 // taskMaxRetries reads TASK_MAX_RETRIES, a whole number from MinTaskMaxRetries
 // to MaxTaskMaxRetries; unset selects DefaultTaskMaxRetries. Any other value
 // is recorded on v, so run-controller refuses to start.
-func taskMaxRetries(v *pkgconfig.Validator) int {
+func taskMaxRetries(v *pkgconfig.Validator) int32 {
 	raw := os.Getenv(taskMaxRetriesKey)
 	if raw == "" {
 		return DefaultTaskMaxRetries
 	}
-	n, err := strconv.Atoi(raw)
+	n, err := strconv.ParseInt(raw, 10, 32)
 	if err != nil || n < MinTaskMaxRetries || n > MaxTaskMaxRetries {
 		v.Add(fmt.Sprintf("%s (invalid value %q: expected a whole number from %d to %d)",
 			taskMaxRetriesKey, raw, MinTaskMaxRetries, MaxTaskMaxRetries))
 		return DefaultTaskMaxRetries
 	}
-	return n
+	return int32(n)
 }
 
 // setKeys returns the keys among keys that are set to a non-empty value.

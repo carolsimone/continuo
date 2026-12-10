@@ -350,7 +350,7 @@ func main() {
 	}
 	// Every task run-controller plans gets the install's retry budget, and each
 	// dispatch its node's timeout, else the install's.
-	taskDefaults := run.TaskDefaults{MaxRetries: int32(cfg.TaskMaxRetries), Timeout: cfg.TaskTimeout} //nolint:gosec // G115: TASK_MAX_RETRIES is 0-10, checked at startup.
+	taskDefaults := run.TaskDefaults{MaxRetries: cfg.TaskMaxRetries, Timeout: cfg.TaskTimeout}
 	runMetrics := rcmetrics.NewRunMetrics(metricsReg)
 	// continuo_views_missing reads the open view outages of every tenant at
 	// each scrape.
