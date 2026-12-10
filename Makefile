@@ -573,10 +573,11 @@ test-topology:
 # deploy; the newer of a failed and a skipped deploy deciding; a cancelled
 # deploy, which waits and names it; a run whose title names no full sha, and
 # a deployed sha GitHub does not know, left out; a waiting line printed once
-# per change; the timeout, in minutes (with or without an m) and in seconds;
-# retried and exhausted gh failures, the count of failures in a row reset by
-# a call that works, and no hint text in the output; a sha that is no commit
-# of continuo; and the usage errors.
+# per change; GitHub asked once per commit whether it includes the commit;
+# the timeout, in minutes (with or without an m) and in seconds; retried and
+# exhausted gh failures, the count of failures in a row reset by a call that
+# works, and no hint text in the output; a sha that is no commit of continuo;
+# and the usage errors.
 # The scripts ci-sharded.yml runs, each against stub commands:
 # ci-disk-usage_test.sh (the disk report of each CI stage),
 # run-with-deadline_test.sh (the deadline that kills every process a step

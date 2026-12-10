@@ -5,16 +5,17 @@
 # Dev runs the commit of the newest deploy run of continuo-infra's deploy.yml
 # that succeeded. That workflow deploys one continuo commit per run and names
 # the run "deploy <full sha>". continuo's own deploy workflow dispatches it
-# for a push to main when a release path changed since the last commit it
-# deployed and the push's images published. A push whose run finds no such
-# change, or whose run was cancelled while it waited behind another push's
-# run, gets no deploy run of its own: its commit reaches dev with the next
-# deploy of a later commit. The owner may dispatch a run by hand, or re-run
-# one. The deploy runs share
-# one concurrency group with continuo-infra's apply runs, so they run one at a
-# time, and a queued run is cancelled when another run queues behind it. A
-# person can cancel a run too. When nothing newer replaced a cancelled run,
-# continuo's deploy workflow dispatches the commit once more.
+# from a run for a commit of main (a push, or a run started by hand) when a
+# release path changed since the last commit it deployed and the commit's
+# images published. A push whose run finds no such change, or whose run was
+# cancelled while it waited behind another push's run, gets no deploy run of
+# its own: its commit reaches dev with the next deploy of a later commit. The
+# owner may also dispatch or re-run a deploy run by hand. The deploy runs
+# share one concurrency group with continuo-infra's apply runs, so they run
+# one at a time, and a queued run is cancelled when another run queues behind
+# it. A person can cancel a run too. When nothing newer replaced a run that
+# continuo's deploy workflow dispatched and that was cancelled, the workflow
+# dispatches the commit once more, and only once.
 #
 # Each poll reads the 30 deploy runs created last (`gh run list`), orders them
 # newest first by the time they started (a re-run starts again, so it moves
@@ -83,17 +84,14 @@
 #   <sha> is 7 to 40 lowercase hexadecimal characters of a commit of continuo,
 #   such as a pull request's merge commit. <timeout> is a whole number of
 #   minutes, with or without an "m" after it [45], or of seconds with an "s"
-#   after it (90s); 0 polls once. Run
-#   it inside a clone of continuo, with gh signed in; gh resolves
-#   {owner}/{repo} from the clone, or from GH_REPO.
+#   after it (90s); 0 polls once. Run it inside a clone of continuo, with gh
+#   signed in; gh resolves {owner}/{repo} from the clone, or from GH_REPO.
 #
 # Environment (defaults in brackets; the tests set them):
 #   GH             the gh executable [gh]
 #   POLL_SECONDS   the pause between polls [60]
 #   RETRY_SECONDS  the pause before a failed gh call is tried again [15]
 #   MAX_ERRORS     failed gh calls in a row that end the wait [5]
-#   INFRA_REPO     the repository whose deploy.yml deploys dev
-#                  [carolsimone/continuo-infra]
 set -uo pipefail
 
 usage="usage: wait-for-dev-deploy.sh <sha> [<timeout>]"
@@ -114,7 +112,7 @@ GH="${GH:-gh}"
 POLL_SECONDS="${POLL_SECONDS:-60}"
 RETRY_SECONDS="${RETRY_SECONDS:-15}"
 MAX_ERRORS="${MAX_ERRORS:-5}"
-INFRA_REPO="${INFRA_REPO:-carolsimone/continuo-infra}"
+infra_repo=carolsimone/continuo-infra
 export GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-dev-deploy.XXXXXX")"
@@ -177,7 +175,7 @@ includes() {
 deadline=$((SECONDS + timeout_seconds))
 last=""
 while :; do
-  call "$work/runs" run list --repo "$INFRA_REPO" --workflow deploy.yml --limit 30 \
+  call "$work/runs" run list --repo "$infra_repo" --workflow deploy.yml --limit 30 \
     --json number,displayTitle,status,conclusion,startedAt,url \
     --jq 'sort_by([.startedAt, .number]) | reverse | .[] | select(.displayTitle | test("^deploy [0-9a-f]{40}$"))
       | "\(.displayTitle | ltrimstr("deploy ")) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'

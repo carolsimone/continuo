@@ -117,7 +117,7 @@ assert "a deploy of a later commit that includes the commit ends the wait" "[ $r
 scenario
 runs "[$(run 6 "$A" completed success)]"
 wait_for "$B" 0
-assert "a deploy of an earlier commit is no deploy of the commit" "[ $rc -eq 2 ] && grep -qx 'timed out: dev runs no commit that includes $B after 0 minutes' \"$tmp/out\""
+assert "a deploy of an earlier commit is no deploy of the commit" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running; dev runs $A (https://x/runs/6)' \"$tmp/out\" && grep -qx 'timed out: dev runs no commit that includes $B after 0 minutes' \"$tmp/out\""
 
 scenario
 runs "[$(run 9 "$A" completed success), $(run 8 "$B" completed success)]"
@@ -195,6 +195,7 @@ scenario
 runs "[$(run 8 "$B" completed cancelled)]" "[$(run 9 "$D" queued), $(run 8 "$B" completed cancelled)]" "[$(run 9 "$D" in_progress), $(run 8 "$B" completed cancelled)]" "[$(run 9 "$D" completed success), $(run 8 "$B" completed cancelled)]"
 wait_for "$B"
 assert "a cancelled deploy of the commit waits for a later one" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $D, which includes $B (https://x/runs/9)' \"$tmp/out\""
+assert "GitHub is asked once per commit whether it includes the commit, over every poll" "[ \"\$(grep -c 'compare/$B...$D' \"$tmp/log\")\" -eq 1 ]"
 assert "a waiting line is printed once each time the state changes" "[ \"\$(grep -c '^waiting' \"$tmp/out\")\" -eq 3 ] && grep -qx 'waiting: the deploy of $B ended cancelled (https://x/runs/8); no deploy that includes $B is queued or running' \"$tmp/out\" && grep -qx 'waiting: the deploy of $D is queued (https://x/runs/9)' \"$tmp/out\" && grep -qx 'waiting: the deploy of $D is in_progress (https://x/runs/9)' \"$tmp/out\""
 
 scenario
