@@ -213,8 +213,7 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 }
 
 // Exit stores the worker's exit record of an attempt and decides what it
-// means, in one transaction: it saves the "done up to" the record carries
-// with it (a record that has no Job), records the record's ending, digest and
+// means, in one transaction: it records the record's ending, digest and
 // facts, classifies the attempt (model.Classify), reports it succeeded,
 // stopped or failed and frees its Job capacity. A late-binding seed load that
 // succeeded whose check named objects an operator acknowledged
@@ -225,38 +224,20 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 // Job's or a dependents drop's try is decided by what that try is for. A nil
 // error means the record is stored, or needs no storing: a record already
 // stored, one of an attempt that already ended, and one of an attempt that is
-// not the worker's; the worker is then answered ExitStored.
+// not the worker's; the worker is then answered ExitStored. Last, it saves the
+// "done up to" the record carries with it (a record that has no Job).
 func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) error {
 	err := s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
-		if rec.DoneUpTo > 0 {
-			if err := u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, rec.DoneUpTo); err != nil {
-				return err
-			}
-		}
-		if d.ExitDigest() != "" || !d.AwaitingResult() {
-			if d.ExitDigest() != rec.Digest {
-				s.deps.Logger.Info("An exit record arrived for an attempt that already ended; it is kept as it was",
-					"attempt", attempt, "stored_digest", d.ExitDigest(), "digest", rec.Digest)
-			}
-			return nil
-		}
-		if _, known := model.ReasonOfEnding(rec.Ending); !known {
-			s.deps.Logger.Warn("The worker named an ending execution-controller does not know; its exit code decides",
-				"attempt", attempt, "ending", rec.Ending)
-		}
-		if err := s.record(d, rec); err != nil {
+		if err := s.decideExit(ctx, u, d, rec); err != nil {
 			return err
 		}
-		if d.Mode() == model.ModeDependentsDrop {
-			return s.answerDrop(ctx, u, d, rec.ResultBlock)
+		// The lease row is locked last, after every deployment row the
+		// record locks (a dependents drop's seed load included), as every
+		// other transaction on the worker's rows does, so none deadlocks.
+		if rec.DoneUpTo > 0 {
+			return u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, rec.DoneUpTo)
 		}
-		if drop, due := d.DependentsDropDue(); due {
-			held, err := s.holdForDrop(ctx, u, d, drop)
-			if err != nil || held {
-				return err
-			}
-		}
-		return s.settle(ctx, u, d)
+		return nil
 	})
 	if errors.Is(err, errNotTheWorkers) {
 		s.deps.Logger.Warn("A worker sent the exit record of an attempt that is not its own; it is not stored",
@@ -269,6 +250,36 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 	return nil
 }
 
+// decideExit records the exit record rec of the attempt d, which awaits it,
+// and decides what it means; a record of an attempt that already ended is
+// left as it is.
+func (s *Service) decideExit(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, rec model.ExitRecord) error {
+	if d.ExitDigest() != "" || !d.AwaitingResult() {
+		if d.ExitDigest() != rec.Digest {
+			s.deps.Logger.Info("An exit record arrived for an attempt that already ended; it is kept as it was",
+				"attempt", d.ID(), "stored_digest", d.ExitDigest(), "digest", rec.Digest)
+		}
+		return nil
+	}
+	if _, known := model.ReasonOfEnding(rec.Ending); !known {
+		s.deps.Logger.Warn("The worker named an ending execution-controller does not know; its exit code decides",
+			"attempt", d.ID(), "ending", rec.Ending)
+	}
+	if err := s.record(d, rec); err != nil {
+		return err
+	}
+	if d.Mode() == model.ModeDependentsDrop {
+		return s.answerDrop(ctx, u, d, rec.ResultBlock)
+	}
+	if drop, due := d.DependentsDropDue(); due {
+		held, err := s.holdForDrop(ctx, u, d, drop)
+		if err != nil || held {
+			return err
+		}
+	}
+	return s.settle(ctx, u, d)
+}
+
 // holdForDrop writes the dependents drop for the seed load d, whose exit
 // record is recorded, and keeps d's report back until the drop answers: d is
 // saved with its record and stays unsettled. It reports false when the drop
@@ -278,7 +289,7 @@ func (s *Service) holdForDrop(ctx context.Context, u uow.UnitOfWork, d *model.De
 	id, err := s.deps.Jobs.Drop(ctx, workerjobs.StoreOf(u), d, drop)
 	if err != nil {
 		s.deps.Logger.Warn("The objects an operator acknowledged were not dropped after a seed load", "task_id", d.Command().TaskID,
-			"relation", drop.Schema+"."+drop.Table, "objects", drop.Objects, "error", err)
+			"relation", drop.Relation(), "objects", drop.Objects, "error", err)
 		d.RecordDrops(drop.FailedWith(err.Error()))
 		return false, nil
 	}
@@ -310,11 +321,12 @@ func (s *Service) answerDrop(ctx context.Context, u uow.UnitOfWork, drop *model.
 		return err
 	}
 	drops, err := dependentsdrop.Result(block)
-	if err != nil && !verdict.Succeeded {
-		err = errors.New(message)
-	}
 	if err != nil {
-		drops = due.FailedWith(err.Error())
+		why := err.Error()
+		if !verdict.Succeeded && message != "" {
+			why = message
+		}
+		drops = due.FailedWith(why)
 	}
 	parent.RecordDrops(drops)
 	return s.settle(ctx, u, parent)
@@ -350,8 +362,8 @@ var overdueDropReason = fmt.Sprintf("the dependents drop did not answer within %
 // that has not answered model.DependentsDropWait after it was written: its
 // Run is withdrawn when it was never sent, or a Stop of it is written, the
 // drop's try ends stopped, and the seed load it answers for reports each
-// object failed. A drop's late answer is then stored and changes nothing. It
-// returns how many drops it gave up on.
+// object failed. A drop's late answer is then not kept: the worker is
+// answered ExitStored and nothing changes. It returns how many drops it gave up on.
 func (s *Service) SettleOverdueDrops(ctx context.Context) (int, error) {
 	settled := 0
 	err := s.withTx(ctx, func(u uow.UnitOfWork) error {

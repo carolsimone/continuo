@@ -71,8 +71,8 @@ const maxWorkerJobNameLen = 52
 // dnsUnsafe matches runs of characters a Kubernetes object name may not hold.
 var dnsUnsafe = regexp.MustCompile(`[^a-z0-9-]+`)
 
-// workerJobName names the Job of one try: what it does, the schema or node
-// it acts on, cut to fit, and the first 8 characters of the try's id, so
+// workerJobName names the Job of one try: what it does, the schema or
+// relation it acts on, cut to fit, and the first 8 characters of the try's id, so
 // every try, even of one schema, has a Job of its own and the worker never
 // adopts an earlier try's Job for a later one.
 func workerJobName(mode Mode, job command.WorkerJob, id uuid.UUID) string {
@@ -81,7 +81,7 @@ func workerJobName(mode Mode, job command.WorkerJob, id uuid.UUID) string {
 	case ModeSchemaDrop:
 		prefix = "drop-schema-"
 	case ModeDependentsDrop:
-		prefix, subject = "drop-dependents-", job.Schema+"."+job.Table
+		prefix, subject = "drop-dependents-", job.Relation()
 	}
 	suffix := "-" + strings.ReplaceAll(id.String(), "-", "")[:8]
 	head := strings.Trim(dnsUnsafe.ReplaceAllString(strings.ToLower(subject), "-"), "-")
@@ -94,14 +94,14 @@ func workerJobName(mode Mode, job command.WorkerJob, id uuid.UUID) string {
 // How long the worker may take to create the Job of a try it was handed (the
 // try's start-by time, counted from the hand-over): a schema Job's a minute,
 // enough for a worker that reconnects, so a worker that does not answer
-// fails the try soon after (UnansweredRun); a dependents drop's 10 seconds, so
-// its Job, which ends within 30 seconds of its creation, normally answers
-// within DependentsDropWait, the time its seed load's report waits for its answer (a
+// fails the try soon after (UnansweredRun); a dependents drop's 5 seconds, so
+// its Job, which ends within 25 seconds of its creation, answers within
+// DependentsDropWait, the time its seed load's report waits for its answer (a
 // worker whose clock is up to workerprotocol.ClockOffsetLimit off may
 // create it later; its answer then changes nothing).
 const (
 	SchemaJobStartWithin      = time.Minute
-	DependentsDropStartWithin = 10 * time.Second
+	DependentsDropStartWithin = 5 * time.Second
 	DependentsDropWait        = 40 * time.Second
 )
 

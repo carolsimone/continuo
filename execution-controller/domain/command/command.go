@@ -138,7 +138,7 @@ type WorkerJob struct {
 	// or the seed load's.
 	TenantID string
 	JobName  string
-	// Try numbers the tries of one schema Job or probe from 1.
+	// Try numbers the tries of one schema Job or dependents drop from 1.
 	Try int
 
 	// ReleaseID names the release, or the fix's release check, whose
@@ -157,6 +157,10 @@ type WorkerJob struct {
 	Table   string
 	Objects []string
 }
+
+// Relation is the seed's relation a dependents drop acts on,
+// "<schema>.<table>".
+func (j WorkerJob) Relation() string { return j.Schema + "." + j.Table }
 
 func (WorkerJob) isCommand() {}
 

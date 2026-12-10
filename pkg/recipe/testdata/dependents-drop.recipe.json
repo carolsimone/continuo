@@ -6,8 +6,8 @@
     "labels": {
       "app": "continuo-dependents-drop"
     },
-    "start_timeout_seconds": 20,
-    "deadline_seconds": 30,
+    "start_timeout_seconds": 15,
+    "deadline_seconds": 25,
     "stop_on_start_error": true
   },
   "scratch": [

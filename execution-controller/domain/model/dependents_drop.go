@@ -13,11 +13,14 @@ type DependentsDrop struct {
 	Objects       []string
 }
 
+// Relation is the seed's relation the drop acts on, "<schema>.<table>".
+func (d DependentsDrop) Relation() string { return d.Schema + "." + d.Table }
+
 // FailedWith records every object of the drop as failed with why, for a drop
 // that could not run.
-func (p DependentsDrop) FailedWith(why string) []seedreload.Drop {
-	drops := make([]seedreload.Drop, len(p.Objects))
-	for i, object := range p.Objects {
+func (d DependentsDrop) FailedWith(why string) []seedreload.Drop {
+	drops := make([]seedreload.Drop, len(d.Objects))
+	for i, object := range d.Objects {
 		schema, name := seedreload.SplitObject(object)
 		drops[i] = seedreload.Drop{Schema: schema, Name: name, Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: why}
 	}

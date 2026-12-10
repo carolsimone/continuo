@@ -32,11 +32,12 @@ const (
 	// dropStartTimeout and dropDeadline bound a dependents drop's Job: its pod
 	// starts within the first and the Job ends within the second, both
 	// counted from the Job's creation, which the worker makes by the drop's
-	// start-by time (model.DependentsDropStartWithin), so the drop normally
-	// answers within the 40 seconds the seed load's report waits for it
-	// (model.DependentsDropWait).
-	dropStartTimeout = 20 * time.Second
-	dropDeadline     = 30 * time.Second
+	// start-by time (model.DependentsDropStartWithin), so even a drop that
+	// runs to its deadline leaves the worker 10 seconds to read its log and
+	// send its exit record within the 40 seconds the seed load's report
+	// waits for it (model.DependentsDropWait).
+	dropStartTimeout = 15 * time.Second
+	dropDeadline     = 25 * time.Second
 	// dropContainer is the name of the dependents drop's only container.
 	dropContainer = "drop-dependents"
 )
@@ -59,7 +60,7 @@ var candidateSchemaNameRe = regexp.MustCompile(`^_candidate_[a-zA-Z0-9_]+$`)
 // app=continuo-schema-op, and its deadline the start timeout plus 5 minutes;
 // the dependents drop's op is drop_dependents on the seed's relation and the
 // objects, its Job labelled app=continuo-dependents-drop, which starts within
-// 20 seconds and ends within 30. Neither label is
+// 15 seconds and ends within 25. Neither label is
 // app=dbt-job, so no such Job ever reaches execution-controller's own Job
 // watch. A schema that is not a candidate schema, a missing validation image
 // or warehouse Secret, and any other mode are refused, permanently.

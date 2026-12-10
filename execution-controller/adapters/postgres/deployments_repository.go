@@ -88,7 +88,7 @@ func (r *deploymentsRepository) Add(ctx context.Context, d *model.Deployment) er
 		// task, so both name the try itself.
 		taskID, runID = d.ID(), d.ID()
 		if d.Mode() == model.ModeDependentsDrop {
-			nid := job.Schema + "." + job.Table
+			nid := job.Relation()
 			nodeID = &nid
 		} else {
 			rid, schema := job.ReleaseID, job.CandidateSchema

@@ -73,8 +73,11 @@ func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
 		{Name: "PROD_SCHEMA", Value: "analytics"}, {Name: "TABLE_NAME", Value: "fx_rates"},
 		{Name: "DROP_DEPENDENTS_OBJECTS", Value: `["bi.fx_rates_report"]`}, {Name: "NODE_ID", Value: "analytics.fx_rates"}}, deps.Main().Env)
 	assert.Equal(t, map[string]string{"app": "continuo-dependents-drop"}, deps.Job.Labels)
-	assert.LessOrEqual(t, model.DependentsDropStartWithin+time.Duration(deps.Job.DeadlineSeconds)*time.Second, model.DependentsDropWait,
-		"created by its start-by time on a worker whose clock is right, the drop answers before its seed load stops waiting")
+	// answerTime is what the worker needs once the drop's Job ended: read
+	// the container's log and send the exit record.
+	const answerTime = 10 * time.Second
+	assert.LessOrEqual(t, model.DependentsDropStartWithin+time.Duration(deps.Job.DeadlineSeconds)*time.Second+answerTime, model.DependentsDropWait,
+		"created by its start-by time on a worker whose clock is right, a drop that runs to its deadline still answers before its seed load stops waiting")
 }
 
 // The labels of a worker Job are valid label values, and keep the Job out of

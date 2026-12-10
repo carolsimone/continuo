@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -94,6 +95,8 @@ func TestExit_ALateBindingLoadThatSucceededHoldsItsReportUntilTheDropAnswers(t *
 	assert.Empty(t, f.reports(t), "the report waits for the drop")
 	drop := f.dropOf(t, d)
 	require.NotNil(t, drop)
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), withDependentsCheck(ended(0, "Completed successfully"), 0, acknowledgedCheckBlock)))
+	assert.Equal(t, drop.ID(), f.dropOf(t, d).ID(), "the load's record sent again writes no second drop")
 	assert.Equal(t, command.WorkerJob{TenantID: acme.TenantID, DropFor: d.ID().String(), Schema: "analytics", Table: "fx_rates",
 		Objects: []string{"bi.fx_rates_old", "bi.fx_rates_report"}, Try: 1, JobName: drop.JobName()}, drop.WorkerJob())
 	assert.Equal(t, acme.WorkerID, drop.WorkerID(), "the drop runs on the seed load's worker")
@@ -252,4 +255,55 @@ func TestExit_ADropThatFailedOnSomeObjectsReportsEachObjectsOwnOutcome(t *testin
 		{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: string(pkgmodel.DependentsDropOutcomeDropped)},
 		{Schema: "bi", Name: "fx_rates_old", Kind: "view", Outcome: string(pkgmodel.DependentsDropOutcomeFailed), Error: "permission denied for view fx_rates_old"},
 	}, reports[0].DependentsCheck.Drops)
+}
+
+// The drop's exit record locks the seed load's row before the worker's
+// lease row, as every other exit record and progress report does (rows
+// first, the lease last), so it cannot deadlock with a transaction that
+// holds the seed load's row and then takes the lease, such as the load's
+// own exit record sent again on a new connection.
+func TestExit_ADropsAnswerLocksTheSeedLoadBeforeTheLease(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.loadedFullRefresh(t)
+	drop := f.dropOf(t, d)
+
+	tx, err := f.db.BeginTxx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	_, err = tx.ExecContext(ctx, `SELECT id FROM deployments WHERE id = $1 FOR UPDATE`, d.ID())
+	require.NoError(t, err)
+
+	answered := make(chan error, 1)
+	go func() {
+		rec := dropped(dropBlock)
+		rec.DoneUpTo = 1
+		answered <- f.svc.Exit(ctx, acme, drop.ID(), rec)
+	}()
+	require.Eventually(t, func() bool {
+		var waiting int
+		return f.db.Get(&waiting, `SELECT count(*) FROM pg_locks WHERE NOT granted`) == nil && waiting > 0
+	}, 5*time.Second, 20*time.Millisecond, "the drop's answer waits for the seed load's row")
+
+	_, err = tx.ExecContext(ctx, `UPDATE worker_connections SET done_up_to = done_up_to WHERE tenant_id = $1 AND worker_id = $2`,
+		acme.TenantID, acme.WorkerID)
+	require.NoError(t, err, "the lease is free while the drop's answer waits")
+	require.NoError(t, tx.Commit())
+
+	require.NoError(t, <-answered)
+	require.Len(t, f.reports(t), 1)
+}
+
+// A drop whose Job failed with no message and printed no result still
+// tells why each object was not dropped.
+func TestExit_ADropThatFailedSilentlyMarksEachObjectFailedWithWhy(t *testing.T) {
+	f := newFixture(t)
+	d := f.loadedFullRefresh(t)
+	require.NoError(t, f.svc.Exit(context.Background(), acme, f.dropOf(t, d).ID(), ended(1, "")))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	for _, drop := range reports[0].DependentsCheck.Drops {
+		assert.NotEmpty(t, drop.Error, "%s.%s", drop.Schema, drop.Name)
+	}
 }
