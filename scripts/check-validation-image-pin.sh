@@ -136,9 +136,6 @@ record "tests/e2e/fixtures/py-probe/Dockerfile (FROM)" \
 record "docker-compose.yml (localhost:5001/<ref>)" \
   "$(extract_registry_copy_ref "${REPO_ROOT}/docker-compose.yml")"
 
-record "execution-controller/adapters/k8s/candidate_schema_lifecycle_test.go" \
-  "$(extract_all_refs "${REPO_ROOT}/execution-controller/adapters/k8s/candidate_schema_lifecycle_test.go" | head -1)"
-
 read_refs "${REPO_ROOT}/execution-controller/adapters/k8s/create_validation_job_test.go" job_refs
 record "execution-controller/adapters/k8s/create_validation_job_test.go (setenv)" "${job_refs[0]:-}"
 record "execution-controller/adapters/k8s/create_validation_job_test.go (assert)" "${job_refs[1]:-}"
