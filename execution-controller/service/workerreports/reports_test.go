@@ -120,3 +120,53 @@ func TestFailUnansweredRuns_JudgesEveryAttemptOfAPassAtItsStart(t *testing.T) {
 	assert.NotContains(t, deployments.saved, dueLater.Deployment.ID(), "not due when the pass began")
 	assert.NotContains(t, intents.withdrawn, dueLater.Deployment.ID())
 }
+
+// offlineScript finds one schema Job try of an offline worker in the pass's
+// scan, and finds its worker reconnected by the time the try's own
+// transaction locks it again (LockOfflineTry reports nothing), and records
+// every Save.
+type offlineScript struct {
+	repository.DeploymentRepository
+	stop  model.OfflineStop
+	now   time.Time
+	saved map[uuid.UUID]*model.Deployment
+}
+
+func (s *offlineScript) LockStopsOfOfflineWorkers(context.Context) ([]model.OfflineStop, time.Time, error) {
+	return []model.OfflineStop{s.stop}, s.now, nil
+}
+
+func (s *offlineScript) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, s.now, false, nil
+}
+
+func (s *offlineScript) Save(_ context.Context, d *model.Deployment) error {
+	s.saved[d.ID()] = d
+	return nil
+}
+
+// A schema Job's try the pass found offline is not failed when its worker
+// reconnected before the try's own transaction: the worker sends its exit
+// record instead.
+func TestSettleStopsOfOfflineWorkers_LeavesATryWhoseWorkerReconnectedMeanwhile(t *testing.T) {
+	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	try, err := model.NewWorkerJob(model.ModeSchemaCreate, command.WorkerJob{TenantID: "acme", ReleaseID: "rel-1",
+		CandidateSchema: "_candidate_rel_1", Gates: string(model.ModeValidation), Try: 1}, now.Add(-time.Hour))
+	require.NoError(t, err)
+	require.NoError(t, try.Reserve())
+	require.NoError(t, try.AssignToWorker("worker", now.Add(-time.Hour)))
+	deployments := &offlineScript{saved: map[uuid.UUID]*model.Deployment{}, now: now,
+		stop: model.OfflineStop{Deployment: try, OfflineSince: now.Add(-time.Hour), JobDeadline: time.Minute}}
+	svc := workerreports.New(workerreports.Deps{
+		NewUoW: func() uow.UnitOfWork {
+			return &fakes.FakeUnitOfWork{Deployments: deployments, Outbox: &fakes.FakeOutboxRepository{}}
+		},
+		StopMetrics: noStops{}, Intents: noNotify{}, Logger: slog.New(slog.DiscardHandler),
+	})
+
+	settled, err := svc.SettleStopsOfOfflineWorkers(context.Background())
+
+	require.NoError(t, err)
+	assert.Zero(t, settled)
+	assert.Empty(t, deployments.saved, "the try is left for its worker's exit record")
+}

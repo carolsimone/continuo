@@ -17,10 +17,12 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
+	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/streams"
@@ -78,12 +80,19 @@ func legLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 }
 
-// noopSchemaCreator stubs the candidate-schema pre-create. The validation-leg test
-// drives the execution-controller command queue, not the dbt warehouse, so the binding's
-// warehouse-side schema creation is a no-op here.
-type noopSchemaCreator struct{}
+// schemaAlreadyThere stands in for the schema Job: the validation-leg test
+// drives the execution-controller command queue, not the worker or the dbt
+// warehouse, so the candidate schema counts as created at once and the
+// leg's gate opens in the request's own transaction.
+type schemaAlreadyThere struct{}
 
-func (noopSchemaCreator) EnsureCandidateSchema(context.Context, string) error { return nil }
+func (schemaAlreadyThere) CreateSchema(ctx context.Context, u uow.UnitOfWork, _, releaseID, _ string, gates model.Mode) (*workerconn.Identity, error) {
+	return nil, validation.OpenSchemaGate(ctx, u.DeploymentsRepo(), releaseID, gates, time.Now())
+}
+
+func (schemaAlreadyThere) DropSchema(context.Context, uow.UnitOfWork, string, string) (*workerconn.Identity, error) {
+	return nil, nil
+}
 
 // newValidationRequestedBinding builds the production validation.requested:v1
 // binding over the live *sqlx.DB.
@@ -91,7 +100,7 @@ func newValidationRequestedBinding(db *sqlx.DB) func(context.Context, goredis.XM
 	logger := legLogger()
 	uowFactory := func() uow.UnitOfWork { return ecpg.NewPostgresUnitOfWork(db, logger) }
 	return ecredis.NewValidationRequestedBinding(
-		uowFactory, handlers.NewValidationRequestedHandler(logger), noopSchemaCreator{}, logger)
+		uowFactory, handlers.NewValidationRequestedHandler(logger, schemaAlreadyThere{}, nil), logger)
 }
 
 // recordNodeOutcome simulates the observer's settle of an ended validation Job:

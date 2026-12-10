@@ -42,21 +42,24 @@ type DeploymentRepository interface {
 	// whatever status: the attempt a message of the worker names. It returns
 	// sql.ErrNoRows when there is none.
 	LoadForWorker(ctx context.Context, id uuid.UUID) (*model.Deployment, error)
-	// LockAcceptedOnWorker returns the production deployments the worker of
+	// LockAcceptedOnWorker returns the deployments (model.WorkerModes) the worker of
 	// tenantID and workerID accepted (it created or adopted their Jobs) that
 	// await their result and have no exit record, ordered by id, each locked
 	// for the rest of the transaction.
 	LockAcceptedOnWorker(ctx context.Context, tenantID, workerID string) ([]*model.Deployment, error)
 	// LockStopsOfOfflineWorkers returns the production deployments handed to a
-	// worker that were asked to stop (terminating), have a start-by time in
+	// worker that were asked to stop (terminating), and the schema Job and
+	// dependents drop tries handed to a worker that await their result (starting
+	// or running), that have a start-by time in
 	// the past and no exit record, and whose worker has no working connection
 	// (no instance holds its lease, or its lease ran out), each locked for the
 	// rest of the transaction, skipping one another transaction holds, with
 	// since when its worker is offline and the deadline its Run intent's
 	// recipe gave its Job; and the database's time.
 	LockStopsOfOfflineWorkers(ctx context.Context) ([]model.OfflineStop, time.Time, error)
-	// LockUnansweredRun returns the first production deployment, by id, not
-	// named in skip, handed to a worker whose Run awaits the worker's answer
+	// LockUnansweredRun returns the first production deployment or schema Job
+	// try (model.UnansweredRunModes), by id, not named in skip, handed to a
+	// worker whose Run awaits the worker's answer
 	// (starting, the Job not accepted, no exit record) and whose start-by time
 	// is at least workerprotocol.UnansweredRunMargin past, locked with its Run
 	// intent for the rest of the transaction, skipping one another transaction
@@ -89,6 +92,25 @@ type DeploymentRepository interface {
 	// job_params). service/validation's propagateGating uses it to compute
 	// downstream readiness and to skip transitive downstreams on failure.
 	ListValidationByRelease(ctx context.Context, releaseID string, mode model.Mode) ([]*model.Deployment, error)
+	// LockSchemaDrop holds, until the transaction ends, the right to write a
+	// drop of schema, so two teardowns of one schema are serialised, and
+	// reports whether a try of the schema Job that drops schema is waiting or
+	// in flight, so a teardown asked again writes no second drop beside it.
+	LockSchemaDrop(ctx context.Context, schema string) (bool, error)
+	// LockOfflineTry locks the schema Job's or dependents drop's try id while its
+	// worker still has no working connection, past its start-by time, with
+	// since when it is offline and its Job's deadline; found is false once the
+	// worker reconnected or the try no longer awaits its exit record, and
+	// while another transaction holds it.
+	LockOfflineTry(ctx context.Context, id uuid.UUID) (stop model.OfflineStop, now time.Time, found bool, err error)
+	// CandidateSchemaTenant names the tenant of the release check releaseID,
+	// read from its rows that used a candidate schema (a schema Job's try, or
+	// a validation or seed-build row); found is false when it has none.
+	CandidateSchemaTenant(ctx context.Context, releaseID string) (tenantID string, found bool, err error)
+	// LockOverdueDrops locks and returns every dependents drop's try that still
+	// awaits its answer wait after it was written, skipping rows another
+	// transaction holds.
+	LockOverdueDrops(ctx context.Context, wait time.Duration) ([]*model.Deployment, error)
 }
 
 // ValidationAggregateRepository guards single emission of a per-release leg

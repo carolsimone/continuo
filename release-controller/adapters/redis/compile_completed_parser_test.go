@@ -111,6 +111,21 @@ func TestDecodeSeedBuildCompletedPerNode(t *testing.T) {
 	}
 }
 
+// A seed-build result whose candidate schema could not be created says so,
+// and the handler's input carries it with the schema Job's message.
+func TestSeedBuildResultDTO_CarriesACandidateSchemaNotCreated(t *testing.T) {
+	var dto seedBuildResultDTO
+	if err := decodePayload(goredis.XMessage{Values: map[string]any{"payload": `{"release_id":"rel-4","status":"failed",` +
+		`"per_node":[{"node_id":"svc.sch.s","status":"skipped"}],"candidate_schema_not_created":true,` +
+		`"error_detail":"permission denied for database warehouse"}`}}, &dto); err != nil {
+		t.Fatalf("decodePayload: %v", err)
+	}
+	in := dto.toInput()
+	if !in.CandidateSchemaNotCreated || in.ErrorDetail != "permission denied for database warehouse" {
+		t.Errorf("want the schema failure and its message, got %+v", in)
+	}
+}
+
 // A payload with no per_node key leaves the input's slice nil, and one with an
 // empty array leaves it non-nil: the rejection body the leg emits repeats that
 // difference as null vs [].

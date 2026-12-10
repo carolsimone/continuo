@@ -14,27 +14,36 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/google/uuid"
 )
 
 // ValidationRequestedHandler processes validation.requested:v1 events by
-// enqueuing one pending validation Deployment per node in the request. A single
+// enqueuing one validation Deployment per node in the request. A single
 // inbound message carries every node for a release; the handler is pure
 // orchestration — it never parses JSON, manages the transaction, or runs dedup
 // (dedup is binding-level, keyed per-release on a deterministic outbox_entry_id).
 type ValidationRequestedHandler struct {
-	logger *slog.Logger
+	logger  *slog.Logger
+	schemas CandidateSchemas
+	intents ports.IntentNotifier
 }
 
-// NewValidationRequestedHandler constructs the handler.
-func NewValidationRequestedHandler(logger *slog.Logger) *ValidationRequestedHandler {
-	return &ValidationRequestedHandler{logger: logger}
+// NewValidationRequestedHandler constructs the handler. schemas writes the
+// schema Job that creates the release's candidate schema; intents tells every
+// instance of the worker's new intent once the transaction commits.
+func NewValidationRequestedHandler(logger *slog.Logger, schemas CandidateSchemas, intents ports.IntentNotifier) *ValidationRequestedHandler {
+	return &ValidationRequestedHandler{logger: logger, schemas: schemas, intents: intents}
 }
 
-// Handle enqueues one validation deployment row per node. msgProcID is the
-// binding-layer dedup row's UUID (from message_processing); it is stored as
-// message_processing_id on every enqueued row for provenance.
+// Handle enqueues one validation deployment row per node and, when the
+// request names a candidate schema, holds every row behind its gate and
+// writes the first try of the schema Job that creates that schema, handed to
+// the tenant's worker, all in u's transaction: no transaction waits for the
+// schema Job. msgProcID is the binding-layer dedup row's UUID (from
+// message_processing); it is stored as message_processing_id on every
+// enqueued row for provenance.
 func (h *ValidationRequestedHandler) Handle(
 	ctx context.Context,
 	u uow.UnitOfWork,
@@ -61,20 +70,22 @@ func (h *ValidationRequestedHandler) Handle(
 			ValidationOp:         n.ValidationOp,
 			ProdSchema:           n.ProdSchema,
 		}
-		if err := createValidationDeployment(ctx, u, cmd, msgProcID, now, len(n.UpstreamNodeIDs) > 0); err != nil {
+		gated := evt.CandidateSchema != ""
+		if err := createValidationDeployment(ctx, u, cmd, msgProcID, now, len(n.UpstreamNodeIDs) > 0, gated); err != nil {
 			return fmt.Errorf("enqueue validation node %s: %w", n.NodeID, err)
 		}
 	}
 	h.logger.Info("enqueued validation deployments",
 		"release_id", evt.ReleaseID, "node_count", len(evt.Nodes))
-	return nil
+	return createCandidateSchema(ctx, u, h.schemas, h.intents, h.logger, evt.TenantID, evt.ReleaseID, evt.CandidateSchema, model.ModeValidation)
 }
 
 // createValidationDeployment writes one validation Deployment aggregate to the
 // deployments command queue through the UoW deployments repo.
-// hasUpstreams gates the initial status: true starts the deployment as blocked
+// hasUpstreams sets the initial status: true starts the deployment as blocked
 // (intra-project upstreams must complete first), false as pending (root node,
-// immediately dispatchable). msgProcID is stored for provenance; pass uuid.Nil
+// immediately dispatchable); gated holds it behind its leg's gate until the
+// candidate schema exists, which then queues it the same way. msgProcID is stored for provenance; pass uuid.Nil
 // when no inbound trigger applies.
 func createValidationDeployment(
 	ctx context.Context,
@@ -82,14 +93,20 @@ func createValidationDeployment(
 	cmd command.ValidationDeployTask,
 	msgProcID uuid.UUID,
 	now time.Time,
-	hasUpstreams bool,
+	hasUpstreams, gated bool,
 ) error {
 	var procID *uuid.UUID
 	if msgProcID != uuid.Nil {
 		id := msgProcID
 		procID = &id
 	}
-	if err := u.DeploymentsRepo().Add(ctx, model.NewValidationDeployment(cmd, procID, now, hasUpstreams)); err != nil {
+	d := model.NewValidationDeployment(cmd, procID, now, hasUpstreams)
+	if gated {
+		if err := d.HoldForSchema(); err != nil {
+			return err
+		}
+	}
+	if err := u.DeploymentsRepo().Add(ctx, d); err != nil {
 		return fmt.Errorf("add validation deployment: %w", err)
 	}
 	return nil

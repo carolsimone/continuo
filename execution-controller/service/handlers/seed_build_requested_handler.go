@@ -10,6 +10,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/events"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/google/uuid"
 )
@@ -21,16 +22,23 @@ import (
 // never parses JSON, manages the transaction, or runs dedup (dedup is
 // binding-level, keyed per-release on a deterministic outbox_entry_id).
 type SeedBuildRequestedHandler struct {
-	logger *slog.Logger
+	logger  *slog.Logger
+	schemas CandidateSchemas
+	intents ports.IntentNotifier
 }
 
-// NewSeedBuildRequestedHandler constructs the handler.
-func NewSeedBuildRequestedHandler(logger *slog.Logger) *SeedBuildRequestedHandler {
-	return &SeedBuildRequestedHandler{logger: logger}
+// NewSeedBuildRequestedHandler constructs the handler. schemas writes the
+// schema Job that creates the release's candidate schema; intents tells every
+// instance of the worker's new intent once the transaction commits.
+func NewSeedBuildRequestedHandler(logger *slog.Logger, schemas CandidateSchemas, intents ports.IntentNotifier) *SeedBuildRequestedHandler {
+	return &SeedBuildRequestedHandler{logger: logger, schemas: schemas, intents: intents}
 }
 
-// Handle enqueues one seed-build deployment row per seed. msgProcID is the
-// binding-layer dedup row's UUID (from message_processing); it is stored as
+// Handle enqueues one seed-build deployment row per seed and, when the
+// request names a candidate schema, holds every row behind its gate and
+// writes the first try of the schema Job that creates that schema, handed to
+// the tenant's worker, all in u's transaction. msgProcID is the binding-layer
+// dedup row's UUID (from message_processing); it is stored as
 // message_processing_id on every enqueued row for provenance.
 func (h *SeedBuildRequestedHandler) Handle(
 	ctx context.Context,
@@ -64,11 +72,17 @@ func (h *SeedBuildRequestedHandler) Handle(
 			id := msgProcID
 			procID = &id
 		}
-		if err := u.DeploymentsRepo().Add(ctx, model.NewSeedBuildDeployment(cmd, procID, now)); err != nil {
+		d := model.NewSeedBuildDeployment(cmd, procID, now)
+		if evt.CandidateSchema != "" {
+			if err := d.HoldForSchema(); err != nil {
+				return err
+			}
+		}
+		if err := u.DeploymentsRepo().Add(ctx, d); err != nil {
 			return fmt.Errorf("add seed-build deployment %s: %w", s.NodeID, err)
 		}
 	}
 	h.logger.Info("enqueued seed-build deployments",
 		"release_id", evt.ReleaseID, "seed_count", len(evt.Seeds))
-	return nil
+	return createCandidateSchema(ctx, u, h.schemas, h.intents, h.logger, evt.TenantID, evt.ReleaseID, evt.CandidateSchema, model.ModeSeedBuild)
 }

@@ -520,7 +520,8 @@ status=failed:
   apply each entry's dependents_check findings to the seed's notice
   detail = the event's error_detail, else SummarizeSeedFailure(failed seeds, each with the project the
            candidate topology declares) = "2 seeds did not build: seed_a (finance) and seed_b (core)"
-  Reject(reason=seed_build_failed, detail, failing_nodes=[node_id of failed entries])
+  Reject(reason=seed_build_failed, or candidate_schema_not_created (not healable) when the event says
+         candidate_schema_not_created, detail, failing_nodes=[node_id of failed entries])
   emit release.rejected:v1 {release_id, stage="seed_build", reason, error_detail=detail, failing_nodes,
        per_node[{node_id, status, dbt_log_uri, run_results_uri}], repo, commit_sha,
        code_bundle_uri, candidate_schema}
@@ -597,6 +598,7 @@ all stored (and present) nodes ok and aggregate_status ok → handleValidationOK
    candidate → take the next promotion_seq and point the live release at this release's candidate artifact,
       upsert the changed project's production pointer (canonical key + image tag and digest + release id),
       transition to Promoted, emit release.promoted:v1
+the result says candidate_schema_not_created → Fail(candidate_schema_not_created, the result's error_detail, failing_nodes) (not healable: no node ran)
 any stored node not ok (failed or skipped) / aggregate_status not ok → Fail(reason, detail, failing_nodes):
    reason: release.DecideValidationRejection (domain/release/build_from_prod_failures.go) splits the failed
         nodes (any status but ok and skipped) into built (rebuilt from the candidate's code,

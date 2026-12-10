@@ -824,3 +824,33 @@ func (*chainDeploymentRepo) LoadByTaskAttempt(context.Context, string, int) (*mo
 func (*chainDeploymentRepo) HasAttemptAfter(context.Context, string, int) (bool, error) {
 	panic("HasAttemptAfter not used by these tests")
 }
+
+func (r *fakeDeploymentRepo) LockSchemaDrop(context.Context, string) (bool, error) { return false, nil }
+
+func (r *fakeDeploymentRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, time.Time{}, false, nil
+}
+
+func (r *chainDeploymentRepo) LockSchemaDrop(context.Context, string) (bool, error) {
+	return false, nil
+}
+
+func (r *chainDeploymentRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, time.Time{}, false, nil
+}
+
+func (r *fakeDeploymentRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *chainDeploymentRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *fakeDeploymentRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
+	return nil, nil
+}
+
+func (r *chainDeploymentRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
+	return nil, nil
+}

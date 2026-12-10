@@ -507,7 +507,7 @@ validation:
   # externalDatabase.existingSecret holds the password (the chart cannot inline a password
   # it does not itself hold).
   createWarehouseSecret: true
-  # Name of the warehouse Secret execution-controller attaches to each validation/schema-op pod
+  # Name of the warehouse Secret attached to each validation pod, schema Job and dependents drop
   # via envFrom. Empty = chart-derived (<release>-warehouse-validation, postgres keys).
   # REQUIRED when createWarehouseSecret=false — this is where a non-postgres operator
   # points at their own Secret carrying that engine's connection env.
@@ -522,8 +522,8 @@ validation:
 # validation, seed-build and compile Job counts against Job capacity from the
 # moment it is admitted until its outcome is recorded; maxConcurrentJobs is the
 # Job capacity, across every execution-controller replica, and further work
-# waits in execution-controller's queue. Per-release schema-operation Jobs do
-# not count against it. Must be a whole number of at least 1: anything else fails the
+# waits in execution-controller's queue. A schema Job's or a dependents drop's
+# first try holds Job capacity while it runs without waiting for it. Must be a whole number of at least 1: anything else fails the
 # install, and execution-controller refuses to start on it.
 execution:
   maxConcurrentJobs: 50
@@ -1148,10 +1148,10 @@ components:
       rules:
         - apiGroups: ["batch"]
           resources: ["jobs"]
-          # create: dispatches dbt/python/validation/compile Jobs. delete: ends
-          # an attempt by deleting its Job (a start error, the start timeout), and
-          # the candidate-schema lifecycle removes its own one-shot schema-op Jobs.
-          # get/list/watch: the Job watch observes every Job it created.
+          # create: dispatches the release check legs' Jobs. delete: ends an
+          # attempt by deleting its Job (a start error, the start timeout).
+          # get/list/watch: the Job watch observes every Job it created. The
+          # schema Jobs and the dependents drop are the worker's Jobs.
           verbs: ["create", "get", "list", "watch", "delete"]
         - apiGroups: [""]
           resources: ["pods", "pods/log"]

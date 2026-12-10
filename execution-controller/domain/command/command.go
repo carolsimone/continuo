@@ -129,6 +129,41 @@ type ValidationDeployTask struct {
 
 func (ValidationDeployTask) isCommand() {}
 
+// WorkerJob is one try of one of continuo's own Jobs that the worker runs
+// like any attempt: a schema Job, which creates or drops a release check's
+// candidate schema, or a dependents drop, which drops, after a late-binding
+// seed load, the objects an operator acknowledged that still read the seed.
+type WorkerJob struct {
+	// TenantID is the tenant whose worker runs the Job: the release check's,
+	// or the seed load's.
+	TenantID string
+	JobName  string
+	// Try numbers the tries of one schema Job or dependents drop from 1.
+	Try int
+
+	// ReleaseID names the release, or the fix's release check, whose
+	// candidate schema a schema Job creates or drops; CandidateSchema is that
+	// schema. Gates is the leg (validation or seed_build) whose rows wait for
+	// the schema a create makes; empty for a drop.
+	ReleaseID       string
+	CandidateSchema string
+	Gates           string
+
+	// DropFor is the id of the seed load attempt a dependents drop answers
+	// for, Schema and Table the seed's relation and Objects the lowercased
+	// "<schema>.<name>" of each object to drop.
+	DropFor string
+	Schema  string
+	Table   string
+	Objects []string
+}
+
+// Relation is the seed's relation a dependents drop acts on,
+// "<schema>.<table>".
+func (j WorkerJob) Relation() string { return j.Schema + "." + j.Table }
+
+func (WorkerJob) isCommand() {}
+
 // ToJobSpec projects the command onto the domain deploy.JobSpec the Deployer
 // port consumes. The mapping is a pure field copy — no infrastructure concern.
 func (c DeployTask) ToJobSpec() deploy.JobSpec {

@@ -44,14 +44,17 @@ func TestValidationRequestedHandler_EnqueuesOneRowPerNode(t *testing.T) {
 	}
 
 	msgProcID := uuid.New()
-	h := handlers.NewValidationRequestedHandler(discardLogger())
+	schemas := &recordedSchemas{}
+	h := handlers.NewValidationRequestedHandler(discardLogger(), schemas, nil)
 	require.NoError(t, h.Handle(context.Background(), u, evt, msgProcID))
 	require.Len(t, depl.added, 2)
+	assert.Equal(t, []string{"rel-2026-05-29/public_candidate/validation"}, schemas.created,
+		"the transaction writes the schema Job that creates the candidate schema")
 
 	seen := map[string]bool{}
 	for _, dep := range depl.added {
 		assert.Equal(t, model.ModeValidation, dep.Mode())
-		assert.Equal(t, model.StatusPending, dep.Status())
+		assert.Equal(t, model.StatusGated, dep.Status(), "every row waits for the candidate schema")
 		require.NotNil(t, dep.MessageProcessingID())
 		assert.Equal(t, msgProcID, *dep.MessageProcessingID())
 
@@ -80,15 +83,15 @@ func TestValidationRequestedHandler_RootNodeEnqueuesPending(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 
+	// A request that names no candidate schema holds no row behind a gate.
 	evt := events.ValidationRequested{
-		ReleaseID:       "rel-1",
-		CandidateSchema: "cand",
+		ReleaseID: "rel-1",
 		Nodes: []events.ValidationNode{
 			{NodeID: "model.shop.orders", NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "sha-1"},
 		},
 	}
 
-	h := handlers.NewValidationRequestedHandler(discardLogger())
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.New()))
 	require.Len(t, depl.added, 1)
 
@@ -104,9 +107,11 @@ func TestValidationRequestedHandler_BlocksGatedNodes(t *testing.T) {
 	depl := &stubDeploymentsRepo{}
 	u := &fakes.FakeUnitOfWork{Deployments: depl}
 
-	h := handlers.NewValidationRequestedHandler(discardLogger())
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
+	// A request that names no candidate schema holds no row behind a gate;
+	// OpenGate queues a held row the same way (TestOpenGate_*).
 	evt := events.ValidationRequested{
-		ReleaseID: "rel", Mode: "validation", CandidateSchema: "_candidate_rel",
+		ReleaseID: "rel", Mode: "validation",
 		Nodes: []events.ValidationNode{
 			{NodeID: "a1", ProjectName: "s", SchemaName: "sc", TableName: "a1",
 				NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "t"},
@@ -155,7 +160,7 @@ func TestValidationRequestedHandler_ThreadsOp(t *testing.T) {
 		},
 	}
 
-	h := handlers.NewValidationRequestedHandler(discardLogger())
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 1)
 
@@ -213,7 +218,7 @@ func TestValidationRequestedHandler_ThreadsTheCandidateTables(t *testing.T) {
 		}},
 	}
 
-	h := handlers.NewValidationRequestedHandler(discardLogger())
+	h := handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil)
 	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
 	require.Len(t, depl.added, 1)
 

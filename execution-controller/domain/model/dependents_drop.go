@@ -13,11 +13,14 @@ type DependentsDrop struct {
 	Objects       []string
 }
 
+// Relation is the seed's relation the drop acts on, "<schema>.<table>".
+func (d DependentsDrop) Relation() string { return d.Schema + "." + d.Table }
+
 // FailedWith records every object of the drop as failed with why, for a drop
 // that could not run.
-func (p DependentsDrop) FailedWith(why string) []seedreload.Drop {
-	drops := make([]seedreload.Drop, len(p.Objects))
-	for i, object := range p.Objects {
+func (d DependentsDrop) FailedWith(why string) []seedreload.Drop {
+	drops := make([]seedreload.Drop, len(d.Objects))
+	for i, object := range d.Objects {
 		schema, name := seedreload.SplitObject(object)
 		drops[i] = seedreload.Drop{Schema: schema, Name: name, Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: why}
 	}
@@ -25,7 +28,7 @@ func (p DependentsDrop) FailedWith(why string) []seedreload.Drop {
 }
 
 // DependentsDropDue returns the drop of the objects an operator acknowledged
-// that execution-controller runs itself after the seed's load, judged on the
+// that the worker runs after the seed's load, judged on the
 // facts the attempt settles on; ok is false when none is due. A late_binding
 // engine leaves the objects that read a seed's table in place when the load
 // creates the table again, so the acknowledged ones are dropped once the load

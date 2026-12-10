@@ -17,29 +17,34 @@ import (
 // --- release.rejected:v1 teardown ---
 
 func TestReleaseRejectedTeardownBinding_DropsCandidateSchema(t *testing.T) {
-	var dropped string
-	cleaner := cleanerFunc(func(ctx context.Context, schema string) error { dropped = schema; return nil })
+	var dropped, release string
+	cleaner := redis.SchemaDrop(func(ctx context.Context, releaseID, schema string) error {
+		release, dropped = releaseID, schema
+		return nil
+	})
 	h := redis.NewReleaseRejectedTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{
 		"payload": `{"release_id":"rel","reason":"seed_build_failed","candidate_schema":"_candidate_rel"}`,
 	}}
 	require.NoError(t, h(context.Background(), msg))
 	require.Equal(t, "_candidate_rel", dropped)
+	require.Equal(t, "rel", release, "the drop names the release whose rows say which tenant's worker runs it")
 }
 
-func TestReleaseRejectedTeardownBinding_BestEffortOnCleanerError(t *testing.T) {
-	cleaner := cleanerFunc(func(ctx context.Context, schema string) error { return errors.New("boom") })
+// A drop that cannot be written is returned, so the message is delivered
+// again.
+func TestReleaseRejectedTeardownBinding_ReturnsADropThatCannotBeWritten(t *testing.T) {
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { return errors.New("boom") })
 	h := redis.NewReleaseRejectedTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{
 		"payload": `{"release_id":"rel","candidate_schema":"_candidate_rel"}`,
 	}}
-	// best-effort: cleaner error is logged, message ACKed (nil)
-	require.NoError(t, h(context.Background(), msg))
+	require.Error(t, h(context.Background(), msg))
 }
 
 func TestReleaseRejectedTeardownBinding_NoSchemaIsNoop(t *testing.T) {
 	called := false
-	cleaner := cleanerFunc(func(ctx context.Context, schema string) error { called = true; return nil })
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { called = true; return nil })
 	h := redis.NewReleaseRejectedTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{"payload": `{"release_id":"rel","reason":"seed_build_failed"}`}}
 	require.NoError(t, h(context.Background(), msg))
@@ -48,7 +53,7 @@ func TestReleaseRejectedTeardownBinding_NoSchemaIsNoop(t *testing.T) {
 
 func TestReleaseRejectedTeardownBinding_MissingPayloadIsNoop(t *testing.T) {
 	called := false
-	cleaner := cleanerFunc(func(ctx context.Context, schema string) error { called = true; return nil })
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { called = true; return nil })
 	h := redis.NewReleaseRejectedTeardownBinding(cleaner, slog.Default())
 	msg := goredis.XMessage{Values: map[string]any{}}
 	require.NoError(t, h(context.Background(), msg))
@@ -77,23 +82,24 @@ func releasePromotedFields(t *testing.T, candidateSchema string) map[string]any 
 
 func TestReleasePromotedTeardownBinding_DropsCandidateSchema(t *testing.T) {
 	var dropped string
-	cleaner := cleanerFunc(func(ctx context.Context, schema string) error { dropped = schema; return nil })
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { dropped = schema; return nil })
 	h := redis.NewReleasePromotedTeardownBinding(cleaner, slog.Default())
 	require.NoError(t, h(context.Background(), goredis.XMessage{ID: "1-0", Values: releasePromotedFields(t, "_candidate_rel")}))
 	require.Equal(t, "_candidate_rel", dropped)
 }
 
-func TestReleasePromotedTeardownBinding_BestEffortOnCleanerError(t *testing.T) {
-	cleaner := cleanerFunc(func(ctx context.Context, schema string) error { return errors.New("boom") })
+// A drop that cannot be written is returned, so the message is delivered
+// again.
+func TestReleasePromotedTeardownBinding_ReturnsADropThatCannotBeWritten(t *testing.T) {
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { return errors.New("boom") })
 	h := redis.NewReleasePromotedTeardownBinding(cleaner, slog.Default())
-	// best-effort: cleaner error is logged, message ACKed (nil)
-	require.NoError(t, h(context.Background(), goredis.XMessage{ID: "1-0", Values: releasePromotedFields(t, "_candidate_rel")}))
+	require.Error(t, h(context.Background(), goredis.XMessage{ID: "1-0", Values: releasePromotedFields(t, "_candidate_rel")}))
 }
 
 func TestReleasePromotedTeardownBinding_NoSchemaIsNoop(t *testing.T) {
 	// An announced topology (announce-topology) carries no candidate schema.
 	called := false
-	cleaner := cleanerFunc(func(ctx context.Context, schema string) error { called = true; return nil })
+	cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { called = true; return nil })
 	h := redis.NewReleasePromotedTeardownBinding(cleaner, slog.Default())
 	require.NoError(t, h(context.Background(), goredis.XMessage{ID: "1-0", Values: releasePromotedFields(t, "")}))
 	require.False(t, called)
@@ -109,7 +115,7 @@ func TestReleasePromotedTeardownBinding_UnreadableEntryIsAcknowledged(t *testing
 	for name, values := range cases {
 		t.Run(name, func(t *testing.T) {
 			called := false
-			cleaner := cleanerFunc(func(ctx context.Context, schema string) error { called = true; return nil })
+			cleaner := redis.SchemaDrop(func(ctx context.Context, _, schema string) error { called = true; return nil })
 			h := redis.NewReleasePromotedTeardownBinding(cleaner, slog.Default())
 			require.NoError(t, h(context.Background(), goredis.XMessage{ID: "1-0", Values: values}))
 			require.False(t, called)

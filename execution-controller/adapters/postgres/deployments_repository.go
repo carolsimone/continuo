@@ -78,7 +78,23 @@ func (r *deploymentsRepository) Add(ctx context.Context, d *model.Deployment) er
 		releaseID, nodeID *string
 		err               error
 	)
-	if d.Mode() == model.ModeValidation || d.Mode() == model.ModeSeedBuild || d.Mode() == model.ModeCompile {
+	switch {
+	case d.Mode().IsWorkerJob():
+		job := d.WorkerJob()
+		if jobParams, err = json.Marshal(serialization.WorkerJobFromDomain(job)); err != nil {
+			return fmt.Errorf("marshal worker job command: %w", err)
+		}
+		// task_id/run_id are NOT NULL; a schema Job or a dependents drop has no
+		// task, so both name the try itself.
+		taskID, runID = d.ID(), d.ID()
+		if d.Mode() == model.ModeDependentsDrop {
+			nid := job.Relation()
+			nodeID = &nid
+		} else {
+			rid, schema := job.ReleaseID, job.CandidateSchema
+			releaseID, nodeID = &rid, &schema
+		}
+	case d.Mode().IsLeg():
 		vcmd := d.ValidationCommand()
 		if jobParams, err = json.Marshal(serialization.ValidationDeployTaskFromDomain(vcmd)); err != nil {
 			return fmt.Errorf("marshal validation deploy command: %w", err)
@@ -89,7 +105,7 @@ func (r *deploymentsRepository) Add(ctx context.Context, d *model.Deployment) er
 		taskID, runID = model.ValidationSyntheticIDs(vcmd.ReleaseID, vcmd.NodeID)
 		rid, nid := vcmd.ReleaseID, vcmd.NodeID
 		releaseID, nodeID = &rid, &nid
-	} else {
+	default:
 		cmd := d.Command()
 		if jobParams, err = json.Marshal(serialization.DeployTaskFromDomain(cmd)); err != nil {
 			return fmt.Errorf("marshal deploy command: %w", err)
@@ -243,6 +259,9 @@ func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deploymen
 	case model.ModeCompile:
 		reconstitute = model.ReconstituteCompile
 	}
+	if model.Mode(row.Mode).IsWorkerJob() {
+		return r.workerJobAggregate(row, facts)
+	}
 	if reconstitute != nil {
 		return reconstitute(
 			row.ID, row.MessageProcessingID, r.legCommand(row), model.Status(row.Status),
@@ -270,6 +289,23 @@ func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deploymen
 		derefStr(row.Outcome), row.OutcomeAt, facts,
 	)
 	d.HydrateLastReport(r.decodeReport(row))
+	if row.WorkerID != nil {
+		d.HydrateWorker(*row.WorkerID, row.StartBy, pkgmodel.WorkerEnding(derefStr(row.ExitEnding)), derefStr(row.ExitDigest))
+	}
+	return d
+}
+
+// workerJobAggregate rebuilds a schema Job's or a dependents drop's try with the
+// worker that runs it. If job_params cannot be deserialized (data corruption,
+// it is written from a valid command) the try keeps only its tenant.
+func (r *deploymentsRepository) workerJobAggregate(row *deploymentRow, facts model.AttemptFacts) *model.Deployment {
+	var dto serialization.WorkerJobDTO
+	if err := json.Unmarshal(row.JobParams, &dto); err != nil {
+		r.logger.Error("worker job deployment job_params unparseable — keeping only its tenant",
+			"deployment_id", row.ID, "mode", row.Mode, "error", err)
+	}
+	d := model.ReconstituteWorkerJob(row.ID, model.Mode(row.Mode), dto.ToDomain(row.TenantID), model.Status(row.Status),
+		row.NextAttemptAt, row.CreatedAt, row.DeployedAt, row.ErrorMessage, derefStr(row.Outcome), row.OutcomeAt, facts)
 	if row.WorkerID != nil {
 		d.HydrateWorker(*row.WorkerID, row.StartBy, pkgmodel.WorkerEnding(derefStr(row.ExitEnding)), derefStr(row.ExitDigest))
 	}
@@ -479,15 +515,72 @@ func (r *deploymentsRepository) LoadByJobName(ctx context.Context, jobName strin
 	return r.toAggregate(rows[0]), nil
 }
 
-// LoadForWorker locks and returns the production deployment id names, in
-// whatever status, for the worker path: the attempt a Progress, an Exit or a
-// delivered file names. It returns sql.ErrNoRows when there is none.
+// LockSchemaDrop takes schema's transaction-scoped advisory lock, so two
+// teardowns of one schema write their drops one after the other, then
+// reports whether a schema_drop try of schema is pending, reserved or in
+// flight.
+func (r *deploymentsRepository) LockSchemaDrop(ctx context.Context, schema string) (bool, error) {
+	if _, err := r.exec.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('schema_drop:' || $1, 0))`, schema); err != nil {
+		return false, fmt.Errorf("lock the drops of schema %s: %w", schema, err)
+	}
+	var found []int
+	if err := r.exec.SelectContext(ctx, &found, `SELECT 1 FROM deployments
+		WHERE mode = $1 AND node_id = $2 AND status = ANY($3)
+		LIMIT 1`, string(model.ModeSchemaDrop), schema,
+		pq.Array(append(model.StatusStrings(model.InFlightStatuses()), string(model.StatusPending)))); err != nil {
+		return false, fmt.Errorf("look for a drop of schema %s under way: %w", schema, err)
+	}
+	return len(found) > 0, nil
+}
+
+// CandidateSchemaTenant reads the tenant of the newest row of releaseID that
+// used a candidate schema.
+func (r *deploymentsRepository) CandidateSchemaTenant(ctx context.Context, releaseID string) (string, bool, error) {
+	var tenants []string
+	if err := r.exec.SelectContext(ctx, &tenants, `SELECT tenant_id FROM deployments
+		WHERE release_id = $1 AND mode = ANY($2)
+		ORDER BY created_at DESC
+		LIMIT 1`, releaseID, pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeValidation, model.ModeSeedBuild}))); err != nil {
+		return "", false, fmt.Errorf("read the tenant of release check %s: %w", releaseID, err)
+	}
+	if len(tenants) == 0 {
+		return "", false, nil
+	}
+	return tenants[0], true, nil
+}
+
+// LockOverdueDrops locks every dependents drop's try that is starting or running
+// and was written wait or longer ago by the database's clock.
+func (r *deploymentsRepository) LockOverdueDrops(ctx context.Context, wait time.Duration) ([]*model.Deployment, error) {
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments
+		WHERE mode = $1 AND status IN ($2, $3) AND created_at <= now() - make_interval(secs => $4)
+		ORDER BY created_at
+		FOR UPDATE SKIP LOCKED`, string(model.ModeDependentsDrop), string(model.StatusStarting), string(model.StatusRunning),
+		wait.Seconds()); err != nil {
+		return nil, fmt.Errorf("lock the overdue dependents drops: %w", err)
+	}
+	out := make([]*model.Deployment, len(rows))
+	for i, row := range rows {
+		out[i] = r.toAggregate(row)
+	}
+	return out, nil
+}
+
+// workerModes binds model.WorkerModes as a text[] query parameter.
+func workerModes() any { return pq.Array(model.ModeStrings(model.WorkerModes())) }
+
+// LoadForWorker locks and returns the deployment id names, in whatever
+// status, when the worker runs deployments of its mode (model.WorkerModes):
+// the attempt or try a Progress, an Exit or a delivered file names. It
+// returns sql.ErrNoRows when there is none.
 func (r *deploymentsRepository) LoadForWorker(ctx context.Context, id uuid.UUID) (*model.Deployment, error) {
 	var rows []*deploymentRow
 	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
 		FROM deployments
-		WHERE id = $1 AND mode = $2
-		FOR UPDATE`, id, string(model.ModeProduction)); err != nil {
+		WHERE id = $1 AND mode = ANY($2)
+		FOR UPDATE`, id, workerModes()); err != nil {
 		return nil, fmt.Errorf("load deployment %s: %w", id, err)
 	}
 	if len(rows) == 0 {
@@ -496,16 +589,16 @@ func (r *deploymentsRepository) LoadForWorker(ctx context.Context, id uuid.UUID)
 	return r.toAggregate(rows[0]), nil
 }
 
-// LockAcceptedOnWorker locks and returns the production deployments of the
-// worker that it accepted and that still await an exit record.
+// LockAcceptedOnWorker locks and returns the deployments of the worker
+// (model.WorkerModes) that it accepted and that still await an exit record.
 func (r *deploymentsRepository) LockAcceptedOnWorker(ctx context.Context, tenantID, workerID string) ([]*model.Deployment, error) {
 	var rows []*deploymentRow
 	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
 		FROM deployments
-		WHERE mode = $1 AND tenant_id = $2 AND worker_id = $3 AND deployed_at IS NOT NULL AND exit_digest IS NULL
+		WHERE mode = ANY($1) AND tenant_id = $2 AND worker_id = $3 AND deployed_at IS NOT NULL AND exit_digest IS NULL
 		  AND status IN (`+awaitingSQL+`)
 		ORDER BY id
-		FOR UPDATE`, string(model.ModeProduction), tenantID, workerID); err != nil {
+		FOR UPDATE`, workerModes(), tenantID, workerID); err != nil {
 		return nil, fmt.Errorf("lock the attempts worker %s/%s accepted: %w", tenantID, workerID, err)
 	}
 	out := make([]*model.Deployment, len(rows))
@@ -541,6 +634,26 @@ func (r *deploymentsRepository) loadLocked(ctx context.Context, ids []uuid.UUID)
 }
 
 func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) ([]model.OfflineStop, time.Time, error) {
+	return r.lockOffline(ctx, nil)
+}
+
+// LockOfflineTry locks the schema Job's or dependents drop's try id, as
+// LockStopsOfOfflineWorkers would find it; found is false when it is no such
+// try any more (its worker reconnected, it no longer awaits its exit record)
+// or another transaction holds it.
+func (r *deploymentsRepository) LockOfflineTry(ctx context.Context, id uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	stops, now, err := r.lockOffline(ctx, &id)
+	if err != nil || len(stops) == 0 || !stops[0].Deployment.Mode().IsWorkerJob() {
+		return model.OfflineStop{}, now, false, err
+	}
+	return stops[0], now, true, nil
+}
+
+// lockOffline locks the attempts asked to stop and the schema Job and
+// dependents drop tries that await their exit record while their worker has no working
+// connection, past their start-by time, limited to the deployment only names
+// when only is set; a row another transaction holds is skipped.
+func (r *deploymentsRepository) lockOffline(ctx context.Context, only *uuid.UUID) ([]model.OfflineStop, time.Time, error) {
 	now, err := r.dbNow(ctx)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -557,11 +670,15 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 		FROM deployments d
 		JOIN worker_connections c ON c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
 		LEFT JOIN worker_intents i ON i.deployment_id = d.id AND i.kind = '`+workerconn.IntentKindRun+`'
-		WHERE d.mode = $1 AND d.status = $2 AND d.exit_digest IS NULL
+		WHERE ((d.mode = $1 AND d.status = $2) OR (d.mode = ANY($3) AND d.status IN ($4, $5)))
+		  AND d.exit_digest IS NULL
 		  AND d.start_by IS NOT NULL AND d.start_by < now()
 		  AND (c.valid_until IS NULL OR c.valid_until < now())
+		  AND ($6::uuid IS NULL OR d.id = $6)
 		ORDER BY d.id
-		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating)); err != nil {
+		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating),
+		pq.Array(model.ModeStrings(model.WorkerJobModes())),
+		string(model.StatusStarting), string(model.StatusRunning), only); err != nil {
 		return nil, time.Time{}, fmt.Errorf("lock the stopped attempts of offline workers: %w", err)
 	}
 	if len(locked) == 0 {
@@ -594,8 +711,8 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 	return out, now, nil
 }
 
-// LockUnansweredRun locks the first unanswered attempt, in id order, that skip
-// does not name, together with its Run intent, so no instance numbers the Run
+// LockUnansweredRun locks the first unanswered attempt or schema Job try
+// (model.UnansweredRunModes), in id order, that skip does not name, together with its Run intent, so no instance numbers the Run
 // while the transaction judges it; an attempt whose row or Run intent another
 // transaction holds is skipped, and judged at a later pass. A worker with no
 // lease row has never connected, and is offline since now.
@@ -621,13 +738,13 @@ func (r *deploymentsRepository) LockUnansweredRun(ctx context.Context, skip []uu
 		FROM deployments d
 		JOIN worker_intents i ON i.deployment_id = d.id AND i.kind = '`+workerconn.IntentKindRun+`' AND i.withdrawn_at IS NULL
 		LEFT JOIN worker_connections c ON c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
-		WHERE d.mode = $1 AND d.status = $2 AND d.worker_id IS NOT NULL
+		WHERE d.mode = ANY($1) AND d.status = $2 AND d.worker_id IS NOT NULL
 		  AND d.deployed_at IS NULL AND d.exit_digest IS NULL
 		  AND d.start_by IS NOT NULL AND d.start_by + make_interval(secs => $3) <= now()
 		  AND NOT (d.id = ANY(COALESCE($4::uuid[], '{}')))
 		ORDER BY d.id
 		LIMIT 1
-		FOR UPDATE OF d, i SKIP LOCKED`, string(model.ModeProduction), string(model.StatusStarting),
+		FOR UPDATE OF d, i SKIP LOCKED`, pq.Array(model.ModeStrings(model.UnansweredRunModes())), string(model.StatusStarting),
 		workerprotocol.UnansweredRunMargin.Seconds(), pq.Array(skip)); err != nil {
 		return model.UnansweredRun{}, time.Time{}, false, fmt.Errorf("lock an unanswered Run of a worker: %w", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/carolsimone/continuo/release-controller/domain/release"
 	"github.com/carolsimone/continuo/release-controller/domain/releasecheck"
@@ -231,4 +232,56 @@ func TestHandleCompileResult_UploadFailure_KeepsItsFixedExplanation(t *testing.T
 	assert.Equal(t, "internal artifact publication failed; no change to the dbt project will fix this",
 		mustGetRelease(t, fakes, releaseID).FailDetail(),
 		"a failure attributed to a pod container already has a precise explanation")
+}
+
+// --- candidate schema not created ---
+
+// A seed-build leg whose candidate schema could not be created built no
+// seed: the release is rejected candidate_schema_not_created, which no change
+// to the release's code fixes, with the schema Job's message as its detail.
+func TestHandleSeedBuildResult_ACandidateSchemaNotCreatedRejectsWithTheJobsMessage(t *testing.T) {
+	deps, store := newTestDeps(t)
+	releaseID := "rel-seed-no-schema"
+	putSeedBuildingRelease(t, store, deps, releaseID, topoSeedsWithFilePath())
+
+	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
+		ReleaseID: releaseID, Status: "failed",
+		PerNode: []handlers.NodeResult{
+			{NodeID: "analytics.seed_fx_rates_eur", Status: "skipped"},
+			{NodeID: "analytics.seed_equities", Status: "skipped"},
+		},
+		ErrorDetail:               "permission denied for database warehouse",
+		CandidateSchemaNotCreated: true,
+	}))
+
+	r := mustGetRelease(t, store, releaseID)
+	assert.Equal(t, string(pkg_model.RejectReasonCandidateSchemaNotCreated), r.FailReason())
+	assert.Equal(t, "permission denied for database warehouse", r.FailDetail())
+	assert.False(t, pkg_model.RejectReasonCandidateSchemaNotCreated.Healable(), "remediation drops it: no model call")
+	payload := decodeJSON(t, findEntry(t, store, streams.ReleaseRejectedV1).Payload)
+	assert.Equal(t, "candidate_schema_not_created", payload["reason"])
+	assert.Equal(t, "permission denied for database warehouse", payload["error_detail"])
+}
+
+// A validation leg whose candidate schema could not be created ran no node:
+// the release is rejected candidate_schema_not_created with the schema
+// Job's message, not validation_failed.
+func TestHandleValidationResult_ACandidateSchemaNotCreatedRejectsWithTheJobsMessage(t *testing.T) {
+	deps, store := seedToValidating(t, "rNoSchema")
+	seedValidationNodes(t, deps, "rNoSchema", []handlers.NodeResult{
+		{NodeID: "a", Status: "skipped"},
+		{NodeID: "b", Status: "skipped"},
+	})
+
+	require.NoError(t, handlers.HandleValidationResult(context.Background(), deps, handlers.HandleValidationResultInput{
+		ReleaseID: "rNoSchema", AggregateStatus: "failed",
+		ErrorDetail: "permission denied for database warehouse", CandidateSchemaNotCreated: true,
+	}))
+
+	r, err := store.GetRelease("rNoSchema")
+	require.NoError(t, err)
+	assert.Equal(t, string(pkg_model.RejectReasonCandidateSchemaNotCreated), r.FailReason())
+	assert.Equal(t, "permission denied for database warehouse", r.FailDetail())
+	payload := decodeJSON(t, findEntry(t, store, streams.ReleaseRejectedV1).Payload)
+	assert.Equal(t, "candidate_schema_not_created", payload["reason"])
 }

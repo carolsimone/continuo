@@ -9,6 +9,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	"github.com/carolsimone/continuo/pkg/streams"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -213,4 +214,18 @@ func TestCompileAggregate_ScopedToMode(t *testing.T) {
 	assert.Equal(t, streams.ValidationResultV1, outbox2.last.StreamName)
 	assert.NotContains(t, string(outbox2.last.Payload), "compile.svc",
 		"compile node must not leak into validation per_node_results")
+}
+
+func (r *modeScopedDepRepo) LockSchemaDrop(context.Context, string) (bool, error) { return false, nil }
+
+func (r *modeScopedDepRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, time.Time{}, false, nil
+}
+
+func (r *modeScopedDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *modeScopedDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
+	return nil, nil
 }

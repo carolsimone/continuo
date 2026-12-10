@@ -32,9 +32,6 @@ write_fixture() {
   printf 'services:\n  execution-controller:\n    environment:\n      - VALIDATION_IMAGE=localhost:5001/%s\n' "$ref" \
     > "$dir/docker-compose.yml"
 
-  printf 'package k8s\n\nfunc TestX() { assertEqual("%s", c.Image) }\n' "$ref" \
-    > "$dir/execution-controller/adapters/k8s/candidate_schema_lifecycle_test.go"
-
   printf 'package k8s\n\nfunc TestMain() { os.Setenv("VALIDATION_IMAGE", "%s") }\n\nfunc TestY() { assertEqual("%s", main.Image) }\n' \
     "$ref" "$ref" > "$dir/execution-controller/adapters/k8s/create_validation_job_test.go"
 

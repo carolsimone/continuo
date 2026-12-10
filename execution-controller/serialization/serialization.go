@@ -176,3 +176,31 @@ func (d ValidationDeployTaskDTO) ToDomain() command.ValidationDeployTask {
 		DependentsCheck:      d.DependentsCheck.ToDomain(),
 	}
 }
+
+// WorkerJobDTO is the JSON shape of command.WorkerJob as stored in the
+// deployments.job_params JSONB column of a schema Job's or a dependents drop's
+// try. Its tenant lives in the row's tenant_id column.
+type WorkerJobDTO struct {
+	JobName         string   `json:"job_name"`
+	Try             int      `json:"try"`
+	ReleaseID       string   `json:"release_id,omitempty"`
+	CandidateSchema string   `json:"candidate_schema,omitempty"`
+	Gates           string   `json:"gates,omitempty"`
+	DropFor         string   `json:"drop_for,omitempty"`
+	Schema          string   `json:"schema,omitempty"`
+	Table           string   `json:"table,omitempty"`
+	Objects         []string `json:"objects,omitempty"`
+}
+
+// WorkerJobFromDomain maps a domain command to its DTO.
+func WorkerJobFromDomain(c command.WorkerJob) WorkerJobDTO {
+	return WorkerJobDTO{JobName: c.JobName, Try: c.Try, ReleaseID: c.ReleaseID, CandidateSchema: c.CandidateSchema,
+		Gates: c.Gates, DropFor: c.DropFor, Schema: c.Schema, Table: c.Table, Objects: c.Objects}
+}
+
+// ToDomain maps a decoded DTO back to the domain command, with tenantID, the
+// tenant of the row.
+func (d WorkerJobDTO) ToDomain(tenantID string) command.WorkerJob {
+	return command.WorkerJob{TenantID: tenantID, JobName: d.JobName, Try: d.Try, ReleaseID: d.ReleaseID,
+		CandidateSchema: d.CandidateSchema, Gates: d.Gates, DropFor: d.DropFor, Schema: d.Schema, Table: d.Table, Objects: d.Objects}
+}

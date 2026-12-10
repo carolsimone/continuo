@@ -706,9 +706,8 @@ func helloFromProto(h *workerv1.Hello) domain.Hello {
 }
 
 // exits stores a control stream's exit records off its loop, one goroutine
-// per record: storing a record can wait on the drop of the objects an
-// operator acknowledged after a late-binding seed load
-// (workerreports.Service.Exit, up to ports.DropTimeout), and the
+// per record: storing a record runs a database transaction
+// (workerreports.Service.Exit), which a busy database can hold up, and the
 // loop keeps exchanging heartbeats and taking other reports meanwhile. A
 // record sent again while its attempt's record is being stored is skipped:
 // the one being stored answers it. Each goroutine hands its ExitStored answer,

@@ -102,6 +102,8 @@ const (
 	RejectReasonUpgradeInterrupted RejectReason = "upgrade_interrupted"
 	// RejectReasonUpstreamBuildFromProdFailed — the release check could not build an unchanged upstream from its production table; a run of that node, not a code change, settles it.
 	RejectReasonUpstreamBuildFromProdFailed RejectReason = "upstream_build_from_prod_failed"
+	// RejectReasonCandidateSchemaNotCreated — the release check could not create its candidate schema in the warehouse, so no node of the leg ran; the detail carries the schema Job's message (a missing right, an unreachable warehouse, an image that cannot be pulled), which no change to the release's code fixes.
+	RejectReasonCandidateSchemaNotCreated RejectReason = "candidate_schema_not_created"
 )
 
 // RejectReasons returns every value in contract.yaml declaration order.
@@ -122,6 +124,7 @@ func RejectReasons() []RejectReason {
 		RejectReasonValidationFailed,
 		RejectReasonUpgradeInterrupted,
 		RejectReasonUpstreamBuildFromProdFailed,
+		RejectReasonCandidateSchemaNotCreated,
 	}
 }
 
@@ -157,6 +160,8 @@ func (v RejectReason) IsValid() bool {
 	case RejectReasonUpgradeInterrupted:
 		return true
 	case RejectReasonUpstreamBuildFromProdFailed:
+		return true
+	case RejectReasonCandidateSchemaNotCreated:
 		return true
 	}
 	return false
@@ -694,6 +699,8 @@ const (
 	IntentWithdrawalReasonWorkerOffline IntentWithdrawalReason = "worker_offline"
 	// IntentWithdrawalReasonControlPlaneUnavailable — the attempt's Run was still unsent 30 seconds after its start-by time because continuo's control plane could not deliver it; the attempt fails control_plane_unavailable.
 	IntentWithdrawalReasonControlPlaneUnavailable IntentWithdrawalReason = "control_plane_unavailable"
+	// IntentWithdrawalReasonDropOverdue — a dependents drop's Run was still unsent when the seed load it drops for stopped waiting for its answer (55 seconds); the load reports each acknowledged object failed.
+	IntentWithdrawalReasonDropOverdue IntentWithdrawalReason = "drop_overdue"
 )
 
 // IntentWithdrawalReasons returns every value in contract.yaml declaration order.
@@ -702,6 +709,7 @@ func IntentWithdrawalReasons() []IntentWithdrawalReason {
 		IntentWithdrawalReasonRunCancelled,
 		IntentWithdrawalReasonWorkerOffline,
 		IntentWithdrawalReasonControlPlaneUnavailable,
+		IntentWithdrawalReasonDropOverdue,
 	}
 }
 
@@ -713,6 +721,8 @@ func (v IntentWithdrawalReason) IsValid() bool {
 	case IntentWithdrawalReasonWorkerOffline:
 		return true
 	case IntentWithdrawalReasonControlPlaneUnavailable:
+		return true
+	case IntentWithdrawalReasonDropOverdue:
 		return true
 	}
 	return false

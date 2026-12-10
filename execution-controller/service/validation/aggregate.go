@@ -182,6 +182,22 @@ func emitAggregateIfComplete(
 	releaseID string,
 	now time.Time,
 ) error {
+	return emitAggregate(ctx, depRepo, outboxRepo, aggRepo, cfg, releaseID, "", now)
+}
+
+// emitAggregate is emitAggregateIfComplete for a leg whose candidate schema
+// could not be created when schemaFailure, the schema Job's message, is not
+// empty: the result then says so (candidate_schema_not_created) and carries
+// the message as its error_detail.
+func emitAggregate(
+	ctx context.Context,
+	depRepo repository.DeploymentRepository,
+	outboxRepo outbox.Repository,
+	aggRepo repository.ValidationAggregateRepository,
+	cfg emitConfig,
+	releaseID, schemaFailure string,
+	now time.Time,
+) error {
 	pending, err := depRepo.PendingValidationCount(ctx, releaseID, cfg.mode)
 	if err != nil {
 		return fmt.Errorf("pending %s count: %w", cfg.mode, err)
@@ -238,6 +254,12 @@ func emitAggregateIfComplete(
 	// candidate schema and its tenant.
 	first := results[0]
 	result := aggregatePayload(cfg.mode, releaseID, perNode, aggregate, first.ValidationCommand().CandidateSchema)
+	if schemaFailure != "" {
+		// Every node was skipped, so the leg already failed; the result says
+		// why no node ran.
+		result["candidate_schema_not_created"] = true
+		result["error_detail"] = schemaFailure
+	}
 	body, err := json.Marshal(result)
 	if err != nil {
 		return fmt.Errorf("marshal aggregate payload: %w", err)
