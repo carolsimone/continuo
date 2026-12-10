@@ -1245,7 +1245,7 @@ Every warehouse plans the same load (`seedreload.Load`: the operation, whether i
 The seed's task gets `full_refresh` only where the flag is what creates the table again; where `+full_refresh: true` already does, the task keeps `run`, and the views below it are rebuilt all the same.
 
 On Trino the load itself never drops the table: execution-controller loads every seed with its seed load macro, which replaces the table in one commit, keeps its column types on a load that is not a full refresh, and creates it again with dbt's types on a full refresh (see "Seed load macro on Trino" in `docs/arch/components/execution-controller.md`).
-The macro also loads a `run` whose CSV columns are not the table's as a full refresh, and fails it on a `false` seed.
+The macro fails a load that is not a full refresh and whose CSV columns are not the table's (`seed_load_refused`), before it changes the table: the plan took that load for a change of rows (the column fingerprint it recorded was missing, or the table changed outside continuo), so it planned no dependents check and no rebuild, and an operator's full refresh applies the change.
 
 **An operator overrides `+full_refresh: false`.**
 On every warehouse an operator's full refresh of a seed set to `+full_refresh: false` overrides the setting for its run (`seedreload.Load.OverridesFullRefreshSetting`).
