@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "job": {
+    "name": "probe-analytics-fx-rates-8c9d0e1f",
+    "kind": "view_probe",
+    "labels": {
+      "app": "continuo-probe"
+    },
+    "start_timeout_seconds": 30,
+    "deadline_seconds": 40,
+    "stop_on_start_error": true
+  },
+  "scratch": [
+    "tmp-probe-views"
+  ],
+  "containers": [
+    {
+      "name": "probe-views",
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "VALIDATION_OP",
+          "value": "probe_views"
+        },
+        {
+          "name": "PROBE_VIEWS",
+          "value": "[\"bi.fx_rates_report\"]"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "analytics.fx_rates"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "mounts": [
+        {
+          "scratch": "tmp-probe-views",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    }
+  ]
+}

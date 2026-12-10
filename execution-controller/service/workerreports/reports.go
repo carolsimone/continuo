@@ -32,15 +32,14 @@ import (
 
 // Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
-// it commits; Jobs decides what the end of a schema Job's try means; Prober probes the views a late-binding seed load may have left
-// stale (viewprobe.Probe); ErrorMessageMaxLen cuts the failure message an
-// attempt reports (0 keeps it whole).
+// it commits; Jobs writes and decides schema Jobs and view probes;
+// ErrorMessageMaxLen cuts the failure message an attempt reports (0 keeps it
+// whole).
 type Deps struct {
 	NewUoW             func() uow.UnitOfWork
 	Uploader           ports.LogUploader
 	StopMetrics        ports.StopMetrics
 	Intents            ports.IntentNotifier
-	Prober             ports.ViewProber
 	Jobs               *workerjobs.Service
 	Logger             *slog.Logger
 	ErrorMessageMaxLen int
@@ -216,21 +215,19 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 
 // Exit stores the worker's exit record of an attempt and decides what it
 // means, in one transaction: it saves the "done up to" the record carries
-// with it (a record that has no Job), records the record's
-// ending, digest and facts, classifies the attempt (model.Classify), reports
-// it succeeded, stopped or failed and frees its Job capacity. A late-binding
-// seed load that succeeded has the views its dependents check found outside
-// the allowed set probed first, outside any transaction, since the probe
-// waits on a Job (up to viewprobe.Timeout); the report carries their
-// answers. A nil error means the record is stored, or needs no storing: a
-// record already stored, one of an attempt that already ended, and one of an
+// with it (a record that has no Job), records the record's ending, digest and
+// facts, classifies the attempt (model.Classify), reports it succeeded,
+// stopped or failed and frees its Job capacity. A late-binding seed load that
+// succeeded, with views its dependents check found outside the allowed set,
+// has them probed: the transaction writes the view probe, handed to the same
+// worker, and the load's report waits for the probe's answer
+// (answerProbe), or for viewprobe.Timeout (SettleOverdueProbes). The record
+// of a schema Job's or a view probe's try is decided by what that try is for.
+// A nil error means the record is stored, or needs no storing: a record
+// already stored, one of an attempt that already ended, and one of an
 // attempt that is not the worker's; the worker is then answered ExitStored.
 func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) error {
-	probes, err := s.probeBefore(ctx, worker, attempt, rec)
-	if err != nil {
-		return fmt.Errorf("store the exit record of attempt %s: %w", attempt, err)
-	}
-	err = s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
+	err := s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
 		if rec.DoneUpTo > 0 {
 			if err := u.WorkerIntentsRepo().SaveDoneUpTo(ctx, worker, rec.DoneUpTo); err != nil {
 				return err
@@ -250,7 +247,15 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 		if err := s.record(d, rec); err != nil {
 			return err
 		}
-		d.RecordProbes(probes)
+		if d.Mode() == model.ModeViewProbe {
+			return s.answerProbe(ctx, u, d, rec.ResultBlock)
+		}
+		if views := viewprobe.Wanted(d, d.Facts()); views != nil {
+			held, err := s.holdForProbe(ctx, u, d, views)
+			if err != nil || held {
+				return err
+			}
+		}
 		return s.settle(ctx, u, d)
 	})
 	if errors.Is(err, errNotTheWorkers) {
@@ -264,6 +269,133 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 	return nil
 }
 
+// holdForProbe writes the view probe of views for the seed load d, whose exit
+// record is recorded, and keeps d's report back until the probe answers: d
+// is saved with its record and stays unsettled. It reports false when the
+// probe cannot be written: d's views are then answered not probed, and the
+// caller settles d at once.
+func (s *Service) holdForProbe(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, views []string) (bool, error) {
+	id, err := s.deps.Jobs.Probe(ctx, workerjobs.StoreOf(u), d, views)
+	if err != nil {
+		s.deps.Logger.Warn("The views of a seed load are not probed", "task_id", d.Command().TaskID, "views", views, "error", err)
+		d.RecordProbes(viewprobe.NotProbed(d.Facts(), err.Error()))
+		return false, nil
+	}
+	if err := u.DeploymentsRepo().Save(ctx, d); err != nil {
+		return false, err
+	}
+	u.AfterCommit(func() { workerintents.Notify(s.deps.Intents, s.deps.Logger, id, workerconn.IntentKindRun) })
+	return true, nil
+}
+
+// answerProbe ends the view probe's try probe and settles the seed load it
+// answers for, when that load still waits: with each view's answer from
+// block, the result block the probe printed, or, when the probe failed or
+// printed no answer, each view not probed with the reason. A load that no
+// longer waits (SettleOverdueProbes gave up on the probe) is left as it is.
+func (s *Service) answerProbe(ctx context.Context, u uow.UnitOfWork, probe *model.Deployment, block string) error {
+	verdict := model.Classify(probe.Facts())
+	if !verdict.Succeeded && !verdict.Stopped {
+		probe.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
+	}
+	message := reports.FailureMessage(probe.Facts(), s.deps.ErrorMessageMaxLen)
+	if err := probe.EndTry(verdict, message, s.now()); err != nil {
+		return err
+	}
+	if err := u.DeploymentsRepo().Save(ctx, probe); err != nil {
+		return err
+	}
+	parent, waits, err := s.waitingLoad(ctx, u, probe)
+	if err != nil || !waits {
+		return err
+	}
+	var probes []seedreload.Probe
+	if verdict.Succeeded {
+		probes, err = viewprobe.Answers(block)
+	} else {
+		err = errors.New(message)
+	}
+	if err != nil {
+		probes = viewprobe.NotProbed(parent.Facts(), err.Error())
+	}
+	parent.RecordProbes(probes)
+	return s.settle(ctx, u, parent)
+}
+
+// waitingLoad locks the seed load the view probe probe answers for and
+// reports whether its report still waits for the probe.
+func (s *Service) waitingLoad(ctx context.Context, u uow.UnitOfWork, probe *model.Deployment) (*model.Deployment, bool, error) {
+	id, err := uuid.Parse(probe.WorkerJob().ProbeOf)
+	if err != nil {
+		return nil, false, fmt.Errorf("view probe %s names no seed load: %w", probe.ID(), err)
+	}
+	parent, err := u.DeploymentsRepo().LoadForWorker(ctx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return parent, parent.AwaitingResult() && parent.ExitDigest() != "", nil
+}
+
+// overdueProbeReason is why a seed load's views are not probed when its
+// probe did not answer in time.
+var overdueProbeReason = fmt.Sprintf("the view probe did not answer within %s", viewprobe.Timeout)
+
+// SettleOverdueProbes gives up, in one transaction, on every view probe that
+// has not answered viewprobe.Timeout after it was written: its Run is
+// withdrawn when it was never sent, or a Stop of it is written, the probe's
+// try ends stopped, and the seed load it answers for reports each view not
+// probed. A probe's late answer is then stored and changes nothing. It
+// returns how many probes it gave up on.
+func (s *Service) SettleOverdueProbes(ctx context.Context) (int, error) {
+	settled := 0
+	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
+		probes, err := u.DeploymentsRepo().LockOverdueProbes(ctx, viewprobe.Timeout)
+		if err != nil {
+			return err
+		}
+		for _, probe := range probes {
+			withdrawn, err := u.WorkerIntentsRepo().WithdrawUnsentRun(ctx, probe.ID(), pkgmodel.IntentWithdrawalReasonProbeOverdue)
+			if err != nil {
+				return err
+			}
+			if !withdrawn {
+				id := workerconn.Identity{TenantID: probe.TenantID(), WorkerID: probe.WorkerID()}
+				if err := u.WorkerIntentsRepo().AddStop(ctx, id, probe.ID()); err != nil {
+					return err
+				}
+				u.AfterCommit(func() { workerintents.Notify(s.deps.Intents, s.deps.Logger, id, workerconn.IntentKindStop) })
+			}
+			if err := probe.EndTry(model.Verdict{Stopped: true}, "", s.now()); err != nil {
+				return err
+			}
+			if err := u.DeploymentsRepo().Save(ctx, probe); err != nil {
+				return err
+			}
+			parent, waits, err := s.waitingLoad(ctx, u, probe)
+			if err != nil {
+				return err
+			}
+			if waits {
+				parent.RecordProbes(viewprobe.NotProbed(parent.Facts(), overdueProbeReason))
+				if err := s.settle(ctx, u, parent); err != nil {
+					return err
+				}
+			}
+			s.deps.Logger.Warn("A view probe did not answer in time; its seed load reports the views not probed",
+				"probe", probe.ID(), "probe_of", probe.WorkerJob().ProbeOf, "run_withdrawn", withdrawn)
+			settled++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("settle the overdue view probes: %w", err)
+	}
+	return settled, nil
+}
+
 // record records rec on d: its ending, digest and facts, then what its
 // containers printed (printedFacts).
 func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
@@ -273,41 +405,6 @@ func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
 	d.Observe(s.printedFacts(d, rec))
 	return nil
 }
-
-// probeBefore probes, before Exit's transaction, the views of a late-binding
-// seed load the record shows succeeded (viewprobe.Probe), judged on the
-// facts the attempt would settle on: the attempt is read, rec recorded on
-// that copy, which is never saved, and the read's transaction is rolled back
-// before the probe runs. It returns nil, and probes nothing, for a record
-// with no dependents check findings (no result block of the dependents-check
-// init container), which it reads nothing for, and for an attempt that is
-// not the worker's, that already ended or whose record is stored.
-func (s *Service) probeBefore(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) ([]seedreload.Probe, error) {
-	if rec.InitResultBlock(model.DependentsCheckContainer) == "" {
-		return nil, nil
-	}
-	var d *model.Deployment
-	err := s.inTx(ctx, worker, attempt, func(_ uow.UnitOfWork, loaded *model.Deployment) error {
-		if loaded.ExitDigest() != "" || !loaded.AwaitingResult() {
-			return errNoProbe
-		}
-		if err := s.record(loaded, rec); err != nil {
-			return err
-		}
-		d = loaded
-		return errNoProbe
-	})
-	if d == nil {
-		if errors.Is(err, errNoProbe) || errors.Is(err, errNotTheWorkers) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return viewprobe.Probe(ctx, s.deps.Prober, s.deps.Logger, d, d.Facts()), nil
-}
-
-// errNoProbe rolls back probeBefore's read: it writes nothing.
-var errNoProbe = errors.New("the read before a probe writes nothing")
 
 // printedFacts returns what the containers printed, as the record carries
 // it: the failure the main container's result block names, else its last
@@ -366,9 +463,13 @@ func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deploym
 	return nil
 }
 
-// settleWorkerJob decides how a schema Job's try ended, its facts recorded
-// on d: the failure message is the one a task's attempt would report.
+// settleWorkerJob decides how a schema Job's or a view probe's try ended,
+// its facts recorded on d (a probe that ended with no exit record answers
+// nothing): the failure message is the one a task's attempt would report.
 func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *model.Deployment) error {
+	if d.Mode() == model.ModeViewProbe {
+		return s.answerProbe(ctx, u, d, "")
+	}
 	message := reports.FailureMessage(d.Facts(), s.deps.ErrorMessageMaxLen)
 	return s.deps.Jobs.Settle(ctx, workerjobs.StoreOf(u), d, message)
 }

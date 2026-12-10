@@ -254,6 +254,14 @@ func (*stubDeploymentsRepo) HasAttemptAfter(context.Context, string, int) (bool,
 	panic("HasAttemptAfter not used by these tests")
 }
 
-func (r *stubDeploymentsRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
+func (r *stubDeploymentsRepo) SchemaDropUnderWay(context.Context, string) (bool, error) {
+	return false, nil
+}
 
-func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }
+func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *stubDeploymentsRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+	return nil, nil
+}

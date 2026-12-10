@@ -486,4 +486,10 @@ func (*chainDepRepo) HasAttemptAfter(context.Context, string, int) (bool, error)
 
 func (r *chainDepRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
 
-func (r *chainDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }
+func (r *chainDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *chainDepRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+	return nil, nil
+}

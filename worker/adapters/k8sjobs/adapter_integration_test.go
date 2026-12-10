@@ -26,10 +26,10 @@ import (
 
 // The Job the worker builds from each golden recipe is one the API server
 // accepts, under the chart's Role: every container, profile, Secret reference
-// and folder of each kind of dbt task and each Python kind passes the API
-// server's validation.
+// and folder of each kind of dbt task, each Python kind, each schema Job and
+// the view probe passes the API server's validation.
 func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
-	for _, name := range goldenCases {
+	for _, name := range append(append([]string{}, goldenCases...), workerJobGoldenCases...) {
 		t.Run(name, func(t *testing.T) {
 			f := newWorkerFixture(t)
 			jobs, admin, s := f.jobs, f.admin, f.settings

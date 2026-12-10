@@ -2,7 +2,6 @@ package observer
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	"github.com/carolsimone/continuo/execution-controller/service/viewprobe"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
@@ -85,19 +83,6 @@ func dependentsCheckBlock(status, reason, extra string) string {
 	}
 	body := fmt.Sprintf(`{"schema_version":1,"status":%q,"message":%q,"failures":%d,"unique_id":"analytics.seed_fx_rates_eur",%s"op":"dependents_check","drop_semantics":"cascade","completeness":"exact",%s}`,
 		status, message, failures, reasonField, extra)
-	return validationresult.SentinelBegin + "\n" + body + "\n" + validationresult.SentinelEnd
-}
-
-// probeBlock frames, with the sentinels, the result block of the view probe:
-// views is the JSON array of its answers. A block that is not checked says the
-// warehouse was unreachable.
-func probeBlock(checked bool, views string) string {
-	message, reason := "", ""
-	if !checked {
-		message, reason = "warehouse_unreachable: connection refused", `,"reason":"warehouse_unreachable"`
-	}
-	body := fmt.Sprintf(`{"schema_version":1,"status":"success","message":%q,"failures":0,"unique_id":"analytics.seed_fx_rates_eur","op":"probe_views","checked":%t,"views":%s%s}`,
-		message, checked, views, reason)
 	return validationresult.SentinelBegin + "\n" + body + "\n" + validationresult.SentinelEnd
 }
 
@@ -270,35 +255,18 @@ func succeededFacts(findings *seedreload.Findings) model.AttemptFacts {
 	return model.AttemptFacts{ExitCode: &code, JobSucceeded: true, DependentsCheck: findings}
 }
 
-func observerWithProber(p *fakeProber) *Observer {
+// A succeeded late-binding seed load whose Job execution-controller created
+// itself has each view outside the allowed set marked not probed: the view
+// probe runs through the worker.
+func TestProbeViews_MarksTheViewsOutsideTheAllowedSetNotProbed(t *testing.T) {
 	o := unitObserver(&fakeQueue{}, &fakeObserved{})
-	o.deps.Prober = p
-	return o
+
+	got := o.probeViews(context.Background(), seedDeployment(seedreload.ReportMode), succeededFacts(reportFindings()))
+
+	assert.Equal(t, []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", Error: "not probed: " + notProbedOnOwnPath}}, got)
 }
 
-func TestProbeViews_ProbesTheViewsOutsideTheAllowedSetOfASucceededLoad(t *testing.T) {
-	prober := &fakeProber{log: probeBlock(true, `[{"schema":"bi","name":"fx_rates_report","ok":false,"error":"VIEW_IS_STALE"}]`)}
-
-	got := observerWithProber(prober).probeViews(context.Background(), seedDeployment(seedreload.ReportMode), succeededFacts(reportFindings()))
-
-	require.Len(t, prober.requests, 1)
-	assert.Equal(t, "analytics-seed-1", prober.requests[0].JobName)
-	assert.Equal(t, "analytics.seed_fx_rates_eur", prober.requests[0].NodeID)
-	assert.Equal(t, []string{"bi.fx_rates_report"}, prober.requests[0].Views)
-	assert.Equal(t, []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", Error: "VIEW_IS_STALE"}}, got)
-}
-
-func TestProbeViews_SpellsEachViewAsTheDependentsCheckReportedIt(t *testing.T) {
-	prober := &fakeProber{log: probeBlock(true, `[]`)}
-	findings := reportFindings()
-	findings.Dependents[1].Schema, findings.Dependents[1].Name = "BI", "Fx_Rates_Report"
-
-	observerWithProber(prober).probeViews(context.Background(), seedDeployment(seedreload.ReportMode), succeededFacts(findings))
-
-	assert.Equal(t, []string{"BI.Fx_Rates_Report"}, prober.requests[0].Views)
-}
-
-func TestProbeViews_DoesNotProbeWithoutAReasonTo(t *testing.T) {
+func TestProbeViews_MarksNothingWithoutAReasonTo(t *testing.T) {
 	failed := succeededFacts(reportFindings())
 	code := int32(1)
 	failed.JobSucceeded, failed.ExitCode = false, &code
@@ -320,45 +288,10 @@ func TestProbeViews_DoesNotProbeWithoutAReasonTo(t *testing.T) {
 		"the attempt is a release leg":             {model.NewSeedBuildDeployment(command.ValidationDeployTask{NodeID: "a.b"}, nil, time.Now()), succeededFacts(reportFindings())},
 	} {
 		t.Run(name, func(t *testing.T) {
-			prober := &fakeProber{log: probeBlock(true, `[]`)}
-
-			got := observerWithProber(prober).probeViews(context.Background(), tc.dep, tc.facts)
-
+			got := unitObserver(&fakeQueue{}, &fakeObserved{}).probeViews(context.Background(), tc.dep, tc.facts)
 			assert.Nil(t, got)
-			assert.Empty(t, prober.requests)
 		})
 	}
-}
-
-func TestProbeViews_AProbeThatCannotRunMarksEachViewNotProbed(t *testing.T) {
-	for name, tc := range map[string]struct {
-		log  string
-		err  error
-		want string
-	}{
-		"the probe fails":              {err: errors.New("deadline exceeded"), want: "not probed: deadline exceeded"},
-		"the warehouse is unreachable": {log: probeBlock(false, `[]`), want: "not probed: warehouse_unreachable: connection refused"},
-		"the probe prints nothing":     {want: "not probed: the probe printed no result"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			prober := &fakeProber{log: tc.log, err: tc.err}
-
-			got := observerWithProber(prober).probeViews(context.Background(), seedDeployment(seedreload.ReportMode), succeededFacts(reportFindings()))
-
-			assert.Equal(t, []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", OK: false, Error: tc.want}}, got)
-		})
-	}
-}
-
-// The probe is bounded by viewprobe.Timeout, whatever the prober does with its context.
-func TestProbeViews_BoundsTheProbeByItsTimeout(t *testing.T) {
-	var deadline time.Time
-	prober := &fakeProber{onProbe: func(ctx context.Context) { deadline, _ = ctx.Deadline() }, log: probeBlock(true, `[]`)}
-	before := time.Now()
-
-	observerWithProber(prober).probeViews(context.Background(), seedDeployment(seedreload.ReportMode), succeededFacts(reportFindings()))
-
-	assert.WithinDuration(t, before.Add(viewprobe.Timeout), deadline, 2*time.Second)
 }
 
 // seedBuildDeployment is a seed-build leg whose pod runs a dependents check in mode.

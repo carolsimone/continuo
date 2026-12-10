@@ -19,7 +19,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
@@ -63,28 +62,6 @@ func (n *notifiedWorkers) Notify(_ context.Context, id workerconn.Identity) erro
 	return nil
 }
 
-// fakeProber answers every view probe with a fixed log or error and keeps
-// the requests it got.
-type fakeProber struct {
-	mu       sync.Mutex
-	log      string
-	err      error
-	requests []ports.ProbeRequest
-}
-
-func (p *fakeProber) ProbeViews(_ context.Context, req ports.ProbeRequest) (string, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.requests = append(p.requests, req)
-	return p.log, p.err
-}
-
-func (p *fakeProber) asked() []ports.ProbeRequest {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]ports.ProbeRequest(nil), p.requests...)
-}
-
 type fixture struct {
 	db       *sqlx.DB
 	svc      *workerreports.Service
@@ -92,7 +69,7 @@ type fixture struct {
 	uploads  map[string]string
 	stops    *countedStops
 	notified *notifiedWorkers
-	prober   *fakeProber
+	recipes  *jobRecipes
 	lease    workerconn.Lease
 	uploadMu sync.Mutex
 }
@@ -101,17 +78,17 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
-	f := &fixture{db: db, uploads: map[string]string{}, stops: &countedStops{}, notified: &notifiedWorkers{}, prober: &fakeProber{}}
+	f := &fixture{db: db, uploads: map[string]string{}, stops: &countedStops{}, notified: &notifiedWorkers{}, recipes: &jobRecipes{}}
 	uploader := &fakes.FakeLogUploader{UploadLogFunc: func(_ context.Context, key, content string) error {
 		f.uploadMu.Lock()
 		defer f.uploadMu.Unlock()
 		f.uploads[key] = content
 		return nil
 	}}
-	f.jobs = workerjobs.New(workerjobs.Deps{Recipes: namedRecipes{}, StartTimeout: 5 * time.Minute, Logger: logger()})
+	f.jobs = workerjobs.New(workerjobs.Deps{Recipes: f.recipes, StartTimeout: 5 * time.Minute, Logger: logger()})
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
-		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Prober: f.prober, Jobs: f.jobs, Logger: logger(),
+		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Logger: logger(),
 		ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
@@ -258,52 +235,7 @@ func TestExit_ADependentsCheckThatStoppedTheLoadFailsTheAttemptWithItsReason(t *
 	got, err := json.Marshal(reports[0].DependentsCheck)
 	require.NoError(t, err)
 	assert.JSONEq(t, fxRatesFindings(t), string(got))
-	assert.Empty(t, f.prober.asked())
-}
-
-// A report-mode check never decides the attempt: a seed load that succeeded
-// reports what its check found, and the views outside the allowed set are
-// probed before the report goes, the probe's answers in it.
-func TestExit_ALateBindingLoadThatSucceededReportsItsFindingsAndProbes(t *testing.T) {
-	f := newFixture(t)
-	f.prober.log = validationresult.SentinelBegin + "\n" + `{"schema_version":1,"status":"success","message":"","failures":0,` +
-		`"unique_id":"analytics.fx_rates","op":"probe_views","checked":true,` +
-		`"views":[{"schema":"bi","name":"fx_rates_report","ok":false,"error":"VIEW_IS_STALE"}]}` + "\n" + validationresult.SentinelEnd
-	d := f.handedSeed(t, seedreload.ReportMode, func(c *command.DeployTask) { c.SeedLoadMacro = true })
-
-	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(),
-		withDependentsCheck(ended(0, "Completed successfully"), 0, dependentsCheckBlock("success", ""))))
-
-	reports := f.reports(t)
-	require.Len(t, reports, 1)
-	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
-	got, err := json.Marshal(reports[0].DependentsCheck)
-	require.NoError(t, err)
-	assert.JSONEq(t, fxRatesFindings(t, seedreload.Probe{Schema: "bi", Name: "fx_rates_report", Error: "VIEW_IS_STALE"}), string(got))
-	require.Len(t, f.prober.asked(), 1)
-	assert.Equal(t, ports.ProbeRequest{JobName: d.JobName(), NodeID: "analytics.fx_rates", Views: []string{"bi.fx_rates_report"}},
-		f.prober.asked()[0])
-}
-
-// A probe that cannot run marks each view not probed; the attempt still
-// succeeds. A load that failed probes nothing.
-func TestExit_AProbeThatCannotRunMarksTheViewsNotProbedAndAFailedLoadProbesNothing(t *testing.T) {
-	f := newFixture(t)
-	f.prober.err = errors.New("deadline exceeded")
-	d := f.handedSeed(t, seedreload.ReportMode, nil)
-	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(),
-		withDependentsCheck(ended(0, ""), 0, dependentsCheckBlock("success", ""))))
-	reports := f.reports(t)
-	require.Len(t, reports, 1)
-	assert.Equal(t, pkgmodel.AttemptStatusSucceeded, reports[0].Status)
-	require.NotNil(t, reports[0].DependentsCheck)
-	require.Len(t, reports[0].DependentsCheck.Probes, 1)
-	assert.Equal(t, "not probed: deadline exceeded", reports[0].DependentsCheck.Probes[0].Error)
-
-	failed := f.handedSeed(t, seedreload.ReportMode, nil)
-	require.NoError(t, f.svc.Exit(context.Background(), acme, failed.ID(),
-		withDependentsCheck(ended(1, "Database Error"), 0, dependentsCheckBlock("success", ""))))
-	assert.Len(t, f.prober.asked(), 1, "only the load that succeeded was probed")
+	assert.Nil(t, f.probeOf(t, d), "a check-mode load is never probed")
 }
 
 // continuo-dbt names why it refused an operator's full refresh of a seed on

@@ -209,7 +209,9 @@ func (n *notifiedIntents) Notify(_ context.Context, id workerconn.Identity) erro
 	return nil
 }
 
-func (r *stubDeploymentsRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
+func (r *stubDeploymentsRepo) SchemaDropUnderWay(context.Context, string) (bool, error) {
+	return false, nil
+}
 
 // recordedSchemas records each candidate schema a handler asked to create or
 // drop, as "<release>/<schema>/<leg>", and hands nothing to a worker.
@@ -225,4 +227,10 @@ func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, releas
 	return nil, nil
 }
 
-func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }
+func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *stubDeploymentsRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+	return nil, nil
+}

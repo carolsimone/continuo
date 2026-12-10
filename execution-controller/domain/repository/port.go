@@ -97,6 +97,10 @@ type DeploymentRepository interface {
 	// read from its rows that used a candidate schema (a schema Job's try, or
 	// a validation or seed-build row); found is false when it has none.
 	CandidateSchemaTenant(ctx context.Context, releaseID string) (tenantID string, found bool, err error)
+	// LockOverdueProbes locks and returns every view probe's try that still
+	// awaits its answer wait after it was written, skipping rows another
+	// transaction holds.
+	LockOverdueProbes(ctx context.Context, wait time.Duration) ([]*model.Deployment, error)
 }
 
 // ValidationAggregateRepository guards single emission of a per-release leg

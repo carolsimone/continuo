@@ -82,7 +82,6 @@ type Deps struct {
 	Lookup      ports.JobLookup
 	Terminator  ports.JobTerminator
 	Logs        ports.PodLogReader
-	Prober      ports.ViewProber
 	Uploader    ports.LogUploader
 	Queue       ports.ObservationQueue
 	Outcomes    *outcomes.Recorder
@@ -421,8 +420,8 @@ func (o *Observer) finish(ctx context.Context, dep *model.Deployment, obs model.
 }
 
 // settleEnded settles an attempt a live read shows ended: it reads the log if
-// none is kept yet, probes the views a late-binding seed load may have left
-// stale, and, in one transaction, records what the cache and the live read
+// none is kept yet, answers the views a late-binding seed load may have left
+// stale as not probed, and, in one transaction, records what the cache and the live read
 // show. It adds unexplained only when the recorded facts cannot explain the
 // outcome, then classifies the attempt and writes its result. The row is locked
 // by then, so what every replica recorded counts.
@@ -433,7 +432,7 @@ func (o *Observer) settleEnded(ctx context.Context, dep *model.Deployment, obs, 
 		logs = o.readLogs(ctx, dep)
 	}
 	// The facts the transaction will settle on, as far as they can be known
-	// before it: the probe waits on a Job, which no transaction may do.
+	// before it.
 	facts := dep.Facts()
 	endedFacts(func(f model.AttemptFacts) { facts, _ = facts.Merge(f) }, func() model.AttemptFacts { return facts },
 		obs, live, logs, unexplained, now)

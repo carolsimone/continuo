@@ -4,7 +4,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
@@ -114,10 +113,8 @@ func jobPodSpecKinds(t *testing.T) map[string]corev1.PodSpec {
 	spec, err = buildSchemaOpPodSpec(schemaOpEnsure, "_candidate_rel1")
 	add("schema op", spec, err)
 
-	probe, err := probeJob(ports.ProbeRequest{JobName: "finance-seed-fx", NodeID: "analytics.seed_fx_rates_eur",
-		Views: []string{"reporting.fx_rates_view"}}, "default")
-	require.NoError(t, err, "probe views")
-	specs["probe views"] = probe.Spec.Template.Spec
+	spec, err = buildProbePodSpec("analytics.seed_fx_rates_eur", []string{"reporting.fx_rates_view"})
+	add("probe views", spec, err)
 	return specs
 }
 

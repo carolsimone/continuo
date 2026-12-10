@@ -23,8 +23,15 @@ import (
 // worker follows; pkg/workerprotocol.RecipeVersion repeats it in Hello.
 const Version uint32 = 1
 
-// KindTask is the kind of the Job of an attempt of a task.
-const KindTask = "task"
+// The kinds of Job a recipe describes: an attempt of a task, a schema Job,
+// which creates or drops a release check's candidate schema, and a view
+// probe, which asks the views a seed load may have left stale whether each
+// still answers.
+const (
+	KindTask      = "task"
+	KindSchema    = "schema"
+	KindViewProbe = "view_probe"
+)
 
 // WorkerLabel is the label the worker puts on every Job it creates, and on
 // its pod, naming itself. A recipe never sets it: execution-controller's own

@@ -544,6 +544,25 @@ func (r *deploymentsRepository) CandidateSchemaTenant(ctx context.Context, relea
 	return tenants[0], true, nil
 }
 
+// LockOverdueProbes locks every view probe's try that is starting or running
+// and was written wait or longer ago by the database's clock.
+func (r *deploymentsRepository) LockOverdueProbes(ctx context.Context, wait time.Duration) ([]*model.Deployment, error) {
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments
+		WHERE mode = $1 AND status IN ($2, $3) AND created_at <= now() - make_interval(secs => $4)
+		ORDER BY created_at
+		FOR UPDATE SKIP LOCKED`, string(model.ModeViewProbe), string(model.StatusStarting), string(model.StatusRunning),
+		wait.Seconds()); err != nil {
+		return nil, fmt.Errorf("lock the overdue view probes: %w", err)
+	}
+	out := make([]*model.Deployment, len(rows))
+	for i, row := range rows {
+		out[i] = r.toAggregate(row)
+	}
+	return out, nil
+}
+
 // workerModes binds model.WorkerModes as a text[] query parameter.
 func workerModes() any { return pq.Array(model.ModeStrings(model.WorkerModes())) }
 

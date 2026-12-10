@@ -215,6 +215,14 @@ func TestCompileAggregate_ScopedToMode(t *testing.T) {
 		"compile node must not leak into validation per_node_results")
 }
 
-func (r *modeScopedDepRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
+func (r *modeScopedDepRepo) SchemaDropUnderWay(context.Context, string) (bool, error) {
+	return false, nil
+}
 
-func (r *modeScopedDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }
+func (r *modeScopedDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *modeScopedDepRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+	return nil, nil
+}

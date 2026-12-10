@@ -6,10 +6,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"os"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,9 +17,9 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
@@ -53,13 +51,6 @@ func (noStops) JobReaped(string) {}
 // reports.
 func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	t.Helper()
-	return startWorkProbing(t, nil)
-}
-
-// startWorkProbing is startWork, with the views of a late-binding seed load
-// probed by prober.
-func startWorkProbing(t *testing.T, prober ports.ViewProber) (*harness, wakeSignal, *fakes.FakeLogUploader) {
-	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
 	signal := wakeSignal{ch: make(chan struct{}, 1)}
@@ -67,7 +58,8 @@ func startWorkProbing(t *testing.T, prober ports.ViewProber) (*harness, wakeSign
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	reports := workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
-		Uploader: uploader, StopMetrics: noStops{}, Prober: prober, Logger: quiet,
+		Uploader: uploader, StopMetrics: noStops{}, Logger: quiet,
+		Jobs: workerjobs.New(workerjobs.Deps{Recipes: probeRecipes{}, StartTimeout: time.Minute, Logger: quiet}),
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},
@@ -211,21 +203,12 @@ func exit(attempt, digest string, exitCode int32) *workerv1.FromWorker {
 			StartedAt: timestamppb.Now(), FinishedAt: timestamppb.Now()}}}}}
 }
 
-// heldProber holds every view probe until release is closed, and counts the
-// probes it was asked for.
-type heldProber struct {
-	release chan struct{}
-	asked   atomic.Int32
-}
+// probeRecipes writes a one-container recipe named after a view probe's Job.
+type probeRecipes struct{}
 
-func (p *heldProber) ProbeViews(ctx context.Context, _ ports.ProbeRequest) (string, error) {
-	p.asked.Add(1)
-	select {
-	case <-p.release:
-		return "", errors.New("no probe in this test")
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
+func (probeRecipes) WorkerJobRecipe(_ model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
+	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: job.JobName, StartTimeoutSeconds: 30, DeadlineSeconds: 40},
+		Containers: []recipe.Container{{Name: "probe-views", Image: "runtime@sha256:aa", Profile: recipe.ProfileNonroot}}}, nil
 }
 
 // assignSeedToWorker stores an attempt of tenant default's seed analytics.fx_rates,
@@ -246,16 +229,13 @@ func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	return d
 }
 
-// A late-binding seed load whose views are being probed keeps no other
-// report of the worker waiting: the probe runs off the connection's loop, so
-// another attempt's exit record is stored and answered meanwhile, and the
-// record sent again during the probe starts no second probe. Once the probe ends, the seed's record is answered too.
-func TestAProbedExitRecordKeepsNoOtherReportWaiting(t *testing.T) {
-	prober := &heldProber{release: make(chan struct{})}
-	h, _, _ := startWorkProbing(t, prober)
+// A late-binding seed load whose views need probing is answered ExitStored
+// at once: its report waits for the probe, whose Run goes to the same
+// worker, and no transaction waits for the probe.
+func TestALateBindingSeedLoadIsAnsweredStoredWhileItsReportWaitsForTheProbe(t *testing.T) {
+	h, signal, _ := startWork(t)
 	cert := h.register(t, "worker")
 	seed := assignSeedToWorker(t, h.db)
-	other := assignToWorker(t, h.db)
 	stream, cancel := connect(t, h, cert, 0)
 	defer cancel()
 
@@ -268,20 +248,20 @@ func TestAProbedExitRecordKeepsNoOtherReportWaiting(t *testing.T) {
 	seedExit.GetExit().Containers = append([]*workerv1.ContainerEnd{{Name: "dependents-check", Init: true, Terminated: true,
 		StartedAt: start, FinishedAt: start, ResultBlock: block}}, seedExit.GetExit().Containers...)
 	require.NoError(t, stream.Send(seedExit))
-	require.Eventually(t, func() bool { return prober.asked.Load() == 1 }, 10*time.Second, 10*time.Millisecond, "the probe started")
-	require.NoError(t, stream.Send(seedExit))
-	require.NoError(t, stream.Send(exit(other.ID().String(), "sha256:other", 0)))
 
 	stored := recvExitStored(t, stream)
-	assert.Equal(t, other.ID().String(), stored.GetAttempt(), "answered while the seed's views are probed")
-	assert.Equal(t, int32(1), prober.asked.Load(), "the record sent again started no second probe")
-
-	close(prober.release)
-	stored = recvExitStored(t, stream)
 	assert.Equal(t, seed.ID().String(), stored.GetAttempt())
 	var status string
 	require.NoError(t, h.db.Get(&status, `SELECT status FROM deployments WHERE id = $1`, seed.ID()))
-	assert.Equal(t, "done", status)
+	assert.NotEqual(t, "done", status, "the load's report waits for the probe")
+
+	signal.ch <- struct{}{}
+	probeRun := recvIntent(t, stream).GetRun()
+	require.NotNil(t, probeRun, "the probe's Run goes to the seed load's worker")
+	var probeOf string
+	require.NoError(t, h.db.Get(&probeOf, `SELECT job_params->>'probe_of' FROM deployments WHERE id = $1`, probeRun.GetAttempt()))
+	assert.Equal(t, seed.ID().String(), probeOf)
+	assert.Equal(t, "probe-views", probeRun.GetRecipe().GetContainers()[0].GetName())
 }
 
 // After Welcome the instance numbers the worker's unsent Run and sends it,

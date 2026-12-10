@@ -21,10 +21,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// namedRecipes writes a recipe of one container that names the try's Job.
-type namedRecipes struct{}
+// jobRecipes writes a recipe of one container that names the try's Job, or
+// fails a view probe's with probeErr.
+type jobRecipes struct{ probeErr error }
 
-func (namedRecipes) WorkerJobRecipe(_ model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
+func (r *jobRecipes) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
+	if mode == model.ModeViewProbe && r.probeErr != nil {
+		return recipe.Recipe{}, r.probeErr
+	}
 	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: job.JobName, StartTimeoutSeconds: 60, DeadlineSeconds: 360},
 		Containers: []recipe.Container{{Name: "schema-op", Image: "runtime@sha256:aa", Profile: recipe.ProfileNonroot}}}, nil
 }

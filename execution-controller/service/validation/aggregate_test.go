@@ -194,4 +194,10 @@ func (*fakeDepRepo) HasAttemptAfter(context.Context, string, int) (bool, error) 
 
 func (r *fakeDepRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
 
-func (r *fakeDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) { return "", false, nil }
+func (r *fakeDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (r *fakeDepRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+	return nil, nil
+}
