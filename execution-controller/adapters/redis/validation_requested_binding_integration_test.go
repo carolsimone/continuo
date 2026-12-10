@@ -58,7 +58,7 @@ func newLegFixture(t *testing.T, db *sqlx.DB) *legFixture {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	return &legFixture{db: db, notified: &recordedNotifications{}, logger: logger,
-		jobs: workerjobs.New(workerjobs.Deps{Recipes: namedRecipes{}, StartTimeout: 5 * time.Minute, Logger: logger})}
+		jobs: workerjobs.New(workerjobs.Deps{Recipes: namedRecipes{}, Logger: logger})}
 }
 
 // registerWorker gives the leg's tenant its worker "worker".

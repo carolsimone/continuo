@@ -13,11 +13,11 @@
     "stop_on_start_error": true
   },
   "scratch": [
-    "tmp-schema-op"
+    "tmp-schema-job"
   ],
   "containers": [
     {
-      "name": "schema-op",
+      "name": "schema-job",
       "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
       "command": [
         "continuo-runtime",
@@ -38,7 +38,7 @@
       ],
       "mounts": [
         {
-          "scratch": "tmp-schema-op",
+          "scratch": "tmp-schema-job",
           "path": "/tmp"
         }
       ],

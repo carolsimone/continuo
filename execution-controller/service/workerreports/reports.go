@@ -294,10 +294,7 @@ func (s *Service) holdForProbe(ctx context.Context, u uow.UnitOfWork, d *model.D
 // printed no answer, each view not probed with the reason. A load that no
 // longer waits (SettleOverdueProbes gave up on the probe) is left as it is.
 func (s *Service) answerProbe(ctx context.Context, u uow.UnitOfWork, probe *model.Deployment, block string) error {
-	verdict := model.Classify(probe.Facts())
-	if !verdict.Succeeded && !verdict.Stopped {
-		probe.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
-	}
+	verdict := classify(probe)
 	message := reports.FailureMessage(probe.Facts(), s.deps.ErrorMessageMaxLen)
 	if err := probe.EndTry(verdict, message, s.now()); err != nil {
 		return err
@@ -441,10 +438,7 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 // A schema Job's try is decided by Jobs instead: it reports nothing to
 // run-controller.
 func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deployment) error {
-	verdict := model.Classify(d.Facts())
-	if !verdict.Succeeded && !verdict.Stopped {
-		d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
-	}
+	verdict := classify(d)
 	if d.Mode().IsWorkerJob() {
 		return s.settleWorkerJob(ctx, u, d)
 	}
@@ -463,6 +457,17 @@ func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deploym
 	return nil
 }
 
+// classify judges d by its facts (model.Classify) and, when it failed, notes
+// the fallback message of its reason, which a failure with no message of its
+// own reports.
+func classify(d *model.Deployment) model.Verdict {
+	verdict := model.Classify(d.Facts())
+	if !verdict.Succeeded && !verdict.Stopped {
+		d.Observe(model.AttemptFacts{Reason: verdict.Reason, Message: model.FallbackMessage(verdict.Reason)})
+	}
+	return verdict
+}
+
 // settleWorkerJob decides how a schema Job's or a view probe's try ended,
 // its facts recorded on d (a probe that ended with no exit record answers
 // nothing): the failure message is the one a task's attempt would report.
@@ -475,12 +480,14 @@ func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *mode
 }
 
 // SettleStopsOfOfflineWorkers settles, in one transaction, each attempt of a
-// worker asked to stop that awaits its exit record while its worker has no
-// working connection, once the moment no pod of it can run has passed
+// worker asked to stop, and each schema Job's or view probe's try, that
+// awaits its exit record while its worker has no working connection, once
+// the moment no pod of it can run has passed
 // (model.Deployment.NoPodRunsAfter, from the deadline its recipe gave its
 // Job): Kubernetes enforced the Job's deadline in the worker's cluster, so
-// the attempt ends stopped, its report noting since when the worker is
-// offline, and its Job capacity is freed. The worker's exit record, should it return, is answered stored and
+// an attempt asked to stop ends stopped, its report noting since when the
+// worker is offline, a try fails (failWhileOffline), and its Job capacity
+// is freed. The worker's exit record, should it return, is answered stored and
 // changes nothing. It returns how many attempts it settled.
 func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) {
 	settled := 0
@@ -492,6 +499,13 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 		for _, stop := range stops {
 			d := stop.Deployment
 			if at, ok := d.NoPodRunsAfter(stop.JobDeadline); !ok || now.Before(at) {
+				continue
+			}
+			if d.Mode().IsWorkerJob() {
+				if err := s.failWhileOffline(ctx, u, d, stop.OfflineSince); err != nil {
+					return err
+				}
+				settled++
 				continue
 			}
 			note, err := d.SettleStoppedWhileOffline(stop.OfflineSince, now)
@@ -516,6 +530,20 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 		return 0, fmt.Errorf("settle the stopped attempts of offline workers: %w", err)
 	}
 	return settled, nil
+}
+
+// failWhileOffline fails the schema Job's or view probe's try d, whose
+// worker has stayed offline since since past the moment no pod of it can
+// run, and decides what follows as for any failed try (settle): a schema Job
+// tries again, a probe leaves its views not probed.
+func (s *Service) failWhileOffline(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, since time.Time) error {
+	note, err := d.FailWhileOffline(since)
+	if err != nil {
+		return err
+	}
+	s.deps.Logger.Warn("A try of the worker's stayed unanswered until no pod of it could run; it fails",
+		"mode", d.Mode(), "deployment_id", d.ID(), "worker", d.WorkerID(), "note", note)
+	return s.settle(ctx, u, d)
 }
 
 // FailUnansweredRuns fails each attempt whose Run the worker has not

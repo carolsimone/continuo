@@ -20,8 +20,8 @@ var _ ports.WorkerJobRecipes = (*Deployer)(nil)
 // The ops of continuo's own Jobs the worker runs, which the validation image's
 // runner takes as VALIDATION_OP.
 const (
-	schemaOpEnsure = "ensure_schema"
-	schemaOpDrop   = "drop_schema"
+	ensureSchemaOp = "ensure_schema"
+	dropSchemaOp   = "drop_schema"
 	probeViewsOp   = "probe_views"
 )
 
@@ -32,10 +32,11 @@ const (
 	schemaJobRunTime = 5 * time.Minute
 	// probeStartTimeout and probeDeadline bound a view probe's Job: its pod
 	// starts within the first and the Job ends within the second, both
-	// counted from the Job's creation, under the 40 seconds the seed load's
-	// report waits for its answer (viewprobe.Timeout).
-	probeStartTimeout = 30 * time.Second
-	probeDeadline     = 40 * time.Second
+	// counted from the Job's creation, so the probe ends before the 40
+	// seconds the seed load's report waits for its answer
+	// (model.ViewProbeWait), which count from before the Job exists.
+	probeStartTimeout = 20 * time.Second
+	probeDeadline     = 30 * time.Second
 	// probeContainer is the name of the view probe's only container.
 	probeContainer = "probe-views"
 )
@@ -57,7 +58,7 @@ var candidateSchemaNameRe = regexp.MustCompile(`^_candidate_[a-zA-Z0-9_]+$`)
 // ensure_schema or drop_schema on the candidate schema, its Job labelled
 // app=continuo-schema-op, and its deadline the start timeout plus 5 minutes;
 // the probe's op is probe_views on the views, its Job labelled
-// app=continuo-probe, which starts within 30 seconds and ends within 40. Neither label is
+// app=continuo-probe, which starts within 20 seconds and ends within 30. Neither label is
 // app=dbt-job, so no such Job ever reaches execution-controller's own Job
 // watch. A schema that is not a candidate schema, a missing validation image
 // or warehouse Secret, and any other mode are refused, permanently.
@@ -71,16 +72,19 @@ func (d *Deployer) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (reci
 	)
 	switch mode {
 	case model.ModeSchemaCreate, model.ModeSchemaDrop:
-		op := schemaOpEnsure
+		op := ensureSchemaOp
 		if mode == model.ModeSchemaDrop {
-			op = schemaOpDrop
+			op = dropSchemaOp
 		}
 		if !candidateSchemaNameRe.MatchString(job.CandidateSchema) {
 			return recipe.Recipe{}, errors.Join(events.ErrPermanent,
 				fmt.Errorf("refusing to run %s on non-candidate schema %q", op, job.CandidateSchema))
 		}
-		spec, err = buildSchemaOpPodSpec(op, job.CandidateSchema)
+		spec, err = buildSchemaJobPodSpec(op, job.CandidateSchema)
 		kind, startTimeout, end = recipe.KindSchema, d.startTimeout, d.startTimeout+schemaJobRunTime
+		// app=continuo-schema-op is the label installed clusters select on:
+		// the chart's NetworkPolicy lets these pods reach the bundled
+		// warehouse by it.
 		labels = map[string]string{"app": "continuo-schema-op", "schema-op": op,
 			"candidate-schema": sanitizeK8sLabel(job.CandidateSchema)}
 	case model.ModeViewProbe:
@@ -110,14 +114,14 @@ func (d *Deployer) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (reci
 	return r, nil
 }
 
-// buildSchemaOpPodSpec constructs the pod of a schema Job: the validation
+// buildSchemaJobPodSpec constructs the pod of a schema Job: the validation
 // image (VALIDATION_IMAGE) under the explicit validation command, with the
 // operator's warehouse Secret attached via envFrom, invoking the
 // ensure_schema or drop_schema op on DBT_TARGET_SCHEMA: one short-lived
 // container that runs one DDL statement through the engine adapter and exits.
 // No storage keys, no candidate SQL, no table.
-func buildSchemaOpPodSpec(op, candidateSchema string) (corev1.PodSpec, error) {
-	return validationOpPodSpec("schema-op", "schema op "+op, []corev1.EnvVar{
+func buildSchemaJobPodSpec(op, candidateSchema string) (corev1.PodSpec, error) {
+	return validationOpPodSpec("schema-job", "the schema Job "+op, []corev1.EnvVar{
 		{Name: "DBT_TARGET_SCHEMA", Value: candidateSchema},
 		{Name: "VALIDATION_OP", Value: op},
 	})

@@ -6,8 +6,8 @@
     "labels": {
       "app": "continuo-probe"
     },
-    "start_timeout_seconds": 30,
-    "deadline_seconds": 40,
+    "start_timeout_seconds": 20,
+    "deadline_seconds": 30,
     "stop_on_start_error": true
   },
   "scratch": [

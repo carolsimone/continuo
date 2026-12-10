@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/google/uuid"
 )
 
@@ -88,6 +89,39 @@ func workerJobName(mode Mode, job command.WorkerJob, id uuid.UUID) string {
 		head = strings.TrimRight(head[:room], "-")
 	}
 	return prefix + head + suffix
+}
+
+// How long the worker may take to create the Job of a try it was handed (the
+// try's start-by time, counted from the hand-over): a schema Job's a minute,
+// enough for a worker that reconnects, so a worker that does not answer
+// fails the try soon after (UnansweredRun); a view probe's ViewProbeWait,
+// the time its seed load's report waits for its answer.
+const (
+	SchemaJobStartWithin = time.Minute
+	ViewProbeWait        = 40 * time.Second
+)
+
+// StartWithin is how long the worker may take to create the Job of a try of
+// mode, a schema Job or a view probe.
+func StartWithin(mode Mode) time.Duration {
+	if mode == ModeViewProbe {
+		return ViewProbeWait
+	}
+	return SchemaJobStartWithin
+}
+
+// FailWhileOffline fails a schema Job's or a view probe's try handed to a
+// worker that stayed offline past the moment no pod of it can run
+// (NoPodRunsAfter): its Job, if the worker created one, ended in the
+// worker's cluster, and only a worker that comes back could say how. It
+// returns the note the try fails with.
+func (d *Deployment) FailWhileOffline(since time.Time) (string, error) {
+	if !d.mode.IsWorkerJob() || !d.RunsOnWorker() || !d.AwaitingResult() || d.worker.exitDigest != "" {
+		return "", fmt.Errorf("deployment %s in status %q is no try of a worker awaiting its exit record", d.id, d.status)
+	}
+	note := "worker offline since " + since.UTC().Format(time.RFC3339)
+	d.Observe(AttemptFacts{Reason: pkgmodel.FailureReasonWorkerOffline, Message: note})
+	return note, nil
 }
 
 // The tries of a schema Job: a create is tried three times, 5 then 10

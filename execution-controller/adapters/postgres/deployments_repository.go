@@ -645,11 +645,14 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 		FROM deployments d
 		JOIN worker_connections c ON c.tenant_id = d.tenant_id AND c.worker_id = d.worker_id
 		LEFT JOIN worker_intents i ON i.deployment_id = d.id AND i.kind = '`+workerconn.IntentKindRun+`'
-		WHERE d.mode = $1 AND d.status = $2 AND d.exit_digest IS NULL
+		WHERE ((d.mode = $1 AND d.status = $2) OR (d.mode = ANY($3) AND d.status IN ($4, $5)))
+		  AND d.exit_digest IS NULL
 		  AND d.start_by IS NOT NULL AND d.start_by < now()
 		  AND (c.valid_until IS NULL OR c.valid_until < now())
 		ORDER BY d.id
-		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating)); err != nil {
+		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating),
+		pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeSchemaDrop, model.ModeViewProbe})),
+		string(model.StatusStarting), string(model.StatusRunning)); err != nil {
 		return nil, time.Time{}, fmt.Errorf("lock the stopped attempts of offline workers: %w", err)
 	}
 	if len(locked) == 0 {

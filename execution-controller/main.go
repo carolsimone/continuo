@@ -250,7 +250,7 @@ func main() {
 	// and the view probe of a seed load, are tries the worker runs: each is
 	// handed to the tenant's worker in the transaction that decides it, and
 	// execution-controller never connects to the warehouse.
-	workerJobs := workerjobs.New(workerjobs.Deps{Recipes: k8sDeployer, StartTimeout: cfg.JobStartTimeout, Logger: logger})
+	workerJobs := workerjobs.New(workerjobs.Deps{Recipes: k8sDeployer, Logger: logger})
 
 	// The log uploader writes through the shared object-storage client as its
 	// objectstore.Writer role. Static S3 keys when both are set; otherwise the

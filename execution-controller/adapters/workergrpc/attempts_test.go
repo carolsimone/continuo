@@ -59,7 +59,7 @@ func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	reports := workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
 		Uploader: uploader, StopMetrics: noStops{}, Logger: quiet,
-		Jobs: workerjobs.New(workerjobs.Deps{Recipes: probeRecipes{}, StartTimeout: time.Minute, Logger: quiet}),
+		Jobs: workerjobs.New(workerjobs.Deps{Recipes: probeRecipes{}, Logger: quiet}),
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},

@@ -18,7 +18,7 @@ import (
 
 // Timeout is how long a seed load's report waits for its view probe's
 // answer, from the moment the load's exit record is stored.
-const Timeout = 40 * time.Second
+const Timeout = model.ViewProbeWait
 
 // CheckInterval is how often execution-controller looks for view probes
 // whose answer is overdue.

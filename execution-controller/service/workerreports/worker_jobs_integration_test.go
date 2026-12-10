@@ -5,6 +5,7 @@ package workerreports_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
+	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/google/uuid"
@@ -22,24 +24,35 @@ import (
 )
 
 // jobRecipes writes a recipe of one container that names the try's Job, or
-// fails a view probe's with probeErr.
-type jobRecipes struct{ probeErr error }
+// fails a view probe's with probeErr and a schema Job's with schemaErr.
+type jobRecipes struct{ probeErr, schemaErr error }
 
 func (r *jobRecipes) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
 	if mode == model.ModeViewProbe && r.probeErr != nil {
 		return recipe.Recipe{}, r.probeErr
 	}
+	if mode != model.ModeViewProbe && r.schemaErr != nil {
+		return recipe.Recipe{}, r.schemaErr
+	}
 	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: job.JobName, StartTimeoutSeconds: 60, DeadlineSeconds: 360},
 		Containers: []recipe.Container{{Name: "schema-op", Image: "runtime@sha256:aa", Profile: recipe.ProfileNonroot}}}, nil
 }
 
-// inTx runs fn in one committed transaction.
+// inTx runs fn in one committed transaction; a failed assertion in fn rolls
+// it back, so the test database's cleanup is not left waiting on its locks.
 func (f *fixture) inTx(t *testing.T, fn func(uow.UnitOfWork)) {
 	t.Helper()
 	u := postgres.NewPostgresUnitOfWork(f.db, logger())
 	require.NoError(t, u.Begin(context.Background()))
+	committed := false
+	defer func() {
+		if !committed {
+			_ = u.Rollback()
+		}
+	}()
 	fn(u)
 	require.NoError(t, u.Commit())
+	committed = true
 }
 
 // gatedLeg stores the validation leg of a new release, a root node and a node
@@ -64,7 +77,9 @@ func (f *fixture) gatedLeg(t *testing.T) string {
 		}
 		handed, err := f.jobs.CreateSchema(ctx, u, acme.TenantID, release, "_candidate_"+release, model.ModeValidation)
 		require.NoError(t, err)
-		require.NotNil(t, handed)
+		if f.recipes.schemaErr == nil {
+			require.NotNil(t, handed)
+		}
 	})
 	return release
 }
@@ -251,4 +266,61 @@ func TestDropSchema_ACheckThatUsedNoSchemaHereDropsNothing(t *testing.T) {
 		assert.Nil(t, handed)
 	})
 	assert.Empty(t, f.tries(t, model.ModeSchemaDrop, release))
+}
+
+// A schema Job's Run must reach the worker within a minute: a worker that
+// does not answer it fails the try 30 seconds after that, not after a task's
+// start timeout.
+func TestCreateSchema_TheWorkerMustCreateTheJobWithinAMinute(t *testing.T) {
+	f := newFixture(t)
+	before := time.Now()
+	release := f.gatedLeg(t)
+	try := f.tries(t, model.ModeSchemaCreate, release)[0]
+	require.NotNil(t, try.StartBy())
+	assert.WithinDuration(t, before.Add(time.Minute), *try.StartBy(), 5*time.Second)
+}
+
+// A schema Job whose recipe can never be written (a schema that is no
+// candidate schema, an install with no validation image) is not tried again:
+// its leg fails at once with the reason.
+func TestCreateSchema_ARecipeThatCanNeverBeWrittenFailsTheLegAtOnce(t *testing.T) {
+	f := newFixture(t)
+	f.recipes.schemaErr = errors.Join(pkgevents.ErrPermanent, errors.New("VALIDATION_IMAGE not configured"))
+	release := f.gatedLeg(t)
+
+	tries := f.tries(t, model.ModeSchemaCreate, release)
+	require.Len(t, tries, 1, "no second try")
+	assert.Equal(t, "failed", tries[0].Outcome())
+	assert.Equal(t, map[string]string{"model.shop.orders": "skipped", "model.shop.daily": "skipped"}, f.legStatuses(t, release))
+	results := f.legResults(t, release)
+	require.NotEmpty(t, results)
+	assert.Equal(t, true, results[len(results)-1]["candidate_schema_not_created"])
+}
+
+// A schema Job's try the worker accepted, whose worker then stays offline,
+// fails once no pod of it can run any more (its start-by time, its Job's
+// deadline and the pods' grace period have passed), and the next try waits
+// its turn: the leg never waits on a worker that does not come back.
+func TestSettleStopsOfOfflineWorkers_AnAcceptedSchemaJobOfAnOfflineWorkerIsTriedAgain(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	release := f.gatedLeg(t)
+	first := f.tries(t, model.ModeSchemaCreate, release)[0]
+	// The recipe's deadline is 360 s (jobRecipes); the try was handed over
+	// long enough ago that no pod of it can run.
+	_, err := f.db.Exec(`UPDATE deployments SET start_by = now() - interval '7 minutes', deployed_at = now() - interval '7 minutes' WHERE id = $1`, first.ID())
+	require.NoError(t, err)
+	f.goOffline(t)
+
+	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, settled)
+
+	tries := f.tries(t, model.ModeSchemaCreate, release)
+	require.Len(t, tries, 2)
+	assert.Equal(t, "failed", tries[0].Outcome())
+	require.NotNil(t, tries[0].ErrorMessage())
+	assert.Contains(t, *tries[0].ErrorMessage(), "worker offline since ")
+	assert.Equal(t, model.StatusPending, tries[1].Status())
+	assert.Empty(t, f.reports(t))
 }

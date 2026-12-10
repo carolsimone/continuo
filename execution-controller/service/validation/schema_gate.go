@@ -21,6 +21,13 @@ var legEmits = map[model.Mode]emitConfig{
 // model.ModeSeedBuild) held for its candidate schema, which now exists, as
 // it would have queued without the gate.
 func OpenSchemaGate(ctx context.Context, repo repository.DeploymentRepository, releaseID string, leg model.Mode, now time.Time) error {
+	return eachGatedRow(ctx, repo, releaseID, leg, func(d *model.Deployment) error { return d.OpenGate(now) })
+}
+
+// eachGatedRow changes each row of release's leg held for its candidate
+// schema with change, and saves it.
+func eachGatedRow(ctx context.Context, repo repository.DeploymentRepository, releaseID string, leg model.Mode,
+	change func(*model.Deployment) error) error {
 	rows, err := repo.ListValidationByRelease(ctx, releaseID, leg)
 	if err != nil {
 		return fmt.Errorf("list the %s rows of release %s: %w", leg, releaseID, err)
@@ -29,7 +36,7 @@ func OpenSchemaGate(ctx context.Context, repo repository.DeploymentRepository, r
 		if d.Status() != model.StatusGated {
 			continue
 		}
-		if err := d.OpenGate(now); err != nil {
+		if err := change(d); err != nil {
 			return err
 		}
 		if err := repo.Save(ctx, d); err != nil {
@@ -53,21 +60,15 @@ func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, o
 	if err := aggRepo.LockRelease(ctx, releaseID, cfg.mode); err != nil {
 		return fmt.Errorf("lock release for the failed schema gate: %w", err)
 	}
-	rows, err := repo.ListValidationByRelease(ctx, releaseID, leg)
-	if err != nil {
-		return fmt.Errorf("list the %s rows of release %s: %w", leg, releaseID, err)
+	var skipped []*model.Deployment
+	if err := eachGatedRow(ctx, repo, releaseID, leg, func(d *model.Deployment) error {
+		skipped = append(skipped, d)
+		return d.SkipForSchema(message, now)
+	}); err != nil {
+		return err
 	}
-	for _, d := range rows {
-		if d.Status() != model.StatusGated {
-			continue
-		}
-		if err := d.SkipForSchema(message, now); err != nil {
-			return err
-		}
-		if err := repo.Save(ctx, d); err != nil {
-			return fmt.Errorf("save %s: %w", d.NodeID(), err)
-		}
-		if leg == model.ModeValidation {
+	if leg == model.ModeValidation {
+		for _, d := range skipped {
 			if err := emitPerNodeResult(ctx, outboxRepo, d.TenantID(),
 				perNodeResultPayload(releaseID, d.NodeID(), d.Outcome(), "", "", 0)); err != nil {
 				return err

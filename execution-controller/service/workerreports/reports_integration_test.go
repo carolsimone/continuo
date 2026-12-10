@@ -85,7 +85,7 @@ func newFixture(t *testing.T) *fixture {
 		f.uploads[key] = content
 		return nil
 	}}
-	f.jobs = workerjobs.New(workerjobs.Deps{Recipes: f.recipes, StartTimeout: 5 * time.Minute, Logger: logger()})
+	f.jobs = workerjobs.New(workerjobs.Deps{Recipes: f.recipes, Logger: logger()})
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
 		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Logger: logger(),

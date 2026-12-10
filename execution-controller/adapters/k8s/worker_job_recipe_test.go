@@ -53,7 +53,7 @@ func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, create.Containers, 1)
 	c := create.Main()
-	assert.Equal(t, "schema-op", c.Name)
+	assert.Equal(t, "schema-job", c.Name)
 	assert.Equal(t, []string{"continuo-runtime", "validation-op"}, c.Command)
 	assert.Equal(t, []string{"continuo-warehouse-validation"}, c.Secrets)
 	assert.ElementsMatch(t, []recipe.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_e2e_rel_669e6eb5"},
@@ -68,7 +68,7 @@ func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []recipe.EnvVar{{Name: "VALIDATION_OP", Value: "probe_views"},
 		{Name: "PROBE_VIEWS", Value: `["bi.fx_rates_report"]`}, {Name: "NODE_ID", Value: "analytics.fx_rates"}}, probe.Main().Env)
-	assert.LessOrEqual(t, probe.Job.DeadlineSeconds, uint32(40), "the probe's Job ends within the 40 seconds its seed load waits")
+	assert.Less(t, probe.Job.DeadlineSeconds, uint32(model.ViewProbeWait.Seconds()), "the probe's Job ends before its seed load stops waiting")
 }
 
 // The labels of a worker Job are valid label values, and keep the Job out of

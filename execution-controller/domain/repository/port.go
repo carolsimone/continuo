@@ -42,13 +42,15 @@ type DeploymentRepository interface {
 	// whatever status: the attempt a message of the worker names. It returns
 	// sql.ErrNoRows when there is none.
 	LoadForWorker(ctx context.Context, id uuid.UUID) (*model.Deployment, error)
-	// LockAcceptedOnWorker returns the production deployments the worker of
+	// LockAcceptedOnWorker returns the deployments (model.WorkerModes) the worker of
 	// tenantID and workerID accepted (it created or adopted their Jobs) that
 	// await their result and have no exit record, ordered by id, each locked
 	// for the rest of the transaction.
 	LockAcceptedOnWorker(ctx context.Context, tenantID, workerID string) ([]*model.Deployment, error)
 	// LockStopsOfOfflineWorkers returns the production deployments handed to a
-	// worker that were asked to stop (terminating), have a start-by time in
+	// worker that were asked to stop (terminating), and the schema Job and
+	// view probe tries handed to a worker that await their result (starting
+	// or running), that have a start-by time in
 	// the past and no exit record, and whose worker has no working connection
 	// (no instance holds its lease, or its lease ran out), each locked for the
 	// rest of the transaction, skipping one another transaction holds, with

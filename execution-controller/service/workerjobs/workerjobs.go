@@ -10,6 +10,7 @@ package workerjobs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -21,16 +22,15 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
-// Deps are the service's collaborators. StartTimeout, counted from the hand
-// over, is the latest time the worker may create a try's Job.
+// Deps are the service's collaborators.
 type Deps struct {
-	Recipes      ports.WorkerJobRecipes
-	StartTimeout time.Duration
-	Logger       *slog.Logger
+	Recipes ports.WorkerJobRecipes
+	Logger  *slog.Logger
 }
 
 // Service writes and decides schema Jobs and view probes; see the package
@@ -111,22 +111,37 @@ func (s *Service) Probe(ctx context.Context, st Store, parent *model.Deployment,
 	if err != nil {
 		return workerconn.Identity{}, fmt.Errorf("write the recipe of the view probe: %w", err)
 	}
-	if err := st.Deployments.Add(ctx, d); err != nil {
-		return workerconn.Identity{}, err
-	}
-	if err := d.Reserve(); err != nil {
+	if err := s.reserve(ctx, st, d); err != nil {
 		return workerconn.Identity{}, err
 	}
 	return s.handOver(ctx, st, d, parent.WorkerID(), r)
 }
 
-// Launch hands a reserved try the dispatcher claimed (a schema Job's try
-// after the first) to the tenant's worker. A try that cannot be handed over
-// fails, and the schema Job decides what follows (afterFailedTry). It returns
-// the worker to notify once the transaction commits, nil when nothing was
-// handed over.
+// Launch hands the reserved try d to its tenant's worker: a first try in the
+// transaction that writes it, a later one once the dispatcher claimed it. A
+// try that cannot be handed over (the tenant has no worker, its recipe cannot
+// be written) fails at once, and the schema Job decides what follows
+// (afterFailedTry). It returns the worker to notify once the transaction
+// commits, nil when nothing was handed over.
 func (s *Service) Launch(ctx context.Context, st Store, d *model.Deployment) (*workerconn.Identity, error) {
-	return s.handToTenantsWorker(ctx, st, d)
+	worker, found, err := st.Intents.WorkerOf(ctx, d.TenantID())
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, s.failBeforeHandOver(ctx, st, d, fmt.Sprintf("no worker of tenant %s is registered", d.TenantID()), false)
+	}
+	r, err := s.deps.Recipes.WorkerJobRecipe(d.Mode(), d.WorkerJob())
+	if err != nil {
+		// A recipe refused for good (no validation image, a schema that is
+		// no candidate schema) fails every try the same way.
+		return nil, s.failBeforeHandOver(ctx, st, d, err.Error(), errors.Is(err, events.ErrPermanent))
+	}
+	id, err := s.handOver(ctx, st, d, worker, r)
+	if err != nil {
+		return nil, err
+	}
+	return &id, nil
 }
 
 // start stores the first try of mode for job and hands it to the tenant's
@@ -136,40 +151,25 @@ func (s *Service) start(ctx context.Context, st Store, mode model.Mode, job comm
 	if err != nil {
 		return nil, err
 	}
+	if err := s.reserve(ctx, st, d); err != nil {
+		return nil, err
+	}
+	return s.Launch(ctx, st, d)
+}
+
+// reserve stores the new try d and reserves it, as the dispatcher's claim
+// would, so it is handed over at once.
+func (s *Service) reserve(ctx context.Context, st Store, d *model.Deployment) error {
 	if err := st.Deployments.Add(ctx, d); err != nil {
-		return nil, err
+		return err
 	}
-	if err := d.Reserve(); err != nil {
-		return nil, err
-	}
-	return s.handToTenantsWorker(ctx, st, d)
+	return d.Reserve()
 }
 
-// handToTenantsWorker hands the reserved try d to its tenant's worker; a try
-// that cannot be handed over (no worker, no recipe) fails at once and counts
-// as a failed try.
-func (s *Service) handToTenantsWorker(ctx context.Context, st Store, d *model.Deployment) (*workerconn.Identity, error) {
-	worker, found, err := st.Intents.WorkerOf(ctx, d.TenantID())
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		return nil, s.failBeforeHandOver(ctx, st, d, fmt.Sprintf("no worker of tenant %s is registered", d.TenantID()))
-	}
-	r, err := s.deps.Recipes.WorkerJobRecipe(d.Mode(), d.WorkerJob())
-	if err != nil {
-		return nil, s.failBeforeHandOver(ctx, st, d, err.Error())
-	}
-	id, err := s.handOver(ctx, st, d, worker, r)
-	if err != nil {
-		return nil, err
-	}
-	return &id, nil
-}
-
-// handOver assigns the reserved try d to worker and writes its Run intent.
+// handOver assigns the reserved try d to worker, which may create its Job
+// until model.StartWithin from now, and writes its Run intent.
 func (s *Service) handOver(ctx context.Context, st Store, d *model.Deployment, worker string, r recipe.Recipe) (workerconn.Identity, error) {
-	startBy := s.now().Add(s.deps.StartTimeout)
+	startBy := s.now().Add(model.StartWithin(d.Mode()))
 	if err := d.AssignToWorker(worker, startBy); err != nil {
 		return workerconn.Identity{}, err
 	}
@@ -188,15 +188,15 @@ func (s *Service) handOver(ctx context.Context, st Store, d *model.Deployment, w
 }
 
 // failBeforeHandOver ends the reserved try d failed with message and decides
-// what follows.
-func (s *Service) failBeforeHandOver(ctx context.Context, st Store, d *model.Deployment, message string) error {
+// what follows; a final failure leaves no try to follow.
+func (s *Service) failBeforeHandOver(ctx context.Context, st Store, d *model.Deployment, message string, final bool) error {
 	if err := d.FailBeforeHandOver(message, s.now()); err != nil {
 		return err
 	}
 	if err := st.Deployments.Save(ctx, d); err != nil {
 		return err
 	}
-	return s.afterFailedTry(ctx, st, d, message)
+	return s.afterFailedTry(ctx, st, d, message, final)
 }
 
 // Settle records how a schema Job's try the worker ran ended (its exit
@@ -216,7 +216,7 @@ func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, mes
 	}
 	job := d.WorkerJob()
 	if !v.Succeeded {
-		return s.afterFailedTry(ctx, st, d, message)
+		return s.afterFailedTry(ctx, st, d, message, false)
 	}
 	s.deps.Logger.Info("Schema Job succeeded", "mode", d.Mode(), "candidate_schema", job.CandidateSchema,
 		"release_id", job.ReleaseID, "try", job.Try)
@@ -226,11 +226,12 @@ func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, mes
 	return validation.OpenSchemaGate(ctx, st.Deployments, job.ReleaseID, model.Mode(job.Gates), s.now())
 }
 
-// afterFailedTry writes the schema Job's next try when it has one left, else
-// fails the create's leg with message, or logs that the drop gave up.
-func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deployment, message string) error {
+// afterFailedTry writes the schema Job's next try when it has one left and
+// the failure is not final, else fails the create's leg with message, or
+// logs that the drop gave up.
+func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deployment, message string, final bool) error {
 	job := d.WorkerJob()
-	if next, ok := d.NextTry(s.now()); ok {
+	if next, ok := d.NextTry(s.now()); ok && !final {
 		s.deps.Logger.Warn("A schema Job's try failed; it is tried again", "mode", d.Mode(),
 			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "try", job.Try,
 			"next_try_at", next.NextAttemptAt(), "message", message)

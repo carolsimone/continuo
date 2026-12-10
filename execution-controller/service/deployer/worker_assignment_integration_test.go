@@ -271,7 +271,7 @@ func TestDispatcher_HandsAWaitingSchemaJobTryToTheTenantsWorker(t *testing.T) {
 	notifier := &recordingNotifier{}
 	d := newTestDispatcherWith(db, &fakeDeployer{}, 50, deployer.DispatcherConfig{Worker: &deployer.WorkerPath{
 		Recipes: fakeRecipes{}, NewIntents: intentFactory, Notifier: notifier, StartTimeout: 15 * time.Minute,
-		Jobs: workerjobs.New(workerjobs.Deps{Recipes: namedJobRecipes{}, StartTimeout: 5 * time.Minute, Logger: testLogger()}),
+		Jobs: workerjobs.New(workerjobs.Deps{Recipes: namedJobRecipes{}, Logger: testLogger()}),
 	}}, admissionFactory)
 	try, err := model.NewWorkerJob(model.ModeSchemaCreate, command.WorkerJob{TenantID: "default", ReleaseID: "rel-1",
 		CandidateSchema: "_candidate_rel_1", Gates: string(model.ModeValidation), Try: 2}, time.Now().Add(-time.Second))

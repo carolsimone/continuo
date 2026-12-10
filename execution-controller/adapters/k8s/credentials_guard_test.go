@@ -110,7 +110,7 @@ func jobPodSpecKinds(t *testing.T) map[string]corev1.PodSpec {
 	spec, err = buildCompilePodSpec(compile, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	add("compile", spec, err)
 
-	spec, err = buildSchemaOpPodSpec(schemaOpEnsure, "_candidate_rel1")
+	spec, err = buildSchemaJobPodSpec(ensureSchemaOp, "_candidate_rel1")
 	add("schema op", spec, err)
 
 	spec, err = buildProbePodSpec("analytics.seed_fx_rates_eur", []string{"reporting.fx_rates_view"})
