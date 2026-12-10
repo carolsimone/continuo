@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/google/uuid"
@@ -206,4 +207,20 @@ type notifiedIntents struct{ workers []workerconn.Identity }
 func (n *notifiedIntents) Notify(_ context.Context, id workerconn.Identity) error {
 	n.workers = append(n.workers, id)
 	return nil
+}
+
+func (r *stubDeploymentsRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
+
+// recordedSchemas records each candidate schema a handler asked to create or
+// drop, as "<release>/<schema>/<leg>", and hands nothing to a worker.
+type recordedSchemas struct{ created, dropped []string }
+
+func (r *recordedSchemas) CreateSchema(_ context.Context, _ uow.UnitOfWork, _, releaseID, schema string, gates model.Mode) (*workerconn.Identity, error) {
+	r.created = append(r.created, releaseID+"/"+schema+"/"+string(gates))
+	return nil, nil
+}
+
+func (r *recordedSchemas) DropSchema(_ context.Context, _ uow.UnitOfWork, _, releaseID, schema string) (*workerconn.Identity, error) {
+	r.dropped = append(r.dropped, releaseID+"/"+schema)
+	return nil, nil
 }

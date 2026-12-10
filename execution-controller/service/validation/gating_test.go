@@ -483,3 +483,5 @@ func (*chainDepRepo) LoadByTaskAttempt(context.Context, string, int) (*model.Dep
 func (*chainDepRepo) HasAttemptAfter(context.Context, string, int) (bool, error) {
 	panic("HasAttemptAfter not used by these tests")
 }
+
+func (r *chainDepRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }

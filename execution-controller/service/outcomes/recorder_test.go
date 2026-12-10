@@ -253,3 +253,5 @@ func (*stubDeploymentsRepo) LoadByTaskAttempt(context.Context, string, int) (*mo
 func (*stubDeploymentsRepo) HasAttemptAfter(context.Context, string, int) (bool, error) {
 	panic("HasAttemptAfter not used by these tests")
 }
+
+func (r *stubDeploymentsRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }

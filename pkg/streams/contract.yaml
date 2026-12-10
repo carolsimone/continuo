@@ -363,6 +363,10 @@ vocabularies:
         const: UpstreamBuildFromProdFailed
         healable: false
         description: the release check could not build an unchanged upstream from its production table; a run of that node, not a code change, settles it.
+      - value: candidate_schema_not_created
+        const: CandidateSchemaNotCreated
+        healable: false
+        description: the release check could not create its candidate schema in the warehouse, so no node of the leg ran; the detail carries the schema Job's message (a missing right, an unreachable warehouse, an image that cannot be pulled), which no change to the release's code fixes.
 
   - name: validation_op
     const: ValidationOp
@@ -607,6 +611,9 @@ vocabularies:
       - value: control_plane_unavailable
         const: ControlPlaneUnavailable
         description: the attempt's Run was still unsent 30 seconds after its start-by time because continuo's control plane could not deliver it; the attempt fails control_plane_unavailable.
+      - value: probe_overdue
+        const: ProbeOverdue
+        description: a view probe's Run was still unsent when the seed load it probes for stopped waiting for its answer (40 seconds); the load reports those views not probed.
 
   - name: worker_file_state
     const: WorkerFileState

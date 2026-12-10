@@ -89,6 +89,10 @@ type DeploymentRepository interface {
 	// job_params). service/validation's propagateGating uses it to compute
 	// downstream readiness and to skip transitive downstreams on failure.
 	ListValidationByRelease(ctx context.Context, releaseID string, mode model.Mode) ([]*model.Deployment, error)
+	// SchemaDropUnderWay reports whether a try of the schema Job that drops
+	// schema is waiting or in flight, so a teardown asked again writes no
+	// second drop beside it.
+	SchemaDropUnderWay(ctx context.Context, schema string) (bool, error)
 }
 
 // ValidationAggregateRepository guards single emission of a per-release leg

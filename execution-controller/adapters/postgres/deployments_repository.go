@@ -78,7 +78,23 @@ func (r *deploymentsRepository) Add(ctx context.Context, d *model.Deployment) er
 		releaseID, nodeID *string
 		err               error
 	)
-	if d.Mode() == model.ModeValidation || d.Mode() == model.ModeSeedBuild || d.Mode() == model.ModeCompile {
+	switch {
+	case d.Mode().IsWorkerJob():
+		job := d.WorkerJob()
+		if jobParams, err = json.Marshal(serialization.WorkerJobFromDomain(job)); err != nil {
+			return fmt.Errorf("marshal worker job command: %w", err)
+		}
+		// task_id/run_id are NOT NULL; a schema Job or a view probe has no
+		// task, so both name the try itself.
+		taskID, runID = d.ID(), d.ID()
+		if d.Mode() == model.ModeViewProbe {
+			nid := job.NodeID
+			nodeID = &nid
+		} else {
+			rid, schema := job.ReleaseID, job.CandidateSchema
+			releaseID, nodeID = &rid, &schema
+		}
+	case d.Mode().IsLeg():
 		vcmd := d.ValidationCommand()
 		if jobParams, err = json.Marshal(serialization.ValidationDeployTaskFromDomain(vcmd)); err != nil {
 			return fmt.Errorf("marshal validation deploy command: %w", err)
@@ -89,7 +105,7 @@ func (r *deploymentsRepository) Add(ctx context.Context, d *model.Deployment) er
 		taskID, runID = model.ValidationSyntheticIDs(vcmd.ReleaseID, vcmd.NodeID)
 		rid, nid := vcmd.ReleaseID, vcmd.NodeID
 		releaseID, nodeID = &rid, &nid
-	} else {
+	default:
 		cmd := d.Command()
 		if jobParams, err = json.Marshal(serialization.DeployTaskFromDomain(cmd)); err != nil {
 			return fmt.Errorf("marshal deploy command: %w", err)
@@ -243,6 +259,9 @@ func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deploymen
 	case model.ModeCompile:
 		reconstitute = model.ReconstituteCompile
 	}
+	if model.Mode(row.Mode).IsWorkerJob() {
+		return r.workerJobAggregate(row, facts)
+	}
 	if reconstitute != nil {
 		return reconstitute(
 			row.ID, row.MessageProcessingID, r.legCommand(row), model.Status(row.Status),
@@ -270,6 +289,23 @@ func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deploymen
 		derefStr(row.Outcome), row.OutcomeAt, facts,
 	)
 	d.HydrateLastReport(r.decodeReport(row))
+	if row.WorkerID != nil {
+		d.HydrateWorker(*row.WorkerID, row.StartBy, pkgmodel.WorkerEnding(derefStr(row.ExitEnding)), derefStr(row.ExitDigest))
+	}
+	return d
+}
+
+// workerJobAggregate rebuilds a schema Job's or a view probe's try with the
+// worker that runs it. If job_params cannot be deserialized (data corruption,
+// it is written from a valid command) the try keeps only its tenant.
+func (r *deploymentsRepository) workerJobAggregate(row *deploymentRow, facts model.AttemptFacts) *model.Deployment {
+	var dto serialization.WorkerJobDTO
+	if err := json.Unmarshal(row.JobParams, &dto); err != nil {
+		r.logger.Error("worker job deployment job_params unparseable — keeping only its tenant",
+			"deployment_id", row.ID, "mode", row.Mode, "error", err)
+	}
+	d := model.ReconstituteWorkerJob(row.ID, model.Mode(row.Mode), dto.ToDomain(row.TenantID), model.Status(row.Status),
+		row.NextAttemptAt, row.CreatedAt, row.DeployedAt, row.ErrorMessage, derefStr(row.Outcome), row.OutcomeAt, facts)
 	if row.WorkerID != nil {
 		d.HydrateWorker(*row.WorkerID, row.StartBy, pkgmodel.WorkerEnding(derefStr(row.ExitEnding)), derefStr(row.ExitDigest))
 	}
@@ -479,15 +515,32 @@ func (r *deploymentsRepository) LoadByJobName(ctx context.Context, jobName strin
 	return r.toAggregate(rows[0]), nil
 }
 
-// LoadForWorker locks and returns the production deployment id names, in
-// whatever status, for the worker path: the attempt a Progress, an Exit or a
-// delivered file names. It returns sql.ErrNoRows when there is none.
+// SchemaDropUnderWay reports whether a schema_drop try of schema is pending,
+// reserved or in flight.
+func (r *deploymentsRepository) SchemaDropUnderWay(ctx context.Context, schema string) (bool, error) {
+	var found []int
+	if err := r.exec.SelectContext(ctx, &found, `SELECT 1 FROM deployments
+		WHERE mode = $1 AND node_id = $2 AND status = ANY($3)
+		LIMIT 1`, string(model.ModeSchemaDrop), schema,
+		pq.Array(append(model.StatusStrings(model.InFlightStatuses()), string(model.StatusPending)))); err != nil {
+		return false, fmt.Errorf("look for a drop of schema %s under way: %w", schema, err)
+	}
+	return len(found) > 0, nil
+}
+
+// workerModes binds model.WorkerModes as a text[] query parameter.
+func workerModes() any { return pq.Array(model.ModeStrings(model.WorkerModes())) }
+
+// LoadForWorker locks and returns the deployment id names, in whatever
+// status, when the worker runs deployments of its mode (model.WorkerModes):
+// the attempt or try a Progress, an Exit or a delivered file names. It
+// returns sql.ErrNoRows when there is none.
 func (r *deploymentsRepository) LoadForWorker(ctx context.Context, id uuid.UUID) (*model.Deployment, error) {
 	var rows []*deploymentRow
 	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
 		FROM deployments
-		WHERE id = $1 AND mode = $2
-		FOR UPDATE`, id, string(model.ModeProduction)); err != nil {
+		WHERE id = $1 AND mode = ANY($2)
+		FOR UPDATE`, id, workerModes()); err != nil {
 		return nil, fmt.Errorf("load deployment %s: %w", id, err)
 	}
 	if len(rows) == 0 {

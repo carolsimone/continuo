@@ -25,7 +25,7 @@ func TestLegRequestHandlers_StoreEachDeploymentUnderTheRequestsTenant(t *testing
 			}, uuid.New())
 		},
 		"seed build": func(u *fakes.FakeUnitOfWork) error {
-			return handlers.NewSeedBuildRequestedHandler(discardLogger()).Handle(ctx, u, events.SeedBuildRequested{
+			return handlers.NewSeedBuildRequestedHandler(discardLogger(), &recordedSchemas{}, nil).Handle(ctx, u, events.SeedBuildRequested{
 				TenantID: "acme", ReleaseID: "rel-1", Mode: "seed_build", CandidateSchema: "_candidate_rel_1",
 				Seeds: []events.SeedBuildNode{
 					{NodeID: "seed.shop.a", ProjectName: "shop", SchemaName: "s", TableName: "a", NodeType: pkg_model.NodeTypeDbtSeed, ImageTag: "sha-1"},
@@ -34,7 +34,7 @@ func TestLegRequestHandlers_StoreEachDeploymentUnderTheRequestsTenant(t *testing
 			}, uuid.New())
 		},
 		"validation": func(u *fakes.FakeUnitOfWork) error {
-			return handlers.NewValidationRequestedHandler(discardLogger()).Handle(ctx, u, events.ValidationRequested{
+			return handlers.NewValidationRequestedHandler(discardLogger(), &recordedSchemas{}, nil).Handle(ctx, u, events.ValidationRequested{
 				TenantID: "acme", ReleaseID: "rel-1", Mode: "validation", CandidateSchema: "_candidate_rel_1",
 				Nodes: []events.ValidationNode{
 					{NodeID: "model.shop.a", ProjectName: "shop", SchemaName: "s", TableName: "a", NodeType: pkg_model.NodeTypeDbtModel, ImageTag: "sha-1"},

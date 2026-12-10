@@ -19,7 +19,7 @@ func TestStatusInFlight(t *testing.T) {
 
 func TestAllStatuses(t *testing.T) {
 	assert.ElementsMatch(t, []model.Status{
-		model.StatusPending, model.StatusBlocked, model.StatusReserved, model.StatusStarting,
+		model.StatusPending, model.StatusBlocked, model.StatusGated, model.StatusReserved, model.StatusStarting,
 		model.StatusRunning, model.StatusTerminating, model.StatusDone, model.StatusFailed, model.StatusSkipped,
 	}, model.AllStatuses())
 }
@@ -33,6 +33,9 @@ func TestTransitions(t *testing.T) {
 		{model.StatusPending, model.StatusTerminating}:  true, // stopped, and a Job of its attempt exists
 		{model.StatusBlocked, model.StatusPending}:      true, // upstreams succeeded
 		{model.StatusBlocked, model.StatusSkipped}:      true, // an upstream failed
+		{model.StatusGated, model.StatusPending}:        true, // the candidate schema exists: a root queues
+		{model.StatusGated, model.StatusBlocked}:        true, // the candidate schema exists: a node waits for its upstreams
+		{model.StatusGated, model.StatusSkipped}:        true, // the candidate schema could not be created
 		{model.StatusReserved, model.StatusStarting}:    true, // Job created
 		{model.StatusReserved, model.StatusPending}:     true, // transient failure, or stale reservation
 		{model.StatusReserved, model.StatusFailed}:      true, // could not be deployed

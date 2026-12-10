@@ -824,3 +824,7 @@ func (*chainDeploymentRepo) LoadByTaskAttempt(context.Context, string, int) (*mo
 func (*chainDeploymentRepo) HasAttemptAfter(context.Context, string, int) (bool, error) {
 	panic("HasAttemptAfter not used by these tests")
 }
+
+func (r *fakeDeploymentRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
+
+func (r *chainDeploymentRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }

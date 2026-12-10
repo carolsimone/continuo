@@ -38,6 +38,7 @@ class RejectReason(StrEnum):
     VALIDATION_FAILED = "validation_failed"
     UPGRADE_INTERRUPTED = "upgrade_interrupted"
     UPSTREAM_BUILD_FROM_PROD_FAILED = "upstream_build_from_prod_failed"
+    CANDIDATE_SCHEMA_NOT_CREATED = "candidate_schema_not_created"
 
 
 REJECT_REASON_HEALABLE = frozenset({RejectReason.COMPILE_FAILED, RejectReason.INVALID_SQL, RejectReason.UNQUALIFIED_REFERENCE, RejectReason.DUPLICATE_TABLE, RejectReason.SEED_BUILD_FAILED, RejectReason.VALIDATION_FAILED})
@@ -147,6 +148,7 @@ class IntentWithdrawalReason(StrEnum):
     RUN_CANCELLED = "run_cancelled"
     WORKER_OFFLINE = "worker_offline"
     CONTROL_PLANE_UNAVAILABLE = "control_plane_unavailable"
+    PROBE_OVERDUE = "probe_overdue"
 
 
 class WorkerFileState(StrEnum):

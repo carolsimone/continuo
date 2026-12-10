@@ -9,7 +9,7 @@ package model
 func VocabularyValuesForTest() map[string][]string {
 	return map[string][]string{
 		"ParseFailureKind": {"invalid_sql", "unqualified_reference", "invalid_contract", "invalid_artifact", "internal"},
-		"RejectReason": {"compile_failed", "parse_rehearsal_failed", "artifact_upload_failed", "invalid_sql", "unqualified_reference", "invalid_contract", "invalid_artifact", "internal_error", "duplicate_table", "unbuildable_cross_project_upstream", "nothing_to_validate", "seed_build_failed", "validation_failed", "upgrade_interrupted", "upstream_build_from_prod_failed"},
+		"RejectReason": {"compile_failed", "parse_rehearsal_failed", "artifact_upload_failed", "invalid_sql", "unqualified_reference", "invalid_contract", "invalid_artifact", "internal_error", "duplicate_table", "unbuildable_cross_project_upstream", "nothing_to_validate", "seed_build_failed", "validation_failed", "upgrade_interrupted", "upstream_build_from_prod_failed", "candidate_schema_not_created"},
 		"ValidationOp": {"build_from_sql", "build_from_columns", "check_binds", "build_from_prod"},
 		"HandoverReason": {"tries_spent", "drafts_spent", "declined", "no_type", "classifier_infra", "classifier_unhealable_parse", "no_repository", "unverifiable_edits", "check_rejected"},
 		"ApproverSource": {"bundle", "contract_file", "none"},
@@ -20,7 +20,7 @@ func VocabularyValuesForTest() map[string][]string {
 		"WorkerLeaveReason": {"shutdown", "connection_max_age"},
 		"WorkerEnding": {"none", "killed_by_signal", "out_of_memory", "evicted", "node_lost", "vanished", "launch_failed", "image_pull_failed", "invalid_image", "missing_config", "image_user", "create_failed", "start_timeout", "deadline_exceeded", "name_taken", "refused", "stopped", "unknown_attempt"},
 		"WorkerRefusal": {"recipe_unsupported", "run_fenced", "start_by_passed", "clock_off"},
-		"IntentWithdrawalReason": {"run_cancelled", "worker_offline", "control_plane_unavailable"},
+		"IntentWithdrawalReason": {"run_cancelled", "worker_offline", "control_plane_unavailable", "probe_overdue"},
 		"WorkerFileState": {"staged", "absent", "failed", "stored", "missing"},
 		"NodeRuntime": {"dbt", "python", "external"},
 		"NodeType": {"dbt-model", "dbt-seed", "dbt-snapshot", "python-node", "python-csv", "python-api", "dbt-test", "unknown-external"},

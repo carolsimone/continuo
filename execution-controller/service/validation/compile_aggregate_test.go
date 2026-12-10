@@ -214,3 +214,5 @@ func TestCompileAggregate_ScopedToMode(t *testing.T) {
 	assert.NotContains(t, string(outbox2.last.Payload), "compile.svc",
 		"compile node must not leak into validation per_node_results")
 }
+
+func (r *modeScopedDepRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
