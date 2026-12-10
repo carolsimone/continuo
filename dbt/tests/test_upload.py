@@ -575,7 +575,11 @@ def compiled_release(s3, request):
     under, emptied after the test."""
     release_id = f"test-rel-compiled-{uuid.uuid4().hex[:8]}"
     prefix = f"service-1/{release_id}/compiled/"
-    request.addfinalizer(lambda: [s3.delete_object(Bucket=S3_BUCKET, Key=k) for k in _stored_under(s3, prefix)])
+    def empty():
+        for key in _stored_under(s3, prefix):
+            s3.delete_object(Bucket=S3_BUCKET, Key=key)
+
+    request.addfinalizer(empty)
     return release_id, prefix
 
 

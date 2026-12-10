@@ -26,8 +26,8 @@ type HandleCompileResultInput struct {
 // of the parse-export leg (the export, the rehearsal and the check of each
 // context) and the steps that move the Job's files (the worker's stage-in and
 // stage-out, the outputs container, and the upload container of a compile Job
-// whose row names no worker, compileleg.IsFileStep) are continuo's
-// own steps — their failures must never be presented as dbt SQL errors, or the
+// an earlier version created before the upgrade, compileleg.IsFileStep) are
+// continuo's own steps — their failures must never be presented as dbt SQL errors, or the
 // remediation agent is misled into proposing a model fix for a problem no
 // model change can solve.
 //

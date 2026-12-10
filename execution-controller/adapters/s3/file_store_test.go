@@ -278,10 +278,12 @@ func TestTheFileStoreHoldsAtMostItsWritersMembersAtOnce(t *testing.T) {
 func TestTheFileStoreRefusesAnArchiveCutShortOrWithDataAfterItsEnd(t *testing.T) {
 	ctx := context.Background()
 	whole := tarOf(t, [2]string{"a.sql", "select 1"}, [2]string{"b.sql", "select 2"})
-	const endMarkers = 1024
 	for name, body := range map[string][]byte{
-		"cut at a member boundary": whole[:len(whole)-endMarkers],
-		"data after the end":       append(append([]byte{}, whole...), []byte("more")...),
+		"cut at a member boundary":        whole[:len(whole)-endMarkerBytes],
+		"cut after one end marker":        whole[:len(whole)-endMarkerBytes/2],
+		"cut inside the member's padding": whole[:len(whole)-endMarkerBytes-100],
+		"data after the end":              append(append([]byte{}, whole...), []byte("more")...),
+		"data after the padding":          append(append(append([]byte{}, whole...), make([]byte, 600)...), 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(body))
@@ -314,13 +316,15 @@ func (b *brokenAfter) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// A delivery whose connection breaks halfway is an error to try again,
-// never an archive refused for good.
+// A delivery whose connection breaks halfway, in a header, a member or the
+// padding after the end markers, is an error to try again, never an archive
+// refused for good.
 func TestTheFileStoreTriesAgainAnArchiveWhoseDeliveryBroke(t *testing.T) {
 	whole := tarOf(t, [2]string{"a.sql", strings.Repeat("x", 4096)}, [2]string{"b.sql", "select 2"})
-	for _, at := range []int{100, 1024, 5000} {
+	padded := append(append([]byte{}, whole...), make([]byte, 4096)...)
+	for _, at := range []int{100, 1024, 5000, len(whole) + 1000} {
 		_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(context.Background(), compiledFolder,
-			&brokenAfter{r: bytes.NewReader(whole), n: at})
+			&brokenAfter{r: bytes.NewReader(padded), n: at})
 		require.ErrorIs(t, err, errConnectionBroke, "broken after %d bytes", at)
 		require.NotErrorIs(t, err, ports.ErrFileArchiveInvalid, "broken after %d bytes", at)
 	}
@@ -342,6 +346,8 @@ func TestConcurrentArchivesShareOneMemoryBudget(t *testing.T) {
 		return tarOf(t, members...)
 	}
 	errs := make(chan error, 2)
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(gated.release) }) })
 	for _, prefix := range []string{"a", "b"} {
 		go func() {
 			_, err := store.WriteFolder(context.Background(), compiledFolder, bytes.NewReader(archive(prefix)))
@@ -354,7 +360,7 @@ func TestConcurrentArchivesShareOneMemoryBudget(t *testing.T) {
 	gated.mu.Lock()
 	assert.Equal(t, 3, gated.now, "no member beyond the shared budget is held while it is spent")
 	gated.mu.Unlock()
-	close(gated.release)
+	once.Do(func() { close(gated.release) })
 	for range 2 {
 		select {
 		case err := <-errs:
@@ -370,5 +376,31 @@ func TestConcurrentArchivesShareOneMemoryBudget(t *testing.T) {
 			_, err = gated.Stat(context.Background(), ref)
 			assert.NoError(t, err)
 		}
+	}
+}
+
+// A member waiting for more of the budget than is free is not overtaken by
+// smaller members that come after it, so a large member of one archive is
+// never kept waiting by the small members of others.
+func TestTheBudgetServesItsWaitersInTurn(t *testing.T) {
+	ctx := context.Background()
+	budget := newByteBudget(10)
+	held, err := budget.acquire(ctx, 5)
+	require.NoError(t, err)
+	large := make(chan error, 1)
+	go func() { _, err := budget.acquire(ctx, 10); large <- err }()
+	time.Sleep(50 * time.Millisecond)
+
+	short, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	_, err = budget.acquire(short, 1)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "a small member waits behind the large one")
+
+	budget.release(held)
+	select {
+	case err := <-large:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the large member never got the budget")
 	}
 }

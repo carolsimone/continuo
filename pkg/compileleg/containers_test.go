@@ -37,8 +37,8 @@ func TestTheContainerNamesOfEachContext(t *testing.T) {
 
 // The steps that move the compile Job's files, continuo's own (the worker's
 // stage-in and stage-out, the outputs container, and the upload container of
-// a compile Job whose row names no worker), read as such, and no container
-// that runs the project does.
+// a compile Job an earlier version created before the upgrade), read as
+// such, and no container that runs the project does.
 func TestIsFileStep_TellsContinuosFileStepsFromTheProjectsContainers(t *testing.T) {
 	for _, name := range []string{OutputsContainer, StageInContainer, StageOutContainer, UploadContainer} {
 		if !IsFileStep(name) {

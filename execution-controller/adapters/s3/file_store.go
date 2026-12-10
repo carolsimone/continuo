@@ -175,8 +175,8 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 			<-writers
 			continue
 		}
-		body, err := io.ReadAll(tr)
-		if err != nil {
+		body := make([]byte, h.Size)
+		if _, err := io.ReadFull(tr, body); err != nil {
 			s.budget.release(held)
 			<-writers
 			fail(ar.cause(fmt.Errorf("%w: read member %q: %v", ports.ErrFileArchiveInvalid, h.Name, err)))
@@ -257,15 +257,12 @@ func (a *archiveReader) cause(err error) error {
 }
 
 // end checks the end of the archive, which the tar reader reported after
-// reading from the offset before: the reader read the two end markers there
-// (it reads at most the last member's padding, under one block, before them,
-// and returns no end after a lone zero block unless the delivery ended), and
-// the rest of the delivery is zero padding.
+// reading from the offset before: the reader read the two end markers there,
+// since it reports the end after two zero blocks, and otherwise only when the
+// delivery ended after the last member's padding (under one block) and at
+// most one zero block; and the rest of the delivery is zero padding.
 func (a *archiveReader) end(before int64) error {
-	if a.err != nil {
-		return a.cause(nil)
-	}
-	if a.read-before < endMarkerBytes || a.zeroTail < endMarkerBytes {
+	if a.read-before < endMarkerBytes {
 		return fmt.Errorf("%w: the archive ends without its end markers", ports.ErrFileArchiveInvalid)
 	}
 	ended := a.read
@@ -280,7 +277,10 @@ func (a *archiveReader) end(before int64) error {
 
 // byteBudget is a number of bytes the archives being stored share: a member
 // takes its size from it before it is read and gives it back once stored.
+// Members take it in turn, so a large member waiting for enough of it is not
+// overtaken by smaller ones that come after it.
 type byteBudget struct {
+	turn    chan struct{}
 	mu      sync.Mutex
 	limit   int64
 	held    int64
@@ -288,14 +288,20 @@ type byteBudget struct {
 }
 
 func newByteBudget(limit int64) *byteBudget {
-	return &byteBudget{limit: limit, changed: make(chan struct{})}
+	return &byteBudget{turn: make(chan struct{}, 1), limit: limit, changed: make(chan struct{})}
 }
 
-// acquire takes n bytes of the budget, waiting until they are free or ctx
-// ends, and returns how many it took: n, or the whole budget when n is
-// more.
+// acquire takes n bytes of the budget, waiting for its turn and then until
+// they are free, or until ctx ends, and returns how many it took: n, or the
+// whole budget when n is more.
 func (b *byteBudget) acquire(ctx context.Context, n int64) (int64, error) {
 	n = min(n, b.limit)
+	select {
+	case b.turn <- struct{}{}:
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+	defer func() { <-b.turn }()
 	for {
 		b.mu.Lock()
 		if b.held+n <= b.limit {
