@@ -3,7 +3,7 @@ import DormantRunButton, { type RunErrorHandler } from './DormantRunButton';
 import { RequestIdHolder } from './request-id';
 import NodeTypeIcon, { isExternalNodeType } from './NodeTypeIcon';
 import { tableNameOf } from './detail-page-helpers';
-import { buildBoxes, compareIds, type Box } from './graph-boxes';
+import { NAMES_LISTED, buildBoxes, compareIds, directNeighbours, type Box } from './graph-boxes';
 import { nodeLookOf } from './node-look';
 import { UNKNOWN_PROJECT_ACCENT, projectOfNode } from './project-helpers';
 import { layoutProjectRows, type Rect, type RowsBox, type RowsChip } from './project-rows-layout';
@@ -15,7 +15,6 @@ const groupOfNode = (node: GraphNode): string | null =>
   isExternalNodeType(node.node_type) ? null : projectOfNode(node.node_id);
 
 const nodesWord = (n: number) => (n === 1 ? '1 node' : `${n} nodes`);
-const TITLE_NAMES = 10;
 
 // The part a node or a closed box plays for the selected node: the node
 // itself, what it reads directly (upstream: "depends on"), what reads it
@@ -35,8 +34,8 @@ function boxTitle(box: Box, nodeById: Map<string, GraphNode>): string {
   const names = [...box.nodeIds]
     .sort(compareIds)
     .map((id) => tableNameOf(id) + (nodeById.get(id)?.dormant ? ' (dormant)' : ''));
-  const shown = names.slice(0, TITLE_NAMES);
-  if (names.length > TITLE_NAMES) shown.push(`and ${names.length - TITLE_NAMES} more`);
+  const shown = names.slice(0, NAMES_LISTED);
+  if (names.length > NAMES_LISTED) shown.push(`and ${names.length - NAMES_LISTED} more`);
   return shown.join('\n');
 }
 
@@ -106,7 +105,7 @@ export default function ProjectRowsGraph({
   // The box the current search opened: closed before the search and not
   // touched by the user since. It closes once the match leaves it.
   const searchOpened = useRef<string | null>(null);
-  const select = (nodeId: string | null) => {
+  const selectFromView = (nodeId: string | null) => {
     ownSelection.current = nodeId;
     onNodeSelect(nodeId);
   };
@@ -171,15 +170,8 @@ export default function ProjectRowsGraph({
 
   // The selected node's direct upstream and downstream nodes.
   const { upstream, downstream } = useMemo(() => {
-    const ups = new Set<string>();
-    const downs = new Set<string>();
-    if (selectedNodeId) {
-      for (const e of graphEdges) {
-        if (e.to_node_id === selectedNodeId) ups.add(e.from_node_id);
-        if (e.from_node_id === selectedNodeId) downs.add(e.to_node_id);
-      }
-    }
-    return { upstream: ups, downstream: downs };
+    const neighbours = selectedNodeId ? directNeighbours(graphEdges, selectedNodeId) : { upstream: [], downstream: [] };
+    return { upstream: new Set(neighbours.upstream), downstream: new Set(neighbours.downstream) };
   }, [graphEdges, selectedNodeId]);
 
   const nodeRole = (nodeId: string): FocusRole => {
@@ -210,13 +202,13 @@ export default function ProjectRowsGraph({
 
   const openBox = (boxId: string) => setOpenBoxes((prev) => new Set(prev).add(boxId));
   // A box the user opens, closes or clicks a chip in is theirs from then on,
-  // even when a search opened it.
-  const claimBox = (boxId: string | undefined) => {
+  // even when a search opened it: the search no longer closes it.
+  const releaseFromSearch = (boxId: string | undefined) => {
     if (boxId !== undefined && boxId === searchOpened.current) searchOpened.current = null;
   };
   // A box's toggle hands its focus to the box's other toggle, which replaces it.
   const toggleKeepingFocus = (boxId: string, toggle: HTMLElement, change: (boxId: string) => void) => {
-    claimBox(boxId);
+    releaseFromSearch(boxId);
     if (toggle === document.activeElement) setFocusBox(boxId);
     change(boxId);
   };
@@ -227,7 +219,7 @@ export default function ProjectRowsGraph({
       return next;
     });
     // A selection inside the box would point at a node no longer on screen.
-    if (selectedBox === boxId) select(null);
+    if (selectedBox === boxId) selectFromView(null);
   };
 
   // byKeyboard: the press came from Enter or Space (a click event with no
@@ -239,7 +231,7 @@ export default function ProjectRowsGraph({
     if (byKeyboard && button === document.activeElement) searchRef.current?.focus();
     searchOpened.current = null;
     setOpenBoxes(new Set());
-    if (selectedBox) select(null);
+    if (selectedBox) selectFromView(null);
     scrollRef.current?.scrollTo({ left: 0, top: 0 });
   };
 
@@ -266,7 +258,7 @@ export default function ProjectRowsGraph({
     // the page survives the view mounting.
     if (next === '') {
       followMatch(null);
-      if (previous !== '') select(null);
+      if (previous !== '') selectFromView(null);
       return;
     }
     const term = next.trim().toLowerCase();
@@ -274,16 +266,16 @@ export default function ProjectRowsGraph({
     const match = sortedIds.find((id) => id.toLowerCase().includes(term));
     followMatch(match && !onlyBox ? boxGraph.boxOf.get(match) ?? null : null);
     if (!match) {
-      select(null);
+      selectFromView(null);
       return;
     }
     setScrollTarget(match);
-    select(match);
+    selectFromView(match);
   };
 
   const selectChip = (nodeId: string) => {
-    claimBox(boxGraph.boxOf.get(nodeId));
-    select(nodeId === selectedNodeId ? null : nodeId);
+    releaseFromSearch(boxGraph.boxOf.get(nodeId));
+    selectFromView(nodeId === selectedNodeId ? null : nodeId);
   };
   const boxById = new Map(boxGraph.boxes.map((b) => [b.id, b]));
 

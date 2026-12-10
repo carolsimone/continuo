@@ -286,22 +286,56 @@ describe('layoutProjectRows, arrows from the read from outside row', () => {
     }
   });
 
-  it('lets the arrows of two stacked outside chips share the gutter, behind no chip', () => {
-    const l = layout(
-      [...nodes, graphNode('.raw.aaa', 'unknown-external')],
-      [...edges, edge('.raw.aaa', 'crm.analytics.contacts_clean')],
-      ['crm@0'],
-    );
-    const lines = l.arrows.filter((a) => a.from.startsWith('.raw.')).map((a) => {
+  // .raw.aaa, stacked above .raw.crm_accounts, feeds contacts_clean too.
+  const withSecond = () => layout(
+    [...nodes, graphNode('.raw.aaa', 'unknown-external')],
+    [...edges, edge('.raw.aaa', 'crm.analytics.contacts_clean')],
+    ['crm@0'],
+  );
+  // The x of the stretch of a gutter arrow that runs down: the middle of its
+  // points.
+  const laneOf = (path: string) => {
+    const points = pathPoints(path);
+    return points[Math.floor(points.length / 2)][0];
+  };
+
+  it('gives each outside chip its own lane, so arrows of two chips never merge', () => {
+    const l = withSecond();
+    const lane = (from: string, to: string) => laneOf(l.arrows.find((a) => a.from === from && a.to === to)!.path);
+    // The arrows of one chip share its lane and branch off at their ends.
+    expect(lane(EXT, 'crm.analytics.accounts_clean')).toBe(lane(EXT, 'crm.analytics.contacts_clean'));
+    // The upper chip takes the lane further left, 8 px right of the label
+    // column, and the next lane is 4 px right of it, so no chip's stub
+    // crosses another chip's lane.
+    expect(lane('.raw.aaa', 'crm.analytics.contacts_clean')).toBe(l.labelWidth + 8);
+    expect(lane(EXT, 'crm.analytics.contacts_clean')).toBe(l.labelWidth + 12);
+  });
+
+  it('keeps every arrow of two stacked outside chips clear of every chip', () => {
+    const l = withSecond();
+    const gutterArrows = l.arrows.filter((a) => a.from.startsWith('.raw.'));
+    expect(gutterArrows).toHaveLength(3);
+    for (const a of gutterArrows) {
       const points = pathPoints(a.path);
       for (const chip of l.chips) {
         expect(points.some((p) => strictlyInside(chip, p)), `${a.from} → ${a.to} passes behind ${chip.nodeId}`).toBe(false);
       }
-      // The x of the stretch that runs down.
-      return points[Math.floor(points.length / 2)][0];
-    });
-    expect(lines).toHaveLength(3);
-    expect(new Set(lines).size).toBe(1);
+    }
+  });
+
+  it('keeps the gutter at 36 px for up to three outside chips and widens it 4 px for each one more', () => {
+    const externals = (n: number) => Array.from({ length: n }, (_, i) => `.raw.e${i}`);
+    const gutterOf = (n: number) => {
+      const l = layout(
+        [...externals(n).map((id) => graphNode(id, 'unknown-external')), graphNode('core.a.t')],
+        externals(n).map((id) => edge(id, 'core.a.t')),
+      );
+      return boxIn(l, 'core@0').x - l.labelWidth;
+    };
+    expect(gutterOf(1)).toBe(36);
+    expect(gutterOf(3)).toBe(36);
+    expect(gutterOf(4)).toBe(40);
+    expect(gutterOf(6)).toBe(48);
   });
 
   it('gives the same layout when the nodes and edges arrive in reverse order', () => {

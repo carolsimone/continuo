@@ -85,8 +85,8 @@ describe('Selected node card', () => {
     const column = container.querySelector('.detail-right-col')!;
     expect(column.firstElementChild).toBe(shown);
     expect(shown.nextElementSibling?.textContent).toContain('Past Runs');
-    expect(container.querySelector('.graph-focus-legend')).toBeNull();
-    expect(container.querySelector('.detail-graph-card .selected-node-card')).toBeNull();
+    // Nothing about the selected node sits in the graph card.
+    expect(container.querySelector('.detail-graph-card')!.textContent).not.toContain('Depends on');
   });
 
   it("names the selected node with its family icon, both counts and the link to its page", async () => {
@@ -129,8 +129,8 @@ describe('Selected node card, the lists of neighbours', () => {
     fireEvent.click(view.container.querySelector('button.rows-box[data-box-id="core@1"]')!);
     return { ...view, shown: await selectChip(view.container, 'core.a.hub') };
   }
-  const listOf = (shown: HTMLElement, role: 'upstream' | 'downstream') =>
-    shown.querySelector(`.selected-node-card__nodes[data-role="${role}"]`) as HTMLElement;
+  const listOf = (shown: HTMLElement, side: 'upstream' | 'downstream') =>
+    shown.querySelector(`.selected-node-card__nodes[data-side="${side}"]`) as HTMLElement;
 
   it('lists up to 10 nodes in id order by the name their chip shows, then how many more', async () => {
     const { shown } = await selectHub();

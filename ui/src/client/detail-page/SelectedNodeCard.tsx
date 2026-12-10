@@ -1,15 +1,10 @@
 import { useNavigate } from 'react-router';
 import NodeTypeIcon, { isExternalNodeType } from '../NodeTypeIcon';
 import { tableNameOf } from '../detail-page-helpers';
-import { compareIds } from '../graph-boxes';
+import { NAMES_LISTED, directNeighbours } from '../graph-boxes';
 import { nodeLookOf } from '../node-look';
 import type { ScheduleGraph } from '../types';
 
-// The most neighbours a list names before it says how many more there are,
-// as a closed box's hover title does.
-const LISTED_NODES = 10;
-
-const sortedUnique = (ids: string[]) => [...new Set(ids)].sort(compareIds);
 
 // The selected node of a schedule's latest graph, in the column beside the
 // graph: its name, the nodes it depends on and the nodes that require it, each
@@ -28,8 +23,7 @@ export default function SelectedNodeCard({ nodeId, graph, scheduleName, onNodeSe
     const node = nodeById.get(id);
     return node ? nodeLookOf(node).label : tableNameOf(id);
   };
-  const upstream = sortedUnique(graph.edges.filter((e) => e.to_node_id === nodeId).map((e) => e.from_node_id));
-  const downstream = sortedUnique(graph.edges.filter((e) => e.from_node_id === nodeId).map((e) => e.to_node_id));
+  const { upstream, downstream } = directNeighbours(graph.edges, nodeId);
   const nodePage = `/node/${encodeURIComponent(nodeId)}`;
 
   return (
@@ -55,8 +49,8 @@ export default function SelectedNodeCard({ nodeId, graph, scheduleName, onNodeSe
           <NodeTypeIcon nodeType={nodeType} size={14} />
           {nameOf(nodeId)}
         </div>
-        <NodeList role="upstream" label="Depends on" ids={upstream} nameOf={nameOf} onNodeSelect={onNodeSelect} />
-        <NodeList role="downstream" label="Required by" ids={downstream} nameOf={nameOf} onNodeSelect={onNodeSelect} />
+        <NodeList side="upstream" label="Depends on" ids={upstream} nameOf={nameOf} onNodeSelect={onNodeSelect} />
+        <NodeList side="downstream" label="Required by" ids={downstream} nameOf={nameOf} onNodeSelect={onNodeSelect} />
         {/* An unknown-external node has no node page. */}
         {scheduleName && !isExternalNodeType(nodeType) && (
           <a
@@ -75,8 +69,10 @@ export default function SelectedNodeCard({ nodeId, graph, scheduleName, onNodeSe
   );
 }
 
-function NodeList({ role, label, ids, nameOf, onNodeSelect }: {
-  role: 'upstream' | 'downstream';
+// One side of the selected node: upstream is what it depends on, downstream
+// what requires it.
+function NodeList({ side, label, ids, nameOf, onNodeSelect }: {
+  side: 'upstream' | 'downstream';
   label: string;
   ids: string[];
   nameOf: (id: string) => string;
@@ -85,20 +81,20 @@ function NodeList({ role, label, ids, nameOf, onNodeSelect }: {
   return (
     <div>
       <div className="selected-node-card__label">
-        <span className={`graph-focus-dot graph-focus-dot--${role}`} />
+        <span className={`graph-focus-dot graph-focus-dot--${side}`} />
         {`${label} (${ids.length})`}
       </div>
       {ids.length > 0 && (
-        <ul className="selected-node-card__nodes" data-role={role}>
-          {ids.slice(0, LISTED_NODES).map((id) => (
+        <ul className="selected-node-card__nodes" data-side={side}>
+          {ids.slice(0, NAMES_LISTED).map((id) => (
             <li key={id}>
-              <button type="button" className="btn btn--secondary" title={id} onClick={() => onNodeSelect(id)}>
+              <button type="button" className="btn btn--secondary btn--compact" title={id} onClick={() => onNodeSelect(id)}>
                 {nameOf(id)}
               </button>
             </li>
           ))}
-          {ids.length > LISTED_NODES && (
-            <li className="selected-node-card__more">{`+${ids.length - LISTED_NODES} more`}</li>
+          {ids.length > NAMES_LISTED && (
+            <li className="selected-node-card__more">{`+${ids.length - NAMES_LISTED} more`}</li>
           )}
         </ul>
       )}

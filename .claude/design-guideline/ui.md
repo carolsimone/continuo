@@ -179,6 +179,17 @@ Variant rules:
   .btn--icon { justify-content: center; flex-shrink: 0; width: 20px; height: 20px;
                padding: 0; font-size: 9px; line-height: 1; }
   ```
+- **`btn--compact`** is a small labelled `.btn` for one of many short
+  choices in a list, such as the nodes the `Selected node` card lists (see
+  "Project boxes"). It changes only the padding and the font size.
+
+  ```css
+  .btn--compact { padding: 1px 6px; font-size: 11.5px; }
+  ```
+- A surface the user clicks as a whole keeps its own class instead of
+  `.btn`, because it is a panel, not an action button: a closed project box
+  (`button.rows-box`) and the folded Past Runs bar (`.past-runs-bar`, see
+  "Project boxes").
 
 State rules (apply to every action button without exception):
 
@@ -1519,12 +1530,16 @@ Rules:
   are drawn as one. When two ends have no room side by side, the arrow runs
   down.
 - **The gutter.** When the graph has a `read from outside` row, the first
-  column starts 36 px right of the label column. An arrow from an outside
-  chip to a box or chip of the first column leaves the chip's left side,
-  runs down the gutter and turns right into its end's left side at the
-  end's middle. Several share the gutter line and branch off at their ends,
-  so each end gets its own arrowhead and no arrow passes behind a node,
-  which would read as one node feeding another.
+  column starts 36 px right of the label column (4 px more for each outside
+  chip past three). An arrow from an outside chip to an end it has no room
+  to run beside (a closed box of the first column, or a chip in the first
+  column inside an open box there) leaves the chip's left side, runs down
+  the chip's own lane of the gutter and turns right into its end's left
+  side at the end's middle. The lanes are 4 px apart, the top chip's
+  furthest left. The arrows of one chip share its lane and branch off at
+  their ends; arrows of two chips never merge. So each end gets its own
+  arrowhead, no arrow passes behind a node, and no reader takes one node or
+  one outside table for another's source.
 - **Focus roles.** A chip takes the roles every node has. A closed box that
   holds a direct upstream node of the selected node reads "depends on"
   (`.rows-box--upstream`, an indigo ring), one that holds a direct
@@ -1556,8 +1571,9 @@ Rules:
   has `×` (`.btn--icon`), which clears the selection. It shows the node's
   type icon and the name its chip shows, then `Depends on (<n>)` and
   `Required by (<n>)`, each with the focus role's colour dot and up to 10
-  of those nodes in id order, then `+<n> more`. A listed node is a compact
-  `.btn .btn--secondary` named as its chip is and titled with its full id;
+  of those nodes in id order, then `+<n> more`. A listed node is a
+  `.btn .btn--secondary .btn--compact` named as its chip is and titled with
+  its full id;
   a click selects it as a click on its chip does. `Open node detail →`
   ends the card, except for an unknown-external node, which has no node
   page.
@@ -1569,8 +1585,9 @@ Rules:
     <div className="selected-node-card__name"><NodeTypeIcon nodeType="dbt-model" size={14} />fx_transactions_eur</div>
     <div>
       <div className="selected-node-card__label"><span className="graph-focus-dot graph-focus-dot--upstream" />Depends on (2)</div>
-      <ul className="selected-node-card__nodes" data-role="upstream">
-        <li><button className="btn btn--secondary" title="core.analytics.seed_fx_transactions">seed_fx_transactions</button></li>
+      <ul className="selected-node-card__nodes" data-side="upstream">
+        <li><button className="btn btn--secondary btn--compact" title="core.analytics.seed_fx_transactions">seed_fx_transactions</button></li>
+        <li><button className="btn btn--secondary btn--compact" title="finance.analytics.seed_fx_rates_eur">seed_fx_rates_eur</button></li>
       </ul>
     </div>
     <a className="selected-node-card__link" href="/node/…">Open node detail →</a>

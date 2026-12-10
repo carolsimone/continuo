@@ -54,6 +54,7 @@ export default function LatestView({
     : 'Failed to load the dependency graph.';
 
   const graphReady = graphCardState === 'ready' && activeGraph !== null;
+  const runCount = pastRuns.total ?? pastRuns.runs.length;
 
   return (
     <div className="detail-layout">
@@ -102,7 +103,7 @@ export default function LatestView({
             title="Show Past Runs"
             onClick={(e) => toggleColumn(false, e.currentTarget)}
           >
-            <span>{`Past Runs (${pastRuns.total ?? pastRuns.runs.length})`}</span>
+            <span>{`Past Runs (${runCount})`}</span>
           </button>
         </div>
       ) : (
@@ -119,7 +120,7 @@ export default function LatestView({
             <div className="section-header section-header--with-actions">
               <div className="section-header__main">
                 <span className="section-header__title">Past Runs</span>
-                <span className="section-header__count">{pastRuns.total}</span>
+                <span className="section-header__count">{runCount}</span>
               </div>
               <div className="section-header__actions">
                 <button

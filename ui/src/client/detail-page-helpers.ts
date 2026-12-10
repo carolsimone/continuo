@@ -151,9 +151,9 @@ export function tableNameOf(nodeId: string): string {
   return parseNodeId(nodeId).table_name || nodeId;
 }
 
-// externalNodeName is how the graph and its focus legend name an unknown-external
-// node: its schema and table, the only way to tell two such tables of the same
-// name apart.
+// externalNodeName is how the latest graph and its Selected node card name an
+// unknown-external node: its schema and table, the only way to tell two such
+// tables of the same name apart.
 export function externalNodeName(nodeId: string): string {
   const { schema_name, table_name } = parseNodeId(nodeId);
   return `${schema_name}.${table_name}`;

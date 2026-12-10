@@ -3,7 +3,9 @@ import { buildBoxes, type BoxGraph } from '../../src/client/graph-boxes';
 import type { GraphEdge, GraphNode } from '../../src/client/types';
 import { DAILY_EDGES, DAILY_NODES } from './fixtures/daily-graph';
 import { edge, graphNode, randomTopology, seededRandom, shuffled } from './fixtures/random-graph';
-import { DORMANT_NODE_GRAPH, EXTERNAL_INTO_ONE_BOX_GRAPH, LARGE_GRAPH, ONE_BOX_GRAPH } from './fixtures/schedule-graphs';
+import {
+  DORMANT_NODE_GRAPH, EXTERNAL_INTO_ONE_BOX_GRAPH, LARGE_GRAPH, ONE_BOX_GRAPH, TWO_SOURCES_INTO_ONE_BOX_GRAPH,
+} from './fixtures/schedule-graphs';
 
 // The latest view groups by project, the first part of a node id, and boxes
 // no unknown-external node.
@@ -302,6 +304,16 @@ describe('buildBoxes, on the mock schedule graphs', () => {
     expect(result.boxOf.get('crm.analytics.accounts_clean')).toBe('crm@0');
     expect(result.boxOf.get('crm.analytics.contacts_clean')).toBe('crm@0');
     expect(result.edges.filter((e) => e.from === '.raw.crm_accounts')).toEqual([{ from: '.raw.crm_accounts', to: 'crm@0' }]);
+  });
+
+  it('puts the readers of two unknown-external tables in one box, with one arrow from each table', () => {
+    const { nodes, edges } = TWO_SOURCES_INTO_ONE_BOX_GRAPH;
+    const result = buildBoxes(nodes, edges, byProject);
+    expect(result.boxes.map((b) => b.id)).toEqual(['shop@0']);
+    expect(result.edges).toEqual([
+      { from: '.raw.customers', to: 'shop@0' },
+      { from: '.raw.orders', to: 'shop@0' },
+    ]);
   });
 
   it('boxes each dormant node with the nodes of its project', () => {

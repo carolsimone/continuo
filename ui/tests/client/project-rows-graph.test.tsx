@@ -353,6 +353,9 @@ describe('ProjectRowsGraph, selection', () => {
   });
 
   it('opens the box of a node selected outside the view and scrolls the graph to it', async () => {
+    // jsdom lays nothing out and scrolls no page, so a spy on scrollIntoView,
+    // the call that would scroll the page, is the only way to see that the
+    // page stays where it is.
     const pageScroll = vi.spyOn(Element.prototype, 'scrollIntoView');
     const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES, outsideSelect: 'finance.analytics.ltv_per_user' });
     fireEvent.click(screen.getByRole('button', { name: 'Select from outside' }));

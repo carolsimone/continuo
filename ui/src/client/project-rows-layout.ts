@@ -35,11 +35,14 @@ export const ROWS_SIZES = {
   minArrowRun: 16,
   // With a `read from outside` row, a gutter between the label column and the
   // first column, which the arrows from that row to the first column run
-  // down.
+  // down, each outside chip's in a lane of its own: the gutter's least width,
+  // where the first lane runs, how far apart the lanes are, the room between
+  // the last lane and the first column, and the radius of the arrows'
+  // corners.
   gutterWidth: 36,
-  // How far right of the label column those arrows run down, and the radius
-  // of their corners.
-  gutterLine: 12,
+  laneStart: 8,
+  laneGap: 4,
+  laneClearance: 20,
   gutterCorner: 8,
 } as const;
 
@@ -129,7 +132,13 @@ export function layoutProjectRows(
     Math.max(size.labelMinWidth, Math.ceil(size.labelChromeWidth + longestLabel * size.labelCharWidth)),
   );
 
-  const gutterWidth = unboxedIds.length > 0 ? size.gutterWidth : 0;
+  // One lane per outside chip, in the order they stack, the top chip's
+  // furthest left, so no chip's arrow crosses another chip's lane on its way
+  // into the gutter.
+  const laneOf = (index: number) => labelWidth + size.laneStart + index * size.laneGap;
+  const gutterWidth = unboxedIds.length === 0
+    ? 0
+    : Math.max(size.gutterWidth, laneOf(unboxedIds.length - 1) - labelWidth + size.laneClearance);
   const columnLefts: number[] = [];
   let x = labelWidth + gutterWidth;
   for (const width of columnWidths) {
@@ -224,13 +233,14 @@ export function layoutProjectRows(
     }
   }
   // An arrow from the read from outside row to an end with no room beside it
-  // runs down the gutter; every other arrow is a curve.
-  const unboxed = new Set(unboxedIds);
+  // runs down its chip's lane of the gutter; every other arrow is a curve.
+  const laneIndex = new Map(unboxedIds.map((id, i) => [id, i]));
   const pathOf = (from: string, to: string): string => {
     const start = rectOf.get(from)!;
     const end = rectOf.get(to)!;
-    return unboxed.has(from) && !sideBySide(start, end)
-      ? gutterArrowPath(start, end, labelWidth + size.gutterLine)
+    const lane = laneIndex.get(from);
+    return lane !== undefined && !sideBySide(start, end)
+      ? gutterArrowPath(start, end, laneOf(lane))
       : arrowPath(start, end);
   };
   const arrows: RowsArrow[] = [...ends.values()]
@@ -300,10 +310,10 @@ function arrowPath(from: Rect, to: Rect): string {
 }
 
 // An arrow from a read from outside chip to an end with no room beside it:
-// out of the chip's left side at its middle, left into the gutter, along the
-// gutter line, then right into the end's left side at its middle, so each end
-// gets its own arrowhead and no arrow passes behind a node. Several such
-// arrows share the gutter line and branch off at their ends.
+// out of the chip's left side at its middle, left into the chip's lane of the
+// gutter, along the lane, then right into the end's left side at its middle,
+// so each end gets its own arrowhead and no arrow passes behind a node. The
+// arrows of one chip share its lane and branch off at their ends.
 function gutterArrowPath(from: Rect, to: Rect, line: number): string {
   const sx = from.x;
   const sy = from.y + from.height / 2;

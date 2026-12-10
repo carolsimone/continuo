@@ -8,11 +8,16 @@ import { describe, expect, it } from 'vitest';
 const css = readFileSync(fileURLToPath(new URL('../../src/client/styles.css', import.meta.url)), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 
+const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+  selectors: m[1].split(',').map((s) => s.trim()),
+  body: m[2].replace(/\s+/g, ' ').trim(),
+}));
+
+// Every declaration the rules naming the selector give it, joined.
 function declarationOf(selector: string): string {
-  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    if (m[1].split(',').map((s) => s.trim()).includes(selector)) return m[2].replace(/\s+/g, ' ').trim();
-  }
-  throw new Error(`no rule for ${selector}`);
+  const found = rules.filter((r) => r.selectors.includes(selector)).map((r) => r.body);
+  if (found.length === 0) throw new Error(`no rule for ${selector}`);
+  return found.join(' ');
 }
 
 describe('latest page layout in styles.css', () => {
@@ -23,20 +28,16 @@ describe('latest page layout in styles.css', () => {
 
   it('folds the right column into a 40 px bar as tall and as sticky as the graph card', () => {
     expect(declarationOf('.detail-right-col--folded')).toContain('flex-basis: 40px;');
-    const graphCard = declarationOf('.detail-graph-card');
-    const bar = declarationOf('.past-runs-bar');
-    for (const rule of ['height: calc(100vh - 160px);', 'min-height: 480px;', 'position: sticky;', 'top: 16px;']) {
-      expect(graphCard).toContain(rule);
-      expect(bar).toContain(rule);
+    expect(declarationOf('.past-runs-bar')).toContain('width: 40px;');
+    // One rule gives both their height and sticky top.
+    const shared = rules.find((r) => r.selectors.includes('.detail-graph-card') && r.selectors.includes('.past-runs-bar'));
+    for (const declaration of ['height: calc(100vh - 160px);', 'min-height: 480px;', 'position: sticky;', 'top: 16px;']) {
+      expect(shared?.body).toContain(declaration);
     }
     expect(declarationOf('.past-runs-bar span')).toContain('writing-mode: vertical-rl;');
   });
 
   it('sizes the Selected node card to its content, so Past Runs takes the rest of the column', () => {
     expect(declarationOf('.detail-right-col > .selected-node-card')).toContain('flex: 0 0 auto;');
-  });
-
-  it('floats no focus legend over the graph', () => {
-    expect(css).not.toContain('.graph-focus-legend');
   });
 });
