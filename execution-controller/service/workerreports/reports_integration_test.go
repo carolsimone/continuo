@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/adapters/s3"
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -24,9 +25,10 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
-	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/seedreload"
@@ -67,29 +69,22 @@ type fixture struct {
 	db       *sqlx.DB
 	svc      *workerreports.Service
 	jobs     *workerjobs.Service
-	uploads  map[string]string
+	logs     *objectstoretest.Memory
 	stops    *countedStops
 	notified *notifiedWorkers
 	recipes  *jobRecipes
 	lease    workerconn.Lease
-	uploadMu sync.Mutex
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
-	f := &fixture{db: db, uploads: map[string]string{}, stops: &countedStops{}, notified: &notifiedWorkers{}, recipes: &jobRecipes{}}
-	uploader := &fakes.FakeLogUploader{UploadLogFunc: func(_ context.Context, key, content string) error {
-		f.uploadMu.Lock()
-		defer f.uploadMu.Unlock()
-		f.uploads[key] = content
-		return nil
-	}}
+	f := &fixture{db: db, logs: objectstoretest.NewMemory("continuo"), stops: &countedStops{}, notified: &notifiedWorkers{}, recipes: &jobRecipes{}}
 	f.jobs = workerjobs.New(workerjobs.Deps{Recipes: f.recipes, Logger: logger()})
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
-		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Outcomes: outcomes.NewRecorder(logger()), Logger: logger(),
+		Uploader: s3.NewLogUploader(f.logs), StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Outcomes: outcomes.NewRecorder(logger()), Logger: logger(),
 		ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
@@ -97,6 +92,14 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	f.lease = lease
 	return f
+}
+
+// stored reads the object the log uploader wrote at key.
+func (f *fixture) stored(t *testing.T, key string) string {
+	t.Helper()
+	body, err := f.logs.Get(context.Background(), objectstore.Ref{Key: key}, 1<<20)
+	require.NoError(t, err, "no object stored at %s", key)
+	return string(body)
 }
 
 // handed stores an attempt of acme's dbt model handed to acme's worker.
@@ -455,8 +458,8 @@ func TestStoreLog_StoresTheLogUnderTheObserversKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, refused)
 	assert.Equal(t, model.LogKey(d), location)
-	assert.Equal(t, "line one\n\nline two", f.uploads[model.LogKey(d)])
-	assert.Equal(t, block, f.uploads[model.RunResultsKey(d)])
+	assert.Equal(t, "line one\n\nline two", f.stored(t, model.LogKey(d)))
+	assert.Equal(t, block, f.stored(t, model.RunResultsKey(d)))
 
 	_, refused, err = f.svc.StoreLog(context.Background(), workerconn.Identity{TenantID: "globex", WorkerID: "worker"}, d.ID(), log)
 	require.NoError(t, err)

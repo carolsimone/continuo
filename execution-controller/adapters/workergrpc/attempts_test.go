@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/adapters/s3"
 	"github.com/carolsimone/continuo/execution-controller/adapters/workergrpc"
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
@@ -22,9 +23,10 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	"github.com/carolsimone/continuo/execution-controller/service/workerreports"
 	ectest "github.com/carolsimone/continuo/execution-controller/test"
-	"github.com/carolsimone/continuo/execution-controller/test/fakes"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/objectstore"
+	"github.com/carolsimone/continuo/pkg/objectstore/objectstoretest"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	workerv1 "github.com/carolsimone/continuo/pkg/proto/worker/v1"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -49,16 +51,16 @@ func (noStops) JobReaped(string) {}
 
 // startWork serves a worker port that sends intents and takes the worker's
 // reports.
-func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
+func startWork(t *testing.T) (*harness, wakeSignal, *objectstoretest.Memory) {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
 	signal := wakeSignal{ch: make(chan struct{}, 1)}
-	uploader := &fakes.FakeLogUploader{}
+	logs := objectstoretest.NewMemory("continuo")
 	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	reports := workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
-		Uploader: uploader, StopMetrics: noStops{}, Logger: quiet,
+		Uploader: s3.NewLogUploader(logs), StopMetrics: noStops{}, Logger: quiet,
 		Jobs: workerjobs.New(workerjobs.Deps{Recipes: dropRecipes{}, Logger: quiet}),
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
@@ -67,7 +69,7 @@ func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	go func() { _ = h.sessions.Run(ctx) }()
-	return h, signal, uploader
+	return h, signal, logs
 }
 
 // assignToWorker stores an attempt of tenant default handed to its worker, with
@@ -350,7 +352,7 @@ func TestAnUnansweredRunIsSentAgainAfterAReconnect(t *testing.T) {
 // The worker delivers an attempt's log on a stream of its own, and
 // execution-controller answers where it stored it.
 func TestTheWorkerDeliversALog(t *testing.T) {
-	h, _, uploader := startWork(t)
+	h, _, logs := startWork(t)
 	cert := h.register(t, "worker")
 	d := assignToWorker(t, h.db)
 	up, err := h.dial(t, cert).Deliver(context.Background())
@@ -362,7 +364,9 @@ func TestTheWorkerDeliversALog(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stored.GetRefused())
 	assert.Equal(t, model.LogKey(d), stored.GetLocation())
-	assert.Equal(t, "Running with dbt\nCompleted successfully", uploader.LastContent)
+	log, err := logs.Get(context.Background(), objectstore.Ref{Key: model.LogKey(d)}, 1<<20)
+	require.NoError(t, err)
+	assert.Equal(t, "Running with dbt\nCompleted successfully", string(log))
 
 	other, err := h.dial(t, cert).Deliver(context.Background())
 	require.NoError(t, err)
