@@ -197,7 +197,7 @@ The attempt owner (`service/attempts.Owner`) runs every attempt from its Run int
 ## Where an attempt flows
 
 The table follows one attempt of a dbt task from its launch in `execution-controller` to the report run-controller reads, on both sides of the worker connection, with the function that takes each step and its file.
-The flow itself, as messages between the components, is flow 17 ("A Task Through the Worker") of `03-sequence-flows.md`; the table names where the code of each step lives.
+The flow itself, as messages between the components, is "A Task Through the Worker" in `03-sequence-flows.md`; the table names where the code of each step lives.
 
 | # | Side | What happens | Function | File |
 |---|---|---|---|---|

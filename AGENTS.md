@@ -206,7 +206,7 @@ An end-to-end test is the slowest and flakiest suite, so it checks the flow, and
 
 A **fake** is a small working implementation of a port that keeps its state in memory, such as `objectstoretest.Memory` or run-controller's `uow.FakeUnitOfWork`.
 A test that uses a fake checks what the code under test left behind: the state the fake holds and what it was asked to publish, not which calls it received.
-A new fake, or a new method on a fake, comes with a contract test that runs the same assertions against the fake and the real adapter, as `pkg/objectstore`'s contract tests do for `objectstoretest.Memory`, `pkg/outbox/outboxtest` and execution-controller's `portstest` do for its `fakes.FakeOutboxRepository` and `fakes.FakeLogUploader`, `pkg/uowtest` does for the transaction rules of every fake unit of work, and run-controller's `repositorytest` suites do for `uow.FakeScheduleRepository` and `uow.FakeLiveScheduleModels`.
+A new fake, or a new method on a fake, comes with a contract test that runs the same assertions against the fake and the real adapter, as `pkg/objectstore`'s contract tests do for `objectstoretest.Memory` and run-controller's `repositorytest` suite does for `uow.FakeScheduleRepository`.
 A fake whose real adapter cannot run in a test, such as one of a third-party API, says so in its doc comment.
 
 A **mock** is a test double that is told which calls to expect and checks them: `go-sqlmock`, `unittest.mock` (`MagicMock`, `patch`) and `vi.mock`.

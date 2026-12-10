@@ -3,9 +3,7 @@ package outbox_test
 import (
 	"context"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 
@@ -23,34 +21,9 @@ type storedOutbox struct {
 
 func (s storedOutbox) Entries() []*outbox.Entry {
 	s.t.Helper()
-	var rows []struct {
-		ID                  uuid.UUID  `db:"id"`
-		MessageProcessingID *uuid.UUID `db:"message_processing_id"`
-		AggregateType       string     `db:"aggregate_type"`
-		AggregateID         uuid.UUID  `db:"aggregate_id"`
-		EventType           string     `db:"event_type"`
-		Payload             []byte     `db:"payload"`
-		StreamName          string     `db:"stream_name"`
-		Status              string     `db:"status"`
-		RetryCount          int        `db:"retry_count"`
-		CreatedAt           time.Time  `db:"created_at"`
-		ProcessedAt         *time.Time `db:"processed_at"`
-		ErrorMessage        *string    `db:"error_message"`
-		NextAttemptAt       *time.Time `db:"next_attempt_at"`
-	}
-	require.NoError(s.t, s.tx.Select(&rows, `
-		SELECT id, message_processing_id, aggregate_type, aggregate_id, event_type, payload, stream_name,
-		       status, retry_count, created_at, processed_at, error_message, next_attempt_at
-		FROM `+testOutboxTable+` ORDER BY created_at, id`))
-	out := make([]*outbox.Entry, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, &outbox.Entry{
-			ID: r.ID, MessageProcessingID: r.MessageProcessingID, AggregateType: r.AggregateType, AggregateID: r.AggregateID,
-			EventType: r.EventType, Payload: r.Payload, StreamName: r.StreamName, Status: r.Status, RetryCount: r.RetryCount,
-			CreatedAt: r.CreatedAt, ProcessedAt: r.ProcessedAt, ErrorMessage: r.ErrorMessage, NextAttemptAt: r.NextAttemptAt,
-		})
-	}
-	return out
+	entries, err := outbox.EntriesForTest(context.Background(), s.tx, testOutboxTable)
+	require.NoError(s.t, err)
+	return entries
 }
 
 // The Postgres repository holds the behaviour every outbox.Repository shares.
