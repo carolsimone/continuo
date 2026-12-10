@@ -162,21 +162,20 @@ func TestTheFileStoreRefusesAnArchiveWhoseMemberIsNoPlainFile(t *testing.T) {
 	require.NotErrorIs(t, err, ports.ErrFileArchiveInvalid)
 }
 
-// gatedPuts is an object store whose Put waits until the test lets it go,
-// counting how many members are being stored at once: each Put holds its
-// member's bytes until it returns.
+// gatedPuts wraps the memory store, which the objectstore contract test holds
+// to the client, and makes its Put wait until the test lets it go, so the
+// test can hold every writer busy; now, how many Puts wait, tells the test
+// when they all do, which no stored state can show while they wait.
 type gatedPuts struct {
 	FileObjects
 	mu      sync.Mutex
 	now     int
-	most    int
 	release chan struct{}
 }
 
 func (g *gatedPuts) Put(ctx context.Context, ref objectstore.Ref, body []byte, contentType string) error {
 	g.mu.Lock()
 	g.now++
-	g.most = max(g.most, g.now)
 	g.mu.Unlock()
 	<-g.release
 	g.mu.Lock()
@@ -242,7 +241,12 @@ func TestTheFileStoreHoldsAtMostItsWritersMembersAtOnce(t *testing.T) {
 	}
 	require.NoError(t, err)
 	assert.Equal(t, 3*memberWriters, stored)
-	assert.Equal(t, memberWriters, gated.most)
+	for _, m := range members {
+		ref, refErr := objectstore.ParseRef(compiledFolder + m[0])
+		require.NoError(t, refErr)
+		_, statErr := gated.Stat(context.Background(), ref)
+		assert.NoError(t, statErr, "member %s is stored", m[0])
+	}
 
 	gated = &gatedPuts{FileObjects: objectstoretest.NewMemory(defaultBucket), release: make(chan struct{})}
 	done = make(chan struct{})
@@ -260,4 +264,10 @@ func TestTheFileStoreHoldsAtMostItsWritersMembersAtOnce(t *testing.T) {
 		t.Fatal("WriteFolder did not finish once its writers could")
 	}
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
+	for _, name := range []string{"a.sql", "b.sql"} {
+		ref, refErr := objectstore.ParseRef(compiledFolder + name)
+		require.NoError(t, refErr)
+		_, statErr := gated.Stat(context.Background(), ref)
+		assert.NoError(t, statErr, "the writer of %s finished before WriteFolder returned", name)
+	}
 }
