@@ -14,8 +14,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 )
 
-// goldenWorkerJobs are the tries of the golden schema Job and view probe
-// recipes, by the name of their golden files.
+// goldenWorkerJobs are the tries of the golden schema Job and dependents
+// drop recipes, by the name of their golden files.
 var goldenWorkerJobs = []struct {
 	name string
 	mode model.Mode
@@ -25,11 +25,12 @@ var goldenWorkerJobs = []struct {
 		CandidateSchema: "_candidate_e2e_rel_669e6eb5", Gates: "validation", Try: 1, JobName: "ensure-schema-candidate-e2e-rel-669e6eb5-0a1b2c3d"}},
 	{"schema-drop", model.ModeSchemaDrop, command.WorkerJob{TenantID: "default", ReleaseID: "rel-669e6eb5",
 		CandidateSchema: "_candidate_e2e_rel_669e6eb5", Try: 2, JobName: "drop-schema-candidate-e2e-rel-669e6eb5-4e5f6a7b"}},
-	{"view-probe", model.ModeViewProbe, command.WorkerJob{TenantID: "default", ProbeOf: "6f1c3b0e-0000-4000-8000-000000000009",
-		NodeID: "analytics.fx_rates", Views: []string{"bi.fx_rates_report"}, Try: 1, JobName: "probe-analytics-fx-rates-8c9d0e1f"}},
+	{"dependents-drop", model.ModeDependentsDrop, command.WorkerJob{TenantID: "default", DropFor: "6f1c3b0e-0000-4000-8000-000000000009",
+		Schema: "analytics", Table: "fx_rates", Objects: []string{"bi.fx_rates_report"}, Try: 1,
+		JobName: "drop-dependents-analytics-fx-rates-8c9d0e1f"}},
 }
 
-// The recipe of each schema Job and of the view probe is its golden recipe,
+// The recipe of each schema Job and of the dependents drop is its golden recipe,
 // which the worker turns into a Job.
 func TestTheRecipeOfEachWorkerJobIsItsGoldenRecipe(t *testing.T) {
 	for _, c := range goldenWorkerJobs {
@@ -47,7 +48,7 @@ func TestTheRecipeOfEachWorkerJobIsItsGoldenRecipe(t *testing.T) {
 
 // A schema Job runs one plain command of the validation image, the op on the
 // candidate schema, with the warehouse Secret and nothing else: no storage
-// keys, no SQL, no table. A view probe runs the probe op on the views, under
+// keys, no SQL, no table. A dependents drop runs the drop op on the objects, under
 // the 40 seconds its seed load waits for it.
 func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
 	create, err := goldenDeployer().WorkerJobRecipe(model.ModeSchemaCreate, goldenWorkerJobs[0].job)
@@ -65,12 +66,15 @@ func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, drop.Main().Env, recipe.EnvVar{Name: "VALIDATION_OP", Value: "drop_schema"})
 
-	probe, err := goldenDeployer().WorkerJobRecipe(model.ModeViewProbe, goldenWorkerJobs[2].job)
+	deps, err := goldenDeployer().WorkerJobRecipe(model.ModeDependentsDrop, goldenWorkerJobs[2].job)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []recipe.EnvVar{{Name: "VALIDATION_OP", Value: "probe_views"},
-		{Name: "PROBE_VIEWS", Value: `["bi.fx_rates_report"]`}, {Name: "NODE_ID", Value: "analytics.fx_rates"}}, probe.Main().Env)
-	assert.LessOrEqual(t, model.ViewProbeStartWithin+time.Duration(probe.Job.DeadlineSeconds)*time.Second, model.ViewProbeWait,
-		"created by its start-by time on a worker whose clock is right, the probe answers before its seed load stops waiting")
+	assert.Equal(t, "drop-dependents", deps.Main().Name)
+	assert.ElementsMatch(t, []recipe.EnvVar{{Name: "VALIDATION_OP", Value: "drop_dependents"},
+		{Name: "PROD_SCHEMA", Value: "analytics"}, {Name: "TABLE_NAME", Value: "fx_rates"},
+		{Name: "DROP_DEPENDENTS_OBJECTS", Value: `["bi.fx_rates_report"]`}, {Name: "NODE_ID", Value: "analytics.fx_rates"}}, deps.Main().Env)
+	assert.Equal(t, map[string]string{"app": "continuo-dependents-drop"}, deps.Job.Labels)
+	assert.LessOrEqual(t, model.DependentsDropStartWithin+time.Duration(deps.Job.DeadlineSeconds)*time.Second, model.DependentsDropWait,
+		"created by its start-by time on a worker whose clock is right, the drop answers before its seed load stops waiting")
 }
 
 // The labels of a worker Job are valid label values, and keep the Job out of
@@ -99,7 +103,7 @@ func TestAWorkerJobRefusesAProductionSchemaAndAMissingImage(t *testing.T) {
 	assert.Contains(t, err.Error(), `refusing to run drop_schema on non-candidate schema "analytics"`)
 
 	t.Setenv("VALIDATION_IMAGE", "")
-	_, err = goldenDeployer().WorkerJobRecipe(model.ModeViewProbe, goldenWorkerJobs[2].job)
+	_, err = goldenDeployer().WorkerJobRecipe(model.ModeDependentsDrop, goldenWorkerJobs[2].job)
 	require.ErrorIs(t, err, events.ErrPermanent)
 	assert.Contains(t, err.Error(), "VALIDATION_IMAGE not configured")
 	_, err = goldenDeployer().WorkerJobRecipe(model.ModeValidation, goldenWorkerJobs[0].job)

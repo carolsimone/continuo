@@ -267,7 +267,7 @@ func TestViewClosure_FollowsViewsAndEphemeralsFromTheSeeds(t *testing.T) {
 }
 
 // ViewClosure reaches a dormant view below a seed, whatever its schedule, so a
-// run that loads the seed and drops its table rebuilds it. It stops at a
+// run that loads the seed and creates its table again rebuilds it. It stops at a
 // dormant table below the seed and never reaches the dormant view below that
 // table. TestScheduleGraph_NeverHoldsADormantUpstream pins the other side: the
 // schedule's own graph holds no dormant node.

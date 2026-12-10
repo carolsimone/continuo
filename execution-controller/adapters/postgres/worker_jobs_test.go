@@ -17,7 +17,7 @@ import (
 )
 
 // handOver stores d, then hands it to the worker "worker" until startBy, as a
-// schema Job or a view probe is handed over in the transaction that decides it.
+// schema Job or a dependents drop is handed over in the transaction that decides it.
 func handOver(t *testing.T, repo interface {
 	Add(context.Context, *model.Deployment) error
 	Save(context.Context, *model.Deployment) error
@@ -56,21 +56,21 @@ func TestRepo_ASchemaJobHandedToTheWorkerRoundTrips(t *testing.T) {
 	assert.True(t, startBy.Equal(*got.StartBy()))
 }
 
-// A try of the view probe names the attempt it probes for, the seed's node
-// and the views, and no release.
-func TestRepo_AViewProbeRoundTrips(t *testing.T) {
+// A try of the dependents drop names the attempt it drops for, the seed's
+// relation and the objects, and no release.
+func TestRepo_ADependentsDropRoundTrips(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
 	repo := postgres.NewDeploymentsRepository(db, testLogger())
-	job := command.WorkerJob{TenantID: "acme", ProbeOf: uuid.NewString(), NodeID: "analytics.fx_rates",
-		Views: []string{"reporting.fx_daily", "reporting.fx_weekly"}, Try: 1, JobName: "probe-prod-fx-rates-1"}
-	d, err := model.NewWorkerJob(model.ModeViewProbe, job, time.Now())
+	job := command.WorkerJob{TenantID: "acme", DropFor: uuid.NewString(), Schema: "analytics", Table: "fx_rates",
+		Objects: []string{"reporting.fx_daily", "reporting.fx_weekly"}, Try: 1, JobName: "drop-dependents-analytics-fx-rates-1"}
+	d, err := model.NewWorkerJob(model.ModeDependentsDrop, job, time.Now())
 	require.NoError(t, err)
 	handOver(t, repo, d, time.Now().Add(time.Minute))
 
 	got, err := repo.LoadForWorker(context.Background(), d.ID())
 	require.NoError(t, err)
-	assert.Equal(t, model.ModeViewProbe, got.Mode())
+	assert.Equal(t, model.ModeDependentsDrop, got.Mode())
 	assert.Equal(t, job, got.WorkerJob())
 	assert.Equal(t, "worker", got.WorkerID())
 }

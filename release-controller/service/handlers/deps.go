@@ -40,8 +40,8 @@ type Deps struct {
 	OntologyEnabled bool
 
 	// Family is the warehouse family of WAREHOUSE_ENGINE and Engine its name:
-	// each release's seed reload notices predict what a seed's load drops by
-	// the family, and name the engine in their reasons.
+	// each release's seed reload notices name the family, which words their
+	// rebuilds, and the engine in their reasons.
 	Family warehouse.Family
 	Engine string
 }

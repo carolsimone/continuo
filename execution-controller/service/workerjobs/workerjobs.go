@@ -1,7 +1,7 @@
 // Package workerjobs is the application service of continuo's own Jobs that
 // the worker runs like any attempt: the schema Job that creates a release
 // check's candidate schema before its leg's rows run, the schema Job that
-// drops it afterwards, and the view probe of a seed load. It writes each try
+// drops it afterwards, and the dependents drop after a late-binding seed load. It writes each try
 // as a deployment of its own and hands it to the tenant's worker in the
 // transaction that decides it, with no wait on the worker, and decides what
 // the try's end means once the worker's exit record, or the lack of one,
@@ -33,7 +33,7 @@ type Deps struct {
 	Logger  *slog.Logger
 }
 
-// Service writes and decides schema Jobs and view probes; see the package
+// Service writes and decides schema Jobs and dependents drops; see the package
 // documentation.
 type Service struct {
 	deps Deps
@@ -95,21 +95,21 @@ func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, s
 		CandidateSchema: schema, Try: 1})
 }
 
-// Probe writes the view probe of parent, a seed load whose report-mode
-// dependents check found views outside the allowed set, and hands it to
-// parent's worker. It returns an error, and writes nothing, when the probe's
-// recipe cannot be written: the caller then reports the views not probed.
-func (s *Service) Probe(ctx context.Context, st Store, parent *model.Deployment, views []string) (workerconn.Identity, error) {
-	cmd := parent.Command()
-	job := command.WorkerJob{TenantID: parent.TenantID(), ProbeOf: parent.ID().String(),
-		NodeID: cmd.SchemaName + "." + cmd.TableName, Views: views, Try: 1}
-	d, err := model.NewWorkerJob(model.ModeViewProbe, job, s.now())
+// Drop writes the dependents drop of parent, a late-binding seed load that
+// succeeded whose check named objects an operator acknowledged
+// (model.Deployment.DependentsDropDue gives drop), and hands it to parent's
+// worker. It returns an error, and writes nothing, when the drop's recipe
+// cannot be written: the caller then reports each object failed.
+func (s *Service) Drop(ctx context.Context, st Store, parent *model.Deployment, drop model.DependentsDrop) (workerconn.Identity, error) {
+	job := command.WorkerJob{TenantID: parent.TenantID(), DropFor: parent.ID().String(),
+		Schema: drop.Schema, Table: drop.Table, Objects: drop.Objects, Try: 1}
+	d, err := model.NewWorkerJob(model.ModeDependentsDrop, job, s.now())
 	if err != nil {
 		return workerconn.Identity{}, err
 	}
 	r, err := s.deps.Recipes.WorkerJobRecipe(d.Mode(), d.WorkerJob())
 	if err != nil {
-		return workerconn.Identity{}, fmt.Errorf("write the recipe of the view probe: %w", err)
+		return workerconn.Identity{}, fmt.Errorf("write the recipe of the dependents drop: %w", err)
 	}
 	if err := s.reserve(ctx, st, d); err != nil {
 		return workerconn.Identity{}, err
@@ -182,7 +182,7 @@ func (s *Service) handOver(ctx context.Context, st Store, d *model.Deployment, w
 	}
 	job := d.WorkerJob()
 	s.deps.Logger.Info("Handed to the worker", "mode", d.Mode(), "deployment_id", d.ID(), "job_name", d.JobName(),
-		"try", job.Try, "candidate_schema", job.CandidateSchema, "probe_of", job.ProbeOf,
+		"try", job.Try, "candidate_schema", job.CandidateSchema, "drop_for", job.DropFor,
 		"tenant", id.TenantID, "worker", worker, "start_by", startBy)
 	return id, nil
 }

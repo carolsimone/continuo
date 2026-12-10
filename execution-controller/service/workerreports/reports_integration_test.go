@@ -107,18 +107,14 @@ func (f *fixture) handed(t *testing.T) *model.Deployment {
 }
 
 // handedSeed stores an attempt of acme's seed analytics.fx_rates handed to
-// acme's worker, whose dependents check runs in mode; change, when set,
-// changes the dispatch first.
-func (f *fixture) handedSeed(t *testing.T, mode seedreload.DependentsCheckMode, change func(*command.DeployTask)) *model.Deployment {
+// acme's worker, whose check-mode dependents check runs on family; change,
+// when set, changes the dispatch first.
+func (f *fixture) handedSeed(t *testing.T, family warehouse.Family, change func(*command.DeployTask)) *model.Deployment {
 	t.Helper()
-	family := warehouse.SchemaBound
-	if mode == seedreload.ReportMode {
-		family = warehouse.LateBinding
-	}
 	cmd := command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fx_rates",
 		JobName: "prod-fx-rates-" + uuid.NewString()[:6], NodeType: "dbt-seed", ImageTag: "v1", Attempt: 0,
-		DependentsCheck: &seedreload.DependentsCheck{Mode: mode, Family: family, Relation: "analytics.fx_rates",
+		DependentsCheck: &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: family, Relation: "analytics.fx_rates",
 			Allowed: []string{"analytics.fx_rates_current"}}}
 	if change != nil {
 		change(&cmd)
@@ -195,10 +191,10 @@ func dependentsCheckBlock(status, reason string) string {
 }
 
 // fxRatesFindings is what dependentsCheckBlock lists, as a report carries it.
-func fxRatesFindings(t *testing.T, probes ...seedreload.Probe) string {
+func fxRatesFindings(t *testing.T) string {
 	t.Helper()
 	raw, err := json.Marshal(pkgevents.DependentsCheckFindingsOf(&seedreload.Findings{DropSemantics: "cascade", Completeness: "exact",
-		Checked: true, Probes: probes, Dependents: []seedreload.Dependent{
+		Checked: true, Dependents: []seedreload.Dependent{
 			{Schema: "analytics", Name: "fx_rates_current", Kind: "view", Owner: "analytics", Depth: 1, Allowed: true},
 			{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi", Depth: 1}}}))
 	require.NoError(t, err)
@@ -220,7 +216,7 @@ func withDependentsCheck(rec model.ExitRecord, exit int32, block string) model.E
 // execution-controller's own Job watch reads the check's log.
 func TestExit_ADependentsCheckThatStoppedTheLoadFailsTheAttemptWithItsReason(t *testing.T) {
 	f := newFixture(t)
-	d := f.handedSeed(t, seedreload.CheckMode, nil)
+	d := f.handedSeed(t, warehouse.SchemaBound, nil)
 	rec := withDependentsCheck(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:" + uuid.NewString(),
 		Containers: []model.ContainerEnd{{Name: "dbt-job"}}}, 1, dependentsCheckBlock("error", "unowned_dependents"))
 
@@ -235,7 +231,7 @@ func TestExit_ADependentsCheckThatStoppedTheLoadFailsTheAttemptWithItsReason(t *
 	got, err := json.Marshal(reports[0].DependentsCheck)
 	require.NoError(t, err)
 	assert.JSONEq(t, fxRatesFindings(t), string(got))
-	assert.Nil(t, f.probeOf(t, d), "a check-mode load is never probed")
+	assert.Nil(t, f.dropOf(t, d), "a check-mode load drops nothing")
 }
 
 // continuo-dbt names why it refused an operator's full refresh of a seed on
@@ -243,7 +239,7 @@ func TestExit_ADependentsCheckThatStoppedTheLoadFailsTheAttemptWithItsReason(t *
 // reason, which run-controller never retries.
 func TestExit_AFullRefreshContinuoDbtRefusedFailsWithItsReason(t *testing.T) {
 	f := newFixture(t)
-	d := f.handedSeed(t, seedreload.CheckMode, func(c *command.DeployTask) { c.OverridesFullRefreshSetting = true })
+	d := f.handedSeed(t, warehouse.SchemaBound, func(c *command.DeployTask) { c.OverridesFullRefreshSetting = true })
 	rec := withDependentsCheck(ended(3, "dbt seed done"), 0, dependentsCheckBlock("success", ""))
 	rec.Containers[1].Reason = "Error"
 	rec.Containers[1].Message = "seed_full_refresh_kept_table: dbt kept the table of analytics.fx_rates and only inserted its rows (INSERT)"

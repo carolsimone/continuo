@@ -84,11 +84,11 @@ func (r *deploymentsRepository) Add(ctx context.Context, d *model.Deployment) er
 		if jobParams, err = json.Marshal(serialization.WorkerJobFromDomain(job)); err != nil {
 			return fmt.Errorf("marshal worker job command: %w", err)
 		}
-		// task_id/run_id are NOT NULL; a schema Job or a view probe has no
+		// task_id/run_id are NOT NULL; a schema Job or a dependents drop has no
 		// task, so both name the try itself.
 		taskID, runID = d.ID(), d.ID()
-		if d.Mode() == model.ModeViewProbe {
-			nid := job.NodeID
+		if d.Mode() == model.ModeDependentsDrop {
+			nid := job.Schema + "." + job.Table
 			nodeID = &nid
 		} else {
 			rid, schema := job.ReleaseID, job.CandidateSchema
@@ -295,7 +295,7 @@ func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deploymen
 	return d
 }
 
-// workerJobAggregate rebuilds a schema Job's or a view probe's try with the
+// workerJobAggregate rebuilds a schema Job's or a dependents drop's try with the
 // worker that runs it. If job_params cannot be deserialized (data corruption,
 // it is written from a valid command) the try keeps only its tenant.
 func (r *deploymentsRepository) workerJobAggregate(row *deploymentRow, facts model.AttemptFacts) *model.Deployment {
@@ -549,17 +549,17 @@ func (r *deploymentsRepository) CandidateSchemaTenant(ctx context.Context, relea
 	return tenants[0], true, nil
 }
 
-// LockOverdueProbes locks every view probe's try that is starting or running
+// LockOverdueDrops locks every dependents drop's try that is starting or running
 // and was written wait or longer ago by the database's clock.
-func (r *deploymentsRepository) LockOverdueProbes(ctx context.Context, wait time.Duration) ([]*model.Deployment, error) {
+func (r *deploymentsRepository) LockOverdueDrops(ctx context.Context, wait time.Duration) ([]*model.Deployment, error) {
 	var rows []*deploymentRow
 	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
 		FROM deployments
 		WHERE mode = $1 AND status IN ($2, $3) AND created_at <= now() - make_interval(secs => $4)
 		ORDER BY created_at
-		FOR UPDATE SKIP LOCKED`, string(model.ModeViewProbe), string(model.StatusStarting), string(model.StatusRunning),
+		FOR UPDATE SKIP LOCKED`, string(model.ModeDependentsDrop), string(model.StatusStarting), string(model.StatusRunning),
 		wait.Seconds()); err != nil {
-		return nil, fmt.Errorf("lock the overdue view probes: %w", err)
+		return nil, fmt.Errorf("lock the overdue dependents drops: %w", err)
 	}
 	out := make([]*model.Deployment, len(rows))
 	for i, row := range rows {
@@ -637,7 +637,7 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 	return r.lockOffline(ctx, nil)
 }
 
-// LockOfflineTry locks the schema Job's or view probe's try id, as
+// LockOfflineTry locks the schema Job's or dependents drop's try id, as
 // LockStopsOfOfflineWorkers would find it; found is false when it is no such
 // try any more (its worker reconnected, it no longer awaits its exit record)
 // or another transaction holds it.
@@ -649,8 +649,8 @@ func (r *deploymentsRepository) LockOfflineTry(ctx context.Context, id uuid.UUID
 	return stops[0], now, true, nil
 }
 
-// lockOffline locks the attempts asked to stop and the schema Job and view
-// probe tries that await their exit record while their worker has no working
+// lockOffline locks the attempts asked to stop and the schema Job and
+// dependents drop tries that await their exit record while their worker has no working
 // connection, past their start-by time, limited to the deployment only names
 // when only is set; a row another transaction holds is skipped.
 func (r *deploymentsRepository) lockOffline(ctx context.Context, only *uuid.UUID) ([]model.OfflineStop, time.Time, error) {

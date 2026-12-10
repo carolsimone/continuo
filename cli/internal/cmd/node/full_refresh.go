@@ -43,12 +43,14 @@ dropped with it until their own models run again. Only dbt models and dbt seeds
 can be fully refreshed; snapshots, dbt tests and python nodes are rejected.
 A seed's full refresh also rebuilds the continuo views that read it, in the same
 run: they appear in "run show" as tasks whose plan_reason starts with "rebuild:".
-On Postgres the seed's table is dropped, so the refresh stops before the drop
-(the seed's task fails with failure_reason unowned_dependents and lists the
-objects) when an object continuo does not own reads the seed, unless each such
-object is named with --acknowledge <schema>.<name>; repeat the flag for every
-object the stopped load listed. "node history" lists them in blocking_objects
-on the seed task that stopped. A seed set to +full_refresh: false is fully
+On every warehouse the refresh stops before the load (the seed's task fails
+with failure_reason unowned_dependents and lists the objects) when an object
+continuo does not own reads the seed, unless each such object is named with
+--acknowledge <schema>.<name>; repeat the flag for every object the stopped
+load listed. "node history" lists them in blocking_objects on the seed task
+that stopped. A named object is dropped: on Postgres with the seed's table, on
+Trino once the load has succeeded (the run's page in the ui lists each object
+it could not drop). A seed set to +full_refresh: false is fully
 refreshed too: the request overrides the setting for this run, so the seed's
 task runs the plain seed command (operation "run", plan_reason "full refresh
 requested by an operator; +full_refresh: false is overridden for this run, so
@@ -59,7 +61,7 @@ seed_full_refresh_macro_conflict when the project defines its own
 should_full_refresh macro, and seed_full_refresh_kept_table when dbt kept the
 table anyway. On Trino a seed's table is never dropped: continuo's seed load
 macro replaces it in one commit (the override's plan_reason ends "so the table
-is created again; on Trino every load replaces the table"), and the seed's task
+is created again"), and the seed's task
 fails without a retry with failure_reason seed_load_macro_conflict when the
 project defines its own seed materialization for trino,
 seed_table_replace_unsupported when the seed's catalog cannot replace a table,

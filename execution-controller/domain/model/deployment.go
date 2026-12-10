@@ -19,19 +19,19 @@ const defaultMaxRetries = 3
 // deploy is one attempt of a task, from task.dispatch:v1; validation, seed-build
 // and compile deploys originate from the candidate-release flow and carry a
 // per-node terminal outcome. A schema Job (schema_create, schema_drop) creates
-// or drops a release check's candidate schema, and a view probe asks the
-// views a seed load may have left stale whether each still answers: each is
+// or drops a release check's candidate schema, and a dependents drop drops,
+// after a late-binding seed load, the objects an operator acknowledged: each is
 // one try of continuo's own Job, which the worker runs like any attempt.
 type Mode string
 
 const (
-	ModeProduction   Mode = "production"
-	ModeValidation   Mode = "validation"
-	ModeSeedBuild    Mode = "seed_build"
-	ModeCompile      Mode = "compile"
-	ModeSchemaCreate Mode = "schema_create"
-	ModeSchemaDrop   Mode = "schema_drop"
-	ModeViewProbe    Mode = "view_probe"
+	ModeProduction     Mode = "production"
+	ModeValidation     Mode = "validation"
+	ModeSeedBuild      Mode = "seed_build"
+	ModeCompile        Mode = "compile"
+	ModeSchemaCreate   Mode = "schema_create"
+	ModeSchemaDrop     Mode = "schema_drop"
+	ModeDependentsDrop Mode = "dependents_drop"
 )
 
 // ModeStrings converts modes to the text values the deployments table
@@ -51,28 +51,28 @@ func (m Mode) IsLeg() bool {
 }
 
 // WorkerModes lists the modes whose deployments the worker runs: a task's
-// attempt, a schema Job's try and a view probe's try. The worker's reports
+// attempt, a schema Job's try and a dependents drop's try. The worker's reports
 // name deployments of these modes only.
 func WorkerModes() []Mode {
 	return append([]Mode{ModeProduction}, WorkerJobModes()...)
 }
 
 // UnansweredRunModes lists the modes whose Run the check of unanswered Runs
-// judges: every worker mode but the view probe, whose unanswered Run its
-// seed load's overdue check alone ends (ViewProbeWait), so a probe never
+// judges: every worker mode but the dependents drop, whose unanswered Run its
+// seed load's overdue check alone ends (DependentsDropWait), so a drop never
 // ends two ways.
 func UnansweredRunModes() []Mode {
 	return []Mode{ModeProduction, ModeSchemaCreate, ModeSchemaDrop}
 }
 
 // WorkerJobModes lists the modes of continuo's own Jobs the worker runs: the
-// schema Jobs and the view probe.
+// schema Jobs and the dependents drop.
 func WorkerJobModes() []Mode {
-	return []Mode{ModeSchemaCreate, ModeSchemaDrop, ModeViewProbe}
+	return []Mode{ModeSchemaCreate, ModeSchemaDrop, ModeDependentsDrop}
 }
 
 // IsWorkerJob reports whether the mode is one of continuo's own Jobs that the
-// worker runs: a schema Job or a view probe.
+// worker runs: a schema Job or a dependents drop.
 func (m Mode) IsWorkerJob() bool {
 	return slices.Contains(WorkerJobModes(), m)
 }
@@ -100,7 +100,7 @@ type Deployment struct {
 	mode                Mode
 	command             command.DeployTask           // populated only when mode == ModeProduction
 	validationCmd       command.ValidationDeployTask // populated only for a release check leg's mode
-	job                 command.WorkerJob            // populated only for a schema Job or a view probe
+	job                 command.WorkerJob            // populated only for a schema Job or a dependents drop
 	status              Status
 	retryCount          int
 	maxRetries          int
@@ -513,17 +513,18 @@ func (d *Deployment) Observe(f AttemptFacts) bool {
 	return changed
 }
 
-// RecordProbes sets probes as the answers of the findings the attempt settles
-// on, when it has findings that hold none yet. The findings are copied, never
-// changed in place. It reports whether it set them.
-func (d *Deployment) RecordProbes(probes []seedreload.Probe) bool {
+// RecordDrops sets drops as what the drop after the seed's load did to the
+// acknowledged objects, on the findings the attempt settles on, when it has
+// findings that hold no drops yet. The findings are copied, never changed in
+// place. It reports whether it set them.
+func (d *Deployment) RecordDrops(drops []seedreload.Drop) bool {
 	f := d.facts.DependentsCheck
-	if len(probes) == 0 || f == nil || len(f.Probes) > 0 {
+	if len(drops) == 0 || f == nil || len(f.Drops) > 0 {
 		return false
 	}
-	probed := *f
-	probed.Probes = probes
-	d.facts.DependentsCheck = &probed
+	dropped := *f
+	dropped.Drops = drops
+	d.facts.DependentsCheck = &dropped
 	return true
 }
 

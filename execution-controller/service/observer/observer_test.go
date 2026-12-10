@@ -242,58 +242,6 @@ func TestReadLogs_AnAttemptWithoutADependentsCheckReadsNoDependentsCheckLog(t *t
 	assert.Nil(t, f.DependentsCheck)
 }
 
-// reportFindings are the findings of a report-mode dependents check: one view
-// outside the allowed set, one inside it.
-func reportFindings() *seedreload.Findings {
-	return &seedreload.Findings{DropSemantics: "cascade", Completeness: "exact", Checked: true, Dependents: []seedreload.Dependent{
-		{Schema: "analytics", Name: "fx_rates_current", Kind: "view", Owner: "analytics", Depth: 1, Allowed: true},
-		{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi", Depth: 1}}}
-}
-
-func succeededFacts(findings *seedreload.Findings) model.AttemptFacts {
-	code := int32(0)
-	return model.AttemptFacts{ExitCode: &code, JobSucceeded: true, DependentsCheck: findings}
-}
-
-// A succeeded late-binding seed load whose Job execution-controller created
-// itself has each view outside the allowed set marked not probed: the view
-// probe runs through the worker.
-func TestProbeViews_MarksTheViewsOutsideTheAllowedSetNotProbed(t *testing.T) {
-	o := unitObserver(&fakeQueue{}, &fakeObserved{})
-
-	got := o.probeViews(context.Background(), seedDeployment(seedreload.ReportMode), succeededFacts(reportFindings()))
-
-	assert.Equal(t, []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", Error: "not probed: " + notProbedOnOwnPath}}, got)
-}
-
-func TestProbeViews_MarksNothingWithoutAReasonTo(t *testing.T) {
-	failed := succeededFacts(reportFindings())
-	code := int32(1)
-	failed.JobSucceeded, failed.ExitCode = false, &code
-	allAllowed := reportFindings()
-	allAllowed.Dependents[1].Allowed = true
-	probed := reportFindings()
-	probed.Probes = []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", OK: true}}
-
-	for name, tc := range map[string]struct {
-		dep   *model.Deployment
-		facts model.AttemptFacts
-	}{
-		"the load failed":                          {seedDeployment(seedreload.ReportMode), failed},
-		"nothing is outside the allowed set":       {seedDeployment(seedreload.ReportMode), succeededFacts(allAllowed)},
-		"the dependents check ran in check mode":   {seedDeployment(seedreload.CheckMode), succeededFacts(reportFindings())},
-		"the findings hold probes already":         {seedDeployment(seedreload.ReportMode), succeededFacts(probed)},
-		"the dependents check printed no findings": {seedDeployment(seedreload.ReportMode), succeededFacts(nil)},
-		"the command carries no dependents check":  {model.NewDeployment(command.DeployTask{TaskID: "t"}, nil, time.Now()), succeededFacts(reportFindings())},
-		"the attempt is a release leg":             {model.NewSeedBuildDeployment(command.ValidationDeployTask{NodeID: "a.b"}, nil, time.Now()), succeededFacts(reportFindings())},
-	} {
-		t.Run(name, func(t *testing.T) {
-			got := unitObserver(&fakeQueue{}, &fakeObserved{}).probeViews(context.Background(), tc.dep, tc.facts)
-			assert.Nil(t, got)
-		})
-	}
-}
-
 // seedBuildDeployment is a seed-build leg whose pod runs a dependents check in mode.
 func seedBuildDeployment(mode seedreload.DependentsCheckMode) *model.Deployment {
 	return model.NewSeedBuildDeployment(command.ValidationDeployTask{

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 )
@@ -62,15 +63,15 @@ func (p *DependentsCheck) ToDomain() *seedreload.DependentsCheck {
 }
 
 // DependentsCheckFindings is what a seed's dependents check found in the warehouse, as
-// the seed task's final report carries it. Probes are the answers of the probe
-// of each view outside the allowed set that the dependents check found, left out
-// when no probe ran.
+// the seed task's final report carries it. Drops are what the drop after a
+// successful load on a late_binding engine did to each object an operator
+// acknowledged, left out when no drop ran.
 type DependentsCheckFindings struct {
 	DropSemantics string            `json:"drop_semantics"`
 	Completeness  string            `json:"completeness"`
 	Checked       bool              `json:"checked"`
 	Dependents    []DependentObject `json:"dependents"`
-	Probes        []ViewProbe       `json:"probes,omitempty"`
+	Drops         []DependentDrop   `json:"drops,omitempty"`
 }
 
 // DependentObject is one object in the warehouse that depends on the seed's table.
@@ -83,15 +84,17 @@ type DependentObject struct {
 	Allowed bool   `json:"allowed"`
 }
 
-// ViewProbe is the answer of one view's probe after the seed's load.
-type ViewProbe struct {
-	Schema string `json:"schema"`
-	Name   string `json:"name"`
-	OK     bool   `json:"ok"`
-	Error  string `json:"error,omitempty"`
+// DependentDrop is what the drop after the seed's load did to one acknowledged
+// object: outcome dropped, skipped or failed, with the error of a failure.
+type DependentDrop struct {
+	Schema  string `json:"schema"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Outcome string `json:"outcome"`
+	Error   string `json:"error,omitempty"`
 }
 
-// MarshalJSON renders absent dependents as `[]`, never `null`; probes are left
+// MarshalJSON renders absent dependents as `[]`, never `null`; drops are left
 // out when there are none.
 func (f DependentsCheckFindings) MarshalJSON() ([]byte, error) {
 	type plain DependentsCheckFindings
@@ -114,8 +117,8 @@ func DependentsCheckFindingsOf(f *seedreload.Findings) *DependentsCheckFindings 
 	for _, d := range f.Dependents {
 		out.Dependents = append(out.Dependents, DependentObject(d))
 	}
-	for _, p := range f.Probes {
-		out.Probes = append(out.Probes, ViewProbe(p))
+	for _, d := range f.Drops {
+		out.Drops = append(out.Drops, DependentDrop{Schema: d.Schema, Name: d.Name, Kind: d.Kind, Outcome: string(d.Outcome), Error: d.Error})
 	}
 	return out
 }
@@ -133,8 +136,8 @@ func (f *DependentsCheckFindings) ToDomain() *seedreload.Findings {
 	for _, d := range f.Dependents {
 		out.Dependents = append(out.Dependents, seedreload.Dependent(d))
 	}
-	for _, p := range f.Probes {
-		out.Probes = append(out.Probes, seedreload.Probe(p))
+	for _, d := range f.Drops {
+		out.Drops = append(out.Drops, seedreload.Drop{Schema: d.Schema, Name: d.Name, Kind: d.Kind, Outcome: pkgmodel.DependentsDropOutcome(d.Outcome), Error: d.Error})
 	}
 	return out
 }

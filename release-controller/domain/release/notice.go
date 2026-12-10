@@ -22,7 +22,7 @@ const (
 )
 
 // Notice says what promoting a release will do to one changed seed whose load
-// drops its table: the load, the views the check rebuilds, the nodes that wait
+// creates its table again: the load, the views the check rebuilds, the nodes that wait
 // for their own schedule and, once the seed-build leg ran, what the warehouse
 // holds. A notice predicts; the check's own dependents check decides.
 type Notice struct {
@@ -64,7 +64,7 @@ type OutsideObject struct {
 }
 
 // BuildNotices returns one notice per candidate seed that production holds
-// with another content hash and whose load drops its table or is refused, in
+// with another content hash and whose load creates its table again or is refused, in
 // node-id order, and the report-mode dependents check of each noticed seed whose load
 // goes ahead, by node id. bootstrap is true for a release that skips
 // validation.
@@ -155,10 +155,11 @@ func ColumnChangesOf(prod, candidate []SeedColumn) ColumnChanges {
 }
 
 // ApplyFindings records what the seed-build leg's dependents check found and updates
-// the prediction. A refused load stays refused. On a schema_bound engine a
-// checked dependents check that lists an object outside continuo, or that could not
-// list the dependants at all, predicts that the load stops; anything else
-// predicts that it reloads.
+// the prediction. A refused load stays refused. On every engine a checked
+// dependents check that lists an object outside continuo, or that could not
+// list the dependants at all, predicts that the load stops, since the seed's
+// task runs its dependents check in check mode; anything else predicts that it
+// reloads.
 func (n *Notice) ApplyFindings(f seedreload.Findings) {
 	outside := []OutsideObject{}
 	for _, d := range f.Outside() {
@@ -168,7 +169,7 @@ func (n *Notice) ApplyFindings(f seedreload.Findings) {
 	if n.Prediction == predictionRefused {
 		return
 	}
-	if n.EngineFamily == warehouse.SchemaBound && f.Checked && (len(outside) > 0 || f.Completeness == completenessNone) {
+	if f.Checked && (len(outside) > 0 || f.Completeness == completenessNone) {
 		n.Prediction, n.StopReason = predictionStops, string(pkg_model.FailureReasonUnownedDependents)
 		return
 	}

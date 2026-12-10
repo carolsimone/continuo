@@ -49,7 +49,7 @@ type DeploymentRepository interface {
 	LockAcceptedOnWorker(ctx context.Context, tenantID, workerID string) ([]*model.Deployment, error)
 	// LockStopsOfOfflineWorkers returns the production deployments handed to a
 	// worker that were asked to stop (terminating), and the schema Job and
-	// view probe tries handed to a worker that await their result (starting
+	// dependents drop tries handed to a worker that await their result (starting
 	// or running), that have a start-by time in
 	// the past and no exit record, and whose worker has no working connection
 	// (no instance holds its lease, or its lease ran out), each locked for the
@@ -97,7 +97,7 @@ type DeploymentRepository interface {
 	// reports whether a try of the schema Job that drops schema is waiting or
 	// in flight, so a teardown asked again writes no second drop beside it.
 	LockSchemaDrop(ctx context.Context, schema string) (bool, error)
-	// LockOfflineTry locks the schema Job's or view probe's try id while its
+	// LockOfflineTry locks the schema Job's or dependents drop's try id while its
 	// worker still has no working connection, past its start-by time, with
 	// since when it is offline and its Job's deadline; found is false once the
 	// worker reconnected or the try no longer awaits its exit record, and
@@ -107,10 +107,10 @@ type DeploymentRepository interface {
 	// read from its rows that used a candidate schema (a schema Job's try, or
 	// a validation or seed-build row); found is false when it has none.
 	CandidateSchemaTenant(ctx context.Context, releaseID string) (tenantID string, found bool, err error)
-	// LockOverdueProbes locks and returns every view probe's try that still
+	// LockOverdueDrops locks and returns every dependents drop's try that still
 	// awaits its answer wait after it was written, skipping rows another
 	// transaction holds.
-	LockOverdueProbes(ctx context.Context, wait time.Duration) ([]*model.Deployment, error)
+	LockOverdueDrops(ctx context.Context, wait time.Duration) ([]*model.Deployment, error)
 }
 
 // ValidationAggregateRepository guards single emission of a per-release leg

@@ -934,7 +934,7 @@ describe('routes/runs: task operations, plan reasons and dependents check findin
           dependents_check: {
             drop_semantics: 'blocks', completeness: 'complete', checked: true, extra: 'x',
             dependents: [{ schema: 'e2e_bi', name: 'seed_reader', kind: 'view', owner: 'bi', depth: 1, allowed: false, extra: 1 }],
-            probes: [{ schema: 'analytics', name: 'v_users', ok: false, error: 'relation does not exist' }],
+            drops: [{ schema: 'bi', name: 'seed_report', kind: 'view', outcome: 'failed', error: 'Access Denied', extra: 2 }],
           },
         },
         { task_id: 't2', attempt: 0, status: 'succeeded', dependents_check: null },
@@ -945,7 +945,7 @@ describe('routes/runs: task operations, plan reasons and dependents check findin
     expect(res.body.attempts[0].dependents_check).toEqual({
       drop_semantics: 'blocks', completeness: 'complete', checked: true,
       dependents: [{ schema: 'e2e_bi', name: 'seed_reader', kind: 'view', owner: 'bi', depth: 1, allowed: false }],
-      probes: [{ schema: 'analytics', name: 'v_users', ok: false, error: 'relation does not exist' }],
+      drops: [{ schema: 'bi', name: 'seed_report', kind: 'view', outcome: 'failed', error: 'Access Denied' }],
     });
     expect(res.body.attempts[1].dependents_check).toBeNull();
   });

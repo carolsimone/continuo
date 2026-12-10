@@ -493,7 +493,7 @@ release builds (runtime `dbt` or `python`, other than `dbt-test`),
 true for a built type with an empty schedule: a dormant node.
 Only a run
 started by hand executes a dormant node, with one exception: a run whose load
-of a seed drops the seed's table rebuilds the dormant views and materialized
+of a seed creates the seed's table again rebuilds the dormant views and materialized
 views below that seed.
 topology-controller's `is_dormant`
 (`domain/dormant.py`) is the same rule, and a shared fixture pins the two.
@@ -552,14 +552,22 @@ stream:
 - **`worker_file_state`** (`model.WorkerFileState`) — what became of one file an attempt's recipe names: for an input the worker stages into the pod, `staged`, `absent` (the store holds no file where execution-controller keeps it: the Job runs without an optional input and does not start without a required one) or `failed` (the worker or execution-controller could not be reached in time, or the file could not be written); for an output it stages out of the pod, `stored` (execution-controller stored it where it keeps it) or `missing` (the containers did not write it, the stage-out step did not run, or storing it took longer than the wait).
   It travels as `state` on each `FileEnd` of the `Exit` message, and execution-controller records a dbt task's parse cache from it.
 
+One vocabulary names what the drop after a seed's full refresh on a
+late-binding warehouse did to one object an operator acknowledged:
+`dependents_drop_outcome` (`model.DependentsDropOutcome`): `dropped`, `skipped`
+(the warehouse no longer lists the object as reading the seed, so it is never
+dropped) and `failed` (the drop could not remove it, or could not run).
+It travels as `outcome` on each entry of `dependents_check.drops` in
+`task.status.updated:v1`.
+
 One vocabulary names why execution-controller withdrew a worker intent before
 it was sent, so it never reaches the worker: `intent_withdrawal_reason`
 (`model.IntentWithdrawalReason`): `run_cancelled` (the attempt's run was
 cancelled before its Run intent got a number), `worker_offline` and
 `control_plane_unavailable` (the Run was still unsent 30 seconds after its
-start-by time, and its attempt fails for that reason), and `probe_overdue`
-(a view probe's Run was still unsent when its seed load stopped waiting for
-it, 40 seconds after the probe was written).
+start-by time, and its attempt fails for that reason), and `drop_overdue`
+(a dependents drop's Run was still unsent when its seed load stopped waiting
+for it, 40 seconds after the drop was written).
 It is stored
 in `worker_intents.withdrawn_because`, whose check constraint a schema test
 pins to the vocabulary.
@@ -1201,7 +1209,7 @@ Each `seeds` entry of `seed.build.requested:v1` is `{unique_id, project_name,
 node_type, schema_name, table_name, image_tag}`, with `image_digest` when the
 seed's image has one (the seed-build Job then runs the team image by it), and,
 on a seed whose release
-notice predicts a load that drops its table and is not refused, `dependents_check`
+notice predicts a load that creates its table again and is not refused, `dependents_check`
 in the shape `task.dispatch:v1` carries it; execution-controller runs it in the
 seed-build pod against the seed's production relation, always in `report`
 mode.
@@ -1241,9 +1249,9 @@ refresh's run, a Trino materialized view's `full_refresh`).
 `plan_reason` is why `run-controller` chose that operation or
 added the task, omitted when empty.
 `dependents_check`, omitted on every task but
-a seed load that drops its table, is `{mode, engine_family, relation, allowed,
-acknowledged}` (`pkg/events.DependentsCheck`): `mode` `check` (schema-bound) or
-`report` (late-binding), `engine_family` `schema_bound` or `late_binding`,
+a seed load that creates its table again, is `{mode, engine_family, relation, allowed,
+acknowledged}` (`pkg/events.DependentsCheck`): `mode` `check` on every warehouse
+(`report` is the mode of a seed-build leg's check), `engine_family` `schema_bound` or `late_binding`,
 `relation` the seed's `<schema>.<table>`, `allowed` the relations of the views
 the run rebuilds and `acknowledged` the objects an operator named; both lists
 are always arrays, `[]` when empty.
@@ -1299,13 +1307,15 @@ JSON `payload` of `{run_id, task_id, attempt, job_name,
 status, queued_at, started_at, finished_at, execution_seconds, exit_code,
 failure_class, failure_reason, error_message, log_s3_key, run_results_uri,
 parse_cache, parse_cache_reason, dependents_check}` (`pkg/events.TaskStatusReport`, pinned by
-`pkg/events/testdata/task_status_updated_{queued,running,succeeded,failed,dependents_check}.json`).
+`pkg/events/testdata/task_status_updated_{queued,running,succeeded,failed,dependents_check,dependents_drop}.json`).
 `dependents_check`, omitted on a report of an attempt that ran no dependents check, is
 what the seed's dependents check found (`pkg/events.DependentsCheckFindings`):
-`{drop_semantics, completeness, checked, dependents, probes}`, each dependant
-`{schema, name, kind, owner, depth, allowed}` and each probe `{schema, name,
-ok, error}`; `dependents` is always an array, and `probes`, the answers of the
-probes of a late-binding load's outside views, is omitted when no probe ran.
+`{drop_semantics, completeness, checked, dependents, drops}`, each dependant
+`{schema, name, kind, owner, depth, allowed}` and each drop `{schema, name,
+kind, outcome, error}`; `dependents` is always an array, and `drops`, what the
+drop after a successful late-binding load did to each object an operator
+acknowledged (`outcome` `dropped`, `skipped` or `failed`, `error` only on a
+failure), is omitted when no drop ran.
 `run-controller` stores it on the attempt (`task_attempts.dependents_check_findings`).
 `status` is a value of the `attempt_status` vocabulary, `queued`, `running`,
 `succeeded`, `failed` or `stopped`; a report is cumulative, carrying every fact known of

@@ -169,13 +169,24 @@ func TestParseWarehouseRead_ReadsTheDependentsCheckBlock(t *testing.T) {
 	}
 }
 
-func TestParseWarehouseRead_ReadsAProbeBlock(t *testing.T) {
-	p, err := ParseWarehouseRead([]byte(`{"schema_version":1,"status":"success","message":"1 of 1 views failed: bi.fx_rates_report","failures":0,"unique_id":"analytics.seed_fx_rates_eur","op":"probe_views","checked":true,"views":[{"schema":"bi","name":"fx_rates_report","ok":false,"error":"VIEW_IS_STALE"}]}`))
+// The block of drop_dependents (continuo-python-runtime 0.16.0 and later)
+// names each acknowledged object it dropped, skipped or failed to drop.
+func TestParseWarehouseRead_ReadsADropDependentsBlock(t *testing.T) {
+	p, err := ParseWarehouseRead([]byte(`{"schema_version":1,"status":"error","message":"drop_failed: could not drop bi.fx_report (permission denied); not dropped, they do not read analytics.seed_fx: bi.other","failures":1,"unique_id":"analytics.seed_fx","reason":"drop_failed","op":"drop_dependents","drop_semantics":"late_binding","dropped":[{"schema":"bi","name":"fx_daily","kind":"view","depth":2}],"skipped":["bi.other"],"failed":[{"schema":"bi","name":"fx_report","kind":"view","depth":1,"error":"permission denied"}]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Op != OpProbeViews || !p.Checked || len(p.Views) != 1 || p.Views[0] != (ProbedView{Schema: "bi", Name: "fx_rates_report", Error: "VIEW_IS_STALE"}) {
+	if p.Op != OpDropDependents || p.Reason != ReasonDropFailed || p.DropSemantics != "late_binding" {
 		t.Fatalf("parsed = %+v", p)
+	}
+	if want := []DroppedObject{{Schema: "bi", Name: "fx_daily", Kind: "view", Depth: 2}}; len(p.Dropped) != 1 || p.Dropped[0] != want[0] {
+		t.Fatalf("dropped = %+v", p.Dropped)
+	}
+	if len(p.Skipped) != 1 || p.Skipped[0] != "bi.other" {
+		t.Fatalf("skipped = %+v", p.Skipped)
+	}
+	if want := (FailedDrop{Schema: "bi", Name: "fx_report", Kind: "view", Depth: 1, Error: "permission denied"}); len(p.Failed) != 1 || p.Failed[0] != want {
+		t.Fatalf("failed = %+v", p.Failed)
 	}
 }
 

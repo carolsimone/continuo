@@ -18,21 +18,20 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/dependentsdrop"
 	workerintents "github.com/carolsimone/continuo/execution-controller/service/intents"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
-	"github.com/carolsimone/continuo/execution-controller/service/viewprobe"
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/google/uuid"
 )
 
 // Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
-// it commits; Jobs writes and decides schema Jobs and view probes;
+// it commits; Jobs writes and decides schema Jobs and dependents drops;
 // ErrorMessageMaxLen cuts the failure message an attempt reports (0 keeps it
 // whole).
 type Deps struct {
@@ -218,14 +217,15 @@ func (s *Service) SnapshotDone(ctx context.Context, instance string, lease worke
 // with it (a record that has no Job), records the record's ending, digest and
 // facts, classifies the attempt (model.Classify), reports it succeeded,
 // stopped or failed and frees its Job capacity. A late-binding seed load that
-// succeeded, with views its dependents check found outside the allowed set,
-// has them probed: the transaction writes the view probe, handed to the same
-// worker, and the load's report waits for the probe's answer
-// (answerProbe), or for viewprobe.Timeout (SettleOverdueProbes). The record
-// of a schema Job's or a view probe's try is decided by what that try is for.
-// A nil error means the record is stored, or needs no storing: a record
-// already stored, one of an attempt that already ended, and one of an
-// attempt that is not the worker's; the worker is then answered ExitStored.
+// succeeded whose check named objects an operator acknowledged
+// (model.Deployment.DependentsDropDue) has them dropped: the transaction
+// writes the dependents drop, handed to the same worker, and the load's
+// report waits for the drop's answer (answerDrop), or for
+// model.DependentsDropWait (SettleOverdueDrops). The record of a schema
+// Job's or a dependents drop's try is decided by what that try is for. A nil
+// error means the record is stored, or needs no storing: a record already
+// stored, one of an attempt that already ended, and one of an attempt that is
+// not the worker's; the worker is then answered ExitStored.
 func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, rec model.ExitRecord) error {
 	err := s.inTx(ctx, worker, attempt, func(u uow.UnitOfWork, d *model.Deployment) error {
 		if rec.DoneUpTo > 0 {
@@ -247,11 +247,11 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 		if err := s.record(d, rec); err != nil {
 			return err
 		}
-		if d.Mode() == model.ModeViewProbe {
-			return s.answerProbe(ctx, u, d, rec.ResultBlock)
+		if d.Mode() == model.ModeDependentsDrop {
+			return s.answerDrop(ctx, u, d, rec.ResultBlock)
 		}
-		if views := viewprobe.Wanted(d, d.Facts()); views != nil {
-			held, err := s.holdForProbe(ctx, u, d, views)
+		if drop, due := d.DependentsDropDue(); due {
+			held, err := s.holdForDrop(ctx, u, d, drop)
 			if err != nil || held {
 				return err
 			}
@@ -269,16 +269,17 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 	return nil
 }
 
-// holdForProbe writes the view probe of views for the seed load d, whose exit
-// record is recorded, and keeps d's report back until the probe answers: d
-// is saved with its record and stays unsettled. It reports false when the
-// probe cannot be written: d's views are then answered not probed, and the
+// holdForDrop writes the dependents drop for the seed load d, whose exit
+// record is recorded, and keeps d's report back until the drop answers: d is
+// saved with its record and stays unsettled. It reports false when the drop
+// cannot be written: each object is then marked failed with why, and the
 // caller settles d at once.
-func (s *Service) holdForProbe(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, views []string) (bool, error) {
-	id, err := s.deps.Jobs.Probe(ctx, workerjobs.StoreOf(u), d, views)
+func (s *Service) holdForDrop(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, drop model.DependentsDrop) (bool, error) {
+	id, err := s.deps.Jobs.Drop(ctx, workerjobs.StoreOf(u), d, drop)
 	if err != nil {
-		s.deps.Logger.Warn("The views of a seed load are not probed", "task_id", d.Command().TaskID, "views", views, "error", err)
-		d.RecordProbes(viewprobe.NotProbed(d.Facts(), err.Error()))
+		s.deps.Logger.Warn("The objects an operator acknowledged were not dropped after a seed load", "task_id", d.Command().TaskID,
+			"relation", drop.Schema+"."+drop.Table, "objects", drop.Objects, "error", err)
+		d.RecordDrops(drop.FailedWith(err.Error()))
 		return false, nil
 	}
 	if err := u.DeploymentsRepo().Save(ctx, d); err != nil {
@@ -288,107 +289,112 @@ func (s *Service) holdForProbe(ctx context.Context, u uow.UnitOfWork, d *model.D
 	return true, nil
 }
 
-// answerProbe ends the view probe's try probe and settles the seed load it
-// answers for, when that load still waits: with each view's answer from
-// block, the result block the probe printed, or, when the probe failed or
-// printed no answer, each view not probed with the reason. A load that no
-// longer waits (SettleOverdueProbes gave up on the probe) is left as it is.
-func (s *Service) answerProbe(ctx context.Context, u uow.UnitOfWork, probe *model.Deployment, block string) error {
-	verdict := classify(probe)
-	message := reports.FailureMessage(probe.Facts(), s.deps.ErrorMessageMaxLen)
-	if err := probe.EndTry(verdict, message, s.now()); err != nil {
+// answerDrop ends the dependents drop's try drop and settles the seed load it
+// answers for, when that load still waits: with what the drop did to each
+// object, read from block, the result block the drop printed, even when the
+// drop's Job failed (a drop that failed on some objects names the others),
+// or, when block names no object, each object failed with why: the Job's
+// failure message when it failed, else what block says. A load that no
+// longer waits (SettleOverdueDrops gave up on the drop) is left as it is.
+func (s *Service) answerDrop(ctx context.Context, u uow.UnitOfWork, drop *model.Deployment, block string) error {
+	verdict := classify(drop)
+	message := reports.FailureMessage(drop.Facts(), s.deps.ErrorMessageMaxLen)
+	if err := drop.EndTry(verdict, message, s.now()); err != nil {
 		return err
 	}
-	if err := u.DeploymentsRepo().Save(ctx, probe); err != nil {
+	if err := u.DeploymentsRepo().Save(ctx, drop); err != nil {
 		return err
 	}
-	parent, waits, err := s.waitingLoad(ctx, u, probe)
-	if err != nil || !waits {
+	parent, due, err := s.waitingLoad(ctx, u, drop)
+	if err != nil || parent == nil {
 		return err
 	}
-	var probes []seedreload.Probe
-	if verdict.Succeeded {
-		probes, err = viewprobe.Answers(block)
-	} else {
+	drops, err := dependentsdrop.Result(block)
+	if err != nil && !verdict.Succeeded {
 		err = errors.New(message)
 	}
 	if err != nil {
-		probes = viewprobe.NotProbed(parent.Facts(), err.Error())
+		drops = due.FailedWith(err.Error())
 	}
-	parent.RecordProbes(probes)
+	parent.RecordDrops(drops)
 	return s.settle(ctx, u, parent)
 }
 
-// waitingLoad locks the seed load the view probe probe answers for and
-// reports whether its report still waits for the probe.
-func (s *Service) waitingLoad(ctx context.Context, u uow.UnitOfWork, probe *model.Deployment) (*model.Deployment, bool, error) {
-	id, err := uuid.Parse(probe.WorkerJob().ProbeOf)
+// waitingLoad locks the seed load the dependents drop drop answers for and
+// returns it with the drop it is due, or nil when its report no longer
+// waits for the drop.
+func (s *Service) waitingLoad(ctx context.Context, u uow.UnitOfWork, drop *model.Deployment) (*model.Deployment, model.DependentsDrop, error) {
+	id, err := uuid.Parse(drop.WorkerJob().DropFor)
 	if err != nil {
-		return nil, false, fmt.Errorf("view probe %s names no seed load: %w", probe.ID(), err)
+		return nil, model.DependentsDrop{}, fmt.Errorf("dependents drop %s names no seed load: %w", drop.ID(), err)
 	}
 	parent, err := u.DeploymentsRepo().LoadForWorker(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
+		return nil, model.DependentsDrop{}, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, model.DependentsDrop{}, err
 	}
-	return parent, parent.AwaitingResult() && parent.ExitDigest() != "", nil
+	due, ok := parent.DependentsDropDue()
+	if !parent.AwaitingResult() || parent.ExitDigest() == "" || !ok {
+		return nil, model.DependentsDrop{}, nil
+	}
+	return parent, due, nil
 }
 
-// overdueProbeReason is why a seed load's views are not probed when its
-// probe did not answer in time.
-var overdueProbeReason = fmt.Sprintf("the view probe did not answer within %s", viewprobe.Timeout)
+// overdueDropReason is why a seed load's acknowledged objects are marked
+// failed when its dependents drop did not answer in time.
+var overdueDropReason = fmt.Sprintf("the dependents drop did not answer within %s", model.DependentsDropWait)
 
-// SettleOverdueProbes gives up, in one transaction, on every view probe that
-// has not answered viewprobe.Timeout after it was written: its Run is
-// withdrawn when it was never sent, or a Stop of it is written, the probe's
-// try ends stopped, and the seed load it answers for reports each view not
-// probed. A probe's late answer is then stored and changes nothing. It
-// returns how many probes it gave up on.
-func (s *Service) SettleOverdueProbes(ctx context.Context) (int, error) {
+// SettleOverdueDrops gives up, in one transaction, on every dependents drop
+// that has not answered model.DependentsDropWait after it was written: its
+// Run is withdrawn when it was never sent, or a Stop of it is written, the
+// drop's try ends stopped, and the seed load it answers for reports each
+// object failed. A drop's late answer is then stored and changes nothing. It
+// returns how many drops it gave up on.
+func (s *Service) SettleOverdueDrops(ctx context.Context) (int, error) {
 	settled := 0
 	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
-		probes, err := u.DeploymentsRepo().LockOverdueProbes(ctx, viewprobe.Timeout)
+		drops, err := u.DeploymentsRepo().LockOverdueDrops(ctx, model.DependentsDropWait)
 		if err != nil {
 			return err
 		}
-		for _, probe := range probes {
-			withdrawn, err := u.WorkerIntentsRepo().WithdrawUnsentRun(ctx, probe.ID(), pkgmodel.IntentWithdrawalReasonProbeOverdue)
+		for _, drop := range drops {
+			withdrawn, err := u.WorkerIntentsRepo().WithdrawUnsentRun(ctx, drop.ID(), pkgmodel.IntentWithdrawalReasonDropOverdue)
 			if err != nil {
 				return err
 			}
 			if !withdrawn {
-				id := workerconn.Identity{TenantID: probe.TenantID(), WorkerID: probe.WorkerID()}
-				if err := u.WorkerIntentsRepo().AddStop(ctx, id, probe.ID()); err != nil {
+				id := workerconn.Identity{TenantID: drop.TenantID(), WorkerID: drop.WorkerID()}
+				if err := u.WorkerIntentsRepo().AddStop(ctx, id, drop.ID()); err != nil {
 					return err
 				}
 				u.AfterCommit(func() { workerintents.Notify(s.deps.Intents, s.deps.Logger, id, workerconn.IntentKindStop) })
 			}
-			if err := probe.EndTry(model.Verdict{Stopped: true}, "", s.now()); err != nil {
+			if err := drop.EndTry(model.Verdict{Stopped: true}, "", s.now()); err != nil {
 				return err
 			}
-			if err := u.DeploymentsRepo().Save(ctx, probe); err != nil {
+			if err := u.DeploymentsRepo().Save(ctx, drop); err != nil {
 				return err
 			}
-			parent, waits, err := s.waitingLoad(ctx, u, probe)
+			parent, due, err := s.waitingLoad(ctx, u, drop)
 			if err != nil {
 				return err
 			}
-			if waits {
-				parent.RecordProbes(viewprobe.NotProbed(parent.Facts(), overdueProbeReason))
+			if parent != nil {
+				parent.RecordDrops(due.FailedWith(overdueDropReason))
 				if err := s.settle(ctx, u, parent); err != nil {
 					return err
 				}
 			}
-			s.deps.Logger.Warn("A view probe did not answer in time; its seed load reports the views not probed",
-				"probe", probe.ID(), "probe_of", probe.WorkerJob().ProbeOf, "run_withdrawn", withdrawn)
+			s.deps.Logger.Warn("A dependents drop did not answer in time; its seed load reports each object failed",
+				"drop", drop.ID(), "drop_for", drop.WorkerJob().DropFor, "run_withdrawn", withdrawn)
 			settled++
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, fmt.Errorf("settle the overdue view probes: %w", err)
+		return 0, fmt.Errorf("settle the overdue dependents drops: %w", err)
 	}
 	return settled, nil
 }
@@ -468,19 +474,19 @@ func classify(d *model.Deployment) model.Verdict {
 	return verdict
 }
 
-// settleWorkerJob decides how a schema Job's or a view probe's try ended,
-// its facts recorded on d (a probe that ended with no exit record answers
+// settleWorkerJob decides how a schema Job's or a dependents drop's try ended,
+// its facts recorded on d (a drop that ended with no exit record answers
 // nothing): the failure message is the one a task's attempt would report.
 func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *model.Deployment) error {
-	if d.Mode() == model.ModeViewProbe {
-		return s.answerProbe(ctx, u, d, "")
+	if d.Mode() == model.ModeDependentsDrop {
+		return s.answerDrop(ctx, u, d, "")
 	}
 	message := reports.FailureMessage(d.Facts(), s.deps.ErrorMessageMaxLen)
 	return s.deps.Jobs.Settle(ctx, workerjobs.StoreOf(u), d, message)
 }
 
 // SettleStopsOfOfflineWorkers settles each attempt of a worker asked to
-// stop, and each schema Job's or view probe's try, that awaits its exit
+// stop, and each schema Job's or dependents drop's try, that awaits its exit
 // record while its worker has no working connection, once the moment no pod
 // of it can run has passed (model.Deployment.NoPodRunsAfter, from the
 // deadline its recipe gave its Job): Kubernetes enforced the Job's deadline
@@ -547,9 +553,9 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 }
 
 // failWhileOffline fails, in a transaction of its own, the schema Job's or
-// view probe's try id, whose worker has stayed offline past the moment no pod
+// dependents drop's try id, whose worker has stayed offline past the moment no pod
 // of it can run, and decides what follows as for any failed try (settle): a
-// schema Job tries again, a probe leaves its views not probed. The try is
+// schema Job tries again, a dependents drop marks its objects failed. The try is
 // locked again only while its worker is still offline
 // (DeploymentRepository.LockOfflineTry), so a worker that reconnected since
 // the pass found it sends its exit record instead. It reports false, and
@@ -685,7 +691,7 @@ func (s *Service) StoreLog(ctx context.Context, worker workerconn.Identity, atte
 		return "", "", err
 	}
 	if d.Mode().IsWorkerJob() {
-		// A schema Job's or a view probe's log is not kept: its exit record
+		// A schema Job's or a dependents drop's log is not kept: its exit record
 		// carries its last lines and its result block.
 		return "", "", nil
 	}

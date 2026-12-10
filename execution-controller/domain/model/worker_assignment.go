@@ -36,7 +36,7 @@ func GoesToWorker(cmd command.DeployTask) bool {
 }
 
 // AssignToWorker hands a reserved attempt of a task, or a reserved try of a
-// schema Job or a view probe, to the worker workerID, which may create its
+// schema Job or a dependents drop, to the worker workerID, which may create its
 // Job until startBy: the deployment moves to starting, keeping its Job
 // capacity, though no Job exists until the worker accepts the Run
 // (MarkAccepted).

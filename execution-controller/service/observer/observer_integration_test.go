@@ -1170,8 +1170,7 @@ func TestSettle_TheFinalReportCarriesTheDependentsCheckFindings(t *testing.T) {
 	require.Len(t, reports, 1)
 	assert.Equal(t, "succeeded", reports[0]["status"])
 	want, err := json.Marshal(pkgevents.DependentsCheckFindingsOf(&seedreload.Findings{DropSemantics: "cascade", Completeness: "exact", Checked: true,
-		Dependents: []seedreload.Dependent{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi", Depth: 1}},
-		Probes:     []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", Error: "not probed: " + notProbedOnOwnPath}}}))
+		Dependents: []seedreload.Dependent{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi", Depth: 1}}}))
 	require.NoError(t, err)
 	got, err := json.Marshal(reports[0]["dependents_check"])
 	require.NoError(t, err)
@@ -1205,61 +1204,3 @@ func TestSettle_ACheckThatStoppedTheLoadFailsTheAttemptWithItsReason(t *testing.
 const outsideViewFindings = `"checked":true,"dependents":[` +
 	`{"schema":"analytics","name":"fx_rates_current","kind":"view","owner":"analytics","depth":1,"allowed":true},` +
 	`{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":false}]`
-
-// succeededSeed stores a seed attempt of mode whose Job succeeded and whose
-// dependents check printed findings.
-func (h *harness) succeededSeed(t *testing.T, mode seedreload.DependentsCheckMode, findings string) *model.Deployment {
-	t.Helper()
-	dep := h.startedSeed(t, h.now.Add(-time.Minute), mode)
-	h.logs.containers = map[string]string{model.DependentsCheckContainer: dependentsCheckBlock("success", "", findings)}
-	h.cache.set(dep.JobName(), model.JobObservation{JobPresent: true, JobSucceeded: true,
-		Pods: []model.PodObservation{endedPod(model.PodSucceeded, h.now.Add(-50*time.Second), h.now.Add(-20*time.Second), 0, "Completed")}})
-	return dep
-}
-
-// probesOfReport is the dependents_check.probes of the only report written.
-func (h *harness) probesOfReport(t *testing.T) any {
-	t.Helper()
-	reports := h.reports(t)
-	require.Len(t, reports, 1)
-	assert.Equal(t, "succeeded", reports[0]["status"])
-	findings, ok := reports[0]["dependents_check"].(map[string]any)
-	require.True(t, ok, "the report carries the findings")
-	return findings["probes"]
-}
-
-// The views a late-binding seed load whose Job execution-controller created
-// itself left outside the allowed set are not probed: the view probe runs
-// through the worker. Each such view, and no other, is marked not probed.
-func TestSettleEnded_MarksTheOutsideViewsOfALoadOnItsOwnPathNotProbed(t *testing.T) {
-	h := newHarness(t)
-	dep := h.succeededSeed(t, seedreload.ReportMode, outsideViewFindings)
-
-	require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-	assert.Equal(t, []any{map[string]any{"schema": "bi", "name": "fx_rates_report", "ok": false,
-		"error": "not probed: " + notProbedOnOwnPath}}, h.probesOfReport(t))
-	kept := h.reload(t, dep.JobName()).Facts().DependentsCheck
-	require.NotNil(t, kept)
-	assert.Len(t, kept.Probes, 1)
-}
-
-func TestSettleEnded_MarksNoViewWithoutAReasonTo(t *testing.T) {
-	t.Run("nothing is outside the allowed set", func(t *testing.T) {
-		h := newHarness(t)
-		dep := h.succeededSeed(t, seedreload.ReportMode, `"checked":true,"dependents":[`+
-			`{"schema":"analytics","name":"fx_rates_current","kind":"view","owner":"analytics","depth":1,"allowed":true}]`)
-
-		require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-		assert.Nil(t, h.probesOfReport(t))
-	})
-	t.Run("the dependents check ran in check mode on a schema-bound warehouse", func(t *testing.T) {
-		h := newHarness(t)
-		dep := h.succeededSeed(t, seedreload.CheckMode, outsideViewFindings)
-
-		require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-		assert.Nil(t, h.probesOfReport(t))
-	})
-}

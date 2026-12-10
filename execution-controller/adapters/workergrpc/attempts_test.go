@@ -59,7 +59,7 @@ func startWork(t *testing.T) (*harness, wakeSignal, *fakes.FakeLogUploader) {
 	reports := workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, quiet) },
 		Uploader: uploader, StopMetrics: noStops{}, Logger: quiet,
-		Jobs: workerjobs.New(workerjobs.Deps{Recipes: probeRecipes{}, Logger: quiet}),
+		Jobs: workerjobs.New(workerjobs.Deps{Recipes: dropRecipes{}, Logger: quiet}),
 	})
 	h := serveWith(t, db, newWorkerPKI(t), "ec-test", "0.27.0",
 		[]workerconn.Option{workerconn.WithIntents(postgres.NewWorkerIntentSender(db), signal)},
@@ -203,16 +203,18 @@ func exit(attempt, digest string, exitCode int32) *workerv1.FromWorker {
 			StartedAt: timestamppb.Now(), FinishedAt: timestamppb.Now()}}}}}
 }
 
-// probeRecipes writes a one-container recipe named after a view probe's Job.
-type probeRecipes struct{}
+// dropRecipes writes a one-container recipe named after a dependents drop's
+// Job.
+type dropRecipes struct{}
 
-func (probeRecipes) WorkerJobRecipe(_ model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
+func (dropRecipes) WorkerJobRecipe(_ model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
 	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: job.JobName, StartTimeoutSeconds: 30, DeadlineSeconds: 40},
-		Containers: []recipe.Container{{Name: "probe-views", Image: "runtime@sha256:aa", Profile: recipe.ProfileNonroot}}}, nil
+		Containers: []recipe.Container{{Name: "drop-dependents", Image: "runtime@sha256:aa", Profile: recipe.ProfileNonroot}}}, nil
 }
 
-// assignSeedToWorker stores an attempt of tenant default's seed analytics.fx_rates,
-// whose dependents check runs in report mode, handed to its worker.
+// assignSeedToWorker stores an attempt of tenant default's seed
+// analytics.fx_rates on a late-binding warehouse, whose operator acknowledged
+// bi.fx_rates_report, handed to its worker.
 func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
@@ -220,8 +222,8 @@ func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	d := model.NewDeployment(command.DeployTask{TenantID: "default", TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fx_rates",
 		JobName: "prod-fx-rates-" + uuid.NewString()[:6], NodeType: "dbt-seed", ImageTag: "v1",
-		DependentsCheck: &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding,
-			Relation: "analytics.fx_rates"}}, nil, time.Now())
+		DependentsCheck: &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.LateBinding,
+			Relation: "analytics.fx_rates", Acknowledged: []string{"bi.fx_rates_report"}}}, nil, time.Now())
 	require.NoError(t, repo.Add(ctx, d))
 	require.NoError(t, d.Reserve())
 	require.NoError(t, d.AssignToWorker("worker", time.Now().Add(15*time.Minute)))
@@ -229,10 +231,10 @@ func assignSeedToWorker(t *testing.T, db *sqlx.DB) *model.Deployment {
 	return d
 }
 
-// A late-binding seed load whose views need probing is answered ExitStored
-// at once: its report waits for the probe, whose Run goes to the same
-// worker, and no transaction waits for the probe.
-func TestALateBindingSeedLoadIsAnsweredStoredWhileItsReportWaitsForTheProbe(t *testing.T) {
+// A late-binding seed load with acknowledged objects to drop is answered
+// ExitStored at once: its report waits for the dependents drop, whose Run
+// goes to the same worker, and no transaction waits for the drop.
+func TestALateBindingSeedLoadIsAnsweredStoredWhileItsReportWaitsForTheDrop(t *testing.T) {
 	h, signal, _ := startWork(t)
 	cert := h.register(t, "worker")
 	seed := assignSeedToWorker(t, h.db)
@@ -241,8 +243,8 @@ func TestALateBindingSeedLoadIsAnsweredStoredWhileItsReportWaitsForTheProbe(t *t
 
 	start := timestamppb.Now()
 	block := `{"schema_version":1,"status":"success","message":"","failures":0,"unique_id":"analytics.fx_rates",` +
-		`"op":"dependents_check","drop_semantics":"cascade","completeness":"exact","checked":true,"dependents":[` +
-		`{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":false}]}`
+		`"op":"dependents_check","mode":"check","engine_family":"late_binding","drop_semantics":"late_binding","completeness":"best_effort",` +
+		`"checked":true,"dependents":[{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":true}]}`
 	seedExit := exit(seed.ID().String(), "sha256:seed", 0)
 	seedExit.GetExit().JobSucceeded = true
 	seedExit.GetExit().Containers = append([]*workerv1.ContainerEnd{{Name: "dependents-check", Init: true, Terminated: true,
@@ -253,15 +255,15 @@ func TestALateBindingSeedLoadIsAnsweredStoredWhileItsReportWaitsForTheProbe(t *t
 	assert.Equal(t, seed.ID().String(), stored.GetAttempt())
 	var status string
 	require.NoError(t, h.db.Get(&status, `SELECT status FROM deployments WHERE id = $1`, seed.ID()))
-	assert.NotEqual(t, "done", status, "the load's report waits for the probe")
+	assert.NotEqual(t, "done", status, "the load's report waits for the drop")
 
 	signal.ch <- struct{}{}
-	probeRun := recvIntent(t, stream).GetRun()
-	require.NotNil(t, probeRun, "the probe's Run goes to the seed load's worker")
-	var probeOf string
-	require.NoError(t, h.db.Get(&probeOf, `SELECT job_params->>'probe_of' FROM deployments WHERE id = $1`, probeRun.GetAttempt()))
-	assert.Equal(t, seed.ID().String(), probeOf)
-	assert.Equal(t, "probe-views", probeRun.GetRecipe().GetContainers()[0].GetName())
+	dropRun := recvIntent(t, stream).GetRun()
+	require.NotNil(t, dropRun, "the drop's Run goes to the seed load's worker")
+	var dropFor string
+	require.NoError(t, h.db.Get(&dropFor, `SELECT job_params->>'drop_for' FROM deployments WHERE id = $1`, dropRun.GetAttempt()))
+	assert.Equal(t, seed.ID().String(), dropFor)
+	assert.Equal(t, "drop-dependents", dropRun.GetRecipe().GetContainers()[0].GetName())
 }
 
 // After Welcome the instance numbers the worker's unsent Run and sends it,

@@ -1,5 +1,5 @@
 import type { WireOperation } from '../server/shared/operation';
-import type { ApproverSource, AttemptStatus, HandoverReason, RunStatus, TaskStatus } from '../server/generated/vocabulary.gen';
+import type { ApproverSource, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus } from '../server/generated/vocabulary.gen';
 
 // ScheduleSummary is one schedule name: its cron when it has one, how many
 // models of the live release carry its tag, and its last run.
@@ -80,7 +80,7 @@ export interface GraphNode {
   node_type: string;   // a NodeType from src/server/generated/vocabulary.gen.ts, or "" when unknown
   schedule_name: string;
   // True for a node continuo builds that belongs to no schedule: a run started
-  // by hand executes it, and any run whose load of a seed drops the seed's table
+  // by hand executes it, and any run whose load of a seed creates the seed's table again
   // includes it only to rebuild it, as a view or materialized view below that
   // seed. A rerun or rebase of that run rebuilds it again if the rebuild did not
   // finish. False on a run graph.
@@ -173,14 +173,14 @@ export interface TaskAttempt {
 }
 
 // A dependents check's findings: the objects that depend on the seed (allowed
-// marks the ones the load may drop) and the probe of each view outside the
-// allowed set that the dependents check found.
+// marks the ones the load may drop) and, on a late-binding warehouse, what the
+// drop after a successful load did to each object an operator acknowledged.
 export interface DependentsCheck {
   drop_semantics: string;
   completeness: string;
   checked: boolean;
   dependents: DependentObject[];
-  probes: ViewProbe[];
+  drops: DependentDrop[];
 }
 
 export interface DependentObject {
@@ -192,10 +192,13 @@ export interface DependentObject {
   allowed: boolean;
 }
 
-export interface ViewProbe {
+// What the drop after a seed's load did to one acknowledged object: dropped,
+// skipped (it no longer reads the seed) or failed, with why.
+export interface DependentDrop {
   schema: string;
   name: string;
-  ok: boolean;
+  kind: string;
+  outcome: DependentsDropOutcome;
   error: string;
 }
 

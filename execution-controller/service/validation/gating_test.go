@@ -494,6 +494,6 @@ func (r *chainDepRepo) CandidateSchemaTenant(context.Context, string) (string, b
 	return "", false, nil
 }
 
-func (r *chainDepRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+func (r *chainDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }

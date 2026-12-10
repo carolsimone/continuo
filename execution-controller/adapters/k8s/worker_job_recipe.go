@@ -3,7 +3,6 @@ package k8s
 import (
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"time"
 
@@ -20,9 +19,9 @@ var _ ports.WorkerJobRecipes = (*Deployer)(nil)
 // The ops of continuo's own Jobs the worker runs, which the validation image's
 // runner takes as VALIDATION_OP.
 const (
-	ensureSchemaOp = "ensure_schema"
-	dropSchemaOp   = "drop_schema"
-	probeViewsOp   = "probe_views"
+	ensureSchemaOp   = "ensure_schema"
+	dropSchemaOp     = "drop_schema"
+	dropDependentsOp = "drop_dependents"
 )
 
 const (
@@ -30,16 +29,16 @@ const (
 	// run once its pod started: a Job still running past it (a stuck
 	// warehouse lock) is ended by Kubernetes and its try fails.
 	schemaJobRunTime = 5 * time.Minute
-	// probeStartTimeout and probeDeadline bound a view probe's Job: its pod
+	// dropStartTimeout and dropDeadline bound a dependents drop's Job: its pod
 	// starts within the first and the Job ends within the second, both
-	// counted from the Job's creation, which the worker makes by the probe's
-	// start-by time (model.ViewProbeStartWithin), so the probe normally
+	// counted from the Job's creation, which the worker makes by the drop's
+	// start-by time (model.DependentsDropStartWithin), so the drop normally
 	// answers within the 40 seconds the seed load's report waits for it
-	// (model.ViewProbeWait).
-	probeStartTimeout = 20 * time.Second
-	probeDeadline     = 30 * time.Second
-	// probeContainer is the name of the view probe's only container.
-	probeContainer = "probe-views"
+	// (model.DependentsDropWait).
+	dropStartTimeout = 20 * time.Second
+	dropDeadline     = 30 * time.Second
+	// dropContainer is the name of the dependents drop's only container.
+	dropContainer = "drop-dependents"
 )
 
 // candidateSchemaNameRe is the strict allowlist for candidate schema names: the
@@ -51,15 +50,16 @@ const (
 var candidateSchemaNameRe = regexp.MustCompile(`^_candidate_[a-zA-Z0-9_]+$`)
 
 // WorkerJobRecipe returns the recipe of one try of a schema Job
-// (model.ModeSchemaCreate, model.ModeSchemaDrop) or of a view probe
-// (model.ModeViewProbe), which the worker follows: one container of the
+// (model.ModeSchemaCreate, model.ModeSchemaDrop) or of a dependents drop
+// (model.ModeDependentsDrop), which the worker follows: one container of the
 // validation image (VALIDATION_IMAGE) that runs its op through the
 // validation entrypoint with the warehouse Secret (VALIDATION_WAREHOUSE_SECRET)
 // and no storage keys, as the nonroot profile. A schema Job's op is
 // ensure_schema or drop_schema on the candidate schema, its Job labelled
 // app=continuo-schema-op, and its deadline the start timeout plus 5 minutes;
-// the probe's op is probe_views on the views, its Job labelled
-// app=continuo-probe, which starts within 20 seconds and ends within 30. Neither label is
+// the dependents drop's op is drop_dependents on the seed's relation and the
+// objects, its Job labelled app=continuo-dependents-drop, which starts within
+// 20 seconds and ends within 30. Neither label is
 // app=dbt-job, so no such Job ever reaches execution-controller's own Job
 // watch. A schema that is not a candidate schema, a missing validation image
 // or warehouse Secret, and any other mode are refused, permanently.
@@ -88,12 +88,12 @@ func (d *Deployer) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (reci
 		// warehouse by it.
 		labels = map[string]string{"app": "continuo-schema-op", "schema-op": op,
 			"candidate-schema": sanitizeK8sLabel(job.CandidateSchema)}
-	case model.ModeViewProbe:
-		spec, err = buildProbePodSpec(job.NodeID, job.Views)
-		kind, startTimeout, end = recipe.KindViewProbe, probeStartTimeout, probeDeadline
-		labels = map[string]string{"app": "continuo-probe"}
+	case model.ModeDependentsDrop:
+		spec, err = buildDropPodSpec(job.Schema, job.Table, job.Objects)
+		kind, startTimeout, end = recipe.KindDependentsDrop, dropStartTimeout, dropDeadline
+		labels = map[string]string{"app": "continuo-dependents-drop"}
 	default:
-		return recipe.Recipe{}, errors.Join(events.ErrPermanent, fmt.Errorf("a %s deployment is no schema Job or view probe", mode))
+		return recipe.Recipe{}, errors.Join(events.ErrPermanent, fmt.Errorf("a %s deployment is no schema Job or dependents drop", mode))
 	}
 	if err != nil {
 		return recipe.Recipe{}, err
@@ -128,13 +128,17 @@ func buildSchemaJobPodSpec(op, candidateSchema string) (corev1.PodSpec, error) {
 	})
 }
 
-// buildProbePodSpec constructs the pod of a view probe: the validation
-// image's runner with VALIDATION_OP=probe_views, the views as PROBE_VIEWS,
-// nodeID as NODE_ID and the warehouse Secret.
-func buildProbePodSpec(nodeID string, views []string) (corev1.PodSpec, error) {
-	return validationOpPodSpec(probeContainer, "the view probe of node "+nodeID, []corev1.EnvVar{
-		{Name: "VALIDATION_OP", Value: probeViewsOp},
-		{Name: "PROBE_VIEWS", Value: jsonNames(views)},
+// buildDropPodSpec constructs the pod of a dependents drop: the validation
+// image's runner with VALIDATION_OP=drop_dependents, the seed's relation as
+// PROD_SCHEMA and TABLE_NAME, the objects as DROP_DEPENDENTS_OBJECTS, the
+// relation as NODE_ID and the warehouse Secret.
+func buildDropPodSpec(schema, table string, objects []string) (corev1.PodSpec, error) {
+	nodeID := schema + "." + table
+	return validationOpPodSpec(dropContainer, "the drop of the objects that read "+nodeID, []corev1.EnvVar{
+		{Name: "VALIDATION_OP", Value: dropDependentsOp},
+		{Name: "PROD_SCHEMA", Value: schema},
+		{Name: "TABLE_NAME", Value: table},
+		{Name: "DROP_DEPENDENTS_OBJECTS", Value: jsonNames(objects)},
 		{Name: "NODE_ID", Value: nodeID},
 	})
 }
@@ -145,10 +149,9 @@ func buildProbePodSpec(nodeID string, views []string) (corev1.PodSpec, error) {
 // which wraps events.ErrPermanent when VALIDATION_IMAGE or the warehouse
 // Secret is not configured.
 func validationOpPodSpec(name, subject string, env []corev1.EnvVar) (corev1.PodSpec, error) {
-	image := os.Getenv("VALIDATION_IMAGE")
-	if image == "" {
-		return corev1.PodSpec{}, fmt.Errorf("%w: VALIDATION_IMAGE not configured (set it to the matching continuo-python-runtime-<engine> image) for %s",
-			events.ErrPermanent, subject)
+	image, err := validationImage(subject)
+	if err != nil {
+		return corev1.PodSpec{}, err
 	}
 	whFrom, err := warehouseSecretEnvFrom(subject)
 	if err != nil {

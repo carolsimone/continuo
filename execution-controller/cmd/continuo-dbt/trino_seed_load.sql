@@ -5,11 +5,12 @@
     again, outside a transaction, on every load.
 
     A load is a full refresh when should_full_refresh() says so (the run's
-    --full-refresh, +full_refresh: true, or continuo's full refresh macro), and
-    also when the CSV's columns are not the table's (a column added, removed or
-    renamed), since no load can keep the table's columns then. A seed set to
-    +full_refresh: false keeps its table on every load, so such a load fails
-    instead, before it changes anything.
+    --full-refresh, +full_refresh: true, or continuo's full refresh macro). A
+    load that is not a full refresh keeps the table's columns, so when the
+    CSV's columns are not the table's (a column added, removed or renamed) it
+    fails before it changes anything: continuo plans a column change as a full
+    refresh, which checks and rebuilds what reads the seed, and a load that
+    meets one anyway is one the plan took for a change of rows.
 
     The load never drops the seed's table, and a reader sees the old rows or
     the new rows, never a missing or an empty table:
@@ -68,12 +69,13 @@
   {%- endfor -%}
   {%- if exists_as_table and not full_refresh_mode and (csv_columns | sort) != (table_types.keys() | list | sort) -%}
     {%- if config.get('full_refresh') is sameas false -%}
-      {%- do exceptions.raise_compiler_error(
-            "continuo seed load: the CSV of " ~ target_relation.render() ~ " has the columns " ~ (csv_columns | join(', '))
-            ~ " and the table has " ~ (table_types.keys() | list | join(', '))
-            ~ "; the seed sets +full_refresh: false, which keeps the table, so a load cannot change its columns") -%}
+      {%- set why = "the seed sets +full_refresh: false, which keeps the table, so a load cannot change its columns" -%}
+    {%- else -%}
+      {%- set why = "a load that is not a full refresh keeps the table's columns, so run a full refresh of the seed" -%}
     {%- endif -%}
-    {%- set full_refresh_mode = true -%}
+    {%- do exceptions.raise_compiler_error(
+          "continuo seed load: the CSV of " ~ target_relation.render() ~ " has the columns " ~ (csv_columns | join(', '))
+          ~ " and the table has " ~ (table_types.keys() | list | join(', ')) ~ "; " ~ why) -%}
   {%- endif -%}
 
   {% set sql = continuo_trino_seed_load(model, agate_table, target_relation, staging_relation,

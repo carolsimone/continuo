@@ -847,10 +847,10 @@ func (r *chainDeploymentRepo) CandidateSchemaTenant(context.Context, string) (st
 	return "", false, nil
 }
 
-func (r *fakeDeploymentRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+func (r *fakeDeploymentRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }
 
-func (r *chainDeploymentRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+func (r *chainDeploymentRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }

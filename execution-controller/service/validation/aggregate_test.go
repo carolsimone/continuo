@@ -202,6 +202,6 @@ func (r *fakeDepRepo) CandidateSchemaTenant(context.Context, string) (string, bo
 	return "", false, nil
 }
 
-func (r *fakeDepRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+func (r *fakeDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }

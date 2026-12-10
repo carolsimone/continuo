@@ -231,11 +231,12 @@ def test_a_full_refresh_recreates_the_table_with_the_new_types_without_dropping_
     assert _drops_of_the_seed(project) == []
 
 
-def test_a_column_change_is_a_full_refresh_and_leaves_the_outside_view_stale(project):
+def test_a_column_change_in_a_full_refresh_recreates_the_table_and_leaves_the_outside_view_stale(project):
     before = _snapshots(project)
 
-    # The plain seed command, as run-controller dispatches a column change on Trino.
-    stopped, code, msg = _load(project, csv="code,currency,rate\nA1,usd,1.20\n")
+    # run-controller plans a column change as a full refresh, which runs the
+    # project's seed_full_refresh command.
+    stopped, code, msg = _load(project, "--full-refresh", csv="code,currency,rate\nA1,usd,1.20\n")
 
     assert stopped is None, f"{stopped} ({code}): {msg}"
     assert _types(project) == {"code": "varchar", "currency": "varchar", "rate": "double"}, "the CSV's columns, with dbt's types"
@@ -245,8 +246,41 @@ def test_a_column_change_is_a_full_refresh_and_leaves_the_outside_view_stale(pro
         _rows(project, "outside_view")
 
 
-def test_a_load_without_a_column_removes_it_from_the_table(project):
-    stopped, code, msg = _load(project, csv="id,currency\n1,usd\n2,gbp\n3,chf\n")
+def test_a_load_that_is_not_a_full_refresh_never_changes_the_columns(project):
+    # A plain load keeps the table and its columns: a CSV whose columns are not
+    # the table's (one the planner took for a change of rows) stops the load
+    # before it changes anything, so no view breaks without a dependents
+    # check and a rebuild.
+    before = _snapshots(project)
+
+    for csv in ("code,currency,rate\nA1,usd,1.20\n", "id,currency\n1,usd\n2,gbp\n3,chf\n"):
+        stopped, code, msg = _load(project, csv=csv)
+
+        assert (stopped, code) == ("load", REFUSED_EXIT), msg
+        assert msg.startswith("seed_load_refused: the CSV of "), msg
+        assert "a load that is not a full refresh keeps the table's columns, so run a full refresh of the seed" in msg
+    assert _snapshots(project) == before, "the table is as it was"
+    assert list(_types(project)) == ["id", "currency", "rate"]
+    assert _rows(project, "outside_view") == [(1, "usd"), (2, "gbp")]
+
+
+def test_a_true_full_refresh_seed_takes_a_column_change_on_its_plain_load(project):
+    # +full_refresh: true makes every load a full refresh, so the plain seed
+    # command run-controller dispatches for it gives the table the new columns.
+    (project["root"] / "dbt_project.yml").write_text(PROJECT["dbt_project.yml"].replace(
+        "      +alias: fx_rates_eur\n", "      +alias: fx_rates_eur\n      +full_refresh: true\n"))
+    before = _snapshots(project)
+
+    stopped, code, msg = _load(project, csv="code,currency,rate\nA1,usd,1.20\n")
+
+    assert stopped is None, f"{stopped} ({code}): {msg}"
+    assert _types(project) == {"code": "varchar", "currency": "varchar", "rate": "double"}, "the CSV's columns, with dbt's types"
+    assert _snapshots(project) == before + 1, "the table's history goes on"
+    assert _drops_of_the_seed(project) == []
+
+
+def test_a_full_refresh_without_a_column_removes_it_from_the_table(project):
+    stopped, code, msg = _load(project, "--full-refresh", csv="id,currency\n1,usd\n2,gbp\n3,chf\n")
 
     assert stopped is None, f"{stopped} ({code}): {msg}"
     assert list(_types(project)) == ["id", "currency"]

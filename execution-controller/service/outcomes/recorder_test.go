@@ -267,6 +267,6 @@ func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (st
 	return "", false, nil
 }
 
-func (r *stubDeploymentsRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+func (r *stubDeploymentsRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }

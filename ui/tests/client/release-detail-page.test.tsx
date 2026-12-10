@@ -580,7 +580,7 @@ describe('ReleaseDetailPage — seed reload notices', () => {
     expect(strip.closest('.info-strip--warning')).not.toBeNull();
     expect(strip.textContent).toContain('rebuilds the 2 views that read it');
     expect(strip.textContent).toContain('bi.fx_rates_report');
-    expect(strip.textContent).toContain('The reload will stop before the drop');
+    expect(strip.textContent).toContain('The reload will stop before the load');
   });
 
   it('words a notice in the order of the design', async () => {
@@ -593,7 +593,7 @@ describe('ReleaseDetailPage — seed reload notices', () => {
       + 'and, in the same run, rebuilds the 2 views that read it: analytics.fx_rates_current, analytics.fx_rates_latest_eur. '
       + 'analytics.fx_transactions_eur (table) refreshes on its own schedule, daily. '
       + '1 object outside continuo reads the seed: bi.fx_rates_report (view, owner bi). '
-      + 'The reload will stop before the drop until an operator names them in a full refresh of the seed, '
+      + 'The reload will stop before the load until an operator names them in a full refresh of the seed, '
       + 'or removes them and runs the seed again.',
     ]);
   });
@@ -644,14 +644,17 @@ describe('ReleaseDetailPage — seed reload notices', () => {
     const { container } = renderPage('/releases/rel-a1b2c3d-201');
     await screen.findByText(/Seed reload: /);
     expect(strips(container)[0]).toContain('The reload is refused: seed_full_refresh_disabled.');
-    expect(strips(container)[0]).not.toContain('will stop before the drop');
+    expect(strips(container)[0]).not.toContain('will stop before the load');
   });
 
-  it('says objects outside continuo keep working on a late binding warehouse unless the columns change', async () => {
-    mockRelease({ ...promotedRelease, notices: [{ ...designNotice, engine_family: 'late_binding', prediction: 'reloads' }] });
+  // The reload rule is the same on every engine: on a late-binding warehouse
+  // too an object outside continuo stops the reload until an operator names it.
+  it('words a late binding notice like a schema bound one', async () => {
+    mockRelease({ ...promotedRelease, notices: [{ ...designNotice, engine_family: 'late_binding' }] });
     const { container } = renderPage('/releases/rel-a1b2c3d-201');
     await screen.findByText(/Seed reload: /);
-    expect(strips(container)[0]).toContain("They keep working while the seed's columns and their types stay the same, since the load replaces the table in one commit; a change of its columns or their types can break them.");
+    expect(strips(container)[0]).toContain('The reload will stop before the load until an operator names them');
+    expect(strips(container)[0]).not.toContain('keep working');
   });
 
   it('says a release skipped validation', async () => {

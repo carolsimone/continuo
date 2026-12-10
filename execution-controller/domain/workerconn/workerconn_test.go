@@ -125,7 +125,7 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 // ignores a StopRun, so a cancelled run's Jobs would keep running, one of
 // protocol 4 drops the result block of a seed's dependents check, so a load
 // the check stopped would fail as a plain exit code and a late-binding load
-// would skip its view probe, one of protocol 5 drops a recipe's secret keys,
+// would skip the drop of its acknowledged objects, one of protocol 5 drops a recipe's secret keys,
 // so a python-csv node would run without the keys to read its CSV, and one of
 // protocol 6 drops a recipe's files, so a dbt task would run without its
 // parse cache and an output would never be stored. All six are refused,

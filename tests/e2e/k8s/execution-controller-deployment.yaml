@@ -52,7 +52,7 @@ rules:
     # create: dispatches the release check legs' Jobs. delete: ends an attempt
     # by deleting its Job (a start error, the start timeout). get/list/watch:
     # the Job watch observes every Job it created. The schema Jobs and the
-    # view probe are the worker's Jobs.
+    # dependents drop are the worker's Jobs.
     verbs: ["create", "get", "list", "watch", "delete"]
   - apiGroups: [""]
     resources: ["pods", "pods/log"]

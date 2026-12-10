@@ -19,6 +19,7 @@ var taskStatusReportFixtures = []string{
 	"testdata/task_status_updated_v1_succeeded.json",
 	"testdata/task_status_updated_v1_failed.json",
 	"testdata/task_status_updated_v1_dependents_check.json",
+	"testdata/task_status_updated_v1_dependents_drop.json",
 }
 
 type taskStatusReportFixture struct {
@@ -167,4 +168,18 @@ func TestTaskStatusReport_DecodesTheDependentsCheckFindings(t *testing.T) {
 	_, plain, err := events.DecodeTaskStatusReport(fixtureFields(t, loadTaskStatusReportFixture(t, "testdata/task_status_updated_v1_failed.json").Fields))
 	require.NoError(t, err)
 	assert.Nil(t, plain.DependentsCheck)
+}
+
+// A late-binding seed load that succeeded reports, next to its findings, what
+// the drop of the objects an operator acknowledged did to each of them.
+func TestTaskStatusReport_DecodesTheDropOfTheAcknowledgedObjects(t *testing.T) {
+	fx := loadTaskStatusReportFixture(t, "testdata/task_status_updated_v1_dependents_drop.json")
+	_, p, err := events.DecodeTaskStatusReport(fixtureFields(t, fx.Fields))
+	require.NoError(t, err)
+	assert.Equal(t, model.AttemptStatusSucceeded, p.Status)
+	require.NotNil(t, p.DependentsCheck)
+	assert.Equal(t, []events.DependentDrop{
+		{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: "dropped"},
+		{Schema: "bi", Name: "fx_rates_monthly", Kind: "view", Outcome: "failed", Error: "Access Denied: Cannot drop view bi.fx_rates_monthly"},
+	}, p.DependentsCheck.Drops)
 }

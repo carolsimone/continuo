@@ -1,11 +1,11 @@
 // Package warehouse maps each supported warehouse engine to its drop family.
 //
-// The family says what dropping a table does to the objects that read it. A
-// schema_bound engine (postgres) binds a view to its base table, so dropping
-// that table with CASCADE, as a dbt seed load does, drops every view and
-// other object that depends on it. A late_binding engine (trino) resolves a
-// view's table names at query time, so a DROP succeeds and the view turns
-// stale until its table is created again.
+// The family says what creating a table again does to the objects that read
+// it. A schema_bound engine (postgres) binds a view to its base table, so
+// dropping that table with CASCADE, as dbt's full refresh of a seed does,
+// drops every view and other object that depends on it. A late_binding engine
+// (trino) resolves a view's table names at query time, so the views stay in
+// place and read the new table, and may turn stale when its columns change.
 package warehouse
 
 import (
@@ -45,6 +45,15 @@ var displayNames = map[string]string{
 // IsValid reports whether f is one of the defined families.
 func (f Family) IsValid() bool {
 	return f == SchemaBound || f == LateBinding
+}
+
+// LeavesDependents reports whether creating a table again leaves in place the
+// objects that read it. It is true on a late_binding engine, whose views
+// survive and read the new table, so continuo drops the objects an operator
+// acknowledged itself once a seed's load has succeeded; on a schema_bound
+// engine the load's cascade drops them.
+func (f Family) LeavesDependents() bool {
+	return f == LateBinding
 }
 
 // FamilyOf returns the family of engine. An empty engine means postgres. An

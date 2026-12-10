@@ -24,7 +24,7 @@ const (
 // OutageStates are the outage states, in the order they are reported.
 func OutageStates() []OutageState { return []OutageState{OutageMissing, OutageStale} }
 
-// OutageStateFor is the state a seed load that drops its table leaves the
+// OutageStateFor is the state a seed load that creates its table again leaves the
 // views the run rebuilds after it in: a schema_bound engine drops them with the
 // table, so they are missing; a late_binding engine leaves them in place,
 // stale.

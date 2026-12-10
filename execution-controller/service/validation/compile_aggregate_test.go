@@ -226,6 +226,6 @@ func (r *modeScopedDepRepo) CandidateSchemaTenant(context.Context, string) (stri
 	return "", false, nil
 }
 
-func (r *modeScopedDepRepo) LockOverdueProbes(context.Context, time.Duration) ([]*model.Deployment, error) {
+func (r *modeScopedDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
 }

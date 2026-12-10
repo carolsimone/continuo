@@ -12,12 +12,12 @@ import (
 )
 
 // NewWorkerJob starts one try of a schema Job (ModeSchemaCreate,
-// ModeSchemaDrop) or of a view probe (ModeViewProbe), pending and due now.
+// ModeSchemaDrop) or of a dependents drop (ModeDependentsDrop), pending and due now.
 // Each try is a deployment of its own, with an id of its own, so the worker
 // keeps each try apart. It refuses every other mode.
 func NewWorkerJob(mode Mode, job command.WorkerJob, now time.Time) (*Deployment, error) {
 	if !mode.IsWorkerJob() {
-		return nil, fmt.Errorf("a %s deployment is no schema Job or view probe", mode)
+		return nil, fmt.Errorf("a %s deployment is no schema Job or dependents drop", mode)
 	}
 	id := uuid.New()
 	if job.JobName == "" {
@@ -34,7 +34,7 @@ func NewWorkerJob(mode Mode, job command.WorkerJob, now time.Time) (*Deployment,
 	}, nil
 }
 
-// ReconstituteWorkerJob rebuilds a schema Job's or a view probe's try from
+// ReconstituteWorkerJob rebuilds a schema Job's or a dependents drop's try from
 // its persisted state; a repository calls it, then HydrateWorker when the
 // try was handed to the worker.
 func ReconstituteWorkerJob(
@@ -59,10 +59,10 @@ func ReconstituteWorkerJob(
 }
 
 // WorkerJob is the try's command; its zero value for any deployment that is
-// no schema Job or view probe.
+// no schema Job or dependents drop.
 func (d *Deployment) WorkerJob() command.WorkerJob { return d.job }
 
-// maxWorkerJobNameLen caps the name of a schema Job's or a view probe's Job.
+// maxWorkerJobNameLen caps the name of a schema Job's or a dependents drop's Job.
 // Kubernetes copies a Job's name into its pod's job-name label (63
 // characters) and derives the pod's name from it, so the cap leaves room for
 // the pod name's suffix.
@@ -80,8 +80,8 @@ func workerJobName(mode Mode, job command.WorkerJob, id uuid.UUID) string {
 	switch mode {
 	case ModeSchemaDrop:
 		prefix = "drop-schema-"
-	case ModeViewProbe:
-		prefix, subject = "probe-", job.NodeID
+	case ModeDependentsDrop:
+		prefix, subject = "drop-dependents-", job.Schema+"."+job.Table
 	}
 	suffix := "-" + strings.ReplaceAll(id.String(), "-", "")[:8]
 	head := strings.Trim(dnsUnsafe.ReplaceAllString(strings.ToLower(subject), "-"), "-")
@@ -94,27 +94,27 @@ func workerJobName(mode Mode, job command.WorkerJob, id uuid.UUID) string {
 // How long the worker may take to create the Job of a try it was handed (the
 // try's start-by time, counted from the hand-over): a schema Job's a minute,
 // enough for a worker that reconnects, so a worker that does not answer
-// fails the try soon after (UnansweredRun); a view probe's 10 seconds, so its
-// Job, which ends within 30 seconds of its creation, normally answers within
-// ViewProbeWait, the time its seed load's report waits for its answer (a
+// fails the try soon after (UnansweredRun); a dependents drop's 10 seconds, so
+// its Job, which ends within 30 seconds of its creation, normally answers
+// within DependentsDropWait, the time its seed load's report waits for its answer (a
 // worker whose clock is up to workerprotocol.ClockOffsetLimit off may
 // create it later; its answer then changes nothing).
 const (
-	SchemaJobStartWithin = time.Minute
-	ViewProbeStartWithin = 10 * time.Second
-	ViewProbeWait        = 40 * time.Second
+	SchemaJobStartWithin      = time.Minute
+	DependentsDropStartWithin = 10 * time.Second
+	DependentsDropWait        = 40 * time.Second
 )
 
 // StartWithin is how long the worker may take to create the Job of a try of
-// mode, a schema Job or a view probe.
+// mode, a schema Job or a dependents drop.
 func StartWithin(mode Mode) time.Duration {
-	if mode == ModeViewProbe {
-		return ViewProbeStartWithin
+	if mode == ModeDependentsDrop {
+		return DependentsDropStartWithin
 	}
 	return SchemaJobStartWithin
 }
 
-// FailWhileOffline fails a schema Job's or a view probe's try handed to a
+// FailWhileOffline fails a schema Job's or a dependents drop's try handed to a
 // worker that stayed offline past the moment no pod of it can run
 // (NoPodRunsAfter): its Job, if the worker created one, ended in the
 // worker's cluster, and only a worker that comes back could say how. It
@@ -131,7 +131,7 @@ func (d *Deployment) FailWhileOffline(since time.Time) (string, error) {
 // The tries of a schema Job: a create is tried three times, 5 then 10
 // seconds apart, since a release check waits for it; a drop six times, a
 // minute then each wait twice the last (31 minutes in all), since a passing
-// warehouse failure may need longer to clear. A view probe is tried once:
+// warehouse failure may need longer to clear. A dependents drop is tried once:
 // its seed load waits for it no longer than 40 seconds.
 const (
 	createTries = 3

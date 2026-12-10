@@ -153,14 +153,14 @@ func TestExecutionSchemaMatchesContract(t *testing.T) {
 	var modeCheck string
 	require.NoError(t, db.QueryRow(`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='deployments_mode_check'`).Scan(&modeCheck))
 	require.ElementsMatch(t, model.ModeStrings([]model.Mode{model.ModeProduction, model.ModeValidation, model.ModeSeedBuild,
-		model.ModeCompile, model.ModeSchemaCreate, model.ModeSchemaDrop, model.ModeViewProbe}), valuesIn(modeCheck),
+		model.ModeCompile, model.ModeSchemaCreate, model.ModeSchemaDrop, model.ModeDependentsDrop}), valuesIn(modeCheck),
 		"deployments_mode_check lists exactly the modes of package model")
-	// Every mode but a task's attempt and a view probe belongs to a release
+	// Every mode but a task's attempt and a dependents drop belongs to a release
 	// check: its row names the release (or check) and a node.
 	var identityCheck string
 	require.NoError(t, db.QueryRow(`SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname='deployments_candidate_identity_check'`).Scan(&identityCheck))
-	require.ElementsMatch(t, []string{string(model.ModeProduction), string(model.ModeViewProbe)}, valuesIn(identityCheck),
-		"deployments_candidate_identity_check exempts exactly a task's attempt and a view probe: %s", identityCheck)
+	require.ElementsMatch(t, []string{string(model.ModeProduction), string(model.ModeDependentsDrop)}, valuesIn(identityCheck),
+		"deployments_candidate_identity_check exempts exactly a task's attempt and a dependents drop: %s", identityCheck)
 
 	// The index that serves a run's stop covers what can still hold work: the
 	// waiting status and every in-flight one.

@@ -148,7 +148,14 @@ class IntentWithdrawalReason(StrEnum):
     RUN_CANCELLED = "run_cancelled"
     WORKER_OFFLINE = "worker_offline"
     CONTROL_PLANE_UNAVAILABLE = "control_plane_unavailable"
-    PROBE_OVERDUE = "probe_overdue"
+    DROP_OVERDUE = "drop_overdue"
+
+
+class DependentsDropOutcome(StrEnum):
+    """What the drop after a seed's full refresh on a late_binding warehouse did to one object an operator acknowledged. Travels as `outcome` on each entry of `dependents_check.drops` in task.status.updated:v1, which run-controller stores in task_attempts.dependents_check_findings and the ui lists."""
+    DROPPED = "dropped"
+    SKIPPED = "skipped"
+    FAILED = "failed"
 
 
 class WorkerFileState(StrEnum):

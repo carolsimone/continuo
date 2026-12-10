@@ -25,17 +25,17 @@ type PlannedTask struct {
 	// Reason says why the task runs with its operation; empty when the plan
 	// states none.
 	Reason string
-	// DependentsCheck is the check a seed's load runs before it drops its table;
+	// DependentsCheck is the check a seed's load runs before it creates its table again;
 	// nil on every other task.
 	DependentsCheck *seedreload.DependentsCheck
-	// RebuildOf is the seed whose load drops the relation this task
-	// rebuilds, the smallest seed key when the run loads several seeds above
+	// RebuildOf is the seed whose load creates its table again, so this task
+	// rebuilds its relation, the smallest seed key when the run loads several seeds above
 	// it; empty on every other task.
 	RebuildOf topology.NodeKey
 	// OverridesFullRefreshSetting is true on the task of a seed whose load
-	// drops its table although its +full_refresh: false keeps it on every
+	// creates its table again although its +full_refresh: false keeps it on every
 	// other load: an operator's full refresh. Every dispatch of the task
-	// carries it, so execution-controller makes dbt drop the table.
+	// carries it, so execution-controller makes dbt create the table again.
 	OverridesFullRefreshSetting bool
 	// Refusal is why the planner refused the task, which never runs: the
 	// run stores it failed and skips every pending task below it. Empty on a

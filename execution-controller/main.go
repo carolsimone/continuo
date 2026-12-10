@@ -25,12 +25,12 @@ import (
 	ecmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	domainworkerconn "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/dependentsdrop"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
 	"github.com/carolsimone/continuo/execution-controller/service/observer"
 	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
-	"github.com/carolsimone/continuo/execution-controller/service/viewprobe"
 	"github.com/carolsimone/continuo/execution-controller/service/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/workerfiles"
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
@@ -247,7 +247,7 @@ func main() {
 	k8sDeployer := k8s.NewDeployer(k8sClient, cfg.K8sNamespace, cfg.JobStartTimeout, cfg.TaskTimeout)
 
 	// The schema Jobs that create and drop a release check's candidate schema,
-	// and the view probe of a seed load, are tries the worker runs: each is
+	// and the dependents drop after a late-binding seed load, are tries the worker runs: each is
 	// handed to the tenant's worker in the transaction that decides it, and
 	// execution-controller never connects to the warehouse.
 	workerJobs := workerjobs.New(workerjobs.Deps{Recipes: k8sDeployer, Logger: logger})
@@ -563,17 +563,18 @@ func main() {
 			}
 		}
 	})
-	// Every viewprobe.CheckInterval, a seed load whose view probe has not
-	// answered viewprobe.Timeout after it was written reports its views not
-	// probed, the probe's Run withdrawn or a Stop of it written.
-	runWorker("overdue_probes_settler", func(ctx context.Context) error {
-		ticker := time.NewTicker(viewprobe.CheckInterval)
+	// Every dependentsdrop.CheckInterval, a seed load whose dependents drop
+	// has not answered model.DependentsDropWait after it was written reports
+	// each acknowledged object failed, the drop's Run withdrawn or a Stop of
+	// it written.
+	runWorker("overdue_drops_settler", func(ctx context.Context) error {
+		ticker := time.NewTicker(dependentsdrop.CheckInterval)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
-				if _, err := workerReports.SettleOverdueProbes(ctx); err != nil {
-					logger.Error("Settling the overdue view probes failed", "error", err)
+				if _, err := workerReports.SettleOverdueDrops(ctx); err != nil {
+					logger.Error("Settling the overdue dependents drops failed", "error", err)
 				}
 			case <-ctx.Done():
 				return ctx.Err()

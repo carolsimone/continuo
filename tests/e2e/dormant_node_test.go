@@ -51,7 +51,7 @@ const (
 //     model.IsDormant counts them.
 //  4. StartRun with no schedule name is refused, and no schedule ListSchedules
 //     lists has an empty name, so no run selects the nodes of no schedule as
-//     its own (a run whose load of a seed drops its table rebuilds a dormant
+//     its own (a run whose load of a seed creates its table again rebuilds a dormant
 //     view below that seed, and dormant_probe is no such view).
 //     StartRun of every schedule of the release creates a run with no task
 //     for the node; each run is cancelled as soon as it is created, since its

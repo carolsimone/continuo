@@ -253,7 +253,7 @@ func TestLaunch_ARecipeRefusedForGoodFailsTheAttempt(t *testing.T) {
 }
 
 // namedJobRecipes writes a one-container recipe named after a schema Job's
-// or a view probe's Job.
+// or a dependents drop's Job.
 type namedJobRecipes struct{}
 
 func (namedJobRecipes) WorkerJobRecipe(_ model.Mode, job command.WorkerJob) (recipe.Recipe, error) {

@@ -50,7 +50,7 @@ type DeployTask struct {
 	ContentHash string
 	// DependentsCheck is the check a seed's pod runs against the warehouse, in
 	// an init container after every other one and before dbt, ahead of the
-	// load that drops the seed's table; nil when the dispatch asks for none.
+	// load that creates the seed's table again; nil when the dispatch asks for none.
 	DependentsCheck *seedreload.DependentsCheck
 	// OverridesFullRefreshSetting is true when the seed's load overrides its
 	// +full_refresh: false for this task: the team container runs the plain
@@ -131,8 +131,8 @@ func (ValidationDeployTask) isCommand() {}
 
 // WorkerJob is one try of one of continuo's own Jobs that the worker runs
 // like any attempt: a schema Job, which creates or drops a release check's
-// candidate schema, or a view probe, which asks the views a seed load may
-// have left stale whether each still answers.
+// candidate schema, or a dependents drop, which drops, after a late-binding
+// seed load, the objects an operator acknowledged that still read the seed.
 type WorkerJob struct {
 	// TenantID is the tenant whose worker runs the Job: the release check's,
 	// or the seed load's.
@@ -149,12 +149,13 @@ type WorkerJob struct {
 	CandidateSchema string
 	Gates           string
 
-	// ProbeOf is the id of the seed load attempt a view probe answers for,
-	// NodeID that seed's "<schema>.<table>" and Views the "<schema>.<name>"
-	// of each view to probe.
-	ProbeOf string
-	NodeID  string
-	Views   []string
+	// DropFor is the id of the seed load attempt a dependents drop answers
+	// for, Schema and Table the seed's relation and Objects the lowercased
+	// "<schema>.<name>" of each object to drop.
+	DropFor string
+	Schema  string
+	Table   string
+	Objects []string
 }
 
 func (WorkerJob) isCommand() {}

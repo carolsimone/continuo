@@ -474,10 +474,12 @@ validation:
   # Four more components read it. agent-remediation picks the SQL dialect it
   # packages a proposed python-node fix under. run-controller and
   # release-controller pick the engine family, which decides how a seed load
-  # that drops its table treats the views that read the table: on postgres
-  # (schema bound) the load stops before it drops an object continuo does not
-  # own, and on trino (late binding) it goes ahead and the views are checked
-  # afterwards. execution-controller gives every seed task on trino its seed
+  # that creates its table again treats the views that read the table: on
+  # postgres (schema bound) its cascade drops them with the table, and on trino
+  # (late binding) they stay and may turn stale, so execution-controller drops
+  # the ones an operator acknowledged after the load. On both the load stops
+  # before dbt runs on an object continuo does not own that nobody
+  # acknowledged. execution-controller gives every seed task on trino its seed
   # load macro, which replaces the seed's table in one commit instead of
   # dbt-trino's drop and create. Each of the four refuses to start on an engine
   # it has no rule for.
@@ -505,7 +507,7 @@ validation:
   # externalDatabase.existingSecret holds the password (the chart cannot inline a password
   # it does not itself hold).
   createWarehouseSecret: true
-  # Name of the warehouse Secret attached to each validation pod, schema Job and view probe
+  # Name of the warehouse Secret attached to each validation pod, schema Job and dependents drop
   # via envFrom. Empty = chart-derived (<release>-warehouse-validation, postgres keys).
   # REQUIRED when createWarehouseSecret=false — this is where a non-postgres operator
   # points at their own Secret carrying that engine's connection env.
@@ -520,7 +522,7 @@ validation:
 # validation, seed-build and compile Job counts against Job capacity from the
 # moment it is admitted until its outcome is recorded; maxConcurrentJobs is the
 # Job capacity, across every execution-controller replica, and further work
-# waits in execution-controller's queue. A schema Job's or a view probe's
+# waits in execution-controller's queue. A schema Job's or a dependents drop's
 # first try holds Job capacity while it runs without waiting for it. Must be a whole number of at least 1: anything else fails the
 # install, and execution-controller refuses to start on it.
 execution:
@@ -570,7 +572,7 @@ execution:
     accessKeyIdKey: ""
     secretAccessKeyKey: ""
   # The ServiceAccount every Job pod execution-controller creates runs under:
-  # task, validation, seed-build, compile, schema and view-probe Jobs. The chart
+  # task, validation, seed-build, compile, schema and dependents-drop Jobs. The chart
   # creates it with no Role or RoleBinding, so it holds no Kubernetes
   # permission, and with its token not mounted; no Job pod mounts one either.
   # `name` reaches execution-controller as JOB_SERVICE_ACCOUNT, which it
@@ -1149,7 +1151,7 @@ components:
           # create: dispatches the release check legs' Jobs. delete: ends an
           # attempt by deleting its Job (a start error, the start timeout).
           # get/list/watch: the Job watch observes every Job it created. The
-          # schema Jobs and the view probe are the worker's Jobs.
+          # schema Jobs and the dependents drop are the worker's Jobs.
           verbs: ["create", "get", "list", "watch", "delete"]
         - apiGroups: [""]
           resources: ["pods", "pods/log"]

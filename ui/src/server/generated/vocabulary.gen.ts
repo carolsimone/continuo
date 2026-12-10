@@ -40,8 +40,11 @@ export const WORKER_ENDINGS: readonly WorkerEnding[] = ['none', 'killed_by_signa
 export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced' | 'start_by_passed' | 'clock_off';
 export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced', 'start_by_passed', 'clock_off'];
 
-export type IntentWithdrawalReason = 'run_cancelled' | 'worker_offline' | 'control_plane_unavailable' | 'probe_overdue';
-export const INTENT_WITHDRAWAL_REASONS: readonly IntentWithdrawalReason[] = ['run_cancelled', 'worker_offline', 'control_plane_unavailable', 'probe_overdue'];
+export type IntentWithdrawalReason = 'run_cancelled' | 'worker_offline' | 'control_plane_unavailable' | 'drop_overdue';
+export const INTENT_WITHDRAWAL_REASONS: readonly IntentWithdrawalReason[] = ['run_cancelled', 'worker_offline', 'control_plane_unavailable', 'drop_overdue'];
+
+export type DependentsDropOutcome = 'dropped' | 'skipped' | 'failed';
+export const DEPENDENTS_DROP_OUTCOMES: readonly DependentsDropOutcome[] = ['dropped', 'skipped', 'failed'];
 
 export type WorkerFileState = 'staged' | 'absent' | 'failed' | 'stored' | 'missing';
 export const WORKER_FILE_STATES: readonly WorkerFileState[] = ['staged', 'absent', 'failed', 'stored', 'missing'];

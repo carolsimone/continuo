@@ -24,13 +24,13 @@ import (
 const Version uint32 = 1
 
 // The kinds of Job a recipe describes: an attempt of a task, a schema Job,
-// which creates or drops a release check's candidate schema, and a view
-// probe, which asks the views a seed load may have left stale whether each
-// still answers.
+// which creates or drops a release check's candidate schema, and a
+// dependents drop, which drops, after a late-binding seed load, the objects
+// an operator acknowledged.
 const (
-	KindTask      = "task"
-	KindSchema    = "schema"
-	KindViewProbe = "view_probe"
+	KindTask           = "task"
+	KindSchema         = "schema"
+	KindDependentsDrop = "dependents_drop"
 )
 
 // WorkerLabel is the label the worker puts on every Job it creates, and on

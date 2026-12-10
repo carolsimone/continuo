@@ -208,7 +208,7 @@ func TestListRunAttempts_CarriesTheDependentsCheckFindings(t *testing.T) {
 		projection.TaskAttempt{TaskID: uuid.New(), Attempt: 0, DispatchedAt: base, DependentsCheck: &seedreload.Findings{
 			DropSemantics: "cascade", Completeness: "complete", Checked: true,
 			Dependents: []seedreload.Dependent{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi_owner", Depth: 2, Allowed: true}},
-			Probes:     []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", OK: false, Error: "no such relation"}},
+			Drops:      []seedreload.Drop{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: model.DependentsDropOutcomeFailed, Error: "Access Denied"}},
 		}},
 		projection.TaskAttempt{TaskID: uuid.New(), Attempt: 0, DispatchedAt: base},
 	)
@@ -220,7 +220,7 @@ func TestListRunAttempts_CarriesTheDependentsCheckFindings(t *testing.T) {
 	assert.True(t, proto.Equal(&runv1.DependentsCheckFindings{
 		DropSemantics: "cascade", Completeness: "complete", Checked: true,
 		Dependents: []*runv1.DependentObject{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi_owner", Depth: 2, Allowed: true}},
-		Probes:     []*runv1.ViewProbe{{Schema: "bi", Name: "fx_rates_report", Ok: false, Error: "no such relation"}},
+		Drops:      []*runv1.DependentDrop{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: "failed", Error: "Access Denied"}},
 	}, resp.GetAttempts()[0].GetDependentsCheck()))
 	assert.Nil(t, resp.GetAttempts()[1].GetDependentsCheck(), "an attempt that ran no dependents check has none")
 }

@@ -194,7 +194,10 @@ func TestColumnChangesOf(t *testing.T) {
 		release.ColumnChangesOf(nil, nil))
 }
 
-func TestNoticeApplyFindings_OnTrinoAnOutsideViewIsListedAndTheReloadGoesAhead(t *testing.T) {
+// The reload rule is the same on every engine: on Trino too an object outside
+// continuo that reads the seed stops the load until an operator acknowledges
+// it, so the notice predicts the stop. The seed-build leg itself only reports.
+func TestNoticeApplyFindings_OnTrinoAnOutsideViewStopsTheReload(t *testing.T) {
 	prodSeed, candSeed := fxSeeds()
 	notices, dependentsChecks := release.BuildNotices(append(release.Topology{candSeed}, fxViews()...), release.Topology{prodSeed}, warehouse.LateBinding, "trino", false)
 	require.Len(t, notices, 1)
@@ -204,10 +207,24 @@ func TestNoticeApplyFindings_OnTrinoAnOutsideViewIsListedAndTheReloadGoesAhead(t
 
 	n.ApplyFindings(seedreload.Findings{Checked: true, Completeness: "best_effort", Dependents: []seedreload.Dependent{
 		{Schema: "BI", Name: "FX_Rates_Report", Kind: "view", Owner: "bi", Depth: 1}}})
-	assert.Equal(t, "reloads", n.Prediction)
-	assert.Empty(t, n.StopReason)
+	assert.Equal(t, "stops", n.Prediction)
+	assert.Equal(t, "unowned_dependents", n.StopReason)
 	assert.Equal(t, release.WarehouseFindings{Checked: true, Completeness: "best_effort",
 		OutsideContinuo: []release.OutsideObject{{Object: "bi.fx_rates_report", Kind: "view", Owner: "bi"}}}, n.Warehouse)
+
+	n.ApplyFindings(seedreload.Findings{Checked: true, Completeness: "none"})
+	assert.Equal(t, "stops", n.Prediction, "a warehouse that cannot list the dependants rules none out")
+}
+
+// On Trino a load of new rows keeps the seed's table, as it does on Postgres,
+// so a seed that leaves +full_refresh unset gets no notice.
+func TestBuildNotices_OnTrinoARowChangeOfAnUnsetSeedHasNoNotice(t *testing.T) {
+	prodSeed, candSeed := fxSeeds()
+	prodSeed.FullRefresh, candSeed.FullRefresh = nil, nil
+	candSeed.SeedColumnsHash, candSeed.SeedColumns = prodSeed.SeedColumnsHash, prodSeed.SeedColumns
+	notices, dependentsChecks := release.BuildNotices(append(release.Topology{candSeed}, fxViews()...), release.Topology{prodSeed}, warehouse.LateBinding, "trino", false)
+	assert.Empty(t, notices)
+	assert.Empty(t, dependentsChecks)
 }
 
 func TestNoticeApplyFindings_AnUncheckedWarehouseKeepsTheReload(t *testing.T) {

@@ -230,8 +230,8 @@ func TestNewAdoptedAndRefusedDeployments(t *testing.T) {
 	assert.Equal(t, pkgmodel.FailureReasonAttemptLost, r.FailureReason)
 }
 
-// seedDispatch is a dispatch of a seed load that drops its table, with the
-// check-mode dependents check run-controller asks for on a schema_bound warehouse.
+// seedDispatch is a dispatch of a seed load that creates its table again, with the
+// check-mode dependents check run-controller asks for on every warehouse.
 func seedDispatch() command.DeployTask {
 	cmd := validDispatch()
 	cmd.NodeType = string(pkgmodel.NodeTypeDbtSeed)

@@ -30,10 +30,10 @@ func TestNewWorkerJob_EachTryNamesAJobOfItsOwn(t *testing.T) {
 	require.NoError(t, err)
 	assert.LessOrEqual(t, len(long.JobName()), 52, "the pod name Kubernetes derives stays within a label's 63 characters")
 	assert.True(t, strings.HasPrefix(long.JobName(), "drop-schema-candidate-"), long.JobName())
-	probe, err := model.NewWorkerJob(model.ModeViewProbe, command.WorkerJob{TenantID: "acme", ProbeOf: "x",
-		NodeID: "analytics.fx_rates", Try: 1}, time.Now())
+	dependents, err := model.NewWorkerJob(model.ModeDependentsDrop, command.WorkerJob{TenantID: "acme", DropFor: "x",
+		Schema: "analytics", Table: "fx_rates", Try: 1}, time.Now())
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(probe.JobName(), "probe-analytics-fx-rates-"), probe.JobName())
+	assert.True(t, strings.HasPrefix(dependents.JobName(), "drop-dependents-analytics-fx-rates-"), dependents.JobName())
 }
 
 // A failed create is tried again after a short wait, up to three tries; a
@@ -67,10 +67,10 @@ func TestNextTry_WaitsLongerEachTimeUntilTheTriesAreSpent(t *testing.T) {
 	_, ok = drop(6).NextTry(now)
 	assert.False(t, ok, "six tries of a drop are spent")
 
-	probe, err := model.NewWorkerJob(model.ModeViewProbe, command.WorkerJob{TenantID: "acme", ProbeOf: "x", NodeID: "a.b", Try: 1}, now)
+	dependents, err := model.NewWorkerJob(model.ModeDependentsDrop, command.WorkerJob{TenantID: "acme", DropFor: "x", Schema: "a", Table: "b", Try: 1}, now)
 	require.NoError(t, err)
-	_, ok = probe.NextTry(now)
-	assert.False(t, ok, "a view probe is tried once: its seed load waits for it no longer than 40 seconds")
+	_, ok = dependents.NextTry(now)
+	assert.False(t, ok, "a dependents drop is tried once: its seed load waits for it no longer than 40 seconds")
 }
 
 func validationRow(t *testing.T, upstreams ...string) *model.Deployment {

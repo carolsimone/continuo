@@ -24,14 +24,14 @@ import (
 )
 
 // jobRecipes writes a recipe of one container that names the try's Job, or
-// fails a view probe's with probeErr and a schema Job's with schemaErr.
-type jobRecipes struct{ probeErr, schemaErr error }
+// fails a dependents drop's with dropErr and a schema Job's with schemaErr.
+type jobRecipes struct{ dropErr, schemaErr error }
 
 func (r *jobRecipes) WorkerJobRecipe(mode model.Mode, job command.WorkerJob) (recipe.Recipe, error) {
-	if mode == model.ModeViewProbe && r.probeErr != nil {
-		return recipe.Recipe{}, r.probeErr
+	if mode == model.ModeDependentsDrop && r.dropErr != nil {
+		return recipe.Recipe{}, r.dropErr
 	}
-	if mode != model.ModeViewProbe && r.schemaErr != nil {
+	if mode != model.ModeDependentsDrop && r.schemaErr != nil {
 		return recipe.Recipe{}, r.schemaErr
 	}
 	return recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: job.JobName, StartTimeoutSeconds: 60, DeadlineSeconds: 360},
