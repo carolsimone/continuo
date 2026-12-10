@@ -571,9 +571,10 @@ test-topology:
 # commit and is running, but not for a running deploy of an earlier commit; a
 # failed deploy of a later commit, which leaves dev on the commit; a skipped
 # deploy; the newer of a failed and a skipped deploy deciding; a cancelled
-# deploy, which waits and names it; a run whose title names no full sha, and
-# a deployed sha GitHub does not know, left out; a waiting line printed once
-# per change; GitHub asked once per commit whether it includes the commit;
+# deploy, which waits and names it; a run whose title names no full sha, left
+# out; a deployed sha GitHub does not know, which includes nothing; a waiting
+# line printed once per change; GitHub asked once per commit whether it
+# includes the commit;
 # the timeout, in minutes (with or without an m) and in seconds; retried and
 # exhausted gh failures, the count of failures in a row reset by a call that
 # works, and no hint text in the output; a sha that is no commit of continuo;

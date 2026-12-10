@@ -230,7 +230,7 @@ assert "a call that works resets the count of failures in a row" "[ $rc -eq 0 ]"
 scenario
 runs "[$(run 9 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee completed success), $(run 8 "$B" completed success)]"
 wait_for "$B" 0
-assert "a deploy of a sha that is no commit of continuo is no deploy of the commit" "[ $rc -eq 2 ] && grep -q '^timed out' \"$tmp/out\""
+assert "a deploy of a sha that is no commit of continuo is no deploy of the commit" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running; dev runs eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee (https://x/runs/9)' \"$tmp/out\" && grep -q '^timed out' \"$tmp/out\""
 
 scenario
 runs "[$(run 9 "$C" completed success)]"
