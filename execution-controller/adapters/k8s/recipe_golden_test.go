@@ -82,13 +82,14 @@ var goldenCases = []struct {
 			Relation: "analytics.fx_rates", Allowed: []string{"analytics.fx_rates_eur"}, Acknowledged: []string{"reporting.fx_view"}}
 		return s
 	}},
-	// A seed load on Trino: continuo-dbt runs the team's seed command with
-	// the seed load macro, and the dependents check runs in report mode.
-	{"seed-load-report", func(s deploy.JobSpec) deploy.JobSpec {
+	// A seed's full refresh on Trino: continuo-dbt runs the team's seed
+	// command with the seed load macro, after a check-mode dependents check on
+	// the late-binding family that lets an acknowledged object through.
+	{"seed-load-trino", func(s deploy.JobSpec) deploy.JobSpec {
 		s = goldenSeed(s)
 		s.SeedLoadMacro = true
-		s.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding,
-			Relation: "analytics.fx_rates", Allowed: []string{"analytics.fx_rates_eur"}}
+		s.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.LateBinding,
+			Relation: "analytics.fx_rates", Allowed: []string{"analytics.fx_rates_eur"}, Acknowledged: []string{"reporting.fx_view"}}
 		return s
 	}},
 }

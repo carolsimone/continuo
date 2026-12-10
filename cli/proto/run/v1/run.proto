@@ -600,8 +600,9 @@ message PlannedTask {
   // plan_reason is why the planner gave the task its operation or added it to
   // the run, as Task.plan_reason; empty for an ordinary task.
   string plan_reason = 6;
-  // rebuild_seed_key is the "<schema>.<table>" of the seed whose load drops
-  // the relation this task rebuilds; empty on every other task.
+  // rebuild_seed_key is the "<schema>.<table>" of the seed whose load creates
+  // its table again, so this task rebuilds its relation; empty on every other
+  // task.
   string rebuild_seed_key = 7;
   // overrides_full_refresh_setting is true on the task of a seed whose
   // +full_refresh: false the operator's full refresh overrides for this run,

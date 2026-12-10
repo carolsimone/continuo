@@ -1371,8 +1371,9 @@ type PlannedTask struct {
 	// plan_reason is why the planner gave the task its operation or added it to
 	// the run, as Task.plan_reason; empty for an ordinary task.
 	PlanReason string `protobuf:"bytes,6,opt,name=plan_reason,json=planReason,proto3" json:"plan_reason,omitempty"`
-	// rebuild_seed_key is the "<schema>.<table>" of the seed whose load drops
-	// the relation this task rebuilds; empty on every other task.
+	// rebuild_seed_key is the "<schema>.<table>" of the seed whose load creates
+	// its table again, so this task rebuilds its relation; empty on every other
+	// task.
 	RebuildSeedKey string `protobuf:"bytes,7,opt,name=rebuild_seed_key,json=rebuildSeedKey,proto3" json:"rebuild_seed_key,omitempty"`
 	// overrides_full_refresh_setting is true on the task of a seed whose
 	// +full_refresh: false the operator's full refresh overrides for this run,

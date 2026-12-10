@@ -888,9 +888,9 @@ func TestPlanner_ABootstrapReleaseMarksAColumnChangeUnvalidated(t *testing.T) {
 	assert.Equal(t, "columns changed; unvalidated: its release skipped validation", taskOf(sel.Plan, seed).Reason)
 }
 
-// What a seed's load drops depends on the warehouse family, so a planner
-// without one refuses to plan a seed's load; a run that loads no seed needs
-// none.
+// A seed's load plan names the warehouse family (in its rebuilds and its
+// dependents check), so a planner without one refuses to plan a seed's load;
+// a run that loads no seed needs none.
 func TestPlanner_RefusesToPlanASeedLoadWithoutAWarehouseFamily(t *testing.T) {
 	u, _ := fxUoW(nil)
 	_, err := runstart.Planner{Tasks: defaults}.Seeds(context.Background(), u, tenant, livePointer, []topology.NodeKey{seed})

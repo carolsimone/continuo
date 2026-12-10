@@ -31,8 +31,8 @@ import (
 var ErrSourceHasNoRelease = errors.New("runstart: the source run names no release")
 
 // ErrNoWarehouseFamily is returned when a run would load a seed and the
-// planner has no warehouse family: what a seed's load drops, and so what the
-// run rebuilds, depends on it.
+// planner has no warehouse family: a rebuild's reason, a materialized view's
+// rebuild operation and the dependents check's family depend on it.
 var ErrNoWarehouseFamily = errors.New("runstart: the planner has no warehouse family")
 
 // Selection is what a new run starts with: the release it runs on, the slice

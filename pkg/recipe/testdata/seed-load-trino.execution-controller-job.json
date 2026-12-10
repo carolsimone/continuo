@@ -191,7 +191,7 @@
               },
               {
                 "name": "DEPENDENTS_CHECK_MODE",
-                "value": "report"
+                "value": "check"
               },
               {
                 "name": "DEPENDENTS_CHECK_ENGINE_FAMILY",
@@ -211,7 +211,7 @@
               },
               {
                 "name": "DEPENDENTS_CHECK_ACKNOWLEDGED",
-                "value": "[]"
+                "value": "[\"reporting.fx_view\"]"
               },
               {
                 "name": "NODE_ID",

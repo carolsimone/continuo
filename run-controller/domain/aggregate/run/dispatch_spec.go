@@ -20,7 +20,7 @@ type DispatchSpec struct {
 	// DependentsCheck is nil on every task but a seed whose load creates its table again.
 	DependentsCheck *seedreload.DependentsCheck
 	// OverridesFullRefreshSetting is true on the task of a seed whose load an
-	// operator's full refresh makes drop its table although the seed's
+	// operator's full refresh makes create its table again although the seed's
 	// +full_refresh: false keeps it on every other load; false on every other
 	// task.
 	OverridesFullRefreshSetting bool

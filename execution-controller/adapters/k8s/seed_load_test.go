@@ -14,11 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// trinoSeedParams is the Job of a load of the fx seed on Trino: the plain seed
-// command, its report-mode dependents check and the seed load macro.
+// trinoSeedParams is the Job of a full refresh of the fx seed on Trino: the
+// plain seed command, its check-mode dependents check and the seed load macro.
 func trinoSeedParams() JobParams {
 	p := seedJobParams()
-	p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.ReportMode, Family: warehouse.LateBinding,
+	p.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.LateBinding,
 		Relation: "analytics.seed_fx_rates_eur", Allowed: []string{"analytics.fx_rates_current"}, Acknowledged: []string{}}
 	p.SeedLoadMacro = true
 	return p
