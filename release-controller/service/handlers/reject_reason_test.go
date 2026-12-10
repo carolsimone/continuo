@@ -47,7 +47,7 @@ func TestCompileRejectionReasonsAreDeclared(t *testing.T) {
 		"outputs":                   pkg_model.RejectReasonArtifactUploadFailed,
 		"stage-in":                  pkg_model.RejectReasonArtifactUploadFailed,
 		"stage-out":                 pkg_model.RejectReasonArtifactUploadFailed,
-		"upload":                    pkg_model.RejectReasonCompileFailed,
+		"upload":                    pkg_model.RejectReasonArtifactUploadFailed,
 		"compile":                   pkg_model.RejectReasonCompileFailed,
 		"compile-extras":            pkg_model.RejectReasonCompileFailed,
 		"overlay":                   pkg_model.RejectReasonCompileFailed,

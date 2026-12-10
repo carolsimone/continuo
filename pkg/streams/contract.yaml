@@ -314,7 +314,7 @@ vocabularies:
       - value: artifact_upload_failed
         const: ArtifactUploadFailed
         healable: false
-        description: the compile pod could not receive or publish its files (the worker's stage-in or stage-out step, or the outputs container that writes the compiled code archive, failed); continuo's own failure, which no change to the dbt project fixes.
+        description: the compile pod could not receive or publish its files (the worker's stage-in or stage-out step, the outputs container that writes the compiled code archive, or the upload container of a compile Job whose row names no worker, failed); continuo's own failure, which no change to the dbt project fixes.
       - value: invalid_sql
         const: InvalidSQL
         healable: true

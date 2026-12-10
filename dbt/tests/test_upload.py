@@ -11,13 +11,12 @@ and skipped by default. Run them inside the dbt-compile-and-load container:
     -e POSTGRES_PASSWORD=continuo \
     dbt-compile-and-load uv run --with pytest pytest tests/test_upload.py -v -m integration
 """
-import io
 import json
 import os
 import subprocess
 import sys
 import tarfile
-from unittest import mock
+import uuid
 
 import boto3
 import pytest
@@ -564,69 +563,73 @@ def test_load_uploads_compile_extras_beside_the_manifest(s3, request):
     s3.head_object(Bucket=S3_BUCKET, Key=f"service-1/{release_id}/manifest.json")
 
 
-def _fake_outputs_step(calls, members):
-    """A subprocess.run that records its call and, as the compile Job's
-    outputs step does, writes members as the archive COMPILED_CODE_ARCHIVE
-    names."""
-    def run(argv, **kwargs):
-        calls.append((argv, kwargs))
-        with tarfile.open(kwargs["env"]["COMPILED_CODE_ARCHIVE"], mode="w:") as tf:
-            for name, body in members.items():
-                info = tarfile.TarInfo(name)
-                info.size = len(body)
-                tf.addfile(info, io.BytesIO(body))
-        return subprocess.CompletedProcess(argv, 0, "", "")
-    return run
+def _stored_under(s3, prefix):
+    """Every object stored under prefix, by key, with its bytes."""
+    listed = s3.list_objects_v2(Bucket=S3_BUCKET, Prefix=prefix).get("Contents", [])
+    return {o["Key"]: s3.get_object(Bucket=S3_BUCKET, Key=o["Key"])["Body"].read() for o in listed}
 
 
-def test_upload_compiled_code_stores_each_member_of_the_outputs_steps_archive_beside_the_manifest(
-        tmp_path, monkeypatch, build_root):
+@pytest.fixture
+def compiled_release(s3, request):
+    """A release id of its own and the prefix its compiled code is stored
+    under, emptied after the test."""
+    release_id = f"test-rel-compiled-{uuid.uuid4().hex[:8]}"
+    prefix = f"service-1/{release_id}/compiled/"
+    request.addfinalizer(lambda: [s3.delete_object(Bucket=S3_BUCKET, Key=k) for k in _stored_under(s3, prefix)])
+    return release_id, prefix
+
+
+@pytest.mark.integration
+def test_upload_compiled_code_stores_each_nodes_compiled_code_beside_the_manifest(s3, build_root, compiled_release):
     """A baseline release stores each node's compiled code where a compile
-    Job's outputs are stored, <project>/<release>/compiled/, from the archive
-    the compile Job's own outputs step writes of the filtered manifest, so a
+    Job's outputs are stored, <project>/<release>/compiled/, through the
+    DEPLOYED /compiled_code.py, the compile Job's own outputs step, so a
     validation Job of a later release can read a production node's compiled
     SQL."""
     from dbt_upload import upload
 
-    project_dir = str(tmp_path / "service-1")
+    release_id, prefix = compiled_release
     (build_root / "service-1").mkdir(parents=True)
-    calls = []
-    monkeypatch.setattr(upload.subprocess, "run", _fake_outputs_step(calls, {
-        "model.svc.orders.sql": b"select 1", "model.svc.scores.py": b"def model(dbt, session): ...",
-    }))
-    s3 = mock.MagicMock()
+    (build_root / "service-1" / "manifest.json").write_text(json.dumps({"nodes": {
+        "model.svc.orders": {"resource_type": "model", "language": "sql", "compiled_code": "select 1"},
+        "model.svc.scores": {"resource_type": "model", "language": "python",
+                             "compiled_code": "def model(dbt, session): ..."},
+    }}))
 
-    assert upload.upload_compiled_code(s3, project_dir, "continuo", "rel-xyz") is True
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is True
 
-    ((argv, kwargs),) = calls
-    assert argv == [sys.executable, "/compiled_code.py"]
-    assert kwargs["env"]["COMPILE_MANIFEST_PATH"] == os.path.join(build_dir(project_dir), "manifest.json")
-    assert {c.kwargs["Key"]: c.kwargs["Body"] for c in s3.put_object.call_args_list} == {
-        "service-1/rel-xyz/compiled/model.svc.orders.sql": b"select 1",
-        "service-1/rel-xyz/compiled/model.svc.scores.py": b"def model(dbt, session): ...",
+    assert _stored_under(s3, prefix) == {
+        prefix + "model.svc.orders.sql": b"select 1",
+        prefix + "model.svc.scores.py": b"def model(dbt, session): ...",
     }
-    assert {c.kwargs["Bucket"] for c in s3.put_object.call_args_list} == {"continuo"}
 
 
-def test_upload_compiled_code_fails_when_the_outputs_step_fails(tmp_path, monkeypatch, caplog, build_root):
+@pytest.mark.integration
+def test_upload_compiled_code_fails_when_the_outputs_step_fails(s3, build_root, compiled_release, caplog):
+    """A manifest the outputs step cannot read fails the upload with the
+    step's own message, and nothing is stored."""
     from dbt_upload import upload
 
+    release_id, prefix = compiled_release
     (build_root / "service-1").mkdir(parents=True)
-    monkeypatch.setattr(upload.subprocess, "run",
-                        lambda argv, **kw: subprocess.CompletedProcess(argv, 5, "", "manifest unreadable"))
-    s3 = mock.MagicMock()
+    (build_root / "service-1" / "manifest.json").write_text("not json")
 
-    assert upload.upload_compiled_code(s3, str(tmp_path / "service-1"), "b", "rel-xyz") is False
-    assert "manifest unreadable" in caplog.text
-    s3.put_object.assert_not_called()
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is False
+    assert "exit 5" in caplog.text
+    assert _stored_under(s3, prefix) == {}
 
 
-def test_upload_compiled_code_fails_when_a_member_cannot_be_stored(tmp_path, monkeypatch, build_root):
+@pytest.mark.integration
+def test_upload_compiled_code_fails_when_a_member_cannot_be_stored(s3, build_root, compiled_release):
+    """A store that refuses the members (a bucket that does not exist) fails
+    the upload."""
     from dbt_upload import upload
 
+    release_id, _ = compiled_release
     (build_root / "service-1").mkdir(parents=True)
-    monkeypatch.setattr(upload.subprocess, "run", _fake_outputs_step([], {"model.svc.orders.sql": b"select 1"}))
-    s3 = mock.MagicMock()
-    s3.put_object.side_effect = RuntimeError("connection refused")
+    (build_root / "service-1" / "manifest.json").write_text(json.dumps({"nodes": {
+        "model.svc.orders": {"resource_type": "model", "language": "sql", "compiled_code": "select 1"},
+    }}))
 
-    assert upload.upload_compiled_code(s3, str(tmp_path / "service-1"), "b", "rel-xyz") is False
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), f"no-such-bucket-{uuid.uuid4().hex[:8]}",
+                                       release_id) is False

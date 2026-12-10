@@ -24,9 +24,11 @@ type FileStore interface {
 	// files, as a file of its own in the folder location names (a location
 	// that ends in /), under the member's name, replacing any file there, and
 	// returns how many it stored. A member that is no regular file, whose name
-	// is no plain file name or that is too large, and an archive that cannot
-	// be read as one, are ErrFileArchiveInvalid; the members stored before it
-	// stay.
+	// is no plain file name or that is too large, an archive that cannot be
+	// read as one, one whose end markers do not follow its last member, and
+	// data other than zero padding after them are ErrFileArchiveInvalid; the
+	// members stored before it stay. An archive whose reading fails returns
+	// that error, wrapped, which trying again can pass.
 	WriteFolder(ctx context.Context, location string, archive io.Reader) (int, error)
 }
 

@@ -363,7 +363,8 @@ status=failed:
      any entry's failed_container is a parse-export container (compileleg.IsParseContainer:
        parse-<ctx>, parse-<ctx>-rehearsal, parse-<ctx>-check) → "parse_rehearsal_failed"
      any entry's failed_container is a step that moves the pod's files (compileleg.IsFileStep:
-       the worker's "stage-in" and "stage-out", and "outputs") → "artifact_upload_failed"
+       the worker's "stage-in" and "stage-out", "outputs", and "upload" of a compile Job
+       whose row names no worker) → "artifact_upload_failed"
      otherwise (failed_container empty, "compile", "compile-extras", "overlay" or "extras-script") → "compile_failed"
   detail = the fixed sentence of compileRejection (parse-* / file steps), else the event's error_detail,
            else SummarizeCompileFailure(failing nodes) = "dbt compile failed for: <project> and <project>"

@@ -42,13 +42,22 @@ const (
 	// out.
 	StageInContainer  = recipe.StageInContainer
 	StageOutContainer = recipe.StageOutContainer
+	// UploadContainer is the main container of a compile Job whose leg row
+	// names no worker, a Job execution-controller's observer follows: it
+	// uploads the Job's outputs itself.
+	UploadContainer = "upload"
 )
 
 // IsFileStep reports whether name is a step that moves the compile Job's
-// files, continuo's own: the worker's stage-in or stage-out, or the outputs
-// container. Its failure says nothing about the project.
+// files, continuo's own: the worker's stage-in or stage-out, the outputs
+// container, or the upload container. Its failure says nothing about the
+// project.
 func IsFileStep(name string) bool {
-	return name == OutputsContainer || name == StageInContainer || name == StageOutContainer
+	switch name {
+	case OutputsContainer, StageInContainer, StageOutContainer, UploadContainer:
+		return true
+	}
+	return false
 }
 
 // parsePrefix starts the name of every container of the parse-export leg.

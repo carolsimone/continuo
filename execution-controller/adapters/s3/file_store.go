@@ -23,26 +23,34 @@ type FileObjects interface {
 }
 
 // The bounds of WriteFolder: a member larger than maxMemberBytes makes the
-// archive invalid (a node's compiled code is far smaller), and at most
-// memberWriters members are stored at once, so a project of thousands of
-// nodes is stored within the worker's wait for its outputs while at most
-// memberWriters members are held in memory: a member is read only once a
-// writer is free for it.
+// archive invalid (a node's compiled code is far smaller); at most
+// memberWriters members of one archive are stored at once, so a project of
+// thousands of nodes is stored within the worker's wait for its outputs; and
+// the members of every archive being stored hold at most heldMemberBytes in
+// memory together, since a member is read only once a writer and its share of
+// that budget are free for it.
 const (
-	maxMemberBytes = 64 << 20
-	memberWriters  = 16
+	maxMemberBytes  = 64 << 20
+	memberWriters   = 16
+	heldMemberBytes = 64 << 20
 )
+
+// endMarkerBytes is the length of the two zero blocks that end a tar archive.
+const endMarkerBytes = 2 * 512
 
 // FileStore implements ports.FileStore on object storage: a location is an
 // s3:// URI, and a file is written as a stream.
 type FileStore struct {
 	objects FileObjects
+	budget  *byteBudget
 }
 
 var _ ports.FileStore = (*FileStore)(nil)
 
 // NewFileStore returns the FileStore over objects.
-func NewFileStore(objects FileObjects) *FileStore { return &FileStore{objects: objects} }
+func NewFileStore(objects FileObjects) *FileStore {
+	return &FileStore{objects: objects, budget: newByteBudget(heldMemberBytes)}
+}
 
 // parseLocation reads a location once; one that names no object is
 // ports.ErrFileLocationInvalid.
@@ -112,7 +120,10 @@ func (s *FileStore) Write(ctx context.Context, location string, body io.Reader) 
 
 // WriteFolder implements ports.FileStore: it reads the tar archive member by
 // member and stores each one as an object of its own under location, up to
-// memberWriters at once.
+// memberWriters at once. An archive is whole only when its two end markers
+// follow its last member and nothing but zero padding follows them up to the
+// end of the delivery. A delivery that fails while it is read is an error to
+// try again, never an invalid archive.
 func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io.Reader) (int, error) {
 	if !strings.HasSuffix(location, "/") {
 		return 0, fmt.Errorf("%w: %s is no folder", ports.ErrFileLocationInvalid, location)
@@ -134,14 +145,24 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 			cancel()
 		}
 	}
-	tr := tar.NewReader(archive)
+	ar := &archiveReader{r: archive}
+	tr := tar.NewReader(ar)
 	for ctx.Err() == nil {
+		before := ar.read
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
+			if err := ar.end(before); err != nil {
+				fail(err)
+			}
 			break
 		}
 		if err != nil {
-			fail(fmt.Errorf("%w: read the archive: %v", ports.ErrFileArchiveInvalid, err))
+			fail(ar.cause(fmt.Errorf("%w: read the archive: %v", ports.ErrFileArchiveInvalid, err)))
+			break
+		}
+		ref, err := memberRef(h, location)
+		if err != nil {
+			fail(err)
 			break
 		}
 		select {
@@ -149,15 +170,21 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 		case <-ctx.Done():
 			continue
 		}
-		ref, body, err := readMember(h, tr, location)
+		held, err := s.budget.acquire(ctx, h.Size)
 		if err != nil {
 			<-writers
-			fail(err)
+			continue
+		}
+		body, err := io.ReadAll(tr)
+		if err != nil {
+			s.budget.release(held)
+			<-writers
+			fail(ar.cause(fmt.Errorf("%w: read member %q: %v", ports.ErrFileArchiveInvalid, h.Name, err)))
 			break
 		}
 		wg.Add(1)
 		go func(name string) {
-			defer func() { <-writers; wg.Done() }()
+			defer func() { s.budget.release(held); <-writers; wg.Done() }()
 			if err := s.objects.Put(ctx, ref, body, "application/octet-stream"); err != nil {
 				fail(fmt.Errorf("store member %s of %s: %w", name, location, err))
 				return
@@ -174,38 +201,125 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 	return stored, failed
 }
 
-// readMember reads the member h of tr (memberBody) and the object it is kept
-// as in the folder location; a member whose name names no object is
-// ports.ErrFileArchiveInvalid.
-func readMember(h *tar.Header, tr *tar.Reader, location string) (objectstore.Ref, []byte, error) {
-	body, err := memberBody(h, tr)
-	if err != nil {
-		return objectstore.Ref{}, nil, err
+// memberRef is the object the member h is kept as in the folder location: h
+// is a regular file whose name is a plain file name, of at most
+// maxMemberBytes; any other member is ports.ErrFileArchiveInvalid.
+func memberRef(h *tar.Header, location string) (objectstore.Ref, error) {
+	switch {
+	case h.Typeflag != tar.TypeReg:
+		return objectstore.Ref{}, fmt.Errorf("%w: member %q is no regular file", ports.ErrFileArchiveInvalid, h.Name)
+	case !plainFileName(h.Name):
+		return objectstore.Ref{}, fmt.Errorf("%w: member %q is no plain file name", ports.ErrFileArchiveInvalid, h.Name)
+	case h.Size > maxMemberBytes:
+		return objectstore.Ref{}, fmt.Errorf("%w: member %q holds %d bytes, more than %d", ports.ErrFileArchiveInvalid, h.Name, h.Size, maxMemberBytes)
 	}
 	ref, err := parseLocation(location + h.Name)
 	if err != nil {
-		return objectstore.Ref{}, nil, fmt.Errorf("%w: member %q names no object: %v", ports.ErrFileArchiveInvalid, h.Name, err)
+		return objectstore.Ref{}, fmt.Errorf("%w: member %q names no object: %v", ports.ErrFileArchiveInvalid, h.Name, err)
 	}
-	return ref, body, nil
+	return ref, nil
 }
 
-// memberBody reads the member h of tr, a regular file whose name is a plain
-// file name, of at most maxMemberBytes; any other member is
-// ports.ErrFileArchiveInvalid.
-func memberBody(h *tar.Header, tr *tar.Reader) ([]byte, error) {
-	switch {
-	case h.Typeflag != tar.TypeReg:
-		return nil, fmt.Errorf("%w: member %q is no regular file", ports.ErrFileArchiveInvalid, h.Name)
-	case !plainFileName(h.Name):
-		return nil, fmt.Errorf("%w: member %q is no plain file name", ports.ErrFileArchiveInvalid, h.Name)
-	case h.Size > maxMemberBytes:
-		return nil, fmt.Errorf("%w: member %q holds %d bytes, more than %d", ports.ErrFileArchiveInvalid, h.Name, h.Size, maxMemberBytes)
+// archiveReader reads a delivered archive and keeps what tells a whole
+// archive from a cut one, and a broken delivery from a broken archive: how
+// many bytes it read, how many zero bytes its last bytes were, and the first
+// error of the delivery other than its end.
+type archiveReader struct {
+	r        io.Reader
+	read     int64
+	zeroTail int64
+	err      error
+}
+
+func (a *archiveReader) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	a.read += int64(n)
+	for _, b := range p[:n] {
+		if b == 0 {
+			a.zeroTail++
+		} else {
+			a.zeroTail = 0
+		}
 	}
-	body, err := io.ReadAll(io.LimitReader(tr, maxMemberBytes))
-	if err != nil {
-		return nil, fmt.Errorf("%w: read member %q: %v", ports.ErrFileArchiveInvalid, h.Name, err)
+	if err != nil && !errors.Is(err, io.EOF) && a.err == nil {
+		a.err = err
 	}
-	return body, nil
+	return n, err
+}
+
+// cause is err, unless the delivery itself failed: then it is the
+// delivery's error, which trying again can pass.
+func (a *archiveReader) cause(err error) error {
+	if a.err != nil {
+		return fmt.Errorf("read the archive: %w", a.err)
+	}
+	return err
+}
+
+// end checks the end of the archive, which the tar reader reported after
+// reading from the offset before: the reader read the two end markers there
+// (it reads at most the last member's padding, under one block, before them,
+// and returns no end after a lone zero block unless the delivery ended), and
+// the rest of the delivery is zero padding.
+func (a *archiveReader) end(before int64) error {
+	if a.err != nil {
+		return a.cause(nil)
+	}
+	if a.read-before < endMarkerBytes || a.zeroTail < endMarkerBytes {
+		return fmt.Errorf("%w: the archive ends without its end markers", ports.ErrFileArchiveInvalid)
+	}
+	ended := a.read
+	if _, err := io.Copy(io.Discard, a); err != nil {
+		return a.cause(fmt.Errorf("read past the archive's end: %w", err))
+	}
+	if a.zeroTail < a.read-ended {
+		return fmt.Errorf("%w: data follows the archive's end markers", ports.ErrFileArchiveInvalid)
+	}
+	return nil
+}
+
+// byteBudget is a number of bytes the archives being stored share: a member
+// takes its size from it before it is read and gives it back once stored.
+type byteBudget struct {
+	mu      sync.Mutex
+	limit   int64
+	held    int64
+	changed chan struct{}
+}
+
+func newByteBudget(limit int64) *byteBudget {
+	return &byteBudget{limit: limit, changed: make(chan struct{})}
+}
+
+// acquire takes n bytes of the budget, waiting until they are free or ctx
+// ends, and returns how many it took: n, or the whole budget when n is
+// more.
+func (b *byteBudget) acquire(ctx context.Context, n int64) (int64, error) {
+	n = min(n, b.limit)
+	for {
+		b.mu.Lock()
+		if b.held+n <= b.limit {
+			b.held += n
+			b.mu.Unlock()
+			return n, nil
+		}
+		changed := b.changed
+		b.mu.Unlock()
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+}
+
+// release gives n bytes back to the budget and wakes every waiter.
+func (b *byteBudget) release(n int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.held -= n
+	close(b.changed)
+	b.changed = make(chan struct{})
 }
 
 // plainFileName reports whether name names a file in a folder and nothing

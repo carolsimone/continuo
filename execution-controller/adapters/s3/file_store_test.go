@@ -271,3 +271,104 @@ func TestTheFileStoreHoldsAtMostItsWritersMembersAtOnce(t *testing.T) {
 		assert.NoError(t, statErr, "the writer of %s finished before WriteFolder returned", name)
 	}
 }
+
+// An archive that ends at a member boundary with no end markers is cut short,
+// and data after the end markers is no part of an archive: both are refused.
+// The zero padding an archive writer adds after its end markers is accepted.
+func TestTheFileStoreRefusesAnArchiveCutShortOrWithDataAfterItsEnd(t *testing.T) {
+	ctx := context.Background()
+	whole := tarOf(t, [2]string{"a.sql", "select 1"}, [2]string{"b.sql", "select 2"})
+	const endMarkers = 1024
+	for name, body := range map[string][]byte{
+		"cut at a member boundary": whole[:len(whole)-endMarkers],
+		"data after the end":       append(append([]byte{}, whole...), []byte("more")...),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(body))
+			require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
+		})
+	}
+	padded := append(append([]byte{}, whole...), make([]byte, 8192)...)
+	stored, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(padded))
+	require.NoError(t, err)
+	assert.Equal(t, 2, stored)
+}
+
+// brokenAfter reads n bytes of r, then fails as a connection that broke.
+type brokenAfter struct {
+	r io.Reader
+	n int
+}
+
+var errConnectionBroke = errors.New("the worker's connection broke")
+
+func (b *brokenAfter) Read(p []byte) (int, error) {
+	if b.n <= 0 {
+		return 0, errConnectionBroke
+	}
+	if len(p) > b.n {
+		p = p[:b.n]
+	}
+	n, err := b.r.Read(p)
+	b.n -= n
+	return n, err
+}
+
+// A delivery whose connection breaks halfway is an error to try again,
+// never an archive refused for good.
+func TestTheFileStoreTriesAgainAnArchiveWhoseDeliveryBroke(t *testing.T) {
+	whole := tarOf(t, [2]string{"a.sql", strings.Repeat("x", 4096)}, [2]string{"b.sql", "select 2"})
+	for _, at := range []int{100, 1024, 5000} {
+		_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(context.Background(), compiledFolder,
+			&brokenAfter{r: bytes.NewReader(whole), n: at})
+		require.ErrorIs(t, err, errConnectionBroke, "broken after %d bytes", at)
+		require.NotErrorIs(t, err, ports.ErrFileArchiveInvalid, "broken after %d bytes", at)
+	}
+}
+
+// Archives delivered at once share one budget of member bytes held in
+// memory, so concurrent compiles cannot hold more than it together.
+func TestConcurrentArchivesShareOneMemoryBudget(t *testing.T) {
+	const bodyBytes = 4096
+	body := strings.Repeat("x", bodyBytes)
+	gated := &gatedPuts{FileObjects: objectstoretest.NewMemory(defaultBucket), release: make(chan struct{})}
+	store := NewFileStore(gated)
+	store.budget = newByteBudget(3 * bodyBytes)
+	archive := func(prefix string) []byte {
+		var members [][2]string
+		for i := range 5 {
+			members = append(members, [2]string{fmt.Sprintf("%s%d.sql", prefix, i), body})
+		}
+		return tarOf(t, members...)
+	}
+	errs := make(chan error, 2)
+	for _, prefix := range []string{"a", "b"} {
+		go func() {
+			_, err := store.WriteFolder(context.Background(), compiledFolder, bytes.NewReader(archive(prefix)))
+			errs <- err
+		}()
+	}
+	require.Eventually(t, func() bool { gated.mu.Lock(); defer gated.mu.Unlock(); return gated.now == 3 },
+		5*time.Second, 5*time.Millisecond, "the budget's three members are being stored")
+	time.Sleep(50 * time.Millisecond)
+	gated.mu.Lock()
+	assert.Equal(t, 3, gated.now, "no member beyond the shared budget is held while it is spent")
+	gated.mu.Unlock()
+	close(gated.release)
+	for range 2 {
+		select {
+		case err := <-errs:
+			require.NoError(t, err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("WriteFolder did not finish")
+		}
+	}
+	for _, prefix := range []string{"a", "b"} {
+		for i := range 5 {
+			ref, err := objectstore.ParseRef(fmt.Sprintf("%s%s%d.sql", compiledFolder, prefix, i))
+			require.NoError(t, err)
+			_, err = gated.Stat(context.Background(), ref)
+			assert.NoError(t, err)
+		}
+	}
+}

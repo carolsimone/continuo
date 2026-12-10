@@ -229,7 +229,7 @@ func TestHandleCompileResult_UploadFailure_KeepsItsFixedExplanation(t *testing.T
 		PerNode:   []handlers.NodeResult{{NodeID: "core", Status: "failed", FailedContainer: "outputs"}},
 	}))
 
-	assert.Equal(t, "continuo could not move the compile Job's files (the worker's stage-in or stage-out step, or the outputs container); no change to the dbt project will fix this",
+	assert.Equal(t, "continuo could not move the compile Job's files (the worker's stage-in or stage-out step, or the outputs or upload container); no change to the dbt project will fix this",
 		mustGetRelease(t, fakes, releaseID).FailDetail(),
 		"a failure attributed to a pod container already has a precise explanation")
 }

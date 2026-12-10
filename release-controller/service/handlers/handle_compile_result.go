@@ -25,7 +25,8 @@ type HandleCompileResultInput struct {
 // container names pkg/compileleg declares for the compile Job. The containers
 // of the parse-export leg (the export, the rehearsal and the check of each
 // context) and the steps that move the Job's files (the worker's stage-in and
-// stage-out and the outputs container, compileleg.IsFileStep) are continuo's
+// stage-out, the outputs container, and the upload container of a compile Job
+// whose row names no worker, compileleg.IsFileStep) are continuo's
 // own steps — their failures must never be presented as dbt SQL errors, or the
 // remediation agent is misled into proposing a model fix for a problem no
 // model change can solve.
@@ -46,7 +47,7 @@ func compileRejection(perNode []NodeResult) (reason pkg_model.RejectReason, deta
 				"the project re-parses under run-pod conditions — typically an env_var() read at parse time whose value differs between compile and run pods, or partial parse disabled in the project (flags: partial_parse: false / --no-partial-parse); this is not a SQL error"
 		case compileleg.IsFileStep(n.FailedContainer):
 			return pkg_model.RejectReasonArtifactUploadFailed,
-				"continuo could not move the compile Job's files (the worker's stage-in or stage-out step, or the outputs container); no change to the dbt project will fix this"
+				"continuo could not move the compile Job's files (the worker's stage-in or stage-out step, or the outputs or upload container); no change to the dbt project will fix this"
 		}
 	}
 	return pkg_model.RejectReasonCompileFailed, ""
