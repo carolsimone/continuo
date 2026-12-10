@@ -36,15 +36,12 @@ export const ROWS_SIZES = {
   // With a `read from outside` row, a gutter between the label column and the
   // first column, which the arrows from that row to the first column run
   // down, each outside chip's in a lane of its own: the gutter's least width,
-  // where the first lane runs, how far apart the lanes are, the room between
-  // the last lane and the first column, and the radius of the arrows'
-  // corners, half the lane gap, so an arrow runs level again before it
-  // crosses the next lane.
+  // where the first lane runs, how far apart the lanes are, and the room
+  // between the last lane and the first column.
   gutterMinWidth: 36,
   laneStart: 8,
   laneGap: 4,
   laneClearance: 20,
-  gutterCorner: 2,
 } as const;
 
 export interface RowsRow {
@@ -321,7 +318,9 @@ function gutterArrowPath(from: Rect, to: Rect, laneX: number): string {
   const ex = to.x;
   const ey = to.y + to.height / 2;
   const dir = ey >= sy ? 1 : -1;
-  const r = Math.min(ROWS_SIZES.gutterCorner, Math.abs(ey - sy) / 2);
+  // A corner's radius is half the lane gap, so the arrow runs level again
+  // before it crosses the next lane.
+  const r = Math.min(ROWS_SIZES.laneGap / 2, Math.abs(ey - sy) / 2);
   return `M${sx},${sy} L${laneX + r},${sy} Q${laneX},${sy} ${laneX},${sy + dir * r} `
     + `L${laneX},${ey - dir * r} Q${laneX},${ey} ${laneX + r},${ey} L${ex},${ey}`;
 }
