@@ -192,7 +192,11 @@ func (*fakeDepRepo) HasAttemptAfter(context.Context, string, int) (bool, error) 
 	panic("HasAttemptAfter not used by these tests")
 }
 
-func (r *fakeDepRepo) SchemaDropUnderWay(context.Context, string) (bool, error) { return false, nil }
+func (r *fakeDepRepo) LockSchemaDrop(context.Context, string) (bool, error) { return false, nil }
+
+func (r *fakeDepRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, time.Time{}, false, nil
+}
 
 func (r *fakeDepRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {
 	return "", false, nil

@@ -493,11 +493,7 @@ func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *mode
 // pass.
 func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) {
 	settled := 0
-	type offlineTry struct {
-		id    uuid.UUID
-		since time.Time
-	}
-	var tries []offlineTry
+	var tries []uuid.UUID
 	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
 		stops, now, err := u.DeploymentsRepo().LockStopsOfOfflineWorkers(ctx)
 		if err != nil {
@@ -509,7 +505,7 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 				continue
 			}
 			if d.Mode().IsWorkerJob() {
-				tries = append(tries, offlineTry{id: d.ID(), since: stop.OfflineSince})
+				tries = append(tries, d.ID())
 				continue
 			}
 			note, err := d.SettleStoppedWhileOffline(stop.OfflineSince, now)
@@ -538,9 +534,9 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 	// the next pass, and keeps no other from settling.
 	var errs []error
 	for _, try := range tries {
-		failed, err := s.failWhileOffline(ctx, try.id, try.since)
+		failed, err := s.failWhileOffline(ctx, try)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("fail the try %s of an offline worker: %w", try.id, err))
+			errs = append(errs, fmt.Errorf("fail the try %s of an offline worker: %w", try, err))
 			continue
 		}
 		if failed {
@@ -551,22 +547,25 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 }
 
 // failWhileOffline fails, in a transaction of its own, the schema Job's or
-// view probe's try id, whose worker has stayed offline since since past the
-// moment no pod of it can run, and decides what follows as for any failed
-// try (settle): a schema Job tries again, a probe leaves its views not
-// probed. It reports false, and changes nothing, for a try that no longer
-// awaits its exit record.
-func (s *Service) failWhileOffline(ctx context.Context, id uuid.UUID, since time.Time) (bool, error) {
+// view probe's try id, whose worker has stayed offline past the moment no pod
+// of it can run, and decides what follows as for any failed try (settle): a
+// schema Job tries again, a probe leaves its views not probed. The try is
+// locked again only while its worker is still offline
+// (DeploymentRepository.LockOfflineTry), so a worker that reconnected since
+// the pass found it sends its exit record instead. It reports false, and
+// changes nothing, for a try that is no longer so.
+func (s *Service) failWhileOffline(ctx context.Context, id uuid.UUID) (bool, error) {
 	failed := false
 	err := s.withTx(ctx, func(u uow.UnitOfWork) error {
-		d, err := u.DeploymentsRepo().LoadForWorker(ctx, id)
-		if err != nil {
+		stop, now, found, err := u.DeploymentsRepo().LockOfflineTry(ctx, id)
+		if err != nil || !found {
 			return err
 		}
-		if !d.AwaitingResult() || d.ExitDigest() != "" {
+		d := stop.Deployment
+		if at, ok := d.NoPodRunsAfter(stop.JobDeadline); !ok || now.Before(at) {
 			return nil
 		}
-		note, err := d.FailWhileOffline(since)
+		note, err := d.FailWhileOffline(stop.OfflineSince)
 		if err != nil {
 			return err
 		}

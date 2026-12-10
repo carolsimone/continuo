@@ -87,7 +87,7 @@ func (s *Service) DropSchema(ctx context.Context, u uow.UnitOfWork, releaseID, s
 			"release_id", releaseID, "candidate_schema", schema)
 		return nil, nil
 	}
-	busy, err := st.Deployments.SchemaDropUnderWay(ctx, schema)
+	busy, err := st.Deployments.LockSchemaDrop(ctx, schema)
 	if err != nil || busy {
 		return nil, err
 	}

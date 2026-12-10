@@ -92,10 +92,17 @@ type DeploymentRepository interface {
 	// job_params). service/validation's propagateGating uses it to compute
 	// downstream readiness and to skip transitive downstreams on failure.
 	ListValidationByRelease(ctx context.Context, releaseID string, mode model.Mode) ([]*model.Deployment, error)
-	// SchemaDropUnderWay reports whether a try of the schema Job that drops
-	// schema is waiting or in flight, so a teardown asked again writes no
-	// second drop beside it.
-	SchemaDropUnderWay(ctx context.Context, schema string) (bool, error)
+	// LockSchemaDrop holds, until the transaction ends, the right to write a
+	// drop of schema, so two teardowns of one schema are serialised, and
+	// reports whether a try of the schema Job that drops schema is waiting or
+	// in flight, so a teardown asked again writes no second drop beside it.
+	LockSchemaDrop(ctx context.Context, schema string) (bool, error)
+	// LockOfflineTry locks the schema Job's or view probe's try id while its
+	// worker still has no working connection, past its start-by time, with
+	// since when it is offline and its Job's deadline; found is false once the
+	// worker reconnected or the try no longer awaits its exit record, and
+	// while another transaction holds it.
+	LockOfflineTry(ctx context.Context, id uuid.UUID) (stop model.OfflineStop, now time.Time, found bool, err error)
 	// CandidateSchemaTenant names the tenant of the release check releaseID,
 	// read from its rows that used a candidate schema (a schema Job's try, or
 	// a validation or seed-build row); found is false when it has none.

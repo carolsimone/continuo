@@ -3,11 +3,12 @@ package outcomes_test
 import (
 	"context"
 	"database/sql"
-	"github.com/google/uuid"
 	"io"
 	"log/slog"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -254,8 +255,12 @@ func (*stubDeploymentsRepo) HasAttemptAfter(context.Context, string, int) (bool,
 	panic("HasAttemptAfter not used by these tests")
 }
 
-func (r *stubDeploymentsRepo) SchemaDropUnderWay(context.Context, string) (bool, error) {
+func (r *stubDeploymentsRepo) LockSchemaDrop(context.Context, string) (bool, error) {
 	return false, nil
+}
+
+func (r *stubDeploymentsRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
 func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {

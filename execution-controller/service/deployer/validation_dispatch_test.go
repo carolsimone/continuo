@@ -825,12 +825,18 @@ func (*chainDeploymentRepo) HasAttemptAfter(context.Context, string, int) (bool,
 	panic("HasAttemptAfter not used by these tests")
 }
 
-func (r *fakeDeploymentRepo) SchemaDropUnderWay(context.Context, string) (bool, error) {
+func (r *fakeDeploymentRepo) LockSchemaDrop(context.Context, string) (bool, error) { return false, nil }
+
+func (r *fakeDeploymentRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, time.Time{}, false, nil
+}
+
+func (r *chainDeploymentRepo) LockSchemaDrop(context.Context, string) (bool, error) {
 	return false, nil
 }
 
-func (r *chainDeploymentRepo) SchemaDropUnderWay(context.Context, string) (bool, error) {
-	return false, nil
+func (r *chainDeploymentRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
 func (r *fakeDeploymentRepo) CandidateSchemaTenant(context.Context, string) (string, bool, error) {

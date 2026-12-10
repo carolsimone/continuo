@@ -209,8 +209,12 @@ func (n *notifiedIntents) Notify(_ context.Context, id workerconn.Identity) erro
 	return nil
 }
 
-func (r *stubDeploymentsRepo) SchemaDropUnderWay(context.Context, string) (bool, error) {
+func (r *stubDeploymentsRepo) LockSchemaDrop(context.Context, string) (bool, error) {
 	return false, nil
+}
+
+func (r *stubDeploymentsRepo) LockOfflineTry(context.Context, uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	return model.OfflineStop{}, time.Time{}, false, nil
 }
 
 // recordedSchemas records each candidate schema a handler asked to create or

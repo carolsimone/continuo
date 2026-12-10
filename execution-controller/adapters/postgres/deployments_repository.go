@@ -515,9 +515,14 @@ func (r *deploymentsRepository) LoadByJobName(ctx context.Context, jobName strin
 	return r.toAggregate(rows[0]), nil
 }
 
-// SchemaDropUnderWay reports whether a schema_drop try of schema is pending,
-// reserved or in flight.
-func (r *deploymentsRepository) SchemaDropUnderWay(ctx context.Context, schema string) (bool, error) {
+// LockSchemaDrop takes schema's transaction-scoped advisory lock, so two
+// teardowns of one schema write their drops one after the other, then
+// reports whether a schema_drop try of schema is pending, reserved or in
+// flight.
+func (r *deploymentsRepository) LockSchemaDrop(ctx context.Context, schema string) (bool, error) {
+	if _, err := r.exec.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('schema_drop:' || $1, 0))`, schema); err != nil {
+		return false, fmt.Errorf("lock the drops of schema %s: %w", schema, err)
+	}
 	var found []int
 	if err := r.exec.SelectContext(ctx, &found, `SELECT 1 FROM deployments
 		WHERE mode = $1 AND node_id = $2 AND status = ANY($3)
@@ -629,6 +634,26 @@ func (r *deploymentsRepository) loadLocked(ctx context.Context, ids []uuid.UUID)
 }
 
 func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) ([]model.OfflineStop, time.Time, error) {
+	return r.lockOffline(ctx, nil)
+}
+
+// LockOfflineTry locks the schema Job's or view probe's try id, as
+// LockStopsOfOfflineWorkers would find it; found is false when it is no such
+// try any more (its worker reconnected, it no longer awaits its exit record)
+// or another transaction holds it.
+func (r *deploymentsRepository) LockOfflineTry(ctx context.Context, id uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
+	stops, now, err := r.lockOffline(ctx, &id)
+	if err != nil || len(stops) == 0 || !stops[0].Deployment.Mode().IsWorkerJob() {
+		return model.OfflineStop{}, now, false, err
+	}
+	return stops[0], now, true, nil
+}
+
+// lockOffline locks the attempts asked to stop and the schema Job and view
+// probe tries that await their exit record while their worker has no working
+// connection, past their start-by time, limited to the deployment only names
+// when only is set; a row another transaction holds is skipped.
+func (r *deploymentsRepository) lockOffline(ctx context.Context, only *uuid.UUID) ([]model.OfflineStop, time.Time, error) {
 	now, err := r.dbNow(ctx)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -649,10 +674,11 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 		  AND d.exit_digest IS NULL
 		  AND d.start_by IS NOT NULL AND d.start_by < now()
 		  AND (c.valid_until IS NULL OR c.valid_until < now())
+		  AND ($6::uuid IS NULL OR d.id = $6)
 		ORDER BY d.id
 		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating),
 		pq.Array(model.ModeStrings(model.WorkerJobModes())),
-		string(model.StatusStarting), string(model.StatusRunning)); err != nil {
+		string(model.StatusStarting), string(model.StatusRunning), only); err != nil {
 		return nil, time.Time{}, fmt.Errorf("lock the stopped attempts of offline workers: %w", err)
 	}
 	if len(locked) == 0 {
