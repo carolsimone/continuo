@@ -70,7 +70,7 @@ func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
 	assert.ElementsMatch(t, []recipe.EnvVar{{Name: "VALIDATION_OP", Value: "probe_views"},
 		{Name: "PROBE_VIEWS", Value: `["bi.fx_rates_report"]`}, {Name: "NODE_ID", Value: "analytics.fx_rates"}}, probe.Main().Env)
 	assert.LessOrEqual(t, model.ViewProbeStartWithin+time.Duration(probe.Job.DeadlineSeconds)*time.Second, model.ViewProbeWait,
-		"created by its start-by time, the probe's Job ends before its seed load stops waiting")
+		"created by its start-by time on a worker whose clock is right, the probe answers before its seed load stops waiting")
 }
 
 // The labels of a worker Job are valid label values, and keep the Job out of

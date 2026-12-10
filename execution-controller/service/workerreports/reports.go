@@ -479,16 +479,18 @@ func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *mode
 	return s.deps.Jobs.Settle(ctx, workerjobs.StoreOf(u), d, message)
 }
 
-// SettleStopsOfOfflineWorkers settles, in one transaction, each attempt of a
-// worker asked to stop, and each schema Job's or view probe's try, that
-// awaits its exit record while its worker has no working connection, once
-// the moment no pod of it can run has passed
-// (model.Deployment.NoPodRunsAfter, from the deadline its recipe gave its
-// Job): Kubernetes enforced the Job's deadline in the worker's cluster, so
-// an attempt asked to stop ends stopped, its report noting since when the
-// worker is offline, a try fails (failWhileOffline), and its Job capacity
-// is freed. The worker's exit record, should it return, is answered stored and
-// changes nothing. It returns how many attempts it settled.
+// SettleStopsOfOfflineWorkers settles each attempt of a worker asked to
+// stop, and each schema Job's or view probe's try, that awaits its exit
+// record while its worker has no working connection, once the moment no pod
+// of it can run has passed (model.Deployment.NoPodRunsAfter, from the
+// deadline its recipe gave its Job): Kubernetes enforced the Job's deadline
+// in the worker's cluster, so the attempts asked to stop end stopped in one
+// transaction, each report noting since when the worker is offline, and
+// then each try fails in a transaction of its own (failWhileOffline); each
+// frees its Job capacity. The worker's exit record, should it return, is
+// answered stored and changes nothing. It returns how many it settled, and
+// the errors of the tries it could not fail, which are left for the next
+// pass.
 func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) {
 	settled := 0
 	type offlineTry struct {

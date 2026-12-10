@@ -95,8 +95,10 @@ func workerJobName(mode Mode, job command.WorkerJob, id uuid.UUID) string {
 // try's start-by time, counted from the hand-over): a schema Job's a minute,
 // enough for a worker that reconnects, so a worker that does not answer
 // fails the try soon after (UnansweredRun); a view probe's 10 seconds, so its
-// Job, which ends within 30 seconds of its creation, ends within
-// ViewProbeWait, the time its seed load's report waits for its answer.
+// Job, which ends within 30 seconds of its creation, normally answers within
+// ViewProbeWait, the time its seed load's report waits for its answer (a
+// worker whose clock is up to workerprotocol.ClockOffsetLimit off may
+// create it later; its answer then changes nothing).
 const (
 	SchemaJobStartWithin = time.Minute
 	ViewProbeStartWithin = 10 * time.Second
