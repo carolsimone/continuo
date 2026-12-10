@@ -51,10 +51,10 @@ type scheduledNode struct {
 // replacesSeedTable reports whether the previewed seed load replaces its table
 // in one commit instead of dropping it: a late_binding load whose table is not
 // dropped (Trino's seed load macro). A run-controller older than
-// drops_seed_table never sets it, so its late_binding loads read as replaced,
+// drops_seed_table_first never sets it, so its late_binding loads read as replaced,
 // as they did before.
 func replacesSeedTable(r *runv1.PreviewSingleNodeRunResponse) bool {
-	return r.GetDropSemantics() == "late_binding" && !r.GetDropsSeedTable()
+	return r.GetDropSemantics() == "late_binding" && !r.GetDropsSeedTableFirst()
 }
 
 // toFullRefreshPlan renders r. A refusal's code is the CLI error code

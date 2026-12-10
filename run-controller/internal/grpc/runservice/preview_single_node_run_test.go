@@ -114,7 +114,7 @@ func TestPreviewSingleNodeRun_AnswersWithThePlan(t *testing.T) {
 	assert.Equal(t, int64(9), got.GetPromotionSeq())
 	assert.Equal(t, "full_refresh", got.GetOperation())
 	assert.Equal(t, "schema_bound", got.GetDropSemantics())
-	assert.True(t, got.GetDropsSeedTable(), "a schema_bound load drops the seed's table")
+	assert.True(t, got.GetDropsSeedTableFirst(), "a schema_bound load drops the seed's table")
 	assert.Nil(t, got.GetRefusal())
 	require.Len(t, got.GetTasks(), 2)
 	assert.Equal(t, &runv1.PlannedTask{
@@ -158,7 +158,7 @@ func TestPreviewSingleNodeRun_SaysWhetherTheSeedsTableIsDropped(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, "late_binding", got.GetDropSemantics())
-			assert.Equal(t, c.dropped, got.GetDropsSeedTable())
+			assert.Equal(t, c.dropped, got.GetDropsSeedTableFirst())
 		})
 	}
 }
@@ -183,7 +183,7 @@ func TestPreviewSingleNodeRun_ATaskWithoutItsOwnOperationHasTheRuns(t *testing.T
 	require.Len(t, got.GetTasks(), 1)
 	assert.Equal(t, "full_refresh", got.GetTasks()[0].GetOperation())
 	assert.Empty(t, got.GetDropSemantics())
-	assert.False(t, got.GetDropsSeedTable(), "no task creates a table again")
+	assert.False(t, got.GetDropsSeedTableFirst(), "no task creates a table again")
 	assert.Empty(t, got.GetRefreshOnSchedule())
 }
 

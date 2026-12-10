@@ -11,6 +11,15 @@ import { type NodeType } from '../generated/vocabulary.gen';
 
 const PYTHON_CSV: NodeType = 'python-csv';
 
+// replacesSeedTable reports whether a previewed seed load replaces its table in
+// one commit instead of dropping it: a late_binding load whose table is not
+// dropped first (Trino's seed load macro). A run-controller older than
+// drops_seed_table_first never sets it, so its late_binding loads read as
+// replaced, as they did before.
+function replacesSeedTable(preview: { drop_semantics?: string; drops_seed_table_first?: boolean }): boolean {
+  return preview.drop_semantics === 'late_binding' && !preview.drops_seed_table_first;
+}
+
 // A python-csv version's raw_code is the node's normalized contract entry
 // serialized as JSON (the node has no script); the CSV location is its
 // reads.csv field. Anything unparseable or missing yields "".
@@ -235,11 +244,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
           release_id:          response.release_id,
           operation:           response.operation,
           drop_semantics:      response.drop_semantics,
-          // A late_binding load whose table is not dropped replaces it in one
-          // commit (Trino's seed load macro). A run-controller older than
-          // drops_seed_table never sets it, so its late_binding loads read as
-          // replaced, as they did before.
-          replaces_seed_table: response.drop_semantics === 'late_binding' && !response.drops_seed_table,
+          replaces_seed_table: replacesSeedTable(response),
           tasks:               response.tasks ?? [],
           refresh_on_schedule: response.refresh_on_schedule ?? [],
           refusal:             response.refusal ?? null,

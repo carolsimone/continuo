@@ -594,7 +594,7 @@ describe('nodes router', () => {
   describe('GET /:svc/:schema/:table/run-preview', () => {
     const plan = {
       release_id: 'rel-9', promotion_seq: '9', operation: 'full_refresh', drop_semantics: 'late_binding',
-      drops_seed_table: false,
+      drops_seed_table_first: false,
       tasks: [
         {
           project_name: 'project-1', schema_name: 'analytics', table_name: 'seed_table_1', node_type: 'dbt-seed',
@@ -624,19 +624,19 @@ describe('nodes router', () => {
     });
 
     // A late_binding load whose table is not dropped (Trino's seed load macro,
-    // or a run-controller older than drops_seed_table) replaces the table; one
+    // or a run-controller older than drops_seed_table_first) replaces the table; one
     // that drops it (DuckDB) and a schema_bound one do not.
     it.each([
       ['late_binding', false, true],
       ['late_binding', true, false],
       ['schema_bound', true, false],
       ['schema_bound', false, false],
-    ])('answers replaces_seed_table from drop_semantics %s and drops_seed_table %s', async (dropSemantics, drops, replaces) => {
-      mockPreviewSingleNodeRun.mockImplementation((_req, cb) => cb(null, { ...plan, drop_semantics: dropSemantics, drops_seed_table: drops }));
+    ])('answers replaces_seed_table from drop_semantics %s and drops_seed_table_first %s', async (dropSemantics, drops, replaces) => {
+      mockPreviewSingleNodeRun.mockImplementation((_req, cb) => cb(null, { ...plan, drop_semantics: dropSemantics, drops_seed_table_first: drops }));
       const res = await request(makeApp()).get('/api/nodes/project-1/analytics/seed_table_1/run-preview?operation=full_refresh');
       expect(res.status).toBe(200);
       expect(res.body.replaces_seed_table).toBe(replaces);
-      expect(res.body).not.toHaveProperty('drops_seed_table');
+      expect(res.body).not.toHaveProperty('drops_seed_table_first');
     });
 
     it('previews on the release of a source run, with the acknowledged objects', async () => {

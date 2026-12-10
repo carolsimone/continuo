@@ -1611,15 +1611,17 @@ type PreviewSingleNodeRunResponse struct {
 	// refusal is set when StartSingleNodeRun would refuse the request; the
 	// response then carries no task.
 	Refusal *SingleNodeRunRefusal `protobuf:"bytes,7,opt,name=refusal,proto3" json:"refusal,omitempty"`
-	// drops_seed_table is true when the seed's load drops its table before it
-	// creates it again (Postgres, DuckDB), and false when continuo's seed load
-	// macro replaces it in one commit and never drops it (Trino) or no task
-	// creates a table again. Set beside drop_semantics. A run-controller older
-	// than this field never sets it, so a reader takes a late_binding load with
-	// the field false as one that replaces the table, the rule before it.
-	DropsSeedTable bool `protobuf:"varint,8,opt,name=drops_seed_table,json=dropsSeedTable,proto3" json:"drops_seed_table,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// drops_seed_table_first is true when the seed's load drops its table
+	// before it creates it again (Postgres, DuckDB), and false when continuo's
+	// seed load macro replaces it in one commit and never drops it (Trino) or no
+	// task creates a table again. It differs from release.v1 SeedLoad.drops_table,
+	// which says the load creates the table again at all. Set beside
+	// drop_semantics. A run-controller older than this field never sets it, so a
+	// reader takes a late_binding load with the field false as one that replaces
+	// the table, the rule before it.
+	DropsSeedTableFirst bool `protobuf:"varint,8,opt,name=drops_seed_table_first,json=dropsSeedTableFirst,proto3" json:"drops_seed_table_first,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *PreviewSingleNodeRunResponse) Reset() {
@@ -1701,9 +1703,9 @@ func (x *PreviewSingleNodeRunResponse) GetRefusal() *SingleNodeRunRefusal {
 	return nil
 }
 
-func (x *PreviewSingleNodeRunResponse) GetDropsSeedTable() bool {
+func (x *PreviewSingleNodeRunResponse) GetDropsSeedTableFirst() bool {
 	if x != nil {
-		return x.DropsSeedTable
+		return x.DropsSeedTableFirst
 	}
 	return false
 }
@@ -5251,7 +5253,7 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\fmaterialized\x18\x03 \x01(\tR\fmaterialized\"D\n" +
 	"\x14SingleNodeRunRefusal\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\xfb\x02\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x86\x03\n" +
 	"\x1cPreviewSingleNodeRunResponse\x12\x1d\n" +
 	"\n" +
 	"release_id\x18\x01 \x01(\tR\treleaseId\x12#\n" +
@@ -5260,8 +5262,8 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x05tasks\x18\x04 \x03(\v2\x13.run.v1.PlannedTaskR\x05tasks\x12E\n" +
 	"\x13refresh_on_schedule\x18\x05 \x03(\v2\x15.run.v1.ScheduledNodeR\x11refreshOnSchedule\x12%\n" +
 	"\x0edrop_semantics\x18\x06 \x01(\tR\rdropSemantics\x126\n" +
-	"\arefusal\x18\a \x01(\v2\x1c.run.v1.SingleNodeRunRefusalR\arefusal\x12(\n" +
-	"\x10drops_seed_table\x18\b \x01(\bR\x0edropsSeedTable\"\xc1\x01\n" +
+	"\arefusal\x18\a \x01(\v2\x1c.run.v1.SingleNodeRunRefusalR\arefusal\x123\n" +
+	"\x16drops_seed_table_first\x18\b \x01(\bR\x13dropsSeedTableFirst\"\xc1\x01\n" +
 	"\x12StartRebaseRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\"\n" +

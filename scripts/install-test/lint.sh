@@ -1881,7 +1881,7 @@ grep -qF 'value: "ghcr.io/carolsimone/continuo-python-runtime-duckdb:v0.18.0"' "
   || { echo "FAIL: validation.engine=duckdb does not run the continuo-python-runtime-duckdb image at the default tag"; exit 1; }
 grep -qxF '  WAREHOUSE_ENGINE: "duckdb"' "${tmp}/duckdb.yaml" \
   || { echo "FAIL: validation.engine=duckdb does not publish WAREHOUSE_ENGINE \"duckdb\" on the shared ConfigMap"; exit 1; }
-refuse_render 'validation.createWarehouseSecret=true only works with validation.engine=postgres' --set validation.engine=duckdb
+refuse_render 'POSTGRES_* keys, which the "duckdb" engine library does not read' --set validation.engine=duckdb
 refuse_render 'only postgres, trino, duckdb have a published continuo-python-runtime image' \
   --set validation.engine=snowflake --set validation.createWarehouseSecret=false --set validation.warehouseSecret=byo-warehouse
 # The gate reads validation.engine and validation.imageTag, so a components

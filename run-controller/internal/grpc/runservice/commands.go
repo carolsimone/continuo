@@ -158,7 +158,7 @@ func (s *Server) PreviewSingleNodeRun(ctx context.Context, req *runv1.PreviewSin
 		resp.Tasks = append(resp.Tasks, toProtoPlannedTask(sel.Graph, t, in.Operation))
 		if t.DependentsCheck != nil && resp.DropSemantics == "" {
 			resp.DropSemantics = string(t.DependentsCheck.Family)
-			resp.DropsSeedTable = !sel.SeedLoadMacro(t.Key)
+			resp.DropsSeedTableFirst = !sel.SeedLoadMacro(t.Key)
 		}
 	}
 	for _, b := range sel.RefreshOnSchedule() {
