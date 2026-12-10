@@ -303,6 +303,19 @@ a.pill-sm--waiting:hover { background: #e2e8f0; color: #334155; }
 .past-runs-bar span { writing-mode: vertical-rl; }
 .past-runs-bar:hover { color: #4338ca; border-color: #a5b4fc; }
 
+/* Below 800 px a 320 px column would leave the graph too little width, so the
+   right column moves under the graph, both at full width, and the folded bar
+   lies flat under the graph. Neither sticks while the page scrolls. */
+@media (max-width: 800px) {
+  .detail-layout { flex-direction: column; align-items: stretch; }
+  .detail-graph-card,
+  .past-runs-bar { position: static; }
+  .detail-graph-card,
+  .detail-right-col { flex: none; }
+  .past-runs-bar { width: 100%; height: 40px; min-height: 0; padding: 0 14px; align-items: center; }
+  .past-runs-bar span { writing-mode: horizontal-tb; }
+}
+
 /* ---- Selected node card: the latest graph's selected node, above Past Runs ---- */
 .detail-right-col > .selected-node-card { flex: 0 0 auto; }
 .selected-node-card__body {

@@ -1563,7 +1563,9 @@ Rules:
   alone, so no phone keyboard opens).
 - **A search opens one box at a time.** Search runs on every keystroke, so
   a box it opened closes once the match leaves it (the next keystroke
-  matches a node elsewhere, matches nothing, or empties the search box). A
+  matches a node elsewhere, matches nothing, or empties the search box or
+  leaves only spaces in it). Ending the search drops the selection it made,
+  but not a selection the user made since, with a chip or the card. A
   box that was open before the search, or that the user opened, closed or
   clicked a chip in since, is the user's and stays open. A poll that takes
   the search's box away and brings it back does not make it the user's.
@@ -1609,6 +1611,9 @@ Rules:
   state lasts until the page is left or reloaded and is stored nowhere.
   The toggle that had focus hands it to the one that replaces it. Only the
   latest view has this column; the run view keeps its layout.
+  On a window narrower than 800 px the column would leave the graph too
+  little width, so it moves under the graph at full width, the folded bar
+  lies flat under the graph (40 px high), and neither sticks.
 - Nothing on the view is dragged or zoomed, and it has no minimap: it
   scrolls inside its card when it is larger than the card.
 
@@ -2101,7 +2106,8 @@ Rules:
   below the action row.
 - Fixed widths that break responsive flow (other than the
   `.page-content--readable` opt-in cap and the schedule latest page's
-  320 px right column, see "Project boxes").
+  320 px right column, which moves under the graph on a window narrower
+  than 800 px, see "Project boxes").
 - Toast notifications, snackbars, or any feedback layer that doesn't
   match the button-colour + info-strip language.
 

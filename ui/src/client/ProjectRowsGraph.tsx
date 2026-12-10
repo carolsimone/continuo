@@ -105,6 +105,9 @@ export default function ProjectRowsGraph({
   // The box the current search opened: closed before the search and not
   // touched by the user since. It closes once the match leaves it.
   const searchOpened = useRef<string | null>(null);
+  // The node the current search selected. Ending the search drops the
+  // selection only while it is still this node.
+  const searchSelection = useRef<string | null>(null);
   const selectFromView = (nodeId: string | null) => {
     ownSelection.current = nodeId;
     onNodeSelect(nodeId);
@@ -250,20 +253,21 @@ export default function ProjectRowsGraph({
   };
 
   const search = (next: string) => {
-    const previous = searchQuery;
     setSearchQuery(next);
-    // Emptying the search box drops the selection the search made. This is
-    // done on the change, never on mount, so a selection made elsewhere on
-    // the page survives the view mounting.
-    if (next === '') {
+    const term = next.trim().toLowerCase();
+    // A search box emptied, or left with only spaces, ends the search: the
+    // box it opened closes, and the selection it made is dropped unless a
+    // selection was made since. This is done on the change, never on mount,
+    // so a selection made elsewhere on the page survives the view mounting.
+    if (!term) {
       followMatch(null);
-      if (previous !== '') selectFromView(null);
+      if (searchSelection.current !== null && searchSelection.current === selectedNodeId) selectFromView(null);
+      searchSelection.current = null;
       return;
     }
-    const term = next.trim().toLowerCase();
-    if (!term) return;
     const match = sortedIds.find((id) => id.toLowerCase().includes(term));
     followMatch(match && !onlyBox ? boxGraph.boxOf.get(match) ?? null : null);
+    searchSelection.current = match ?? null;
     if (!match) {
       selectFromView(null);
       return;

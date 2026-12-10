@@ -432,6 +432,30 @@ describe('ProjectRowsGraph, selection', () => {
     expect(onSelect).toHaveBeenLastCalledWith('core.analytics.seed_card_transactions');
   });
 
+  it('keeps a selection made elsewhere after the search when the search box is emptied', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect, outsideSelect: 'core.a.margin' });
+    fireEvent.change(searchBox(container), { target: { value: 'reven' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Select from outside' }));
+    onSelect.mockClear();
+    fireEvent.change(searchBox(container), { target: { value: '' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(chip(container, 'core.a.margin')!.className).toContain('rows-chip--selected');
+    // The box the search opened closes all the same.
+    expect(closedBox(container, 'finance@1')).not.toBeNull();
+  });
+
+  it('keeps a node the user clicked after the search when the search box is emptied', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect });
+    fireEvent.change(searchBox(container), { target: { value: 'reven' } });
+    fireEvent.click(chip(container, 'finance.a.costs')!);
+    onSelect.mockClear();
+    fireEvent.change(searchBox(container), { target: { value: '' } });
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(chip(container, 'finance.a.costs')!.className).toContain('rows-chip--selected');
+  });
+
   it('drops the selection the search made when the search box is emptied', () => {
     const onSelect = vi.fn();
     const { container } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES, onSelect });
@@ -480,6 +504,14 @@ describe('ProjectRowsGraph, the box a search opened', () => {
     const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
     type(container, 'd', '');
     expect(container.querySelectorAll('.rows-open')).toHaveLength(0);
+  });
+
+  it('closes, and drops the selection the search made, when the search box holds only spaces', () => {
+    const onSelect = vi.fn();
+    const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES, onSelect });
+    type(container, 'd', '   ');
+    expect(container.querySelectorAll('.rows-open')).toHaveLength(0);
+    expect(onSelect).toHaveBeenLastCalledWith(null);
   });
 
   it('stays open while the match moves to another node of the same box', () => {
