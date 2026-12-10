@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -206,6 +207,23 @@ func TestEngineDialects_CoverExactlyTheSupportedEngines(t *testing.T) {
 		mapped = append(mapped, engine)
 	}
 	assert.ElementsMatch(t, warehouse.Engines(), mapped)
+}
+
+// agent-remediation packages a python-node fix under the dialect
+// topology-controller reads the same engine's SQL with, so a fix is never
+// packed under rules the release was not parsed with: each engine maps to the
+// same dialect in both components' maps.
+func TestEngineDialects_MatchTopologyControllers(t *testing.T) {
+	path := filepath.Join("..", "..", "topology-controller", "config", "config.py")
+	src, err := os.ReadFile(path) //nolint:gosec // G304: a fixed path in the repository
+	require.NoError(t, err)
+	block := regexp.MustCompile(`(?s)_ENGINE_DIALECTS = \{(.*?)\n\}`).FindSubmatch(src)
+	require.NotNil(t, block, "%s declares no _ENGINE_DIALECTS mapping", path)
+	theirs := map[string]string{}
+	for _, m := range regexp.MustCompile(`"([a-z]+)":\s*"([a-z]+)"`).FindAllSubmatch(block[1], -1) {
+		theirs[string(m[1])] = string(m[2])
+	}
+	assert.Equal(t, theirs, engineDialects)
 }
 
 // TestLoad_ReleaseChecksDefaults verifies that an install which never

@@ -77,7 +77,8 @@ func PublishingFingerprint(server *Server, ontologyBaseURL string, sum func([]by
 // the type does not define: host, port and database on postgres, host, port
 // and catalog (the database) on trino, and on duckdb only database, the
 // DuckLake attach path (duckLakePath) that holds the host, port and database
-// of the catalog's Postgres. An empty database or schema is left out.
+// of the catalog's Postgres. An empty schema, and on postgres and trino an
+// empty database, is left out.
 func (s Server) entry(schema string) map[string]any {
 	e := map[string]any{
 		"server": "warehouse",
@@ -105,14 +106,9 @@ func (s Server) entry(schema string) map[string]any {
 
 // duckLakePath is the path DuckDB attaches the DuckLake with,
 // ducklake:postgres:dbname=<database> host=<host> port=<port>, its keywords
-// those libpq reads; an empty database is left out.
+// those libpq reads.
 func (s Server) duckLakePath() string {
-	var keywords []string
-	if s.Database != "" {
-		keywords = append(keywords, "dbname="+libpqValue(s.Database))
-	}
-	keywords = append(keywords, "host="+libpqValue(s.Host), "port="+strconv.Itoa(s.Port))
-	return "ducklake:postgres:" + strings.Join(keywords, " ")
+	return "ducklake:postgres:dbname=" + libpqValue(s.Database) + " host=" + libpqValue(s.Host) + " port=" + strconv.Itoa(s.Port)
 }
 
 // libpqValue writes v as a libpq connection-string value: as it is, or, when

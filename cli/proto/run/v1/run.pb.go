@@ -1616,9 +1616,9 @@ type PreviewSingleNodeRunResponse struct {
 	// seed load macro replaces it in one commit and never drops it (Trino) or no
 	// task creates a table again. It differs from release.v1 SeedLoad.drops_table,
 	// which says the load creates the table again at all. Set beside
-	// drop_semantics. A run-controller older than this field never sets it, so a
-	// reader takes a late_binding load with the field false as one that replaces
-	// the table, the rule before it.
+	// drop_semantics. An unset field reads false, so a reader takes a
+	// late_binding load from a run-controller that does not send it as one that
+	// replaces the table.
 	DropsSeedTableFirst bool `protobuf:"varint,8,opt,name=drops_seed_table_first,json=dropsSeedTableFirst,proto3" json:"drops_seed_table_first,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
