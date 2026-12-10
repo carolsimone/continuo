@@ -766,10 +766,13 @@ The dependency resolver parses each entry of `dependency_sqls` with the sqlglot 
 The engine comes from `WAREHOUSE_ENGINE`, which the chart sets on the shared ConfigMap from `validation.engine` (`postgres` by default).
 `main.py` resolves it to a dialect once at boot and injects it into `CandidateManifestHandler`, which passes it to the resolver, so each node's reads are parsed as the install's engine reads them.
 An engine with no dialect mapping fails `config.validate()` at startup rather than reading SQL with another engine's grammar.
+The engines it maps are `postgres`, `trino` and `duckdb`, each to the sqlglot dialect of its own name (`config._ENGINE_DIALECTS`), and `pkg/warehouse`'s `TestTopologyControllerMapsEveryEngineToItsDialect` holds that map to `pkg/warehouse.Dialect`, the dialect agent-remediation packages a fix under: the same engines, each to the same dialect.
+`pkg/warehouse`'s `TestFamiliesMatchTheChartsEngines` holds those engines to the chart's list.
 topology-controller renders no SQL: the validation runtime points a node's compiled SQL or declared reads at the candidate schema itself and prints the query again with the engine's own sqlglot dialect.
 
 The same engine decides which relations are the warehouse's own (`config._SYSTEM_RELATIONS`, a `SystemRelations` per engine, which `main.py` resolves once at boot with `warehouse_system_relations()` and injects into `CandidateManifestHandler`).
-On `postgres` a schema named `information_schema` or starting with `pg_` is a system relation; on `trino` a schema named `information_schema`, or any table in the catalog `system`, is.
+On `postgres` a schema named `information_schema` or starting with `pg_` is a system relation; on `trino` a schema named `information_schema`, or any table in the catalog `system`, is; on `duckdb` a schema named `information_schema` or `pg_catalog`, or any table in the catalog `system` or `temp`, is.
+The built-in views a DuckDB query reaches as `main.<view>` (`main.duckdb_tables`) are not system relations: a table of that name in the warehouse's `main` schema takes their place.
 A table of a system relation never becomes an unknown-external node.
 A system relation is judged per read, catalog included, by the handler before the registry lookup and again inside the unknown-external step, which receives every read: it resolves to no dependency, even when a node of the release builds a table with the same schema and name, and it never becomes an unknown-external node.
 A node that reads `system.runtime.nodes` and `warehouse.runtime.nodes` on `trino` keeps the second, as a dep on the node that builds `runtime.nodes` or else as an unknown-external node, in either order of the two reads.

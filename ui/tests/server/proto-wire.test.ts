@@ -112,6 +112,11 @@ describe('proto wire: run.proto', () => {
     expect(requestRoundTrip('StartSingleNodeRun', sent)).toEqual({ ...sent, acknowledged_dependents: [] });
   });
 
+  it('PreviewSingleNodeRun response decodes field 8 as drops_seed_table_first, false when absent', () => {
+    expect(decodeResponse('PreviewSingleNodeRun', [0x40, 1]).drops_seed_table_first).toBe(true);
+    expect(decodeResponse('PreviewSingleNodeRun', []).drops_seed_table_first).toBe(false);
+  });
+
   it('GetRunGraph decodes fields 3 and 4 as run_promotion_seq and latest_promotion_seq', () => {
     const resp = decodeResponse('GetRunGraph', [0x18, 5, 0x20, 7]);
     expect(resp.run_promotion_seq).toBe('5');

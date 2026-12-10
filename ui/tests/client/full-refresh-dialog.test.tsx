@@ -19,7 +19,7 @@ function jsonResp(body: unknown, status = 200) {
 // SEED_PLAN is an operator's full refresh of analytics.seed_table_1, which sets
 // +full_refresh: false, on Postgres.
 const SEED_PLAN: RunPreview = {
-  release_id: 'rel-9', operation: 'full_refresh', drop_semantics: 'schema_bound',
+  release_id: 'rel-9', operation: 'full_refresh', drop_semantics: 'schema_bound', replaces_seed_table: false,
   tasks: [
     {
       project_name: 'project-1', schema_name: 'analytics', table_name: 'seed_table_1', node_type: 'dbt-seed', operation: 'run',

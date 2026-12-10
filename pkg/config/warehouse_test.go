@@ -26,11 +26,18 @@ func TestLoadWarehouse(t *testing.T) {
 
 	t.Setenv("WAREHOUSE_ENGINE", "duckdb")
 	v = &pkgconfig.Validator{}
+	engine, family = pkgconfig.LoadWarehouse(v)
+	if len(v.Missing()) != 0 || engine != "duckdb" || family != warehouse.LateBinding {
+		t.Errorf("duckdb: got (%q, %q) and problems %v, want (duckdb, late_binding) and none", engine, family, v.Missing())
+	}
+
+	t.Setenv("WAREHOUSE_ENGINE", "snowflake")
+	v = &pkgconfig.Validator{}
 	_, family = pkgconfig.LoadWarehouse(v)
 	if family.IsValid() {
 		t.Errorf("unsupported engine returned a valid family %q", family)
 	}
-	want := `WAREHOUSE_ENGINE (unsupported "duckdb": expected one of postgres, trino)`
+	want := `WAREHOUSE_ENGINE (unsupported "snowflake": expected one of duckdb, postgres, trino)`
 	found := false
 	for _, m := range v.Missing() {
 		if m == want {

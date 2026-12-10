@@ -427,19 +427,22 @@ validation:
   # │  These defaults validate against the SAME PostgreSQL this chart runs for its │
   # │  own control plane. That is a DEV/DEMO convenience, not a production setup.   │
   # │                                                                              │
-  # │  `postgres` and `trino` are the engines with a published image today; only   │
-  # │  `postgres` works with the defaults below. If your warehouse is Trino,       │
-  # │  Snowflake, BigQuery, Redshift, Spark, etc., the chart                       │
+  # │  `postgres`, `trino` and `duckdb` are the engines with a published image      │
+  # │  today; only `postgres` works with the defaults below. If your warehouse is   │
+  # │  Trino, DuckDB, Snowflake, BigQuery, Redshift, Spark, etc., the chart         │
   # │  WILL FAIL TO RENDER (`helm` errors) until you do ALL of the following — a    │
   # │  partial change silently validates against the wrong warehouse or breaks:    │
   # │                                                                              │
   # │  1. `engine:` → set to your engine. Requires a published                     │
-  # │     continuo-python-runtime-<engine> image (`postgres` and `trino`           │
-  # │     exist today).                                                            │
+  # │     continuo-python-runtime-<engine> image (`postgres`, `trino` and           │
+  # │     `duckdb` exist today).                                                    │
   # │  2. `createWarehouseSecret:` → MUST be `false`. The auto-created Secret only  │
   # │     emits POSTGRES_* keys. Every engine library reads DIFFERENT connection   │
   # │     env — trino reads TRINO_HOST/TRINO_CATALOG (plus optional TRINO_PORT/     │
-  # │     TRINO_USER/TRINO_HTTP_SCHEME/TRINO_PASSWORD), not a POSTGRES_* database — │
+  # │     TRINO_USER/TRINO_HTTP_SCHEME/TRINO_PASSWORD); duckdb reads its DuckLake's │
+  # │     DUCKDB_CATALOG_HOST/DB/USER and DUCKDB_DATA_PATH (plus optional           │
+  # │     DUCKDB_CATALOG_PORT/PASSWORD and DUCKDB_S3_*); neither reads a            │
+  # │     POSTGRES_* database —                                                     │
   # │     so you MUST supply your own Secret (`warehouseSecret:`) with YOUR         │
   # │     engine's keys. Do not assume POSTGRES_* carries over. IT DOES NOT.        │
   # │  3. `warehouseDatabase:` → the postgres DATABASE name. Other engines do not   │
@@ -452,7 +455,8 @@ validation:
   # └────────────────────────────────────────────────────────────────────────────┘
   #
   # `engine` resolves to the continuo-python-runtime-<engine> image
-  # execution-controller runs; `postgres` and `trino` are published today. The
+  # execution-controller runs; `postgres`, `trino` and `duckdb` are published
+  # today. The
   # candidate-schema create/teardown is NOT postgres-specific — it runs inside
   # the engine image via the adapter — so the only barrier to a new engine is
   # publishing its library/image and giving it (points 2–4) its own
@@ -463,7 +467,9 @@ validation:
   # two things. It picks the SQL dialect it parses dbt's compiled SQL with to
   # find each node's upstream tables. It also picks which relations are the
   # warehouse's own system relations: `information_schema` and the `pg_*`
-  # schemas on postgres, `information_schema` and the `system` catalog on trino.
+  # schemas on postgres, `information_schema` and the `system` catalog on trino,
+  # and `information_schema`, `pg_catalog` and the `system` and `temp` catalogs
+  # on duckdb.
   # A system relation never becomes an unknown-external node and never resolves
   # to a node, so it is never on the table list a validation pod points at the
   # candidate schema. The engine here must be the engine your warehouse
@@ -471,18 +477,21 @@ validation:
   # dialect or system relations for, and the validation image is the one
   # built for this engine.
   #
-  # Four more components read it. agent-remediation picks the SQL dialect it
+  # Five more components read it. agent-remediation picks the SQL dialect it
   # packages a proposed python-node fix under. run-controller and
   # release-controller pick the engine family, which decides how a seed load
   # that creates its table again treats the views that read the table: on
   # postgres (schema bound) its cascade drops them with the table, and on trino
-  # (late binding) they stay and may turn stale, so execution-controller drops
-  # the ones an operator acknowledged after the load. On both the load stops
-  # before dbt runs on an object continuo does not own that nobody
-  # acknowledged. execution-controller gives every seed task on trino its seed
-  # load macro, which replaces the seed's table in one commit instead of
-  # dbt-trino's drop and create. Each of the four refuses to start on an engine
-  # it has no rule for.
+  # and duckdb (late binding) they stay and may turn stale, so
+  # execution-controller drops the ones an operator acknowledged after the load.
+  # On every engine the load stops before dbt runs on an object continuo does
+  # not own that nobody acknowledged. execution-controller gives every seed task
+  # on trino its seed load macro, which replaces the seed's table in one commit
+  # instead of dbt-trino's drop and create; on postgres and duckdb dbt's own load
+  # keeps the table, and a full refresh drops it and creates it again. catalog
+  # names the engine as the type of the published contracts' `servers` entry
+  # (contracts.publish.server). Each of the five refuses to start on an engine it
+  # has no rule for.
   engine: postgres
   # Tag of the continuo-python-runtime-<engine> image. That image ships from its
   # own repository (github.com/carolsimone/continuo-python-runtime) on its own
@@ -731,10 +740,14 @@ catalog:
 # tools to read. With `host` set, each file carries a `servers` entry, so such a
 # tool can bind the contract's table: {server: warehouse, type, host, port,
 # database, schema}. `type` is not a value: catalog derives it from
-# validation.engine (WAREHOUSE_ENGINE), postgres or trino. `host` and `port` are
+# validation.engine (WAREHOUSE_ENGINE), postgres, trino or duckdb. `host` and `port` are
 # where a reader of the files reaches the warehouse, which need not be the
 # address the pods use. `database` is the warehouse database, and the catalog
-# name on trino; empty (the default) uses validation.warehouseDatabase. A
+# name on trino. On duckdb the three name the Postgres that holds the DuckLake
+# catalog and its database, and the entry carries them as the one key ODCS's
+# duckdb server takes, {server, type, database, schema}, database being the path
+# DuckDB attaches the lake with: ducklake:postgres:dbname=<database>
+# host=<host> port=<port>. Empty (the default) uses validation.warehouseDatabase. A
 # `host` that is empty or only blanks (the default is empty) publishes no
 # servers entry, and `port` and `database` are then ignored. With a host,
 # `port` must be a whole number from 1 to 65535 and a database that is not

@@ -650,7 +650,7 @@
                 },
                 "database": {
                   "type": "string",
-                  "description": "Warehouse database of the servers entry, the catalog name on trino. Empty, or only blanks, uses validation.warehouseDatabase. Blanks around it are trimmed."
+                  "description": "Warehouse database of the servers entry, the catalog name on trino, and on duckdb the database of the Postgres that holds the DuckLake catalog, published inside the DuckLake attach path. Empty, or only blanks, uses validation.warehouseDatabase. Blanks around it are trimmed."
                 }
               }
             }

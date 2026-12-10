@@ -1870,6 +1870,20 @@ for old in v0.17.0 v0.17.0@sha256:0000000000000000000000000000000000000000000000
 done
 # A v0.0.x tag is below every gate's floor too, so it is refused as well.
 refuse_render 'predates python-csv validation support' --set "validation.imageTag=v0.0.9"
+# Each engine of the chart's list runs its own continuo-python-runtime image and
+# reaches every component as WAREHOUSE_ENGINE. duckdb, like every engine but
+# postgres, reads its connection from the operator's own warehouse Secret, and an
+# engine outside the list fails the render, naming the list.
+echo "--- validation.engine=duckdb renders the duckdb runtime image and WAREHOUSE_ENGINE"
+helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set validation.engine=duckdb \
+  --set validation.createWarehouseSecret=false --set validation.warehouseSecret=byo-warehouse > "${tmp}/duckdb.yaml"
+grep -qF 'value: "ghcr.io/carolsimone/continuo-python-runtime-duckdb:v0.18.0"' "${tmp}/duckdb.yaml" \
+  || { echo "FAIL: validation.engine=duckdb does not run the continuo-python-runtime-duckdb image at the default tag"; exit 1; }
+grep -qxF '  WAREHOUSE_ENGINE: "duckdb"' "${tmp}/duckdb.yaml" \
+  || { echo "FAIL: validation.engine=duckdb does not publish WAREHOUSE_ENGINE \"duckdb\" on the shared ConfigMap"; exit 1; }
+refuse_render 'POSTGRES_* keys, which the "duckdb" engine library does not read' --set validation.engine=duckdb
+refuse_render 'only postgres, trino, duckdb have a published continuo-python-runtime image' \
+  --set validation.engine=snowflake --set validation.createWarehouseSecret=false --set validation.warehouseSecret=byo-warehouse
 # The gate reads validation.engine and validation.imageTag, so a components
 # entry that sets VALIDATION_IMAGE itself, to anything but the placeholder the
 # chart fills from them, would run a runner the gate never saw: refused, in env

@@ -197,3 +197,51 @@ func TestCLIPackager_PackRefusesABrokenContract(t *testing.T) {
 		t.Errorf("error = %v, want the tool's complaint naming the missing script", err)
 	}
 }
+
+// duckdbContract reads with a POSITIONAL JOIN, which sqlglot parses only
+// under the duckdb dialect.
+var duckdbContract = strings.Replace(probeContract,
+	"tables: select schemaname from pg_catalog.pg_tables",
+	"tables: SELECT o.id FROM lake.main.orders AS o POSITIONAL JOIN lake.main.labels AS l", 1)
+
+// TestCLIPackager_PacksUnderTheDuckDBDialect runs the image's real
+// continuo-runtime pack on a DuckDB install's dialect: a read written in
+// DuckDB-only SQL packs under duckdb and is refused under postgres, so the
+// dialect Pack is given is the one the tool checks the reads with.
+func TestCLIPackager_PacksUnderTheDuckDBDialect(t *testing.T) {
+	requirePackCLI(t)
+	repoRoot := t.TempDir()
+	writeTree(t, repoRoot, map[string]string{
+		"contracts/py_probe.odcs.yaml": duckdbContract,
+		"scripts/probe.py":             probeScript,
+	})
+	p, err := NewCLIPackager()
+	if err != nil {
+		t.Fatalf("NewCLIPackager: %v", err)
+	}
+	packages := map[string]string{"pyarrow": "26.0.0"}
+
+	out, err := p.Pack(context.Background(), filepath.Join(repoRoot, "contracts"), repoRoot, "py-probe-test", "duckdb", packages)
+	if err != nil {
+		t.Fatalf("Pack under duckdb: %v", err)
+	}
+	var bundle struct {
+		Nodes []struct {
+			Text string `json:"text"`
+		} `json:"nodes"`
+	}
+	if err := json.Unmarshal(out, &bundle); err != nil {
+		t.Fatalf("the bundle is not JSON: %v\n---\n%s", err, out)
+	}
+	if len(bundle.Nodes) != 1 || bundle.Nodes[0].Text != duckdbContract {
+		t.Fatalf("nodes = %+v, want the one contract verbatim", bundle.Nodes)
+	}
+
+	_, err = p.Pack(context.Background(), filepath.Join(repoRoot, "contracts"), repoRoot, "py-probe-test", "postgres", packages)
+	if !errors.Is(err, ports.ErrContractRejected) {
+		t.Fatalf("Pack under postgres error = %v, want it to wrap ErrContractRejected", err)
+	}
+	if !strings.Contains(err.Error(), "does not parse as postgres") {
+		t.Errorf("error = %v, want the tool's complaint that the read does not parse as postgres", err)
+	}
+}

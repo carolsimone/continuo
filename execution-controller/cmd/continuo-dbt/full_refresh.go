@@ -23,7 +23,7 @@ const fullRefreshMacro = `{#- continuo's full refresh macro. continuo-dbt adds t
     +full_refresh: false keeps its table on every other load. It answers yes
     for the seed whose relation CONTINUO_FULL_REFRESH_RELATION names
     (<schema>.<table>, lower case), so dbt creates the seed's table again (on
-    Postgres it drops it, on Trino the seed load macro replaces it),
+    Postgres and DuckDB it drops it, on Trino the seed load macro replaces it),
     and asks dbt's own macro for every other node. -#}
 {% macro should_full_refresh() %}
   {%- set relation = env_var('CONTINUO_FULL_REFRESH_RELATION', '') | lower -%}
@@ -427,7 +427,7 @@ func loadRunResults(project string) ([]runResult, map[string]string, error) {
 
 // checkTableCreated refuses, as seed_full_refresh_kept_table, unless dbt's run
 // results report CREATE for the seed relation names: dbt created its table
-// again (on Postgres by dropping it, on Trino by replacing it) rather than
+// again (on Postgres and DuckDB by dropping it, on Trino by replacing it) rather than
 // inserting into it.
 func checkTableCreated(project, relation string) error {
 	results, relations, err := checkedRunResults(project, keptTable, "whether it created the table of "+relation+" again",

@@ -92,7 +92,7 @@ assert "a digest that is not one fails the step and records nothing" \
   "[ $rc -ne 0 ] && grep -q 'sha256:short' \"$tmp/out\" && cmp -s \"$record\" \"${ROOT}/deploy/continuo/files/image-digests.yaml\""
 
 fresh_chart
-sed -i.bak 's/\$supported := list "postgres" "trino"/$supported := (list "postgres" "trino")/' "$tmp/chart/templates/_helpers.tpl"
+sed -i.bak 's/\$supported := list "postgres" "trino" "duckdb"/$supported := (list "postgres" "trino" "duckdb")/' "$tmp/chart/templates/_helpers.tpl"
 pin "$tmp/digests"
 assert "a chart with no engine list it can read fails the step, saying so" \
   "[ $rc -ne 0 ] && grep -q 'no supported engine list' \"$tmp/out\""

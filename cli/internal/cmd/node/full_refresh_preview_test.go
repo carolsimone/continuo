@@ -39,10 +39,10 @@ func runFullRefreshPreview(t *testing.T, fake client.RunClient, cfg *config.Conf
 // analytics.seed_table_1, which sets +full_refresh: false, on Postgres.
 func seedPlan() *runv1.PreviewSingleNodeRunResponse {
 	return &runv1.PreviewSingleNodeRunResponse{
-		ReleaseId: "rel-9", PromotionSeq: 9, Operation: "full_refresh", DropSemantics: "schema_bound",
+		ReleaseId: "rel-9", PromotionSeq: 9, Operation: "full_refresh", DropSemantics: "schema_bound", DropsSeedTableFirst: true,
 		Tasks: []*runv1.PlannedTask{
 			{ProjectName: "project-1", SchemaName: "analytics", TableName: "seed_table_1", NodeType: "dbt-seed", Operation: "run",
-				PlanReason: "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again",
+				PlanReason:                  "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again",
 				OverridesFullRefreshSetting: true, DependentsCheckMode: "check"},
 			{ProjectName: "project-1", SchemaName: "analytics", TableName: "v_seed_summary", NodeType: "dbt-model", Operation: "run",
 				PlanReason: "rebuild: dropped by the load of analytics.seed_table_1", RebuildSeedKey: "analytics.seed_table_1"},
@@ -64,7 +64,7 @@ func TestFullRefreshPreview_PrintsThePlan(t *testing.T) {
 	assert.Equal(t, []string{"project-1", "analytics", "seed_table_1", "3f9e1c2a-7b4d-4e8f-9a1b-2c3d4e5f6a7b"}, fake.gotPreview)
 	assert.Equal(t, []string{"ext.finance_report"}, fake.gotPreviewAcknowledged)
 	assert.JSONEq(t, `{
-		"release_id":"rel-9","promotion_seq":9,"operation":"full_refresh","drop_semantics":"schema_bound",
+		"release_id":"rel-9","promotion_seq":9,"operation":"full_refresh","drop_semantics":"schema_bound","replaces_seed_table":false,
 		"tasks":[
 			{"project_name":"project-1","schema_name":"analytics","table_name":"seed_table_1","node_type":"dbt-seed","operation":"run",
 			 "plan_reason":"full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again",
@@ -145,13 +145,14 @@ func TestFullRefreshPreview_HumanModeWritesTheSteps(t *testing.T) {
 	}
 }
 
-// On a late_binding warehouse (Trino) the seed load macro replaces the seed's
-// table in one commit, so the step says so instead of a drop, and a rebuilt
-// view may be stale rather than missing.
-func TestFullRefreshPreview_HumanModeSaysALateBindingLoadReplacesTheTable(t *testing.T) {
+// On Trino the seed load macro replaces the seed's table in one commit
+// (late_binding, drops_seed_table_first false), so the step says so instead of a
+// drop, and a rebuilt view may be stale rather than missing, as views bind late
+// there. A run-controller older than drops_seed_table_first sends the same.
+func TestFullRefreshPreview_HumanModeSaysTheSeedLoadMacroReplacesTheTable(t *testing.T) {
 	plan := seedPlan()
 	plan.DropSemantics = "late_binding"
-	plan.Tasks[0].DependentsCheckMode = "report"
+	plan.DropsSeedTableFirst = false
 	fake := &fakeNodeRunController{previewResp: plan}
 
 	_, stderr, exit := runFullRefreshPreview(t, fake, &config.Config{Timeout: 2 * time.Second, Human: true},
@@ -161,6 +162,24 @@ func TestFullRefreshPreview_HumanModeSaysALateBindingLoadReplacesTheTable(t *tes
 	assert.Contains(t, stderr, "2. Replace the table with the CSV's rows in one commit, never dropping it.")
 	assert.Contains(t, stderr, "This seed sets +full_refresh: false. Your full refresh overrides it for this run only.")
 	assert.NotContains(t, stderr, "Drop the table")
+	assert.Contains(t, stderr, "It may be stale until its rebuild ends.")
+}
+
+// On DuckDB views bind late, as on Trino, but dbt drops the seed's table and
+// creates it again: the step says the table is dropped, and a rebuilt view may
+// be stale rather than missing.
+func TestFullRefreshPreview_HumanModeSaysADuckDBLoadDropsTheTable(t *testing.T) {
+	plan := seedPlan()
+	plan.DropSemantics = "late_binding"
+	plan.DropsSeedTableFirst = true
+	fake := &fakeNodeRunController{previewResp: plan}
+
+	_, stderr, exit := runFullRefreshPreview(t, fake, &config.Config{Timeout: 2 * time.Second, Human: true},
+		[]string{"project-1", "analytics", "seed_table_1"})
+
+	require.Equal(t, 0, exit)
+	assert.Contains(t, stderr, "2. Drop the table and load the CSV into a new one.")
+	assert.NotContains(t, stderr, "Replace the table")
 	assert.Contains(t, stderr, "It may be stale until its rebuild ends.")
 }
 

@@ -306,6 +306,7 @@ func TestLoad_ContractsServer_NoHostMeansNoServer(t *testing.T) {
 
 // A host with a port and a database is a servers entry whose type comes from
 // the warehouse engine, and a Trino install keeps the database as the catalog.
+// On DuckDB the three settings name the DuckLake catalog's Postgres.
 func TestLoad_ContractsServer_ReadsTheSettings(t *testing.T) {
 	cases := []struct {
 		name, engine string
@@ -315,6 +316,7 @@ func TestLoad_ContractsServer_ReadsTheSettings(t *testing.T) {
 		{"unset engine is postgres", "", contractversion.Server{Type: "postgres", Host: "warehouse.internal", Port: 5432, Database: "continuo_dbt"}, "postgres"},
 		{"postgres", "postgres", contractversion.Server{Type: "postgres", Host: "warehouse.internal", Port: 5432, Database: "continuo_dbt"}, "postgres"},
 		{"trino reads the database as the catalog", "trino", contractversion.Server{Type: "trino", Host: "warehouse.internal", Port: 5432, Database: "continuo_dbt"}, "trino"},
+		{"duckdb", "duckdb", contractversion.Server{Type: "duckdb", Host: "warehouse.internal", Port: 5432, Database: "continuo_dbt"}, "duckdb"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -376,7 +378,7 @@ func TestLoad_AnUnknownWarehouseEngineStopsCatalog(t *testing.T) {
 	for _, withHost := range []bool{false, true} {
 		t.Run(fmt.Sprintf("host=%v", withHost), func(t *testing.T) {
 			clearContractsEnv(t)
-			t.Setenv("WAREHOUSE_ENGINE", "duckdb")
+			t.Setenv("WAREHOUSE_ENGINE", "snowflake")
 			if withHost {
 				t.Setenv("CONTRACTS_SERVER_HOST", "warehouse.internal")
 				t.Setenv("CONTRACTS_SERVER_PORT", "5432")
@@ -385,8 +387,8 @@ func TestLoad_AnUnknownWarehouseEngineStopsCatalog(t *testing.T) {
 			var v pkgconfig.Validator
 			cfg := Load(&v, croninfra.BackupScheduleParser{})
 			problems := contractsProblems(v.Missing())
-			if len(problems) != 1 || !strings.HasPrefix(problems[0], "WAREHOUSE_ENGINE ") || !strings.Contains(problems[0], `"duckdb"`) {
-				t.Fatalf("problems = %v, want one naming WAREHOUSE_ENGINE and \"duckdb\"", problems)
+			if len(problems) != 1 || !strings.HasPrefix(problems[0], "WAREHOUSE_ENGINE ") || !strings.Contains(problems[0], `"snowflake"`) {
+				t.Fatalf("problems = %v, want one naming WAREHOUSE_ENGINE and \"snowflake\"", problems)
 			}
 			if cfg.ContractsServer != nil {
 				t.Fatalf("ContractsServer = %+v, want nil", *cfg.ContractsServer)

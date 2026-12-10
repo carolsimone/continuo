@@ -12,6 +12,7 @@ import (
 	"github.com/carolsimone/continuo/catalog/domain/contractversion"
 	"github.com/carolsimone/continuo/catalog/service/ports"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	"github.com/carolsimone/continuo/pkg/warehouse"
 )
 
 // ComponentName names this component as the producer of the dead letters its
@@ -108,7 +109,7 @@ type Config struct {
 	Backup BackupConfig
 
 	// WarehouseEngine is WAREHOUSE_ENGINE, the install's warehouse engine
-	// (postgres or trino; an unset value is postgres). Catalog derives the
+	// (postgres, trino or duckdb; an unset value is postgres). Catalog derives the
 	// published servers entry's type from it and stops at boot on an engine it
 	// cannot map.
 	WarehouseEngine string
@@ -227,7 +228,7 @@ func loadContractsServer(v *pkgconfig.Validator) (engine string, server *contrac
 	}
 	serverType, err := contractversion.ServerType(engine)
 	if err != nil {
-		v.Add(fmt.Sprintf("%s (unsupported %q: expected postgres or trino)", warehouseEngineKey, engine))
+		v.Add(fmt.Sprintf("%s (unsupported %q: expected one of %s)", warehouseEngineKey, engine, strings.Join(warehouse.Engines(), ", ")))
 		return engine, nil
 	}
 	host := strings.TrimSpace(os.Getenv(contractsServerHostKey))

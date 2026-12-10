@@ -39,7 +39,8 @@ columns changed, whose normal runs only insert new rows. Run
 it prints, and ask for approval before running this command. The node's
 production table is rebuilt from scratch (on Trino a seed's table is replaced, never dropped). Only this node runs; continuo does not run its
 upstream or downstream nodes. On Postgres, views that select from a model are
-dropped with it until their own models run again. Only dbt models and dbt seeds
+dropped with it until their own models run again; on Trino and DuckDB they stay
+and may be stale. Only dbt models and dbt seeds
 can be fully refreshed; snapshots, dbt tests and python nodes are rejected.
 A seed's full refresh also rebuilds the continuo views that read it, in the same
 run: they appear in "run show" as tasks whose plan_reason starts with "rebuild:".
@@ -49,13 +50,14 @@ continuo does not own reads the seed, unless each such object is named with
 --acknowledge <schema>.<name>; repeat the flag for every object the stopped
 load listed. "node history" lists them in blocking_objects on the seed task
 that stopped. A named object is dropped: on Postgres with the seed's table, on
-Trino once the load has succeeded (the run's page in the ui lists each object
+Trino and DuckDB once the load has succeeded (the run's page in the ui lists each object
 it could not drop). A seed set to +full_refresh: false is fully
 refreshed too: the request overrides the setting for this run, so the seed's
 task runs the plain seed command (operation "run", plan_reason "full refresh
 requested by an operator; +full_refresh: false is overridden for this run, so
 the table is dropped and created again") and dbt creates the table again: on
-Postgres it drops and creates it, on Trino the seed load replaces it (below).
+Postgres and DuckDB it drops and creates it, on Trino the seed load replaces it
+(below).
 That task fails without a retry with failure_reason
 seed_full_refresh_macro_conflict when the project defines its own
 should_full_refresh macro, and seed_full_refresh_kept_table when dbt kept the

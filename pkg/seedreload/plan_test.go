@@ -85,7 +85,8 @@ func rebuildsByKey(p seedreload.Plan) map[string]seedreload.Rebuild {
 // operation, the same drop of the table, the same refusal and the same
 // override on schema_bound and late_binding. Only the reason of an override
 // says how the engine creates the table again: on Postgres dbt drops it, on
-// Trino the seed load macro replaces it in one commit.
+// Trino the seed load macro replaces it in one commit (the per-engine test
+// below holds DuckDB's).
 func TestPlanSeed_TheLoadIsTheSameOnEveryFamily(t *testing.T) {
 	yes, no := true, false
 	full, run := model.OperationFullRefresh, model.OperationRun
@@ -236,6 +237,36 @@ func TestPlanSeed_OnALateBindingEngine(t *testing.T) {
 	assert.Equal(t, "rebuild: may be stale on Trino after the load of analytics.seed_fx_rates_eur, through analytics.fx_rates_current", byKey["analytics.fx_rates_mv"].Reason)
 }
 
+// DuckDB's views bind late, as Trino's do: a full refresh leaves the views
+// below the seed stale rather than missing, and the dependents check runs in
+// check mode. dbt-duckdb's own load drops the table and creates it again, so no
+// seed load macro runs.
+func TestPlanSeed_OnDuckDB(t *testing.T) {
+	g := fxEstate()
+	p := seedreload.PlanSeed(seedreload.Request{Seed: g.nodes[seedKey], Family: warehouse.LateBinding, Engine: "duckdb", Change: seedreload.ChangeColumns, Trigger: seedreload.TriggerLoad}, g)
+	assert.False(t, p.SeedLoadMacro)
+	assert.Equal(t, seedreload.Load{Operation: model.OperationFullRefresh, DropsTable: true, Reason: "columns changed"}, p.Load)
+	byKey := rebuildsByKey(p)
+	assert.Equal(t, "rebuild: may be stale on DuckDB after the load of analytics.seed_fx_rates_eur", byKey["analytics.fx_rates_current"].Reason)
+	check := p.DependentsCheck(nil)
+	require.NotNil(t, check)
+	assert.Equal(t, seedreload.CheckMode, check.Mode)
+	assert.Equal(t, warehouse.LateBinding, check.Family)
+}
+
+// The plan says whether the seed's load runs continuo's seed load macro, the
+// value pkg/warehouse states for the engine, so a preview can say whether the
+// table is replaced or dropped.
+func TestPlanSeed_SaysWhetherTheSeedLoadMacroRuns(t *testing.T) {
+	g := fxEstate()
+	for engine, want := range map[string]bool{"postgres": false, "trino": true, "duckdb": false} {
+		family, err := warehouse.FamilyOf(engine)
+		require.NoError(t, err)
+		p := seedreload.PlanSeed(seedreload.Request{Seed: g.nodes[seedKey], Family: family, Engine: engine, Change: seedreload.ChangeRows, Trigger: seedreload.TriggerFullRefresh}, g)
+		assert.Equal(t, want, p.SeedLoadMacro, engine)
+	}
+}
+
 func TestPlanSeed_ALoadThatDropsNothingOrIsRefusedRebuildsNothing(t *testing.T) {
 	g := fxEstate()
 	no := false
@@ -332,15 +363,17 @@ func TestPlanSeed_AnOperatorsFullRefreshOfAFalseSeedRebuildsTheViewsAndChecksThe
 // Each supported engine says what an operator's full refresh of a seed whose
 // +full_refresh is false does there: the plain seed command runs with the
 // override, so execution-controller's full refresh macro makes dbt create the
-// table again, on postgres by dropping it, on trino through the seed load
-// macro, which replaces it in one commit. An engine added without a row here
-// fails this test.
+// table again, on postgres and duckdb by dropping it, on trino through the
+// seed load macro, which replaces it in one commit. An engine added without a
+// row here fails this test.
 func TestPlanSeed_WhatEachEngineDoesWithAnOperatorsFullRefreshOfAFalseSeed(t *testing.T) {
 	want := map[string]seedreload.Load{
 		"postgres": {Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
 			Reason: "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again"},
 		"trino": {Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
 			Reason: "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is created again"},
+		"duckdb": {Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
+			Reason: "full refresh requested by an operator; +full_refresh: false is overridden for this run, so the table is dropped and created again"},
 	}
 	g := fxEstate()
 	no := false

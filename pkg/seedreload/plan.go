@@ -18,7 +18,9 @@ const (
 type Request struct {
 	Seed   Node
 	Family warehouse.Family
-	// Engine is the WAREHOUSE_ENGINE name, used in reasons.
+	// Engine is the WAREHOUSE_ENGINE name. It names the engine in reasons, and
+	// pkg/warehouse says from it whether the seed's load runs continuo's seed
+	// load macro.
 	Engine  string
 	Change  Change
 	Trigger Trigger
@@ -31,9 +33,9 @@ type Load struct {
 	// Operation is the operation of the seed's task; an empty one is the run's operation.
 	Operation model.Operation
 	// DropsTable is true when the load is a full refresh, which creates the
-	// seed's table again and may change its column types: dbt drops it on a
-	// schema_bound engine, and the seed load macro replaces it in one commit
-	// on a late_binding one. Either way the views below the seed may break.
+	// seed's table again and may change its column types: dbt drops it and
+	// creates it again (postgres, duckdb), or the seed load macro replaces it
+	// in one commit (trino). Either way the views below the seed may break.
 	DropsTable bool
 	// Refusal is set when no command can apply the load: the seed never starts.
 	Refusal model.FailureReason
@@ -42,8 +44,8 @@ type Load struct {
 	// creates again the table of a seed whose +full_refresh: false keeps it on
 	// every other load. The seed's task runs the plain seed command, and its
 	// pod makes dbt create the table again for that one task
-	// (execution-controller's full refresh macro): on a schema_bound engine dbt
-	// drops it, on a late_binding one the seed load macro replaces it.
+	// (execution-controller's full refresh macro): dbt drops it and creates it
+	// again, or, where the seed load macro runs, the macro replaces it.
 	OverridesFullRefreshSetting bool
 }
 
@@ -66,7 +68,12 @@ type Boundary struct {
 type Plan struct {
 	Seed   Node
 	Family warehouse.Family
-	Load   Load
+	// SeedLoadMacro is true when the seed's load runs continuo's seed load
+	// macro, which replaces its table in one commit and never drops it
+	// (pkg/warehouse.SeedLoadMacro of the request's engine). Where it is
+	// false, a load that creates the table again drops it first.
+	SeedLoadMacro bool
+	Load          Load
 	// Rebuilds are the views to rebuild, each after the rebuilds it reads.
 	Rebuilds []Rebuild
 	// RefreshOnSchedule are the nodes the walk stopped at, sorted by key.
@@ -76,7 +83,8 @@ type Plan struct {
 // PlanSeed decides the load of req.Seed and, when it creates the seed's table
 // again, walks down the graph to find the views to rebuild.
 func PlanSeed(req Request, g Graph) Plan {
-	p := Plan{Seed: req.Seed, Family: req.Family, Load: planLoad(req)}
+	macro := seedLoadMacro(req.Engine)
+	p := Plan{Seed: req.Seed, Family: req.Family, SeedLoadMacro: macro, Load: planLoad(req, macro)}
 	if !p.Load.DropsTable || p.Load.Refusal != "" {
 		return p
 	}
@@ -88,15 +96,18 @@ func PlanSeed(req Request, g Graph) Plan {
 // whether the load creates the table again, which operation the seed's task
 // runs, whether the task overrides the seed's full refresh setting and whether
 // the load is refused. A plain load keeps the table and its column types on
-// every engine (on Postgres dbt truncates it, on Trino continuo-dbt's seed load
-// macro replaces its rows in one commit), so it plans nothing below the seed.
+// every engine (on Postgres and DuckDB dbt truncates it, on Trino continuo-dbt's
+// seed load macro replaces its rows in one commit), so it plans nothing below
+// the seed.
 // A full refresh creates the table again and may change its column types: an
 // operator's full refresh, +full_refresh: true, or a column change. An
 // operator's full refresh of a seed whose +full_refresh is false overrides the
 // setting for that one run; an automatic load never does, so a column change
 // of such a seed is refused. A full refresh or a column change of a seed that
-// leaves the setting unset runs the full_refresh operation.
-func planLoad(req Request) Load {
+// leaves the setting unset runs the full_refresh operation. macro says whether
+// the engine's seed load runs continuo's seed load macro, which only the
+// reason of an override names.
+func planLoad(req Request, macro bool) Load {
 	operator := req.Trigger == TriggerFullRefresh
 	columns := req.Change == ChangeColumns
 	var lead string
@@ -120,7 +131,7 @@ func planLoad(req Request) Load {
 	switch setting := req.Seed.FullRefresh; {
 	case setting != nil && !*setting && operator:
 		return Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
-			Reason: join(lead, overriddenReason(req.Family))}
+			Reason: join(lead, overriddenReason(macro))}
 	case setting != nil && !*setting && columns:
 		return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
 			Reason: join(lead, "+full_refresh: false keeps the table, so no command can apply the change")}
@@ -140,14 +151,22 @@ func planLoad(req Request) Load {
 }
 
 // overriddenReason says that an operator's full refresh overrides
-// +full_refresh: false and how the engine creates the table again: dbt drops
-// it on a schema_bound engine, and the seed load macro replaces it in one
-// commit on a late_binding one.
-func overriddenReason(family warehouse.Family) string {
-	if family == warehouse.LateBinding {
+// +full_refresh: false and how the engine creates the table again: the seed
+// load macro replaces it in one commit where macro is true, and dbt drops it
+// and creates it again elsewhere.
+func overriddenReason(macro bool) string {
+	if macro {
 		return "+full_refresh: false is overridden for this run, so the table is created again"
 	}
 	return "+full_refresh: false is overridden for this run, so the table is dropped and created again"
+}
+
+// seedLoadMacro reports whether a seed's load on engine runs continuo's seed
+// load macro. An engine pkg/warehouse does not support has none: every
+// component that plans a seed load refuses to start on one.
+func seedLoadMacro(engine string) bool {
+	macro, _ := warehouse.SeedLoadMacro(engine)
+	return macro
 }
 
 // unvalidated is the notice that ends the reason of a column change whose
