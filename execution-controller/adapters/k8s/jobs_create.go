@@ -305,14 +305,9 @@ func (c *K8sClient) CreateValidationJob(ctx context.Context, params ValidationJo
 // candidate schema (stagedValidationPodSpec). build_from_prod nodes read no file:
 // they stay single-container with no storage keys.
 func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
-	// VALIDATION_IMAGE names the engine's continuo-python-runtime-<engine> image; the SRE
-	// chooses the engine at deploy time (Helm/compose). execution-controller bakes in no
-	// engine — a hardcoded default would silently force one — so an unset image
-	// fails the node permanently with an actionable reason.
-	image := os.Getenv("VALIDATION_IMAGE")
-	if image == "" {
-		return corev1.PodSpec{}, fmt.Errorf("%w: VALIDATION_IMAGE not configured (set it to the matching continuo-python-runtime-<engine> image) for node %s",
-			events.ErrPermanent, p.NodeID)
+	image, err := validationImage("node " + p.NodeID)
+	if err != nil {
+		return corev1.PodSpec{}, err
 	}
 
 	// The validation container's warehouse credentials come from an operator-owned
@@ -1243,6 +1238,20 @@ func sharedVolumeMount() corev1.VolumeMount {
 // re-push is picked up on the next Job. When both images are pinned to a fixed
 // tag, PullAlways costs only a cheap digest check.
 //
+// validationImage returns VALIDATION_IMAGE, the engine's
+// continuo-python-runtime-<engine> image, which the SRE chooses at deploy
+// time (Helm or compose). execution-controller bakes in no engine, since a
+// default would force one, so an unset image is an error wrapping
+// events.ErrPermanent that names what needed it (purpose).
+func validationImage(purpose string) (string, error) {
+	image := os.Getenv("VALIDATION_IMAGE")
+	if image == "" {
+		return "", fmt.Errorf("%w: VALIDATION_IMAGE not configured (set it to the matching continuo-python-runtime-<engine> image) for %s",
+			events.ErrPermanent, purpose)
+	}
+	return image, nil
+}
+
 // A cluster that has no registry to pull from, whose images are loaded straight
 // into the node's image cache, sets VALIDATION_IMAGE_PULL_POLICY to IfNotPresent
 // or Never so the cached image is used instead of failing with ErrImagePull.

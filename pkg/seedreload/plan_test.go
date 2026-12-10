@@ -127,6 +127,16 @@ func TestPlanSeed_TheLoadIsTheSameOnEveryFamily(t *testing.T) {
 				}
 				got := seedreload.PlanSeed(seedreload.Request{Seed: s, Family: family, Engine: engine, Change: c.change, Trigger: c.trigger}, seed)
 				assert.Equal(t, want, got.Load)
+				// The views rebuilt and the nodes left to their schedule do not
+				// depend on the family either.
+				schemaBound := seedreload.PlanSeed(seedreload.Request{Seed: s, Family: warehouse.SchemaBound, Engine: "postgres", Change: c.change, Trigger: c.trigger}, seed)
+				assert.Equal(t, keysOf(schemaBound.Rebuilds), keysOf(got.Rebuilds))
+				assert.Equal(t, schemaBound.RefreshOnSchedule, got.RefreshOnSchedule)
+				if want.DropsTable {
+					assert.Equal(t, []string{"analytics.fx_rates_clean_view", "analytics.fx_rates_current", "analytics.fx_rates_latest_eur", "analytics.fx_rates_mv"}, keysOf(got.Rebuilds))
+				} else {
+					assert.Empty(t, got.Rebuilds)
+				}
 			})
 		}
 	}

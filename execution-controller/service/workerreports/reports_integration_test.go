@@ -95,11 +95,11 @@ func (w *fakeWarehouse) DropDependents(_ context.Context, req ports.DropRequest)
 		schema, name, _ := strings.Cut(object, ".")
 		kind, ok := readers[object]
 		if !ok {
-			drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Outcome: seedreload.DropSkipped})
+			drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Outcome: pkgmodel.DependentsDropOutcomeSkipped})
 			continue
 		}
 		delete(readers, object)
-		drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Kind: kind, Outcome: seedreload.DropDropped})
+		drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Kind: kind, Outcome: pkgmodel.DependentsDropOutcomeDropped})
 	}
 	return drops, nil
 }
@@ -325,6 +325,27 @@ func TestExit_ALateBindingLoadThatSucceededDropsTheObjectsAnOperatorAcknowledged
 		{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: "dropped"},
 		{Schema: "bi", Name: "fx_rates_old", Outcome: "skipped"},
 	}, reports[0].DependentsCheck.Drops)
+}
+
+// On a late-binding warehouse too, an object outside continuo that no
+// operator acknowledged stops a full refresh before dbt runs: the attempt
+// fails with the check's reason and nothing is dropped.
+func TestExit_ALateBindingFullRefreshStopsOnAnObjectNobodyAcknowledged(t *testing.T) {
+	f := newFixture(t)
+	d := f.handedSeed(t, warehouse.LateBinding, func(c *command.DeployTask) { c.SeedLoadMacro = true })
+	rec := withDependentsCheck(model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:" + uuid.NewString(),
+		Containers: []model.ContainerEnd{{Name: "dbt-job"}}}, 1, dependentsCheckBlock("error", "unowned_dependents"))
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, d.ID(), rec))
+
+	reports := f.reports(t)
+	require.Len(t, reports, 1)
+	assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+	assert.Equal(t, string(pkgmodel.FailureReasonUnownedDependents), reports[0].FailureReason)
+	assert.Equal(t, string(pkgmodel.FailureClassInvalid), reports[0].FailureClass)
+	require.NotNil(t, reports[0].DependentsCheck)
+	assert.Empty(t, reports[0].DependentsCheck.Drops)
+	assert.Equal(t, []string{"analytics.fx_rates_current", "bi.fx_rates_report"}, f.wh.readers("analytics.fx_rates"))
 }
 
 // A load that failed drops nothing, as on Postgres, where the failed load's

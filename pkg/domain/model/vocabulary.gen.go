@@ -718,6 +718,42 @@ func (v IntentWithdrawalReason) IsValid() bool {
 	return false
 }
 
+// DependentsDropOutcome — What the drop after a seed's full refresh on a late_binding warehouse did to one object an operator acknowledged. Travels as `outcome` on each entry of `dependents_check.drops` in task.status.updated:v1, which run-controller stores in task_attempts.dependents_check_findings and the ui lists.
+// Values come from the vocabulary "dependents_drop_outcome" in contract.yaml, in
+// declaration order.
+type DependentsDropOutcome string
+
+const (
+	// DependentsDropOutcomeDropped — the drop removed the object.
+	DependentsDropOutcomeDropped DependentsDropOutcome = "dropped"
+	// DependentsDropOutcomeSkipped — the drop left the object, since the warehouse no longer lists it as reading the seed's table; it never drops an object it cannot tie to the seed.
+	DependentsDropOutcomeSkipped DependentsDropOutcome = "skipped"
+	// DependentsDropOutcomeFailed — the drop could not remove the object, or could not run at all; the entry's error says why, and the object is still in the warehouse.
+	DependentsDropOutcomeFailed DependentsDropOutcome = "failed"
+)
+
+// DependentsDropOutcomes returns every value in contract.yaml declaration order.
+func DependentsDropOutcomes() []DependentsDropOutcome {
+	return []DependentsDropOutcome{
+		DependentsDropOutcomeDropped,
+		DependentsDropOutcomeSkipped,
+		DependentsDropOutcomeFailed,
+	}
+}
+
+// IsValid reports whether v is a value declared in contract.yaml.
+func (v DependentsDropOutcome) IsValid() bool {
+	switch v {
+	case DependentsDropOutcomeDropped:
+		return true
+	case DependentsDropOutcomeSkipped:
+		return true
+	case DependentsDropOutcomeFailed:
+		return true
+	}
+	return false
+}
+
 // WorkerFileState — What became of one file an attempt's recipe names, an input the worker stages into the pod or an output it stages out of it. Travels as `state` on each FileEnd of the worker protocol's Exit message (pkg/proto/worker/v1).
 // Values come from the vocabulary "worker_file_state" in contract.yaml, in
 // declaration order.
@@ -1265,7 +1301,7 @@ const (
 	FailureReasonSeedLoadMacroUnused FailureReason = "seed_load_macro_unused"
 	// FailureReasonSeedLoadRefused — continuo-dbt stopped a seed's load (on Trino, or an operator's full refresh that overrides +full_refresh false) before it changed the seed's table, on a condition no retry clears - an image whose working directory holds the workdir (a working directory of /), whose DBT_PROJECT_DIR names no directory or one outside its working directory, a project whose dbt_project.yml cannot be read or whose macro-paths leave the working directory or hold a Jinja template, or one of the seed load macro's own refusals (a table whose columns information_schema does not list, a staging table it did not create, a change of the columns of a +full_refresh false seed, a value longer than its varchar(n) or char(n) column).
 	FailureReasonSeedLoadRefused FailureReason = "seed_load_refused"
-	// FailureReasonUnownedDependents — the dependents check found an object reading the seed outside the views the run rebuilds and the objects an operator named, on a warehouse where dropping the seed destroys it; nothing was dropped.
+	// FailureReasonUnownedDependents — the dependents check before a seed's full refresh found an object reading the seed outside the views the run rebuilds and the objects an operator named, on any warehouse; the load did not run, so the table is as it was.
 	FailureReasonUnownedDependents FailureReason = "unowned_dependents"
 	// FailureReasonEngineMismatch — the validation image's engine adapter declares another drop family than the install's warehouse engine, so the dependents check cannot tell what a drop destroys; nothing was dropped.
 	FailureReasonEngineMismatch FailureReason = "engine_mismatch"

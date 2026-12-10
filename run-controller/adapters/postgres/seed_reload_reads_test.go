@@ -163,7 +163,7 @@ func TestTaskAttemptReadRepository_ReturnsTheDependentsCheckFindings(t *testing.
 	assert.Equal(t, &seedreload.Findings{
 		DropSemantics: "cascade", Completeness: "complete", Checked: true,
 		Dependents: []seedreload.Dependent{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi_owner", Depth: 1}},
-		Drops:      []seedreload.Drop{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: seedreload.DropFailed, Error: "Access Denied"}},
+		Drops:      []seedreload.Drop{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: model.DependentsDropOutcomeFailed, Error: "Access Denied"}},
 	}, rows[0].DependentsCheck)
 	assert.Nil(t, rows[1].DependentsCheck)
 }

@@ -551,6 +551,14 @@ stream:
 - **`worker_file_state`** (`model.WorkerFileState`) — what became of one file an attempt's recipe names: for an input the worker stages into the pod, `staged`, `absent` (the store holds no file where execution-controller keeps it: the Job runs without an optional input and does not start without a required one) or `failed` (the worker or execution-controller could not be reached in time, or the file could not be written); for an output it stages out of the pod, `stored` (execution-controller stored it where it keeps it) or `missing` (the containers did not write it, the stage-out step did not run, or storing it took longer than the wait).
   It travels as `state` on each `FileEnd` of the `Exit` message, and execution-controller records a dbt task's parse cache from it.
 
+One vocabulary names what the drop after a seed's full refresh on a
+late-binding warehouse did to one object an operator acknowledged:
+`dependents_drop_outcome` (`model.DependentsDropOutcome`): `dropped`, `skipped`
+(the warehouse no longer lists the object as reading the seed, so it is never
+dropped) and `failed` (the drop could not remove it, or could not run).
+It travels as `outcome` on each entry of `dependents_check.drops` in
+`task.status.updated:v1`.
+
 One vocabulary names why execution-controller withdrew a worker intent before
 it was sent, so it never reaches the worker: `intent_withdrawal_reason`
 (`model.IntentWithdrawalReason`): `run_cancelled` (the attempt's run was
@@ -1235,7 +1243,7 @@ added the task, omitted when empty.
 `dependents_check`, omitted on every task but
 a seed load that creates its table again, is `{mode, engine_family, relation, allowed,
 acknowledged}` (`pkg/events.DependentsCheck`): `mode` `check` on every warehouse
-(`report` only on a dispatch an earlier `run-controller` planned), `engine_family` `schema_bound` or `late_binding`,
+(`report` is the mode of a seed-build leg's check), `engine_family` `schema_bound` or `late_binding`,
 `relation` the seed's `<schema>.<table>`, `allowed` the relations of the views
 the run rebuilds and `acknowledged` the objects an operator named; both lists
 are always arrays, `[]` when empty.

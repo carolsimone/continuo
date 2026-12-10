@@ -9,6 +9,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 )
@@ -24,43 +25,52 @@ func seedLoad(family warehouse.Family, mode seedreload.DependentsCheckMode, ackn
 	}, nil, time.Now())
 }
 
-// loaded are the facts of a load that ended with exitCode after a dependents
-// check that found findings.
-func loaded(exitCode int32, findings *seedreload.Findings) model.AttemptFacts {
-	return model.AttemptFacts{ExitCode: &exitCode, DependentsCheck: findings}
+// loaded is d once its load ended with exitCode after a dependents check
+// that found findings.
+func loaded(d *model.Deployment, exitCode int32, findings *seedreload.Findings) *model.Deployment {
+	d.Observe(model.AttemptFacts{ExitCode: &exitCode, DependentsCheck: findings})
+	return d
 }
 
 // On a late_binding engine the objects an operator acknowledged survive the
 // load, so once a check-mode load has succeeded execution-controller drops
 // them itself, as Postgres's cascade does inside the load.
-func TestAcknowledgedToDrop_ASuccessfulLateBindingLoadDropsWhatTheOperatorAcknowledged(t *testing.T) {
-	d := seedLoad(warehouse.LateBinding, seedreload.CheckMode, "bi.fx_report", "bi.fx_daily")
-	assert.Equal(t, []string{"bi.fx_daily", "bi.fx_report"}, d.AcknowledgedToDrop(loaded(0, &seedreload.Findings{Checked: true})))
+func TestDependentsDropDue_ASuccessfulLateBindingLoadDropsWhatTheOperatorAcknowledged(t *testing.T) {
+	d := loaded(seedLoad(warehouse.LateBinding, seedreload.CheckMode, " BI.Fx_Report", "bi.fx_daily"), 0, &seedreload.Findings{Checked: true})
+	drop, ok := d.DependentsDropDue()
+	assert.True(t, ok)
+	assert.Equal(t, model.DependentsDrop{Schema: "analytics", Table: "seed_fx", Objects: []string{"bi.fx_daily", "bi.fx_report"}}, drop)
 }
 
-func TestAcknowledgedToDrop_NamesNothingWhereNoDropIsDue(t *testing.T) {
+func TestDependentsDropDue_NoneIsDueWhereNothingIsLeftToDrop(t *testing.T) {
 	findings := &seedreload.Findings{Checked: true}
-	for name, c := range map[string]struct {
-		d     *model.Deployment
-		facts model.AttemptFacts
-	}{
-		"a schema_bound engine, whose cascade dropped them": {seedLoad(warehouse.SchemaBound, seedreload.CheckMode, "bi.fx_report"), loaded(0, findings)},
-		"a report-mode check":                               {seedLoad(warehouse.LateBinding, seedreload.ReportMode, "bi.fx_report"), loaded(0, findings)},
-		"nothing acknowledged":                              {seedLoad(warehouse.LateBinding, seedreload.CheckMode), loaded(0, findings)},
-		"a load that failed":                                {seedLoad(warehouse.LateBinding, seedreload.CheckMode, "bi.fx_report"), loaded(1, findings)},
-		"no findings":                                       {seedLoad(warehouse.LateBinding, seedreload.CheckMode, "bi.fx_report"), loaded(0, nil)},
-		"drops already recorded": {seedLoad(warehouse.LateBinding, seedreload.CheckMode, "bi.fx_report"),
-			loaded(0, &seedreload.Findings{Checked: true, Drops: []seedreload.Drop{{Schema: "bi", Name: "fx_report", Outcome: seedreload.DropDropped}}})},
-		"no dependents check": {model.NewDeployment(deployableCmd(), nil, time.Now()), loaded(0, findings)},
+	for name, d := range map[string]*model.Deployment{
+		"a schema_bound engine, whose cascade dropped them": loaded(seedLoad(warehouse.SchemaBound, seedreload.CheckMode, "bi.fx_report"), 0, findings),
+		"a report-mode check":                               loaded(seedLoad(warehouse.LateBinding, seedreload.ReportMode, "bi.fx_report"), 0, findings),
+		"nothing acknowledged":                              loaded(seedLoad(warehouse.LateBinding, seedreload.CheckMode), 0, findings),
+		"a load that failed":                                loaded(seedLoad(warehouse.LateBinding, seedreload.CheckMode, "bi.fx_report"), 1, findings),
+		"no findings":                                       loaded(seedLoad(warehouse.LateBinding, seedreload.CheckMode, "bi.fx_report"), 0, nil),
+		"drops already recorded": loaded(seedLoad(warehouse.LateBinding, seedreload.CheckMode, "bi.fx_report"), 0,
+			&seedreload.Findings{Checked: true, Drops: []seedreload.Drop{{Schema: "bi", Name: "fx_report", Outcome: pkgmodel.DependentsDropOutcomeDropped}}}),
+		"no dependents check": loaded(model.NewDeployment(deployableCmd(), nil, time.Now()), 0, findings),
 	} {
 		t.Run(name, func(t *testing.T) {
-			assert.Empty(t, c.d.AcknowledgedToDrop(c.facts))
+			_, ok := d.DependentsDropDue()
+			assert.False(t, ok)
 		})
 	}
 }
 
+func TestDependentsDrop_FailedWithMarksEveryObjectFailed(t *testing.T) {
+	drop := model.DependentsDrop{Schema: "analytics", Table: "seed_fx", Objects: []string{"bi.fx_daily", "bi.fx_report"}}
+	assert.Equal(t, []seedreload.Drop{
+		{Schema: "bi", Name: "fx_daily", Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: "the drop Job did not end"},
+		{Schema: "bi", Name: "fx_report", Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: "the drop Job did not end"},
+	}, drop.FailedWith("the drop Job did not end"))
+}
+
 func TestDeployment_RecordDropsSetsThemOnFindingsThatHoldNone(t *testing.T) {
-	drops := []seedreload.Drop{{Schema: "bi", Name: "fx_report", Kind: "view", Outcome: seedreload.DropDropped}}
+	drops := []seedreload.Drop{{Schema: "bi", Name: "fx_report", Kind: "view", Outcome: pkgmodel.DependentsDropOutcomeDropped}}
 	findings := &seedreload.Findings{Checked: true}
 	d := seedLoad(warehouse.LateBinding, seedreload.CheckMode, "bi.fx_report")
 	d.Observe(model.AttemptFacts{DependentsCheck: findings})

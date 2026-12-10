@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/stretchr/testify/assert"
@@ -89,9 +90,9 @@ func TestDropsOf_ReadsWhatTheDropDidToEachObject(t *testing.T) {
 		`"failed":[{"schema":"bi","name":"fx_daily","kind":"view","depth":1,"error":"Access Denied"}]}`))
 	require.NoError(t, err)
 	assert.Equal(t, []seedreload.Drop{
-		{Schema: "bi", Name: "fx_report", Kind: "view", Outcome: seedreload.DropDropped},
-		{Schema: "bi", Name: "fx_daily", Kind: "view", Outcome: seedreload.DropFailed, Error: "Access Denied"},
-		{Schema: "bi", Name: "Old_View", Outcome: seedreload.DropSkipped},
+		{Schema: "bi", Name: "fx_report", Kind: "view", Outcome: pkgmodel.DependentsDropOutcomeDropped},
+		{Schema: "bi", Name: "fx_daily", Kind: "view", Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: "Access Denied"},
+		{Schema: "bi", Name: "Old_View", Outcome: pkgmodel.DependentsDropOutcomeSkipped},
 	}, drops)
 }
 
@@ -167,30 +168,54 @@ func awaitDropJobs(t *testing.T, cs *fake.Clientset, n int) []string {
 }
 
 // complete gives the Job of that name its pod and marks it complete.
-func complete(t *testing.T, cs *fake.Clientset, name string) {
-	t.Helper()
+func complete(cs *fake.Clientset, name string) error {
 	ctx := context.Background()
-	_, err := cs.CoreV1().Pods("ns").Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name + "-pod", Namespace: "ns", Labels: map[string]string{"job-name": name}}}, metav1.CreateOptions{})
-	require.NoError(t, err)
+	if _, err := cs.CoreV1().Pods("ns").Create(ctx, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-pod", Namespace: "ns", Labels: map[string]string{"job-name": name}}}, metav1.CreateOptions{}); err != nil {
+		return err
+	}
 	job, err := cs.BatchV1().Jobs("ns").Get(ctx, name, metav1.GetOptions{})
-	require.NoError(t, err)
+	if err != nil {
+		return err
+	}
 	job.Status.Conditions = []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}
 	_, err = cs.BatchV1().Jobs("ns").UpdateStatus(ctx, job, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	return err
+}
+
+// completeTheFirstDrop waits until a drop Job of dropReq exists and completes
+// it; it runs off the test's goroutine, so it reports a failure instead of
+// failing the test.
+func completeTheFirstDrop(cs *fake.Clientset) error {
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		list, err := cs.BatchV1().Jobs("ns").List(context.Background(), metav1.ListOptions{})
+		if err != nil {
+			return err
+		}
+		for _, j := range list.Items {
+			if strings.HasPrefix(j.Name, dropJobName(dropReq.JobName)+"-") {
+				return complete(cs, j.Name)
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	return errors.New("no drop Job was created")
 }
 
 func TestDependentsDropper_ReadsThePodLogOfTheFinishedJobAndDeletesIt(t *testing.T) {
 	cs := generatingClientset()
 	dropper := dropTestDropper(t, cs)
-	go func() { complete(t, cs, awaitDropJobs(t, cs, 1)[0]) }()
-	// A helper that fails in its goroutine leaves the Job unfinished; the
-	// deadline ends the drop then, so the test fails instead of hanging.
+	completed := make(chan error, 1)
+	go func() { completed <- completeTheFirstDrop(cs) }()
+	// A Job never completed leaves the drop waiting; the deadline ends it
+	// then, so the test fails instead of hanging.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	log, err := dropper.run(ctx, dropReq)
 
+	require.NoError(t, <-completed)
 	require.NoError(t, err)
 	assert.Equal(t, "fake logs", log, "the fake clientset serves this body for every pod log")
 	assert.Empty(t, dropJobs(t, cs), "the drop Job is deleted once its log is read")
@@ -236,7 +261,7 @@ func TestDependentsDropper_TwoDropsOfOneAttemptEachOwnTheirJob(t *testing.T) {
 		second = names[1]
 	}
 	assert.Equal(t, []string{second}, dropJobs(t, cs), "the first drop deleted only its own Job")
-	complete(t, cs, second)
+	require.NoError(t, complete(cs, second))
 
 	require.NoError(t, <-secondDone)
 	assert.Equal(t, "fake logs", secondLog)

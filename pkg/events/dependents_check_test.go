@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/warehouse"
@@ -34,9 +35,9 @@ func TestDependentsCheckFindings_RoundTripsTheDomain(t *testing.T) {
 			{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi", Depth: 1},
 		},
 		Drops: []seedreload.Drop{
-			{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: seedreload.DropDropped},
-			{Schema: "bi", Name: "fx_old", Outcome: seedreload.DropSkipped},
-			{Schema: "bi", Name: "fx_daily", Kind: "view", Outcome: seedreload.DropFailed, Error: "permission denied"},
+			{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: pkgmodel.DependentsDropOutcomeDropped},
+			{Schema: "bi", Name: "fx_old", Outcome: pkgmodel.DependentsDropOutcomeSkipped},
+			{Schema: "bi", Name: "fx_daily", Kind: "view", Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: "permission denied"},
 		},
 	}
 	assert.Equal(t, d, events.DependentsCheckFindingsOf(d).ToDomain())

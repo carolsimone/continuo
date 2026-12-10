@@ -149,6 +149,13 @@ class IntentWithdrawalReason(StrEnum):
     CONTROL_PLANE_UNAVAILABLE = "control_plane_unavailable"
 
 
+class DependentsDropOutcome(StrEnum):
+    """What the drop after a seed's full refresh on a late_binding warehouse did to one object an operator acknowledged. Travels as `outcome` on each entry of `dependents_check.drops` in task.status.updated:v1, which run-controller stores in task_attempts.dependents_check_findings and the ui lists."""
+    DROPPED = "dropped"
+    SKIPPED = "skipped"
+    FAILED = "failed"
+
+
 class WorkerFileState(StrEnum):
     """What became of one file an attempt's recipe names, an input the worker stages into the pod or an output it stages out of it. Travels as `state` on each FileEnd of the worker protocol's Exit message (pkg/proto/worker/v1)."""
     STAGED = "staged"

@@ -570,7 +570,7 @@ execution:
     accessKeyIdKey: ""
     secretAccessKeyKey: ""
   # The ServiceAccount every Job pod execution-controller creates runs under:
-  # task, validation, seed-build, compile, schema and view-probe Jobs. The chart
+  # task, validation, seed-build, compile, schema and dependents-drop Jobs. The chart
   # creates it with no Role or RoleBinding, so it holds no Kubernetes
   # permission, and with its token not mounted; no Job pod mounts one either.
   # `name` reaches execution-controller as JOB_SERVICE_ACCOUNT, which it

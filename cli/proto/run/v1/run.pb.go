@@ -1379,9 +1379,9 @@ type PlannedTask struct {
 	// so the load creates the table again.
 	OverridesFullRefreshSetting bool `protobuf:"varint,8,opt,name=overrides_full_refresh_setting,json=overridesFullRefreshSetting,proto3" json:"overrides_full_refresh_setting,omitempty"`
 	// dependents_check_mode is the mode of the dependents check a seed's load
-	// runs before it creates its table again: "check" stops the load on an
-	// object outside continuo that reads the seed and is not acknowledged,
-	// "report" only reports. Empty on a task whose load keeps its table.
+	// runs before it creates its table again: "check", which stops the load on
+	// an object outside continuo that reads the seed and is not acknowledged.
+	// Empty on a task whose load keeps its table.
 	DependentsCheckMode string `protobuf:"bytes,9,opt,name=dependents_check_mode,json=dependentsCheckMode,proto3" json:"dependents_check_mode,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache

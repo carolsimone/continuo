@@ -208,7 +208,7 @@ func TestListRunAttempts_CarriesTheDependentsCheckFindings(t *testing.T) {
 		projection.TaskAttempt{TaskID: uuid.New(), Attempt: 0, DispatchedAt: base, DependentsCheck: &seedreload.Findings{
 			DropSemantics: "cascade", Completeness: "complete", Checked: true,
 			Dependents: []seedreload.Dependent{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi_owner", Depth: 2, Allowed: true}},
-			Drops:      []seedreload.Drop{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: seedreload.DropFailed, Error: "Access Denied"}},
+			Drops:      []seedreload.Drop{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: model.DependentsDropOutcomeFailed, Error: "Access Denied"}},
 		}},
 		projection.TaskAttempt{TaskID: uuid.New(), Attempt: 0, DispatchedAt: base},
 	)

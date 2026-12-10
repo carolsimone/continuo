@@ -1,10 +1,34 @@
 package model
 
-import "github.com/carolsimone/continuo/pkg/seedreload"
+import (
+	"strings"
 
-// AcknowledgedToDrop returns the objects an operator acknowledged that
-// execution-controller drops itself after the seed's load, judged on facts,
-// the facts the attempt settles on; nil when no drop is due. A late_binding
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/seedreload"
+)
+
+// DependentsDrop is the drop, after a seed's load on a late_binding warehouse,
+// of the objects an operator acknowledged: the seed's relation and the
+// lowercased "<schema>.<name>" of each object.
+type DependentsDrop struct {
+	Schema, Table string
+	Objects       []string
+}
+
+// FailedWith records every object of the drop as failed with why, for a drop
+// that could not run.
+func (p DependentsDrop) FailedWith(why string) []seedreload.Drop {
+	drops := make([]seedreload.Drop, len(p.Objects))
+	for i, object := range p.Objects {
+		schema, name, _ := strings.Cut(object, ".")
+		drops[i] = seedreload.Drop{Schema: schema, Name: name, Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: why}
+	}
+	return drops
+}
+
+// DependentsDropDue returns the drop of the objects an operator acknowledged
+// that execution-controller runs itself after the seed's load, judged on the
+// facts the attempt settles on; ok is false when none is due. A late_binding
 // engine leaves the objects that read a seed's table in place when the load
 // creates the table again, so the acknowledged ones are dropped once the load
 // has succeeded, as a schema_bound engine's cascade drops them inside the
@@ -13,14 +37,19 @@ import "github.com/carolsimone/continuo/pkg/seedreload"
 // acknowledged objects, whose load succeeded and whose findings hold no drops
 // yet. A load that failed drops nothing, as on a schema_bound engine, where
 // the failed load's transaction rolls the cascade back.
-func (d *Deployment) AcknowledgedToDrop(facts AttemptFacts) []string {
+func (d *Deployment) DependentsDropDue() (DependentsDrop, bool) {
 	check := d.command.DependentsCheck
 	if d.mode != ModeProduction || check == nil || check.Mode != seedreload.CheckMode ||
 		!check.Family.LeavesDependents() || len(check.Acknowledged) == 0 {
-		return nil
+		return DependentsDrop{}, false
 	}
-	if facts.DependentsCheck == nil || len(facts.DependentsCheck.Drops) > 0 || !Classify(facts).Succeeded {
-		return nil
+	findings := d.facts.DependentsCheck
+	if findings == nil || len(findings.Drops) > 0 || !Classify(d.facts).Succeeded {
+		return DependentsDrop{}, false
 	}
-	return seedreload.NormalizeObjects(check.Acknowledged)
+	schema, table, ok := SeedRelation(check.Relation)
+	if !ok {
+		return DependentsDrop{}, false
+	}
+	return DependentsDrop{Schema: schema, Table: table, Objects: seedreload.NormalizeObjects(check.Acknowledged)}, true
 }

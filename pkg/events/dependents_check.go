@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/warehouse"
 )
@@ -136,7 +137,7 @@ func (f *DependentsCheckFindings) ToDomain() *seedreload.Findings {
 		out.Dependents = append(out.Dependents, seedreload.Dependent(d))
 	}
 	for _, d := range f.Drops {
-		out.Drops = append(out.Drops, seedreload.Drop{Schema: d.Schema, Name: d.Name, Kind: d.Kind, Outcome: seedreload.DropOutcome(d.Outcome), Error: d.Error})
+		out.Drops = append(out.Drops, seedreload.Drop{Schema: d.Schema, Name: d.Name, Kind: d.Kind, Outcome: pkgmodel.DependentsDropOutcome(d.Outcome), Error: d.Error})
 	}
 	return out
 }

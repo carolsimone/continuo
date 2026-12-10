@@ -7,13 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"time"
 
 	validationmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
-	"github.com/carolsimone/continuo/pkg/events"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	batchv1 "k8s.io/api/batch/v1"
@@ -34,8 +33,6 @@ const (
 	// (workerreports.DropTimeout), so a drop that runs to this deadline still
 	// leaves time to read its pod's log.
 	dropDeadline = 30 * time.Second
-	// dropJobTTL is how long a finished drop Job stays if its deletion fails.
-	dropJobTTL = int32(120)
 	// maxDropJobNameLen keeps a drop Job name (this head, "-" and the 5
 	// characters Kubernetes adds), which Kubernetes copies into the pod's
 	// job-name label, under that label's 63 characters.
@@ -152,14 +149,14 @@ func dropsOf(log string) ([]seedreload.Drop, error) {
 	}
 	drops := make([]seedreload.Drop, 0, len(p.Dropped)+len(p.Failed)+len(p.Skipped))
 	for _, d := range p.Dropped {
-		drops = append(drops, seedreload.Drop{Schema: d.Schema, Name: d.Name, Kind: d.Kind, Outcome: seedreload.DropDropped})
+		drops = append(drops, seedreload.Drop{Schema: d.Schema, Name: d.Name, Kind: d.Kind, Outcome: pkgmodel.DependentsDropOutcomeDropped})
 	}
 	for _, f := range p.Failed {
-		drops = append(drops, seedreload.Drop{Schema: f.Schema, Name: f.Name, Kind: f.Kind, Outcome: seedreload.DropFailed, Error: f.Error})
+		drops = append(drops, seedreload.Drop{Schema: f.Schema, Name: f.Name, Kind: f.Kind, Outcome: pkgmodel.DependentsDropOutcomeFailed, Error: f.Error})
 	}
 	for _, s := range p.Skipped {
 		schema, name, _ := strings.Cut(strings.TrimSpace(s), ".")
-		drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Outcome: seedreload.DropSkipped})
+		drops = append(drops, seedreload.Drop{Schema: schema, Name: name, Outcome: pkgmodel.DependentsDropOutcomeSkipped})
 	}
 	return drops, nil
 }
@@ -167,15 +164,14 @@ func dropsOf(log string) ([]seedreload.Drop, error) {
 // dropJob builds the Job that drops req.Objects: the validation image's
 // runner with VALIDATION_OP=drop_dependents, the seed's relation as
 // PROD_SCHEMA and TABLE_NAME, the objects as DROP_DEPENDENTS_OBJECTS, the
-// relation as NODE_ID and the warehouse Secret. The error wraps
-// events.ErrPermanent when VALIDATION_IMAGE or the warehouse Secret is not
-// configured.
+// relation as NODE_ID and the warehouse Secret, as a oneShotJob. The error
+// wraps events.ErrPermanent when VALIDATION_IMAGE or the warehouse Secret is
+// not configured.
 func dropJob(req ports.DropRequest, namespace string) (*batchv1.Job, error) {
 	nodeID := req.Schema + "." + req.Table
-	image := os.Getenv("VALIDATION_IMAGE")
-	if image == "" {
-		return nil, fmt.Errorf("%w: VALIDATION_IMAGE not configured (set it to the matching continuo-python-runtime-<engine> image) for the drop of the objects that read %s",
-			events.ErrPermanent, nodeID)
+	image, err := validationImage("the drop of the objects that read " + nodeID)
+	if err != nil {
+		return nil, err
 	}
 	whFrom, err := warehouseSecretEnvFrom("the drop of the objects that read " + nodeID)
 	if err != nil {
@@ -196,25 +192,11 @@ func dropJob(req ports.DropRequest, namespace string) (*batchv1.Job, error) {
 		EnvFrom:         whFrom,
 		SecurityContext: nonrootProfile(),
 	}
-	backoffLimit := int32(0)
-	ttl := dropJobTTL
-	deadline := int64(dropDeadline / time.Second)
-	labels := map[string]string{"app": dropAppLabel}
 	spec := jobPodSpec()
 	spec.Containers = []corev1.Container{container}
 	withTmps(&spec)
-	return &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: dropJobName(req.JobName) + "-", Namespace: namespace, Labels: labels},
-		Spec: batchv1.JobSpec{
-			BackoffLimit:            &backoffLimit,
-			TTLSecondsAfterFinished: &ttl,
-			ActiveDeadlineSeconds:   &deadline,
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec:       spec,
-			},
-		},
-	}, nil
+	meta := metav1.ObjectMeta{GenerateName: dropJobName(req.JobName) + "-", Namespace: namespace, Labels: map[string]string{"app": dropAppLabel}}
+	return oneShotJob(meta, dropDeadline, spec), nil
 }
 
 // dropJobName derives the head of the drop Job's name from the attempt's Job

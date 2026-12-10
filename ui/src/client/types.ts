@@ -1,5 +1,5 @@
 import type { WireOperation } from '../server/shared/operation';
-import type { ApproverSource, AttemptStatus, HandoverReason, RunStatus, TaskStatus } from '../server/generated/vocabulary.gen';
+import type { ApproverSource, AttemptStatus, DependentsDropOutcome, HandoverReason, RunStatus, TaskStatus } from '../server/generated/vocabulary.gen';
 
 // ScheduleSummary is one schedule name: its cron when it has one, how many
 // models of the live release carry its tag, and its last run.
@@ -198,7 +198,7 @@ export interface DependentDrop {
   schema: string;
   name: string;
   kind: string;
-  outcome: 'dropped' | 'skipped' | 'failed';
+  outcome: DependentsDropOutcome;
   error: string;
 }
 

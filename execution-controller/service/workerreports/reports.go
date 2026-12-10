@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -36,7 +35,7 @@ const DropTimeout = 40 * time.Second
 // Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
 // it commits; Dropper drops the objects an operator acknowledged after a
-// late-binding seed load (model.Deployment.AcknowledgedToDrop);
+// late-binding seed load (model.Deployment.DependentsDropDue);
 // ErrorMessageMaxLen cuts the failure message an attempt reports (0 keeps it
 // whole).
 type Deps struct {
@@ -277,7 +276,7 @@ func (s *Service) record(d *model.Deployment, rec model.ExitRecord) error {
 
 // dropBefore drops, before Exit's transaction, the objects an operator
 // acknowledged for a late-binding seed load the record shows succeeded
-// (model.Deployment.AcknowledgedToDrop), judged on the facts the attempt
+// (model.Deployment.DependentsDropDue), judged on the facts the attempt
 // would settle on: the attempt is read, rec recorded on that copy, which is
 // never saved, and the read's transaction is rolled back before the drop
 // runs. It returns nil, and drops nothing, for a record with no dependents
@@ -311,31 +310,25 @@ func (s *Service) dropBefore(ctx context.Context, worker workerconn.Identity, at
 // errNoDrop rolls back dropBefore's read: it writes nothing.
 var errNoDrop = errors.New("the read before a drop writes nothing")
 
-// dropAcknowledged drops the objects d.AcknowledgedToDrop names, bounded by
-// DropTimeout, and returns what the drop did to each. A drop that cannot run
+// dropAcknowledged runs the drop d.DependentsDropDue names, bounded by
+// DropTimeout, and returns what it did to each object. A drop that cannot run
 // marks every object failed with why; it never fails the attempt, whose load
 // succeeded.
 func (s *Service) dropAcknowledged(ctx context.Context, d *model.Deployment) []seedreload.Drop {
-	objects := d.AcknowledgedToDrop(d.Facts())
-	if len(objects) == 0 {
+	drop, due := d.DependentsDropDue()
+	if !due {
 		return nil
 	}
-	cmd := d.Command()
-	schema, table, _ := model.SeedRelation(cmd.DependentsCheck.Relation)
 	dropCtx, cancel := context.WithTimeout(ctx, DropTimeout)
 	defer cancel()
-	drops, err := s.deps.Dropper.DropDependents(dropCtx, ports.DropRequest{JobName: d.JobName(), Schema: schema, Table: table, Objects: objects})
+	drops, err := s.deps.Dropper.DropDependents(dropCtx, ports.DropRequest{JobName: d.JobName(), Schema: drop.Schema, Table: drop.Table, Objects: drop.Objects})
 	if err == nil {
 		return drops
 	}
+	cmd := d.Command()
 	s.deps.Logger.Warn("The objects an operator acknowledged were not dropped after a seed load",
-		"run_id", cmd.RunID, "task_id", cmd.TaskID, "relation", cmd.DependentsCheck.Relation, "objects", objects, "error", err)
-	drops = make([]seedreload.Drop, len(objects))
-	for i, object := range objects {
-		objectSchema, name, _ := strings.Cut(object, ".")
-		drops[i] = seedreload.Drop{Schema: objectSchema, Name: name, Outcome: seedreload.DropFailed, Error: err.Error()}
-	}
-	return drops
+		"run_id", cmd.RunID, "task_id", cmd.TaskID, "relation", drop.Schema+"."+drop.Table, "objects", drop.Objects, "error", err)
+	return drop.FailedWith(err.Error())
 }
 
 // printedFacts returns what the containers printed, as the record carries

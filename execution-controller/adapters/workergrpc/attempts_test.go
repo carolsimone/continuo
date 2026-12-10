@@ -212,7 +212,9 @@ func exit(attempt, digest string, exitCode int32) *workerv1.FromWorker {
 }
 
 // heldDropper holds every drop until release is closed, and counts the drops
-// it was asked for.
+// it was asked to run: the test checks that a record sent again starts no
+// second drop, which is the count of drops asked for, so the count is what the
+// code under test left behind.
 type heldDropper struct {
 	release chan struct{}
 	asked   atomic.Int32

@@ -608,9 +608,9 @@ message PlannedTask {
   // so the load creates the table again.
   bool overrides_full_refresh_setting = 8;
   // dependents_check_mode is the mode of the dependents check a seed's load
-  // runs before it creates its table again: "check" stops the load on an
-  // object outside continuo that reads the seed and is not acknowledged,
-  // "report" only reports. Empty on a task whose load keeps its table.
+  // runs before it creates its table again: "check", which stops the load on
+  // an object outside continuo that reads the seed and is not acknowledged.
+  // Empty on a task whose load keeps its table.
   string dependents_check_mode = 9;
 }
 
