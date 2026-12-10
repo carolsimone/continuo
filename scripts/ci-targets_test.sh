@@ -95,7 +95,7 @@ order="$(grep -E '^docker (exec|run) ' "$tmp/log" | grep -oE 'agent-remediation|
 assert "it runs the four container tests in order" "[ \"\$order\" = 'agent-remediation topology-controller s3-sidecar dbt-compile-and-load ' ]"
 assert "the packaging test runs in agent-remediation" "grep -qF 'docker exec agent-remediation go test -tags integration -count=1 ./adapters/packaging/... -v' '$tmp/log'"
 assert "topology-controller's tests run in its container" "grep -qF 'docker exec topology-controller uv run pytest -v' '$tmp/log'"
-assert "s3-sidecar's tests run on the checkout's folder" "grep -qF -- '-v ${ROOT}/s3-sidecar:/app -w /app ghcr.io/astral-sh/uv:python3.12-bookworm-slim' '$tmp/log'"
+assert "s3-sidecar's tests run on the checkout's folder" "grep -qF -- '-v ${ROOT}/s3-sidecar:/app -w /app ghcr.io/astral-sh/uv:python3.13-bookworm-slim' '$tmp/log'"
 assert "the dbt tests get the MinIO settings" "grep -qF 'S3_ENDPOINT_URL=http://minio:9000 -e S3_BUCKET=continuo dbt-compile-and-load uv run --with pytest pytest tests/ -v' '$tmp/log'"
 
 STUB_FAIL=topology-controller mk test-containers
