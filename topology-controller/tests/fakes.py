@@ -1,11 +1,16 @@
 """Test doubles and handler builders shared by the candidate-handler test modules."""
+import gzip
+import hashlib
 import io
 import json
 from unittest.mock import MagicMock, create_autospec
 
 import botocore.exceptions
 
+from adapters.code_bundle_uploader import CodeBundleUploader
+from adapters.contract_bundle_writer import ContractBundleWriter
 from adapters.redis.error_class import is_infrastructure
+from adapters.topology_artifact_writer import TopologyArtifactWriter
 from config.config import _SYSTEM_RELATIONS
 from domain.model import ContractBundleRef, ManifestFile, TopologyArtifactRef
 from service.candidate_manifest_handler import CandidateManifestHandler
@@ -15,71 +20,112 @@ from service.ports import ManifestSourcePort, NoReleaseObserver
 from service.python_spec import PythonSpecBuilder
 from service.release_timings import ReleaseTimings
 
+# The bucket the S3 adapters of a ReleaseStore write to.
+BUCKET = "continuo"
 
-class RecordingArtifactWriter:
-    """A TopologyArtifactWriterPort that records every write and returns a
-    reference shaped like the real writer's. Pass `fail` to make write raise
-    it instead, and `log` to have each write append "topology_artifact" to a
-    list the test shares with the other recording fakes."""
+# The kind of each object the handler stores for a release, by the end of its key: the code
+# bundle at code-bundles/<release>/bundle.json, and the contract bundle and the topology artifact
+# under tenants/<tenant>/topologies/<release>/.
+_KINDS_BY_KEY_END = {
+    "/bundle.json": "code_bundle",
+    "/contracts.json.gz": "contract_bundle",
+    "/topology.json.gz": "topology_artifact",
+}
 
-    def __init__(self, fail: BaseException | None = None, log: list[str] | None = None) -> None:
-        self.writes: list[dict] = []
-        self.refs: list[TopologyArtifactRef] = []
-        self._fail = fail
-        self._log = log
 
-    def write(self, *, tenant_id: str, release_id: str, nodes: list[dict]) -> TopologyArtifactRef:
-        if self._fail is not None:
-            raise self._fail
-        if self._log is not None:
-            self._log.append("topology_artifact")
-        self.writes.append({"tenant_id": tenant_id, "release_id": release_id, "nodes": list(nodes)})
-        ref = TopologyArtifactRef(
-            uri=f"s3://continuo/tenants/{tenant_id}/topologies/{release_id}/topology.json.gz",
-            sha256=f"{len(self.writes):064x}",
-            node_count=len(nodes),
-        )
-        self.refs.append(ref)
-        return ref
+def _kind(key: str) -> str:
+    """The kind of the object at `key`: "code_bundle", "contract_bundle" or "topology_artifact"."""
+    for end, kind in _KINDS_BY_KEY_END.items():
+        if key.endswith(end):
+            return kind
+    raise AssertionError(f"{key} is no object the handler stores")
+
+
+class ReleaseStore:
+    """The three S3 adapters main.py gives the handler, CodeBundleUploader, ContractBundleWriter
+    and TopologyArtifactWriter, over one FakeS3, and what they stored there, read back as a reader
+    of the bucket reads it: the topology artifact and the contract bundle gunzipped and decoded,
+    the code bundle decoded.
+
+    Each reader of one object asserts that the adapters sent one put for it. The contract bundle
+    writer waits no time between its conditional puts."""
+
+    def __init__(self, s3: FakeS3 | None = None) -> None:
+        self.s3 = s3 if s3 is not None else FakeS3()
+        self.bundle_uploader = CodeBundleUploader(self.s3, BUCKET)
+        self.contract_bundle_writer = ContractBundleWriter(self.s3, BUCKET, sleep=lambda _seconds: None)
+        self.artifact_writer = TopologyArtifactWriter(self.s3, BUCKET)
+
+    @property
+    def put_order(self) -> list[str]:
+        """The kind of the object of each put the adapters sent, in the order they sent them."""
+        return [_kind(put["Key"]) for put in self.s3.puts]
+
+    @property
+    def stored(self) -> set[str]:
+        """The kinds of the objects the bucket holds."""
+        return {_kind(key) for _bucket, key in self.s3.objects}
+
+    @property
+    def artifact_bytes(self) -> bytes:
+        """The stored bytes of the topology artifact: its gzipped canonical JSON."""
+        return self._body("topology_artifact")
+
+    @property
+    def artifact(self) -> dict:
+        """The document of the topology artifact stored."""
+        return json.loads(gzip.decompress(self.artifact_bytes))
 
     @property
     def nodes(self) -> list[dict]:
-        """The nodes of the one artifact this writer stored."""
-        assert len(self.writes) == 1, f"expected one artifact write, got {len(self.writes)}"
-        return self.writes[0]["nodes"]
-
-
-class RecordingContractBundleWriter:
-    """A ContractBundleWriterPort that records every write and returns a
-    reference shaped like the real writer's. Pass `fail` to make write raise
-    it instead, and `log` to have each write append "contract_bundle" to a
-    list the test shares with the other recording fakes."""
-
-    def __init__(self, fail: BaseException | None = None, log: list[str] | None = None) -> None:
-        self.writes: list[dict] = []
-        self.refs: list[ContractBundleRef] = []
-        self._fail = fail
-        self._log = log
-
-    def write(self, *, tenant_id: str, release_id: str, document: dict) -> ContractBundleRef:
-        if self._fail is not None:
-            raise self._fail
-        if self._log is not None:
-            self._log.append("contract_bundle")
-        self.writes.append({"tenant_id": tenant_id, "release_id": release_id, "document": document})
-        ref = ContractBundleRef(
-            uri=f"s3://continuo/tenants/{tenant_id}/topologies/{release_id}/contracts.json.gz",
-            sha256=f"{len(self.writes):064x}",
-            by_family=dict(document["summary"]["by_family"]),
-        )
-        self.refs.append(ref)
-        return ref
+        """The nodes of the topology artifact stored, in its order: by unique_id."""
+        return self.artifact["nodes"]
 
     @property
-    def document(self) -> dict:
-        """The document of the one bundle this writer stored."""
-        assert len(self.writes) == 1, f"expected one contract bundle write, got {len(self.writes)}"
-        return self.writes[0]["document"]
+    def artifact_ref(self) -> TopologyArtifactRef:
+        """The reference of the topology artifact stored: its URI, the SHA-256 of its stored bytes
+        and the number of its nodes."""
+        return TopologyArtifactRef(
+            uri=self._uri("topology_artifact"),
+            sha256=hashlib.sha256(self.artifact_bytes).hexdigest(),
+            node_count=len(self.nodes),
+        )
+
+    @property
+    def contract_bundle(self) -> dict:
+        """The document of the contract bundle stored."""
+        return json.loads(gzip.decompress(self._body("contract_bundle")))
+
+    @property
+    def contract_bundle_ref(self) -> ContractBundleRef:
+        """The reference of the contract bundle stored: its URI, the SHA-256 of its stored bytes
+        and its `summary.by_family`."""
+        return ContractBundleRef(
+            uri=self._uri("contract_bundle"),
+            sha256=hashlib.sha256(self._body("contract_bundle")).hexdigest(),
+            by_family=self.contract_bundle["summary"]["by_family"],
+        )
+
+    @property
+    def code_bundle(self) -> dict:
+        """The code bundle stored."""
+        return json.loads(self._body("code_bundle"))
+
+    @property
+    def code_bundle_uri(self) -> str:
+        """The URI of the code bundle stored."""
+        return self._uri("code_bundle")
+
+    def _key(self, kind: str) -> str:
+        keys = [put["Key"] for put in self.s3.puts if _kind(put["Key"]) == kind]
+        assert len(keys) == 1, f"expected one {kind} put, got {len(keys)}"
+        return keys[0]
+
+    def _body(self, kind: str) -> bytes:
+        return self.s3.objects[(BUCKET, self._key(kind))]
+
+    def _uri(self, kind: str) -> str:
+        return f"s3://{BUCKET}/{self._key(kind)}"
 
 
 def make_uploader(uri=""):
@@ -88,56 +134,29 @@ def make_uploader(uri=""):
     return uploader
 
 
-class FakeBundleUploader:
-    """Records (release_id, bundle) calls and returns a canned URI.
-
-    Pass `fail` to make `upload` raise instead — the failing variant used to
-    exercise the CodeBundleUploadFailed path — and `log` to have each upload
-    append "code_bundle" to a list the test shares with the other recording
-    fakes.
-    """
-
-    def __init__(self, uri: str = "s3://continuo/code-bundles/rel-1/bundle.json", fail: Exception | None = None,
-                 log: list[str] | None = None):
-        self.uploads: list[tuple[str, dict]] = []
-        self._uri = uri
-        self._fail = fail
-        self._log = log
-
-    def upload(self, release_id: str, bundle: dict) -> str:
-        if self._fail is not None:
-            raise self._fail
-        if self._log is not None:
-            self._log.append("code_bundle")
-        self.uploads.append((release_id, bundle))
-        return self._uri
-
-
 # The URI the spec uploader of build_handler answers when a test gives none.
 _SPEC_URI = "s3://continuo/candidate-sql/rel-1/candidate_test_schema.py_metrics.json"
 
 
-def build_handler(source, publisher, *, spec_uploader=None, bundle_uploader=None, dialect="postgres",
-                  image_tags=None, artifact_writer=None, contract_bundle_writer=None,
-                  system_relations=_SYSTEM_RELATIONS["postgres"], clock=None, memory=None,
+def build_handler(source, publisher, *, spec_uploader=None, store=None, dialect="postgres",
+                  image_tags=None, system_relations=_SYSTEM_RELATIONS["postgres"], clock=None, memory=None,
                   observer=None, validator=None, ontology_enabled=False, progress=None,
                   image_digests=None) -> CandidateManifestHandler:
-    """Build a handler pinned to the postgres dialect and its system relations,
-    a fake bundle uploader, a recording artifact writer, a recording contract
-    bundle writer, empty image-tag and image-digest maps, no release observer and the ontology
-    switch off unless a test names otherwise. Outages are recognised by the
-    consumer's own classifier.
+    """Build a handler pinned to the postgres dialect and its system relations, the S3 adapters of
+    `store` (a ReleaseStore of its own unless a test passes one to read what was stored), empty
+    image-tag and image-digest maps, no release observer and the ontology switch off unless a test
+    names otherwise. Outages are recognised by the consumer's own classifier.
 
     `spec_uploader` stores each Python node's validation spec; a test that
     asserts on the specs passes its own, else a mock that answers a canned URI.
     """
+    store = store if store is not None else ReleaseStore()
     return CandidateManifestHandler(
         source=source,
         publisher=publisher,
-        bundle_uploader=bundle_uploader if bundle_uploader is not None else FakeBundleUploader(),
-        artifact_writer=artifact_writer if artifact_writer is not None else RecordingArtifactWriter(),
-        contract_bundle_writer=(
-            contract_bundle_writer if contract_bundle_writer is not None else RecordingContractBundleWriter()),
+        bundle_uploader=store.bundle_uploader,
+        artifact_writer=store.artifact_writer,
+        contract_bundle_writer=store.contract_bundle_writer,
         spec_builder=PythonSpecBuilder(spec_uploader if spec_uploader is not None else make_uploader(_SPEC_URI)),
         dialect=dialect,
         system_relations=system_relations,
@@ -208,7 +227,9 @@ def source_of(*files):
 class FakeClock:
     """A ClockPort whose time the test controls. `now()` returns `t`, then adds
     `step` to it, so a `step` of 1.0 makes every pair of reads (a stage's entry
-    and exit) one second apart."""
+    and exit) one second apart. No contract test holds it to the real adapter,
+    MonotonicClock (adapters/process.py), because a test cannot control the time
+    that clock reads."""
 
     def __init__(self, step: float = 0.0) -> None:
         self.t = 0.0
@@ -222,7 +243,9 @@ class FakeClock:
 
 class ScriptedMemoryProbe:
     """A MemoryProbePort that returns its readings in turn, then repeats the
-    last one. `calls` counts the readings taken."""
+    last one. `calls` counts the readings taken. No contract test holds it to the
+    real adapter, ResidentMemoryProbe (adapters/process.py), because a test cannot
+    control the resident memory of its own process that probe reads."""
 
     def __init__(self, *readings: int) -> None:
         assert readings, "a probe needs at least one reading"
@@ -241,18 +264,23 @@ def client_error(code: str, status: int, operation: str) -> botocore.exceptions.
 
 
 class FakeS3:
-    """The two calls the contract bundle writer makes, over a dict. A key that is not there answers
-    the way S3 does: a ClientError whose code is NoSuchKey. A put with
-    IfNoneMatch="*" on a key that is there answers 412 PreconditionFailed and
-    stores nothing. before_put runs before each put is applied, so a test can
-    store another writer's bytes between the writer's read and its put; put_errors
-    are raised by the puts in order, one each, before anything is stored."""
+    """The two calls the S3 adapters make, put_object and get_object, over a dict.
+    A key that is not there answers the way S3 does: a ClientError whose code is
+    NoSuchKey (404). A put stores its body, replacing what the key held, and a put
+    with IfNoneMatch="*" on a key that is there answers 412 PreconditionFailed and
+    stores nothing. tests/test_fake_s3_contract.py holds these answers to a real S3
+    store's. before_put runs before each put is applied, so a test can store another
+    writer's bytes between the writer's read and its put; put_error is raised by every
+    put, or only by the puts to put_error_key when a test names one; put_errors are
+    raised by the puts in order, one each; each of these is raised before anything
+    is stored."""
 
     def __init__(
         self,
         *,
         get_error: Exception | None = None,
         put_error: Exception | None = None,
+        put_error_key: str | None = None,
         put_errors: list[Exception] | None = None,
         before_put=None,
     ) -> None:
@@ -261,6 +289,7 @@ class FakeS3:
         self.gets: list[dict] = []
         self._get_error = get_error
         self._put_error = put_error
+        self._put_error_key = put_error_key
         self._put_errors = list(put_errors or [])
         self._before_put = before_put
 
@@ -279,7 +308,7 @@ class FakeS3:
         self.puts.append({"Bucket": Bucket, "Key": Key, "Body": Body, **kwargs})
         if self._before_put is not None:
             self._before_put(self)
-        if self._put_error is not None:
+        if self._put_error is not None and self._put_error_key in (None, Key):
             raise self._put_error
         if self._put_errors:
             raise self._put_errors.pop(0)

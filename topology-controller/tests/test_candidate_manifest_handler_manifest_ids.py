@@ -8,18 +8,18 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 from domain.model import ManifestFile
-from tests.fakes import RecordingArtifactWriter, build_handler, source_of
+from tests.fakes import ReleaseStore, build_handler, source_of
 from tests.odcs_fixtures import bundle_file, demo_nodes
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def _artifact_nodes(*files) -> dict[str, dict]:
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     publisher = MagicMock()
-    build_handler(source_of(*files), publisher, artifact_writer=writer).handle(release_id="rel-2")
+    build_handler(source_of(*files), publisher, store=store).handle(release_id="rel-2")
     assert publisher.publish_ok.call_count == 1, publisher.publish_failed.call_args_list
-    return {node["unique_id"]: node for node in writer.writes[0]["nodes"]}
+    return {node["unique_id"]: node for node in store.nodes}
 
 
 def test_a_dbt_node_names_its_manifest_id_and_the_release_that_wrote_its_manifest():

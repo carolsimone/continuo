@@ -2,7 +2,6 @@
 code bundle and before the topology artifact, holding the stored form of each Python
 contract of the release."""
 import gzip
-import hashlib
 import json
 from pathlib import Path
 from unittest.mock import MagicMock, create_autospec
@@ -13,18 +12,16 @@ import pytest
 from continuo_contracts.errors import CanonicalJsonError
 
 import service.contract_bundle as contract_bundle_module
-from adapters.contract_bundle_writer import ContractBundleWriter
 from adapters.redis.error_class import is_infrastructure
 from domain.contract_vocabulary import ParseFailureKind
 from domain.model import FailedNode, ManifestFile
 from service.ports import ManifestSourcePort
 from service.release_timings import ReleaseOutcome, Stage
 from tests.fakes import (
-    FakeBundleUploader,
+    BUCKET,
     FakeClock,
     FakeS3,
-    RecordingArtifactWriter,
-    RecordingContractBundleWriter,
+    ReleaseStore,
     build_handler,
     dbt_node,
     source_of,
@@ -47,14 +44,14 @@ def _dbt_source(*names: str):
     return source
 
 
-def _dbt_handler(log, *, fail=None, publisher=None, names=("manifest_service1.json",)):
+def _dbt_handler(*, fail=None, publisher=None, names=("manifest_service1.json",)):
+    """A handler over the dbt fixture manifests `names` and the store its S3 adapters write to,
+    where every put of the contract bundle of release rel-1 raises `fail` when a test gives one."""
     publisher = publisher if publisher is not None else MagicMock()
-    bundle_writer = RecordingContractBundleWriter(fail=fail, log=log)
-    topology_writer = RecordingArtifactWriter(log=log)
-    handler = build_handler(
-        _dbt_source(*names), publisher, bundle_uploader=FakeBundleUploader(log=log),
-        artifact_writer=topology_writer, contract_bundle_writer=bundle_writer)
-    return handler, publisher, bundle_writer, topology_writer
+    bundle_key = contract_bundle_module.contract_bundle_key("default", "rel-1")
+    store = ReleaseStore(FakeS3(put_error=fail, put_error_key=bundle_key))
+    handler = build_handler(_dbt_source(*names), publisher, store=store)
+    return handler, publisher, store
 
 
 def _failed_kwargs(publisher):
@@ -66,51 +63,47 @@ def _failed_kwargs(publisher):
 # --- every ok release writes one bundle ----------------------------------------
 
 def test_every_ok_release_writes_one_bundle_before_the_topology_artifact():
-    log: list[str] = []
-    handler, publisher, bundle_writer, topology_writer = _dbt_handler(log)
+    handler, publisher, store = _dbt_handler()
 
     handler.handle(release_id="rel-1")
 
-    assert log == ["code_bundle", "contract_bundle", "topology_artifact"]
-    [write] = bundle_writer.writes
-    assert (write["tenant_id"], write["release_id"]) == ("default", "rel-1")
-    [(unique_id, contract)] = write["document"]["contracts"].items()
+    assert store.put_order == ["code_bundle", "contract_bundle", "topology_artifact"]
+    assert store.contract_bundle_ref.uri == "s3://continuo/tenants/default/topologies/rel-1/contracts.json.gz"
+    document = store.contract_bundle
+    [(unique_id, contract)] = document["contracts"].items()
     assert (unique_id, contract["family"], contract["project"], contract["source"]["path"]) == (
         "test_schema.users", "dbt", "service-1", "models/users.sql")
-    assert write["document"]["summary"] == {"contracts": 1, "by_family": {"dbt": 1}, "invalid": 0, "skipped": 0}
+    assert document["summary"] == {"contracts": 1, "by_family": {"dbt": 1}, "invalid": 0, "skipped": 0}
     publisher.publish_ok.assert_called_once()
     kwargs = publisher.publish_ok.call_args.kwargs
-    assert kwargs["contract_bundle"] == bundle_writer.refs[0]
-    assert kwargs["artifact"] == topology_writer.refs[0]
+    assert kwargs["contract_bundle"] == store.contract_bundle_ref
+    assert kwargs["artifact"] == store.artifact_ref
 
 
 def test_a_release_with_no_manifest_writes_an_empty_bundle_too():
-    log: list[str] = []
     source = create_autospec(ManifestSourcePort)
     source.list_manifests.return_value = []
     publisher = MagicMock()
-    bundle_writer = RecordingContractBundleWriter(log=log)
-    handler = build_handler(
-        source, publisher, artifact_writer=RecordingArtifactWriter(log=log),
-        contract_bundle_writer=bundle_writer)
+    store = ReleaseStore()
+    handler = build_handler(source, publisher, store=store)
 
     handler.handle(release_id="rel-empty")
 
-    assert log == ["contract_bundle", "topology_artifact"]
-    assert bundle_writer.document["contracts"] == {}
-    assert bundle_writer.document["provenance"] == {}
-    assert bundle_writer.document["release_id"] == "rel-empty"
+    assert store.put_order == ["contract_bundle", "topology_artifact"]
+    assert store.contract_bundle["contracts"] == {}
+    assert store.contract_bundle["provenance"] == {}
+    assert store.contract_bundle["release_id"] == "rel-empty"
     publisher.publish_ok.assert_called_once()
-    assert publisher.publish_ok.call_args.kwargs["contract_bundle"] == bundle_writer.refs[0]
+    assert publisher.publish_ok.call_args.kwargs["contract_bundle"] == store.contract_bundle_ref
 
 
 def test_the_bundle_holds_the_stored_form_of_each_python_contract(tmp_path):
-    bundle_writer = RecordingContractBundleWriter()
+    store = ReleaseStore()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
-    build_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
 
-    doc = bundle_writer.document
+    doc = store.contract_bundle
     assert sorted(doc["contracts"]) == ["analytics.demo_orders_csv", "analytics.fx_eur_usd_rates", "analytics.py_daily_kpis"]
     kpis = doc["contracts"]["analytics.py_daily_kpis"]
     assert kpis["family"] == "python"
@@ -126,15 +119,15 @@ def test_the_bundle_holds_the_stored_form_of_each_python_contract(tmp_path):
 
 
 def test_the_content_hash_of_a_contract_is_the_nodes_content_hash(tmp_path):
-    bundle_writer, topology_writer = RecordingContractBundleWriter(), RecordingArtifactWriter()
+    store = ReleaseStore()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
     build_handler(
-        source, MagicMock(), contract_bundle_writer=bundle_writer, artifact_writer=topology_writer,
+        source, MagicMock(), store=store,
     ).handle(release_id="rel-1")
 
-    from_topology = {n["unique_id"]: n["content_hash"] for n in topology_writer.nodes if n["node_type"] != "unknown-external"}
-    from_bundle = {uid: c["content_hash"] for uid, c in bundle_writer.document["contracts"].items()}
+    from_topology = {n["unique_id"]: n["content_hash"] for n in store.nodes if n["node_type"] != "unknown-external"}
+    from_bundle = {uid: c["content_hash"] for uid, c in store.contract_bundle["contracts"].items()}
     assert from_bundle == from_topology
 
 
@@ -146,18 +139,18 @@ def test_a_contract_reads_the_tables_its_queries_name_and_no_system_relation(tmp
         query,
         "select d.created_at, d.amount_eur from warehouse.analytics.daily_transactions d, pg_catalog.pg_class c")
     assert text != demo_text("py_daily_kpis")
-    bundle_writer = RecordingContractBundleWriter()
+    store = ReleaseStore()
     source = source_of(bundle_file(tmp_path, [bundle_node(KPIS_PATH, text)]))
 
-    build_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
 
-    [table] = bundle_writer.document["contracts"]["analytics.py_daily_kpis"]["document"]["schema"]
+    [table] = store.contract_bundle["contracts"]["analytics.py_daily_kpis"]["document"]["schema"]
     assert table["customProperties"] == [
         {"property": "reads", "value": ["analytics.daily_transactions"], "vendor": "continuo"}]
 
 
 def test_each_python_project_has_its_own_provenance(tmp_path):
-    bundle_writer = RecordingContractBundleWriter()
+    store = ReleaseStore()
     first, second = tmp_path / "first", tmp_path / "second"
     first.mkdir()
     second.mkdir()
@@ -168,9 +161,9 @@ def test_each_python_project_has_its_own_provenance(tmp_path):
                     producer_runtime="0.12.0", image_packages={}),
     )
 
-    build_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
 
-    assert bundle_writer.document["provenance"] == {
+    assert store.contract_bundle["provenance"] == {
         "service-a": {"continuo_python_runtime": "0.13.0", "image_packages": {"pyarrow": "26.0.0"}},
         "service-b": {"continuo_python_runtime": "0.12.0", "image_packages": {}},
     }
@@ -184,7 +177,7 @@ def test_an_id_two_python_projects_declare_is_left_out_of_the_bundle_and_the_rel
     duplicate_table to reject (it names both projects): the parse publishes ok, the topology
     holds both nodes, and the bundle holds neither contract of the shared id, whichever
     project comes first. Each node keeps the tables its own SQL reads."""
-    bundle_writer, topology_writer, publisher = RecordingContractBundleWriter(), RecordingArtifactWriter(), MagicMock()
+    store, publisher = ReleaseStore(), MagicMock()
     other_reads = demo_text("py_daily_kpis").replace(
         "from analytics.daily_transactions", "from raw.other_transactions")
     files = {}
@@ -200,16 +193,16 @@ def test_an_id_two_python_projects_declare_is_left_out_of_the_bundle_and_the_rel
     with caplog.at_level("WARNING"):
         build_handler(
             source_of(files[first_project], files[second_project]), publisher,
-            contract_bundle_writer=bundle_writer, artifact_writer=topology_writer,
+            store=store,
         ).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
     publisher.publish_ok.assert_called_once()
-    assert sorted(bundle_writer.document["contracts"]) == ["analytics.demo_orders_csv"]
-    assert bundle_writer.document["summary"]["contracts"] == 1
+    assert sorted(store.contract_bundle["contracts"]) == ["analytics.demo_orders_csv"]
+    assert store.contract_bundle["summary"]["contracts"] == 1
     kpis = sorted(
         (n["project_name"], sorted(n["upstream_unique_ids"]))
-        for n in topology_writer.nodes if n["unique_id"] == "analytics.py_daily_kpis")
+        for n in store.nodes if n["unique_id"] == "analytics.py_daily_kpis")
     assert kpis == [
         ("service-a", ["analytics.daily_transactions"]),
         ("service-b", ["raw.other_transactions"]),
@@ -222,14 +215,14 @@ def test_an_id_two_python_projects_declare_is_left_out_of_the_bundle_and_the_rel
 # --- the bundle's timings and the stages ------------------------------------------
 
 def test_the_bundle_timings_hold_every_stage_before_its_own_write(tmp_path):
-    bundle_writer = RecordingContractBundleWriter()
+    store = ReleaseStore()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
     build_handler(
-        source, MagicMock(), contract_bundle_writer=bundle_writer, clock=FakeClock(step=0.001),
+        source, MagicMock(), store=store, clock=FakeClock(step=0.001),
     ).handle(release_id="rel-1")
 
-    stages = bundle_writer.document["timings"]["stages_ms"]
+    stages = store.contract_bundle["timings"]["stages_ms"]
     assert {"download", "python_parse", "registry", "resolve", "code_bundle", "contract_validation",
             "canonical_hashing"} <= set(stages)
     assert not {"contract_bundle", "topology_artifact", "publish"} & set(stages)
@@ -238,12 +231,12 @@ def test_the_bundle_timings_hold_every_stage_before_its_own_write(tmp_path):
 
 
 def test_the_bundle_timings_count_the_nodes_the_release_holds(tmp_path):
-    bundle_writer = RecordingContractBundleWriter()
+    store = ReleaseStore()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
-    build_handler(source, MagicMock(), contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
 
-    timings = bundle_writer.document["timings"]
+    timings = store.contract_bundle["timings"]
     assert timings["nodes"]["python"] == 3
     assert timings["nodes"]["external"] == 1, "analytics.daily_transactions is read and built by no node"
     assert timings["columns"]["python"] > 0
@@ -262,9 +255,7 @@ def test_canonical_hashing_is_timed(tmp_path):
 
 
 def test_canonical_hashing_of_a_dbt_release_counts_its_dbt_contracts():
-    log: list[str] = []
-    handler, _publisher, _bundle_writer, _topology_writer = _dbt_handler(
-        log, names=("manifest_service1.json", "manifest_service2.json"))
+    handler, _publisher, _store = _dbt_handler(names=("manifest_service1.json", "manifest_service2.json"))
 
     timings = handler.handle(release_id="rel-1")
 
@@ -294,13 +285,13 @@ def _unknown_kind_release(tmp_path):
     "release", [_invalid_contract_release, _invalid_sql_release, _unknown_kind_release],
     ids=["invalid-contract", "invalid-sql", "unknown-kind"])
 def test_no_contract_bundle_is_written_for_a_rejected_release(tmp_path, release):
-    publisher, bundle_writer = MagicMock(), RecordingContractBundleWriter()
+    publisher, store = MagicMock(), ReleaseStore()
 
-    timings = build_handler(release(tmp_path), publisher, contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    timings = build_handler(release(tmp_path), publisher, store=store).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_called_once()
     publisher.publish_ok.assert_not_called()
-    assert bundle_writer.writes == []
+    assert "contract_bundle" not in store.stored
     assert timings.outcome is ReleaseOutcome.FAILED
     assert timings.stages[Stage.CANONICAL_HASHING].runs == 0
     assert timings.stages[Stage.CONTRACT_BUNDLE].runs == 0
@@ -324,14 +315,10 @@ def _kpis_reading(table: str, *, name: str = "py_daily_kpis") -> dict:
     ],
     ids=["whitespace", "dot", "schema-whitespace"])
 def test_a_table_the_contract_cannot_list_rejects_the_release_as_an_invalid_contract(tmp_path, table, written, reason):
-    publisher, bundle_writer, topology_writer = MagicMock(), RecordingContractBundleWriter(), RecordingArtifactWriter()
-    log: list[str] = []
+    publisher, store = MagicMock(), ReleaseStore()
     source = source_of(bundle_file(tmp_path, [_kpis_reading(table), demo_node("demo_orders_csv")]))
 
-    timings = build_handler(
-        source, publisher, contract_bundle_writer=bundle_writer, artifact_writer=topology_writer,
-        bundle_uploader=FakeBundleUploader(log=log),
-    ).handle(release_id="rel-1")
+    timings = build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_CONTRACT
@@ -346,7 +333,7 @@ def test_a_table_the_contract_cannot_list_rejects_the_release_as_an_invalid_cont
     )]
     assert timings.contract_failures == {("normalise", "value"): 1}
     assert (timings.outcome, timings.failure_kind) == (ReleaseOutcome.FAILED, ParseFailureKind.INVALID_CONTRACT)
-    assert bundle_writer.writes == [] and topology_writer.writes == [] and log == []
+    assert store.stored == set()
     assert timings.stages[Stage.CANONICAL_HASHING].runs == 0
 
 
@@ -396,13 +383,13 @@ def test_a_contract_reading_two_such_tables_names_both_in_one_node(tmp_path):
 
 
 def test_a_system_relation_with_an_odd_name_is_not_a_table_the_contract_lists(tmp_path):
-    publisher, bundle_writer = MagicMock(), RecordingContractBundleWriter()
+    publisher, store = MagicMock(), ReleaseStore()
     source = source_of(bundle_file(tmp_path, [_kpis_reading('pg_catalog."odd name"')]))
 
-    build_handler(source, publisher, contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     publisher.publish_ok.assert_called_once()
-    [table] = bundle_writer.document["contracts"]["analytics.py_daily_kpis"]["document"]["schema"]
+    [table] = store.contract_bundle["contracts"]["analytics.py_daily_kpis"]["document"]["schema"]
     assert [p for p in table.get("customProperties", []) if p["property"] == "reads"] == []
 
 
@@ -414,19 +401,17 @@ def test_a_genuine_library_error_still_fails_the_release_as_internal_and_counts_
         raise CanonicalJsonError("$: not writable")
 
     monkeypatch.setattr(contract_bundle_module, failing, refuse)
-    publisher, bundle_writer, topology_writer = MagicMock(), RecordingContractBundleWriter(), RecordingArtifactWriter()
+    publisher, store = MagicMock(), ReleaseStore()
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
-    timings = build_handler(
-        source, publisher, contract_bundle_writer=bundle_writer, artifact_writer=topology_writer,
-    ).handle(release_id="rel-1")
+    timings = build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INTERNAL
     assert kwargs["failed_nodes"] == []
     assert "not writable" in kwargs["detail"]
     assert timings.contract_failures == {("normalise" if failing == "normalise_python" else "hash", "value"): 1}
-    assert bundle_writer.writes == [] and topology_writer.writes == []
+    assert not {"contract_bundle", "topology_artifact"} & store.stored
 
 
 # --- a failed bundle write follows the outage rule -------------------------------
@@ -448,8 +433,7 @@ _OUTAGES = [
 def test_a_failed_bundle_write_follows_the_outage_rule(outage):
     """An outage reaches the consumer to wait out, publishes nothing and leaves the topology
     artifact unwritten, so the release waits in parsing."""
-    log: list[str] = []
-    handler, publisher, _bundle_writer, topology_writer = _dbt_handler(log, fail=outage)
+    handler, publisher, store = _dbt_handler(fail=outage)
 
     with pytest.raises(type(outage)) as raised:
         handler.handle(release_id="rel-1")
@@ -457,15 +441,14 @@ def test_a_failed_bundle_write_follows_the_outage_rule(outage):
     assert is_infrastructure(raised.value)
     publisher.publish_ok.assert_not_called()
     publisher.publish_failed.assert_not_called()
-    assert topology_writer.writes == []
+    assert "topology_artifact" not in store.stored
 
 
 def test_a_refused_bundle_write_fails_the_release_as_internal():
     denied = botocore.exceptions.ClientError(
         {"Error": {"Code": "AccessDenied", "Message": "denied"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
         "PutObject")
-    log: list[str] = []
-    handler, publisher, _bundle_writer, topology_writer = _dbt_handler(log, fail=denied)
+    handler, publisher, store = _dbt_handler(fail=denied)
 
     timings = handler.handle(release_id="rel-1")
 
@@ -473,7 +456,7 @@ def test_a_refused_bundle_write_fails_the_release_as_internal():
     assert kwargs["failure_kind"] == ParseFailureKind.INTERNAL
     assert kwargs["failed_nodes"] == []
     assert "AccessDenied" in kwargs["detail"]
-    assert topology_writer.writes == []
+    assert "topology_artifact" not in store.stored
     assert (timings.outcome, timings.failure_kind) == (ReleaseOutcome.FAILED, ParseFailureKind.INTERNAL)
 
 
@@ -481,7 +464,7 @@ def test_the_bundle_write_is_timed_as_its_own_stage_even_when_it_fails():
     denied = botocore.exceptions.ClientError(
         {"Error": {"Code": "AccessDenied", "Message": "denied"}, "ResponseMetadata": {"HTTPStatusCode": 403}},
         "PutObject")
-    handler, _publisher, _bundle_writer, _topology_writer = _dbt_handler([], fail=denied)
+    handler, _publisher, _store = _dbt_handler(fail=denied)
 
     timings = handler.handle(release_id="rel-1")
 
@@ -497,48 +480,40 @@ def _service_1_manifest(tmp_path) -> ManifestFile:
     return ManifestFile(path=str(path), image_tag="", declared_project="service-1")
 
 
-def _handle_with(s3: FakeS3, *files: ManifestFile, clock: FakeClock) -> MagicMock:
+def _handle_with(store: ReleaseStore, *files: ManifestFile, clock: FakeClock) -> MagicMock:
     publisher = MagicMock()
-    build_handler(source_of(*files), publisher, contract_bundle_writer=ContractBundleWriter(s3, "b"),
-                   clock=clock).handle(release_id="rel-1")
+    build_handler(source_of(*files), publisher, store=store, clock=clock).handle(release_id="rel-1")
     publisher.publish_failed.assert_not_called()
     return publisher
-
-
-def _stored_summary(s3: FakeS3) -> dict:
-    return json.loads(gzip.decompress(s3.get("b", contract_bundle_module.contract_bundle_key("default", "rel-1"))))[
-        "summary"]
 
 
 def test_a_release_whose_bundle_another_parse_stored_publishes_the_stored_bundles_counts(tmp_path):
     """An older topology-controller stored the bundle of the release with its Python contracts only,
     and stopped before it published. The parse of the redelivered request builds dbt contracts too,
     but the store keeps the first bundle, which catalog reads: the event counts what it holds."""
-    s3 = FakeS3()
+    store = ReleaseStore()
     python_file = bundle_file(tmp_path, demo_nodes())
-    first = _handle_with(s3, python_file, clock=FakeClock())
+    first = _handle_with(store, python_file, clock=FakeClock())
 
-    second = _handle_with(s3, python_file, _service_1_manifest(tmp_path), clock=FakeClock(step=0.001))
+    second = _handle_with(store, python_file, _service_1_manifest(tmp_path), clock=FakeClock(step=0.001))
 
-    stored = s3.get("b", contract_bundle_module.contract_bundle_key("default", "rel-1"))
     kwargs = second.publish_ok.call_args.kwargs
-    assert _stored_summary(s3)["by_family"] == {"python": 3}
+    assert store.contract_bundle["summary"]["by_family"] == {"python": 3}
     assert dict(kwargs["contracts_by_family"]) == {"python": 3}
-    assert kwargs["contract_bundle"].sha256 == hashlib.sha256(stored).hexdigest()
+    assert kwargs["contract_bundle"] == store.contract_bundle_ref, "the SHA-256 is the stored bytes'"
     assert kwargs["contract_bundle"] == first.publish_ok.call_args.kwargs["contract_bundle"]
-    assert len(s3.puts) == 1
+    assert store.put_order.count("contract_bundle") == 1
 
 
 def test_a_stored_bundle_that_cannot_be_read_fails_the_release_as_internal(tmp_path):
-    s3 = FakeS3()
-    s3.objects[("b", contract_bundle_module.contract_bundle_key("default", "rel-1"))] = gzip.compress(b"[]", mtime=0)
+    store = ReleaseStore()
+    store.s3.objects[(BUCKET, contract_bundle_module.contract_bundle_key("default", "rel-1"))] = gzip.compress(
+        b"[]", mtime=0)
     publisher = MagicMock()
-    topology_writer = RecordingArtifactWriter()
 
-    build_handler(source_of(_service_1_manifest(tmp_path)), publisher, artifact_writer=topology_writer,
-                   contract_bundle_writer=ContractBundleWriter(s3, "b")).handle(release_id="rel-1")
+    build_handler(source_of(_service_1_manifest(tmp_path)), publisher, store=store).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INTERNAL
     assert "is stored and holds no summary.by_family of counts" in kwargs["detail"]
-    assert topology_writer.writes == []
+    assert "topology_artifact" not in store.stored

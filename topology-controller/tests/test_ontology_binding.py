@@ -12,7 +12,7 @@ from domain.exceptions import InvalidOntologyError
 from domain.model import ManifestFile, ManifestKind
 from service.ontology_binding import ReleaseOntology, load_release_ontology
 from service.release_timings import Stage
-from tests.fakes import RecordingContractBundleWriter, build_handler, source_of
+from tests.fakes import ReleaseStore, build_handler, source_of
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -59,15 +59,11 @@ def dbt_file():
     return ManifestFile(path=str(FIXTURES / "manifest_service1.json"), image_tag="")
 
 
-def handle(files, *, enabled, writer=None):
-    publisher = MagicMock()
-    bundle_writer = writer if writer is not None else RecordingContractBundleWriter()
-    handler = build_handler(
-        source_of(*files), publisher, contract_bundle_writer=bundle_writer,
-        ontology_enabled=enabled,
-    )
+def handle(files, *, enabled):
+    publisher, store = MagicMock(), ReleaseStore()
+    handler = build_handler(source_of(*files), publisher, store=store, ontology_enabled=enabled)
     timings = handler.handle(release_id="rel-1")
-    return publisher, timings, bundle_writer
+    return publisher, timings, store
 
 
 def failed_kwargs(publisher):
@@ -150,7 +146,7 @@ def test_with_the_switch_off_an_ontology_is_logged_and_ignored(tmp_path, caplog)
     """An ontology file that would not load is ignored too: nothing reads it."""
     broken = ontology_file(tmp_path, "principals: [")
     with caplog.at_level(logging.INFO, logger="service.candidate_manifest_handler"):
-        publisher, timings, writer = handle([dbt_file(), broken], enabled=False)
+        publisher, timings, store = handle([dbt_file(), broken], enabled=False)
 
     publisher.publish_ok.assert_called_once()
     (record,) = [r for r in caplog.records if r.getMessage() == "candidate: the ontology switch is off, so the ontology is ignored"]
@@ -158,7 +154,7 @@ def test_with_the_switch_off_an_ontology_is_logged_and_ignored(tmp_path, caplog)
     assert (record.release_id, record.project) == ("rel-1", "company-ontology")
     assert timings.stages[Stage.ONTOLOGY].runs == 0
     # A release that ran no ontology stage leaves the stage out of the bundle's timings.
-    assert "ontology" not in writer.document["timings"]["stages_ms"]
+    assert "ontology" not in store.contract_bundle["timings"]["stages_ms"]
 
 
 def test_with_the_switch_off_and_no_ontology_nothing_is_logged(tmp_path, caplog):

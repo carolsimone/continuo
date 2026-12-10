@@ -362,7 +362,7 @@ test-agent-remediation-packaging:
 	docker exec agent-remediation go test -tags integration -count=1 ./adapters/packaging/... -v
 
 test-topology-controller:
-	docker exec topology-controller uv run pytest -v
+	docker exec -e REQUIRE_TEST_DEPS=1 topology-controller uv run pytest -v
 
 # continuo's own s3-sidecar scripts (compiled_code, compile_extras,
 # parse_cache_fetcher, parse_rehearsal_check, overlay_unpacker, s3_common),

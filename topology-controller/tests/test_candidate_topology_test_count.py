@@ -4,7 +4,7 @@ from unittest.mock import MagicMock, create_autospec
 
 from domain.model import ManifestFile
 from service.ports import ManifestSourcePort
-from tests.fakes import RecordingArtifactWriter, build_handler
+from tests.fakes import ReleaseStore, build_handler
 
 
 def _write(tmp_path, manifest: dict) -> str:
@@ -62,14 +62,12 @@ def test_candidate_topology_carries_test_count(tmp_path):
         ManifestFile(path=_write(tmp_path, manifest), image_tag="")
     ]
     publisher = MagicMock()
-    bundle_uploader = MagicMock()
-    bundle_uploader.upload.return_value = ""
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
 
-    build_handler(source, publisher, bundle_uploader=bundle_uploader, artifact_writer=writer).handle(release_id="rel-1")
+    build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     publisher.publish_ok.assert_called_once()
-    topology = writer.nodes
+    topology = store.nodes
     assert len(topology) == 3
     by_id = {n["unique_id"]: n for n in topology}
     assert by_id["analytics.orders"]["test_count"] == 3

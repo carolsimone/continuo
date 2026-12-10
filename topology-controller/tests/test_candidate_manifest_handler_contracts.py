@@ -12,7 +12,7 @@ from domain.model import FailedNode, ManifestFile
 from service.contracts_library import LIBRARY_VERSION, version_triple
 from service.release_timings import ReleaseOutcome
 from tests.fakes import (
-    RecordingArtifactWriter,
+    ReleaseStore,
     build_handler,
     dbt_node,
     source_of,
@@ -48,11 +48,11 @@ def _dbt_manifest(tmp_path, *nodes, declared_project="service-1"):
 
 
 def test_an_invalid_contract_rejects_the_release_with_invalid_contract(tmp_path):
-    publisher, writer = MagicMock(), RecordingArtifactWriter()
+    publisher, store = MagicMock(), ReleaseStore()
     source = source_of(bundle_file(
         tmp_path, [demo_node("demo_orders_csv"), KPIS_WITH_NUMERIC_12, demo_node("fx_eur_usd_rates")]))
 
-    timings = build_handler(source, publisher, artifact_writer=writer).handle(release_id="rel-1")
+    timings = build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_CONTRACT
@@ -65,7 +65,7 @@ def test_an_invalid_contract_rejects_the_release_with_invalid_contract(tmp_path)
         node_type="python-node",
         detail=KPIS_ISSUE,
     )]
-    assert writer.writes == []
+    assert "topology_artifact" not in store.stored
     assert (timings.outcome, timings.failure_kind) == (ReleaseOutcome.FAILED, ParseFailureKind.INVALID_CONTRACT)
 
 
