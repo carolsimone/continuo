@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test for wait-for-dev-deploy.sh. The real deploy runs of continuo-infra cannot
 # be replayed in a test, so a stub gh stands in for GitHub, and no network is
-# touched. It answers three kinds of call:
+# touched. It answers four kinds of call:
 #   - `run list` (the deploy runs) from a line of $STUB/runs, every deploy run
 #     there is at that poll: a call without --status reads the next line,
 #     repeating the last one once the file runs out, and a call with --status
@@ -13,7 +13,7 @@
 #     HTTP 422 as GitHub answers for no such commit;
 #   - `api .../compare/<base>...<head>` from the same history: identical, ahead
 #     when head comes after base, behind when it comes before, and HTTP 404 for
-#     a head that is no commit of continuo.
+#     a head that is no commit of continuo;
 #   - `api .../actions/runs/<id>/attempts/<k>` from $STUB/attempts, one line per
 #     earlier attempt of a re-run run: "<id> <k> <conclusion> <started minute>";
 #     HTTP 404 for an attempt it does not hold.
@@ -242,11 +242,6 @@ POLL_SECONDS=60 wait_for "$B" 3s
 assert "a pause between polls ends at the timeout, for one last poll" "[ $rc -eq 2 ] && [ \"\$(polls)\" -ge 2 ] && [ \"\$(polls)\" -le 3 ] && grep -qx 'timed out: dev runs no commit that includes $B after 3 seconds' \"$tmp/out\""
 
 scenario
-runs fail
-RETRY_SECONDS=60 MAX_ERRORS=3 wait_for "$B" 2s
-assert "a pause before a retry ends at the timeout, and the retries go on to their limit" "[ $rc -eq 4 ] && grep -qx 'gh failed 3 times in a row (last error: error connecting to api.github.com); giving up' \"$tmp/out\""
-
-scenario
 runs fail "[$(run 7 "$B" completed success)]"
 wait_for "$B" 0
 assert "with a timeout of 0, a failed gh call is still retried" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/7)' \"$tmp/out\""
@@ -267,6 +262,22 @@ runs "[$(run 9 "$A" completed success 10), $(run 8 "$B" completed startup_failur
 earlier 8 1 success 8
 wait_for "$B"
 assert "an earlier attempt counts at the time it started" "[ $rc -eq 1 ] && grep -q '^failed: the deploy of $B ended startup_failure (https://x/runs/8)' \"$tmp/out\""
+
+scenario
+runs "[$(run 9 "$C" in_progress), $(run 8 "$B" completed startup_failure 12 2)]" "[$(run 9 "$C" completed success), $(run 8 "$B" completed startup_failure 12 2)]"
+earlier 8 1 cancelled 8
+wait_for "$B"
+assert "GitHub is asked once for each attempt a re-run replaced, over every poll" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && [ \"\$(grep -c 'actions/runs/8/attempts/1' \"$tmp/log\")\" -eq 1 ]"
+
+scenario
+runs "[$(run 9 "$C" in_progress), $(run 8 "$B" completed startup_failure 12 2)]" "[$(run 9 "$C" completed success), $(run 8 "$B" completed startup_failure 12 2)]"
+wait_for "$B"
+assert "an attempt GitHub does not hold is left out, and asked for once" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && [ \"\$(grep -c 'actions/runs/8/attempts/1' \"$tmp/log\")\" -eq 1 ] && grep -qx 'waiting: the deploy of $C is in_progress (https://x/runs/9)' \"$tmp/out\""
+
+scenario
+runs "[{\"databaseId\":9,\"number\":9,\"attempt\":1,\"displayTitle\":\"deploy $A\",\"status\":\"completed\",\"conclusion\":\"success\",\"createdAt\":\"2026-12-10T10:09:00Z\",\"url\":\"https://x/runs/9\"}, $(run 8 "$B" completed success)]"
+wait_for "$B" 0
+assert "a run with no startedAt starts when it was created" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running; dev runs $A (https://x/runs/9)' \"$tmp/out\""
 
 scenario
 newer=""

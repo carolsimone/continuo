@@ -18,8 +18,9 @@
 # dispatches the commit once more, and only once.
 #
 # Each poll reads two lists of deploy runs (`gh run list`): the 30 created
-# last, and the 30 successful ones created last, so the run that says what dev
-# runs is read however many runs failed, were skipped or were cancelled since.
+# last, and the 30 successful ones created last. So a successful run is read
+# however many runs failed, were skipped or were cancelled since; a run whose
+# re-run did not succeed is read only while it is among the 30 created last.
 # It leaves out a run whose title is not "deploy <full sha>". Each attempt of
 # a run is a deploy of its own: gh lists only a run's latest attempt, so the
 # attempts a re-run replaced are read from GitHub, once each. The deploys go
@@ -44,17 +45,17 @@
 #   DEV_APPLY_ENABLED is true. A run that ended any other way (cancelled,
 #   neutral, action_required or stale) ends nothing: the wait goes on, for the
 #   run that replaces it or for the timeout, and its waiting line names it.
-# - Nothing of that by the timeout ends the wait 2. Each pause, between polls
-#   or before a retry, ends at the timeout, and the poll that follows it is
-#   the last. A timeout of 0 polls once.
+# - Nothing of that by the timeout ends the wait 2. Each pause between polls
+#   ends at the timeout, and the poll that follows it is the last. A timeout
+#   of 0 polls once.
 #
-# A failed gh call is retried after RETRY_SECONDS, or at the timeout when that
-# comes first; MAX_ERRORS failed calls in a row end the wait. A gh api call
-# that GitHub answers with HTTP 404 or 422 (no such commit or attempt) is an
-# answer, not a failure. gh's stderr never reaches the
-# output, except, when the wait gives up, the first line of the last call's
-# stderr that is not part of a hint (a "hint:" line and the indented lines
-# after it).
+# A failed gh call is retried after RETRY_SECONDS, past the timeout too, so a
+# gh outage at the timeout can make the wait last up to MAX_ERRORS times
+# RETRY_SECONDS longer; MAX_ERRORS failed calls in a row end the wait. A gh
+# api call that GitHub answers with HTTP 404 or 422 (no such commit or
+# attempt) is an answer, not a failure. gh's stderr never reaches the output,
+# except, when the wait gives up, the first line of the last call's stderr
+# that is not part of a hint (a "hint:" line and the indented lines after it).
 #
 # Output on stdout, one line each:
 #   waiting: the deploy of <commit> is <status> (<run url>)
@@ -91,8 +92,8 @@
 #   <sha> is 7 to 40 lowercase hexadecimal characters of a commit of continuo,
 #   such as a pull request's merge commit. <timeout> is a whole number of
 #   minutes, with or without an "m" after it [45], or of seconds with an "s"
-#   after it (90s). Run it inside a clone of continuo, with gh
-#   signed in; gh resolves {owner}/{repo} from the clone, or from GH_REPO.
+#   after it (90s). Run it inside a clone of continuo, with gh signed in; gh
+#   resolves {owner}/{repo} from the clone, or from GH_REPO.
 #
 # Environment (defaults in brackets; the tests set them):
 #   GH             the gh executable [gh]
@@ -159,7 +160,7 @@ call() {
       echo "gh failed ${errors} times in a row (last error: $(grep -m1 -v -e '^hint:' -e '^[[:space:]]' -e '^$' "$errfile")); giving up"
       exit 4
     fi
-    pause "$RETRY_SECONDS"
+    sleep "$RETRY_SECONDS"
   done
 }
 
@@ -192,17 +193,21 @@ includes() {
 
 # earlier_attempt ID K: sets attempt to "<conclusion> <started>" of attempt K
 # of run ID, an attempt a re-run has replaced. Each answer is kept in
-# $work/attempts, so GitHub is asked once per attempt. It fails when GitHub
-# holds no such attempt.
+# $work/attempts, an attempt GitHub does not hold as "none", so GitHub is
+# asked once per attempt. It fails when GitHub holds no such attempt.
 touch "$work/attempts"
 earlier_attempt() {
-  attempt="$(awk -v id="$1" -v k="$2" '$1 == id && $2 == k { print $3, $4 }' "$work/attempts")"
+  attempt="$(awk -v id="$1" -v k="$2" '$1 == id && $2 == k { print $3 (NF > 3 ? " " $4 : "") }' "$work/attempts")"
   if [ -z "$attempt" ]; then
-    call "$work/attempt" api "repos/${infra_repo}/actions/runs/$1/attempts/$2" \
-      --jq '"\(if (.conclusion // "") == "" then "-" else .conclusion end) \(.run_started_at // .created_at)"' || return 1
-    attempt="$(cat "$work/attempt")"
+    if call "$work/attempt" api "repos/${infra_repo}/actions/runs/$1/attempts/$2" \
+      --jq '"\(if (.conclusion // "") == "" then "-" else .conclusion end) \(.run_started_at // .created_at)"'; then
+      attempt="$(cat "$work/attempt")"
+    else
+      attempt=none
+    fi
     echo "$1 $2 $attempt" >>"$work/attempts"
   fi
+  [ "$attempt" != none ]
 }
 
 # The fields each list of runs reads, and the line each run becomes:
@@ -218,11 +223,12 @@ while :; do
   call "$work/created" run list --repo "$infra_repo" --workflow deploy.yml --limit 30 --json "$fields" --jq "$format"
   call "$work/succeeded" run list --repo "$infra_repo" --workflow deploy.yml --status success --limit 30 \
     --json "$fields" --jq "$format"
-  # A run in both lists is kept once, from the list read last. Each attempt a
-  # re-run replaced becomes a line of its own, "<started> <number> <commit>
+  # A successful run is in both lists, and its second line decides nothing:
+  # the first ends the decision. Each attempt a re-run replaced becomes a line
+  # of its own, "<started> <number> <commit>
   # completed <conclusion> <url>/attempts/<k>", like the run's latest attempt.
   # Then the lines go newest first, by start time and then by number.
-  cat "$work/succeeded" "$work/created" | awk '!seen[$2]++' >"$work/merged"
+  cat "$work/succeeded" "$work/created" >"$work/merged"
   : >"$work/attempt-lines"
   while read -r started number id attempts commit status conclusion url <&4; do
     echo "$started $number $commit $status $conclusion $url" >>"$work/attempt-lines"
