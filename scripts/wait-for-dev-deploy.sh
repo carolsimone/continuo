@@ -5,16 +5,20 @@
 # Dev runs the commit of the newest deploy run of continuo-infra's deploy.yml
 # that succeeded. That workflow deploys one continuo commit per run and names
 # the run "deploy <full sha>". continuo's own deploy workflow dispatches it
-# for each commit of main that changes a release path; a commit that changes
-# none gets no run of its own, and reaches dev with the next commit that does.
-# The owner may dispatch a run by hand, or re-run one. The deploy runs share
+# for a push to main when a release path changed since the last commit it
+# deployed and the push's images published. A push whose run finds no such
+# change, or whose run was cancelled while it waited behind another push's
+# run, gets no deploy run of its own: its commit reaches dev with the next
+# deploy of a later commit. The owner may dispatch a run by hand, or re-run
+# one. The deploy runs share
 # one concurrency group with continuo-infra's apply runs, so they run one at a
 # time, and a queued run is cancelled when another run queues behind it. A
 # person can cancel a run too. When nothing newer replaced a cancelled run,
 # continuo's deploy workflow dispatches the commit once more.
 #
-# Each poll reads the newest 30 deploy runs (`gh run list`), newest first by
-# the time they started (a re-run starts again), and leaves out a run whose
+# Each poll reads the 30 deploy runs created last (`gh run list`), orders them
+# newest first by the time they started (a re-run starts again, so it moves
+# ahead of the runs created after it), and leaves out a run whose
 # title is not "deploy <full sha>". A run's commit includes the commit waited
 # for when the two are the same commit or the commit waited for is an
 # ancestor of the run's commit. GitHub's compare API answers that (status
@@ -48,15 +52,17 @@
 #   waiting: the deploy of <commit> is <status> (<run url>)
 #     | waiting: the deploy of <commit> ended <conclusion> (<run url>); no
 #       deploy that includes <sha> is queued or running
-#     | waiting: no deploy that includes <sha> has succeeded or is running
-#                                                when the state changes
+#     | waiting: no deploy that includes <sha> is queued or running[; dev runs
+#       <commit> (<run url>)]     the part in brackets when one of the runs read
+#                                 succeeded; a waiting line is printed when the
+#                                 state changes
 #   deployed: dev runs <sha> (<run url>)
 #     | deployed: dev runs <commit>, which includes <sha> (<run url>)
 #   failed: the deploy of <commit> ended <conclusion> (<run url>), and no later
 #     deploy that includes <sha> succeeded
 #   skipped: the deploy of <commit> was skipped (<run url>): continuo-infra
 #     deploys nothing while its variable DEV_APPLY_ENABLED is not true
-#   timed out: no deploy that includes <sha> succeeded within <n> minutes|seconds
+#   timed out: dev runs no commit that includes <sha> after <n> minutes|seconds
 #   gh failed <n> times in a row (last error: <first line>); giving up
 # <sha> in these lines is the full sha of the commit waited for.
 # On stderr, one line, for exit code 5:
@@ -65,18 +71,19 @@
 #
 # Exit codes:
 #   0  dev runs the commit, or a later commit that includes it
-#   1  the newest deploy that includes the commit failed, and none since
-#      succeeded or is still queued or running
+#   1  of the deploys newer than the newest successful one, the newest that
+#      includes the commit and ended failed, and none that includes it is
+#      queued or running
 #   2  the timeout passed
-#   3  the newest deploy that includes the commit was skipped: dev deploys are
-#      off
+#   3  the same, but that deploy was skipped: dev deploys are off
 #   4  gh failed MAX_ERRORS times in a row
 #   5  usage error, or a sha that is no commit of continuo on GitHub
 #
 # Usage: wait-for-dev-deploy.sh <sha> [<timeout>]
 #   <sha> is 7 to 40 lowercase hexadecimal characters of a commit of continuo,
 #   such as a pull request's merge commit. <timeout> is a whole number of
-#   minutes [45], or of seconds with an "s" after it (90s); 0 polls once. Run
+#   minutes, with or without an "m" after it [45], or of seconds with an "s"
+#   after it (90s); 0 polls once. Run
 #   it inside a clone of continuo, with gh signed in; gh resolves
 #   {owner}/{repo} from the clone, or from GH_REPO.
 #
@@ -91,16 +98,17 @@ set -uo pipefail
 
 usage="usage: wait-for-dev-deploy.sh <sha> [<timeout>]"
 timeout="${2:-45}"
-if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || ! [[ "$1" =~ ^[0-9a-f]{7,40}$ ]] || ! [[ "$timeout" =~ ^([0-9]+)(s?)$ ]]; then
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || ! [[ "$1" =~ ^[0-9a-f]{7,40}$ ]] || ! [[ "$timeout" =~ ^([0-9]+)([ms]?)$ ]]; then
   echo "$usage" >&2
   exit 5
 fi
-if [ -n "${BASH_REMATCH[2]}" ]; then
-  timeout_seconds=$((10#${BASH_REMATCH[1]}))
-  timeout_text="$((10#${BASH_REMATCH[1]})) seconds"
+timeout_count=$((10#${BASH_REMATCH[1]}))
+if [ "${BASH_REMATCH[2]}" = s ]; then
+  timeout_seconds="$timeout_count"
+  timeout_text="${timeout_count} seconds"
 else
-  timeout_seconds=$((10#${BASH_REMATCH[1]} * 60))
-  timeout_text="$((10#${BASH_REMATCH[1]})) minutes"
+  timeout_seconds=$((timeout_count * 60))
+  timeout_text="${timeout_count} minutes"
 fi
 GH="${GH:-gh}"
 POLL_SECONDS="${POLL_SECONDS:-60}"
@@ -173,11 +181,13 @@ while :; do
     --json number,displayTitle,status,conclusion,startedAt,url \
     --jq 'sort_by([.startedAt, .number]) | reverse | .[] | select(.displayTitle | test("^deploy [0-9a-f]{40}$"))
       | "\(.displayTitle | ltrimstr("deploy ")) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
-  # running: the newest unfinished run whose commit includes SHA; ended: the
-  # newest one that ended, as "<commit> <conclusion> <url>". Both only among
-  # the runs newer than the newest successful run, where the loop stops.
+  # Each kept as "<commit> <status or conclusion> <url>": running, the newest
+  # unfinished run whose commit includes SHA; ended, the newest one that ended,
+  # both among the runs newer than the newest successful run; deployed, that
+  # successful run, where the loop stops.
   running=""
   ended=""
+  deployed=""
   while read -r commit status conclusion url <&3; do
     if [ "$status" = completed ] && [ "$conclusion" = success ]; then
       if includes "$commit"; then
@@ -188,19 +198,20 @@ while :; do
         fi
         exit 0
       fi
+      deployed="${commit} ${conclusion} ${url}"
       break
     fi
     includes "$commit" || continue
     if [ "$status" != completed ]; then
-      [ -n "$running" ] || running="waiting: the deploy of ${commit} is ${status} (${url})"
+      [ -n "$running" ] || running="${commit} ${status} ${url}"
     else
       [ -n "$ended" ] || ended="${commit} ${conclusion} ${url}"
     fi
   done 3<"$work/runs"
 
-  summary="waiting: no deploy that includes ${SHA} has succeeded or is running"
   if [ -n "$running" ]; then
-    summary="$running"
+    read -r commit status url <<<"$running"
+    summary="waiting: the deploy of ${commit} is ${status} (${url})"
   elif [ -n "$ended" ]; then
     read -r commit conclusion url <<<"$ended"
     case "$conclusion" in
@@ -212,13 +223,19 @@ while :; do
         exit 3 ;;
     esac
     summary="waiting: the deploy of ${commit} ended ${conclusion} (${url}); no deploy that includes ${SHA} is queued or running"
+  else
+    summary="waiting: no deploy that includes ${SHA} is queued or running"
+    if [ -n "$deployed" ]; then
+      read -r commit conclusion url <<<"$deployed"
+      summary="${summary}; dev runs ${commit} (${url})"
+    fi
   fi
   if [ "$summary" != "$last" ]; then
     echo "$summary"
     last="$summary"
   fi
   if [ "$SECONDS" -ge "$deadline" ]; then
-    echo "timed out: no deploy that includes ${SHA} succeeded within ${timeout_text}"
+    echo "timed out: dev runs no commit that includes ${SHA} after ${timeout_text}"
     exit 2
   fi
   sleep "$POLL_SECONDS"

@@ -117,12 +117,12 @@ assert "a deploy of a later commit that includes the commit ends the wait" "[ $r
 scenario
 runs "[$(run 6 "$A" completed success)]"
 wait_for "$B" 0
-assert "a deploy of an earlier commit is no deploy of the commit" "[ $rc -eq 2 ] && grep -qx 'timed out: no deploy that includes $B succeeded within 0 minutes' \"$tmp/out\""
+assert "a deploy of an earlier commit is no deploy of the commit" "[ $rc -eq 2 ] && grep -qx 'timed out: dev runs no commit that includes $B after 0 minutes' \"$tmp/out\""
 
 scenario
 runs "[$(run 9 "$A" completed success), $(run 8 "$B" completed success)]"
 wait_for "$B" 0
-assert "dev runs the commit of the newest successful deploy, so an earlier commit deployed after the commit ends nothing" "[ $rc -eq 2 ]"
+assert "dev runs the commit of the newest successful deploy, so an earlier commit deployed after the commit ends nothing" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running; dev runs $A (https://x/runs/9)' \"$tmp/out\""
 
 scenario
 runs "[$(run 9 "$C" completed success)]"
@@ -164,7 +164,7 @@ assert "a cancelled deploy newer than a failed one waits, naming the cancelled r
 scenario
 runs "[$(run 8 "$B" completed success), $(run 5 "$A" completed success 9)]"
 wait_for "$B" 0
-assert "a re-run of an earlier commit's deploy after the commit's own replaces it on dev" "[ $rc -eq 2 ]"
+assert "a re-run of an earlier commit's deploy after the commit's own replaces it on dev" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running; dev runs $A (https://x/runs/5)' \"$tmp/out\""
 
 scenario
 runs "[{\"number\":9,\"displayTitle\":\"deploy main\",\"status\":\"completed\",\"conclusion\":\"success\",\"startedAt\":\"2026-12-10T10:09:00Z\",\"url\":\"https://x/runs/9\"}, $(run 8 "$B" completed success)]"
@@ -184,7 +184,7 @@ assert "a failed deploy of a later commit leaves dev on the commit" "[ $rc -eq 0
 scenario
 runs "[$(run 6 "$A" completed failure)]"
 wait_for "$B" 0
-assert "a failed deploy of an earlier commit ends nothing" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B has succeeded or is running' \"$tmp/out\""
+assert "a failed deploy of an earlier commit ends nothing" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running' \"$tmp/out\""
 
 scenario
 runs "[$(run 7 "$B" completed skipped)]"
@@ -199,12 +199,16 @@ assert "a waiting line is printed once each time the state changes" "[ \"\$(grep
 
 scenario
 wait_for "$B" 0
-assert "nothing within the timeout ends the wait with its own exit code" "[ $rc -eq 2 ] && [ \"\$(polls)\" -eq 1 ] && grep -qx 'timed out: no deploy that includes $B succeeded within 0 minutes' \"$tmp/out\""
+assert "nothing within the timeout ends the wait with its own exit code" "[ $rc -eq 2 ] && [ \"\$(polls)\" -eq 1 ] && grep -qx 'timed out: dev runs no commit that includes $B after 0 minutes' \"$tmp/out\""
 
 scenario
 runs "[$(run 7 "$B" in_progress)]"
 POLL_SECONDS=1 wait_for "$B" 3s
-assert "a timeout in seconds ends the wait after the polls that fit in it" "[ $rc -eq 2 ] && [ \"\$(polls)\" -ge 2 ] && [ \"\$(polls)\" -le 6 ] && grep -qx 'timed out: no deploy that includes $B succeeded within 3 seconds' \"$tmp/out\""
+assert "a timeout in seconds ends the wait after the polls that fit in it" "[ $rc -eq 2 ] && [ \"\$(polls)\" -ge 2 ] && [ \"\$(polls)\" -le 6 ] && grep -qx 'timed out: dev runs no commit that includes $B after 3 seconds' \"$tmp/out\""
+
+scenario
+wait_for "$B" 0m
+assert "a timeout in minutes may carry an m" "[ $rc -eq 2 ] && grep -qx 'timed out: dev runs no commit that includes $B after 0 minutes' \"$tmp/out\""
 
 scenario
 runs fail fail "[$(run 7 "$B" completed success)]"
@@ -232,7 +236,7 @@ runs "[$(run 9 "$C" completed success)]"
 wait_for 0123456789
 assert "a sha that is no commit of continuo is a usage error" "[ $rc -eq 5 ] && grep -qx '0123456789 is no commit of continuo on GitHub' \"$tmp/out\" && [ \"\$(polls)\" -eq 0 ]"
 
-for args in "" "$B 45 extra" "not-a-sha" "abc12" "$B soon" "$B 5m"; do
+for args in "" "$B 45 extra" "not-a-sha" "abc12" "$B soon" "$B 5h" "$B 5ms"; do
   scenario
   # shellcheck disable=SC2086 # each case splits into its arguments
   wait_for $args
