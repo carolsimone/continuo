@@ -133,6 +133,35 @@ func TestPublished_TrinoUsesCatalog(t *testing.T) {
 	}}, got["servers"])
 }
 
+// ODCS v3.2.0's duckdb server takes only database (what DuckDB opens) and
+// schema, and its Server object admits no other key. continuo's entry names
+// the DuckLake by the path DuckDB attaches it with, which holds the Postgres
+// of its catalog: host, port and database.
+func TestPublished_DuckDBNamesTheDuckLakeAttachPath(t *testing.T) {
+	server := &contractversion.Server{Type: "duckdb", Host: "lake-catalog.internal.example", Port: 5432, Database: "lake"}
+
+	got := contractversion.Published(storedKPIs(), 1, server, "", provenance52(), "")
+
+	assert.Equal(t, []any{map[string]any{
+		"server":   "warehouse",
+		"type":     "duckdb",
+		"database": "ducklake:postgres:dbname=lake host=lake-catalog.internal.example port=5432",
+		"schema":   "analytics",
+	}}, got["servers"])
+}
+
+// A value of the attach path that libpq would split or misread is quoted the
+// way libpq reads a quoted value: in single quotes, with a quote or a
+// backslash escaped by a backslash.
+func TestPublished_TheDuckLakeAttachPathQuotesWhatLibpqWouldSplit(t *testing.T) {
+	server := &contractversion.Server{Type: "duckdb", Host: "lake.internal", Port: 6432, Database: `my lake's \ db`}
+
+	got := contractversion.Published(storedKPIs(), 1, server, "", provenance52(), "")
+
+	entry := got["servers"].([]any)[0].(map[string]any)
+	assert.Equal(t, `ducklake:postgres:dbname='my lake\'s \\ db' host=lake.internal port=6432`, entry["database"])
+}
+
 func TestPublished_AnEmptyDatabaseIsLeftOut(t *testing.T) {
 	server := &contractversion.Server{Type: "postgres", Host: "h", Port: 5432}
 
@@ -289,7 +318,7 @@ func TestIsEphemeral(t *testing.T) {
 }
 
 func TestServerType(t *testing.T) {
-	for engine, want := range map[string]string{"": "postgres", "postgres": "postgres", "trino": "trino"} {
+	for engine, want := range map[string]string{"": "postgres", "postgres": "postgres", "trino": "trino", "duckdb": "duckdb"} {
 		got, err := contractversion.ServerType(engine)
 		require.NoError(t, err, engine)
 		assert.Equal(t, want, got, engine)

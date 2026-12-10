@@ -34,8 +34,8 @@
 # rows without dropping the table. It runs on every automatic, scheduled or
 # promoted-release seed load, and on an operator's full refresh of a seed that
 # sets +full_refresh: false, where continuo-dbt adds its full refresh macro to a
-# copy of the project so dbt creates the table again: on Postgres it drops it,
-# on Trino continuo-dbt's seed load macro replaces it
+# copy of the project so dbt creates the table again: on Postgres and DuckDB it
+# drops it, on Trino continuo-dbt's seed load macro replaces it
 # (deploy/continuo/files/dbt-commands.yaml has the details).
 default:
   run:               ["dbt", "run", "--select", "{{ node }}"]

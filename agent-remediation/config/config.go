@@ -1,15 +1,13 @@
 package config
 
 import (
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	"github.com/carolsimone/continuo/pkg/warehouse"
 	"gopkg.in/yaml.v3"
 )
 
@@ -75,10 +73,10 @@ type Config struct {
 
 	// SQLDialect is the sqlglot dialect name the ContractPackager adapter
 	// passes to continuo-runtime's --dialect flag when packaging a proposed
-	// python-node fix. Resolved from WAREHOUSE_ENGINE at startup (see
-	// engineDialects) — the same shared-ConfigMap key topology-controller
-	// reads for its own parser dialect, so both components agree on which
-	// engines they can honour.
+	// python-node fix. Resolved from WAREHOUSE_ENGINE at startup through
+	// pkg/warehouse.Dialect, the dialect topology-controller reads the same
+	// engine's SQL with, so both components agree on which engines they can
+	// honour.
 	SQLDialect string
 
 	// ReleaseControllerURL is release-controller's HTTP root, used by the
@@ -170,40 +168,17 @@ const defaultReleaseCheckTimeout = 20 * time.Minute
 // one cheap read per waiting remediation.
 const defaultReleaseCheckPollInterval = 15 * time.Second
 
-// engineDialects maps WAREHOUSE_ENGINE (the chart's validation.engine value,
-// published to every component on the shared ConfigMap) to the sqlglot dialect
-// name continuo-runtime renders SQL with. Mirrors topology-controller's
-// _ENGINE_DIALECTS exactly: the two components must agree on which engines
-// they can honour, so a release topology-controller accepts is never
-// packaged here under a dialect topology-controller never validated it
-// against.
-var engineDialects = map[string]string{
-	"postgres": "postgres",
-	"trino":    "trino",
-}
-
-// resolveSQLDialect reads WAREHOUSE_ENGINE and returns the sqlglot dialect
-// name for it, defaulting an unset value to postgres (the engine an install
-// that never chose one runs). Records a validation failure on v and returns
-// "" for an engine with no dialect mapping, so a warehouse this component
-// cannot honour fails startup rather than packaging under postgres's rules
-// and having the wrong SQL reach a different warehouse.
+// resolveSQLDialect reads WAREHOUSE_ENGINE (the chart's validation.engine,
+// published to every component on the shared ConfigMap) through
+// pkg/config.LoadWarehouse, an unset value meaning postgres, and returns the
+// sqlglot dialect pkg/warehouse states for it. pkg/warehouse holds its
+// dialects to topology-controller's, so a release topology-controller accepts
+// is never packaged here under a dialect it was not parsed with. An
+// unsupported engine is recorded on v by LoadWarehouse and has no dialect, so
+// startup fails rather than packaging under another engine's rules.
 func resolveSQLDialect(v *pkgconfig.Validator) string {
-	engine := pkgconfig.EnvOrDefault("WAREHOUSE_ENGINE", "")
-	if engine == "" {
-		engine = "postgres"
-	}
-	dialect, ok := engineDialects[engine]
-	if !ok {
-		supported := make([]string, 0, len(engineDialects))
-		for e := range engineDialects {
-			supported = append(supported, e)
-		}
-		sort.Strings(supported)
-		v.Add(fmt.Sprintf("WAREHOUSE_ENGINE (unsupported %q: expected one of %s)",
-			engine, strings.Join(supported, ", ")))
-		return ""
-	}
+	engine, _ := pkgconfig.LoadWarehouse(v)
+	dialect, _ := warehouse.Dialect(engine)
 	return dialect
 }
 

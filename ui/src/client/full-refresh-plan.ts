@@ -30,6 +30,9 @@ export interface RunPreview {
   // "schema_bound" (dropped views are missing until rebuilt), "late_binding"
   // (they may be stale) or empty when no table is dropped.
   drop_semantics: string;
+  // True when the seed's load replaces its table in one commit instead of
+  // dropping it (Trino's seed load macro).
+  replaces_seed_table: boolean;
   tasks: PlannedTask[];
   refresh_on_schedule: ScheduledNode[];
   refusal: { code: string; message: string } | null;
@@ -73,9 +76,9 @@ export function planSteps(plan: RunPreview, schema: string, table: string): Plan
     }];
   }
   const steps: PlanStep[] = [];
-  // A late_binding warehouse (Trino) loads a seed with continuo's seed load
-  // macro, which replaces the table in one commit instead of dropping it.
-  const load = plan.drop_semantics === 'late_binding'
+  // On Trino continuo's seed load macro replaces the table in one commit
+  // instead of dropping it.
+  const load = plan.replaces_seed_table
     ? "Replace the table with the CSV's rows in one commit, never dropping it."
     : 'Drop the table and load the CSV into a new one.';
   if (target.dependents_check_mode === '') {

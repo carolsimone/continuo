@@ -1301,7 +1301,7 @@ const (
 	FailureReasonSeedFullRefreshDisabled FailureReason = "seed_full_refresh_disabled"
 	// FailureReasonSeedFullRefreshMacroConflict — the task overrides the seed's full refresh setting and the project already defines a macro named should_full_refresh, so execution-controller cannot add its full refresh macro; the pod stopped before dbt ran.
 	FailureReasonSeedFullRefreshMacroConflict FailureReason = "seed_full_refresh_macro_conflict"
-	// FailureReasonSeedFullRefreshKeptTable — the task overrides the seed's full refresh setting, so dbt had to create the seed's table again (on Postgres by dropping it, on Trino by replacing it), and dbt's run results show it kept the table and only inserted the rows.
+	// FailureReasonSeedFullRefreshKeptTable — the task overrides the seed's full refresh setting, so dbt had to create the seed's table again (on Postgres and DuckDB by dropping it, on Trino by replacing it), and dbt's run results show it kept the table and only inserted the rows.
 	FailureReasonSeedFullRefreshKeptTable FailureReason = "seed_full_refresh_kept_table"
 	// FailureReasonSeedLoadMacroConflict — the task loads a seed on Trino and the project already defines a seed materialization for the trino adapter, or a macro continuo-dbt's seed load macro defines, so continuo-dbt cannot add the macro, which loads the seed without dropping its table; it stopped before dbt ran.
 	FailureReasonSeedLoadMacroConflict FailureReason = "seed_load_macro_conflict"

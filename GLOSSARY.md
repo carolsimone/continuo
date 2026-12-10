@@ -33,7 +33,7 @@ The image the e2e project images build on, from `dbt/base`. It runs as a user na
 _Avoid_: dbt-base (alone), runtime image, team base
 
 **Full refresh macro**:
-The dbt macro continuo-dbt adds, for one task, to a copy of a seed's project, so that dbt creates the seed's table again when the task overrides the seed's full refresh setting: on Postgres dbt drops the table, on Trino the seed load macro replaces it.
+The dbt macro continuo-dbt adds, for one task, to a copy of a seed's project, so that dbt creates the seed's table again when the task overrides the seed's full refresh setting: on Postgres and DuckDB dbt drops the table, on Trino the seed load macro replaces it.
 _Avoid_: overlay, patch, hook
 
 **Seed load macro**:
@@ -135,7 +135,7 @@ What a task does at its node: run it, test it, build it (run then test), or full
 _Avoid_: command, mode, action
 
 **Full refresh**:
-The operation that rebuilds a node's table from nothing instead of adding to it. For a seed it creates the table again: on Postgres it drops and reloads it, on Trino the seed load macro replaces it. An operator's full refresh of a seed creates the table again even when the seed's full refresh setting is false.
+The operation that rebuilds a node's table from nothing instead of adding to it. For a seed it creates the table again: on Postgres and DuckDB it drops and reloads it, on Trino the seed load macro replaces it. An operator's full refresh of a seed creates the table again even when the seed's full refresh setting is false.
 _Avoid_: rebuild, reset, reload
 
 **Full refresh setting**:
@@ -155,11 +155,11 @@ Why an attempt failed, in the words that decide whether it is tried again: the t
 _Avoid_: error type, failure kind
 
 **Seed reload**:
-The load of a seed whose content changed. A plain load keeps the seed's table on every warehouse. A full refresh creates it again: on Postgres that takes away every view built on it, and on Trino it can leave them stale, so the same run rebuilds them.
+The load of a seed whose content changed. A plain load keeps the seed's table on every warehouse. A full refresh creates it again: on Postgres that takes away every view built on it, and on Trino and DuckDB it can leave them stale, so the same run rebuilds them.
 _Avoid_: seed refresh, seed promotion
 
 **Dependents check**:
-The check, before a full refresh creates a seed's table again, that lists every object in the warehouse reading that table. On every warehouse it stops the load when an object continuo does not rebuild would break, unless an operator has acknowledged that object. An acknowledged object is gone after the load: Postgres drops it with the table, and on Trino continuo drops it once the load has succeeded.
+The check, before a full refresh creates a seed's table again, that lists every object in the warehouse reading that table. On every warehouse it stops the load when an object continuo does not rebuild would break, unless an operator has acknowledged that object. An acknowledged object is gone after the load: Postgres drops it with the table, and on Trino and DuckDB continuo drops it once the load has succeeded.
 _Avoid_: seed preflight, preflight, pre-flight
 
 **Rerun**:

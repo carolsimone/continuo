@@ -12,7 +12,6 @@ import (
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
-	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
@@ -492,12 +491,12 @@ func TestJobS3SecretRequiredWithStaticKeys(t *testing.T) {
 
 // execution-controller marks every seed task for the seed load macro
 // on a Trino warehouse, where dbt-trino's own load drops the seed's table, and
-// no seed task on Postgres, where dbt's load keeps it. It refuses to start
-// on an engine it has no answer for.
+// no seed task on Postgres or DuckDB, where dbt's load keeps it. It refuses to
+// start on an engine it has no answer for.
 func TestLoad_SeedLoadMacroFollowsTheWarehouseEngine(t *testing.T) {
 	t.Setenv("K8S_NAMESPACE", "ns")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "sec")
-	for engine, want := range map[string]bool{"": false, "postgres": false, "trino": true} {
+	for engine, want := range map[string]bool{"": false, "postgres": false, "trino": true, "duckdb": false} {
 		t.Setenv("WAREHOUSE_ENGINE", engine)
 		v := &pkgconfig.Validator{}
 		cfg := Load(v)
@@ -505,21 +504,11 @@ func TestLoad_SeedLoadMacroFollowsTheWarehouseEngine(t *testing.T) {
 		assert.NotContains(t, strings.Join(v.Missing(), ","), "WAREHOUSE_ENGINE", engine)
 	}
 
-	t.Setenv("WAREHOUSE_ENGINE", "duckdb")
+	t.Setenv("WAREHOUSE_ENGINE", "snowflake")
 	v := &pkgconfig.Validator{}
 	cfg := Load(v)
 	assert.False(t, cfg.SeedLoadMacro)
 	assert.Contains(t, strings.Join(v.Missing(), ","), "WAREHOUSE_ENGINE (unsupported")
-}
-
-// Every engine continuo supports states whether its seed tasks get the seed
-// load macro, so adding an engine to pkg/warehouse fails here until it does.
-func TestEverySupportedEngineStatesItsSeedLoad(t *testing.T) {
-	stated := make([]string, 0, len(seedLoadMacroEngines))
-	for engine := range seedLoadMacroEngines {
-		stated = append(stated, engine)
-	}
-	assert.ElementsMatch(t, warehouse.Engines(), stated)
 }
 
 // The worker port, the folder of the worker PKI and the release version are

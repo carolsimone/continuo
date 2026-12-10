@@ -162,12 +162,13 @@ func TestLoad_SQLDialectDefaultsToPostgres(t *testing.T) {
 	assert.Equal(t, "postgres", cfg.SQLDialect)
 }
 
-// TestLoad_SQLDialectMapsSupportedEngines verifies every engine the chart's
-// validation.engine allows maps to a continuo-runtime --dialect value.
+// TestLoad_SQLDialectMapsSupportedEngines verifies that each supported engine
+// resolves to the continuo-runtime --dialect value of its own name.
 func TestLoad_SQLDialectMapsSupportedEngines(t *testing.T) {
 	for _, tc := range []struct{ engine, dialect string }{
 		{"postgres", "postgres"},
 		{"trino", "trino"},
+		{"duckdb", "duckdb"},
 	} {
 		t.Run(tc.engine, func(t *testing.T) {
 			setBaseEnv(t)
@@ -186,12 +187,12 @@ func TestLoad_SQLDialectMapsSupportedEngines(t *testing.T) {
 // warehouse rejects, and further from the cause than a boot-time failure.
 func TestLoad_SQLDialectRejectsUnsupportedEngine(t *testing.T) {
 	setBaseEnv(t)
-	t.Setenv("WAREHOUSE_ENGINE", "duckdb")
+	t.Setenv("WAREHOUSE_ENGINE", "snowflake")
 	v := &pkgconfig.Validator{}
 	Load(v)
 	missing := v.Missing()
 	require.NotEmpty(t, missing, "an unsupported WAREHOUSE_ENGINE must fail startup")
-	assert.Contains(t, strings.Join(missing, " "), "duckdb")
+	assert.Contains(t, strings.Join(missing, " "), "snowflake")
 }
 
 // TestLoad_ReleaseChecksDefaults verifies that an install which never

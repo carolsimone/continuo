@@ -38,6 +38,20 @@ def _ref(key):
     ("trino", TableRef("runtime", "nodes", catalog="system"), True),
     ("trino", TableRef("raw", "orders", catalog="hive"), False),
     ("trino", TableRef("raw", "orders"), False),
+    # Checked on DuckDB 1.4.2 and 1.5.6: information_schema and pg_catalog are
+    # schemas of the system catalog that no one can create a table in, and
+    # system and temp are DuckDB's own catalogs.
+    ("duckdb", TableRef("information_schema", "tables"), True),
+    ("duckdb", TableRef("pg_catalog", "pg_class"), True),
+    ("duckdb", TableRef("main", "duckdb_tables", catalog="system"), True),
+    ("duckdb", TableRef("main", "scratch", catalog="temp"), True),
+    ("duckdb", TableRef("main", "orders"), False),
+    ("duckdb", TableRef("main", "orders", catalog="lake"), False),
+    # main.duckdb_tables reads DuckDB's built-in view only while the
+    # warehouse's own main schema holds no table of that name: a table there
+    # takes its place, so the name is not one DuckDB keeps for itself.
+    ("duckdb", TableRef("main", "duckdb_tables"), False),
+    ("duckdb", TableRef("pg_catalog", "pg_class", catalog="lake"), True),
 ])
 def test_system_relations_per_engine(engine, ref, system):
     assert _SYSTEM_RELATIONS[engine].matches(ref) is system

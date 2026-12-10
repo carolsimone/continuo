@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/carolsimone/continuo/pkg/warehouse"
 )
 
 // ErrUnsupportedEngine reports a warehouse engine with no server type.
@@ -14,25 +16,30 @@ var ErrUnsupportedEngine = errors.New("contractversion: unsupported warehouse en
 // Server is the warehouse entry of a published contract's `servers` list, built
 // from install settings. A Server with no Host stands for "no servers entry".
 type Server struct {
-	// Type is the ODCS server type: postgres or trino.
+	// Type is the ODCS server type: postgres, trino or duckdb.
 	Type string
 	Host string
 	Port int
 	// Database is the database name, or the catalog name when Type is trino.
+	// On duckdb it is the database of the DuckLake catalog's Postgres, which
+	// Host and Port reach; the entry publishes the three as the lake's attach
+	// path.
 	Database string
 }
 
 // ServerType maps a WAREHOUSE_ENGINE value to its ODCS server type: empty and
-// postgres are postgres, trino is trino. Any other engine wraps
-// ErrUnsupportedEngine.
+// postgres are postgres, trino is trino and duckdb is duckdb. Any other engine
+// wraps ErrUnsupportedEngine.
 func ServerType(engine string) (string, error) {
 	switch engine {
 	case "", "postgres":
 		return "postgres", nil
 	case "trino":
 		return "trino", nil
+	case "duckdb":
+		return "duckdb", nil
 	default:
-		return "", fmt.Errorf("%w %q: expected postgres or trino", ErrUnsupportedEngine, engine)
+		return "", fmt.Errorf("%w %q: expected one of %s", ErrUnsupportedEngine, engine, strings.Join(warehouse.Engines(), ", "))
 	}
 }
 
@@ -65,26 +72,53 @@ func PublishingFingerprint(server *Server, ontologyBaseURL string, sum func([]by
 	})
 }
 
-// entry is the server's `servers` list entry for a contract in schema. The
-// database key is `catalog` for trino. An empty database or schema is left out.
+// entry is the server's `servers` list entry for a contract in schema, in the
+// shape ODCS v3.2.0 gives its server type, whose Server object admits no key
+// the type does not define: host, port and database on postgres, host, port
+// and catalog (the database) on trino, and on duckdb only database, the
+// DuckLake attach path (duckLakePath) that holds the host, port and database
+// of the catalog's Postgres. An empty schema, and on postgres and trino an
+// empty database, is left out.
 func (s Server) entry(schema string) map[string]any {
 	e := map[string]any{
 		"server": "warehouse",
 		"type":   s.Type,
-		"host":   s.Host,
-		"port":   s.Port,
 	}
-	databaseKey := "database"
-	if s.Type == "trino" {
-		databaseKey = "catalog"
-	}
-	if s.Database != "" {
-		e[databaseKey] = s.Database
+	switch s.Type {
+	case "duckdb":
+		e["database"] = s.duckLakePath()
+	case "trino":
+		e["host"], e["port"] = s.Host, s.Port
+		if s.Database != "" {
+			e["catalog"] = s.Database
+		}
+	default:
+		e["host"], e["port"] = s.Host, s.Port
+		if s.Database != "" {
+			e["database"] = s.Database
+		}
 	}
 	if schema != "" {
 		e["schema"] = schema
 	}
 	return e
+}
+
+// duckLakePath is the path DuckDB attaches the DuckLake with,
+// ducklake:postgres:dbname=<database> host=<host> port=<port>, its keywords
+// those libpq reads.
+func (s Server) duckLakePath() string {
+	return "ducklake:postgres:dbname=" + libpqValue(s.Database) + " host=" + libpqValue(s.Host) + " port=" + strconv.Itoa(s.Port)
+}
+
+// libpqValue writes v as a libpq connection-string value: as it is, or, when
+// it is empty or holds a blank, a single quote or a backslash, in single
+// quotes with each quote and backslash escaped by a backslash.
+func libpqValue(v string) string {
+	if v != "" && !strings.ContainsAny(v, " \t\n\r\f\v'\\") {
+		return v
+	}
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(v) + "'"
 }
 
 // Provenance is the facts of the promotion that made a contract version
