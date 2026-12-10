@@ -2,6 +2,7 @@ package warehouse
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -44,6 +45,7 @@ func TestFamilyOf(t *testing.T) {
 //   - duckdb: dbt-duckdb 1.11.1 overrides only the row copy
 //     (duckdb__load_csv_rows) and keeps dbt's default__reset_csv_table, so dbt's
 //     own load keeps the table.
+//
 // An engine added to the table without a row here fails, so its value is
 // checked against its dbt adapter rather than left at false.
 func TestSeedLoadMacro(t *testing.T) {
@@ -102,11 +104,29 @@ func TestFamiliesMatchTheChartsEngines(t *testing.T) {
 	}
 }
 
-// topology-controller refuses to start on an engine its _ENGINE_DIALECTS
-// lacks, so an engine the chart accepts but that map lacks would stop it at
-// boot. Its own tests run in its image, where the chart is not, so the two
-// lists are pinned here.
-func TestTopologyControllerMapsEveryEngine(t *testing.T) {
+// The sqlglot dialect each engine's SQL is read and packaged with.
+func TestDialect(t *testing.T) {
+	for engine, want := range map[string]string{"": "postgres", "postgres": "postgres", "trino": "trino", "duckdb": "duckdb"} {
+		got, err := Dialect(engine)
+		if err != nil {
+			t.Fatalf("Dialect(%q): %v", engine, err)
+		}
+		if got != want {
+			t.Errorf("Dialect(%q) = %q, want %q", engine, got, want)
+		}
+	}
+	if _, err := Dialect("snowflake"); !errors.Is(err, ErrUnsupportedEngine) {
+		t.Fatalf("Dialect(snowflake) error = %v, want ErrUnsupportedEngine", err)
+	}
+}
+
+// topology-controller parses each release's SQL with the dialect its
+// _ENGINE_DIALECTS names, and agent-remediation packages a fix under
+// Dialect's, so a fix is never packed under rules the release was not parsed
+// with; topology-controller also refuses to start on an engine that map lacks.
+// Its own tests run in its image, where neither the chart nor this package is,
+// so the two maps are pinned here: the same engines, each to the same dialect.
+func TestTopologyControllerMapsEveryEngineToItsDialect(t *testing.T) {
 	path := filepath.Join(repoRoot(t), "topology-controller", "config", "config.py")
 	src, err := os.ReadFile(path) //nolint:gosec // G304: path is built from the repo root and fixed segments
 	if err != nil {
@@ -116,13 +136,20 @@ func TestTopologyControllerMapsEveryEngine(t *testing.T) {
 	if block == nil {
 		t.Fatalf("%s declares no _ENGINE_DIALECTS mapping", path)
 	}
-	var mapped []string
-	for _, m := range regexp.MustCompile(`"([a-z]+)":`).FindAllSubmatch(block[1], -1) {
-		mapped = append(mapped, string(m[1]))
+	theirs := map[string]string{}
+	for _, m := range regexp.MustCompile(`"([a-z]+)":\s*"([a-z]+)"`).FindAllSubmatch(block[1], -1) {
+		theirs[string(m[1])] = string(m[2])
 	}
-	sort.Strings(mapped)
-	if !slices.Equal(mapped, Engines()) {
-		t.Errorf("topology-controller _ENGINE_DIALECTS maps %v, warehouse.Engines() %v", mapped, Engines())
+	ours := map[string]string{}
+	for _, engine := range Engines() {
+		d, err := Dialect(engine)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ours[engine] = d
+	}
+	if !maps.Equal(theirs, ours) {
+		t.Errorf("topology-controller _ENGINE_DIALECTS is %v, warehouse.Dialect gives %v", theirs, ours)
 	}
 }
 

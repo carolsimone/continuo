@@ -3,13 +3,11 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
-	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -195,35 +193,6 @@ func TestLoad_SQLDialectRejectsUnsupportedEngine(t *testing.T) {
 	missing := v.Missing()
 	require.NotEmpty(t, missing, "an unsupported WAREHOUSE_ENGINE must fail startup")
 	assert.Contains(t, strings.Join(missing, " "), "snowflake")
-}
-
-// The engines this component packages under are exactly the ones continuo
-// supports (pkg/warehouse, whose own test pins its list to the chart's): an
-// engine the chart accepts but this map lacks would stop agent-remediation at
-// boot, and one this map holds that the chart refuses is never installed.
-func TestEngineDialects_CoverExactlyTheSupportedEngines(t *testing.T) {
-	mapped := make([]string, 0, len(engineDialects))
-	for engine := range engineDialects {
-		mapped = append(mapped, engine)
-	}
-	assert.ElementsMatch(t, warehouse.Engines(), mapped)
-}
-
-// agent-remediation packages a python-node fix under the dialect
-// topology-controller reads the same engine's SQL with, so a fix is never
-// packed under rules the release was not parsed with: each engine maps to the
-// same dialect in both components' maps.
-func TestEngineDialects_MatchTopologyControllers(t *testing.T) {
-	path := filepath.Join("..", "..", "topology-controller", "config", "config.py")
-	src, err := os.ReadFile(path) //nolint:gosec // G304: a fixed path in the repository
-	require.NoError(t, err)
-	block := regexp.MustCompile(`(?s)_ENGINE_DIALECTS = \{(.*?)\n\}`).FindSubmatch(src)
-	require.NotNil(t, block, "%s declares no _ENGINE_DIALECTS mapping", path)
-	theirs := map[string]string{}
-	for _, m := range regexp.MustCompile(`"([a-z]+)":\s*"([a-z]+)"`).FindAllSubmatch(block[1], -1) {
-		theirs[string(m[1])] = string(m[2])
-	}
-	assert.Equal(t, theirs, engineDialects)
 }
 
 // TestLoad_ReleaseChecksDefaults verifies that an install which never

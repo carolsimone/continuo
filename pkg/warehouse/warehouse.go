@@ -1,6 +1,6 @@
 // Package warehouse states what continuo knows of each supported warehouse
-// engine: its drop family, its name for people and how its seed load keeps a
-// seed's table.
+// engine: its drop family, its name for people, how its seed load keeps a
+// seed's table and the sqlglot dialect its SQL is read with.
 //
 // The family says what creating a table again does to the objects that read
 // it. A schema_bound engine (postgres) binds a view to its base table, so
@@ -44,15 +44,18 @@ type engine struct {
 	// (it truncates it and inserts the rows) and drops it only on a full
 	// refresh.
 	seedLoadMacro bool
+	// dialect is the sqlglot dialect the engine's SQL is read and packaged
+	// with, the one topology-controller's _ENGINE_DIALECTS names for it.
+	dialect string
 }
 
 // engines maps each supported engine name to what continuo knows of it. An
 // empty engine name is resolved to postgres, the engine an install that never
 // chose one runs.
 var engines = map[string]engine{
-	"postgres": {family: SchemaBound, displayName: "Postgres", seedLoadMacro: false},
-	"trino":    {family: LateBinding, displayName: "Trino", seedLoadMacro: true},
-	"duckdb":   {family: LateBinding, displayName: "DuckDB", seedLoadMacro: false},
+	"postgres": {family: SchemaBound, displayName: "Postgres", seedLoadMacro: false, dialect: "postgres"},
+	"trino":    {family: LateBinding, displayName: "Trino", seedLoadMacro: true, dialect: "trino"},
+	"duckdb":   {family: LateBinding, displayName: "DuckDB", seedLoadMacro: false, dialect: "duckdb"},
 }
 
 // lookup returns what continuo knows of name. An empty name means postgres.
@@ -104,6 +107,17 @@ func SeedLoadMacro(engine string) (bool, error) {
 		return false, err
 	}
 	return e.seedLoadMacro, nil
+}
+
+// Dialect returns the sqlglot dialect engine's SQL is read and packaged with.
+// An empty engine means postgres. An unsupported engine wraps
+// ErrUnsupportedEngine.
+func Dialect(engine string) (string, error) {
+	e, err := lookup(engine)
+	if err != nil {
+		return "", err
+	}
+	return e.dialect, nil
 }
 
 // Engines returns the supported engine names, sorted.

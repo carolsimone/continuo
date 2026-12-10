@@ -99,7 +99,7 @@ def test_supported_engines_match_the_chart(monkeypatch):
     its supported list; an engine the chart allows but this component cannot map
     would render fine and then crash topology-controller at boot. The chart is
     not in this component's image, so pkg/warehouse's
-    TestTopologyControllerMapsEveryEngine reads this map and holds it to the
+    TestTopologyControllerMapsEveryEngineToItsDialect reads this map and holds it to the
     chart's list; this test names the same engines.
     """
     from config.config import _ENGINE_DIALECTS
