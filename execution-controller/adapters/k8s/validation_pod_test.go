@@ -75,7 +75,7 @@ func validationParams() ValidationJobParams {
 	}
 }
 
-func TestCreateValidationJob_BuildsExpectedCommand_DbtSeed(t *testing.T) {
+func TestBuildValidationPodSpec_BuildsExpectedCommand_DbtSeed(t *testing.T) {
 	c := newValidationTestClient()
 	p := validationParams()
 	p.NodeType = pkg_model.NodeTypeDbtSeed
@@ -142,7 +142,7 @@ func TestSanitizeK8sLabel_DbtTestIDIsValid(t *testing.T) {
 	assert.Empty(t, validation.IsValidLabelValue(got), "sanitized %q is not a valid label value", got)
 }
 
-func TestCreateValidationJob_BuildFromProd_SingleContainerNoS3(t *testing.T) {
+func TestBuildValidationPodSpec_BuildFromProd_SingleContainerNoS3(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
 	c := newValidationTestClient()
 	p := validationParams()
@@ -166,7 +166,7 @@ func TestCreateValidationJob_BuildFromProd_SingleContainerNoS3(t *testing.T) {
 // execution-controller bakes in no engine: with VALIDATION_IMAGE unset the node fails
 // permanently rather than silently defaulting to one engine. The SRE sets
 // VALIDATION_IMAGE (Helm/compose) to the chosen engine's runner image.
-func TestCreateValidationJob_MissingImageErrors(t *testing.T) {
+func TestBuildValidationPodSpec_MissingImageErrors(t *testing.T) {
 	t.Setenv("VALIDATION_IMAGE", "")
 	c := newValidationTestClient()
 	p := validationParams()
@@ -178,7 +178,7 @@ func TestCreateValidationJob_MissingImageErrors(t *testing.T) {
 
 // The validation container gets its warehouse credentials from the operator-owned
 // Secret named by VALIDATION_WAREHOUSE_SECRET (envFrom), never inline DBT_POSTGRES_*.
-func TestCreateValidationJob_AttachesWarehouseSecretEnvFrom(t *testing.T) {
+func TestBuildValidationPodSpec_AttachesWarehouseSecretEnvFrom(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse-validation")
 	c := newValidationTestClient()
 	p := validationParams()
@@ -199,7 +199,7 @@ func TestCreateValidationJob_AttachesWarehouseSecretEnvFrom(t *testing.T) {
 
 // Without VALIDATION_WAREHOUSE_SECRET configured, validation cannot connect to the
 // warehouse, so the node fails permanently with an actionable reason.
-func TestCreateValidationJob_MissingWarehouseSecretErrors(t *testing.T) {
+func TestBuildValidationPodSpec_MissingWarehouseSecretErrors(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "")
 	c := newValidationTestClient()
 	p := validationParams()
@@ -210,7 +210,7 @@ func TestCreateValidationJob_MissingWarehouseSecretErrors(t *testing.T) {
 }
 
 // An explicit VALIDATION_IMAGE override is used verbatim (no prefixing).
-func TestCreateValidationJob_VALIDATION_IMAGE_OverrideUsedVerbatim(t *testing.T) {
+func TestBuildValidationPodSpec_VALIDATION_IMAGE_OverrideUsedVerbatim(t *testing.T) {
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/acme/continuo-validator:v3")
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	c := newValidationTestClient()
@@ -222,7 +222,7 @@ func TestCreateValidationJob_VALIDATION_IMAGE_OverrideUsedVerbatim(t *testing.T)
 
 // VALIDATION_OP defaults to build_from_sql when unset; PROD_SCHEMA is forwarded
 // from params. Plan 3 will set these per node.
-func TestCreateValidationJob_SetsValidationOpAndProdSchema(t *testing.T) {
+func TestBuildValidationPodSpec_SetsValidationOpAndProdSchema(t *testing.T) {
 	c := newValidationTestClient()
 
 	// default op when params leave it empty
@@ -241,10 +241,10 @@ func TestCreateValidationJob_SetsValidationOpAndProdSchema(t *testing.T) {
 	assert.Equal(t, "analytics", envByName(job2.Spec.Template.Spec, "PROD_SCHEMA"))
 }
 
-// TestCreateValidationJob_BuildFromSql_EmptyCandidateURIErrors verifies that a
+// TestBuildValidationPodSpec_BuildFromSql_EmptyCandidateURIErrors verifies that a
 // build_from_sql validation job with no CandidateArtifactURI fails with a permanent
 // error at job-build time rather than producing a pod that fails at runtime.
-func TestCreateValidationJob_BuildFromSql_EmptyCandidateURIErrors(t *testing.T) {
+func TestBuildValidationPodSpec_BuildFromSql_EmptyCandidateURIErrors(t *testing.T) {
 	c := newValidationTestClient()
 	p := validationParams()
 	p.CandidateArtifactURI = "" // omit the required URI
@@ -254,11 +254,11 @@ func TestCreateValidationJob_BuildFromSql_EmptyCandidateURIErrors(t *testing.T) 
 	assert.ErrorIs(t, err, events.ErrPermanent)
 }
 
-// TestCreateValidationJob_UnknownOpErrors verifies that an unrecognised
+// TestBuildValidationPodSpec_UnknownOpErrors verifies that an unrecognised
 // ValidationOp returns a permanent error rather than silently falling through
 // to a default pod shape. A future op must be explicitly named; unknown ops are
 // treated as permanent failures so the release is not silently misvalidated.
-func TestCreateValidationJob_UnknownOpErrors(t *testing.T) {
+func TestBuildValidationPodSpec_UnknownOpErrors(t *testing.T) {
 	c := newValidationTestClient()
 	p := validationParams()
 	p.ValidationOp = "bogus_op"

@@ -6,7 +6,7 @@ and candidate with the release's candidate schema), both times with dbt's
 target path in the same scratch folder: the first run exports the parse cache
 there, and the second, the rehearsal, reads it as a run pod would and writes
 its debug log to a file. This script runs after the rehearsal, in continuo's
-own image, and fails the pod before the upload ships a cache the run pods
+own image, and fails the pod before the worker stages out a cache the run pods
 could never use. It reads three settings:
 
   PARSE_CONTEXT        the context, prod or candidate, named in each message

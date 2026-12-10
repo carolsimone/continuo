@@ -159,7 +159,7 @@ def test_an_empty_seed_file_has_an_empty_header(tmp_path):
     assert seed["header"] == [] and seed["sha256"] == hashlib.sha256(b"").hexdigest()
 
 
-# The upload container runs as another user than the team image, so the
+# The worker's stage-out step runs as another user than the team image, so the
 # extras are world-readable whatever umask the script runs with.
 def test_main_writes_the_extras_readable_by_every_user(tmp_path, monkeypatch):
     import os

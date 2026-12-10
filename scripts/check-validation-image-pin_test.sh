@@ -33,7 +33,7 @@ write_fixture() {
     > "$dir/docker-compose.yml"
 
   printf 'package k8s\n\nfunc TestMain() { os.Setenv("VALIDATION_IMAGE", "%s") }\n\nfunc TestY() { assertEqual("%s", main.Image) }\n' \
-    "$ref" "$ref" > "$dir/execution-controller/adapters/k8s/create_validation_job_test.go"
+    "$ref" "$ref" > "$dir/execution-controller/adapters/k8s/validation_pod_test.go"
 
   cat > "$dir/deploy/continuo/Chart.yaml" <<'EOF'
 apiVersion: v2

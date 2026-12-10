@@ -116,7 +116,7 @@ func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt
 		case err != nil:
 			return "", "", fmt.Errorf("store output %s of attempt %s: %w", file, attempt, err)
 		}
-		s.deps.Logger.Info("Stored an archive of the worker's member by member", "attempt", attempt, "file", file,
+		s.deps.Logger.Info("Stored the worker's archive member by member", "attempt", attempt, "file", file,
 			"location", place.Location, "members", stored)
 		return place.Location, "", nil
 	}

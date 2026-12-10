@@ -26,7 +26,8 @@ type FileObjects interface {
 // archive invalid (a node's compiled code is far smaller), and at most
 // memberWriters members are stored at once, so a project of thousands of
 // nodes is stored within the worker's wait for its outputs while at most
-// memberWriters members are held in memory.
+// memberWriters members are held in memory: a member is read only once a
+// writer is free for it.
 const (
 	maxMemberBytes = 64 << 20
 	memberWriters  = 16
@@ -143,32 +144,35 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 			fail(fmt.Errorf("%w: read the archive: %v", ports.ErrFileArchiveInvalid, err))
 			break
 		}
-		body, err := memberBody(h, tr)
-		if err != nil {
-			fail(err)
-			break
-		}
-		ref, err := parseLocation(location + h.Name)
-		if err != nil {
-			fail(fmt.Errorf("%w: member %q names no object: %v", ports.ErrFileArchiveInvalid, h.Name, err))
-			break
-		}
 		select {
 		case writers <- struct{}{}:
 		case <-ctx.Done():
 			continue
 		}
-		wg.Add(1)
-		go func(name string) {
-			defer func() { <-writers; wg.Done() }()
-			if err := s.objects.Put(ctx, ref, body, "application/octet-stream"); err != nil {
-				fail(fmt.Errorf("store member %s of %s: %w", name, location, err))
-				return
+		body, err := memberBody(h, tr)
+		if err == nil {
+			var ref objectstore.Ref
+			if ref, err = parseLocation(location + h.Name); err != nil {
+				err = fmt.Errorf("%w: member %q names no object: %v", ports.ErrFileArchiveInvalid, h.Name, err)
 			}
-			mu.Lock()
-			stored++
-			mu.Unlock()
-		}(h.Name)
+			if err == nil {
+				wg.Add(1)
+				go func(name string, ref objectstore.Ref) {
+					defer func() { <-writers; wg.Done() }()
+					if err := s.objects.Put(ctx, ref, body, "application/octet-stream"); err != nil {
+						fail(fmt.Errorf("store member %s of %s: %w", name, location, err))
+						return
+					}
+					mu.Lock()
+					stored++
+					mu.Unlock()
+				}(h.Name, ref)
+				continue
+			}
+		}
+		<-writers
+		fail(err)
+		break
 	}
 	wg.Wait()
 	if failed == nil && ctx.Err() != nil {
@@ -176,7 +180,6 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 	}
 	return stored, failed
 }
-
 // memberBody reads the member h of tr, a regular file whose name is a plain
 // file name, of at most maxMemberBytes; any other member is
 // ports.ErrFileArchiveInvalid.

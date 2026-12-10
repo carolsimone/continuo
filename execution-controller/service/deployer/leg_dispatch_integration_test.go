@@ -213,3 +213,28 @@ func TestLaunch_ALegsNodeOfATenantWithNoWorkerIsTriedAgain(t *testing.T) {
 		})
 	}
 }
+
+// A tenant with no registered worker on a node's last try fails the node
+// and settles its leg: the leg's result is written, so a release check never
+// waits on a tenant that has no worker.
+func TestLaunch_ALegsNodeOfATenantWithNoWorkerFailsOnItsLastTry(t *testing.T) {
+	for _, c := range legCases {
+		t.Run(string(c.mode), func(t *testing.T) {
+			db, cleanup := setupPostgres(t)
+			defer cleanup()
+			id := seedLeg(t, db, c.mode, false)
+			_, err := db.Exec(`UPDATE deployments SET retry_count = max_retries - 1 WHERE id = $1`, id)
+			require.NoError(t, err)
+
+			require.NoError(t, legDispatcher(t, db).ProcessBatch(context.Background()))
+
+			row := readLeg(t, db, id)
+			assert.Equal(t, "failed", row.Status)
+			require.NotNil(t, row.Outcome)
+			assert.Equal(t, "failed", *row.Outcome)
+			require.NotNil(t, row.ErrorMessage)
+			assert.Contains(t, *row.ErrorMessage, "no worker of tenant acme is registered")
+			assert.Equal(t, 1, outboxCountByType(t, db, c.completed), "the leg's result is written")
+		})
+	}
+}
