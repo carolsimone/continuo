@@ -49,9 +49,10 @@
 #   ends at the timeout, and the poll that follows it is the last. A timeout
 #   of 0 polls once.
 #
-# A failed gh call is retried after RETRY_SECONDS, past the timeout too, so a
-# gh outage at the timeout can make the wait last up to MAX_ERRORS times
-# RETRY_SECONDS longer; MAX_ERRORS failed calls in a row end the wait. A gh
+# A failed gh call is retried after RETRY_SECONDS, past the timeout too, and
+# MAX_ERRORS failed calls in a row end the wait; a call that answers resets
+# the count. So a gh outage at the timeout makes the last poll longer: each
+# of its gh calls can wait up to MAX_ERRORS - 1 times RETRY_SECONDS. A gh
 # api call that GitHub answers with HTTP 404 or 422 (no such commit or
 # attempt) is an answer, not a failure. gh's stderr never reaches the output,
 # except, when the wait gives up, the first line of the last call's stderr
@@ -223,9 +224,10 @@ while :; do
   call "$work/created" run list --repo "$infra_repo" --workflow deploy.yml --limit 30 --json "$fields" --jq "$format"
   call "$work/succeeded" run list --repo "$infra_repo" --workflow deploy.yml --status success --limit 30 \
     --json "$fields" --jq "$format"
-  # A successful run is in both lists, and its second line decides nothing:
-  # the first ends the decision. Each attempt a re-run replaced becomes a line
-  # of its own, "<started> <number> <commit>
+  # A successful run is in both lists. Its two copies, and those of its earlier
+  # attempts, sort side by side, and the decision stops at the first copy of
+  # the newest successful run, so a second copy changes nothing. Each attempt
+  # a re-run replaced becomes a line of its own, "<started> <number> <commit>
   # completed <conclusion> <url>/attempts/<k>", like the run's latest attempt.
   # Then the lines go newest first, by start time and then by number.
   cat "$work/succeeded" "$work/created" >"$work/merged"

@@ -576,14 +576,14 @@ test-topology:
 # run whose title names no full sha, left out; a deployed sha GitHub does not
 # know, which includes nothing; a run with no start time, which starts when
 # it was created; an earlier successful attempt of a re-run run, counted at
-# the time it started, and an attempt GitHub does not hold, left out; GitHub
-# asked once for each attempt; a waiting line printed once per change; GitHub
-# asked once per commit whether it includes the commit; the timeout, in
-# minutes (with or without an m) and in seconds, which ends the pause between
-# polls, while a failed call is still retried, at a timeout of 0 too; retried
-# and exhausted gh failures, the count of failures in a row reset by a call
-# that works, and no hint text in the output; a sha that is no commit of
-# continuo; and the usage errors.
+# the time it started, and GitHub asked once for each attempt, one it does
+# not hold too; a waiting line printed once per change; GitHub asked once per
+# commit whether it includes the commit; the timeout, in minutes (with or
+# without an m) and in seconds, which ends the pause between polls, while a
+# failed call is still retried after its pause, past the timeout and at a
+# timeout of 0 too; retried and exhausted gh failures, the count of failures
+# in a row reset by a call that works, and no hint text in the output; a sha
+# that is no commit of continuo; and the usage errors.
 # The scripts ci-sharded.yml runs, each against stub commands:
 # ci-disk-usage_test.sh (the disk report of each CI stage),
 # run-with-deadline_test.sh (the deadline that kills every process a step

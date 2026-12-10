@@ -247,6 +247,13 @@ wait_for "$B" 0
 assert "with a timeout of 0, a failed gh call is still retried" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/7)' \"$tmp/out\""
 
 scenario
+runs fail "[$(run 7 "$B" completed success)]"
+# shellcheck disable=SC2034 # read inside assert's eval
+started_at="$(date +%s)"
+RETRY_SECONDS=2 wait_for "$B" 0
+assert "a retry past the timeout still waits RETRY_SECONDS first" "[ $rc -eq 0 ] && [ \"\$(($(date +%s) - started_at))\" -ge 2 ]"
+
+scenario
 runs "[{\"databaseId\":9,\"number\":9,\"attempt\":1,\"displayTitle\":\"deploy $A\",\"status\":\"completed\",\"conclusion\":\"success\",\"startedAt\":\"0001-01-01T00:00:00Z\",\"createdAt\":\"2026-12-10T10:09:00Z\",\"url\":\"https://x/runs/9\"}, $(run 8 "$B" completed success)]"
 wait_for "$B" 0
 assert "a run GitHub gives no start time starts when it was created" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running; dev runs $A (https://x/runs/9)' \"$tmp/out\""
@@ -272,12 +279,12 @@ assert "GitHub is asked once for each attempt a re-run replaced, over every poll
 scenario
 runs "[$(run 9 "$C" in_progress), $(run 8 "$B" completed startup_failure 12 2)]" "[$(run 9 "$C" completed success), $(run 8 "$B" completed startup_failure 12 2)]"
 wait_for "$B"
-assert "an attempt GitHub does not hold is left out, and asked for once" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && [ \"\$(grep -c 'actions/runs/8/attempts/1' \"$tmp/log\")\" -eq 1 ] && grep -qx 'waiting: the deploy of $C is in_progress (https://x/runs/9)' \"$tmp/out\""
+assert "an attempt GitHub does not hold is asked for once" "[ $rc -eq 0 ] && [ \"\$(polls)\" -eq 2 ] && [ \"\$(grep -c 'actions/runs/8/attempts/1' \"$tmp/log\")\" -eq 1 ] && grep -qx 'waiting: the deploy of $C is in_progress (https://x/runs/9)' \"$tmp/out\""
 
 scenario
-runs "[{\"databaseId\":9,\"number\":9,\"attempt\":1,\"displayTitle\":\"deploy $A\",\"status\":\"completed\",\"conclusion\":\"success\",\"createdAt\":\"2026-12-10T10:09:00Z\",\"url\":\"https://x/runs/9\"}, $(run 8 "$B" completed success)]"
+runs "[{\"databaseId\":9,\"number\":9,\"attempt\":1,\"displayTitle\":\"deploy $A\",\"status\":\"completed\",\"conclusion\":\"success\",\"createdAt\":\"2026-12-10T10:07:00Z\",\"url\":\"https://x/runs/9\"}, $(run 8 "$B" completed success)]"
 wait_for "$B" 0
-assert "a run with no startedAt starts when it was created" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running; dev runs $A (https://x/runs/9)' \"$tmp/out\""
+assert "a run with no startedAt starts when it was created" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/8)' \"$tmp/out\""
 
 scenario
 newer=""
