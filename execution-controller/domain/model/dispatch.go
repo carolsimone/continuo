@@ -133,7 +133,7 @@ var jobNamePattern = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 // the attempt's Job could ever answer. An image_digest that is not one stops
 // it: no image has that name. The override of a seed's full refresh
 // setting stops it on any node but a seed, on a seed without a dependents
-// check, which every load that drops the table carries, and on any operation
+// check, which every full refresh of a seed carries, and on any operation
 // but run, since the override runs the plain seed command. A dependents check stops it unless it is
 // on a seed, in check or report mode, for a known warehouse family, against a
 // relation of a schema and a table. The Job itself may still be refused when

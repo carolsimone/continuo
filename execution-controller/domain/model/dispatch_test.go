@@ -231,7 +231,7 @@ func TestNewAdoptedAndRefusedDeployments(t *testing.T) {
 }
 
 // seedDispatch is a dispatch of a seed load that creates its table again, with the
-// check-mode dependents check run-controller asks for on a schema_bound warehouse.
+// check-mode dependents check run-controller asks for on every warehouse.
 func seedDispatch() command.DeployTask {
 	cmd := validDispatch()
 	cmd.NodeType = string(pkgmodel.NodeTypeDbtSeed)

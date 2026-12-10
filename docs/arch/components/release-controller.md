@@ -552,7 +552,7 @@ A fix's release check gets none, since it never promotes, and neither does a reb
 Inputs can differ from run-controller's: a notice compares with production's node, a run with the seed's last successful load.
 
 **The seed-build dependents check.**
-For each notice whose load drops the table and is not refused, `BuildNotices` also returns a report-mode dependents check (`seedreload.Plan.ReportDependentsCheck`, nothing acknowledged), which `seed.build.requested:v1` carries on that seed's entry.
+For each notice whose load creates the table again and is not refused, `BuildNotices` also returns a report-mode dependents check (`seedreload.Plan.ReportDependentsCheck`, nothing acknowledged), which `seed.build.requested:v1` carries on that seed's entry.
 execution-controller runs it in the seed-build pod against the seed's production relation and returns the findings on the seed's `per_node` entry of `seed.build.completed:v1`.
 
 **Applying the findings** (`Notice.ApplyFindings`).

@@ -74,10 +74,11 @@
 # task fails `seed_full_refresh_undefined` or `full_refresh_undefined` before
 # any container starts, and never falls back to another block's command.
 #
-# The run that loads a seed, the promote-seed run among them, rebuilds in the
-# same run the continuo views and materialized views that a dropping load
-# loses. On Postgres it stops before the drop when an object continuo does not
-# own reads the seed.
+# The run whose load of a seed creates the seed's table again (a full refresh),
+# the promote-seed run among them, rebuilds in the same run the continuo views
+# and materialized views below the seed. On every warehouse it stops before the
+# load when an object continuo does not own reads the seed and no operator
+# acknowledged it.
 default:
   run:               ["dbt", "run", "--select", "{{ node }}"]
   seed:              ["dbt", "seed", "--select", "{{ node }}"]

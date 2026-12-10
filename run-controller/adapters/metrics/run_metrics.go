@@ -16,7 +16,7 @@ import (
 // granted task waited, the leases the lease waker repaired, and how each call
 // of a command that creates or cancels a run ended. It counts the outcomes of
 // the cron loop's fires and gauges the schedules scheduled, paused and unparsable.
-// It counts the seed loads that drop their table and ended, and the seed loads
+// It counts the seed loads that create their table again and ended, and the seed loads
 // the planner refused, by action and outcome, and the tasks of a seed reload a
 // seed rule stopped, by reason, and times how long each view a seed load left
 // missing or stale waited for its rebuild.

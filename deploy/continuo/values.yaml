@@ -474,10 +474,12 @@ validation:
   # Four more components read it. agent-remediation picks the SQL dialect it
   # packages a proposed python-node fix under. run-controller and
   # release-controller pick the engine family, which decides how a seed load
-  # that creates its table again treats the views that read the table: on postgres
-  # (schema bound) the load stops before it drops an object continuo does not
-  # own, and on trino (late binding) it goes ahead and the views are checked
-  # afterwards. execution-controller gives every seed task on trino its seed
+  # that creates its table again treats the views that read the table: on
+  # postgres (schema bound) its cascade drops them with the table, and on trino
+  # (late binding) they stay and may turn stale, so execution-controller drops
+  # the ones an operator acknowledged after the load. On both the load stops
+  # before dbt runs on an object continuo does not own that nobody
+  # acknowledged. execution-controller gives every seed task on trino its seed
   # load macro, which replaces the seed's table in one commit instead of
   # dbt-trino's drop and create. Each of the four refuses to start on an engine
   # it has no rule for.

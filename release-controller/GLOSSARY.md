@@ -37,7 +37,7 @@ The columns and types of a node's production table, from which the release check
 _Avoid_: clone, prod clone, production copy, snapshot
 
 **Seed reload notice**:
-A warning on a candidate release that one of its seeds will drop its table when loaded, naming the views rebuilt with it and predicting whether the load reloads, stops or is refused.
+A warning on a candidate release that one of its seeds will create its table again when loaded, naming the views rebuilt with it and predicting whether the load reloads, stops or is refused.
 _Avoid_: seed warning, reload alert
 
 ### Production

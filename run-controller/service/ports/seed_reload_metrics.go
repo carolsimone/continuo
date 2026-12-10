@@ -2,7 +2,7 @@ package ports
 
 import "time"
 
-// SeedReloadMetrics counts the seed loads that drop their table and ended, the
+// SeedReloadMetrics counts the seed loads that create their table again and ended, the
 // seed loads the planner refused, and the tasks of a seed reload that a seed
 // rule stopped, and times how long each view a seed load left missing or stale
 // waited for its rebuild.
