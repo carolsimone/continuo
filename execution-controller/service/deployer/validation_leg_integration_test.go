@@ -7,16 +7,13 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
-	"sync"
 	"testing"
 	"time"
 
 	ecpg "github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	"github.com/carolsimone/continuo/execution-controller/adapters/publisher"
 	ecredis "github.com/carolsimone/continuo/execution-controller/adapters/redis"
-	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
-	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
@@ -25,6 +22,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/pkg/streams"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
@@ -33,45 +31,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// capturingDeployer is a fake deploy.Deployer that records every
-// DeployValidation spec so the test can assert the dispatcher projects the
-// queued validation rows onto the correct Kubernetes Job descriptions. K8s is
-// never touched; the real apiserver call is replaced by this in-memory capture.
-type capturingDeployer struct {
-	mu          sync.Mutex
-	validations []deploy.ValidationJobSpec
-}
-
-func (c *capturingDeployer) Deploy(context.Context, deploy.JobSpec) error {
-	panic("production Deploy must not be invoked for validation rows")
-}
-
-func (c *capturingDeployer) DeployValidation(_ context.Context, spec deploy.ValidationJobSpec) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.validations = append(c.validations, spec)
-	return nil
-}
-
-func (c *capturingDeployer) DeploySeedBuild(_ context.Context, spec deploy.ValidationJobSpec) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.validations = append(c.validations, spec)
-	return nil
-}
-
-func (c *capturingDeployer) DeployCompile(_ context.Context, spec deploy.ValidationJobSpec) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.validations = append(c.validations, spec)
-	return nil
-}
-
-func (c *capturingDeployer) specs() []deploy.ValidationJobSpec {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	out := make([]deploy.ValidationJobSpec, len(c.validations))
-	copy(out, c.validations)
+// runRecipes reads the recipe of the Run intent of each validation node of
+// releaseID, by node.
+func runRecipes(t *testing.T, db *sqlx.DB, releaseID string) map[string]recipe.Recipe {
+	t.Helper()
+	var rows []struct {
+		NodeID string `db:"node_id"`
+		Recipe []byte `db:"recipe"`
+	}
+	require.NoError(t, db.Select(&rows, `SELECT d.node_id, i.recipe FROM worker_intents i JOIN deployments d ON d.id = i.deployment_id
+		WHERE d.release_id = $1 AND d.mode = 'validation' AND i.kind = 'run'`, releaseID))
+	out := map[string]recipe.Recipe{}
+	for _, row := range rows {
+		r, err := recipe.Decode(row.Recipe)
+		require.NoError(t, err)
+		out[row.NodeID] = r
+	}
 	return out
 }
 
@@ -125,27 +100,14 @@ func recordNodeOutcome(t *testing.T, db *sqlx.DB, releaseID, nodeID, outcome str
 	require.NoError(t, u.Commit())
 }
 
-// newCapturingDispatcher wires a Dispatcher exactly as production does — real
-// Postgres deployment + aggregate repos bound to its per-batch tx — but with a
-// fake K8s deployer that records the validation specs.
-func newCapturingDispatcher(db *sqlx.DB, dep deploy.Deployer) *deployer.Dispatcher {
-	logger := legLogger()
-	return deployer.NewDispatcher(
-		db, dep, absentJobs{},
-		func(exec outbox.Executor) repository.DeploymentRepository {
-			return ecpg.NewDeploymentsRepository(exec, logger)
-		},
-		func(exec outbox.Executor) repository.ValidationAggregateRepository {
-			return ecpg.NewValidationAggregateRepository(exec)
-		},
-		func(exec outbox.Executor) repository.AdmissionRepository {
-			return ecpg.NewAdmissionRepository(exec, logger)
-		},
-		func(exec outbox.Executor) repository.CancelledRunsRepository {
-			return ecpg.NewCancelledRunsRepository(exec)
-		},
-		50, logger, deployer.DispatcherConfig{},
-	)
+// newLegDispatcher wires a Dispatcher exactly as production does — real
+// Postgres deployment, aggregate and worker intent repos bound to its
+// per-batch tx and execution-controller's own recipe builder — handing each
+// leg's node to legTenant's worker.
+func newLegDispatcher(t *testing.T, db *sqlx.DB) *deployer.Dispatcher {
+	t.Helper()
+	registerWorkerOf(t, db, legTenant)
+	return legDispatcher(t, db)
 }
 
 // legNode is one entry in the canonical validation.requested:v1 nodes[].
@@ -156,6 +118,9 @@ type legNode struct {
 	SchemaName  string `json:"schema_name"`
 	TableName   string `json:"table_name"`
 	ImageTag    string `json:"image_tag"`
+	// CandidateArtifactURI is where the node's compiled SQL is kept, set by
+	// requestedXMessage as release-controller sets it for a changed node.
+	CandidateArtifactURI string `json:"candidate_artifact_uri"`
 }
 
 // legTenant is the tenant the validation leg of these tests is requested for.
@@ -169,6 +134,11 @@ func requestedXMessage(t *testing.T, msgID, releaseID, candidateSchema string, n
 	t.Helper()
 	order := make([]string, 0, len(nodes))
 	imageTags := map[string]string{}
+	for i := range nodes {
+		if nodes[i].CandidateArtifactURI == "" {
+			nodes[i].CandidateArtifactURI = "s3://continuo/" + nodes[i].ProjectName + "/" + releaseID + "/compiled/" + nodes[i].UniqueID + ".sql"
+		}
+	}
 	for _, n := range nodes {
 		order = append(order, n.UniqueID)
 		imageTags[n.ProjectName] = n.ImageTag
@@ -269,8 +239,8 @@ func waitValidationRowsDue(t *testing.T, db *sqlx.DB, releaseID string) {
 }
 
 // TestValidationLeg_EndToEnd drives the whole dispatch side of the
-// validation leg of a release check against testcontainer Postgres with a fake K8s deployer:
-// validation.requested:v1 → per-node deployments → dispatch (validation Jobs)
+// validation leg of a release check against testcontainer Postgres with a fake recipe builder:
+// validation.requested:v1 → per-node deployments → dispatch (each node handed to the worker)
 // → simulated per-node terminal settles → aggregate gating → exactly-once
 // validation.result:v1 (kind=complete). The per-node terminal settle is
 // SIMULATED here by calling outcomes.Recorder.Record directly against a
@@ -307,34 +277,28 @@ func TestValidationLeg_EndToEnd(t *testing.T) {
 			releaseID, n.UniqueID), "node %s enqueued pending", n.UniqueID)
 	}
 
-	// Step 3: dispatch the batch. Each row → a DeployValidation call; rows move
-	// to status=starting; NO terminal yet.
+	// Step 3: dispatch the batch. Each row → a leg's recipe handed to the
+	// tenant's worker; rows move to status=starting; NO terminal yet.
 	// Wait for the rows to be due first: next_attempt_at is stamped with the Go
 	// process clock while the claim compares against the DB's NOW(), and on a
 	// VM-backed Docker host (colima) those can differ by tens of ms. Production
 	// dispatches on a 5s tick so the skew is irrelevant there; the test dispatches
 	// immediately, so wait until the DB agrees the rows are due.
 	waitValidationRowsDue(t, db, releaseID)
-	dep := &capturingDeployer{}
-	require.NoError(t, newCapturingDispatcher(db, dep).ProcessBatch(ctx))
+	require.NoError(t, newLegDispatcher(t, db).ProcessBatch(ctx))
 
-	specs := dep.specs()
-	require.Len(t, specs, 3, "three validation Jobs dispatched")
-	byNode := map[string]deploy.ValidationJobSpec{}
-	for _, s := range specs {
-		byNode[s.NodeID] = s
-	}
+	recipes := runRecipes(t, db, releaseID)
+	require.Len(t, recipes, 3, "three validation nodes handed to the worker")
 	for _, n := range nodes {
-		s, ok := byNode[n.UniqueID]
-		require.True(t, ok, "spec for node %s", n.UniqueID)
-		assert.Equal(t, handlers.BuildValidationJobName(releaseID, n.UniqueID), s.JobName, "job_name derived deterministically")
-		assert.Equal(t, releaseID, s.ReleaseID)
-		assert.Equal(t, n.NodeType, s.NodeType)
-		assert.Equal(t, n.TableName, s.TableName)
-		assert.Equal(t, n.SchemaName, s.SchemaName)
-		assert.Equal(t, n.ProjectName, s.ProjectName)
-		assert.Equal(t, n.ImageTag, s.ImageTag)
-		assert.Equal(t, candidateSchema, s.CandidateSchema, "candidate schema threaded to the Job")
+		r, ok := recipes[n.UniqueID]
+		require.True(t, ok, "recipe for node %s", n.UniqueID)
+		assert.Equal(t, handlers.BuildValidationJobName(releaseID, n.UniqueID), r.Job.Name, "job_name derived deterministically")
+		assert.Equal(t, releaseID, r.Job.Labels["release-id"])
+		assert.Equal(t, n.TableName, r.Job.Labels["table_name"])
+		assert.Equal(t, n.SchemaName, r.Job.Labels["schema_name"])
+		assert.Equal(t, n.ProjectName, r.Job.Labels["project_name"])
+		assert.Contains(t, r.Main().Env, recipe.EnvVar{Name: "DBT_TARGET_SCHEMA", Value: candidateSchema},
+			"candidate schema threaded to the Job")
 	}
 
 	assert.Equal(t, 3, countDeployments(t, db,
@@ -392,9 +356,8 @@ func TestValidationLeg_FailurePath(t *testing.T) {
 	require.NoError(t, requested(ctx, requestedXMessage(t, "500-0", releaseID, candidateSchema, nodes)))
 
 	waitValidationRowsDue(t, db, releaseID)
-	dep := &capturingDeployer{}
-	require.NoError(t, newCapturingDispatcher(db, dep).ProcessBatch(ctx))
-	require.Len(t, dep.specs(), 3)
+	require.NoError(t, newLegDispatcher(t, db).ProcessBatch(ctx))
+	require.Len(t, runRecipes(t, db, releaseID), 3)
 
 	recordNodeOutcome(t, db, releaseID, "model.shop.orders", "ok")
 	recordNodeOutcome(t, db, releaseID, "model.shop.customers", "failed")

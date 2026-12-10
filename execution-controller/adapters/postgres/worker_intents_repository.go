@@ -69,7 +69,7 @@ func (r *workerIntentRepository) AddRun(ctx context.Context, in workerconn.RunIn
 	if len(in.Files) > 0 {
 		places := make(map[string]filePlaceJSON, len(in.Files))
 		for id, p := range in.Files {
-			places[id] = filePlaceJSON{Location: p.Location, Output: p.Output}
+			places[id] = filePlaceJSON{Location: p.Location, Output: p.Output, Folder: p.Folder}
 		}
 		if files, err = json.Marshal(places); err != nil {
 			return fmt.Errorf("encode the file places of attempt %s: %w", in.Attempt, err)
@@ -100,13 +100,16 @@ func (r *workerIntentRepository) RunFile(ctx context.Context, id workerconn.Iden
 		return workerconn.FilePlace{}, false, fmt.Errorf("read the file places of attempt %s: %w", attempt, err)
 	}
 	place, ok := places[file]
-	return workerconn.FilePlace{Location: place.Location, Output: place.Output}, ok, nil
+	return workerconn.FilePlace{Location: place.Location, Output: place.Output, Folder: place.Folder}, ok, nil
 }
 
-// filePlaceJSON is one file place as worker_intents.files holds it.
+// filePlaceJSON is one file place as worker_intents.files holds it: folder is
+// set on an output whose archive is kept member by member in the folder
+// location names.
 type filePlaceJSON struct {
 	Location string `json:"location"`
 	Output   bool   `json:"output,omitempty"`
+	Folder   bool   `json:"folder,omitempty"`
 }
 
 func (r *workerIntentRepository) AddStop(ctx context.Context, id workerconn.Identity, attempt uuid.UUID) error {

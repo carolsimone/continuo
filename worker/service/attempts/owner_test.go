@@ -734,3 +734,50 @@ func TestAFailingLogLeavesTheOutputsTheirTime(t *testing.T) {
 	require.Len(t, rec.Files, 1)
 	assert.Equal(t, pkgmodel.WorkerFileStateStored, rec.Files[0].State)
 }
+
+// An attempt whose init container failed, so that its main container never
+// ran, delivers the log of that init container as the attempt's log, and its
+// last lines are that container's, as execution-controller's own Job path
+// reads a pod whose main container printed nothing: a compile whose dbt
+// compile failed carries dbt's error, not an empty log.
+func TestAnAttemptWhoseInitContainerFailedDeliversThatContainersLog(t *testing.T) {
+	r := start(t, newFakeJobs())
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	at := time.Now()
+	failed := attempt.Observation{JobPresent: true, JobFailed: true, Pods: []attempt.Pod{{Phase: attempt.PhaseFailed,
+		Inits: []attempt.Container{
+			{Name: "extras-script", StartedAt: &at, Terminated: true, FinishedAt: &at},
+			{Name: "compile", StartedAt: &at, Terminated: true, ExitCode: 2, FinishedAt: &at},
+		},
+		Main: attempt.Container{Name: "outputs"}}}}
+	r.jobs.setInitLog("job-1", "extras-script", "copied the compile extras script")
+	r.jobs.setInitLog("job-1", "compile", "Compilation Error in model fct_orders\n  column x does not exist")
+	r.jobs.set("job-1", failed, "")
+
+	rec := r.nextExit(t)
+
+	assert.Equal(t, "Compilation Error in model fct_orders\n  column x does not exist", r.files.logs["a-1"])
+	assert.Equal(t, "logs/a-1.log", rec.LogLocation)
+	assert.Contains(t, rec.LastLines, "Compilation Error in model fct_orders")
+	require.Len(t, rec.Output, 1)
+	assert.Equal(t, "compile", rec.Output[0].Container, "the output counted is the container whose log the record carries")
+}
+
+// A failed init container's result block travels on its end only, never as
+// the record's result block, which is the main container's: the record keeps
+// its budget for the init container's own block.
+func TestAFailedInitContainersBlockIsNotTheRecordsBlock(t *testing.T) {
+	r := start(t, newFakeJobs())
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	block := `{"op": "dependents_check", "status": "failed", "reason": "unowned_dependents"}`
+	r.jobs.setInitLog("job-1", "dependents-check", "checking\n"+validationresult.SentinelBegin+"\n"+block+"\n"+validationresult.SentinelEnd)
+	r.jobs.set("job-1", endedAfterInit("dependents-check", 1), "")
+
+	rec := r.nextExit(t)
+
+	assert.Empty(t, rec.ResultBlock)
+	assert.Equal(t, block, rec.Containers[0].ResultBlock)
+	assert.Contains(t, r.files.logs["a-1"], "checking", "the failed init container's log is the attempt's")
+}

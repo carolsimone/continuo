@@ -47,14 +47,20 @@ func ModeStrings(ms []Mode) []string {
 // IsLeg reports whether the mode is a release check leg's: validation, seed
 // build or compile.
 func (m Mode) IsLeg() bool {
-	return m == ModeValidation || m == ModeSeedBuild || m == ModeCompile
+	return slices.Contains(LegModes(), m)
+}
+
+// LegModes lists the modes of a release check's legs: validation, seed build
+// and compile.
+func LegModes() []Mode {
+	return []Mode{ModeValidation, ModeSeedBuild, ModeCompile}
 }
 
 // WorkerModes lists the modes whose deployments the worker runs: a task's
-// attempt, a schema Job's try and a dependents drop's try. The worker's reports
-// name deployments of these modes only.
+// attempt, a release check leg's node, a schema Job's try and a dependents
+// drop's try. The worker's reports name deployments of these modes only.
 func WorkerModes() []Mode {
-	return append([]Mode{ModeProduction}, WorkerJobModes()...)
+	return slices.Concat([]Mode{ModeProduction}, LegModes(), WorkerJobModes())
 }
 
 // UnansweredRunModes lists the modes whose Run the check of unanswered Runs
@@ -62,7 +68,17 @@ func WorkerModes() []Mode {
 // seed load's overdue check alone ends (DependentsDropWait), so a drop never
 // ends two ways.
 func UnansweredRunModes() []Mode {
-	return []Mode{ModeProduction, ModeSchemaCreate, ModeSchemaDrop}
+	return slices.Concat([]Mode{ModeProduction}, LegModes(), []Mode{ModeSchemaCreate, ModeSchemaDrop})
+}
+
+// SettledWhileOffline reports whether a deployment of the mode, handed to a
+// worker that stays offline past the moment no pod of it can run, fails then
+// (Deployment.FailWhileOffline): a release check leg's node, a schema Job's
+// try and a dependents drop's try, which nobody else retries or ends. A
+// task's attempt is ended only when a stop was asked for, since run-controller
+// owns its retries.
+func (m Mode) SettledWhileOffline() bool {
+	return m.IsLeg() || m.IsWorkerJob()
 }
 
 // WorkerJobModes lists the modes of continuo's own Jobs the worker runs: the
@@ -759,40 +775,17 @@ func (d *Deployment) failBeforeStart(reason string, now time.Time) error {
 	return nil
 }
 
-// FailValidation drives a validation deployment to a terminal failed state and
-// records outcome="failed" in one step. Unlike RecordOutcome it acts on a
-// deployment that never started: a validation row that fails BEFORE its Job is
-// created (not deployable, or a permanent pre-deploy deployer error) is still
-// reserved, yet must reach a terminal "failed" outcome so the per-release
-// aggregate can be emitted. It is validation-only and idempotent-safe in that it
-// rejects a second recording once an outcome exists.
-func (d *Deployment) FailValidation(reason string, now time.Time) error {
-	if d.mode != ModeValidation {
-		return fmt.Errorf("FailValidation called on non-validation deployment %s", d.id)
-	}
-	return d.failBeforeStart(reason, now)
-}
-
-// FailSeedBuild drives a seed-build deployment to a terminal failed state and
-// records outcome="failed" in one step. It is the seed-build equivalent of
-// FailValidation: a seed-build row that fails BEFORE its Job is created (not
-// deployable, or a permanent pre-deploy deployer error) must reach a terminal
-// "failed" outcome so the per-release seed-build aggregate can be emitted.
-func (d *Deployment) FailSeedBuild(reason string, now time.Time) error {
-	if d.mode != ModeSeedBuild {
-		return fmt.Errorf("FailSeedBuild called on non-seed-build deployment %s", d.id)
-	}
-	return d.failBeforeStart(reason, now)
-}
-
-// FailCompile drives a compile deployment to a terminal failed state and
-// records outcome="failed" in one step. It is the compile equivalent of
-// FailSeedBuild: a compile row that fails BEFORE its Job is created (not
-// deployable, or a permanent pre-deploy deployer error) must reach a terminal
-// "failed" outcome so the per-release compile aggregate can be emitted.
-func (d *Deployment) FailCompile(reason string, now time.Time) error {
-	if d.mode != ModeCompile {
-		return fmt.Errorf("FailCompile called on non-compile deployment %s", d.id)
+// FailLegBeforeStart drives a release check leg's node (a validation, a seed
+// build or a compile) to a terminal failed state and records outcome="failed"
+// in one step. Unlike RecordOutcome it acts on a deployment that never
+// started: a node that fails before it reaches the worker (not deployable, a
+// request whose Job cannot run, or no worker once its tries are spent) is
+// still reserved, yet must reach a terminal "failed" outcome so the leg's
+// result can be written. It rejects a second recording once an outcome
+// exists.
+func (d *Deployment) FailLegBeforeStart(reason string, now time.Time) error {
+	if !d.mode.IsLeg() {
+		return fmt.Errorf("FailLegBeforeStart called on %s deployment %s", d.mode, d.id)
 	}
 	return d.failBeforeStart(reason, now)
 }
@@ -813,7 +806,7 @@ func (d *Deployment) Unblock(now time.Time) error {
 
 // Skip drives a blocked validation deployment to a terminal skipped state with
 // outcome="skipped". Used when an in-set upstream failed, so this node can never
-// be validated. Like FailValidation it produces a terminal outcome so the
+// be validated. Like FailLegBeforeStart it produces a terminal outcome so the
 // per-release aggregate gate counts it (skipped is non-"ok" => release rejected).
 func (d *Deployment) Skip(reason string, now time.Time) error {
 	if d.mode != ModeValidation {
@@ -827,6 +820,20 @@ func (d *Deployment) Skip(reason string, now time.Time) error {
 	ts := now
 	d.outcomeAt = &ts
 	return nil
+}
+
+// DependentsCheck is the dependents check d's pod runs: a production
+// attempt's seed dispatch asks for one, and so may a seed-build leg's
+// request. Any other deployment runs none.
+func (d *Deployment) DependentsCheck() *seedreload.DependentsCheck {
+	switch d.mode {
+	case ModeProduction:
+		return d.command.DependentsCheck
+	case ModeSeedBuild:
+		return d.validationCmd.DependentsCheck
+	default:
+		return nil
+	}
 }
 
 // Accessors used by adapters (persistence) and the application service.

@@ -111,6 +111,31 @@ func emitPerNodeResult(ctx context.Context, outboxRepo outbox.Repository, tenant
 	return nil
 }
 
+// SettleLegNodeTerminal settles a node of the release check leg mode
+// (validation, seed build or compile) after it reaches a terminal outcome:
+// SettleNodeTerminal, SettleSeedBuildNodeTerminal or
+// SettleCompileNodeTerminal. Another mode is an error.
+func SettleLegNodeTerminal(
+	ctx context.Context,
+	depRepo repository.DeploymentRepository,
+	outboxRepo outbox.Repository,
+	aggRepo repository.ValidationAggregateRepository,
+	mode model.Mode,
+	releaseID, completedNodeID, outcome string,
+	now time.Time,
+) error {
+	switch mode {
+	case model.ModeValidation:
+		return SettleNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, DedupNamespace, releaseID, completedNodeID, outcome, now)
+	case model.ModeSeedBuild:
+		return SettleSeedBuildNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, releaseID, completedNodeID, outcome, now)
+	case model.ModeCompile:
+		return SettleCompileNodeTerminal(ctx, depRepo, outboxRepo, aggRepo, releaseID, completedNodeID, outcome, now)
+	default:
+		return fmt.Errorf("settle a leg's node: %s is no release check leg", mode)
+	}
+}
+
 // SettleSeedBuildNodeTerminal settles a seed-build node after it reaches a
 // terminal outcome. Seeds are flat roots with no in-leg upstreams, so there is
 // no gating to propagate (propagateGating over the mode=seed_build rows finds no

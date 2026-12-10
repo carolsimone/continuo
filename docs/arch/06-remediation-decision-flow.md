@@ -53,7 +53,7 @@ Healable set
 
 | # | Site | Condition | `reason` | Healable | Emits `release.rejected`? |
 |---|---|---|---|---|---|
-| 1 | `handle_compile_result.go` | compile result not ok; first failed container decides | a parse-export container (`parse-<ctx>`, `parse-<ctx>-rehearsal`, `parse-<ctx>-check`) gives `parse_rehearsal_failed`; `upload` gives `artifact_upload_failed`; else `compile_failed` | only `compile_failed` | yes (candidate runs only) |
+| 1 | `handle_compile_result.go` | compile result not ok; first failed container decides | a parse-export container (`parse-<ctx>`, `parse-<ctx>-rehearsal`, `parse-<ctx>-check`) gives `parse_rehearsal_failed`; a step that moves the pod's files (the worker's `stage-in` or `stage-out`, `outputs`, or `upload` of a compile Job an earlier version created before the upgrade) gives `artifact_upload_failed`; else `compile_failed` | only `compile_failed` | yes (candidate runs only) |
 | 2 | `handle_seed_build_result.go` | seed build not ok | `seed_build_failed` | yes | yes |
 | 3 | `handle_parsed_manifest.go` | parse result `failed` | `invalid_sql`, `unqualified_reference`, `invalid_contract`, `invalid_artifact`, `internal_error` | first two | yes |
 | 4 | `handle_parsed_manifest.go` | topology ref zero, artifact missing, checksum corrupt | `internal_error` | no | yes |

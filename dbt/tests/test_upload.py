@@ -15,6 +15,8 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
+import uuid
 
 import boto3
 import pytest
@@ -507,55 +509,15 @@ def test_all_valid_projects_upload_canonical(s3):
 
 
 @pytest.mark.integration
-def test_compile_uploader_lands_manifest_at_canonical_key(s3, tmp_path):
-    """The DEPLOYED uploader: real `dbt compile` + /compile_uploader.py -> manifest at the
-    canonical S3 key, readable and parseable. Proves the actual adapter-sidecar main container."""
-    project_dir = os.path.join(PROJECTS_DIR, "service-1")
-    # 1) real dbt compile (init-container step)
-    target_path = str(tmp_path / "target")
-    compiled = subprocess.run(
-        ["dbt", "compile", "--profiles-dir", ".", "--target-path", target_path],
-        cwd=project_dir, capture_output=True, text=True,
-    )
-    assert compiled.returncode == 0, f"dbt compile failed:\n{compiled.stderr}"
-    manifest_path = os.path.join(target_path, "manifest.json")
-    assert os.path.exists(manifest_path)
-
-    # 2) run the DEPLOYED uploader exactly as the pod's main container does
-    release_id = "test-rel-compile-uploader"
-    key = f"service-1/{release_id}/manifest.json"
-    env = {
-        **os.environ,
-        "COMPILE_MANIFEST_PATH": manifest_path,
-        "MANIFEST_S3_URI": f"s3://{S3_BUCKET}/{key}",
-        "S3_ENDPOINT_URL": S3_ENDPOINT,
-        "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID", "minioadmin"),
-        "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY", "minioadmin"),
-        "AWS_DEFAULT_REGION": os.getenv("AWS_DEFAULT_REGION", "us-east-1"),
-    }
-    uploaded = subprocess.run(
-        [sys.executable, "/compile_uploader.py"], capture_output=True, text=True, env=env,
-    )
-    assert uploaded.returncode == 0, f"compile_uploader failed:\n{uploaded.stderr}"
-
-    # 3) the object exists at the canonical key and is a parseable manifest
-    response = s3.get_object(Bucket=S3_BUCKET, Key=key)
-    content = json.loads(response["Body"].read())
-    assert "nodes" in content
-    node_names = [n["name"] for n in content["nodes"].values()]
-    assert "table_a" in node_names
-
-
-@pytest.mark.integration
-def test_the_compile_jobs_upload_stores_each_nodes_compiled_code(s3, tmp_path, request):
+def test_the_compile_jobs_outputs_step_writes_each_nodes_compiled_code(tmp_path):
     """The compile Job's steps as its containers run them: `dbt compile` as a
     plain command with its target path in DBT_TARGET_PATH, then the DEPLOYED
-    /compile_uploader.py with COMPILED_CODE_S3_PREFIX. Every model of the
-    project is stored under compiled/ as <unique_id>.sql, and each object holds
+    /compiled_code.py, which writes the archive the worker stages out. Every
+    model of the project is a member <unique_id>.sql, and each member holds
     exactly the file dbt wrote for the node under the target's compiled/
     folder."""
     project_dir = os.path.join(PROJECTS_DIR, "service-1")
-    target = tmp_path / "dbt-target" / "compile"
+    target = tmp_path / "compile-target"
     compiled = subprocess.run(
         ["dbt", "compile", "--profiles-dir", "."],
         cwd=project_dir, capture_output=True, text=True, env={**os.environ, "DBT_TARGET_PATH": str(target)},
@@ -563,33 +525,20 @@ def test_the_compile_jobs_upload_stores_each_nodes_compiled_code(s3, tmp_path, r
     assert compiled.returncode == 0, f"dbt compile failed:\n{compiled.stdout}\n{compiled.stderr}"
     manifest = json.loads((target / "manifest.json").read_text())
 
-    release_id = "test-rel-compiled-sql"
-    prefix = f"service-1/{release_id}/compiled/"
-    env = {
-        **os.environ,
-        "COMPILE_MANIFEST_PATH": str(target / "manifest.json"),
-        "MANIFEST_S3_URI": f"s3://{S3_BUCKET}/service-1/{release_id}/manifest.json",
-        "COMPILED_CODE_S3_PREFIX": f"s3://{S3_BUCKET}/{prefix}",
-        "S3_ENDPOINT_URL": S3_ENDPOINT,
-        "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID", "minioadmin"),
-        "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY", "minioadmin"),
-        "AWS_DEFAULT_REGION": os.getenv("AWS_DEFAULT_REGION", "us-east-1"),
-    }
-    uploaded = subprocess.run([sys.executable, "/compile_uploader.py"], capture_output=True, text=True, env=env)
-    assert uploaded.returncode == 0, f"compile_uploader failed:\n{uploaded.stderr}"
+    archive = tmp_path / "compiled-code.tar"
+    env = {**os.environ, "COMPILE_MANIFEST_PATH": str(target / "manifest.json"), "COMPILED_CODE_ARCHIVE": str(archive)}
+    written = subprocess.run([sys.executable, "/compiled_code.py"], capture_output=True, text=True, env=env)
+    assert written.returncode == 0, f"compiled_code failed:\n{written.stderr}"
 
-    stored = s3.list_objects_v2(Bucket=S3_BUCKET, Prefix=prefix).get("Contents", [])
-    request.addfinalizer(lambda: [s3.delete_object(Bucket=S3_BUCKET, Key=o["Key"]) for o in stored])
-    keys = {o["Key"] for o in stored}
+    with tarfile.open(archive, mode="r:") as tf:
+        members = {m.name: tf.extractfile(m).read() for m in tf.getmembers()}
     models = {uid: node for uid, node in manifest["nodes"].items() if node["resource_type"] == "model"}
     assert models, "service-1 has no model to compile"
     for uid, node in models.items():
-        key = prefix + uid + ".sql"
-        assert key in keys, f"no compiled code object for {uid}"
-        written = (target / "compiled" / node["package_name"] / node["original_file_path"]).read_bytes()
-        assert s3.get_object(Bucket=S3_BUCKET, Key=key)["Body"].read() == written, (
-            f"the object of {uid} differs from the file dbt wrote for it")
-    assert not [k for k in keys if ".seed." in k or k.split("/")[-1].startswith("seed.")], "a seed has no compiled code"
+        assert uid + ".sql" in members, f"no compiled code member for {uid}"
+        dbt_wrote = (target / "compiled" / node["package_name"] / node["original_file_path"]).read_bytes()
+        assert members[uid + ".sql"] == dbt_wrote, f"the member of {uid} differs from the file dbt wrote for it"
+    assert not [n for n in members if n.startswith("seed.")], "a seed has no compiled code"
 
 
 @pytest.mark.integration
@@ -614,46 +563,77 @@ def test_load_uploads_compile_extras_beside_the_manifest(s3, request):
     s3.head_object(Bucket=S3_BUCKET, Key=f"service-1/{release_id}/manifest.json")
 
 
-def test_upload_compiled_code_runs_the_compile_jobs_uploader_beside_the_manifest(tmp_path, monkeypatch, build_root):
-    """A baseline release stores each node's compiled code where a compile Job
-    stores it, <project>/<release>/compiled/, by running the compile Job's own
-    uploader on the filtered manifest, so a validation Job of a later release can
-    read a production node's compiled SQL."""
+def _stored_under(s3, prefix):
+    """Every object stored under prefix, by key, with its bytes."""
+    listed = s3.list_objects_v2(Bucket=S3_BUCKET, Prefix=prefix).get("Contents", [])
+    return {o["Key"]: s3.get_object(Bucket=S3_BUCKET, Key=o["Key"])["Body"].read() for o in listed}
+
+
+@pytest.fixture
+def compiled_release(s3, request):
+    """A release id of its own and the prefix its compiled code is stored
+    under, emptied after the test."""
+    release_id = f"test-rel-compiled-{uuid.uuid4().hex[:8]}"
+    prefix = f"service-1/{release_id}/compiled/"
+    def empty():
+        for key in _stored_under(s3, prefix):
+            s3.delete_object(Bucket=S3_BUCKET, Key=key)
+
+    request.addfinalizer(empty)
+    return release_id, prefix
+
+
+@pytest.mark.integration
+def test_upload_compiled_code_stores_each_nodes_compiled_code_beside_the_manifest(s3, build_root, compiled_release):
+    """A baseline release stores each node's compiled code where a compile
+    Job's outputs are stored, <project>/<release>/compiled/, through the
+    DEPLOYED /compiled_code.py, the compile Job's own outputs step, so a
+    validation Job of a later release can read a production node's compiled
+    SQL."""
     from dbt_upload import upload
 
-    project_dir = str(tmp_path / "service-1")
+    release_id, prefix = compiled_release
     (build_root / "service-1").mkdir(parents=True)
-    calls = []
+    (build_root / "service-1" / "manifest.json").write_text(json.dumps({"nodes": {
+        "model.svc.orders": {"resource_type": "model", "language": "sql", "compiled_code": "select 1"},
+        "model.svc.scores": {"resource_type": "model", "language": "python",
+                             "compiled_code": "def model(dbt, session): ..."},
+    }}))
 
-    def run(argv, **kwargs):
-        calls.append((argv, kwargs))
-        return subprocess.CompletedProcess(argv, 0, "", "")
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is True
 
-    monkeypatch.setattr(upload.subprocess, "run", run)
-    target_config = {
-        "endpoint_url": "http://minio:9000", "access_key_id": "ak", "secret_access_key": "sk",
-        "region": "us-east-1", "env": "local", "bucket": "continuo",
+    assert _stored_under(s3, prefix) == {
+        prefix + "model.svc.orders.sql": b"select 1",
+        prefix + "model.svc.scores.py": b"def model(dbt, session): ...",
     }
 
-    assert upload.upload_compiled_code(project_dir, target_config, "rel-xyz") is True
 
-    ((argv, kwargs),) = calls
-    assert argv == [sys.executable, "/compile_uploader.py"]
-    env = kwargs["env"]
-    assert env["COMPILE_MANIFEST_PATH"] == os.path.join(build_dir(project_dir), "manifest.json")
-    assert env["MANIFEST_S3_URI"] == "s3://continuo/service-1/rel-xyz/manifest.json"
-    assert env["COMPILED_CODE_S3_PREFIX"] == "s3://continuo/service-1/rel-xyz/compiled/"
-    assert (env["S3_ENDPOINT_URL"], env["AWS_ACCESS_KEY_ID"], env["AWS_SECRET_ACCESS_KEY"], env["AWS_DEFAULT_REGION"]) == (
-        "http://minio:9000", "ak", "sk", "us-east-1")
-
-
-def test_upload_compiled_code_fails_when_the_uploader_fails(tmp_path, monkeypatch, caplog, build_root):
+@pytest.mark.integration
+def test_upload_compiled_code_fails_when_the_outputs_step_fails(s3, build_root, compiled_release, caplog):
+    """A manifest the outputs step cannot read fails the upload with the
+    step's own message, and nothing is stored."""
     from dbt_upload import upload
 
+    release_id, prefix = compiled_release
     (build_root / "service-1").mkdir(parents=True)
-    monkeypatch.setattr(upload.subprocess, "run",
-                        lambda argv, **kw: subprocess.CompletedProcess(argv, 4, "", "upload failed"))
-    target_config = {"endpoint_url": "", "access_key_id": "", "secret_access_key": "", "region": "", "bucket": "b"}
+    (build_root / "service-1" / "manifest.json").write_text("not json")
 
-    assert upload.upload_compiled_code(str(tmp_path / "service-1"), target_config, "rel-xyz") is False
-    assert "upload failed" in caplog.text
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), S3_BUCKET, release_id) is False
+    assert "exit 5" in caplog.text
+    assert _stored_under(s3, prefix) == {}
+
+
+@pytest.mark.integration
+def test_upload_compiled_code_fails_when_a_member_cannot_be_stored(s3, build_root, compiled_release):
+    """A store that refuses the members (a bucket that does not exist) fails
+    the upload."""
+    from dbt_upload import upload
+
+    release_id, _ = compiled_release
+    (build_root / "service-1").mkdir(parents=True)
+    (build_root / "service-1" / "manifest.json").write_text(json.dumps({"nodes": {
+        "model.svc.orders": {"resource_type": "model", "language": "sql", "compiled_code": "select 1"},
+    }}))
+
+    assert upload.upload_compiled_code(s3, os.path.join(PROJECTS_DIR, "service-1"), f"no-such-bucket-{uuid.uuid4().hex[:8]}",
+                                       release_id) is False

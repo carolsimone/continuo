@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 
 import boto3
 
@@ -82,48 +83,55 @@ def upload_manifest(
     return True
 
 
-# The compile Job's uploader (s3-sidecar's compile_uploader.py), which the
-# image copies from the s3-sidecar image. It stores each node's compiled code
-# beside the manifest exactly as a compile Job does.
-COMPILE_UPLOADER_SCRIPT = "/compile_uploader.py"
+# The compile Job's outputs step (s3-sidecar's compiled_code.py), which the
+# image copies from the s3-sidecar image. It writes each node's compiled code
+# into one archive, one member per node named as a compile Job's object is.
+COMPILED_CODE_SCRIPT = "/compiled_code.py"
 
-# How long the uploader may run for one project: one object per node.
-COMPILE_UPLOADER_TIMEOUT_SECONDS = 600
+# How long the outputs step may run for one project.
+COMPILED_CODE_TIMEOUT_SECONDS = 600
 
 
-def upload_compiled_code(project_dir: str, target_config: dict, release_id: str) -> bool:
+def upload_compiled_code(s3_client, project_dir: str, bucket: str, release_id: str) -> bool:
     """Store each node's compiled code of the project's filtered manifest at
     <project>/<release_id>/compiled/<unique_id>.sql (.py for a Python model),
-    beside its manifest, by running the compile Job's own uploader on it. A
-    validation Job reads a node's compiled SQL from there, so a release built on
-    this baseline can validate a node of this project. Returns True on success.
+    beside its manifest, where a compile Job's outputs are stored: the compile
+    Job's own outputs step writes the archive, and each member is stored as an
+    object of its own, as execution-controller stores it. A validation Job
+    reads a node's compiled SQL from there, so a release built on this
+    baseline can validate a node of this project. Returns True on success.
     """
     project_name = os.path.basename(project_dir)
-    bucket = target_config["bucket"]
-    folder = f"s3://{bucket}/{project_name}/{release_id}"
+    archive = os.path.join(build_dir(project_dir), "compiled-code.tar")
     env = {
         **os.environ,
         "COMPILE_MANIFEST_PATH": os.path.join(build_dir(project_dir), "manifest.json"),
-        "MANIFEST_S3_URI": f"{folder}/manifest.json",
-        "COMPILED_CODE_S3_PREFIX": f"{folder}/compiled/",
-        "S3_ENDPOINT_URL": target_config["endpoint_url"],
-        "AWS_ACCESS_KEY_ID": target_config["access_key_id"],
-        "AWS_SECRET_ACCESS_KEY": target_config["secret_access_key"],
-        "AWS_DEFAULT_REGION": target_config["region"],
+        "COMPILED_CODE_ARCHIVE": archive,
     }
     try:
         result = subprocess.run(
-            [sys.executable, COMPILE_UPLOADER_SCRIPT], env=env, capture_output=True, text=True,
-            timeout=COMPILE_UPLOADER_TIMEOUT_SECONDS, check=False,
+            [sys.executable, COMPILED_CODE_SCRIPT], env=env, capture_output=True, text=True,
+            timeout=COMPILED_CODE_TIMEOUT_SECONDS, check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        logger.error("Storing the compiled code of %s failed: %s", project_name, exc)
+        logger.error("Writing the compiled code of %s failed: %s", project_name, exc)
         return False
     if result.returncode != 0:
-        logger.error("Storing the compiled code of %s failed (exit %d): %s",
+        logger.error("Writing the compiled code of %s failed (exit %d): %s",
                      project_name, result.returncode, (result.stderr or "").strip())
         return False
-    logger.info("Stored the compiled code of %s -> %s/compiled/", project_name, folder)
+    prefix = f"{project_name}/{release_id}/compiled/"
+    try:
+        with tarfile.open(archive, mode="r:") as tf:
+            for member in tf.getmembers():
+                body = tf.extractfile(member)
+                if not member.isfile() or body is None:
+                    raise ValueError(f"member {member.name!r} of {archive} is no file")
+                s3_client.put_object(Bucket=bucket, Key=prefix + member.name, Body=body.read())
+    except Exception:
+        logger.exception("Storing the compiled code of %s failed", project_name)
+        return False
+    logger.info("Stored the compiled code of %s -> s3://%s/%s", project_name, bucket, prefix)
     return True
 
 
@@ -265,7 +273,7 @@ def upload_projects(
             failed.append(project_dir)
             continue
 
-        if not upload_compiled_code(project_dir, target_config, release_id):
+        if not upload_compiled_code(s3_client, project_dir, bucket, release_id):
             failed.append(project_dir)
             continue
 

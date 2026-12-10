@@ -191,6 +191,9 @@ func TestSeedReload_RebuildsTheViewAndStopsOnAViewContinuoDoesNotOwn(t *testing.
 
 	// ── 2. the promotion rebuilds the view ───────────────────────────────────
 	waitForReleasePromoted(t, ctx, clients, releaseID, 10*time.Minute)
+	// The release check's seed build of the changed seed ran through the
+	// worker, as every leg does.
+	assertJobRanOnTheWorker(t, ctx, "mode=seed_build,release-id="+releaseID)
 	var runs []uuid.UUID
 	pollUntil(t, ctx, 2*time.Minute, 2*time.Second, func() (bool, error) {
 		runs = promoteSeedRuns(t, ctx, clients, releaseID)

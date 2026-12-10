@@ -117,13 +117,13 @@ func StartWithin(mode Mode) time.Duration {
 	return SchemaJobStartWithin
 }
 
-// FailWhileOffline fails a schema Job's or a dependents drop's try handed to a
-// worker that stayed offline past the moment no pod of it can run
-// (NoPodRunsAfter): its Job, if the worker created one, ended in the
-// worker's cluster, and only a worker that comes back could say how. It
-// returns the note the try fails with.
+// FailWhileOffline fails a release check leg's node, or a schema Job's or a
+// dependents drop's try, handed to a worker that stayed offline past the
+// moment no pod of it can run (NoPodRunsAfter, Mode.SettledWhileOffline): its
+// Job, if the worker created one, ended in the worker's cluster, and only a
+// worker that comes back could say how. It returns the note it fails with.
 func (d *Deployment) FailWhileOffline(since time.Time) (string, error) {
-	if !d.mode.IsWorkerJob() || !d.RunsOnWorker() || !d.AwaitingResult() || d.worker.exitDigest != "" {
+	if !d.mode.SettledWhileOffline() || !d.RunsOnWorker() || !d.AwaitingResult() || d.worker.exitDigest != "" {
 		return "", fmt.Errorf("deployment %s in status %q is no try of a worker awaiting its exit record", d.id, d.status)
 	}
 	note := "worker offline since " + since.UTC().Format(time.RFC3339)

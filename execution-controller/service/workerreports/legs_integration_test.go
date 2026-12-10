@@ -1,0 +1,279 @@
+//go:build integration
+
+package workerreports_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/domain/command"
+	"github.com/carolsimone/continuo/execution-controller/domain/model"
+	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/seedreload"
+	"github.com/carolsimone/continuo/pkg/warehouse"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// legCommand is the command of acme's node of mode in a new release.
+func legCommand(mode model.Mode) command.ValidationDeployTask {
+	release := "rel-" + uuid.NewString()[:8]
+	cmd := command.ValidationDeployTask{TenantID: acme.TenantID, ReleaseID: release, NodeID: "model.sales.fct_orders",
+		ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders", NodeType: "dbt-model", ImageTag: "v1",
+		JobName: string(mode) + "-" + uuid.NewString()[:8], CandidateSchema: "_candidate_" + release}
+	switch mode {
+	case model.ModeSeedBuild:
+		cmd.NodeID, cmd.TableName, cmd.NodeType = "seed.sales.fx_rates", "fx_rates", "dbt-seed"
+		cmd.DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.SchemaBound,
+			Relation: "analytics.fx_rates", Allowed: []string{"analytics.fx_rates_current"}}
+	case model.ModeCompile:
+		cmd.NodeID, cmd.SchemaName, cmd.TableName, cmd.NodeType = "sales", "", "", ""
+		cmd.ManifestS3URI = "s3://continuo/sales/" + release + "/manifest.json"
+	}
+	return cmd
+}
+
+// handedLeg stores acme's node of mode in a new release, handed to acme's
+// worker with startBy as its start-by time, and its Run intent, whose recipe
+// gives its Job a deadline of three minutes.
+func (f *fixture) handedLeg(t *testing.T, mode model.Mode, startBy time.Time) *model.Deployment {
+	t.Helper()
+	ctx := context.Background()
+	repo := postgres.NewDeploymentsRepository(f.db, logger())
+	cmd := legCommand(mode)
+	var d *model.Deployment
+	switch mode {
+	case model.ModeValidation:
+		d = model.NewValidationDeployment(cmd, nil, time.Now(), false)
+	case model.ModeSeedBuild:
+		d = model.NewSeedBuildDeployment(cmd, nil, time.Now())
+	default:
+		d = model.NewCompileDeployment(cmd, nil, time.Now())
+	}
+	require.NoError(t, repo.Add(ctx, d))
+	require.NoError(t, d.Reserve())
+	require.NoError(t, d.AssignToWorker(acme.WorkerID, startBy))
+	require.NoError(t, repo.Save(ctx, d))
+	require.NoError(t, postgres.NewWorkerIntentRepository(f.db).AddRun(ctx, workerconn.RunIntent{Identity: acme, Attempt: d.ID(),
+		StartBy: startBy, Recipe: recipe.Recipe{Version: recipe.Version,
+			Job: recipe.Job{Name: d.JobName(), Kind: string(mode), StartTimeoutSeconds: 120, DeadlineSeconds: 180}}}))
+	return d
+}
+
+// legResultsOf reads the payloads of release's results on the leg of mode:
+// each validation node's, then the leg's.
+func (f *fixture) legResultsOf(t *testing.T, mode model.Mode, release string) []map[string]any {
+	t.Helper()
+	types := map[model.Mode][]string{
+		model.ModeValidation: {validation.EventTypeValidationNodeResult, validation.EventTypeValidationCompleted},
+		model.ModeSeedBuild:  {validation.EventTypeSeedBuildCompleted},
+		model.ModeCompile:    {validation.EventTypeCompileCompleted},
+	}[mode]
+	var payloads [][]byte
+	require.NoError(t, f.db.Select(&payloads, `SELECT payload FROM execution_outbox WHERE event_type = ANY($1) ORDER BY created_at`,
+		types))
+	var out []map[string]any
+	for _, p := range payloads {
+		tenant, raw, err := outbox.UnwrapTenant(p)
+		require.NoError(t, err)
+		var m map[string]any
+		require.NoError(t, json.Unmarshal(raw, &m))
+		if m["release_id"] == release {
+			assert.Equal(t, acme.TenantID, tenant, "a leg's result goes out under its tenant")
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// legAggregate is the leg's own result of release, the last of its results.
+func (f *fixture) legAggregate(t *testing.T, mode model.Mode, release string) map[string]any {
+	t.Helper()
+	results := f.legResultsOf(t, mode, release)
+	require.NotEmpty(t, results, "the %s leg of %s has a result", mode, release)
+	return results[len(results)-1]
+}
+
+// perNode is the one node of a leg's result.
+func perNode(t *testing.T, result map[string]any) map[string]any {
+	t.Helper()
+	nodes, ok := result["per_node"].([]any)
+	require.True(t, ok, "per_node of %v", result)
+	require.Len(t, nodes, 1)
+	return nodes[0].(map[string]any)
+}
+
+// A validation node whose exit record says it succeeded settles its leg: the
+// node is ok, with the log the worker delivered, the leg's result goes out
+// under the node's tenant, and nothing is reported to run-controller.
+func TestExit_ASucceededValidationSettlesItsLeg(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.handedLeg(t, model.ModeValidation, time.Now().Add(15*time.Minute))
+	location, refused, err := f.svc.StoreLog(ctx, acme, d.ID(), "validated fct_orders\n")
+	require.NoError(t, err)
+	require.Empty(t, refused)
+	rec := ended(0, "validated fct_orders")
+	rec.LogLocation = location
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+	got := f.load(t, d.ID())
+	assert.Equal(t, "ok", got.Outcome())
+	assert.Equal(t, model.StatusDone, got.Status())
+	assert.Equal(t, location, got.DBTLogURI())
+	results := f.legResultsOf(t, model.ModeValidation, d.ReleaseID())
+	require.Len(t, results, 2, "the node's result, then the leg's")
+	assert.Equal(t, "ok", results[0]["status"])
+	assert.Equal(t, location, results[0]["dbt_log_uri"])
+	assert.Equal(t, "ok", results[1]["aggregate_status"])
+	assert.Empty(t, f.reports(t), "a leg reports nothing to run-controller")
+
+	// The record sent again changes nothing.
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+	assert.Len(t, f.legResultsOf(t, model.ModeValidation, d.ReleaseID()), 2, "one node result and one leg result")
+}
+
+// A compile whose compile container failed fails its leg, naming that
+// container, as release-controller reads it back.
+func TestExit_AFailedCompileNamesItsFailedContainer(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.handedLeg(t, model.ModeCompile, time.Now().Add(15*time.Minute))
+	start := time.Now().Add(-time.Minute).Truncate(time.Second)
+	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:" + uuid.NewString(),
+		LastLines: "Compilation Error in model fct_orders",
+		Containers: []model.ContainerEnd{
+			{Name: "extras-script", Init: true, Terminated: true, StartedAt: &start, FinishedAt: &start},
+			{Name: "compile", Init: true, Terminated: true, ExitCode: 2, StartedAt: &start, FinishedAt: &start},
+			{Name: "outputs", Init: true},
+			{Name: recipe.StageOutContainer},
+		},
+		Files: []model.FileEnd{{File: model.ManifestOutput, Output: true, State: pkgmodel.WorkerFileStateMissing,
+			Detail: "the stage-out step did not run: the recipe's containers did not all succeed"}}}
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+	agg := f.legAggregate(t, model.ModeCompile, d.ReleaseID())
+	assert.Equal(t, "failed", agg["status"])
+	assert.Equal(t, "compile", perNode(t, agg)["failed_container"], "the container that failed first, not the stage-out step")
+}
+
+// A compile whose containers all succeeded but one of whose outputs was not
+// stored fails its leg, naming the worker's stage-out step, which
+// release-controller reads as continuo's own failure.
+func TestExit_ACompileWhoseOutputWasNotStoredFailsAtTheStageOutStep(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.handedLeg(t, model.ModeCompile, time.Now().Add(15*time.Minute))
+	start := time.Now().Add(-time.Minute).Truncate(time.Second)
+	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Digest: "sha256:" + uuid.NewString(), JobSucceeded: true,
+		Containers: []model.ContainerEnd{
+			{Name: "compile", Init: true, Terminated: true, StartedAt: &start, FinishedAt: &start},
+			{Name: "outputs", Init: true, Terminated: true, StartedAt: &start, FinishedAt: &start},
+			{Name: recipe.StageOutContainer, Terminated: true, StartedAt: &start, FinishedAt: &start},
+		},
+		Files: []model.FileEnd{
+			{File: model.ManifestOutput, Output: true, State: pkgmodel.WorkerFileStateStored, Location: "s3://continuo/sales/r/manifest.json"},
+			{File: model.CompiledCodeOutput, Output: true, State: pkgmodel.WorkerFileStateMissing,
+				Detail: "storing it took longer than 2m0s"},
+		}}
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+	got := f.load(t, d.ID())
+	assert.Equal(t, "failed", got.Outcome())
+	assert.Contains(t, got.Facts().Message, "compiled-code", "the facts name the output that was not stored")
+	agg := f.legAggregate(t, model.ModeCompile, d.ReleaseID())
+	assert.Equal(t, "failed", agg["status"])
+	assert.Equal(t, recipe.StageOutContainer, perNode(t, agg)["failed_container"])
+}
+
+// A seed build's dependents check findings, which the check's init container
+// printed, travel on the seed-build leg's result, and the leg's result never
+// depends on them.
+func TestExit_ASeedBuildCarriesItsDependentsCheckFindings(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.handedLeg(t, model.ModeSeedBuild, time.Now().Add(15*time.Minute))
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), withDependentsCheck(ended(0, ""), 0, dependentsCheckBlock("success", ""))))
+
+	agg := f.legAggregate(t, model.ModeSeedBuild, d.ReleaseID())
+	assert.Equal(t, "ok", agg["status"])
+	raw, err := json.Marshal(perNode(t, agg)["dependents_check"])
+	require.NoError(t, err)
+	assert.JSONEq(t, fxRatesFindings(t), string(raw))
+}
+
+// A leg's node whose Run the worker never answered fails 30 seconds after
+// its start-by time: its Run, never sent, is withdrawn, and its leg settles
+// failed, so a release check never waits on a worker that is away.
+func TestFailUnansweredRuns_AnUnansweredLegFailsItsNode(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.goOffline(t)
+	// Due 15 seconds ago (its start-by time plus the 30-second margin), so
+	// the judgement is not late.
+	d := f.handedLeg(t, model.ModeValidation, f.dbNow(t).Add(-45*time.Second))
+
+	failed, err := f.svc.FailUnansweredRuns(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, failed)
+
+	got := f.load(t, d.ID())
+	assert.Equal(t, "failed", got.Outcome())
+	assert.Equal(t, pkgmodel.FailureReasonWorkerOffline, got.Facts().Reason)
+	assert.Equal(t, string(pkgmodel.IntentWithdrawalReasonWorkerOffline), f.runIntent(t, d))
+	assert.Equal(t, "failed", f.legAggregate(t, model.ModeValidation, d.ReleaseID())["aggregate_status"])
+	assert.Empty(t, f.reports(t))
+}
+
+// A leg's node the worker accepted, whose worker then stays offline, fails
+// once no pod of it can run any more (its start-by time, its Job's deadline
+// and the pods' grace period have passed): nobody else would end it.
+func TestSettleStopsOfOfflineWorkers_AnAcceptedLegOfAnOfflineWorkerFails(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	due := f.handedLeg(t, model.ModeCompile, time.Now().Add(-4*time.Minute))
+	early := f.handedLeg(t, model.ModeCompile, time.Now().Add(-3*time.Minute))
+	f.accepted(t, due)
+	f.accepted(t, early)
+	f.goOffline(t)
+
+	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, settled)
+
+	got := f.load(t, due.ID())
+	assert.Equal(t, "failed", got.Outcome())
+	assert.Contains(t, got.Facts().Message, "worker offline since ")
+	assert.Equal(t, "failed", f.legAggregate(t, model.ModeCompile, due.ReleaseID())["status"])
+	assert.True(t, f.load(t, early.ID()).AwaitingResult(), "its window has not passed")
+}
+
+// A leg's node the worker accepted that its snapshot leaves out lost its Job
+// while no worker watched it: it fails job_missing, its leg settles, and a
+// Stop of it is written.
+func TestSnapshotDone_AnAcceptedLegTheSnapshotLeavesOutFails(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.handedLeg(t, model.ModeSeedBuild, time.Now().Add(15*time.Minute))
+	f.accepted(t, d)
+
+	require.NoError(t, f.svc.SnapshotDone(ctx, "ec-1", f.lease, nil))
+
+	got := f.load(t, d.ID())
+	assert.Equal(t, "failed", got.Outcome())
+	assert.Equal(t, pkgmodel.FailureReasonJobMissing, got.Facts().Reason)
+	assert.Equal(t, "failed", f.legAggregate(t, model.ModeSeedBuild, d.ReleaseID())["status"])
+	assert.Contains(t, f.stopIntents(t), d.ID())
+}

@@ -74,8 +74,34 @@ func TestOnlyAReservedAttemptIsHandedToTheWorker(t *testing.T) {
 	d := model.NewDeployment(deployableCmd(), nil, time.Now())
 	assert.Error(t, d.AssignToWorker("worker", time.Now()))
 	v := model.NewValidationDeployment(command.ValidationDeployTask{}, nil, time.Now(), false)
-	require.NoError(t, v.Reserve())
-	assert.Error(t, v.AssignToWorker("worker", time.Now()), "only a task's attempt")
+	assert.Error(t, v.AssignToWorker("worker", time.Now()), "a leg's node waiting for capacity is not handed over")
+}
+
+// Every release check leg's node goes to the worker, as a task's attempt does,
+// and the worker's reports, its unanswered Runs and its offline spells judge
+// it; an offline worker's leg fails once no pod of it can run, since nobody
+// else retries it.
+func TestEveryLegsNodeGoesToTheWorker(t *testing.T) {
+	now := time.Now()
+	for _, d := range []*model.Deployment{
+		model.NewValidationDeployment(command.ValidationDeployTask{TenantID: "acme", ReleaseID: "r", NodeID: "n"}, nil, now, false),
+		model.NewSeedBuildDeployment(command.ValidationDeployTask{TenantID: "acme", ReleaseID: "r", NodeID: "n"}, nil, now),
+		model.NewCompileDeployment(command.ValidationDeployTask{TenantID: "acme", ReleaseID: "r", NodeID: "n"}, nil, now),
+	} {
+		mode := d.Mode()
+		assert.Contains(t, model.WorkerModes(), mode)
+		assert.Contains(t, model.UnansweredRunModes(), mode)
+		assert.True(t, mode.SettledWhileOffline(), mode)
+		require.NoError(t, d.Reserve())
+		require.NoError(t, d.AssignToWorker("worker", now.Add(15*time.Minute)), mode)
+		assert.True(t, d.RunsOnWorker(), mode)
+		d.MarkAccepted(now)
+		note, err := d.FailWhileOffline(now.Add(-time.Hour))
+		require.NoError(t, err, mode)
+		assert.Contains(t, note, "worker offline since")
+		assert.Equal(t, pkgmodel.FailureReasonWorkerOffline, model.Classify(d.Facts()).Reason, mode)
+	}
+	assert.False(t, model.ModeProduction.SettledWhileOffline(), "a task's attempt is retried by run-controller")
 }
 
 // The exit record is recorded once: its facts, its ending and its digest.

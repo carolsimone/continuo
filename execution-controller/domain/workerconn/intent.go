@@ -3,6 +3,7 @@ package workerconn
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -27,10 +28,13 @@ type RunIntent struct {
 // FilePlace is where execution-controller keeps one file a Run's recipe
 // names: Location, an object-storage URI (s3://bucket/key), and whether the
 // file is an output, which the worker's Deliver writes there, or an input,
-// which the worker's Fetch reads from there.
+// which the worker's Fetch reads from there. An output with Folder set is an
+// archive whose members are kept each as an object of its own in the folder
+// Location names (an s3:// URI that ends in /), under the member's name.
 type FilePlace struct {
 	Location string
 	Output   bool
+	Folder   bool
 }
 
 // RunPlan is the recipe of one attempt's Job and where execution-controller
@@ -41,7 +45,8 @@ type RunPlan struct {
 }
 
 // Check reports what is wrong with p: a file of the recipe with no place, or
-// a place of the other direction, and a place the recipe names no file for.
+// a place of the other direction, a folder that is no output's place or
+// whose location does not end in /, and a place the recipe names no file for.
 func (p RunPlan) Check() error {
 	var problems []error
 	named := map[string]bool{}
@@ -57,6 +62,8 @@ func (p RunPlan) Check() error {
 				problems = append(problems, fmt.Errorf("file %q of the recipe has no place", f.ID))
 			case place.Output != list.output:
 				problems = append(problems, fmt.Errorf("file %q has a place of the other direction", f.ID))
+			case place.Folder && (!place.Output || !strings.HasSuffix(place.Location, "/")):
+				problems = append(problems, fmt.Errorf("file %q is kept in a folder, which only an output's place, ending in /, is", f.ID))
 			}
 		}
 	}

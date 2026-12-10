@@ -38,8 +38,8 @@ func ParseCacheCandidateURI(bucket, project, releaseID string) string {
 }
 
 // ManifestURI is the canonical S3 URI of a release's compiled manifest.json,
-// uploaded by the compile Job's upload container and later fetched by
-// topology-controller.
+// stored by execution-controller from the compile Job's output the worker
+// stages out, and later fetched by topology-controller.
 func ManifestURI(bucket, project, releaseID string) string {
 	return "s3://" + bucket + "/" + project + "/" + releaseID + "/manifest.json"
 }

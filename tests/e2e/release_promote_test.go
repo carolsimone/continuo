@@ -152,6 +152,12 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	//     team image by that digest, not by its tag.
 	assertJobRunsImage(t, ctx, "mode=compile,release-id="+releaseID, "compile", changedImage.ByDigest)
 
+	// 6d. Every leg of the release check ran through the worker: its compile
+	//     and validation Jobs carry the worker's label, so no pod of them held
+	//     continuo's storage keys.
+	assertJobRanOnTheWorker(t, ctx, "mode=compile,release-id="+releaseID)
+	assertJobRanOnTheWorker(t, ctx, "mode=validation,release-id="+releaseID)
+
 	// 7. Catalog must have swapped the Neo4j topology to this release.
 	//    The swap is asynchronous relative to promotion, so poll.
 	waitForTopologySwap(t, ctx, clients, releaseID, probeUniqueID, 2*time.Minute)

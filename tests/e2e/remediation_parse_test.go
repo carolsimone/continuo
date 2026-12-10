@@ -23,10 +23,11 @@ const brokenCompiledSQL = "select c.id from e2e_schema.ftable_c c where"
 
 // parseFixReleaseProject is the project whose release drives this scenario. It
 // is deliberately NOT the project holding the unparseable node: a release's
-// compile Job uploads its freshly compiled manifest to
+// compile Job's freshly compiled manifest is stored at
 // <project>/<release_id>/manifest.json — the very key topology-controller then
-// reads (execution-controller/service/artifacts/parse_cache.go ManifestURI and
-// s3-sidecar/compile_uploader.py) — so a manifest doctored under the changed
+// reads (execution-controller/service/artifacts/parse_cache.go ManifestURI,
+// where execution-controller stores the output the worker stages out) — so a
+// manifest doctored under the changed
 // project's own key is overwritten before the parse leg ever sees it. Only the
 // changed project is compiled, so the broken node is staged in another
 // project's production-pinned manifest, which nothing in this release rewrites.

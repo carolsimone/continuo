@@ -34,11 +34,10 @@ import (
 // fakeDeployer implements domain/deploy.Deployer. It is safe for concurrent
 // use: dispatchers running in parallel share one instance.
 type fakeDeployer struct {
-	mu                    sync.Mutex
-	deployErr             error
-	deployCalls           int
-	validationDeployCalls int
-	delay                 time.Duration // slept inside every Deploy* call
+	mu          sync.Mutex
+	deployErr   error
+	deployCalls int
+	delay       time.Duration // slept inside every Deploy call
 }
 
 func (f *fakeDeployer) record(counter *int) error {
@@ -53,21 +52,12 @@ func (f *fakeDeployer) record(counter *int) error {
 func (f *fakeDeployer) Deploy(_ context.Context, _ deploy.JobSpec) error {
 	return f.record(&f.deployCalls)
 }
-func (f *fakeDeployer) DeployValidation(_ context.Context, _ deploy.ValidationJobSpec) error {
-	return f.record(&f.validationDeployCalls)
-}
-func (f *fakeDeployer) DeploySeedBuild(_ context.Context, _ deploy.ValidationJobSpec) error {
-	return f.record(&f.validationDeployCalls)
-}
-func (f *fakeDeployer) DeployCompile(_ context.Context, _ deploy.ValidationJobSpec) error {
-	return f.record(&f.validationDeployCalls)
-}
 
-// calls is the number of Deploy* calls of every kind.
+// calls is the number of Deploy calls.
 func (f *fakeDeployer) calls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.deployCalls + f.validationDeployCalls
+	return f.deployCalls
 }
 
 // absentJobs is a JobLookup that finds no Job of any name.
@@ -636,16 +626,6 @@ func (a *lossyAPI) Deploy(_ context.Context, spec deploy.JobSpec) error {
 	}
 	a.jobs[spec.JobName] = model.JobObservation{JobPresent: true, JobTaskID: spec.TaskID, JobAttempt: strconv.Itoa(spec.Attempt)}
 	return errAPITimeout
-}
-
-func (a *lossyAPI) DeployValidation(context.Context, deploy.ValidationJobSpec) error {
-	return errors.New("lossyAPI creates no release leg")
-}
-func (a *lossyAPI) DeploySeedBuild(context.Context, deploy.ValidationJobSpec) error {
-	return errors.New("lossyAPI creates no release leg")
-}
-func (a *lossyAPI) DeployCompile(context.Context, deploy.ValidationJobSpec) error {
-	return errors.New("lossyAPI creates no release leg")
 }
 
 func (a *lossyAPI) ObserveLive(_ context.Context, jobName string) (model.JobObservation, error) {

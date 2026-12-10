@@ -1,13 +1,13 @@
 package k8s
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/compileleg"
 	"github.com/carolsimone/continuo/pkg/events"
+	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -42,7 +42,7 @@ func withOverlay(p ValidationJobParams) ValidationJobParams {
 func compilePod(t *testing.T, p ValidationJobParams) corev1.PodSpec {
 	t.Helper()
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
-	spec, err := buildCompilePodSpec(p, []string{"dbt", "compile", "--profiles-dir", "/project"}, []string{"dbt", "parse"})
+	spec, err := compilePodOf(p, []string{"dbt", "compile", "--profiles-dir", "/project"}, []string{"dbt", "parse"})
 	require.NoError(t, err)
 	return spec
 }
@@ -110,31 +110,29 @@ func envOf(c corev1.Container, name string) string {
 
 // The compile container runs the project's compile command as its one plain
 // command, with the warehouse login, and dbt writes the manifest straight into
-// the dbt-target scratch folder, the only volume the container mounts.
-func TestCreateCompileJob_TheCompileContainerRunsTheCompileCommandAsItIs(t *testing.T) {
+// the compile-target scratch folder and its log into dbt-target, the only
+// volumes the container mounts.
+func TestBuildCompilePodSpec_TheCompileContainerRunsTheCompileCommandAsItIs(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	c := newValidationTestClient()
 	p := compileParams()
-	require.NoError(t, c.CreateCompileJob(context.Background(), p))
-	job := fetchJob(t, c, p.Namespace, p.JobName)
-	assert.Equal(t, "compile", job.Spec.Template.Labels["mode"])
-	spec := job.Spec.Template.Spec
+	spec := legJobOf(t, c, compileLeg, p).Spec.Template.Spec
 
 	assert.Equal(t, []string{"extras-script", "compile", "compile-extras"}, containerNames(spec.InitContainers))
-	assert.Equal(t, []string{"upload"}, containerNames(spec.Containers))
-	assert.Equal(t, []string{"shared", "dbt-target"}, volumeNames(spec))
+	assert.Equal(t, []string{"outputs"}, containerNames(spec.Containers))
+	assert.Equal(t, []string{"shared", "dbt-target", "compile-target"}, volumeNames(spec))
 
 	compile := containerNamed(t, spec, "compile")
 	assert.Equal(t, "carolsimone/core:abc123", compile.Image)
 	assert.Equal(t, []string{"dbt", "compile", "--profiles-dir", "/project"}, compile.Command)
 	assert.Empty(t, compile.Args)
 	assert.Equal(t, []corev1.EnvVar{
-		{Name: "DBT_TARGET_PATH", Value: "/dbt-target/compile"},
+		{Name: "DBT_TARGET_PATH", Value: "/compile-target"},
 		{Name: "DBT_LOG_PATH", Value: "/dbt-target/compile-log"},
-	}, compile.Env, "dbt writes its target and its log only into the scratch folder")
+	}, compile.Env, "dbt writes its target and its log only into scratch folders")
 	assert.Equal(t, wantWarehouseEnvFrom(), compile.EnvFrom)
-	assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(compile),
+	assert.Equal(t, []string{"compile-target /compile-target", "dbt-target /dbt-target"}, mountsOf(compile),
 		"without an overlay the compile container reads nothing another container wrote")
 }
 
@@ -153,11 +151,11 @@ func TestBuildCompilePodSpec_TheCompileExtrasRunWithoutTheWarehouseLogin(t *test
 	extras := containerNamed(t, spec, "compile-extras")
 	assert.Equal(t, "carolsimone/core:abc123", extras.Image)
 	assert.Equal(t, []string{"python3", "/shared/compile_extras.py",
-		"--manifest", "/dbt-target/compile/manifest.json", "--project-dir", ".",
+		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
 		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}, extras.Command)
 	assert.Empty(t, extras.EnvFrom, "the compile extras read files only and get no warehouse login")
 	assert.Empty(t, extras.Env)
-	assert.Equal(t, []string{"shared /shared", "dbt-target /dbt-target ro"}, mountsOf(extras))
+	assert.Equal(t, []string{"shared /shared", "compile-target /compile-target ro"}, mountsOf(extras))
 	assert.Equal(t, baseProfile(), extras.SecurityContext)
 }
 
@@ -177,7 +175,7 @@ func TestBuildCompilePodSpec_TheExtrasReadTheProjectTheCompileCommandNames(t *te
 		{[]string{"dbt", "compile", "--project-dir", "/first", "--project-dir=/srv/dbt"}, "/srv/dbt"},
 		{[]string{"dbt", "compile", "--project-dir", "sub dir/dbt"}, "sub dir/dbt"},
 	} {
-		spec, err := buildCompilePodSpec(compileParams(), tc.argv, []string{"dbt", "parse"})
+		spec, err := compilePodOf(compileParams(), tc.argv, []string{"dbt", "parse"})
 		require.NoError(t, err)
 		extras := containerNamed(t, spec, "compile-extras")
 		i := slices.Index(extras.Command, "--project-dir")
@@ -186,66 +184,58 @@ func TestBuildCompilePodSpec_TheExtrasReadTheProjectTheCompileCommandNames(t *te
 	}
 }
 
-// The upload container reads the manifest from the scratch folder and stores
-// each node's compiled code beside the manifest, under compiled/.
-func TestBuildCompilePodSpec_TheUploadReadsTheScratchFolder(t *testing.T) {
+// The outputs container, with no storage keys, reads the manifest from the
+// compile's scratch folder and writes each node's compiled code into one
+// archive in the shared folder; the plan names the manifest, the archive and
+// the compile extras as the outputs the worker stages out, and no parse cache
+// without a candidate schema.
+func TestBuildCompilePodSpec_TheOutputsContainerWritesTheCompiledCodeArchive(t *testing.T) {
 	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
-	spec := compilePod(t, compileParams())
-	upload := containerNamed(t, spec, "upload")
-	assert.Equal(t, []string{"python", "/compile_uploader.py"}, upload.Command)
-	assert.Equal(t, "/dbt-target/compile/manifest.json", envOf(upload, "COMPILE_MANIFEST_PATH"))
-	assert.Equal(t, "s3://continuo/core/rel-1/manifest.json", envOf(upload, "MANIFEST_S3_URI"))
-	assert.Equal(t, "s3://continuo/core/rel-1/compiled/", envOf(upload, "COMPILED_CODE_S3_PREFIX"))
-	assert.Equal(t, "/shared/compile-extras.json", envOf(upload, "COMPILE_EXTRAS_LOCAL_PATH"))
-	assert.Equal(t, "s3://continuo/core/rel-1/compile-extras.json", envOf(upload, "COMPILE_EXTRAS_S3_URI"))
-	for _, e := range upload.Env {
-		assert.NotContains(t, e.Name, "PARSE_", "no parse-export leg without a candidate schema")
+	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
+	plan, err := buildCompilePodSpec(compileParams(), []string{"dbt", "compile"}, []string{"dbt", "parse"})
+	require.NoError(t, err)
+	outputs := containerNamed(t, plan.spec, "outputs")
+	assert.Equal(t, []string{"python", "/compiled_code.py"}, outputs.Command)
+	assert.Equal(t, []corev1.EnvVar{
+		{Name: "COMPILE_MANIFEST_PATH", Value: "/compile-target/manifest.json"},
+		{Name: "COMPILED_CODE_ARCHIVE", Value: "/shared/compiled-code.tar"},
+	}, outputs.Env)
+	assert.Equal(t, []string{"shared /shared", "compile-target /compile-target ro"}, mountsOf(outputs))
+	ids := []string{}
+	for _, f := range plan.outputs {
+		ids = append(ids, f.ID+" "+f.Scratch+"/"+f.Name)
 	}
-	assert.Equal(t, []string{"shared /shared ro", "dbt-target /dbt-target ro"}, mountsOf(upload))
+	assert.Equal(t, []string{"manifest compile-target/manifest.json", "compiled-code shared/compiled-code.tar",
+		"compile-extras shared/compile-extras.json"}, ids)
+	assert.Empty(t, plan.inputs)
 }
 
-func TestCreateCompileJob_RespectsS3SidecarImageEnv(t *testing.T) {
+func TestBuildCompilePodSpec_RespectsS3SidecarImageEnv(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	t.Setenv("S3_SIDECAR_IMAGE", "ghcr.io/acme/s3-sidecar:v2")
 	c := newValidationTestClient()
 	p := withParseLeg(compileParams())
-	require.NoError(t, c.CreateCompileJob(context.Background(), p))
-	spec := fetchJob(t, c, p.Namespace, p.JobName).Spec.Template.Spec
+	spec := legJobOf(t, c, compileLeg, p).Spec.Template.Spec
 	// env override used verbatim, NOT DOCKERHUB_USERNAME-prefixed
-	for _, name := range []string{"extras-script", "parse-prod-check", "parse-candidate-check", "upload"} {
+	for _, name := range []string{"extras-script", "parse-prod-check", "parse-candidate-check", "outputs"} {
 		assert.Equal(t, "ghcr.io/acme/s3-sidecar:v2", containerNamed(t, spec, name).Image, name)
 	}
 }
 
-// TestCreateCompileJob_SetsTTLSecondsAfterFinished verifies that a compile Job
-// carries the client's finished-Job TTL as its TTLSecondsAfterFinished, so
-// Kubernetes deletes it (and its pod) that long after it finishes instead of
-// leaving finished pods around.
-func TestCreateCompileJob_SetsTTLSecondsAfterFinished(t *testing.T) {
-	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
-	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
-	c := newValidationTestClient()
-	p := compileParams()
-	require.NoError(t, c.CreateCompileJob(context.Background(), p))
-	job := fetchJob(t, c, p.Namespace, p.JobName)
-	require.NotNil(t, job.Spec.TTLSecondsAfterFinished, "job must set TTLSecondsAfterFinished")
-	assert.Equal(t, testJobTTLSeconds, *job.Spec.TTLSecondsAfterFinished)
-}
-
-func TestCreateCompileJob_EmptyImageTagErrors(t *testing.T) {
+func TestBuildCompilePodSpec_EmptyImageTagErrors(t *testing.T) {
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	c := newValidationTestClient()
 	p := ValidationJobParams{JobName: "x", ProjectName: "core", NodeID: "core",
 		ManifestS3URI: "s3://b/core/rel-1/manifest.json", Namespace: "default"}
-	require.Error(t, c.CreateCompileJob(context.Background(), p))
+	require.Error(t, legErr(c, compileLeg, p))
 }
 
 // With a candidate schema the pod exports and rehearses the project's parse
 // cache in each context, prod and candidate: the parse command runs as it is
 // twice, both times writing into the context's scratch folder, the second time
 // with dbt's debug log in a file, and a check container of continuo's own
-// image reads that log and the cache before the upload ships the cache.
+// image reads that log and the cache before the worker stages the cache out.
 func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	spec := compilePod(t, withParseLeg(compileParams()))
@@ -253,14 +243,15 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 	assert.Equal(t, []string{"extras-script", "compile", "compile-extras",
 		"parse-prod", "parse-prod-rehearsal", "parse-prod-check",
 		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"}, containerNames(spec.InitContainers))
-	assert.Equal(t, []string{"shared", "dbt-target"}, volumeNames(spec))
+	assert.Equal(t, []string{"shared", "dbt-target", "compile-target", "parse-prod-target", "parse-candidate-target"}, volumeNames(spec))
 
 	schema := []corev1.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: "_candidate_rel_1"}}
 	for _, ctx := range []struct {
 		name   string
 		schema []corev1.EnvVar
 	}{{"prod", nil}, {"candidate", schema}} {
-		target := []corev1.EnvVar{{Name: "DBT_TARGET_PATH", Value: "/dbt-target/parse-" + ctx.name}}
+		target := []corev1.EnvVar{{Name: "DBT_TARGET_PATH", Value: "/parse-" + ctx.name + "-target"}}
+		mounts := []string{"parse-" + ctx.name + "-target /parse-" + ctx.name + "-target", "dbt-target /dbt-target"}
 		export := containerNamed(t, spec, "parse-"+ctx.name)
 		assert.Equal(t, "carolsimone/core:abc123", export.Image)
 		assert.Equal(t, []string{"dbt", "parse"}, export.Command)
@@ -268,7 +259,7 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-log"},
 		}), export.Env, ctx.name)
 		assert.Equal(t, wantWarehouseEnvFrom(), export.EnvFrom, ctx.name)
-		assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(export), ctx.name)
+		assert.Equal(t, mounts, mountsOf(export), ctx.name)
 
 		rehearsal := containerNamed(t, spec, "parse-"+ctx.name+"-rehearsal")
 		assert.Equal(t, "carolsimone/core:abc123", rehearsal.Image)
@@ -279,34 +270,40 @@ func TestBuildCompilePodSpec_ExportsRehearsesAndChecksTheParseCacheInEachContext
 			{Name: "DBT_LOG_PATH", Value: "/dbt-target/parse-" + ctx.name + "-rehearsal-log"},
 		}), rehearsal.Env, "%s: the whole debug log stays in one dbt.log, which dbt would otherwise roll over at 10 MB, in a folder no other container writes", ctx.name)
 		assert.Equal(t, wantWarehouseEnvFrom(), rehearsal.EnvFrom, ctx.name)
-		assert.Equal(t, []string{"dbt-target /dbt-target"}, mountsOf(rehearsal), ctx.name)
+		assert.Equal(t, mounts, mountsOf(rehearsal), ctx.name)
 
 		check := containerNamed(t, spec, "parse-"+ctx.name+"-check")
 		assert.Equal(t, "carolsimone/s3-sidecar:latest", check.Image)
 		assert.Equal(t, []string{"python", "/parse_rehearsal_check.py"}, check.Command)
 		assert.Equal(t, []corev1.EnvVar{
 			{Name: "PARSE_CONTEXT", Value: ctx.name},
-			{Name: "PARSE_CACHE_PATH", Value: "/dbt-target/parse-" + ctx.name + "/partial_parse.msgpack"},
+			{Name: "PARSE_CACHE_PATH", Value: "/parse-" + ctx.name + "-target/partial_parse.msgpack"},
 			{Name: "PARSE_REHEARSAL_LOG", Value: "/dbt-target/parse-" + ctx.name + "-rehearsal-log/dbt.log"},
 		}, check.Env, ctx.name)
 		assert.Empty(t, check.EnvFrom, ctx.name)
-		assert.Equal(t, []string{"dbt-target /dbt-target ro"}, mountsOf(check), ctx.name)
+		assert.Equal(t, []string{"parse-" + ctx.name + "-target /parse-" + ctx.name + "-target ro", "dbt-target /dbt-target ro"},
+			mountsOf(check), ctx.name)
 		assert.Equal(t, nonrootProfile(), check.SecurityContext, ctx.name)
 	}
 
-	upload := containerNamed(t, spec, "upload")
-	assert.Equal(t, "/dbt-target/parse-prod/partial_parse.msgpack", envOf(upload, "PARSE_PROD_LOCAL_PATH"))
-	assert.Equal(t, "s3://continuo/core/parse-cache/abc123/partial_parse.msgpack", envOf(upload, "PARSE_PROD_S3_URI"))
-	assert.Equal(t, "/dbt-target/parse-candidate/partial_parse.msgpack", envOf(upload, "PARSE_CANDIDATE_LOCAL_PATH"))
-	assert.Equal(t, "s3://continuo/core/rel-1/partial_parse.candidate.msgpack", envOf(upload, "PARSE_CANDIDATE_S3_URI"))
+	plan, err := buildCompilePodSpec(withParseLeg(compileParams()), []string{"dbt", "compile"}, []string{"dbt", "parse"})
+	require.NoError(t, err)
+	for id, want := range map[string]string{
+		"parse-cache-prod":      "parse-prod-target/partial_parse.msgpack s3://continuo/core/parse-cache/abc123/partial_parse.msgpack",
+		"parse-cache-candidate": "parse-candidate-target/partial_parse.msgpack s3://continuo/core/rel-1/partial_parse.candidate.msgpack",
+	} {
+		i := slices.IndexFunc(plan.outputs, func(f recipe.File) bool { return f.ID == id })
+		require.GreaterOrEqual(t, i, 0, id)
+		assert.Equal(t, want, plan.outputs[i].Scratch+"/"+plan.outputs[i].Name+" "+plan.files[id].Location, id)
+	}
 }
 
-// A fix's release check copies continuo-dbt from continuo's image and fetches
-// its overlay first, and every team-image container runs its command through
-// continuo-dbt, which copies the project
+// A fix's release check copies continuo-dbt from continuo's image and lays
+// out the overlay the worker staged first, and every team-image container
+// runs its command through continuo-dbt, which copies the project
 // into the container's own workdir, lays the overlay over the copy, removes
 // the paths the fix removes and runs the command there: dbt writes into the
-// same scratch folder as without an overlay.
+// same scratch folders as without an overlay.
 func TestBuildCompilePodSpec_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *testing.T) {
 	t.Setenv("DOCKERHUB_USERNAME", "carolsimone")
 	spec := compilePod(t, withOverlay(withParseLeg(compileParams())))
@@ -315,17 +312,15 @@ func TestBuildCompilePodSpec_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *
 	assert.Equal(t, []string{"continuo-dbt-setup", "overlay", "extras-script", "compile", "compile-extras",
 		"parse-prod", "parse-prod-rehearsal", "parse-prod-check",
 		"parse-candidate", "parse-candidate-rehearsal", "parse-candidate-check"}, containerNames(spec.InitContainers))
-	wantVolumes := []string{"shared", "dbt-target"}
-	for _, name := range team {
-		wantVolumes = append(wantVolumes, "workdir-"+name)
-	}
-	wantVolumes = append(wantVolumes, "continuo-bin")
+	wantVolumes := []string{"shared", "dbt-target", "compile-target", "workdir-compile", "workdir-compile-extras",
+		"parse-prod-target", "workdir-parse-prod", "workdir-parse-prod-rehearsal",
+		"parse-candidate-target", "workdir-parse-candidate", "workdir-parse-candidate-rehearsal", "continuo-bin"}
 	assert.Equal(t, wantVolumes, volumeNames(spec), "each team container stages the project in a workdir of its own")
 
 	overlay := containerNamed(t, spec, "overlay")
 	assert.Equal(t, "carolsimone/s3-sidecar:latest", overlay.Image)
-	assert.Equal(t, []string{"python", "/overlay_fetcher.py"}, overlay.Command)
-	assert.Equal(t, "s3://continuo/core/rel-1/source-overlay.tar.gz", envOf(overlay, "SOURCE_OVERLAY_URI"))
+	assert.Equal(t, []string{"python", "/overlay_unpacker.py"}, overlay.Command)
+	assert.Equal(t, "/shared/overlay.tar.gz", envOf(overlay, "OVERLAY_ARCHIVE"))
 	assert.Equal(t, "/shared/overlay", envOf(overlay, "OVERLAY_DEST"))
 	assert.Equal(t, "/shared/overlay-delete-paths", envOf(overlay, "OVERLAY_DELETE_LIST"))
 	assert.Equal(t, []string{"shared /shared"}, mountsOf(overlay))
@@ -334,7 +329,7 @@ func TestBuildCompilePodSpec_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *
 	assert.Equal(t, slices.Concat(stage, []string{"dbt", "compile", "--profiles-dir", "/project"}),
 		containerNamed(t, spec, "compile").Command)
 	assert.Equal(t, slices.Concat(stage, []string{"python3", "/shared/compile_extras.py",
-		"--manifest", "/dbt-target/compile/manifest.json", "--project-dir", ".",
+		"--manifest", "/compile-target/manifest.json", "--project-dir", ".",
 		"--project", "core", "--release-id", "rel-1", "--out", "/shared/compile-extras.json"}),
 		containerNamed(t, spec, "compile-extras").Command,
 		"the extras read the seeds of the copy, with the overlay laid over it")
@@ -344,9 +339,13 @@ func TestBuildCompilePodSpec_UnderAnOverlayEveryTeamContainerRunsContinuoDbt(t *
 
 	for _, name := range team {
 		c := containerNamed(t, spec, name)
-		want := []string{"dbt-target /dbt-target", "shared /shared ro", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
+		target := map[string]string{"compile": "compile-target /compile-target",
+			"parse-prod": "parse-prod-target /parse-prod-target", "parse-prod-rehearsal": "parse-prod-target /parse-prod-target",
+			"parse-candidate":           "parse-candidate-target /parse-candidate-target",
+			"parse-candidate-rehearsal": "parse-candidate-target /parse-candidate-target"}[name]
+		want := []string{target, "dbt-target /dbt-target", "shared /shared ro", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
 		if name == "compile-extras" {
-			want = []string{"shared /shared", "dbt-target /dbt-target ro", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
+			want = []string{"shared /shared", "compile-target /compile-target ro", "workdir-" + name + " /work", "continuo-bin /continuo-bin ro"}
 		}
 		assert.Equal(t, want, mountsOf(c), name)
 	}
@@ -369,7 +368,7 @@ func TestBuildCompilePodSpec_RefusesAManifestURIThatNamesNoManifest(t *testing.T
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh-secret")
 	p := compileParams()
 	p.ManifestS3URI = "s3://continuo/core/rel-1/contract.yaml"
-	_, err := buildCompilePodSpec(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
+	_, err := compilePodOf(p, []string{"dbt", "compile"}, []string{"dbt", "parse"})
 	require.ErrorIs(t, err, events.ErrPermanent)
 }
 
@@ -383,5 +382,5 @@ func TestBuildCompilePodSpec_NamesItsContainersAsReleaseControllerReadsThem(t *t
 	for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
 		assert.Equal(t, slices.Contains(parseExport, c.Name), compileleg.IsParseContainer(c.Name), c.Name)
 	}
-	assert.Equal(t, compileleg.UploadContainer, spec.Containers[0].Name)
+	assert.Equal(t, compileleg.OutputsContainer, spec.Containers[0].Name)
 }

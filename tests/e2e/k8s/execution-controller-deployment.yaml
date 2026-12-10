@@ -200,10 +200,10 @@ spec:
               value: "localhost:5001/continuo-dbt:latest"
             - name: DBT_COMMANDS_CONFIG_PATH
               value: "/etc/continuo/dbt-commands.yaml"
-            # S3 access forwarded into each validation/compile pod: a validation
-            # pod's candidate-fetch init container stages the node's file, and the
-            # compile pod's s3-sidecar uploads the manifest. The endpoint points at
-            # MinIO via the docker bridge so an in-kind Job can reach it.
+            # S3 access of execution-controller, which serves the worker the files
+            # of its Jobs and stores their outputs, and of the python-csv pods,
+            # which read their CSV source with it. The endpoint points at MinIO
+            # via the docker bridge so an in-kind Job can reach it.
             - name: S3_ENDPOINT_URL
               value: "http://${DOCKER_BRIDGE_IP}:9000"
             - name: S3_BUCKET

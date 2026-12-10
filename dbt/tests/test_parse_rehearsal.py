@@ -21,8 +21,9 @@ The check then reads that log for three markers:
      logs "Partial parsing not enabled" (a debug line) on the second run, even
      though it does NOT log "Unable to do partial parsing": the two markers
      detect two distinct conditions and neither one covers the other.
-  4. The DEPLOYED s3-sidecar scripts (/compile_uploader.py, /parse_cache_fetcher.py)
-     round-trip a partial_parse.msgpack byte-for-byte through S3.
+  4. The DEPLOYED /parse_cache_fetcher.py reads back, byte-for-byte, a
+     partial_parse.msgpack stored in S3 as the worker stores a compile Job's
+     output: its bytes as they are.
 
 Each of the first three runs the DEPLOYED /parse_rehearsal_check.py over what
 dbt wrote. If any of these fail against the pinned dbt version
@@ -37,7 +38,7 @@ debug-level "Partial parsing not enabled" log line of the second run, which
 tests 1 and 3 below pin.
 
 Run inside the dbt-compile-and-load image (bakes the pinned dbt + the
-deployed s3-sidecar scripts at /compile_uploader.py, /parse_cache_fetcher.py,
+deployed s3-sidecar scripts at /parse_cache_fetcher.py and
 /parse_rehearsal_check.py, and the shared macros at /project/macros):
 
   docker run --rm -v $(pwd)/dbt:/app -w /app --network <net> \
@@ -224,10 +225,10 @@ def test_disabled_partial_parse_is_detected(tmp_path):
 
 @pytest.mark.integration
 def test_fetcher_round_trip_through_deployed_script():
-    """Pins invariant 3: the DEPLOYED /compile_uploader.py and
-    /parse_cache_fetcher.py round-trip a partial_parse.msgpack byte-for-byte
-    through real S3 (minio), and the fetcher's termination message is
-    exactly "hydrated" on success."""
+    """Pins invariant 4: a partial_parse.msgpack stored in real S3 (minio) as
+    the worker stores a compile Job's output, its bytes as they are, comes back
+    byte-for-byte through the DEPLOYED /parse_cache_fetcher.py, and the
+    fetcher's termination message is exactly "hydrated" on success."""
     s3 = boto3.client(
         "s3",
         endpoint_url=S3_ENDPOINT,
@@ -244,35 +245,10 @@ def test_fetcher_round_trip_through_deployed_script():
 
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
-        manifest_path = os.path.join(tmp, "manifest.json")
-        with open(manifest_path, "w") as f:
-            f.write('{"nodes": {}}')
-
         msgpack_bytes = b"\x81\xa4test\xa9partial_parse_payload_bytes_1234567890"
-        local_msgpack = os.path.join(tmp, "partial_parse.msgpack")
-        with open(local_msgpack, "wb") as f:
-            f.write(msgpack_bytes)
-
-        release_id = "test-rel-fetcher-roundtrip"
-        manifest_key = f"service-1/{release_id}/manifest.json"
-        parse_key = f"service-1/parse-cache/test-tag-fetcher/partial_parse.msgpack"
+        parse_key = "service-1/parse-cache/test-tag-fetcher/partial_parse.msgpack"
         parse_uri = f"s3://{S3_BUCKET}/{parse_key}"
-
-        upload_env = {
-            **os.environ,
-            "COMPILE_MANIFEST_PATH": manifest_path,
-            "MANIFEST_S3_URI": f"s3://{S3_BUCKET}/{manifest_key}",
-            "PARSE_PROD_LOCAL_PATH": local_msgpack,
-            "PARSE_PROD_S3_URI": parse_uri,
-            "S3_ENDPOINT_URL": S3_ENDPOINT,
-            "AWS_ACCESS_KEY_ID": os.getenv("AWS_ACCESS_KEY_ID", "minioadmin"),
-            "AWS_SECRET_ACCESS_KEY": os.getenv("AWS_SECRET_ACCESS_KEY", "minioadmin"),
-            "AWS_DEFAULT_REGION": os.getenv("AWS_DEFAULT_REGION", "us-east-1"),
-        }
-        uploaded = subprocess.run(
-            [sys.executable, "/compile_uploader.py"], capture_output=True, text=True, env=upload_env,
-        )
-        assert uploaded.returncode == 0, f"compile_uploader failed:\n{uploaded.stderr}"
+        s3.put_object(Bucket=S3_BUCKET, Key=parse_key, Body=msgpack_bytes)
 
         dest = os.path.join(tmp, "hydrated_partial_parse.msgpack")
         term_log = os.path.join(tmp, "termination-log")

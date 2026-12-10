@@ -263,13 +263,17 @@ func (r *deploymentsRepository) toAggregate(row *deploymentRow) *model.Deploymen
 		return r.workerJobAggregate(row, facts)
 	}
 	if reconstitute != nil {
-		return reconstitute(
+		d := reconstitute(
 			row.ID, row.MessageProcessingID, r.legCommand(row), model.Status(row.Status),
 			row.RetryCount, row.MaxRetries, row.NextAttemptAt, row.CreatedAt,
 			row.DeployedAt, row.ErrorMessage,
 			derefStr(row.Outcome), derefStr(row.DBTLogURI), derefStr(row.RunResultsURI), derefStr(row.FailedContainer), row.OutcomeAt,
 			facts,
 		)
+		if row.WorkerID != nil {
+			d.HydrateWorker(*row.WorkerID, row.StartBy, pkgmodel.WorkerEnding(derefStr(row.ExitEnding)), derefStr(row.ExitDigest))
+		}
+		return d
 	}
 
 	var cmd command.DeployTask
@@ -568,6 +572,19 @@ func (r *deploymentsRepository) LockOverdueDrops(ctx context.Context, wait time.
 	return out, nil
 }
 
+// offlineModes are the worker modes whose deployments fail once their worker
+// stays offline past the moment no pod of them can run
+// (model.Mode.SettledWhileOffline).
+func offlineModes() []model.Mode {
+	var out []model.Mode
+	for _, m := range model.WorkerModes() {
+		if m.SettledWhileOffline() {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 // workerModes binds model.WorkerModes as a text[] query parameter.
 func workerModes() any { return pq.Array(model.ModeStrings(model.WorkerModes())) }
 
@@ -637,22 +654,24 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 	return r.lockOffline(ctx, nil)
 }
 
-// LockOfflineTry locks the schema Job's or dependents drop's try id, as
+// LockOfflineTry locks the release check leg's node, or the schema Job's or
+// dependents drop's try, id (model.Mode.SettledWhileOffline), as
 // LockStopsOfOfflineWorkers would find it; found is false when it is no such
 // try any more (its worker reconnected, it no longer awaits its exit record)
 // or another transaction holds it.
 func (r *deploymentsRepository) LockOfflineTry(ctx context.Context, id uuid.UUID) (model.OfflineStop, time.Time, bool, error) {
 	stops, now, err := r.lockOffline(ctx, &id)
-	if err != nil || len(stops) == 0 || !stops[0].Deployment.Mode().IsWorkerJob() {
+	if err != nil || len(stops) == 0 || !stops[0].Deployment.Mode().SettledWhileOffline() {
 		return model.OfflineStop{}, now, false, err
 	}
 	return stops[0], now, true, nil
 }
 
-// lockOffline locks the attempts asked to stop and the schema Job and
-// dependents drop tries that await their exit record while their worker has no working
-// connection, past their start-by time, limited to the deployment only names
-// when only is set; a row another transaction holds is skipped.
+// lockOffline locks the attempts asked to stop, and the release check legs'
+// nodes and the schema Job and dependents drop tries (offlineModes), that
+// await their exit record while their worker has no working connection, past
+// their start-by time, limited to the deployment only names when only is set;
+// a row another transaction holds is skipped.
 func (r *deploymentsRepository) lockOffline(ctx context.Context, only *uuid.UUID) ([]model.OfflineStop, time.Time, error) {
 	now, err := r.dbNow(ctx)
 	if err != nil {
@@ -677,7 +696,7 @@ func (r *deploymentsRepository) lockOffline(ctx context.Context, only *uuid.UUID
 		  AND ($6::uuid IS NULL OR d.id = $6)
 		ORDER BY d.id
 		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating),
-		pq.Array(model.ModeStrings(model.WorkerJobModes())),
+		pq.Array(model.ModeStrings(offlineModes())),
 		string(model.StatusStarting), string(model.StatusRunning), only); err != nil {
 		return nil, time.Time{}, fmt.Errorf("lock the stopped attempts of offline workers: %w", err)
 	}

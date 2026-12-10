@@ -298,13 +298,6 @@ func (b *blockingDeployer) Deploy(context.Context, deploy.JobSpec) error {
 	<-b.release
 	return nil
 }
-func (b *blockingDeployer) DeployValidation(context.Context, deploy.ValidationJobSpec) error {
-	return nil
-}
-func (b *blockingDeployer) DeploySeedBuild(context.Context, deploy.ValidationJobSpec) error {
-	return nil
-}
-func (b *blockingDeployer) DeployCompile(context.Context, deploy.ValidationJobSpec) error { return nil }
 
 func (f *fenceFlow) dispatcher(dep deploy.Deployer) *deployer.Dispatcher {
 	return deployer.NewDispatcher(f.db, dep, noJobs{},

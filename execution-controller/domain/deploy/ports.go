@@ -121,25 +121,12 @@ type ValidationJobSpec struct {
 	DependentsCheck *seedreload.DependentsCheck
 }
 
-// Deployer is the driven port the dispatcher uses to create Jobs.
+// Deployer is the driven port the dispatcher uses to create the Job of a
+// task's attempt on execution-controller's own Job path.
 type Deployer interface {
 	// Deploy executes the job described by spec. A Job of the name that
 	// carries the same task and attempt counts as created, so a repeated
 	// launch is a no-op; one of another task or attempt is
 	// ErrJobNameCollision.
 	Deploy(ctx context.Context, spec JobSpec) error
-	// DeployValidation executes the mode=validation job described by spec.
-	// Implementations must be idempotent by job name so a redelivery is a
-	// no-op.
-	DeployValidation(ctx context.Context, spec ValidationJobSpec) error
-	// DeploySeedBuild executes the mode=seed_build job described by spec.
-	// The job uses the team image and runs `dbt seed --select <TableName>`,
-	// materializing into the candidate schema. Implementations must be
-	// idempotent by job name so a redelivery is a no-op.
-	DeploySeedBuild(ctx context.Context, spec ValidationJobSpec) error
-	// DeployCompile executes the mode=compile job described by spec. The job
-	// runs `dbt compile` in the team image (init container) and uploads the
-	// resulting manifest.json to S3 (main container). Implementations must be
-	// idempotent by job name so a redelivery is a no-op.
-	DeployCompile(ctx context.Context, spec ValidationJobSpec) error
 }

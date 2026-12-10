@@ -111,7 +111,7 @@ func TestEmitSeedBuildAggregate_ANodeThatNeverStartedCarriesNoDuration(t *testin
 	}
 	dep := model.NewSeedBuildDeployment(cmd, nil, t0)
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.FailSeedBuild("not deployable", t0.Add(time.Second)))
+	require.NoError(t, dep.FailLegBeforeStart("not deployable", t0.Add(time.Second)))
 	depRepo := &fakeDepRepo{pending: 0, results: []*model.Deployment{dep}}
 	outboxRepo := &captureOutbox{}
 

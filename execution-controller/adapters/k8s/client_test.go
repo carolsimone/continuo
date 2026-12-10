@@ -214,42 +214,29 @@ func TestCreateQueryJob_SetsTTLSecondsAfterFinished(t *testing.T) {
 }
 
 // A client built with a finished-Job TTL puts exactly that TTL, in seconds, on
-// every kind of Job it creates: the task Job and the validation, seed-build
-// and compile legs.
-func TestEveryJobKindCarriesTheClientsJobTTL(t *testing.T) {
+// the Job it creates, a task's on execution-controller's own Job path.
+func TestTheJobCarriesTheClientsJobTTL(t *testing.T) {
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/x/runtime:v1")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh")
 	t.Setenv("S3_SIDECAR_IMAGE", "ghcr.io/x/sidecar:v1")
 	cs := fake.NewSimpleClientset()
 	c := NewK8sClientFor(cs, slog.New(slog.NewTextHandler(io.Discard, nil)), commandcfg.Defaults(), 45*time.Minute)
 	ctx := context.Background()
-	cand := ValidationJobParams{ReleaseID: "r1", NodeID: "public.orders", ProjectName: "svc", SchemaName: "public",
-		TableName: "orders", NodeType: "dbt-model", ImageTag: "v1", CandidateSchema: "_cand_r1",
-		CandidateArtifactURI: "s3://b/sql", ManifestS3URI: "s3://b/manifest.json", Namespace: "ns"}
 	require.NoError(t, c.CreateQueryJob(ctx, JobParams{JobName: "task", TaskID: "t", RunID: "s", ProjectName: "svc",
 		SchemaName: "public", TableName: "orders", NodeType: "dbt-model", ImageTag: "v1", Namespace: "ns"}))
-	v := cand
-	v.JobName = "validate"
-	require.NoError(t, c.CreateValidationJob(ctx, v))
-	sb := cand
-	sb.JobName, sb.NodeType = "seed", "dbt-seed"
-	require.NoError(t, c.CreateSeedBuildJob(ctx, sb))
-	cp := cand
-	cp.JobName = "compile"
-	require.NoError(t, c.CreateCompileJob(ctx, cp))
 
 	jobs, err := cs.BatchV1().Jobs("ns").List(ctx, metav1.ListOptions{})
 	require.NoError(t, err)
-	require.Len(t, jobs.Items, 4)
+	require.Len(t, jobs.Items, 1)
 	for _, j := range jobs.Items {
 		require.NotNil(t, j.Spec.TTLSecondsAfterFinished, "Job %s sets no TTLSecondsAfterFinished", j.Name)
 		assert.Equal(t, int32(2700), *j.Spec.TTLSecondsAfterFinished, "Job %s", j.Name)
 	}
 }
 
-// The Job watch selects JobSelector, so every Job execution-controller
-// creates, and every pod of one, must carry the label it matches.
-func TestEveryJobKindCarriesTheLabelTheWatchSelects(t *testing.T) {
+// The Job watch selects JobSelector, so the Job execution-controller creates,
+// and its pod, must carry the label it matches.
+func TestTheJobCarriesTheLabelTheWatchSelects(t *testing.T) {
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/x/runtime:v1")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "wh")
 	t.Setenv("S3_SIDECAR_IMAGE", "ghcr.io/x/sidecar:v1")
@@ -259,24 +246,12 @@ func TestEveryJobKindCarriesTheLabelTheWatchSelects(t *testing.T) {
 	c := &K8sClient{logger: slog.New(slog.NewTextHandler(io.Discard, nil)), commands: commandcfg.Defaults()}
 	c.setClientsetForTest(cs)
 	ctx := context.Background()
-	cand := ValidationJobParams{ReleaseID: "r1", NodeID: "public.orders", ProjectName: "svc", SchemaName: "public",
-		TableName: "orders", NodeType: "dbt-model", ImageTag: "v1", CandidateSchema: "_cand_r1",
-		CandidateArtifactURI: "s3://b/sql", ManifestS3URI: "s3://b/manifest.json", Namespace: "ns"}
 	require.NoError(t, c.CreateQueryJob(ctx, JobParams{JobName: "task", TaskID: "t", RunID: "s", ProjectName: "svc",
 		SchemaName: "public", TableName: "orders", NodeType: "dbt-model", ImageTag: "v1", Namespace: "ns"}))
-	v := cand
-	v.JobName = "validate"
-	require.NoError(t, c.CreateValidationJob(ctx, v))
-	sb := cand
-	sb.JobName, sb.NodeType = "seed", "dbt-seed"
-	require.NoError(t, c.CreateSeedBuildJob(ctx, sb))
-	cp := cand
-	cp.JobName = "compile"
-	require.NoError(t, c.CreateCompileJob(ctx, cp))
 
 	jobs, err := cs.BatchV1().Jobs("ns").List(ctx, metav1.ListOptions{})
 	require.NoError(t, err)
-	require.Len(t, jobs.Items, 4)
+	require.Len(t, jobs.Items, 1)
 	for _, j := range jobs.Items {
 		assert.True(t, sel.Matches(labels.Set(j.Labels)), "Job %s", j.Name)
 		assert.True(t, sel.Matches(labels.Set(j.Spec.Template.Labels)), "pod template of Job %s", j.Name)

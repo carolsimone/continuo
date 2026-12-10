@@ -131,7 +131,7 @@ func EmitValidationAggregateIfComplete(
 	cfg.namespace = namespace // caller threads the single immutable source explicitly
 	// Serialize the whole count -> claim -> emit sequence per (release, leg).
 	// Without this lock, two overlapping last-node terminals (e.g. the
-	// dispatcher's FailValidation-at-dispatch path racing outcomes.Recorder's
+	// dispatcher's fail-before-start path (FailLegBeforeStart) racing outcomes.Recorder's
 	// settle, or two replicas) can each read the other node as still pending
 	// under READ COMMITTED and both no-op, leaving the release hung in
 	// "validating" with no aggregate emitted. The advisory lock is

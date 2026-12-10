@@ -45,6 +45,10 @@ func (f fakeRecipes) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error)
 		Files: map[string]workerconn.FilePlace{"parse-cache": {Location: "s3://continuo-artifacts/sales/parse-cache/v1/partial_parse.msgpack"}}}, nil
 }
 
+func (f fakeRecipes) LegRecipe(model.Mode, deploy.ValidationJobSpec) (workerconn.RunPlan, error) {
+	panic("a task's attempt never asks for a leg's recipe")
+}
+
 // recordingNotifier records which workers were told of a new intent.
 type recordingNotifier struct {
 	mu       sync.Mutex
@@ -72,7 +76,13 @@ func workerDispatcher(db *sqlx.DB, fk *fakeDeployer, recipes fakeRecipes, notifi
 // connection: it connected once and its connection closed.
 func registerWorker(t *testing.T, db *sqlx.DB) workerconn.Identity {
 	t.Helper()
-	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
+	return registerWorkerOf(t, db, "default")
+}
+
+// registerWorkerOf leaves tenant's worker registered with no connection.
+func registerWorkerOf(t *testing.T, db *sqlx.DB, tenant string) workerconn.Identity {
+	t.Helper()
+	id := workerconn.Identity{TenantID: tenant, WorkerID: "worker"}
 	repo := postgres.NewWorkerConnectionRepository(db)
 	lease, _, err := repo.Take(context.Background(), workerconn.Taking{Identity: id, Instance: "ec-1"}, 45*time.Second)
 	require.NoError(t, err)

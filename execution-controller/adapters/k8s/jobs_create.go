@@ -13,6 +13,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	validationmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
+	"github.com/carolsimone/continuo/pkg/compileleg"
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	pkg_model "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
@@ -23,15 +24,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-)
-
-// Annotation keys carrying the raw (unsanitized) release and node identity on
-// a release leg's Job: labels are sanitized for Kubernetes (charset and the
-// 63-character limit) and serve only selection, so the annotations keep the
-// exact values the Job runs for.
-const (
-	annotationReleaseID = "continuo.dev/release-id"
-	annotationNodeID    = "continuo.dev/node-id"
 )
 
 // The label keys that name the attempt a task's Job runs, on the Job and its
@@ -217,70 +209,7 @@ type ValidationJobParams struct {
 	// always runs it in report mode. Populated only for mode=seed_build.
 	DependentsCheck *seedreload.DependentsCheck
 
-	// ActiveDeadlineSeconds is how long Kubernetes lets the leg's Job run,
-	// counted from the Job's start.
-	ActiveDeadlineSeconds int64
-
 	Namespace string
-}
-
-// CreateValidationJob builds and creates a mode=validation K8s Job
-// (idempotent by job name). The Job carries app=dbt-job so the Job watch
-// observes it, plus the mode=validation label naming its leg for operators;
-// the observer routes its result by the deployment row's mode.
-// release-id/node-id are stored twice: as sanitized labels (for
-// selection/observability) and as raw annotations (the raw identity).
-func (c *K8sClient) CreateValidationJob(ctx context.Context, params ValidationJobParams) error {
-	exists, err := c.JobExists(ctx, params.Namespace, params.JobName)
-	if err != nil {
-		return err
-	}
-	if exists {
-		c.logger.Info("Validation K8s job already exists, skipping creation",
-			"namespace", params.Namespace,
-			"job_name", params.JobName,
-		)
-		return nil
-	}
-
-	podSpec, err := buildValidationPodSpec(params)
-	if err != nil {
-		return fmt.Errorf("failed to build validation pod spec: %w", err)
-	}
-
-	backoffLimit := int32(0)
-	labels := map[string]string{
-		"app":          "dbt-job",
-		"mode":         string(validationmodel.ModeValidation),
-		"release-id":   sanitizeK8sLabel(params.ReleaseID),
-		"node-id":      sanitizeK8sLabel(params.NodeID),
-		"project_name": params.ProjectName,
-		"schema_name":  params.SchemaName,
-		"table_name":   sanitizeK8sLabel(params.TableName),
-	}
-	annotations := map[string]string{
-		annotationReleaseID: params.ReleaseID,
-		annotationNodeID:    params.NodeID,
-	}
-	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        params.JobName,
-			Namespace:   params.Namespace,
-			Labels:      labels,
-			Annotations: annotations,
-		},
-		Spec: batchv1.JobSpec{
-			BackoffLimit:            &backoffLimit,
-			TTLSecondsAfterFinished: c.finishedJobTTL(),
-			ActiveDeadlineSeconds:   activeDeadline(params.ActiveDeadlineSeconds),
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: annotations},
-				Spec:       podSpec,
-			},
-		},
-	}
-
-	return c.CreateJob(ctx, job)
 }
 
 // buildValidationPodSpec constructs the PodSpec for a validation node job.
@@ -299,15 +228,16 @@ func (c *K8sClient) CreateValidationJob(ctx context.Context, params ValidationJo
 // build_from_sql and check_binds nodes read the node's compiled SQL, as its
 // project's compile Job stored it, from CANDIDATE_SQL_PATH; build_from_columns
 // (Python) nodes read their validation spec from CANDIDATE_SPEC_PATH. The
-// candidate-fetch init container (the s3-sidecar image) stages the file in the
-// candidate folder, so the runtime container holds no storage keys for it, and
-// CANDIDATE_TABLES tells the runtime which upstream tables to point at the
-// candidate schema (stagedValidationPodSpec). build_from_prod nodes read no file:
-// they stay single-container with no storage keys.
-func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
+// worker's stage-in step stages the file, the recipe's input
+// model.CandidateInput, in the candidate folder, so the runtime container
+// holds no storage keys for it, and CANDIDATE_TABLES tells the runtime which
+// upstream tables to point at the candidate schema (stagedValidationPodSpec).
+// build_from_prod nodes read no file: their pod is the runtime container
+// alone, with no storage keys.
+func buildValidationPodSpec(p ValidationJobParams) (legPlan, error) {
 	image, err := validationImage("node " + p.NodeID)
 	if err != nil {
-		return corev1.PodSpec{}, err
+		return legPlan{}, err
 	}
 
 	// The validation container's warehouse credentials come from an operator-owned
@@ -316,7 +246,7 @@ func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 	// that can only error.
 	whFrom, err := warehouseSecretEnvFrom("node " + p.NodeID)
 	if err != nil {
-		return corev1.PodSpec{}, err
+		return legPlan{}, err
 	}
 
 	op := pkg_model.ValidationOp(p.ValidationOp)
@@ -350,8 +280,8 @@ func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 
 	switch op {
 	case pkg_model.ValidationOpBuildFromProd:
-		// No candidate SQL, no S3, single container.
-		return validationPodSpec(mainContainer), nil
+		// No candidate SQL, no storage keys, single container.
+		return legPlan{spec: validationPodSpec(mainContainer)}, nil
 
 	case pkg_model.ValidationOpBuildFromSQL, pkg_model.ValidationOpCheckBinds:
 		// The node's compiled SQL, as dbt wrote it, is staged in the candidate
@@ -361,78 +291,72 @@ func buildValidationPodSpec(p ValidationJobParams) (corev1.PodSpec, error) {
 		// snapshots and tests always carry an artifact; nodes without one
 		// (unchanged upstreams, seeds) use build_from_prod.
 		if p.CandidateArtifactURI == "" {
-			return corev1.PodSpec{}, fmt.Errorf("%w: candidate_artifact_uri missing from %s validation job params for node %s: "+
+			return legPlan{}, fmt.Errorf("%w: candidate_artifact_uri missing from %s validation job params for node %s: "+
 				"the release's topology does not say where the node's compiled SQL is; submit the release again",
 				events.ErrPermanent, op, p.NodeID)
 		}
-		return stagedValidationPodSpec(mainContainer, p, "CANDIDATE_SQL_PATH", candidateCompiledSQL)
+		return stagedValidationPodSpec(mainContainer, p, "CANDIDATE_SQL_PATH", candidateCompiledSQLName)
 
 	case pkg_model.ValidationOpBuildFromColumns:
 		// Python nodes: the node's validation spec (declared reads and output
 		// columns) is staged in the candidate folder; the runtime points each
 		// read at the candidate schema, bind-checks it and creates the empty
 		// typed table. A python-csv node's runtime also reads its CSV file's
-		// header, so its container alone keeps the storage keys.
+		// header, so its container alone keeps the storage keys, after every
+		// plain value (stagedValidationPodSpec).
 		if p.CandidateArtifactURI == "" {
-			return corev1.PodSpec{}, fmt.Errorf("%w: candidate_artifact_uri missing from build_from_columns validation job params for node %s",
+			return legPlan{}, fmt.Errorf("%w: candidate_artifact_uri missing from build_from_columns validation job params for node %s",
 				events.ErrPermanent, p.NodeID)
 		}
-		if p.NodeType == pkg_model.NodeTypePythonCsv {
-			mainContainer.Env = append(mainContainer.Env, s3CredEnvVars()...)
-		}
-		return stagedValidationPodSpec(mainContainer, p, "CANDIDATE_SPEC_PATH", candidateSpec)
+		return stagedValidationPodSpec(mainContainer, p, "CANDIDATE_SPEC_PATH", candidateSpecName)
 
 	default:
-		return corev1.PodSpec{}, fmt.Errorf("%w: unknown validation_op %q for node %s",
+		return legPlan{}, fmt.Errorf("%w: unknown validation_op %q for node %s",
 			events.ErrPermanent, op, p.NodeID)
 	}
 }
 
-// The candidate folder of a validation Job: an emptyDir the candidate-fetch
-// init container writes the node's file into and the runtime container reads,
+// The candidate folder of a validation Job: an emptyDir the worker's
+// stage-in step writes the node's file into and the runtime container reads,
 // read-only.
 const (
-	candidateVolume      = "candidate"
-	candidateDir         = "/candidate"
-	candidateCompiledSQL = candidateDir + "/compiled.sql"
-	candidateSpec        = candidateDir + "/spec.json"
+	candidateVolume          = "candidate"
+	candidateDir             = "/candidate"
+	candidateCompiledSQLName = "compiled.sql"
+	candidateSpecName        = "spec.json"
 )
 
-// stagedValidationPodSpec is the pod spec of a validation Job whose runtime
-// reads a staged file: the candidate-fetch init container (the s3-sidecar image,
-// with the storage keys) downloads p.CandidateArtifactURI to path, and the main
-// container gets path as pathEnv and the node's table list as CANDIDATE_TABLES.
-func stagedValidationPodSpec(main corev1.Container, p ValidationJobParams, pathEnv, path string) (corev1.PodSpec, error) {
+// stagedValidationPodSpec is the plan of a validation Job whose runtime reads
+// a staged file: the worker stages p.CandidateArtifactURI, the required input
+// model.CandidateInput, as name in the candidate folder, and the main
+// container gets its path as pathEnv and the node's table list as
+// CANDIDATE_TABLES. A python-csv node's main container also reads its CSV
+// source's header with the Job storage keys, by Secret and key, after every
+// plain value.
+func stagedValidationPodSpec(main corev1.Container, p ValidationJobParams, pathEnv, name string) (legPlan, error) {
 	tables := p.CandidateTables
 	if tables == nil {
 		tables = [][2]string{}
 	}
 	tablesJSON, err := json.Marshal(tables)
 	if err != nil {
-		return corev1.PodSpec{}, fmt.Errorf("%w: encode the candidate tables of node %s: %w", events.ErrPermanent, p.NodeID, err)
+		return legPlan{}, fmt.Errorf("%w: encode the candidate tables of node %s: %w", events.ErrPermanent, p.NodeID, err)
 	}
 	main.Env = append(main.Env,
-		corev1.EnvVar{Name: pathEnv, Value: path},
+		corev1.EnvVar{Name: pathEnv, Value: path.Join(candidateDir, name)},
 		corev1.EnvVar{Name: "CANDIDATE_TABLES", Value: string(tablesJSON)},
 	)
+	if p.NodeType == pkg_model.NodeTypePythonCsv {
+		main.Env = append(main.Env, s3CredEnvVars()...)
+	}
 	main.VolumeMounts = append(main.VolumeMounts, corev1.VolumeMount{Name: candidateVolume, MountPath: candidateDir, ReadOnly: true})
 	spec := jobPodSpec()
 	spec.Containers = []corev1.Container{main}
-	spec.InitContainers = []corev1.Container{{
-		Name:            "candidate-fetch",
-		Image:           s3SidecarImage(),
-		ImagePullPolicy: validationImagePullPolicy(),
-		Command:         []string{"python", "/candidate_fetcher.py"},
-		Env: append([]corev1.EnvVar{
-			{Name: "CANDIDATE_OBJECT_URI", Value: p.CandidateArtifactURI},
-			{Name: "CANDIDATE_DEST", Value: path},
-		}, s3CredEnvVars()...),
-		VolumeMounts:    []corev1.VolumeMount{{Name: candidateVolume, MountPath: candidateDir}},
-		SecurityContext: nonrootProfile(),
-	}}
 	spec.Volumes = append(spec.Volumes, emptyDirVolume(candidateVolume))
 	withTmps(&spec)
-	return spec, nil
+	plan := legPlan{spec: spec}
+	plan.input(recipe.File{ID: validationmodel.CandidateInput, Scratch: candidateVolume, Name: name}, p.CandidateArtifactURI)
+	return plan, nil
 }
 
 // validationPodSpec is the pod spec of a validation Job: its one container.
@@ -443,102 +367,48 @@ func validationPodSpec(main corev1.Container) corev1.PodSpec {
 	return spec
 }
 
-// CreateSeedBuildJob builds and creates a mode=seed_build K8s Job (idempotent
-// by job name). The Job uses the team image (same as production) and runs
-// `dbt seed --select <TableName>`, materializing into the candidate schema via
-// DBT_TARGET_SCHEMA so the generate_schema_name macro routes the output there.
-// The mode=seed_build label names its leg for operators; the observer routes
-// its result by the deployment row's mode.
-func (c *K8sClient) CreateSeedBuildJob(ctx context.Context, params ValidationJobParams) error {
-	exists, err := c.JobExists(ctx, params.Namespace, params.JobName)
-	if err != nil {
-		return err
-	}
-	if exists {
-		c.logger.Info("Seed-build K8s job already exists, skipping creation",
-			"namespace", params.Namespace,
-			"job_name", params.JobName,
-		)
-		return nil
-	}
-
-	podSpec, err := buildSeedBuildPodSpec(params,
-		c.commands.SeedBuildCommand(params.ProjectName, params.TableName, params.CandidateSchema),
-		c.commands.PartialParsePath(params.ProjectName))
-	if err != nil {
-		return fmt.Errorf("failed to build seed-build pod spec: %w", err)
-	}
-
-	backoffLimit := int32(0)
-	labels := map[string]string{
-		"app":          "dbt-job",
-		"mode":         string(validationmodel.ModeSeedBuild),
-		"release-id":   sanitizeK8sLabel(params.ReleaseID),
-		"node-id":      sanitizeK8sLabel(params.NodeID),
-		"project_name": params.ProjectName,
-		"schema_name":  params.SchemaName,
-		"table_name":   sanitizeK8sLabel(params.TableName),
-	}
-	annotations := map[string]string{
-		annotationReleaseID: params.ReleaseID,
-		annotationNodeID:    params.NodeID,
-	}
-	job := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        params.JobName,
-			Namespace:   params.Namespace,
-			Labels:      labels,
-			Annotations: annotations,
-		},
-		Spec: batchv1.JobSpec{
-			BackoffLimit:            &backoffLimit,
-			TTLSecondsAfterFinished: c.finishedJobTTL(),
-			ActiveDeadlineSeconds:   activeDeadline(params.ActiveDeadlineSeconds),
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels, Annotations: annotations},
-				Spec:       podSpec,
-			},
-		},
-	}
-
-	return c.CreateJob(ctx, job)
-}
-
-// buildSeedBuildPodSpec constructs the PodSpec for a seed-build Job.
-// It mirrors buildPodSpec (production team image + warehouse-Secret envFrom +
-// SCHEMA/TABLE_NAME env) and adds DBT_TARGET_SCHEMA=<CandidateSchema> so the
-// generate_schema_name macro materializes the seed into the candidate schema.
-// ImageTag must be non-empty — the team image must be explicitly versioned.
-// When p.SourceOverlayURI is non-empty (a fix's release
-// check), an "overlay" initContainer using the s3-sidecar image fetches
-// the proposed source files into /shared/overlay and writes the paths the fix
-// removes, when it removes any, to /shared/overlay-delete-paths
+// buildSeedBuildPodSpec lays out the plan of a seed-build Job: the team image
+// (the release's, by digest when it named one) runs the project's seed-build
+// command with the warehouse Secret and DBT_TARGET_SCHEMA=<CandidateSchema>,
+// so the generate_schema_name macro materializes the seed into the candidate
+// schema. ImageTag must be non-empty: the team image must be explicitly
+// versioned.
+//
+// When p.SourceOverlayURI is non-empty (a fix's release check), the worker
+// stages the fix's overlay, the required input model.OverlayInput, into the
+// shared folder, and the "overlay" initContainer (the s3-sidecar image, no
+// storage keys) lays the proposed files out in /shared/overlay and writes the
+// paths the fix removes, when it removes any, to /shared/overlay-delete-paths
 // (OVERLAY_DELETE_LIST); the pod gets a writable workdir emptyDir, and the team
 // container runs its command through continuo-dbt (overlayCommand), as one
 // plain command, so `dbt seed` loads the proposed CSV from a copy of the
 // project with the overlay laid over it and the listed paths removed, rather
 // than the checked-in one; the continuo-dbt-setup init container
 // (withContinuoDbt) copies the program from continuo's own image first.
+//
 // The team container writes only into scratch folders (withDbtScratch): its
 // target folder at the directory of the project's partial_parse.msgpack
 // (partialParsePath), or, under an overlay, the target folder of continuo-dbt's
-// copy, and its log folder. When S3_BUCKET is set, the pod also gets a
-// hydrate-parse-cache initContainer that pre-seeds the target folder with the
-// candidate-context partial-parse artifact (see parseCacheInitContainer).
+// copy, and its log folder. When S3_BUCKET is set, the worker stages the
+// release's candidate parse cache, the optional input model.ParseCacheInput,
+// into the target folder before every container, so dbt reuses it (under an
+// overlay continuo-dbt's copy takes it along with the rest of the project);
+// one copy serves every seed build of the release on the worker.
+//
 // When p.DependentsCheck is set, the "dependents-check" initContainer runs last,
 // against the seed's production relation, in report mode whatever mode the
 // request names: the leg's result never depends on the check's findings, as
 // the runner exits 0 in report mode by itself, and only a crash below the
 // runner fails the leg.
-func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParsePath string) (corev1.PodSpec, error) {
+func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParsePath string) (legPlan, error) {
 	if p.ImageTag == "" {
-		return corev1.PodSpec{}, fmt.Errorf("%w: image_tag missing from seed-build job params for project %s",
+		return legPlan{}, fmt.Errorf("%w: image_tag missing from seed-build job params for project %s",
 			events.ErrPermanent, p.ProjectName)
 	}
 
 	image, err := dbtTeamImage(p.ProjectName, p.ImageTag, p.ImageDigest)
 	if err != nil {
-		return corev1.PodSpec{}, err
+		return legPlan{}, err
 	}
 
 	envVars := []corev1.EnvVar{
@@ -552,9 +422,10 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 	}
 	whFrom, err := warehouseSecretEnvFrom("seed-build job " + p.JobName)
 	if err != nil {
-		return corev1.PodSpec{}, err
+		return legPlan{}, err
 	}
 
+	var plan legPlan
 	spec := jobPodSpec()
 	spec.Containers = []corev1.Container{{
 		Name:            "dbt-job",
@@ -568,42 +439,29 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 	withDbtScratch(&spec, partialParsePath)
 
 	if p.SourceOverlayURI != "" {
-		// A fix's release check: the overlay fetcher lays
-		// the proposed files into /shared/overlay and writes the paths the fix
-		// removes to /shared/overlay-delete-paths, and continuo-dbt copies the
-		// project into the team container's workdir, lays the files over the
-		// copy, removes the listed paths from it, and seeds from there, so a
+		// A fix's release check: the overlay container lays the proposed files
+		// into /shared/overlay and writes the paths the fix removes to
+		// /shared/overlay-delete-paths, and continuo-dbt copies the project
+		// into the team container's workdir, lays the files over the copy,
+		// removes the listed paths from it, and seeds from there, so a
 		// proposed seed CSV is what gets loaded.
 		mount := sharedVolumeMount()
 		teamContainer := spec.Containers[0].Name
-		spec.InitContainers = append(spec.InitContainers, corev1.Container{
-			Name:            "overlay",
-			Image:           s3SidecarImage(),
-			ImagePullPolicy: validationImagePullPolicy(),
-			Command:         []string{"python", "/overlay_fetcher.py"},
-			Env: append([]corev1.EnvVar{
-				{Name: "SOURCE_OVERLAY_URI", Value: p.SourceOverlayURI},
-				{Name: "OVERLAY_DEST", Value: overlayDir},
-				{Name: "OVERLAY_DELETE_LIST", Value: overlayDeleteList},
-			}, s3CredEnvVars()...),
-			VolumeMounts:    []corev1.VolumeMount{mount},
-			SecurityContext: nonrootProfile(),
-		})
+		spec.InitContainers = append(spec.InitContainers, overlayContainer())
 		spec.Volumes = append(spec.Volumes, sharedEmptyDirVolume(), workdirVolume(teamContainer))
 		spec.Containers[0].VolumeMounts = append(spec.Containers[0].VolumeMounts,
 			mount, workdirVolumeMount(teamContainer))
 		spec.Containers[0].Command = overlayCommand(overlayWorkDir, command)
 		setEnv(&spec.Containers[0], "DBT_TARGET_PATH", targetPath(overlayWorkDir, partialParsePath))
 		withContinuoDbt(&spec, teamContainer)
+		plan.input(overlayInput(p), p.SourceOverlayURI)
 	}
 
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
-		// The cache is hydrated into the directory the team's dbt reads it from
-		// inside the image. Under a source overlay continuo-dbt's copy runs after
-		// this initContainer and copies that directory along with the rest of
-		// the project, so the hydrated artifact reaches the workdir too.
-		spec.InitContainers = append(spec.InitContainers,
-			parseCacheInitContainer(artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID)))
+		plan.input(recipe.File{ID: validationmodel.ParseCacheInput, Scratch: parseCacheVolume,
+			Name: path.Base(partialParsePath), Optional: true,
+			CacheKey: "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID},
+			artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID))
 	}
 
 	if p.DependentsCheck != nil {
@@ -611,13 +469,14 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 		report.Mode = seedreload.ReportMode
 		dependentsCheck, err := dependentsCheckInitContainer(report, p.NodeID)
 		if err != nil {
-			return corev1.PodSpec{}, err
+			return legPlan{}, err
 		}
 		spec.InitContainers = append(spec.InitContainers, dependentsCheck)
 	}
 
 	withTmps(&spec)
-	return spec, nil
+	plan.spec = spec
+	return plan, nil
 }
 
 // compileProjectDirFlag is the dbt option naming the project an invocation
@@ -1190,6 +1049,42 @@ const overlayWorkDir = "/work"
 // their staged project.
 const overlayDir = "/shared/overlay"
 
+// overlayArchiveName is the name the worker stages a fix's overlay under in
+// the shared folder, and overlayArchive the path the overlay initContainer
+// reads it from (its OVERLAY_ARCHIVE).
+const (
+	overlayArchiveName = "overlay.tar.gz"
+	overlayArchive     = "/shared/" + overlayArchiveName
+)
+
+// overlayInput is the recipe's input of a fix's overlay, which the worker
+// stages into the shared folder: required, and kept once on the worker for
+// every Job of the release (the compile and each seed build).
+func overlayInput(p ValidationJobParams) recipe.File {
+	return recipe.File{ID: validationmodel.OverlayInput, Scratch: sharedVolumeName, Name: overlayArchiveName,
+		CacheKey: "overlay/" + p.ProjectName + "/" + p.ReleaseID}
+}
+
+// overlayContainer is the "overlay" initContainer of a fix's compile and seed
+// build: the s3-sidecar image, with no storage keys, reads the overlay the
+// worker staged (OVERLAY_ARCHIVE), lays the proposed files out in overlayDir
+// and writes the paths the fix removes to overlayDeleteList.
+func overlayContainer() corev1.Container {
+	return corev1.Container{
+		Name:            compileleg.OverlayContainer,
+		Image:           s3SidecarImage(),
+		ImagePullPolicy: validationImagePullPolicy(),
+		Command:         []string{"python", "/overlay_unpacker.py"},
+		Env: []corev1.EnvVar{
+			{Name: "OVERLAY_ARCHIVE", Value: overlayArchive},
+			{Name: "OVERLAY_DEST", Value: overlayDir},
+			{Name: "OVERLAY_DELETE_LIST", Value: overlayDeleteList},
+		},
+		VolumeMounts:    []corev1.VolumeMount{sharedVolumeMount()},
+		SecurityContext: nonrootProfile(),
+	}
+}
+
 // overlayDeleteList is the file the overlay initContainer writes (its
 // OVERLAY_DELETE_LIST) when the overlay removes files: one project-relative
 // path per line, each a file that must not exist in the staged project. It
@@ -1216,19 +1111,19 @@ func workdirVolumeMount(container string) corev1.VolumeMount {
 	return corev1.VolumeMount{Name: workdirVolumeName(container), MountPath: overlayWorkDir}
 }
 
-// sharedEmptyDirVolume returns the "shared" emptyDir volume used as the hand-off
-// point between the init container and the main container in compile pods.
-func sharedEmptyDirVolume() corev1.Volume {
-	return corev1.Volume{
-		Name:         "shared",
-		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
-	}
-}
+// sharedVolumeName is the "shared" emptyDir, mounted at /shared: the hand-off
+// point between the containers of a compile or seed-build pod (a fix's
+// overlay, the compile extras script and its output, the compiled code
+// archive).
+const sharedVolumeName = "shared"
+
+// sharedEmptyDirVolume returns the "shared" emptyDir volume.
+func sharedEmptyDirVolume() corev1.Volume { return emptyDirVolume(sharedVolumeName) }
 
 // sharedVolumeMount returns the VolumeMount for the "shared" emptyDir volume,
 // mounting it at /shared in a container.
 func sharedVolumeMount() corev1.VolumeMount {
-	return corev1.VolumeMount{Name: "shared", MountPath: "/shared"}
+	return corev1.VolumeMount{Name: sharedVolumeName, MountPath: "/shared"}
 }
 
 // validationImage returns VALIDATION_IMAGE, the engine's
@@ -1245,8 +1140,10 @@ func validationImage(purpose string) (string, error) {
 	return image, nil
 }
 
-// validationImagePullPolicy resolves the pull policy applied to both the
-// validation main container and the compile leg's s3-sidecar upload container.
+// validationImagePullPolicy resolves the pull policy of the continuo images
+// (the validation runtime, the s3-sidecar, continuo-dbt) of the pods this
+// adapter builds; a recipe holds no pull policy, so it governs only the Jobs
+// execution-controller creates itself.
 //
 // The default is PullAlways so that when an image reference is a mutable tag a
 // re-push is picked up on the next Job. When both images are pinned to a fixed

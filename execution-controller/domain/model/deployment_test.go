@@ -251,13 +251,13 @@ func TestReconstituteValidation_RestoresOutcome(t *testing.T) {
 	assert.Equal(t, cmd, d.ValidationCommand())
 }
 
-func TestFailValidation_FromPendingSetsTerminalFailedOutcome(t *testing.T) {
+func TestFailLegBeforeStart_FromPendingSetsTerminalFailedOutcome(t *testing.T) {
 	now := time.Now()
 	d := model.NewValidationDeployment(validationCmd(), nil, now, false)
 
 	// Reserved but never started — RecordOutcome would reject this.
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.FailValidation("not deployable", now))
+	require.NoError(t, d.FailLegBeforeStart("not deployable", now))
 	assert.Equal(t, model.StatusFailed, d.Status())
 	assert.Equal(t, "failed", d.Outcome())
 	require.NotNil(t, d.OutcomeAt())
@@ -266,18 +266,18 @@ func TestFailValidation_FromPendingSetsTerminalFailedOutcome(t *testing.T) {
 	assert.Equal(t, "not deployable", *d.ErrorMessage())
 }
 
-func TestFailValidation_RejectsSecondRecording(t *testing.T) {
+func TestFailLegBeforeStart_RejectsSecondRecording(t *testing.T) {
 	now := time.Now()
 	d := model.NewValidationDeployment(validationCmd(), nil, now, false)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.FailValidation("first", now))
-	assert.Error(t, d.FailValidation("second", now.Add(time.Minute)), "outcome recorded once")
+	require.NoError(t, d.FailLegBeforeStart("first", now))
+	assert.Error(t, d.FailLegBeforeStart("second", now.Add(time.Minute)), "outcome recorded once")
 	assert.Equal(t, "first", *d.ErrorMessage(), "first reason unchanged")
 }
 
-func TestFailValidation_RejectsOnProductionDeployment(t *testing.T) {
+func TestFailLegBeforeStart_RejectsOnProductionDeployment(t *testing.T) {
 	d := model.NewDeployment(deployableCmd(), nil, time.Now())
-	assert.Error(t, d.FailValidation("x", time.Now()), "FailValidation is validation-only")
+	assert.Error(t, d.FailLegBeforeStart("x", time.Now()), "FailLegBeforeStart is a release check leg's alone")
 }
 
 func TestNewValidationDeployment_InitialState(t *testing.T) {
@@ -734,7 +734,7 @@ func TestDeployment_RunDurationNeedsAStartBeforeTheOutcome(t *testing.T) {
 	// A node whose Job was never created has no start to measure from.
 	never := model.NewSeedBuildDeployment(cmd, nil, t0)
 	require.NoError(t, never.Reserve())
-	require.NoError(t, never.FailSeedBuild("not deployable", t0))
+	require.NoError(t, never.FailLegBeforeStart("not deployable", t0))
 	_, ok = never.RunDuration()
 	assert.False(t, ok)
 

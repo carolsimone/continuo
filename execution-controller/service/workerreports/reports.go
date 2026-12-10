@@ -2,10 +2,11 @@
 // reports of the attempts execution-controller handed it: its progress (it
 // acted on a Run, a container started), the log it delivers, and the sealed
 // exit record of each attempt. The worker only describes; this package
-// decides what a record means, reports it on task.status.updated:v1 and frees
-// the attempt's Job capacity, all in one transaction. Every message names an
-// attempt; one that is not an attempt of the worker that sent it changes
-// nothing.
+// decides what a record means, reports a task's attempt on
+// task.status.updated:v1, settles a release check leg's node and its leg, and
+// frees the attempt's Job capacity, all in one transaction. Every message
+// names an attempt; one that is not an attempt of the worker that sent it
+// changes nothing.
 package workerreports
 
 import (
@@ -20,6 +21,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/service/dependentsdrop"
 	workerintents "github.com/carolsimone/continuo/execution-controller/service/intents"
+	"github.com/carolsimone/continuo/execution-controller/service/outcomes"
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/reports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
@@ -32,6 +34,7 @@ import (
 // Deps are the service's collaborators. Intents tells every
 // execution-controller instance of the Stop intents a transaction wrote, once
 // it commits; Jobs writes and decides schema Jobs and dependents drops;
+// Outcomes records a release check leg's node outcome and settles its leg;
 // ErrorMessageMaxLen cuts the failure message an attempt reports (0 keeps it
 // whole).
 type Deps struct {
@@ -40,6 +43,7 @@ type Deps struct {
 	StopMetrics        ports.StopMetrics
 	Intents            ports.IntentNotifier
 	Jobs               *workerjobs.Service
+	Outcomes           *outcomes.Recorder
 	Logger             *slog.Logger
 	ErrorMessageMaxLen int
 }
@@ -438,7 +442,7 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 	f := model.AttemptFacts{Reason: reason, LogMessage: reports.TruncateMessage(message, s.deps.ErrorMessageMaxLen),
 		NothingToDo: model.DbtFoundNothing(rec.LastLines, d.NodeType())}
 	block := rec.InitResultBlock(model.DependentsCheckContainer)
-	if p := model.ReadDependentsCheck(block, d.Command().DependentsCheck, d.Mode() == model.ModeProduction); p != nil {
+	if p := model.ReadDependentsCheck(block, d.DependentsCheck(), d.Mode() == model.ModeProduction); p != nil {
 		f.DependentsCheck = p.Findings
 		if p.Reason != "" {
 			f.Reason, f.LogMessage = p.Reason, reports.TruncateMessage(p.Message, s.deps.ErrorMessageMaxLen)
@@ -454,12 +458,16 @@ func (s *Service) printedFacts(d *model.Deployment, rec model.ExitRecord) model.
 }
 
 // settle classifies an attempt whose exit record is recorded and reports it.
-// A schema Job's try is decided by Jobs instead: it reports nothing to
-// run-controller.
+// A release check leg's node settles its leg instead (settleLeg), and a
+// schema Job's or a dependents drop's try is decided by Jobs: neither reports
+// anything to run-controller.
 func (s *Service) settle(ctx context.Context, u uow.UnitOfWork, d *model.Deployment) error {
 	verdict := classify(d)
 	if d.Mode().IsWorkerJob() {
 		return s.settleWorkerJob(ctx, u, d)
+	}
+	if d.Mode().IsLeg() {
+		return s.settleLeg(ctx, u, d, verdict)
 	}
 	status, err := reports.Finish(ctx, u.DeploymentsRepo(), u.OutboxRepo(), d, verdict,
 		reports.FailureMessage(d.Facts(), s.deps.ErrorMessageMaxLen), s.now())
@@ -487,6 +495,33 @@ func classify(d *model.Deployment) model.Verdict {
 	return verdict
 }
 
+// settleLeg records the outcome of a release check leg's node by verdict, ok
+// when it succeeded and failed otherwise, with the keys of its log and its
+// result block and, for a compile, the container that failed first, and
+// settles its leg (outcomes.Recorder): a validation node's blocked
+// descendants are unblocked or skipped, and the leg's result is written once
+// every node settled. Its facts are saved first, so the recorder, which loads
+// the row afresh in this transaction, keeps them.
+func (s *Service) settleLeg(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, verdict model.Verdict) error {
+	if err := u.DeploymentsRepo().Save(ctx, d); err != nil {
+		return err
+	}
+	outcome := "failed"
+	if verdict.Succeeded {
+		outcome = "ok"
+	}
+	f := d.Facts()
+	in := outcomes.NodeOutcome{Mode: d.Mode(), ReleaseID: d.ReleaseID(), NodeID: d.NodeID(), Outcome: outcome,
+		DBTLogURI: f.LogKey, RunResultsURI: f.RunResultsKey}
+	if d.Mode() == model.ModeCompile {
+		in.FailedContainer = f.FailedContainer
+	}
+	s.deps.Logger.Info("Release check leg's node ended", "mode", d.Mode(), "release_id", d.ReleaseID(), "node_id", d.NodeID(),
+		"worker", d.WorkerID(), "ending", d.ExitEnding(), "outcome", outcome, "failure_reason", f.Reason,
+		"failed_container", f.FailedContainer, "message", reports.TruncateMessage(f.Message, s.deps.ErrorMessageMaxLen))
+	return s.deps.Outcomes.Record(ctx, u, in)
+}
+
 // settleWorkerJob decides how a schema Job's or a dependents drop's try ended,
 // its facts recorded on d (a drop that ended with no exit record answers
 // nothing): the failure message is the one a task's attempt would report.
@@ -499,13 +534,14 @@ func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *mode
 }
 
 // SettleStopsOfOfflineWorkers settles each attempt of a worker asked to
-// stop, and each schema Job's or dependents drop's try, that awaits its exit
-// record while its worker has no working connection, once the moment no pod
-// of it can run has passed (model.Deployment.NoPodRunsAfter, from the
-// deadline its recipe gave its Job): Kubernetes enforced the Job's deadline
-// in the worker's cluster, so the attempts asked to stop end stopped in one
-// transaction, each report noting since when the worker is offline, and
-// then each try fails in a transaction of its own (failWhileOffline); each
+// stop, and each release check leg's node and schema Job's or dependents
+// drop's try (model.Mode.SettledWhileOffline), that awaits its exit record
+// while its worker has no working connection, once the moment no pod of it
+// can run has passed (model.Deployment.NoPodRunsAfter, from the deadline its
+// recipe gave its Job): Kubernetes enforced the Job's deadline in the
+// worker's cluster, so the attempts asked to stop end stopped in one
+// transaction, each report noting since when the worker is offline, and then
+// each node or try fails in a transaction of its own (failWhileOffline); each
 // frees its Job capacity. The worker's exit record, should it return, is
 // answered stored and changes nothing. It returns how many it settled, and
 // the errors of the tries it could not fail, which are left for the next
@@ -523,7 +559,7 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 			if at, ok := d.NoPodRunsAfter(stop.JobDeadline); !ok || now.Before(at) {
 				continue
 			}
-			if d.Mode().IsWorkerJob() {
+			if d.Mode().SettledWhileOffline() {
 				tries = append(tries, d.ID())
 				continue
 			}
@@ -565,9 +601,10 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 	return settled, errors.Join(errs...)
 }
 
-// failWhileOffline fails, in a transaction of its own, the schema Job's or
-// dependents drop's try id, whose worker has stayed offline past the moment no pod
-// of it can run, and decides what follows as for any failed try (settle): a
+// failWhileOffline fails, in a transaction of its own, the release check
+// leg's node or the schema Job's or dependents drop's try id, whose worker
+// has stayed offline past the moment no pod of it can run, and decides what
+// follows as for any failed one (settle): a leg's node settles its leg, a
 // schema Job tries again, a dependents drop marks its objects failed. The try is
 // locked again only while its worker is still offline
 // (DeploymentRepository.LockOfflineTry), so a worker that reconnected since
@@ -596,8 +633,8 @@ func (s *Service) failWhileOffline(ctx context.Context, id uuid.UUID) (bool, err
 	return failed && err == nil, err
 }
 
-// FailUnansweredRuns fails each attempt, and each schema Job try
-// (model.UnansweredRunModes), whose Run the worker has not answered once workerprotocol.UnansweredRunMargin has passed since its
+// FailUnansweredRuns fails each attempt, each release check leg's node and
+// each schema Job try (model.UnansweredRunModes), whose Run the worker has not answered once workerprotocol.UnansweredRunMargin has passed since its
 // start-by time, each in a transaction of its own (failUnansweredRun), so an
 // attempt that cannot be failed keeps no other from failing on time: it is
 // logged and left for the next pass. Every attempt of a pass is judged at the
@@ -634,9 +671,10 @@ func (s *Service) FailUnansweredRuns(ctx context.Context) (int, error) {
 // worker, which may have created its Job before its answer was lost: a Stop of
 // the attempt is written instead, numbered before any Run of the retry, so the
 // worker deletes that Job before the retry starts and the two never run side
-// by side. An attempt is reported failed, which run-controller retries, and a
-// schema Job's try is decided as any failed try (workerjobs), tried again and
-// reported to nobody; either frees its Job capacity. It returns the attempt it locked, uuid.Nil once
+// by side. An attempt is reported failed, which run-controller retries, a
+// leg's node fails and settles its leg, and a schema Job's try is decided as
+// any failed try (workerjobs), tried again and reported to nobody; each frees
+// its Job capacity. It returns the attempt it locked, uuid.Nil once
 // none is left, and whether it failed it.
 func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID, passStart *time.Time) (uuid.UUID, bool, error) {
 	var attempt uuid.UUID

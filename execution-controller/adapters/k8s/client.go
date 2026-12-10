@@ -1,4 +1,4 @@
-// Package k8s is the Kubernetes adapter: one clientset creates the release check legs' Jobs (jobs_create.go), reads their pod logs (jobs_observe.go) and deletes a Job whose attempt execution-controller ends (job_control.go), and the Deployer writes the recipes of the Jobs the worker runs: a task's (recipe.go), a schema Job's and a dependents drop's (worker_job_recipe.go). The watch package observes every Job execution-controller creates.
+// Package k8s is the Kubernetes adapter: one clientset creates the Job of a task's attempt on execution-controller's own Job path (jobs_create.go), reads the pod logs of the Jobs it created (jobs_observe.go) and deletes a Job whose attempt execution-controller ends (job_control.go), and the Deployer writes the recipes of the Jobs the worker runs: a task's (recipe.go), a release check leg's (leg_recipe.go, from the pods of jobs_create.go and compile_job.go), and a schema Job's and a dependents drop's (worker_job_recipe.go). The watch package observes every Job execution-controller creates.
 package k8s
 
 import (

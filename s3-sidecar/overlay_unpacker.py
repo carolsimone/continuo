@@ -2,8 +2,9 @@
 """Lay a fix's proposed source files over a Job's dbt project.
 
 Runs as the `overlay` initContainer (s3-sidecar image) of the compile Job and
-the seed-build Job of a fix's release check. Downloads SOURCE_OVERLAY_URI — a
-gzip tarball whose member names are project-relative paths (e.g. models/orders.sql) — and
+the seed-build Job of a fix's release check. Reads OVERLAY_ARCHIVE, the fix's
+overlay, which the worker's stage-in step staged into the pod — a gzip tarball
+whose member names are project-relative paths (e.g. models/orders.sql) — and
 extracts it into OVERLAY_DEST; each team-image container of the Job then
 copies its project into a writable workdir, copies that tree over the copy and
 runs dbt there, so the run builds and validates the proposed fix rather than
@@ -23,7 +24,12 @@ needs no OVERLAY_DELETE_LIST.
 
 Every failure exits nonzero and fails the Job. A fix's release check exists
 only to judge the fix; building the committed source instead would judge the
-wrong thing, so there is deliberately no degraded path here.
+wrong thing, so there is deliberately no degraded path here. The container
+holds no storage keys and reaches no store.
+
+Exit status: 2 when a setting is missing (or the overlay carries a delete list
+and OVERLAY_DELETE_LIST is not set), 3 when the archive cannot be read, 4 when
+the archive is not a safe overlay or cannot be laid out.
 """
 import io
 import logging
@@ -32,13 +38,10 @@ import posixpath
 import sys
 import tarfile
 
-import s3_common
-
-logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="overlay_fetcher: %(message)s")
-log = logging.getLogger(__name__)
+log = logging.getLogger("overlay_unpacker")
 
 EXIT_CONFIG = 2
-EXIT_FETCH = 3
+EXIT_READ = 3
 EXIT_UNSAFE = 4
 
 # DELETE_LIST_MEMBER is the reserved tarball member listing the
@@ -115,23 +118,19 @@ def _read_overlay(tf: tarfile.TarFile) -> tuple[list[tuple[str, tarfile.TarInfo]
 
 
 def main() -> None:
-    uri = os.environ.get("SOURCE_OVERLAY_URI", "")
+    archive = os.environ.get("OVERLAY_ARCHIVE", "")
     dest = os.environ.get("OVERLAY_DEST", "")
     delete_list = os.environ.get("OVERLAY_DELETE_LIST", "")
-    if not uri or not dest:
-        log.error("SOURCE_OVERLAY_URI and OVERLAY_DEST are required")
-        sys.exit(EXIT_CONFIG)
-    try:
-        bucket, key = s3_common.parse_s3_uri(uri)
-    except ValueError as exc:
-        log.error("invalid SOURCE_OVERLAY_URI: %s", exc)
+    if not archive or not dest:
+        log.error("OVERLAY_ARCHIVE and OVERLAY_DEST are required")
         sys.exit(EXIT_CONFIG)
 
     try:
-        body = s3_common.make_s3_client().get_object(Bucket=bucket, Key=key)["Body"].read()
-    except Exception as exc:  # noqa: BLE001 - any fetch failure fails the Job
-        log.error("fetch s3://%s/%s failed: %s", bucket, key, exc)
-        sys.exit(EXIT_FETCH)
+        with open(archive, "rb") as f:
+            body = f.read()
+    except OSError as exc:
+        log.error("cannot read the overlay %s: %s", archive, exc)
+        sys.exit(EXIT_READ)
 
     written = 0
     deletes: list[str] | None = None
@@ -140,8 +139,8 @@ def main() -> None:
             entries, deletes = _read_overlay(tf)
             if deletes is not None and not delete_list:
                 log.error(
-                    "s3://%s/%s carries %s but OVERLAY_DELETE_LIST is not set, so the listed files would stay",
-                    bucket, key, DELETE_LIST_MEMBER,
+                    "%s carries %s but OVERLAY_DELETE_LIST is not set, so the listed files would stay",
+                    archive, DELETE_LIST_MEMBER,
                 )
                 sys.exit(EXIT_CONFIG)
             # OVERLAY_DEST is a subdirectory this script creates itself (the
@@ -177,13 +176,14 @@ def main() -> None:
                 f.write("".join(p + "\n" for p in deletes).encode("utf-8"))
             os.chmod(delete_list, 0o644)
     except (tarfile.TarError, ValueError, OSError) as exc:
-        log.error("overlay from s3://%s/%s not applied: %s", bucket, key, exc)
+        log.error("overlay from %s not applied: %s", archive, exc)
         sys.exit(EXIT_UNSAFE)
 
-    log.info("applied %d file(s) from s3://%s/%s into %s", written, bucket, key, dest)
+    log.info("applied %d file(s) from %s into %s", written, archive, dest)
     if deletes is not None:
         log.info("listed %d path(s) to remove from the staged project in %s", len(deletes), delete_list)
 
 
 if __name__ == "__main__":
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(name)s: %(message)s")
     main()

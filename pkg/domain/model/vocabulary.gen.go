@@ -76,7 +76,7 @@ const (
 	RejectReasonCompileFailed RejectReason = "compile_failed"
 	// RejectReasonParseRehearsalFailed — a container of the compile pod's parse-export leg failed (the export, the rehearsal or the check of a context), so the project does not re-parse under run-pod conditions; not a SQL error.
 	RejectReasonParseRehearsalFailed RejectReason = "parse_rehearsal_failed"
-	// RejectReasonArtifactUploadFailed — the compile pod could not publish its artifacts; continuo's own failure, which no change to the dbt project fixes.
+	// RejectReasonArtifactUploadFailed — the compile pod could not receive or publish its files (the worker's stage-in or stage-out step, the outputs container that writes the compiled code archive, or the upload container of a compile Job an earlier version created before the upgrade, failed); continuo's own failure, which no change to the dbt project fixes.
 	RejectReasonArtifactUploadFailed RejectReason = "artifact_upload_failed"
 	// RejectReasonInvalidSQL — topology-controller's parser could not read a node's compiled SQL.
 	RejectReasonInvalidSQL RejectReason = "invalid_sql"

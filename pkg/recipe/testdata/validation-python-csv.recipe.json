@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "job": {
+    "name": "validate-sales-fx-csv-669e6eb5",
+    "kind": "validation",
+    "labels": {
+      "app": "dbt-job",
+      "mode": "validation",
+      "node-id": "sales.analytics.fx_csv",
+      "project_name": "sales",
+      "release-id": "rel-669e6eb5",
+      "schema_name": "analytics",
+      "table_name": "fx_csv"
+    },
+    "start_timeout_seconds": 900,
+    "deadline_seconds": 2700,
+    "stop_on_start_error": true
+  },
+  "scratch": [
+    "candidate",
+    "tmp-dbt-job"
+  ],
+  "containers": [
+    {
+      "name": "dbt-job",
+      "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+      "command": [
+        "continuo-runtime",
+        "validation-op"
+      ],
+      "env": [
+        {
+          "name": "RELEASE_ID",
+          "value": "rel-669e6eb5"
+        },
+        {
+          "name": "NODE_ID",
+          "value": "sales.analytics.fx_csv"
+        },
+        {
+          "name": "PROJECT_NAME",
+          "value": "sales"
+        },
+        {
+          "name": "SCHEMA",
+          "value": "analytics"
+        },
+        {
+          "name": "TABLE_NAME",
+          "value": "fx_csv"
+        },
+        {
+          "name": "JOB_NAME",
+          "value": "validate-sales-fx-csv-669e6eb5"
+        },
+        {
+          "name": "DBT_TARGET_SCHEMA",
+          "value": "_candidate_e2e_rel_669e6eb5"
+        },
+        {
+          "name": "VALIDATION_OP",
+          "value": "build_from_columns"
+        },
+        {
+          "name": "PROD_SCHEMA",
+          "value": ""
+        },
+        {
+          "name": "CANDIDATE_SPEC_PATH",
+          "value": "/candidate/spec.json"
+        },
+        {
+          "name": "CANDIDATE_TABLES",
+          "value": "[[\"analytics\",\"stg_orders\"]]"
+        },
+        {
+          "name": "S3_ENDPOINT_URL",
+          "value": "http://minio:9000"
+        },
+        {
+          "name": "AWS_DEFAULT_REGION",
+          "value": "us-east-1"
+        }
+      ],
+      "secrets": [
+        "continuo-warehouse"
+      ],
+      "secret_keys": [
+        {
+          "env": "AWS_ACCESS_KEY_ID",
+          "secret": "continuo-job-s3",
+          "key": "AWS_ACCESS_KEY_ID"
+        },
+        {
+          "env": "AWS_SECRET_ACCESS_KEY",
+          "secret": "continuo-job-s3",
+          "key": "AWS_SECRET_ACCESS_KEY"
+        }
+      ],
+      "mounts": [
+        {
+          "scratch": "candidate",
+          "path": "/candidate",
+          "read_only": true
+        },
+        {
+          "scratch": "tmp-dbt-job",
+          "path": "/tmp"
+        }
+      ],
+      "profile": "nonroot"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "candidate",
+      "scratch": "candidate",
+      "name": "spec.json"
+    }
+  ]
+}

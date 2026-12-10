@@ -1,8 +1,9 @@
 // Package deployer holds the application service that drains the deployments
-// command queue: it admits queued deployments within Job capacity and
-// creates their K8s Jobs, and writes the report of a
-// deployment that cannot be deployed. The observer follows each created Job to
-// its end. It depends only on domain ports.
+// command queue: it admits queued deployments within Job capacity and hands
+// each to the tenant's worker (a task's attempt, a release check leg's node,
+// a schema Job's or a dependents drop's try), or creates its K8s Job on
+// execution-controller's own Job path, and writes the report of a deployment
+// that cannot be deployed. It depends only on domain ports.
 package deployer
 
 import (
@@ -286,10 +287,15 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 		effect, err = d.stopFenced(ctx, repo, outboxRepo, dep)
 	case dep.Mode().IsWorkerJob():
 		handed, err = d.launchWorkerJob(ctx, repo, outboxRepo, d.newAggRepo(tx), d.worker, tx, dep)
+	case dep.Mode().IsLeg():
+		if d.worker == nil {
+			return fmt.Errorf("deployment %s is a %s leg, and this dispatcher hands nothing to the worker", dep.ID(), dep.Mode())
+		}
+		handed, err = d.dispatchLeg(ctx, repo, outboxRepo, d.newAggRepo(tx), d.worker.NewIntents(tx), dep)
 	case d.goesToWorker(dep):
 		handed, err = d.assignToWorker(ctx, repo, outboxRepo, d.worker.NewIntents(tx), dep)
 	default:
-		err = d.dispatchOne(ctx, repo, outboxRepo, d.newAggRepo(tx), dep)
+		err = d.dispatchOne(ctx, repo, outboxRepo, dep)
 	}
 	if err != nil {
 		return err
@@ -334,37 +340,56 @@ func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.Deploym
 	if !dep.IsDeployable() {
 		return nil, d.failUndeployable(ctx, repo, outboxRepo, dep)
 	}
+	cmd := dep.Command()
+	handed, cause, err := d.handOver(ctx, repo, intents, dep, "task",
+		func() (workerconn.RunPlan, error) { return d.worker.Recipes.TaskRecipe(cmd.ToJobSpec()) },
+		"task_id", cmd.TaskID, "attempt", cmd.Attempt)
+	if cause != nil {
+		return nil, d.failCreation(ctx, repo, outboxRepo, dep, cause)
+	}
+	return handed, err
+}
+
+// handOver hands the reserved deployment dep, of a kind of work (a task, a
+// release check leg), to the tenant's worker: it writes the recipe recipe
+// returns, and where each file it names is kept, into a Run intent with no
+// number and a start-by time StartTimeout from now, moves the row to starting
+// on that worker and saves it, logging logArgs beside the hand-over. cause is
+// why it could not be handed over, which the caller records: a tenant with no
+// registered worker, or a recipe that cannot be written (wrapping
+// events.ErrPermanent when it never can, a recipe that names a file it keeps
+// nowhere included); err is a failure to read or write the database.
+func (d *Dispatcher) handOver(ctx context.Context, repo repository.DeploymentRepository, intents repository.WorkerIntentRepository,
+	dep *model.Deployment, kind string, recipe func() (workerconn.RunPlan, error), logArgs ...any) (handed *workerconn.Identity, cause, err error) {
 	tenant := dep.TenantID()
 	worker, found, err := intents.WorkerOf(ctx, tenant)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !found {
-		return nil, d.failCreation(ctx, repo, outboxRepo, dep,
-			fmt.Errorf("no worker of tenant %s is registered, and every task goes through the tenant's worker", tenant))
+		return nil, fmt.Errorf("no worker of tenant %s is registered, and every %s goes through the tenant's worker", tenant, kind), nil
 	}
-	plan, err := d.worker.Recipes.TaskRecipe(dep.Command().ToJobSpec())
+	plan, err := recipe()
 	if err == nil {
 		if checkErr := plan.Check(); checkErr != nil {
 			err = errors.Join(pkgevents.ErrPermanent, fmt.Errorf("the recipe names files it keeps nowhere: %w", checkErr))
 		}
 	}
 	if err != nil {
-		return nil, d.failCreation(ctx, repo, outboxRepo, dep, err)
+		return nil, err, nil
 	}
 	startBy := d.now().Add(d.worker.StartTimeout)
 	if err := dep.AssignToWorker(worker, startBy); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	id := workerconn.Identity{TenantID: tenant, WorkerID: worker}
 	if err := intents.AddRun(ctx, workerconn.RunIntent{Identity: id, Attempt: dep.ID(), StartBy: startBy,
 		Recipe: plan.Recipe, Files: plan.Files}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	cmd := dep.Command()
-	d.logger.Info("Attempt handed to the worker", "deployment_id", dep.ID(), "task_id", cmd.TaskID, "attempt", cmd.Attempt,
-		"job_name", dep.JobName(), "tenant", tenant, "worker", worker, "start_by", startBy)
-	return &id, repo.Save(ctx, dep)
+	d.logger.Info("Handed to the worker", append([]any{"kind", kind, "deployment_id", dep.ID(), "job_name", dep.JobName(),
+		"tenant", tenant, "worker", worker, "start_by", startBy}, logArgs...)...)
+	return &id, nil, repo.Save(ctx, dep)
 }
 
 // notifyWorker tells every execution-controller instance that the worker
@@ -494,17 +519,9 @@ func (d *Dispatcher) stopFenced(ctx context.Context, repo repository.DeploymentR
 	return effect, repo.Save(ctx, dep)
 }
 
-func (d *Dispatcher) dispatchOne(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, aggRepo repository.ValidationAggregateRepository, dep *model.Deployment) error {
-	if dep.Mode() == model.ModeValidation {
-		return d.dispatchValidation(ctx, repo, outboxRepo, aggRepo, dep)
-	}
-	if dep.Mode() == model.ModeSeedBuild {
-		return d.dispatchSeedBuild(ctx, repo, outboxRepo, aggRepo, dep)
-	}
-	if dep.Mode() == model.ModeCompile {
-		return d.dispatchCompile(ctx, repo, outboxRepo, aggRepo, dep)
-	}
-
+// dispatchOne creates the Job of a reserved attempt of a task on
+// execution-controller's own Job path.
+func (d *Dispatcher) dispatchOne(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, dep *model.Deployment) error {
 	now := d.now()
 
 	// A row whose job_params could not be deserialized is unrunnable; fail it
@@ -568,213 +585,62 @@ func (d *Dispatcher) dispatchOne(ctx context.Context, repo repository.Deployment
 	return repo.Save(ctx, dep)
 }
 
-// dispatchValidation handles a mode=validation row. On success it marks the row
-// started; the observer follows the Job, and once its attempt ends records the
-// per-node outcome ("ok"/"failed") via outcomes.Recorder, which then triggers
-// the aggregate emit. A validation row that cannot be dispatched
-// (not deployable, or a permanent pre-deploy deployer error) is failed terminally
-// here via FailValidation — which sets a "failed" outcome on a reserved row whose
-// Job was never created — and we then settle the node: its blocked descendants
-// are skipped and the per-release aggregate is emitted (under the advisory lock),
-// so a release whose node fails at dispatch never strands its downstream rows in
-// "blocked" and still announces its (failed) result.
-func (d *Dispatcher) dispatchValidation(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, aggRepo repository.ValidationAggregateRepository, dep *model.Deployment) error {
-	now := d.now()
-
+// dispatchLeg hands a reserved release check leg's node (a validation, a seed
+// build or a compile) to the tenant's worker, in the launch's transaction and
+// with no call to the worker or to Kubernetes: it writes the leg's recipe and
+// where each of its files is kept into a Run intent, with no number and a
+// start-by time StartTimeout from now, and moves the row to starting. It
+// returns the worker, to be notified once the transaction commits; the
+// worker's exit record settles the node (workerreports). A row whose command
+// cannot be read fails at once, a tenant with no worker is a creation failure
+// tried again with a growing wait, and a request the recipe builder refuses
+// for good fails at once (failLeg).
+func (d *Dispatcher) dispatchLeg(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
+	aggRepo repository.ValidationAggregateRepository, intents repository.WorkerIntentRepository, dep *model.Deployment) (*workerconn.Identity, error) {
 	if !dep.IsDeployable() {
-		if err := dep.FailValidation("validation deployment not deployable", now); err != nil {
-			return err
-		}
-		// Persist outcome='failed' BEFORE the aggregate gate. The gate reads
-		// PendingValidationCount and must see this node as terminal (its own
-		// uncommitted write is visible within this transaction); otherwise it
-		// counts the row as still pending, skips the emission, and no later
-		// terminal observation will re-run the gate for this release.
-		if err := repo.Save(ctx, dep); err != nil {
-			return err
-		}
-		return d.settleFailedValidation(ctx, repo, outboxRepo, aggRepo, dep, now)
+		return nil, d.failLeg(ctx, repo, outboxRepo, aggRepo, dep,
+			errors.Join(pkgevents.ErrPermanent, fmt.Errorf("%s deployment not deployable", dep.Mode())))
 	}
-
-	deployErr := d.deployer.DeployValidation(ctx, dep.ValidationCommand().ToValidationJobSpec())
-	if deployErr == nil {
-		if err := dep.MarkStarted(now); err != nil {
-			return err
-		}
-		return repo.Save(ctx, dep)
+	handed, cause, err := d.handOver(ctx, repo, intents, dep, "release check leg",
+		func() (workerconn.RunPlan, error) {
+			return d.worker.Recipes.LegRecipe(dep.Mode(), dep.ValidationCommand().ToValidationJobSpec())
+		},
+		"mode", dep.Mode(), "release_id", dep.ReleaseID(), "node_id", dep.NodeID())
+	if cause != nil {
+		return nil, d.failLeg(ctx, repo, outboxRepo, aggRepo, dep, cause)
 	}
+	return handed, err
+}
 
-	permanent := errors.Is(deployErr, pkgevents.ErrPermanent)
-	terminal, err := dep.RegisterFailure(now, permanent, deployErr.Error(), d.backoff)
+// failLeg records that a reserved leg's node could not be handed to the
+// worker for cause. A permanent cause (wrapping events.ErrPermanent), or the
+// last of the node's tries, fails it with the outcome failed and settles the
+// leg (validation.SettleLegNodeTerminal: a validation node's blocked
+// descendants are skipped, and the leg's result is written once every node
+// settled); the failed outcome is saved before the leg's gate counts the
+// pending nodes. Another try waits with a growing delay.
+func (d *Dispatcher) failLeg(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
+	aggRepo repository.ValidationAggregateRepository, dep *model.Deployment, cause error) error {
+	now := d.now()
+	terminal, err := dep.RegisterFailure(now, errors.Is(cause, pkgevents.ErrPermanent), cause.Error(), d.backoff)
 	if err != nil {
 		return err
 	}
-	if terminal {
-		d.logger.Error("Validation deploy terminal failure",
-			"deployment_id", dep.ID(), "release_id", dep.ReleaseID(), "node_id", dep.NodeID(), "cause", deployErr)
-		if err := dep.FailValidation(deployErr.Error(), now); err != nil {
-			return err
-		}
-		// Persist outcome='failed' BEFORE the aggregate gate so PendingValidationCount
-		// sees this node as terminal (see the not-deployable branch above).
-		if err := repo.Save(ctx, dep); err != nil {
-			return err
-		}
-		return d.settleFailedValidation(ctx, repo, outboxRepo, aggRepo, dep, now)
-	}
-	d.logger.Warn("Validation deploy transient failure — rescheduling",
-		"deployment_id", dep.ID(), "retry_count", dep.RetryCount(), "next_attempt_at", dep.NextAttemptAt(), "error", deployErr)
-	return repo.Save(ctx, dep)
-}
-
-// settleFailedValidation settles a validation node that failed AT dispatch: it
-// runs the shared per-release gating-propagation + aggregate-emit gate under the
-// per-release advisory lock so the failed node's blocked descendants are skipped
-// and the aggregate can fire. The logic lives in service/validation so the
-// observer's outcomes.Recorder runs the identical gate under its own
-// Unit-of-Work when it settles a node after dispatch. The failed node's own
-// outcome is already persisted before this call; "failed" drives the transitive
-// skip of its blocked downstreams.
-func (d *Dispatcher) settleFailedValidation(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, aggRepo repository.ValidationAggregateRepository, dep *model.Deployment, now time.Time) error {
-	return validation.SettleNodeTerminal(
-		ctx, repo, outboxRepo, aggRepo, validation.DedupNamespace,
-		dep.ReleaseID(), dep.NodeID(), "failed", now)
-}
-
-// dispatchSeedBuild handles a mode=seed_build row. It is structurally identical
-// to dispatchValidation: on success it marks the row started, and the observer
-// follows the seed-build Job; on terminal failure it fails the row and settles
-// the per-release seed-build aggregate. Seeds are flat roots with no blocked downstreams so
-// SettleSeedBuildNodeTerminal's propagateGating call is a no-op — but the
-// aggregate gate still fires to emit seed.build.completed:v1.
-func (d *Dispatcher) dispatchSeedBuild(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, aggRepo repository.ValidationAggregateRepository, dep *model.Deployment) error {
-	now := d.now()
-
-	if !dep.IsDeployable() {
-		if err := dep.FailSeedBuild("seed-build deployment not deployable", now); err != nil {
-			return err
-		}
-		// Persist outcome='failed' BEFORE the aggregate gate. The gate reads
-		// PendingValidationCount and must see this node as terminal (its own
-		// uncommitted write is visible within this transaction); otherwise it
-		// counts the row as still pending, skips the emission, and no later
-		// terminal observation will re-run the gate for this release.
-		if err := repo.Save(ctx, dep); err != nil {
-			return err
-		}
-		return d.settleFailedSeedBuild(ctx, repo, outboxRepo, aggRepo, dep, now)
-	}
-
-	deployErr := d.deployer.DeploySeedBuild(ctx, dep.ValidationCommand().ToValidationJobSpec())
-	if deployErr == nil {
-		if err := dep.MarkStarted(now); err != nil {
-			return err
-		}
+	if !terminal {
+		d.logger.Warn("A release check leg's node could not be handed to the worker — rescheduling",
+			"deployment_id", dep.ID(), "mode", dep.Mode(), "retry_count", dep.RetryCount(),
+			"next_attempt_at", dep.NextAttemptAt(), "error", cause)
 		return repo.Save(ctx, dep)
 	}
-
-	permanent := errors.Is(deployErr, pkgevents.ErrPermanent)
-	terminal, err := dep.RegisterFailure(now, permanent, deployErr.Error(), d.backoff)
-	if err != nil {
+	d.logger.Error("A release check leg's node could not be handed to the worker", "deployment_id", dep.ID(), "mode", dep.Mode(),
+		"release_id", dep.ReleaseID(), "node_id", dep.NodeID(), "cause", cause)
+	if err := dep.FailLegBeforeStart(cause.Error(), now); err != nil {
 		return err
 	}
-	if terminal {
-		d.logger.Error("Seed-build deploy terminal failure",
-			"deployment_id", dep.ID(), "release_id", dep.ReleaseID(), "node_id", dep.NodeID(), "cause", deployErr)
-		if err := dep.FailSeedBuild(deployErr.Error(), now); err != nil {
-			return err
-		}
-		// Persist outcome='failed' BEFORE the aggregate gate so PendingValidationCount
-		// sees this node as terminal (see the not-deployable branch above).
-		if err := repo.Save(ctx, dep); err != nil {
-			return err
-		}
-		return d.settleFailedSeedBuild(ctx, repo, outboxRepo, aggRepo, dep, now)
-	}
-	d.logger.Warn("Seed-build deploy transient failure — rescheduling",
-		"deployment_id", dep.ID(), "retry_count", dep.RetryCount(), "next_attempt_at", dep.NextAttemptAt(), "error", deployErr)
-	return repo.Save(ctx, dep)
-}
-
-// settleFailedSeedBuild settles a seed-build node that failed AT dispatch: it
-// runs the per-release aggregate-emit gate under the per-release advisory lock
-// so the aggregate can fire. Seeds are flat roots so propagateGating is a no-op,
-// but the aggregate gate still emits seed.build.completed:v1 once all rows
-// for the release are terminal. The failed node's own outcome is already
-// persisted before this call.
-func (d *Dispatcher) settleFailedSeedBuild(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, aggRepo repository.ValidationAggregateRepository, dep *model.Deployment, now time.Time) error {
-	return validation.SettleSeedBuildNodeTerminal(
-		ctx, repo, outboxRepo, aggRepo,
-		dep.ReleaseID(), dep.NodeID(), "failed", now)
-}
-
-// dispatchCompile handles a mode=compile row. It is structurally identical to
-// dispatchSeedBuild: on success it marks the row started, and the observer
-// follows the compile Job; on terminal failure it fails the row and settles the
-// per-release compile
-// aggregate via SettleCompileNodeTerminal. Compile is a single root node (no
-// in-leg upstreams) so the gating propagation in SettleCompileNodeTerminal is a
-// no-op — but the aggregate gate fires and emits compile.completed:v1 via
-// compileEmit (wired in A6/A7).
-func (d *Dispatcher) dispatchCompile(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, aggRepo repository.ValidationAggregateRepository, dep *model.Deployment) error {
-	now := d.now()
-
-	if !dep.IsDeployable() {
-		if err := dep.FailCompile("compile deployment not deployable", now); err != nil {
-			return err
-		}
-		// Persist outcome='failed' BEFORE the aggregate gate. The gate reads
-		// PendingValidationCount and must see this node as terminal (its own
-		// uncommitted write is visible within this transaction); otherwise it
-		// counts the row as still pending, skips the emission, and no later
-		// terminal observation will re-run the gate for this release.
-		if err := repo.Save(ctx, dep); err != nil {
-			return err
-		}
-		return d.settleFailedCompile(ctx, repo, outboxRepo, aggRepo, dep, now)
-	}
-
-	deployErr := d.deployer.DeployCompile(ctx, dep.ValidationCommand().ToValidationJobSpec())
-	if deployErr == nil {
-		if err := dep.MarkStarted(now); err != nil {
-			return err
-		}
-		return repo.Save(ctx, dep)
-	}
-
-	permanent := errors.Is(deployErr, pkgevents.ErrPermanent)
-	terminal, err := dep.RegisterFailure(now, permanent, deployErr.Error(), d.backoff)
-	if err != nil {
+	if err := repo.Save(ctx, dep); err != nil {
 		return err
 	}
-	if terminal {
-		d.logger.Error("Compile deploy terminal failure",
-			"deployment_id", dep.ID(), "release_id", dep.ReleaseID(), "node_id", dep.NodeID(), "cause", deployErr)
-		if err := dep.FailCompile(deployErr.Error(), now); err != nil {
-			return err
-		}
-		// Persist outcome='failed' BEFORE the aggregate gate so PendingValidationCount
-		// sees this node as terminal (see the not-deployable branch above).
-		if err := repo.Save(ctx, dep); err != nil {
-			return err
-		}
-		return d.settleFailedCompile(ctx, repo, outboxRepo, aggRepo, dep, now)
-	}
-	d.logger.Warn("Compile deploy transient failure — rescheduling",
-		"deployment_id", dep.ID(), "retry_count", dep.RetryCount(), "next_attempt_at", dep.NextAttemptAt(), "error", deployErr)
-	return repo.Save(ctx, dep)
-}
-
-// settleFailedCompile settles a compile node that failed AT dispatch: it runs
-// the per-release aggregate-emit gate under the per-release advisory lock so the
-// aggregate can fire. Compile is a single root node so propagateGating is a
-// no-op, but the aggregate gate runs and emits compile.completed:v1 via
-// SettleCompileNodeTerminal. The failed node's own outcome is already
-// persisted before this call.
-func (d *Dispatcher) settleFailedCompile(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, aggRepo repository.ValidationAggregateRepository, dep *model.Deployment, now time.Time) error {
-	return validation.SettleCompileNodeTerminal(
-		ctx, repo, outboxRepo, aggRepo,
-		dep.ReleaseID(), dep.NodeID(), "failed", now)
+	return validation.SettleLegNodeTerminal(ctx, repo, outboxRepo, aggRepo, dep.Mode(), dep.ReleaseID(), dep.NodeID(), "failed", now)
 }
 
 // creationFailureReason is why the Job of a production attempt could not be

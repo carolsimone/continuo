@@ -292,6 +292,23 @@ func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 	return pkgmodel.WorkerEndingNodeLost, podText
 }
 
+// LogContainer names the container whose log stands for the attempt's: the
+// recipe's main container once it started, else the init container whose
+// failure kept it from starting; "" when neither did. A pod whose main
+// container never ran printed its cause in that init container's log, as
+// execution-controller's own Job path reads such a pod.
+func (o Observation) LogContainer() string {
+	for _, p := range o.Pods {
+		if p.Main.StartedAt != nil || p.Main.Terminated {
+			return p.Main.Name
+		}
+	}
+	if c := o.decidingContainer(); c != nil {
+		return c.Name
+	}
+	return ""
+}
+
 // decidingContainer returns the container whose end stands for the
 // attempt's: a pod's main container once it terminated, else the first init
 // container that failed; nil when no container ended so.

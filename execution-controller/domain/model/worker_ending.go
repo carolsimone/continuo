@@ -1,10 +1,12 @@
 package model
 
 import (
+	"strings"
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/parsecache"
+	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
 // ExitRecord is the worker's sealed exit record of one attempt, as
@@ -173,7 +175,8 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 // deciding container's reason and message, else the record's platform text. An
 // ending execution-controller does not know leaves the reason to the exit
 // code. The parse cache's state is read from the record's files
-// (parseCacheFacts). A main container that failed naming one of fullRefreshReasons,
+// (parseCacheFacts), and so are a required input the worker's stage-in step
+// did not stage and an output the worker did not store (fileFacts). A main container that failed naming one of fullRefreshReasons,
 // seedLoadMacroReasons or loadRefusedReasons on its termination message (the
 // container's message) decides the attempt's reason, as continuo-dbt names
 // why it refused a seed's load; Deployment.Observe keeps that reason only for
@@ -220,10 +223,55 @@ func (r ExitRecord) Facts(stopRequested bool) AttemptFacts {
 	if f.FailedContainer == "" && main != nil && main.Terminated && main.ExitCode != 0 {
 		f.FailedContainer = main.Name
 	}
+	r.fileFacts(&f)
 	if f.Message == "" || (f.Reason != "" && decidedEnding(r.Ending) && r.PlatformText != "") {
 		f.Message = r.PlatformText
 	}
 	return f
+}
+
+// candidateMissing is the message of a validation whose node file is not
+// stored where its release says.
+const candidateMissing = "candidate_object_missing: the node's compiled SQL or validation spec is not stored where its release " +
+	"says; a dbt node's compiled SQL is stored by its project's compile Job, so release the project again"
+
+// fileFacts sets what the record's files say of the attempt. When the
+// worker's stage-in step failed, the message names each required input it did
+// not stage and why (every input but the parse cache, ParseCacheInput, the one
+// optional input a recipe names; a validation's node file that is not stored
+// gives candidateMissing). When no container failed but an output was not
+// stored, the attempt fails at the worker's stage-out step, the message naming
+// each such output and why: the Job's work did not reach execution-controller.
+func (r ExitRecord) fileFacts(f *AttemptFacts) {
+	var why []string
+	switch f.FailedContainer {
+	case recipe.StageInContainer:
+		for _, file := range r.Files {
+			if file.Output || file.File == ParseCacheInput || file.State == pkgmodel.WorkerFileStateStaged {
+				continue
+			}
+			switch {
+			case file.File == CandidateInput && file.State == pkgmodel.WorkerFileStateAbsent:
+				why = append(why, candidateMissing)
+			case file.State == pkgmodel.WorkerFileStateAbsent:
+				why = append(why, "the input "+file.File+" was not staged: no file is stored where execution-controller keeps it")
+			default:
+				why = append(why, "the input "+file.File+" was not staged: "+file.Detail)
+			}
+		}
+	case "":
+		for _, file := range r.Files {
+			if file.Output && file.State != pkgmodel.WorkerFileStateStored {
+				why = append(why, "the output "+file.File+" was not stored: "+file.Detail)
+			}
+		}
+		if len(why) > 0 {
+			f.FailedContainer = recipe.StageOutContainer
+		}
+	}
+	if len(why) > 0 {
+		f.Message = strings.Join(why, "; ")
+	}
 }
 
 // decidedEnding reports whether the worker decided ending outright, in which
