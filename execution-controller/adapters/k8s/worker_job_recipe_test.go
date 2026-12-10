@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"testing"
+	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
@@ -68,7 +69,8 @@ func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []recipe.EnvVar{{Name: "VALIDATION_OP", Value: "probe_views"},
 		{Name: "PROBE_VIEWS", Value: `["bi.fx_rates_report"]`}, {Name: "NODE_ID", Value: "analytics.fx_rates"}}, probe.Main().Env)
-	assert.Less(t, probe.Job.DeadlineSeconds, uint32(model.ViewProbeWait.Seconds()), "the probe's Job ends before its seed load stops waiting")
+	assert.LessOrEqual(t, model.ViewProbeStartWithin+time.Duration(probe.Job.DeadlineSeconds)*time.Second, model.ViewProbeWait,
+		"created by its start-by time, the probe's Job ends before its seed load stops waiting")
 }
 
 // The labels of a worker Job are valid label values, and keep the Job out of

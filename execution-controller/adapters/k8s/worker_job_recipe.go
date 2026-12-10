@@ -32,9 +32,10 @@ const (
 	schemaJobRunTime = 5 * time.Minute
 	// probeStartTimeout and probeDeadline bound a view probe's Job: its pod
 	// starts within the first and the Job ends within the second, both
-	// counted from the Job's creation, so the probe ends before the 40
-	// seconds the seed load's report waits for its answer
-	// (model.ViewProbeWait), which count from before the Job exists.
+	// counted from the Job's creation, which the worker makes within
+	// model.ViewProbeStartWithin of the hand-over, so the probe ends within
+	// the 40 seconds the seed load's report waits for its answer
+	// (model.ViewProbeWait).
 	probeStartTimeout = 20 * time.Second
 	probeDeadline     = 30 * time.Second
 	// probeContainer is the name of the view probe's only container.

@@ -54,13 +54,19 @@ func (m Mode) IsLeg() bool {
 // attempt, a schema Job's try and a view probe's try. The worker's reports
 // name deployments of these modes only.
 func WorkerModes() []Mode {
-	return []Mode{ModeProduction, ModeSchemaCreate, ModeSchemaDrop, ModeViewProbe}
+	return append([]Mode{ModeProduction}, WorkerJobModes()...)
+}
+
+// WorkerJobModes lists the modes of continuo's own Jobs the worker runs: the
+// schema Jobs and the view probe.
+func WorkerJobModes() []Mode {
+	return []Mode{ModeSchemaCreate, ModeSchemaDrop, ModeViewProbe}
 }
 
 // IsWorkerJob reports whether the mode is one of continuo's own Jobs that the
 // worker runs: a schema Job or a view probe.
 func (m Mode) IsWorkerJob() bool {
-	return m == ModeSchemaCreate || m == ModeSchemaDrop || m == ModeViewProbe
+	return slices.Contains(WorkerJobModes(), m)
 }
 
 // BackoffPolicy computes the delay before the next deploy attempt:

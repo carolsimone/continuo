@@ -651,7 +651,7 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 		  AND (c.valid_until IS NULL OR c.valid_until < now())
 		ORDER BY d.id
 		FOR UPDATE OF d SKIP LOCKED`, string(model.ModeProduction), string(model.StatusTerminating),
-		pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeSchemaDrop, model.ModeViewProbe})),
+		pq.Array(model.ModeStrings(model.WorkerJobModes())),
 		string(model.StatusStarting), string(model.StatusRunning)); err != nil {
 		return nil, time.Time{}, fmt.Errorf("lock the stopped attempts of offline workers: %w", err)
 	}
