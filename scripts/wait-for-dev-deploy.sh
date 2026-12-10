@@ -17,10 +17,13 @@
 # continuo's deploy workflow dispatched and that was cancelled, the workflow
 # dispatches the commit once more, and only once.
 #
-# Each poll reads the 30 deploy runs created last (`gh run list`), orders them
-# newest first by the time they started (a re-run starts again, so it moves
-# ahead of the runs created after it), and leaves out a run whose
-# title is not "deploy <full sha>". A run's commit includes the commit waited
+# Each poll reads two lists of deploy runs (`gh run list`): the 30 created
+# last, and the 30 successful ones created last, so the run that says what dev
+# runs is read however many runs failed, were skipped or were cancelled since.
+# It orders them newest first by the time they started (a re-run starts
+# again, so it moves ahead of the runs created after it), and leaves out a run
+# whose title is not "deploy <full sha>". A run shows only its latest attempt:
+# a deploy run re-run after it succeeded counts as what its re-run did. A run's commit includes the commit waited
 # for when the two are the same commit or the commit waited for is an
 # ancestor of the run's commit. GitHub's compare API answers that (status
 # identical or ahead), once per commit, so the commits merged while the wait
@@ -40,7 +43,9 @@
 #   DEV_APPLY_ENABLED is true. A run that ended any other way (cancelled,
 #   neutral, action_required or stale) ends nothing: the wait goes on, for the
 #   run that replaces it or for the timeout, and its waiting line names it.
-# - Nothing of that within the timeout ends the wait 2.
+# - Nothing of that by the timeout ends the wait 2. Each pause, between polls
+#   or before a retry, ends at the timeout, and the poll that follows it is
+#   the last. A timeout of 0 polls once.
 #
 # A failed gh call is retried after RETRY_SECONDS; MAX_ERRORS failed calls in a
 # row end the wait. A gh api call that GitHub answers with HTTP 404 or 422 (no
@@ -64,6 +69,8 @@
 #   skipped: the deploy of <commit> was skipped (<run url>): continuo-infra
 #     deploys nothing while its variable DEV_APPLY_ENABLED is not true
 #   timed out: dev runs no commit that includes <sha> after <n> minutes|seconds
+#     | timed out: gh failed <n> times in a row within <n> minutes|seconds
+#       (last error: <first line>)
 #   gh failed <n> times in a row (last error: <first line>); giving up
 # <sha> in these lines is the full sha of the commit waited for.
 # On stderr, one line, for exit code 5:
@@ -84,7 +91,7 @@
 #   <sha> is 7 to 40 lowercase hexadecimal characters of a commit of continuo,
 #   such as a pull request's merge commit. <timeout> is a whole number of
 #   minutes, with or without an "m" after it [45], or of seconds with an "s"
-#   after it (90s); 0 polls once. Run it inside a clone of continuo, with gh
+#   after it (90s). Run it inside a clone of continuo, with gh
 #   signed in; gh resolves {owner}/{repo} from the clone, or from GH_REPO.
 #
 # Environment (defaults in brackets; the tests set them):
@@ -119,11 +126,23 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/wait-for-dev-deploy.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 errfile="$work/err"
 errors=0
+deadline=$((SECONDS + timeout_seconds))
+
+# pause SECONDS: sleeps SECONDS, or until the deadline when that comes first.
+pause() {
+  local left=$((deadline - SECONDS))
+  if [ "$left" -lt "$1" ]; then
+    sleep "$((left > 0 ? left : 0))"
+  else
+    sleep "$1"
+  fi
+}
 
 # call OUT ARGS...: runs gh with ARGS until it answers, and writes its stdout
 # to OUT. It returns 1 when GitHub answers a gh api call with HTTP 404 or 422,
 # which says the commit asked for does not exist. Each other failure is
-# counted, and MAX_ERRORS in a row end the script with exit code 4.
+# counted: MAX_ERRORS in a row end the script with exit code 4, and a failure
+# past the deadline ends it with exit code 2.
 call() {
   local out="$1"
   shift
@@ -141,7 +160,11 @@ call() {
       echo "gh failed ${errors} times in a row (last error: $(grep -m1 -v -e '^hint:' -e '^[[:space:]]' -e '^$' "$errfile")); giving up"
       exit 4
     fi
-    sleep "$RETRY_SECONDS"
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "timed out: gh failed ${errors} times in a row within ${timeout_text} (last error: $(grep -m1 -v -e '^hint:' -e '^[[:space:]]' -e '^$' "$errfile"))"
+      exit 2
+    fi
+    pause "$RETRY_SECONDS"
   done
 }
 
@@ -172,13 +195,21 @@ includes() {
   [ "$answer" = yes ]
 }
 
-deadline=$((SECONDS + timeout_seconds))
+# The fields each list of runs reads, and the line each run becomes:
+# "<started> <number> <commit> <status> <conclusion, or - while unfinished>
+# <url>". A run GitHub gives no start time starts when it was created.
+fields=number,displayTitle,status,conclusion,startedAt,createdAt,url
+format='def started: if (.startedAt // "") == "" or (.startedAt | startswith("0001-")) then .createdAt else .startedAt end;
+  .[] | select(.displayTitle | test("^deploy [0-9a-f]{40}$"))
+  | "\(started) \(.number) \(.displayTitle | ltrimstr("deploy ")) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
 last=""
 while :; do
-  call "$work/runs" run list --repo "$infra_repo" --workflow deploy.yml --limit 30 \
-    --json number,displayTitle,status,conclusion,startedAt,url \
-    --jq 'sort_by([.startedAt, .number]) | reverse | .[] | select(.displayTitle | test("^deploy [0-9a-f]{40}$"))
-      | "\(.displayTitle | ltrimstr("deploy ")) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
+  call "$work/created" run list --repo "$infra_repo" --workflow deploy.yml --limit 30 --json "$fields" --jq "$format"
+  call "$work/succeeded" run list --repo "$infra_repo" --workflow deploy.yml --status success --limit 30 \
+    --json "$fields" --jq "$format"
+  # A run in both lists is kept once, from the list read last; then the runs
+  # go newest first, by start time and then by number.
+  cat "$work/succeeded" "$work/created" | awk '!seen[$2]++' | sort -k1,1r -k2,2nr >"$work/runs"
   # Each kept as "<commit> <status or conclusion> <url>": running, the newest
   # unfinished run whose commit includes SHA; ended, the newest one that ended,
   # both among the runs newer than the newest successful run; deployed, that
@@ -186,7 +217,7 @@ while :; do
   running=""
   ended=""
   deployed=""
-  while read -r commit status conclusion url <&3; do
+  while read -r _ _ commit status conclusion url <&3; do
     if [ "$status" = completed ] && [ "$conclusion" = success ]; then
       if includes "$commit"; then
         if [ "$commit" = "$SHA" ]; then
@@ -236,5 +267,5 @@ while :; do
     echo "timed out: dev runs no commit that includes ${SHA} after ${timeout_text}"
     exit 2
   fi
-  sleep "$POLL_SECONDS"
+  pause "$POLL_SECONDS"
 done

@@ -2,8 +2,12 @@
 # Test for wait-for-dev-deploy.sh. The real deploy runs of continuo-infra cannot
 # be replayed in a test, so a stub gh stands in for GitHub, and no network is
 # touched. It answers three kinds of call:
-#   - `run list` (the deploy runs) from the next line of $STUB/runs, repeating
-#     the last line once the file runs out; a line "fail" makes the call fail;
+#   - `run list` (the deploy runs) from a line of $STUB/runs, every deploy run
+#     there is at that poll: a call without --status reads the next line,
+#     repeating the last one once the file runs out, and a call with --status
+#     reads the line the last call without it read. Like GitHub, it keeps the
+#     runs --status names, then the --limit newest by number. A line "fail"
+#     makes the call fail;
 #   - `api .../commits/<sha>` from $STUB/history, the commits of continuo's main
 #     branch, oldest first: the full sha of the one commit <sha> starts, or
 #     HTTP 422 as GitHub answers for no such commit;
@@ -33,17 +37,29 @@ next(){
   n="$(cat "$count" 2>/dev/null || echo 0)"; n=$((n + 1)); echo "$n" > "$count"
   sed -n "${n}p" "$1" | grep . || tail -n 1 "$1"
 }
+# current FILE: prints the line of FILE that next printed last.
+current(){
+  local n
+  n="$(cat "$1.count" 2>/dev/null || echo 1)"
+  sed -n "${n}p" "$1" | grep . || tail -n 1 "$1"
+}
 # position SHA: the line number of SHA in the history, or nothing.
 position(){ grep -n -x -- "$1" "$STUB/history" | cut -d: -f1 || true; }
-filter=""
+filter=""; limit=""; status=""
 for ((i = 1; i <= $#; i++)); do
-  if [ "${!i}" = "--jq" ]; then j=$((i + 1)); filter="${!j}"; fi
+  j=$((i + 1))
+  case "${!i}" in
+    --jq) filter="${!j}" ;;
+    --limit) limit="${!j}" ;;
+    --status) status="${!j}" ;;
+  esac
 done
 hint
 case "$*" in
   "run list --repo carolsimone/continuo-infra --workflow deploy.yml "*)
-    line="$(next "$STUB/runs")"
+    if [ -n "$status" ]; then line="$(current "$STUB/runs")"; else line="$(next "$STUB/runs")"; fi
     [ "$line" != fail ] || { echo "error connecting to api.github.com"; hint; exit 1; } >&2
+    line="$(printf "%s" "$line" | jq -c --arg s "$status" --argjson n "$limit" 'sort_by(-.number) | map(select($s == "" or .conclusion == $s)) | .[:$n]')"
     ;;
   "api repos/{owner}/{repo}/commits/"*)
     sha="${2#repos/\{owner\}/\{repo\}/commits/}"
@@ -92,7 +108,7 @@ run(){
 wait_for(){
   : > "$tmp/log"
   PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" \
-    POLL_SECONDS="${POLL_SECONDS:-0}" RETRY_SECONDS=0 MAX_ERRORS="${MAX_ERRORS:-3}" bash "$S" "$@" >"$tmp/out" 2>&1 &
+    POLL_SECONDS="${POLL_SECONDS:-0}" RETRY_SECONDS="${RETRY_SECONDS:-0}" MAX_ERRORS="${MAX_ERRORS:-3}" bash "$S" "$@" >"$tmp/out" 2>&1 &
   local pid=$!
   ( sleep 20; kill "$pid" ) >/dev/null 2>&1 &
   local watchdog=$!
@@ -102,7 +118,7 @@ wait_for(){
   wait "$watchdog" 2>/dev/null
 }
 # shellcheck disable=SC2329 # called inside assert's eval
-polls(){ grep -c '^gh run list' "$tmp/log"; }
+polls(){ grep '^gh run list' "$tmp/log" | grep -c -v -e '--status'; }
 
 scenario
 runs "[$(run 7 "$B" queued)]" "[$(run 7 "$B" in_progress)]" "[$(run 7 "$B" completed success)]"
@@ -206,6 +222,23 @@ scenario
 runs "[$(run 7 "$B" in_progress)]"
 POLL_SECONDS=1 wait_for "$B" 3s
 assert "a timeout in seconds ends the wait after the polls that fit in it" "[ $rc -eq 2 ] && [ \"\$(polls)\" -ge 2 ] && [ \"\$(polls)\" -le 6 ] && grep -qx 'timed out: dev runs no commit that includes $B after 3 seconds' \"$tmp/out\""
+
+scenario
+runs "[$(run 7 "$B" in_progress)]"
+POLL_SECONDS=60 wait_for "$B" 2s
+assert "a pause between polls ends at the timeout, for one last poll" "[ $rc -eq 2 ] && [ \"\$(polls)\" -ge 2 ] && [ \"\$(polls)\" -le 3 ] && grep -qx 'timed out: dev runs no commit that includes $B after 2 seconds' \"$tmp/out\""
+
+scenario
+runs fail
+RETRY_SECONDS=60 MAX_ERRORS=100 wait_for "$B" 2s
+assert "a pause before a retry ends at the timeout" "[ $rc -eq 2 ] && grep -qE '^timed out: gh failed [0-9]+ times in a row within 2 seconds \(last error: error connecting to api.github.com\)$' \"$tmp/out\""
+
+scenario
+newer=""
+for n in $(seq 10 40); do newer="$(run "$n" "$C" completed skipped), ${newer}"; done
+runs "[${newer}$(run 9 "$B" completed success)]"
+wait_for "$B"
+assert "a successful deploy older than the 30 runs created last still says what dev runs" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/9)' \"$tmp/out\""
 
 scenario
 wait_for "$B" 0m
