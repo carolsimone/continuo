@@ -33,6 +33,14 @@ export const ROWS_SIZES = {
   openPadBottom: 12,
   // Below this horizontal room between two ends, an arrow runs up or down.
   minArrowRun: 16,
+  // With a `read from outside` row, a gutter between the label column and the
+  // first column, which the arrows from that row to the first column run
+  // down.
+  gutterWidth: 36,
+  // How far right of the label column those arrows run down, and the radius
+  // of their corners.
+  gutterLine: 12,
+  gutterCorner: 8,
 } as const;
 
 export interface RowsRow {
@@ -121,8 +129,9 @@ export function layoutProjectRows(
     Math.max(size.labelMinWidth, Math.ceil(size.labelChromeWidth + longestLabel * size.labelCharWidth)),
   );
 
+  const gutterWidth = unboxedIds.length > 0 ? size.gutterWidth : 0;
   const columnLefts: number[] = [];
-  let x = labelWidth;
+  let x = labelWidth + gutterWidth;
   for (const width of columnWidths) {
     columnLefts.push(x);
     x += width + size.columnGap;
@@ -214,9 +223,19 @@ export function layoutProjectRows(
       if (inOpenBox(from) || inOpenBox(to)) addArrow(endOf(from), endOf(to));
     }
   }
+  // An arrow from the read from outside row to an end with no room beside it
+  // runs down the gutter; every other arrow is a curve.
+  const unboxed = new Set(unboxedIds);
+  const pathOf = (from: string, to: string): string => {
+    const start = rectOf.get(from)!;
+    const end = rectOf.get(to)!;
+    return unboxed.has(from) && !sideBySide(start, end)
+      ? gutterArrowPath(start, end, labelWidth + size.gutterLine)
+      : arrowPath(start, end);
+  };
   const arrows: RowsArrow[] = [...ends.values()]
     .sort((a, b) => compareIds(a[0], b[0]) || compareIds(a[1], b[1]))
-    .map(([from, to]) => ({ from, to, path: arrowPath(rectOf.get(from)!, rectOf.get(to)!) }));
+    .map(([from, to]) => ({ from, to, path: pathOf(from, to) }));
 
   return { width, height, labelWidth, rows, bands, boxes, chips, arrows };
 }
@@ -253,11 +272,17 @@ function openBoxLayout(box: Box, edges: readonly GraphEdge[]): OpenBoxLayout {
   };
 }
 
+// Whether an arrow has room to run from the right side of its start to the
+// left side of its end.
+function sideBySide(from: Rect, to: Rect): boolean {
+  return to.x - (from.x + from.width) >= ROWS_SIZES.minArrowRun;
+}
+
 // A curve from the right side of its start to the left side of its end, or,
 // when the two have no room between them side by side, from the bottom of the
 // upper one to the top of the lower one.
 function arrowPath(from: Rect, to: Rect): string {
-  if (to.x - (from.x + from.width) >= ROWS_SIZES.minArrowRun) {
+  if (sideBySide(from, to)) {
     const sx = from.x + from.width;
     const sy = from.y + from.height / 2;
     const ex = to.x;
@@ -272,4 +297,20 @@ function arrowPath(from: Rect, to: Rect): string {
   const ey = down ? to.y : to.y + to.height;
   const dy = Math.max(20, Math.abs(ey - sy) / 2) * (down ? 1 : -1);
   return `M${sx},${sy} C${sx},${sy + dy} ${ex},${ey - dy} ${ex},${ey}`;
+}
+
+// An arrow from a read from outside chip to an end with no room beside it:
+// out of the chip's left side at its middle, left into the gutter, along the
+// gutter line, then right into the end's left side at its middle, so each end
+// gets its own arrowhead and no arrow passes behind a node. Several such
+// arrows share the gutter line and branch off at their ends.
+function gutterArrowPath(from: Rect, to: Rect, line: number): string {
+  const sx = from.x;
+  const sy = from.y + from.height / 2;
+  const ex = to.x;
+  const ey = to.y + to.height / 2;
+  const dir = ey >= sy ? 1 : -1;
+  const r = Math.min(ROWS_SIZES.gutterCorner, Math.abs(ey - sy) / 2);
+  return `M${sx},${sy} L${line + r},${sy} Q${line},${sy} ${line},${sy + dir * r} `
+    + `L${line},${ey - dir * r} Q${line},${ey} ${line + r},${ey} L${ex},${ey}`;
 }

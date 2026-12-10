@@ -613,11 +613,11 @@ describe('DetailPage — Start run topbar button', () => {
   });
 });
 
-// The per-node focus legend and its "Open node detail" link belong to the
-// node-level dependency graph, which the Run view no longer carries (the Run
-// tab is status-first). That graph and its legend live on the topology-catalog
-// (latest) view; the legend + link behaviour is covered against that view in
-// detail-page-legend.test.tsx.
+// The Selected node card and its "Open node detail" link belong to the
+// node-level dependency graph, which the Run view does not carry (the Run tab
+// is status-first). That graph and its card live on the topology-catalog
+// (latest) view; the card is covered against that view in
+// detail-page-selected-node-card.test.tsx.
 
 describe('DetailPage — Start run success cue', () => {
   it('turns the Start run button green and relabels on success', async () => {
@@ -1604,13 +1604,13 @@ describe('DetailPage — Run / Past runs tabs', () => {
     expect(screen.getByTestId('count-failed')).toHaveTextContent('1');
   });
 
-  it('does not render the old run-view graph card or its focus legend', async () => {
+  it('does not render the latest view graph card or its Selected node card', async () => {
     vi.stubGlobal('fetch', mockFetchSequence(failedRoutes()));
     const { container } = render(withRouter({ last_run_id: RUN_ID }));
 
     await screen.findByText('orders');
     expect(container.querySelector('.detail-graph-card')).toBeNull();
-    expect(container.querySelector('.graph-focus-legend')).toBeNull();
+    expect(container.querySelector('.selected-node-card')).toBeNull();
     // The Run tab defaults to the List view, so no graph is rendered there.
     expect(container.querySelector('.rows-stage')).toBeNull();
     expect(container.querySelector('.swim-node')).toBeNull();

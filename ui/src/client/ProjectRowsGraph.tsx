@@ -86,8 +86,14 @@ export default function ProjectRowsGraph({
     setRunError(message === null ? null : { nodeId, message });
   }, []);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  // The node a search found, scrolled into view once its chip is drawn.
+  // The node a search found, or a node selected elsewhere on the page,
+  // scrolled into view once its chip is drawn.
   const [scrollTarget, setScrollTarget] = useState<string | null>(null);
+  // The node the view itself selected last, with a chip or a search, and the
+  // selection it last saw: a new selection the view did not make, such as one
+  // from the page's Selected node card, scrolls the graph to its node.
+  const ownSelection = useRef<string | null>(null);
+  const seenSelection = useRef(selectedNodeId);
   // The box whose toggle had focus when it opened or closed: its other toggle
   // takes the focus once drawn, so a keyboard user keeps their place.
   const [focusBox, setFocusBox] = useState<string | null>(null);
@@ -97,17 +103,32 @@ export default function ProjectRowsGraph({
     return holder;
   }, [runRequestIds]);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  // The box the current search opened: closed before the search and not
+  // touched by the user since. It closes once the match leaves it.
+  const searchOpened = useRef<string | null>(null);
+  const select = (nodeId: string | null) => {
+    ownSelection.current = nodeId;
+    onNodeSelect(nodeId);
+  };
 
   // A box that no longer exists after a poll drops out of the open boxes, and
   // the box of the selected node opens and stays open.
   useEffect(() => {
+    const exists = new Set(boxGraph.boxes.map((b) => b.id));
+    if (searchOpened.current !== null && !exists.has(searchOpened.current)) searchOpened.current = null;
     setOpenBoxes((prev) => {
-      const exists = new Set(boxGraph.boxes.map((b) => b.id));
       const next = new Set([...prev].filter((id) => exists.has(id)));
       if (selectedBox && !onlyBox) next.add(selectedBox);
       return sameSet(prev, next) ? prev : next;
     });
   }, [boxGraph, selectedBox, onlyBox]);
+
+  useEffect(() => {
+    if (selectedNodeId === seenSelection.current) return;
+    seenSelection.current = selectedNodeId;
+    if (selectedNodeId !== null && selectedNodeId !== ownSelection.current) setScrollTarget(selectedNodeId);
+    ownSelection.current = null;
+  }, [selectedNodeId]);
 
   // The open boxes on screen: the selected node's box is open from the render
   // that selects it, before the effect above records it. An id of a box that
@@ -188,8 +209,14 @@ export default function ProjectRowsGraph({
   };
 
   const openBox = (boxId: string) => setOpenBoxes((prev) => new Set(prev).add(boxId));
+  // A box the user opens, closes or clicks a chip in is theirs from then on,
+  // even when a search opened it.
+  const claimBox = (boxId: string | undefined) => {
+    if (boxId !== undefined && boxId === searchOpened.current) searchOpened.current = null;
+  };
   // A box's toggle hands its focus to the box's other toggle, which replaces it.
   const toggleKeepingFocus = (boxId: string, toggle: HTMLElement, change: (boxId: string) => void) => {
+    claimBox(boxId);
     if (toggle === document.activeElement) setFocusBox(boxId);
     change(boxId);
   };
@@ -200,7 +227,7 @@ export default function ProjectRowsGraph({
       return next;
     });
     // A selection inside the box would point at a node no longer on screen.
-    if (selectedBox === boxId) onNodeSelect(null);
+    if (selectedBox === boxId) select(null);
   };
 
   // byKeyboard: the press came from Enter or Space (a click event with no
@@ -210,9 +237,25 @@ export default function ProjectRowsGraph({
     // it moves to the search box. A click or tap leaves focus alone: focusing
     // the search box would open a phone's keyboard.
     if (byKeyboard && button === document.activeElement) searchRef.current?.focus();
+    searchOpened.current = null;
     setOpenBoxes(new Set());
-    if (selectedBox) onNodeSelect(null);
+    if (selectedBox) select(null);
     scrollRef.current?.scrollTo({ left: 0, top: 0 });
+  };
+
+  // Moves the box the search opened along with the match: it closes once the
+  // match leaves it, and the match's box opens, counting as the search's only
+  // when it was closed. matchBox is null for no match, or a match in no box.
+  const followMatch = (matchBox: string | null) => {
+    const opened = searchOpened.current;
+    if (matchBox === opened) return;
+    searchOpened.current = matchBox !== null && !shownOpen.has(matchBox) ? matchBox : null;
+    setOpenBoxes((prev) => {
+      const next = new Set(prev);
+      if (opened !== null) next.delete(opened);
+      if (matchBox !== null) next.add(matchBox);
+      return sameSet(prev, next) ? prev : next;
+    });
   };
 
   const search = (next: string) => {
@@ -222,23 +265,26 @@ export default function ProjectRowsGraph({
     // done on the change, never on mount, so a selection made elsewhere on
     // the page survives the view mounting.
     if (next === '') {
-      if (previous !== '') onNodeSelect(null);
+      followMatch(null);
+      if (previous !== '') select(null);
       return;
     }
     const term = next.trim().toLowerCase();
     if (!term) return;
     const match = sortedIds.find((id) => id.toLowerCase().includes(term));
+    followMatch(match && !onlyBox ? boxGraph.boxOf.get(match) ?? null : null);
     if (!match) {
-      onNodeSelect(null);
+      select(null);
       return;
     }
-    const boxId = boxGraph.boxOf.get(match);
-    if (boxId && !onlyBox) openBox(boxId);
     setScrollTarget(match);
-    onNodeSelect(match);
+    select(match);
   };
 
-  const selectChip = (nodeId: string) => onNodeSelect(nodeId === selectedNodeId ? null : nodeId);
+  const selectChip = (nodeId: string) => {
+    claimBox(boxGraph.boxOf.get(nodeId));
+    select(nodeId === selectedNodeId ? null : nodeId);
+  };
   const boxById = new Map(boxGraph.boxes.map((b) => [b.id, b]));
 
   return (
