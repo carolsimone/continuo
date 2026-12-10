@@ -11,8 +11,11 @@ import (
 	"testing"
 )
 
+// DuckDB's views bind late, like Trino's: checked on DuckDB 1.4.2, a DROP
+// TABLE ... CASCADE leaves the views that read the table, and a view reads the
+// table created again when its columns are the same.
 func TestFamilyOf(t *testing.T) {
-	for engine, want := range map[string]Family{"": SchemaBound, "postgres": SchemaBound, "trino": LateBinding} {
+	for engine, want := range map[string]Family{"": SchemaBound, "postgres": SchemaBound, "trino": LateBinding, "duckdb": LateBinding} {
 		got, err := FamilyOf(engine)
 		if err != nil {
 			t.Fatalf("FamilyOf(%q): %v", engine, err)
@@ -21,11 +24,50 @@ func TestFamilyOf(t *testing.T) {
 			t.Errorf("FamilyOf(%q) = %q, want %q", engine, got, want)
 		}
 	}
-	_, err := FamilyOf("duckdb")
+	_, err := FamilyOf("snowflake")
 	if !errors.Is(err, ErrUnsupportedEngine) {
-		t.Fatalf("FamilyOf(duckdb) error = %v, want ErrUnsupportedEngine", err)
+		t.Fatalf("FamilyOf(snowflake) error = %v, want ErrUnsupportedEngine", err)
 	}
-	if want := `unsupported engine "duckdb": expected one of postgres, trino`; !strings.Contains(err.Error(), want) {
+	if want := `unsupported engine "snowflake": expected one of duckdb, postgres, trino`; !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q does not contain %q", err, want)
+	}
+}
+
+// Each engine's value is what its dbt adapter's seed load does, checked
+// against the adapter's reset_csv_table:
+//   - postgres: dbt-postgres 1.10.0 keeps dbt's default__reset_csv_table, which
+//     truncates the table and drops it only on a full refresh, so dbt's own
+//     load keeps the table.
+//   - trino: dbt-trino 1.12.0's trino__reset_csv_table drops the table and
+//     creates it again on every load, so continuo's seed load macro takes its
+//     place.
+//   - duckdb: dbt-duckdb 1.11.1 overrides only the row copy
+//     (duckdb__load_csv_rows) and keeps dbt's default__reset_csv_table, so dbt's
+//     own load keeps the table.
+// An engine added to the table without a row here fails, so its value is
+// checked against its dbt adapter rather than left at false.
+func TestSeedLoadMacro(t *testing.T) {
+	want := map[string]bool{"postgres": false, "trino": true, "duckdb": false}
+	for _, engine := range Engines() {
+		if _, ok := want[engine]; !ok {
+			t.Errorf("engine %s has no row: say whether its dbt adapter's seed load keeps the table", engine)
+		}
+	}
+	want[""] = false
+	for engine, want := range want {
+		got, err := SeedLoadMacro(engine)
+		if err != nil {
+			t.Fatalf("SeedLoadMacro(%q): %v", engine, err)
+		}
+		if got != want {
+			t.Errorf("SeedLoadMacro(%q) = %v, want %v", engine, got, want)
+		}
+	}
+	_, err := SeedLoadMacro("snowflake")
+	if !errors.Is(err, ErrUnsupportedEngine) {
+		t.Fatalf("SeedLoadMacro(snowflake) error = %v, want ErrUnsupportedEngine", err)
+	}
+	if want := `unsupported engine "snowflake": expected one of duckdb, postgres, trino`; !strings.Contains(err.Error(), want) {
 		t.Errorf("error %q does not contain %q", err, want)
 	}
 }
@@ -60,8 +102,32 @@ func TestFamiliesMatchTheChartsEngines(t *testing.T) {
 	}
 }
 
+// topology-controller refuses to start on an engine its _ENGINE_DIALECTS
+// lacks, so an engine the chart accepts but that map lacks would stop it at
+// boot. Its own tests run in its image, where the chart is not, so the two
+// lists are pinned here.
+func TestTopologyControllerMapsEveryEngine(t *testing.T) {
+	path := filepath.Join(repoRoot(t), "topology-controller", "config", "config.py")
+	src, err := os.ReadFile(path) //nolint:gosec // G304: path is built from the repo root and fixed segments
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := regexp.MustCompile(`(?s)_ENGINE_DIALECTS = \{(.*?)\n\}`).FindSubmatch(src)
+	if block == nil {
+		t.Fatalf("%s declares no _ENGINE_DIALECTS mapping", path)
+	}
+	var mapped []string
+	for _, m := range regexp.MustCompile(`"([a-z]+)":`).FindAllSubmatch(block[1], -1) {
+		mapped = append(mapped, string(m[1]))
+	}
+	sort.Strings(mapped)
+	if !slices.Equal(mapped, Engines()) {
+		t.Errorf("topology-controller _ENGINE_DIALECTS maps %v, warehouse.Engines() %v", mapped, Engines())
+	}
+}
+
 func TestDisplayName(t *testing.T) {
-	cases := map[string]string{"postgres": "Postgres", "trino": "Trino", "duckdb": "duckdb"}
+	cases := map[string]string{"postgres": "Postgres", "trino": "Trino", "duckdb": "DuckDB", "snowflake": "snowflake"}
 	for engine, want := range cases {
 		if got := DisplayName(engine); got != want {
 			t.Errorf("DisplayName(%q) = %q, want %q", engine, got, want)

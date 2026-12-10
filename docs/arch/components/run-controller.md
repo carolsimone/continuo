@@ -232,8 +232,8 @@ Two install settings shape every task `run-controller` plans.
 | `TASK_TIMEOUT_SECONDS` | 86400 (24 h) | 3600–604800 (1–168 h) | The timeout a dispatch carries for a task whose node declares none in the run's release (`topology_nodes.timeout_seconds` NULL); `ListNodes` reports it as such a node's `timeout_seconds`. |
 
 A third install setting, `WAREHOUSE_ENGINE` (the shared ConfigMap's key, rendered from the chart's `validation.engine`; unset means `postgres`), names the warehouse engine.
-`pkg/config.LoadWarehouse` maps it through `pkg/warehouse.FamilyOf` to its drop family, `schema_bound` for `postgres` and `late_binding` for `trino`, and `run-controller` refuses to start on an engine with no family.
-The planner applies the seed reload rules of that family and names the engine (`warehouse.DisplayName`, such as `Trino`) in the reasons it writes, and `AttemptReportHandler` opens each view outage in the state the family leaves a view in (see "Seed reloads").
+`pkg/config.LoadWarehouse` maps it through `pkg/warehouse.FamilyOf` to its drop family, `schema_bound` for `postgres` and `late_binding` for `trino` and `duckdb`, and `run-controller` refuses to start on an engine with no family.
+The planner applies the seed reload rules of that family and names the engine (`warehouse.DisplayName`, such as `Trino` or `DuckDB`) in the reasons it writes, and `AttemptReportHandler` opens each view outage in the state the family leaves a view in (see "Seed reloads").
 
 Both task settings are keys of the shared ConfigMap, rendered from the chart's `runs.taskMaxRetries` and `runs.taskTimeoutHours` (the render fails outside the ranges) and mirrored in `docker-compose.yml`.
 `run-controller` refuses to start on a value that is not a whole number in its range (`pkg/config.LoadTaskTimeout` reads the timeout, which execution-controller reads too).
@@ -529,7 +529,7 @@ Maintenance mode does not refuse it: it creates no run.
 Request fields: `project_name`, `schema_name`, `table_name`, `metadata_source`, `source_run_id`, `operation` and `acknowledged_dependents`, each as `StartSingleNodeRun`.
 It takes no `request_id`.
 
-Response fields: `release_id` and `promotion_seq` (the release the run would name; empty when no release is live); `operation` (the run's); `tasks` (`PlannedTask`, sorted by `<schema>.<table>`: `project_name`, `schema_name`, `table_name`, `node_type`, `operation` — the task's own, else the run's —, `plan_reason`, `rebuild_seed_key`, `overrides_full_refresh_setting` and `dependents_check_mode`, `check` on a seed load that creates its table again); `refresh_on_schedule` (`ScheduledNode`, sorted by `node_key`: each node right below a seed whose load creates its table again that no task rebuilds or runs, never a dbt test, with its `schedule_name`, empty for a dormant node, and its `materialized`, from `runstart.Selection.RefreshOnSchedule`); `drop_semantics` (the warehouse family of the first task's dependents check, `schema_bound` or `late_binding`, empty when no task creates a table again); `refusal` (`code`, the canonical gRPC name, and `message`), set when `StartSingleNodeRun` would refuse the request, with no task.
+Response fields: `release_id` and `promotion_seq` (the release the run would name; empty when no release is live); `operation` (the run's); `tasks` (`PlannedTask`, sorted by `<schema>.<table>`: `project_name`, `schema_name`, `table_name`, `node_type`, `operation` — the task's own, else the run's —, `plan_reason`, `rebuild_seed_key`, `overrides_full_refresh_setting` and `dependents_check_mode`, `check` on a seed load that creates its table again); `refresh_on_schedule` (`ScheduledNode`, sorted by `node_key`: each node right below a seed whose load creates its table again that no task rebuilds or runs, never a dbt test, with its `schedule_name`, empty for a dormant node, and its `materialized`, from `runstart.Selection.RefreshOnSchedule`); `drop_semantics` (the warehouse family of the first task's dependents check, `schema_bound` or `late_binding`, empty when no task creates a table again); `replaces_seed_table` (beside it, the `SeedLoadMacro` of that seed's load plan: true when the load replaces the seed's table in one commit instead of dropping it, on Trino, and false on Postgres and DuckDB or when no task creates a table again); `refusal` (`code`, the canonical gRPC name, and `message`), set when `StartSingleNodeRun` would refuse the request, with no task.
 
 Error contract: a request `StartSingleNodeRun` refuses before it plans (`singleNodeInput`: the identity triple, the metadata source, the source run id, the operation) is `INVALID_ARGUMENT`.
 Every refusal `commandError` maps to `NOT_FOUND`, `INVALID_ARGUMENT` or `FAILED_PRECONDITION` once the request parses is answered in `refusal` with that code and the start's message; any other failure is `INTERNAL`.
@@ -1219,9 +1219,9 @@ A failed repair or grant is joined into the pass's error and logged, and does no
 ## Seed reloads
 
 The seed reload rule is the same on every warehouse.
-A plain load keeps the seed's table and its column types: on Postgres dbt truncates it and inserts the rows, and on Trino continuo-dbt's seed load macro replaces its rows in one commit.
+A plain load keeps the seed's table and its column types: on Postgres and DuckDB dbt truncates it and inserts the rows, and on Trino continuo-dbt's seed load macro replaces its rows in one commit.
 A full refresh creates the table again and may change its column types.
-On a schema-bound warehouse (Postgres) dbt drops the table with `cascade`, which drops every view and materialized view that reads it, in any schema and whoever owns them; on a late-binding warehouse (Trino) the seed load macro replaces it in one commit, and the views stay and may answer wrongly until they are created again.
+On a schema-bound warehouse (Postgres) dbt drops the table with `cascade`, which drops every view and materialized view that reads it, in any schema and whoever owns them; on a late-binding warehouse the views stay and may answer wrongly until they are created again, whether the seed load macro replaces the table in one commit (Trino) or dbt drops it and creates it again (DuckDB).
 Every run whose load of a seed is a full refresh therefore plans, in the same run, the rebuild of the continuo views below the seed, whatever their schedule (a dormant view included), and stops before the load when the warehouse holds an object continuo cannot rebuild and no operator acknowledged.
 The rules live in `pkg/seedreload`, a pure package that release-controller also uses for its release notices, so a notice and a run apply the same rules.
 
@@ -1253,7 +1253,7 @@ The team set the flag to keep the table on every automatic load.
 An operator who asks for a full refresh asks for the table to be created again.
 The seed's task runs `run` (the plain `seed` command), stored as the task's own operation, since the run's is `full_refresh`, and carries the mark `overrides_full_refresh_setting` (`tasks.overrides_full_refresh_setting`, part of `run.DispatchSpec`).
 Every dispatch of the task carries the mark: attempt 0, a retry, a lease grant and a question of the attempt reconcile.
-execution-controller then adds its full refresh macro to a copy of the project, so dbt creates the table again: on Postgres it drops and creates it, and on Trino the seed load macro replaces it with dbt's types (see "Full refresh, seed loads, and dependent views" in `docs/arch/components/execution-controller.md`).
+execution-controller then adds its full refresh macro to a copy of the project, so dbt creates the table again: on Postgres and DuckDB it drops and creates it, and on Trino the seed load macro replaces it with dbt's types (see "Full refresh, seed loads, and dependent views" in `docs/arch/components/execution-controller.md`).
 The load is a full refresh like any other: the run rebuilds the continuo views and materialized views below the seed, the seed's dependents check runs in `check` mode, a success opens a `view_outages` row for each rebuild, and each rebuild's success closes its row.
 An automatic load never overrides the setting: a cron, `StartRun` or promote-seed run, or a single-node `run` or `build`, that must load changed columns of such a seed is refused `seed_full_refresh_disabled`.
 An operator's full refresh of a seed whose columns also changed keeps the operator's reason.
@@ -1269,7 +1269,7 @@ A rebuild applies the release's current definition of the view, so the first suc
 A dormant table below the seed is a boundary like any table, which refreshes only when run by hand, and a view below that table is not reached.
 The rebuilds are ordered by Kahn's algorithm over the edges among them, the smallest key first, so each view waits for the seed and for the views it reads.
 A view's rebuild runs `run`, and so does a materialized view's on a schema-bound warehouse, where the cascade dropped it; on a late-binding warehouse a materialized view's rebuild runs `full_refresh`, since a plain run only refreshes it under its old definition.
-Each rebuild's reason is `rebuild: dropped by the load of <seed>` (schema-bound) or `rebuild: may be stale on Trino after the load of <seed>` (late-binding), followed by `, through <view>` when an upstream of it is itself a rebuild.
+Each rebuild's reason is `rebuild: dropped by the load of <seed>` (schema-bound) or `rebuild: may be stale on <engine> after the load of <seed>` (late-binding, the engine's `warehouse.DisplayName`), followed by `, through <view>` when an upstream of it is itself a rebuild.
 
 **How it merges into the plan** (`runplan.ApplySeedReloads`).
 The reloads apply in seed-key order.

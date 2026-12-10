@@ -114,6 +114,7 @@ func TestPreviewSingleNodeRun_AnswersWithThePlan(t *testing.T) {
 	assert.Equal(t, int64(9), got.GetPromotionSeq())
 	assert.Equal(t, "full_refresh", got.GetOperation())
 	assert.Equal(t, "schema_bound", got.GetDropSemantics())
+	assert.False(t, got.GetReplacesSeedTable(), "a schema_bound load drops the seed's table")
 	assert.Nil(t, got.GetRefusal())
 	require.Len(t, got.GetTasks(), 2)
 	assert.Equal(t, &runv1.PlannedTask{
@@ -127,6 +128,37 @@ func TestPreviewSingleNodeRun_AnswersWithThePlan(t *testing.T) {
 	}, got.GetTasks()[1])
 	assert.Equal(t, []*runv1.ScheduledNode{{NodeKey: "analytics.orders_daily", ScheduleName: "daily", Materialized: "table"}},
 		got.GetRefreshOnSchedule())
+}
+
+// The preview says whether the seed's load replaces its table in one commit
+// (Trino's seed load macro) or drops it and creates it again, which a
+// late_binding family alone does not tell: DuckDB's views bind late too, and
+// its load drops the table.
+func TestPreviewSingleNodeRun_SaysWhetherTheSeedsTableIsReplaced(t *testing.T) {
+	for _, c := range []struct {
+		engine   string
+		macro    bool
+		replaced bool
+	}{
+		{"trino", true, true},
+		{"duckdb", false, false},
+	} {
+		t.Run(c.engine, func(t *testing.T) {
+			sel := seedFullRefresh()
+			sel.Plan.Tasks[0].DependentsCheck = &seedreload.DependentsCheck{Mode: seedreload.CheckMode, Family: warehouse.LateBinding, Relation: "analytics.seed_table_1"}
+			sel.SeedReloads[0].Plan.Family = warehouse.LateBinding
+			sel.SeedReloads[0].Plan.SeedLoadMacro = c.macro
+			srv := newPreviewServer(&fakeSingleNodePreviews{sel: sel}, nil)
+
+			got, err := srv.PreviewSingleNodeRun(ctxOf(tenantA), &runv1.PreviewSingleNodeRunRequest{
+				ProjectName: "project-1", SchemaName: "analytics", TableName: "seed_table_1", MetadataSource: "latest", Operation: "full_refresh",
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, "late_binding", got.GetDropSemantics())
+			assert.Equal(t, c.replaced, got.GetReplacesSeedTable())
+		})
+	}
 }
 
 // A task that keeps the run's operation is answered with the run's
@@ -149,6 +181,7 @@ func TestPreviewSingleNodeRun_ATaskWithoutItsOwnOperationHasTheRuns(t *testing.T
 	require.Len(t, got.GetTasks(), 1)
 	assert.Equal(t, "full_refresh", got.GetTasks()[0].GetOperation())
 	assert.Empty(t, got.GetDropSemantics())
+	assert.False(t, got.GetReplacesSeedTable())
 	assert.Empty(t, got.GetRefreshOnSchedule())
 }
 

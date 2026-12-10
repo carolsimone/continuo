@@ -158,6 +158,7 @@ func (s *Server) PreviewSingleNodeRun(ctx context.Context, req *runv1.PreviewSin
 		resp.Tasks = append(resp.Tasks, toProtoPlannedTask(sel.Graph, t, in.Operation))
 		if t.DependentsCheck != nil && resp.DropSemantics == "" {
 			resp.DropSemantics = string(t.DependentsCheck.Family)
+			resp.ReplacesSeedTable = seedLoadMacro(sel.SeedReloads, t.Key)
 		}
 	}
 	for _, b := range sel.RefreshOnSchedule() {
@@ -166,6 +167,18 @@ func (s *Server) PreviewSingleNodeRun(ctx context.Context, req *runv1.PreviewSin
 		})
 	}
 	return resp, nil
+}
+
+// seedLoadMacro reports whether the load of seed, among reloads, runs
+// continuo's seed load macro, which replaces its table in one commit instead
+// of dropping it.
+func seedLoadMacro(reloads []runplan.SeedReload, seed topology.NodeKey) bool {
+	for _, r := range reloads {
+		if r.Seed == seed {
+			return r.Plan.SeedLoadMacro
+		}
+	}
+	return false
 }
 
 // codeName is c's canonical gRPC name, as the status code list writes it:

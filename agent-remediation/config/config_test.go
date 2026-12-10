@@ -8,6 +8,7 @@ import (
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	"github.com/carolsimone/continuo/pkg/warehouse"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -168,6 +169,7 @@ func TestLoad_SQLDialectMapsSupportedEngines(t *testing.T) {
 	for _, tc := range []struct{ engine, dialect string }{
 		{"postgres", "postgres"},
 		{"trino", "trino"},
+		{"duckdb", "duckdb"},
 	} {
 		t.Run(tc.engine, func(t *testing.T) {
 			setBaseEnv(t)
@@ -186,12 +188,24 @@ func TestLoad_SQLDialectMapsSupportedEngines(t *testing.T) {
 // warehouse rejects, and further from the cause than a boot-time failure.
 func TestLoad_SQLDialectRejectsUnsupportedEngine(t *testing.T) {
 	setBaseEnv(t)
-	t.Setenv("WAREHOUSE_ENGINE", "duckdb")
+	t.Setenv("WAREHOUSE_ENGINE", "snowflake")
 	v := &pkgconfig.Validator{}
 	Load(v)
 	missing := v.Missing()
 	require.NotEmpty(t, missing, "an unsupported WAREHOUSE_ENGINE must fail startup")
-	assert.Contains(t, strings.Join(missing, " "), "duckdb")
+	assert.Contains(t, strings.Join(missing, " "), "snowflake")
+}
+
+// The engines this component packages under are exactly the ones continuo
+// supports (pkg/warehouse, whose own test pins its list to the chart's): an
+// engine the chart accepts but this map lacks would stop agent-remediation at
+// boot, and one this map holds that the chart refuses is never installed.
+func TestEngineDialects_CoverExactlyTheSupportedEngines(t *testing.T) {
+	mapped := make([]string, 0, len(engineDialects))
+	for engine := range engineDialects {
+		mapped = append(mapped, engine)
+	}
+	assert.ElementsMatch(t, warehouse.Engines(), mapped)
 }
 
 // TestLoad_ReleaseChecksDefaults verifies that an install which never

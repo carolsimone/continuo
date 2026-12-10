@@ -52,7 +52,7 @@ def test_warehouse_dialect_empty_string_falls_back_to_postgres(monkeypatch):
     assert warehouse_dialect() == "postgres"
 
 
-@pytest.mark.parametrize("engine,dialect", [("postgres", "postgres"), ("trino", "trino")])
+@pytest.mark.parametrize("engine,dialect", [("postgres", "postgres"), ("trino", "trino"), ("duckdb", "duckdb")])
 def test_warehouse_dialect_maps_supported_engines(monkeypatch, engine, dialect):
     """Every engine the chart allows in validation.engine maps to a dialect."""
     monkeypatch.setenv("WAREHOUSE_ENGINE", engine)
@@ -66,13 +66,13 @@ def test_warehouse_dialect_rejects_unknown_engine(monkeypatch):
     Falling back to postgres would emit postgres SQL to a warehouse that is not
     postgres, which fails later and further from the cause.
     """
-    monkeypatch.setenv("WAREHOUSE_ENGINE", "duckdb")
+    monkeypatch.setenv("WAREHOUSE_ENGINE", "snowflake")
     from config.config import warehouse_dialect
     with pytest.raises(RuntimeError) as exc_info:
         warehouse_dialect()
     msg = str(exc_info.value)
-    assert "duckdb" in msg
-    assert "postgres" in msg and "trino" in msg
+    assert "snowflake" in msg
+    assert "expected one of duckdb, postgres, trino" in msg
 
 
 def test_validate_rejects_unsupported_engine(monkeypatch):
@@ -85,10 +85,10 @@ def test_validate_rejects_unsupported_engine(monkeypatch):
     monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "minioadmin")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "minioadmin")
-    monkeypatch.setenv("WAREHOUSE_ENGINE", "duckdb")
+    monkeypatch.setenv("WAREHOUSE_ENGINE", "snowflake")
 
     from config.config import validate
-    with pytest.raises(RuntimeError, match="duckdb"):
+    with pytest.raises(RuntimeError, match="snowflake"):
         validate()
 
 
@@ -97,10 +97,13 @@ def test_supported_engines_match_the_chart(monkeypatch):
 
     templates/_helpers.tpl fails an install whose validation.engine is not in
     its supported list; an engine the chart allows but this component cannot map
-    would render fine and then crash topology-controller at boot.
+    would render fine and then crash topology-controller at boot. The chart is
+    not in this component's image, so pkg/warehouse's
+    TestTopologyControllerMapsEveryEngine reads this map and holds it to the
+    chart's list; this test names the same engines.
     """
     from config.config import _ENGINE_DIALECTS
-    assert set(_ENGINE_DIALECTS) == {"postgres", "trino"}
+    assert set(_ENGINE_DIALECTS) == {"postgres", "trino", "duckdb"}
 
 
 def test_system_relations_cover_exactly_the_supported_engines():
@@ -108,17 +111,17 @@ def test_system_relations_cover_exactly_the_supported_engines():
     chart accepts no other engine, so an unknown-external table is never judged against
     another engine's catalog."""
     from config.config import _ENGINE_DIALECTS, _SYSTEM_RELATIONS
-    assert set(_SYSTEM_RELATIONS) == set(_ENGINE_DIALECTS) == {"postgres", "trino"}
+    assert set(_SYSTEM_RELATIONS) == set(_ENGINE_DIALECTS) == {"postgres", "trino", "duckdb"}
 
 
 def test_an_unknown_engine_has_no_system_relations(monkeypatch):
-    monkeypatch.setenv("WAREHOUSE_ENGINE", "duckdb")
+    monkeypatch.setenv("WAREHOUSE_ENGINE", "snowflake")
     from config.config import warehouse_system_relations
     with pytest.raises(RuntimeError, match="unsupported WAREHOUSE_ENGINE"):
         warehouse_system_relations()
 
 
-@pytest.mark.parametrize("engine", ["postgres", "trino"])
+@pytest.mark.parametrize("engine", ["postgres", "trino", "duckdb"])
 def test_system_relations_for_returns_the_engines_own_entry(engine):
     """The lookup returns the entry of the engine it is asked for, not another
     engine's, whatever the environment says."""
@@ -128,8 +131,8 @@ def test_system_relations_for_returns_the_engines_own_entry(engine):
 
 def test_system_relations_for_an_unknown_engine_names_it():
     from config.config import system_relations_for
-    with pytest.raises(RuntimeError, match="unsupported WAREHOUSE_ENGINE 'duckdb'"):
-        system_relations_for("duckdb")
+    with pytest.raises(RuntimeError, match="unsupported WAREHOUSE_ENGINE 'snowflake'"):
+        system_relations_for("snowflake")
 
 
 @pytest.mark.parametrize("raw", [None, ""])
@@ -143,7 +146,7 @@ def test_system_relations_default_to_postgres(monkeypatch, raw):
     assert warehouse_system_relations() is _SYSTEM_RELATIONS["postgres"]
 
 
-@pytest.mark.parametrize("engine", ["postgres", "trino"])
+@pytest.mark.parametrize("engine", ["postgres", "trino", "duckdb"])
 def test_system_relations_follow_the_configured_engine(monkeypatch, engine):
     monkeypatch.setenv("WAREHOUSE_ENGINE", engine)
     from config.config import _SYSTEM_RELATIONS, warehouse_system_relations

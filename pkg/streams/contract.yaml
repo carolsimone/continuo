@@ -961,7 +961,7 @@ vocabularies:
       - value: seed_full_refresh_kept_table
         const: SeedFullRefreshKeptTable
         class: invalid
-        description: the task overrides the seed's full refresh setting, so dbt had to create the seed's table again (on Postgres by dropping it, on Trino by replacing it), and dbt's run results show it kept the table and only inserted the rows.
+        description: the task overrides the seed's full refresh setting, so dbt had to create the seed's table again (on Postgres and DuckDB by dropping it, on Trino by replacing it), and dbt's run results show it kept the table and only inserted the rows.
       - value: seed_load_macro_conflict
         const: SeedLoadMacroConflict
         class: invalid

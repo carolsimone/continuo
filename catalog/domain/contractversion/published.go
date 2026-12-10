@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/carolsimone/continuo/pkg/warehouse"
 )
 
 // ErrUnsupportedEngine reports a warehouse engine with no server type.
@@ -14,25 +16,29 @@ var ErrUnsupportedEngine = errors.New("contractversion: unsupported warehouse en
 // Server is the warehouse entry of a published contract's `servers` list, built
 // from install settings. A Server with no Host stands for "no servers entry".
 type Server struct {
-	// Type is the ODCS server type: postgres or trino.
+	// Type is the ODCS server type: postgres, trino or duckdb.
 	Type string
 	Host string
 	Port int
 	// Database is the database name, or the catalog name when Type is trino.
+	// On duckdb it is the database of the DuckLake catalog's Postgres, which
+	// Host and Port reach.
 	Database string
 }
 
 // ServerType maps a WAREHOUSE_ENGINE value to its ODCS server type: empty and
-// postgres are postgres, trino is trino. Any other engine wraps
-// ErrUnsupportedEngine.
+// postgres are postgres, trino is trino and duckdb is duckdb. Any other engine
+// wraps ErrUnsupportedEngine.
 func ServerType(engine string) (string, error) {
 	switch engine {
 	case "", "postgres":
 		return "postgres", nil
 	case "trino":
 		return "trino", nil
+	case "duckdb":
+		return "duckdb", nil
 	default:
-		return "", fmt.Errorf("%w %q: expected postgres or trino", ErrUnsupportedEngine, engine)
+		return "", fmt.Errorf("%w %q: expected one of %s", ErrUnsupportedEngine, engine, strings.Join(warehouse.Engines(), ", "))
 	}
 }
 

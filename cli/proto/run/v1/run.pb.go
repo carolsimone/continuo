@@ -1610,9 +1610,15 @@ type PreviewSingleNodeRunResponse struct {
 	DropSemantics string `protobuf:"bytes,6,opt,name=drop_semantics,json=dropSemantics,proto3" json:"drop_semantics,omitempty"`
 	// refusal is set when StartSingleNodeRun would refuse the request; the
 	// response then carries no task.
-	Refusal       *SingleNodeRunRefusal `protobuf:"bytes,7,opt,name=refusal,proto3" json:"refusal,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Refusal *SingleNodeRunRefusal `protobuf:"bytes,7,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	// replaces_seed_table is true when the seed's load replaces its table in
+	// one commit and never drops it (Trino, through continuo's seed load
+	// macro), and false when a load that creates the table again drops it
+	// first (Postgres, DuckDB). Set beside drop_semantics; false when no task
+	// creates a table again.
+	ReplacesSeedTable bool `protobuf:"varint,8,opt,name=replaces_seed_table,json=replacesSeedTable,proto3" json:"replaces_seed_table,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *PreviewSingleNodeRunResponse) Reset() {
@@ -1692,6 +1698,13 @@ func (x *PreviewSingleNodeRunResponse) GetRefusal() *SingleNodeRunRefusal {
 		return x.Refusal
 	}
 	return nil
+}
+
+func (x *PreviewSingleNodeRunResponse) GetReplacesSeedTable() bool {
+	if x != nil {
+		return x.ReplacesSeedTable
+	}
+	return false
 }
 
 type StartRebaseRequest struct {
@@ -5237,7 +5250,7 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\fmaterialized\x18\x03 \x01(\tR\fmaterialized\"D\n" +
 	"\x14SingleNodeRunRefusal\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\xd1\x02\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"\x81\x03\n" +
 	"\x1cPreviewSingleNodeRunResponse\x12\x1d\n" +
 	"\n" +
 	"release_id\x18\x01 \x01(\tR\treleaseId\x12#\n" +
@@ -5246,7 +5259,8 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\x05tasks\x18\x04 \x03(\v2\x13.run.v1.PlannedTaskR\x05tasks\x12E\n" +
 	"\x13refresh_on_schedule\x18\x05 \x03(\v2\x15.run.v1.ScheduledNodeR\x11refreshOnSchedule\x12%\n" +
 	"\x0edrop_semantics\x18\x06 \x01(\tR\rdropSemantics\x126\n" +
-	"\arefusal\x18\a \x01(\v2\x1c.run.v1.SingleNodeRunRefusalR\arefusal\"\xc1\x01\n" +
+	"\arefusal\x18\a \x01(\v2\x1c.run.v1.SingleNodeRunRefusalR\arefusal\x12.\n" +
+	"\x13replaces_seed_table\x18\b \x01(\bR\x11replacesSeedTable\"\xc1\x01\n" +
 	"\x12StartRebaseRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\"\n" +

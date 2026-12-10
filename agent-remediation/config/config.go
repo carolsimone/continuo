@@ -180,6 +180,7 @@ const defaultReleaseCheckPollInterval = 15 * time.Second
 var engineDialects = map[string]string{
 	"postgres": "postgres",
 	"trino":    "trino",
+	"duckdb":   "duckdb",
 }
 
 // resolveSQLDialect reads WAREHOUSE_ENGINE and returns the sqlglot dialect

@@ -44,8 +44,8 @@ operations (`run`, `seed`, `snapshot`, `seed_build`, `test`, `build`,
 
 Your `seed` command is the plain load, plain `dbt seed`, not `--full-refresh`.
 It is what execution-controller runs for every automatic, scheduled or
-promoted-release seed load. On Postgres it truncates the table and inserts the
-rows, or drops the table with cascade and creates it again when the seed sets
+promoted-release seed load. On Postgres and DuckDB it truncates the table and
+inserts the rows, or drops the table with cascade and creates it again when the seed sets
 `+full_refresh: true`. On Trino execution-controller runs it through
 `continuo-dbt` with continuo's seed load macro, which replaces the table in one
 commit and never drops it.
@@ -60,7 +60,7 @@ command, e.g. `dbt run --full-refresh --select <node>`) and a seed-rebuild verb
 but a project missing the one an operation needs fails that task with
 `full_refresh_undefined` or `seed_full_refresh_undefined` before any container
 starts, with no fallback to another block's command. continuo runs them for an
-operator's single-node full refresh, for a seed (Postgres or Trino) whose columns change
+operator's single-node full refresh, for a seed (on any warehouse) whose columns change
 while it leaves `+full_refresh` unset (`seed_full_refresh`), and for a Trino
 materialized view below a reloaded seed (`full_refresh`).
 
@@ -110,8 +110,8 @@ needs neither the program nor a Python of continuo's. These containers run it:
   `/continuo-bin/continuo-dbt --workdir=/work --full-refresh=<schema>.<table> -- <your seed command>`.
   It copies your project into a scratch folder, adds continuo's full refresh
   macro there, runs your `seed` command in the copy and checks that dbt
-  created the table again (on Postgres it drops it, on Trino the seed load
-  replaces it);
+  created the table again (on Postgres and DuckDB it drops it, on Trino the
+  seed load replaces it);
 - every seed load on Trino:
   `/continuo-bin/continuo-dbt --workdir=/work --seed-load=trino -- <your seed command>`
   (with `--full-refresh=<schema>.<table>` too for an operator's full refresh of
@@ -146,7 +146,9 @@ is the chart's `<release>-warehouse-validation`, for the login
 
 On a non-postgres deployment the Secret carries that engine's keys instead
 (e.g. trino: `TRINO_HOST`, `TRINO_CATALOG`, optional `TRINO_PORT`/`TRINO_USER`/
-`TRINO_HTTP_SCHEME`/`TRINO_PASSWORD`).
+`TRINO_HTTP_SCHEME`/`TRINO_PASSWORD`; duckdb: `DUCKDB_CATALOG_HOST`,
+`DUCKDB_CATALOG_DB`, `DUCKDB_CATALOG_USER`, `DUCKDB_DATA_PATH`, optional
+`DUCKDB_CATALOG_PORT`/`DUCKDB_CATALOG_PASSWORD`/`DUCKDB_S3_*`).
 
 Run context (scheduled runs only): `TASK_ID`, `SCHEDULE_ID`,
 `SCHEDULE_NAME`, `PROJECT_NAME`, `SCHEMA`, `TABLE_NAME`, `JOB_NAME`.

@@ -259,7 +259,8 @@ Your pipeline does these steps, in this order.
 
 1. **Check the contracts.** `continuo-runtime validate contracts --dialect postgres`
    reads the files with the same checks continuo runs at release time. Use
-   `--dialect trino` on a Trino install. The step stops at the first file that
+   `--dialect trino` on a Trino install and `--dialect duckdb` on a DuckDB one.
+   The step stops at the first file that
    is not valid and prints every problem of that file. Fix the file, then run
    the step again to check the next one. A mistake fails the pull request and
    never reaches a release. A contract that binds to the company ontology is
@@ -495,7 +496,7 @@ servers:
   - {server: warehouse, type: postgres, host: warehouse.internal.example, port: 5432, database: continuo_dbt, schema: analytics}
 ```
 
-- `type` is `postgres` or `trino`. It comes from `validation.engine`, and you do
+- `type` is `postgres`, `trino` or `duckdb`. It comes from `validation.engine`, and you do
   not set it.
 - `schema` is the schema the node is declared in, the one dbt and continuo
   build the table in, in the topology's spelling. A schema declared with
@@ -511,6 +512,8 @@ servers:
 - On Trino, `database` fills the field `catalog` of the entry. Set it
   explicitly. When it is empty, continuo uses `validation.warehouseDatabase`,
   and that is the name of a Postgres database.
+- On DuckDB, `host`, `port` and `database` name the Postgres that holds the
+  DuckLake catalog.
 - With no `host` (the default), no file has a `servers` entry.
 - With a `host`, `port` must be a whole number from 1 to 65535. Otherwise the
   chart does not render and catalog does not start.
@@ -826,8 +829,9 @@ A table that a node reads and no node builds becomes a node of type
 `unknown-external`: `<schema>.<table>`, with no project, no schedule and no
 code. A table you read with `source()` usually ends up as one. continuo never
 runs it. The warehouse's own tables never become nodes: `information_schema`
-and every `pg_` schema on Postgres, and `information_schema` and the `system`
-catalog on Trino. The table of a left-out model becomes an `unknown-external`
+and every `pg_` schema on Postgres, `information_schema` and the `system`
+catalog on Trino, and `information_schema`, `pg_catalog` and the `system` and
+`temp` catalogs on DuckDB. The table of a left-out model becomes an `unknown-external`
 node when another node reads it. The table of a dormant model does not, because
 a dormant model counts as built.
 

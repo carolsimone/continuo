@@ -658,8 +658,9 @@ Every bundle names every node of its release that has a contract, dbt and python
 
 - `version` is the node's counter as text.
 - A `servers` list holds the install's warehouse entry, `{server: warehouse, type, host, port, database, schema}`, when `CONTRACTS_SERVER_HOST` is set.
-  `type` is `postgres` or `trino`, from `WAREHOUSE_ENGINE`.
+  `type` is `postgres`, `trino` or `duckdb`, from `WAREHOUSE_ENGINE`.
   `database` is written `catalog` on trino and left out when empty.
+  On duckdb `host`, `port` and `database` name the Postgres that holds the DuckLake catalog, and ODCS's `duckdb` server type requires `database`.
   `schema` is the schema the node is declared in (`:Node.schema_name`, in the spelling the topology swap stored, so a dbt schema quoted with capitals such as `Analytics` keeps them while the contract's `id` stays lower case); a node no swap has written has none, and its entry takes the contract id up to its first dot (`contractversion.ServerSchema`).
   A rewrite for a promotion names, in each file, the schema its promotion's own topology artifact declares the node in (`handlers.WithDeclaredSchemas`, the artifact the event names and the swap reads), in place of the `schema_name` `Live` returns, which is empty or stale until the swap has run: a file names its final spelling from its first write whichever group handles the promotion first, and a schema that changes only in case is published with the promotion that changes it.
   A rewrite of the whole folder (a new publishing setting, the start-up refresh) reads no artifact and names the graph's schemas.
@@ -998,7 +999,7 @@ Always pass `now.UTC()` at the boundary.
 | `SHUTDOWN_GRACE` | `15s` | Bound of the graceful shutdown |
 | `LOG_LEVEL` | `INFO` | Log level |
 | `CATALOG_BACKUP_ENABLED`, `CATALOG_BACKUP_SCHEDULE`, `CATALOG_BACKUP_KEEP` | `true`, `0 2 * * *`, `7` | The scheduled backup (see "Backup: the scheduled backup and the restore") |
-| `WAREHOUSE_ENGINE` | `postgres` | The install's warehouse engine (the chart's `validation.engine`), from which the published `servers` entry takes its `type`: `postgres` (or empty) or `trino`; any other value stops startup |
+| `WAREHOUSE_ENGINE` | `postgres` | The install's warehouse engine (the chart's `validation.engine`), from which the published `servers` entry takes its `type`: `postgres` (or empty), `trino` or `duckdb`; any other value stops startup |
 | `CONTRACTS_SERVER_HOST`, `CONTRACTS_SERVER_PORT`, `CONTRACTS_SERVER_DATABASE` | empty, `0`, empty | The warehouse entry of the live folder's files (the chart's `contracts.publish.server.*`). A host that is empty or blank after trimming publishes no `servers` entry, and the port and database are not read. With a host, a port outside 1 to 65535 or a database blank after trimming stops startup. The host and database are published trimmed. The chart fills an empty database from `validation.warehouseDatabase` |
 | `ONTOLOGY_BASE_URL` | empty | The address the ontology links of published contracts start with (the chart's `contracts.ontology.baseUrl`). Empty, or an absolute `http` or `https` URL with a host name, no credentials, no query, no fragment and no whitespace or control character, with one trailing `/` trimmed; any other value stops startup with a log naming the key. catalog does not read `ONTOLOGY_ENABLED`: a bundle with no ontology release has no ontology version and nothing to resolve in catalog. |
 | `CONTRACT_HISTORY_RETENTION_DAYS` | `0` | Days of contract history the contract history sweeper keeps (the chart's `catalog.contractHistory.retentionDays`), a whole number from 0 to 36500; 0 keeps every version and starts no sweeper; any other value stops startup |

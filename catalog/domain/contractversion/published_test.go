@@ -133,6 +133,23 @@ func TestPublished_TrinoUsesCatalog(t *testing.T) {
 	}}, got["servers"])
 }
 
+// ODCS's duckdb server type requires database; continuo's entry names the
+// DuckLake catalog's Postgres by host, port and database.
+func TestPublished_DuckDBUsesDatabase(t *testing.T) {
+	server := &contractversion.Server{Type: "duckdb", Host: "lake-catalog.internal.example", Port: 5432, Database: "lake"}
+
+	got := contractversion.Published(storedKPIs(), 1, server, "", provenance52(), "")
+
+	assert.Equal(t, []any{map[string]any{
+		"server":   "warehouse",
+		"type":     "duckdb",
+		"host":     "lake-catalog.internal.example",
+		"port":     5432,
+		"database": "lake",
+		"schema":   "analytics",
+	}}, got["servers"])
+}
+
 func TestPublished_AnEmptyDatabaseIsLeftOut(t *testing.T) {
 	server := &contractversion.Server{Type: "postgres", Host: "h", Port: 5432}
 
@@ -289,7 +306,7 @@ func TestIsEphemeral(t *testing.T) {
 }
 
 func TestServerType(t *testing.T) {
-	for engine, want := range map[string]string{"": "postgres", "postgres": "postgres", "trino": "trino"} {
+	for engine, want := range map[string]string{"": "postgres", "postgres": "postgres", "trino": "trino", "duckdb": "duckdb"} {
 		got, err := contractversion.ServerType(engine)
 		require.NoError(t, err, engine)
 		assert.Equal(t, want, got, engine)

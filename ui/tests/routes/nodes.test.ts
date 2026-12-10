@@ -593,7 +593,8 @@ describe('nodes router', () => {
 
   describe('GET /:svc/:schema/:table/run-preview', () => {
     const plan = {
-      release_id: 'rel-9', promotion_seq: '9', operation: 'full_refresh', drop_semantics: 'schema_bound',
+      release_id: 'rel-9', promotion_seq: '9', operation: 'full_refresh', drop_semantics: 'late_binding',
+      replaces_seed_table: true,
       tasks: [
         {
           project_name: 'project-1', schema_name: 'analytics', table_name: 'seed_table_1', node_type: 'dbt-seed',
@@ -617,7 +618,7 @@ describe('nodes router', () => {
         expect.any(Function),
       );
       expect(res.body).toEqual({
-        release_id: 'rel-9', operation: 'full_refresh', drop_semantics: 'schema_bound',
+        release_id: 'rel-9', operation: 'full_refresh', drop_semantics: 'late_binding', replaces_seed_table: true,
         tasks: plan.tasks, refresh_on_schedule: plan.refresh_on_schedule, refusal: null,
       });
     });

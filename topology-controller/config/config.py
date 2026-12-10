@@ -46,6 +46,7 @@ AWS_DEFAULT_REGION    = os.environ.get("AWS_DEFAULT_REGION", "")
 _ENGINE_DIALECTS = {
     "postgres": "postgres",
     "trino": "trino",
+    "duckdb": "duckdb",
 }
 
 
@@ -83,7 +84,12 @@ def warehouse_dialect() -> str:
 # postgres reserves every schema name that starts with pg_ (pg_catalog, pg_toast,
 # pg_temp_N), and information_schema is the standard catalog schema. trino has an
 # information_schema in every catalog, and its system catalog holds the runtime,
-# metadata and jdbc schemas.
+# metadata and jdbc schemas. duckdb keeps information_schema and pg_catalog in its
+# system catalog, where no one can create a table, and its system and temp
+# catalogs are its own. The built-in views of duckdb's system catalog that a
+# query reaches as main.<view> (main.duckdb_tables, main.sqlite_master) are not
+# listed: a table of the same name in the warehouse's main schema takes their
+# place, so such a name may be a table a release or the company builds.
 _SYSTEM_RELATIONS = {
     "postgres": SystemRelations(
         schemas=frozenset({"information_schema"}),
@@ -92,6 +98,10 @@ _SYSTEM_RELATIONS = {
     "trino": SystemRelations(
         schemas=frozenset({"information_schema"}),
         catalogs=frozenset({"system"}),
+    ),
+    "duckdb": SystemRelations(
+        schemas=frozenset({"information_schema", "pg_catalog"}),
+        catalogs=frozenset({"system", "temp"}),
     ),
 }
 

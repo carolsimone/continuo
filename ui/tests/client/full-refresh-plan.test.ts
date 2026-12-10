@@ -13,7 +13,10 @@ const rebuild = (table: string) => ({
 });
 
 function preview(over: Partial<RunPreview>): RunPreview {
-  return { release_id: 'rel-9', operation: 'full_refresh', drop_semantics: 'schema_bound', tasks: [], refresh_on_schedule: [], refusal: null, ...over };
+  return {
+    release_id: 'rel-9', operation: 'full_refresh', drop_semantics: 'schema_bound', replaces_seed_table: false,
+    tasks: [], refresh_on_schedule: [], refusal: null, ...over,
+  };
 }
 
 describe('planSteps', () => {
@@ -37,9 +40,10 @@ describe('planSteps', () => {
     ]);
   });
 
-  it('says a late_binding warehouse replaces the table and a rebuilt view may be stale, and names a dormant node as run by hand', () => {
+  it('says the seed load macro replaces the table on Trino and a rebuilt view may be stale, and names a dormant node as run by hand', () => {
     const steps = planSteps(preview({
       drop_semantics: 'late_binding',
+      replaces_seed_table: true,
       tasks: [{ ...seedTask, overrides_full_refresh_setting: false, dependents_check_mode: 'report' }, rebuild('v_seed_summary')],
       refresh_on_schedule: [{ node_key: 'analytics.orders_dormant', schedule_name: '', materialized: 'table' }],
     }), 'analytics', 'seed_table_1');
@@ -49,6 +53,23 @@ describe('planSteps', () => {
       { text: "Replace the table with the CSV's rows in one commit, never dropping it." },
       { text: 'Rebuild 1 continuo view: analytics.v_seed_summary.', detail: 'It may be stale until its rebuild ends.' },
       { text: 'analytics.orders_dormant refreshes only when run by hand.' },
+    ]);
+  });
+
+  it('says a DuckDB load drops the table, though its rebuilt views may be stale as on Trino', () => {
+    const steps = planSteps(preview({
+      drop_semantics: 'late_binding',
+      replaces_seed_table: false,
+      tasks: [seedTask, rebuild('v_seed_summary')],
+    }), 'analytics', 'seed_table_1');
+
+    expect(steps).toEqual([
+      { text: 'Check what reads analytics.seed_table_1.' },
+      {
+        text: 'Drop the table and load the CSV into a new one.',
+        detail: 'This seed sets +full_refresh: false. Your full refresh overrides it for this run only.',
+      },
+      { text: 'Rebuild 1 continuo view: analytics.v_seed_summary.', detail: 'It may be stale until its rebuild ends.' },
     ]);
   });
 

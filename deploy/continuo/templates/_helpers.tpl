@@ -150,7 +150,7 @@ app.kubernetes.io/name: {{ .name }}
      way rather than rendering a chart that may silently skip validation. */}}
 {{- define "continuo.validation.image" -}}
 {{- $eng := .Values.validation.engine | default "postgres" -}}
-{{- $supported := list "postgres" "trino" -}}
+{{- $supported := list "postgres" "trino" "duckdb" -}}
 {{- if not (has $eng $supported) -}}
 {{- fail (printf "validation.engine=%q is not available: only %s have a published continuo-python-runtime image today. Adding an engine means publishing its continuo-python-runtime-<engine> library + image; it ALSO means you (the operator) must supply that engine's own warehouse connection (set validation.createWarehouseSecret=false and provide a Secret with THAT engine's keys — e.g. the trino library reads TRINO_*, not POSTGRES_*) and configure your dbt team images with that engine's dbt profile. See the validation: block in values.yaml." $eng (join ", " $supported)) -}}
 {{- end -}}

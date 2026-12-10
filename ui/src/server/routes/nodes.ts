@@ -235,6 +235,7 @@ export function createNodesRouter(runClient: GrpcClient, graphClient: GrpcGraphC
           release_id:          response.release_id,
           operation:           response.operation,
           drop_semantics:      response.drop_semantics,
+          replaces_seed_table: Boolean(response.replaces_seed_table),
           tasks:               response.tasks ?? [],
           refresh_on_schedule: response.refresh_on_schedule ?? [],
           refusal:             response.refusal ?? null,

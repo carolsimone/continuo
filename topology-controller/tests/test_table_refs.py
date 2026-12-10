@@ -1,4 +1,5 @@
 import pytest
+from config.config import _ENGINE_DIALECTS
 from domain.exceptions import InvalidCompiledSqlError, UnqualifiedTableReferenceError
 from domain.model import ManifestNode
 from service.table_refs import referenced_tables
@@ -28,6 +29,20 @@ def test_a_table_named_twice_across_sqls_is_returned_once():
 
 def _read_tuples(sql: str, dialect: str = "trino") -> list[tuple[str, str, str]]:
     return [(r.catalog, r.schema, r.table) for r in referenced_tables(_node(sql), dialect=dialect)]
+
+
+def test_a_duckdb_read_parses_under_the_duckdb_dialect_only():
+    """A POSITIONAL JOIN is DuckDB SQL: the duckdb dialect reads both tables of a
+    DuckLake's three-part names, and the postgres dialect cannot parse it."""
+    sql = 'SELECT o.id FROM "lake"."main"."orders" AS o POSITIONAL JOIN lake.main.labels AS l'
+    assert _read_tuples(sql, "duckdb") == [("lake", "main", "orders"), ("lake", "main", "labels")]
+    with pytest.raises(InvalidCompiledSqlError):
+        referenced_tables(_node(sql), dialect="postgres")
+
+
+def test_duckdbs_own_select_forms_name_their_tables():
+    assert _read_tuples("SELECT * EXCLUDE (secret) FROM lake.main.orders", "duckdb") == [("lake", "main", "orders")]
+    assert _read_tuples("FROM lake.main.orders SELECT id", "duckdb") == [("lake", "main", "orders")]
 
 
 def test_the_same_schema_and_table_under_two_catalogs_returns_both_in_first_seen_order():
@@ -118,7 +133,8 @@ def test_invalid_sql_raises_invalid_compiled_sql():
 
 # A name with no schema is a CTE reference only where a CTE of that name is in
 # scope, the rule continuo-python-runtime's validate applies to the same reads.
-ENGINE_DIALECTS = ["postgres", "trino"]
+# Every engine's dialect runs these cases.
+ENGINE_DIALECTS = sorted(set(_ENGINE_DIALECTS.values()))
 
 
 def _unqualified_table(sql: str, dialect: str) -> str:

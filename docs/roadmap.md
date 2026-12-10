@@ -8,8 +8,8 @@ This page is what comes **next**.
 ### More warehouse engines for the Python runtime
 **Tracking:** [#517](https://github.com/carolsimone/continuo/issues/517)
 
-`continuo-python-runtime` runs validation and Python nodes on **Postgres** and
-**Trino** today, both behind a single `WarehouseAdapter` port — one adapter per
+`continuo-python-runtime` runs validation and Python nodes on **Postgres**,
+**Trino** and **DuckDB** today, both behind a single `WarehouseAdapter` port — one adapter per
 engine, discovered at runtime. The next engines are **Spark**, **BigQuery**, and
 **Snowflake**. Each is a new adapter against that same port, plus an
 engine-matched runtime image and a `validation.engine` value in the Helm chart.

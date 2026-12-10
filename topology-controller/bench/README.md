@@ -41,7 +41,7 @@ there.
 | `--reps` | `3` | Repetitions of each size. Each repetition runs in a new process. |
 | `--columns` | `20` | Columns of every model, and of every python node's output. At least 3. |
 | `--put-latency-ms` | `0.0` | Milliseconds every S3 put and download sleeps, standing in for a network round trip. |
-| `--dialect` | `postgres` | The warehouse's SQL dialect, `postgres` or `trino`. |
+| `--dialect` | `postgres` | The warehouse's SQL dialect: `postgres`, `trino` or `duckdb`. |
 | `--ontology` | off | Release the estate with an ontology that every model, seed and python node binds to, and parse it with the install's ontology switch on ([below](#the-ontology-estate)). |
 | `--out` | required | The JSON-lines file to write. |
 
