@@ -152,7 +152,7 @@ func TestTaskAttemptReadRepository_ReturnsTheDependentsCheckFindings(t *testing.
 	storeFindings(t, db, tasks[0], 0, pkgevents.DependentsCheckFindings{
 		DropSemantics: "cascade", Completeness: "complete", Checked: true,
 		Dependents: []pkgevents.DependentObject{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi_owner", Depth: 1, Allowed: false}},
-		Probes:     []pkgevents.ViewProbe{{Schema: "bi", Name: "fx_rates_report", OK: false, Error: "relation does not exist"}},
+		Drops:      []pkgevents.DependentDrop{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: "failed", Error: "Access Denied"}},
 	})
 
 	rows, _, err := postgres.NewTaskAttemptReadRepository(db).ListRunAttempts(context.Background(), pkgevents.DefaultTenantID, runID, nil, 50, 0)
@@ -163,7 +163,7 @@ func TestTaskAttemptReadRepository_ReturnsTheDependentsCheckFindings(t *testing.
 	assert.Equal(t, &seedreload.Findings{
 		DropSemantics: "cascade", Completeness: "complete", Checked: true,
 		Dependents: []seedreload.Dependent{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi_owner", Depth: 1}},
-		Probes:     []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", Error: "relation does not exist"}},
+		Drops:      []seedreload.Drop{{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: seedreload.DropFailed, Error: "Access Denied"}},
 	}, rows[0].DependentsCheck)
 	assert.Nil(t, rows[1].DependentsCheck)
 }

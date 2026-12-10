@@ -126,7 +126,7 @@ func TestAttemptRepository_StoresTheDependentsCheckFindings(t *testing.T) {
 	findings := &seedreload.Findings{
 		DropSemantics: "cascade", Completeness: "complete", Checked: true,
 		Dependents: []seedreload.Dependent{{Schema: "stg", Name: "v", Kind: "view", Owner: "svc", Depth: 1, Allowed: true}},
-		Probes:     []seedreload.Probe{{Schema: "stg", Name: "v", OK: true}},
+		Drops:      []seedreload.Drop{{Schema: "stg", Name: "v", Kind: "view", Outcome: seedreload.DropDropped}},
 	}
 	none := &seedreload.Findings{DropSemantics: "restrict", Completeness: "partial"}
 

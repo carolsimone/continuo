@@ -558,7 +558,7 @@ execution-controller runs it in the seed-build pod against the seed's production
 **Applying the findings** (`Notice.ApplyFindings`).
 On either branch of `seed.build.completed:v1`, each entry's findings update its seed's notice (an entry for a seed without a notice is logged and ignored): `warehouse` records `checked`, `completeness` and the dependants outside the allowed set as `outside_continuo` (`object` the lowercased `schema.name`, `kind`, `owner`).
 A `refused` notice stays refused.
-On a schema-bound warehouse a checked dependents check that lists an object outside continuo, or whose `completeness` is `none`, predicts `stops` with `stop_reason` `unowned_dependents`; anything else predicts `reloads`.
+On every warehouse a checked dependents check that lists an object outside continuo, or whose `completeness` is `none`, predicts `stops` with `stop_reason` `unowned_dependents`, since the promote-seed run's load runs its dependents check in `check` mode; anything else predicts `reloads`.
 
 **Reading them.**
 The notices are stored on the run (`release_checks.notices`) and returned by `GET /releases/{id}` and by `GetReleaseNotices` on `release.v1.ReleaseQuery`.

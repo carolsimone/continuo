@@ -173,14 +173,14 @@ export interface TaskAttempt {
 }
 
 // A dependents check's findings: the objects that depend on the seed (allowed
-// marks the ones the load may drop) and the probe of each view outside the
-// allowed set that the dependents check found.
+// marks the ones the load may drop) and, on a late-binding warehouse, what the
+// drop after a successful load did to each object an operator acknowledged.
 export interface DependentsCheck {
   drop_semantics: string;
   completeness: string;
   checked: boolean;
   dependents: DependentObject[];
-  probes: ViewProbe[];
+  drops: DependentDrop[];
 }
 
 export interface DependentObject {
@@ -192,10 +192,13 @@ export interface DependentObject {
   allowed: boolean;
 }
 
-export interface ViewProbe {
+// What the drop after a seed's load did to one acknowledged object: dropped,
+// skipped (it no longer reads the seed) or failed, with why.
+export interface DependentDrop {
   schema: string;
   name: string;
-  ok: boolean;
+  kind: string;
+  outcome: 'dropped' | 'skipped' | 'failed';
   error: string;
 }
 

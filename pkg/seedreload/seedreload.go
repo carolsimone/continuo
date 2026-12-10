@@ -1,9 +1,11 @@
 // Package seedreload decides what the load of a seed does to the objects that
-// read it. A seed's load either leaves its table in place or drops and
-// re-creates it. When it drops the table, the views built on it go with it
-// (schema_bound engines) or turn stale (late_binding engines), so the plan
-// names the views the run rebuilds and the nodes below them that wait for
-// their schedule. The package is pure: it reads a Graph and returns a Plan.
+// read it. The rule is the same on every engine: a plain load keeps the
+// seed's table and its column types, and a full refresh creates the table
+// again. When it does, the views built on it go with it (schema_bound
+// engines) or may turn stale (late_binding engines), so the plan names the
+// views the run rebuilds and the nodes below them that wait for their
+// schedule, and the dependents check stops the load on any other object that
+// reads the table. The package is pure: it reads a Graph and returns a Plan.
 package seedreload
 
 import (

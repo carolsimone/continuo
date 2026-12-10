@@ -139,7 +139,7 @@ The operation that rebuilds a node's table from nothing instead of adding to it.
 _Avoid_: rebuild, reset, reload
 
 **Full refresh setting**:
-A seed's `+full_refresh` value in its dbt project. When it is false, a seed reload keeps the table, and only an operator's full refresh drops it, for that one run.
+A seed's `+full_refresh` value in its dbt project. When it is false, a seed reload keeps the table, and only an operator's full refresh creates it again, for that one run.
 _Avoid_: full refresh flag, full refresh config
 
 **Task timeout**:
@@ -155,11 +155,11 @@ Why an attempt failed, in the words that decide whether it is tried again: the t
 _Avoid_: error type, failure kind
 
 **Seed reload**:
-The load of a seed whose content changed. A load that drops the seed's table also takes away every view built on it, and a load that replaces it can leave them stale, so the same run rebuilds them.
+The load of a seed whose content changed. A plain load keeps the seed's table on every warehouse. A full refresh creates it again: on Postgres that takes away every view built on it, and on Trino it can leave them stale, so the same run rebuilds them.
 _Avoid_: seed refresh, seed promotion
 
 **Dependents check**:
-The check, before a load drops or replaces a seed's table, that lists every object in the warehouse reading that table. On Postgres it stops the load when an object continuo does not rebuild would break, unless an operator has acknowledged that object; on Trino it only reports.
+The check, before a full refresh creates a seed's table again, that lists every object in the warehouse reading that table. On every warehouse it stops the load when an object continuo does not rebuild would break, unless an operator has acknowledged that object. An acknowledged object is gone after the load: Postgres drops it with the table, and on Trino continuo drops it once the load has succeeded.
 _Avoid_: seed preflight, preflight, pre-flight
 
 **Rerun**:

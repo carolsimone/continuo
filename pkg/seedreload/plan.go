@@ -30,9 +30,10 @@ type Request struct {
 type Load struct {
 	// Operation is the operation of the seed's task; an empty one is the run's operation.
 	Operation model.Operation
-	// DropsTable is true when the load re-creates the seed's table: it drops it
-	// on a schema_bound engine and replaces it in one commit on a late_binding
-	// one.
+	// DropsTable is true when the load is a full refresh, which creates the
+	// seed's table again and may change its column types: dbt drops it on a
+	// schema_bound engine, and the seed load macro replaces it in one commit
+	// on a late_binding one. Either way the views below the seed may break.
 	DropsTable bool
 	// Refusal is set when no command can apply the load: the seed never starts.
 	Refusal model.FailureReason
@@ -46,7 +47,8 @@ type Load struct {
 	OverridesFullRefreshSetting bool
 }
 
-// Rebuild is a node the run rebuilds because the load drops the seed's table.
+// Rebuild is a node the run rebuilds because the load creates the seed's
+// table again.
 type Rebuild struct {
 	Key, Materialized, Schedule, Relation string
 	// Operation is the operation of the rebuild's task; an empty one is the run's operation.
@@ -71,8 +73,8 @@ type Plan struct {
 	RefreshOnSchedule []Boundary
 }
 
-// PlanSeed decides the load of req.Seed and, when it drops the seed's table,
-// walks down the graph to find the views to rebuild.
+// PlanSeed decides the load of req.Seed and, when it creates the seed's table
+// again, walks down the graph to find the views to rebuild.
 func PlanSeed(req Request, g Graph) Plan {
 	p := Plan{Seed: req.Seed, Family: req.Family, Load: planLoad(req)}
 	if !p.Load.DropsTable || p.Load.Refusal != "" {
@@ -82,16 +84,18 @@ func PlanSeed(req Request, g Graph) Plan {
 	return p
 }
 
-// planLoad applies the load rules: whether the table is dropped, which
-// operation the seed's task runs, whether the task overrides the seed's full
-// refresh setting and whether the load is refused. On every engine an
+// planLoad applies the load rules, which are the same on every engine:
+// whether the load creates the table again, which operation the seed's task
+// runs, whether the task overrides the seed's full refresh setting and whether
+// the load is refused. A plain load keeps the table and its column types on
+// every engine (on Postgres dbt truncates it, on Trino continuo-dbt's seed load
+// macro replaces its rows in one commit), so it plans nothing below the seed.
+// A full refresh creates the table again and may change its column types: an
+// operator's full refresh, +full_refresh: true, or a column change. An
 // operator's full refresh of a seed whose +full_refresh is false overrides the
 // setting for that one run; an automatic load never does, so a column change
 // of such a seed is refused. A full refresh or a column change of a seed that
-// leaves the setting unset runs the full_refresh operation. On a late_binding
-// engine (Trino) continuo-dbt's seed load macro replaces the table on
-// every load, in one commit, so every load is planned as one that re-creates
-// the table: the views below it are rebuilt.
+// leaves the setting unset runs the full_refresh operation.
 func planLoad(req Request) Load {
 	operator := req.Trigger == TriggerFullRefresh
 	columns := req.Change == ChangeColumns
@@ -113,28 +117,13 @@ func planLoad(req Request) Load {
 	}
 
 	wantsFull := operator || columns
-	lateBinding := req.Family == warehouse.LateBinding
-	replaces := ""
-	if lateBinding {
-		replaces = "on " + warehouse.DisplayName(req.Engine) + " every load replaces the table"
-	}
 	switch setting := req.Seed.FullRefresh; {
 	case setting != nil && !*setting && operator:
-		overridden := "+full_refresh: false is overridden for this run, so the table is dropped and created again"
-		if lateBinding {
-			overridden = "+full_refresh: false is overridden for this run, so the table is created again"
-		}
 		return Load{Operation: model.OperationRun, DropsTable: true, OverridesFullRefreshSetting: true,
-			Reason: join(lead, overridden, replaces)}
+			Reason: join(lead, overriddenReason(req.Family))}
 	case setting != nil && !*setting && columns:
 		return Load{Operation: model.OperationFullRefresh, Refusal: model.FailureReasonSeedFullRefreshDisabled,
 			Reason: join(lead, "+full_refresh: false keeps the table, so no command can apply the change")}
-	}
-	if lateBinding {
-		if req.Seed.FullRefresh == nil && wantsFull {
-			return Load{Operation: model.OperationFullRefresh, DropsTable: true, Reason: join(lead, replaces, unvalidated(req))}
-		}
-		return Load{Operation: model.OperationRun, DropsTable: true, Reason: join(lead, replaces, unvalidated(req))}
 	}
 
 	const recreates = "+full_refresh: true re-creates the table on every load"
@@ -148,6 +137,17 @@ func planLoad(req Request) Load {
 	default:
 		return Load{Operation: model.OperationFullRefresh, DropsTable: true, Reason: join(lead, unvalidated(req))}
 	}
+}
+
+// overriddenReason says that an operator's full refresh overrides
+// +full_refresh: false and how the engine creates the table again: dbt drops
+// it on a schema_bound engine, and the seed load macro replaces it in one
+// commit on a late_binding one.
+func overriddenReason(family warehouse.Family) string {
+	if family == warehouse.LateBinding {
+		return "+full_refresh: false is overridden for this run, so the table is created again"
+	}
+	return "+full_refresh: false is overridden for this run, so the table is dropped and created again"
 }
 
 // unvalidated is the notice that ends the reason of a column change whose
@@ -314,19 +314,15 @@ type DependentsCheck struct {
 	Acknowledged []string
 }
 
-// DependentsCheck returns the check for the load, in check mode on a schema_bound
-// engine and report mode on a late_binding one, or nil when the load drops
-// nothing or is refused.
+// DependentsCheck returns the check for the load, in check mode on every
+// engine, or nil when the load keeps the table or is refused.
 func (p Plan) DependentsCheck(acknowledged []string) *DependentsCheck {
-	mode := ReportMode
-	if p.Family == warehouse.SchemaBound {
-		mode = CheckMode
-	}
-	return p.dependentsCheck(mode, acknowledged)
+	return p.dependentsCheck(CheckMode, acknowledged)
 }
 
-// ReportDependentsCheck returns the report-mode dependents check with nothing acknowledged,
-// or nil when the load drops nothing or is refused.
+// ReportDependentsCheck returns the report-mode dependents check with nothing
+// acknowledged, the one a release's seed-build leg runs, or nil when the load
+// keeps the table or is refused.
 func (p Plan) ReportDependentsCheck() *DependentsCheck {
 	return p.dependentsCheck(ReportMode, nil)
 }

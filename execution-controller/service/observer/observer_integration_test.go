@@ -5,7 +5,6 @@ package observer
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"slices"
@@ -53,7 +52,6 @@ type harness struct {
 	look  *fakeLookup
 	term  *fakeTerminator
 	logs  *fakeLogs
-	probe *fakeProber
 	up    *fakeUploader
 	q     *fakeQueue
 	m     *fakeMetrics
@@ -69,14 +67,14 @@ func newHarness(t testing.TB) *harness {
 	cache := &fakeCache{}
 	h := &harness{db: db, repo: postgres.NewDeploymentsRepository(db, logger), cache: cache,
 		look: &fakeLookup{cache: cache, live: map[string]model.JobObservation{}}, term: &fakeTerminator{}, logs: &fakeLogs{},
-		probe: &fakeProber{}, up: &fakeUploader{}, q: &fakeQueue{}, m: &fakeMetrics{}, stop: &fakeStopMetrics{},
+		up: &fakeUploader{}, q: &fakeQueue{}, m: &fakeMetrics{}, stop: &fakeStopMetrics{},
 		// Postgres keeps timestamps to the microsecond; a clock finer than that
 		// would make a duration read back from a stored time miss by nanoseconds.
 		now: time.Now().UTC().Truncate(time.Microsecond)}
 	h.o = New(Config{StartTimeout: 15 * time.Minute, ErrorMessageMaxLen: 4096, LogTailLines: 50}, Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger) },
 		Observed: postgres.NewObservedDeployments(db, logger), Cache: h.cache, Lookup: h.look, Terminator: h.term,
-		Logs: h.logs, Prober: h.probe, Uploader: h.up, Queue: h.q, Outcomes: outcomes.NewRecorder(logger), Metrics: h.m,
+		Logs: h.logs, Uploader: h.up, Queue: h.q, Outcomes: outcomes.NewRecorder(logger), Metrics: h.m,
 		Cancelled: postgres.NewCancelledRunsRepository(db), StopMetrics: h.stop, Logger: logger,
 	})
 	h.o.now = func() time.Time { return h.now }
@@ -1160,7 +1158,6 @@ func TestProcess_AnImageContractMismatchBlockFailsTheAttemptInvalid(t *testing.T
 // A seed attempt that succeeded reports what its dependents check found.
 func TestSettle_TheFinalReportCarriesTheDependentsCheckFindings(t *testing.T) {
 	h := newHarness(t)
-	h.probe.log = probeBlock(true, `[]`)
 	dep := h.startedSeed(t, h.now.Add(-time.Minute), seedreload.ReportMode)
 	h.logs.containers = map[string]string{model.DependentsCheckContainer: dependentsCheckBlock("success", "unowned_dependents",
 		`"checked":true,"dependents":[{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":false}]`)}
@@ -1207,155 +1204,3 @@ func TestSettle_ACheckThatStoppedTheLoadFailsTheAttemptWithItsReason(t *testing.
 const outsideViewFindings = `"checked":true,"dependents":[` +
 	`{"schema":"analytics","name":"fx_rates_current","kind":"view","owner":"analytics","depth":1,"allowed":true},` +
 	`{"schema":"bi","name":"fx_rates_report","kind":"view","owner":"bi","depth":1,"allowed":false}]`
-
-// succeededSeed stores a seed attempt of mode whose Job succeeded and whose
-// dependents check printed findings.
-func (h *harness) succeededSeed(t *testing.T, mode seedreload.DependentsCheckMode, findings string) *model.Deployment {
-	t.Helper()
-	dep := h.startedSeed(t, h.now.Add(-time.Minute), mode)
-	h.logs.containers = map[string]string{model.DependentsCheckContainer: dependentsCheckBlock("success", "", findings)}
-	h.cache.set(dep.JobName(), model.JobObservation{JobPresent: true, JobSucceeded: true,
-		Pods: []model.PodObservation{endedPod(model.PodSucceeded, h.now.Add(-50*time.Second), h.now.Add(-20*time.Second), 0, "Completed")}})
-	return dep
-}
-
-// probesOfReport is the dependents_check.probes of the only report written.
-func (h *harness) probesOfReport(t *testing.T) any {
-	t.Helper()
-	reports := h.reports(t)
-	require.Len(t, reports, 1)
-	assert.Equal(t, "succeeded", reports[0]["status"])
-	findings, ok := reports[0]["dependents_check"].(map[string]any)
-	require.True(t, ok, "the report carries the findings")
-	return findings["probes"]
-}
-
-func TestSettleEnded_ProbesTheExternalViewsOfALateBindingLoadThatSucceeded(t *testing.T) {
-	h := newHarness(t)
-	h.probe.log = probeBlock(true, `[{"schema":"bi","name":"fx_rates_report","ok":false,"error":"VIEW_IS_STALE"}]`)
-	dep := h.succeededSeed(t, seedreload.ReportMode, outsideViewFindings)
-
-	require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-	require.Len(t, h.probe.requests, 1)
-	assert.Equal(t, dep.JobName(), h.probe.requests[0].JobName)
-	assert.Equal(t, "e2e_schema.ftable_e", h.probe.requests[0].NodeID)
-	assert.Equal(t, []string{"bi.fx_rates_report"}, h.probe.requests[0].Views, "only the view outside the allowed set")
-	assert.Equal(t, []any{map[string]any{"schema": "bi", "name": "fx_rates_report", "ok": false, "error": "VIEW_IS_STALE"}}, h.probesOfReport(t))
-	kept := h.reload(t, dep.JobName()).Facts().DependentsCheck
-	require.NotNil(t, kept)
-	assert.Equal(t, []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", Error: "VIEW_IS_STALE"}}, kept.Probes)
-}
-
-func TestSettleEnded_DoesNotProbeWithoutAReasonTo(t *testing.T) {
-	t.Run("the load failed", func(t *testing.T) {
-		h := newHarness(t)
-		dep := h.startedSeed(t, h.now.Add(-time.Minute), seedreload.ReportMode)
-		h.logs.containers = map[string]string{model.DependentsCheckContainer: dependentsCheckBlock("success", "", outsideViewFindings)}
-		h.cache.set(dep.JobName(), model.JobObservation{JobPresent: true, JobFailed: true,
-			Pods: []model.PodObservation{endedPod(model.PodFailed, h.now.Add(-40*time.Second), h.now.Add(-10*time.Second), 1, "Error")}})
-
-		require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-		assert.Empty(t, h.probe.requests)
-	})
-	t.Run("nothing is outside the allowed set", func(t *testing.T) {
-		h := newHarness(t)
-		dep := h.succeededSeed(t, seedreload.ReportMode, `"checked":true,"dependents":[`+
-			`{"schema":"analytics","name":"fx_rates_current","kind":"view","owner":"analytics","depth":1,"allowed":true}]`)
-
-		require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-		assert.Empty(t, h.probe.requests)
-		assert.Nil(t, h.probesOfReport(t))
-	})
-	t.Run("the dependents check ran in check mode on a schema-bound warehouse", func(t *testing.T) {
-		h := newHarness(t)
-		dep := h.succeededSeed(t, seedreload.CheckMode, outsideViewFindings)
-
-		require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-		assert.Empty(t, h.probe.requests)
-	})
-	t.Run("the attempt is no seed with a dependents check", func(t *testing.T) {
-		h := newHarness(t)
-		dep := h.started(t, 0, h.now.Add(-time.Minute))
-		h.cache.set(dep.JobName(), model.JobObservation{JobPresent: true, JobSucceeded: true,
-			Pods: []model.PodObservation{endedPod(model.PodSucceeded, h.now.Add(-50*time.Second), h.now.Add(-20*time.Second), 0, "Completed")}})
-
-		require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-		assert.Empty(t, h.probe.requests)
-	})
-}
-
-func TestSettleEnded_AProbeThatCannotRunMarksEachViewNotProbed(t *testing.T) {
-	for name, tc := range map[string]struct {
-		log  string
-		err  error
-		want string
-	}{
-		"the probe fails": {err: errors.New("deadline exceeded"), want: "not probed: deadline exceeded"},
-		"the warehouse is unreachable": {log: probeBlock(false, `[]`),
-			want: "not probed: warehouse_unreachable: connection refused"},
-		"the probe prints no result": {log: "nothing useful", want: "not probed: the probe printed no result"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHarness(t)
-			h.probe.log, h.probe.err = tc.log, tc.err
-			dep := h.succeededSeed(t, seedreload.ReportMode, outsideViewFindings)
-
-			require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-			assert.Equal(t, []any{map[string]any{"schema": "bi", "name": "fx_rates_report", "ok": false, "error": tc.want}}, h.probesOfReport(t))
-		})
-	}
-}
-
-// An attempt that is settled is not settled, nor probed, again.
-func TestSettleEnded_ProbesOnlyOnceAnAttemptIsSettled(t *testing.T) {
-	h := newHarness(t)
-	h.probe.log = probeBlock(true, `[]`)
-	dep := h.succeededSeed(t, seedreload.ReportMode, outsideViewFindings)
-
-	require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-	require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-	assert.Len(t, h.probe.requests, 1)
-}
-
-// The findings of a pod awaiting its stop are stored before its attempt ends;
-// the probe of the settle that follows still reaches the report.
-func TestSettleEnded_ProbesFindingsAnEarlierRecordPassAlreadyStored(t *testing.T) {
-	h := newHarness(t)
-	h.probe.log = probeBlock(true, `[{"schema":"bi","name":"fx_rates_report","ok":true,"error":""}]`)
-	dep := h.startedSeed(t, h.now.Add(-time.Hour), seedreload.ReportMode)
-	h.logs.containers = map[string]string{model.DependentsCheckContainer: dependentsCheckBlock("success", "", outsideViewFindings)}
-	h.logs.full = "partial output"
-	pod := runningPod(h.now.Add(-50 * time.Minute))
-	pod.DeletingSince = ts(h.now)
-	h.cache.set(dep.JobName(), model.JobObservation{JobPresent: true, Pods: []model.PodObservation{pod}})
-
-	require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-	stored := h.reload(t, dep.JobName()).Facts()
-	require.NotEmpty(t, stored.LogKey, "the record pass read the log")
-	require.NotNil(t, stored.DependentsCheck, "and stored the findings")
-	require.Empty(t, stored.DependentsCheck.Probes)
-	require.Empty(t, h.probe.requests, "nothing is probed while the attempt runs")
-
-	h.cache.set(dep.JobName(), model.JobObservation{JobPresent: true, JobSucceeded: true,
-		Pods: []model.PodObservation{endedPod(model.PodSucceeded, h.now.Add(-50*time.Minute), h.now.Add(-time.Minute), 0, "Completed")}})
-	require.NoError(t, h.o.Process(context.Background(), dep.JobName()))
-
-	assert.Len(t, h.probe.requests, 1)
-	reports := h.reports(t)
-	require.Len(t, reports, 2, "the running report, then the final one")
-	assert.Equal(t, "succeeded", reports[1]["status"])
-	findings, ok := reports[1]["dependents_check"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, []any{map[string]any{"schema": "bi", "name": "fx_rates_report", "ok": true}}, findings["probes"])
-	kept := h.reload(t, dep.JobName()).Facts().DependentsCheck
-	require.NotNil(t, kept)
-	assert.Len(t, kept.Probes, 1)
-}

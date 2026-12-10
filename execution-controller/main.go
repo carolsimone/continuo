@@ -394,11 +394,10 @@ func main() {
 	}
 	runWorker("deploy_dispatcher", deployDispatcher.Run)
 
-	// The view probe of a late-binding seed load runs as a Job of
-	// execution-controller's own: the worker reports probe before they store
-	// the load's exit record, and the observer for a seed load whose Job
-	// execution-controller created itself before the upgrade.
-	viewProber := k8s.NewViewProber(k8sClient, cfg.K8sNamespace, logger)
+	// The drop of the objects an operator acknowledged after a late-binding
+	// seed load runs as a Job of execution-controller's own: the worker
+	// reports drop them before they store the load's exit record.
+	dependentsDropper := k8s.NewDependentsDropper(k8sClient, cfg.K8sNamespace, logger)
 	// The observer follows every created Job to its end: it records what each
 	// attempt shows, ends one that cannot start, and reports its result once
 	// its pods are finished or gone. Every minute it queues every started
@@ -415,7 +414,6 @@ func main() {
 		Lookup:      jobWatch,
 		Terminator:  jobControl,
 		Logs:        jobControl,
-		Prober:      viewProber,
 		Uploader:    logUploader,
 		Queue:       observations,
 		Outcomes:    outcomes.NewRecorder(logger),
@@ -524,7 +522,7 @@ func main() {
 	// run, as the observer settles the attempts execution-controller runs.
 	workerReports := workerreports.New(workerreports.Deps{
 		NewUoW: uowFactory, Uploader: logUploader, StopMetrics: observerMetrics,
-		Intents: postgres.NewIntentNotifier(pgDB), Prober: viewProber, Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
+		Intents: postgres.NewIntentNotifier(pgDB), Dropper: dependentsDropper, Logger: logger, ErrorMessageMaxLen: cfg.ErrorMessageMaxLength,
 	})
 	// The files the workers' Jobs read and write: the worker asks for each
 	// input and hands over each output by the id its Run's recipe gives it,

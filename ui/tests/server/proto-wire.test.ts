@@ -461,7 +461,7 @@ describe('proto wire: run.proto', () => {
       dependents_check: {
         drop_semantics: 'cascade', completeness: 'complete', checked: true,
         dependents: [{ schema: 'bi', name: 'fx_rates_report', kind: 'view', owner: 'bi_owner', depth: 2, allowed: false }],
-        probes: [{ schema: 'bi', name: 'fx_rates_report', ok: false, error: 'no such relation' }],
+        drops: [{ schema: 'bi', name: 'fx_rates_report', kind: 'view', outcome: 'failed', error: 'Access Denied' }],
       },
     };
     const second = { ...attempt, task_id: 'task-2', attempt: 0, status: 'succeeded', dependents_check: null };

@@ -1233,9 +1233,9 @@ refresh's run, a Trino materialized view's `full_refresh`).
 `plan_reason` is why `run-controller` chose that operation or
 added the task, omitted when empty.
 `dependents_check`, omitted on every task but
-a seed load that drops its table, is `{mode, engine_family, relation, allowed,
-acknowledged}` (`pkg/events.DependentsCheck`): `mode` `check` (schema-bound) or
-`report` (late-binding), `engine_family` `schema_bound` or `late_binding`,
+a seed load that creates its table again, is `{mode, engine_family, relation, allowed,
+acknowledged}` (`pkg/events.DependentsCheck`): `mode` `check` on every warehouse
+(`report` only on a dispatch an earlier `run-controller` planned), `engine_family` `schema_bound` or `late_binding`,
 `relation` the seed's `<schema>.<table>`, `allowed` the relations of the views
 the run rebuilds and `acknowledged` the objects an operator named; both lists
 are always arrays, `[]` when empty.
@@ -1291,13 +1291,15 @@ JSON `payload` of `{run_id, task_id, attempt, job_name,
 status, queued_at, started_at, finished_at, execution_seconds, exit_code,
 failure_class, failure_reason, error_message, log_s3_key, run_results_uri,
 parse_cache, parse_cache_reason, dependents_check}` (`pkg/events.TaskStatusReport`, pinned by
-`pkg/events/testdata/task_status_updated_{queued,running,succeeded,failed,dependents_check}.json`).
+`pkg/events/testdata/task_status_updated_{queued,running,succeeded,failed,dependents_check,dependents_drop}.json`).
 `dependents_check`, omitted on a report of an attempt that ran no dependents check, is
 what the seed's dependents check found (`pkg/events.DependentsCheckFindings`):
-`{drop_semantics, completeness, checked, dependents, probes}`, each dependant
-`{schema, name, kind, owner, depth, allowed}` and each probe `{schema, name,
-ok, error}`; `dependents` is always an array, and `probes`, the answers of the
-probes of a late-binding load's outside views, is omitted when no probe ran.
+`{drop_semantics, completeness, checked, dependents, drops}`, each dependant
+`{schema, name, kind, owner, depth, allowed}` and each drop `{schema, name,
+kind, outcome, error}`; `dependents` is always an array, and `drops`, what the
+drop after a successful late-binding load did to each object an operator
+acknowledged (`outcome` `dropped`, `skipped` or `failed`, `error` only on a
+failure), is omitted when no drop ran.
 `run-controller` stores it on the attempt (`task_attempts.dependents_check_findings`).
 `status` is a value of the `attempt_status` vocabulary, `queued`, `running`,
 `succeeded`, `failed` or `stopped`; a report is cumulative, carrying every fact known of

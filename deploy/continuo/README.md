@@ -226,7 +226,7 @@ Every container in this chart, bundled or not, gets:
   - **the Flyway migration Job** — Flyway writes its migration report files
     under `/flyway` on every run; there is no flag to suppress that.
 - **Locked-down Job pods.** The pods of the Jobs execution-controller creates
-  (tasks, release check legs, schema Jobs, the view probe) run under the Job
+  (tasks, release check legs, schema Jobs, the dependents drop) run under the Job
   ServiceAccount (`execution.jobServiceAccount`, default `continuo-job`), which
   the chart creates with no Role or RoleBinding and with
   `automountServiceAccountToken: false`, so no Job pod holds a Kubernetes token.

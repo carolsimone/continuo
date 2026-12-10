@@ -552,9 +552,10 @@ type DependentsCheckFindings struct {
 	Checked bool `protobuf:"varint,3,opt,name=checked,proto3" json:"checked,omitempty"`
 	// dependents are the objects that depend on the seed's table.
 	Dependents []*DependentObject `protobuf:"bytes,4,rep,name=dependents,proto3" json:"dependents,omitempty"`
-	// probes are the answers of the probe of each view outside the allowed set
-	// that the dependents check found; empty when no probe ran.
-	Probes        []*ViewProbe `protobuf:"bytes,5,rep,name=probes,proto3" json:"probes,omitempty"`
+	// drops are what the drop after a successful load on a late-binding
+	// warehouse did to each object an operator acknowledged; empty when no
+	// drop ran.
+	Drops         []*DependentDrop `protobuf:"bytes,6,rep,name=drops,proto3" json:"drops,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -617,9 +618,9 @@ func (x *DependentsCheckFindings) GetDependents() []*DependentObject {
 	return nil
 }
 
-func (x *DependentsCheckFindings) GetProbes() []*ViewProbe {
+func (x *DependentsCheckFindings) GetDrops() []*DependentDrop {
 	if x != nil {
-		return x.Probes
+		return x.Drops
 	}
 	return nil
 }
@@ -709,31 +710,33 @@ func (x *DependentObject) GetAllowed() bool {
 	return false
 }
 
-// ViewProbe is the answer of one view's probe after the seed's load.
-type ViewProbe struct {
+// DependentDrop is what the drop after a seed's load did to one object an
+// operator acknowledged.
+type DependentDrop struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Schema        string                 `protobuf:"bytes,1,opt,name=schema,proto3" json:"schema,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Ok            bool                   `protobuf:"varint,3,opt,name=ok,proto3" json:"ok,omitempty"`      // true when the view answered
-	Error         string                 `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"` // the warehouse's error when it did not; empty otherwise
+	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`       // the kind of object, as the warehouse names it; empty when it no longer reads the seed
+	Outcome       string                 `protobuf:"bytes,4,opt,name=outcome,proto3" json:"outcome,omitempty"` // dropped, skipped (it no longer reads the seed) or failed
+	Error         string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`     // why a failed drop failed; empty otherwise
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ViewProbe) Reset() {
-	*x = ViewProbe{}
+func (x *DependentDrop) Reset() {
+	*x = DependentDrop{}
 	mi := &file_proto_run_v1_run_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ViewProbe) String() string {
+func (x *DependentDrop) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ViewProbe) ProtoMessage() {}
+func (*DependentDrop) ProtoMessage() {}
 
-func (x *ViewProbe) ProtoReflect() protoreflect.Message {
+func (x *DependentDrop) ProtoReflect() protoreflect.Message {
 	mi := &file_proto_run_v1_run_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -745,33 +748,40 @@ func (x *ViewProbe) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ViewProbe.ProtoReflect.Descriptor instead.
-func (*ViewProbe) Descriptor() ([]byte, []int) {
+// Deprecated: Use DependentDrop.ProtoReflect.Descriptor instead.
+func (*DependentDrop) Descriptor() ([]byte, []int) {
 	return file_proto_run_v1_run_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *ViewProbe) GetSchema() string {
+func (x *DependentDrop) GetSchema() string {
 	if x != nil {
 		return x.Schema
 	}
 	return ""
 }
 
-func (x *ViewProbe) GetName() string {
+func (x *DependentDrop) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *ViewProbe) GetOk() bool {
+func (x *DependentDrop) GetKind() string {
 	if x != nil {
-		return x.Ok
+		return x.Kind
 	}
-	return false
+	return ""
 }
 
-func (x *ViewProbe) GetError() string {
+func (x *DependentDrop) GetOutcome() string {
+	if x != nil {
+		return x.Outcome
+	}
+	return ""
+}
+
+func (x *DependentDrop) GetError() string {
 	if x != nil {
 		return x.Error
 	}
@@ -1366,12 +1376,12 @@ type PlannedTask struct {
 	RebuildSeedKey string `protobuf:"bytes,7,opt,name=rebuild_seed_key,json=rebuildSeedKey,proto3" json:"rebuild_seed_key,omitempty"`
 	// overrides_full_refresh_setting is true on the task of a seed whose
 	// +full_refresh: false the operator's full refresh overrides for this run,
-	// so the load drops the table and creates it again.
+	// so the load creates the table again.
 	OverridesFullRefreshSetting bool `protobuf:"varint,8,opt,name=overrides_full_refresh_setting,json=overridesFullRefreshSetting,proto3" json:"overrides_full_refresh_setting,omitempty"`
 	// dependents_check_mode is the mode of the dependents check a seed's load
-	// runs before it drops its table: "check" stops the load on an object
-	// outside continuo that reads the seed and is not acknowledged, "report"
-	// only reports. Empty on a task that drops no table.
+	// runs before it creates its table again: "check" stops the load on an
+	// object outside continuo that reads the seed and is not acknowledged,
+	// "report" only reports. Empty on a task whose load keeps its table.
 	DependentsCheckMode string `protobuf:"bytes,9,opt,name=dependents_check_mode,json=dependentsCheckMode,proto3" json:"dependents_check_mode,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
@@ -1470,7 +1480,7 @@ func (x *PlannedTask) GetDependentsCheckMode() string {
 	return ""
 }
 
-// ScheduledNode is a node below a seed whose load drops its table that the
+// ScheduledNode is a node below a seed whose load creates its table again that the
 // previewed run neither rebuilds nor runs: it refreshes on its own schedule.
 type ScheduledNode struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1593,9 +1603,9 @@ type PreviewSingleNodeRunResponse struct {
 	Tasks             []*PlannedTask         `protobuf:"bytes,4,rep,name=tasks,proto3" json:"tasks,omitempty"`                                                    // sorted by "<schema>.<table>"; empty when refused
 	RefreshOnSchedule []*ScheduledNode       `protobuf:"bytes,5,rep,name=refresh_on_schedule,json=refreshOnSchedule,proto3" json:"refresh_on_schedule,omitempty"` // sorted by node_key
 	// drop_semantics is how the warehouse treats the views of a table a seed's
-	// load drops: "schema_bound" drops them with it (each rebuild is missing
-	// until it ends), "late_binding" leaves them stale until rebuilt. Empty
-	// when no task drops a table.
+	// load creates again: "schema_bound" drops them with it (each rebuild is
+	// missing until it ends), "late_binding" leaves them stale until rebuilt.
+	// Empty when no task creates a table again.
 	DropSemantics string `protobuf:"bytes,6,opt,name=drop_semantics,json=dropSemantics,proto3" json:"drop_semantics,omitempty"`
 	// refusal is set when StartSingleNodeRun would refuse the request; the
 	// response then carries no task.
@@ -5133,27 +5143,28 @@ const file_proto_run_v1_run_proto_rawDesc = "" +
 	"\n" +
 	"log_s3_key\x18\x0e \x01(\tR\blogS3Key\x12&\n" +
 	"\x0frun_results_uri\x18\x0f \x01(\tR\rrunResultsUri\x12J\n" +
-	"\x10dependents_check\x18\x10 \x01(\v2\x1f.run.v1.DependentsCheckFindingsR\x0fdependentsCheck\"\xe2\x01\n" +
+	"\x10dependents_check\x18\x10 \x01(\v2\x1f.run.v1.DependentsCheckFindingsR\x0fdependentsCheck\"\xf2\x01\n" +
 	"\x17DependentsCheckFindings\x12%\n" +
 	"\x0edrop_semantics\x18\x01 \x01(\tR\rdropSemantics\x12\"\n" +
 	"\fcompleteness\x18\x02 \x01(\tR\fcompleteness\x12\x18\n" +
 	"\achecked\x18\x03 \x01(\bR\achecked\x127\n" +
 	"\n" +
 	"dependents\x18\x04 \x03(\v2\x17.run.v1.DependentObjectR\n" +
-	"dependents\x12)\n" +
-	"\x06probes\x18\x05 \x03(\v2\x11.run.v1.ViewProbeR\x06probes\"\x97\x01\n" +
+	"dependents\x12+\n" +
+	"\x05drops\x18\x06 \x03(\v2\x15.run.v1.DependentDropR\x05dropsJ\x04\b\x05\x10\x06R\x06probes\"\x97\x01\n" +
 	"\x0fDependentObject\x12\x16\n" +
 	"\x06schema\x18\x01 \x01(\tR\x06schema\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x14\n" +
 	"\x05owner\x18\x04 \x01(\tR\x05owner\x12\x14\n" +
 	"\x05depth\x18\x05 \x01(\x05R\x05depth\x12\x18\n" +
-	"\aallowed\x18\x06 \x01(\bR\aallowed\"]\n" +
-	"\tViewProbe\x12\x16\n" +
+	"\aallowed\x18\x06 \x01(\bR\aallowed\"\x7f\n" +
+	"\rDependentDrop\x12\x16\n" +
 	"\x06schema\x18\x01 \x01(\tR\x06schema\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
-	"\x02ok\x18\x03 \x01(\bR\x02ok\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\"\xcb\x02\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x18\n" +
+	"\aoutcome\x18\x04 \x01(\tR\aoutcome\x12\x14\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error\"\xcb\x02\n" +
 	"\bSchedule\x12#\n" +
 	"\rschedule_name\x18\x01 \x01(\tR\fscheduleName\x12\x12\n" +
 	"\x04cron\x18\x02 \x01(\tR\x04cron\x12\x1a\n" +
@@ -5582,7 +5593,7 @@ var file_proto_run_v1_run_proto_goTypes = []any{
 	(*TaskAttempt)(nil),                    // 2: run.v1.TaskAttempt
 	(*DependentsCheckFindings)(nil),        // 3: run.v1.DependentsCheckFindings
 	(*DependentObject)(nil),                // 4: run.v1.DependentObject
-	(*ViewProbe)(nil),                      // 5: run.v1.ViewProbe
+	(*DependentDrop)(nil),                  // 5: run.v1.DependentDrop
 	(*Schedule)(nil),                       // 6: run.v1.Schedule
 	(*StartRunRequest)(nil),                // 7: run.v1.StartRunRequest
 	(*StartRunResponse)(nil),               // 8: run.v1.StartRunResponse
@@ -5663,7 +5674,7 @@ var file_proto_run_v1_run_proto_depIdxs = []int32{
 	69, // 11: run.v1.TaskAttempt.finished_at:type_name -> google.protobuf.Timestamp
 	3,  // 12: run.v1.TaskAttempt.dependents_check:type_name -> run.v1.DependentsCheckFindings
 	4,  // 13: run.v1.DependentsCheckFindings.dependents:type_name -> run.v1.DependentObject
-	5,  // 14: run.v1.DependentsCheckFindings.probes:type_name -> run.v1.ViewProbe
+	5,  // 14: run.v1.DependentsCheckFindings.drops:type_name -> run.v1.DependentDrop
 	69, // 15: run.v1.Schedule.next_fire_at:type_name -> google.protobuf.Timestamp
 	69, // 16: run.v1.Schedule.updated_at:type_name -> google.protobuf.Timestamp
 	14, // 17: run.v1.PreviewSingleNodeRunResponse.tasks:type_name -> run.v1.PlannedTask

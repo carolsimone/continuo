@@ -326,10 +326,11 @@ function AttemptRows({ attempts }: { attempts: TaskAttempt[] }) {
 
 // DependentsCheckFindings is the sub-row under a seed attempt that lists what its
 // dependents check found wrong: each dependant outside the set the load may drop and
-// each view whose probe failed. It renders nothing when there is neither.
+// each acknowledged object the drop after the load could not remove. It renders
+// nothing when there is neither.
 function DependentsCheckFindings({ dependentsCheck }: { dependentsCheck: DependentsCheck | null | undefined }) {
   const outside = (dependentsCheck?.dependents ?? []).filter(d => !d.allowed);
-  const failed = (dependentsCheck?.probes ?? []).filter(p => !p.ok);
+  const failed = (dependentsCheck?.drops ?? []).filter(d => d.outcome === 'failed');
   if (outside.length === 0 && failed.length === 0) return null;
   return (
     <tr className="remediation-subrow nodes-row--static">
@@ -347,10 +348,10 @@ function DependentsCheckFindings({ dependentsCheck }: { dependentsCheck: Depende
           )}
           {failed.length > 0 && (
             <>
-              <span className="remediation-subrow__label">failed probes</span>
-              {failed.map(p => (
-                <div className="remediation-subrow__line" key={`${p.schema}.${p.name}`}>
-                  {`${p.schema}.${p.name}: ${p.error}`}
+              <span className="remediation-subrow__label">not dropped</span>
+              {failed.map(d => (
+                <div className="remediation-subrow__line" key={`${d.schema}.${d.name}`}>
+                  {`${d.schema}.${d.name}: ${d.error}`}
                 </div>
               ))}
             </>

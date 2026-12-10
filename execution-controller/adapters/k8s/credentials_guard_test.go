@@ -114,10 +114,10 @@ func jobPodSpecKinds(t *testing.T) map[string]corev1.PodSpec {
 	spec, err = buildSchemaOpPodSpec(schemaOpEnsure, "_candidate_rel1")
 	add("schema op", spec, err)
 
-	probe, err := probeJob(ports.ProbeRequest{JobName: "finance-seed-fx", NodeID: "analytics.seed_fx_rates_eur",
-		Views: []string{"reporting.fx_rates_view"}}, "default")
-	require.NoError(t, err, "probe views")
-	specs["probe views"] = probe.Spec.Template.Spec
+	drop, err := dropJob(ports.DropRequest{JobName: "finance-seed-fx", Schema: "analytics", Table: "seed_fx_rates_eur",
+		Objects: []string{"reporting.fx_rates_view"}}, "default")
+	require.NoError(t, err, "drop dependents")
+	specs["drop dependents"] = drop.Spec.Template.Spec
 	return specs
 }
 

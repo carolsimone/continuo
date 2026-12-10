@@ -33,14 +33,18 @@ func TestDependentsCheckFindings_RoundTripsTheDomain(t *testing.T) {
 			{Schema: "analytics", Name: "fx_rates_current", Kind: "view", Owner: "dbt", Depth: 1, Allowed: true},
 			{Schema: "bi", Name: "fx_rates_report", Kind: "view", Owner: "bi", Depth: 1},
 		},
-		Probes: []seedreload.Probe{{Schema: "bi", Name: "fx_rates_report", Error: "VIEW_IS_STALE"}},
+		Drops: []seedreload.Drop{
+			{Schema: "bi", Name: "fx_rates_report", Kind: "view", Outcome: seedreload.DropDropped},
+			{Schema: "bi", Name: "fx_old", Outcome: seedreload.DropSkipped},
+			{Schema: "bi", Name: "fx_daily", Kind: "view", Outcome: seedreload.DropFailed, Error: "permission denied"},
+		},
 	}
 	assert.Equal(t, d, events.DependentsCheckFindingsOf(d).ToDomain())
 	assert.Nil(t, events.DependentsCheckFindingsOf(nil))
 	assert.Nil(t, (*events.DependentsCheckFindings)(nil).ToDomain())
 }
 
-func TestDependentsCheckFindings_RendersNoDependentsAsAnArrayAndOmitsNoProbes(t *testing.T) {
+func TestDependentsCheckFindings_RendersNoDependentsAsAnArrayAndOmitsNoDrops(t *testing.T) {
 	raw, err := json.Marshal(events.DependentsCheckFindingsOf(&seedreload.Findings{DropSemantics: "late_binding", Completeness: "best_effort", Checked: true}))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"drop_semantics":"late_binding","completeness":"best_effort","checked":true,"dependents":[]}`, string(raw))
@@ -81,4 +85,15 @@ func TestDependentsCheckFindings_ADecodedPayloadWithoutDependentsMarshalsAnEmpty
 		require.NoError(t, err)
 		assert.Contains(t, string(raw), `"dependents":[]`)
 	}
+}
+
+// A report that an older execution-controller wrote with view probes still
+// decodes: the probes are left out, and the findings keep everything else.
+func TestDependentsCheckFindings_AReportWithViewProbesStillDecodes(t *testing.T) {
+	var f events.DependentsCheckFindings
+	require.NoError(t, json.Unmarshal([]byte(`{"drop_semantics":"late_binding","completeness":"best_effort","checked":true,`+
+		`"dependents":[{"schema":"bi","name":"v","kind":"view","owner":"bi","depth":1,"allowed":false}],`+
+		`"probes":[{"schema":"bi","name":"v","ok":false,"error":"VIEW_IS_STALE"}]}`), &f))
+	assert.Equal(t, &seedreload.Findings{DropSemantics: "late_binding", Completeness: "best_effort", Checked: true,
+		Dependents: []seedreload.Dependent{{Schema: "bi", Name: "v", Kind: "view", Owner: "bi", Depth: 1}}}, f.ToDomain())
 }
