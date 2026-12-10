@@ -41,5 +41,5 @@ The graphs are the test fixtures of `tests/client/fixtures/schedule-graphs.ts`, 
 A new case is a graph in `schedule-graphs.ts`, a test in `graph-boxes.test.ts` that holds it to its case, and a schedule in `SPECS` of `dev/mock-scenarios.ts`.
 vite watches files by polling, so it sees an edit in a sandboxed session, where macOS file events do not reach it.
 The ui server and the fake services watch nothing, in a sandbox or out of one, so restart `npm run dev:mock` after an edit under `src/server/` or `dev/`: `node --watch` fails at start in a sandbox, where macOS refuses its file watcher (`EMFILE`).
-`tests/dev/dev-mock-script.test.ts` fails when `dev:mock` runs a process with the bare `tsx` command again.
+`tests/dev/dev-mock-script.test.ts` fails when `dev:mock` runs a process with the bare `tsx` command.
 To check a narrow window, such as the latest page at 800 px wide or less, load the page in a same-origin iframe of that width and measure its elements through the iframe's `contentDocument`, since Claude in Chrome's `resize_window` does not shrink a maximized window.

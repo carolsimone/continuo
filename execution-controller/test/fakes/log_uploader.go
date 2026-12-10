@@ -3,18 +3,18 @@ package fakes
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
+	"github.com/carolsimone/continuo/pkg/objectstore"
 )
 
 var _ ports.LogUploader = (*FakeLogUploader)(nil)
 
 // FakeLogUploader is an in-memory ports.LogUploader for tests of packages that
 // may not import the object store, such as those under service/. It keeps each
-// log by its key and refuses a key that names no object (blank, or beginning
-// with a slash), as s3.LogUploader's store does; Stored returns what it holds.
+// log by its key and refuses a key that names no object (objectstore.Ref's
+// Validate), as s3.LogUploader's store does; Stored returns what it holds.
 // portstest.RunLogUploaderContract holds it to s3.LogUploader. The zero value
 // holds no log.
 type FakeLogUploader struct {
@@ -24,8 +24,8 @@ type FakeLogUploader struct {
 
 // UploadLog stores content at key, replacing a log already there.
 func (f *FakeLogUploader) UploadLog(_ context.Context, key, content string) error {
-	if strings.TrimSpace(key) == "" || strings.HasPrefix(key, "/") {
-		return fmt.Errorf("upload log %q: the key names no object", key)
+	if err := (objectstore.Ref{Key: key}).Validate(); err != nil {
+		return fmt.Errorf("upload log %q: %w", key, err)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

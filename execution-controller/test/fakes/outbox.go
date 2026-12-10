@@ -15,8 +15,8 @@ var _ pkgoutbox.Repository = (*FakeOutboxRepository)(nil)
 // FakeOutboxRepository is an in-memory pkgoutbox.Repository. It keeps every
 // entry Create is given, as pkg/outbox's Postgres repository keeps its rows,
 // and Entries returns them, so a test reads what the code under test wrote.
-// outboxtest.RunRepositoryContract holds it to the Postgres repository. The
-// zero value is an empty outbox.
+// outboxtest.RunRepositoryContract holds it, Entries included, to the Postgres
+// repository. The zero value is an empty outbox.
 type FakeOutboxRepository struct {
 	mu      sync.Mutex
 	entries []*pkgoutbox.Entry

@@ -18,7 +18,7 @@ test:
 # Run unit tests only with fakes (no Docker required)
 test-unit:
 	@echo "Running unit tests with fakes (no Docker required)..."
-	go test -v ./test/fakes_test.go -timeout 2m
+	go test -v ./test/fakes/ -timeout 2m
 
 # Run integration tests against the externally migrated execution-controller database.
 test-integration:

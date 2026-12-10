@@ -16,12 +16,20 @@ import (
 	"github.com/carolsimone/continuo/pkg/streams"
 )
 
-// RunRepositoryContract holds the repository newRepo builds to the behaviour
-// every outbox.Repository shares, through the methods of the port only. Each
-// test gets a repository of its own from newRepo, over an outbox that holds no
-// row, with a transaction open for GetPendingBatch's row locks; whatever the
-// test writes is gone when it ends.
-func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repository) {
+// Store is an outbox.Repository with a way to read every entry it holds, as
+// a test reads what the code under test wrote.
+type Store interface {
+	outbox.Repository
+	// Entries returns every entry the outbox holds, whatever its status, in
+	// the order they were created.
+	Entries() []*outbox.Entry
+}
+
+// RunRepositoryContract holds the store newStore builds to the behaviour every
+// outbox.Repository shares. Each test gets a store of its own from newStore,
+// over an outbox that holds no row, with a transaction open for
+// GetPendingBatch's row locks; whatever the test writes is gone when it ends.
+func RunRepositoryContract(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Helper()
 	ctx := context.Background()
 	entry := func() *outbox.Entry {
@@ -45,7 +53,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	}
 
 	t.Run("a created entry is pending with the fields it was given", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		before := time.Now().Add(-time.Second)
 		created := entry()
 		created.CreatedAt = time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
@@ -75,7 +83,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	})
 
 	t.Run("a created entry keeps the id it was given", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		id := uuid.New()
 		created := entry()
 		created.ID = id
@@ -86,7 +94,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	})
 
 	t.Run("an id already stored is refused", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		first := entry()
 		require.NoError(t, repo.Create(ctx, first))
 		again := entry()
@@ -96,7 +104,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	})
 
 	t.Run("what the caller changes after Create is not stored", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		created := entry()
 		require.NoError(t, repo.Create(ctx, created))
 
@@ -111,7 +119,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	})
 
 	t.Run("pending entries come in creation order, at most limit of them", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		first, second, third := entry(), entry(), entry()
 		second.AggregateID = first.AggregateID
 		for _, e := range []*outbox.Entry{first, second, third} {
@@ -130,7 +138,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	})
 
 	t.Run("an outbox with nothing pending answers an empty batch", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 
 		batch, err := repo.GetPendingBatch(ctx, 10)
 
@@ -139,7 +147,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	})
 
 	t.Run("a processed entry is no longer pending", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		kept, processed := entry(), entry()
 		require.NoError(t, repo.Create(ctx, kept))
 		require.NoError(t, repo.Create(ctx, processed))
@@ -150,7 +158,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	})
 
 	t.Run("a batch of processed entries is no longer pending", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		kept, one, two := entry(), entry(), entry()
 		for _, e := range []*outbox.Entry{kept, one, two} {
 			require.NoError(t, repo.Create(ctx, e))
@@ -164,7 +172,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	})
 
 	t.Run("a failed entry is no longer pending", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		kept, failed := entry(), entry()
 		require.NoError(t, repo.Create(ctx, kept))
 		require.NoError(t, repo.Create(ctx, failed))
@@ -175,7 +183,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	})
 
 	t.Run("a retry is counted on the entry, which stays pending", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		retried := entry()
 		require.NoError(t, repo.Create(ctx, retried))
 
@@ -190,8 +198,41 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 		assert.Equal(t, "pending", batch[0].Status)
 	})
 
+	t.Run("every entry is read back whatever its status, in creation order", func(t *testing.T) {
+		repo := newStore(t)
+		processed, failed, retried, batched := entry(), entry(), entry(), entry()
+		for _, e := range []*outbox.Entry{processed, failed, retried, batched} {
+			require.NoError(t, repo.Create(ctx, e))
+		}
+		require.NoError(t, repo.MarkProcessed(ctx, processed.ID))
+		require.NoError(t, repo.MarkFailed(ctx, failed.ID, "the stream refused it"))
+		require.NoError(t, repo.IncrementRetry(ctx, retried.ID))
+		require.NoError(t, repo.MarkProcessedBatch(ctx, []uuid.UUID{batched.ID}))
+
+		entries := repo.Entries()
+
+		require.Len(t, entries, 4)
+		ids, statuses := make([]uuid.UUID, 0, 4), make([]string, 0, 4)
+		for _, e := range entries {
+			ids = append(ids, e.ID)
+			statuses = append(statuses, e.Status)
+		}
+		assert.Equal(t, []uuid.UUID{processed.ID, failed.ID, retried.ID, batched.ID}, ids)
+		assert.Equal(t, []string{"processed", "failed", "pending", "processed"}, statuses)
+		assert.NotNil(t, entries[0].ProcessedAt, "a processed entry records when")
+		assert.Nil(t, entries[0].ErrorMessage)
+		require.NotNil(t, entries[1].ErrorMessage, "a failed entry keeps its error")
+		assert.Equal(t, "the stream refused it", *entries[1].ErrorMessage)
+		assert.Nil(t, entries[1].ProcessedAt)
+		assert.Equal(t, 1, entries[2].RetryCount)
+		assert.Nil(t, entries[2].ProcessedAt)
+		assert.NotNil(t, entries[3].ProcessedAt, "an entry processed in a batch records when")
+		assert.Equal(t, streams.TaskStatusUpdatedV1, entries[2].StreamName)
+		assert.JSONEq(t, `{"contract":true,"n":1}`, string(entries[2].Payload))
+	})
+
 	t.Run("an id the outbox does not hold is an error", func(t *testing.T) {
-		repo := newRepo(t)
+		repo := newStore(t)
 		unknown := uuid.New()
 
 		assert.Error(t, repo.MarkProcessed(ctx, unknown))

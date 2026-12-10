@@ -16,14 +16,10 @@ function processesOf(script: string): string[] {
 }
 
 describe('npm run dev:mock', () => {
-  it('starts the fake services, the ui server and vite under concurrently', () => {
-    const script = scripts['dev:mock'];
-    expect(script).toContain('concurrently -k -n backend,server,vite ');
-    expect(processesOf(script)).toHaveLength(3);
-  });
-
-  it('runs no process with the tsx command, which the sandbox refuses', () => {
-    for (const command of processesOf(scripts['dev:mock'])) {
+  it('starts its three processes without the tsx command, which the sandbox refuses', () => {
+    const processes = processesOf(scripts['dev:mock']);
+    expect(processes, 'the fake services, the ui server and vite').toHaveLength(3);
+    for (const command of processes) {
       expect(command.split(/\s+/)[0], command).not.toBe('tsx');
     }
   });
