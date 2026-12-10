@@ -48,9 +48,9 @@ class ReleaseStore:
     gunzipped and decoded, the code bundle decoded. The fourth, the Python spec uploader, is not
     here: build_handler takes it as spec_uploader.
 
-    The order of the writes, and that each object was written once, are read from FakeS3.puts,
-    the writes the adapters sent to the bucket, since what the bucket holds shows neither. The
-    contract bundle writer waits no time between its conditional puts."""
+    Each reader reads the one object of its kind the bucket holds. The order of the writes is
+    read from FakeS3.puts, the writes the adapters sent to the bucket, since what the bucket holds
+    does not show it. The contract bundle writer waits no time between its conditional puts."""
 
     def __init__(self, s3: FakeS3 | None = None) -> None:
         self.s3 = s3 if s3 is not None else FakeS3()
@@ -119,8 +119,9 @@ class ReleaseStore:
         return self._uri("code_bundle")
 
     def _key(self, kind: str) -> str:
-        keys = [put["Key"] for put in self.s3.puts if _kind(put["Key"]) == kind]
-        assert len(keys) == 1, f"expected one {kind} put, got {len(keys)}"
+        """The key of the one object of `kind` the bucket holds."""
+        keys = [key for bucket, key in self.s3.objects if bucket == BUCKET and _kind(key) == kind]
+        assert len(keys) == 1, f"expected the bucket to hold one {kind}, it holds {len(keys)}"
         return keys[0]
 
     def _body(self, kind: str) -> bytes:
