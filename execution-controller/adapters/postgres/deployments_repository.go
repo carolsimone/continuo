@@ -685,8 +685,8 @@ func (r *deploymentsRepository) LockStopsOfOfflineWorkers(ctx context.Context) (
 	return out, now, nil
 }
 
-// LockUnansweredRun locks the first unanswered attempt, in id order, that skip
-// does not name, together with its Run intent, so no instance numbers the Run
+// LockUnansweredRun locks the first unanswered attempt or schema Job try
+// (model.UnansweredRunModes), in id order, that skip does not name, together with its Run intent, so no instance numbers the Run
 // while the transaction judges it; an attempt whose row or Run intent another
 // transaction holds is skipped, and judged at a later pass. A worker with no
 // lease row has never connected, and is offline since now.
@@ -718,7 +718,7 @@ func (r *deploymentsRepository) LockUnansweredRun(ctx context.Context, skip []uu
 		  AND NOT (d.id = ANY(COALESCE($4::uuid[], '{}')))
 		ORDER BY d.id
 		LIMIT 1
-		FOR UPDATE OF d, i SKIP LOCKED`, workerModes(), string(model.StatusStarting),
+		FOR UPDATE OF d, i SKIP LOCKED`, pq.Array(model.ModeStrings(model.UnansweredRunModes())), string(model.StatusStarting),
 		workerprotocol.UnansweredRunMargin.Seconds(), pq.Array(skip)); err != nil {
 		return model.UnansweredRun{}, time.Time{}, false, fmt.Errorf("lock an unanswered Run of a worker: %w", err)
 	}

@@ -57,6 +57,14 @@ func WorkerModes() []Mode {
 	return append([]Mode{ModeProduction}, WorkerJobModes()...)
 }
 
+// UnansweredRunModes lists the modes whose Run the check of unanswered Runs
+// judges: every worker mode but the view probe, whose unanswered Run its
+// seed load's overdue check alone ends (ViewProbeWait), so a probe never
+// ends two ways.
+func UnansweredRunModes() []Mode {
+	return []Mode{ModeProduction, ModeSchemaCreate, ModeSchemaDrop}
+}
+
 // WorkerJobModes lists the modes of continuo's own Jobs the worker runs: the
 // schema Jobs and the view probe.
 func WorkerJobModes() []Mode {

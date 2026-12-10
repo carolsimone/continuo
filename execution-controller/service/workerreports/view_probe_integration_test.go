@@ -155,3 +155,27 @@ func TestSettleOverdueProbes_ReportsTheViewsNotProbedAfter40Seconds(t *testing.T
 	require.NoError(t, f.svc.Exit(ctx, acme, late.ID(), probed(staleViewBlock)))
 	assert.Len(t, f.reports(t), 1, "a probe's late answer changes nothing")
 }
+
+// An unanswered view probe has one owner, the 40-second check: the check of
+// unanswered Runs leaves it alone, even once its start-by time and margin
+// have passed, so the report always says why the views were not probed in
+// the same words.
+func TestFailUnansweredRuns_LeavesAnUnansweredViewProbeToTheOverdueCheck(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	probe := f.probeOf(t, f.loadedReportMode(t))
+	_, err := f.db.Exec(`UPDATE deployments SET created_at = now() - interval '41 seconds', start_by = now() - interval '31 seconds' WHERE id = $1`, probe.ID())
+	require.NoError(t, err)
+	_, err = f.db.Exec(`UPDATE worker_intents SET start_by = now() - interval '31 seconds' WHERE deployment_id = $1`, probe.ID())
+	require.NoError(t, err)
+
+	failed, err := f.svc.FailUnansweredRuns(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, failed)
+
+	settled, err := f.svc.SettleOverdueProbes(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, settled)
+	assert.Equal(t, string(pkgmodel.IntentWithdrawalReasonProbeOverdue), f.runIntent(t, probe))
+	assert.Equal(t, "not probed: the view probe did not answer within 40s", f.reports(t)[0].DependentsCheck.Probes[0].Error)
+}
