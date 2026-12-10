@@ -549,10 +549,13 @@ test-topology:
 # stripped; a multiline assertion kept whole and the lines that are no failure
 # left out, with no read of the job's steps; a log with no Go test failure, a
 # build error that names "Error:" included (status 1), printed as the failed
-# step and the last 30 lines up to the first ##[error] line, nothing after it,
-# or the log's last 30 lines when it holds none; a job whose steps cannot be
-# read or report no failure; a log that cannot be read and an argument that
-# names no job (status 2).
+# step and the last 30 lines up to the first ##[error] line at or after the
+# step's start, nothing after it (an earlier ##[error] of a step allowed to
+# fail passed over, a long log after it read to its end), or the log's last
+# 30 lines when it holds none, each with its own message; a job whose steps
+# cannot be read or report no failure, and a message gh writes beside a good
+# answer kept out of the step's name; a log that cannot be read and an
+# argument that names no job (status 2).
 # wait-for-pr_test.sh runs wait-for-pr.sh, the wait on a pull request's checks
 # and new review comments, against a stub gh that prints gh's hint on every
 # call: green, red and pending checks, green checks that wait for every
