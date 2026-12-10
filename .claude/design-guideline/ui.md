@@ -1536,9 +1536,10 @@ Rules:
   column inside an open box there) leaves the chip's left side, runs down
   the chip's own lane of the gutter and turns right into its end's left
   side at the end's middle. The lanes are 4 px apart, the top chip's
-  furthest left. The arrows of one chip share its lane and branch off at
-  their ends; arrows of two chips share no lane and meet only at an end
-  both feed. So each end gets its own
+  furthest left, and an arrow's corners are rounded to half the lane gap.
+  The arrows of one chip share its lane and branch off at their ends.
+  Arrows of two chips share no lane: they cross straight, never inside a
+  bend, and run together only into an end both feed. So each end gets its own
   arrowhead, no arrow passes behind a node, and no reader takes one node or
   one outside table for another's source.
 - **Focus roles.** A chip takes the roles every node has. A closed box that

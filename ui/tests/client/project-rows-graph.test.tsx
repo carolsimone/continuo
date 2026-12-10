@@ -497,6 +497,20 @@ describe('ProjectRowsGraph, the box a search opened', () => {
     expect(openBox(container, 'core@4')).not.toBeNull();
   });
 
+  it('closes a box the search opened that a poll took away and brought back, once the match leaves it', () => {
+    const { container, poll } = setup({ nodes: WORKED_NODES, edges: WORKED_EDGES });
+    type(container, 'costs');
+    expect(openBox(container, 'finance@1')).not.toBeNull();
+    const noFinance = WORKED_NODES.filter((n) => !n.node_id.startsWith('finance.'));
+    poll({ nodes: noFinance, edges: [edge('core.a.users', 'core.a.orders'), edge('core.a.orders', 'core.a.margin')] });
+    poll({ nodes: WORKED_NODES, edges: WORKED_EDGES });
+    // The selection the search made brings its box back open.
+    expect(openBox(container, 'finance@1')).not.toBeNull();
+    type(container, 'margin');
+    expect(closedBox(container, 'finance@1')).not.toBeNull();
+    expect(openBox(container, 'core@2')).not.toBeNull();
+  });
+
   it('leaves open a box the search opened once the user closes it and opens it again', () => {
     const { container } = setup({ nodes: DAILY_NODES, edges: DAILY_EDGES });
     type(container, 'd');

@@ -38,12 +38,13 @@ export const ROWS_SIZES = {
   // down, each outside chip's in a lane of its own: the gutter's least width,
   // where the first lane runs, how far apart the lanes are, the room between
   // the last lane and the first column, and the radius of the arrows'
-  // corners.
+  // corners, half the lane gap, so an arrow runs level again before it
+  // crosses the next lane.
   gutterMinWidth: 36,
   laneStart: 8,
   laneGap: 4,
   laneClearance: 20,
-  gutterCorner: 8,
+  gutterCorner: 2,
 } as const;
 
 export interface RowsRow {

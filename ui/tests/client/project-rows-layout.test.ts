@@ -315,6 +315,22 @@ describe('layoutProjectRows, arrows from the read from outside row', () => {
     expect(lane(EXT, 'crm.analytics.contacts_clean')).toBe(l.labelWidth + 12);
   });
 
+  it('turns an arrow into its end before it reaches the next lane, so it crosses that lane straight', () => {
+    const { nodes: two, edges: twoEdges } = TWO_SOURCES_INTO_ONE_BOX_GRAPH;
+    const l = layout(two, twoEdges, ['shop@0']);
+    const nextLane = l.labelWidth + 12;
+    const end = chipIn(l, 'shop.staging.stg_customers');
+    const path = l.arrows.find((a) => a.from === '.raw.customers' && a.to === 'shop.staging.stg_customers')!.path;
+    // .raw.orders' lane runs from its chip's middle down.
+    const orders = chipIn(l, '.raw.orders');
+    const laneTop = orders.y + orders.height / 2;
+    const nearNextLane = pathPoints(path).filter(([x, y]) => Math.abs(x - nextLane) <= 1 && y > laneTop);
+    expect(nearNextLane.length).toBeGreaterThan(0);
+    // Where it passes .raw.orders' lane it already runs level, at its end's
+    // middle, so it reads as a crossing and not as a branch.
+    for (const [, y] of nearNextLane) expect(y).toBe(end.y + end.height / 2);
+  });
+
   it('keeps every arrow of two stacked outside chips clear of every chip', () => {
     const l = withSecond();
     const gutterArrows = l.arrows.filter((a) => a.from.startsWith('.raw.'));
