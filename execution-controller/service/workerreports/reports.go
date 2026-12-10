@@ -578,8 +578,8 @@ func (s *Service) failWhileOffline(ctx context.Context, id uuid.UUID, since time
 	return failed && err == nil, err
 }
 
-// FailUnansweredRuns fails each attempt whose Run the worker has not
-// answered once workerprotocol.UnansweredRunMargin has passed since its
+// FailUnansweredRuns fails each attempt, and each schema Job try
+// (model.UnansweredRunModes), whose Run the worker has not answered once workerprotocol.UnansweredRunMargin has passed since its
 // start-by time, each in a transaction of its own (failUnansweredRun), so an
 // attempt that cannot be failed keeps no other from failing on time: it is
 // logged and left for the next pass. Every attempt of a pass is judged at the
@@ -616,8 +616,9 @@ func (s *Service) FailUnansweredRuns(ctx context.Context) (int, error) {
 // worker, which may have created its Job before its answer was lost: a Stop of
 // the attempt is written instead, numbered before any Run of the retry, so the
 // worker deletes that Job before the retry starts and the two never run side
-// by side. The attempt is reported failed, which run-controller retries, and
-// its Job capacity is freed. It returns the attempt it locked, uuid.Nil once
+// by side. An attempt is reported failed, which run-controller retries, and a
+// schema Job's try is decided as any failed try (workerjobs), tried again and
+// reported to nobody; either frees its Job capacity. It returns the attempt it locked, uuid.Nil once
 // none is left, and whether it failed it.
 func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID, passStart *time.Time) (uuid.UUID, bool, error) {
 	var attempt uuid.UUID
@@ -657,7 +658,7 @@ func (s *Service) failUnansweredRun(ctx context.Context, skip []uuid.UUID, passS
 		}
 		cmd := d.Command()
 		s.deps.Logger.Warn("An attempt's Run went unanswered past its start-by time; the attempt fails",
-			"task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID(), "start_by", d.StartBy(),
+			"mode", d.Mode(), "deployment_id", d.ID(), "task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID(), "start_by", d.StartBy(),
 			"failure_reason", reason, "run_withdrawn", withdrawn, "message", message)
 		ended = true
 		return nil
