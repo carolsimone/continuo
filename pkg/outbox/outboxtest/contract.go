@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/carolsimone/continuo/pkg/outbox"
+	"github.com/carolsimone/continuo/pkg/streams"
 )
 
 // RunRepositoryContract holds the repository newRepo builds to the behaviour
@@ -23,13 +24,13 @@ import (
 func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repository) {
 	t.Helper()
 	ctx := context.Background()
-	entry := func(stream string) *outbox.Entry {
+	entry := func() *outbox.Entry {
 		return &outbox.Entry{
 			AggregateType: "task",
 			AggregateID:   uuid.New(),
 			EventType:     "contract.event",
-			Payload:       []byte(`{"stream":"` + stream + `","n":1}`),
-			StreamName:    stream,
+			Payload:       []byte(`{"contract":true,"n":1}`),
+			StreamName:    streams.TaskStatusUpdatedV1,
 		}
 	}
 	pendingIDs := func(t *testing.T, repo outbox.Repository) []uuid.UUID {
@@ -46,7 +47,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	t.Run("a created entry is pending with the fields it was given", func(t *testing.T) {
 		repo := newRepo(t)
 		before := time.Now().Add(-time.Second)
-		created := entry("contract:v1")
+		created := entry()
 		created.CreatedAt = time.Date(2000, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 		require.NoError(t, repo.Create(ctx, created))
@@ -63,8 +64,8 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 		assert.Equal(t, "task", got.AggregateType)
 		assert.Equal(t, created.AggregateID, got.AggregateID)
 		assert.Equal(t, "contract.event", got.EventType)
-		assert.JSONEq(t, `{"stream":"contract:v1","n":1}`, string(got.Payload))
-		assert.Equal(t, "contract:v1", got.StreamName)
+		assert.JSONEq(t, `{"contract":true,"n":1}`, string(got.Payload))
+		assert.Equal(t, streams.TaskStatusUpdatedV1, got.StreamName)
 		assert.Equal(t, "pending", got.Status)
 		assert.Zero(t, got.RetryCount)
 		assert.True(t, created.CreatedAt.Equal(got.CreatedAt), "CreatedAt reads back as stamped: got %s, want %s", got.CreatedAt, created.CreatedAt)
@@ -76,7 +77,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 	t.Run("a created entry keeps the id it was given", func(t *testing.T) {
 		repo := newRepo(t)
 		id := uuid.New()
-		created := entry("contract:v1")
+		created := entry()
 		created.ID = id
 
 		require.NoError(t, repo.Create(ctx, created))
@@ -86,9 +87,9 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 
 	t.Run("an id already stored is refused", func(t *testing.T) {
 		repo := newRepo(t)
-		first := entry("contract:v1")
+		first := entry()
 		require.NoError(t, repo.Create(ctx, first))
-		again := entry("contract:v1")
+		again := entry()
 		again.ID = first.ID
 
 		require.Error(t, repo.Create(ctx, again))
@@ -96,22 +97,22 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 
 	t.Run("what the caller changes after Create is not stored", func(t *testing.T) {
 		repo := newRepo(t)
-		created := entry("contract:v1")
+		created := entry()
 		require.NoError(t, repo.Create(ctx, created))
 
-		created.StreamName = "changed:v1"
+		created.StreamName = streams.RunCancelledV1
 		created.Payload[2] = 'X'
 
 		batch, err := repo.GetPendingBatch(ctx, 10)
 		require.NoError(t, err)
 		require.Len(t, batch, 1)
-		assert.Equal(t, "contract:v1", batch[0].StreamName)
-		assert.JSONEq(t, `{"stream":"contract:v1","n":1}`, string(batch[0].Payload))
+		assert.Equal(t, streams.TaskStatusUpdatedV1, batch[0].StreamName)
+		assert.JSONEq(t, `{"contract":true,"n":1}`, string(batch[0].Payload))
 	})
 
 	t.Run("pending entries come in creation order, at most limit of them", func(t *testing.T) {
 		repo := newRepo(t)
-		first, second, third := entry("one:v1"), entry("two:v1"), entry("three:v1")
+		first, second, third := entry(), entry(), entry()
 		second.AggregateID = first.AggregateID
 		for _, e := range []*outbox.Entry{first, second, third} {
 			require.NoError(t, repo.Create(ctx, e))
@@ -139,7 +140,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 
 	t.Run("a processed entry is no longer pending", func(t *testing.T) {
 		repo := newRepo(t)
-		kept, processed := entry("kept:v1"), entry("processed:v1")
+		kept, processed := entry(), entry()
 		require.NoError(t, repo.Create(ctx, kept))
 		require.NoError(t, repo.Create(ctx, processed))
 
@@ -150,7 +151,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 
 	t.Run("a batch of processed entries is no longer pending", func(t *testing.T) {
 		repo := newRepo(t)
-		kept, one, two := entry("kept:v1"), entry("one:v1"), entry("two:v1")
+		kept, one, two := entry(), entry(), entry()
 		for _, e := range []*outbox.Entry{kept, one, two} {
 			require.NoError(t, repo.Create(ctx, e))
 		}
@@ -164,7 +165,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 
 	t.Run("a failed entry is no longer pending", func(t *testing.T) {
 		repo := newRepo(t)
-		kept, failed := entry("kept:v1"), entry("failed:v1")
+		kept, failed := entry(), entry()
 		require.NoError(t, repo.Create(ctx, kept))
 		require.NoError(t, repo.Create(ctx, failed))
 
@@ -175,7 +176,7 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) outbox.Repos
 
 	t.Run("a retry is counted on the entry, which stays pending", func(t *testing.T) {
 		repo := newRepo(t)
-		retried := entry("retried:v1")
+		retried := entry()
 		require.NoError(t, repo.Create(ctx, retried))
 
 		require.NoError(t, repo.IncrementRetry(ctx, retried.ID))
