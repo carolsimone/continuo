@@ -699,7 +699,7 @@ const (
 	IntentWithdrawalReasonWorkerOffline IntentWithdrawalReason = "worker_offline"
 	// IntentWithdrawalReasonControlPlaneUnavailable — the attempt's Run was still unsent 30 seconds after its start-by time because continuo's control plane could not deliver it; the attempt fails control_plane_unavailable.
 	IntentWithdrawalReasonControlPlaneUnavailable IntentWithdrawalReason = "control_plane_unavailable"
-	// IntentWithdrawalReasonDropOverdue — a dependents drop's Run was still unsent when the seed load it drops for stopped waiting for its answer (40 seconds); the load reports each acknowledged object failed.
+	// IntentWithdrawalReasonDropOverdue — a dependents drop's Run was still unsent when the seed load it drops for stopped waiting for its answer (55 seconds); the load reports each acknowledged object failed.
 	IntentWithdrawalReasonDropOverdue IntentWithdrawalReason = "drop_overdue"
 )
 

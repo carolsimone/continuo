@@ -63,7 +63,7 @@ _Avoid_: schema barrier, schema lock
 
 **Dependents drop**:
 The short Job, after a seed's full refresh succeeded on a warehouse that keeps views across a table's re-creation, that drops the objects outside continuo an operator acknowledged, as Postgres's cascade drops them inside the load.
-The worker runs it, and the seed load's report waits for its answer for 40 seconds at most.
+The worker runs it, and the seed load's report waits for its answer for 55 seconds at most.
 _Avoid_: cleanup, cascade
 
 ### Workers

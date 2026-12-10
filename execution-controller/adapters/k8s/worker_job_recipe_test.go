@@ -50,7 +50,7 @@ func TestTheRecipeOfEachWorkerJobIsItsGoldenRecipe(t *testing.T) {
 // A schema Job runs one plain command of the validation image, the op on the
 // candidate schema, with the warehouse Secret and nothing else: no storage
 // keys, no SQL, no table. A dependents drop runs the drop op on the objects, under
-// the 40 seconds its seed load waits for it.
+// the 55 seconds its seed load waits for it.
 func TestAWorkerJobRunsItsOpWithTheWarehouseSecretAlone(t *testing.T) {
 	create, err := goldenDeployer().WorkerJobRecipe(model.ModeSchemaCreate, goldenWorkerJobs[0].job)
 	require.NoError(t, err)

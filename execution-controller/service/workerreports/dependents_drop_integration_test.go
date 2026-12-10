@@ -67,6 +67,10 @@ func (f *fixture) dropOf(t *testing.T, d *model.Deployment) *model.Deployment {
 	return f.load(t, ids[0])
 }
 
+// pastTheWait is how many seconds ago a drop was written once its seed
+// load stopped waiting for it.
+var pastTheWait = model.DependentsDropWait.Seconds() + 1
+
 // dropped is the record of a dependents drop that printed block.
 func dropped(block string) model.ExitRecord {
 	rec := ended(0, "")
@@ -182,17 +186,18 @@ func TestExit_ADropThatCannotBeWrittenMarksEachObjectFailed(t *testing.T) {
 	assert.Nil(t, f.dropOf(t, d))
 }
 
-// A drop that has not answered 55 seconds after the load ended leaves each
+// A drop that has not answered model.DependentsDropWait (55 seconds) after
+// the load ended leaves each
 // object failed: the report goes, and the drop's Run, never sent, is
-// withdrawn. A drop still within its 55 seconds is left to answer, and the
+// withdrawn. A drop still within that wait is left to answer, and the
 // answer of one already given up on changes nothing.
-func TestSettleOverdueDrops_ReportsEachObjectFailedAfter55Seconds(t *testing.T) {
+func TestSettleOverdueDrops_ReportsEachObjectFailedAfterTheWait(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	overdue := f.loadedFullRefresh(t)
 	waiting := f.loadedFullRefresh(t)
 	late := f.dropOf(t, overdue)
-	_, err := f.db.Exec(`UPDATE deployments SET created_at = now() - interval '56 seconds' WHERE id = $1`, late.ID())
+	_, err := f.db.Exec(`UPDATE deployments SET created_at = now() - make_interval(secs => $2) WHERE id = $1`, late.ID(), pastTheWait)
 	require.NoError(t, err)
 
 	settled, err := f.svc.SettleOverdueDrops(ctx)
@@ -210,7 +215,7 @@ func TestSettleOverdueDrops_ReportsEachObjectFailedAfter55Seconds(t *testing.T) 
 	assert.Len(t, f.reports(t), 1, "a drop's late answer changes nothing")
 }
 
-// An unanswered dependents drop has one owner, the 55-second check: the
+// An unanswered dependents drop has one owner, the overdue check: the
 // check of unanswered Runs leaves it alone, even once its start-by time and
 // margin have passed, so the report always says why the objects were not
 // dropped in the same words.
@@ -218,7 +223,8 @@ func TestFailUnansweredRuns_LeavesAnUnansweredDependentsDropToTheOverdueCheck(t 
 	f := newFixture(t)
 	ctx := context.Background()
 	drop := f.dropOf(t, f.loadedFullRefresh(t))
-	_, err := f.db.Exec(`UPDATE deployments SET created_at = now() - interval '56 seconds', start_by = now() - interval '31 seconds' WHERE id = $1`, drop.ID())
+	_, err := f.db.Exec(`UPDATE deployments SET created_at = now() - make_interval(secs => $2), start_by = now() - interval '31 seconds' WHERE id = $1`,
+		drop.ID(), pastTheWait)
 	require.NoError(t, err)
 	_, err = f.db.Exec(`UPDATE worker_intents SET start_by = now() - interval '31 seconds' WHERE deployment_id = $1`, drop.ID())
 	require.NoError(t, err)
