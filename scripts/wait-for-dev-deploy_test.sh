@@ -79,10 +79,12 @@ scenario(){
 }
 # runs ANSWER...: one answer of `gh run list` per poll, each a list of runs.
 runs(){ printf '%s\n' "$@" > "$tmp/stub/runs"; }
-# run NUMBER COMMIT STATUS [CONCLUSION]: one deploy run, as gh run list prints it.
+# run NUMBER COMMIT STATUS [CONCLUSION [STARTED]]: one deploy run, as gh run
+# list prints it. It started in minute STARTED of an hour, NUMBER unless given:
+# a re-run keeps its number and starts again.
 run(){
-  printf '{"number":%s,"displayTitle":"deploy %s","status":"%s","conclusion":"%s","url":"https://x/runs/%s"}' \
-    "$1" "$2" "$3" "${4:-}" "$1"
+  printf '{"number":%s,"displayTitle":"deploy %s","status":"%s","conclusion":"%s","startedAt":"2026-12-10T10:%02d:00Z","url":"https://x/runs/%s"}' \
+    "$1" "$2" "$3" "${4:-}" "${5:-$1}" "$1"
 }
 
 # wait_for ARGS...: runs the script with ARGS; exit code in $rc. A script that
@@ -90,7 +92,7 @@ run(){
 wait_for(){
   : > "$tmp/log"
   PATH="$tmp/bin:$PATH" STUB_LOG="$tmp/log" STUB="$tmp/stub" \
-    POLL_SECONDS=0 RETRY_SECONDS=0 MAX_ERRORS="${MAX_ERRORS:-3}" bash "$S" "$@" >"$tmp/out" 2>&1 &
+    POLL_SECONDS="${POLL_SECONDS:-0}" RETRY_SECONDS=0 MAX_ERRORS="${MAX_ERRORS:-3}" bash "$S" "$@" >"$tmp/out" 2>&1 &
   local pid=$!
   ( sleep 20; kill "$pid" ) >/dev/null 2>&1 &
   local watchdog=$!
@@ -132,10 +134,42 @@ runs "[$(run 7 "$B" queued)]" "[$(run 7 "$B" completed failure)]"
 wait_for "$B"
 assert "a failed deploy of the commit ends the wait, naming the run" "[ $rc -eq 1 ] && grep -qx 'failed: the deploy of $B ended failure (https://x/runs/7), and no later deploy that includes $B succeeded' \"$tmp/out\""
 
+for conclusion in timed_out startup_failure; do
+  scenario
+  runs "[$(run 7 "$B" completed "$conclusion")]"
+  wait_for "$B"
+  assert "a deploy that ended ${conclusion} has failed" "[ $rc -eq 1 ] && grep -q '^failed: the deploy of $B ended ${conclusion} ' \"$tmp/out\""
+done
+
 scenario
-runs "[$(run 7 "$B" completed timed_out)]"
+runs "[$(run 8 "$C" completed skipped), $(run 7 "$B" completed failure)]"
 wait_for "$B"
-assert "a deploy that timed out has failed" "[ $rc -eq 1 ] && grep -q '^failed: the deploy of $B ended timed_out ' \"$tmp/out\""
+assert "a skipped deploy newer than a failed one decides" "[ $rc -eq 3 ] && grep -q '^skipped: the deploy of $C ' \"$tmp/out\""
+
+scenario
+runs "[$(run 8 "$C" completed failure), $(run 7 "$B" completed skipped)]"
+wait_for "$B"
+assert "a failed deploy newer than a skipped one decides" "[ $rc -eq 1 ] && grep -q '^failed: the deploy of $C ' \"$tmp/out\""
+
+scenario
+runs "[$(run 8 "$A" in_progress), $(run 7 "$B" completed failure)]"
+wait_for "$B"
+assert "a running deploy of an earlier commit does not keep a failed deploy waiting" "[ $rc -eq 1 ] && grep -q '^failed: the deploy of $B ' \"$tmp/out\""
+
+scenario
+runs "[$(run 8 "$C" completed cancelled), $(run 7 "$B" completed failure)]"
+wait_for "$B" 0
+assert "a cancelled deploy newer than a failed one waits, naming the cancelled run" "[ $rc -eq 2 ] && grep -qx 'waiting: the deploy of $C ended cancelled (https://x/runs/8); no deploy that includes $B is queued or running' \"$tmp/out\""
+
+scenario
+runs "[$(run 8 "$B" completed success), $(run 5 "$A" completed success 9)]"
+wait_for "$B" 0
+assert "a re-run of an earlier commit's deploy after the commit's own replaces it on dev" "[ $rc -eq 2 ]"
+
+scenario
+runs "[{\"number\":9,\"displayTitle\":\"deploy main\",\"status\":\"completed\",\"conclusion\":\"success\",\"startedAt\":\"2026-12-10T10:09:00Z\",\"url\":\"https://x/runs/9\"}, $(run 8 "$B" completed success)]"
+wait_for "$B"
+assert "a run whose title names no full sha is left out" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/8)' \"$tmp/out\""
 
 scenario
 runs "[$(run 8 "$C" in_progress), $(run 7 "$B" completed failure)]" "[$(run 8 "$C" completed success), $(run 7 "$B" completed failure)]"
@@ -161,11 +195,16 @@ scenario
 runs "[$(run 8 "$B" completed cancelled)]" "[$(run 9 "$D" queued), $(run 8 "$B" completed cancelled)]" "[$(run 9 "$D" in_progress), $(run 8 "$B" completed cancelled)]" "[$(run 9 "$D" completed success), $(run 8 "$B" completed cancelled)]"
 wait_for "$B"
 assert "a cancelled deploy of the commit waits for a later one" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $D, which includes $B (https://x/runs/9)' \"$tmp/out\""
-assert "a waiting line is printed once each time the state changes" "[ \"\$(grep -c '^waiting' \"$tmp/out\")\" -eq 3 ] && grep -qx 'waiting: no deploy that includes $B has succeeded or is running' \"$tmp/out\" && grep -qx 'waiting: the deploy of $D is queued (https://x/runs/9)' \"$tmp/out\" && grep -qx 'waiting: the deploy of $D is in_progress (https://x/runs/9)' \"$tmp/out\""
+assert "a waiting line is printed once each time the state changes" "[ \"\$(grep -c '^waiting' \"$tmp/out\")\" -eq 3 ] && grep -qx 'waiting: the deploy of $B ended cancelled (https://x/runs/8); no deploy that includes $B is queued or running' \"$tmp/out\" && grep -qx 'waiting: the deploy of $D is queued (https://x/runs/9)' \"$tmp/out\" && grep -qx 'waiting: the deploy of $D is in_progress (https://x/runs/9)' \"$tmp/out\""
 
 scenario
 wait_for "$B" 0
 assert "nothing within the timeout ends the wait with its own exit code" "[ $rc -eq 2 ] && [ \"\$(polls)\" -eq 1 ] && grep -qx 'timed out: no deploy that includes $B succeeded within 0 minutes' \"$tmp/out\""
+
+scenario
+runs "[$(run 7 "$B" in_progress)]"
+POLL_SECONDS=1 wait_for "$B" 3s
+assert "a timeout in seconds ends the wait after the polls that fit in it" "[ $rc -eq 2 ] && [ \"\$(polls)\" -ge 2 ] && [ \"\$(polls)\" -le 6 ] && grep -qx 'timed out: no deploy that includes $B succeeded within 3 seconds' \"$tmp/out\""
 
 scenario
 runs fail fail "[$(run 7 "$B" completed success)]"
@@ -193,7 +232,7 @@ runs "[$(run 9 "$C" completed success)]"
 wait_for 0123456789
 assert "a sha that is no commit of continuo is a usage error" "[ $rc -eq 5 ] && grep -qx '0123456789 is no commit of continuo on GitHub' \"$tmp/out\" && [ \"\$(polls)\" -eq 0 ]"
 
-for args in "" "$B 45 extra" "not-a-sha" "abc12" "$B soon"; do
+for args in "" "$B 45 extra" "not-a-sha" "abc12" "$B soon" "$B 5m"; do
   scenario
   # shellcheck disable=SC2086 # each case splits into its arguments
   wait_for $args
