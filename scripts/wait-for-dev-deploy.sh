@@ -20,15 +20,16 @@
 # Each poll reads two lists of deploy runs (`gh run list`): the 30 created
 # last, and the 30 successful ones created last, so the run that says what dev
 # runs is read however many runs failed, were skipped or were cancelled since.
-# It orders them newest first by the time they started (a re-run starts
-# again, so it moves ahead of the runs created after it), and leaves out a run
-# whose title is not "deploy <full sha>". A run shows only its latest attempt:
-# a deploy run re-run after it succeeded counts as what its re-run did. A run's commit includes the commit waited
-# for when the two are the same commit or the commit waited for is an
-# ancestor of the run's commit. GitHub's compare API answers that (status
-# identical or ahead), once per commit, so the commits merged while the wait
-# runs need no fetch into the local clone. A commit GitHub does not know
-# includes nothing.
+# It leaves out a run whose title is not "deploy <full sha>". Each attempt of
+# a run is a deploy of its own: gh lists only a run's latest attempt, so the
+# attempts a re-run replaced are read from GitHub, once each. The deploys go
+# newest first by the time they started, so a re-run moves ahead of the runs
+# created after its run. A deploy's commit includes the commit waited for when
+# the two are the same commit or the commit waited for is an ancestor of the
+# deploy's commit. GitHub's compare API answers that (status identical or
+# ahead), once per commit, so the commits merged while the wait runs need no
+# fetch into the local clone. A commit GitHub does not know includes nothing.
+# The decision below names a deploy a run.
 #
 # - The newest successful run decides what dev runs: when its commit includes
 #   the commit waited for, the wait ends 0. The runs older than it decide
@@ -47,9 +48,10 @@
 #   or before a retry, ends at the timeout, and the poll that follows it is
 #   the last. A timeout of 0 polls once.
 #
-# A failed gh call is retried after RETRY_SECONDS; MAX_ERRORS failed calls in a
-# row end the wait. A gh api call that GitHub answers with HTTP 404 or 422 (no
-# such commit) is an answer, not a failure. gh's stderr never reaches the
+# A failed gh call is retried after RETRY_SECONDS, or at the timeout when that
+# comes first; MAX_ERRORS failed calls in a row end the wait. A gh api call
+# that GitHub answers with HTTP 404 or 422 (no such commit or attempt) is an
+# answer, not a failure. gh's stderr never reaches the
 # output, except, when the wait gives up, the first line of the last call's
 # stderr that is not part of a hint (a "hint:" line and the indented lines
 # after it).
@@ -69,8 +71,6 @@
 #   skipped: the deploy of <commit> was skipped (<run url>): continuo-infra
 #     deploys nothing while its variable DEV_APPLY_ENABLED is not true
 #   timed out: dev runs no commit that includes <sha> after <n> minutes|seconds
-#     | timed out: gh failed <n> times in a row within <n> minutes|seconds
-#       (last error: <first line>)
 #   gh failed <n> times in a row (last error: <first line>); giving up
 # <sha> in these lines is the full sha of the commit waited for.
 # On stderr, one line, for exit code 5:
@@ -140,9 +140,8 @@ pause() {
 
 # call OUT ARGS...: runs gh with ARGS until it answers, and writes its stdout
 # to OUT. It returns 1 when GitHub answers a gh api call with HTTP 404 or 422,
-# which says the commit asked for does not exist. Each other failure is
-# counted: MAX_ERRORS in a row end the script with exit code 4, and a failure
-# past the deadline ends it with exit code 2.
+# which says the commit or attempt asked for does not exist. Each other
+# failure is counted, and MAX_ERRORS in a row end the script with exit code 4.
 call() {
   local out="$1"
   shift
@@ -159,10 +158,6 @@ call() {
     if [ "$errors" -ge "$MAX_ERRORS" ]; then
       echo "gh failed ${errors} times in a row (last error: $(grep -m1 -v -e '^hint:' -e '^[[:space:]]' -e '^$' "$errfile")); giving up"
       exit 4
-    fi
-    if [ "$SECONDS" -ge "$deadline" ]; then
-      echo "timed out: gh failed ${errors} times in a row within ${timeout_text} (last error: $(grep -m1 -v -e '^hint:' -e '^[[:space:]]' -e '^$' "$errfile"))"
-      exit 2
     fi
     pause "$RETRY_SECONDS"
   done
@@ -195,21 +190,49 @@ includes() {
   [ "$answer" = yes ]
 }
 
+# earlier_attempt ID K: sets attempt to "<conclusion> <started>" of attempt K
+# of run ID, an attempt a re-run has replaced. Each answer is kept in
+# $work/attempts, so GitHub is asked once per attempt. It fails when GitHub
+# holds no such attempt.
+touch "$work/attempts"
+earlier_attempt() {
+  attempt="$(awk -v id="$1" -v k="$2" '$1 == id && $2 == k { print $3, $4 }' "$work/attempts")"
+  if [ -z "$attempt" ]; then
+    call "$work/attempt" api "repos/${infra_repo}/actions/runs/$1/attempts/$2" \
+      --jq '"\(if (.conclusion // "") == "" then "-" else .conclusion end) \(.run_started_at // .created_at)"' || return 1
+    attempt="$(cat "$work/attempt")"
+    echo "$1 $2 $attempt" >>"$work/attempts"
+  fi
+}
+
 # The fields each list of runs reads, and the line each run becomes:
-# "<started> <number> <commit> <status> <conclusion, or - while unfinished>
-# <url>". A run GitHub gives no start time starts when it was created.
-fields=number,displayTitle,status,conclusion,startedAt,createdAt,url
+# "<started> <number> <id> <attempt> <commit> <status> <conclusion, or - while
+# unfinished> <url>". A run GitHub gives no start time starts when it was
+# created.
+fields=databaseId,number,attempt,displayTitle,status,conclusion,startedAt,createdAt,url
 format='def started: if (.startedAt // "") == "" or (.startedAt | startswith("0001-")) then .createdAt else .startedAt end;
   .[] | select(.displayTitle | test("^deploy [0-9a-f]{40}$"))
-  | "\(started) \(.number) \(.displayTitle | ltrimstr("deploy ")) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
+  | "\(started) \(.number) \(.databaseId) \(.attempt // 1) \(.displayTitle | ltrimstr("deploy ")) \(.status) \(if (.conclusion // "") == "" then "-" else .conclusion end) \(.url)"'
 last=""
 while :; do
   call "$work/created" run list --repo "$infra_repo" --workflow deploy.yml --limit 30 --json "$fields" --jq "$format"
   call "$work/succeeded" run list --repo "$infra_repo" --workflow deploy.yml --status success --limit 30 \
     --json "$fields" --jq "$format"
-  # A run in both lists is kept once, from the list read last; then the runs
-  # go newest first, by start time and then by number.
-  cat "$work/succeeded" "$work/created" | awk '!seen[$2]++' | sort -k1,1r -k2,2nr >"$work/runs"
+  # A run in both lists is kept once, from the list read last. Each attempt a
+  # re-run replaced becomes a line of its own, "<started> <number> <commit>
+  # completed <conclusion> <url>/attempts/<k>", like the run's latest attempt.
+  # Then the lines go newest first, by start time and then by number.
+  cat "$work/succeeded" "$work/created" | awk '!seen[$2]++' >"$work/merged"
+  : >"$work/attempt-lines"
+  while read -r started number id attempts commit status conclusion url <&4; do
+    echo "$started $number $commit $status $conclusion $url" >>"$work/attempt-lines"
+    for ((k = 1; k < attempts; k++)); do
+      earlier_attempt "$id" "$k" || continue
+      read -r attempt_conclusion attempt_started <<<"$attempt"
+      echo "$attempt_started $number $commit completed $attempt_conclusion $url/attempts/$k" >>"$work/attempt-lines"
+    done
+  done 4<"$work/merged"
+  sort -k1,1r -k2,2nr "$work/attempt-lines" >"$work/runs"
   # Each kept as "<commit> <status or conclusion> <url>": running, the newest
   # unfinished run whose commit includes SHA; ended, the newest one that ended,
   # both among the runs newer than the newest successful run; deployed, that

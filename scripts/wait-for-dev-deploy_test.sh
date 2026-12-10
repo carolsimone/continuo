@@ -14,6 +14,9 @@
 #   - `api .../compare/<base>...<head>` from the same history: identical, ahead
 #     when head comes after base, behind when it comes before, and HTTP 404 for
 #     a head that is no commit of continuo.
+#   - `api .../actions/runs/<id>/attempts/<k>` from $STUB/attempts, one line per
+#     earlier attempt of a re-run run: "<id> <k> <conclusion> <started minute>";
+#     HTTP 404 for an attempt it does not hold.
 # It applies the real --jq filter with jq, and every call prints gh's hint text
 # on stderr.
 set -uo pipefail
@@ -67,6 +70,12 @@ case "$*" in
     [ -n "$full" ] || { echo "gh: No commit found for SHA: ${sha} (HTTP 422)" >&2; exit 1; }
     line="{\"sha\":\"${full}\"}"
     ;;
+  "api repos/carolsimone/continuo-infra/actions/runs/"*)
+    path="${2#repos/carolsimone/continuo-infra/actions/runs/}"; id="${path%%/*}"; k="${path##*/}"
+    read -r _ _ c m < <(grep -m1 -- "^${id} ${k} " "$STUB/attempts" 2>/dev/null || true) || true
+    [ -n "${c:-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    line="$(printf '{"conclusion":"%s","run_started_at":"2026-12-10T10:%02d:00Z"}' "$c" "$m")"
+    ;;
   "api repos/{owner}/{repo}/compare/"*)
     range="${2#repos/\{owner\}/\{repo\}/compare/}"; range="${range%%\?*}"
     base="$(position "${range%%...*}")"; head="$(position "${range##*...}")"
@@ -95,13 +104,17 @@ scenario(){
 }
 # runs ANSWER...: one answer of `gh run list` per poll, each a list of runs.
 runs(){ printf '%s\n' "$@" > "$tmp/stub/runs"; }
-# run NUMBER COMMIT STATUS [CONCLUSION [STARTED]]: one deploy run, as gh run
-# list prints it. It started in minute STARTED of an hour, NUMBER unless given:
-# a re-run keeps its number and starts again.
+# run NUMBER COMMIT STATUS [CONCLUSION [STARTED [ATTEMPT]]]: one deploy run, as
+# gh run list prints it, its id the same as its NUMBER. It was created in
+# minute NUMBER of an hour, and its latest attempt, ATTEMPT [1], started in
+# minute STARTED [NUMBER]: a re-run keeps its number and starts again.
 run(){
-  printf '{"number":%s,"displayTitle":"deploy %s","status":"%s","conclusion":"%s","startedAt":"2026-12-10T10:%02d:00Z","url":"https://x/runs/%s"}' \
-    "$1" "$2" "$3" "${4:-}" "${5:-$1}" "$1"
+  printf '{"databaseId":%s,"number":%s,"attempt":%s,"displayTitle":"deploy %s","status":"%s","conclusion":"%s","startedAt":"2026-12-10T10:%02d:00Z","createdAt":"2026-12-10T10:%02d:00Z","url":"https://x/runs/%s"}' \
+    "$1" "$1" "${6:-1}" "$2" "$3" "${4:-}" "${5:-$1}" "$1" "$1"
 }
+# earlier NUMBER K CONCLUSION STARTED: attempt K of run NUMBER, re-run since,
+# ended CONCLUSION and started in minute STARTED.
+earlier(){ echo "$1 $2 $3 $4" >> "$tmp/stub/attempts"; }
 
 # wait_for ARGS...: runs the script with ARGS; exit code in $rc. A script that
 # never ends is killed, which fails the scenario's assertions.
@@ -225,13 +238,35 @@ assert "a timeout in seconds ends the wait after the polls that fit in it" "[ $r
 
 scenario
 runs "[$(run 7 "$B" in_progress)]"
-POLL_SECONDS=60 wait_for "$B" 2s
-assert "a pause between polls ends at the timeout, for one last poll" "[ $rc -eq 2 ] && [ \"\$(polls)\" -ge 2 ] && [ \"\$(polls)\" -le 3 ] && grep -qx 'timed out: dev runs no commit that includes $B after 2 seconds' \"$tmp/out\""
+POLL_SECONDS=60 wait_for "$B" 3s
+assert "a pause between polls ends at the timeout, for one last poll" "[ $rc -eq 2 ] && [ \"\$(polls)\" -ge 2 ] && [ \"\$(polls)\" -le 3 ] && grep -qx 'timed out: dev runs no commit that includes $B after 3 seconds' \"$tmp/out\""
 
 scenario
 runs fail
-RETRY_SECONDS=60 MAX_ERRORS=100 wait_for "$B" 2s
-assert "a pause before a retry ends at the timeout" "[ $rc -eq 2 ] && grep -qE '^timed out: gh failed [0-9]+ times in a row within 2 seconds \(last error: error connecting to api.github.com\)$' \"$tmp/out\""
+RETRY_SECONDS=60 MAX_ERRORS=3 wait_for "$B" 2s
+assert "a pause before a retry ends at the timeout, and the retries go on to their limit" "[ $rc -eq 4 ] && grep -qx 'gh failed 3 times in a row (last error: error connecting to api.github.com); giving up' \"$tmp/out\""
+
+scenario
+runs fail "[$(run 7 "$B" completed success)]"
+wait_for "$B" 0
+assert "with a timeout of 0, a failed gh call is still retried" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/7)' \"$tmp/out\""
+
+scenario
+runs "[{\"databaseId\":9,\"number\":9,\"attempt\":1,\"displayTitle\":\"deploy $A\",\"status\":\"completed\",\"conclusion\":\"success\",\"startedAt\":\"0001-01-01T00:00:00Z\",\"createdAt\":\"2026-12-10T10:09:00Z\",\"url\":\"https://x/runs/9\"}, $(run 8 "$B" completed success)]"
+wait_for "$B" 0
+assert "a run GitHub gives no start time starts when it was created" "[ $rc -eq 2 ] && grep -qx 'waiting: no deploy that includes $B is queued or running; dev runs $A (https://x/runs/9)' \"$tmp/out\""
+
+scenario
+runs "[$(run 8 "$B" completed startup_failure 12 2)]"
+earlier 8 1 success 8
+wait_for "$B"
+assert "an earlier successful attempt of a re-run run is a deploy" "[ $rc -eq 0 ] && grep -qx 'deployed: dev runs $B (https://x/runs/8/attempts/1)' \"$tmp/out\""
+
+scenario
+runs "[$(run 9 "$A" completed success 10), $(run 8 "$B" completed startup_failure 12 2)]"
+earlier 8 1 success 8
+wait_for "$B"
+assert "an earlier attempt counts at the time it started" "[ $rc -eq 1 ] && grep -q '^failed: the deploy of $B ended startup_failure (https://x/runs/8)' \"$tmp/out\""
 
 scenario
 newer=""
