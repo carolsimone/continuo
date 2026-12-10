@@ -4,7 +4,7 @@ go 1.26.11
 
 require (
 	github.com/carolsimone/continuo/pkg v0.0.0-00010101000000-000000000000
-	github.com/moby/moby/api v1.56.1
+	github.com/moby/moby/api v1.57.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
