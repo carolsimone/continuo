@@ -28,15 +28,20 @@ func waitingOn(waiting string) attempt.Observation {
 		Main: attempt.Container{Name: "dbt-job", WaitingReason: waiting, WaitingMessage: "pulling"}}}}
 }
 
-// followed returns a fake cluster holding the Job job-1 of attempt a-1,
-// created age ago with a start timeout of 15 minutes and a deadline of 75,
-// whose watch's copy shows copied and whose live read shows live, and the owner
-// that follows it.
+// jobOne is the Job job-1 of attempt a-1, created at createdAt with a start
+// timeout of 15 minutes and a deadline of 75, whose watch's copy shows copied
+// and whose live read shows live.
+func jobOne(createdAt time.Time, copied, live attempt.Observation) *fakeJob {
+	return &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: createdAt,
+		StartTimeout: 15 * time.Minute, Deadline: 75 * time.Minute, StopOnStartError: true}, live: live, copied: copied}
+}
+
+// followed returns a fake cluster holding jobOne, created age ago, and the
+// owner that follows it.
 func followed(t *testing.T, age time.Duration, copied, live attempt.Observation) rig {
 	t.Helper()
 	jobs := newFakeJobs()
-	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now().Add(-age),
-		StartTimeout: 15 * time.Minute, Deadline: 75 * time.Minute, StopOnStartError: true}, live: live, copied: copied}
+	jobs.jobs["job-1"] = jobOne(time.Now().Add(-age), copied, live)
 	return start(t, jobs)
 }
 
@@ -78,22 +83,24 @@ func TestTheWorkerReadsTheJobLiveBeforeItDeletesIt(t *testing.T) {
 // A check judges the attempt at one time, so it ends the attempt only on a
 // live read: while the copy shows no container started and the start timeout
 // passes during the check, the live read, which shows the container started,
-// decides, and the Job stands. The clock here moves a minute at each reading.
+// decides, and the Job stands. The clock here reads 30 seconds before the
+// start timeout the first time, and 30 seconds past it from then on.
 func TestACheckJudgesAtOneTime(t *testing.T) {
 	created := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	var mu sync.Mutex
-	readings := 0
+	read := false
 	now := func() time.Time {
 		mu.Lock()
 		defer mu.Unlock()
-		readings++
-		return created.Add(14*time.Minute + time.Duration(readings)*time.Minute)
+		if !read {
+			read = true
+			return created.Add(14*time.Minute + 30*time.Second)
+		}
+		return created.Add(15*time.Minute + 30*time.Second)
 	}
 	jobs := newFakeJobs()
-	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: created,
-		StartTimeout: 15*time.Minute + 30*time.Second, Deadline: 75 * time.Minute},
-		live: running(time.Now()), copied: waitingOn("ContainerCreating")}
-	r := startWith(t, jobs, attempts.Config{Cleanup: time.Hour}, attempts.WithNow(now))
+	jobs.jobs["job-1"] = jobOne(created, waitingOn("ContainerCreating"), running(time.Now()))
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithNow(now))
 
 	m := r.next(t)
 	require.NotNil(t, m.Progress, "the live read shows the main container started: %+v", m)
@@ -115,25 +122,23 @@ func TestTheWorkerDeletesAJobWhenTheLiveReadShowsWhatTheCopyShowed(t *testing.T)
 	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, job.held.Judged.Ending)
 }
 
-// endedByTheWorker returns a fake cluster holding the Job job-1 of attempt
-// a-1, 20 minutes past its creation with a start timeout of 15 and no
-// container started, and its owner, once the worker judged the attempt and
-// its Delete went through: the Job is being deleted, its pod still there.
-func endedByTheWorker(t *testing.T) (rig, *fakeJobs) {
+// endedByTheWorker returns the owner of jobOne, 20 minutes past its creation
+// with no container started, once the worker judged the attempt and its
+// Delete went through: the Job is being deleted, its pod still there.
+func endedByTheWorker(t *testing.T) rig {
 	t.Helper()
 	jobs := newFakeJobs()
 	jobs.podsOutliveDelete = true
-	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now().Add(-20 * time.Minute),
-		StartTimeout: 15 * time.Minute, Deadline: 75 * time.Minute}, live: waitingOn("ContainerCreating"), copied: waitingOn("ContainerCreating")}
+	jobs.jobs["job-1"] = jobOne(time.Now().Add(-20*time.Minute), waitingOn("ContainerCreating"), waitingOn("ContainerCreating"))
 	r := start(t, jobs)
 	require.Eventually(t, func() bool { return jobs.job("job-1").live.JobDeleting }, 5*time.Second, 5*time.Millisecond)
-	return r, jobs
+	return r
 }
 
-// notedAndDeletedOnce fails unless the worker noted its judgement on job-1
-// once and deleted it once. One note and one Delete leave Kubernetes as two
-// would, so it reads how many the fake was sent: the requests are what it
-// checks.
+// notedAndDeletedOnce waits 100 milliseconds, many checks, and fails unless
+// the worker noted its judgement on job-1 once and deleted it once. One note
+// and one Delete leave Kubernetes as two would, so it reads how many the fake
+// was sent: the requests are what it checks.
 func notedAndDeletedOnce(t *testing.T, jobs *fakeJobs) {
 	t.Helper()
 	time.Sleep(100 * time.Millisecond)
@@ -147,7 +152,7 @@ func notedAndDeletedOnce(t *testing.T, jobs *fakeJobs) {
 // noted and deleted again, though an older copy of it, still on its way from
 // the watch, shows it standing.
 func TestAJudgedJobIsDeletedOnce(t *testing.T) {
-	_, jobs := endedByTheWorker(t)
+	jobs := endedByTheWorker(t).jobs
 	jobs.setCopy("job-1", waitingOn("ContainerCreating"))
 	notedAndDeletedOnce(t, jobs)
 }
@@ -156,11 +161,11 @@ func TestAJudgedJobIsDeletedOnce(t *testing.T) {
 // deleted, notes and deletes nothing more, and the attempt keeps the word the
 // worker judged.
 func TestAStopOfAnAttemptTheWorkerEndedDeletesNothingMore(t *testing.T) {
-	r, jobs := endedByTheWorker(t)
+	r := endedByTheWorker(t)
 	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
-	notedAndDeletedOnce(t, jobs)
+	notedAndDeletedOnce(t, r.jobs)
 
-	jobs.set("job-1", stoppedPods(), "")
+	r.jobs.set("job-1", stoppedPods(), "")
 	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, r.nextExit(t).Ending)
 }
 

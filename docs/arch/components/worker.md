@@ -21,7 +21,7 @@ It is responsible for:
 - listing every attempt it holds, with the exit records that wait to be stored, in a snapshot it sends first after each Welcome
 - creating the Job a recipe describes, or adopting one of the same name and labels, in its own namespace, with a stage-in step before the recipe's containers and, for a recipe with outputs, a stage-out step after them
 - serving its file port to the pods of its Jobs, through links that name one Job, one file and one direction; asking `execution-controller` for each input (`Fetch`), keeping one disk copy of an input that never changes, and handing each output to `execution-controller` (`Deliver`) once the attempt ended
-- following each Job with live reads, and ending an attempt that cannot start, does not start within its start timeout, runs past its deadline or execution-controller asked it to stop, noting what it judged on the Job before it deletes the Job
+- following each Job from the watch's copy, read live before a step that cannot be undone, and ending an attempt that cannot start, does not start within its start timeout, runs past its deadline or execution-controller asked it to stop, noting what it judged on the Job before it deletes the Job
 - describing how each attempt ended in a word of the `worker_ending` vocabulary, and what became of each file its recipe names in a word of the `worker_file_state` vocabulary, sealing its exit record on the Job, delivering its log, and sending the record until `execution-controller` stores it
 - deleting a finished Job once its exit record is stored and the debugging window passed
 
@@ -200,7 +200,7 @@ The attempt owner (`service/attempts.Owner`) runs every attempt from its Run int
    A StopRun names a run and the attempts of it `execution-controller` awaits an exit record of.
    The worker remembers the run as stopped, in memory, for 24 hours (a cleanup forgets an older one), so a later Run of it is refused with `run_fenced`.
    It stops, as a Stop does, every attempt the StopRun names and every Job labelled with the run: the attempts it follows of that run, and the Jobs Kubernetes lists with the label `run-id=<run>` (listed until Kubernetes answers).
-   It deletes every such Job first, each judged `stopped` and noted on the Job before its deletion, then waits until no pod of any of them can run again before it acts on the next intent; its "done up to" stays below the StopRun until then.
+   It deletes every such Job first, each judged `stopped` and noted on the Job before its deletion (one the worker already ended itself, whose Delete went through, keeps the word it judged and is not deleted again), then waits until no pod of any of them can run again before it acts on the next intent; its "done up to" stays below the StopRun until then.
    An attempt whose container already ended keeps its own result, as under a Stop, and one whose record is sealed has it sent again.
    A named attempt the worker holds nothing of (no Job, no record) is answered with a record whose ending is `unknown_attempt` and whose intent is the StopRun's number, which waits to be stored like the record of a Run that got no Job; "done up to" stays below the StopRun until every such record is stored.
    Such a record carries the StopRun's number as its "done up to" only once it is the last of them left to store, so a worker that restarts before storing the others is sent the StopRun again.
