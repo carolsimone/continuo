@@ -78,11 +78,11 @@ tests:
   # fires nothing.
   - interval: 1m
     input_series:
-      - series: 'continuo_worker_recipe_refusals_total{component="execution-controller",pod="ec-1",rule="image_without_digest",tenant="acme",worker="worker"}'
+      - series: 'continuo_worker_refused_attempts_total{component="execution-controller",pod="ec-1",rule="image_without_digest",tenant="acme",worker="worker"}'
         values: '0x10 1x10'
-      - series: 'continuo_worker_recipe_refusals_total{component="execution-controller",pod="ec-2",rule="image_without_digest",tenant="acme",worker="worker"}'
+      - series: 'continuo_worker_refused_attempts_total{component="execution-controller",pod="ec-2",rule="image_without_digest",tenant="acme",worker="worker"}'
         values: '0x10 1x10'
-      - series: 'continuo_worker_recipe_refusals_total{component="execution-controller",pod="ec-1",rule="clock_off",tenant="acme",worker="worker"}'
+      - series: 'continuo_worker_refused_attempts_total{component="execution-controller",pod="ec-1",rule="clock_off",tenant="acme",worker="worker"}'
         values: '0x10 3x10'
     alert_rule_test:
       - eval_time: 9m

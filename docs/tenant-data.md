@@ -184,7 +184,7 @@ A pull request that stores a new field updates this list in the same pull reques
 
 | Field | What it is | How long it is kept | Who can read it | How it is deleted |
 |---|---|---|---|---|
-| `tenant_id`, `worker_id`, `rule`, `total` | How many attempts a worker refused (an exit record whose ending is `refused`), by the `worker_refusal` word of the rule (such as `image_without_digest` or `recipe_unsupported`), counted when execution-controller first stores the refused exit record | For good | execution-controller, and every instance exports it as `continuo_worker_recipe_refusals_total` (labelled with the tenant, the worker and the rule) | No delete path today |
+| `tenant_id`, `worker_id`, `rule`, `total` | How many attempts a worker refused (an exit record whose ending is `refused`), by the `worker_refusal` word of the rule (such as `image_without_digest` or `recipe_unsupported`), counted when execution-controller first stores the refused exit record | For good | execution-controller, and every instance exports it as `continuo_worker_refused_attempts_total` (labelled with the tenant, the worker and the rule) | No delete path today |
 
 #### `worker_offline_spells`
 

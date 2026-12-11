@@ -25,14 +25,21 @@ content cannot change what runs. The release workflow records those digests in
 the chart's `files/image-digests.yaml` before it packages the chart. An image
 rendered at another tag (a `global.imageTag` or `validation.imageTag` override),
 or with no registry (`global.imageRegistry: ""`, images side-loaded onto the
-nodes, which have no registry digest), is named by that tag alone. A mirror of the images in your own registry
+nodes, which have no registry digest), is named by that tag alone, and the
+worker refuses every Job that runs an image named by tag alone
+(`image_without_digest`): record the digests in the chart first
+(`scripts/release/pin-image-digests.sh <chart> <tag> <owner>`), set
+`validation.imageTag` as `vX.Y.Z@sha256:<digest>`, and push side-loaded images
+to a registry the cluster pulls from. A mirror of the images in your own registry
 (`global.imageRegistry`) keeps the digests only when it copies each image whole,
 with every platform, as `docker buildx imagetools create` and `crane copy` do;
 `docker pull` followed by `docker push` pushes one platform's image under
 another digest, which the pinned reference does not find.
 Repo-clone installs (the rest of this README) still pass `global.imageTag`
 explicitly, because the in-repo `appVersion` is a dev placeholder and the
-in-repo record of digests is empty, so they name every image by tag.
+in-repo record of digests is empty, so they name every image by tag: record the
+digests for that tag first, or the worker refuses every Job that runs one of
+continuo's own images.
 
 ## 1. Quickstart (bundled everything)
 

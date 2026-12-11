@@ -1348,10 +1348,14 @@ got=$(recipe_env)
 [ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,docker.io/library\nWORKER_MAX_DEADLINE_SECONDS=612000\nWORKER_SCRATCH_SIZE_LIMIT=10Gi' ] \
   || { echo "FAIL: worker.recipes must reach the worker with its defaults, got:"; echo "$got"; exit 1; }
 got=$(recipe_env --set global.teamImagePrefix=acme --set 'worker.recipes.allowedImages={registry.acme.com}' \
-  --set worker.recipes.maxDeadlineSeconds=7200 --set worker.recipes.scratchSizeLimit=512Mi)
+  --set worker.recipes.maxDeadlineSeconds=7200 --set runs.taskTimeoutHours=1 --set worker.recipes.scratchSizeLimit=512Mi)
 [ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,acme,registry.acme.com\nWORKER_MAX_DEADLINE_SECONDS=7200\nWORKER_SCRATCH_SIZE_LIMIT=512Mi' ] \
   || { echo "FAIL: worker.recipes must reach the worker as set, after continuo's own repository and the team image prefix, got:"; echo "$got"; exit 1; }
-for bad in 'worker.recipes.scratchSizeLimit=32Mi' 'worker.recipes.scratchSizeLimit=2Ti' 'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}' 'worker.recipes.maxDeadlineSeconds=612001'; do
+# A cap below the deadline of a release check Job (execution.startTimeoutMinutes
+# plus runs.taskTimeoutHours, 87300 seconds by default), and a team image prefix
+# the worker cannot allow, fail the install too.
+for bad in 'worker.recipes.scratchSizeLimit=32Mi' 'worker.recipes.scratchSizeLimit=2Ti' 'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}' \
+  'worker.recipes.maxDeadlineSeconds=612001' 'worker.recipes.maxDeadlineSeconds=87299' 'global.teamImagePrefix=Acme'; do
   if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$bad" > /dev/null 2>&1; then
     echo "FAIL: $bad is a recipe rule the worker cannot apply and must fail the install"; exit 1
   fi

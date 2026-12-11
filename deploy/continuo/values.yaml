@@ -16,13 +16,18 @@ global:
   # imageRegistry may be "" for images side-loaded into the cluster
   # (then the ref is <imageRepositoryPrefix>/continuo-<name>:<imageTag>, by tag
   # alone even in a published chart, since a side-loaded image has no registry
-  # digest).
+  # digest). The control plane runs that way, but the worker runs no Job image
+  # named by tag alone (worker.recipes), so the Jobs that run continuo's own
+  # images (a release check's, a seed load's) are refused: push the images to
+  # a registry the cluster pulls from.
   imageRegistry: ghcr.io
   imageRepositoryPrefix: carolsimone
   # Empty string = use the chart appVersion (set by the release flow). A
   # published chart names each continuo image at that tag by its digest
   # (files/image-digests.yaml, written by the release workflow); any other tag
-  # names the images by tag alone.
+  # names the images by tag alone, which the worker refuses for its Jobs, so
+  # record their digests in the chart first
+  # (scripts/release/pin-image-digests.sh <chart> <tag> <owner>).
   imageTag: ""
   imagePullPolicy: IfNotPresent
 
@@ -503,6 +508,9 @@ validation:
   # under existing installs. For an immutable pin, set
   # "vX.Y.Z@sha256:<digest>" — the value is appended verbatim after the tag
   # position in the composed image ref, producing a valid repo:tag@digest.
+  # Set an override that way: the worker runs no image named by tag alone
+  # (worker.recipes), so a plain tag other than the chart's default, whose
+  # digest a published chart records, fails every validation and schema Job.
   # Unsetting this key entirely (e.g. an existing release upgraded without
   # merging new chart defaults) falls back to a literal in _helpers.tpl's
   # `continuo.validation.image` that must be kept equal to the default below —
@@ -679,10 +687,12 @@ worker:
     # it. Reaches the worker as WORKER_ALLOWED_IMAGES, with the two the chart
     # adds.
     allowedImages: []
-    # The longest deadline a recipe may give its Job, in seconds, from 60 to
+    # The longest deadline a recipe may give its Job, in seconds, up to
     # 612000: a node's longest timeout, one week, plus the longest start
     # timeout, two hours, the longest deadline continuo writes
-    # (WORKER_MAX_DEADLINE_SECONDS).
+    # (WORKER_MAX_DEADLINE_SECONDS). A value below execution.startTimeoutMinutes
+    # plus runs.taskTimeoutHours, the deadline of every release check Job,
+    # fails the install.
     maxDeadlineSeconds: 612000
     # The size limit of each scratch folder of a Job, an emptyDir, from 64Mi to
     # 1Ti; Kubernetes evicts a pod whose folder outgrows it, and the attempt

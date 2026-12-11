@@ -379,8 +379,9 @@ func TestTheProxyPatternMatchesTheChart(t *testing.T) {
 
 // The chart's values.schema.json accepts a worker.recipes.allowedImages entry
 // exactly when the worker accepts it as a WORKER_ALLOWED_IMAGES entry
-// (rules.ValidRepository), so no install renders a value that stops the
-// worker at startup. The examples follow each branch of both checks: a host
+// (rules.ValidRepository), and the chart checks the two repositories it adds
+// itself (continuo's own and the team image prefix) with the same pattern, so
+// no install renders a value that stops the worker at startup. The examples follow each branch of both checks: a host
 // alone, with a port and with a path; a Docker Hub namespace alone, where a
 // single word may hold dots, and with a path, where its first part may not;
 // localhost; a trailing slash; and every character or form one side's
@@ -409,6 +410,12 @@ func TestTheChartAcceptsExactlyTheAllowedImagesTheWorkerAccepts(t *testing.T) {
 	pattern := schema.Properties.Worker.Properties.Recipes.Properties.AllowedImages.Items.Pattern
 	require.NotEmpty(t, pattern)
 	chart := regexp.MustCompile(pattern)
+	helpers, err := os.ReadFile("../../deploy/continuo/templates/_helpers.tpl")
+	require.NoError(t, err)
+	_, defined, found := strings.Cut(string(helpers), "{{- define \"continuo.worker.repositoryPattern\" -}}\n")
+	require.True(t, found, "_helpers.tpl defines continuo.worker.repositoryPattern")
+	defined, _, _ = strings.Cut(defined, "\n{{- end -}}")
+	assert.Equal(t, pattern, defined, "the chart checks the repositories it adds itself with the schema's pattern")
 
 	for _, entry := range []string{
 		"ghcr.io", "ghcr.io/", "ghcr.io/acme", "ghcr.io/acme/team", "ghcr.io/acme/", "GHCR.IO/acme", "ghcr.io/Acme",
@@ -421,4 +428,35 @@ func TestTheChartAcceptsExactlyTheAllowedImagesTheWorkerAccepts(t *testing.T) {
 	} {
 		assert.Equal(t, rules.ValidRepository(entry), chart.MatchString(entry), "%q", entry)
 	}
+}
+
+// The largest deadline cap the worker accepts is the chart's: its default and
+// the maximum of worker.recipes.maxDeadlineSeconds, so the chart neither
+// renders a cap the worker refuses nor stops short of the longest deadline
+// execution-controller writes, a week and two hours.
+func TestTheLargestDeadlineCapIsTheCharts(t *testing.T) {
+	assert.Equal(t, uint32(612000), config.LargestDeadlineCap)
+	raw, err := os.ReadFile("../../deploy/continuo/values.schema.json")
+	require.NoError(t, err)
+	var schema struct {
+		Properties struct {
+			Worker struct {
+				Properties struct {
+					Recipes struct {
+						Properties struct {
+							MaxDeadlineSeconds struct {
+								Maximum uint32 `json:"maximum"`
+							} `json:"maxDeadlineSeconds"`
+						} `json:"properties"`
+					} `json:"recipes"`
+				} `json:"properties"`
+			} `json:"worker"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	assert.Equal(t, config.LargestDeadlineCap, schema.Properties.Worker.Properties.Recipes.Properties.MaxDeadlineSeconds.Maximum)
+	values, err := os.ReadFile("../../deploy/continuo/values.yaml")
+	require.NoError(t, err)
+	assert.Contains(t, string(values), "    maxDeadlineSeconds: "+strconv.FormatUint(uint64(config.LargestDeadlineCap), 10)+"\n",
+		"the chart's default is the largest cap")
 }

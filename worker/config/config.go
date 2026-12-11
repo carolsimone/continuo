@@ -57,15 +57,17 @@ const (
 	MaxFileStreams     = 256
 	// LargestDeadlineCap is the largest WORKER_MAX_DEADLINE_SECONDS, the
 	// longest deadline a recipe may be allowed to give its Job, and its
-	// default: a node's longest timeout, one week, plus the longest start
-	// timeout, two hours, the longest deadline execution-controller writes.
-	// smallestDeadlineCap is the smallest the worker accepts.
-	LargestDeadlineCap  = 7*24*60*60 + 2*60*60
+	// default: the longest a container may run (pkgconfig.MaxTaskTimeout, a
+	// node's longest timeout too) plus the longest start timeout
+	// (pkgconfig.MaxJobStartTimeout), the longest deadline
+	// execution-controller writes. smallestDeadlineCap is the smallest the
+	// worker accepts.
+	LargestDeadlineCap  = uint32((pkgconfig.MaxTaskTimeout + pkgconfig.MaxJobStartTimeout) / time.Second)
 	smallestDeadlineCap = 60
 	// defaultScratchSizeLimit, MinScratchSizeLimit and MaxScratchSizeLimit
 	// are how many bytes each scratch folder of a Job may hold
 	// (WORKER_SCRATCH_SIZE_LIMIT): its default and the range the worker
-	// accepts, the chart's worker.scratchSizeLimit range.
+	// accepts, the chart's worker.recipes.scratchSizeLimit range.
 	defaultScratchSizeLimit = 10 << 30
 	MinScratchSizeLimit     = 64 << 20
 	MaxScratchSizeLimit     = 1 << 40
@@ -204,7 +206,7 @@ func deadlineCap(v *pkgconfig.Validator) uint32 {
 		return LargestDeadlineCap
 	}
 	n, err := strconv.ParseUint(raw, 10, 32)
-	if err != nil || n < smallestDeadlineCap || n > LargestDeadlineCap {
+	if err != nil || n < smallestDeadlineCap || n > uint64(LargestDeadlineCap) {
 		v.Add(fmt.Sprintf("WORKER_MAX_DEADLINE_SECONDS (invalid value %q: expected a whole number from %d to %d)", raw, smallestDeadlineCap, LargestDeadlineCap))
 		return LargestDeadlineCap
 	}

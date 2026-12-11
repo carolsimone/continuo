@@ -189,6 +189,8 @@ run-controller never retries; the message names the rule. Before the upgrade:
   chart first (scripts/release/pin-image-digests.sh <chart> <tag> <owner>).
   Images side-loaded onto the nodes (global.imageRegistry "") have no digest:
   push them to a registry the cluster pulls from.
+- A validation.imageTag override other than the chart's default names the
+  validation image by tag: write it as vX.Y.Z@sha256:<digest>.
 {{- end }}
 
 {{- if .Release.IsUpgrade }}

@@ -88,6 +88,15 @@ func TestAnInputRefusedForItsStampRefusesTheAttemptOnlyWhenItIsRequired(t *testi
 	assert.Equal(t, pkgmodel.WorkerRefusalStampMismatch, rec.Refusal)
 	assert.Equal(t, "refused (stamp_mismatch): "+notMatched, rec.PlatformText)
 	assert.Equal(t, []attempt.FileEnd{refusedLine}, rec.Files)
+	var refusedEvents []map[string]any
+	for _, e := range r.logs.events() {
+		if e["event"] == "recipe_refused" {
+			refusedEvents = append(refusedEvents, e)
+		}
+	}
+	require.Len(t, refusedEvents, 1, "the local record has the refusal")
+	assert.Equal(t, map[string]any{"rule": "stamp_mismatch", "attempt": "a-1", "job_name": "job-1"},
+		pick(refusedEvents[0], "rule", "attempt", "job_name"))
 
 	require.NoError(t, r.owner.Take(context.Background(), withInput(run(2, "a-2", "job-2"), "parse-cache", true)))
 	r.next(t)

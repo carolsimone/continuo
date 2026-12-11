@@ -33,7 +33,7 @@ type WorkerCollector struct {
 // source: continuo_worker_connected, continuo_worker_disconnects_total,
 // continuo_worker_offline_seconds, continuo_worker_lease_age_seconds,
 // continuo_worker_takeovers_total, continuo_worker_clock_offset_seconds and
-// continuo_worker_recipe_refusals_total.
+// continuo_worker_refused_attempts_total.
 func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatusReader) *WorkerCollector {
 	labels := []string{"tenant", "worker"}
 	c := &WorkerCollector{source: source,
@@ -49,7 +49,7 @@ func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatus
 			"Connections of the worker that kept sending messages after a newer connection took its lease: two processes hold the worker's key.", labels, nil),
 		clockOffset: prometheus.NewDesc("continuo_worker_clock_offset_seconds",
 			"The worker's clock minus the database's clock, as the worker last reported it; positive when the worker is ahead.", labels, nil),
-		refusals: prometheus.NewDesc("continuo_worker_recipe_refusals_total",
+		refusals: prometheus.NewDesc("continuo_worker_refused_attempts_total",
 			"Attempts the worker refused, by the worker_refusal word of the rule, counted when execution-controller stored the refused exit record.",
 			[]string{"tenant", "worker", "rule"}, nil),
 	}

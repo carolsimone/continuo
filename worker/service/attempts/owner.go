@@ -445,8 +445,8 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 				Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
 			return
 		}
+		log.Info("Recipe accepted", "event", eventRecipeAccepted)
 	}
-	log.Info("Recipe accepted", "event", eventRecipeAccepted)
 	if sealed {
 		o.mu.Lock()
 		o.ledger.Acted(number)
@@ -457,7 +457,8 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	createdAt, adopted, err := o.create(ctx, run, number, !followed)
 	switch {
 	case errors.Is(err, ports.ErrNameTaken):
-		log.Warn("A Job of the name exists for another attempt; no Job is created", "error", err)
+		log.Warn("A Job of the name exists for another attempt; no Job is created", "event", eventJobNotCreated,
+			"why", pkgmodel.WorkerEndingNameTaken, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
 		return
 	case errors.Is(err, errStartByPassed):
@@ -468,7 +469,8 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 				"the Run's start-by time %s passed before its Job could be created", run.StartBy.UTC().Format(time.RFC3339))})
 		return
 	case err != nil:
-		log.Error("Kubernetes refused the Job on every try", "tries", o.cfg.CreateTries, "error", err)
+		log.Error("Kubernetes refused the Job on every try", "event", eventJobNotCreated, "why", pkgmodel.WorkerEndingLaunchFailed,
+			"tries", o.cfg.CreateTries, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingLaunchFailed, PlatformText: err.Error()})
 		return
 	}
@@ -877,6 +879,8 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	if detail, refused := refusedRequiredInput(h.inputs, files); refused {
 		ending, refusal, text = pkgmodel.WorkerEndingRefused, pkgmodel.WorkerRefusalStampMismatch,
 			rules.Refusal{Rule: pkgmodel.WorkerRefusalStampMismatch, Text: detail}.Sentence()
+		o.logger.Warn("Refusing an attempt whose required input does not match its stamp", "event", eventRecipeRefused,
+			"rule", refusal, "number", h.intent, "attempt", h.attempt, "job_name", h.name, "reason", detail)
 	}
 	block, last := attempt.Printed(log)
 	if logContainer != mainName(obs) {

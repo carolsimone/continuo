@@ -78,9 +78,9 @@ func TestWorkerCollector_ExportsEveryWorkerFromTheDatabase(t *testing.T) {
 		`continuo_worker_offline_seconds_sum{component="execution-controller",tenant="acme",worker="worker"} 100004`,
 		`continuo_worker_offline_seconds_count{component="execution-controller",tenant="acme",worker="worker"} 3`,
 		`continuo_worker_offline_seconds_count{component="execution-controller",tenant="globex",worker="edge"} 0`,
-		`continuo_worker_recipe_refusals_total{component="execution-controller",rule="image_not_allowed",tenant="acme",worker="worker"} 4`,
-		`continuo_worker_recipe_refusals_total{component="execution-controller",rule="deadline_over_cap",tenant="acme",worker="worker"} 0`,
-		`continuo_worker_recipe_refusals_total{component="execution-controller",rule="recipe_unsupported",tenant="globex",worker="edge"} 0`,
+		`continuo_worker_refused_attempts_total{component="execution-controller",rule="image_not_allowed",tenant="acme",worker="worker"} 4`,
+		`continuo_worker_refused_attempts_total{component="execution-controller",rule="deadline_over_cap",tenant="acme",worker="worker"} 0`,
+		`continuo_worker_refused_attempts_total{component="execution-controller",rule="recipe_unsupported",tenant="globex",worker="edge"} 0`,
 	)
 	if strings.Contains(body, `continuo_worker_clock_offset_seconds{component="execution-controller",tenant="globex"`) {
 		t.Error("a worker that reported no clock offset exports none")

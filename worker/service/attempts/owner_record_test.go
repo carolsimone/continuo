@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"testing"
 	"time"
 
@@ -179,5 +180,36 @@ func TestARunSentAgainForAJobTheWorkerHoldsIsNotRefusedByTheRules(t *testing.T) 
 	assert.Equal(t, sealed.Digest, rec.Digest, "the sealed record is sent again")
 	for _, e := range r.logs.events() {
 		assert.NotEqual(t, "recipe_refused", e["event"], "nothing is refused")
+		assert.NotEqual(t, "recipe_accepted", e["event"], "no rule judged the recipe, so it is not recorded accepted")
 	}
+}
+
+// A Run whose recipe passed the rules but whose Job the worker could not
+// create has its line in the local record: job_not_created, with why, the
+// worker_ending of its record (name_taken, launch_failed).
+func TestARunWhoseJobIsNotCreatedHasItsLineInTheLocalRecord(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.taken["job-1"] = true
+	r := startWith(t, jobs, attempts.Config{CreateTries: 1})
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	assert.Equal(t, pkgmodel.WorkerEndingNameTaken, r.nextExit(t).Ending)
+
+	jobs.mu.Lock()
+	jobs.createErr = errors.New("the API server is down")
+	jobs.mu.Unlock()
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
+	assert.Equal(t, pkgmodel.WorkerEndingLaunchFailed, r.nextExit(t).Ending)
+
+	var lines []map[string]any
+	for _, e := range r.logs.events() {
+		lines = append(lines, pick(e, "event", "attempt", "why"))
+	}
+	assert.Equal(t, []map[string]any{
+		{"event": "recipe_received", "attempt": "a-1", "why": nil},
+		{"event": "recipe_accepted", "attempt": "a-1", "why": nil},
+		{"event": "job_not_created", "attempt": "a-1", "why": "name_taken"},
+		{"event": "recipe_received", "attempt": "a-2", "why": nil},
+		{"event": "recipe_accepted", "attempt": "a-2", "why": nil},
+		{"event": "job_not_created", "attempt": "a-2", "why": "launch_failed"},
+	}, lines)
 }

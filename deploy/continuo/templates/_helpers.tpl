@@ -2707,24 +2707,51 @@ such block still renders.
 {{- dig "files" "streams" 8 (.Values.worker | default dict) | int -}}
 {{- end -}}
 
+{{/* The pattern a repository the worker allows must match: a registry host,
+     a host and a path, or a Docker Hub namespace, the worker's own grammar
+     (worker/domain/rules.ValidRepository). values.schema.json holds the same
+     pattern for worker.recipes.allowedImages, and a test of the worker holds
+     both to the worker's check. */}}
+{{- define "continuo.worker.repositoryPattern" -}}
+^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+(?::[0-9]+)?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]+|localhost)(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*|[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*|[a-z0-9]+(?:(?:_|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+)/?$
+{{- end -}}
+
 {{/* The repositories a recipe's images may come from (WORKER_ALLOWED_IMAGES):
      continuo's own, <global.imageRegistry>/<global.imageRepositoryPrefix>
      (the prefix alone, a Docker Hub namespace, with no registry), the team
      image prefix (global.teamImagePrefix; Docker Hub's library when empty,
      where a bare project name lies), then worker.recipes.allowedImages,
-     comma-separated. */}}
+     comma-separated. An entry the worker would refuse fails the render,
+     naming where it came from. */}}
 {{- define "continuo.worker.allowedImages" -}}
 {{- $own := .Values.global.imageRepositoryPrefix -}}
 {{- if .Values.global.imageRegistry -}}
 {{- $own = printf "%s/%s" .Values.global.imageRegistry .Values.global.imageRepositoryPrefix -}}
 {{- end -}}
 {{- $team := .Values.global.teamImagePrefix | default "docker.io/library" -}}
+{{- $pattern := include "continuo.worker.repositoryPattern" . -}}
+{{- if not (regexMatch $pattern $own) -}}
+{{- fail (printf "global.imageRegistry and global.imageRepositoryPrefix make %q, which the worker cannot allow as the repository of continuo's own images: expected a registry host and a path, or a Docker Hub namespace" $own) -}}
+{{- end -}}
+{{- if not (regexMatch $pattern $team) -}}
+{{- fail (printf "global.teamImagePrefix=%q is a repository the worker cannot allow the team images from: expected a registry host, a host and a path, or a Docker Hub namespace" $team) -}}
+{{- end -}}
 {{- $extra := dig "recipes" "allowedImages" list (.Values.worker | default dict) -}}
 {{- join "," (concat (list $own $team) $extra | uniq) -}}
 {{- end -}}
 
+{{/* WORKER_MAX_DEADLINE_SECONDS: worker.recipes.maxDeadlineSeconds. A cap
+     below execution.startTimeoutMinutes plus runs.taskTimeoutHours fails the
+     render: every release check Job, and every task whose node declares no
+     timeout, gets that deadline, so the worker would refuse them all
+     deadline_over_cap. */}}
 {{- define "continuo.worker.maxDeadlineSeconds" -}}
-{{- dig "recipes" "maxDeadlineSeconds" 612000 (.Values.worker | default dict) | int -}}
+{{- $cap := dig "recipes" "maxDeadlineSeconds" 612000 (.Values.worker | default dict) | int -}}
+{{- $needed := add (include "continuo.execution.startTimeoutSeconds" . | int) (include "continuo.runs.taskTimeoutSeconds" . | int) -}}
+{{- if lt $cap $needed -}}
+{{- fail (printf "worker.recipes.maxDeadlineSeconds=%d is below the deadline continuo gives every release check Job and every task whose node declares no timeout, execution.startTimeoutMinutes plus runs.taskTimeoutHours, %d seconds: the worker would refuse them all deadline_over_cap" $cap $needed) -}}
+{{- end -}}
+{{- $cap -}}
 {{- end -}}
 
 {{- define "continuo.worker.scratchSizeLimit" -}}
