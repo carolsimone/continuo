@@ -196,7 +196,7 @@ func TestEveryOutputIsHandedOverWithItsStamps(t *testing.T) {
 	assert.Contains(t, ends[0].Detail, "tar")
 }
 
-// A worker that holds no stamper yet serves no input that must match its
+// A worker that holds no stamp key it can use serves no input that must match its
 // stamp and hands over no output it cannot stamp.
 func TestAWorkerWithoutAStampKeyChecksAndStampsNothing(t *testing.T) {
 	f := newFixture(t, files.Config{})

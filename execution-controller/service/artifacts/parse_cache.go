@@ -80,17 +80,18 @@ func CompileExtrasStampName(project, releaseID string) recipe.StampName {
 	return recipe.StampName{Release: releaseID, Path: project + "/compile-extras.json"}
 }
 
+// CompiledFolder is the folder of a release's compiled code, beside its
+// manifest: execution-controller stores each member of the compile's compiled
+// code archive in it, one object per node.
+const CompiledFolder = "compiled"
+
 // CompiledCodeStampName is the stamp name of the compiled code archive of
 // project's release, each node's compiled SQL a member of it: the worker
 // stamps the member <unique id>.sql under CompiledCodeStampName(...).Member of
 // that name, which a validation of the node names it by.
 func CompiledCodeStampName(project, releaseID string) recipe.StampName {
-	return recipe.StampName{Release: releaseID, Path: project + "/compiled"}
+	return recipe.StampName{Release: releaseID, Path: project + "/" + CompiledFolder}
 }
-
-// compiledFolder is the folder of a release's compiled code: execution-controller
-// stores each member of the compiled code archive in it, beside the manifest.
-const compiledFolder = "compiled"
 
 // CompiledSQLStampName is the stamp name of the node's compiled SQL stored at
 // uri, s3://<bucket>/<project>/<release_id>/compiled/<member>: the member of
@@ -102,8 +103,8 @@ const compiledFolder = "compiled"
 func CompiledSQLStampName(uri string) (recipe.StampName, error) {
 	key, ok := strings.CutPrefix(uri, "s3://")
 	parts := strings.Split(key, "/")
-	if !ok || len(parts) != 5 || parts[3] != compiledFolder || slices.Contains(parts, "") {
-		return recipe.StampName{}, fmt.Errorf("%q is no place of a node's compiled SQL, s3://<bucket>/<project>/<release_id>/%s/<file>", uri, compiledFolder)
+	if !ok || len(parts) != 5 || parts[3] != CompiledFolder || slices.Contains(parts, "") {
+		return recipe.StampName{}, fmt.Errorf("%q is no place of a node's compiled SQL, s3://<bucket>/<project>/<release_id>/%s/<file>", uri, CompiledFolder)
 	}
 	return CompiledCodeStampName(parts[1], parts[2]).Member(parts[4]), nil
 }

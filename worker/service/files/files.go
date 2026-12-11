@@ -368,12 +368,12 @@ func (s *Service) fetchOnce(ctx context.Context, l filelink.Link) (ports.Fetched
 }
 
 // checker is the stamper the link's input is checked with: the current one,
-// or ports.ErrFileUnavailable while the worker holds no stamper: no stamp key
-// yet, or a certificate that names no tenant.
+// or ports.ErrFileUnavailable while the worker holds no stamp key it can use:
+// none yet, or a certificate that names no tenant.
 func (s *Service) checker(l filelink.Link) (stamp.Stamper, error) {
 	stamper, ok := s.stamps.Stamper()
 	if !ok {
-		return stamp.Stamper{}, fmt.Errorf("%w: the worker holds no stamper yet, so it cannot check %s of attempt %s",
+		return stamp.Stamper{}, fmt.Errorf("%w: the worker holds no stamp key it can use, so it cannot check %s of attempt %s",
 			ports.ErrFileUnavailable, l.File, l.Attempt)
 	}
 	return stamper, nil
@@ -657,7 +657,7 @@ func (s *Service) storeOne(ctx context.Context, att string, out recipe.File, sai
 func (s *Service) stampOutput(att string, out recipe.File) ([]stamp.Made, error) {
 	stamper, ok := s.stamps.Stamper()
 	if !ok {
-		return nil, errors.New("the worker holds no stamper yet, so it cannot stamp it")
+		return nil, errors.New("the worker holds no stamp key it can use, so it cannot stamp it")
 	}
 	body, held, err := s.spool.Open(att, out.ID)
 	switch {

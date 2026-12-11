@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/worker/domain/identity"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -151,4 +152,27 @@ func TestTheTenantIsTheOneTheCertificateNames(t *testing.T) {
 	require.Error(t, err, "a certificate that names no tenant")
 	_, err = identity.Identity{Key: key}.Tenant()
 	require.Error(t, err, "no certificate")
+}
+
+// An identity stamps with its stamp key for the tenant its certificate names,
+// and cannot stamp while its certificate names none.
+func TestAnIdentityStampsForTheTenantItsCertificateNames(t *testing.T) {
+	key, err := identity.NewKey()
+	require.NoError(t, err)
+	csr, err := identity.CertificateRequest(key, "worker")
+	require.NoError(t, err)
+	stampKey, err := stamp.NewKey()
+	require.NoError(t, err)
+	now := time.Now()
+
+	got, err := identity.Identity{Key: key, StampKey: stampKey, Certificate: signFor(t, csr, "acme", now, now.Add(time.Hour))}.Stamper()
+	require.NoError(t, err)
+	want, err := stamp.NewStamper(stampKey, "acme")
+	require.NoError(t, err)
+	assert.True(t, got.Equal(want))
+
+	_, err = identity.Identity{Key: key, StampKey: stampKey, Certificate: sign(t, csr, now, now.Add(time.Hour))}.Stamper()
+	require.Error(t, err, "a certificate that names no tenant")
+	_, err = identity.Identity{Key: key, Certificate: signFor(t, csr, "acme", now, now.Add(time.Hour))}.Stamper()
+	require.Error(t, err, "no stamp key")
 }

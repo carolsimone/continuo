@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -20,20 +22,41 @@ import (
 const stampMetadataKey = "continuo-stamp"
 
 // workerStamper is the stamper of the worker's current stamp key, for the
-// tenant its certificate names, both read from its identity Secret.
+// tenant its certificate names, both read from its identity Secret. A worker
+// that has not registered yet holds neither, so it waits until the worker
+// has: registration takes seconds once the worker runs.
 func workerStamper(t *testing.T, ctx context.Context) stamp.Stamper {
 	t.Helper()
-	certificate, err := base64.StdEncoding.DecodeString(workerCertificate(t, ctx))
-	require.NoError(t, err, "decode the worker's certificate")
-	tenant, err := identity.Identity{Certificate: certificate}.Tenant()
-	require.NoError(t, err, "the worker's certificate names its tenant")
-	out, err := kubectlOut(ctx, "get", "secret", "worker-identity", "-o", `jsonpath={.data.stamp-key}`)
-	require.NoError(t, err, "read the worker's stamp key")
-	key, err := base64.StdEncoding.DecodeString(out)
-	require.NoError(t, err, "decode the worker's stamp key")
-	stamper, err := stamp.NewStamper(key, tenant)
-	require.NoError(t, err, "the worker's identity Secret holds a stamp key")
+	var stamper stamp.Stamper
+	var last error
+	pollUntilDescribed(t, ctx, 2*time.Minute, time.Second, func() (bool, error) {
+		stamper, last = readWorkerStamper(ctx)
+		return last == nil, nil
+	}, func() string {
+		return fmt.Sprintf("the worker's identity Secret holds a stamp key and a certificate that names its tenant: %v", last)
+	})
 	return stamper
+}
+
+// readWorkerStamper reads the worker's stamp key and certificate from its
+// identity Secret and makes their stamper.
+func readWorkerStamper(ctx context.Context) (stamp.Stamper, error) {
+	read := func(field string) ([]byte, error) {
+		out, err := kubectlOut(ctx, "get", "secret", "worker-identity", "-o", "jsonpath={.data."+field+"}")
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w: %s", field, err, out)
+		}
+		return base64.StdEncoding.DecodeString(out)
+	}
+	certificate, err := read(`tls\.crt`)
+	if err != nil {
+		return stamp.Stamper{}, err
+	}
+	key, err := read("stamp-key")
+	if err != nil {
+		return stamp.Stamper{}, err
+	}
+	return identity.Identity{Certificate: certificate, StampKey: key}.Stamper()
 }
 
 // stampBaselineCompiledSQL stamps each node's compiled SQL of project's e2e

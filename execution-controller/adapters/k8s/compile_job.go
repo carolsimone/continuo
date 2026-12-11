@@ -45,12 +45,11 @@ const (
 // it, and the outputs container writes each node's compiled code into one
 // archive there.
 const (
-	compileExtrasScript      = "/shared/compile_extras.py"
-	compileExtrasName        = "compile-extras.json"
-	compileExtrasOut         = "/shared/" + compileExtrasName
-	compiledCodeArchiveName  = "compiled-code.tar"
-	compiledCodeArchive      = "/shared/" + compiledCodeArchiveName
-	compiledCodeFolderSuffix = "compiled/"
+	compileExtrasScript     = "/shared/compile_extras.py"
+	compileExtrasName       = "compile-extras.json"
+	compileExtrasOut        = "/shared/" + compileExtrasName
+	compiledCodeArchiveName = "compiled-code.tar"
+	compiledCodeArchive     = "/shared/" + compiledCodeArchiveName
 )
 
 // parseTargetVolume is the scratch folder of dbt's target path for both
@@ -136,7 +135,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	if err != nil {
 		return legPlan{}, err
 	}
-	compiledCodeFolder, err := besideManifest(p.ManifestS3URI, compiledCodeFolderSuffix)
+	compiledCodeFolder, err := besideManifest(p.ManifestS3URI, artifacts.CompiledFolder+"/")
 	if err != nil {
 		return legPlan{}, err
 	}

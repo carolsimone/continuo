@@ -15,6 +15,8 @@ import (
 	"encoding/pem"
 	"fmt"
 	"time"
+
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 )
 
 // Identity is the worker's key and certificate, both PEM-encoded, and its
@@ -35,6 +37,16 @@ func (i Identity) Tenant() (string, error) {
 		return "", fmt.Errorf("the worker's certificate names no tenant")
 	}
 	return cert.Subject.Organization[0], nil
+}
+
+// Stamper is the stamper of i's stamp key for the tenant i's certificate
+// names.
+func (i Identity) Stamper() (stamp.Stamper, error) {
+	tenant, err := i.Tenant()
+	if err != nil {
+		return stamp.Stamper{}, fmt.Errorf("its tenant cannot be read from its certificate: %w", err)
+	}
+	return stamp.NewStamper(i.StampKey, tenant)
 }
 
 // NewKey makes a new ECDSA P-256 private key, PEM-encoded as PKCS #8.
