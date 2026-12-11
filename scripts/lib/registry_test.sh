@@ -442,26 +442,36 @@ before="$(cat "$ENV_FILE")"
 registry_env_refs "$RECORD" "$ENV_FILE" VALIDATION_IMAGE_BY_DIGEST=localhost:5001/missing:v1 >/dev/null 2>&1; rc=$?
 assert "env refs fails on an image the record does not name" "[ $rc -ne 0 ]"
 assert "env refs changes nothing when it fails" "[ \"\$(cat '$ENV_FILE')\" = \"\$before\" ]"
-# scripts/setup.sh writes the digest of each of continuo's own Job images into
-# the .env docker compose reads, and docker-compose.yml names each image by
-# that key, by tag only when setup has not run.
-while read -r key image name; do
+# registry_compose_env writes the digest of each of continuo's own Job images
+# into the .env docker compose reads, and docker-compose.yml names each image
+# by that key, by tag only when no script has written it.
+reset_stubs
+printf '%s\n' "# <source image> <image by tag> <image by digest>" \
+  "s3-sidecar:latest ${REGISTRY_HOST}/s3-sidecar:latest ${REGISTRY_HOST}/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})" \
+  "continuo-dbt:latest ${REGISTRY_HOST}/continuo-dbt:latest ${REGISTRY_HOST}/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})" \
+  "${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF%:*}@sha256:$(printf 'c%.0s' {1..64})" >"$RECORD"
+: >"$ENV_FILE"
+registry_compose_env "$RECORD" "$ENV_FILE" >/dev/null 2>&1; rc=$?
+assert "compose env succeeds with a record naming continuo's Job images" "[ $rc -eq 0 ]"
+while read -r key image; do
   ref="${REGISTRY_HOST}/${image}"
-  assert "scripts/setup.sh writes ${key} for ${ref}" \
-    "grep -qF '${key}=\"\${REGISTRY_HOST}/${name}\"' '${HERE}/../setup.sh'"
+  assert "compose env writes ${key} as ${ref} by digest" \
+    "grep -qxF \"${key}=\$(awk -v ref='${ref}' '\$2 == ref { print \$3 }' '$RECORD')\" '$ENV_FILE'"
   assert "docker-compose.yml names ${ref} by ${key}" \
     "grep -qF '\${${key}:-${ref}}' '${HERE}/../../docker-compose.yml'"
 done <<IMAGES
-S3_SIDECAR_IMAGE_BY_DIGEST s3-sidecar:latest s3-sidecar:latest
-CONTINUO_DBT_IMAGE_BY_DIGEST continuo-dbt:latest continuo-dbt:latest
-VALIDATION_IMAGE_BY_DIGEST ${VALIDATION_IMAGE_REF} \${VALIDATION_IMAGE_REF}
+S3_SIDECAR_IMAGE_BY_DIGEST s3-sidecar:latest
+CONTINUO_DBT_IMAGE_BY_DIGEST continuo-dbt:latest
+VALIDATION_IMAGE_BY_DIGEST ${VALIDATION_IMAGE_REF}
 IMAGES
 for env in "S3_SIDECAR_IMAGE=" "CONTINUO_DBT_IMAGE=" "VALIDATION_IMAGE=" "CONTINUO_IMAGES="; do
   assert "docker-compose.yml names no ${env%=} by tag alone" \
     "! grep -qE '^[[:space:]]*- ${env}localhost:5001/' '${HERE}/../../docker-compose.yml'"
 done
 assert "scripts/setup.sh writes the digests after it pushes the images and before compose starts the stack" \
-  "awk '/^push_job_images /{p=NR} /^registry_env_refs /{e=NR} /^docker compose up -d\$/{u=NR} END{exit !(p && e && u && p<e && e<u)}' '${HERE}/../setup.sh'"
+  "awk '/^push_job_images /{p=NR} /^registry_compose_env /{e=NR} /^docker compose up -d\$/{u=NR} END{exit !(p && e && u && p<e && e<u)}' '${HERE}/../setup.sh'"
+assert "tests/e2e/provision-k8s-test-env.sh writes the digests after it pushes the images" \
+  "awk '/^push_job_images /{p=NR} /^registry_compose_env /{e=NR} END{exit !(p && e && p<e)}' '${HERE}/../../tests/e2e/provision-k8s-test-env.sh'"
 
 # Both scripts that apply the manifests of execution-controller and the worker
 # pin their images first.

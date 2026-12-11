@@ -357,40 +357,51 @@ registry_pin_refs(){
 
 # registry_env_refs writes, for each KEY=<image by tag> it is given, the line
 # KEY=<that image by digest> into the env file docker compose reads, in place
-# of the key's earlier line, and keeps every other line. docker-compose.yml
-# names continuo's own Job images by these keys, so the worker it runs, which
-# runs only images named by digest, accepts them. It changes nothing and fails
-# when the record does not name one of the images.
+# of the key's earlier line, and keeps every other line and the file's mode.
+# It builds the new file in $TMPDIR, outside the repository, since the env
+# file holds keys. It changes nothing and fails when the record does not name
+# one of the images.
 registry_env_refs(){
-  local record=$1 env_file=$2 pair key ref digest tmp keys=()
+  local record=$1 env_file=$2 pair key ref digest lines="" tmp keys=()
   shift 2
   [ "$#" -gt 0 ] || { log_error "registry_env_refs: no KEY=<image by tag> given"; return 1; }
   registry_check_record "$record" || return 1
-  tmp="${env_file}.tmp"
-  : >"$tmp" || { log_error "registry_env_refs: could not write ${tmp}"; return 1; }
   for pair in "$@"; do
     key="${pair%%=*}" ref="${pair#*=}"
     digest="$(awk -v ref="$ref" '$0 !~ /^#/ && NF == 3 && $2 == ref { print $3; exit }' "$record")"
     if [ -z "$digest" ]; then
       log_error "registry_env_refs: ${record} does not name ${ref}"
-      rm -f "$tmp"
       return 1
     fi
     keys+=("$key")
-    printf '%s=%s\n' "$key" "$digest" >>"$tmp"
+    lines+="${key}=${digest}"$'\n'
   done
+  tmp="$(mktemp "${TMPDIR:-/tmp}/registry-env.XXXXXX")" || {
+    log_error "registry_env_refs: could not make a temporary file"; return 1; }
   if ! {
     if [ -f "$env_file" ]; then
       awk -v keys="${keys[*]}" 'BEGIN { n = split(keys, k, " "); for (i = 1; i <= n; i++) drop[k[i] "="] = 1 }
         { for (d in drop) if (index($0, d) == 1) next; print }' "$env_file"
     fi
-    cat "$tmp"
-  } >"${tmp}.env" || ! mv "${tmp}.env" "$env_file"; then
+    printf '%s' "$lines"
+  } >"$tmp" || ! cp "$tmp" "$env_file"; then
     log_error "registry_env_refs: could not write ${env_file}"
-    rm -f "$tmp" "${tmp}.env"
+    rm -f "$tmp"
     return 1
   fi
   rm -f "$tmp"
   log_info "${env_file} names continuo's own Job images by digest"
+}
+
+# registry_compose_env writes into the env file docker compose reads the keys
+# docker-compose.yml names continuo's own Job images by, each as the image the
+# record names by digest, so the worker compose runs, which runs only images
+# named by digest, accepts them. Every script that pushes the Job images and
+# rewrites the record calls it.
+registry_compose_env(){
+  registry_env_refs "$1" "$2" \
+    S3_SIDECAR_IMAGE_BY_DIGEST="${REGISTRY_HOST}/s3-sidecar:latest" \
+    CONTINUO_DBT_IMAGE_BY_DIGEST="${REGISTRY_HOST}/continuo-dbt:latest" \
+    VALIDATION_IMAGE_BY_DIGEST="${REGISTRY_HOST}/${VALIDATION_IMAGE_REF}"
 }
 

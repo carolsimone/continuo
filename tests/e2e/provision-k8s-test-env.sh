@@ -80,6 +80,9 @@ registry_start || exit 1
 registry_attach_cluster continuo || exit 1
 push_job_images "${REPO_ROOT}/tests/e2e/.image-digests" "${JOB_IMAGES[@]}" || exit 1
 registry_pull_on_cluster continuo "${REPO_ROOT}/tests/e2e/.image-digests" || exit 1
+# docker-compose.yml names continuo's own Job images by keys of .env, which
+# follow the record this run wrote.
+registry_compose_env "${REPO_ROOT}/tests/e2e/.image-digests" "${REPO_ROOT}/.env" || exit 1
 
 log_info "Images built, loaded and pushed successfully"
 

@@ -131,12 +131,9 @@ for project in "${DBT_PROJECTS[@]}"; do
 done
 push_job_images tests/e2e/.image-digests "${JOB_IMAGES[@]}"
 registry_pull_on_cluster "${CLUSTER_NAME}" tests/e2e/.image-digests
-# docker-compose.yml names continuo's own Job images by these keys of .env, so
-# the worker it runs, which runs only images named by digest, accepts them.
-registry_env_refs tests/e2e/.image-digests .env \
-    S3_SIDECAR_IMAGE_BY_DIGEST="${REGISTRY_HOST}/s3-sidecar:latest" \
-    CONTINUO_DBT_IMAGE_BY_DIGEST="${REGISTRY_HOST}/continuo-dbt:latest" \
-    VALIDATION_IMAGE_BY_DIGEST="${REGISTRY_HOST}/${VALIDATION_IMAGE_REF}"
+# docker-compose.yml names continuo's own Job images by keys of .env, so the
+# worker it runs, which runs only images named by digest, accepts them.
+registry_compose_env tests/e2e/.image-digests .env
 echo "✓ Job images in the local registry, digests in tests/e2e/.image-digests and .env"
 # ─────────────────────────────────────────────────────────────────────────────
 

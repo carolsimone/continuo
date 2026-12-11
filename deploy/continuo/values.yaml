@@ -45,7 +45,7 @@ global:
   # ERROR, in any case. The chart refuses to render any other value, and a
   # component given one refuses to start. ui writes its server log with console
   # and has no level. The worker writes its local record (a line for every
-  # recipe it receives and every decision it takes) at INFO whatever this says.
+  # recipe it receives and every decision it takes) whatever this says.
   logLevel: INFO
 
   # Registry/namespace prefix for per-team dbt images (execution-controller

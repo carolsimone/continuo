@@ -200,9 +200,9 @@ func WithClock(gauge *clock.Gauge) Option { return func(o *Owner) { o.clock = ga
 func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
 
 // WithRecord writes the local record (local_record.go), the line of every
-// recipe received and every decision taken on one, with l: a line at Info,
-// a refusal at Warn and a Job Kubernetes refused on every try at Error.
-// Without it the owner writes the record with its own logger.
+// recipe received and every decision taken on one, with l, each line at its
+// own level, from Info to Error. Without it the owner writes the record with
+// its own logger.
 func WithRecord(l *slog.Logger) Option { return func(o *Owner) { o.record = l } }
 
 // WithRefusals counts on r every Run the owner refuses, by its rule.
@@ -403,15 +403,15 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // start-by time and the clock, and one whose attempt already has a sealed
 // record has the record sent again.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
-	rec := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
-	rec.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
+	recordLog := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
+	recordLog.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
 		"containers", containerLines(run.Recipe))
 	runID := run.Recipe.Job.Labels[recipe.RunLabel]
 	o.mu.Lock()
 	_, fenced := o.fenced[runID]
 	o.mu.Unlock()
 	if fenced && runID != "" {
-		rec.Warn("Refusing a Run of a run that was stopped", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRunFenced, "run", runID)
+		recordLog.Warn("Refusing a Run of a run that was stopped", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRunFenced, "run", runID)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalRunFenced, PlatformText: "run " + runID + " was stopped before this Run reached the worker"})
 		return
@@ -420,13 +420,13 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	_, followed := o.held[run.Recipe.Job.Name]
 	o.mu.Unlock()
 	if reading := o.clock.Read(); !followed && reading.Off() {
-		rec.Warn("Refusing a Run while the worker's clock is off", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalClockOff, "clock", reading.String())
+		recordLog.Warn("Refusing a Run while the worker's clock is off", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalClockOff, "clock", reading.String())
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalClockOff, PlatformText: clock.Refusal(reading)})
 		return
 	}
 	if now := o.now(); !followed && !run.StartBy.IsZero() && now.After(run.StartBy) {
-		rec.Warn("Refusing a Run that arrived after its start-by time", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalStartByPassed,
+		recordLog.Warn("Refusing a Run that arrived after its start-by time", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalStartByPassed,
 			"start_by", run.StartBy, "late_by", now.Sub(run.StartBy))
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
@@ -434,7 +434,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		return
 	}
 	if err := run.Recipe.Check(); err != nil {
-		rec.Warn("Refusing a recipe the worker cannot follow", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRecipeUnsupported, "error", err)
+		recordLog.Warn("Refusing a recipe the worker cannot follow", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRecipeUnsupported, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: err.Error()})
 		return
@@ -448,12 +448,12 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// competes with the Job's own.
 	if !followed && !sealed {
 		if refusal, refused := o.rules.Check(run.Recipe); refused {
-			rec.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
+			recordLog.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
 			o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 				Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
 			return
 		}
-		rec.Info("Recipe accepted", "event", eventRecipeAccepted)
+		recordLog.Info("Recipe accepted", "event", eventRecipeAccepted)
 	}
 	if sealed {
 		o.mu.Lock()
@@ -465,19 +465,19 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	createdAt, adopted, err := o.create(ctx, run, number, !followed)
 	switch {
 	case errors.Is(err, ports.ErrNameTaken):
-		rec.Warn("A Job of the name exists for another attempt; no Job is created", "event", eventJobNotCreated,
+		recordLog.Warn("A Job of the name exists for another attempt; no Job is created", "event", eventJobNotCreated,
 			"why", pkgmodel.WorkerEndingNameTaken, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
 		return
 	case errors.Is(err, errStartByPassed):
-		rec.Warn("The Run's start-by time passed before a creation try; no Job is created", "event", eventRecipeRefused,
+		recordLog.Warn("The Run's start-by time passed before a creation try; no Job is created", "event", eventRecipeRefused,
 			"rule", pkgmodel.WorkerRefusalStartByPassed, "start_by", run.StartBy)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
 				"the Run's start-by time %s passed before its Job could be created", run.StartBy.UTC().Format(time.RFC3339))})
 		return
 	case err != nil:
-		rec.Error("Kubernetes refused the Job on every try", "event", eventJobNotCreated, "why", pkgmodel.WorkerEndingLaunchFailed,
+		recordLog.Error("Kubernetes refused the Job on every try", "event", eventJobNotCreated, "why", pkgmodel.WorkerEndingLaunchFailed,
 			"tries", o.cfg.CreateTries, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingLaunchFailed, PlatformText: err.Error()})
 		return
@@ -492,7 +492,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	}
 	done := o.ledger.DoneUpTo()
 	o.mu.Unlock()
-	rec.Info("Job created", "event", eventJobCreated, "adopted", adopted)
+	recordLog.Info("Job created", "event", eventJobCreated, "adopted", adopted)
 	o.emit(protocol.Outgoing{Progress: &protocol.Progress{Attempt: run.Attempt, AcceptedIntent: number, DoneUpTo: done}})
 }
 

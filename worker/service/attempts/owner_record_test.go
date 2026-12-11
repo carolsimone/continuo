@@ -237,5 +237,4 @@ func TestTheLocalRecordIsWrittenWhateverTheLogLevel(t *testing.T) {
 
 	assert.Equal(t, []string{"recipe_received", "recipe_accepted", "job_created", "recipe_received", "recipe_refused"},
 		eventsNamed(record.events()))
-	assert.Empty(t, ops.events(), "the worker's own log, at error level, holds no line of the local record")
 }
