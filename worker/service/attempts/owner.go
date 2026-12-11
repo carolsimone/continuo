@@ -1,6 +1,6 @@
 // Package attempts owns every attempt the worker runs, from its Run intent to
 // the deletion of its Job: it acts on intents in number order (a Run creates
-// the Job a recipe describes, or adopts one of the same name and labels; a
+// the Job a recipe describes, or adopts the attempt's own of that name; a
 // Stop ends an attempt and waits until no pod of it can run; a Claim tells
 // what the worker holds of an attempt and starts nothing), follows each Job
 // from the watch's copy, reading it live before a step that cannot be
@@ -403,7 +403,8 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // A Run of the attempt whose Job the worker follows is reported accepted
 // again, whatever its start-by time and the clock, and one whose attempt
 // already has a sealed record has the record sent again; a Run of another
-// attempt that names a Job the worker follows is judged like any other.
+// attempt that names a Job the worker follows is judged like any other, and
+// one that passes is name_taken, with no creation try.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	recordLog := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	recordLog.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
@@ -466,7 +467,17 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		o.resend()
 		return
 	}
-	createdAt, adopted, err := o.create(ctx, run, number, !followed)
+	// A name the worker holds for another attempt is taken, even while that
+	// attempt's Job is gone and the worker has not let go of it yet: a Job
+	// created now would be one the worker does not follow.
+	var createdAt time.Time
+	var adopted bool
+	var err error
+	if holds && !followed {
+		err = fmt.Errorf("%w: the worker follows Job %s for attempt %s", ports.ErrNameTaken, run.Recipe.Job.Name, h.attempt)
+	} else {
+		createdAt, adopted, err = o.create(ctx, run, number, !followed)
+	}
 	switch {
 	case errors.Is(err, ports.ErrNameTaken):
 		recordLog.Warn("A Job of the name exists for another attempt; no Job is created", "event", eventJobNotCreated,

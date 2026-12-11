@@ -1306,8 +1306,8 @@ func (x *Claim) GetAttempt() string {
 }
 
 // Run asks the worker to run one attempt: to create the Job its recipe
-// describes, or to adopt a Job of the same name and labels, and to follow it
-// to its end.
+// describes, or to adopt a Job of the same name and labels made for the same
+// attempt, and to follow it to its end.
 type Run struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The attempt's id, which every Progress and Exit of it names.
@@ -1988,7 +1988,8 @@ type Progress struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Attempt string                 `protobuf:"bytes,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	// The number of the Run intent the worker acted on for the attempt: it
-	// created the attempt's Job, or adopted one of the same name and labels.
+	// created the attempt's Job, or adopted one of the same name and labels
+	// made for the same attempt.
 	// Zero when the progress reports something else.
 	AcceptedIntent uint64 `protobuf:"varint,2,opt,name=accepted_intent,json=acceptedIntent,proto3" json:"accepted_intent,omitempty"`
 	// A container of the attempt that started running.

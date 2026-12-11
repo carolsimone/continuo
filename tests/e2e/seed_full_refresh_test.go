@@ -72,8 +72,8 @@ func TestSeedFullRefresh_AnOperatorsFullRefreshOverridesAFalseSetting(t *testing
 	view.NodeType, view.Materialized, view.Schedule = "dbt-model", "view", overriddenViewSched
 	view.FullRefresh, view.TestCount, view.TimeoutSeconds = nil, 0, 0
 	view.UpstreamUniqueIDs = []string{overriddenSeedKey}
-	viewTag := readProjectImageTag(t, ctx, clients, "service-1")
-	view.ProjectName, view.ImageTag, view.ImageDigest = "service-1", viewTag, recordedJobImage(t, "service-1:"+viewTag).Digest()
+	image := readProjectImage(t, ctx, clients, "service-1")
+	view.ProjectName, view.ImageTag, view.ImageDigest = "service-1", image.tag, image.digest
 	nodes = append(nodes, view)
 	res := announceTopology(t, ctx, "e2e-seed-full-refresh-"+uuid.NewString()[:8], nodes)
 	waitForAnnouncedTopology(t, ctx, clients, res, append(schedules, overriddenViewSched))

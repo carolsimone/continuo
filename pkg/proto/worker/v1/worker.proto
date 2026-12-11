@@ -248,8 +248,8 @@ message Claim {
 }
 
 // Run asks the worker to run one attempt: to create the Job its recipe
-// describes, or to adopt a Job of the same name and labels, and to follow it
-// to its end.
+// describes, or to adopt a Job of the same name and labels made for the same
+// attempt, and to follow it to its end.
 message Run {
   // The attempt's id, which every Progress and Exit of it names.
   string attempt = 1;
@@ -378,7 +378,8 @@ message Mount {
 message Progress {
   string attempt = 1;
   // The number of the Run intent the worker acted on for the attempt: it
-  // created the attempt's Job, or adopted one of the same name and labels.
+  // created the attempt's Job, or adopted one of the same name and labels
+  // made for the same attempt.
   // Zero when the progress reports something else.
   uint64 accepted_intent = 2;
   // A container of the attempt that started running.

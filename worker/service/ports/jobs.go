@@ -23,9 +23,10 @@ var ErrNameTaken = errors.New("a Job of the name exists for another task or atte
 type Jobs interface {
 	// Create creates the Job r describes for attempt, noting the Run intent
 	// it acted on, and returns when the Job was created. A Job of the name
-	// that carries the recipe's labels was created by an earlier Run of the
-	// attempt and is adopted (adopted is true, createdAt its own creation);
-	// one that carries others is ErrNameTaken.
+	// that carries the recipe's labels and was made for attempt was created
+	// by an earlier Run of the attempt and is adopted (adopted is true,
+	// createdAt its own creation); one that carries other labels, or was made
+	// for another attempt, is ErrNameTaken.
 	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe) (createdAt time.Time, adopted bool, err error)
 	// Observe returns what the watch's copy holds of the Job of the name and
 	// every pod it created: the copy holds every change the watch delivered,

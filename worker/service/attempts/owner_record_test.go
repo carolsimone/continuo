@@ -215,6 +215,31 @@ func TestARunOfAnotherAttemptNamingAJobTheWorkerHoldsIsJudgedByTheRules(t *testi
 		eventWords(r.record.events()))
 }
 
+// A name the worker still holds for another attempt is taken, even when its
+// Job is already gone from Kubernetes (deleted, and not yet let go): the Run
+// creates no Job the worker would not follow.
+func TestARunOfAnotherAttemptNamingAJobTheWorkerStillHoldsCreatesNoJob(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+	r := startWith(t, jobs, attempts.Config{Check: time.Hour, CreateTries: 1})
+	jobs.mu.Lock()
+	delete(jobs.jobs, "job-1")
+	jobs.mu.Unlock()
+
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-8", "job-1")))
+	rec := r.nextExit(t)
+	assert.Equal(t, "a-8", rec.Attempt)
+	assert.Equal(t, pkgmodel.WorkerEndingNameTaken, rec.Ending)
+	jobs.mu.Lock()
+	_, created := jobs.jobs["job-1"]
+	jobs.mu.Unlock()
+	assert.False(t, created, "no Job of the name is created for the other attempt")
+	lines := r.record.named("job_not_created")
+	require.Len(t, lines, 1)
+	assert.Equal(t, "name_taken", lines[0]["why"])
+}
+
 // A Run whose recipe passed the rules but whose Job the worker could not
 // create has its line in the local record: job_not_created, with why, the
 // worker_ending of its record (name_taken, launch_failed).
