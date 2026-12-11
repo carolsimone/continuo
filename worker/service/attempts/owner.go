@@ -363,6 +363,12 @@ func (o *Owner) actOnIntents(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case in := <-o.intents:
+			// A stopping worker acts on no intent queued behind one its stop
+			// cut: the answer would carry a "done up to" past that intent,
+			// which execution-controller would then never send again.
+			if ctx.Err() != nil {
+				return
+			}
 			o.act(ctx, in)
 		}
 	}

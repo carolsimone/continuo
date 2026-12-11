@@ -287,6 +287,8 @@ func TestARunOfTheAttemptWhoseJobIsGoneCreatesNoJob(t *testing.T) {
 // restarted worker.
 func TestARunWhoseCreationAShutdownCutsIsNotAnswered(t *testing.T) {
 	jobs := newFakeJobs()
+	jobs.jobs["job-9"] = &fakeJob{held: ports.HeldJob{Name: "job-9", Attempt: "a-9", Intent: 1, CreatedAt: time.Now(),
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
 	jobs.createErr = errors.New("the API server is slow")
 	record := &logLines{}
 	o := attempts.New(attempts.Config{Check: time.Hour, Resend: time.Hour, JobTTL: time.Hour, Cleanup: time.Hour,
@@ -304,6 +306,10 @@ func TestARunWhoseCreationAShutdownCutsIsNotAnswered(t *testing.T) {
 		defer jobs.mu.Unlock()
 		return jobs.creates == 1
 	}, 5*time.Second, time.Millisecond, "the first creation try fails and the owner waits before the next")
+	// An intent queued behind the cut Run is not acted on once the worker
+	// stops: its answer would carry a "done up to" past the cut Run, which
+	// execution-controller would then never send again.
+	require.NoError(t, o.Take(ctx, run(2, "a-9", "job-9")))
 	cancel()
 
 	select {
@@ -314,7 +320,8 @@ func TestARunWhoseCreationAShutdownCutsIsNotAnswered(t *testing.T) {
 	assert.Empty(t, record.named("job_not_created"), "the creation was cut, not refused on every try")
 	require.Eventually(t, func() bool { return len(record.named("job_creation_cut")) == 1 }, time.Second, 10*time.Millisecond,
 		"the local record says the creation was cut")
-	assert.Equal(t, []string{"recipe_received", "recipe_accepted", "job_creation_cut"}, eventWords(record.events()))
+	assert.Equal(t, []string{"recipe_received", "recipe_accepted", "job_creation_cut"}, eventWords(record.events()),
+		"no intent is acted on after the stop")
 }
 
 // A name the worker still holds for another attempt is taken, even when its
