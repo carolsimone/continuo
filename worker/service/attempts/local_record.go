@@ -17,9 +17,10 @@ const (
 	// eventRecipeReceived names the recipe's digest (recipeDigest) and each
 	// container's name, image, Secrets and command (containerLines).
 	eventRecipeReceived = "recipe_received"
-	// eventRecipeAccepted: the recipe of a Run whose Job the worker neither
-	// follows nor holds a sealed record of passed the worker's rules; a Run
-	// sent again for one it holds is answered as before and judged by no rule.
+	// eventRecipeAccepted: the recipe of a Run of an attempt whose Job the
+	// worker neither follows nor holds a sealed record of passed the worker's
+	// rules; a Run sent again for one it holds is answered as before and
+	// judged by no rule.
 	eventRecipeAccepted = "recipe_accepted"
 	// eventRecipeRefused names the worker_refusal word of the rule, "rule":
 	// a Run refused before any Job, or an attempt whose required input does

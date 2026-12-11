@@ -81,10 +81,11 @@ func e2eTopology(t *testing.T, ctx context.Context, clients *testClients) ([]top
 	// baseline pointers before reading each project's image tag.
 	seedBaselineProductionPointers(t, ctx, clients)
 
-	imageTags, imageDigests := map[string]string{}, map[string]string{}
+	type projectImage struct{ tag, digest string }
+	images := map[string]projectImage{}
 	for _, svc := range []string{"service-1", "service-2", "service-3"} {
-		imageTags[svc] = readProjectImageTag(t, ctx, clients, svc)
-		imageDigests[svc] = recordedJobImage(t, svc+":"+imageTags[svc]).Digest()
+		tag := readProjectImageTag(t, ctx, clients, svc)
+		images[svc] = projectImage{tag: tag, digest: recordedJobImage(t, svc+":"+tag).Digest()}
 	}
 
 	scheduleSet := map[string]bool{}
@@ -109,8 +110,8 @@ func e2eTopology(t *testing.T, ctx context.Context, clients *testClients) ([]top
 			ResolvedRelationID: seedSchemaName + "." + n.table,
 			ProjectName:        n.project,
 			NodeType:           nodeType,
-			ImageTag:           imageTags[n.project],
-			ImageDigest:        imageDigests[n.project],
+			ImageTag:           images[n.project].tag,
+			ImageDigest:        images[n.project].digest,
 			Schedule:           n.schedule,
 			UpstreamUniqueIDs:  ups,
 			TestCount:          e2eTestCounts[n.table],

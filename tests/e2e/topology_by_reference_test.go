@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,8 @@ func TestTopologyByReference_LatePromotionMovesNothing(t *testing.T) {
 	tap := startStreamTap(t, ctx, clients.redisClient, streams.ReleasePromotedV1)
 
 	nodes, schedules := e2eTopology(t, ctx, clients)
-	probeTag := readProjectImageTag(t, ctx, clients, "service-1")
+	i := slices.IndexFunc(nodes, func(n topologyartifact.Node) bool { return n.ProjectName == "service-1" })
+	require.GreaterOrEqual(t, i, 0, "the e2e topology has a node of service-1")
 	probe := topologyartifact.Node{
 		UniqueID:           seedSchemaName + ".stale_probe",
 		SchemaName:         seedSchemaName,
@@ -47,8 +49,8 @@ func TestTopologyByReference_LatePromotionMovesNothing(t *testing.T) {
 		ResolvedRelationID: seedSchemaName + ".stale_probe",
 		ProjectName:        "service-1",
 		NodeType:           "dbt-model",
-		ImageTag:           probeTag,
-		ImageDigest:        recordedJobImage(t, "service-1:"+probeTag).Digest(),
+		ImageTag:           nodes[i].ImageTag,
+		ImageDigest:        nodes[i].ImageDigest,
 		Schedule:           staleSchedule,
 		UpstreamUniqueIDs:  []string{},
 	}
