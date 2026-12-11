@@ -76,8 +76,10 @@ func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 		}
 	}
 	if r.Job.DeadlineSeconds > rs.MaxDeadlineSeconds {
+		// The text names the setting, not its value, as image_not_allowed does:
+		// it reaches continuo's side, which keeps none of the worker's settings.
 		return Refusal{Rule: pkgmodel.WorkerRefusalDeadlineOverCap, Text: fmt.Sprintf(
-			"the Job's deadline of %d seconds is over the worker's maximum of %d seconds", r.Job.DeadlineSeconds, rs.MaxDeadlineSeconds)}, true
+			"the Job's deadline of %d seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)", r.Job.DeadlineSeconds)}, true
 	}
 	return rs.Folders(r)
 }

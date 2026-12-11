@@ -104,7 +104,7 @@ func TestADeadlineOverTheWorkersMaximumIsRefused(t *testing.T) {
 	refusal, refused := limited.Check(task("ghcr.io/acme/sales@"+digest, 3601))
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalDeadlineOverCap, refusal.Rule)
-	assert.Equal(t, "the Job's deadline of 3601 seconds is over the worker's maximum of 3600 seconds", refusal.Text)
+	assert.Equal(t, "the Job's deadline of 3601 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)", refusal.Text)
 
 	refusal, refused = limited.Check(task("ghcr.io/acme/sales@"+digest, 3600))
 	assert.False(t, refused, refusal.Text)

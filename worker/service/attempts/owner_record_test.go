@@ -47,7 +47,7 @@ func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
 			pkgmodel.WorkerRefusalImageNotAllowed, "refused (image_not_allowed): container dbt-job runs the image registry.evil.io/sales@" + teamDigest +
 				", which is under none of the repositories the worker allows (WORKER_ALLOWED_IMAGES)"},
 		"a deadline over the maximum": {func(r *recipe.Recipe) { r.Job.DeadlineSeconds = 612001 }, pkgmodel.WorkerRefusalDeadlineOverCap,
-			"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum of 612000 seconds"},
+			"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			jobs := newFakeJobs()

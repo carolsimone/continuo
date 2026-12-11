@@ -32,7 +32,7 @@ var workerRuleBreaks = []struct {
 		"refused (image_not_allowed): container "},
 	{model.WorkerRefusalDeadlineOverCap,
 		`jsonb_set(recipe, '{job,deadline_seconds}', '612001')`,
-		"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum of 612000 seconds"},
+		"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)"},
 }
 
 // workerRecordLine is one line of the worker's local record.

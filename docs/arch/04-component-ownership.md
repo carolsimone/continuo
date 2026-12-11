@@ -534,7 +534,7 @@ The image owns no runtime state; it is only the packaging and entrypoint for tho
   `blocked` is non-terminal; `skipped` fails the release.
 - **A Job that cannot be created fails its attempt.**
   A tenant with no registered worker has the launch tried again with the growing wait, and the attempt fails `infra` / `create_failed` once its tries are spent; a dispatch the recipe builder refuses for good fails `invalid` / `malformed_dispatch` at once, before any recipe.
-  The worker answers a Run it created no Job for with its exit record: a Job name another task's or attempt's Job holds fails the attempt `invalid` / `job_name_collision`, a Job Kubernetes refused on three tries `infra` / `create_failed`, and a recipe it cannot follow `invalid` / `recipe_refused`.
+  The worker answers a Run it created no Job for with its exit record: a Job name that is another task's or attempt's (a Job of it exists, or the worker still holds it) fails the attempt `invalid` / `job_name_collision`, a Job Kubernetes refused on three tries `infra` / `create_failed`, and a recipe it cannot follow `invalid` / `recipe_refused`.
   The dispatch handler records an attempt of a node type no Job runs (a node type the vocabulary does not declare, or `unknown-external`) as failed `invalid` / `invalid_node_type` at once (`model.DispatchProblem`), so it never reaches the dispatcher.
   The failed attempt is reported with its class and reason, its deployment ends `failed`, and `run-controller` decides by the class whether the task runs again.
 - **Uniform outbox publisher.**

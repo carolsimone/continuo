@@ -965,8 +965,8 @@ func (f *fixture) refusalCount(t *testing.T, rule pkgmodel.WorkerRefusal) int64 
 func TestExit_ARefusalIsCountedByItsRuleOnceAndFailsRecipeRefused(t *testing.T) {
 	for rule, sentence := range map[pkgmodel.WorkerRefusal]string{
 		pkgmodel.WorkerRefusalImageWithoutDigest: "refused (image_without_digest): container dbt-job runs the image acme/sales:v1, which names no sha256 digest",
-		pkgmodel.WorkerRefusalImageNotAllowed:    "refused (image_not_allowed): container dbt-job runs the image evil.io/sales@sha256:4be1, which is under none of the repositories the worker allows (acme)",
-		pkgmodel.WorkerRefusalDeadlineOverCap:    "refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum of 612000 seconds",
+		pkgmodel.WorkerRefusalImageNotAllowed:    "refused (image_not_allowed): container dbt-job runs the image evil.io/sales@sha256:4be1, which is under none of the repositories the worker allows (WORKER_ALLOWED_IMAGES)",
+		pkgmodel.WorkerRefusalDeadlineOverCap:    "refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum (WORKER_MAX_DEADLINE_SECONDS)",
 	} {
 		t.Run(string(rule), func(t *testing.T) {
 			f := newFixture(t)

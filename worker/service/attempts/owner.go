@@ -400,10 +400,10 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // since the worker cannot judge its start-by time; and one that arrives after
 // its start-by time, by the worker's own clock, with start_by_passed: none
 // creates a Job, and no creation try starts after the start-by time (create).
-// A Run of the attempt whose Job the worker follows is reported accepted
+// A Run of the attempt whose Job the worker holds is reported accepted
 // again, whatever its start-by time and the clock, and one whose attempt
 // already has a sealed record has the record sent again; a Run of another
-// attempt that names a Job the worker follows is judged like any other, and
+// attempt that names a Job the worker holds is judged like any other, and
 // one that passes is name_taken, with no creation try.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	recordLog := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)

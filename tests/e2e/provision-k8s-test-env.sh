@@ -51,9 +51,9 @@ kind load docker-image continuo-worker-proxy:latest --name continuo || { log_err
 
 # Tag each dbt project image by its own content digest (never :latest). The
 # controller composes the dbt job image as
-# <DOCKERHUB_USERNAME>/service-<n>:<image_tag>, with DOCKERHUB_USERNAME the
-# local registry, so the registry must hold exactly the tag the e2e seeds into
-# the production pointers. The per-project tags are written to the
+# <DOCKERHUB_USERNAME>/service-<n>@<image_digest>, with DOCKERHUB_USERNAME the
+# local registry and the digest the registry reports for the tag the e2e seeds
+# into the production pointers, so the registry must hold exactly that tag. The per-project tags are written to the
 # bind-mounted tests/e2e/.image-tags file (immutable setup metadata); the e2e
 # rebuilds the production pointers from it before each consumer.
 log_info "Tagging dbt project images by their content..."
