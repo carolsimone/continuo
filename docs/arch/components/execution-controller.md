@@ -1015,7 +1015,7 @@ Exactly `reserved`, `starting`, `running` and `terminating` hold Job capacity; a
 | `running` | The Job's main container started, as the worker's Progress reports or, on execution-controller's own Job path, the observer sees | yes |
 | `terminating` | A stop is under way: a cancel's StopRun asks the worker to stop the attempt, or execution-controller ended an attempt on its own Job path itself — a start error, the start timeout, or the stop of a fenced run — and deleted the Job; the row keeps its Job capacity until every pod of the attempt is gone | yes |
 | `done` | The attempt ended, its `outcome` is recorded and its Job capacity is free; a pending or reserved row of a fenced run whose attempt has neither a Job nor an unfinished pod ends here with the outcome `stopped`, without a Job | no |
-| `failed` | The row never got a Job: a dispatch that cannot run or an acknowledged attempt with no row of a tenant with no worker (both recorded at once by the dispatch handler), a permanent deploy error (a Job of another task or attempt holding the name, however it was found, included), every creation try spent (for a production attempt, with a live read of the API finding no Job of it), or a `job_params` document that cannot be read | no |
+| `failed` | The row never got a Job: a dispatch that cannot run or an acknowledged attempt with no row of a tenant with no worker (both recorded at once by the dispatch handler), a permanent deploy error (a Job of another task or attempt holding the name, however it was found, included), every creation try spent (for a production attempt on execution-controller's own Job path, with a live read of the API finding no Job of it), or a `job_params` document that cannot be read | no |
 | `skipped` | A candidate node that did not run because an in-set upstream failed | no |
 
 ```mermaid
@@ -1039,7 +1039,7 @@ stateDiagram-v2
   reserved --> terminating: the fence or the launch stops it, and a Job<br/>of its attempt no launch recorded exists (adopted, then deleted)
   reserved --> starting: handed to the worker, or, on the own Job path<br/>of execution-controller, the Job was created<br/>(a Job of the same task and attempt counts as created,<br/>one found by the live read after the last creation try failed included)
   reserved --> pending: transient deploy error with creation tries left<br/>or a reservation older than 2 min
-  reserved --> failed: permanent deploy error,<br/>creation tries spent<br/>(a production attempt: and no Job found by a live read),<br/>or job_params not deployable
+  reserved --> failed: permanent deploy error,<br/>creation tries spent<br/>(on the own Job path, a production attempt: and no Job found by a live read),<br/>or job_params not deployable
   starting --> running: the main container starts<br/>(the worker reports it, or the observer sees it)
   starting --> terminating: a start error, the start timeout<br/>or the fence (execution-controller deletes the Job),<br/>or a cancel sends the worker a StopRun
   starting --> done: the attempt ended before it was seen running
@@ -1113,7 +1113,8 @@ Launch (ONE transaction PER reserved row)
   d. On transient error with creation tries left (the row's retry_count below its
      max_retries, 3): reserved → pending with exponential backoff (base 5s, cap 2m)
      via next_attempt_at; its capacity is free
-  e. On a transient error on the last try (no creation try left), production only:
+  e. On a transient error on the last try (no creation try left), production on
+     execution-controller's own Job path only:
      Kubernetes may have created the Job although its answer was lost, so a live
      read of the API (JobLookup.ObserveLive) decides before the attempt is reported
      failed:
@@ -1126,12 +1127,14 @@ Launch (ONE transaction PER reserved row)
        invalid / job_name_collision, and is handled as in f
      - no Job exists: the failure stands, infra / create_failed, handled as in f
   f. On permanent error (errors.Is ErrPermanent), every creation try spent (for a
-     production attempt, confirmed by e), or job_params that cannot be read:
+     production attempt on execution-controller's own Job path, confirmed by e),
+     or job_params that cannot be read:
      - production: record the failure reason on the row's facts and write the
        attempt's failed report — invalid / job_name_collision, invalid /
        invalid_node_type, invalid / malformed_dispatch (any other permanent error,
-       or unreadable job_params), or infra / create_failed (Kubernetes refused the
-       Job on every try and a live read found none); the report's error message is cut to
+       or unreadable job_params), or infra / create_failed (no registered worker on every
+       try, or, on execution-controller's own Job path, Kubernetes refused the Job
+       on every try and a live read found none); the report's error message is cut to
        ERROR_MESSAGE_MAX_LENGTH; reserved → failed. run-controller decides whether the task runs
        again: it retries create_failed (class infra) while the task has retries
        left, and fails the task at once on an invalid one

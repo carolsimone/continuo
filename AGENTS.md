@@ -13,7 +13,7 @@ Every Markdown file of `docs/arch` declares the rule on the line under its title
 ## Go components (10)
 * `run-controller` — owns runs, tasks, schedules and a copy of every promoted topology, and serves `run.v1.RunService`.
 * `catalog` — owns the Neo4j graph (live topology, code versions, failure precedents, data contracts) and serves `catalog.v1.CatalogQuery`.
-* `execution-controller` — runs each attempt of a task, and each leg of a release check, as one Kubernetes Job.
+* `execution-controller` — writes the recipe of each Job the tenant's worker runs ("What it runs" in `docs/arch/components/worker.md` lists them), and decides how each attempt ended.
 * `worker` — runs continuo's Jobs where the data lives: every attempt execution-controller hands it ("What it runs" in `docs/arch/components/worker.md` lists them), from its Run intent to its sealed exit record.
 * `release-controller` — manages the release check lifecycle, the live release and each project's production pointer.
 * `remediation` — classifies a rejected release's failing nodes and emits one heal trigger per round.
