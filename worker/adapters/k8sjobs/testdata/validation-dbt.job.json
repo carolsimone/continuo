@@ -1,0 +1,193 @@
+{
+  "metadata": {
+    "name": "validate-sales-fct-orders-669e6eb5",
+    "namespace": "continuo-jobs",
+    "labels": {
+      "app": "dbt-job",
+      "continuo.dev/worker": "worker",
+      "mode": "validation",
+      "node-id": "sales.analytics.fct_orders",
+      "project_name": "sales",
+      "release-id": "rel-669e6eb5",
+      "schema_name": "analytics",
+      "table_name": "fct_orders"
+    },
+    "annotations": {
+      "continuo-worker/attempt": "3f9c2a7e-attempt",
+      "continuo-worker/deadline-seconds": "2700",
+      "continuo-worker/inputs": "[{\"id\":\"candidate\"}]",
+      "continuo-worker/intent": "1041",
+      "continuo-worker/start-timeout-seconds": "900",
+      "continuo-worker/stop-on-start-error": "true"
+    }
+  },
+  "spec": {
+    "activeDeadlineSeconds": 2700,
+    "backoffLimit": 0,
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "dbt-job",
+          "continuo.dev/worker": "worker",
+          "mode": "validation",
+          "node-id": "sales.analytics.fct_orders",
+          "project_name": "sales",
+          "release-id": "rel-669e6eb5",
+          "schema_name": "analytics",
+          "table_name": "fct_orders"
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "candidate",
+            "emptyDir": {}
+          },
+          {
+            "name": "tmp-dbt-job",
+            "emptyDir": {}
+          }
+        ],
+        "initContainers": [
+          {
+            "name": "stage-in",
+            "image": "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1",
+            "command": [
+              "worker",
+              "stage-in"
+            ],
+            "env": [
+              {
+                "name": "CONTINUO_STAGE_FILES",
+                "value": "[{\"file\":\"candidate\",\"url\":\"http://worker-files.continuo:8098/files/MzQ6dmFsaWRhdGUtc2FsZXMtZmN0LW9yZGVycy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ5OmNhbmRpZGF0ZTU6ZmFsc2UwOjEwOjE3OTY4MTMxMDA0OnRydWUxMjpyZWwtNjY5ZTZlYjU0MTpzYWxlcy9jb21waWxlZC9tb2RlbC5zYWxlcy5mY3Rfb3JkZXJzLnNxbA.rl1r7PMbSw2M2v1uI-X0FbDpZdnrlXgfRo3vBhobeS8\",\"path\":\"/stage/candidate/compiled.sql\"}]"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "candidate",
+                "mountPath": "/stage/candidate"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "dbt-job",
+            "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+            "command": [
+              "continuo-runtime",
+              "validation-op"
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "continuo-warehouse"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "RELEASE_ID",
+                "value": "rel-669e6eb5"
+              },
+              {
+                "name": "NODE_ID",
+                "value": "sales.analytics.fct_orders"
+              },
+              {
+                "name": "PROJECT_NAME",
+                "value": "sales"
+              },
+              {
+                "name": "SCHEMA",
+                "value": "analytics"
+              },
+              {
+                "name": "TABLE_NAME",
+                "value": "fct_orders"
+              },
+              {
+                "name": "JOB_NAME",
+                "value": "validate-sales-fct-orders-669e6eb5"
+              },
+              {
+                "name": "DBT_TARGET_SCHEMA",
+                "value": "_candidate_e2e_rel_669e6eb5"
+              },
+              {
+                "name": "VALIDATION_OP",
+                "value": "build_from_sql"
+              },
+              {
+                "name": "PROD_SCHEMA"
+              },
+              {
+                "name": "CANDIDATE_SQL_PATH",
+                "value": "/candidate/compiled.sql"
+              },
+              {
+                "name": "CANDIDATE_TABLES",
+                "value": "[[\"analytics\",\"stg_orders\"]]"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "candidate",
+                "readOnly": true,
+                "mountPath": "/candidate"
+              },
+              {
+                "name": "tmp-dbt-job",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "restartPolicy": "Never",
+        "terminationGracePeriodSeconds": 30,
+        "serviceAccountName": "continuo-job",
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    },
+    "ttlSecondsAfterFinished": 604800
+  },
+  "status": {}
+}

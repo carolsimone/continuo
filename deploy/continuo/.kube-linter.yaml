@@ -44,12 +44,11 @@ checks:
     # alphabetical order; this is a style preference with no functional or
     # security effect on the manifest.
     - "sorted-keys"
-    # execution-controller's entire job is dispatching dbt task execution as
-    # Kubernetes Jobs and watching them to a terminal state (see
-    # execution-controller/AGENTS.md) — create access to `batch/jobs` is the feature,
-    # not an oversight. Its Role is scoped to `jobs` create/get/list/watch/
-    # delete and `pods`/`pods/log` get/list/watch; it has no direct `pods`
-    # create verb.
+    # The worker's entire job is creating the Jobs of continuo's attempts and
+    # following them to their end (see worker/AGENTS.md) — create access to
+    # `batch/jobs` is the feature, not an oversight. Its Role
+    # (templates/worker/deployment.yaml) is scoped to the namespace's Jobs and
+    # to reading their pods and logs; it has no direct `pods` create verb.
     - "access-to-create-pods"
     # credentials.delivery defaults to env: each credential is a secretKeyRef
     # variable, a standard, RBAC-gated Kubernetes mechanism, not a plaintext

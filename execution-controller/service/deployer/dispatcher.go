@@ -1,9 +1,8 @@
 // Package deployer holds the application service that drains the deployments
 // command queue: it admits queued deployments within Job capacity and hands
 // each to the tenant's worker (a task's attempt, a release check leg's node,
-// a schema Job's or a dependents drop's try), or creates its K8s Job on
-// execution-controller's own Job path, and writes the report of a deployment
-// that cannot be deployed. It depends only on domain ports.
+// a schema Job's or a dependents drop's try), and writes the report of a
+// deployment that cannot be deployed. It depends only on domain ports.
 package deployer
 
 import (
@@ -66,14 +65,9 @@ type DispatcherConfig struct {
 	// StopMetrics counts the attempts a launch reports stopped; nil counts
 	// nothing.
 	StopMetrics ports.StopMetrics
-	// Terminator deletes the Job a launch of a fenced run's attempt adopted,
-	// once the launch commits; nil leaves it to the observer, which deletes
-	// the Job of a terminating deployment on its next observation of it.
-	Terminator ports.JobTerminator
 	// Worker hands every Job the dispatcher launches to the tenant's worker: a
-	// task's attempt model.GoesToWorker accepts, a release check leg's node and
-	// a schema Job's try. With nil, a task's attempt runs on
-	// execution-controller's own Job path and every other launch fails.
+	// task's attempt, a release check leg's node and a try of a schema Job or
+	// a dependents drop. With nil, every launch fails.
 	Worker *WorkerPath
 }
 
@@ -95,20 +89,16 @@ type WorkerPath struct {
 	Jobs         *workerjobs.Service
 }
 
-// Dispatcher admits deployments under a concurrency cap. The K8s deploy is a
-// command effect kept off the outbox so every outbox Publisher stays a uniform
-// marshal-and-XADD.
+// Dispatcher admits deployments under a concurrency cap and hands each to the
+// tenant's worker.
 type Dispatcher struct {
 	db            *sqlx.DB
-	deployer      deploy.Deployer
-	jobs          ports.JobLookup
 	newRepo       RepoFactory
 	newAggRepo    ValidationAggRepoFactory
 	newAdmission  AdmissionRepoFactory
 	newCancelled  CancelledRepoFactory
 	waker         outbox.Waker
 	stopMetrics   ports.StopMetrics
-	terminator    ports.JobTerminator
 	worker        *WorkerPath
 	maxConcurrent int
 	maxMessageLen int
@@ -119,14 +109,10 @@ type Dispatcher struct {
 	now           func() time.Time
 }
 
-// NewDispatcher builds a Dispatcher; jobs reads a Job from the Kubernetes API
-// when the last try to create it failed without a sure answer, and before a
-// fenced run's attempt is stopped, and newCancelled reads the run fence a
+// NewDispatcher builds a Dispatcher; newCancelled reads the run fence a
 // launch checks under its row lock.
 func NewDispatcher(
 	db *sqlx.DB,
-	deployer deploy.Deployer,
-	jobs ports.JobLookup,
 	newRepo RepoFactory,
 	newAggRepo ValidationAggRepoFactory,
 	newAdmission AdmissionRepoFactory,
@@ -149,15 +135,12 @@ func NewDispatcher(
 	}
 	return &Dispatcher{
 		db:            db,
-		deployer:      deployer,
-		jobs:          jobs,
 		newRepo:       newRepo,
 		newAggRepo:    newAggRepo,
 		newAdmission:  newAdmission,
 		newCancelled:  newCancelled,
 		waker:         cfg.Waker,
 		stopMetrics:   cfg.StopMetrics,
-		terminator:    cfg.Terminator,
 		worker:        cfg.Worker,
 		maxConcurrent: maxConcurrent,
 		maxMessageLen: cfg.ErrorMessageMaxLen,
@@ -220,7 +203,7 @@ func (d *Dispatcher) ProcessBatch(ctx context.Context) error {
 // record, counts the deployments holding Job capacity, and reserves up to the
 // headroom in fair order. Every dispatcher serialises on that lock, so together
 // they never hold more than maxConcurrent deployments. The lock is released at
-// commit, before any Job is created.
+// commit, before any deployment is handed to the worker.
 func (d *Dispatcher) claim(ctx context.Context) ([]uuid.UUID, error) {
 	tx, err := d.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -252,17 +235,17 @@ func (d *Dispatcher) claim(ctx context.Context) ([]uuid.UUID, error) {
 	return ids, nil
 }
 
-// launch hands one reserved deployment to the tenant's worker, or creates its
-// Job on execution-controller's own Job path, in its own transaction, so a
-// failure on one deployment never rolls back another and the work holds only
-// that row's lock. It returns nil when the deployment is no
-// longer reserved or another launcher holds it. Job names are deterministic
-// and an existing Job counts as created, so launching a deployment whose Job
-// an interrupted launch already created is safe. A task's attempt whose run
-// is fenced, read under the row lock, creates no Job (stopFenced). A fence
-// taken while the launch holds the row waits for the row, and stops it and
-// its Job once the launch commits.
+// launch hands one reserved deployment to the tenant's worker in its own
+// transaction, so a failure on one deployment never rolls back another and
+// the work holds only that row's lock. It returns nil when the deployment is
+// no longer reserved or another launcher holds it. A task's attempt whose run
+// is fenced, read under the row lock, is stopped and handed to no worker
+// (stopFenced). A fence taken while the launch holds the row waits for the
+// row, and stops the attempt through its worker once the launch commits.
 func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
+	if d.worker == nil {
+		return fmt.Errorf("deployment %s: this dispatcher hands nothing to the worker", id)
+	}
 	tx, err := d.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -282,22 +265,17 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	effect := model.StopNone
+	stopped := false
 	var handed *workerconn.Identity
 	switch {
 	case fenced:
-		effect, err = d.stopFenced(ctx, repo, outboxRepo, dep)
+		stopped, err = true, d.stopFenced(ctx, repo, outboxRepo, dep)
 	case dep.Mode().IsWorkerJob():
 		handed, err = d.launchWorkerJob(ctx, repo, outboxRepo, d.newAggRepo(tx), d.worker, tx, dep)
 	case dep.Mode().IsLeg():
-		if d.worker == nil {
-			return fmt.Errorf("deployment %s is a %s leg, and this dispatcher hands nothing to the worker", dep.ID(), dep.Mode())
-		}
 		handed, err = d.dispatchLeg(ctx, repo, outboxRepo, d.newAggRepo(tx), d.worker.NewIntents(tx), dep)
-	case d.goesToWorker(dep):
-		handed, err = d.assignToWorker(ctx, repo, outboxRepo, d.worker.NewIntents(tx), dep)
 	default:
-		err = d.dispatchOne(ctx, repo, outboxRepo, dep)
+		handed, err = d.assignToWorker(ctx, repo, outboxRepo, d.worker.NewIntents(tx), dep)
 	}
 	if err != nil {
 		return err
@@ -305,23 +283,18 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit launch: %w", err)
 	}
-	d.afterFencedLaunch(ctx, dep, effect)
+	if stopped && d.stopMetrics != nil {
+		d.stopMetrics.AttemptStopped()
+	}
 	d.notifyWorker(ctx, handed)
 	return nil
-}
-
-// goesToWorker reports whether dep's attempt runs through the worker: an
-// attempt of a task model.GoesToWorker accepts, when the dispatcher hands
-// attempts to the worker.
-func (d *Dispatcher) goesToWorker(dep *model.Deployment) bool {
-	return d.worker != nil && dep.Mode() == model.ModeProduction && model.GoesToWorker(dep.Command())
 }
 
 // launchWorkerJob hands a reserved try of a schema Job to the tenant's
 // worker (workerjobs.Service.Launch), in the launch's transaction.
 func (d *Dispatcher) launchWorkerJob(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
 	aggRepo repository.ValidationAggregateRepository, worker *WorkerPath, tx outbox.Executor, dep *model.Deployment) (*workerconn.Identity, error) {
-	if worker == nil || worker.Jobs == nil {
+	if worker.Jobs == nil {
 		return nil, fmt.Errorf("deployment %s is a %s try, and this dispatcher hands nothing to the worker", dep.ID(), dep.Mode())
 	}
 	return worker.Jobs.Launch(ctx, workerjobs.Store{Deployments: repo, Intents: worker.NewIntents(tx), Outbox: outboxRepo,
@@ -329,14 +302,14 @@ func (d *Dispatcher) launchWorkerJob(ctx context.Context, repo repository.Deploy
 }
 
 // assignToWorker hands a reserved attempt of a task to the tenant's worker, in the
-// launch's transaction and with no call to the worker or to Kubernetes: it
+// launch's transaction and with no call to the worker: it
 // writes the attempt's recipe into a Run intent, with no number and a
 // start-by time StartTimeout from now, and moves the row to starting. It
 // returns the worker, to be notified once the transaction commits. A row
 // whose command cannot be read fails at once, a tenant with no worker is a
 // creation failure tried again with a growing wait (failing create_failed
 // once its tries are spent), and a dispatch the recipe builder refuses for
-// good fails at once, as a Job Kubernetes would refuse.
+// good fails at once (malformed_dispatch or invalid_node_type).
 func (d *Dispatcher) assignToWorker(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
 	intents repository.WorkerIntentRepository, dep *model.Deployment) (*workerconn.Identity, error) {
 	if !dep.IsDeployable() {
@@ -446,27 +419,6 @@ func (d *Dispatcher) failCreation(ctx context.Context, repo repository.Deploymen
 	return repo.Save(ctx, dep)
 }
 
-// afterFencedLaunch acts, once a fenced launch committed, on what its stop
-// did: an attempt reported stopped is counted, and the Job an attempt adopted
-// is deleted. A failed deletion is logged and left to the observer, which
-// deletes the Job of a terminating deployment again on its next observation.
-func (d *Dispatcher) afterFencedLaunch(ctx context.Context, dep *model.Deployment, effect model.StopEffect) {
-	switch effect {
-	case model.StopEnded:
-		if d.stopMetrics != nil {
-			d.stopMetrics.AttemptStopped()
-		}
-	case model.StopTerminate:
-		if d.terminator == nil {
-			return
-		}
-		if err := d.terminator.DeleteJob(ctx, dep.JobName()); err != nil {
-			d.logger.Warn("Deleting the Job a cancelled run's attempt adopted failed — the observer deletes it again",
-				"deployment_id", dep.ID(), "job_name", dep.JobName(), "error", err)
-		}
-	}
-}
-
 // fenced reports whether dep is a task's attempt whose run is fenced.
 func (d *Dispatcher) fenced(ctx context.Context, tx outbox.Executor, dep *model.Deployment) (bool, error) {
 	if dep.Mode() != model.ModeProduction {
@@ -483,113 +435,25 @@ func (d *Dispatcher) fenced(ctx context.Context, tx outbox.Executor, dep *model.
 	return fenced, nil
 }
 
-// stopFenced stops a reserved attempt of a fenced run without creating its
-// Job. The row records no Job, yet a launch lost before its commit may have
-// created one, so the attempt's Job is read from the Kubernetes API first: a
-// Job that exists is adopted and the row moves to terminating, its Job to be
-// deleted once the launch commits and the attempt reported stopped by the
-// observer once its pods are gone; with neither a Job nor an unfinished pod
-// the row ends done with the outcome stopped and is reported stopped; an
-// unfinished pod without its Job leaves the row reserved and unsaved while
-// the pod can still run, and the fence that run-controller's next cancel sends stops
-// it. A read that fails fails the launch, which leaves the row reserved.
-func (d *Dispatcher) stopFenced(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, dep *model.Deployment) (model.StopEffect, error) {
-	cmd := dep.Command()
-	live, err := d.jobs.ObserveLive(ctx, dep.JobName())
-	if err != nil {
-		return model.StopNone, fmt.Errorf("read Job %s of a cancelled run's attempt: %w", dep.JobName(), err)
-	}
-	effect, err := dep.StopBeforeLaunch(d.now(), model.DecideFenced(live.RunsAttempt(cmd.TaskID, cmd.Attempt), live.HasUnfinishedPod()))
-	if err != nil {
-		return model.StopNone, err
-	}
-	logArgs := []any{"deployment_id", dep.ID(), "run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt,
-		"job_name", dep.JobName()}
-	switch effect {
-	case model.StopEnded:
-		if err := reports.Write(ctx, outboxRepo, dep, pkgmodel.AttemptStatusStopped, ""); err != nil {
-			return model.StopNone, fmt.Errorf("report the stopped attempt: %w", err)
-		}
-		d.logger.Info("A reserved attempt of a cancelled run is stopped and creates no Job", logArgs...)
-	case model.StopTerminate:
-		d.logger.Warn("A reserved attempt of a cancelled run already has its Job — the Job is adopted and stopped", logArgs...)
-	case model.StopAwaitPod:
-		d.logger.Error("A reserved attempt of a cancelled run has no Job, but a pod of it has not finished — "+
-			"nothing is reported until the pod is gone; run-controller asks again", logArgs...)
-		return effect, nil
-	}
-	return effect, repo.Save(ctx, dep)
-}
-
-// dispatchOne creates the Job of a reserved attempt of a task on
-// execution-controller's own Job path.
-func (d *Dispatcher) dispatchOne(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, dep *model.Deployment) error {
-	now := d.now()
-
-	// A row whose job_params could not be deserialized is unrunnable; fail it
-	// permanently and report it from its recovered identity.
-	if !dep.IsDeployable() {
-		return d.failUndeployable(ctx, repo, outboxRepo, dep)
-	}
-
-	deployErr := d.deployer.Deploy(ctx, dep.Command().ToJobSpec())
-	if deployErr == nil {
-		if err := dep.MarkStarted(now); err != nil {
-			return err
-		}
-		return repo.Save(ctx, dep)
-	}
-
-	permanent := errors.Is(deployErr, pkgevents.ErrPermanent)
-	if !permanent && !dep.RetriesLeft() {
-		// The last try failed without a sure answer, and Kubernetes may have
-		// created the Job although its answer was lost: a live read decides
-		// before the attempt is reported failed. While the Job cannot be read
-		// nothing is saved, so the deployment stays reserved, as it was, until
-		// the reconciler returns it to the queue and it is tried again.
-		live, err := d.jobs.ObserveLive(ctx, dep.JobName())
-		if err != nil {
-			d.logger.Warn("The last creation try failed and the Job cannot be read — the deployment is tried again",
-				"deployment_id", dep.ID(), "job_name", dep.JobName(), "cause", deployErr, "error", err)
-			return fmt.Errorf("read Job %s after its last creation try failed: %w", dep.JobName(), err)
-		}
-		cmd := dep.Command()
-		switch {
-		case live.RunsAttempt(cmd.TaskID, cmd.Attempt):
-			d.logger.Warn("The last creation try failed, yet the Job of the attempt exists — adopting it",
-				"deployment_id", dep.ID(), "job_name", dep.JobName(), "cause", deployErr)
-			if err := dep.MarkStarted(now); err != nil {
-				return err
-			}
-			return repo.Save(ctx, dep)
-		case live.JobPresent:
-			deployErr = fmt.Errorf("%w: Job %s carries task %q attempt %q, not task %s attempt %d",
-				errors.Join(deploy.ErrJobNameCollision, pkgevents.ErrPermanent), dep.JobName(),
-				live.JobTaskID, live.JobAttempt, cmd.TaskID, cmd.Attempt)
-			permanent = true
-		}
-	}
-	terminal, err := dep.RegisterFailure(now, permanent, deployErr.Error(), d.backoff)
-	if err != nil {
+// stopFenced stops a reserved attempt of a fenced run and hands it to no
+// worker: no Run of it was written, so no Job of it exists, and the row ends
+// done with the outcome stopped and is reported stopped.
+func (d *Dispatcher) stopFenced(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, dep *model.Deployment) error {
+	if _, err := dep.StopBeforeLaunch(d.now()); err != nil {
 		return err
 	}
-	if terminal {
-		reason := creationFailureReason(deployErr)
-		dep.Observe(model.AttemptFacts{Reason: reason, Message: deployErr.Error()})
-		d.logger.Error("Deploy terminal failure", "deployment_id", dep.ID(), "failure_reason", reason, "cause", deployErr)
-		if err := d.reportCreationFailure(ctx, outboxRepo, dep); err != nil {
-			return err
-		}
-	} else {
-		d.logger.Warn("Deploy transient failure — rescheduling",
-			"deployment_id", dep.ID(), "retry_count", dep.RetryCount(), "next_attempt_at", dep.NextAttemptAt(), "error", deployErr)
+	if err := reports.Write(ctx, outboxRepo, dep, pkgmodel.AttemptStatusStopped, ""); err != nil {
+		return fmt.Errorf("report the stopped attempt: %w", err)
 	}
+	cmd := dep.Command()
+	d.logger.Info("A reserved attempt of a cancelled run is stopped and handed to no worker", "deployment_id", dep.ID(),
+		"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt, "job_name", dep.JobName())
 	return repo.Save(ctx, dep)
 }
 
 // dispatchLeg hands a reserved release check leg's node (a validation, a seed
 // build or a compile) to the tenant's worker, in the launch's transaction and
-// with no call to the worker or to Kubernetes: it writes the leg's recipe and
+// with no call to the worker: it writes the leg's recipe and
 // where each of its files is kept into a Run intent, with no number and a
 // start-by time StartTimeout from now, and moves the row to starting. It
 // returns the worker, to be notified once the transaction commits; the
@@ -645,14 +509,11 @@ func (d *Dispatcher) failLeg(ctx context.Context, repo repository.DeploymentRepo
 	return validation.SettleLegNodeTerminal(ctx, repo, outboxRepo, aggRepo, dep.Mode(), dep.ReleaseID(), dep.NodeID(), "failed", now)
 }
 
-// creationFailureReason is why the Job of a production attempt could not be
-// created: the dispatch cannot run (a name another task's or attempt's Job
-// holds, an undeclared or unknown-external node type, or another field), or Kubernetes
-// refused the Job on every try.
+// creationFailureReason is why a production attempt could not be handed to
+// the worker: the dispatch cannot run (an undeclared or unknown-external node
+// type, or another field), or every try found no worker of its tenant.
 func creationFailureReason(err error) pkgmodel.FailureReason {
 	switch {
-	case errors.Is(err, deploy.ErrJobNameCollision):
-		return pkgmodel.FailureReasonJobNameCollision
 	case errors.Is(err, deploy.ErrInvalidNodeType):
 		return pkgmodel.FailureReasonInvalidNodeType
 	case errors.Is(err, pkgevents.ErrPermanent):
@@ -661,8 +522,8 @@ func creationFailureReason(err error) pkgmodel.FailureReason {
 	return pkgmodel.FailureReasonCreateFailed
 }
 
-// reportCreationFailure reports a production attempt whose Job could not
-// be created as failed, with the reason recorded in its facts and its message
+// reportCreationFailure reports a production attempt that could not be
+// handed to the worker as failed, with the reason recorded in its facts and its message
 // cut to ErrorMessageMaxLen; run-controller decides whether the task runs again. The
 // caller saves dep.
 func (d *Dispatcher) reportCreationFailure(ctx context.Context, outboxRepo outbox.Repository, dep *model.Deployment) error {

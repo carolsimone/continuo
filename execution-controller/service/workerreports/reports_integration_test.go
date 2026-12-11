@@ -46,8 +46,7 @@ func logger() *slog.Logger {
 
 type countedStops struct{ stopped int }
 
-func (c *countedStops) AttemptStopped()  { c.stopped++ }
-func (c *countedStops) JobReaped(string) {}
+func (c *countedStops) AttemptStopped() { c.stopped++ }
 
 // notifiedWorkers records the workers whose new intents the service told every
 // instance of.
@@ -214,8 +213,8 @@ func withDependentsCheck(rec model.ExitRecord, exit int32, block string) model.E
 }
 
 // A check that stopped a seed's load before dbt ran fails the attempt with
-// the check's reason, and its report carries the findings, as when
-// execution-controller's own Job watch reads the check's log.
+// the check's reason, read from the check's result block in the exit record,
+// and its report carries the findings.
 func TestExit_ADependentsCheckThatStoppedTheLoadFailsTheAttemptWithItsReason(t *testing.T) {
 	f := newFixture(t)
 	d := f.handedSeed(t, warehouse.SchemaBound, nil)
@@ -442,10 +441,10 @@ func TestExit_AnAttemptOfAnotherWorkerChangesNothing(t *testing.T) {
 	assert.Empty(t, f.reports(t))
 }
 
-// The log the worker delivers is stored as the observer stores a log: its
-// text under the attempt's log key, the result block it printed under its
-// run results key.
-func TestStoreLog_StoresTheLogUnderTheObserversKeys(t *testing.T) {
+// The log the worker delivers is stored under the attempt's keys: its text
+// under the attempt's log key, the result block it printed under its run
+// results key.
+func TestStoreLog_StoresTheLogUnderTheAttemptsKeys(t *testing.T) {
 	f := newFixture(t)
 	d := f.handed(t)
 	block := `{"status":"success","message":"ok"}`

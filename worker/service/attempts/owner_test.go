@@ -41,6 +41,12 @@ type fakeJob struct {
 	// carried a judgement the first time it was deleted.
 	deletes        int
 	judgedAtDelete bool
+	// foreign is true for a Job the worker did not create, which carries no
+	// worker label: the watch never holds it and List does not list it.
+	// labels are its labels and deadline its active deadline.
+	foreign  bool
+	labels   map[string]string
+	deadline time.Duration
 }
 
 // fakeJobs is a cluster of Jobs a test shapes by hand, with a watch whose copy
@@ -69,6 +75,15 @@ type fakeJobs struct {
 	listErr error
 	// sealFailures is how many Seal calls fail before one passes.
 	sealFailures int
+	// adoptErr makes each Adopt fail.
+	adoptErr error
+}
+
+// failAdopting makes Adopt fail with err until it is called with nil.
+func (f *fakeJobs) failAdopting(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.adoptErr = err
 }
 
 // failListing makes List fail with err until it is called with nil.
@@ -98,6 +113,9 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 		return time.Time{}, false, f.createErr
 	}
 	if j, ok := f.jobs[name]; ok {
+		if j.foreign {
+			return time.Time{}, false, fmt.Errorf("%w: %s carries no worker label", ports.ErrNameTaken, name)
+		}
 		if f.createErr != nil {
 			return time.Time{}, false, f.createErr
 		}
@@ -233,7 +251,7 @@ func (f *fakeJobs) List(context.Context) ([]ports.HeldJob, error) {
 	}
 	var out []ports.HeldJob
 	for _, j := range f.jobs {
-		if j.deleted {
+		if j.deleted || j.foreign {
 			continue
 		}
 		h := j.held
@@ -303,8 +321,43 @@ func (f *fakeJobs) EndMain(_ testing.TB, name string) { f.set(name, ended(0), ""
 func (f *fakeJobs) HoldUnwatched(_ testing.TB, name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name}, live: attempt.Observation{JobPresent: true,
+	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name}, foreign: true, live: attempt.Observation{JobPresent: true,
 		Pods: []attempt.Pod{{Name: name + "-1", Phase: "Pending", Main: attempt.Container{Name: "main"}}}}}
+}
+
+// HoldEarlier puts a Job of the name in Kubernetes, with one pod whose main
+// container runs, that carries labels and no worker label and whose active
+// deadline is deadline, as an execution-controller of an earlier version
+// created it (jobstest.AdoptCluster).
+func (f *fakeJobs) HoldEarlier(_ testing.TB, name string, labels map[string]string, deadline time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, CreatedAt: time.Now().Add(-time.Minute)}, foreign: true,
+		labels: labels, deadline: deadline, live: running(time.Now().Add(-30 * time.Second))}
+}
+
+// Adopt adopts a foreign Job of the name that carries every label job names
+// and has a deadline, as the adapter does: from then on List lists it, and
+// Observe reads it live, since its pods carry no worker label.
+func (f *fakeJobs) Adopt(_ context.Context, att string, intent uint64, job protocol.AdoptableJob) (ports.HeldJob, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.adoptErr != nil {
+		return ports.HeldJob{}, false, f.adoptErr
+	}
+	j, ok := f.jobs[job.Name]
+	if !ok || j.deleted || !j.foreign || j.deadline <= 0 {
+		return ports.HeldJob{}, false, nil
+	}
+	for k, v := range job.Labels {
+		if j.labels[k] != v {
+			return ports.HeldJob{}, false, nil
+		}
+	}
+	j.foreign = false
+	j.held = ports.HeldJob{Name: job.Name, Attempt: att, Run: j.labels[recipe.RunLabel], Intent: intent, CreatedAt: j.held.CreatedAt,
+		StartTimeout: j.deadline, Deadline: j.deadline, StopOnStartError: true}
+	return j.held, true, nil
 }
 
 // holds reports whether Kubernetes holds a Job of the name.

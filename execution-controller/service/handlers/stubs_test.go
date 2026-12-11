@@ -40,9 +40,6 @@ func (r *stubDeploymentsRepo) Add(_ context.Context, d *model.Deployment) error 
 	r.added = append(r.added, d)
 	return nil
 }
-func (r *stubDeploymentsRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
-	return nil, sql.ErrNoRows
-}
 func (r *stubDeploymentsRepo) LockOpenOfRun(context.Context, string) ([]*model.Deployment, error) {
 	return nil, nil
 }
@@ -237,4 +234,8 @@ func (r *stubDeploymentsRepo) CandidateSchemaTenant(context.Context, string) (st
 
 func (r *stubDeploymentsRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
+}
+
+func (r *stubDeploymentsRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
+	return nil, false, nil
 }

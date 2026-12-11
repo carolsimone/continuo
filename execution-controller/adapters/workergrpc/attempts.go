@@ -447,7 +447,8 @@ func intentToProto(in domain.Intent, epoch uint64) (*workerv1.ToWorker, error) {
 	case domain.IntentKindStop:
 		out.Kind = &workerv1.Intent_Stop{Stop: &workerv1.Stop{Attempt: in.Attempt.String()}}
 	case domain.IntentKindClaim:
-		out.Kind = &workerv1.Intent_Claim{Claim: &workerv1.Claim{Attempt: in.Attempt.String()}}
+		out.Kind = &workerv1.Intent_Claim{Claim: &workerv1.Claim{Attempt: in.Attempt.String(),
+			AdoptableJob: &workerv1.AdoptableJob{Name: in.Adoptable.Name, Labels: in.Adoptable.Labels}}}
 	case domain.IntentKindStopRun:
 		attempts := make([]string, len(in.Attempts))
 		for i, a := range in.Attempts {

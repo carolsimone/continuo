@@ -96,9 +96,20 @@ type StopRun struct {
 }
 
 // Claim asks the worker to tell what it holds of attempt Attempt, and to
-// start nothing.
+// start nothing. When the worker holds no Job of its own for the attempt, it
+// adopts the Job Adoptable describes, which an execution-controller of an
+// earlier version created itself, and follows it to its end.
 type Claim struct {
-	Attempt string
+	Attempt   string
+	Adoptable AdoptableJob
+}
+
+// AdoptableJob describes a Job the worker did not create, which it adopts for
+// an attempt it claims: a Job of this Name that carries no worker label and
+// every one of these Labels. A zero AdoptableJob describes none.
+type AdoptableJob struct {
+	Name   string
+	Labels map[string]string
 }
 
 // Progress says what the worker did for an attempt: it acted on the Run

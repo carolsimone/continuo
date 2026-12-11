@@ -134,13 +134,15 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 // delivers no log of an attempt whose init container failed, so a release
 // check's compile that failed in dbt would come without dbt's error, and one
 // of protocol 8 stamps no output and checks no input's stamp, so a file
-// changed in storage would reach a container that holds the warehouse login.
-// All eight are refused, naming the version to upgrade to.
+// changed in storage would reach a container that holds the warehouse login,
+// and one of protocol 9 adopts no Job an execution-controller of an earlier
+// version created, so such an attempt would end attempt_lost while its pod
+// still runs. All nine are refused, naming the version to upgrade to.
 func TestAWorkerOfAnOlderProtocolIsRefused(t *testing.T) {
-	require.Equal(t, uint32(9), workerprotocol.ProtocolVersion)
+	require.Equal(t, uint32(10), workerprotocol.ProtocolVersion)
 	j := workerconn.NewJudge("", workerprotocol.ProtocolVersion)
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
-	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8} {
+	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8, 9} {
 		refusal := j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{older}})
 		require.NotNil(t, refusal, "protocol %d", older)
 		assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)

@@ -1,0 +1,110 @@
+{
+  "metadata": {
+    "name": "drop-dependents-analytics-fx-rates-8c9d0e1f",
+    "namespace": "continuo-jobs",
+    "labels": {
+      "app": "continuo-dependents-drop",
+      "continuo.dev/worker": "worker"
+    },
+    "annotations": {
+      "continuo-worker/attempt": "3f9c2a7e-attempt",
+      "continuo-worker/deadline-seconds": "30",
+      "continuo-worker/intent": "1041",
+      "continuo-worker/start-timeout-seconds": "20",
+      "continuo-worker/stop-on-start-error": "true"
+    }
+  },
+  "spec": {
+    "activeDeadlineSeconds": 30,
+    "backoffLimit": 0,
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "continuo-dependents-drop",
+          "continuo.dev/worker": "worker"
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "tmp-drop-dependents",
+            "emptyDir": {}
+          }
+        ],
+        "containers": [
+          {
+            "name": "drop-dependents",
+            "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+            "command": [
+              "continuo-runtime",
+              "validation-op"
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "continuo-warehouse"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "VALIDATION_OP",
+                "value": "drop_dependents"
+              },
+              {
+                "name": "PROD_SCHEMA",
+                "value": "analytics"
+              },
+              {
+                "name": "TABLE_NAME",
+                "value": "fx_rates"
+              },
+              {
+                "name": "DROP_DEPENDENTS_OBJECTS",
+                "value": "[\"bi.fx_rates_report\"]"
+              },
+              {
+                "name": "NODE_ID",
+                "value": "analytics.fx_rates"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "tmp-drop-dependents",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "restartPolicy": "Never",
+        "terminationGracePeriodSeconds": 30,
+        "serviceAccountName": "continuo-job",
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    },
+    "ttlSecondsAfterFinished": 604800
+  },
+  "status": {}
+}

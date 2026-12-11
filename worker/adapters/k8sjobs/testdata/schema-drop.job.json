@@ -1,0 +1,102 @@
+{
+  "metadata": {
+    "name": "drop-schema-candidate-e2e-rel-669e6eb5-4e5f6a7b",
+    "namespace": "continuo-jobs",
+    "labels": {
+      "app": "continuo-schema-op",
+      "candidate-schema": "candidate_e2e_rel_669e6eb5",
+      "continuo.dev/worker": "worker",
+      "schema-op": "drop_schema"
+    },
+    "annotations": {
+      "continuo-worker/attempt": "3f9c2a7e-attempt",
+      "continuo-worker/deadline-seconds": "1200",
+      "continuo-worker/intent": "1041",
+      "continuo-worker/start-timeout-seconds": "900",
+      "continuo-worker/stop-on-start-error": "true"
+    }
+  },
+  "spec": {
+    "activeDeadlineSeconds": 1200,
+    "backoffLimit": 0,
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "continuo-schema-op",
+          "candidate-schema": "candidate_e2e_rel_669e6eb5",
+          "continuo.dev/worker": "worker",
+          "schema-op": "drop_schema"
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "tmp-schema-job",
+            "emptyDir": {}
+          }
+        ],
+        "containers": [
+          {
+            "name": "schema-job",
+            "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+            "command": [
+              "continuo-runtime",
+              "validation-op"
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "continuo-warehouse"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "DBT_TARGET_SCHEMA",
+                "value": "_candidate_e2e_rel_669e6eb5"
+              },
+              {
+                "name": "VALIDATION_OP",
+                "value": "drop_schema"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "tmp-schema-job",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "restartPolicy": "Never",
+        "terminationGracePeriodSeconds": 30,
+        "serviceAccountName": "continuo-job",
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    },
+    "ttlSecondsAfterFinished": 604800
+  },
+  "status": {}
+}

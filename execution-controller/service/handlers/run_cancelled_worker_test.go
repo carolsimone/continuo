@@ -72,13 +72,13 @@ func (f *fenceFlow) stopRunOf() (attempts []string, found bool) {
 // never sent: no Job of it can exist, so the attempt ends stopped at once,
 // and its Run is never sent. An attempt whose Run was sent moves to
 // terminating and is named in the one StopRun the cancel writes for the
-// worker; execution-controller deletes no Job of the worker itself.
+// worker, which deletes its Job and answers with its exit record.
 func TestRunCancelled_WithdrawsAnUnsentRunAndStopsItsAttempt(t *testing.T) {
 	f := newFenceFlow(t)
 	sent := f.handed(true)
 	unsent := f.handed(false)
 
-	names := f.cancel(f.handler(noJobs{}), f.event())
+	f.cancel(f.handler(), f.event())
 
 	got := f.reload(unsent.Command().TaskID, 0)
 	assert.Equal(t, model.StatusDone, got.Status())
@@ -92,7 +92,6 @@ func TestRunCancelled_WithdrawsAnUnsentRunAndStopsItsAttempt(t *testing.T) {
 	assert.Equal(t, string(pkgmodel.IntentWithdrawalReasonRunCancelled), *because)
 
 	assert.Equal(t, model.StatusTerminating, f.reload(sent.Command().TaskID, 0).Status())
-	assert.Empty(t, names, "no Job of the worker is deleted by execution-controller")
 	attempts, found := f.stopRunOf()
 	require.True(t, found, "the cancel writes a StopRun of the run for the worker")
 	assert.Equal(t, []string{sent.ID().String()}, attempts, "the StopRun names the attempt whose Run was sent")
@@ -112,8 +111,8 @@ func TestRunCancelled_NamesEveryOpenAttemptOfTheWorkerInOneStopRun(t *testing.T)
 	require.NoError(t, err)
 	require.NoError(t, f.repo.Save(context.Background(), second))
 
-	f.cancel(f.handler(noJobs{}), f.event())
-	f.cancel(f.handler(noJobs{}), f.event())
+	f.cancel(f.handler(), f.event())
+	f.cancel(f.handler(), f.event())
 
 	attempts, found := f.stopRunOf()
 	require.True(t, found)
@@ -121,22 +120,21 @@ func TestRunCancelled_NamesEveryOpenAttemptOfTheWorkerInOneStopRun(t *testing.T)
 	assert.Equal(t, model.StatusTerminating, f.reload(second.Command().TaskID, 0).Status())
 
 	f.runID = uuid.New()
-	f.cancel(f.handler(noJobs{}), f.event())
+	f.cancel(f.handler(), f.event())
 	_, found = f.stopRunOf()
 	assert.False(t, found, "a run with no attempt on the worker gets no StopRun")
 }
 
 // An attempt the cancel names that execution-controller holds no record of,
-// and of which its own cluster shows nothing, may be an attempt of the worker
-// whose record was lost: its record is rebuilt terminating on the tenant's
-// worker, with no start-by time, and named in the StopRun, so it is reported
-// stopped only once the worker answers that no pod of it can run. That holds
-// even when the run's other attempts on the worker were all named by a
-// StopRun sent before.
+// of a tenant that has a worker, may be an attempt of the worker whose record
+// was lost: its record is rebuilt terminating on the tenant's worker, with no
+// start-by time, and named in the StopRun, so it is reported stopped only once
+// the worker answers that no pod of it can run. That holds even when the
+// run's other attempts on the worker were all named by a StopRun sent before.
 func TestRunCancelled_ANamedAttemptWithNoRecordWaitsForTheWorker(t *testing.T) {
 	f := newFenceFlow(t)
 	f.handed(true)
-	f.cancel(f.handler(noJobs{}), f.event())
+	f.cancel(f.handler(), f.event())
 	lease, _, err := postgres.NewWorkerConnectionRepository(f.db).Take(context.Background(),
 		workerconn.Taking{Identity: workerconn.Identity{TenantID: "default", WorkerID: "worker"}, Instance: "ec-1"}, time.Minute)
 	require.NoError(t, err)
@@ -144,7 +142,7 @@ func TestRunCancelled_ANamedAttemptWithNoRecordWaitsForTheWorker(t *testing.T) {
 	require.NoError(t, err)
 	lost := f.command(0)
 
-	f.cancel(f.handler(noJobs{}), f.event(events.AttemptRef{TaskID: lost.TaskID, Attempt: 0, JobName: lost.JobName}))
+	f.cancel(f.handler(), f.event(events.AttemptRef{TaskID: lost.TaskID, Attempt: 0, JobName: lost.JobName}))
 
 	got := f.reload(lost.TaskID, 0)
 	assert.Equal(t, model.StatusTerminating, got.Status())

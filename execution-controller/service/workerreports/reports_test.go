@@ -66,8 +66,7 @@ func (r *recordingIntents) WithdrawUnsentRun(_ context.Context, attempt uuid.UUI
 
 type noStops struct{}
 
-func (noStops) AttemptStopped()  {}
-func (noStops) JobReaped(string) {}
+func (noStops) AttemptStopped() {}
 
 type noNotify struct{}
 

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
-	"github.com/carolsimone/continuo/execution-controller/domain/deploy"
 	"github.com/carolsimone/continuo/execution-controller/domain/event"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
@@ -24,16 +23,6 @@ import (
 )
 
 // --- fakes -----------------------------------------------------------------
-
-type fakeValidationDeployer struct {
-	deployErr   error
-	deployCalls int
-}
-
-func (f *fakeValidationDeployer) Deploy(context.Context, deploy.JobSpec) error {
-	f.deployCalls++
-	return f.deployErr
-}
 
 // fakeDeploymentRepo is an in-memory DeploymentRepository sufficient for the
 // validation dispatch/aggregate unit tests.
@@ -66,10 +55,6 @@ func (r *fakeDeploymentRepo) LockUnansweredRun(context.Context, []uuid.UUID) (mo
 
 func (r *fakeDeploymentRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
 	return nil, nil
-}
-
-func (r *fakeDeploymentRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
-	return nil, sql.ErrNoRows
 }
 
 func (r *fakeDeploymentRepo) Save(_ context.Context, d *model.Deployment) error {
@@ -154,20 +139,15 @@ func (r *fakeOutboxRepo) IncrementRetry(context.Context, uuid.UUID) error       
 
 var _ outbox.Repository = (*fakeOutboxRepo)(nil)
 
-func silentDispatcher(dep deploy.Deployer) *Dispatcher {
-	return &Dispatcher{
-		deployer: dep,
-		logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
-		backoff:  model.BackoffPolicy{Base: time.Second, Cap: time.Minute},
-		now:      time.Now,
-	}
-}
-
-// legDispatcher is a dispatcher that hands legs to the worker.
+// legDispatcher is a dispatcher that hands legs and tasks' attempts to the
+// worker.
 func legDispatcher() *Dispatcher {
-	d := silentDispatcher(&fakeValidationDeployer{})
-	d.worker = &WorkerPath{StartTimeout: 15 * time.Minute}
-	return d
+	return &Dispatcher{
+		worker:  &WorkerPath{StartTimeout: 15 * time.Minute},
+		logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		backoff: model.BackoffPolicy{Base: time.Second, Cap: time.Minute},
+		now:     time.Now,
+	}
 }
 
 func deployableValidation() command.ValidationDeployTask {
@@ -213,10 +193,6 @@ func (r *chainDeploymentRepo) LockUnansweredRun(context.Context, []uuid.UUID) (m
 
 func (r *chainDeploymentRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*model.Deployment, error) {
 	return nil, nil
-}
-
-func (r *chainDeploymentRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
-	return nil, sql.ErrNoRows
 }
 
 func (r *chainDeploymentRepo) Save(_ context.Context, d *model.Deployment) error {
@@ -347,7 +323,7 @@ func recordedResult(t *testing.T, nodeID, outcome, logURI string) *model.Deploym
 	now := time.Now()
 	d := model.NewValidationDeployment(cmd, nil, now, false)
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.RecordOutcome(outcome, logURI, "", "", now))
 	return d
 }
@@ -472,8 +448,10 @@ func TestMaybeEmit_LockErrorAbortsBeforeClaim(t *testing.T) {
 	assert.Empty(t, outboxRepo.created, "no emission when the lock cannot be taken")
 }
 
+// A task's attempt whose command cannot be read is reported failed, with its
+// report alone, before any worker is looked for.
 func TestDispatcher_NormalProduction_NonDeployable_ReportsTheAttemptFailed(t *testing.T) {
-	d := silentDispatcher(&fakeValidationDeployer{})
+	d := legDispatcher()
 	repo := &fakeDeploymentRepo{}
 	outboxRepo := &fakeOutboxRepo{}
 
@@ -485,7 +463,9 @@ func TestDispatcher_NormalProduction_NonDeployable_ReportsTheAttemptFailed(t *te
 	require.False(t, dep.IsDeployable())
 
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, d.dispatchOne(context.Background(), repo, outboxRepo, dep))
+	handed, err := d.assignToWorker(context.Background(), repo, outboxRepo, nil, dep)
+	require.NoError(t, err)
+	assert.Nil(t, handed, "no worker is told of anything")
 
 	assert.NotEmpty(t, outboxRepo.created, "normal production must report the failed attempt")
 	eventTypes := make([]string, 0, len(outboxRepo.created))
@@ -541,6 +521,14 @@ func (r *fakeDeploymentRepo) LockOverdueDrops(context.Context, time.Duration) ([
 	return nil, nil
 }
 
+func (r *fakeDeploymentRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
+	return nil, false, nil
+}
+
 func (r *chainDeploymentRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
+}
+
+func (r *chainDeploymentRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
+	return nil, false, nil
 }

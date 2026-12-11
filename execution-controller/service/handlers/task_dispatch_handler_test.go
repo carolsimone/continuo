@@ -3,7 +3,6 @@ package handlers_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"os"
 	"testing"
@@ -14,7 +13,6 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
 	"github.com/carolsimone/continuo/execution-controller/serialization"
 	"github.com/carolsimone/continuo/execution-controller/service/handlers"
-	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/google/uuid"
@@ -22,39 +20,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// noJobs is a JobCache, and a JobLookup, that holds no Job.
-type noJobs struct{}
-
-func (noJobs) Synced() bool                        { return true }
-func (noJobs) Observe(string) model.JobObservation { return model.JobObservation{} }
-func (noJobs) JobNames() []string                  { return nil }
-func (noJobs) ObserveLive(context.Context, string) (model.JobObservation, error) {
-	return model.JobObservation{}, nil
-}
-func (noJobs) ObserveRun(context.Context, string) (model.RunObservation, error) {
-	return model.RunObservation{}, nil
-}
-
-// cachedJob is a JobCache that holds one Job, job, under name.
-type cachedJob struct {
-	name string
-	job  model.JobObservation
-}
-
-func (cachedJob) Synced() bool { return true }
-func (c cachedJob) Observe(name string) model.JobObservation {
-	if name != c.name {
-		return model.JobObservation{}
-	}
-	return c.job
-}
-func (c cachedJob) JobNames() []string { return []string{c.name} }
-
 // noStops is a ports.StopMetrics that counts nothing.
 type noStops struct{}
 
-func (noStops) AttemptStopped()  {}
-func (noStops) JobReaped(string) {}
+func (noStops) AttemptStopped() {}
+
+// countedStops is a ports.StopMetrics that counts the attempts reported
+// stopped.
+type countedStops struct{ stopped int }
+
+func (c *countedStops) AttemptStopped() { c.stopped++ }
+
+// quietLogger logs errors only.
+func quietLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+}
 
 // recordingOutbox keeps every outbox entry written.
 type recordingOutbox struct {
@@ -70,7 +50,7 @@ func (r *recordingOutbox) Create(_ context.Context, e *outbox.Entry) error {
 // A new attempt delivered to two replicas at once: the delivery whose insert
 // loses the race answers with the report the winner stored. It writes exactly
 // that report, no queued report of its own, and stores no deployment of its
-// own, so the dispatcher requests no second Job.
+// own, so the dispatcher hands no second Run to the worker.
 func TestTaskDispatch_ALostInsertRaceResendsTheStoredReport(t *testing.T) {
 	evt := events.TaskDispatch{TenantID: "default", RunID: uuid.New(), TaskID: uuid.New(), Attempt: 0,
 		KnownStatus: pkgmodel.AttemptStatusDispatched, ScheduleName: "daily", ProjectName: "svc", SchemaName: "sch",
@@ -87,9 +67,8 @@ func TestTaskDispatch_ALostInsertRaceResendsTheStoredReport(t *testing.T) {
 	out := &recordingOutbox{}
 	u := newFakeUoW(repo, &recordingCancelledRepo{})
 	u.Outbox = out
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
 
 	require.Len(t, out.created, 1, "exactly one report is written")
 	want, err := json.Marshal(serialization.ReportFromDomain(cmd, *winner.LastReport()))
@@ -99,21 +78,8 @@ func TestTaskDispatch_ALostInsertRaceResendsTheStoredReport(t *testing.T) {
 	assert.JSONEq(t, string(want), string(report), "the report the winner stored")
 	assert.Equal(t, 1, repo.addAttempts, "the attempt was offered once")
 	assert.Equal(t, map[string]*model.Deployment{key: winner}, repo.stored,
-		"only the winner's deployment is stored, so no second Job is requested")
+		"only the winner's deployment is stored, so no second Run is handed to the worker")
 	assert.Empty(t, repo.added)
-}
-
-// liveJobs is a JobLookup: the Kubernetes API behind a cache that has not
-// caught up. It holds job, or answers every read with err, and counts reads.
-type liveJobs struct {
-	job   model.JobObservation
-	err   error
-	reads int
-}
-
-func (l *liveJobs) ObserveLive(context.Context, string) (model.JobObservation, error) {
-	l.reads++
-	return l.job, l.err
 }
 
 // acknowledgedDispatch is a question from run-controller about attempt 1 of a
@@ -133,34 +99,31 @@ func acknowledgedWorkerDispatch() events.TaskDispatch {
 	return evt
 }
 
-// A question about an acknowledged attempt of the worker, with no record, is
-// not answered from a Job execution-controller reads: the Job is in the
-// worker's cluster. The attempt's record is rebuilt waiting for the worker's
-// answer, and a Claim of it is written for the tenant's worker in the same
-// transaction: the worker answers with the attempt's progress and exit
-// record, or says it holds nothing of it. Every kind of task runs on the
-// worker: a dbt task and each Python kind.
+// A question about an acknowledged attempt that execution-controller holds no
+// record of is answered by the tenant's worker, which runs every Job: the
+// attempt's record is rebuilt waiting for the worker's answer, and a Claim of
+// it is written for the tenant's worker in the same transaction: the worker
+// answers with the attempt's progress and exit record, or says it holds
+// nothing of it. Every kind of task runs on the worker: a dbt task and each
+// Python kind.
 func TestTaskDispatch_AnAcknowledgedAttemptOfTheWorkerIsClaimedFromIt(t *testing.T) {
 	for _, nodeType := range []string{"dbt-model", "python-node", "python-csv", "python-api"} {
 		t.Run(nodeType, func(t *testing.T) {
 			evt := acknowledgedWorkerDispatch()
 			evt.NodeType = nodeType
-			live := &liveJobs{}
 			repo := &stubDeploymentsRepo{}
 			out := &recordingOutbox{}
 			intents := &recordingIntents{worker: "worker-1"}
 			notified := &notifiedIntents{}
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox, u.WorkerIntents = out, intents
-			logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-			h := handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, false, logger, handlers.WithIntentNotifier(notified))
+			h := handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger(), handlers.WithIntentNotifier(notified))
 
 			require.NoError(t, u.Begin(context.Background()))
 			require.NoError(t, h.Handle(context.Background(), u, evt, uuid.New()))
 			assert.Empty(t, notified.workers, "the instances hear of the Claim once the transaction commits")
 			require.NoError(t, u.Commit())
 
-			assert.Zero(t, live.reads, "no Job is read from Kubernetes")
 			stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
 			require.NotNil(t, stored)
 			assert.Equal(t, model.StatusStarting, stored.Status(), "it waits for the worker's answer, holding its Job capacity")
@@ -185,9 +148,8 @@ func TestTaskDispatch_AnAcknowledgedAttemptOfATenantWithNoWorkerIsLost(t *testin
 	intents := &recordingIntents{}
 	u := newFakeUoW(repo, &recordingCancelledRepo{})
 	u.Outbox, u.WorkerIntents = out, intents
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, &liveJobs{}, fakeResolver{}, noStops{}, false, logger).
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).
 		Handle(context.Background(), u, evt, uuid.New()))
 
 	stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
@@ -196,25 +158,33 @@ func TestTaskDispatch_AnAcknowledgedAttemptOfATenantWithNoWorkerIsLost(t *testin
 	assert.Equal(t, pkgmodel.FailureReasonAttemptLost, stored.Facts().Reason)
 	assert.Empty(t, intents.claims)
 	require.Len(t, out.created, 1)
-	assert.Equal(t, "attempt_lost", decodeReport(t, out.created[0])["failure_reason"])
+	report := decodeReport(t, out.created[0])
+	assert.Equal(t, "attempt_lost", report["failure_reason"])
+	assert.Equal(t, "infra", report["failure_class"])
 }
 
-// A new dispatch of the worker's attempt is queued as any other: only a
+// A new dispatch, one run-controller knows as dispatched, is stored pending
+// and reported queued, for the dispatcher to hand to the worker: only a
 // question about an acknowledged attempt is claimed.
-func TestTaskDispatch_ANewDispatchOfAWorkerAttemptIsNotClaimed(t *testing.T) {
+func TestTaskDispatch_ANewDispatchIsQueuedAndNotClaimed(t *testing.T) {
 	evt := acknowledgedWorkerDispatch()
 	evt.KnownStatus = pkgmodel.AttemptStatusDispatched
 	repo := &stubDeploymentsRepo{}
+	out := &recordingOutbox{}
 	intents := &recordingIntents{worker: "worker-1"}
 	u := newFakeUoW(repo, &recordingCancelledRepo{})
-	u.Outbox, u.WorkerIntents = &recordingOutbox{}, intents
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+	u.Outbox, u.WorkerIntents = out, intents
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, &liveJobs{}, fakeResolver{}, noStops{}, false, logger).
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).
 		Handle(context.Background(), u, evt, uuid.New()))
 
-	assert.Equal(t, model.StatusPending, repo.stored[attemptKey(evt.TaskID.String(), 1)].Status())
+	stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
+	require.NotNil(t, stored)
+	assert.Equal(t, model.StatusPending, stored.Status())
+	assert.False(t, stored.RunsOnWorker(), "the dispatcher hands it to the worker")
 	assert.Empty(t, intents.claims)
+	require.Len(t, out.created, 1)
+	assert.Equal(t, "queued", decodeReport(t, out.created[0])["status"])
 }
 
 // decodeReport decodes the task.status.updated:v1 payload of an outbox entry.
@@ -227,45 +197,69 @@ func decodeReport(t *testing.T, e *outbox.Entry) map[string]any {
 	return m
 }
 
-// A new dispatch, and a question whose Job the cache holds, need no live read:
-// the dispatcher's creation adopts a Job of the same attempt.
-func TestTaskDispatch_ANewDispatchIsNotReadLive(t *testing.T) {
-	evt := acknowledgedDispatch()
-	evt.KnownStatus = pkgmodel.AttemptStatusDispatched
-	live := &liveJobs{}
-	repo := &stubDeploymentsRepo{}
-	u := newFakeUoW(repo, &recordingCancelledRepo{})
-	u.Outbox = &recordingOutbox{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
+// A dispatch of a fenced run of which no record is held is stored done with
+// the outcome stopped and reported stopped, whatever run-controller knows of
+// it: with no record, no Run of the attempt was written, so no Job of it
+// runs. The dispatch holds the run before it reads the fence, no worker is
+// asked anything, and the stop is counted once the transaction commits.
+func TestTaskDispatch_AFencedRunsAttemptWithNoRecordIsStoredStopped(t *testing.T) {
+	for _, known := range []pkgmodel.AttemptStatus{pkgmodel.AttemptStatusDispatched, pkgmodel.AttemptStatusRunning} {
+		t.Run(string(known), func(t *testing.T) {
+			evt := acknowledgedWorkerDispatch()
+			evt.KnownStatus = known
+			repo := &stubDeploymentsRepo{}
+			out := &recordingOutbox{}
+			intents := &recordingIntents{worker: "worker-1"}
+			cancelled := &recordingCancelledRepo{fenced: true}
+			stops := &countedStops{}
+			u := newFakeUoW(repo, cancelled)
+			u.Outbox, u.WorkerIntents = out, intents
+			h := handlers.NewTaskDispatchHandler(fakeResolver{}, stops, false, quietLogger())
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
+			require.NoError(t, u.Begin(context.Background()))
+			require.NoError(t, h.Handle(context.Background(), u, evt, uuid.New()))
+			assert.Zero(t, stops.stopped, "the stop is counted once the transaction commits")
+			require.NoError(t, u.Commit())
 
-	assert.Zero(t, live.reads)
-	assert.Equal(t, model.StatusPending, repo.stored[attemptKey(evt.TaskID.String(), 1)].Status())
+			stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
+			require.NotNil(t, stored)
+			assert.Equal(t, model.StatusDone, stored.Status())
+			assert.Equal(t, model.OutcomeStopped, stored.Outcome())
+			assert.NotNil(t, stored.Facts().StopRequestedAt)
+			assert.False(t, stored.RunsOnWorker())
+			assert.Empty(t, intents.claims, "no worker is asked about the attempt")
+			require.Len(t, out.created, 1)
+			report := decodeReport(t, out.created[0])
+			assert.Equal(t, "stopped", report["status"])
+			assert.Empty(t, report["failure_reason"])
+			assert.Equal(t, []string{"dispatch"}, cancelled.holds, "the dispatch held the run before it read the fence")
+			assert.Equal(t, 1, stops.stopped)
+		})
+	}
 }
 
-// A dispatch of a fenced run with neither a record nor a Job of the attempt,
-// but a pod of it a live read shows running, is not answered stopped while
-// the pod can still write: nothing is stored or reported, and run-controller's next
-// cancel names the attempt again.
-func TestTaskDispatch_AFencedRunsAttemptWithAnUnfinishedPodIsLeftUnanswered(t *testing.T) {
-	evt := acknowledgedDispatch()
-	started := time.Now()
-	live := &liveJobs{job: model.JobObservation{Pods: []model.PodObservation{{Name: "pod-1", Phase: model.PodRunning,
-		Main: model.ContainerObservation{Name: "dbt-job", StartedAt: &started}}}}}
-	repo := &stubDeploymentsRepo{}
+// A repeated dispatch of an attempt whose record is held is answered with the
+// attempt's last report even when its run is fenced: the fence is read only
+// for an attempt the dispatch may store, and the cancel stops the held row
+// itself.
+func TestTaskDispatch_AHeldAttemptOfAFencedRunResendsItsLastReport(t *testing.T) {
+	evt := acknowledgedWorkerDispatch()
+	held := model.NewDeployment(evt.Command(), nil, time.Now().Add(-time.Minute))
+	held.RecordReport(held.ReportOf(pkgmodel.AttemptStatusQueued, ""))
+	repo := &stubDeploymentsRepo{stored: map[string]*model.Deployment{attemptKey(evt.TaskID.String(), 1): held}}
 	out := &recordingOutbox{}
 	cancelled := &recordingCancelledRepo{fenced: true}
 	u := newFakeUoW(repo, cancelled)
 	u.Outbox = out
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 1}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).
+		Handle(context.Background(), u, evt, uuid.New()))
 
-	assert.Equal(t, 1, live.reads)
-	assert.Zero(t, repo.addAttempts, "nothing is stored")
-	assert.Empty(t, out.created, "nothing is reported")
-	assert.Equal(t, []string{"dispatch"}, cancelled.holds, "the dispatch held the run before it read the fence")
+	assert.Zero(t, repo.addAttempts, "nothing new is stored")
+	assert.Empty(t, cancelled.holds, "the fence is not read for a held attempt")
+	assert.Equal(t, model.StatusPending, held.Status())
+	require.Len(t, out.created, 1)
+	assert.Equal(t, "queued", decodeReport(t, out.created[0])["status"])
 }
 
 // The tenant of a dispatch is kept on the attempt's record, and the report
@@ -278,9 +272,8 @@ func TestTaskDispatch_StoresTheDispatchsTenant(t *testing.T) {
 	out := &recordingOutbox{}
 	u := newFakeUoW(repo, &recordingCancelledRepo{})
 	u.Outbox = out
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, fakeResolver{}, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
 
 	stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
 	require.NotNil(t, stored)
@@ -301,11 +294,11 @@ func fullRefreshDispatch(nodeType pkgmodel.NodeType) events.TaskDispatch {
 	return evt
 }
 
-// A full refresh whose dbt-commands block defines no such command can never
-// run: the attempt is recorded failed with the reason that names the missing
-// command, before any Job is made.
+// A new full refresh whose dbt-commands block defines no such command can
+// never run: with no record of it, no Run of the attempt was written, so it
+// is recorded failed with the reason that names the missing command, before
+// any Run is handed to the worker.
 func TestTaskDispatchHandler_RefusesAFullRefreshWhoseBlockLacksTheCommand(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	undefined := fakeResolver{blocks: map[string]bool{"finance/dbt-seed": false, "finance/dbt-model": false}}
 	for nodeType, want := range map[pkgmodel.NodeType]struct {
 		reason  pkgmodel.FailureReason
@@ -321,11 +314,11 @@ func TestTaskDispatchHandler_RefusesAFullRefreshWhoseBlockLacksTheCommand(t *tes
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox = out
 
-			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, undefined, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
+			require.NoError(t, handlers.NewTaskDispatchHandler(undefined, noStops{}, false, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
 
 			d := repo.stored[attemptKey(evt.TaskID.String(), evt.Attempt)]
 			require.NotNil(t, d)
-			assert.Equal(t, model.StatusFailed, d.Status(), "no Job is requested")
+			assert.Equal(t, model.StatusFailed, d.Status(), "nothing is handed to the worker")
 			assert.Equal(t, want.reason, d.Facts().Reason)
 			require.Len(t, out.created, 1)
 			report := decodeReport(t, out.created[0])
@@ -338,9 +331,8 @@ func TestTaskDispatchHandler_RefusesAFullRefreshWhoseBlockLacksTheCommand(t *tes
 }
 
 // A full refresh whose block defines the command, and a run whose block
-// lacks a full refresh command, are queued for their Job.
+// lacks a full refresh command, are queued for the worker.
 func TestTaskDispatchHandler_QueuesAFullRefreshWhoseBlockDefinesTheCommand(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 	for name, c := range map[string]struct {
 		evt      events.TaskDispatch
 		resolver fakeResolver
@@ -358,7 +350,7 @@ func TestTaskDispatchHandler_QueuesAFullRefreshWhoseBlockDefinesTheCommand(t *te
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox = out
 
-			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, c.resolver, noStops{}, false, logger).Handle(context.Background(), u, c.evt, uuid.New()))
+			require.NoError(t, handlers.NewTaskDispatchHandler(c.resolver, noStops{}, false, quietLogger()).Handle(context.Background(), u, c.evt, uuid.New()))
 
 			require.Len(t, out.created, 1)
 			assert.Equal(t, "queued", decodeReport(t, out.created[0])["status"])
@@ -366,115 +358,35 @@ func TestTaskDispatchHandler_QueuesAFullRefreshWhoseBlockDefinesTheCommand(t *te
 	}
 }
 
-// A full refresh whose block no longer defines the command, with a Job of the
-// attempt that survives its lost record (made while the block defined the
-// command), keeps the attempt rather than refusing it: refusing it would end
-// the task while its pod may still write the table. A Job execution-controller's
-// own watch holds is adopted, and so is one only a live read shows of an
-// attempt run-controller knows as dispatched. An attempt run-controller knows
-// as running whose Job the watch does not hold runs through the worker, so it
-// is claimed from the tenant's worker, which follows its Job.
-func TestTaskDispatchHandler_AFullRefreshTheBlockNoLongerDefinesAdoptsItsSurvivingJob(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	undefined := fakeResolver{blocks: map[string]bool{"finance/dbt-model": false}}
-	for _, known := range []pkgmodel.AttemptStatus{pkgmodel.AttemptStatusDispatched, pkgmodel.AttemptStatusRunning} {
-		for _, where := range []string{"in the cache", "only in a live read"} {
-			t.Run(string(known)+" "+where, func(t *testing.T) {
-				evt := fullRefreshDispatch(pkgmodel.NodeTypeDbtModel)
-				evt.KnownStatus = known
-				job := model.JobObservation{JobPresent: true, JobTaskID: evt.TaskID.String(), JobAttempt: "1"}
-				var cache ports.JobCache = noJobs{}
-				live := &liveJobs{}
-				if where == "in the cache" {
-					cache = cachedJob{name: evt.JobName, job: job}
-				} else {
-					live.job = job
-				}
-				repo := &stubDeploymentsRepo{}
-				out := &recordingOutbox{}
-				intents := &recordingIntents{worker: "worker-1"}
-				u := newFakeUoW(repo, &recordingCancelledRepo{})
-				u.Outbox, u.WorkerIntents = out, intents
-
-				require.NoError(t, handlers.NewTaskDispatchHandler(cache, live, undefined, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
-
-				stored := repo.stored[attemptKey(evt.TaskID.String(), evt.Attempt)]
-				require.NotNil(t, stored)
-				assert.Equal(t, model.StatusStarting, stored.Status(), "the record is rebuilt and follows the Job")
-				require.Len(t, out.created, 1)
-				assert.Equal(t, "queued", decodeReport(t, out.created[0])["status"])
-				claimed := known == pkgmodel.AttemptStatusRunning && where == "only in a live read"
-				assert.Equal(t, claimed, len(intents.claims) == 1, "claimed from the worker")
-			})
-		}
-	}
-}
-
-// A full refresh whose block no longer defines the command, with no Job of
-// the attempt but a pod of it a live read still shows running, is left
-// unanswered while the pod can write: nothing is stored or reported.
-func TestTaskDispatchHandler_AFullRefreshTheBlockNoLongerDefinesAwaitsAnUnfinishedPod(t *testing.T) {
+// A full refresh whose block no longer defines the command, which
+// run-controller knows as acknowledged and execution-controller holds no
+// record of, is claimed from the tenant's worker rather than refused: its
+// Job may run on the worker, made while the block defined the command, and
+// refusing it would end the task while its pod may still write the table.
+func TestTaskDispatchHandler_AnAcknowledgedFullRefreshTheBlockNoLongerDefinesIsClaimed(t *testing.T) {
 	evt := fullRefreshDispatch(pkgmodel.NodeTypeDbtModel)
-	started := time.Now()
-	live := &liveJobs{job: model.JobObservation{Pods: []model.PodObservation{{Name: "pod-1", Phase: model.PodRunning,
-		Main: model.ContainerObservation{Name: "dbt-job", StartedAt: &started}}}}}
+	evt.KnownStatus = pkgmodel.AttemptStatusRunning
 	repo := &stubDeploymentsRepo{}
 	out := &recordingOutbox{}
+	intents := &recordingIntents{worker: "worker-1"}
 	u := newFakeUoW(repo, &recordingCancelledRepo{})
-	u.Outbox = out
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 1}))
+	u.Outbox, u.WorkerIntents = out, intents
 	undefined := fakeResolver{blocks: map[string]bool{"finance/dbt-model": false}}
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, live, undefined, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(undefined, noStops{}, false, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
 
-	assert.Equal(t, 1, live.reads)
-	assert.Zero(t, repo.addAttempts, "nothing is stored")
-	assert.Empty(t, out.created, "nothing is reported")
-}
-
-// A full refresh whose block lacks the command is refused only once a live
-// read finds neither a Job nor an unfinished pod of the attempt; a read that
-// fails leaves the dispatch unanswered, and its message is delivered again.
-func TestTaskDispatchHandler_AFullRefreshIsRefusedOnlyOnceALiveReadFindsNothingOfIt(t *testing.T) {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	undefined := fakeResolver{blocks: map[string]bool{"finance/dbt-model": false}}
-	for name, c := range map[string]struct {
-		live    *liveJobs
-		wantErr bool
-	}{
-		"nothing of it runs": {&liveJobs{}, false},
-		"the read fails":     {&liveJobs{err: errors.New("the server was unable to return a response in the time allotted")}, true},
-		"another task's Job": {&liveJobs{job: model.JobObservation{JobPresent: true, JobTaskID: uuid.NewString(), JobAttempt: "1"}}, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			evt := fullRefreshDispatch(pkgmodel.NodeTypeDbtModel)
-			repo := &stubDeploymentsRepo{}
-			out := &recordingOutbox{}
-			u := newFakeUoW(repo, &recordingCancelledRepo{})
-			u.Outbox = out
-
-			err := handlers.NewTaskDispatchHandler(noJobs{}, c.live, undefined, noStops{}, false, logger).Handle(context.Background(), u, evt, uuid.New())
-
-			assert.Equal(t, 1, c.live.reads, "a live read confirms nothing of the attempt runs")
-			if c.wantErr {
-				require.Error(t, err)
-				assert.Zero(t, repo.addAttempts, "nothing is stored")
-				assert.Empty(t, out.created, "nothing is reported")
-				return
-			}
-			require.NoError(t, err)
-			d := repo.stored[attemptKey(evt.TaskID.String(), evt.Attempt)]
-			require.NotNil(t, d)
-			assert.Equal(t, model.StatusFailed, d.Status())
-			assert.Equal(t, pkgmodel.FailureReasonFullRefreshUndefined, d.Facts().Reason)
-			require.Len(t, out.created, 1)
-			assert.Equal(t, "full_refresh_undefined", decodeReport(t, out.created[0])["failure_reason"])
-		})
-	}
+	stored := repo.stored[attemptKey(evt.TaskID.String(), evt.Attempt)]
+	require.NotNil(t, stored)
+	assert.Equal(t, model.StatusStarting, stored.Status(), "the record is rebuilt waiting for the worker's answer")
+	assert.Equal(t, "worker-1", stored.WorkerID())
+	assert.Empty(t, stored.Facts().Reason)
+	assert.Equal(t, []uuid.UUID{stored.ID()}, intents.claims)
+	require.Len(t, out.created, 1)
+	assert.Equal(t, "queued", decodeReport(t, out.created[0])["status"])
 }
 
 // On an install that gives seed tasks the seed load macro, a seed's load is
-// stored marked for it, so the Job built for the attempt, now or after a
+// stored marked for it, so the recipe written for the attempt, now or after a
 // restart, gets the macro; on any other install, or for a test of the seed,
 // it is stored unmarked.
 func TestTaskDispatchHandler_MarksASeedsLoadForTheSeedLoadMacroOfTheInstall(t *testing.T) {
@@ -496,9 +408,8 @@ func TestTaskDispatchHandler_MarksASeedsLoadForTheSeedLoadMacroOfTheInstall(t *t
 			repo := &stubDeploymentsRepo{}
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox = &recordingOutbox{}
-			logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
 
-			require.NoError(t, handlers.NewTaskDispatchHandler(noJobs{}, noJobs{}, fakeResolver{}, noStops{}, c.installed, logger).
+			require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, c.installed, quietLogger()).
 				Handle(context.Background(), u, evt, uuid.New()))
 
 			stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]

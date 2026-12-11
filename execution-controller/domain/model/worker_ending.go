@@ -313,3 +313,16 @@ func (c ContainerEnd) endFacts(f *AttemptFacts) {
 	f.TerminationReason = c.Reason
 	f.Message = joinReason(c.Reason, c.Message)
 }
+
+// joinReason is a container's end in one line: its reason and its message,
+// or the one of them it has.
+func joinReason(reason, message string) string {
+	switch {
+	case reason == "":
+		return message
+	case message == "":
+		return reason
+	default:
+		return reason + ": " + message
+	}
+}

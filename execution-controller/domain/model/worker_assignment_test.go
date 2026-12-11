@@ -144,8 +144,7 @@ func TestAWithdrawnRunEndsTheAttemptStopped(t *testing.T) {
 
 	other := model.NewDeployment(deployableCmd(), nil, time.Now())
 	require.NoError(t, other.Reserve())
-	require.NoError(t, other.MarkStarted(time.Now()))
-	assert.Error(t, other.StopWithdrawn(time.Now()), "an attempt execution-controller started itself has no Run to withdraw")
+	assert.Error(t, other.StopWithdrawn(time.Now()), "an attempt not handed to the worker has no Run to withdraw")
 }
 
 // The worker sees its own stop and the attempt's own end in its own cluster,
@@ -348,7 +347,6 @@ func TestAnAttemptHasTheSameIdWheneverItsRecordIsBuilt(t *testing.T) {
 
 	assert.Equal(t, first.ID(), model.NewDeployment(cmd, nil, time.Now().Add(time.Hour)).ID(), "the same attempt, built again")
 	assert.Equal(t, first.ID(), model.NewClaimedDeployment(cmd, nil, "worker", time.Now()).ID(), "the record rebuilt for a Claim")
-	assert.Equal(t, first.ID(), model.NewAdoptedDeployment(cmd, nil, time.Now()).ID())
 	assert.Equal(t, first.ID(), model.AttemptID(cmd.TaskID, cmd.Attempt))
 
 	next := cmd

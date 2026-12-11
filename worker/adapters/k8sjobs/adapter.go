@@ -14,6 +14,7 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -208,6 +209,8 @@ func creationOf(job *batchv1.Job) time.Time {
 // before the watch's first list is done, and when the copy holds no Job of
 // the name: one created a moment ago that the watch has not delivered yet,
 // one that is gone, or one the watch leaves out, without the worker's label.
+// The pods of a Job the worker adopted (Adopt) carry no worker label, so the
+// copy holds none of them: they are listed live.
 func (j *Jobs) Observe(ctx context.Context, name string) (attempt.Observation, error) {
 	if j.jobLister == nil {
 		return j.ObserveLive(ctx, name)
@@ -215,6 +218,13 @@ func (j *Jobs) Observe(ctx context.Context, name string) (attempt.Observation, e
 	job, err := j.jobLister.Jobs(j.settings.Namespace).Get(name)
 	if err != nil {
 		return j.ObserveLive(ctx, name)
+	}
+	if job.Annotations[annotationAdopted] == "true" {
+		pods, err := j.podsOf(ctx, name)
+		if err != nil {
+			return attempt.Observation{}, err
+		}
+		return observationOf(job, pods), nil
 	}
 	pods, ok := j.copiedPods(name)
 	if !ok {
@@ -411,33 +421,91 @@ func (j *Jobs) List(ctx context.Context) ([]ports.HeldJob, error) {
 	}
 	out := make([]ports.HeldJob, 0, len(list.Items))
 	for _, job := range list.Items {
-		a := job.Annotations
-		h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], Run: job.Labels[recipe.RunLabel], CreatedAt: job.CreationTimestamp.Time,
-			StopOnStartError: a[annotationStopOnStartError] == "true"}
-		h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
-		h.Inputs = decodeFiles(a[annotationInputs])
-		h.Outputs = decodeFiles(a[annotationOutputs])
-		h.StartTimeout = seconds(a[annotationStartTimeout])
-		h.Deadline = seconds(a[annotationDeadline])
-		if raw := a[annotationJudged]; raw != "" {
-			var jj judgedJSON
-			if err := json.Unmarshal([]byte(raw), &jj); err == nil && jj.Ending != "" {
-				h.Judged = &attempt.Judged{Ending: pkgmodel.WorkerEnding(jj.Ending), Text: jj.Text}
-			}
-		}
-		if raw := a[annotationExit]; raw != "" {
-			var rj recordJSON
-			if err := json.Unmarshal([]byte(raw), &rj); err == nil {
-				rec := rj.toDomain()
-				h.Sealed = &rec
-			}
-		}
-		if at, err := time.Parse(time.RFC3339Nano, a[annotationExitStoredAt]); err == nil {
-			h.StoredAt = &at
-		}
-		out = append(out, h)
+		out = append(out, heldJobOf(&job))
 	}
 	return out, nil
+}
+
+// heldJobOf is the Job job as its notes describe it; a note that does not
+// parse is left out.
+func heldJobOf(job *batchv1.Job) ports.HeldJob {
+	a := job.Annotations
+	h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], Run: job.Labels[recipe.RunLabel], CreatedAt: job.CreationTimestamp.Time,
+		StopOnStartError: a[annotationStopOnStartError] == "true"}
+	h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
+	h.Inputs = decodeFiles(a[annotationInputs])
+	h.Outputs = decodeFiles(a[annotationOutputs])
+	h.StartTimeout = seconds(a[annotationStartTimeout])
+	h.Deadline = seconds(a[annotationDeadline])
+	if raw := a[annotationJudged]; raw != "" {
+		var jj judgedJSON
+		if err := json.Unmarshal([]byte(raw), &jj); err == nil && jj.Ending != "" {
+			h.Judged = &attempt.Judged{Ending: pkgmodel.WorkerEnding(jj.Ending), Text: jj.Text}
+		}
+	}
+	if raw := a[annotationExit]; raw != "" {
+		var rj recordJSON
+		if err := json.Unmarshal([]byte(raw), &rj); err == nil {
+			rec := rj.toDomain()
+			h.Sealed = &rec
+		}
+	}
+	if at, err := time.Parse(time.RFC3339Nano, a[annotationExitStoredAt]); err == nil {
+		h.StoredAt = &at
+	}
+	return h
+}
+
+// Adopt adopts for att the Job job describes, which the worker did not
+// create: an execution-controller of an earlier version created it itself. It
+// reads the Job of job's name and adopts it only when it carries no worker
+// label, every label job names and an active deadline; then one merge patch,
+// which the API server refuses when the Job changed since the read, labels
+// the Job with the worker's id and notes the attempt, intent, the Job's
+// deadline as both its start timeout and its deadline, a stop on a start
+// error, and that the worker adopted it (annotationAdopted), whose pods carry
+// no worker label, so Observe reads them live.
+func (j *Jobs) Adopt(ctx context.Context, att string, intent uint64, job protocol.AdoptableJob) (ports.HeldJob, bool, error) {
+	if job.Name == "" {
+		return ports.HeldJob{}, false, nil
+	}
+	jobs := j.clientset.BatchV1().Jobs(j.settings.Namespace)
+	existing, err := jobs.Get(ctx, job.Name, metav1.GetOptions{})
+	switch {
+	case k8serrors.IsNotFound(err):
+		return ports.HeldJob{}, false, nil
+	case err != nil:
+		return ports.HeldJob{}, false, fmt.Errorf("read Job %s to adopt it: %w", job.Name, err)
+	}
+	if _, labelled := existing.Labels[recipe.WorkerLabel]; labelled ||
+		existing.Spec.ActiveDeadlineSeconds == nil || *existing.Spec.ActiveDeadlineSeconds <= 0 {
+		return ports.HeldJob{}, false, nil
+	}
+	for k, v := range job.Labels {
+		if existing.Labels[k] != v {
+			return ports.HeldJob{}, false, nil
+		}
+	}
+	deadline := strconv.FormatInt(*existing.Spec.ActiveDeadlineSeconds, 10)
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{
+		"resourceVersion": existing.ResourceVersion,
+		"labels":          map[string]string{recipe.WorkerLabel: j.settings.WorkerID},
+		"annotations": map[string]string{
+			annotationAttempt:          att,
+			annotationIntent:           strconv.FormatUint(intent, 10),
+			annotationStartTimeout:     deadline,
+			annotationDeadline:         deadline,
+			annotationStopOnStartError: "true",
+			annotationAdopted:          "true",
+		}}})
+	if err != nil {
+		return ports.HeldJob{}, false, err
+	}
+	adopted, err := jobs.Patch(ctx, job.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	if err != nil {
+		return ports.HeldJob{}, false, fmt.Errorf("adopt Job %s: %w", job.Name, err)
+	}
+	return heldJobOf(adopted), true, nil
 }
 
 func seconds(s string) time.Duration {

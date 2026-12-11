@@ -70,6 +70,29 @@ func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID
 	return d
 }
 
+// ClaimOnWorker hands a started attempt no worker holds, one an
+// execution-controller of an earlier version ran itself before every Job ran
+// on the worker, to the tenant's worker workerID, which a Claim then asks what
+// it holds of the attempt: the worker adopts the attempt's Job, which the
+// Claim describes (AdoptableJobOf), and follows it to its end. The attempt
+// keeps its status and its Job capacity, has no start-by time, since a Claim
+// creates no Job, and counts as not yet accepted by the worker until the
+// worker's Progress says it adopted the Job (MarkAccepted), so the worker's
+// snapshot cannot lose it before that.
+func (d *Deployment) ClaimOnWorker(workerID string) error {
+	if d.RunsOnWorker() {
+		return fmt.Errorf("deployment %s runs on worker %s already", d.id, d.worker.workerID)
+	}
+	switch d.status {
+	case StatusStarting, StatusRunning, StatusTerminating:
+	default:
+		return fmt.Errorf("deployment %s in status %q has no Job to claim", d.id, d.status)
+	}
+	d.worker = workerAssignment{workerID: workerID}
+	d.deployedAt = nil
+	return nil
+}
+
 // NewStoppingOnWorker rebuilds the record of an attempt a cancel names that
 // execution-controller held no record of and of which its own cluster shows
 // nothing: it may be an attempt of the worker workerID whose record was lost,
@@ -156,8 +179,9 @@ func (d *Deployment) AwaitsWorkerAcceptance() bool {
 // RunsOnWorker reports whether the worker runs the attempt.
 func (d *Deployment) RunsOnWorker() bool { return d.worker.workerID != "" }
 
-// WorkerID names the worker that runs the attempt, empty when
-// execution-controller runs it itself.
+// WorkerID names the worker that runs the attempt, empty before it is handed
+// to a worker (and for an attempt an execution-controller of an earlier
+// version started itself, until it is claimed).
 func (d *Deployment) WorkerID() string { return d.worker.workerID }
 
 // StartBy is the latest time the worker may create the attempt's Job.

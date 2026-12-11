@@ -5,14 +5,12 @@ package deployer_test
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/commandcfg"
-	"github.com/carolsimone/continuo/execution-controller/adapters/k8s"
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
+	"github.com/carolsimone/continuo/execution-controller/adapters/recipes"
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/service/deployer"
@@ -22,7 +20,6 @@ import (
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"k8s.io/client-go/kubernetes/fake"
 )
 
 // legRelease is the release of the legs these tests hand to the worker.
@@ -40,22 +37,19 @@ var legCases = []struct {
 
 // legRecipeBuilder is execution-controller's own recipe builder, which writes
 // a recipe without reaching a cluster, configured as an install runs it.
-func legRecipeBuilder(t *testing.T) *k8s.Deployer {
+func legRecipeBuilder(t *testing.T) *recipes.Builder {
 	t.Helper()
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0")
 	t.Setenv("VALIDATION_WAREHOUSE_SECRET", "continuo-warehouse")
-	t.Setenv("JOB_SERVICE_ACCOUNT", "continuo-job")
 	t.Setenv("S3_BUCKET", "continuo")
-	quiet := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-	client := k8s.NewK8sClientFor(fake.NewSimpleClientset(), quiet, commandcfg.Defaults(), 30*time.Minute)
-	return k8s.NewDeployer(client, "default", 15*time.Minute, 30*time.Minute)
+	return recipes.New(commandcfg.Defaults(), 15*time.Minute, 30*time.Minute)
 }
 
 // legDispatcher hands legs to the worker with the real recipe builder and
 // worker intent repository.
 func legDispatcher(t *testing.T, db *sqlx.DB) *deployer.Dispatcher {
 	t.Helper()
-	return newTestDispatcherWith(db, &fakeDeployer{}, 50, deployer.DispatcherConfig{Worker: &deployer.WorkerPath{
+	return newTestDispatcherWith(db, 50, deployer.DispatcherConfig{Worker: &deployer.WorkerPath{
 		Recipes: legRecipeBuilder(t), NewIntents: intentFactory, Notifier: &recordingNotifier{}, StartTimeout: 15 * time.Minute,
 	}}, admissionFactory)
 }

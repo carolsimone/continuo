@@ -78,11 +78,12 @@ func newValidationRequestedBinding(db *sqlx.DB) func(context.Context, goredis.XM
 		uowFactory, handlers.NewValidationRequestedHandler(logger, schemaAlreadyThere{}, nil), logger)
 }
 
-// recordNodeOutcome simulates the observer's settle of an ended validation Job:
-// it opens a transaction on the live *sqlx.DB and calls outcomes.Recorder.Record
-// as the observer does — recording the outcome and settling the leg (gating
-// propagation, per-node projection, and the aggregate once every node is
-// terminal) all in that one transaction.
+// recordNodeOutcome simulates the settle of an ended validation node: it
+// opens a transaction on the live *sqlx.DB and calls outcomes.Recorder.Record
+// as the worker's exit record of the node does (workerreports.Service) —
+// recording the outcome and settling the leg (gating propagation, per-node
+// projection, and the aggregate once every node is terminal) all in that one
+// transaction.
 func recordNodeOutcome(t *testing.T, db *sqlx.DB, releaseID, nodeID, outcome string) {
 	t.Helper()
 	logger := legLogger()
@@ -244,9 +245,9 @@ func waitValidationRowsDue(t *testing.T, db *sqlx.DB, releaseID string) {
 // → simulated per-node terminal settles → aggregate gating → exactly-once
 // validation.result:v1 (kind=complete). The per-node terminal settle is
 // SIMULATED here by calling outcomes.Recorder.Record directly against a
-// transaction on the live DB, as the observer does once a candidate Job's
-// attempt ends; the observer's own settle is covered by
-// service/observer/observer_integration_test.go. This test owns the dispatch
+// transaction on the live DB, as the worker's exit record of a node does once
+// its Job ends; that settle is covered by
+// service/workerreports/legs_integration_test.go. This test owns the dispatch
 // side.
 func TestValidationLeg_EndToEnd(t *testing.T) {
 	db, cleanup := setupPostgres(t)
@@ -307,7 +308,7 @@ func TestValidationLeg_EndToEnd(t *testing.T) {
 	assert.Equal(t, 0, countByStreamAndKind(t, db, streams.ValidationResultV1, "complete"),
 		"no aggregate yet — every node still awaits its terminal")
 
-	// Step 4: simulate the observer settling terminals for 2 of 3 nodes
+	// Step 4: simulate the exit records settling terminals for 2 of 3 nodes
 	// (outcome=ok).
 	recordNodeOutcome(t, db, releaseID, "model.shop.orders", "ok")
 	recordNodeOutcome(t, db, releaseID, "model.shop.customers", "ok")
@@ -327,13 +328,13 @@ func TestValidationLeg_EndToEnd(t *testing.T) {
 		"model.shop.orders", "model.shop.customers", "model.shop.line_items",
 	})
 
-	// Step 6: the third node's terminal is re-observed (e.g. two workers
-	// observing the same Job). Its outcome is already recorded, so
+	// Step 6: the third node's terminal is recorded again (an exit record
+	// the worker delivers twice). Its outcome is already recorded, so
 	// outcomes.Recorder's own idempotency check makes this a no-op — no second
 	// aggregate.
 	recordNodeOutcome(t, db, releaseID, "model.shop.line_items", "ok")
 	assert.Equal(t, 1, countByStreamAndKind(t, db, streams.ValidationResultV1, "complete"),
-		"a re-observed terminal must not emit a second aggregate")
+		"a terminal recorded again must not emit a second aggregate")
 }
 
 // TestValidationLeg_FailurePath drives the same leg on a fresh release

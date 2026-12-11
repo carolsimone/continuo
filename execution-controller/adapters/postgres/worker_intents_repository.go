@@ -224,15 +224,20 @@ func NewWorkerIntentSender(db *sqlx.DB) ports.WorkerIntentSender {
 
 // intentRow is one intent as worker_intents holds it; a Stop and a Claim have
 // no start-by time and no recipe, and a StopRun names a run and its attempts
-// instead of one deployment.
+// instead of one deployment. Mode, JobName, TaskID and AttemptNumber are the
+// intent's deployment's, which name the Job a Claim's worker may adopt.
 type intentRow struct {
-	Number       int64          `db:"number"`
-	Kind         string         `db:"kind"`
-	DeploymentID uuid.NullUUID  `db:"deployment_id"`
-	StartBy      sql.NullTime   `db:"start_by"`
-	Recipe       []byte         `db:"recipe"`
-	RunID        uuid.NullUUID  `db:"run_id"`
-	Attempts     pq.StringArray `db:"attempts"`
+	Number        int64          `db:"number"`
+	Kind          string         `db:"kind"`
+	DeploymentID  uuid.NullUUID  `db:"deployment_id"`
+	StartBy       sql.NullTime   `db:"start_by"`
+	Recipe        []byte         `db:"recipe"`
+	RunID         uuid.NullUUID  `db:"run_id"`
+	Attempts      pq.StringArray `db:"attempts"`
+	Mode          sql.NullString `db:"mode"`
+	JobName       sql.NullString `db:"job_name"`
+	TaskID        sql.NullString `db:"task_id"`
+	AttemptNumber sql.NullInt64  `db:"attempt"`
 }
 
 // awaitingSQL lists, as SQL literals, the statuses of an attempt that still
@@ -289,7 +294,8 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 	}
 	var rows []intentRow
 	if err := tx.SelectContext(ctx, &rows, `
-		SELECT i.number, i.kind, i.deployment_id, i.start_by, i.recipe, i.run_id, i.attempts::text[] AS attempts
+		SELECT i.number, i.kind, i.deployment_id, i.start_by, i.recipe, i.run_id, i.attempts::text[] AS attempts,
+		       d.mode, d.job_name, d.job_params->>'task_id' AS task_id, d.attempt
 		FROM worker_intents i
 		LEFT JOIN deployments d ON d.id = i.deployment_id
 		WHERE i.tenant_id = $1 AND i.worker_id = $2 AND i.number > $3 AND i.withdrawn_at IS NULL
@@ -311,6 +317,10 @@ func (s *workerIntentSender) NumberAndList(ctx context.Context, instance string,
 				return nil, fmt.Errorf("intent %d of worker %s/%s names attempt %q: %w", row.Number, l.TenantID, l.WorkerID, a, err)
 			}
 			in.Attempts = append(in.Attempts, id)
+		}
+		if row.Kind == workerconn.IntentKindClaim {
+			in.Adoptable = model.AdoptableJobOf(model.Mode(row.Mode.String), row.JobName.String, row.TaskID.String,
+				int(row.AttemptNumber.Int64))
 		}
 		if row.Kind == workerconn.IntentKindRun {
 			rec, err := recipe.Decode(row.Recipe)

@@ -1,0 +1,394 @@
+{
+  "metadata": {
+    "name": "seed-build-sales-fx-rates-669e6eb5",
+    "namespace": "continuo-jobs",
+    "labels": {
+      "app": "dbt-job",
+      "continuo.dev/worker": "worker",
+      "mode": "seed_build",
+      "node-id": "sales.analytics.fx_rates",
+      "project_name": "sales",
+      "release-id": "rel-669e6eb5",
+      "schema_name": "analytics",
+      "table_name": "fx_rates"
+    },
+    "annotations": {
+      "continuo-worker/attempt": "3f9c2a7e-attempt",
+      "continuo-worker/deadline-seconds": "2700",
+      "continuo-worker/inputs": "[{\"id\":\"overlay\"},{\"id\":\"parse-cache\",\"optional\":true}]",
+      "continuo-worker/intent": "1041",
+      "continuo-worker/start-timeout-seconds": "900",
+      "continuo-worker/stop-on-start-error": "true"
+    }
+  },
+  "spec": {
+    "activeDeadlineSeconds": 2700,
+    "backoffLimit": 0,
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "dbt-job",
+          "continuo.dev/worker": "worker",
+          "mode": "seed_build",
+          "node-id": "sales.analytics.fx_rates",
+          "project_name": "sales",
+          "release-id": "rel-669e6eb5",
+          "schema_name": "analytics",
+          "table_name": "fx_rates"
+        }
+      },
+      "spec": {
+        "volumes": [
+          {
+            "name": "parse-cache",
+            "emptyDir": {}
+          },
+          {
+            "name": "dbt-logs",
+            "emptyDir": {}
+          },
+          {
+            "name": "shared",
+            "emptyDir": {}
+          },
+          {
+            "name": "workdir-dbt-job",
+            "emptyDir": {}
+          },
+          {
+            "name": "continuo-bin",
+            "emptyDir": {}
+          },
+          {
+            "name": "tmp-continuo-dbt-setup",
+            "emptyDir": {}
+          },
+          {
+            "name": "tmp-overlay",
+            "emptyDir": {}
+          },
+          {
+            "name": "tmp-dependents-check",
+            "emptyDir": {}
+          },
+          {
+            "name": "tmp-dbt-job",
+            "emptyDir": {}
+          }
+        ],
+        "initContainers": [
+          {
+            "name": "stage-in",
+            "image": "ghcr.io/carolsimone/worker@sha256:77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1c0ffee77a1",
+            "command": [
+              "worker",
+              "stage-in"
+            ],
+            "env": [
+              {
+                "name": "CONTINUO_STAGE_FILES",
+                "value": "[{\"file\":\"overlay\",\"url\":\"http://worker-files.continuo:8098/files/MzQ6c2VlZC1idWlsZC1zYWxlcy1meC1yYXRlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQ3Om92ZXJsYXk1OmZhbHNlMjY6b3ZlcmxheS9zYWxlcy9yZWwtNjY5ZTZlYjUxMDoxNzk2ODEzMTAwNTpmYWxzZTA6MDo.MrR_U33HIjUZ-iaTTDkluF98iw56911XdWTs3Ua9XR8\",\"path\":\"/stage/shared/overlay.tar.gz\"},{\"file\":\"parse-cache\",\"url\":\"http://worker-files.continuo:8098/files/MzQ6c2VlZC1idWlsZC1zYWxlcy1meC1yYXRlcy02NjllNmViNTE2OjNmOWMyYTdlLWF0dGVtcHQxMTpwYXJzZS1jYWNoZTU6ZmFsc2U0MDpwYXJzZS1jYWNoZS9zYWxlcy9jYW5kaWRhdGUvcmVsLTY2OWU2ZWI1MTA6MTc5NjgxMzEwMDU6ZmFsc2UwOjA6.zGzSUyCAaVRdUiKHWAdJLFXbhglFhZiEB7v0Ys06Mjg\",\"path\":\"/stage/parse-cache/partial_parse.msgpack\",\"optional\":true}]"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "shared",
+                "mountPath": "/stage/shared"
+              },
+              {
+                "name": "parse-cache",
+                "mountPath": "/stage/parse-cache"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          },
+          {
+            "name": "continuo-dbt-setup",
+            "image": "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41",
+            "command": [
+              "/continuo-dbt",
+              "install",
+              "/continuo-bin/continuo-dbt"
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "continuo-bin",
+                "mountPath": "/continuo-bin"
+              },
+              {
+                "name": "tmp-continuo-dbt-setup",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          },
+          {
+            "name": "overlay",
+            "image": "acme/s3-sidecar:latest",
+            "command": [
+              "python",
+              "/overlay_unpacker.py"
+            ],
+            "env": [
+              {
+                "name": "OVERLAY_ARCHIVE",
+                "value": "/shared/overlay.tar.gz"
+              },
+              {
+                "name": "OVERLAY_DEST",
+                "value": "/shared/overlay"
+              },
+              {
+                "name": "OVERLAY_DELETE_LIST",
+                "value": "/shared/overlay-delete-paths"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "shared",
+                "mountPath": "/shared"
+              },
+              {
+                "name": "tmp-overlay",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          },
+          {
+            "name": "dependents-check",
+            "image": "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07",
+            "command": [
+              "continuo-runtime",
+              "validation-op"
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "continuo-warehouse"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "VALIDATION_OP",
+                "value": "dependents_check"
+              },
+              {
+                "name": "DEPENDENTS_CHECK_MODE",
+                "value": "report"
+              },
+              {
+                "name": "DEPENDENTS_CHECK_ENGINE_FAMILY",
+                "value": "schema_bound"
+              },
+              {
+                "name": "PROD_SCHEMA",
+                "value": "analytics"
+              },
+              {
+                "name": "TABLE_NAME",
+                "value": "fx_rates"
+              },
+              {
+                "name": "DEPENDENTS_CHECK_ALLOWED",
+                "value": "[\"analytics.fx_rates_eur\"]"
+              },
+              {
+                "name": "DEPENDENTS_CHECK_ACKNOWLEDGED",
+                "value": "[]"
+              },
+              {
+                "name": "NODE_ID",
+                "value": "sales.analytics.fx_rates"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "tmp-dependents-check",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsUser": 65532,
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "containers": [
+          {
+            "name": "dbt-job",
+            "image": "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+            "command": [
+              "/continuo-bin/continuo-dbt",
+              "--workdir=/work",
+              "--overlay=/shared/overlay",
+              "--delete-list=/shared/overlay-delete-paths",
+              "--",
+              "dbt",
+              "seed",
+              "--select",
+              "fx_rates"
+            ],
+            "envFrom": [
+              {
+                "secretRef": {
+                  "name": "continuo-warehouse"
+                }
+              }
+            ],
+            "env": [
+              {
+                "name": "RELEASE_ID",
+                "value": "rel-669e6eb5"
+              },
+              {
+                "name": "NODE_ID",
+                "value": "sales.analytics.fx_rates"
+              },
+              {
+                "name": "PROJECT_NAME",
+                "value": "sales"
+              },
+              {
+                "name": "SCHEMA",
+                "value": "analytics"
+              },
+              {
+                "name": "TABLE_NAME",
+                "value": "fx_rates"
+              },
+              {
+                "name": "JOB_NAME",
+                "value": "seed-build-sales-fx-rates-669e6eb5"
+              },
+              {
+                "name": "DBT_TARGET_SCHEMA",
+                "value": "_candidate_e2e_rel_669e6eb5"
+              },
+              {
+                "name": "DBT_TARGET_PATH",
+                "value": "/work/project/target"
+              },
+              {
+                "name": "DBT_LOG_PATH",
+                "value": "/dbt-logs"
+              }
+            ],
+            "resources": {},
+            "volumeMounts": [
+              {
+                "name": "parse-cache",
+                "mountPath": "/project/target"
+              },
+              {
+                "name": "dbt-logs",
+                "mountPath": "/dbt-logs"
+              },
+              {
+                "name": "shared",
+                "mountPath": "/shared"
+              },
+              {
+                "name": "workdir-dbt-job",
+                "mountPath": "/work"
+              },
+              {
+                "name": "continuo-bin",
+                "readOnly": true,
+                "mountPath": "/continuo-bin"
+              },
+              {
+                "name": "tmp-dbt-job",
+                "mountPath": "/tmp"
+              }
+            ],
+            "imagePullPolicy": "IfNotPresent",
+            "securityContext": {
+              "capabilities": {
+                "drop": [
+                  "ALL"
+                ]
+              },
+              "runAsNonRoot": true,
+              "readOnlyRootFilesystem": true,
+              "allowPrivilegeEscalation": false,
+              "seccompProfile": {
+                "type": "RuntimeDefault"
+              }
+            }
+          }
+        ],
+        "restartPolicy": "Never",
+        "terminationGracePeriodSeconds": 30,
+        "serviceAccountName": "continuo-job",
+        "automountServiceAccountToken": false,
+        "securityContext": {
+          "runAsNonRoot": true,
+          "seccompProfile": {
+            "type": "RuntimeDefault"
+          }
+        }
+      }
+    },
+    "ttlSecondsAfterFinished": 604800
+  },
+  "status": {}
+}

@@ -241,10 +241,23 @@ message StopRun {
 // Claim asks the worker to tell what it holds of one attempt, and starts
 // nothing: the worker answers with the attempt's Progress and, when it sealed
 // one, its Exit, or with an Exit whose ending is unknown_attempt when it holds
-// neither a Job nor an exit record of the attempt.
+// neither a Job nor an exit record of the attempt. When it holds no Job of its
+// own for the attempt, it adopts the Job adoptable_job describes, if one
+// exists, and follows it to its end like any Job it created.
 message Claim {
   // The attempt's id.
   string attempt = 1;
+  // The Job an execution-controller of an earlier version created for the
+  // attempt itself, before every Job ran on the worker.
+  AdoptableJob adoptable_job = 2;
+}
+
+// AdoptableJob describes a Job the worker did not create, which it may adopt
+// for an attempt it claims: a Job of this name that carries no worker label
+// and every one of these labels.
+message AdoptableJob {
+  string name = 1;
+  map<string, string> labels = 2;
 }
 
 // Run asks the worker to run one attempt: to create the Job its recipe

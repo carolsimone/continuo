@@ -499,26 +499,6 @@ func (r *deploymentsRepository) HasAttemptAfter(ctx context.Context, taskID stri
 	return len(found) > 0, nil
 }
 
-// LoadByJobName reads only rows whose deployed_at is set: MarkStarted and an
-// adoption set it, while a refused row, a row failed before its Job was
-// created and a row not created yet keep it NULL.
-func (r *deploymentsRepository) LoadByJobName(ctx context.Context, jobName string) (*model.Deployment, error) {
-	const query = `SELECT` + validationSelectColumns + `
-		FROM deployments
-		WHERE job_name = $1 AND deployed_at IS NOT NULL
-		ORDER BY created_at DESC
-		LIMIT 1
-		FOR UPDATE`
-	var rows []*deploymentRow
-	if err := r.exec.SelectContext(ctx, &rows, query, jobName); err != nil {
-		return nil, fmt.Errorf("load deployment for job %s: %w", jobName, err)
-	}
-	if len(rows) == 0 {
-		return nil, sql.ErrNoRows
-	}
-	return r.toAggregate(rows[0]), nil
-}
-
 // LockSchemaDrop takes schema's transaction-scoped advisory lock, so two
 // teardowns of one schema write their drops one after the other, then
 // reports whether a schema_drop try of schema is pending, reserved or in
@@ -781,6 +761,27 @@ func (r *deploymentsRepository) LockUnansweredRun(ctx context.Context, skip []uu
 	return model.UnansweredRun{Deployment: ds[0], RunSent: l.RunSent, Worker: model.WorkerReach{
 		Connected: l.Connected, ConnectedSince: l.ConnectedSince.Time, LeaseRanOut: l.LeaseRanOut, OfflineSince: l.OfflineSince,
 	}}, now, true, nil
+}
+
+// LockEarlierAttempt reads the in-flight index (idx_deployments_in_flight),
+// whose rows the worker holds once every earlier attempt is claimed, so a pass
+// that finds none reads only the attempts that hold Job capacity.
+func (r *deploymentsRepository) LockEarlierAttempt(ctx context.Context, skip []uuid.UUID) (*model.Deployment, bool, error) {
+	var rows []*deploymentRow
+	if err := r.exec.SelectContext(ctx, &rows, `SELECT`+validationSelectColumns+`
+		FROM deployments
+		WHERE status IN ($1, $2, $3) AND worker_id IS NULL
+		  AND NOT (id = ANY(COALESCE($4::uuid[], '{}')))
+		ORDER BY id
+		LIMIT 1
+		FOR UPDATE SKIP LOCKED`, string(model.StatusStarting), string(model.StatusRunning), string(model.StatusTerminating),
+		pq.Array(skip)); err != nil {
+		return nil, false, fmt.Errorf("lock a started deployment no worker holds: %w", err)
+	}
+	if len(rows) == 0 {
+		return nil, false, nil
+	}
+	return r.toAggregate(rows[0]), true, nil
 }
 
 // openStatusesSQL lists, as SQL literals, the statuses of a deployment that

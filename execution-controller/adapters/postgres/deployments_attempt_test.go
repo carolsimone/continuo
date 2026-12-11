@@ -131,8 +131,9 @@ func TestRepo_TheLastReportRoundTrips(t *testing.T) {
 	assert.Equal(t, "task", class, "the stored report is the payload it was emitted as")
 }
 
-// A stopped attempt is stored done with its outcome, and a started one that was
-// asked to stop keeps the request with its facts.
+// A stopped attempt is stored done with its outcome, and a started one of the
+// worker that was asked to stop keeps the request with its facts and its
+// worker.
 func TestRepo_AStoppedAttemptRoundTrips(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
@@ -155,9 +156,11 @@ func TestRepo_AStoppedAttemptRoundTrips(t *testing.T) {
 
 	running := validCmd()
 	running.Attempt = 1
-	d := model.NewAdoptedDeployment(running, nil, now)
+	d := model.NewDeployment(running, nil, now)
 	_, err = repo.AddAttempt(ctx, d)
 	require.NoError(t, err)
+	require.NoError(t, d.Reserve())
+	require.NoError(t, handToWorker(d, now))
 	effect, err := d.Stop(now.Add(time.Minute))
 	require.NoError(t, err)
 	require.Equal(t, model.StopTerminate, effect)
@@ -165,12 +168,13 @@ func TestRepo_AStoppedAttemptRoundTrips(t *testing.T) {
 	got, _, err = repo.LoadByTaskAttempt(ctx, running.TaskID, 1)
 	require.NoError(t, err)
 	assert.Equal(t, model.StatusTerminating, got.Status())
+	assert.Equal(t, "worker", got.WorkerID())
 	require.NotNil(t, got.Facts().StopRequestedAt)
 	assert.True(t, now.Add(time.Minute).Equal(*got.Facts().StopRequestedAt))
 }
 
-// A seed's dependents check is stored in job_params with the attempt, so the Job the
-// dispatcher creates or adopts after a restart, built from the loaded
+// A seed's dependents check is stored in job_params with the attempt, so the
+// recipe the dispatcher writes after a restart, built from the loaded
 // command, still runs the check before the load.
 func TestRepo_TheDependentsCheckRoundTrips(t *testing.T) {
 	db, cleanup := setupPostgres(t)

@@ -43,10 +43,6 @@ func (r *fakeDepRepo) LockAcceptedOnWorker(context.Context, string, string) ([]*
 	return nil, nil
 }
 
-func (r *fakeDepRepo) LoadByJobName(context.Context, string) (*model.Deployment, error) {
-	return nil, sql.ErrNoRows
-}
-
 func (r *fakeDepRepo) Save(context.Context, *model.Deployment) error { return nil }
 func (r *fakeDepRepo) GetByReleaseNode(context.Context, string, string, model.Mode) (*model.Deployment, error) {
 	return nil, nil
@@ -114,7 +110,7 @@ func TestEmitValidationAggregate_IncludesCandidateSchema(t *testing.T) {
 	// Drive it to a terminal ok outcome so ListValidationResults would include it
 	// and Outcome() == "ok".
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(time.Now()))
+	require.NoError(t, handToWorker(dep, time.Now()))
 	require.NoError(t, dep.RecordOutcome("ok", "", "", "", time.Now()))
 
 	depRepo := &fakeDepRepo{pending: 0, results: []*model.Deployment{dep}}
@@ -155,7 +151,7 @@ func TestEmitValidationAggregate_CarriesDecisionOnly(t *testing.T) {
 	}
 	dep := model.NewValidationDeployment(cmd, nil, time.Now(), false)
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(time.Now()))
+	require.NoError(t, handToWorker(dep, time.Now()))
 	require.NoError(t, dep.RecordOutcome("failed", "s3://logs/n1", "run-results/n1.json", "", time.Now()))
 
 	depRepo := &fakeDepRepo{pending: 0, results: []*model.Deployment{dep}}
@@ -204,4 +200,8 @@ func (r *fakeDepRepo) CandidateSchemaTenant(context.Context, string) (string, bo
 
 func (r *fakeDepRepo) LockOverdueDrops(context.Context, time.Duration) ([]*model.Deployment, error) {
 	return nil, nil
+}
+
+func (r *fakeDepRepo) LockEarlierAttempt(context.Context, []uuid.UUID) (*model.Deployment, bool, error) {
+	return nil, false, nil
 }

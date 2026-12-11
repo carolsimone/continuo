@@ -8,7 +8,7 @@ import "slices"
 // reserved, starting, running or terminating, and ends done (its attempt
 // ended, or was stopped before it could start), failed (it could not be deployed) or skipped (an in-set upstream
 // failed). reserved is not a waiting state: it lasts from the claim that took
-// Job capacity to the launch that creates the Job.
+// Job capacity to the launch that hands the deployment to the worker.
 type Status string
 
 const (
@@ -17,14 +17,16 @@ const (
 	// StatusGated is a release check leg's row waiting for its candidate
 	// schema: it holds no Job capacity until the schema Job succeeds.
 	StatusGated Status = "gated"
-	// StatusReserved holds Job capacity; the Job is not created yet.
+	// StatusReserved holds Job capacity; the deployment is not handed to the
+	// worker yet.
 	StatusReserved Status = "reserved"
-	// StatusStarting holds Job capacity; the Job is created.
+	// StatusStarting holds Job capacity; the deployment is handed to the
+	// worker, which may create its Job until its start-by time.
 	StatusStarting Status = "starting"
 	// StatusRunning holds Job capacity; the Job's main container started.
 	StatusRunning Status = "running"
-	// StatusTerminating holds Job capacity; execution-controller deleted the Job to
-	// end the attempt itself and waits for its pods to be gone.
+	// StatusTerminating holds Job capacity; a stop of the attempt was asked
+	// for, and its worker answers once no pod of it can run.
 	StatusTerminating Status = "terminating"
 	// StatusDone holds no Job capacity: the attempt ended and its outcome is recorded.
 	StatusDone    Status = "done"
@@ -55,30 +57,26 @@ func (s Status) InFlight() bool { return slices.Contains(InFlightStatuses(), s) 
 //
 //	pending     → reserved                   the claim takes Job capacity
 //	pending     → done                       the attempt was stopped before its claim
-//	pending     → terminating                the attempt was stopped, and a Job of it
-//	                                         that no launch recorded exists
 //	blocked     → pending | skipped          in-set upstreams succeeded | one failed
 //	gated       → pending | blocked          the candidate schema exists: the row
 //	                                         queues as it would have without the gate
 //	gated       → skipped                    the candidate schema could not be created
-//	reserved    → starting                   the Job was created
-//	reserved    → pending                    a transient deploy failure, or a stale
+//	reserved    → starting                   handed to the worker
+//	reserved    → pending                    no worker could take it yet, or a stale
 //	                                         reservation, gives the capacity back
 //	reserved    → failed                     the deployment cannot be deployed
-//	reserved    → done                       the attempt was stopped before its Job was created
-//	reserved    → terminating                the attempt was stopped, and a Job of it
-//	                                         that no launch recorded exists
+//	reserved    → done                       the attempt was stopped before it was
+//	                                         handed to the worker
 //	starting    → running                    the main container started
-//	starting    → terminating                a start error or the start timeout:
-//	                                         execution-controller deleted the Job
+//	starting    → terminating                a stop was asked for
 //	starting    → done                       the attempt ended before it was seen running
-//	running     → terminating | done         the Job was deleted | the attempt ended
-//	terminating → done                       the attempt's pods are gone
+//	running     → terminating | done         a stop was asked for | the attempt ended
+//	terminating → done                       no pod of the attempt can run
 var transitions = map[Status][]Status{
-	StatusPending:     {StatusReserved, StatusDone, StatusTerminating},
+	StatusPending:     {StatusReserved, StatusDone},
 	StatusBlocked:     {StatusPending, StatusSkipped},
 	StatusGated:       {StatusPending, StatusBlocked, StatusSkipped},
-	StatusReserved:    {StatusStarting, StatusPending, StatusFailed, StatusDone, StatusTerminating},
+	StatusReserved:    {StatusStarting, StatusPending, StatusFailed, StatusDone},
 	StatusStarting:    {StatusRunning, StatusTerminating, StatusDone},
 	StatusRunning:     {StatusTerminating, StatusDone},
 	StatusTerminating: {StatusDone},

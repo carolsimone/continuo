@@ -92,7 +92,10 @@ func TestRepo_Add_PersistsPendingAggregate(t *testing.T) {
 	assert.False(t, nextAt.IsZero())
 }
 
-func TestRepo_Save_MarkStarted(t *testing.T) {
+// An attempt handed to the worker, whose Run the worker accepted, is saved
+// starting with its worker, its start-by time and the time its Job was
+// created.
+func TestRepo_Save_AnAttemptHandedToTheWorker(t *testing.T) {
 	db, cleanup := setupPostgres(t)
 	defer cleanup()
 	repo := postgres.NewDeploymentsRepository(db, testLogger())
@@ -102,14 +105,21 @@ func TestRepo_Save_MarkStarted(t *testing.T) {
 	require.NoError(t, repo.Add(context.Background(), dep))
 
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(now))
+	require.NoError(t, handToWorker(dep, now))
 	require.NoError(t, repo.Save(context.Background(), dep))
 
-	var status string
-	var deployedAt *time.Time
-	require.NoError(t, db.QueryRow(`SELECT status, deployed_at FROM deployments WHERE id=$1`, dep.ID()).Scan(&status, &deployedAt))
-	assert.Equal(t, "starting", status)
-	assert.NotNil(t, deployedAt)
+	var row struct {
+		Status     string     `db:"status"`
+		WorkerID   *string    `db:"worker_id"`
+		StartBy    *time.Time `db:"start_by"`
+		DeployedAt *time.Time `db:"deployed_at"`
+	}
+	require.NoError(t, db.Get(&row, `SELECT status, worker_id, start_by, deployed_at FROM deployments WHERE id=$1`, dep.ID()))
+	assert.Equal(t, "starting", row.Status)
+	require.NotNil(t, row.WorkerID)
+	assert.Equal(t, "worker", *row.WorkerID)
+	assert.NotNil(t, row.StartBy)
+	assert.NotNil(t, row.DeployedAt)
 }
 
 func TestRepo_Save_StampsStateChangedAtOnStatusChangeOnly(t *testing.T) {
@@ -273,14 +283,14 @@ func TestPendingValidationCount_PendingDeployedDoneMix(t *testing.T) {
 	deployed := model.NewValidationDeployment(validValidationCmd("rel-3", "n2"), nil, now, false)
 	require.NoError(t, repo.Add(ctx, deployed))
 	require.NoError(t, deployed.Reserve())
-	require.NoError(t, deployed.MarkStarted(now))
+	require.NoError(t, handToWorker(deployed, now))
 	require.NoError(t, repo.Save(ctx, deployed))
 
 	// started + outcome recorded (does NOT count — terminal)
 	done := model.NewValidationDeployment(validValidationCmd("rel-3", "n3"), nil, now, false)
 	require.NoError(t, repo.Add(ctx, done))
 	require.NoError(t, done.Reserve())
-	require.NoError(t, done.MarkStarted(now))
+	require.NoError(t, handToWorker(done, now))
 	require.NoError(t, done.RecordOutcome("ok", "s3://logs/n3", "", "", now))
 	require.NoError(t, repo.Save(ctx, done))
 
@@ -304,7 +314,7 @@ func TestListValidationResults_OnlyOutcomedRows(t *testing.T) {
 	okDep := model.NewValidationDeployment(validValidationCmd("rel-4", "n1"), nil, now, false)
 	require.NoError(t, repo.Add(ctx, okDep))
 	require.NoError(t, okDep.Reserve())
-	require.NoError(t, okDep.MarkStarted(now))
+	require.NoError(t, handToWorker(okDep, now))
 	require.NoError(t, okDep.RecordOutcome("ok", "s3://logs/n1", "", "", now))
 	require.NoError(t, repo.Save(ctx, okDep))
 
@@ -312,7 +322,7 @@ func TestListValidationResults_OnlyOutcomedRows(t *testing.T) {
 	failDep := model.NewValidationDeployment(validValidationCmd("rel-4", "n2"), nil, now, false)
 	require.NoError(t, repo.Add(ctx, failDep))
 	require.NoError(t, failDep.Reserve())
-	require.NoError(t, failDep.MarkStarted(now))
+	require.NoError(t, handToWorker(failDep, now))
 	require.NoError(t, failDep.RecordOutcome("failed", "s3://logs/n2", "run-results/n2.json", "", now.Add(time.Second)))
 	require.NoError(t, repo.Save(ctx, failDep))
 
@@ -361,7 +371,7 @@ func seedDeployedValidationNode(t *testing.T, db *sqlx.DB, releaseID, nodeID str
 	dep := model.NewValidationDeployment(validValidationCmd(releaseID, nodeID), nil, now, false)
 	require.NoError(t, repo.Add(context.Background(), dep))
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(now))
+	require.NoError(t, handToWorker(dep, now))
 	require.NoError(t, repo.Save(context.Background(), dep))
 }
 
@@ -530,7 +540,7 @@ func TestCrossModeIsolation_SameReleaseID(t *testing.T) {
 	seed := model.NewSeedBuildDeployment(validSeedBuildCmd(releaseID, "seed.fx"), nil, now)
 	require.NoError(t, repo.Add(ctx, seed))
 	require.NoError(t, seed.Reserve())
-	require.NoError(t, seed.MarkStarted(now))
+	require.NoError(t, handToWorker(seed, now))
 	require.NoError(t, seed.RecordOutcome("ok", "", "", "", now))
 	require.NoError(t, repo.Save(ctx, seed))
 
@@ -595,7 +605,7 @@ func TestSeedBuildAggregateGate_EmitsCompletion(t *testing.T) {
 	seed := model.NewSeedBuildDeployment(validSeedBuildCmd(releaseID, "seed.fx"), nil, now)
 	require.NoError(t, repo.Add(ctx, seed))
 	require.NoError(t, seed.Reserve())
-	require.NoError(t, seed.MarkStarted(now))
+	require.NoError(t, handToWorker(seed, now))
 	require.NoError(t, repo.Save(ctx, seed))
 
 	tx, err := db.BeginTxx(ctx, nil)
@@ -705,7 +715,7 @@ func TestAdd_CompileRow_FailedContainer_RoundTrip(t *testing.T) {
 	dep := model.NewCompileDeployment(validCompileCmd("rel-fc", "compile.svc"), nil, now)
 	require.NoError(t, repo.Add(ctx, dep))
 	require.NoError(t, dep.Reserve())
-	require.NoError(t, dep.MarkStarted(now))
+	require.NoError(t, handToWorker(dep, now))
 	require.NoError(t, repo.Save(ctx, dep))
 
 	// Before RecordOutcome, failed_container reads back empty.

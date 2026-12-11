@@ -74,6 +74,10 @@ const (
 	// annotationInputs lists the recipe's inputs, so a restarted worker knows
 	// which one the Job does not run without.
 	annotationInputs = "continuo-worker/inputs"
+	// annotationAdopted marks a Job the worker adopted for an attempt it
+	// claimed, which an execution-controller of an earlier version created:
+	// its pods carry no worker label, so the watch's copy holds none of them.
+	annotationAdopted = "continuo-worker/adopted"
 )
 
 // stageRoot is where the stage steps mount each scratch folder they move a

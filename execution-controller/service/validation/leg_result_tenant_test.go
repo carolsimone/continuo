@@ -45,7 +45,7 @@ func settledLeg(t *testing.T, mode model.Mode, nodeID, outcome string) *model.De
 		d = model.NewCompileDeployment(cmd, nil, now)
 	}
 	require.NoError(t, d.Reserve())
-	require.NoError(t, d.MarkStarted(now))
+	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.RecordOutcome(outcome, "", "", "", now))
 	return d
 }
