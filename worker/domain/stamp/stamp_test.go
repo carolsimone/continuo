@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -105,4 +106,12 @@ func TestTheKeyringHoldsTheLatestStamper(t *testing.T) {
 	ring.Clear()
 	_, ok = ring.Stamper()
 	assert.False(t, ok, "an identity it cannot stamp with leaves the worker no stamper")
+}
+
+// A stamp has the shape execution-controller takes for one: it refuses a
+// delivery whose stamps do not.
+func TestAStampHasTheShapeExecutionControllerTakes(t *testing.T) {
+	made, err := stamper(t, 1, "acme").Make(recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}, strings.NewReader("{}"))
+	require.NoError(t, err)
+	assert.True(t, workerprotocol.IsStamp(made), made)
 }

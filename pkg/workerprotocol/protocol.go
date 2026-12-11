@@ -4,6 +4,7 @@
 package workerprotocol
 
 import (
+	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -129,9 +130,20 @@ const FileChunkBytes = 1 << 20
 const StampChunkBytes = 1 << 20
 
 // MaxStampBytes bounds the stamps of one output, the members' names and their
-// stamps together: execution-controller refuses a delivery whose stamps are
-// larger.
-const MaxStampBytes = 64 << 20
+// stamps together, room for some 150,000 members: execution-controller
+// refuses a delivery whose stamps are larger, which bounds the memory it
+// holds them in, since each stamp takes StampChars of them.
+const MaxStampBytes = 16 << 20
+
+// StampChars is how many characters a stamp has: HMAC-SHA256 in lowercase
+// hex.
+const StampChars = 64
+
+// IsStamp reports whether s has a stamp's shape: StampChars lowercase hex
+// digits. Only the worker can tell whether a stamp matches a file.
+func IsStamp(s string) bool {
+	return len(s) == StampChars && strings.Trim(s, "0123456789abcdef") == ""
+}
 
 // StampBytes is what the stamp of member counts toward StampChunkBytes and
 // MaxStampBytes: the member's name and the stamp.

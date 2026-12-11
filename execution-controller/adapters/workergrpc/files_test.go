@@ -6,7 +6,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
@@ -226,7 +228,7 @@ func TestTheWorkerDeliversAnOutputItsRecipeNames(t *testing.T) {
 			chunk := &workerv1.FileChunk{Data: []byte(c)}
 			if i == 0 {
 				chunk.Attempt, chunk.Kind, chunk.File = d.ID().String(), workerprotocol.FileKindOutput, file
-				chunk.Stamps = []*workerv1.FileStamp{{Stamp: "stamp-of-" + file}}
+				chunk.Stamps = []*workerv1.FileStamp{{Stamp: fakeStamp(file)}}
 			}
 			if err := up.Send(chunk); err != nil {
 				break
@@ -246,7 +248,7 @@ func TestTheWorkerDeliversAnOutputItsRecipeNames(t *testing.T) {
 	assert.Equal(t, `{"nodes": {}}`, string(got))
 	v, err := mem.Stat(context.Background(), ref)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"continuo-stamp": "stamp-of-manifest"}, v.Metadata, "the worker's stamp is kept beside the output")
+	assert.Equal(t, map[string]string{"continuo-stamp": fakeStamp("manifest")}, v.Metadata, "the worker's stamp is kept beside the output")
 
 	assert.NotEmpty(t, deliver("parse-cache", "x").GetRefused(), "an input is no output")
 	assert.NotEmpty(t, deliver("extras", "x").GetRefused(), "a file the recipe does not name")
@@ -264,7 +266,7 @@ func TestTheWorkerDeliversAnArchiveKeptInAFolder(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, up.Send(&workerv1.FileChunk{Attempt: d.ID().String(), Kind: workerprotocol.FileKindOutput,
 			File: "compiled-code", Data: body, Stamps: []*workerv1.FileStamp{
-				{Member: "model.sales.fct_orders.sql", Stamp: "s-orders"}, {Member: "model.sales.scores.py", Stamp: "s-scores"}}}))
+				{Member: "model.sales.fct_orders.sql", Stamp: fakeStamp("orders")}, {Member: "model.sales.scores.py", Stamp: fakeStamp("scores")}}}))
 		stored, err := up.CloseAndRecv()
 		require.NoError(t, err)
 		return stored
@@ -288,7 +290,7 @@ func TestTheWorkerDeliversAnArchiveKeptInAFolder(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.Equal(t, want, string(got))
 	}
-	for name, stamp := range map[string]string{"model.sales.fct_orders.sql": "s-orders", "model.sales.scores.py": "s-scores"} {
+	for name, stamp := range map[string]string{"model.sales.fct_orders.sql": fakeStamp("orders"), "model.sales.scores.py": fakeStamp("scores")} {
 		ref, _ := objectstore.ParseRef(compiledCodeAt + name)
 		v, err := mem.Stat(context.Background(), ref)
 		require.NoError(t, err, name)
@@ -352,8 +354,9 @@ func TestARunReachesTheWorkerWithTheFilesItsRecipeNames(t *testing.T) {
 }
 
 // An output's stamps may cross in several chunks before its first byte, and
-// every member keeps its own; stamps sent after a byte of the file, or more
-// than workerprotocol.MaxStampBytes of them, refuse the delivery.
+// every member keeps its own; stamps sent after a byte of the file, more than
+// workerprotocol.MaxStampBytes of them, or a value that is no stamp refuse
+// the delivery.
 func TestAnOutputsStampsCrossInTheChunksBeforeItsData(t *testing.T) {
 	h, mem := startFiles(t)
 	cert := h.register(t, "worker")
@@ -383,12 +386,12 @@ func TestAnOutputsStampsCrossInTheChunksBeforeItsData(t *testing.T) {
 	}
 
 	stored := deliver(
-		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.fct_orders.sql", Stamp: "s-orders"}}},
-		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.scores.py", Stamp: "s-scores"}}},
+		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.fct_orders.sql", Stamp: fakeStamp("orders")}}},
+		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.scores.py", Stamp: fakeStamp("scores")}}},
 		&workerv1.FileChunk{Data: archive.Bytes()},
 	)
 	require.Empty(t, stored.GetRefused())
-	for name, stamp := range map[string]string{"model.sales.fct_orders.sql": "s-orders", "model.sales.scores.py": "s-scores"} {
+	for name, stamp := range map[string]string{"model.sales.fct_orders.sql": fakeStamp("orders"), "model.sales.scores.py": fakeStamp("scores")} {
 		ref, _ := objectstore.ParseRef(compiledCodeAt + name)
 		v, err := mem.Stat(context.Background(), ref)
 		require.NoError(t, err, name)
@@ -397,16 +400,29 @@ func TestAnOutputsStampsCrossInTheChunksBeforeItsData(t *testing.T) {
 
 	half := archive.Len() / 2
 	late := deliver(
-		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.fct_orders.sql", Stamp: "s-orders"}}},
+		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.fct_orders.sql", Stamp: fakeStamp("orders")}}},
 		&workerv1.FileChunk{Data: archive.Bytes()[:half]},
-		&workerv1.FileChunk{Data: archive.Bytes()[half:], Stamps: []*workerv1.FileStamp{{Member: "model.sales.scores.py", Stamp: "s-scores"}}},
+		&workerv1.FileChunk{Data: archive.Bytes()[half:], Stamps: []*workerv1.FileStamp{{Member: "model.sales.scores.py", Stamp: fakeStamp("scores")}}},
 	)
 	assert.Contains(t, late.GetRefused(), "stamps after")
 
 	big := strings.Repeat("m", 3<<20)
 	var tooMany []*workerv1.FileChunk
 	for range workerprotocol.MaxStampBytes/len(big) + 1 {
-		tooMany = append(tooMany, &workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: big, Stamp: "s"}}})
+		tooMany = append(tooMany, &workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: big, Stamp: fakeStamp("big")}}})
 	}
 	assert.Contains(t, deliver(append(tooMany, &workerv1.FileChunk{Data: archive.Bytes()})...).GetRefused(), "stamps")
+
+	notAStamp := deliver(
+		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.fct_orders.sql", Stamp: "not-a-stamp"}}},
+		&workerv1.FileChunk{Data: archive.Bytes()},
+	)
+	assert.Contains(t, notAStamp.GetRefused(), "is no stamp", "a stamp is 64 lowercase hex characters")
+}
+
+// fakeStamp is a value of a stamp's shape, 64 lowercase hex characters, made
+// from s; only the worker can make a stamp that matches a file.
+func fakeStamp(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

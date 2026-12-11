@@ -184,11 +184,12 @@ func (s *Server) exit(ctx context.Context, log *slog.Logger, id domain.Identity,
 // attempt's log (workerprotocol.FileKindLog), up to
 // workerprotocol.MaxFileBytes, or an output its recipe names
 // (workerprotocol.FileKindOutput), written to the store as it arrives, up to
-// workerprotocol.MaxOutputBytes, with the stamps the chunks before its first
-// byte carry kept beside it. A file of another kind, a larger one, or one the worker may not
-// write (another worker's attempt, or a file its recipe does not name as an
-// output) is refused with a message; a store that fails is UNAVAILABLE, and the
-// worker tries again.
+// workerprotocol.MaxOutputBytes, each of its stamps kept beside the file or
+// member it names (the stamps come in the chunks before the file's first
+// byte). A file of another kind, a larger one, or one the worker may not write
+// (another worker's attempt, or a file its recipe does not name as an output)
+// is refused with a message; a store that fails is UNAVAILABLE, and the worker
+// tries again.
 func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	ctx := stream.Context()
 	id := identityFrom(ctx)
@@ -256,7 +257,8 @@ var errStampsAfterData = errors.New("the delivery sends stamps after the file's 
 
 // deliverOutput stores an output of the attempt as its chunks arrive: it
 // first takes the stamps of the chunks before the first that carries data,
-// at most workerprotocol.MaxStampBytes of them, then stores the file.
+// each of a stamp's shape and at most workerprotocol.MaxStampBytes of them,
+// then stores the file.
 func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, log *slog.Logger, id domain.Identity,
 	attempt uuid.UUID, first *workerv1.FileChunk, refuse func(string) error) error {
 	if s.files == nil {
@@ -267,6 +269,9 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 	chunk := first
 	for {
 		for _, st := range chunk.GetStamps() {
+			if !workerprotocol.IsStamp(st.GetStamp()) {
+				return refuse(fmt.Sprintf("the stamp of %q is no stamp", st.GetMember()))
+			}
 			stamps[st.GetMember()] = st.GetStamp()
 			size += workerprotocol.StampBytes(st.GetMember(), st.GetStamp())
 		}

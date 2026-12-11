@@ -1,6 +1,7 @@
 package grpccarrier_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -365,7 +366,9 @@ func TestAnArchiveWithMoreStampsThanOneMessageHoldsIsDelivered(t *testing.T) {
 	}
 	body := strings.Repeat("t", 2*workerprotocol.FileChunkBytes+3)
 
-	location, refused, err := stream.Deliver(t.Context(), "a-1", workerprotocol.FileKindOutput, "compiled-code", strings.NewReader(body), stamps)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	location, refused, err := stream.Deliver(ctx, "a-1", workerprotocol.FileKindOutput, "compiled-code", strings.NewReader(body), stamps)
 	require.NoError(t, err)
 	assert.Empty(t, refused)
 	assert.Equal(t, fmt.Sprintf("files/a-1/%d", len(body)), location)
