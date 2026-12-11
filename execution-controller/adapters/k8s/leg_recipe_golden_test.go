@@ -101,11 +101,9 @@ var goldenLegs = []struct {
 		return s
 	}},
 	{"compile", model.ModeCompile, goldenCompile},
-	// A fix's compile stores no production parse cache (the compile
-	// handler names no place for it), only the candidate one.
 	{"compile-fix", model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {
 		s := goldenCompile(t)
-		s.SourceOverlayURI, s.ParseProdS3URI = goldenFixOverlay, ""
+		s.SourceOverlayURI = goldenFixOverlay
 		return s
 	}},
 }
@@ -213,6 +211,25 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 		"a Python node's spec is written on continuo's side")
 	assert.False(t, files("", plans["seed-build-fix"].Recipe.Inputs)[model.OverlayInput].StampName.Named(),
 		"a fix's overlay is written on continuo's side")
+}
+
+// A fix's compile keeps no production parse cache, whatever place its
+// request names: dbt parses the fix's overlay, code no person has reviewed,
+// and every dbt task of the image reads the production parse cache with the
+// warehouse login. Its candidate parse cache, which only the fix's own
+// release check reads, is kept as any compile's.
+func TestAFixsCompileKeepsNoProductionParseCache(t *testing.T) {
+	spec := goldenCompile(t)
+	spec.SourceOverlayURI = goldenFixOverlay
+	require.NotEmpty(t, spec.ParseProdS3URI, "the request names a place for it")
+	plan, err := goldenDeployer().LegRecipe(model.ModeCompile, spec)
+	require.NoError(t, err)
+	for _, out := range plan.Recipe.Outputs {
+		assert.NotEqual(t, model.ParseCacheProdOutput, out.ID)
+	}
+	assert.NotContains(t, plan.Files, model.ParseCacheProdOutput)
+	assert.Contains(t, plan.Files, model.ParseCacheCandidateOutput)
+	assert.True(t, plan.Recipe.Job.Fix)
 }
 
 // Without a bucket the seed build names no parse cache: dbt parses the

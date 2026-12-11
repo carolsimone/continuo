@@ -144,7 +144,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	b := compilePodBuilder{
 		teamImage: teamImage,
 		whFrom:    whFrom,
-		staged:    p.SourceOverlayURI != "",
+		staged:    p.fixCheck(),
 		spec:      jobPodSpec(),
 	}
 	b.spec.Volumes = []corev1.Volume{sharedEmptyDirVolume(), emptyDirVolume(dbtTargetVolume), emptyDirVolume(compileTargetVolume)}
@@ -187,7 +187,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 			location  string
 			stampName recipe.StampName
 		}{
-			{compileleg.Prod, nil, validationmodel.ParseCacheProdOutput, p.ParseProdS3URI,
+			{compileleg.Prod, nil, validationmodel.ParseCacheProdOutput, keptProdParseCache(p),
 				artifacts.ParseCacheProdStampName(p.ProjectName, p.ImageTag, p.ImageDigest)},
 			{compileleg.Candidate, []corev1.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema}},
 				validationmodel.ParseCacheCandidateOutput, p.ParseCandidateS3URI, artifacts.ParseCacheCandidateStampName(p.ProjectName, p.ReleaseID)},
@@ -220,6 +220,20 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	withTmps(&b.spec)
 	b.plan.spec = b.spec
 	return b.plan, nil
+}
+
+// keptProdParseCache is where the compile keeps the production parse cache of
+// the project's image: where the request says, except for a fix's compile,
+// which keeps none. dbt parses the fix's overlay, code no person has
+// reviewed, and every dbt task of the image reads the production parse cache
+// with the warehouse login, trusting the stamp the worker makes of it. Its
+// parse containers still run, since the rehearsal gate judges whether the
+// fixed project parses in a run pod.
+func keptProdParseCache(p ValidationJobParams) string {
+	if p.fixCheck() {
+		return ""
+	}
+	return p.ParseProdS3URI
 }
 
 // compilePodBuilder adds the init containers of one compile pod, in order,

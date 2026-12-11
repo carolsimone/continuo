@@ -60,8 +60,9 @@ func peerOf(r *http.Request) string {
 }
 
 // fail answers err: 403 for a link the caller may not use, 404 for an input
-// no file is stored for, 413 for an output over the limit, and 503 for a
-// transfer that may pass when tried again.
+// no file is stored for, 413 for an output over the limit or an input too
+// large to check against its stamp, 422 for an input that does not match its
+// stamp, and 503 for a transfer that may pass when tried again.
 func fail(w http.ResponseWriter, logger *slog.Logger, r *http.Request, err error) {
 	code := http.StatusServiceUnavailable
 	switch {

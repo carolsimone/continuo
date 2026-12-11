@@ -210,7 +210,8 @@ var ErrFileAbsent = errors.New("no file is stored for the input")
 var ErrFileUnavailable = errors.New("the file cannot be moved now")
 
 // ErrTooLarge is the error, wrapped, of an output larger than the limit the
-// OutputSpool was given.
+// OutputSpool was given, or of an input larger than the worker buffers to
+// check its stamp: trying again does not change it.
 var ErrTooLarge = errors.New("the file is larger than the limit")
 
 // JobFiles serves the files of the worker's Jobs on its file port, for the
@@ -218,8 +219,8 @@ var ErrTooLarge = errors.New("the file is larger than the limit")
 // filelink.ErrRefused and filelink.ErrExpired for a link the pod may not
 // use, ErrFileAbsent for an input no file is stored for, ErrStampMismatch
 // for an input that does not match the stamp its link names, ErrTooLarge for
-// an output over the limit, and ErrFileUnavailable for a transfer to try
-// again.
+// an output over the limit or an input too large to check against its stamp,
+// and ErrFileUnavailable for a transfer to try again.
 type JobFiles interface {
 	// OpenInput returns the input file the link names; the caller closes it.
 	OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error)

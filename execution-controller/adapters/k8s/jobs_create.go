@@ -194,7 +194,8 @@ type ValidationJobParams struct {
 	// ParseProdS3URI / ParseCandidateS3URI are the S3 destinations for the
 	// compile Job's exported partial-parse artifacts. Empty (older
 	// compile.requested messages without candidate_schema) disables the
-	// parse-export leg for this release.
+	// parse-export leg for this release. A fix's compile keeps no production
+	// parse cache whatever ParseProdS3URI says (keptProdParseCache).
 	ParseProdS3URI      string
 	ParseCandidateS3URI string
 
@@ -326,6 +327,10 @@ const (
 	candidateSpecName        = "spec.json"
 )
 
+// fixCheck reports whether p is a leg of a fix's release check: one that lays
+// a fix's overlay over the project, code no person has reviewed.
+func (p ValidationJobParams) fixCheck() bool { return p.SourceOverlayURI != "" }
+
 // stagedValidationPodSpec is the plan of a validation Job whose runtime reads
 // a staged file: the worker stages p.CandidateArtifactURI, the required input
 // model.CandidateInput, as name in the candidate folder (a dbt node's
@@ -446,7 +451,7 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 	}}
 	withDbtScratch(&spec, partialParsePath)
 
-	if p.SourceOverlayURI != "" {
+	if p.fixCheck() {
 		// A fix's release check: the overlay container lays the proposed files
 		// into /shared/overlay and writes the paths the fix removes to
 		// /shared/overlay-delete-paths, and continuo-dbt copies the project

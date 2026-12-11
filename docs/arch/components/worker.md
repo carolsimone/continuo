@@ -263,7 +263,7 @@ A release check leg's recipe names the files of its leg (see `components/executi
    A key of another size stops the worker at startup, its log saying to delete the key so a new one is made.
 3. **The file port** (`adapters/fileserver`, `WORKER_FILE_PORT`).
    `GET /files/<token>` reads an input and `PUT /files/<token>` hands over an output, each only for a link of that direction, not expired, and from a pod of the link's Job that is not finished (`ports.PodAddresses`, from the watch's copy of the pods, read live when it shows no address, and read again every 250 milliseconds for up to 5 seconds, `files.Config.PodWait`, since a pod's first container can start a moment before Kubernetes shows the pod's address).
-   It answers 403 for a link the caller may not use, 404 for an input no file is stored for, 422 for an input that does not match the stamp its link names (`ports.ErrStampMismatch`, with why), 413 for an output over 1 GiB (`workerprotocol.MaxOutputBytes`) and 503 for a transfer to try again.
+   It answers 403 for a link the caller may not use, 404 for an input no file is stored for, 422 for an input that does not match the stamp its link names (`ports.ErrStampMismatch`, with why), 413 for an output over 1 GiB (`workerprotocol.MaxOutputBytes`) or an input over 1 GiB that must match its stamp (`files.MaxInputBytes`), which the stage-in step does not try again, and 503 for a transfer to try again.
 4. **Inputs.**
    The worker asks `execution-controller` for an input on the connection's `Fetch` call, by the attempt and the file's id.
    An input with a cache key is served from the one copy the worker keeps of it in `<WORKER_FILE_DIR>/cache` (`adapters/diskfiles.Cache`), after one `Fetch` that names the copy's version, which `execution-controller` answers unchanged, with the newer bytes, or absent (the copy is dropped).
@@ -313,6 +313,7 @@ Its key is 32 random bytes the worker makes at every registration (`stamp-key` i
    A container of one of continuo's own images reads a file the recipe names no stamp for as its command and environment say, which the recipe sets: a breached control plane that names a node's compiled SQL with no stamp and asks continuo's runtime to build from it would have the runtime run it, within the runtime's own checks (one SELECT, a `_candidate_` schema, `WITH NO DATA`).
    A Job marked as a fix's release check (`recipe.Job.Fix`) is exempt from both rules whatever Secrets its containers read, and the recipe sets the mark: the worker cannot tell a fix's release check from another Job.
    A writer that carries every Secret of the container that reads its folder, and more, is accepted: it is at least as trusted as that container for each of that container's Secrets.
+   The worker stamps the outputs of a Job marked as a fix's release check as any Job's, under the stamp names its recipe gives: a breached control plane that marks a Job so, and names its output as a production parse cache or another release's file, has the worker stamp code no person has reviewed under that name; `execution-controller` keeps no production parse cache from a fix's compile (`keptProdParseCache`), which closes this only while it is not breached.
 
 ## Metrics
 

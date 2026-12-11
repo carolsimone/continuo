@@ -189,30 +189,3 @@ func TestCompileRequestedHandler_ThreadsSourceOverlayURI(t *testing.T) {
 	cmd := depl.added[0].ValidationCommand()
 	assert.Equal(t, evt.SourceOverlayURI, cmd.SourceOverlayURI)
 }
-
-// A fix's compile stores no production parse cache: dbt parses the fix's
-// unreviewed overlay, and every dbt task of the image reads the production
-// parse cache with the warehouse login, whose stamp would vouch for it. Its
-// candidate parse cache, which only the fix's own release check reads, is
-// stored as for any compile.
-func TestCompileRequestedHandler_AFixsCompileStoresNoProductionParseCache(t *testing.T) {
-	depl := &stubDeploymentsRepo{}
-	u := &fakes.FakeUnitOfWork{Deployments: depl}
-
-	evt := events.CompileRequested{
-		ReleaseID:        "verify-rel-1-svc-a1",
-		Project:          "finance",
-		ImageTag:         "sha-verify-1",
-		Bucket:           "my-artifacts-bucket",
-		CandidateSchema:  "_candidate_verify_rel_1_svc_a1",
-		SourceOverlayURI: "s3://my-artifacts-bucket/finance/verify-rel-1-svc-a1/source-overlay.tar.gz",
-	}
-
-	h := handlers.NewCompileRequestedHandler(discardLogger())
-	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.Nil))
-	require.Len(t, depl.added, 1)
-
-	cmd := depl.added[0].ValidationCommand()
-	assert.Empty(t, cmd.ParseProdS3URI, "no production parse cache from unreviewed code")
-	assert.Equal(t, artifacts.ParseCacheCandidateURI(evt.Bucket, evt.Project, evt.ReleaseID), cmd.ParseCandidateS3URI)
-}

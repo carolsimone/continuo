@@ -375,9 +375,8 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 
 // useStamps sets the keyring to the stamper of id's stamp key for tenant, the
 // one its certificate names. A stamper that cannot be made leaves the keyring
-// as it was, logged, as does an identity whose tenant cannot be read: the
-// worker then refuses a file it cannot check and stores no output it cannot
-// stamp.
+// as it was, logged: the worker then refuses a file it cannot check and
+// stores no output it cannot stamp.
 func (c *Connector) useStamps(id identity.Identity, tenant string) {
 	stamper, err := stamp.NewStamper(id.StampKey, tenant)
 	if err != nil {
