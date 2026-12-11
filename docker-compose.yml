@@ -645,8 +645,10 @@ services:
       # runs only images named by digest: a team image is (its release names
       # its digest), but execution-controller names continuo's own images here
       # by tag (S3_SIDECAR_IMAGE, CONTINUO_DBT_IMAGE, VALIDATION_IMAGE), so this
-      # worker refuses a release check's Jobs image_without_digest unless those
-      # name the digests scripts/setup.sh recorded in tests/e2e/.image-digests.
+      # worker refuses image_without_digest every Job that runs one of them (a
+      # release check's, a seed load's with a dependents check or a full
+      # refresh override, a dependents drop) unless those name the digests
+      # scripts/setup.sh recorded in tests/e2e/.image-digests.
       - WORKER_ALLOWED_IMAGES=localhost:5001
     volumes:
       - ./worker:/app/worker
