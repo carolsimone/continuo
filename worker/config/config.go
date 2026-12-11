@@ -42,6 +42,13 @@ const (
 	defaultFileCacheBytes = 2 << 30
 	MinFileCacheBytes     = 64 << 20
 	MaxFileCacheBytes     = 1 << 40
+	// defaultFileBufferBytes, MinFileBufferBytes and MaxFileBufferBytes are
+	// how many bytes the inputs the worker buffers to check their stamps may
+	// take on its disk at once (WORKER_FILE_BUFFER_BYTES): its default and the
+	// range the worker accepts, the chart's worker.files.bufferBytes range.
+	defaultFileBufferBytes = 1 << 30
+	MinFileBufferBytes     = 64 << 20
+	MaxFileBufferBytes     = 1 << 40
 	// defaultFileStreams and MaxFileStreams are how many file transfers to
 	// and from execution-controller run at once (WORKER_FILE_STREAMS); the
 	// chart's worker.files.streams reaches up to MaxFileStreams.
@@ -110,12 +117,15 @@ type Config struct {
 	FileURL  string
 	// FileDir is the folder of the copies of the inputs that never change and
 	// of the outputs the worker holds (WORKER_FILE_DIR); FileCacheBytes is
-	// how many bytes those copies may take (WORKER_FILE_CACHE_BYTES), and
+	// how many bytes those copies may take (WORKER_FILE_CACHE_BYTES),
+	// FileBufferBytes how many bytes the inputs it buffers on its disk to
+	// check their stamps may take at once (WORKER_FILE_BUFFER_BYTES), and
 	// FileStreams how many file transfers to and from execution-controller
 	// run at once (WORKER_FILE_STREAMS).
-	FileDir        string
-	FileCacheBytes int64
-	FileStreams    int
+	FileDir         string
+	FileCacheBytes  int64
+	FileBufferBytes int64
+	FileStreams     int
 	// Rules are the worker's rules about what a pod's containers may receive
 	// and write, with continuo's own images: the continuo-dbt image whose
 	// install step is the worker's own copy of the program
@@ -156,6 +166,7 @@ func Load(v *pkgconfig.Validator) Config {
 		FileURL:                       fileURL(v),
 		FileDir:                       pkgconfig.EnvOrDefault("WORKER_FILE_DIR", "/worker-files"),
 		FileCacheBytes:                int64(wholeNumber(v, "WORKER_FILE_CACHE_BYTES", defaultFileCacheBytes, MinFileCacheBytes, MaxFileCacheBytes)),
+		FileBufferBytes:               int64(wholeNumber(v, "WORKER_FILE_BUFFER_BYTES", defaultFileBufferBytes, MinFileBufferBytes, MaxFileBufferBytes)),
 		FileStreams:                   wholeNumber(v, "WORKER_FILE_STREAMS", defaultFileStreams, 1, MaxFileStreams),
 		Rules:                         rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v)},
 	}

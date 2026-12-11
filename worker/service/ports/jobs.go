@@ -150,11 +150,14 @@ type FileCache interface {
 // Buffers hold an input the worker checks against its stamp before it serves
 // it, for the one request that reads it.
 type Buffers interface {
-	// Buffer reads body and returns it, read from its start: a small body held
-	// in memory, a larger one written into a file of its own on the worker's
-	// disk, removed once it is closed. A body larger than limit is
-	// ErrTooLarge.
-	Buffer(body io.Reader, limit int64) (io.ReadSeekCloser, error)
+	// Buffer reads body, size bytes, and returns it, read from its start: a
+	// small body held in memory, a larger one written into a file of its own
+	// on the worker's disk, whose room within the bytes the buffers on disk
+	// may hold is reserved before the first byte and given back once it is
+	// closed. A body larger than limit, or than all of those bytes, is
+	// ErrTooLarge; one the buffers open now leave no room for is
+	// ErrNoBufferRoomNow; one longer than size is an error.
+	Buffer(body io.Reader, size, limit int64) (io.ReadSeekCloser, error)
 }
 
 // ErrStampMismatch is the error, wrapped, of an input whose link names a
@@ -177,6 +180,11 @@ var ErrTooLargeToKeep = errors.New("the file is larger than the cache's limit")
 // ErrNoRoomNow is the error, wrapped, of a copy the copies being written
 // leave no room for: the worker serves the file without keeping it.
 var ErrNoRoomNow = errors.New("no room in the cache while other copies are written")
+
+// ErrNoBufferRoomNow is the error, wrapped, of an input the inputs buffered
+// now leave no room for on the worker's disk: trying again once one of them
+// is closed may pass.
+var ErrNoBufferRoomNow = errors.New("no room to buffer the input while other inputs are buffered")
 
 // OutputSpool holds, on the worker's disk, the outputs a stage-out step
 // staged out, until the worker handed them to execution-controller. It is

@@ -113,6 +113,26 @@ func TestAnInputTooLargeToCheckIsRefusedForGood(t *testing.T) {
 
 // An input no container with a Secret reads is served as stored, whatever its
 // stamp says.
+// A checked input that does not fit beside the inputs buffered now is
+// unavailable, a transfer to try again, and no byte of it is served; once a
+// buffer is closed it fits.
+func TestACheckedInputThatDoesNotFitBesideTheBuffersOpenNowIsUnavailable(t *testing.T) {
+	f := newFixtureBuffering(t, files.Config{}, 1<<20)
+	sql := bytes.Repeat([]byte("select 1 "), 600<<10/9)
+	f.store.stamped("candidate", sql, "v1", stampOf(t, acmeStamper(t, 1), compiledName, sql))
+
+	first, err := f.svc.OpenInput(context.Background(), f.stampedCompiledSQL(jobX), podX)
+	require.NoError(t, err)
+	_, err = f.svc.OpenInput(context.Background(), f.stampedCompiledSQL(jobX), podX)
+	require.ErrorIs(t, err, ports.ErrFileUnavailable, "the stage step tries again")
+	require.ErrorIs(t, err, ports.ErrNoBufferRoomNow)
+
+	assert.Equal(t, sql, read(t, first))
+	second, err := f.svc.OpenInput(context.Background(), f.stampedCompiledSQL(jobX), podX)
+	require.NoError(t, err)
+	assert.Equal(t, sql, read(t, second))
+}
+
 func TestAnInputWhoseLinkNamesNoStampIsServedAsStored(t *testing.T) {
 	f := newFixture(t, files.Config{})
 	f.store.stamped("parse-cache", []byte("cache"), "v1", "")

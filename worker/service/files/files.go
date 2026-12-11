@@ -313,8 +313,10 @@ func (s *Service) fetch(ctx context.Context, l filelink.Link) (io.ReadCloser, er
 
 // checkedFetch fetches the link's input into a buffer, giving its transfer
 // back once it is whole, and returns the buffer once the file matched the
-// stamp execution-controller sent with it; an input over Config.InputLimit is
-// ports.ErrTooLarge, which trying again does not change.
+// stamp execution-controller sent with it; an input over Config.InputLimit,
+// or over all the bytes the buffers may hold, is ports.ErrTooLarge, which
+// trying again does not change, and one the inputs buffered now leave no
+// room for is ports.ErrFileUnavailable, a transfer to try again.
 func (s *Service) checkedFetch(ctx context.Context, l filelink.Link) (io.ReadCloser, error) {
 	stamper, err := s.checker(l)
 	if err != nil {
@@ -324,12 +326,20 @@ func (s *Service) checkedFetch(ctx context.Context, l filelink.Link) (io.ReadClo
 	if err != nil {
 		return nil, err
 	}
-	buf, err := s.buffers.Buffer(f.Body, s.cfg.InputLimit)
+	// size is the input's size as its answer says, held to one byte over the
+	// limit, so an input over the limit is too large whatever its answer says.
+	size := s.cfg.InputLimit + 1
+	if f.Size < uint64(size) { //nolint:gosec // InputLimit is positive, so size converts exactly
+		size = int64(f.Size) //nolint:gosec // f.Size is below size, an int64
+	}
+	buf, err := s.buffers.Buffer(f.Body, size, s.cfg.InputLimit)
 	_ = f.Body.Close()
 	release()
 	switch {
 	case errors.Is(err, ports.ErrTooLarge):
 		return nil, fmt.Errorf("input %s of attempt %s cannot be checked against its stamp: %w", l.File, l.Attempt, err)
+	case errors.Is(err, ports.ErrNoBufferRoomNow):
+		return nil, fmt.Errorf("%w: input %s of attempt %s: %w", ports.ErrFileUnavailable, l.File, l.Attempt, err)
 	case err != nil:
 		return nil, fmt.Errorf("%w: buffer %s of attempt %s to check its stamp: %v", ports.ErrFileUnavailable, l.File, l.Attempt, err)
 	}

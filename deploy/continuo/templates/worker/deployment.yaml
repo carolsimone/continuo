@@ -81,6 +81,8 @@ spec:
               value: /worker-files
             - name: WORKER_FILE_CACHE_BYTES
               value: {{ include "continuo.worker.fileCacheBytes" . | quote }}
+            - name: WORKER_FILE_BUFFER_BYTES
+              value: {{ include "continuo.worker.fileBufferBytes" . | quote }}
             - name: WORKER_FILE_STREAMS
               value: {{ include "continuo.worker.fileStreams" . | quote }}
             # continuo's own images the worker's rules know (the worker also

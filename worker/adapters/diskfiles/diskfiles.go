@@ -292,12 +292,18 @@ func (s *Spool) Release(attempt string) error {
 	return os.RemoveAll(filepath.Dir(path))
 }
 
-// Buffers implements ports.Buffers: a body of at most MemoryBufferBytes is
-// held in memory, and a larger one in a file of its own in one folder,
-// removed from the folder as soon as it is created, so it goes once the
-// request that reads it closes it, or with the worker's process.
+// Buffers implements ports.Buffers: a body of at most MemoryBufferBytes is held
+// in memory, and a larger one in a file of its own in one folder, removed from
+// the folder as soon as it is created, so it goes once the request that reads
+// it closes it, or with the worker's process. The files on disk hold at most
+// capacity bytes at once: each reserves its size before its first byte is
+// written and gives it back when it is closed.
 type Buffers struct {
-	dir string
+	dir      string
+	capacity int64
+
+	mu   sync.Mutex
+	used int64
 }
 
 // MemoryBufferBytes is the largest body a buffer holds in memory, enough for a
@@ -306,29 +312,63 @@ const MemoryBufferBytes = 256 << 10
 
 var _ ports.Buffers = (*Buffers)(nil)
 
-// NewBuffers returns the Buffers of dir, emptied of what an earlier run left.
-func NewBuffers(dir string) (*Buffers, error) {
+// NewBuffers returns the Buffers of dir, emptied of what an earlier run left,
+// whose files may hold capacity bytes at once.
+func NewBuffers(dir string, capacity int64) (*Buffers, error) {
 	if err := os.RemoveAll(dir); err != nil {
 		return nil, fmt.Errorf("empty the input buffers %s: %w", dir, err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("make the input buffers %s: %w", dir, err)
 	}
-	return &Buffers{dir: dir}, nil
+	return &Buffers{dir: dir, capacity: capacity}, nil
 }
 
 // Buffer implements ports.Buffers.
-func (b *Buffers) Buffer(body io.Reader, limit int64) (io.ReadSeekCloser, error) {
-	head, err := io.ReadAll(io.LimitReader(body, min(limit, MemoryBufferBytes)+1))
+func (b *Buffers) Buffer(body io.Reader, size, limit int64) (io.ReadSeekCloser, error) {
 	switch {
-	case err != nil:
-		return nil, fmt.Errorf("buffer an input: %w", err)
-	case int64(len(head)) > limit:
+	case size > limit:
 		return nil, fmt.Errorf("%w: the input is larger than %d bytes", ports.ErrTooLarge, limit)
-	case len(head) <= MemoryBufferBytes:
+	case size <= MemoryBufferBytes:
+		head, err := io.ReadAll(io.LimitReader(body, size+1))
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("buffer an input: %w", err)
+		case int64(len(head)) > size:
+			return nil, fmt.Errorf("buffer an input: it is longer than the %d bytes its answer said", size)
+		}
 		return memoryBuffer{bytes.NewReader(head)}, nil
 	}
-	return b.onDisk(io.MultiReader(bytes.NewReader(head), body), limit)
+	if err := b.reserve(size); err != nil {
+		return nil, err
+	}
+	buf, err := b.onDisk(body, size)
+	if err != nil {
+		b.give(size)
+		return nil, err
+	}
+	return buf, nil
+}
+
+// reserve takes size of the capacity of the files on disk.
+func (b *Buffers) reserve(size int64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case size > b.capacity:
+		return fmt.Errorf("%w: the input is larger than the %d bytes the worker buffers on its disk", ports.ErrTooLarge, b.capacity)
+	case b.used+size > b.capacity:
+		return fmt.Errorf("%w: %d of %d bytes are buffered", ports.ErrNoBufferRoomNow, b.used, b.capacity)
+	}
+	b.used += size
+	return nil
+}
+
+// give gives size bytes back.
+func (b *Buffers) give(size int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.used -= size
 }
 
 // memoryBuffer is a buffer held in memory.
@@ -336,9 +376,23 @@ type memoryBuffer struct{ *bytes.Reader }
 
 func (memoryBuffer) Close() error { return nil }
 
-// onDisk writes body, at most limit bytes, into a file of its own and returns
+// diskBuffer is a buffer in a file of its own, whose room it gives back once
+// it is closed.
+type diskBuffer struct {
+	*os.File
+	give func()
+	once sync.Once
+}
+
+func (d *diskBuffer) Close() error {
+	err := d.File.Close()
+	d.once.Do(d.give)
+	return err
+}
+
+// onDisk writes body, at most size bytes, into a file of its own and returns
 // it, read from its start.
-func (b *Buffers) onDisk(body io.Reader, limit int64) (io.ReadSeekCloser, error) {
+func (b *Buffers) onDisk(body io.Reader, size int64) (io.ReadSeekCloser, error) {
 	f, err := os.CreateTemp(b.dir, "input-*")
 	if err != nil {
 		return nil, fmt.Errorf("buffer an input: %w", err)
@@ -348,18 +402,18 @@ func (b *Buffers) onDisk(body io.Reader, limit int64) (io.ReadSeekCloser, error)
 		_ = f.Close()
 		return nil, fmt.Errorf("buffer an input: %w", err)
 	}
-	n, err := io.Copy(f, io.LimitReader(body, limit+1))
+	n, err := io.Copy(f, io.LimitReader(body, size+1))
 	switch {
 	case err != nil:
 		_ = f.Close()
 		return nil, fmt.Errorf("buffer an input: %w", err)
-	case n > limit:
+	case n > size:
 		_ = f.Close()
-		return nil, fmt.Errorf("%w: the input is larger than %d bytes", ports.ErrTooLarge, limit)
+		return nil, fmt.Errorf("buffer an input: it is longer than the %d bytes its answer said", size)
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		_ = f.Close()
 		return nil, fmt.Errorf("buffer an input: %w", err)
 	}
-	return f, nil
+	return &diskBuffer{File: f, give: func() { b.give(size) }}, nil
 }

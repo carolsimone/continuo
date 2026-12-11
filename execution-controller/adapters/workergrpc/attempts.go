@@ -250,23 +250,50 @@ func (s *Server) deliverLog(stream workerv1.WorkerConnection_DeliverServer, log 
 // workerprotocol.MaxOutputBytes fails with, so nothing of it is stored.
 var errOutputTooLarge = fmt.Errorf("the file is larger than %d bytes", workerprotocol.MaxOutputBytes)
 
-// deliverOutput stores an output of the attempt as its chunks arrive.
+// errStampsAfterData is what reading an output fails with when a chunk that
+// follows a byte of the file carries stamps, which must all precede it.
+var errStampsAfterData = errors.New("the delivery sends stamps after the file's first byte")
+
+// deliverOutput stores an output of the attempt as its chunks arrive: it
+// first takes the stamps of the chunks before the first that carries data,
+// at most workerprotocol.MaxStampBytes of them, then stores the file.
 func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, log *slog.Logger, id domain.Identity,
 	attempt uuid.UUID, first *workerv1.FileChunk, refuse func(string) error) error {
 	if s.files == nil {
 		return refuse("this worker port takes no outputs")
 	}
-	body := &chunkReader{stream: stream, pending: first.GetData()}
-	stamps := make(map[string]string, len(first.GetStamps()))
-	for _, st := range first.GetStamps() {
-		stamps[st.GetMember()] = st.GetStamp()
+	stamps := map[string]string{}
+	size := 0
+	chunk := first
+	for {
+		for _, st := range chunk.GetStamps() {
+			stamps[st.GetMember()] = st.GetStamp()
+			size += len(st.GetMember()) + len(st.GetStamp())
+		}
+		if size > workerprotocol.MaxStampBytes {
+			return refuse(fmt.Sprintf("the file's stamps are larger than %d bytes", workerprotocol.MaxStampBytes))
+		}
+		if len(chunk.GetData()) > 0 {
+			break
+		}
+		next, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		chunk = next
 	}
+	body := &chunkReader{stream: stream, pending: chunk.GetData(), done: len(chunk.GetData()) == 0}
 	location, refused, err := s.files.Store(stream.Context(), id, attempt, first.GetFile(), body, stamps)
 	switch {
 	case refused != "":
 		return refuse(refused)
 	case errors.Is(err, errOutputTooLarge):
 		return refuse(errOutputTooLarge.Error())
+	case errors.Is(err, errStampsAfterData):
+		return refuse(errStampsAfterData.Error())
 	case err != nil:
 		log.Error("Storing a delivered output failed", "attempt", attempt, "file", first.GetFile(), "error", err)
 		return status.Error(codes.Unavailable, "execution-controller could not store the file; deliver it again")
@@ -276,18 +303,31 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 }
 
 // chunkReader reads the bytes of a Deliver call's chunks as they arrive,
-// failing with errOutputTooLarge past workerprotocol.MaxOutputBytes.
+// failing with errOutputTooLarge past workerprotocol.MaxOutputBytes and with
+// errStampsAfterData on a chunk that carries stamps. done is set once the
+// call ended.
 type chunkReader struct {
 	stream  workerv1.WorkerConnection_DeliverServer
 	pending []byte
 	read    int64
+	done    bool
 }
 
 func (r *chunkReader) Read(p []byte) (int, error) {
 	for len(r.pending) == 0 {
+		if r.done {
+			return 0, io.EOF
+		}
 		chunk, err := r.stream.Recv()
+		if errors.Is(err, io.EOF) {
+			r.done = true
+			return 0, io.EOF
+		}
 		if err != nil {
 			return 0, err
+		}
+		if len(chunk.GetStamps()) > 0 {
+			return 0, errStampsAfterData
 		}
 		r.pending = chunk.GetData()
 	}

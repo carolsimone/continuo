@@ -30,7 +30,7 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_FILE_URL", "http://worker.continuo.svc:8099")
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v0.30.0@sha256:2c41")
 	t.Setenv("CONTINUO_IMAGES", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0@sha256:9d07")
-	for _, key := range []string{"WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_STREAMS"} {
+	for _, key := range []string{"WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS"} {
 		t.Setenv(key, "")
 	}
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
@@ -53,6 +53,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "http://worker.continuo.svc:8099", cfg.FileURL)
 	assert.Equal(t, "/worker-files", cfg.FileDir)
 	assert.Equal(t, int64(2<<30), cfg.FileCacheBytes)
+	assert.Equal(t, int64(1<<30), cfg.FileBufferBytes)
 	assert.Equal(t, 8, cfg.FileStreams)
 }
 
@@ -62,20 +63,22 @@ func TestLoad_ReadsTheFileSettings(t *testing.T) {
 	t.Setenv("WORKER_FILE_URL", "http://10.96.0.12:9000/")
 	t.Setenv("WORKER_FILE_DIR", "/data")
 	t.Setenv("WORKER_FILE_CACHE_BYTES", "1073741824")
+	t.Setenv("WORKER_FILE_BUFFER_BYTES", "536870912")
 	t.Setenv("WORKER_FILE_STREAMS", "32")
 	v := &pkgconfig.Validator{}
 	cfg := config.Load(v)
 	assert.Empty(t, v.Missing())
-	assert.Equal(t, []any{"9000", "http://10.96.0.12:9000", "/data", int64(1 << 30), 32},
-		[]any{cfg.FilePort, cfg.FileURL, cfg.FileDir, cfg.FileCacheBytes, cfg.FileStreams})
+	assert.Equal(t, []any{"9000", "http://10.96.0.12:9000", "/data", int64(1 << 30), int64(512 << 20), 32},
+		[]any{cfg.FilePort, cfg.FileURL, cfg.FileDir, cfg.FileCacheBytes, cfg.FileBufferBytes, cfg.FileStreams})
 }
 
 func TestLoad_RefusesFileSettingsTheWorkerCannotUse(t *testing.T) {
 	for key, bad := range map[string]string{
-		"WORKER_FILE_PORT":        "0",
-		"WORKER_FILE_URL":         "https://worker:8098",
-		"WORKER_FILE_CACHE_BYTES": "1000",
-		"WORKER_FILE_STREAMS":     "0",
+		"WORKER_FILE_PORT":         "0",
+		"WORKER_FILE_URL":          "https://worker:8098",
+		"WORKER_FILE_CACHE_BYTES":  "1000",
+		"WORKER_FILE_BUFFER_BYTES": "1000",
+		"WORKER_FILE_STREAMS":      "0",
 	} {
 		t.Run(key, func(t *testing.T) {
 			setRequired(t)
@@ -203,8 +206,9 @@ func TestTheFileSettingsMatchTheChart(t *testing.T) {
 				Properties struct {
 					Files struct {
 						Properties struct {
-							CacheBytes bounds `json:"cacheBytes"`
-							Streams    bounds `json:"streams"`
+							CacheBytes  bounds `json:"cacheBytes"`
+							BufferBytes bounds `json:"bufferBytes"`
+							Streams     bounds `json:"streams"`
 						} `json:"properties"`
 					} `json:"files"`
 				} `json:"properties"`
@@ -214,6 +218,7 @@ func TestTheFileSettingsMatchTheChart(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &schema))
 	f := schema.Properties.Worker.Properties.Files.Properties
 	assert.Equal(t, bounds{config.MinFileCacheBytes, config.MaxFileCacheBytes}, f.CacheBytes)
+	assert.Equal(t, bounds{config.MinFileBufferBytes, config.MaxFileBufferBytes}, f.BufferBytes)
 	assert.Equal(t, bounds{1, config.MaxFileStreams}, f.Streams)
 
 	values, err := os.ReadFile(filepath.Join("..", "..", "deploy", "continuo", "values.yaml"))
@@ -221,6 +226,7 @@ func TestTheFileSettingsMatchTheChart(t *testing.T) {
 	setRequired(t)
 	cfg := config.Load(&pkgconfig.Validator{})
 	assert.Contains(t, string(values), "    cacheBytes: "+strconv.FormatInt(cfg.FileCacheBytes, 10)+"\n")
+	assert.Contains(t, string(values), "    bufferBytes: "+strconv.FormatInt(cfg.FileBufferBytes, 10)+"\n")
 	assert.Contains(t, string(values), "    streams: "+strconv.Itoa(cfg.FileStreams)+"\n")
 }
 

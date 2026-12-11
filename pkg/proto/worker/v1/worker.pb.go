@@ -2687,8 +2687,10 @@ type FileChunk struct {
 	// The id the attempt's recipe gives the output, set on the first chunk of
 	// an output.
 	File string `protobuf:"bytes,4,opt,name=file,proto3" json:"file,omitempty"`
-	// The stamps the worker made of an output, set on its first chunk: one
-	// with no member for a plain file, one per member for an archive.
+	// The stamps the worker made of an output, set on the chunks before the
+	// first that carries data, at most workerprotocol.StampChunkBytes of names
+	// and stamps on each: one with no member for a plain file, one per member
+	// for an archive.
 	Stamps        []*FileStamp `protobuf:"bytes,5,rep,name=stamps,proto3" json:"stamps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

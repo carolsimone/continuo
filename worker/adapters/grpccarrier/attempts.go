@@ -17,10 +17,12 @@ import (
 )
 
 // Deliver hands execution-controller one file of an attempt on the control
-// stream's connection, read from body in chunks of
-// workerprotocol.FileChunkBytes; the first chunk names the attempt, the kind
-// and, for an output, the recipe's id of the file. A refusal that ends the
-// call while chunks are still sent is answered as the refusal.
+// stream's connection: first the file's stamps, in chunks of at most
+// workerprotocol.StampChunkBytes of them that carry no data, then the file,
+// read from body in chunks of workerprotocol.FileChunkBytes. The first chunk
+// names the attempt, the kind and, for an output, the recipe's id of the
+// file. A refusal that ends the call while chunks are still sent is answered
+// as the refusal.
 func (s *stream) Deliver(ctx context.Context, att, kind, file string, body io.Reader, stamps []stamp.Made) (string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -28,25 +30,41 @@ func (s *stream) Deliver(ctx context.Context, att, kind, file string, body io.Re
 	if err != nil {
 		return "", "", fmt.Errorf("open a file stream: %w", classify(err))
 	}
+	named := false
+	// send sends c, the first chunk naming the file, and reports whether
+	// execution-controller ended the call, whose answer then says why.
+	send := func(c *workerv1.FileChunk) (bool, error) {
+		if !named {
+			c.Attempt, c.Kind, c.File = att, kind, file
+			named = true
+		}
+		err := up.Send(c)
+		if errors.Is(err, io.EOF) {
+			return true, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("send the file: %w", classify(err))
+		}
+		return false, nil
+	}
+	ended := false
+	for _, batch := range stampChunks(stamps) {
+		if ended, err = send(&workerv1.FileChunk{Stamps: batch}); err != nil {
+			return "", "", err
+		}
+		if ended {
+			break
+		}
+	}
 	buf := make([]byte, workerprotocol.FileChunkBytes)
-	for first := true; ; first = false {
+	for !ended {
 		n, readErr := io.ReadFull(body, buf)
 		if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
 			return "", "", fmt.Errorf("read the file: %w", readErr)
 		}
-		if n > 0 || first {
-			chunk := &workerv1.FileChunk{Data: buf[:n]}
-			if first {
-				chunk.Attempt, chunk.Kind, chunk.File = att, kind, file
-				for _, m := range stamps {
-					chunk.Stamps = append(chunk.Stamps, &workerv1.FileStamp{Member: m.Member, Stamp: m.Stamp})
-				}
-			}
-			if err := up.Send(chunk); err != nil {
-				if errors.Is(err, io.EOF) {
-					break // execution-controller ended the call; its answer says why
-				}
-				return "", "", fmt.Errorf("send the file: %w", classify(err))
+		if n > 0 || !named {
+			if ended, err = send(&workerv1.FileChunk{Data: buf[:n]}); err != nil {
+				return "", "", err
 			}
 		}
 		if readErr != nil {
@@ -58,6 +76,26 @@ func (s *stream) Deliver(ctx context.Context, att, kind, file string, body io.Re
 		return "", "", fmt.Errorf("deliver the file: %w", classify(err))
 	}
 	return stored.GetLocation(), stored.GetRefused(), nil
+}
+
+// stampChunks splits stamps into the batches of the chunks that carry them,
+// in order, each at most workerprotocol.StampChunkBytes of names and stamps.
+func stampChunks(stamps []stamp.Made) [][]*workerv1.FileStamp {
+	var chunks [][]*workerv1.FileStamp
+	var batch []*workerv1.FileStamp
+	size := 0
+	for _, m := range stamps {
+		n := len(m.Member) + len(m.Stamp)
+		if len(batch) > 0 && size+n > workerprotocol.StampChunkBytes {
+			chunks, batch, size = append(chunks, batch), nil, 0
+		}
+		batch = append(batch, &workerv1.FileStamp{Member: m.Member, Stamp: m.Stamp})
+		size += n
+	}
+	if len(batch) > 0 {
+		chunks = append(chunks, batch)
+	}
+	return chunks
 }
 
 // Fetch asks execution-controller for one input of an attempt on the control

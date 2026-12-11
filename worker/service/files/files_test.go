@@ -260,6 +260,13 @@ type fixture struct {
 
 func newFixture(t *testing.T, cfg files.Config) *fixture {
 	t.Helper()
+	return newFixtureBuffering(t, cfg, 64<<20)
+}
+
+// newFixtureBuffering is newFixture with buffers on disk that may hold
+// bufferBytes at once.
+func newFixtureBuffering(t *testing.T, cfg files.Config, bufferBytes int64) *fixture {
+	t.Helper()
 	if cfg.PodWait == 0 {
 		cfg.PodWait = 300 * time.Millisecond
 	}
@@ -267,7 +274,7 @@ func newFixture(t *testing.T, cfg files.Config) *fixture {
 	require.NoError(t, err)
 	links, err := filelink.NewSigner(key)
 	require.NoError(t, err)
-	buffers, err := diskfiles.NewBuffers(t.TempDir())
+	buffers, err := diskfiles.NewBuffers(t.TempDir(), bufferBytes)
 	require.NoError(t, err)
 	f := &fixture{links: links, store: newStore(), cache: newMemCache(), spool: &memSpool{held: map[string][]byte{}},
 		stamps: &stamp.Keyring{}, buffers: buffers, expiry: time.Now().Add(time.Hour)}

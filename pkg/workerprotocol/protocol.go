@@ -121,6 +121,18 @@ const MaxOutputBytes = 1 << 30
 // FileChunkBytes is how many bytes of a file one FileChunk carries at most.
 const FileChunkBytes = 1 << 20
 
+// StampChunkBytes is how many bytes of stamps, the members' names and their
+// stamps together, one FileChunk carries at most. An output's stamps cross in
+// the chunks before its first byte, which carry no data, the first of them
+// naming the file, so execution-controller holds every stamp before it
+// stores any member.
+const StampChunkBytes = 1 << 20
+
+// MaxStampBytes bounds the stamps of one output, the members' names and their
+// stamps together: execution-controller refuses a delivery whose stamps are
+// larger.
+const MaxStampBytes = 64 << 20
+
 // ExitTailLines is how many of the main container's last lines an exit
 // record carries, after every long run of rows in the log was cut
 // (pkg/rowdump).

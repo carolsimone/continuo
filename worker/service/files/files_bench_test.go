@@ -59,7 +59,7 @@ func benchService(b *testing.B) (*files.Service, filelink.Signer, *store, *diskf
 	if err != nil {
 		b.Fatal(err)
 	}
-	buffers, err := diskfiles.NewBuffers(dir + "/buffers")
+	buffers, err := diskfiles.NewBuffers(dir+"/buffers", 1<<30)
 	if err != nil {
 		b.Fatal(err)
 	}

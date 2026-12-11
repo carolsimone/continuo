@@ -517,8 +517,10 @@ message FileChunk {
   // The id the attempt's recipe gives the output, set on the first chunk of
   // an output.
   string file = 4;
-  // The stamps the worker made of an output, set on its first chunk: one
-  // with no member for a plain file, one per member for an archive.
+  // The stamps the worker made of an output, set on the chunks before the
+  // first that carries data, at most workerprotocol.StampChunkBytes of names
+  // and stamps on each: one with no member for a plain file, one per member
+  // for an archive.
   repeated FileStamp stamps = 5;
 }
 

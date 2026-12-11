@@ -168,7 +168,7 @@ func main() {
 		logger.Error("Failed to prepare the output spool", "error", err)
 		os.Exit(1)
 	}
-	buffers, err := diskfiles.NewBuffers(filepath.Join(cfg.FileDir, "buffers"))
+	buffers, err := diskfiles.NewBuffers(filepath.Join(cfg.FileDir, "buffers"), cfg.FileBufferBytes)
 	if err != nil {
 		logger.Error("Failed to prepare the input buffers", "error", err)
 		os.Exit(1)

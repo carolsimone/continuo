@@ -350,3 +350,61 @@ func TestARunReachesTheWorkerWithTheFilesItsRecipeNames(t *testing.T) {
 	assert.Equal(t, "parse-cache/sales/v1", r.GetInputs()[0].GetCacheKey())
 	assert.NotContains(t, in.String(), "s3://", "the worker never learns where a file is stored")
 }
+
+// An output's stamps may cross in several chunks before its first byte, and
+// every member keeps its own; stamps sent after a byte of the file, or more
+// than workerprotocol.MaxStampBytes of them, refuse the delivery.
+func TestAnOutputsStampsCrossInTheChunksBeforeItsData(t *testing.T) {
+	h, mem := startFiles(t)
+	cert := h.register(t, "worker")
+	d := assignWithFiles(t, h.db)
+	var archive bytes.Buffer
+	tw := tar.NewWriter(&archive)
+	for name, text := range map[string]string{"model.sales.fct_orders.sql": "select 1", "model.sales.scores.py": "def model(dbt, s): ..."} {
+		require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(text)), Typeflag: tar.TypeReg}))
+		_, err := tw.Write([]byte(text))
+		require.NoError(t, err)
+	}
+	require.NoError(t, tw.Close())
+	deliver := func(chunks ...*workerv1.FileChunk) *workerv1.FileStored {
+		up, err := h.dial(t, cert).Deliver(context.Background())
+		require.NoError(t, err)
+		chunks[0].Attempt, chunks[0].Kind, chunks[0].File = d.ID().String(), workerprotocol.FileKindOutput, "compiled-code"
+		for _, c := range chunks {
+			if err := up.Send(c); err != nil {
+				break // the server ended the call; its answer says why
+			}
+		}
+		stored, err := up.CloseAndRecv()
+		require.NoError(t, err)
+		return stored
+	}
+
+	stored := deliver(
+		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.fct_orders.sql", Stamp: "s-orders"}}},
+		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.scores.py", Stamp: "s-scores"}}},
+		&workerv1.FileChunk{Data: archive.Bytes()},
+	)
+	require.Empty(t, stored.GetRefused())
+	for name, stamp := range map[string]string{"model.sales.fct_orders.sql": "s-orders", "model.sales.scores.py": "s-scores"} {
+		ref, _ := objectstore.ParseRef(compiledCodeAt + name)
+		v, err := mem.Stat(context.Background(), ref)
+		require.NoError(t, err, name)
+		assert.Equal(t, map[string]string{"continuo-stamp": stamp}, v.Metadata, "each member keeps its own stamp: %s", name)
+	}
+
+	half := archive.Len() / 2
+	late := deliver(
+		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: "model.sales.fct_orders.sql", Stamp: "s-orders"}}},
+		&workerv1.FileChunk{Data: archive.Bytes()[:half]},
+		&workerv1.FileChunk{Data: archive.Bytes()[half:], Stamps: []*workerv1.FileStamp{{Member: "model.sales.scores.py", Stamp: "s-scores"}}},
+	)
+	assert.Contains(t, late.GetRefused(), "stamps after")
+
+	big := strings.Repeat("m", 3<<20)
+	var tooMany []*workerv1.FileChunk
+	for range workerprotocol.MaxStampBytes/len(big) + 1 {
+		tooMany = append(tooMany, &workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: big, Stamp: "s"}}})
+	}
+	assert.Contains(t, deliver(append(tooMany, &workerv1.FileChunk{Data: archive.Bytes()})...).GetRefused(), "stamps")
+}

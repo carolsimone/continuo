@@ -526,6 +526,12 @@
               "maximum": 1099511627776,
               "description": "How many bytes the copies of the inputs that never change may take (WORKER_FILE_CACHE_BYTES)."
             },
+            "bufferBytes": {
+              "type": "integer",
+              "minimum": 67108864,
+              "maximum": 1099511627776,
+              "description": "How many bytes the inputs the worker buffers on its disk to check their stamps may take at once (WORKER_FILE_BUFFER_BYTES)."
+            },
             "streams": {
               "type": "integer",
               "minimum": 1,

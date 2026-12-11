@@ -2,6 +2,7 @@ package grpccarrier_test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -348,4 +350,42 @@ func TestARunsFilesCrossTheCarrier(t *testing.T) {
 	r := in.Intent.Run.Recipe
 	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true, CacheKey: "parse-cache/sales/v1"}}, r.Inputs)
 	assert.Equal(t, []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}, r.Outputs)
+}
+
+// An archive with more stamps than one message holds is delivered whole: its
+// stamps cross first, in chunks that each stay within the message limit and
+// carry no data, the first of them naming the file, then its bytes, so every
+// member's stamp reaches execution-controller before any member does.
+func TestAnArchiveWithMoreStampsThanOneMessageHoldsIsDelivered(t *testing.T) {
+	f := startFakeEC(t)
+	stream, _ := openStream(t, f)
+	var stamps []stamp.Made
+	for i := range 40000 {
+		stamps = append(stamps, stamp.Made{Member: fmt.Sprintf("model.analytics.a_rather_long_model_name_%06d.sql", i), Stamp: strings.Repeat("f", 64)})
+	}
+	body := strings.Repeat("t", 2*workerprotocol.FileChunkBytes+3)
+
+	location, refused, err := stream.Deliver(t.Context(), "a-1", workerprotocol.FileKindOutput, "compiled-code", strings.NewReader(body), stamps)
+	require.NoError(t, err)
+	assert.Empty(t, refused)
+	assert.Equal(t, fmt.Sprintf("files/a-1/%d", len(body)), location)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	first := f.delivered[0]
+	assert.Equal(t, []string{"a-1", "output", "compiled-code"}, []string{first.GetAttempt(), first.GetKind(), first.GetFile()})
+	var got []stamp.Made
+	dataSeen := false
+	for i, c := range f.delivered {
+		assert.LessOrEqual(t, proto.Size(c), workerprotocol.MaxMessageBytes, "chunk %d", i)
+		if len(c.GetStamps()) > 0 {
+			assert.False(t, dataSeen, "chunk %d carries stamps after data", i)
+			assert.Empty(t, c.GetData(), "chunk %d carries stamps and data", i)
+		}
+		dataSeen = dataSeen || len(c.GetData()) > 0
+		for _, s := range c.GetStamps() {
+			got = append(got, stamp.Made{Member: s.GetMember(), Stamp: s.GetStamp()})
+		}
+	}
+	assert.Equal(t, stamps, got, "every stamp, in order")
 }

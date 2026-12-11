@@ -2699,6 +2699,10 @@ such block still renders.
 {{- dig "files" "cacheBytes" 2147483648 (.Values.worker | default dict) | int64 -}}
 {{- end -}}
 
+{{- define "continuo.worker.fileBufferBytes" -}}
+{{- dig "files" "bufferBytes" 1073741824 (.Values.worker | default dict) | int64 -}}
+{{- end -}}
+
 {{- define "continuo.worker.fileStreams" -}}
 {{- dig "files" "streams" 8 (.Values.worker | default dict) | int -}}
 {{- end -}}
