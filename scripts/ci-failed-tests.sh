@@ -6,18 +6,26 @@
 #   indented line after it: further trace frames, the error, its diff, the
 #   messages and the test's name) and any panic;
 # - otherwise: the failed step, the first step whose conclusion is failure in
-#   the jobs API (`gh api …/actions/jobs/<id>`), then the 30 lines before its
-#   first `##[error]` line, and that line. The failed step's lines start at its
-#   opening line: the first `##[group]Run …` line (`Post job cleanup.` for a
-#   post step) stamped at or after its start. The jobs API gives the start only
-#   to the second, which the step before can share, and a step that may fail
-#   without failing the job writes its own `##[error]` line before the failed
-#   step opens. A failed step with no opening line, such as "Set up job",
-#   takes the first `##[error]` line stamped at or after its start. With the
-#   failed step or its start unknown (the job's steps cannot be read, which
-#   prints the step as unknown with gh's answer, or none of them reports a
-#   failure), the lines end at the log's first `##[error]` line. With no such
-#   line, the log's last 30 lines.
+#   the jobs API (`gh api …/actions/jobs/<id>`), then the 30 lines before the
+#   failed step's first `##[error]` line, and that line. The GitHub runner
+#   writes an `##[error]` line for every step that fails: its exit code, a
+#   timeout or a cancellation.
+#
+#   The failed step's first error is the first `##[error]` line after the
+#   step's opening line, a `##[group]Run …` line (`Post job cleanup.` for a post
+#   step). The jobs API gives a step's start only to the second, and
+#   neighbouring steps share seconds: a step that may fail without failing the
+#   job can write its own `##[error]` line in the second the failed step
+#   starts, and a step that runs even after a failure can open in the second it
+#   ends. So the log's order decides: of the opening lines stamped at or after
+#   the failed step's start, the script passes over one for each step that
+#   started in that same second before it and wrote to the log. A log with no
+#   such opening line takes the first `##[error]` line stamped at or after the
+#   start; that covers a failed step that writes no opening line, such as "Set
+#   up job", when no step runs after it. With the failed step or its start
+#   unknown (the job's steps cannot be read, which prints the step as unknown
+#   with gh's answer, or none of them reports a failure), the lines end at the
+#   log's first `##[error]` line. With no such line, the log's last 30 lines.
 #
 #   scripts/ci-failed-tests.sh <job id or job URL>
 #
@@ -34,6 +42,9 @@
 # step that runs no Go test), 2 when the argument names no job or the log
 # cannot be read.
 set -uo pipefail
+# The log is read byte by byte, so a byte that is not valid UTF-8 cannot stop
+# sed partway through it.
+export LC_ALL=C
 
 if [ $# -ne 1 ] || [ -z "$1" ]; then
   echo "usage: $0 <job id or job URL>" >&2
@@ -53,18 +64,25 @@ else
   exit 2
 fi
 
-# gh_api <path> [flag...] calls the GitHub API on the job's host.
-gh_api() { gh api "${@:2}" ${host_flag[@]+"${host_flag[@]}"} "$1"; }
+# gh_api <path> [flag...] calls the GitHub API on the job's host. gh's error
+# output goes to its own file, so a message beside a good answer stays out of
+# the answer.
+gh_err="$(mktemp "${TMPDIR:-/tmp}/ci-failed-tests.XXXXXX")"
+trap 'rm -f "$gh_err"' EXIT
+gh_api() { gh api "${@:2}" ${host_flag[@]+"${host_flag[@]}"} "$1" 2>"$gh_err"; }
 
-if ! log="$(gh_api "${job_path}/logs" --allow-escape-sequences 2>&1)"; then
-  echo "ci-failed-tests: cannot read the log of job ${job}: ${log}" >&2
+if ! log="$(gh_api "${job_path}/logs" --allow-escape-sequences)"; then
+  echo "ci-failed-tests: cannot read the log of job ${job}: $(cat "$gh_err")" >&2
   exit 2
 fi
 # Each log line starts with its timestamp, such as 2026-12-09T16:55:30.5588515Z,
 # and the first line with a UTF-8 byte order mark before it. stamped drops the
 # mark and the colour codes and keeps the timestamp, for the failed step's
-# window; plain drops the timestamp too.
+# window; plain drops the timestamp too. A timestamp's first second_len
+# characters, such as 2026-12-09T16:55:30, name its second: the precision of a
+# step's start in the jobs API.
 stamp_re='^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z '
+second_len=19
 stamped="$(printf '%s\n' "$log" | sed -E $'1s/^\xef\xbb\xbf//; s/\x1b\\[[0-9;]*[A-Za-z]//g')"
 plain="$(printf '%s\n' "$stamped" | sed -E "s/${stamp_re}//")"
 
@@ -83,41 +101,53 @@ status=$?
 if [ "$status" -ne 0 ]; then
   # The failed step is the first step of the job whose conclusion is failure:
   # a post step that ran after it, such as a checkout's cleanup, can fail too.
-  # The jobs API answers its start and its name, one tab apart. gh's error
-  # output goes to its own file, so a message beside a good answer stays out
-  # of the name. The start counts only in the form the jobs API gives it, in
-  # UTC, such as 2026-12-09T16:55:48Z; any other form leaves it unknown.
-  gh_err="$(mktemp "${TMPDIR:-/tmp}/ci-failed-tests.XXXXXX")"
-  trap 'rm -f "$gh_err"' EXIT
-  started=""
-  if ! failed_step="$(gh_api "$job_path" \
-      --jq '[.steps[]? | select(.conclusion == "failure")][0] // empty | "\(.started_at // "")\t\(.name)"' 2>"$gh_err")"; then
+  # The jobs API answers its start, the number of steps that started in that
+  # same second before it and wrote to the log, and its name, tab-separated.
+  # "Set up job" writes no opening line, and a skipped step writes nothing.
+  # The start counts only in the form the jobs API gives it, in UTC, such as
+  # 2026-12-09T16:55:48Z; any other form leaves it unknown.
+  started=""; before=0
+  # shellcheck disable=SC2016  # $steps and $failed are jq variables, not the shell's
+  if ! failed_step="$(gh_api "$job_path" --jq '
+      (.steps // []) as $steps
+      | ([$steps[] | select(.conclusion == "failure")][0]) as $failed
+      | if $failed == null then empty else
+          [$steps[] | select(.number < $failed.number and .started_at == $failed.started_at
+                             and .conclusion != "skipped" and .name != "Set up job")]
+          | "\($failed.started_at // "")\t\(length)\t\($failed.name)"
+        end')"; then
     step_line="Failed step unknown: cannot read job ${job}: $(cat "$gh_err")"
   elif [ -z "$failed_step" ]; then
     step_line="No step of the job reports a failure"
   else
     started="${failed_step%%$'\t'*}"
-    step_line="Failed step: ${failed_step#*$'\t'}"
+    before_and_name="${failed_step#*$'\t'}"
+    before="${before_and_name%%$'\t'*}"
+    step_line="Failed step: ${before_and_name#*$'\t'}"
     utc_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
     [[ "$started" =~ $utc_re ]] || started=""
+    [[ "$before" =~ ^[0-9]+$ ]] || before=0
   fi
 
-  # The awk program picks the ##[error] line the window ends at: with the
-  # failed step's start known, the first one after the step's opening line
-  # (the first `##[group]Run …` or `Post job cleanup.` line stamped at or after
-  # the start, to the second), or, with no opening line, the first one stamped
-  # at or after the start; with the start unknown, the log's first. It prints
-  # the lines before that one and that one, without their timestamps, and
-  # exits 0; with no such line, it prints the log's last lines and exits 1. It
-  # reads the log to its end, which also keeps the pipe that feeds it a long
-  # log from breaking.
+  # The awk program picks the ##[error] line the window ends at. With the
+  # failed step's start known: the first one after the failed step's opening
+  # line (of the opening lines stamped at or after the start, the one after the
+  # first `before`), or, with no such opening line, the first one stamped at
+  # or after the start. With the start unknown: the log's first. It prints the
+  # lines before that one and that one, without their timestamps, and exits 0;
+  # with no such line, it prints the log's last lines and exits 1. It reads
+  # the log to its end, which also keeps the pipe that feeds it a long log
+  # from breaking.
   lines=30
-  if window="$(printf '%s\n' "$stamped" | awk -v n="$lines" -v stamp_re="$stamp_re" -v started="${started:0:19}" '
+  if window="$(printf '%s\n' "$stamped" | awk -v n="$lines" -v stamp_re="$stamp_re" -v second_len="$second_len" \
+      -v started="${started:0:$second_len}" -v before="$before" '
     {
       stamp = ""; text = $0
-      if (match($0, stamp_re)) { stamp = substr($0, 1, 19); text = substr($0, RLENGTH + 1) }
+      if (match($0, stamp_re)) { stamp = substr($0, 1, second_len); text = substr($0, RLENGTH + 1) }
       line[NR] = text
-      if (started != "" && !opened && stamp >= started && (text ~ /^##\[group\]Run / || text == "Post job cleanup.")) opened = NR
+      if (started != "" && !opened && stamp >= started && (text ~ /^##\[group\]Run / || text == "Post job cleanup.")) {
+        if (++openings > before + 0) opened = NR
+      }
       if (text !~ /^##\[error\]/) next
       if (!first_error) first_error = NR
       if (opened && !first_after_opening) first_after_opening = NR

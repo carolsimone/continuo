@@ -56,8 +56,20 @@ JOB
 # starts in the second the first one ends.
 cat > "$tmp/job.allowed-to-fail" <<'JOB'
 {"steps": [
-  {"name": "Reuse latest image when its source is unchanged", "conclusion": "success", "started_at": "2026-12-09T16:55:00Z", "completed_at": "2026-12-09T16:55:01Z"},
-  {"name": "Build and push image", "conclusion": "failure", "started_at": "2026-12-09T16:55:01Z", "completed_at": "2026-12-09T16:55:40Z"}
+  {"name": "Set up job", "number": 1, "conclusion": "success", "started_at": "2026-12-09T16:54:50Z"},
+  {"name": "Reuse latest image when its source is unchanged", "number": 8, "conclusion": "success", "started_at": "2026-12-09T16:55:00Z"},
+  {"name": "Build and push image", "number": 9, "conclusion": "failure", "started_at": "2026-12-09T16:55:01Z"}
+]}
+JOB
+# The same, with the step allowed to fail run entirely in the second the
+# failed step starts, and a skipped step in that second too, which writes
+# nothing to the log.
+cat > "$tmp/job.allowed-to-fail-fast" <<'JOB'
+{"steps": [
+  {"name": "Set up job", "number": 1, "conclusion": "success", "started_at": "2026-12-09T16:54:50Z"},
+  {"name": "Reuse latest image when its source is unchanged", "number": 8, "conclusion": "success", "started_at": "2026-12-09T16:55:01Z"},
+  {"name": "Pick the build platforms", "number": 9, "conclusion": "skipped", "started_at": "2026-12-09T16:55:01Z"},
+  {"name": "Build and push image", "number": 10, "conclusion": "failure", "started_at": "2026-12-09T16:55:01Z"}
 ]}
 JOB
 echo '{"steps": [{"name": "Set up infrastructure", "conclusion": "failure", "started_at": "2026-12-09T05:30:00.000-08:00"}]}' > "$tmp/job.offset"
@@ -166,6 +178,26 @@ assert "several ##[error] lines in the failed step: the lines end at the first" 
 STUB_JOB_FILE="$tmp/job.allowed-to-fail" run 1
 assert "an ##[error] of a step allowed to fail, in the second the failed step starts: the lines end at the failed step's first error" \
   '[ "$(tail -n 1 "$tmp/out")" = "##[error]Process completed with exit code 2." ] && grep -q "^ERROR: failed to solve" "$tmp/out" && grep -q "^Failed step: Build and push image$" "$tmp/out"'
+
+{
+  printf '2026-12-09T16:55:01.1Z ##[group]Run docker buildx imagetools inspect\n'
+  printf '2026-12-09T16:55:01.5Z ##[error]Process completed with exit code 1.\n'
+  printf '2026-12-09T16:55:01.7Z ##[group]Run docker buildx build\n'
+  printf '2026-12-09T16:55:39.9Z ERROR: failed to solve: go build did not complete\n'
+  printf '2026-12-09T16:55:40.1Z ##[error]Process completed with exit code 2.\n'
+} > "$tmp/log"
+STUB_JOB_FILE="$tmp/job.allowed-to-fail-fast" run 1
+assert "a step allowed to fail that runs entirely in the second the failed step starts: the lines end at the failed step's first error" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]Process completed with exit code 2." ] && grep -q "^Failed step: Build and push image$" "$tmp/out"'
+
+{
+  printf '2026-12-09T13:30:00.1Z ##[group]Run cat build.bin\n'
+  printf '2026-12-09T13:30:01.0Z binary \xff\xfe output\n'
+  printf '2026-12-09T13:30:02.0Z ##[error]Process completed with exit code 1.\n'
+} > "$tmp/log"
+LC_ALL=en_US.UTF-8 run 1
+assert "a line that is not valid UTF-8, in a UTF-8 locale: the lines after it are still read" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]Process completed with exit code 1." ]'
 
 {
   printf '2026-12-09T13:30:00.1Z ##[group]Run bash scripts/e2e-setup.sh\n'
