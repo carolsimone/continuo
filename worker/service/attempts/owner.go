@@ -450,8 +450,9 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// The rules decide whether a Job is created, never the fate of the
 	// attempt's Job the worker already follows or sealed a record of: a
 	// worker restarted with stricter rules answers such a Run as it did, so
-	// no second record competes with the Job's own. A Run of another attempt
-	// that names a Job the worker holds is judged by them like any other.
+	// the rules add no second record that competes with the Job's own. A Run
+	// of another attempt that names a Job the worker holds is judged by them
+	// like any other.
 	if !followed && !sealed {
 		if refusal, refused := o.rules.Check(run.Recipe); refused {
 			recordLog.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
@@ -470,19 +471,26 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	}
 	// No Job is created for a name the worker holds, even while its Job is
 	// gone and the worker has not let go of it yet. The attempt's own Job is
-	// the one the worker follows, and the Run is answered accepted: the rules
-	// were skipped for it, so a Job created now would be one no rule judged.
+	// the one the worker follows: the Run is answered accepted, and the
+	// worker asks Kubernetes nothing, since the rules were skipped for it and
+	// a Job created now would be one no rule judged. The worker judges the
+	// Job it follows, there or gone, as any other.
+	if followed {
+		o.mu.Lock()
+		o.ledger.Acted(number)
+		done := o.ledger.DoneUpTo()
+		o.mu.Unlock()
+		o.emit(protocol.Outgoing{Progress: &protocol.Progress{Attempt: run.Attempt, AcceptedIntent: number, DoneUpTo: done}})
+		return
+	}
 	// A name held for another attempt is taken: a Job created now would be
 	// one the worker does not follow.
 	var createdAt time.Time
 	var adopted bool
 	var err error
-	switch {
-	case followed:
-		adopted = true
-	case holds:
+	if holds {
 		err = fmt.Errorf("%w: the worker holds Job %s for attempt %s", ports.ErrNameTaken, run.Recipe.Job.Name, h.attempt)
-	default:
+	} else {
 		createdAt, adopted, err = o.create(ctx, run, number)
 	}
 	switch {

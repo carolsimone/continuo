@@ -187,7 +187,7 @@ The attempt owner (`service/attempts.Owner`) runs every attempt from its Run int
    A Job of the name that carries every label of the recipe and the worker's and was made for the same attempt (its `continuo-worker/attempt` note) is adopted; one that carries other labels, or was made for another attempt, is `name_taken`, and so is a Run of another attempt that names a Job the worker still holds, even once that Job is gone from Kubernetes, with no creation try.
    Kubernetes refusing the Job three times, 1 and 2 seconds apart, is `launch_failed`.
    A Run whose attempt already has a sealed record has the record sent again.
-   Once the Job exists it sends Progress (the attempt, `accepted_intent`, "done up to").
+   Once the Job exists it sends Progress (the attempt, `accepted_intent`, "done up to"); a Run sent again for a Job it already follows gets Progress at once, whether that Job is still there or gone.
 4. **Following.**
    It reads each held Job and its pods when the watch reports a change, and every 5 seconds, from the watch's copy (`ports.Jobs.Observe`, the informers' listers), which holds every change the watch delivered, in order, so one check of its held Jobs sends the API server no request.
    It reads them live (`ports.Jobs.ObserveLive`: a Get of the Job and a List of the pods labelled `job-name`) when the copy cannot answer: before the watch's first list is done, and for a Job the copy does not hold (one created a moment ago that the watch has not delivered yet, or one that is gone).
@@ -347,8 +347,8 @@ The lines of a Run (`recipe_received`, `recipe_accepted`, `recipe_refused`, `job
 | `recipe_received` | a Run reaches the attempt owner, before any rule | `recipe_digest` (`sha256:<hex>` of the recipe's JSON, `recipe.Encode`), `containers` (each container's `name`, `image`, `secrets`: the Secrets it reads, whole or by key, sorted and each named once (`rules.Secrets`), and `command`) |
 | `recipe_accepted` | the recipe of a Run of an attempt whose Job the worker neither follows nor holds a sealed record of broke no rule; a Run sent again for one it holds is answered as before, judged by no rule, and gets no such line | none |
 | `recipe_refused` | a Run is refused (a rule of the recipe, or `run_fenced`, `clock_off`, `start_by_passed`, the last also after `recipe_accepted` when the start-by time passed before a creation try), or, once its Job ended, an attempt whose required input did not match its stamp (`stamp_mismatch`) | `rule` (its `worker_refusal` word), and what the refusal turned on: `reason` (the rule's text: the container and the image, or the Job's deadline, with the name of the setting the rule reads, never its value; or the stamp's detail), `error` (`recipe_unsupported`), `run` (`run_fenced`), `clock` (`clock_off`), `start_by` and `late_by` (`start_by_passed`) |
-| `job_created` | the Run's Job was created or adopted | `adopted` |
-| `job_not_created` | a Run reached the creation of its Job (its recipe passed the rules, or the rules were skipped for a Run sent again) but no Job was created | `why`: `name_taken` or `launch_failed`, the record's ending |
+| `job_created` | the Run's Job was created, or Kubernetes held the attempt's own Job, which was adopted; a Run sent again for a Job the worker already follows gets no such line, since the worker asks Kubernetes nothing for it | `adopted` |
+| `job_not_created` | a Run's recipe passed the rules but no Job was created | `why`: `name_taken` or `launch_failed`, the record's ending |
 | `job_deleted` | the worker deleted a Job | `why`: the `worker_ending` word it judged the Job by (such as `stopped` or `image_pull_failed`), or `debugging_window_passed` for a Job whose exit record was stored `JOB_TTL_SECONDS` ago |
 
 ## Metrics

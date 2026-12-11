@@ -239,6 +239,8 @@ func TestARunOfTheAttemptWhoseJobIsGoneCreatesNoJob(t *testing.T) {
 	_, created := jobs.jobs["job-1"]
 	jobs.mu.Unlock()
 	assert.False(t, created, "no Job is created for a Run no rule judged")
+	assert.Equal(t, []string{"recipe_received"}, eventWords(r.record.events()),
+		"the record says no Job was created or adopted: the worker asked Kubernetes nothing")
 }
 
 // A name the worker still holds for another attempt is taken, even when its
