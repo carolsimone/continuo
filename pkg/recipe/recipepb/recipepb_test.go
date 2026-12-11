@@ -145,7 +145,7 @@ func pinnedRecipe() recipe.Recipe {
 		Version: 1,
 		Job: recipe.Job{
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
-			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
+			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true,
 		},
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []recipe.Container{{
@@ -159,11 +159,13 @@ func pinnedRecipe() recipe.Recipe {
 			Name: "main-name", Image: "registry/main@sha256:def", Profile: recipe.ProfileNonroot,
 		}},
 		Inputs: []recipe.File{
-			{ID: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key"},
+			{ID: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key",
+				StampName: recipe.StampName{Release: "rel-input", Path: "input/path"}, Archive: true},
 			{ID: "input-two", Scratch: "scratch-b", Name: "input-two.bin"},
 		},
 		Outputs: []recipe.File{
-			{ID: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache"},
+			{ID: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache",
+				StampName: recipe.StampName{Release: "rel-output", Path: "output/path"}, Archive: true},
 			{ID: "output-two", Scratch: "scratch-a", Name: "output-two.json", Optional: true},
 		},
 	}
@@ -174,7 +176,7 @@ func pinnedMessage() *workerv1.Recipe {
 		Version: 1,
 		Job: &workerv1.RecipeJob{
 			Name: "job-name", Kind: "task", Labels: map[string]string{"run-id": "run-1"},
-			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true,
+			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true, Fix: true,
 		},
 		Scratch: []string{"scratch-a", "scratch-b"},
 		Containers: []*workerv1.RecipeContainer{{
@@ -188,11 +190,13 @@ func pinnedMessage() *workerv1.Recipe {
 			Name: "main-name", Image: "registry/main@sha256:def", Profile: "nonroot",
 		}},
 		Inputs: []*workerv1.RecipeFile{
-			{Id: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key"},
+			{Id: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key",
+				StampRelease: "rel-input", StampPath: "input/path", Archive: true},
 			{Id: "input-two", Scratch: "scratch-b", Name: "input-two.bin"},
 		},
 		Outputs: []*workerv1.RecipeFile{
-			{Id: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache"},
+			{Id: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache",
+				StampRelease: "rel-output", StampPath: "output/path", Archive: true},
 			{Id: "output-two", Scratch: "scratch-a", Name: "output-two.json", Optional: true},
 		},
 	}

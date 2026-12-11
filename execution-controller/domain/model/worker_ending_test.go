@@ -339,3 +339,38 @@ func TestARequiredInputThatWasNotStagedSaysWhy(t *testing.T) {
 		Files: []model.FileEnd{{File: model.OverlayInput, State: pkgmodel.WorkerFileStateFailed, Detail: "the worker answered 503"}}}
 	assert.Equal(t, "the input overlay was not staged: the worker answered 503", failed.Facts(false).Message)
 }
+
+// A required input the worker refused because it does not match its stamp
+// fails the attempt recipe_refused, invalid, which trying again cannot fix:
+// the record's own sentence, naming the rule and the stamp, is the message.
+// Its Job ran its stage-in step, which failed, and that changes nothing.
+func TestAnInputRefusedForItsStampFailsTheAttemptRecipeRefused(t *testing.T) {
+	at := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	stageIn := model.ContainerEnd{Name: "stage-in", Init: true, Terminated: true, ExitCode: 1, StartedAt: &at, FinishedAt: &at}
+	text := "refused (stamp_mismatch): the input candidate must match the stamp of release rel-42, path sales/compiled/model.sales.fct_orders.sql, " +
+		"and it does not match the stamp kept beside it"
+	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalStampMismatch, PlatformText: text,
+		Containers: []model.ContainerEnd{stageIn, {Name: "dbt-job"}},
+		Files:      []model.FileEnd{{File: model.CandidateInput, State: pkgmodel.WorkerFileStateRefused, Detail: "it does not match"}}}
+
+	f := rec.Facts(false)
+	assert.Equal(t, pkgmodel.FailureReasonRecipeRefused, f.Reason)
+	assert.Equal(t, pkgmodel.FailureClassInvalid, f.Class(), "trying again cannot fix it")
+	assert.Equal(t, text, f.Message)
+	assert.Equal(t, pkgmodel.FailureReasonRecipeRefused, model.Classify(f).Reason)
+
+	folder := model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalFolderRefused,
+		PlatformText: "refused (folder_refused): container prep writes the folder work, which container dbt-job reads with the Secret continuo-warehouse"}
+	assert.Equal(t, pkgmodel.FailureReasonRecipeRefused, folder.Facts(false).Reason)
+}
+
+// An optional parse cache the worker left out because it does not match its
+// stamp makes the attempt degraded, saying why: dbt parsed the project in full.
+func TestAParseCacheRefusedForItsStampIsDegraded(t *testing.T) {
+	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingNone, Files: []model.FileEnd{{File: model.ParseCacheInput,
+		State: pkgmodel.WorkerFileStateRefused, Detail: "the input parse-cache must match the stamp of path sales/parse-cache/sha256-4be1/partial_parse.msgpack, " +
+			"and it does not match the stamp kept beside it"}}}
+	f := rec.Facts(false)
+	assert.Equal(t, model.ParseCacheDegraded, f.ParseCache)
+	assert.Contains(t, f.ParseCacheReason, "does not match the stamp")
+}

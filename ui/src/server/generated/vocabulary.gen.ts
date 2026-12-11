@@ -37,8 +37,8 @@ export const WORKER_LEAVE_REASONS: readonly WorkerLeaveReason[] = ['shutdown', '
 export type WorkerEnding = 'none' | 'killed_by_signal' | 'out_of_memory' | 'evicted' | 'node_lost' | 'vanished' | 'launch_failed' | 'image_pull_failed' | 'invalid_image' | 'missing_config' | 'image_user' | 'create_failed' | 'start_timeout' | 'deadline_exceeded' | 'name_taken' | 'refused' | 'stopped' | 'unknown_attempt';
 export const WORKER_ENDINGS: readonly WorkerEnding[] = ['none', 'killed_by_signal', 'out_of_memory', 'evicted', 'node_lost', 'vanished', 'launch_failed', 'image_pull_failed', 'invalid_image', 'missing_config', 'image_user', 'create_failed', 'start_timeout', 'deadline_exceeded', 'name_taken', 'refused', 'stopped', 'unknown_attempt'];
 
-export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced' | 'start_by_passed' | 'clock_off';
-export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced', 'start_by_passed', 'clock_off'];
+export type WorkerRefusal = 'recipe_unsupported' | 'run_fenced' | 'start_by_passed' | 'clock_off' | 'stamp_mismatch' | 'folder_refused';
+export const WORKER_REFUSALS: readonly WorkerRefusal[] = ['recipe_unsupported', 'run_fenced', 'start_by_passed', 'clock_off', 'stamp_mismatch', 'folder_refused'];
 
 export type IntentWithdrawalReason = 'run_cancelled' | 'worker_offline' | 'control_plane_unavailable' | 'drop_overdue';
 export const INTENT_WITHDRAWAL_REASONS: readonly IntentWithdrawalReason[] = ['run_cancelled', 'worker_offline', 'control_plane_unavailable', 'drop_overdue'];
@@ -46,8 +46,8 @@ export const INTENT_WITHDRAWAL_REASONS: readonly IntentWithdrawalReason[] = ['ru
 export type DependentsDropOutcome = 'dropped' | 'skipped' | 'failed';
 export const DEPENDENTS_DROP_OUTCOMES: readonly DependentsDropOutcome[] = ['dropped', 'skipped', 'failed'];
 
-export type WorkerFileState = 'staged' | 'absent' | 'failed' | 'stored' | 'missing';
-export const WORKER_FILE_STATES: readonly WorkerFileState[] = ['staged', 'absent', 'failed', 'stored', 'missing'];
+export type WorkerFileState = 'staged' | 'absent' | 'failed' | 'refused' | 'stored' | 'missing';
+export const WORKER_FILE_STATES: readonly WorkerFileState[] = ['staged', 'absent', 'failed', 'refused', 'stored', 'missing'];
 
 export type NodeRuntime = 'dbt' | 'python' | 'external';
 export const NODE_RUNTIMES: readonly NodeRuntime[] = ['dbt', 'python', 'external'];

@@ -32,5 +32,10 @@ fmt:
 vet:
 	go vet ./...
 
+# Run the repository's linter over this module, at the version
+# tools/golangci-lint pins.
+lint:
+	bash ../scripts/lint-go.sh catalog
+
 clean:
 	rm -rf bin/

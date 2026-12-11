@@ -12,7 +12,8 @@
     },
     "start_timeout_seconds": 900,
     "deadline_seconds": 2700,
-    "stop_on_start_error": true
+    "stop_on_start_error": true,
+    "fix": true
   },
   "scratch": [
     "shared",
@@ -599,27 +600,39 @@
     {
       "id": "manifest",
       "scratch": "compile-target",
-      "name": "manifest.json"
+      "name": "manifest.json",
+      "stamp_name": {
+        "release": "rel-669e6eb5",
+        "path": "sales/manifest.json"
+      }
     },
     {
       "id": "compiled-code",
       "scratch": "shared",
-      "name": "compiled-code.tar"
+      "name": "compiled-code.tar",
+      "stamp_name": {
+        "release": "rel-669e6eb5",
+        "path": "sales/compiled"
+      },
+      "archive": true
     },
     {
       "id": "compile-extras",
       "scratch": "shared",
-      "name": "compile-extras.json"
-    },
-    {
-      "id": "parse-cache-prod",
-      "scratch": "parse-prod-target",
-      "name": "partial_parse.msgpack"
+      "name": "compile-extras.json",
+      "stamp_name": {
+        "release": "rel-669e6eb5",
+        "path": "sales/compile-extras.json"
+      }
     },
     {
       "id": "parse-cache-candidate",
       "scratch": "parse-candidate-target",
-      "name": "partial_parse.msgpack"
+      "name": "partial_parse.msgpack",
+      "stamp_name": {
+        "release": "rel-669e6eb5",
+        "path": "sales/partial_parse.candidate.msgpack"
+      }
     }
   ]
 }

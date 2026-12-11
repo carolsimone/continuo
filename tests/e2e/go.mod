@@ -6,6 +6,7 @@ replace (
 	github.com/carolsimone/continuo/catalog => ../../catalog
 	github.com/carolsimone/continuo/pkg => ../../pkg
 	github.com/carolsimone/continuo/run-controller => ../../run-controller
+	github.com/carolsimone/continuo/worker => ../../worker
 )
 
 require (
@@ -15,6 +16,7 @@ require (
 	github.com/carolsimone/continuo/catalog v0.0.0-00010101000000-000000000000
 	github.com/carolsimone/continuo/pkg v0.0.0
 	github.com/carolsimone/continuo/run-controller v0.0.0-00010101000000-000000000000
+	github.com/carolsimone/continuo/worker v0.0.0-00010101000000-000000000000
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/jmoiron/sqlx v1.4.0

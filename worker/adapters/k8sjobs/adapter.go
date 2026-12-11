@@ -415,7 +415,8 @@ func (j *Jobs) List(ctx context.Context) ([]ports.HeldJob, error) {
 		h := ports.HeldJob{Name: job.Name, Attempt: a[annotationAttempt], Run: job.Labels[recipe.RunLabel], CreatedAt: job.CreationTimestamp.Time,
 			StopOnStartError: a[annotationStopOnStartError] == "true"}
 		h.Intent, _ = strconv.ParseUint(a[annotationIntent], 10, 64)
-		h.Outputs = decodeOutputs(a[annotationOutputs])
+		h.Inputs = decodeFiles(a[annotationInputs])
+		h.Outputs = decodeFiles(a[annotationOutputs])
 		h.StartTimeout = seconds(a[annotationStartTimeout])
 		h.Deadline = seconds(a[annotationDeadline])
 		if raw := a[annotationJudged]; raw != "" {

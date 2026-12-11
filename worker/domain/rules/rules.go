@@ -1,0 +1,170 @@
+// Package rules holds the worker's rules about what the containers of a pod
+// may receive and write, which it checks from a recipe alone, knowing nothing
+// of dbt or node kinds. A container "with a secret" is one that reads a
+// Secret, whole or by key; its secrets are the names of those Secrets.
+//
+//   - Stamped files: a file a container with a secret reads reaches it only
+//     once its stamp matched (domain/stamp), so code changed on continuo's
+//     side never runs with the tenant's login. Two kinds of container are left
+//     out: those of a Job that runs a fix's code (recipe.Job.Fix), the compile
+//     and seed builds of a fix's release check, which lay code no person has
+//     reviewed over the project by design, and those of continuo's own images, which
+//     read a file the recipe names no stamp for (one continuo's side wrote,
+//     such as a Python node's spec) only as data.
+//   - Shared folders: a scratch folder a container with a secret reads is
+//     written only by the worker's own steps (stage-in, stage-out and the copy
+//     of continuo-dbt) or by containers that carry every secret of that
+//     container, outside a Job that runs a fix's code; otherwise a container whose
+//     command nothing checks could write a file the container with the login
+//     then runs. A recipe that breaks it is refused with folder_refused.
+package rules
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
+)
+
+// Rules are the worker's rules, with the images of continuo's own it knows.
+type Rules struct {
+	// ContinuoDbt is continuo's continuo-dbt image (CONTINUO_DBT_IMAGE): a
+	// container of it that runs "/continuo-dbt install <path>" copies the
+	// program into the pod, one of the worker's own steps.
+	ContinuoDbt string
+	// ContinuoImages lists continuo's own images that read a file continuo's side
+	// wrote only as data (CONTINUO_IMAGES).
+	ContinuoImages []string
+}
+
+// Refusal is a rule a recipe breaks: its word and a sentence for a person.
+type Refusal struct {
+	Rule pkgmodel.WorkerRefusal
+	Text string
+}
+
+// Sentence is the refusal as an exit record's platform text says it:
+// "refused (<rule>): <text>".
+func (r Refusal) Sentence() string { return "refused (" + string(r.Rule) + "): " + r.Text }
+
+// Folders returns the refusal of r, and true, when a container writes a
+// scratch folder that a container with a secret reads, without being one of
+// the worker's own steps or carrying every secret of that container, outside
+// a Job that runs a fix's code: folder_refused, naming the first such writer, in
+// the order of r's containers.
+func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
+	if r.Job.Fix {
+		return Refusal{}, false
+	}
+	for _, reader := range r.Containers {
+		held := secrets(reader)
+		if len(held) == 0 {
+			continue
+		}
+		for _, m := range reader.Mounts {
+			for _, writer := range r.Containers {
+				if writer.Name == reader.Name || !writes(writer, m.Scratch) || rs.copyStep(writer) {
+					continue
+				}
+				if missing := missingSecret(held, secrets(writer)); missing != "" {
+					return Refusal{Rule: pkgmodel.WorkerRefusalFolderRefused, Text: fmt.Sprintf(
+						"container %s writes the folder %s, which container %s reads with the Secret %s",
+						writer.Name, m.Scratch, reader.Name, missing)}, true
+				}
+			}
+		}
+	}
+	return Refusal{}, false
+}
+
+// Stamped returns the ids of r's inputs that reach a container with a secret
+// only once their stamp matched: every input such a container reads, outside
+// a Job that runs a fix's code, but one the recipe names no stamp for that only
+// containers of continuo's own images read with a secret.
+func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
+	out := map[string]bool{}
+	if r.Job.Fix {
+		return out
+	}
+	for _, f := range r.Inputs {
+		readers, ownOnly := 0, true
+		for _, c := range r.Containers {
+			if len(secrets(c)) == 0 || !mounts(c, f.Scratch) {
+				continue
+			}
+			readers++
+			if !slices.ContainsFunc(rs.ContinuoImages, func(own string) bool { return sameImage(own, c.Image) }) {
+				ownOnly = false
+			}
+		}
+		if readers > 0 && (f.StampName.Named() || !ownOnly) {
+			out[f.ID] = true
+		}
+	}
+	return out
+}
+
+// copyStep reports whether c is the worker's own step that copies
+// continuo-dbt into the pod: continuo's continuo-dbt image running its
+// install command, which writes nothing but the program itself.
+func (rs Rules) copyStep(c recipe.Container) bool {
+	return rs.ContinuoDbt != "" && sameImage(rs.ContinuoDbt, c.Image) &&
+		len(c.Command) == 3 && c.Command[0] == "/continuo-dbt" && c.Command[1] == "install"
+}
+
+// secrets are the names of the Secrets c reads, whole or by key, sorted.
+func secrets(c recipe.Container) []string {
+	out := slices.Clone(c.Secrets)
+	for _, k := range c.SecretKeys {
+		out = append(out, k.Secret)
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// missingSecret is the first of held that has does not hold, or "".
+func missingSecret(held, has []string) string {
+	for _, s := range held {
+		if !slices.Contains(has, s) {
+			return s
+		}
+	}
+	return ""
+}
+
+// mounts reports whether c mounts the scratch folder.
+func mounts(c recipe.Container, scratch string) bool {
+	return slices.ContainsFunc(c.Mounts, func(m recipe.Mount) bool { return m.Scratch == scratch })
+}
+
+// writes reports whether c mounts the scratch folder writable.
+func writes(c recipe.Container, scratch string) bool {
+	return slices.ContainsFunc(c.Mounts, func(m recipe.Mount) bool { return m.Scratch == scratch && !m.ReadOnly })
+}
+
+// sameImage reports whether the references a and b name the same image: the
+// same reference, or the same repository at the same digest, whatever tag
+// either names beside it.
+func sameImage(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	if a == b {
+		return true
+	}
+	repoA, digestA := splitDigest(a)
+	repoB, digestB := splitDigest(b)
+	return digestA != "" && digestA == digestB && repoA == repoB
+}
+
+// splitDigest returns the repository of ref, without its tag, and its
+// digest, empty when it names none.
+func splitDigest(ref string) (string, string) {
+	name, digest, _ := strings.Cut(ref, "@")
+	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
+		name = name[:i]
+	}
+	return name, digest
+}

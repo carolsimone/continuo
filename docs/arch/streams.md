@@ -532,24 +532,33 @@ stream:
   `none`, `killed_by_signal`, `out_of_memory`, `evicted`, `node_lost`,
   `vanished`, `launch_failed`, `image_pull_failed`, `invalid_image`,
   `missing_config`, `image_user`, `create_failed`, `start_timeout`,
-  `deadline_exceeded`, `name_taken`, `refused`, `stopped` (the worker ended
+  `deadline_exceeded`, `name_taken`, `refused` (the worker refused the Run
+  before it created a Job, or a required input of its recipe before any
+  container of the recipe ran), `stopped` (the worker ended
   the attempt because it was asked to stop) and `unknown_attempt` (the worker
   holds nothing of an attempt a Claim or a StopRun asked about).
   It travels as `ending` on
   the `Exit` message, and execution-controller alone decides what it means
   (`model.ReasonOfEnding`, a test holds every word to a meaning).
 - **`worker_refusal`** (`model.WorkerRefusal`) — why the worker refused a Run
-  before it created a Job: `recipe_unsupported`, `run_fenced` (a StopRun of
+  before it created a Job, or a file a Job's recipe stages in:
+  `recipe_unsupported`, `run_fenced` (a StopRun of
   the Run's run reached the worker first, so execution-controller ends the
   attempt stopped, not failed), `start_by_passed` (the Run reached the
   worker after its start-by time, read as the failure reason
   `worker_offline`, `infra`, or as stopped when a stop was asked for) and
   `clock_off` (the worker's clock is more than 10 seconds off the database's,
   read as `worker_not_ready`, `infra`, or as stopped when a stop was asked
-  for).
+  for), `stamp_mismatch` (an input a container with a Secret reads does not
+  match the stamp the worker made of it when a Job of its cluster staged it
+  out: a required one refuses the attempt, read as `recipe_refused`,
+  `invalid`, an optional one is left out) and `folder_refused` (a container
+  that does not carry every Secret of a container with a Secret writes a
+  scratch folder that container reads, outside a Job that runs a fix's
+  code, read as `recipe_refused`).
   It travels as `refusal` on the `Exit` message whose ending is
   `refused`.
-- **`worker_file_state`** (`model.WorkerFileState`) — what became of one file an attempt's recipe names: for an input the worker stages into the pod, `staged`, `absent` (the store holds no file where execution-controller keeps it: the Job runs without an optional input and does not start without a required one) or `failed` (the worker or execution-controller could not be reached in time, or the file could not be written); for an output it stages out of the pod, `stored` (execution-controller stored it where it keeps it) or `missing` (the containers did not write it, the stage-out step did not run, or storing it took longer than the wait).
+- **`worker_file_state`** (`model.WorkerFileState`) — what became of one file an attempt's recipe names: for an input the worker stages into the pod, `staged`, `absent` (the store holds no file where execution-controller keeps it: the Job runs without an optional input and does not start without a required one), `refused` (the worker refused it because it does not match its stamp, `stamp_mismatch`: the Job runs without an optional one and does not start without a required one) or `failed` (the worker or execution-controller could not be reached in time, or the file could not be written); for an output it stages out of the pod, `stored` (execution-controller stored it where it keeps it) or `missing` (the containers did not write it, the stage-out step did not run, or storing it took longer than the wait).
   It travels as `state` on each `FileEnd` of the `Exit` message, and execution-controller records a dbt task's parse cache from it.
 
 One vocabulary names what the drop after a seed's full refresh on a

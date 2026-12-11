@@ -165,6 +165,93 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 	}
 }
 
+// Each file a Job of the worker's cluster produces is stamped under the name
+// the recipes that read it name: the compile's parse cache of the project's
+// image under the name a dbt task of that image reads it by, its candidate
+// parse cache under the name the release's seed builds read it by, and each
+// member of its compiled code archive under the name the node's validation
+// reads its compiled SQL by. A file continuo's side wrote, a Python node's
+// spec or a fix's overlay, names no stamp. The legs that lay a fix's code over
+// the project, its compile and seed build, are marked as running a fix's code;
+// no other leg is.
+func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
+	plans := map[string]workerconn.RunPlan{}
+	for _, c := range goldenLegs {
+		plan, err := goldenDeployer().LegRecipe(c.mode, c.spec(t))
+		require.NoError(t, err)
+		plans[c.name] = plan
+		assert.Equal(t, c.name == "seed-build-fix" || c.name == "compile-fix", plan.Recipe.Job.Fix, c.name)
+	}
+	files := func(list []recipe.File) map[string]recipe.File {
+		out := map[string]recipe.File{}
+		for _, f := range list {
+			out[f.ID] = f
+		}
+		return out
+	}
+	compiled := files(plans["compile"].Recipe.Outputs)
+	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/manifest.json"}, compiled[model.ManifestOutput].StampName)
+	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compile-extras.json"}, compiled[model.CompileExtrasOutput].StampName)
+	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compiled"}, compiled[model.CompiledCodeOutput].StampName)
+	assert.True(t, compiled[model.CompiledCodeOutput].Archive, "the compiled code is stamped member by member")
+	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/partial_parse.candidate.msgpack"},
+		compiled[model.ParseCacheCandidateOutput].StampName)
+
+	validation := files(plans["validation-dbt"].Recipe.Inputs)
+	assert.Equal(t, compiled[model.CompiledCodeOutput].StampName.Member("model.sales.fct_orders.sql"), validation[model.CandidateInput].StampName)
+	assert.Equal(t, compiled[model.ParseCacheCandidateOutput].StampName,
+		files(plans["seed-build"].Recipe.Inputs)[model.ParseCacheInput].StampName)
+
+	task, err := goldenDeployer().TaskRecipe(goldenDbtRun(t))
+	require.NoError(t, err)
+	assert.Equal(t, compiled[model.ParseCacheProdOutput].StampName, task.Recipe.Inputs[0].StampName,
+		"a dbt task reads the parse cache of its image under the name the compile stamped it")
+	assert.Empty(t, compiled[model.ParseCacheProdOutput].StampName.Release, "the parse cache of an image belongs to no one release")
+
+	assert.False(t, files(plans["validation-python-csv"].Recipe.Inputs)[model.CandidateInput].StampName.Named(),
+		"a Python node's spec is written on continuo's side")
+	assert.False(t, files(plans["seed-build-fix"].Recipe.Inputs)[model.OverlayInput].StampName.Named(),
+		"a fix's overlay is written on continuo's side")
+}
+
+// A validation of a node of a project the release does not compile reads the
+// compiled SQL of the release that last compiled it, and names it under that
+// release, as that compile stamped it. A place of another shape fails the leg:
+// an input continuo's runtime reads with no stamp name would go unchecked.
+func TestAValidationNamesTheCompiledSQLAfterTheReleaseThatCompiledIt(t *testing.T) {
+	spec := goldenValidation(t)
+	spec.ProjectName = "finance"
+	spec.CandidateArtifactURI = "s3://continuo-artifacts/finance/rel-41/compiled/model.finance.fct_revenue.sql"
+	plan, err := goldenDeployer().LegRecipe(model.ModeValidation, spec)
+	require.NoError(t, err)
+	require.Len(t, plan.Recipe.Inputs, 1)
+	assert.Equal(t, recipe.StampName{Release: "rel-41", Path: "finance/compiled/model.finance.fct_revenue.sql"},
+		plan.Recipe.Inputs[0].StampName, "named after rel-41, not the validating release")
+
+	spec.CandidateArtifactURI = "s3://continuo-artifacts/finance/model.finance.fct_revenue.sql"
+	_, err = goldenDeployer().LegRecipe(model.ModeValidation, spec)
+	require.Error(t, err)
+}
+
+// A fix's compile keeps no production parse cache, whatever place its
+// request names: dbt parses the fix's overlay, code no person has reviewed,
+// and every dbt task of the image reads the production parse cache with the
+// warehouse login. Its candidate parse cache, which only the fix's own
+// release check reads, is kept as any compile's.
+func TestAFixsCompileKeepsNoProductionParseCache(t *testing.T) {
+	spec := goldenCompile(t)
+	spec.SourceOverlayURI = goldenFixOverlay
+	require.NotEmpty(t, spec.ParseProdS3URI, "the request names a place for it")
+	plan, err := goldenDeployer().LegRecipe(model.ModeCompile, spec)
+	require.NoError(t, err)
+	for _, out := range plan.Recipe.Outputs {
+		assert.NotEqual(t, model.ParseCacheProdOutput, out.ID)
+	}
+	assert.NotContains(t, plan.Files, model.ParseCacheProdOutput)
+	assert.Contains(t, plan.Files, model.ParseCacheCandidateOutput)
+	assert.True(t, plan.Recipe.Job.Fix)
+}
+
 // Without a bucket the seed build names no parse cache: dbt parses the
 // project in full.
 func TestASeedBuildNamesNoParseCacheWithoutABucket(t *testing.T) {

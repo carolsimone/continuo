@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
@@ -65,5 +66,32 @@ func TestMetrics_ExportTheWorkersOwnSeries(t *testing.T) {
 	m.ConnectionOpen(false)
 	if !strings.Contains(scrape(reg), `continuo_worker_connection_open{component="worker"} 0`+"\n") {
 		t.Error("a closed connection still shows open")
+	}
+}
+
+// Every refusal of the worker is counted by the worker_refusal word of its
+// rule, each word exported at 0 from the start, so the company's own
+// Prometheus can alert on one without trusting execution-controller.
+func TestMetrics_CountRefusalsByRule(t *testing.T) {
+	reg := pkgmetrics.New("worker")
+	m := New(reg)
+	body := scrape(reg)
+	for _, rule := range pkgmodel.WorkerRefusals() {
+		want := `continuo_worker_refusals_total{component="worker",rule="` + string(rule) + `"} 0`
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("before any refusal: missing %q", want)
+		}
+	}
+	m.Refused(pkgmodel.WorkerRefusalStampMismatch)
+	m.Refused(pkgmodel.WorkerRefusalStampMismatch)
+	m.Refused(pkgmodel.WorkerRefusalFolderRefused)
+	body = scrape(reg)
+	for _, want := range []string{
+		`continuo_worker_refusals_total{component="worker",rule="stamp_mismatch"} 2`,
+		`continuo_worker_refusals_total{component="worker",rule="folder_refused"} 1`,
+	} {
+		if !strings.Contains(body, want+"\n") {
+			t.Errorf("missing %q", want)
+		}
 	}
 }

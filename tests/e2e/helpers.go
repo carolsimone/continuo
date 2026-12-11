@@ -192,8 +192,8 @@ func pollUntilDescribed(
 // query. This does not use the shared pollUntil helper: pollUntil's
 // timeoutMsg is a plain string evaluated once at the call site, before any
 // polling happens, so it cannot carry the last-observed reason — that is
-// only known once polling has run.
-func waitForParseCache(t *testing.T, ctx context.Context, db *sqlx.DB, scheduleID uuid.UUID, want string, timeout time.Duration) {
+// only known once polling has run. It returns the reason it saw with want.
+func waitForParseCache(t *testing.T, ctx context.Context, db *sqlx.DB, scheduleID uuid.UUID, want string, timeout time.Duration) string {
 	t.Helper()
 	deadline := time.After(timeout)
 	ticker := time.NewTicker(2 * time.Second)
@@ -233,7 +233,7 @@ func waitForParseCache(t *testing.T, ctx context.Context, db *sqlx.DB, scheduleI
 			}
 			if got.Valid && got.String == want {
 				t.Logf("✅ parse_cache=%q for schedule %s", want, scheduleID)
-				return
+				return reason.String
 			}
 			if time.Since(lastProgress) >= progressInterval {
 				t.Logf("Still waiting... (%.0fs elapsed) — parse_cache never became %q for schedule %s (last observed: parse_cache=%q parse_cache_reason=%q)",

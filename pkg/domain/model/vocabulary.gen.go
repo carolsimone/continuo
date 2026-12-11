@@ -571,7 +571,7 @@ const (
 	WorkerEndingDeadlineExceeded WorkerEnding = "deadline_exceeded"
 	// WorkerEndingNameTaken — a Job of the recipe's name already exists for another task or attempt, so the worker created none.
 	WorkerEndingNameTaken WorkerEnding = "name_taken"
-	// WorkerEndingRefused — the worker refused the Run before it created a Job, for the worker_refusal word Exit's `refusal` names.
+	// WorkerEndingRefused — the worker refused the Run before it created a Job, or refused a required input of its recipe before any container of the recipe ran (stamp_mismatch), for the worker_refusal word Exit's `refusal` names.
 	WorkerEndingRefused WorkerEnding = "refused"
 	// WorkerEndingStopped — the worker ended the attempt because execution-controller asked it to stop, by deleting its Job and waiting until no pod of it could run again.
 	WorkerEndingStopped WorkerEnding = "stopped"
@@ -646,7 +646,7 @@ func (v WorkerEnding) IsValid() bool {
 	return false
 }
 
-// WorkerRefusal — Why the worker refused a Run before it created a Job. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused.
+// WorkerRefusal — Why the worker refused a Run before it created a Job, or a file a Job's recipe stages in. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused.
 // Values come from the vocabulary "worker_refusal" in contract.yaml, in
 // declaration order.
 type WorkerRefusal string
@@ -660,6 +660,10 @@ const (
 	WorkerRefusalStartByPassed WorkerRefusal = "start_by_passed"
 	// WorkerRefusalClockOff — the worker's clock is more than 10 seconds off continuo's database clock, which execution-controller's heartbeat carries, so the worker cannot judge a start-by time and creates no Job; execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
 	WorkerRefusalClockOff WorkerRefusal = "clock_off"
+	// WorkerRefusalStampMismatch — a file the recipe stages in for a container with a secret does not match the stamp the worker made of it when a Job of its cluster staged it out (changed, of another release or path, made with another stamp key, or never stamped); a required one is refused before any container of the recipe runs, an optional one is left out.
+	WorkerRefusalStampMismatch WorkerRefusal = "stamp_mismatch"
+	// WorkerRefusalFolderRefused — a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
+	WorkerRefusalFolderRefused WorkerRefusal = "folder_refused"
 )
 
 // WorkerRefusals returns every value in contract.yaml declaration order.
@@ -669,6 +673,8 @@ func WorkerRefusals() []WorkerRefusal {
 		WorkerRefusalRunFenced,
 		WorkerRefusalStartByPassed,
 		WorkerRefusalClockOff,
+		WorkerRefusalStampMismatch,
+		WorkerRefusalFolderRefused,
 	}
 }
 
@@ -682,6 +688,10 @@ func (v WorkerRefusal) IsValid() bool {
 	case WorkerRefusalStartByPassed:
 		return true
 	case WorkerRefusalClockOff:
+		return true
+	case WorkerRefusalStampMismatch:
+		return true
+	case WorkerRefusalFolderRefused:
 		return true
 	}
 	return false
@@ -776,6 +786,8 @@ const (
 	WorkerFileStateAbsent WorkerFileState = "absent"
 	// WorkerFileStateFailed — the input could not be staged (the worker or execution-controller could not be reached in time, or the file could not be written); the FileEnd's detail says why.
 	WorkerFileStateFailed WorkerFileState = "failed"
+	// WorkerFileStateRefused — the worker refused the input because it does not match its stamp (stamp_mismatch); the Job does not start without a required one and runs without an optional one. The FileEnd's detail says which stamp it should have matched.
+	WorkerFileStateRefused WorkerFileState = "refused"
 	// WorkerFileStateStored — execution-controller stored the output where it keeps it.
 	WorkerFileStateStored WorkerFileState = "stored"
 	// WorkerFileStateMissing — the output was not stored - the containers did not write it, the steps that stage it out did not run, or storing it took longer than the wait; the FileEnd's detail says which.
@@ -788,6 +800,7 @@ func WorkerFileStates() []WorkerFileState {
 		WorkerFileStateStaged,
 		WorkerFileStateAbsent,
 		WorkerFileStateFailed,
+		WorkerFileStateRefused,
 		WorkerFileStateStored,
 		WorkerFileStateMissing,
 	}
@@ -801,6 +814,8 @@ func (v WorkerFileState) IsValid() bool {
 	case WorkerFileStateAbsent:
 		return true
 	case WorkerFileStateFailed:
+		return true
+	case WorkerFileStateRefused:
 		return true
 	case WorkerFileStateStored:
 		return true

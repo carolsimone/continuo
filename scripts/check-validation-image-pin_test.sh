@@ -29,8 +29,11 @@ write_fixture() {
   printf 'FROM %s\nCOPY contracts/ /app/contracts/\n' "$ref" \
     > "$dir/tests/e2e/fixtures/py-probe/Dockerfile"
 
-  printf 'services:\n  execution-controller:\n    environment:\n      - VALIDATION_IMAGE=localhost:5001/%s\n' "$ref" \
+  printf 'services:\n  execution-controller:\n    environment:\n      - VALIDATION_IMAGE=localhost:5001/%s\n  worker:\n    environment:\n      - CONTINUO_IMAGES=localhost:5001/%s\n' "$ref" "$ref" \
     > "$dir/docker-compose.yml"
+
+  printf -- '- name: CONTINUO_IMAGES\n  value: "localhost:5001/%s"\n' "$ref" \
+    > "$dir/tests/e2e/k8s/worker-deployment.yaml"
 
   printf 'package k8s\n\nfunc TestMain() { os.Setenv("VALIDATION_IMAGE", "%s") }\n\nfunc TestY() { assertEqual("%s", main.Image) }\n' \
     "$ref" "$ref" > "$dir/execution-controller/adapters/k8s/validation_pod_test.go"
@@ -81,6 +84,13 @@ sed -i.bak 's/v0.2.0/v0.3.0/' "$tmp/registry-drift/scripts/lib/registry.sh"
 out="$(bash "$G" "$tmp/registry-drift" 2>&1)"; rc=$?
 assert "the pushed image drifting is caught" "[ $rc -ne 0 ]"
 assert "the pushed image drift names scripts/lib/registry.sh" "[[ \"\$out\" == *'scripts/lib/registry.sh'* ]]"
+
+# --- the worker's own-image list drifts from the image the recipes name -----
+write_fixture "$tmp/worker-drift" "v0.2.0"
+sed -i.bak 's/v0.2.0/v0.3.0/' "$tmp/worker-drift/tests/e2e/k8s/worker-deployment.yaml"
+out="$(bash "$G" "$tmp/worker-drift" 2>&1)"; rc=$?
+assert "the worker's CONTINUO_IMAGES drifting is caught" "[ $rc -ne 0 ]"
+assert "the worker drift names tests/e2e/k8s/worker-deployment.yaml" "[[ \"\$out\" == *'worker-deployment.yaml'* ]]"
 
 # --- docker-compose names the published image, not the registry's copy -----
 write_fixture "$tmp/bare-compose" "v0.2.0"

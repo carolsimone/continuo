@@ -37,13 +37,16 @@ func New(deps Deps) *Service { return &Service{deps: deps} }
 // Opened is the answer to Open. Refused says why the worker may not read the
 // file; Absent that no file is stored for it; Unchanged that the stored file
 // is still the version the worker keeps. With none of them set, Body reads the
-// file, Size bytes of it, at Version.
+// file, Size bytes of it, at Version. Stamp is the stamp the worker made of
+// the stored file, kept beside it, set with Version (Unchanged included);
+// empty for a file no worker stamped.
 type Opened struct {
 	Refused   string
 	Absent    bool
 	Unchanged bool
 	Version   string
 	Size      uint64
+	Stamp     string
 	Body      io.ReadCloser
 }
 
@@ -57,7 +60,7 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 	if err != nil || refused != "" {
 		return Opened{Refused: refused}, err
 	}
-	version, stored, err := s.deps.Store.Version(ctx, place.Location)
+	version, stored, stamp, err := s.deps.Store.Version(ctx, place.Location)
 	switch {
 	case errors.Is(err, ports.ErrFileNotStored):
 		return Opened{Absent: true}, nil
@@ -70,7 +73,7 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 	}
 	size := uint64(stored)
 	if have != "" && have == version {
-		return Opened{Unchanged: true, Version: version, Size: size}, nil
+		return Opened{Unchanged: true, Version: version, Size: size, Stamp: stamp}, nil
 	}
 	body, err := s.deps.Store.Open(ctx, place.Location)
 	switch {
@@ -80,34 +83,38 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 		return Opened{}, fmt.Errorf("open input %s of attempt %s: %w", file, attempt, err)
 	}
 	// A file stored again between reading its version and opening it would
-	// reach the worker under the older version, which the worker would then
-	// keep as current: such a request fails, and the worker asks again.
-	again, _, err := s.deps.Store.Version(ctx, place.Location)
+	// reach the worker under the older version, or beside the older stamp,
+	// which the worker would then keep as current: such a request fails, and
+	// the worker asks again.
+	again, _, stampAgain, err := s.deps.Store.Version(ctx, place.Location)
 	switch {
 	case err != nil:
 		_ = body.Close()
 		return Opened{}, fmt.Errorf("read the version of input %s of attempt %s again: %w", file, attempt, err)
-	case again != version:
+	case again != version || stampAgain != stamp:
 		_ = body.Close()
-		return Opened{}, fmt.Errorf("input %s of attempt %s was stored again while it was opened (version %s, then %s)",
-			file, attempt, version, again)
+		return Opened{}, fmt.Errorf("input %s of attempt %s was stored again while it was opened (version %s with stamp %q, then %s with stamp %q)",
+			file, attempt, version, stamp, again, stampAgain)
 	}
-	return Opened{Version: version, Size: size, Body: body}, nil
+	return Opened{Version: version, Size: size, Stamp: stamp, Body: body}, nil
 }
 
 // Store stores everything body holds as the output file of the attempt for
-// worker and returns where it went, or why the worker may not write it. An
-// output kept in a folder (workerconn.FilePlace.Folder) is a tar archive whose
-// members are stored each as a file of its own in that folder; an archive
-// that cannot be kept so is refused. An error is a store, a database or a
-// body that failed, which the worker tries again.
-func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, file string, body io.Reader) (location, refused string, err error) {
+// worker, with the stamps the worker made of it beside it (by member; the
+// empty member names the whole file), and returns where it went, or why the
+// worker may not write it. An output kept in a folder
+// (workerconn.FilePlace.Folder) is a tar archive whose members are stored
+// each as a file of its own in that folder, each beside its own stamp; an
+// archive that cannot be kept so is refused. An error is a store, a database
+// or a body that failed, which the worker tries again.
+func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt uuid.UUID, file string, body io.Reader,
+	stamps map[string]string) (location, refused string, err error) {
 	place, refused, err := s.place(ctx, worker, attempt, file, true)
 	if err != nil || refused != "" {
 		return "", refused, err
 	}
 	if place.Folder {
-		stored, err := s.deps.Store.WriteFolder(ctx, place.Location, body)
+		stored, err := s.deps.Store.WriteFolder(ctx, place.Location, body, stamps)
 		switch {
 		case errors.Is(err, ports.ErrFileArchiveInvalid):
 			return "", fmt.Sprintf("output %s of attempt %s is no archive execution-controller can keep member by member: %v", file, attempt, err), nil
@@ -120,7 +127,7 @@ func (s *Service) Store(ctx context.Context, worker workerconn.Identity, attempt
 			"location", place.Location, "members", stored)
 		return place.Location, "", nil
 	}
-	if err := s.deps.Store.Write(ctx, place.Location, body); err != nil {
+	if err := s.deps.Store.Write(ctx, place.Location, body, stamps[""]); err != nil {
 		if errors.Is(err, ports.ErrFileLocationInvalid) {
 			return "", invalidPlace(file, attempt, err), nil
 		}

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
@@ -181,12 +183,14 @@ func (s *Server) exit(ctx context.Context, log *slog.Logger, id domain.Identity,
 }
 
 // Deliver stores a file a worker hands over for one of its attempts: the
-// attempt's log (workerprotocol.FileKindLog), up to workerprotocol.MaxFileBytes, or an
-// output its recipe names (workerprotocol.FileKindOutput), written to the
-// store as it arrives, up to workerprotocol.MaxOutputBytes. A file of
-// another kind, a larger one, or one the worker may not write (another
-// worker's attempt, or a file its recipe does not name as an output) is
-// refused with a message; a store that fails is UNAVAILABLE, and the worker
+// attempt's log (workerprotocol.FileKindLog), up to
+// workerprotocol.MaxFileBytes, or an output its recipe names
+// (workerprotocol.FileKindOutput), written to the store as it arrives, up to
+// workerprotocol.MaxOutputBytes, each of its stamps kept beside the file or
+// member it names (the stamps come in the chunks before the file's first
+// byte). A file of another kind, a larger one, or one the worker may not write
+// (another worker's attempt, or a file its recipe does not name as an output)
+// is refused with a message; a store that fails is UNAVAILABLE, and the worker
 // tries again.
 func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	ctx := stream.Context()
@@ -197,12 +201,13 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 		return err
 	}
 	refuse := func(why string) error {
-		log.Warn("File refused", "attempt", first.GetAttempt(), "kind", first.GetKind(), "file", first.GetFile(), "reason", why)
+		why = refusal(why)
+		log.Warn("File refused", "attempt", clip(first.GetAttempt()), "kind", clip(first.GetKind()), "file", clip(first.GetFile()), "reason", why)
 		return stream.SendAndClose(&workerv1.FileStored{Refused: why})
 	}
 	attempt, err := uuid.Parse(first.GetAttempt())
 	if err != nil {
-		return refuse(fmt.Sprintf("attempt %q is no attempt id", first.GetAttempt()))
+		return refuse(fmt.Sprintf("attempt %q is no attempt id", clip(first.GetAttempt())))
 	}
 	switch first.GetKind() {
 	case workerprotocol.FileKindLog:
@@ -210,7 +215,7 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	case workerprotocol.FileKindOutput:
 		return s.deliverOutput(stream, log, id, attempt, first, refuse)
 	}
-	return refuse(fmt.Sprintf("execution-controller takes no file of kind %q", first.GetKind()))
+	return refuse(fmt.Sprintf("execution-controller takes no file of kind %q", clip(first.GetKind())))
 }
 
 // deliverLog stores the attempt's log, read whole from the stream.
@@ -245,44 +250,123 @@ func (s *Server) deliverLog(stream workerv1.WorkerConnection_DeliverServer, log 
 	return stream.SendAndClose(&workerv1.FileStored{Location: location})
 }
 
+// clippedBytes is how much of a name a worker sent the worker port quotes in
+// a refusal or log line it writes itself, and refusalBytes how long a
+// refusal, or an error it logs, is at most, so none outgrows a message, or
+// floods the log, however long what the worker sent is.
+const (
+	clippedBytes = 128
+	refusalBytes = 4096
+)
+
+// clip is the start of s, at most clippedBytes, marked with "..." when s is
+// longer.
+func clip(s string) string { return clipTo(s, clippedBytes) }
+
+// clipTo is the start of s, at most n bytes and never part of a character,
+// marked with "..." when s is longer.
+func clipTo(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
+}
+
+// refusal is why, as a refusal carries it: at most refusalBytes, then "...",
+// and valid UTF-8, as a proto string must be, whatever it quotes.
+func refusal(why string) string {
+	return strings.ToValidUTF8(clipTo(why, refusalBytes), "?")
+}
+
 // errOutputTooLarge is what reading an output past
 // workerprotocol.MaxOutputBytes fails with, so nothing of it is stored.
 var errOutputTooLarge = fmt.Errorf("the file is larger than %d bytes", workerprotocol.MaxOutputBytes)
 
-// deliverOutput stores an output of the attempt as its chunks arrive.
+// errStampsAfterData is what reading an output fails with when a chunk that
+// follows a byte of the file carries stamps, which must all precede it.
+var errStampsAfterData = errors.New("the delivery sends stamps after the file's first byte")
+
+// deliverOutput stores an output of the attempt as its chunks arrive: it
+// first takes the stamps of the chunks before the first that carries data,
+// each of a stamp's shape and at most workerprotocol.MaxStampBytes of them,
+// then stores the file.
 func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, log *slog.Logger, id domain.Identity,
 	attempt uuid.UUID, first *workerv1.FileChunk, refuse func(string) error) error {
 	if s.files == nil {
 		return refuse("this worker port takes no outputs")
 	}
-	body := &chunkReader{stream: stream, pending: first.GetData()}
-	location, refused, err := s.files.Store(stream.Context(), id, attempt, first.GetFile(), body)
+	stamps := map[string]string{}
+	size := 0
+	chunk := first
+	for {
+		for _, st := range chunk.GetStamps() {
+			if !workerprotocol.IsStamp(st.GetStamp()) {
+				return refuse(fmt.Sprintf("the stamp of %q is no stamp", clip(st.GetMember())))
+			}
+			stamps[st.GetMember()] = st.GetStamp()
+			size += workerprotocol.StampBytes(st.GetMember(), st.GetStamp())
+		}
+		if size > workerprotocol.MaxStampBytes {
+			return refuse(fmt.Sprintf("the file's stamps are larger than %d bytes", workerprotocol.MaxStampBytes))
+		}
+		if len(chunk.GetData()) > 0 {
+			break
+		}
+		next, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		chunk = next
+	}
+	body := &chunkReader{stream: stream, pending: chunk.GetData(), done: len(chunk.GetData()) == 0}
+	location, refused, err := s.files.Store(stream.Context(), id, attempt, first.GetFile(), body, stamps)
 	switch {
 	case refused != "":
 		return refuse(refused)
 	case errors.Is(err, errOutputTooLarge):
 		return refuse(errOutputTooLarge.Error())
+	case errors.Is(err, errStampsAfterData):
+		return refuse(errStampsAfterData.Error())
 	case err != nil:
-		log.Error("Storing a delivered output failed", "attempt", attempt, "file", first.GetFile(), "error", err)
+		log.Error("Storing a delivered output failed", "attempt", attempt, "file", clip(first.GetFile()), "error", refusal(err.Error()))
 		return status.Error(codes.Unavailable, "execution-controller could not store the file; deliver it again")
 	}
-	log.Info("Output stored", "attempt", attempt, "file", first.GetFile(), "bytes", body.read, "location", location)
+	log.Info("Output stored", "attempt", attempt, "file", clip(first.GetFile()), "bytes", body.read, "location", location)
 	return stream.SendAndClose(&workerv1.FileStored{Location: location})
 }
 
 // chunkReader reads the bytes of a Deliver call's chunks as they arrive,
-// failing with errOutputTooLarge past workerprotocol.MaxOutputBytes.
+// failing with errOutputTooLarge past workerprotocol.MaxOutputBytes and with
+// errStampsAfterData on a chunk that carries stamps. done is set once the
+// call ended.
 type chunkReader struct {
 	stream  workerv1.WorkerConnection_DeliverServer
 	pending []byte
 	read    int64
+	done    bool
 }
 
 func (r *chunkReader) Read(p []byte) (int, error) {
 	for len(r.pending) == 0 {
+		if r.done {
+			return 0, io.EOF
+		}
 		chunk, err := r.stream.Recv()
+		if errors.Is(err, io.EOF) {
+			r.done = true
+			return 0, io.EOF
+		}
 		if err != nil {
 			return 0, err
+		}
+		if len(chunk.GetStamps()) > 0 {
+			return 0, errStampsAfterData
 		}
 		r.pending = chunk.GetData()
 	}
@@ -296,14 +380,15 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 
 // Fetch sends a worker one input of one of its attempts: a header (absent,
 // unchanged since the version the worker keeps, refused, or the file's
-// version and size), then the file's bytes in chunks of
-// workerprotocol.FileChunkBytes. A store that fails is UNAVAILABLE, and the
-// worker tries again.
+// version and size), carrying the stamp kept beside the file, then the
+// file's bytes in chunks of workerprotocol.FileChunkBytes. A store that fails
+// is UNAVAILABLE, and the worker tries again.
 func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnection_FetchServer) error {
 	ctx := stream.Context()
 	id := identityFrom(ctx)
-	log := s.logger.With("tenant", id.TenantID, "worker", id.WorkerID, "attempt", req.GetAttempt(), "file", req.GetFile())
+	log := s.logger.With("tenant", id.TenantID, "worker", id.WorkerID, "attempt", clip(req.GetAttempt()), "file", clip(req.GetFile()))
 	header := func(h *workerv1.FetchHeader) error {
+		h.Refused = refusal(h.GetRefused())
 		return stream.Send(&workerv1.FetchChunk{Body: &workerv1.FetchChunk_Header{Header: h}})
 	}
 	if s.files == nil {
@@ -311,23 +396,23 @@ func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnect
 	}
 	attempt, err := uuid.Parse(req.GetAttempt())
 	if err != nil {
-		return header(&workerv1.FetchHeader{Refused: fmt.Sprintf("attempt %q is no attempt id", req.GetAttempt())})
+		return header(&workerv1.FetchHeader{Refused: fmt.Sprintf("attempt %q is no attempt id", clip(req.GetAttempt()))})
 	}
 	opened, err := s.files.Open(ctx, id, attempt, req.GetFile(), req.GetHave())
 	switch {
 	case err != nil:
-		log.Error("Opening an input for the worker failed", "error", err)
+		log.Error("Opening an input for the worker failed", "error", refusal(err.Error()))
 		return status.Error(codes.Unavailable, "execution-controller could not read the file; fetch it again")
 	case opened.Refused != "":
-		log.Warn("Input refused", "reason", opened.Refused)
+		log.Warn("Input refused", "reason", refusal(opened.Refused))
 		return header(&workerv1.FetchHeader{Refused: opened.Refused})
 	case opened.Absent:
 		return header(&workerv1.FetchHeader{Absent: true})
 	case opened.Unchanged:
-		return header(&workerv1.FetchHeader{Unchanged: true, Version: opened.Version, Size: opened.Size})
+		return header(&workerv1.FetchHeader{Unchanged: true, Version: opened.Version, Size: opened.Size, Stamp: opened.Stamp})
 	}
 	defer func() { _ = opened.Body.Close() }()
-	if err := header(&workerv1.FetchHeader{Version: opened.Version, Size: opened.Size}); err != nil {
+	if err := header(&workerv1.FetchHeader{Version: opened.Version, Size: opened.Size, Stamp: opened.Stamp}); err != nil {
 		return err
 	}
 	buf := make([]byte, workerprotocol.FileChunkBytes)

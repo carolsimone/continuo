@@ -7,6 +7,7 @@ import (
 
 	validationmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	"github.com/carolsimone/continuo/pkg/compileleg"
 	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -44,12 +45,11 @@ const (
 // it, and the outputs container writes each node's compiled code into one
 // archive there.
 const (
-	compileExtrasScript      = "/shared/compile_extras.py"
-	compileExtrasName        = "compile-extras.json"
-	compileExtrasOut         = "/shared/" + compileExtrasName
-	compiledCodeArchiveName  = "compiled-code.tar"
-	compiledCodeArchive      = "/shared/" + compiledCodeArchiveName
-	compiledCodeFolderSuffix = "compiled/"
+	compileExtrasScript     = "/shared/compile_extras.py"
+	compileExtrasName       = "compile-extras.json"
+	compileExtrasOut        = "/shared/" + compileExtrasName
+	compiledCodeArchiveName = "compiled-code.tar"
+	compiledCodeArchive     = "/shared/" + compiledCodeArchiveName
 )
 
 // parseTargetVolume is the scratch folder of dbt's target path for both
@@ -135,7 +135,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	if err != nil {
 		return legPlan{}, err
 	}
-	compiledCodeFolder, err := besideManifest(p.ManifestS3URI, compiledCodeFolderSuffix)
+	compiledCodeFolder, err := besideManifest(p.ManifestS3URI, artifacts.CompiledFolder+"/")
 	if err != nil {
 		return legPlan{}, err
 	}
@@ -143,7 +143,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	b := compilePodBuilder{
 		teamImage: teamImage,
 		whFrom:    whFrom,
-		staged:    p.SourceOverlayURI != "",
+		staged:    p.laysFixCode(),
 		spec:      jobPodSpec(),
 	}
 	b.spec.Volumes = []corev1.Volume{sharedEmptyDirVolume(), emptyDirVolume(dbtTargetVolume), emptyDirVolume(compileTargetVolume)}
@@ -168,28 +168,33 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 			"--out", compileExtrasOut},
 		VolumeMounts: []corev1.VolumeMount{sharedVolumeMount(), scratchMount(compileTargetVolume, compileTargetDir, true)},
 	})
-	b.plan.output(recipe.File{ID: validationmodel.ManifestOutput, Scratch: compileTargetVolume, Name: manifestName},
+	b.plan.output(recipe.File{ID: validationmodel.ManifestOutput, Scratch: compileTargetVolume, Name: manifestName,
+		StampName: artifacts.ManifestStampName(p.ProjectName, p.ReleaseID)},
 		workerconn.FilePlace{Location: p.ManifestS3URI})
-	b.plan.output(recipe.File{ID: validationmodel.CompiledCodeOutput, Scratch: sharedVolumeName, Name: compiledCodeArchiveName},
+	b.plan.output(recipe.File{ID: validationmodel.CompiledCodeOutput, Scratch: sharedVolumeName, Name: compiledCodeArchiveName,
+		StampName: artifacts.CompiledCodeStampName(p.ProjectName, p.ReleaseID), Archive: true},
 		workerconn.FilePlace{Location: compiledCodeFolder, Folder: true})
-	b.plan.output(recipe.File{ID: validationmodel.CompileExtrasOutput, Scratch: sharedVolumeName, Name: compileExtrasName},
+	b.plan.output(recipe.File{ID: validationmodel.CompileExtrasOutput, Scratch: sharedVolumeName, Name: compileExtrasName,
+		StampName: artifacts.CompileExtrasStampName(p.ProjectName, p.ReleaseID)},
 		workerconn.FilePlace{Location: extrasURI})
 
 	if p.CandidateSchema != "" {
 		for _, ctx := range []struct {
-			name     compileleg.ParseContext
-			env      []corev1.EnvVar
-			output   string
-			location string
+			name      compileleg.ParseContext
+			env       []corev1.EnvVar
+			output    string
+			location  string
+			stampName recipe.StampName
 		}{
-			{compileleg.Prod, nil, validationmodel.ParseCacheProdOutput, p.ParseProdS3URI},
+			{compileleg.Prod, nil, validationmodel.ParseCacheProdOutput, keptProdParseCache(p),
+				artifacts.ParseCacheProdStampName(p.ProjectName, p.ImageTag, p.ImageDigest)},
 			{compileleg.Candidate, []corev1.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema}},
-				validationmodel.ParseCacheCandidateOutput, p.ParseCandidateS3URI},
+				validationmodel.ParseCacheCandidateOutput, p.ParseCandidateS3URI, artifacts.ParseCacheCandidateStampName(p.ProjectName, p.ReleaseID)},
 		} {
 			b.spec.Volumes = append(b.spec.Volumes, emptyDirVolume(parseTargetVolume(ctx.name)))
 			b.parseExport(ctx.name, parseArgv, ctx.env)
 			if ctx.location != "" {
-				b.plan.output(recipe.File{ID: ctx.output, Scratch: parseTargetVolume(ctx.name), Name: partialParseFile},
+				b.plan.output(recipe.File{ID: ctx.output, Scratch: parseTargetVolume(ctx.name), Name: partialParseFile, StampName: ctx.stampName},
 					workerconn.FilePlace{Location: ctx.location})
 			}
 		}
@@ -214,6 +219,20 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	withTmps(&b.spec)
 	b.plan.spec = b.spec
 	return b.plan, nil
+}
+
+// keptProdParseCache is where the compile keeps the production parse cache of
+// the project's image: where the request says, except for a fix's compile,
+// which keeps none. dbt parses the fix's overlay, code no person has
+// reviewed, and every dbt task of the image reads the production parse cache
+// with the warehouse login, trusting the stamp the worker makes of it. Its
+// parse containers still run, since the rehearsal gate judges whether the
+// fixed project parses in a run pod.
+func keptProdParseCache(p ValidationJobParams) string {
+	if p.laysFixCode() {
+		return ""
+	}
+	return p.ParseProdS3URI
 }
 
 // compilePodBuilder adds the init containers of one compile pod, in order,

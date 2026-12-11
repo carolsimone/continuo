@@ -16,12 +16,12 @@ import (
 )
 
 // ToProto is r as the Run intent carries it. A file is carried by its id,
-// scratch folder, name, whether it is optional and its cache key, never by
-// where it is stored.
+// scratch folder, name, whether it is optional, its cache key, its stamp name
+// and whether it is an archive, never by where it is stored.
 func ToProto(r recipe.Recipe) *workerv1.Recipe {
 	out := &workerv1.Recipe{Version: r.Version, Scratch: r.Scratch, Job: &workerv1.RecipeJob{
 		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels, StartTimeoutSeconds: r.Job.StartTimeoutSeconds,
-		DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError,
+		DeadlineSeconds: r.Job.DeadlineSeconds, StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix,
 	}}
 	for _, c := range r.Containers {
 		pc := &workerv1.RecipeContainer{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command,
@@ -52,7 +52,7 @@ func FromProto(r *workerv1.Recipe) recipe.Recipe {
 	j := r.GetJob()
 	out := recipe.Recipe{Version: r.GetVersion(), Scratch: r.GetScratch(), Job: recipe.Job{
 		Name: j.GetName(), Kind: j.GetKind(), Labels: j.GetLabels(), StartTimeoutSeconds: j.GetStartTimeoutSeconds(),
-		DeadlineSeconds: j.GetDeadlineSeconds(), StopOnStartError: j.GetStopOnStartError(),
+		DeadlineSeconds: j.GetDeadlineSeconds(), StopOnStartError: j.GetStopOnStartError(), Fix: j.GetFix(),
 	}}
 	for _, c := range r.GetContainers() {
 		rc := recipe.Container{Name: c.GetName(), Init: c.GetInit(), Image: c.GetImage(), Command: c.GetCommand(),
@@ -78,9 +78,11 @@ func FromProto(r *workerv1.Recipe) recipe.Recipe {
 }
 
 func fileToProto(f recipe.File) *workerv1.RecipeFile {
-	return &workerv1.RecipeFile{Id: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey}
+	return &workerv1.RecipeFile{Id: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey,
+		StampRelease: f.StampName.Release, StampPath: f.StampName.Path, Archive: f.Archive}
 }
 
 func fileFromProto(f *workerv1.RecipeFile) recipe.File {
-	return recipe.File{ID: f.GetId(), Scratch: f.GetScratch(), Name: f.GetName(), Optional: f.GetOptional(), CacheKey: f.GetCacheKey()}
+	return recipe.File{ID: f.GetId(), Scratch: f.GetScratch(), Name: f.GetName(), Optional: f.GetOptional(), CacheKey: f.GetCacheKey(),
+		StampName: recipe.StampName{Release: f.GetStampRelease(), Path: f.GetStampPath()}, Archive: f.GetArchive()}
 }

@@ -194,7 +194,8 @@ type ValidationJobParams struct {
 	// ParseProdS3URI / ParseCandidateS3URI are the S3 destinations for the
 	// compile Job's exported partial-parse artifacts. Empty (older
 	// compile.requested messages without candidate_schema) disables the
-	// parse-export leg for this release.
+	// parse-export leg for this release. A fix's compile keeps no production
+	// parse cache whatever ParseProdS3URI says (keptProdParseCache).
 	ParseProdS3URI      string
 	ParseCandidateS3URI string
 
@@ -326,11 +327,17 @@ const (
 	candidateSpecName        = "spec.json"
 )
 
+// laysFixCode reports whether p is a leg of a fix's release check that lays
+// the fix's overlay, code no person has reviewed, over the project: its
+// compile or a seed build, not a validation.
+func (p ValidationJobParams) laysFixCode() bool { return p.SourceOverlayURI != "" }
+
 // stagedValidationPodSpec is the plan of a validation Job whose runtime reads
 // a staged file: the worker stages p.CandidateArtifactURI, the required input
-// model.CandidateInput, as name in the candidate folder, and the main
-// container gets its path as pathEnv and the node's table list as
-// CANDIDATE_TABLES. A python-csv node's main container also reads its CSV
+// model.CandidateInput, as name in the candidate folder (a dbt node's
+// compiled SQL named by the stamp name the worker stamped it under as its
+// compile staged it out), and the main container gets its path as pathEnv and the
+// node's table list as CANDIDATE_TABLES. A python-csv node's main container also reads its CSV
 // source's header with the Job storage keys, by Secret and key, after every
 // plain value.
 func stagedValidationPodSpec(main corev1.Container, p ValidationJobParams, pathEnv, name string) (legPlan, error) {
@@ -355,7 +362,16 @@ func stagedValidationPodSpec(main corev1.Container, p ValidationJobParams, pathE
 	spec.Volumes = append(spec.Volumes, emptyDirVolume(candidateVolume))
 	withTmps(&spec)
 	plan := legPlan{spec: spec}
-	plan.input(recipe.File{ID: validationmodel.CandidateInput, Scratch: candidateVolume, Name: name}, p.CandidateArtifactURI)
+	input := recipe.File{ID: validationmodel.CandidateInput, Scratch: candidateVolume, Name: name}
+	if name == candidateCompiledSQLName {
+		// The node's compiled SQL is a member of the compiled code archive
+		// that the compile of the release it is stored under produced and the
+		// worker stamped; a Python node's spec is written on continuo's side.
+		if input.StampName, err = artifacts.CompiledSQLStampName(p.CandidateArtifactURI); err != nil {
+			return legPlan{}, fmt.Errorf("%w: node %s: %w", events.ErrPermanent, p.NodeID, err)
+		}
+	}
+	plan.input(input, p.CandidateArtifactURI)
 	return plan, nil
 }
 
@@ -438,7 +454,7 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 	}}
 	withDbtScratch(&spec, partialParsePath)
 
-	if p.SourceOverlayURI != "" {
+	if p.laysFixCode() {
 		// A fix's release check: the overlay container lays the proposed files
 		// into /shared/overlay and writes the paths the fix removes to
 		// /shared/overlay-delete-paths, and continuo-dbt copies the project
@@ -460,7 +476,8 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
 		plan.input(recipe.File{ID: validationmodel.ParseCacheInput, Scratch: parseCacheVolume,
 			Name: path.Base(partialParsePath), Optional: true,
-			CacheKey: "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID},
+			CacheKey:  "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,
+			StampName: artifacts.ParseCacheCandidateStampName(p.ProjectName, p.ReleaseID)},
 			artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID))
 	}
 

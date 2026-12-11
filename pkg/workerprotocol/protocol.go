@@ -4,6 +4,7 @@
 package workerprotocol
 
 import (
+	"strings"
 	"time"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -27,16 +28,18 @@ import (
 // findings and reason would be lost), version 5 (which drops a recipe's
 // secret keys, so a python-csv node would run without the keys to read its
 // CSV), version 6 (which drops a recipe's files, so a Job would run
-// without its inputs and its outputs would never be stored) or version 7
+// without its inputs and its outputs would never be stored), version 7
 // (which delivers no log of an attempt whose init container failed, so a
 // release check's compile that failed in dbt would reach release-controller
-// and remediation without dbt's error). A change to
+// and remediation without dbt's error) or version 8 (which stamps no output
+// and checks no input's stamp, so a file changed in storage would reach a
+// container that holds the warehouse login). A change to
 // the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 8
+const ProtocolVersion uint32 = 9
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.
@@ -118,6 +121,33 @@ const MaxOutputBytes = 1 << 30
 
 // FileChunkBytes is how many bytes of a file one FileChunk carries at most.
 const FileChunkBytes = 1 << 20
+
+// StampChunkBytes is how many bytes of stamps, the members' names and their
+// stamps together, one FileChunk carries at most. An output's stamps cross in
+// the chunks before its first byte, which carry no data, the first of them
+// naming the file, so execution-controller holds every stamp before it
+// stores any member.
+const StampChunkBytes = 1 << 20
+
+// MaxStampBytes bounds the stamps of one output, the members' names and their
+// stamps together, room for some 150,000 members: execution-controller
+// refuses a delivery whose stamps are larger, which bounds the memory it
+// holds them in, since each stamp takes StampChars of them.
+const MaxStampBytes = 16 << 20
+
+// StampChars is how many characters a stamp has: HMAC-SHA256 in lowercase
+// hex.
+const StampChars = 64
+
+// IsStamp reports whether s has a stamp's shape: StampChars lowercase hex
+// digits. Only the worker can tell whether a stamp matches a file.
+func IsStamp(s string) bool {
+	return len(s) == StampChars && strings.Trim(s, "0123456789abcdef") == ""
+}
+
+// StampBytes is what the stamp of member counts toward StampChunkBytes and
+// MaxStampBytes: the member's name and the stamp.
+func StampBytes(member, stamp string) int { return len(member) + len(stamp) }
 
 // ExitTailLines is how many of the main container's last lines an exit
 // record carries, after every long run of rows in the log was cut

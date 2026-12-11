@@ -14,7 +14,8 @@
     },
     "start_timeout_seconds": 900,
     "deadline_seconds": 2700,
-    "stop_on_start_error": true
+    "stop_on_start_error": true,
+    "fix": true
   },
   "scratch": [
     "parse-cache",
@@ -233,7 +234,11 @@
       "scratch": "parse-cache",
       "name": "partial_parse.msgpack",
       "optional": true,
-      "cache_key": "parse-cache/sales/candidate/rel-669e6eb5"
+      "cache_key": "parse-cache/sales/candidate/rel-669e6eb5",
+      "stamp_name": {
+        "release": "rel-669e6eb5",
+        "path": "sales/partial_parse.candidate.msgpack"
+      }
     }
   ]
 }

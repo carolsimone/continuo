@@ -213,3 +213,90 @@ func TestTwoCopiesOfOneVersionWrittenAtOnceStayReadable(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "aaaa", readAll(t, body))
 }
+
+// A buffer holds an input the worker checks before it serves it: it reads
+// whole from its start, again after a seek, and its file goes once it is
+// closed; a body over the limit is refused, leaving nothing behind.
+func TestABufferHoldsAnInputUntilItIsClosed(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "buffers")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "left-by-an-earlier-run"), []byte("x"), 0o600))
+	b, err := diskfiles.NewBuffers(dir, 64<<20)
+	require.NoError(t, err)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "a buffer left by an earlier run goes when the worker starts")
+
+	held, err := b.Buffer(strings.NewReader("select 1"), 8, 64)
+	require.NoError(t, err)
+	first, err := io.ReadAll(held)
+	require.NoError(t, err)
+	assert.Equal(t, "select 1", string(first))
+	_, err = held.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+	again, err := io.ReadAll(held)
+	require.NoError(t, err)
+	assert.Equal(t, "select 1", string(again))
+	require.NoError(t, held.Close())
+	entries, err = os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "a closed buffer leaves no file")
+
+	_, err = b.Buffer(strings.NewReader("select 1"), 8, 4)
+	require.ErrorIs(t, err, ports.ErrTooLarge)
+	entries, err = os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+
+	// A body larger than what a buffer keeps in memory goes to the disk, and
+	// reads the same from its start.
+	big := strings.Repeat("parse cache ", diskfiles.MemoryBufferBytes/10)
+	held, err = b.Buffer(strings.NewReader(big), int64(len(big)), int64(len(big)))
+	require.NoError(t, err)
+	got, err := io.ReadAll(held)
+	require.NoError(t, err)
+	assert.Equal(t, big, string(got))
+	_, err = held.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+	got, err = io.ReadAll(held)
+	require.NoError(t, err)
+	assert.Equal(t, big, string(got))
+	require.NoError(t, held.Close())
+	_, err = b.Buffer(strings.NewReader(big), int64(len(big)), int64(len(big))-1)
+	require.ErrorIs(t, err, ports.ErrTooLarge)
+}
+
+// The buffers on disk stay within the bytes they were given: room for an
+// input's size is reserved before any byte is written, an input that does not
+// fit beside the buffers open now is ErrNoBufferRoomNow until one of them is
+// closed, and one larger than all of those bytes is ErrTooLarge. A body held
+// in memory takes none of them, and a body longer than its size is refused.
+func TestBuffersOnDiskStayWithinTheirBytes(t *testing.T) {
+	b, err := diskfiles.NewBuffers(t.TempDir(), 1<<20)
+	require.NoError(t, err)
+	input := strings.Repeat("p", 600<<10)
+
+	first, err := b.Buffer(strings.NewReader(input), int64(len(input)), 1<<30)
+	require.NoError(t, err)
+	_, err = b.Buffer(strings.NewReader(input), int64(len(input)), 1<<30)
+	require.ErrorIs(t, err, ports.ErrNoBufferRoomNow, "600 KiB more does not fit in 1 MiB beside the first")
+	small, err := b.Buffer(strings.NewReader("select 1"), 8, 1<<30)
+	require.NoError(t, err, "a body held in memory takes no room on the disk")
+	require.NoError(t, small.Close())
+
+	require.NoError(t, first.Close())
+	second, err := b.Buffer(strings.NewReader(input), int64(len(input)), 1<<30)
+	require.NoError(t, err, "closing the first gave its room back")
+	require.NoError(t, second.Close())
+
+	huge := strings.Repeat("p", 2<<20)
+	_, err = b.Buffer(strings.NewReader(huge), int64(len(huge)), 1<<30)
+	require.ErrorIs(t, err, ports.ErrTooLarge, "larger than every byte the buffers have")
+
+	_, err = b.Buffer(strings.NewReader(input), int64(len(input))-1, 1<<30)
+	require.Error(t, err, "a body longer than its size")
+	require.NotErrorIs(t, err, ports.ErrTooLarge)
+	again, err := b.Buffer(strings.NewReader(input), int64(len(input)), 1<<30)
+	require.NoError(t, err, "a refused body gave its room back")
+	require.NoError(t, again.Close())
+}

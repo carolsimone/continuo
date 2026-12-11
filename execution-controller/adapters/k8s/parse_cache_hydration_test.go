@@ -188,7 +188,8 @@ func TestBuildSeedBuildPodSpec_StagesTheCandidateParseCache(t *testing.T) {
 
 	assert.Empty(t, plan.spec.InitContainers)
 	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
-		CacheKey: "parse-cache/service-1/candidate/rel123"}}, plan.inputs)
+		CacheKey:  "parse-cache/service-1/candidate/rel123",
+		StampName: recipe.StampName{Release: "rel123", Path: "service-1/partial_parse.candidate.msgpack"}}}, plan.inputs)
 	assert.Equal(t, artifacts.ParseCacheCandidateURI("continuo", "service-1", "rel123"), plan.files["parse-cache"].Location)
 	for name := range envVarsByName(plan.spec.Containers[0].Env) {
 		assert.False(t, strings.HasPrefix(name, "AWS_") || strings.HasPrefix(name, "S3_"),

@@ -63,7 +63,11 @@ var legKinds = map[model.Mode]string{
 // carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
 // project_name, and schema_name and table_name for a node), its start timeout
 // is the observer's and its deadline the start timeout plus the leg's
-// timeout. A request whose Job cannot run (an undeclared node type, an
+// timeout; a leg that lays a fix's overlay over the project is marked as
+// running a fix's code (recipe.Job.Fix), and each file a Job
+// of the worker's cluster produced is named by the stamp name the worker
+// stamped it under (the stamp names of service/artifacts). A request whose Job
+// cannot run (an undeclared node type, an
 // unknown validation op, a changed node with no compiled SQL, a team image
 // with no tag, a manifest URI that names no manifest, no validation image or
 // warehouse Secret) and a mode that is no leg are refused, permanently.
@@ -104,7 +108,8 @@ func (d *Deployer) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wo
 		return workerconn.RunPlan{}, fmt.Errorf("job %s: deadline: %w", params.JobName, err)
 	}
 	r.Job = recipe.Job{Name: params.JobName, Kind: kind, Labels: legJobLabels(mode, params),
-		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true}
+		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
+		Fix: params.laysFixCode()}
 	r.Inputs, r.Outputs = plan.inputs, plan.outputs
 	return workerconn.RunPlan{Recipe: r, Files: plan.files}, nil
 }

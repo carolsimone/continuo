@@ -118,9 +118,10 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 	assert.Equal(t, []time.Duration{0, 0}, workerconn.LeaveOffsets(2, 0))
 }
 
-// Protocol 8 is the one whose workers deliver the log of the init container
-// that failed when the recipe's main container never started, after protocol
-// 7 made them stage the files a recipe names: a worker of protocol 1 acts on
+// Protocol 9 is the one whose workers stamp every output and check the stamp
+// of every input a container with a Secret reads, after protocol 8 made them
+// deliver the log of the init container that failed when the recipe's main
+// container never started: a worker of protocol 1 acts on
 // no intent, one of protocol 2 never
 // ends a snapshot, so an intent would never reach it, one of protocol 3
 // ignores a StopRun, so a cancelled run's Jobs would keep running, one of
@@ -131,13 +132,15 @@ func TestLeaveOffsetsSpreadOverTheWindow(t *testing.T) {
 // protocol 6 drops a recipe's files, so a dbt task would run without its
 // parse cache and an output would never be stored, and one of protocol 7
 // delivers no log of an attempt whose init container failed, so a release
-// check's compile that failed in dbt would come without dbt's error. All
-// seven are refused, naming the version to upgrade to.
+// check's compile that failed in dbt would come without dbt's error, and one
+// of protocol 8 stamps no output and checks no input's stamp, so a file
+// changed in storage would reach a container that holds the warehouse login.
+// All eight are refused, naming the version to upgrade to.
 func TestAWorkerOfAnOlderProtocolIsRefused(t *testing.T) {
-	require.Equal(t, uint32(8), workerprotocol.ProtocolVersion)
+	require.Equal(t, uint32(9), workerprotocol.ProtocolVersion)
 	j := workerconn.NewJudge("", workerprotocol.ProtocolVersion)
 	id := workerconn.Identity{TenantID: "default", WorkerID: "worker"}
-	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7} {
+	for _, older := range []uint32{1, 2, 3, 4, 5, 6, 7, 8} {
 		refusal := j.Hello(id, workerconn.Hello{WorkerID: "worker", ProtocolVersions: []uint32{older}})
 		require.NotNil(t, refusal, "protocol %d", older)
 		assert.Equal(t, model.WorkerConnectionRefusalProtocolUnsupported, refusal.Reason)

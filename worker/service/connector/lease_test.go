@@ -18,6 +18,7 @@ import (
 
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -160,9 +161,17 @@ func TestTheOldConnectionClosesBeforeANewOneOpens(t *testing.T) {
 	assert.Equal(t, []string{"open", "close first", "open"}, events)
 }
 
-// selfSigned makes a key and a certificate for it, naming worker, valid from
-// notBefore to notAfter.
+// selfSigned makes a key and a certificate for it, naming worker and the
+// tenant acme, valid from notBefore to notAfter.
 func selfSigned(t *testing.T, worker string, notBefore, notAfter time.Time) identity.Identity {
+	t.Helper()
+	return selfSignedFor(t, worker, []string{"acme"}, notBefore, notAfter)
+}
+
+// selfSignedFor makes a key and a certificate for it, naming worker and the
+// organizations, valid from notBefore to notAfter: the certificate names a
+// tenant only when it names one organization.
+func selfSignedFor(t *testing.T, worker string, organizations []string, notBefore, notAfter time.Time) identity.Identity {
 	t.Helper()
 	keyPEM, err := identity.NewKey()
 	require.NoError(t, err)
@@ -175,7 +184,7 @@ func selfSigned(t *testing.T, worker string, notBefore, notAfter time.Time) iden
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "ca"}, IsCA: true,
 		BasicConstraintsValid: true, NotBefore: notBefore, NotAfter: notAfter.Add(time.Hour)}
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(2),
-		Subject: pkix.Name{CommonName: worker}, NotBefore: notBefore, NotAfter: notAfter}, ca, &key.PublicKey, caKey)
+		Subject: pkix.Name{CommonName: worker, Organization: organizations}, NotBefore: notBefore, NotAfter: notAfter}, ca, &key.PublicKey, caKey)
 	require.NoError(t, err)
 	return identity.Identity{Key: keyPEM, Certificate: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 }
@@ -192,6 +201,8 @@ func TestTheCertificateIsRenewedOnTheConnection(t *testing.T) {
 	h.carrier.streams <- s
 	run(t, h)
 	recvHello(t, s)
+	atHello, _ := store.Load(context.Background())
+	keyAtHello := atHello.StampKey
 
 	var renew *protocol.Renew
 	deadline := time.After(5 * time.Second)
@@ -218,6 +229,8 @@ func TestTheCertificateIsRenewedOnTheConnection(t *testing.T) {
 	}, 5*time.Second, 10*time.Millisecond)
 	got, _ := store.Load(context.Background())
 	assert.Equal(t, id.Key, got.Key, "renewal keeps the worker's key")
+	assert.Len(t, got.StampKey, stamp.KeyBytes)
+	assert.Equal(t, keyAtHello, got.StampKey, "renewal keeps the worker's stamp key")
 	assert.Zero(t, h.carrier.registerCount())
 }
 

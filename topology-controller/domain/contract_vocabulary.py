@@ -136,11 +136,13 @@ class WorkerEnding(StrEnum):
 
 
 class WorkerRefusal(StrEnum):
-    """Why the worker refused a Run before it created a Job. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused."""
+    """Why the worker refused a Run before it created a Job, or a file a Job's recipe stages in. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused."""
     RECIPE_UNSUPPORTED = "recipe_unsupported"
     RUN_FENCED = "run_fenced"
     START_BY_PASSED = "start_by_passed"
     CLOCK_OFF = "clock_off"
+    STAMP_MISMATCH = "stamp_mismatch"
+    FOLDER_REFUSED = "folder_refused"
 
 
 class IntentWithdrawalReason(StrEnum):
@@ -163,6 +165,7 @@ class WorkerFileState(StrEnum):
     STAGED = "staged"
     ABSENT = "absent"
     FAILED = "failed"
+    REFUSED = "refused"
     STORED = "stored"
     MISSING = "missing"
 

@@ -28,14 +28,23 @@ func TestIdentityIsKeptInTheIdentitySecret(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, identity.Identity{}, empty)
 
-	require.NoError(t, s.Save(ctx, identity.Identity{Key: []byte("KEY"), Certificate: []byte("CERT")}))
+	saved := identity.Identity{Key: []byte("KEY"), Certificate: []byte("CERT"), StampKey: []byte("STAMP")}
+	require.NoError(t, s.Save(ctx, saved))
 
 	got, err := k8ssecrets.New(client, "ns", "worker-identity", "worker-registration").Load(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, identity.Identity{Key: []byte("KEY"), Certificate: []byte("CERT")}, got)
+	assert.Equal(t, saved, got)
 	sec, err := client.CoreV1().Secrets("ns").Get(ctx, "worker-identity", metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []byte("kept"), sec.Data["note"])
+	assert.Equal(t, []byte("STAMP"), sec.Data[k8ssecrets.StampKey], "the stamp key is kept under its own key")
+
+	renewed := saved
+	renewed.Certificate = []byte("RENEWED")
+	require.NoError(t, s.Save(ctx, renewed))
+	got, err = s.Load(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, renewed, got, "a renewal that changes only the certificate keeps the stamp key")
 }
 
 func TestAMissingIdentitySecretIsAnErrorNamingIt(t *testing.T) {

@@ -49,11 +49,26 @@ type fakeS3 struct {
 type fakeObject struct {
 	body     []byte
 	modified time.Time
+	// meta holds the object's x-amz-meta-* headers, as S3 keeps them.
+	meta http.Header
 }
 
 type fakeUpload struct {
 	bucket, key string
 	parts       map[int][]byte
+	meta        http.Header
+}
+
+// userMetadata is the x-amz-meta-* headers of h, which S3 keeps with the
+// object a request writes.
+func userMetadata(h http.Header) http.Header {
+	meta := http.Header{}
+	for k, v := range h {
+		if strings.HasPrefix(strings.ToLower(k), "x-amz-meta-") {
+			meta[k] = v
+		}
+	}
+	return meta
 }
 
 // newFakeS3 returns a fakeS3 holding a one-byte object at each of paths
@@ -80,7 +95,7 @@ func (f *fakeS3) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && q.Has("delete"):
 		f.deleteObjects(w, r, bucket)
 	case r.Method == http.MethodPost && q.Has("uploads"):
-		f.createUpload(w, bucket, key)
+		f.createUpload(w, r, bucket, key)
 	case r.Method == http.MethodPost && q.Has("uploadId"):
 		f.completeUpload(w, r, bucket, key, q.Get("uploadId"))
 	case r.Method == http.MethodPut && q.Has("uploadId"):
@@ -123,6 +138,9 @@ func (f *fakeS3) headObject(w http.ResponseWriter, path string) {
 	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(obj.body)))
 	w.Header().Set("ETag", `"`+etag(obj.body)+`"`)
+	for k, v := range obj.meta {
+		w.Header()[k] = v
+	}
 	w.WriteHeader(http.StatusOK)
 }
 
@@ -133,7 +151,7 @@ func (f *fakeS3) putObject(w http.ResponseWriter, r *http.Request, path string) 
 		return
 	}
 	f.mu.Lock()
-	f.objects[path] = fakeObject{body: body, modified: time.Now()}
+	f.objects[path] = fakeObject{body: body, modified: time.Now(), meta: userMetadata(r.Header)}
 	f.mu.Unlock()
 	w.WriteHeader(http.StatusOK)
 }
@@ -206,11 +224,11 @@ func (f *fakeS3) deleteObjects(w http.ResponseWriter, r *http.Request, bucket st
 	_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` + failures.String() + `</DeleteResult>`))
 }
 
-func (f *fakeS3) createUpload(w http.ResponseWriter, bucket, key string) {
+func (f *fakeS3) createUpload(w http.ResponseWriter, r *http.Request, bucket, key string) {
 	f.mu.Lock()
 	f.nextID++
 	id := "upload-" + strconv.Itoa(f.nextID)
-	f.uploads[id] = &fakeUpload{bucket: bucket, key: key, parts: map[int][]byte{}}
+	f.uploads[id] = &fakeUpload{bucket: bucket, key: key, parts: map[int][]byte{}, meta: userMetadata(r.Header)}
 	f.mu.Unlock()
 	writeXML(w, initiateMultipartUploadResult{Bucket: bucket, Key: key, UploadID: id})
 }
@@ -312,7 +330,7 @@ func (f *fakeS3) completeUpload(w http.ResponseWriter, r *http.Request, bucket, 
 		last = p.PartNumber
 		assembled = append(assembled, stored...)
 	}
-	f.objects[bucket+"/"+key] = fakeObject{body: assembled, modified: time.Now()}
+	f.objects[bucket+"/"+key] = fakeObject{body: assembled, modified: time.Now(), meta: up.meta}
 	delete(f.uploads, id)
 	writeXML(w, completeMultipartUploadResult{Bucket: bucket, Key: key, ETag: `"` + etag(assembled) + `"`})
 }

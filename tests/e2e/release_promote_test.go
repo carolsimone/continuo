@@ -68,8 +68,12 @@ const probeUniqueID = "e2e_schema.rel_probe"
 // via StartSingleNodeRun, which go through the worker: the first pulls the
 // promoted image by its digest and runs with the parse cache the compile leg
 // just stored for that image, which the worker's stage-in step staged
-// (parse_cache='hydrated'); deleting that file and running again must still
-// succeed, recording parse_cache='degraded'.
+// (parse_cache='hydrated'), the worker having checked the stamp it made of
+// that file when the compile leg staged it out (as it checked the stamp of
+// rel_probe's compiled SQL before the validation read it). Changing the file
+// in storage, its stamp kept, and running again must still succeed, without
+// the parse cache (parse_cache='degraded', the reason naming the stamp); and
+// so must a run once the file is deleted.
 func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -77,9 +81,9 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 
 	// additive polls: assertValidationRequestedNodes(8m) + waitForReleasePromoted(10m)
 	// + waitForTopologySwap(2m) + waitForNodeVersion(2m) + waitForLiveIndexOf(2m)
-	// + 2x(verifySchedulerSucceeded 2m + waitForParseCache 3m) = 34m, and 2m
+	// + 3x(verifySchedulerSucceeded 2m + waitForParseCache 3m) = 39m, and 2m
 	// for building the CLI.
-	ctx, cancel := context.WithTimeout(context.Background(), 36*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 41*time.Minute)
 	defer cancel()
 
 	clients := setupClients(t, ctx)
@@ -250,7 +254,20 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	waitForParseCache(t, ctx, clients.runControllerDB, firstRunID, "hydrated", 3*time.Minute)
 	t.Log("✅ post-promote run succeeded through the worker on the promoted image, with the staged parse cache")
 
-	// 10. With the stored file deleted, the run still succeeds and records
+	// 10. Someone on continuo's side changes the stored file and keeps the
+	//     stamp beside it: the worker refuses the changed copy before the pod
+	//     reads a byte of it (stamp_mismatch), the stage-in step leaves the
+	//     optional input out, and the run succeeds with dbt parsing the
+	//     project in full, recording why.
+	changeParseCacheProdArtifact(t, ctx, clients, changedProject, changedImage.Digest())
+	changedRunID, changedScheduleName := startRelProbeRun(t, ctx, clients)
+	defer cleanupSingleNodeRun(t, ctx, clients, changedRunID, changedScheduleName)
+	verifySchedulerSucceeded(t, ctx, clients, changedRunID)
+	reason := waitForParseCache(t, ctx, clients.runControllerDB, changedRunID, "degraded", 3*time.Minute)
+	require.Contains(t, reason, "does not match the stamp kept beside it", "the attempt says why it ran without its parse cache")
+	t.Log("✅ the run succeeded without the parse cache once the file no longer matched its stamp")
+
+	// 11. With the stored file deleted, the run still succeeds and records
 	//     parse_cache='degraded': execution-controller answers the worker
 	//     that no file is stored, so the worker drops the copy it kept and the
 	//     stage-in step leaves the optional input out, and dbt parses the
@@ -263,16 +280,40 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 	t.Log("✅ the run succeeded without the parse cache once its file was deleted")
 }
 
-// deleteParseCacheProdArtifact removes the prod-context partial-parse file of
-// the project's image named by imageDigest from MinIO, at the key the compile
-// leg writes it to and execution-controller reads it from for a release that
-// names its image's digest:
-// s3://<bucket>/<project>/parse-cache/sha256-<hex>/partial_parse.msgpack (see
+// changeParseCacheProdArtifact writes other bytes over the prod-context
+// partial-parse file of the project's image named by imageDigest, keeping the
+// metadata beside it, the stamp the worker made of the compile's file among
+// it, as code planted on continuo's side would.
+func changeParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *testClients, project, imageDigest string) {
+	t.Helper()
+	key := parseCacheProdKey(t, project, imageDigest)
+	head, err := clients.s3Client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(e2eS3Bucket), Key: aws.String(key)})
+	require.NoError(t, err, "read parse cache prod artifact s3://%s/%s", e2eS3Bucket, key)
+	require.NotEmpty(t, head.Metadata[stampMetadataKey], "the worker stamped the file when the compile leg staged it out")
+	_, err = clients.s3Client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket: aws.String(e2eS3Bucket), Key: aws.String(key), Metadata: head.Metadata,
+		Body: strings.NewReader("a parse cache whose code was changed after the worker stamped it"),
+	})
+	require.NoError(t, err, "change parse cache prod artifact s3://%s/%s", e2eS3Bucket, key)
+	t.Logf("changed parse cache prod artifact s3://%s/%s, its stamp kept", e2eS3Bucket, key)
+}
+
+// parseCacheProdKey is the object key of the prod-context partial-parse file
+// of the project's image named by imageDigest, which the compile leg writes
+// and execution-controller reads for a release that names its image's digest:
+// <project>/parse-cache/sha256-<hex>/partial_parse.msgpack (see
 // execution-controller/service/artifacts.ParseCacheProdURI).
-func deleteParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *testClients, project, imageDigest string) {
+func parseCacheProdKey(t *testing.T, project, imageDigest string) string {
 	t.Helper()
 	require.NotEmpty(t, imageDigest, "the release names its image's digest, so the cache sits under it")
-	key := fmt.Sprintf("%s/parse-cache/%s/partial_parse.msgpack", project, strings.ReplaceAll(imageDigest, ":", "-"))
+	return fmt.Sprintf("%s/parse-cache/%s/partial_parse.msgpack", project, strings.ReplaceAll(imageDigest, ":", "-"))
+}
+
+// deleteParseCacheProdArtifact removes the prod-context partial-parse file of
+// the project's image named by imageDigest from MinIO (parseCacheProdKey).
+func deleteParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *testClients, project, imageDigest string) {
+	t.Helper()
+	key := parseCacheProdKey(t, project, imageDigest)
 	_, err := clients.s3Client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(e2eS3Bucket),
 		Key:    aws.String(key),
@@ -731,6 +772,10 @@ func baselineProjects(t *testing.T, ctx context.Context, clients *testClients) m
 			imageTag := readProjectImageTag(t, ctx, clients, project)
 			projects[project] = projectInfo{imageTag: imageTag, nodes: nodes}
 		}
+	}
+	stamper := workerStamper(t, ctx)
+	for project := range projects {
+		stampBaselineCompiledSQL(t, ctx, clients, stamper, project)
 	}
 	return projects
 }

@@ -5,6 +5,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseCacheURIs(t *testing.T) {
@@ -27,4 +28,29 @@ func TestParseCacheProdURI_IsKeyedByTheImagesDigestWhenItHasOne(t *testing.T) {
 func TestManifestURI(t *testing.T) {
 	assert.Equal(t, "s3://b/svc/rel-1/manifest.json",
 		artifacts.ManifestURI("b", "svc", "rel-1"))
+}
+
+// A node's compiled SQL is named after the place it is stored: the project and
+// the release whose compile stamped it, which is not the validating release
+// for a node of a project that release does not compile. A place of any other
+// shape names no stamp, so the validation fails rather than read it
+// unchecked.
+func TestCompiledSQLStampName_NamesTheReleaseWhoseCompileStoredIt(t *testing.T) {
+	got, err := artifacts.CompiledSQLStampName("s3://b/finance/rel-41/compiled/model.finance.fct_revenue.sql")
+	require.NoError(t, err)
+	assert.Equal(t, artifacts.CompiledCodeStampName("finance", "rel-41").Member("model.finance.fct_revenue.sql"), got)
+
+	for _, uri := range []string{
+		"",
+		"finance/rel-41/compiled/model.finance.fct_revenue.sql",
+		"s3://b/finance/rel-41/model.finance.fct_revenue.sql",
+		"s3://b/finance/rel-41/compiled/",
+		"s3://b//rel-41/compiled/x.sql",
+		"s3://b/finance//compiled/x.sql",
+		"s3://b/finance/rel-41/compiled/sub/x.sql",
+		"s3://b/candidate-sql/rel-41/fx_csv.json",
+	} {
+		_, err := artifacts.CompiledSQLStampName(uri)
+		assert.Error(t, err, uri)
+	}
 }

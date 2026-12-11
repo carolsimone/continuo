@@ -573,7 +573,7 @@ vocabularies:
         description: a Job of the recipe's name already exists for another task or attempt, so the worker created none.
       - value: refused
         const: Refused
-        description: the worker refused the Run before it created a Job, for the worker_refusal word Exit's `refusal` names.
+        description: the worker refused the Run before it created a Job, or refused a required input of its recipe before any container of the recipe ran (stamp_mismatch), for the worker_refusal word Exit's `refusal` names.
       - value: stopped
         const: Stopped
         description: the worker ended the attempt because execution-controller asked it to stop, by deleting its Job and waiting until no pod of it could run again.
@@ -583,7 +583,7 @@ vocabularies:
 
   - name: worker_refusal
     const: WorkerRefusal
-    description: Why the worker refused a Run before it created a Job. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused.
+    description: Why the worker refused a Run before it created a Job, or a file a Job's recipe stages in. Travels as `refusal` on the worker protocol's Exit message (pkg/proto/worker/v1) whose ending is refused.
     values:
       - value: recipe_unsupported
         const: RecipeUnsupported
@@ -597,6 +597,12 @@ vocabularies:
       - value: clock_off
         const: ClockOff
         description: the worker's clock is more than 10 seconds off continuo's database clock, which execution-controller's heartbeat carries, so the worker cannot judge a start-by time and creates no Job; execution-controller fails the attempt worker_not_ready, or ends it stopped when a stop was asked for.
+      - value: stamp_mismatch
+        const: StampMismatch
+        description: a file the recipe stages in for a container with a secret does not match the stamp the worker made of it when a Job of its cluster staged it out (changed, of another release or path, made with another stamp key, or never stamped); a required one is refused before any container of the recipe runs, an optional one is left out.
+      - value: folder_refused
+        const: FolderRefused
+        description: a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
 
   - name: intent_withdrawal_reason
     const: IntentWithdrawalReason
@@ -642,6 +648,9 @@ vocabularies:
       - value: failed
         const: Failed
         description: the input could not be staged (the worker or execution-controller could not be reached in time, or the file could not be written); the FileEnd's detail says why.
+      - value: refused
+        const: Refused
+        description: the worker refused the input because it does not match its stamp (stamp_mismatch); the Job does not start without a required one and runs without an optional one. The FileEnd's detail says which stamp it should have matched.
       - value: stored
         const: Stored
         description: execution-controller stored the output where it keeps it.

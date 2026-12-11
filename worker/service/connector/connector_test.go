@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
@@ -72,7 +73,7 @@ type fakeStream struct {
 }
 
 // Deliver stores the file and answers the location logs/<attempt>.log.
-func (s *fakeStream) Deliver(_ context.Context, attempt, _, _ string, body io.Reader) (string, string, error) {
+func (s *fakeStream) Deliver(_ context.Context, attempt, _, _ string, body io.Reader, _ []stamp.Made) (string, string, error) {
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return "", "", err
@@ -157,6 +158,9 @@ type fakeCarrier struct {
 	shown         [][]byte
 	// onOpen, when set, runs at the start of every Open.
 	onOpen func()
+	// certificates, when set, are the certificates the registrations answer
+	// with, in order, in place of a made-up one.
+	certificates [][]byte
 }
 
 func (c *fakeCarrier) Register(ctx context.Context, ca []byte, workerID, token string, csr []byte) (protocol.Registered, *protocol.Refusal, error) {
@@ -169,6 +173,9 @@ func (c *fakeCarrier) Register(ctx context.Context, ca []byte, workerID, token s
 	}
 	if c.registerErr != nil {
 		return protocol.Registered{}, c.registerErr, nil
+	}
+	if len(c.certificates) >= c.registers {
+		return protocol.Registered{Certificate: c.certificates[c.registers-1], TenantID: "default"}, nil, nil
 	}
 	return protocol.Registered{Certificate: []byte(fmt.Sprintf("cert-%d", c.registers)), TenantID: "default"}, nil, nil
 }

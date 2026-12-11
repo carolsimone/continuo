@@ -15,7 +15,8 @@ import (
 // describes; what the record means is decided here (Facts, then Classify).
 type ExitRecord struct {
 	Ending pkgmodel.WorkerEnding
-	// Refusal is why the worker refused the Run, when Ending is refused.
+	// Refusal is why the worker refused the Run, or a required input of its
+	// recipe, when Ending is refused.
 	Refusal pkgmodel.WorkerRefusal
 	// PlatformText is what Kubernetes, or the worker, said about the ending.
 	PlatformText string

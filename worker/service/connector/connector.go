@@ -25,6 +25,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
 	"github.com/carolsimone/continuo/worker/domain/reconnect"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
@@ -76,6 +77,10 @@ type Connector struct {
 	// last heartbeat, on this connection or an earlier one; the attempt owner
 	// reads it too (WithClock).
 	clock *clock.Gauge
+	// stamps holds the stamper of the worker's stamp key and tenant, set
+	// whenever the connector loads or makes the worker's identity; the files
+	// service reads it (WithStamps).
+	stamps *stamp.Keyring
 }
 
 // Option changes how New builds a Connector.
@@ -103,6 +108,11 @@ func WithAttempts(a ports.Attempts) Option { return func(c *Connector) { c.attem
 // of its own.
 func WithClock(gauge *clock.Gauge) Option { return func(c *Connector) { c.clock = gauge } }
 
+// WithStamps sets ring to the stamper of the worker's stamp key, for the
+// tenant its certificate names, whenever the connector loads the worker's
+// identity or registers. Without it the connector keeps a keyring of its own.
+func WithStamps(ring *stamp.Keyring) Option { return func(c *Connector) { c.stamps = ring } }
+
 // WithRandom replaces the source of the random part of each reconnect wait.
 func WithRandom(f func() float64) Option { return func(c *Connector) { c.random = f } }
 
@@ -128,7 +138,7 @@ func New(cfg Config, carrier ports.Carrier, identities ports.IdentityStore, regi
 	}
 	c := &Connector{cfg: cfg, carrier: carrier, identities: identities, registration: registration, logger: logger,
 		observer: noObserver{}, status: noStatus{}, attempts: &noAttempts{out: make(chan protocol.Outgoing)},
-		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}}
+		random: rand.Float64, sleep: sleepContext, now: time.Now, clock: &clock.Gauge{}, stamps: &stamp.Keyring{}}
 	c.needsRegistration = func(id identity.Identity) (bool, string) { return id.RegistrationNeeded(c.now(), c.cfg.WorkerID) }
 	for _, o := range opts {
 		o(c)
@@ -290,7 +300,10 @@ func (c *Connector) noteCertificate(err error) {
 
 // identity returns the stored identity, after registering when it has no
 // usable certificate or execution-controller refused the one it has. A worker
-// that has a key keeps it.
+// that has a key keeps it. Every registration makes a new stamp key, so a
+// worker that registered again matches no stamp it made before; an identity
+// that holds no usable stamp key gets one. Either way the keyring gets the
+// stamper of the key kept, for the worker's tenant.
 func (c *Connector) identity(ctx context.Context, reg ports.Registration) (identity.Identity, error) {
 	id, err := c.identities.Load(ctx)
 	if err != nil {
@@ -304,6 +317,16 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 		need, why = true, "execution-controller refused the worker's certificate"
 	}
 	if !need {
+		if len(id.StampKey) != stamp.KeyBytes {
+			if id.StampKey, err = stamp.NewKey(); err != nil {
+				return identity.Identity{}, err
+			}
+			if err := c.identities.Save(ctx, id); err != nil {
+				return identity.Identity{}, fmt.Errorf("keep the worker's stamp key: %w", err)
+			}
+			c.logger.Info("Made the worker's stamp key")
+		}
+		c.useStamps(id)
 		return id, nil
 	}
 	if _, err := identity.CertificateRequest(id.Key, c.cfg.WorkerID); err != nil {
@@ -331,14 +354,33 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 		return identity.Identity{}, fmt.Errorf("register: %w", refusedError{refusal})
 	}
 	id.Certificate = got.Certificate
+	if id.StampKey, err = stamp.NewKey(); err != nil {
+		return identity.Identity{}, err
+	}
 	if err := c.identities.Save(ctx, id); err != nil {
 		return identity.Identity{}, fmt.Errorf("keep the worker's identity: %w", err)
 	}
 	c.mu.Lock()
 	c.certificateBad = false
 	c.mu.Unlock()
+	c.useStamps(id)
 	c.logger.Info("Worker registered", "worker", c.cfg.WorkerID, "tenant", got.TenantID, "not_after", got.NotAfter)
 	return id, nil
+}
+
+// useStamps sets the keyring to the stamper of id's stamp key for the tenant
+// id's certificate names, after a registration and after a restart alike. A
+// stamper that cannot be made empties the keyring, logged: the worker then
+// refuses a file it cannot check and stores no output it cannot stamp, rather
+// than go on with a key its identity no longer holds.
+func (c *Connector) useStamps(id identity.Identity) {
+	stamper, err := id.Stamper()
+	if err != nil {
+		c.stamps.Clear()
+		c.logger.Warn("The worker cannot stamp or check files", "error", err)
+		return
+	}
+	c.stamps.Set(stamper)
 }
 
 // converse says Hello, waits for Welcome and then exchanges heartbeats until
@@ -541,7 +583,7 @@ func (c *Connector) DeliverLog(ctx context.Context, attemptID, log string) (stri
 	if err != nil {
 		return "", "", err
 	}
-	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindLog, "", strings.NewReader(log))
+	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindLog, "", strings.NewReader(log), nil)
 }
 
 // Fetch asks execution-controller for an input of an attempt on the open
@@ -554,14 +596,15 @@ func (c *Connector) Fetch(ctx context.Context, attemptID, file, have string) (po
 	return stream.Fetch(ctx, attemptID, file, have)
 }
 
-// DeliverOutput hands execution-controller an output of an attempt on the
-// open connection; with none open it fails, to be tried again.
-func (c *Connector) DeliverOutput(ctx context.Context, attemptID, file string, body io.Reader) (string, string, error) {
+// DeliverOutput hands execution-controller an output of an attempt, with the
+// stamps the worker made of it, on the open connection; with none open it
+// fails, to be tried again.
+func (c *Connector) DeliverOutput(ctx context.Context, attemptID, file string, body io.Reader, stamps []stamp.Made) (string, string, error) {
 	stream, err := c.open()
 	if err != nil {
 		return "", "", err
 	}
-	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindOutput, file, body)
+	return stream.Deliver(ctx, attemptID, workerprotocol.FileKindOutput, file, body, stamps)
 }
 
 // open returns the open control stream, whose connection carries the file
@@ -633,7 +676,8 @@ func (c *Connector) takeCertificate(ctx context.Context, r *renewal, answer prot
 	if answer.Issued == nil {
 		return
 	}
-	renewed := identity.Identity{Key: r.id.Key, Certificate: answer.Issued.Certificate}
+	renewed := r.id
+	renewed.Certificate = answer.Issued.Certificate
 	if err := c.identities.Save(ctx, renewed); err != nil {
 		r.stopped = true
 		c.logger.Error("Cannot keep the worker's renewed certificate", "error", err)

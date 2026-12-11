@@ -58,12 +58,14 @@ type Memory struct {
 	stores int
 }
 
-// stored is an object in a Memory: its bytes, when it was stored, and its
-// version, which every store of the object changes.
+// stored is an object in a Memory: its bytes, when it was stored, its
+// version, which every store of the object changes, and the metadata it was
+// written with.
 type stored struct {
 	body     []byte
 	modified time.Time
 	version  int
+	metadata map[string]string
 }
 
 var (
@@ -128,7 +130,7 @@ func (m *Memory) Get(_ context.Context, ref objectstore.Ref, maxBytes int64) ([]
 
 // Put implements objectstore.Writer. A stored write is recorded in Puts; a
 // write FailPut refuses stores nothing and is not recorded.
-func (m *Memory) Put(_ context.Context, ref objectstore.Ref, body []byte, contentType string) error {
+func (m *Memory) Put(_ context.Context, ref objectstore.Ref, body []byte, contentType string, opts ...objectstore.WriteOption) error {
 	if err := ref.Validate(); err != nil {
 		return err
 	}
@@ -139,21 +141,21 @@ func (m *Memory) Put(_ context.Context, ref objectstore.Ref, body []byte, conten
 	if err := m.failPut[ref]; err != nil {
 		return err
 	}
-	m.store(ref, bytes.Clone(body), contentType)
+	m.store(ref, bytes.Clone(body), contentType, objectstore.OptionsOf(opts).Metadata)
 	return nil
 }
 
-// store keeps body, which it owns, at ref and records the write. The caller
-// holds m.mu.
-func (m *Memory) store(ref objectstore.Ref, body []byte, contentType string) {
+// store keeps body, which it owns, at ref with a copy of metadata, and
+// records the write. The caller holds m.mu.
+func (m *Memory) store(ref objectstore.Ref, body []byte, contentType string, metadata map[string]string) {
 	m.stores++
-	m.objects[ref] = stored{body: body, modified: time.Now(), version: m.stores}
+	m.objects[ref] = stored{body: body, modified: time.Now(), version: m.stores, metadata: metadataCopy(metadata)}
 	m.puts = append(m.puts, Write{Ref: ref, Body: bytes.Clone(body), ContentType: contentType})
 }
 
-// Stat implements objectstore.Stater: the object's size and a version that
-// each store of it changes. A FailGet error applies to it, and it counts as a
-// request.
+// Stat implements objectstore.Stater: the object's size, a version that each
+// store of it changes, and the metadata it was written with, keys in lowercase
+// as S3 keeps them. A FailGet error applies to it, and it counts as a request.
 func (m *Memory) Stat(_ context.Context, ref objectstore.Ref) (objectstore.Version, error) {
 	if err := ref.Validate(); err != nil {
 		return objectstore.Version{}, err
@@ -169,7 +171,21 @@ func (m *Memory) Stat(_ context.Context, ref objectstore.Ref) (objectstore.Versi
 	if !ok {
 		return objectstore.Version{}, fmt.Errorf("%w: %s", objectstore.ErrNotFound, ref)
 	}
-	return objectstore.Version{Size: int64(len(obj.body)), Version: fmt.Sprintf("v%d", obj.version)}, nil
+	return objectstore.Version{Size: int64(len(obj.body)), Version: fmt.Sprintf("v%d", obj.version),
+		Metadata: metadataCopy(obj.metadata)}, nil
+}
+
+// metadataCopy is a copy of metadata with its keys in lowercase, nil when it
+// holds nothing.
+func metadataCopy(metadata map[string]string) map[string]string {
+	if len(metadata) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(metadata))
+	for k, v := range metadata {
+		out[strings.ToLower(k)] = v
+	}
+	return out
 }
 
 // GetStream implements objectstore.StreamReader. The stream reads a copy of the
@@ -236,7 +252,7 @@ func (m *Memory) Delete(_ context.Context, ref objectstore.Ref) error {
 // OpenWriter implements objectstore.StreamWriter. A write FailPut refuses fails
 // here, as a store refuses the multipart upload an object is written through,
 // and so does a ctx that is already done.
-func (m *Memory) OpenWriter(ctx context.Context, ref objectstore.Ref, contentType string) (objectstore.ObjectWriter, error) {
+func (m *Memory) OpenWriter(ctx context.Context, ref objectstore.Ref, contentType string, opts ...objectstore.WriteOption) (objectstore.ObjectWriter, error) {
 	if err := ref.Validate(); err != nil {
 		return nil, err
 	}
@@ -250,7 +266,7 @@ func (m *Memory) OpenWriter(ctx context.Context, ref objectstore.Ref, contentTyp
 	if err := m.failPut[ref]; err != nil {
 		return nil, err
 	}
-	return &memoryWriter{mem: m, ctx: ctx, ref: ref, contentType: contentType}, nil
+	return &memoryWriter{mem: m, ctx: ctx, ref: ref, contentType: contentType, metadata: objectstore.OptionsOf(opts).Metadata}, nil
 }
 
 // memoryWriter is the ObjectWriter of a Memory: it buffers what is written and
@@ -261,6 +277,7 @@ type memoryWriter struct {
 	ctx         context.Context
 	ref         objectstore.Ref // resolved
 	contentType string
+	metadata    map[string]string
 	buf         bytes.Buffer
 	state       writerState
 	err         error // a failed Close or a done ctx; every later Write and Close returns it
@@ -293,7 +310,7 @@ func (w *memoryWriter) Close() error {
 		w.err = err
 		return err
 	}
-	w.mem.store(w.ref, w.buf.Bytes(), w.contentType)
+	w.mem.store(w.ref, w.buf.Bytes(), w.contentType, w.metadata)
 	w.state = writerCompleted
 	w.buf = bytes.Buffer{}
 	return nil

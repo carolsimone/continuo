@@ -12,7 +12,20 @@ import (
 func dbtRun() recipe.Recipe {
 	r := plainDbtRun()
 	r.Inputs = []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
-		CacheKey: "parse-cache/svc/sha256-4be1"}}
+		CacheKey: "parse-cache/svc/sha256-4be1", StampName: recipe.StampName{Path: "parse-cache/svc/sha256-4be1/partial_parse.msgpack"}}}
+	return r
+}
+
+// compile is a recipe whose one container writes the release's manifest and
+// its compiled code archive, both stamped as files of release rel-1.
+func compile() recipe.Recipe {
+	r := plainDbtRun()
+	r.Job.Kind, r.Job.Fix = recipe.KindCompile, true
+	r.Outputs = []recipe.File{
+		{ID: "manifest", Scratch: "dbt-logs", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "manifest.json"}},
+		{ID: "compiled-code", Scratch: "dbt-logs", Name: "compiled-code.tar", Archive: true,
+			StampName: recipe.StampName{Release: "rel-1", Path: "compiled"}},
+	}
 	return r
 }
 
@@ -40,6 +53,21 @@ func plainDbtRun() recipe.Recipe {
 func TestARecipeOfOneMainContainerIsFollowable(t *testing.T) {
 	require.NoError(t, dbtRun().Check())
 	assert.Equal(t, "dbt-job", dbtRun().Main().Name)
+	require.NoError(t, compile().Check(), "a fix's compile whose outputs, an archive among them, are each stamped")
+}
+
+// A member of an archive is stamped under the archive's stamp name, with the
+// member's name after its path: the name a validation's recipe gives the
+// node's compiled SQL that the compile's archive held.
+func TestAMemberOfAnArchiveIsStampedUnderTheArchivesName(t *testing.T) {
+	archive := recipe.StampName{Release: "rel-1", Path: "compiled"}
+	assert.Equal(t, recipe.StampName{Release: "rel-1", Path: "compiled/model.sales.fct_orders.sql"},
+		archive.Member("model.sales.fct_orders.sql"))
+	assert.True(t, archive.Named())
+	assert.False(t, recipe.StampName{}.Named(), "a file with no stamp path is one continuo's side wrote")
+	assert.Equal(t, "release rel-1, path compiled", archive.String())
+	assert.Equal(t, "path sales/parse-cache/sha256-4be1/partial_parse.msgpack",
+		recipe.StampName{Path: "sales/parse-cache/sha256-4be1/partial_parse.msgpack"}.String(), "a file of no release")
 }
 
 // Check names what makes a recipe one the worker cannot follow.
@@ -79,18 +107,32 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 		},
 		"a file id that is no plain word": func(r *recipe.Recipe) { r.Inputs[0].ID = "Parse_Cache" },
 		"two files of one id": func(r *recipe.Recipe) {
-			r.Outputs = []recipe.File{{ID: "parse-cache", Scratch: "dbt-logs", Name: "x"}}
+			r.Outputs = []recipe.File{{ID: "parse-cache", Scratch: "dbt-logs", Name: "x", StampName: recipe.StampName{Path: "x"}}}
 		},
 		"a file in no scratch folder": func(r *recipe.Recipe) { r.Inputs[0].Scratch = "elsewhere" },
 		"a file named as a path":      func(r *recipe.Recipe) { r.Inputs[0].Name = "../partial_parse.msgpack" },
 		"a file with no name":         func(r *recipe.Recipe) { r.Inputs[0].Name = "" },
 		"two files at one place": func(r *recipe.Recipe) {
-			r.Outputs = []recipe.File{{ID: "copy", Scratch: "parse-cache", Name: "partial_parse.msgpack"}}
+			r.Outputs = []recipe.File{{ID: "copy", Scratch: "parse-cache", Name: "partial_parse.msgpack", StampName: recipe.StampName{Path: "copy"}}}
 		},
 		"an output with a cache key": func(r *recipe.Recipe) {
-			r.Outputs = []recipe.File{{ID: "m", Scratch: "dbt-logs", Name: "m.json", CacheKey: "k"}}
+			r.Outputs = []recipe.File{{ID: "m", Scratch: "dbt-logs", Name: "m.json", CacheKey: "k", StampName: recipe.StampName{Path: "m.json"}}}
 		},
 		"a cache key that is too long": func(r *recipe.Recipe) { r.Inputs[0].CacheKey = strings.Repeat("k", recipe.MaxCacheKeyBytes+1) },
+		"an output that names no stamp": func(r *recipe.Recipe) {
+			r.Outputs = []recipe.File{{ID: "m", Scratch: "dbt-logs", Name: "m.json"}}
+		},
+		"an input marked as an archive": func(r *recipe.Recipe) { r.Inputs[0].Archive = true },
+		"a stamp release with no path": func(r *recipe.Recipe) {
+			r.Inputs[0].StampName = recipe.StampName{Release: "rel-1"}
+		},
+		"a stamp path that is too long": func(r *recipe.Recipe) {
+			r.Inputs[0].StampName.Path = strings.Repeat("p", recipe.MaxStampNameBytes+1)
+		},
+		"a stamp release that is too long": func(r *recipe.Recipe) {
+			r.Inputs[0].StampName.Release = strings.Repeat("r", recipe.MaxStampNameBytes+1)
+		},
+		"a stamp path with a control character": func(r *recipe.Recipe) { r.Inputs[0].StampName.Path = "compiled/a\nb.sql" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := dbtRun()
@@ -101,11 +143,13 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 }
 
 func TestARecipeSurvivesItsJSONForm(t *testing.T) {
-	raw, err := recipe.Encode(dbtRun())
-	require.NoError(t, err)
-	back, err := recipe.Decode(raw)
-	require.NoError(t, err)
-	assert.Equal(t, dbtRun(), back)
+	for _, r := range []recipe.Recipe{dbtRun(), compile()} {
+		raw, err := recipe.Encode(r)
+		require.NoError(t, err)
+		back, err := recipe.Decode(raw)
+		require.NoError(t, err)
+		assert.Equal(t, r, back)
+	}
 }
 
 func TestDecodeRefusesTextThatIsNoRecipe(t *testing.T) {

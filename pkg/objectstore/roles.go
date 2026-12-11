@@ -15,11 +15,38 @@ type Reader interface {
 	Get(ctx context.Context, ref Ref, maxBytes int64) ([]byte, error)
 }
 
-// Writer writes one object, replacing any object at ref. A Ref with an empty
-// Bucket writes to the default bucket; a Ref that names no object is
-// ErrInvalidRef. Any other error keeps its cause.
+// Writer writes one object, replacing any object at ref, with the metadata
+// its options name (WithMetadata). A Ref with an empty Bucket writes to the
+// default bucket; a Ref that names no object is ErrInvalidRef. Any other
+// error keeps its cause.
 type Writer interface {
-	Put(ctx context.Context, ref Ref, body []byte, contentType string) error
+	Put(ctx context.Context, ref Ref, body []byte, contentType string, opts ...WriteOption) error
+}
+
+// WriteOption sets what Put and OpenWriter store with an object besides its
+// bytes and its content type.
+type WriteOption func(*WriteOptions)
+
+// WriteOptions is what the options of one write set.
+type WriteOptions struct {
+	// Metadata is stored with the object and replaced with it; Stat tells it.
+	Metadata map[string]string
+}
+
+// WithMetadata stores metadata with the object: each key of lowercase
+// letters, digits and '-', each value of printable ASCII, as S3 keeps them.
+func WithMetadata(metadata map[string]string) WriteOption {
+	return func(o *WriteOptions) { o.Metadata = metadata }
+}
+
+// OptionsOf is what opts set, for an implementation of Writer or
+// StreamWriter.
+func OptionsOf(opts []WriteOption) WriteOptions {
+	var o WriteOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	return o
 }
 
 // PrefixDeleter deletes every object of the default bucket whose key begins
@@ -61,6 +88,9 @@ type ObjectWriter interface {
 // Ref with an empty Bucket writes to the default bucket; a Ref that names no
 // object is ErrInvalidRef. Any other error keeps its cause.
 //
+// The options are those of Put: the metadata WithMetadata names is stored with
+// the object when Close completes it.
+//
 // Every writer OpenWriter returns must end in Close or Abort, or the upload it
 // opened stays in the store; the idiom is defer w.Abort() right after
 // OpenWriter, since Abort after a successful Close does nothing. A writer is
@@ -70,7 +100,7 @@ type ObjectWriter interface {
 // holds one part in memory, so an object is limited to 10,000 parts (about 78
 // GiB).
 type StreamWriter interface {
-	OpenWriter(ctx context.Context, ref Ref, contentType string) (ObjectWriter, error)
+	OpenWriter(ctx context.Context, ref Ref, contentType string, opts ...WriteOption) (ObjectWriter, error)
 }
 
 // StreamReader reads one object as a stream, without reading it whole. The
@@ -82,17 +112,19 @@ type StreamReader interface {
 	GetStream(ctx context.Context, ref Ref) (io.ReadCloser, error)
 }
 
-// Version is what Stat tells of one stored object: its size in bytes and its
-// version, an opaque word that changes whenever the object does.
+// Version is what Stat tells of one stored object: its size in bytes, its
+// version, an opaque word that changes whenever the object does, and the
+// metadata it was written with (WithMetadata), nil when none.
 type Version struct {
-	Size    int64
-	Version string
+	Size     int64
+	Version  string
+	Metadata map[string]string
 }
 
-// Stater tells the size and version of one object without reading it. A Ref
-// with an empty Bucket names the default bucket. A missing object is
-// ErrNotFound and a Ref that names no object ErrInvalidRef. Any other error
-// keeps its cause.
+// Stater tells the size, version and metadata of one object without reading
+// it. A Ref with an empty Bucket names the default bucket. A missing object
+// is ErrNotFound and a Ref that names no object ErrInvalidRef. Any other
+// error keeps its cause.
 type Stater interface {
 	Stat(ctx context.Context, ref Ref) (Version, error)
 }

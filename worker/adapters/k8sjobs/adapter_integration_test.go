@@ -312,7 +312,8 @@ func TestAJobWithOutputsAndARecordWithFilesSurviveTheAPIServer(t *testing.T) {
 	ctx := context.Background()
 	r := readGoldenRecipe(t, "dbt-run")
 	r.Scratch = append(r.Scratch, "out")
-	r.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}, {ID: "extras", Scratch: "out", Name: "extras.json", Optional: true}}
+	r.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}},
+		{ID: "extras", Scratch: "out", Name: "extras.json", Optional: true, StampName: recipe.StampName{Release: "rel-1", Path: "sales/extras.json"}}}
 	require.NoError(t, r.Check())
 	_, _, err := jobs.Create(ctx, "a-1", 1041, r)
 	require.NoError(t, err)
@@ -327,7 +328,9 @@ func TestAJobWithOutputsAndARecordWithFilesSurviveTheAPIServer(t *testing.T) {
 	held, err := jobs.List(ctx)
 	require.NoError(t, err)
 	require.Len(t, held, 1)
-	assert.Equal(t, []recipe.File{{ID: "manifest"}, {ID: "extras", Optional: true}}, held[0].Outputs)
+	assert.Equal(t, []recipe.File{{ID: "manifest", StampName: r.Outputs[0].StampName}, {ID: "extras", Optional: true, StampName: r.Outputs[1].StampName}},
+		held[0].Outputs, "each output with the name the worker stamps it under")
+	assert.Equal(t, []recipe.File{{ID: "parse-cache", Optional: true}}, held[0].Inputs)
 	require.NotNil(t, held[0].Sealed)
 	assert.Equal(t, rec, *held[0].Sealed)
 }

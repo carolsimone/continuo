@@ -640,15 +640,24 @@ worker:
     # copy used longest ago goes first. Reaches the worker as
     # WORKER_FILE_CACHE_BYTES.
     cacheBytes: 2147483648
+    # How many bytes the inputs the worker buffers on its disk, to check their
+    # stamps before a pod reads a byte, may take at once, from 67108864 (64 MiB)
+    # to 1099511627776 (1 TiB). An input that does not fit beside the ones
+    # buffered now is answered 503, and the stage-in step tries it up to 5 times
+    # in about 15 seconds; an input still without room, or larger than this, is
+    # not served: a parse cache is then left out, and a required input fails
+    # its attempt. Reaches the worker as WORKER_FILE_BUFFER_BYTES.
+    bufferBytes: 1073741824
     # How many file transfers between the worker and execution-controller run
     # at once, from 1 to 256 (WORKER_FILE_STREAMS).
     streams: 8
     # The size limit of the worker's file folder, an emptyDir that holds the
-    # copies and the outputs waiting to be handed on: larger than cacheBytes
-    # (the copies kept and the ones being written stay within it) by room for
-    # the outputs and for a replaced copy a pod still reads, or Kubernetes
-    # evicts the worker when the folder outgrows it. Install-time only: it
-    # sizes a volume.
+    # copies, the buffered inputs and the outputs waiting to be handed on:
+    # larger than cacheBytes and bufferBytes together (the copies kept and
+    # the ones being written stay within the one, the buffers within the
+    # other) by room for the outputs and for a replaced copy a pod still
+    # reads, or Kubernetes evicts the worker when the folder outgrows it.
+    # Install-time only: it sizes a volume.
     diskSizeLimit: 6Gi
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts

@@ -21,7 +21,8 @@ import (
 )
 
 // port is the worker's file port: it serves "cache" and "spec", answers
-// "absent" with 404 and "refused" with 403, fails "busy" once with 503, and
+// "absent" with 404, "refused" with 403 and "changed" with 422, as it answers
+// an input that does not match its stamp, fails "busy" once with 503, and
 // takes every PUT.
 type port struct {
 	busy atomic.Int32
@@ -45,6 +46,8 @@ func (p *port) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no file", http.StatusNotFound)
 	case "refused":
 		http.Error(w, "only a pod of Job x may use its links", http.StatusForbidden)
+	case "changed":
+		http.Error(w, "the input does not match its stamp", http.StatusUnprocessableEntity)
 	case "busy":
 		if p.busy.Add(1) == 1 {
 			http.Error(w, "execution-controller cannot be reached", http.StatusServiceUnavailable)
@@ -109,6 +112,32 @@ func TestStageInFailsOnARequiredInputItCouldNotStage(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerFileStateFailed, ends[0].State)
 	assert.Contains(t, ends[0].Detail, "only a pod of Job x may use its links")
 	assert.Equal(t, pkgmodel.WorkerFileStateAbsent, ends[1].State)
+}
+
+// An input the worker refuses because it does not match its stamp is printed
+// refused, with the worker's reason, and never tried again: an optional one
+// is left out, and a required one fails the step.
+func TestStageInPrintsAnInputThatDoesNotMatchItsStampAsRefused(t *testing.T) {
+	_, dir := setup(t, []stage.File{
+		{ID: "parse-cache", URL: "changed", Path: "partial_parse.msgpack", Optional: true},
+		{ID: "candidate", URL: "spec", Path: "compiled.sql"},
+	})
+	var out bytes.Buffer
+	require.NoError(t, stage.In(context.Background(), &out), "an optional input that does not match is left out")
+	_, err := os.Stat(filepath.Join(dir, "partial_parse.msgpack"))
+	assert.ErrorIs(t, err, os.ErrNotExist)
+	ends := attempt.PrintedFiles(out.String())
+	require.Len(t, ends, 2)
+	assert.Equal(t, pkgmodel.WorkerFileStateRefused, ends[0].State)
+	assert.Contains(t, ends[0].Detail, "the input does not match its stamp")
+	assert.Equal(t, pkgmodel.WorkerFileStateStaged, ends[1].State)
+
+	setup(t, []stage.File{{ID: "candidate", URL: "changed", Path: "compiled.sql"}})
+	out.Reset()
+	require.ErrorContains(t, stage.In(context.Background(), &out), "candidate")
+	ends = attempt.PrintedFiles(out.String())
+	require.Len(t, ends, 1)
+	assert.Equal(t, pkgmodel.WorkerFileStateRefused, ends[0].State)
 }
 
 func TestStageOutHandsOverEachOutputAndNamesTheOnesNotWritten(t *testing.T) {

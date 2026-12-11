@@ -29,7 +29,8 @@ type Record struct {
 	// execution-controller saves it with the record.
 	DoneUpTo uint64
 	Ending   pkgmodel.WorkerEnding
-	// Refusal is why the worker refused the Run, when Ending is refused.
+	// Refusal is why the worker refused the Run, or a required input of its
+	// recipe, when Ending is refused.
 	Refusal pkgmodel.WorkerRefusal
 	// PlatformText is what Kubernetes, or the worker, said about the ending.
 	PlatformText string

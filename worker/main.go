@@ -41,6 +41,7 @@ import (
 	"github.com/carolsimone/continuo/worker/config"
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/files"
@@ -127,7 +128,7 @@ func main() {
 	// attempt to its sealed exit record.
 	jobs := k8sjobs.New(clientset, k8sjobs.Settings{Namespace: cfg.Namespace, WorkerID: cfg.WorkerID,
 		JobServiceAccount: cfg.JobServiceAccount, JobTTL: cfg.JobTTL,
-		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}})
+		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}, Rules: cfg.Rules})
 	if err := jobs.Watch(ctx); err != nil {
 		logger.Error("Failed to watch the worker's Jobs", "error", err)
 		os.Exit(1)
@@ -136,16 +137,24 @@ func main() {
 	// refuses every Run with clock_off while it is more than
 	// workerprotocol.ClockOffsetLimit off.
 	gauge := &clock.Gauge{}
-	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge))
+	// The worker's own metrics count each refusal by its rule, the owner's
+	// refused Runs and the files service's refused inputs alike.
+	observed := workermetrics.New(metricsReg)
+	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge),
+		attempts.WithRules(cfg.Rules), attempts.WithRefusals(observed))
 	if err := owner.Restore(ctx); err != nil {
 		logger.Error("Failed to read the worker's Jobs", "error", err)
 		os.Exit(1)
 	}
 
+	// The connector keeps stamps up to date with the worker's identity: the key
+	// every registration makes, for the tenant the certificate names.
+	stamps := &stamp.Keyring{}
 	conn := connector.New(connector.Config{
 		WorkerID: cfg.WorkerID, Version: cfg.Version, JobCapacity: cfg.JobCapacity,
 	}, grpccarrier.New(cfg.ExecutionControllerAddr, cfg.ExecutionControllerServerName, cfg.Proxy), secrets, secrets.Registration(), logger,
-		connector.WithObserver(workermetrics.New(metricsReg)), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge))
+		connector.WithObserver(observed), connector.WithStatus(status), connector.WithAttempts(owner), connector.WithClock(gauge),
+		connector.WithStamps(stamps))
 	// The files the Jobs read and write move through the worker: the copies
 	// of the inputs that never change, and the outputs it holds until it hands
 	// them on, live in its file folder.
@@ -159,7 +168,13 @@ func main() {
 		logger.Error("Failed to prepare the output spool", "error", err)
 		os.Exit(1)
 	}
-	fileService := files.New(ctx, files.Config{Streams: cfg.FileStreams}, links, jobs, conn, cache, spool, logger)
+	buffers, err := diskfiles.NewBuffers(filepath.Join(cfg.FileDir, "buffers"), cfg.FileBufferBytes)
+	if err != nil {
+		logger.Error("Failed to prepare the input buffers", "error", err)
+		os.Exit(1)
+	}
+	fileService := files.New(ctx, files.Config{Streams: cfg.FileStreams}, links, jobs, conn, cache, spool, buffers, stamps, logger,
+		files.WithRefusals(observed))
 	if err := fileService.PruneOutputs(ctx, jobs); err != nil {
 		logger.Warn("Releasing the outputs of attempts whose Job is gone failed", "error", err)
 	}

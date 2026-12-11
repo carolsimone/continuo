@@ -42,10 +42,11 @@ service WorkerConnection {
 
   // Deliver hands execution-controller one file the worker holds for an
   // attempt: the first chunk names the attempt and the kind of file (and,
-  // for an output, the id the attempt's recipe gives it), and every chunk
-  // carries the next bytes. execution-controller stores the file once the
-  // worker closes its side, and answers where it stored it, or why it
-  // refused it. It shares the connection of the control stream, so a large
+  // for an output, the id the attempt's recipe gives it), the chunks before
+  // the first that carries data carry an output's stamps, and every chunk
+  // after them carries the next bytes. execution-controller stores the file
+  // once the worker closes its side, and answers where it stored it, or why
+  // it refused it. It shares the connection of the control stream, so a large
   // file never holds back an intent.
   rpc Deliver(stream FileChunk) returns (FileStored);
 
@@ -293,6 +294,16 @@ message RecipeFile {
   // under this key, which every attempt naming the key shares. It names no
   // storage address.
   string cache_key = 5;
+  // The name the worker stamps an output under, or the name an input's
+  // stamp must have been made under: the release the file belongs to (empty
+  // for a file of no release, such as the parse cache of an image) and its
+  // path among that release's files. Every output names a path; an input
+  // that names none is a file continuo's side wrote.
+  string stamp_release = 6;
+  string stamp_path = 7;
+  // True for an output that is a tar archive, whose members the worker
+  // stamps each as a file of its own, under the path stamp_path/<member>.
+  bool archive = 8;
 }
 
 message RecipeJob {
@@ -310,6 +321,10 @@ message RecipeJob {
   // Whether a start error that never resolves by itself (an image that
   // cannot be pulled, a missing Secret) ends the attempt at once.
   bool stop_on_start_error = 6;
+  // True for a Job of a fix's release check that lays the fix's code, which no
+  // person has reviewed, over the project: the worker's stamp and
+  // shared-folder rules do not apply to it.
+  bool fix = 7;
 }
 
 message RecipeContainer {
@@ -406,8 +421,8 @@ message Exit {
   // How the attempt ended, a word of the worker_ending vocabulary
   // (pkg/streams/contract.yaml).
   string ending = 4;
-  // Why the worker refused the Run, a word of the worker_refusal vocabulary,
-  // set when ending is refused.
+  // Why the worker refused the Run, or a required input of its recipe, a
+  // word of the worker_refusal vocabulary, set when ending is refused.
   string refusal = 5;
   // What Kubernetes, or the worker, said about the ending, for people to
   // read and never for deciding.
@@ -503,6 +518,20 @@ message FileChunk {
   // The id the attempt's recipe gives the output, set on the first chunk of
   // an output.
   string file = 4;
+  // The stamps the worker made of an output, set on the chunks before the
+  // first that carries data, at most workerprotocol.StampChunkBytes of names
+  // and stamps on each: one with no member for a plain file, one per member
+  // for an archive.
+  repeated FileStamp stamps = 5;
+}
+
+// FileStamp is the stamp of an output, or of one member of an output that is
+// an archive.
+message FileStamp {
+  // The member's name in the archive; empty for the whole file.
+  string member = 1;
+  // The stamp: HMAC-SHA256, in lowercase hex, which only the worker can make.
+  string stamp = 2;
 }
 
 // FetchRequest asks for one input of an attempt.
@@ -540,6 +569,10 @@ message FetchHeader {
   string version = 4;
   // The file's size in bytes.
   uint64 size = 5;
+  // The stamp the worker made of the stored file when it staged it out;
+  // empty for a file no worker stamped. Set with the version, unchanged
+  // included.
+  string stamp = 6;
 }
 
 // FileStored answers Deliver.

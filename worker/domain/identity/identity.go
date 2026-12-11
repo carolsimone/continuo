@@ -1,6 +1,7 @@
 // Package identity is the worker's own identity: the private key it makes and
-// never sends anywhere, and the certificate execution-controller signed for
-// it, which names its tenant and its id.
+// never sends anywhere, the certificate execution-controller signed for it,
+// which names its tenant and its id, and the key it stamps files with, which
+// never leaves it either.
 package identity
 
 import (
@@ -14,12 +15,38 @@ import (
 	"encoding/pem"
 	"fmt"
 	"time"
+
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 )
 
-// Identity is the worker's key and certificate, both PEM-encoded.
+// Identity is the worker's key and certificate, both PEM-encoded, and its
+// stamp key (domain/stamp), which every registration makes anew.
 type Identity struct {
 	Key         []byte
 	Certificate []byte
+	StampKey    []byte
+}
+
+// Tenant returns the tenant the certificate names (its organization).
+func (i Identity) Tenant() (string, error) {
+	cert, err := i.certificate()
+	if err != nil {
+		return "", err
+	}
+	if len(cert.Subject.Organization) != 1 || cert.Subject.Organization[0] == "" {
+		return "", fmt.Errorf("the worker's certificate names no tenant")
+	}
+	return cert.Subject.Organization[0], nil
+}
+
+// Stamper is the stamper of i's stamp key for the tenant i's certificate
+// names.
+func (i Identity) Stamper() (stamp.Stamper, error) {
+	tenant, err := i.Tenant()
+	if err != nil {
+		return stamp.Stamper{}, fmt.Errorf("its tenant cannot be read from its certificate: %w", err)
+	}
+	return stamp.NewStamper(i.StampKey, tenant)
 }
 
 // NewKey makes a new ECDSA P-256 private key, PEM-encoded as PKCS #8.

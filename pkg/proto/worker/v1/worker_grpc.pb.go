@@ -62,10 +62,11 @@ type WorkerConnectionClient interface {
 	Attempts(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[FromWorker, ToWorker], error)
 	// Deliver hands execution-controller one file the worker holds for an
 	// attempt: the first chunk names the attempt and the kind of file (and,
-	// for an output, the id the attempt's recipe gives it), and every chunk
-	// carries the next bytes. execution-controller stores the file once the
-	// worker closes its side, and answers where it stored it, or why it
-	// refused it. It shares the connection of the control stream, so a large
+	// for an output, the id the attempt's recipe gives it), the chunks before
+	// the first that carries data carry an output's stamps, and every chunk
+	// after them carries the next bytes. execution-controller stores the file
+	// once the worker closes its side, and answers where it stored it, or why
+	// it refused it. It shares the connection of the control stream, so a large
 	// file never holds back an intent.
 	Deliver(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[FileChunk, FileStored], error)
 	// Fetch hands the worker one input of an attempt it runs, the file the
@@ -177,10 +178,11 @@ type WorkerConnectionServer interface {
 	Attempts(grpc.BidiStreamingServer[FromWorker, ToWorker]) error
 	// Deliver hands execution-controller one file the worker holds for an
 	// attempt: the first chunk names the attempt and the kind of file (and,
-	// for an output, the id the attempt's recipe gives it), and every chunk
-	// carries the next bytes. execution-controller stores the file once the
-	// worker closes its side, and answers where it stored it, or why it
-	// refused it. It shares the connection of the control stream, so a large
+	// for an output, the id the attempt's recipe gives it), the chunks before
+	// the first that carries data carry an output's stamps, and every chunk
+	// after them carries the next bytes. execution-controller stores the file
+	// once the worker closes its side, and answers where it stored it, or why
+	// it refused it. It shares the connection of the control stream, so a large
 	// file never holds back an intent.
 	Deliver(grpc.ClientStreamingServer[FileChunk, FileStored]) error
 	// Fetch hands the worker one input of an attempt it runs, the file the

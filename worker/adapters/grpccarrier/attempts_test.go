@@ -1,7 +1,9 @@
 package grpccarrier_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -14,8 +16,10 @@ import (
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -43,17 +47,18 @@ func (f *fakeEC) Deliver(s workerv1.WorkerConnection_DeliverServer) error {
 	return s.SendAndClose(&workerv1.FileStored{Location: "files/" + att + "/" + strconv.Itoa(len(data))})
 }
 
-// Fetch serves f.fetchable: a file the fake holds, at version v1, in chunks
-// of workerprotocol.FileChunkBytes; "unchanged" for a request that has v1;
-// absent for one it does not hold.
+// Fetch serves f.fetchable: a file the fake holds, at version v1, with the
+// stamp "stamp-of-<file>", in chunks of workerprotocol.FileChunkBytes;
+// "unchanged", with the stamp, for a request that has v1; absent for one it
+// does not hold.
 func (f *fakeEC) Fetch(req *workerv1.FetchRequest, s workerv1.WorkerConnection_FetchServer) error {
 	data, ok := f.fetchable[req.GetFile()]
-	h := &workerv1.FetchHeader{Version: "v1", Size: uint64(len(data))}
+	h := &workerv1.FetchHeader{Version: "v1", Size: uint64(len(data)), Stamp: "stamp-of-" + req.GetFile()}
 	switch {
 	case !ok:
 		h = &workerv1.FetchHeader{Absent: true}
 	case req.GetHave() == "v1":
-		h = &workerv1.FetchHeader{Unchanged: true, Version: "v1"}
+		h = &workerv1.FetchHeader{Unchanged: true, Version: "v1", Stamp: "stamp-of-" + req.GetFile()}
 	}
 	if err := s.Send(&workerv1.FetchChunk{Body: &workerv1.FetchChunk_Header{Header: h}}); err != nil || h.GetAbsent() || h.GetUnchanged() {
 		return err
@@ -144,7 +149,7 @@ func TestRunsProgressExitsAndFilesCrossTheCarrier(t *testing.T) {
 	assert.Equal(t, uint64(9), e.GetOutput()[0].GetBytes())
 
 	big := strings.Repeat("x", workerprotocol.FileChunkBytes+3)
-	location, refused, err := stream.Deliver(t.Context(), "a-7", workerprotocol.FileKindLog, "", strings.NewReader(big))
+	location, refused, err := stream.Deliver(t.Context(), "a-7", workerprotocol.FileKindLog, "", strings.NewReader(big), nil)
 	require.NoError(t, err)
 	assert.Empty(t, refused)
 	assert.Equal(t, "files/a-7/"+strconv.Itoa(len(big)), location)
@@ -239,6 +244,7 @@ func TestFilesCrossTheCarrierBothWays(t *testing.T) {
 	got, err := stream.Fetch(t.Context(), "a-1", "parse-cache", "")
 	require.NoError(t, err)
 	assert.Equal(t, "v1", got.Version)
+	assert.Equal(t, "stamp-of-parse-cache", got.Stamp, "the stamp kept beside the file")
 	assert.Equal(t, uint64(len(big)), got.Size)
 	data, err := io.ReadAll(got.Body)
 	require.NoError(t, err)
@@ -248,12 +254,14 @@ func TestFilesCrossTheCarrierBothWays(t *testing.T) {
 	got, err = stream.Fetch(t.Context(), "a-1", "parse-cache", "v1")
 	require.NoError(t, err)
 	assert.True(t, got.Unchanged)
+	assert.Equal(t, "stamp-of-parse-cache", got.Stamp, "an unchanged file's stamp comes with the answer")
 	assert.Nil(t, got.Body)
 	got, err = stream.Fetch(t.Context(), "a-1", "overlay", "")
 	require.NoError(t, err)
 	assert.True(t, got.Absent)
 
-	location, refused, err := stream.Deliver(t.Context(), "a-1", workerprotocol.FileKindOutput, "manifest", strings.NewReader("{}"))
+	stamps := []stamp.Made{{Member: "model.a.sql", Stamp: "s-a"}, {Member: "model.b.sql", Stamp: "s-b"}}
+	location, refused, err := stream.Deliver(t.Context(), "a-1", workerprotocol.FileKindOutput, "manifest", strings.NewReader("{}"), stamps)
 	require.NoError(t, err)
 	assert.Empty(t, refused)
 	assert.Equal(t, "files/a-1/2", location)
@@ -261,8 +269,11 @@ func TestFilesCrossTheCarrierBothWays(t *testing.T) {
 	first := f.delivered[0]
 	f.mu.Unlock()
 	assert.Equal(t, []string{"a-1", "output", "manifest"}, []string{first.GetAttempt(), first.GetKind(), first.GetFile()})
+	require.Len(t, first.GetStamps(), 2, "the first chunk carries the stamps")
+	assert.Equal(t, []string{"model.a.sql", "s-a", "model.b.sql", "s-b"}, []string{first.GetStamps()[0].GetMember(),
+		first.GetStamps()[0].GetStamp(), first.GetStamps()[1].GetMember(), first.GetStamps()[1].GetStamp()})
 
-	empty, _, err := stream.Deliver(t.Context(), "a-2", workerprotocol.FileKindOutput, "empty", strings.NewReader(""))
+	empty, _, err := stream.Deliver(t.Context(), "a-2", workerprotocol.FileKindOutput, "empty", strings.NewReader(""), []stamp.Made{{Stamp: "s"}})
 	require.NoError(t, err)
 	assert.Equal(t, "files/a-2/0", empty, "an empty file crosses as one chunk that names it")
 }
@@ -340,4 +351,44 @@ func TestARunsFilesCrossTheCarrier(t *testing.T) {
 	r := in.Intent.Run.Recipe
 	assert.Equal(t, []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true, CacheKey: "parse-cache/sales/v1"}}, r.Inputs)
 	assert.Equal(t, []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}}, r.Outputs)
+}
+
+// An archive with more stamps than one message holds is delivered whole: its
+// stamps cross first, in chunks that each stay within the message limit and
+// carry no data, the first of them naming the file, then its bytes, so every
+// member's stamp reaches execution-controller before any member does.
+func TestAnArchiveWithMoreStampsThanOneMessageHoldsIsDelivered(t *testing.T) {
+	f := startFakeEC(t)
+	stream, _ := openStream(t, f)
+	var stamps []stamp.Made
+	for i := range 40000 {
+		stamps = append(stamps, stamp.Made{Member: fmt.Sprintf("model.analytics.a_rather_long_model_name_%06d.sql", i), Stamp: strings.Repeat("f", 64)})
+	}
+	body := strings.Repeat("t", 2*workerprotocol.FileChunkBytes+3)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	location, refused, err := stream.Deliver(ctx, "a-1", workerprotocol.FileKindOutput, "compiled-code", strings.NewReader(body), stamps)
+	require.NoError(t, err)
+	assert.Empty(t, refused)
+	assert.Equal(t, fmt.Sprintf("files/a-1/%d", len(body)), location)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	first := f.delivered[0]
+	assert.Equal(t, []string{"a-1", "output", "compiled-code"}, []string{first.GetAttempt(), first.GetKind(), first.GetFile()})
+	var got []stamp.Made
+	dataSeen := false
+	for i, c := range f.delivered {
+		assert.LessOrEqual(t, proto.Size(c), workerprotocol.MaxMessageBytes, "chunk %d", i)
+		if len(c.GetStamps()) > 0 {
+			assert.False(t, dataSeen, "chunk %d carries stamps after data", i)
+			assert.Empty(t, c.GetData(), "chunk %d carries stamps and data", i)
+		}
+		dataSeen = dataSeen || len(c.GetData()) > 0
+		for _, s := range c.GetStamps() {
+			got = append(got, stamp.Made{Member: s.GetMember(), Stamp: s.GetStamp()})
+		}
+	}
+	assert.Equal(t, stamps, got, "every stamp, in order")
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 )
 
 // ErrCertificateRefused is the error a Carrier returns, wrapped, when
@@ -85,9 +86,10 @@ type Stream interface {
 	Close()
 	// Deliver hands execution-controller one file of an attempt, of kind
 	// (pkg/workerprotocol.FileKindLog or FileKindOutput, with the id the
-	// recipe gives an output), on the stream's connection, and returns where
-	// it was stored, or execution-controller's refusal.
-	Deliver(ctx context.Context, attempt, kind, file string, body io.Reader) (location, refused string, err error)
+	// recipe gives an output and the stamps the worker made of it), on the
+	// stream's connection, and returns where it was stored, or
+	// execution-controller's refusal.
+	Deliver(ctx context.Context, attempt, kind, file string, body io.Reader, stamps []stamp.Made) (location, refused string, err error)
 	// Fetch asks execution-controller for one input of an attempt on the
 	// stream's connection (Files.Fetch).
 	Fetch(ctx context.Context, attempt, file, have string) (Fetched, error)

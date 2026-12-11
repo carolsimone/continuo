@@ -31,6 +31,7 @@ var errsByToken = map[string]error{
 	"absent":      ports.ErrFileAbsent,
 	"large":       ports.ErrTooLarge,
 	"unavailable": ports.ErrFileUnavailable,
+	"changed":     fmt.Errorf("%w: the input candidate must match the stamp of release rel-42", ports.ErrStampMismatch),
 }
 
 func (s *svc) OpenInput(_ context.Context, token, peer string) (io.ReadCloser, error) {
@@ -81,6 +82,7 @@ func TestTheFilePortAnswersEachFailureWithItsStatus(t *testing.T) {
 	for token, want := range map[string]int{
 		"refused": http.StatusForbidden, "expired": http.StatusForbidden, "absent": http.StatusNotFound,
 		"large": http.StatusRequestEntityTooLarge, "unavailable": http.StatusServiceUnavailable,
+		"changed": http.StatusUnprocessableEntity,
 	} {
 		method := http.MethodGet
 		if token == "large" {

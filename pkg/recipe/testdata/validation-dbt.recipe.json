@@ -95,7 +95,11 @@
     {
       "id": "candidate",
       "scratch": "candidate",
-      "name": "compiled.sql"
+      "name": "compiled.sql",
+      "stamp_name": {
+        "release": "rel-669e6eb5",
+        "path": "sales/compiled/model.sales.fct_orders.sql"
+      }
     }
   ]
 }

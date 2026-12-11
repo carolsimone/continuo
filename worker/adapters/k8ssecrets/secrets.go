@@ -27,6 +27,9 @@ const (
 	CAKey          = "ca.crt"
 	// FileLinkKey holds the key the worker signs its Jobs' file links with.
 	FileLinkKey = "file-link-key"
+	// StampKey holds the key the worker stamps files with, which every
+	// registration makes anew.
+	StampKey = "stamp-key"
 )
 
 // Secrets reads and writes the worker's two Secrets.
@@ -55,7 +58,7 @@ func (s *Secrets) Load(ctx context.Context) (identity.Identity, error) {
 	if err != nil {
 		return identity.Identity{}, fmt.Errorf("read the identity Secret %s/%s: %w", s.namespace, s.identityName, err)
 	}
-	return identity.Identity{Key: sec.Data[KeyKey], Certificate: sec.Data[CertificateKey]}, nil
+	return identity.Identity{Key: sec.Data[KeyKey], Certificate: sec.Data[CertificateKey], StampKey: sec.Data[StampKey]}, nil
 }
 
 // Save writes id into the identity Secret, keeping any other key it holds.
@@ -68,7 +71,7 @@ func (s *Secrets) Save(ctx context.Context, id identity.Identity) error {
 	if sec.Data == nil {
 		sec.Data = map[string][]byte{}
 	}
-	sec.Data[KeyKey], sec.Data[CertificateKey] = id.Key, id.Certificate
+	sec.Data[KeyKey], sec.Data[CertificateKey], sec.Data[StampKey] = id.Key, id.Certificate, id.StampKey
 	if _, err := secrets.Update(ctx, sec, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("write the identity Secret %s/%s: %w", s.namespace, s.identityName, err)
 	}
