@@ -81,8 +81,8 @@ type Config struct {
 	// JobStartTimeout is how long a Job's pod may take, after the Job is
 	// created, to start any container; past it the attempt is ended.
 	JobStartTimeout time.Duration
-	// JobTTL is how long a finished task, validation, seed-build or compile
-	// Job, and its pod, stays on the cluster before Kubernetes deletes it.
+	// JobTTL is how long a finished Job execution-controller created itself,
+	// and its pod, stays on the cluster before Kubernetes deletes it.
 	JobTTL time.Duration
 	// K8sClientQPS and K8sClientBurst limit the requests per second the
 	// Kubernetes client sends, and how many it may send at once in a spike.

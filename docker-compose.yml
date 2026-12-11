@@ -187,7 +187,7 @@ services:
       # Every image a Job runs comes from the local registry kind pulls from
       # (scripts/lib/registry.sh), which scripts/setup.sh fills.
       # VALIDATION_IMAGE_PULL_POLICY is left unset: it reaches no Job, since
-      # execution-controller creates no Job of new work itself and a recipe
+      # execution-controller creates no Job itself and a recipe
       # names no pull policy. The worker's Jobs pull an image only when the
       # node lacks it, so setup.sh pulls every image it pushed onto the nodes
       # again. Team dbt images

@@ -70,9 +70,9 @@ type DispatcherConfig struct {
 	// once the launch commits; nil leaves it to the observer, which deletes
 	// the Job of a terminating deployment on its next observation of it.
 	Terminator ports.JobTerminator
-	// Worker hands every attempt of a task, a dbt task's or a Python
-	// node's (model.GoesToWorker), to the tenant's worker; nil runs every
-	// attempt on execution-controller's own Job path.
+	// Worker hands every attempt of a task model.GoesToWorker accepts to the
+	// tenant's worker; nil runs every attempt on execution-controller's own Job
+	// path.
 	Worker *WorkerPath
 }
 
@@ -309,8 +309,8 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 }
 
 // goesToWorker reports whether dep's attempt runs through the worker: an
-// attempt of a dbt task or of a Python node (model.GoesToWorker), when the
-// dispatcher hands attempts to the worker.
+// attempt of a task model.GoesToWorker accepts, when the dispatcher hands
+// attempts to the worker.
 func (d *Dispatcher) goesToWorker(dep *model.Deployment) bool {
 	return d.worker != nil && dep.Mode() == model.ModeProduction && model.GoesToWorker(dep.Command())
 }

@@ -1,7 +1,7 @@
 # Structure
 This is a monorepo with multiple components.
 Each component keeps its behaviour, rules and contracts in `<component>/AGENTS.md`, and that file is always current: it states what the component does now, in the present tense.
-Where `docs/arch` states a fact of the component, the component's file names that file and section instead of repeating the fact, and keeps only the rules and contracts its reader needs, so the fact has one home to keep current (`docs/arch/RULES.md`).
+A fact of the component that `docs/arch` states may live there alone: the component's file then names that file and section instead of repeating the fact, and keeps the rules and contracts its reader needs (`docs/arch/RULES.md`).
 Read it before you change or review the component.
 A pull request that changes what a component does updates the component's file in the same pull request: every statement the change makes false, and every interface, setting, stored field, message or failure it adds or removes.
 A pull request that adds a component adds its file.

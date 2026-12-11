@@ -5,7 +5,7 @@ One sentence per line, so git merges edits to different sentences.
 
 `worker` is the component that runs continuo's Jobs where the data lives.
 It holds its connection to `execution-controller` (it registers, keeps its identity, renews its certificate, says Hello, exchanges heartbeats and checks the epoch of its lease) and runs every attempt `execution-controller` hands it (see "What it runs"): it acts on each Run intent, creates the attempt's Job from its recipe, follows it to its end and sends one sealed exit record; it ends an attempt when asked to stop it, tells what it holds of an attempt when asked to claim it, and after every Welcome lists every attempt it holds in a snapshot, so a dropped connection, a restarted pod or a lost Job loses no attempt.
-The files its Jobs read and write go through it (staging: see "Staging"), so no pod of its Jobs holds continuo's storage keys and only `execution-controller` knows where a file is stored.
+The files its Jobs read and write go through it (staging: see "Staging"), so no pod of its Jobs needs continuo's storage keys for them, and only `execution-controller` knows where a file is stored.
 
 It is responsible for:
 - making its own private key, which never leaves it, and registering with a registration token to get a certificate that names its tenant and its id
@@ -35,15 +35,13 @@ The same binary, run as `worker stage-in` or `worker stage-out`, is the stage st
 
 ### What it runs
 
-The worker runs every Job `execution-controller` launches: `execution-controller` hands it a deployment of every mode (`model.WorkerModes`), an attempt of a task whenever `model.GoesToWorker` says so.
-This list is the one every other document links to rather than repeating it.
+The worker runs every Job `execution-controller` launches, of every mode `model.WorkerModes` lists, and an attempt of a task whenever `model.GoesToWorker` says so:
 - Every attempt of a task (`model.GoesToWorker`): a dbt model's, seed's or snapshot's, whatever its operation (run, test, build or full refresh), with its dependents check, its seed load macro and its override of a seed's full refresh setting (golden recipes `dbt-run`, `dbt-test`, `dbt-build`, `dbt-full-refresh`, `seed-dependents-check`, `seed-full-refresh-override` and `seed-load-trino`), and a Python node's run or build, whose `python-job` container runs `continuo-runtime run` (`python-node`, `python-csv` and `python-api`).
 - Every node of a release check's legs: a node's validation or seed build, and a release's compile (`validation-dbt`, `validation-python-csv`, `validation-from-prod`, `seed-build`, `seed-build-fix`, `compile` and `compile-fix`).
 - Every try of continuo's own Jobs: the schema Jobs that create and drop a release check's candidate schema, and the dependents drop after a late-binding seed load (`schema-create`, `schema-drop` and `dependents-drop`).
 
 The golden recipes are in `pkg/recipe/testdata`, which execution-controller's tests and the worker's compare.
-`execution-controller` creates no Job of new work itself.
-Its dispatch handler refuses an attempt of a node type no Job runs (`unknown-external`, or a type the `node_type` vocabulary does not declare) with `invalid_node_type` before it stores the attempt (`model.DispatchProblem`), so every attempt it launches is one `model.GoesToWorker` hands to the worker, and its observer follows only the Jobs an earlier version of it created before an upgrade.
+`execution-controller` creates no Job itself: "The worker's attempts" in `components/execution-controller.md` says why no attempt takes its own Job path, and which Jobs its observer still follows.
 
 ## Package Structure
 
@@ -240,7 +238,7 @@ An attempt whose exit record never arrives ends through `workerreports.Service.S
 
 ## Staging
 
-The files a worker's Jobs read and write go through the worker (`service/files`), so no pod of its Jobs holds continuo's storage keys.
+The files a worker's Jobs read and write go through the worker (`service/files`), so no pod of its Jobs holds continuo's storage keys, apart from a python-csv node's run and validation, which read their own CSV source with the Job storage keys as secret keys of the recipe (see "Attempts", A Run).
 A recipe names each file by an id (`recipe.File`: the id, the scratch folder and the plain file name it is in, whether it is optional, and, for an input that never changes, a cache key); the recipe names no storage address, and only `execution-controller` knows where the file is stored.
 A dbt task's recipe names one optional input, the parse cache of its image (id `parse-cache`, see `components/execution-controller.md`, "The worker's attempts"), and no task kind names an output.
 A release check leg's recipe names the files of its leg (see `components/execution-controller.md`, `LegRecipe`): a validation the node's compiled SQL or validation spec (`candidate`, required), a seed build the release's candidate parse cache (`parse-cache`, optional) and, for a fix, its overlay (`overlay`, required), and a compile a fix's overlay in and its manifest, compiled code archive, compile extras and parse caches out.

@@ -1,7 +1,8 @@
-// Package watch observes every Job execution-controller creates, and the
-// Job's pods, through shared informers on objects labelled app=dbt-job in the
-// Job namespace. Each object is trimmed before it enters the cache, and every
-// change to a Job or one of its pods queues the Job's name for the observer.
+// Package watch observes every Job execution-controller created itself, and the
+// Job's pods, through shared informers on objects labelled app=dbt-job and not
+// continuo.dev/worker (k8s.JobSelector) in the Job namespace. Each object is
+// trimmed before it enters the cache, and every change to a Job or one of its
+// pods queues the Job's name for the observer.
 package watch
 
 import (

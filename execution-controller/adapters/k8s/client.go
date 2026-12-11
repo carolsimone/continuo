@@ -106,8 +106,7 @@ func (l RateLimit) apply(rc *rest.Config) {
 // Uses KUBECONFIG when set (local/docker-compose), otherwise falls back to
 // in-cluster config (K8s pod with a ServiceAccount). commands resolves the
 // per-project dbt command dialect for every Job this client builds, and every
-// task, validation, seed-build and compile Job it creates is deleted by
-// Kubernetes jobTTL after it finishes.
+// Job it creates is deleted by Kubernetes jobTTL after it finishes.
 func NewK8sClient(logger *slog.Logger, commands ports.CommandResolver, limit RateLimit, jobTTL time.Duration) (*K8sClient, error) {
 	var restConfig *rest.Config
 	var err error
@@ -138,9 +137,8 @@ func NewK8sClient(logger *slog.Logger, commands ports.CommandResolver, limit Rat
 }
 
 // NewK8sClientFor creates a K8sClient over clientset; commands resolves the
-// per-project dbt command dialect for every Job it builds, and every task,
-// validation, seed-build and compile Job it creates carries jobTTL, in whole
-// seconds, as its TTLSecondsAfterFinished.
+// per-project dbt command dialect for every Job it builds, and every Job it
+// creates carries jobTTL, in whole seconds, as its TTLSecondsAfterFinished.
 func NewK8sClientFor(clientset kubernetes.Interface, logger *slog.Logger, commands ports.CommandResolver, jobTTL time.Duration) *K8sClient {
 	return &K8sClient{clientset: clientset, logger: logger, commands: commands,
 		jobTTLSeconds: num.ClampInt32(jobTTL / time.Second)}

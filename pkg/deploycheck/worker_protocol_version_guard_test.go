@@ -15,22 +15,61 @@ import (
 // rather than naming a version, so raising the version changes one file.
 const workerProtocolHome = "docs/arch/components/execution-controller.md"
 
-// workerProtocolVersionNamed matches a worker protocol version named by its
-// number, such as "protocol 8", "Protocol 8 (" or "protocol version 8"; its
-// submatch is the number.
-var workerProtocolVersionNamed = regexp.MustCompile(`(?i)\bprotocols?(?:\s+version)?\s+([0-9]+)\b`)
+// mentionGap is the space before a version's number: spaces, tabs and other
+// space separators (a no-break space among them), with at most one line
+// break, so a mention a hard-wrapped paragraph splits is found, while a
+// number that opens the next paragraph is not.
+const mentionGap = `[\t \p{Zs}]*(?:\n[\t \p{Zs}]*)?`
 
-// protocolVersionFinding is a line of a document other than workerProtocolHome
-// that names a worker protocol version, or, with no line, a workerProtocolHome
-// that does not name the current version.
+// workerProtocolVersionNamed matches a worker protocol version named by its
+// number: "protocol 8", "Protocol 8 (", "protocol version 8", "protocol v8",
+// "protocol (8)" and "version 8 of the worker protocol". The submatch that
+// took part holds the number, dotted when the mention names another
+// protocol's version, such as TLS protocol 1.3.
+var workerProtocolVersionNamed = regexp.MustCompile(`(?i)` +
+	`\bprotocols?(?:[\s\p{Zs}]+version)?` + mentionGap + `\(?[\t \p{Zs}]*v?([0-9]+(?:\.[0-9]+)*)\b` +
+	`|\bversion[\s\p{Zs}]+v?([0-9]+(?:\.[0-9]+)*)[\s\p{Zs}]+of[\s\p{Zs}]+the[\s\p{Zs}]+worker[\s\p{Zs}]+protocol\b`)
+
+// namedVersion is a worker protocol version a text names, and the line its
+// mention starts on.
+type namedVersion struct {
+	line    int
+	version string
+}
+
+// workerProtocolVersionsNamed returns each worker protocol version text names,
+// in order, leaving out a dotted number, which names another protocol's
+// version.
+func workerProtocolVersionsNamed(text string) []namedVersion {
+	var named []namedVersion
+	for _, m := range workerProtocolVersionNamed.FindAllStringSubmatchIndex(text, -1) {
+		version := ""
+		for g := 2; g+1 < len(m); g += 2 {
+			if m[g] >= 0 {
+				version = text[m[g]:m[g+1]]
+				break
+			}
+		}
+		if strings.Contains(version, ".") {
+			continue
+		}
+		named = append(named, namedVersion{line: strings.Count(text[:m[0]], "\n") + 1, version: version})
+	}
+	return named
+}
+
+// protocolVersionFinding is a line of a document other than
+// workerProtocolHome that names a worker protocol version, or, with
+// HomeLacksCurrent, the current version workerProtocolHome does not name.
 type protocolVersionFinding struct {
-	File    string
-	Line    int
-	Version string
+	File             string
+	Line             int
+	Version          string
+	HomeLacksCurrent bool
 }
 
 func (f protocolVersionFinding) String() string {
-	if f.Line == 0 {
+	if f.HomeLacksCurrent {
 		return fmt.Sprintf("%s: names no %q; state the worker protocol's current version (pkg/workerprotocol.ProtocolVersion) in this file",
 			f.File, "protocol "+f.Version)
 	}
@@ -39,11 +78,11 @@ func (f protocolVersionFinding) String() string {
 }
 
 // checkWorkerProtocolVersion returns every line of a tracked Markdown file
-// under root, other than workerProtocolHome, that names a worker protocol
-// version, the first version it names, in file and line order, then a finding
-// when workerProtocolHome does not name current. A changelog
-// (releasedSectionFiles) is left out: each of its entries records the version
-// a change moved to.
+// under root, other than workerProtocolHome, on which a mention of a worker
+// protocol version starts, with the first version named there, in file and
+// line order, then a finding when workerProtocolHome does not name current.
+// A changelog (releasedSectionFiles) is left out: each of its entries records
+// the version a change moved to.
 func checkWorkerProtocolVersion(root string, current uint32) ([]protocolVersionFinding, error) {
 	files, err := trackedFiles(root)
 	if err != nil {
@@ -63,24 +102,20 @@ func checkWorkerProtocolVersion(root string, current uint32) ([]protocolVersionF
 		if !ok {
 			continue
 		}
-		for i, line := range strings.Split(string(content), "\n") {
-			named := workerProtocolVersionNamed.FindAllStringSubmatch(line, -1)
-			if len(named) == 0 {
+		reported := 0
+		for _, n := range workerProtocolVersionsNamed(string(content)) {
+			if f == workerProtocolHome {
+				homeNamesCurrent = homeNamesCurrent || n.version == want
 				continue
 			}
-			if f != workerProtocolHome {
-				findings = append(findings, protocolVersionFinding{File: f, Line: i + 1, Version: named[0][1]})
-				continue
-			}
-			for _, m := range named {
-				if m[1] == want {
-					homeNamesCurrent = true
-				}
+			if n.line != reported {
+				findings = append(findings, protocolVersionFinding{File: f, Line: n.line, Version: n.version})
+				reported = n.line
 			}
 		}
 	}
 	if !homeNamesCurrent {
-		findings = append(findings, protocolVersionFinding{File: workerProtocolHome, Version: want})
+		findings = append(findings, protocolVersionFinding{File: workerProtocolHome, Version: want, HomeLacksCurrent: true})
 	}
 	return findings, nil
 }

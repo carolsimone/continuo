@@ -45,6 +45,43 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_AnotherFileNamingAVersionFail
 		`worker/AGENTS.md:2: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
 }
 
+func TestTheWorkerProtocolVersionIsStatedInOneFile_EveryWayOfWritingAVersionIsFound(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: protocolHomeText,
+		"docs/notes.md": "# Notes\n" +
+			"It speaks protocol v8.\n" +
+			"It speaks protocol (8).\n" +
+			"It speaks version 8 of the worker protocol.\n" +
+			"It speaks protocol 8.\n" +
+			"A worker that speaks the worker protocol\n" +
+			"8 is current.\n" +
+			"It speaks protocol\u00a08, a no-break space between.\n",
+	})
+	assertFindings(t, got,
+		`docs/notes.md:2: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/notes.md:3: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/notes.md:4: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/notes.md:5: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/notes.md:6: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/notes.md:8: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_ADottedVersionIsAnotherProtocols(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: protocolHomeText,
+		"docs/tls.md":      "# TLS\nThe worker opens only TLS protocol 1.3, and the proxy may speak protocol 1.2.\n",
+	})
+	assertFindings(t, got)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_ANumberThatOpensTheNextParagraphIsNoVersion(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: protocolHomeText,
+		"docs/steps.md":    "# Steps\nThe worker connects over its protocol\n\n1. It registers.\n2. It says Hello.\n",
+	})
+	assertFindings(t, got)
+}
+
 func TestTheWorkerProtocolVersionIsStatedInOneFile_TheHomeMayNameEveryVersion(t *testing.T) {
 	got := protocolFindingsIn(t, map[string]string{
 		workerProtocolHome: protocolHomeText + "A worker that speaks only protocol 1, 2, 3, 4, 5 or 6 is refused too.\n",
@@ -75,8 +112,8 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_ChangelogsCodeAndWordsWithout
 }
 
 // The worker protocol's current version, and what a worker of each older
-// version lacks, are stated in one file, so raising the version changes one
-// sentence instead of every copy a document once kept of it.
+// version lacks, are stated in one file, so raising the version changes that
+// file alone.
 func TestTheWorkerProtocolVersionIsStatedInOneFile(t *testing.T) {
 	found, err := checkWorkerProtocolVersion(repoRoot(t), workerprotocol.ProtocolVersion)
 	if err != nil {
