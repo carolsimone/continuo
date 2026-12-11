@@ -124,12 +124,12 @@ func (j *Jobs) copiedPods(name string) ([]*corev1.Pod, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return byName(pods), true
+	return sortedByName(pods), true
 }
 
-// byName orders pods by name, as the API server lists them, so every read
+// sortedByName orders pods by name, as the API server lists them, so every read
 // of a Job's pods sees them in the same order.
-func byName(pods []*corev1.Pod) []*corev1.Pod {
+func sortedByName(pods []*corev1.Pod) []*corev1.Pod {
 	return slices.SortedFunc(slices.Values(pods), func(a, b *corev1.Pod) int { return strings.Compare(a.Name, b.Name) })
 }
 
@@ -274,7 +274,7 @@ func (j *Jobs) podsOf(ctx context.Context, name string) ([]*corev1.Pod, error) {
 	for i := range list.Items {
 		pods = append(pods, &list.Items[i])
 	}
-	return byName(pods), nil
+	return sortedByName(pods), nil
 }
 
 // podOf reads a pod of the worker's Job. In the pod of a recipe with

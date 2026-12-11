@@ -2,8 +2,9 @@
 // recipe describes, creates or adopts it, reads it and its pods from the
 // watch's copy or live, reads the main container's log, notes the worker's
 // facts and the sealed exit record on the Job, deletes it, and watches the
-// worker's Jobs and pods for changes, keeping a copy of them. Kubernetes' words stay here: an Observation carries them to the
-// worker's domain, which turns them into plain words.
+// worker's Jobs and pods for changes, keeping a copy of them. Kubernetes'
+// words stay here: an Observation carries them to the worker's domain, which
+// turns them into plain words.
 package k8sjobs
 
 import (

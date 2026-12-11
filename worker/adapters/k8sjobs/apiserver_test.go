@@ -392,6 +392,8 @@ func newWorkerFixture(t testing.TB) workerFixture {
 type requestLog struct {
 	mu     sync.Mutex
 	counts map[string]int
+	// sent are the paths of the requests, in the order they were sent.
+	sent []string
 }
 
 func (r *requestLog) recording(next http.RoundTripper) http.RoundTripper {
@@ -401,6 +403,7 @@ func (r *requestLog) recording(next http.RoundTripper) http.RoundTripper {
 			r.counts = map[string]int{}
 		}
 		r.counts[requestOf(req)]++
+		r.sent = append(r.sent, req.URL.Path)
 		r.mu.Unlock()
 		return next.RoundTrip(req)
 	})
@@ -422,10 +425,18 @@ func (r *requestLog) total() int {
 	return n
 }
 
+// paths returns the paths of the requests sent since the last reset, in
+// order.
+func (r *requestLog) paths() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.sent)
+}
+
 func (r *requestLog) reset() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.counts = map[string]int{}
+	r.counts, r.sent = map[string]int{}, nil
 }
 
 // requestOf names a request by its verb and resource: the path is

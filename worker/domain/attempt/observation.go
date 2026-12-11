@@ -113,15 +113,16 @@ func (o Observation) StageOutRan() bool {
 // (the worker's Jobs need one completion), or the Job accounts for the end:
 // it finished, or it is being deleted or gone. A pod that failed waits for
 // the Job's own condition, whose reason tells whether the Job's deadline
-// ended it. A Job that holds no pod and has not finished is still creating
-// one.
+// ended it, and so does a pod that succeeded while being deleted, as the Job
+// controller deletes the pod at the Job's deadline. A Job that holds no pod
+// and has not finished is still creating one.
 func (o Observation) Ended() bool {
 	succeeded := false
 	for _, p := range o.Pods {
 		if !p.Finished() {
 			return false
 		}
-		succeeded = succeeded || p.Phase == PhaseSucceeded
+		succeeded = succeeded || (p.Phase == PhaseSucceeded && !p.Deleting)
 	}
 	return succeeded || !o.JobPresent || o.JobDeleting || o.JobSucceeded || o.JobFailed
 }

@@ -9,6 +9,12 @@
       "ending": "none", "succeeded": true, "message": ""
     },
     {
+      "name": "the pod succeeded before the Job's Complete condition",
+      "job": {"present": true},
+      "pods": [{"phase": "Succeeded", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 0, "reason": "Completed", "finished_at": "2026-12-06T10:04:51Z"}}],
+      "ending": "none", "succeeded": true, "message": ""
+    },
+    {
       "name": "the main container exits 1",
       "job": {"present": true, "failed_reason": "BackoffLimitExceeded"},
       "pods": [{"phase": "Failed", "main": {"name": "dbt-job", "started_at": "2026-12-06T10:02:09Z", "terminated": true, "exit_code": 1, "reason": "Error", "finished_at": "2026-12-06T10:04:51Z"}}],

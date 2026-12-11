@@ -159,10 +159,17 @@ func (f *fakeJobs) Judge(_ context.Context, name string, judged attempt.Judged) 
 }
 
 // Delete deletes the Job: its pods and the Job are gone at once, or, with
-// podsOutliveDelete, the Job is deleting and its pods stay.
+// podsOutliveDelete, the Job is deleting and its pods stay. The watch
+// delivers the change.
 func (f *fakeJobs) Delete(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	defer func() {
+		select {
+		case f.changes <- name:
+		default:
+		}
+	}()
 	if j, ok := f.jobs[name]; ok {
 		if j.deletes == 0 {
 			j.judgedAtDelete = j.held.Judged != nil

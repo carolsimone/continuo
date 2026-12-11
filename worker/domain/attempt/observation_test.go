@@ -9,12 +9,21 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// deleting is p once Kubernetes started deleting it.
+func deleting(p attempt.Pod) attempt.Pod {
+	p.Deleting = true
+	return p
+}
+
 // An attempt ends once its one pod succeeded, without waiting for the Job's
 // Complete condition, which the Job controller sets about a second later: a
 // Job never runs another pod after one succeeded. A pod that failed waits for
 // the Job's own condition, whose reason tells a Job its deadline ended from a
-// container that failed by itself. A pod that still runs, and a Job with no
-// pod yet that has not finished, have not ended.
+// container that failed by itself, and so does a pod that succeeded while
+// being deleted: the Job controller deletes the pod at the Job's deadline,
+// and a container that exits 0 on SIGTERM leaves it succeeded. A pod that
+// still runs, and a Job with no pod yet that has not finished, have not
+// ended.
 func TestAnAttemptEndsOnceItsPodSucceededOrItsJobFinished(t *testing.T) {
 	at := time.Now()
 	pod := func(phase string, exit int32, terminated bool) attempt.Pod {
@@ -36,6 +45,11 @@ func TestAnAttemptEndsOnceItsPodSucceededOrItsJobFinished(t *testing.T) {
 		"its pod failed and the Job failed": {obs: attempt.Observation{JobPresent: true, JobFailed: true,
 			JobFailureReason: "BackoffLimitExceeded", Pods: []attempt.Pod{pod(attempt.PhaseFailed, 1, true)}},
 			ended: true, ending: pkgmodel.WorkerEndingNone},
+		"its pod succeeded while being deleted, the Job not failed yet": {obs: attempt.Observation{JobPresent: true,
+			Pods: []attempt.Pod{deleting(pod(attempt.PhaseSucceeded, 0, true))}}},
+		"its pod succeeded while being deleted at the Job's deadline": {obs: attempt.Observation{JobPresent: true, JobFailed: true,
+			JobFailureReason: "DeadlineExceeded", Pods: []attempt.Pod{deleting(pod(attempt.PhaseSucceeded, 0, true))}},
+			ended: true, ending: pkgmodel.WorkerEndingDeadlineExceeded},
 		"its pod runs":           {obs: attempt.Observation{JobPresent: true, Pods: []attempt.Pod{pod("Running", 0, false)}}},
 		"its Job has no pod yet": {obs: attempt.Observation{JobPresent: true}},
 	} {

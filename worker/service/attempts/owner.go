@@ -131,7 +131,7 @@ type Owner struct {
 	fenced map[string]time.Time
 }
 
-// held is one attempt whose Job the worker follows. Its last three fields
+// held is one attempt whose Job the worker follows. Its last four fields
 // change while the worker follows the attempt: Owner.mu guards them.
 type held struct {
 	name, attempt    string
@@ -147,6 +147,10 @@ type held struct {
 	// judged is how the worker judged the attempt when it ended it itself,
 	// nil until it did.
 	judged *attempt.Judged
+	// deleted is true once the worker's own Delete of the Job went through:
+	// Kubernetes then removes the Job with its pods, so the Job is not
+	// deleted again, whatever an older copy of it still shows.
+	deleted bool
 	// running is the main container's start, nil until it was reported.
 	running *protocol.ContainerRunning
 	// finishing is true while the attempt's log is delivered and its record
@@ -609,8 +613,8 @@ func (o *Owner) heldNames() []string {
 // check reads a held attempt's Job and pods from the watch's copy: it
 // reports the main container's start, ends an attempt that cannot start, did
 // not start within its start timeout or ran past its deadline by deleting its
-// Job, deletes again the Job of an attempt it judged, and finishes one that
-// ended. When the copy shows an attempt to end or one that ended, it reads
+// Job, deletes again the Job of an attempt it judged whose Delete has not
+// gone through (deleteAgain), and finishes one that ended. When the copy shows an attempt to end or one that ended, it reads
 // the Job live first and acts on what that read shows, since deleting the Job
 // and sealing the record cannot be undone, and the copy may lag Kubernetes.
 func (o *Owner) check(ctx context.Context, name string) {
@@ -648,9 +652,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 		return
 	}
 	if judged != nil {
-		if obs.JobPresent && !obs.JobDeleting {
-			o.endJudged(ctx, h, *judged)
-		}
+		o.deleteAgain(ctx, h, obs)
 		return
 	}
 	if j, ends := h.judgement(obs, o.now(), o.cfg.DeadlineGrace); ends {
@@ -722,6 +724,23 @@ func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 	}
 	if err := o.jobs.Delete(ctx, h.name); err != nil {
 		o.logger.Warn("Deleting the Job failed; deleted again at the next check", "job_name", h.name, "error", err)
+		return
+	}
+	o.mu.Lock()
+	h.deleted = true
+	o.mu.Unlock()
+}
+
+// deleteAgain notes the judgement on the Job of the attempt h, which the
+// worker judged, and deletes the Job, when obs shows it standing and the
+// worker's own Delete has not gone through: the note or the Delete failed,
+// or a restarted worker found the judgement on the Job before deleting it.
+func (o *Owner) deleteAgain(ctx context.Context, h *held, obs attempt.Observation) {
+	o.mu.Lock()
+	judged, deleted := h.judged, h.deleted
+	o.mu.Unlock()
+	if judged != nil && !deleted && obs.JobPresent && !obs.JobDeleting {
+		o.endJudged(ctx, h, *judged)
 	}
 }
 

@@ -34,8 +34,8 @@ const changeWait = 30 * time.Second
 
 // RunReadContract holds the cluster newCluster builds to the behaviour every
 // ports.Jobs shares: ObserveLive shows a change as soon as it is written,
-// Observe shows it once its change arrived on Changes, and Observe reads live
-// a Job the watch's copy does not hold. Each test gets a cluster of its own,
+// Observe shows it once its change arrived on Changes (a Delete included),
+// and Observe reads live a Job the watch's copy does not hold. Each test gets a cluster of its own,
 // holding no Job.
 func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 	t.Helper()
@@ -62,6 +62,19 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		live, err := c.ObserveLive(ctx, "job-x")
 		require.NoError(t, err)
 		assert.Equal(t, live, obs)
+	})
+
+	t.Run("a deleted Job reads deleting or gone live at once and from the watch's copy once it arrived", func(t *testing.T) {
+		c := newCluster(t)
+		_, _, err := c.Create(ctx, "a-1", 1, recipeOf("job-1"))
+		require.NoError(t, err)
+		ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return o.JobPresent })
+		require.NoError(t, c.Delete(ctx, "job-1"))
+		deleted := func(o attempt.Observation) bool { return !o.JobPresent || o.JobDeleting }
+		live, err := c.ObserveLive(ctx, "job-1")
+		require.NoError(t, err)
+		assert.True(t, deleted(live), "a deleted Job reads deleting or gone live at once: %+v", live)
+		ObservedOnceChanged(t, c, "job-1", deleted)
 	})
 
 	t.Run("a change shows live at once and from the watch's copy once it arrived", func(t *testing.T) {
