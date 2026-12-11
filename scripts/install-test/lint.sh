@@ -1351,11 +1351,18 @@ got=$(recipe_env --set global.teamImagePrefix=acme --set 'worker.recipes.allowed
   --set worker.recipes.maxDeadlineSeconds=7200 --set runs.taskTimeoutHours=1 --set worker.recipes.scratchSizeLimit=512Mi)
 [ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,acme,registry.acme.com\nWORKER_MAX_DEADLINE_SECONDS=7200\nWORKER_SCRATCH_SIZE_LIMIT=512Mi' ] \
   || { echo "FAIL: worker.recipes must reach the worker as set, after continuo's own repository and the team image prefix, got:"; echo "$got"; exit 1; }
+# Both ends of the scratch folder range reach the worker, which accepts them
+# too (worker/config's TestLoad_AcceptsAScratchSizeLimitAtEitherEnd).
+for size in 64Mi 1Ti 1048576Mi; do
+  got=$(recipe_env --set "worker.recipes.scratchSizeLimit=${size}" | grep '^WORKER_SCRATCH_SIZE_LIMIT=')
+  [ "$got" = "WORKER_SCRATCH_SIZE_LIMIT=${size}" ] \
+    || { echo "FAIL: worker.recipes.scratchSizeLimit=${size} is an end of the range and must reach the worker, got: ${got}"; exit 1; }
+done
 # A cap below the deadline of a release check Job (execution.startTimeoutMinutes
 # plus runs.taskTimeoutHours, 87300 seconds by default), and a team image prefix
 # or a repository of continuo's own images the worker cannot allow, fail the
 # install too. Each case is "<value>|<what the error says>".
-for bad in 'worker.recipes.scratchSizeLimit=32Mi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=2Ti|outside 64Mi to 1Ti' \
+for bad in 'worker.recipes.scratchSizeLimit=63Mi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=1025Gi|outside 64Mi to 1Ti' \
   'worker.recipes.scratchSizeLimit=02000Gi|scratchSizeLimit' \
   'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}|allowedImages' 'worker.recipes.maxDeadlineSeconds=612001|maxDeadlineSeconds' \
   'worker.recipes.maxDeadlineSeconds=87299|is below the deadline continuo gives every release check Job' \

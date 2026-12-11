@@ -63,7 +63,7 @@ func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
 			assert.Equal(t, tc.text, rec.PlatformText)
 			assert.False(t, jobs.holds("job-1"), "no Job is created")
 			assert.Contains(t, scrape(reg), `continuo_worker_refusals_total{component="worker",rule="`+string(tc.rule)+`"} 1`+"\n")
-			events := r.logs.events()
+			events := r.record.events()
 			require.Equal(t, []string{"recipe_received", "recipe_refused"}, eventsNamed(events))
 			assert.Equal(t, string(tc.rule), events[1]["rule"])
 		})
@@ -82,7 +82,7 @@ func TestTheLocalRecordHasALineForTheRecipeAndEachDecision(t *testing.T) {
 	require.NoError(t, r.owner.Take(context.Background(), intent))
 	require.NotNil(t, r.next(t).Progress)
 
-	events := r.logs.events()
+	events := r.record.events()
 	require.Equal(t, []string{"recipe_received", "recipe_accepted", "job_created"}, eventsNamed(events))
 	raw, err := recipe.Encode(intent.Run.Recipe)
 	require.NoError(t, err)
@@ -108,7 +108,7 @@ func TestTheLocalRecordHasALineForTheRecipeAndEachDecision(t *testing.T) {
 func TestEveryDeletedJobHasItsLineInTheLocalRecord(t *testing.T) {
 	deleted := func(r rig) []map[string]any {
 		var out []map[string]any
-		for _, e := range r.logs.events() {
+		for _, e := range r.record.events() {
 			if e["event"] == "job_deleted" {
 				out = append(out, e)
 			}
@@ -179,7 +179,7 @@ func TestARunSentAgainForAJobTheWorkerHoldsIsNotRefusedByTheRules(t *testing.T) 
 	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
 	rec := r.nextExit(t)
 	assert.Equal(t, sealed.Digest, rec.Digest, "the sealed record is sent again")
-	for _, e := range r.logs.events() {
+	for _, e := range r.record.events() {
 		assert.NotEqual(t, "recipe_refused", e["event"], "nothing is refused")
 		assert.NotEqual(t, "recipe_accepted", e["event"], "no rule judged the recipe, so it is not recorded accepted")
 	}
@@ -202,7 +202,7 @@ func TestARunWhoseJobIsNotCreatedHasItsLineInTheLocalRecord(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingLaunchFailed, r.nextExit(t).Ending)
 
 	var lines []map[string]any
-	for _, e := range r.logs.events() {
+	for _, e := range r.record.events() {
 		lines = append(lines, pick(e, "event", "attempt", "why"))
 	}
 	assert.Equal(t, []map[string]any{

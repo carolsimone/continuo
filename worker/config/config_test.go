@@ -91,7 +91,7 @@ func TestLoad_RefusesRecipeRulesTheWorkerCannotApply(t *testing.T) {
 		"a deadline too long":    {"WORKER_MAX_DEADLINE_SECONDS", "612001"},
 		"no quantity":            {"WORKER_SCRATCH_SIZE_LIMIT", "ten gigs"},
 		"a folder too small":     {"WORKER_SCRATCH_SIZE_LIMIT", "63Mi"},
-		"a folder too large":     {"WORKER_SCRATCH_SIZE_LIMIT", "2Ti"},
+		"a folder too large":     {"WORKER_SCRATCH_SIZE_LIMIT", "1025Gi"},
 		"a fraction of one byte": {"WORKER_SCRATCH_SIZE_LIMIT", "100m"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -108,6 +108,21 @@ func TestLoad_RefusesRecipeRulesTheWorkerCannotApply(t *testing.T) {
 	v := &pkgconfig.Validator{}
 	config.Load(v)
 	assert.Contains(t, v.Missing(), "WORKER_ALLOWED_IMAGES", "the repositories are required")
+}
+
+// A scratch folder may hold exactly 64Mi or exactly 1Ti, the two ends of
+// the range the worker and the chart accept.
+func TestLoad_AcceptsAScratchSizeLimitAtEitherEnd(t *testing.T) {
+	for value, bytes := range map[string]int64{"64Mi": 64 << 20, "1Ti": 1 << 40, "1048576Mi": 1 << 40} {
+		t.Run(value, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("WORKER_SCRATCH_SIZE_LIMIT", value)
+			v := &pkgconfig.Validator{}
+			cfg := config.Load(v)
+			require.Empty(t, v.Missing())
+			assert.Equal(t, bytes, cfg.ScratchSizeLimitBytes)
+		})
+	}
 }
 
 func TestLoad_ReadsTheFileSettings(t *testing.T) {

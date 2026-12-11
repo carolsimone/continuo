@@ -18,9 +18,10 @@ global:
   # alone even in a published chart, since a side-loaded image has no registry
   # digest). The control plane runs that way, but the worker runs no Job image
   # named by tag alone (worker.recipes), so every Job that runs one of
-  # continuo's own images is refused (a release check's, a seed load's with a
-  # dependents check or a full refresh override, a dependents drop): push the
-  # images to a registry the cluster pulls from.
+  # continuo's own images is refused (every release check's, every dependents
+  # drop, and a seed load that checks what reads the seed, overrides its full
+  # refresh setting or loads into Trino): push the images to a registry the
+  # cluster pulls from.
   imageRegistry: ghcr.io
   imageRepositoryPrefix: carolsimone
   # Empty string = use the chart appVersion (set by the release flow). A
@@ -43,7 +44,8 @@ global:
   # LOG_LEVEL on the shared ConfigMap: DEBUG, INFO, WARN (or WARNING) or
   # ERROR, in any case. The chart refuses to render any other value, and a
   # component given one refuses to start. ui writes its server log with console
-  # and has no level.
+  # and has no level. The worker writes its local record (a line for every
+  # recipe it receives and every decision it takes) at INFO whatever this says.
   logLevel: INFO
 
   # Registry/namespace prefix for per-team dbt images (execution-controller
@@ -687,7 +689,8 @@ worker:
     # path (ghcr.io/acme), or a Docker Hub namespace (acme), with no tag or
     # digest. An image passes when its repository lies in one of them or below
     # it. Reaches the worker as WORKER_ALLOWED_IMAGES, with the two the chart
-    # adds.
+    # adds. With global.teamImagePrefix empty, every official Docker Hub image
+    # (docker.io/library) passes this rule; set the prefix to narrow it.
     allowedImages: []
     # The longest deadline a recipe may give its Job, in seconds, up to
     # 612000: a node's longest timeout, one week, plus the longest start

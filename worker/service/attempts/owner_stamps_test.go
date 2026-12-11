@@ -89,7 +89,7 @@ func TestAnInputRefusedForItsStampRefusesTheAttemptOnlyWhenItIsRequired(t *testi
 	assert.Equal(t, "refused (stamp_mismatch): "+notMatched, rec.PlatformText)
 	assert.Equal(t, []attempt.FileEnd{refusedLine}, rec.Files)
 	var refusedEvents []map[string]any
-	for _, e := range r.logs.events() {
+	for _, e := range r.record.events() {
 		if e["event"] == "recipe_refused" {
 			refusedEvents = append(refusedEvents, e)
 		}
@@ -156,7 +156,7 @@ func TestAStampRefusalSealedOnASecondTryHasOneLineInTheLocalRecord(t *testing.T)
 	assert.Equal(t, pkgmodel.WorkerRefusalStampMismatch, r.nextExit(t).Refusal)
 
 	refusals := 0
-	for _, e := range r.logs.events() {
+	for _, e := range r.record.events() {
 		if e["event"] == "recipe_refused" {
 			refusals++
 		}

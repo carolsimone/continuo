@@ -384,7 +384,8 @@ type rig struct {
 	owner *attempts.Owner
 	jobs  *fakeJobs
 	files *fakeFiles
-	logs  *logLines
+	// record is the owner's local record (WithRecord).
+	record *logLines
 }
 
 // testRules are the worker's rules as the chart sets them for these tests'
@@ -395,8 +396,8 @@ var testRules = rules.Rules{AllowedImages: []string{"acme", "ghcr.io/carolsimone
 // teamDigest is the digest the tests' team image is named by.
 const teamDigest = "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
 
-// logLines is the owner's log, one JSON object per line, which a test reads
-// back while the owner writes it.
+// logLines is a log of the owner, one JSON object per line, which a test
+// reads back while the owner writes it.
 type logLines struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -436,7 +437,8 @@ func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config, opts ...attemp
 
 // startWithOutputs is startWith with the owner handing outputs over through
 // outputs. The owner follows testRules unless opts set other rules, and
-// writes its log, as JSON, to the rig's logs.
+// writes its local record, as JSON, to the rig's record. Once the test ends,
+// it fails if a line of the record went to the owner's own log instead.
 func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs ports.Outputs, opts ...attempts.Option) rig {
 	t.Helper()
 	files := &fakeFiles{logs: map[string]string{}}
@@ -460,13 +462,15 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	if cfg.CreateTries > 0 {
 		base.CreateTries = cfg.CreateTries
 	}
-	logs := &logLines{}
-	o := attempts.New(base, jobs, slog.New(slog.NewJSONHandler(logs, nil)), append([]attempts.Option{attempts.WithRules(testRules)}, opts...)...)
+	logs, record := &logLines{}, &logLines{}
+	o := attempts.New(base, jobs, slog.New(slog.NewJSONHandler(logs, nil)), append([]attempts.Option{
+		attempts.WithRules(testRules), attempts.WithRecord(slog.New(slog.NewJSONHandler(record, nil)))}, opts...)...)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	t.Cleanup(func() { assert.Empty(t, logs.events(), "every line with an event is the local record's") })
 	require.NoError(t, o.Restore(ctx))
 	go o.Run(ctx, files, outputs)
-	return rig{owner: o, jobs: jobs, files: files, logs: logs}
+	return rig{owner: o, jobs: jobs, files: files, record: record}
 }
 
 func run(number uint64, att, name string) protocol.Intent {

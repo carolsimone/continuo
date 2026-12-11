@@ -420,6 +420,49 @@ assert "pin refs leaves no recorded image by tag" "! grep -qF '\"localhost:5001/
 rm -f "$RECORD"
 registry_pin_refs "$RECORD" <<<"$manifest" >/dev/null 2>&1; rc=$?
 assert "pin refs fails with no record" "[ $rc -ne 0 ]"
+# registry_env_refs writes each given key into the env file as the image the
+# record names by digest, in place of that key's earlier line, and keeps every
+# other line; it fails, changing nothing, on an image the record does not name.
+reset_stubs
+ENV_FILE="${STUB_DIR}/env"
+printf '%s\n' "# <source image> <image by tag> <image by digest>" \
+  "s3-sidecar:latest localhost:5001/s3-sidecar:latest localhost:5001/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})" \
+  "continuo-dbt:latest localhost:5001/continuo-dbt:latest localhost:5001/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})" >"$RECORD"
+printf '%s\n' "# developer settings" "OTHER=1" "S3_SIDECAR_IMAGE_BY_DIGEST=old" >"$ENV_FILE"
+registry_env_refs "$RECORD" "$ENV_FILE" \
+  S3_SIDECAR_IMAGE_BY_DIGEST=localhost:5001/s3-sidecar:latest \
+  CONTINUO_DBT_IMAGE_BY_DIGEST=localhost:5001/continuo-dbt:latest >/dev/null 2>&1; rc=$?
+assert "env refs succeeds with a record naming every image" "[ $rc -eq 0 ]"
+assert "env refs writes each key as its image by digest" \
+  "grep -qxF 'S3_SIDECAR_IMAGE_BY_DIGEST=localhost:5001/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})' '$ENV_FILE' && grep -qxF 'CONTINUO_DBT_IMAGE_BY_DIGEST=localhost:5001/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})' '$ENV_FILE'"
+assert "env refs replaces a key's earlier line" \
+  "[ \"\$(grep -c '^S3_SIDECAR_IMAGE_BY_DIGEST=' '$ENV_FILE')\" -eq 1 ] && ! grep -qx 'S3_SIDECAR_IMAGE_BY_DIGEST=old' '$ENV_FILE'"
+assert "env refs keeps every other line" "grep -qx 'OTHER=1' '$ENV_FILE' && grep -qx '# developer settings' '$ENV_FILE'"
+before="$(cat "$ENV_FILE")"
+registry_env_refs "$RECORD" "$ENV_FILE" VALIDATION_IMAGE_BY_DIGEST=localhost:5001/missing:v1 >/dev/null 2>&1; rc=$?
+assert "env refs fails on an image the record does not name" "[ $rc -ne 0 ]"
+assert "env refs changes nothing when it fails" "[ \"\$(cat '$ENV_FILE')\" = \"\$before\" ]"
+# scripts/setup.sh writes the digest of each of continuo's own Job images into
+# the .env docker compose reads, and docker-compose.yml names each image by
+# that key, by tag only when setup has not run.
+while read -r key image name; do
+  ref="${REGISTRY_HOST}/${image}"
+  assert "scripts/setup.sh writes ${key} for ${ref}" \
+    "grep -qF '${key}=\"\${REGISTRY_HOST}/${name}\"' '${HERE}/../setup.sh'"
+  assert "docker-compose.yml names ${ref} by ${key}" \
+    "grep -qF '\${${key}:-${ref}}' '${HERE}/../../docker-compose.yml'"
+done <<IMAGES
+S3_SIDECAR_IMAGE_BY_DIGEST s3-sidecar:latest s3-sidecar:latest
+CONTINUO_DBT_IMAGE_BY_DIGEST continuo-dbt:latest continuo-dbt:latest
+VALIDATION_IMAGE_BY_DIGEST ${VALIDATION_IMAGE_REF} \${VALIDATION_IMAGE_REF}
+IMAGES
+for env in "S3_SIDECAR_IMAGE=" "CONTINUO_DBT_IMAGE=" "VALIDATION_IMAGE=" "CONTINUO_IMAGES="; do
+  assert "docker-compose.yml names no ${env%=} by tag alone" \
+    "! grep -qE '^[[:space:]]*- ${env}localhost:5001/' '${HERE}/../../docker-compose.yml'"
+done
+assert "scripts/setup.sh writes the digests after it pushes the images and before compose starts the stack" \
+  "awk '/^push_job_images /{p=NR} /^registry_env_refs /{e=NR} /^docker compose up -d\$/{u=NR} END{exit !(p && e && u && p<e && e<u)}' '${HERE}/../setup.sh'"
+
 # Both scripts that apply the manifests of execution-controller and the worker
 # pin their images first.
 for script in tests/e2e/provision-k8s-test-env.sh tests/e2e/deploy-execution-controller.sh; do

@@ -369,5 +369,5 @@ datadog:
 
 ## Logs
 
-- **Component logs:** components write to their pod's output. `global.logLevel` sets the level for the Go components and `topology-controller`.
+- **Component logs:** components write to their pod's output. `global.logLevel` sets the level for the Go components and `topology-controller`. The worker's local record (a line for every recipe it receives and every decision it takes) is written at `INFO` whatever the level.
 - **Attempt logs:** `execution-controller` uploads each attempt's log to the bucket when the attempt ends. You can read them in the UI.

@@ -199,10 +199,10 @@ func WithClock(gauge *clock.Gauge) Option { return func(o *Owner) { o.clock = ga
 // Rules, which allow no image and no deadline, so it refuses every such Run.
 func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
 
-// WithRecord writes the local record, the line of every recipe received and
-// every decision taken on one, with l, which the worker sets to write at
-// every log level, so the record never depends on LOG_LEVEL. Without it the
-// owner writes the record with its own logger.
+// WithRecord writes the local record (local_record.go), the line of every
+// recipe received and every decision taken on one, with l: a line at Info,
+// a refusal at Warn and a Job Kubernetes refused on every try at Error.
+// Without it the owner writes the record with its own logger.
 func WithRecord(l *slog.Logger) Option { return func(o *Owner) { o.record = l } }
 
 // WithRefusals counts on r every Run the owner refuses, by its rule.
