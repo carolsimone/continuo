@@ -32,6 +32,7 @@ var contractDigests = map[uint32]string{
 	// Version 8 keeps version 7's messages: what changed is which log the
 	// worker delivers of an attempt whose init container failed.
 	8: "sha256:862799227ff0d1a8a3b300adf93dbe18f602ab23bd801730e52b44747f126a4e",
+	9: "sha256:02915433e1cc828b18fdba7f44cb5aadb5faf8402f0410a59ae3abde01dd2fa2",
 }
 
 // A change to the worker protocol's messages or service comes with a new

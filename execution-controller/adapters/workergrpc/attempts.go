@@ -183,7 +183,8 @@ func (s *Server) exit(ctx context.Context, log *slog.Logger, id domain.Identity,
 // Deliver stores a file a worker hands over for one of its attempts: the
 // attempt's log (workerprotocol.FileKindLog), up to workerprotocol.MaxFileBytes, or an
 // output its recipe names (workerprotocol.FileKindOutput), written to the
-// store as it arrives, up to workerprotocol.MaxOutputBytes. A file of
+// store as it arrives, up to workerprotocol.MaxOutputBytes, with the stamps
+// its first chunk carries kept beside it. A file of
 // another kind, a larger one, or one the worker may not write (another
 // worker's attempt, or a file its recipe does not name as an output) is
 // refused with a message; a store that fails is UNAVAILABLE, and the worker
@@ -256,7 +257,11 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 		return refuse("this worker port takes no outputs")
 	}
 	body := &chunkReader{stream: stream, pending: first.GetData()}
-	location, refused, err := s.files.Store(stream.Context(), id, attempt, first.GetFile(), body)
+	stamps := make(map[string]string, len(first.GetStamps()))
+	for _, st := range first.GetStamps() {
+		stamps[st.GetMember()] = st.GetStamp()
+	}
+	location, refused, err := s.files.Store(stream.Context(), id, attempt, first.GetFile(), body, stamps)
 	switch {
 	case refused != "":
 		return refuse(refused)
@@ -296,7 +301,8 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 
 // Fetch sends a worker one input of one of its attempts: a header (absent,
 // unchanged since the version the worker keeps, refused, or the file's
-// version and size), then the file's bytes in chunks of
+// version and size), carrying the stamp kept beside the file, then the
+// file's bytes in chunks of
 // workerprotocol.FileChunkBytes. A store that fails is UNAVAILABLE, and the
 // worker tries again.
 func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnection_FetchServer) error {
@@ -324,10 +330,10 @@ func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnect
 	case opened.Absent:
 		return header(&workerv1.FetchHeader{Absent: true})
 	case opened.Unchanged:
-		return header(&workerv1.FetchHeader{Unchanged: true, Version: opened.Version, Size: opened.Size})
+		return header(&workerv1.FetchHeader{Unchanged: true, Version: opened.Version, Size: opened.Size, Stamp: opened.Stamp})
 	}
 	defer func() { _ = opened.Body.Close() }()
-	if err := header(&workerv1.FetchHeader{Version: opened.Version, Size: opened.Size}); err != nil {
+	if err := header(&workerv1.FetchHeader{Version: opened.Version, Size: opened.Size, Stamp: opened.Stamp}); err != nil {
 		return err
 	}
 	buf := make([]byte, workerprotocol.FileChunkBytes)

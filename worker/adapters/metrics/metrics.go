@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/prometheus/client_golang/prometheus"
@@ -17,6 +18,7 @@ type Metrics struct {
 	connections *prometheus.CounterVec
 	intents     prometheus.Counter
 	clockOffset prometheus.Gauge
+	refusals    *prometheus.CounterVec
 
 	// reg registers clockOffset with the first offset the worker measures,
 	// so no offset shows before there is one.
@@ -24,12 +26,15 @@ type Metrics struct {
 	clockOnce sync.Once
 }
 
-var _ ports.Observer = (*Metrics)(nil)
+var (
+	_ ports.Observer = (*Metrics)(nil)
+	_ ports.Refusals = (*Metrics)(nil)
+)
 
 // New registers continuo_worker_connection_open,
-// continuo_worker_connections_total, continuo_worker_intents_taken_total and,
-// once the worker measured one, continuo_worker_local_clock_offset_seconds on
-// reg.
+// continuo_worker_connections_total, continuo_worker_intents_taken_total,
+// continuo_worker_refusals_total and, once the worker measured one,
+// continuo_worker_local_clock_offset_seconds on reg.
 func New(reg *pkgmetrics.Registry) *Metrics {
 	m := &Metrics{reg: reg,
 		open: prometheus.NewGauge(prometheus.GaugeOpts{
@@ -48,12 +53,24 @@ func New(reg *pkgmetrics.Registry) *Metrics {
 			Name: "continuo_worker_local_clock_offset_seconds",
 			Help: "The worker's clock minus execution-controller's database clock, as the worker last measured it; positive when the worker is ahead.",
 		}),
+		refusals: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "continuo_worker_refusals_total",
+			Help: "What the worker refused, by the worker_refusal word of the rule: each Run it created no Job for, and each input it refused because it does not match its stamp (stamp_mismatch, an optional input left out included).",
+		}, []string{"rule"}),
 	}
 	for _, r := range ports.ConnectionResults() {
 		m.connections.WithLabelValues(string(r))
 	}
-	reg.Register(m.open, m.connections, m.intents)
+	for _, rule := range pkgmodel.WorkerRefusals() {
+		m.refusals.WithLabelValues(string(rule))
+	}
+	reg.Register(m.open, m.connections, m.intents, m.refusals)
 	return m
+}
+
+// Refused counts one refusal for rule.
+func (m *Metrics) Refused(rule pkgmodel.WorkerRefusal) {
+	m.refusals.WithLabelValues(string(rule)).Inc()
 }
 
 // Connection counts one connection that ended up with result.

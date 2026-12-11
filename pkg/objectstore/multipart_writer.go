@@ -27,15 +27,17 @@ const (
 // returns, so a store that refuses the upload fails the call. The ctx governs
 // every request of the writer except the cleanup of Abort, which is not
 // cancelled with it.
-func (c *Client) OpenWriter(ctx context.Context, ref Ref, contentType string) (ObjectWriter, error) {
+func (c *Client) OpenWriter(ctx context.Context, ref Ref, contentType string, opts ...WriteOption) (ObjectWriter, error) {
 	if err := ref.Validate(); err != nil {
 		return nil, err
 	}
 	ref = c.resolve(ref)
+	metadata := OptionsOf(opts).Metadata
 	out, err := c.s3.CreateMultipartUpload(ctx, &awss3.CreateMultipartUploadInput{
 		Bucket:      aws.String(ref.Bucket),
 		Key:         aws.String(ref.Key),
 		ContentType: aws.String(contentType),
+		Metadata:    metadata,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open writer for %s: %w", ref, err)
@@ -45,6 +47,7 @@ func (c *Client) OpenWriter(ctx context.Context, ref Ref, contentType string) (O
 		ctx:         ctx,
 		ref:         ref,
 		contentType: contentType,
+		metadata:    metadata,
 		uploadID:    out.UploadId,
 		nextPart:    1,
 	}, nil
@@ -69,6 +72,9 @@ type multipartWriter struct {
 	ctx         context.Context
 	ref         Ref // the resolved Ref: its Bucket is named
 	contentType string
+	// metadata is stored with the object, by the upload or, for an empty
+	// object, by the PutObject that stores it.
+	metadata map[string]string
 	// uploadID names the open upload; nil once the store no longer holds it.
 	uploadID *string
 	buf      []byte
@@ -194,6 +200,7 @@ func (w *multipartWriter) closeEmpty() error {
 		Key:         aws.String(w.ref.Key),
 		Body:        bytes.NewReader(nil),
 		ContentType: aws.String(w.contentType),
+		Metadata:    w.metadata,
 	})
 	if err != nil {
 		return w.fail(fmt.Errorf("put %s: %w", w.ref, err))

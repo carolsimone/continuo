@@ -26,13 +26,13 @@ func TestTheFileStoreReadsAFileWithItsVersionAndWritesOne(t *testing.T) {
 	store := NewFileStore(mem)
 	ctx := context.Background()
 
-	_, _, err := store.Version(ctx, parseCacheURI)
+	_, _, _, err := store.Version(ctx, parseCacheURI)
 	require.ErrorIs(t, err, ports.ErrFileNotStored)
 	_, err = store.Open(ctx, parseCacheURI)
 	require.ErrorIs(t, err, ports.ErrFileNotStored)
 
-	require.NoError(t, store.Write(ctx, parseCacheURI, strings.NewReader("cache")))
-	version, size, err := store.Version(ctx, parseCacheURI)
+	require.NoError(t, store.Write(ctx, parseCacheURI, strings.NewReader("cache"), ""))
+	version, size, _, err := store.Version(ctx, parseCacheURI)
 	require.NoError(t, err)
 	assert.NotEmpty(t, version)
 	assert.Equal(t, int64(5), size)
@@ -42,8 +42,8 @@ func TestTheFileStoreReadsAFileWithItsVersionAndWritesOne(t *testing.T) {
 	_ = body.Close()
 	assert.Equal(t, "cache", string(data))
 
-	require.NoError(t, store.Write(ctx, parseCacheURI, strings.NewReader("newer")))
-	again, _, err := store.Version(ctx, parseCacheURI)
+	require.NoError(t, store.Write(ctx, parseCacheURI, strings.NewReader("newer"), ""))
+	again, _, _, err := store.Version(ctx, parseCacheURI)
 	require.NoError(t, err)
 	assert.NotEqual(t, version, again, "a changed file has another version")
 }
@@ -57,12 +57,12 @@ func (failing) Read([]byte) (int, error) { return 0, errors.New("the worker's co
 func TestTheFileStoreStoresNothingOfAFailedBody(t *testing.T) {
 	mem := objectstoretest.NewMemory(defaultBucket)
 	store := NewFileStore(mem)
-	err := store.Write(context.Background(), parseCacheURI, io.MultiReader(strings.NewReader("half"), failing{}))
+	err := store.Write(context.Background(), parseCacheURI, io.MultiReader(strings.NewReader("half"), failing{}), "")
 	require.ErrorContains(t, err, "the worker's connection broke")
-	_, _, err = store.Version(context.Background(), parseCacheURI)
+	_, _, _, err = store.Version(context.Background(), parseCacheURI)
 	require.ErrorIs(t, err, ports.ErrFileNotStored)
-	require.ErrorIs(t, store.Write(context.Background(), "https://elsewhere/x", strings.NewReader("x")), ports.ErrFileLocationInvalid)
-	_, _, err = store.Version(context.Background(), "s3://bucket-only")
+	require.ErrorIs(t, store.Write(context.Background(), "https://elsewhere/x", strings.NewReader("x"), ""), ports.ErrFileLocationInvalid)
+	_, _, _, err = store.Version(context.Background(), "s3://bucket-only")
 	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
 	_, err = store.Open(context.Background(), "s3://bucket/")
 	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
@@ -94,7 +94,7 @@ func TestTheFileStoreKeepsEachMemberOfAnArchiveAsAnObjectOfItsOwn(t *testing.T) 
 	stored, err := store.WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t,
 		[2]string{"model.sales.fct_orders.sql", "select 1"},
 		[2]string{"model.sales.scores.py", "def model(dbt, session): ..."},
-		[2]string{"model.sales.café.sql", "select 'é'"})))
+		[2]string{"model.sales.café.sql", "select 'é'"})), nil)
 
 	require.NoError(t, err)
 	assert.Equal(t, 3, stored)
@@ -108,9 +108,43 @@ func TestTheFileStoreKeepsEachMemberOfAnArchiveAsAnObjectOfItsOwn(t *testing.T) 
 		assert.Equal(t, want, string(got), name)
 	}
 
-	none, err := store.WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t)))
+	none, err := store.WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t)), nil)
 	require.NoError(t, err)
 	assert.Zero(t, none, "an empty archive keeps nothing")
+}
+
+// The stamp the worker made of a file is kept beside it, as the object's
+// metadata, and goes with it: a file written again without a stamp has none,
+// and each member of an archive keeps its own.
+func TestTheFileStoreKeepsEachStampBesideItsFile(t *testing.T) {
+	mem := objectstoretest.NewMemory(defaultBucket)
+	store := NewFileStore(mem)
+	ctx := context.Background()
+
+	require.NoError(t, store.Write(ctx, parseCacheURI, strings.NewReader("cache"), "4be1stamp"))
+	_, _, stamp, err := store.Version(ctx, parseCacheURI)
+	require.NoError(t, err)
+	assert.Equal(t, "4be1stamp", stamp)
+	ref, err := objectstore.ParseRef(parseCacheURI)
+	require.NoError(t, err)
+	v, err := mem.Stat(ctx, ref)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"continuo-stamp": "4be1stamp"}, v.Metadata, "the stamp is the object's metadata")
+
+	require.NoError(t, store.Write(ctx, parseCacheURI, strings.NewReader("planted"), ""))
+	_, _, stamp, err = store.Version(ctx, parseCacheURI)
+	require.NoError(t, err)
+	assert.Empty(t, stamp, "a file written again without a stamp keeps none of the earlier one")
+
+	_, err = store.WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t,
+		[2]string{"model.sales.fct_orders.sql", "select 1"},
+		[2]string{"model.sales.dim.sql", "select 2"})), map[string]string{"model.sales.fct_orders.sql": "s-orders"})
+	require.NoError(t, err)
+	for name, want := range map[string]string{"model.sales.fct_orders.sql": "s-orders", "model.sales.dim.sql": ""} {
+		_, _, stamp, err := store.Version(ctx, compiledFolder+name)
+		require.NoError(t, err)
+		assert.Equal(t, want, stamp, name)
+	}
 }
 
 // A member that is no plain file name, or no regular file, makes the archive
@@ -134,7 +168,7 @@ func TestTheFileStoreRefusesAnArchiveWhoseMemberIsNoPlainFile(t *testing.T) {
 			require.NoError(t, tw.WriteHeader(&tar.Header{Name: member, Mode: 0o644, Size: 1, Typeflag: tar.TypeReg}))
 			_, _ = tw.Write([]byte("x"))
 			require.NoError(t, tw.Close())
-			_, err := store.WriteFolder(ctx, compiledFolder, &buf)
+			_, err := store.WriteFolder(ctx, compiledFolder, &buf, nil)
 			require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
 		})
 	}
@@ -144,20 +178,20 @@ func TestTheFileStoreRefusesAnArchiveWhoseMemberIsNoPlainFile(t *testing.T) {
 	tw := tar.NewWriter(&buf)
 	require.NoError(t, tw.WriteHeader(&tar.Header{Name: "link.sql", Linkname: "/etc/passwd", Typeflag: tar.TypeSymlink}))
 	require.NoError(t, tw.Close())
-	_, err := store.WriteFolder(ctx, compiledFolder, &buf)
+	_, err := store.WriteFolder(ctx, compiledFolder, &buf, nil)
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid, "a link is no regular file")
 
-	_, err = store.WriteFolder(ctx, compiledFolder, strings.NewReader("not a tar archive at all, but text long enough to need a header"))
+	_, err = store.WriteFolder(ctx, compiledFolder, strings.NewReader("not a tar archive at all, but text long enough to need a header"), nil)
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
 
-	_, err = store.WriteFolder(ctx, "s3://continuo-artifacts/sales/rel-1/compiled", bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"})))
+	_, err = store.WriteFolder(ctx, "s3://continuo-artifacts/sales/rel-1/compiled", bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"})), nil)
 	require.ErrorIs(t, err, ports.ErrFileLocationInvalid)
 
 	mem := objectstoretest.NewMemory(defaultBucket)
 	ref, err := objectstore.ParseRef(compiledFolder + "a.sql")
 	require.NoError(t, err)
 	mem.FailPut(ref, errors.New("store down"))
-	_, err = NewFileStore(mem).WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"})))
+	_, err = NewFileStore(mem).WriteFolder(ctx, compiledFolder, bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"})), nil)
 	require.ErrorContains(t, err, "store down")
 	require.NotErrorIs(t, err, ports.ErrFileArchiveInvalid)
 }
@@ -173,7 +207,7 @@ type gatedPuts struct {
 	release chan struct{}
 }
 
-func (g *gatedPuts) Put(ctx context.Context, ref objectstore.Ref, body []byte, contentType string) error {
+func (g *gatedPuts) Put(ctx context.Context, ref objectstore.Ref, body []byte, contentType string, opts ...objectstore.WriteOption) error {
 	g.mu.Lock()
 	g.now++
 	g.mu.Unlock()
@@ -181,7 +215,7 @@ func (g *gatedPuts) Put(ctx context.Context, ref objectstore.Ref, body []byte, c
 	g.mu.Lock()
 	g.now--
 	g.mu.Unlock()
-	return g.FileObjects.Put(ctx, ref, body, contentType)
+	return g.FileObjects.Put(ctx, ref, body, contentType, opts...)
 }
 
 // countingReader counts the bytes read through it.
@@ -225,7 +259,7 @@ func TestTheFileStoreHoldsAtMostItsWritersMembersAtOnce(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		stored, err = NewFileStore(gated).WriteFolder(context.Background(), compiledFolder, archive)
+		stored, err = NewFileStore(gated).WriteFolder(context.Background(), compiledFolder, archive, nil)
 	}()
 	require.Eventually(t, func() bool { gated.mu.Lock(); defer gated.mu.Unlock(); return gated.now == memberWriters },
 		5*time.Second, 5*time.Millisecond, "every writer is busy")
@@ -253,7 +287,7 @@ func TestTheFileStoreHoldsAtMostItsWritersMembersAtOnce(t *testing.T) {
 	go func() {
 		defer close(done)
 		_, err = NewFileStore(gated).WriteFolder(context.Background(), compiledFolder,
-			bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"}, [2]string{"b.sql", "x"}, [2]string{"../c.sql", "x"})))
+			bytes.NewReader(tarOf(t, [2]string{"a.sql", "x"}, [2]string{"b.sql", "x"}, [2]string{"../c.sql", "x"})), nil)
 	}()
 	require.Eventually(t, func() bool { gated.mu.Lock(); defer gated.mu.Unlock(); return gated.now == 2 },
 		5*time.Second, 5*time.Millisecond, "the valid members' writers run")
@@ -286,7 +320,7 @@ func TestTheFileStoreRefusesAnArchiveCutShortOrWithDataAfterItsEnd(t *testing.T)
 		"data after the padding":          append(append(append([]byte{}, whole...), make([]byte, 600)...), 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(body))
+			_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(body), nil)
 			require.ErrorIs(t, err, ports.ErrFileArchiveInvalid)
 		})
 	}
@@ -297,17 +331,17 @@ func TestTheFileStoreRefusesAnArchiveCutShortOrWithDataAfterItsEnd(t *testing.T)
 	require.Positive(t, at, "the long name is kept in an extended header")
 	cut := (at + len(record) + 511) / 512 * 512
 	_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder,
-		bytes.NewReader(withLongName[:cut]))
+		bytes.NewReader(withLongName[:cut]), nil)
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid, "an archive cut after a member's extended header is refused")
 	crafted := append(append(whole[:len(whole)-endMarkerBytes:len(whole)-endMarkerBytes], longNameHeader(t, 1024)...),
 		make([]byte, 1024)...)
-	_, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(crafted))
+	_, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(crafted), nil)
 	require.ErrorIs(t, err, ports.ErrFileArchiveInvalid, "a long-name record of zeros with no member after it is refused")
 	padded := append(append([]byte{}, whole...), make([]byte, 8192)...)
-	stored, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(padded))
+	stored, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(padded), nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, stored)
-	stored, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(withLongName))
+	stored, err = NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(ctx, compiledFolder, bytes.NewReader(withLongName), nil)
 	require.NoError(t, err)
 	assert.Equal(t, 2, stored, "a whole archive with an extended header is kept")
 }
@@ -355,7 +389,7 @@ func TestTheFileStoreTriesAgainAnArchiveWhoseDeliveryBroke(t *testing.T) {
 	padded := append(append([]byte{}, whole...), make([]byte, 4096)...)
 	for _, at := range []int{100, 1024, 5000, len(whole) + 1000} {
 		_, err := NewFileStore(objectstoretest.NewMemory(defaultBucket)).WriteFolder(context.Background(), compiledFolder,
-			&brokenAfter{r: bytes.NewReader(padded), n: at})
+			&brokenAfter{r: bytes.NewReader(padded), n: at}, nil)
 		require.ErrorIs(t, err, errConnectionBroke, "broken after %d bytes", at)
 		require.NotErrorIs(t, err, ports.ErrFileArchiveInvalid, "broken after %d bytes", at)
 	}
@@ -381,7 +415,7 @@ func TestConcurrentArchivesShareOneMemoryBudget(t *testing.T) {
 	t.Cleanup(func() { once.Do(func() { close(gated.release) }) })
 	for _, prefix := range []string{"a", "b"} {
 		go func() {
-			_, err := store.WriteFolder(context.Background(), compiledFolder, bytes.NewReader(archive(prefix)))
+			_, err := store.WriteFolder(context.Background(), compiledFolder, bytes.NewReader(archive(prefix)), nil)
 			errs <- err
 		}()
 	}

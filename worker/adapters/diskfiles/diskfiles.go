@@ -1,12 +1,14 @@
 // Package diskfiles keeps the worker's files on its own disk: the copies of
-// the inputs that never change (Cache), within a size limit, and the outputs
-// a stage-out step handed to the worker until it hands them on (Spool). A
+// the inputs that never change (Cache), within a size limit, the outputs a
+// stage-out step handed to the worker until it hands them on (Spool), and an
+// input the worker checks against its stamp before it serves it (Buffers). A
 // file is written beside its place and renamed into it once whole, so a
 // reader never sees half a file, and one already open keeps reading the copy
 // it opened while a newer copy replaces it.
 package diskfiles
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -62,7 +64,7 @@ func NewCache(dir string, limit int64) (*Cache, error) {
 }
 
 // Open implements ports.FileCache.
-func (c *Cache) Open(key string) (io.ReadCloser, string, bool, error) {
+func (c *Cache) Open(key string) (io.ReadSeekCloser, string, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	k, ok := c.kept[key]
@@ -288,4 +290,76 @@ func (s *Spool) Release(attempt string) error {
 		return err
 	}
 	return os.RemoveAll(filepath.Dir(path))
+}
+
+// Buffers implements ports.Buffers: a body of at most MemoryBufferBytes is
+// held in memory, and a larger one in a file of its own in one folder,
+// removed from the folder as soon as it is created, so it goes once the
+// request that reads it closes it, or with the worker's process.
+type Buffers struct {
+	dir string
+}
+
+// MemoryBufferBytes is the largest body a buffer holds in memory, enough for a
+// node's compiled SQL; a larger one, a parse cache, goes to the disk.
+const MemoryBufferBytes = 256 << 10
+
+var _ ports.Buffers = (*Buffers)(nil)
+
+// NewBuffers returns the Buffers of dir, emptied of what an earlier run left.
+func NewBuffers(dir string) (*Buffers, error) {
+	if err := os.RemoveAll(dir); err != nil {
+		return nil, fmt.Errorf("empty the input buffers %s: %w", dir, err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("make the input buffers %s: %w", dir, err)
+	}
+	return &Buffers{dir: dir}, nil
+}
+
+// Buffer implements ports.Buffers.
+func (b *Buffers) Buffer(body io.Reader, limit int64) (io.ReadSeekCloser, error) {
+	head, err := io.ReadAll(io.LimitReader(body, min(limit, MemoryBufferBytes)+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("buffer an input: %w", err)
+	case int64(len(head)) > limit:
+		return nil, fmt.Errorf("%w: the input is larger than %d bytes", ports.ErrTooLarge, limit)
+	case len(head) <= MemoryBufferBytes:
+		return memoryBuffer{bytes.NewReader(head)}, nil
+	}
+	return b.onDisk(io.MultiReader(bytes.NewReader(head), body), limit)
+}
+
+// memoryBuffer is a buffer held in memory.
+type memoryBuffer struct{ *bytes.Reader }
+
+func (memoryBuffer) Close() error { return nil }
+
+// onDisk writes body, at most limit bytes, into a file of its own and returns
+// it, read from its start.
+func (b *Buffers) onDisk(body io.Reader, limit int64) (io.ReadSeekCloser, error) {
+	f, err := os.CreateTemp(b.dir, "input-*")
+	if err != nil {
+		return nil, fmt.Errorf("buffer an input: %w", err)
+	}
+	// The open file keeps its bytes once its name is gone.
+	if err := os.Remove(f.Name()); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("buffer an input: %w", err)
+	}
+	n, err := io.Copy(f, io.LimitReader(body, limit+1))
+	switch {
+	case err != nil:
+		_ = f.Close()
+		return nil, fmt.Errorf("buffer an input: %w", err)
+	case n > limit:
+		_ = f.Close()
+		return nil, fmt.Errorf("%w: the input is larger than %d bytes", ports.ErrTooLarge, limit)
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("buffer an input: %w", err)
+	}
+	return f, nil
 }

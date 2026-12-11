@@ -279,7 +279,9 @@ func TestTheRecipeOfADbtTaskNamesTheParseCacheAsAnOptionalInput(t *testing.T) {
 		r := plan.Recipe
 		assert.Equal(t, "dbt-job", r.Main().Name, c.name)
 		assert.Equal(t, []recipe.File{{ID: model.ParseCacheInput, Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
-			CacheKey: "parse-cache/sales/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"}}, r.Inputs, c.name)
+			CacheKey: "parse-cache/sales/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+			Stamp:    recipe.Stamp{Path: "sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"}}},
+			r.Inputs, c.name)
 		assert.Empty(t, r.Outputs, c.name)
 		assert.Equal(t, map[string]workerconn.FilePlace{model.ParseCacheInput: {
 			Location: "s3://continuo-artifacts/sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"}},

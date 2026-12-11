@@ -197,6 +197,38 @@ func TestExit_ACompileWhoseOutputWasNotStoredFailsAtTheStageOutStep(t *testing.T
 	assert.Equal(t, recipe.StageOutContainer, perNode(t, agg)["failed_container"])
 }
 
+// A validation whose node's compiled SQL the worker refused, because it does
+// not match the stamp the worker made of it when the compile staged it out,
+// fails its node recipe_refused, with the worker's sentence naming
+// stamp_mismatch as its message, and the leg does not try it again.
+func TestExit_AValidationWhoseCompiledSQLDoesNotMatchItsStampFailsRecipeRefused(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	d := f.handedLeg(t, model.ModeValidation, time.Now().Add(15*time.Minute))
+	start := time.Now().Add(-time.Minute).Truncate(time.Second)
+	text := "refused (stamp_mismatch): the input candidate must match the stamp of release " + d.ReleaseID() +
+		", path sales/compiled/model.sales.fct_orders.sql, and it does not match the stamp kept beside it"
+	rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalStampMismatch,
+		PlatformText: text, Digest: "sha256:" + uuid.NewString(),
+		Containers: []model.ContainerEnd{
+			{Name: recipe.StageInContainer, Init: true, Terminated: true, ExitCode: 1, StartedAt: &start, FinishedAt: &start},
+			{Name: "dbt-job"},
+		},
+		Files: []model.FileEnd{{File: model.CandidateInput, State: pkgmodel.WorkerFileStateRefused, Detail: "it does not match"}}}
+
+	require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+	got := f.load(t, d.ID())
+	assert.Equal(t, "failed", got.Outcome())
+	assert.Equal(t, model.StatusDone, got.Status(), "no other try")
+	assert.Equal(t, pkgmodel.FailureReasonRecipeRefused, got.Facts().Reason)
+	assert.Equal(t, text, got.Facts().Message, "the worker's sentence, naming the rule and the stamp, is the node's message")
+	results := f.legResultsOf(t, model.ModeValidation, d.ReleaseID())
+	require.Len(t, results, 2, "the node's result, then the leg's")
+	assert.Equal(t, "failed", results[0]["status"])
+	assert.Equal(t, "failed", results[1]["aggregate_status"])
+}
+
 // A seed build's dependents check findings, which the check's init container
 // printed, travel on the seed-build leg's result, and the leg's result never
 // depends on them.

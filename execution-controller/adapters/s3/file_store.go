@@ -35,6 +35,20 @@ const (
 	heldMemberBytes = 64 << 20
 )
 
+// stampMetadata is the metadata key of the object a file is kept in that
+// holds the stamp the worker made of the file: the stamp is written with the
+// object and replaced with it, so it always belongs to the bytes beside it.
+const stampMetadata = "continuo-stamp"
+
+// stamped is the write option that keeps stamp beside the object, none for
+// an empty stamp.
+func stamped(stamp string) []objectstore.WriteOption {
+	if stamp == "" {
+		return nil
+	}
+	return []objectstore.WriteOption{objectstore.WithMetadata(map[string]string{stampMetadata: stamp})}
+}
+
 // endMarkerBytes is the length of the two zero blocks that end a tar archive.
 const endMarkerBytes = 2 * 512
 
@@ -65,23 +79,24 @@ func parseLocation(location string) (objectstore.Ref, error) {
 	return ref, err
 }
 
-// Version implements ports.FileStore with the object's version and size.
-func (s *FileStore) Version(ctx context.Context, location string) (string, int64, error) {
+// Version implements ports.FileStore with the object's version, its size
+// and the stamp in its metadata.
+func (s *FileStore) Version(ctx context.Context, location string) (string, int64, string, error) {
 	ref, err := parseLocation(location)
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
 	v, err := s.objects.Stat(ctx, ref)
 	switch {
 	case errors.Is(err, objectstore.ErrNotFound):
-		return "", 0, fmt.Errorf("%w: %s", ports.ErrFileNotStored, location)
+		return "", 0, "", fmt.Errorf("%w: %s", ports.ErrFileNotStored, location)
 	case errors.Is(err, objectstore.ErrInvalidRef):
-		return "", 0, fmt.Errorf("%w: %s", ports.ErrFileLocationInvalid, location)
+		return "", 0, "", fmt.Errorf("%w: %s", ports.ErrFileLocationInvalid, location)
 	}
 	if err != nil {
-		return "", 0, err
+		return "", 0, "", err
 	}
-	return v.Version, v.Size, nil
+	return v.Version, v.Size, v.Metadata[stampMetadata], nil
 }
 
 // Open implements ports.FileStore.
@@ -97,14 +112,14 @@ func (s *FileStore) Open(ctx context.Context, location string) (io.ReadCloser, e
 	return body, err
 }
 
-// Write implements ports.FileStore with one streamed upload, aborted when
-// body fails.
-func (s *FileStore) Write(ctx context.Context, location string, body io.Reader) error {
+// Write implements ports.FileStore with one streamed upload, its stamp in
+// the object's metadata, aborted when body fails.
+func (s *FileStore) Write(ctx context.Context, location string, body io.Reader, stamp string) error {
 	ref, err := parseLocation(location)
 	if err != nil {
 		return err
 	}
-	w, err := s.objects.OpenWriter(ctx, ref, "application/octet-stream")
+	w, err := s.objects.OpenWriter(ctx, ref, "application/octet-stream", stamped(stamp)...)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", location, err)
 	}
@@ -119,12 +134,12 @@ func (s *FileStore) Write(ctx context.Context, location string, body io.Reader) 
 }
 
 // WriteFolder implements ports.FileStore: it reads the tar archive member by
-// member and stores each one as an object of its own under location, up to
-// memberWriters at once. An archive is whole only when its two end markers
+// member and stores each one as an object of its own under location, its
+// stamp in the object's metadata, up to memberWriters at once. An archive is whole only when its two end markers
 // follow its last member and nothing but zero padding follows them up to the
 // end of the delivery. A delivery that fails while it is read is an error to
 // try again, never an invalid archive.
-func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io.Reader) (int, error) {
+func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io.Reader, stamps map[string]string) (int, error) {
 	if !strings.HasSuffix(location, "/") {
 		return 0, fmt.Errorf("%w: %s is no folder", ports.ErrFileLocationInvalid, location)
 	}
@@ -185,7 +200,7 @@ func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io
 		wg.Add(1)
 		go func(name string) {
 			defer func() { s.budget.release(held); <-writers; wg.Done() }()
-			if err := s.objects.Put(ctx, ref, body, "application/octet-stream"); err != nil {
+			if err := s.objects.Put(ctx, ref, body, "application/octet-stream", stamped(stamps[name])...); err != nil {
 				fail(fmt.Errorf("store member %s of %s: %w", name, location, err))
 				return
 			}

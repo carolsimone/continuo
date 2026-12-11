@@ -3,7 +3,7 @@ One sentence per line, so git merges edits to different sentences.
 
 `worker` — the component that runs continuo's Jobs where the data lives: every attempt execution-controller hands it ("What it runs" in `docs/arch/components/worker.md` lists them), from the Run intent to the sealed exit record.
 `docs/arch/components/worker.md` states what the worker does, and a change to the worker updates it in the same pull request.
-Its sections: the settings and what an invalid one does ("Configuration"), the connection to execution-controller ("Connection"), how it runs an attempt and what the exit record holds, within which budgets ("Attempts"), and the files its Jobs read and write ("Staging").
+Its sections: the settings and what an invalid one does ("Configuration"), the connection to execution-controller ("Connection"), how it runs an attempt and what the exit record holds, within which budgets ("Attempts"), the files its Jobs read and write ("Staging") and how it stamps them and checks their stamps, and the shared-folder rule ("Stamps").
 Its other sections: its own metrics ("Metrics"), its `/status` endpoint ("Status endpoint") and how the chart, docker-compose and the e2e suite run it ("Deployment").
 The steps of one attempt, from its launch in execution-controller to the report run-controller reads, are listed with the function and the file that take each, on both sides of the connection, in "Where an attempt flows" of the same file.
 
@@ -17,6 +17,8 @@ The steps of one attempt, from its launch in execution-controller to the report 
 - It writes only the names of the Secrets and keys a recipe names (`secretKeyRef`), and never reads a value.
 - The files a Job reads and writes go through the worker by the ids its recipe names, and the recipe never says where a file is stored, which only execution-controller knows.
 - It reads a Run's recipe only with `pkg/recipe/recipepb.FromProto`, the mapping execution-controller encodes it with (`recipepb.ToProto`).
+- Its stamp key never leaves it: it stamps every output it hands over and serves an input a container with a Secret reads only once its stamp matches (`domain/stamp`, `domain/rules`), and continuo's side keeps the stamps but can neither make nor check one ("Stamps" in `docs/arch/components/worker.md`).
+- It decides which inputs must match their stamp, and whether a recipe keeps the shared-folder rule, from the recipe alone (`domain/rules`), knowing nothing of dbt or node kinds.
 - The test of `pkg/recipe/recipepb` fills every field of `recipe.Recipe` by reflection and sends it over the wire, so a field the mapping forgets fails it.
 - `pkg/recipe/testdata` holds a golden recipe of each kind of attempt the worker runs, which execution-controller's tests and the worker's compare (`TestTheJobOfEachGoldenRecipeIsExecutionControllersJob`).
 - `pkg/workerprotocol/testdata/endings.json` is the table of every Kubernetes ending the Job watch handles: the word the worker describes it by, its text, the failure reason and the message the attempt reports.

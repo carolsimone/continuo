@@ -46,7 +46,9 @@ type RunPlan struct {
 
 // Check reports what is wrong with p: a file of the recipe with no place, or
 // a place of the other direction, a folder that is no output's place or
-// whose location does not end in /, and a place the recipe names no file for.
+// whose location does not end in /, an archive (recipe.File.Archive) kept
+// in no folder or a folder that keeps no archive, and a place the recipe
+// names no file for.
 func (p RunPlan) Check() error {
 	var problems []error
 	named := map[string]bool{}
@@ -64,6 +66,8 @@ func (p RunPlan) Check() error {
 				problems = append(problems, fmt.Errorf("file %q has a place of the other direction", f.ID))
 			case place.Folder && (!place.Output || !strings.HasSuffix(place.Location, "/")):
 				problems = append(problems, fmt.Errorf("file %q is kept in a folder, which only an output's place, ending in /, is", f.ID))
+			case place.Folder != f.Archive:
+				problems = append(problems, fmt.Errorf("file %q is kept in a folder only when it is an archive the worker stamps member by member", f.ID))
 			}
 		}
 	}

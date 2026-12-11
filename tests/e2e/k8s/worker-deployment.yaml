@@ -134,6 +134,16 @@ spec:
               value: "http://worker.default.svc:8099"
             - name: WORKER_FILE_DIR
               value: "/worker-files"
+            # continuo's own images the worker's rules know, as
+            # execution-controller names them in its recipes
+            # (execution-controller-deployment.yaml): continuo-dbt's, whose
+            # install step is the worker's own copy of the program, and the
+            # validation runtime's, which reads a file continuo's side wrote
+            # only as data.
+            - name: CONTINUO_DBT_IMAGE
+              value: "localhost:5001/continuo-dbt:latest"
+            - name: CONTINUO_IMAGES
+              value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0"
           readinessProbe:
             httpGet:
               path: /ready

@@ -215,8 +215,8 @@ func TestBackupStore_AbortLeavesNoBackupAndAClosedSinkRefusesUse(t *testing.T) {
 // write reports objectstore.ErrWriterClosed.
 type closedWriters struct{ *objectstoretest.Memory }
 
-func (c closedWriters) OpenWriter(ctx context.Context, ref objectstore.Ref, contentType string) (objectstore.ObjectWriter, error) {
-	w, err := c.Memory.OpenWriter(ctx, ref, contentType)
+func (c closedWriters) OpenWriter(ctx context.Context, ref objectstore.Ref, contentType string, opts ...objectstore.WriteOption) (objectstore.ObjectWriter, error) {
+	w, err := c.Memory.OpenWriter(ctx, ref, contentType, opts...)
 	if err != nil {
 		return nil, err
 	}

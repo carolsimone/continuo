@@ -8,7 +8,11 @@
 // service layer rather than domain.
 package artifacts
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/carolsimone/continuo/pkg/recipe"
+)
 
 // ParseCacheProdURI is the canonical S3 URI of the prod-context partial-parse
 // artifact. Keyed by (project, image), NOT release: cache validity is a
@@ -35,6 +39,44 @@ func ParseCacheImage(imageTag, imageDigest string) string {
 // DBT_TARGET_SCHEMA embeds the per-release candidate schema.
 func ParseCacheCandidateURI(bucket, project, releaseID string) string {
 	return "s3://" + bucket + "/" + project + "/" + releaseID + "/partial_parse.candidate.msgpack"
+}
+
+// The stamp names of the files a compile Job produces, which the worker
+// stamps each file under as it stages it out and the recipes that read a
+// file name it by, so a file of another project, release or path never
+// matches: each path starts with the project, and the parse cache of an
+// image, which every release of that image shares, belongs to no release.
+
+// ParseCacheProdStamp is the stamp name of the prod-context parse cache of
+// project's image (ParseCacheProdURI).
+func ParseCacheProdStamp(project, imageTag, imageDigest string) recipe.Stamp {
+	return recipe.Stamp{Path: project + "/parse-cache/" + ParseCacheImage(imageTag, imageDigest) + "/partial_parse.msgpack"}
+}
+
+// ParseCacheCandidateStamp is the stamp name of the candidate-context parse
+// cache of project's release (ParseCacheCandidateURI).
+func ParseCacheCandidateStamp(project, releaseID string) recipe.Stamp {
+	return recipe.Stamp{Release: releaseID, Path: project + "/partial_parse.candidate.msgpack"}
+}
+
+// ManifestStamp is the stamp name of the manifest of project's release
+// (ManifestURI).
+func ManifestStamp(project, releaseID string) recipe.Stamp {
+	return recipe.Stamp{Release: releaseID, Path: project + "/manifest.json"}
+}
+
+// CompileExtrasStamp is the stamp name of the compile extras of project's
+// release.
+func CompileExtrasStamp(project, releaseID string) recipe.Stamp {
+	return recipe.Stamp{Release: releaseID, Path: project + "/compile-extras.json"}
+}
+
+// CompiledCodeStamp is the stamp name of the compiled code archive of
+// project's release, each node's compiled SQL a member of it: the worker
+// stamps the member <unique id>.sql under CompiledCodeStamp(...).Member of
+// that name, which a validation of the node names it by.
+func CompiledCodeStamp(project, releaseID string) recipe.Stamp {
+	return recipe.Stamp{Release: releaseID, Path: project + "/compiled"}
 }
 
 // ManifestURI is the canonical S3 URI of a release's compiled manifest.json,

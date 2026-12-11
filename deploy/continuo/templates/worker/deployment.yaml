@@ -83,6 +83,13 @@ spec:
               value: {{ include "continuo.worker.fileCacheBytes" . | quote }}
             - name: WORKER_FILE_STREAMS
               value: {{ include "continuo.worker.fileStreams" . | quote }}
+            # continuo's own images the worker's rules know (the worker also
+            # reads CONTINUO_DBT_IMAGE, continuo-dbt's image, from the shared
+            # ConfigMap): the validation runtime of validation.engine reads a
+            # file continuo's side wrote, such as a Python node's spec, only as
+            # data, so it may receive one no worker stamped.
+            - name: CONTINUO_IMAGES
+              value: {{ include "continuo.validation.image" . | quote }}
             {{- with ($w.proxy | default dict) }}
             {{- if .httpsProxy }}
             # The forward proxy of the connection to execution-controller

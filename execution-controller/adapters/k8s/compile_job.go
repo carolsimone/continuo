@@ -7,6 +7,7 @@ import (
 
 	validationmodel "github.com/carolsimone/continuo/execution-controller/domain/model"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	"github.com/carolsimone/continuo/execution-controller/service/artifacts"
 	"github.com/carolsimone/continuo/pkg/compileleg"
 	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -168,11 +169,14 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 			"--out", compileExtrasOut},
 		VolumeMounts: []corev1.VolumeMount{sharedVolumeMount(), scratchMount(compileTargetVolume, compileTargetDir, true)},
 	})
-	b.plan.output(recipe.File{ID: validationmodel.ManifestOutput, Scratch: compileTargetVolume, Name: manifestName},
+	b.plan.output(recipe.File{ID: validationmodel.ManifestOutput, Scratch: compileTargetVolume, Name: manifestName,
+		Stamp: artifacts.ManifestStamp(p.ProjectName, p.ReleaseID)},
 		workerconn.FilePlace{Location: p.ManifestS3URI})
-	b.plan.output(recipe.File{ID: validationmodel.CompiledCodeOutput, Scratch: sharedVolumeName, Name: compiledCodeArchiveName},
+	b.plan.output(recipe.File{ID: validationmodel.CompiledCodeOutput, Scratch: sharedVolumeName, Name: compiledCodeArchiveName,
+		Stamp: artifacts.CompiledCodeStamp(p.ProjectName, p.ReleaseID), Archive: true},
 		workerconn.FilePlace{Location: compiledCodeFolder, Folder: true})
-	b.plan.output(recipe.File{ID: validationmodel.CompileExtrasOutput, Scratch: sharedVolumeName, Name: compileExtrasName},
+	b.plan.output(recipe.File{ID: validationmodel.CompileExtrasOutput, Scratch: sharedVolumeName, Name: compileExtrasName,
+		Stamp: artifacts.CompileExtrasStamp(p.ProjectName, p.ReleaseID)},
 		workerconn.FilePlace{Location: extrasURI})
 
 	if p.CandidateSchema != "" {
@@ -181,15 +185,17 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 			env      []corev1.EnvVar
 			output   string
 			location string
+			stamp    recipe.Stamp
 		}{
-			{compileleg.Prod, nil, validationmodel.ParseCacheProdOutput, p.ParseProdS3URI},
+			{compileleg.Prod, nil, validationmodel.ParseCacheProdOutput, p.ParseProdS3URI,
+				artifacts.ParseCacheProdStamp(p.ProjectName, p.ImageTag, p.ImageDigest)},
 			{compileleg.Candidate, []corev1.EnvVar{{Name: "DBT_TARGET_SCHEMA", Value: p.CandidateSchema}},
-				validationmodel.ParseCacheCandidateOutput, p.ParseCandidateS3URI},
+				validationmodel.ParseCacheCandidateOutput, p.ParseCandidateS3URI, artifacts.ParseCacheCandidateStamp(p.ProjectName, p.ReleaseID)},
 		} {
 			b.spec.Volumes = append(b.spec.Volumes, emptyDirVolume(parseTargetVolume(ctx.name)))
 			b.parseExport(ctx.name, parseArgv, ctx.env)
 			if ctx.location != "" {
-				b.plan.output(recipe.File{ID: ctx.output, Scratch: parseTargetVolume(ctx.name), Name: partialParseFile},
+				b.plan.output(recipe.File{ID: ctx.output, Scratch: parseTargetVolume(ctx.name), Name: partialParseFile, Stamp: ctx.stamp},
 					workerconn.FilePlace{Location: ctx.location})
 			}
 		}

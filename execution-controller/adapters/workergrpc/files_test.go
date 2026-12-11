@@ -116,8 +116,8 @@ func assignWithFiles(t *testing.T, db *sqlx.DB) *model.Deployment {
 		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Profile: recipe.ProfileBase}},
 		Inputs: []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
 			CacheKey: "parse-cache/sales/v1"}},
-		Outputs: []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"},
-			{ID: "compiled-code", Scratch: "out", Name: "compiled-code.tar"}}},
+		Outputs: []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", Stamp: recipe.Stamp{Release: "r42", Path: "sales/manifest.json"}},
+			{ID: "compiled-code", Scratch: "out", Name: "compiled-code.tar", Archive: true, Stamp: recipe.Stamp{Release: "r42", Path: "sales/compiled"}}}},
 		Files: map[string]domain.FilePlace{"parse-cache": {Location: parseCacheAt}, "manifest": {Location: manifestAt, Output: true},
 			"compiled-code": {Location: compiledCodeAt, Output: true, Folder: true}}}
 	require.NoError(t, plan.Check())
@@ -162,14 +162,17 @@ func TestTheWorkerFetchesAnInputItsRecipeNames(t *testing.T) {
 	header, _ := fetch(t, client, d.ID().String(), "parse-cache", "")
 	assert.True(t, header.GetAbsent(), "no parse cache is stored yet")
 
-	require.NoError(t, mem.Put(context.Background(), ref, []byte(body), "application/octet-stream"))
+	require.NoError(t, mem.Put(context.Background(), ref, []byte(body), "application/octet-stream",
+		objectstore.WithMetadata(map[string]string{"continuo-stamp": "4be1stamp"})))
 	header, data := fetch(t, client, d.ID().String(), "parse-cache", "")
 	assert.NotEmpty(t, header.GetVersion())
 	assert.Equal(t, uint64(len(body)), header.GetSize())
+	assert.Equal(t, "4be1stamp", header.GetStamp(), "the stamp kept beside the file comes with it")
 	assert.Equal(t, body, string(data))
 
 	again, data := fetch(t, client, d.ID().String(), "parse-cache", header.GetVersion())
 	assert.True(t, again.GetUnchanged())
+	assert.Equal(t, "4be1stamp", again.GetStamp(), "and with an answer that the worker's copy is current")
 	assert.Empty(t, data)
 
 	require.NoError(t, mem.Delete(context.Background(), ref))
@@ -223,6 +226,7 @@ func TestTheWorkerDeliversAnOutputItsRecipeNames(t *testing.T) {
 			chunk := &workerv1.FileChunk{Data: []byte(c)}
 			if i == 0 {
 				chunk.Attempt, chunk.Kind, chunk.File = d.ID().String(), workerprotocol.FileKindOutput, file
+				chunk.Stamps = []*workerv1.FileStamp{{Stamp: "stamp-of-" + file}}
 			}
 			if err := up.Send(chunk); err != nil {
 				break
@@ -240,6 +244,9 @@ func TestTheWorkerDeliversAnOutputItsRecipeNames(t *testing.T) {
 	got, err := mem.Get(context.Background(), ref, 1024)
 	require.NoError(t, err)
 	assert.Equal(t, `{"nodes": {}}`, string(got))
+	v, err := mem.Stat(context.Background(), ref)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"continuo-stamp": "stamp-of-manifest"}, v.Metadata, "the worker's stamp is kept beside the output")
 
 	assert.NotEmpty(t, deliver("parse-cache", "x").GetRefused(), "an input is no output")
 	assert.NotEmpty(t, deliver("extras", "x").GetRefused(), "a file the recipe does not name")
@@ -256,7 +263,8 @@ func TestTheWorkerDeliversAnArchiveKeptInAFolder(t *testing.T) {
 		up, err := h.dial(t, cert).Deliver(context.Background())
 		require.NoError(t, err)
 		require.NoError(t, up.Send(&workerv1.FileChunk{Attempt: d.ID().String(), Kind: workerprotocol.FileKindOutput,
-			File: "compiled-code", Data: body}))
+			File: "compiled-code", Data: body, Stamps: []*workerv1.FileStamp{
+				{Member: "model.sales.fct_orders.sql", Stamp: "s-orders"}, {Member: "model.sales.scores.py", Stamp: "s-scores"}}}))
 		stored, err := up.CloseAndRecv()
 		require.NoError(t, err)
 		return stored
@@ -279,6 +287,12 @@ func TestTheWorkerDeliversAnArchiveKeptInAFolder(t *testing.T) {
 		got, err := mem.Get(context.Background(), ref, 1024)
 		require.NoError(t, err, name)
 		assert.Equal(t, want, string(got))
+	}
+	for name, stamp := range map[string]string{"model.sales.fct_orders.sql": "s-orders", "model.sales.scores.py": "s-scores"} {
+		ref, _ := objectstore.ParseRef(compiledCodeAt + name)
+		v, err := mem.Stat(context.Background(), ref)
+		require.NoError(t, err, name)
+		assert.Equal(t, map[string]string{"continuo-stamp": stamp}, v.Metadata, "each member keeps its own stamp: %s", name)
 	}
 
 	var broken bytes.Buffer

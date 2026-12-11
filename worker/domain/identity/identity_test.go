@@ -20,6 +20,14 @@ import (
 // for the validity window [notBefore, notAfter].
 func sign(t *testing.T, csrPEM []byte, notBefore, notAfter time.Time) []byte {
 	t.Helper()
+	return signFor(t, csrPEM, "", notBefore, notAfter)
+}
+
+// signFor is sign of a certificate that names tenant as its organization,
+// as execution-controller names the tenant of the registration token; an
+// empty tenant names none.
+func signFor(t *testing.T, csrPEM []byte, tenant string, notBefore, notAfter time.Time) []byte {
+	t.Helper()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "ca"}, IsCA: true,
@@ -28,8 +36,12 @@ func sign(t *testing.T, csrPEM []byte, notBefore, notAfter time.Time) []byte {
 	require.NotNil(t, block)
 	csr, err := x509.ParseCertificateRequest(block.Bytes)
 	require.NoError(t, err)
+	subject := csr.Subject
+	if tenant != "" {
+		subject.Organization = []string{tenant}
+	}
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(2),
-		Subject: csr.Subject, NotBefore: notBefore, NotAfter: notAfter}, ca, csr.PublicKey, caKey)
+		Subject: subject, NotBefore: notBefore, NotAfter: notAfter}, ca, csr.PublicKey, caKey)
 	require.NoError(t, err)
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
@@ -121,4 +133,22 @@ func TestRenewalDue(t *testing.T) {
 	assert.True(t, id.RenewalDue(start.Add(24*time.Hour-time.Second)))
 	assert.False(t, id.RenewalDue(start.Add(24*time.Hour)), "an expired certificate is registered again, not renewed")
 	assert.False(t, identity.Identity{Key: key, Certificate: []byte("junk")}.RenewalDue(start))
+}
+
+// The tenant a worker stamps its files for is the one its certificate names.
+func TestTheTenantIsTheOneTheCertificateNames(t *testing.T) {
+	key, err := identity.NewKey()
+	require.NoError(t, err)
+	csr, err := identity.CertificateRequest(key, "worker")
+	require.NoError(t, err)
+	now := time.Now()
+
+	tenant, err := identity.Identity{Key: key, Certificate: signFor(t, csr, "acme", now, now.Add(time.Hour))}.Tenant()
+	require.NoError(t, err)
+	assert.Equal(t, "acme", tenant)
+
+	_, err = identity.Identity{Key: key, Certificate: sign(t, csr, now, now.Add(time.Hour))}.Tenant()
+	require.Error(t, err, "a certificate that names no tenant")
+	_, err = identity.Identity{Key: key}.Tenant()
+	require.Error(t, err, "no certificate")
 }

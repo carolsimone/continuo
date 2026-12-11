@@ -213,3 +213,55 @@ func TestTwoCopiesOfOneVersionWrittenAtOnceStayReadable(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "aaaa", readAll(t, body))
 }
+
+// A buffer holds an input the worker checks before it serves it: it reads
+// whole from its start, again after a seek, and its file goes once it is
+// closed; a body over the limit is refused, leaving nothing behind.
+func TestABufferHoldsAnInputUntilItIsClosed(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "buffers")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "left-by-an-earlier-run"), []byte("x"), 0o600))
+	b, err := diskfiles.NewBuffers(dir)
+	require.NoError(t, err)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "a buffer left by an earlier run goes when the worker starts")
+
+	held, err := b.Buffer(strings.NewReader("select 1"), 64)
+	require.NoError(t, err)
+	first, err := io.ReadAll(held)
+	require.NoError(t, err)
+	assert.Equal(t, "select 1", string(first))
+	_, err = held.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+	again, err := io.ReadAll(held)
+	require.NoError(t, err)
+	assert.Equal(t, "select 1", string(again))
+	require.NoError(t, held.Close())
+	entries, err = os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "a closed buffer leaves no file")
+
+	_, err = b.Buffer(strings.NewReader("select 1"), 4)
+	require.ErrorIs(t, err, ports.ErrTooLarge)
+	entries, err = os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+
+	// A body larger than what a buffer keeps in memory goes to the disk, and
+	// reads the same from its start.
+	big := strings.Repeat("parse cache ", diskfiles.MemoryBufferBytes/10)
+	held, err = b.Buffer(strings.NewReader(big), int64(len(big)))
+	require.NoError(t, err)
+	got, err := io.ReadAll(held)
+	require.NoError(t, err)
+	assert.Equal(t, big, string(got))
+	_, err = held.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+	got, err = io.ReadAll(held)
+	require.NoError(t, err)
+	assert.Equal(t, big, string(got))
+	require.NoError(t, held.Close())
+	_, err = b.Buffer(strings.NewReader(big), int64(len(big))-1)
+	require.ErrorIs(t, err, ports.ErrTooLarge)
+}

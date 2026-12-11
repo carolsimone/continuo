@@ -28,6 +28,8 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_JOB_CAPACITY", "")
 	t.Setenv("WORKER_IMAGE", "ghcr.io/carolsimone/worker@sha256:77a1")
 	t.Setenv("WORKER_FILE_URL", "http://worker.continuo.svc:8099")
+	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v0.30.0@sha256:2c41")
+	t.Setenv("CONTINUO_IMAGES", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0@sha256:9d07")
 	for _, key := range []string{"WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_STREAMS"} {
 		t.Setenv(key, "")
 	}
@@ -106,7 +108,7 @@ func TestLoad_ReadsTheJobTTL(t *testing.T) {
 
 func TestLoad_RequiresTheAddressNamespaceAndSecrets(t *testing.T) {
 	for _, key := range []string{"EXECUTION_CONTROLLER_ADDR", "K8S_NAMESPACE", "WORKER_IDENTITY_SECRET", "WORKER_REGISTRATION_SECRET",
-		"JOB_SERVICE_ACCOUNT", "WORKER_IMAGE", "WORKER_FILE_URL"} {
+		"JOB_SERVICE_ACCOUNT", "WORKER_IMAGE", "WORKER_FILE_URL", "CONTINUO_DBT_IMAGE", "CONTINUO_IMAGES"} {
 		t.Run(key, func(t *testing.T) {
 			setRequired(t)
 			t.Setenv(key, "")
@@ -115,6 +117,25 @@ func TestLoad_RequiresTheAddressNamespaceAndSecrets(t *testing.T) {
 			assert.Contains(t, v.Missing(), key)
 		})
 	}
+}
+
+// continuo's own images reach the worker's rules: the continuo-dbt image
+// whose install step is the worker's own copy of the program, and the images
+// that read a file continuo's side wrote only as data, a comma-separated list.
+func TestLoad_ReadsContinuosOwnImages(t *testing.T) {
+	setRequired(t)
+	t.Setenv("CONTINUO_IMAGES", " ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07 ,,ghcr.io/carolsimone/continuo-python-runtime-trino@sha256:7e01")
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	assert.Empty(t, v.Missing())
+	assert.Equal(t, "ghcr.io/carolsimone/continuo-dbt:v0.30.0@sha256:2c41", cfg.Rules.ContinuoDbt)
+	assert.Equal(t, []string{"ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07",
+		"ghcr.io/carolsimone/continuo-python-runtime-trino@sha256:7e01"}, cfg.Rules.Continuo)
+
+	t.Setenv("CONTINUO_IMAGES", " , ")
+	v = &pkgconfig.Validator{}
+	config.Load(v)
+	assert.Contains(t, v.Missing(), "CONTINUO_IMAGES", "a list that names no image")
 }
 
 func TestLoad_RefusesABadAddressOrCapacity(t *testing.T) {

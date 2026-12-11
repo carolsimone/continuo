@@ -113,7 +113,7 @@ func (c *Client) Get(ctx context.Context, ref Ref, maxBytes int64) ([]byte, erro
 
 // Put implements Writer. A Ref that names no object is refused before any
 // request.
-func (c *Client) Put(ctx context.Context, ref Ref, body []byte, contentType string) error {
+func (c *Client) Put(ctx context.Context, ref Ref, body []byte, contentType string, opts ...WriteOption) error {
 	if err := ref.Validate(); err != nil {
 		return err
 	}
@@ -123,6 +123,7 @@ func (c *Client) Put(ctx context.Context, ref Ref, body []byte, contentType stri
 		Key:         aws.String(ref.Key),
 		Body:        bytes.NewReader(body),
 		ContentType: aws.String(contentType),
+		Metadata:    OptionsOf(opts).Metadata,
 	})
 	if err != nil {
 		return fmt.Errorf("put %s: %w", ref, err)
@@ -197,8 +198,9 @@ func (c *Client) GetStream(ctx context.Context, ref Ref) (io.ReadCloser, error) 
 }
 
 // Stat implements Stater with one HeadObject request: the object's
-// Content-Length and its entity tag, which S3 changes whenever the object
-// changes. A Ref that names no object is refused before any request.
+// Content-Length, its entity tag, which S3 changes whenever the object
+// changes, and its user metadata. A Ref that names no object is refused
+// before any request.
 func (c *Client) Stat(ctx context.Context, ref Ref) (Version, error) {
 	if err := ref.Validate(); err != nil {
 		return Version{}, err
@@ -216,7 +218,11 @@ func (c *Client) Stat(ctx context.Context, ref Ref) (Version, error) {
 		}
 		return Version{}, fmt.Errorf("head %s: %w", ref, err)
 	}
-	return Version{Size: aws.ToInt64(out.ContentLength), Version: strings.Trim(aws.ToString(out.ETag), `"`)}, nil
+	v := Version{Size: aws.ToInt64(out.ContentLength), Version: strings.Trim(aws.ToString(out.ETag), `"`)}
+	if len(out.Metadata) > 0 {
+		v.Metadata = out.Metadata
+	}
+	return v, nil
 }
 
 // List implements Lister. It reads the prefix in the default bucket page by

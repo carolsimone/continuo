@@ -328,9 +328,10 @@ const (
 
 // stagedValidationPodSpec is the plan of a validation Job whose runtime reads
 // a staged file: the worker stages p.CandidateArtifactURI, the required input
-// model.CandidateInput, as name in the candidate folder, and the main
-// container gets its path as pathEnv and the node's table list as
-// CANDIDATE_TABLES. A python-csv node's main container also reads its CSV
+// model.CandidateInput, as name in the candidate folder (a dbt node's
+// compiled SQL named by the stamp the worker stamped it under as its compile
+// staged it out), and the main container gets its path as pathEnv and the
+// node's table list as CANDIDATE_TABLES. A python-csv node's main container also reads its CSV
 // source's header with the Job storage keys, by Secret and key, after every
 // plain value.
 func stagedValidationPodSpec(main corev1.Container, p ValidationJobParams, pathEnv, name string) (legPlan, error) {
@@ -355,7 +356,14 @@ func stagedValidationPodSpec(main corev1.Container, p ValidationJobParams, pathE
 	spec.Volumes = append(spec.Volumes, emptyDirVolume(candidateVolume))
 	withTmps(&spec)
 	plan := legPlan{spec: spec}
-	plan.input(recipe.File{ID: validationmodel.CandidateInput, Scratch: candidateVolume, Name: name}, p.CandidateArtifactURI)
+	input := recipe.File{ID: validationmodel.CandidateInput, Scratch: candidateVolume, Name: name}
+	if name == candidateCompiledSQLName {
+		// The node's compiled SQL is a member of its project's compiled code
+		// archive, which the release's compile Job produced and the worker
+		// stamped; a Python node's spec is written on continuo's side.
+		input.Stamp = artifacts.CompiledCodeStamp(p.ProjectName, p.ReleaseID).Member(path.Base(p.CandidateArtifactURI))
+	}
+	plan.input(input, p.CandidateArtifactURI)
 	return plan, nil
 }
 
@@ -460,7 +468,8 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
 		plan.input(recipe.File{ID: validationmodel.ParseCacheInput, Scratch: parseCacheVolume,
 			Name: path.Base(partialParsePath), Optional: true,
-			CacheKey: "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID},
+			CacheKey: "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,
+			Stamp:    artifacts.ParseCacheCandidateStamp(p.ProjectName, p.ReleaseID)},
 			artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID))
 	}
 

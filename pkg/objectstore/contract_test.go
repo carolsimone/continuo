@@ -540,3 +540,39 @@ func TestRoles_StatTellsSizeAndAVersionThatChangesWithTheObject(t *testing.T) {
 		})
 	}
 }
+
+// Metadata written with an object, through Put or through a writer, is what
+// Stat tells of it, and goes with the object: writing the object again
+// without it leaves the object with none.
+func TestRoles_StatTellsTheMetadataWrittenWithTheObject(t *testing.T) {
+	for name, s := range subjects(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			stater, ok := s.store.(objectstore.Stater)
+			require.True(t, ok, "the subject implements Stater")
+			stamp := map[string]string{"continuo-stamp": "4be1c0ffee"}
+
+			put := objectstore.Ref{Key: "a/manifest.json"}
+			require.NoError(t, s.store.Put(ctx, put, []byte("manifest"), "application/json", objectstore.WithMetadata(stamp)))
+			v, err := stater.Stat(ctx, put)
+			require.NoError(t, err)
+			assert.Equal(t, stamp, v.Metadata, "Put stores the metadata")
+
+			for size, body := range map[string][]byte{"empty": nil, "small": []byte("cache"), "two parts": content(9 << 20)} {
+				ref := objectstore.Ref{Key: "a/" + size + ".msgpack"}
+				w, err := s.store.OpenWriter(ctx, ref, "application/octet-stream", objectstore.WithMetadata(stamp))
+				require.NoError(t, err)
+				writeAll(t, w, body, 1<<20)
+				require.NoError(t, w.Close())
+				v, err := stater.Stat(ctx, ref)
+				require.NoError(t, err)
+				assert.Equal(t, stamp, v.Metadata, "a writer stores the metadata of a %s object", size)
+			}
+
+			require.NoError(t, s.store.Put(ctx, put, []byte("manifest again"), "application/json"))
+			v, err = stater.Stat(ctx, put)
+			require.NoError(t, err)
+			assert.Empty(t, v.Metadata, "an object written again without metadata has none")
+		})
+	}
+}

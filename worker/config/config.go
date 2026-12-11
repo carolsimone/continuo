@@ -9,9 +9,11 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
+	"github.com/carolsimone/continuo/worker/domain/rules"
 	"golang.org/x/net/http/httpproxy"
 )
 
@@ -114,6 +116,12 @@ type Config struct {
 	FileDir        string
 	FileCacheBytes int64
 	FileStreams    int
+	// Rules are the worker's rules about what a pod's containers may receive
+	// and write, with continuo's own images: the continuo-dbt image whose
+	// install step is the worker's own copy of the program
+	// (CONTINUO_DBT_IMAGE), and the images that read a file continuo's side
+	// wrote only as data (CONTINUO_IMAGES, a comma-separated list).
+	Rules rules.Rules
 }
 
 // Load reads the configuration, recording missing and invalid values on v.
@@ -149,7 +157,23 @@ func Load(v *pkgconfig.Validator) Config {
 		FileDir:                       pkgconfig.EnvOrDefault("WORKER_FILE_DIR", "/worker-files"),
 		FileCacheBytes:                int64(wholeNumber(v, "WORKER_FILE_CACHE_BYTES", defaultFileCacheBytes, MinFileCacheBytes, MaxFileCacheBytes)),
 		FileStreams:                   wholeNumber(v, "WORKER_FILE_STREAMS", defaultFileStreams, 1, MaxFileStreams),
+		Rules:                         rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), Continuo: continuoImages(v)},
 	}
+}
+
+// continuoImages reads CONTINUO_IMAGES, required: continuo's own images that
+// read a file continuo's side wrote only as data, separated by commas.
+func continuoImages(v *pkgconfig.Validator) []string {
+	var images []string
+	for image := range strings.SplitSeq(os.Getenv("CONTINUO_IMAGES"), ",") {
+		if image = strings.TrimSpace(image); image != "" {
+			images = append(images, image)
+		}
+	}
+	if len(images) == 0 {
+		v.Add("CONTINUO_IMAGES")
+	}
+	return images
 }
 
 // filePort reads WORKER_FILE_PORT, 8099 when unset.

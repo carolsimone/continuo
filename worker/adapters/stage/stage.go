@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
@@ -65,8 +66,10 @@ var (
 var client = &http.Client{Transport: &http.Transport{Proxy: nil}}
 
 // In stages every input Env lists into its place and prints what became of
-// each one on out. A required input that was not staged fails the step, so
-// the recipe's containers never run without it; an optional one is left out.
+// each one on out: staged, absent, refused (the worker refused it because it
+// does not match its stamp) or failed. A required input that was not staged
+// fails the step, so the recipe's containers never run without it; an
+// optional one is left out.
 func In(ctx context.Context, out io.Writer) error {
 	files, err := decode()
 	if err != nil {
@@ -77,8 +80,11 @@ func In(ctx context.Context, out io.Writer) error {
 		end := attempt.FileEnd{File: f.ID, State: pkgmodel.WorkerFileStateStaged}
 		if err := withTries(ctx, func() error { return get(ctx, f) }); err != nil {
 			end.State, end.Detail = pkgmodel.WorkerFileStateFailed, err.Error()
-			if errors.Is(err, errAbsent) {
+			switch {
+			case errors.Is(err, errAbsent):
 				end.State, end.Detail = pkgmodel.WorkerFileStateAbsent, ""
+			case errors.As(err, new(stampRefusal)):
+				end.State = pkgmodel.WorkerFileStateRefused
 			}
 			if !f.Optional {
 				missing = append(missing, f.ID)
@@ -122,6 +128,12 @@ var (
 	errNotWritten = errors.New("the containers did not write")
 )
 
+// stampRefusal is get's error for an input the worker refused because it
+// does not match its stamp: trying again does not change it.
+type stampRefusal struct{ msg string }
+
+func (r stampRefusal) Error() string { return r.msg }
+
 // final marks an error that trying again does not change.
 type final struct{ err error }
 
@@ -136,7 +148,7 @@ func withTries(ctx context.Context, try func() error) error {
 	wait := Backoff
 	var err error
 	for n := 1; n <= Tries; n++ {
-		if err = try(); err == nil || errors.As(err, new(final)) || errors.Is(err, errAbsent) {
+		if err = try(); err == nil || errors.As(err, new(final)) || errors.Is(err, errAbsent) || errors.As(err, new(stampRefusal)) {
 			return err
 		}
 		if n < Tries {
@@ -211,8 +223,8 @@ func put(ctx context.Context, f File) error {
 }
 
 // answer reads the worker's answer: a success, an input no file is stored
-// for (404), a refusal trying again does not change (403, 413), or a
-// failure to try again.
+// for (404), an input that does not match its stamp (422), a refusal trying
+// again does not change (403, 413), or a failure to try again.
 func answer(resp *http.Response) error {
 	if resp.StatusCode/100 == 2 {
 		return nil
@@ -221,6 +233,8 @@ func answer(resp *http.Response) error {
 	switch resp.StatusCode {
 	case http.StatusNotFound:
 		return errAbsent
+	case http.StatusUnprocessableEntity:
+		return stampRefusal{msg: strings.TrimSpace(string(msg))}
 	case http.StatusForbidden, http.StatusRequestEntityTooLarge:
 		return finalf("the worker refused it (%s): %s", resp.Status, msg)
 	}

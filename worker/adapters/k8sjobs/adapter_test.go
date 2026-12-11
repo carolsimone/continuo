@@ -99,7 +99,8 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 	settings := goldenSettings(t)
 	r := readGoldenRecipe(t, "dbt-run")
 	r.Scratch = append(r.Scratch, "out")
-	r.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json"}, {ID: "extras", Scratch: "out", Name: "extras.json", Optional: true}}
+	r.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", Stamp: recipe.Stamp{Release: "rel-1", Path: "sales/manifest.json"}},
+		{ID: "extras", Scratch: "out", Name: "extras.json", Optional: true, Stamp: recipe.Stamp{Release: "rel-1", Path: "sales/extras.json"}}}
 	require.NoError(t, r.Check())
 
 	job := k8sjobs.JobOf(settings, r, "a-1", 7, goldenNow)
@@ -119,7 +120,49 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 	token := settings.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: "a-1", File: "manifest", Out: true, Expires: goldenNow.Add(4500 * time.Second)})
 	assert.Contains(t, out.Env[0].Value, `{"file":"manifest","url":"`+goldenFileURL+`/files/`+token+`","path":"/stage/out/manifest.json"}`)
 	assert.Contains(t, out.Env[0].Value, `"path":"/stage/out/extras.json","optional":true}`)
-	assert.Equal(t, `[{"id":"manifest"},{"id":"extras","optional":true}]`, job.Annotations["continuo-worker/outputs"])
+	assert.Equal(t, `[{"id":"manifest","stamp":{"release":"rel-1","path":"sales/manifest.json"}},`+
+		`{"id":"extras","optional":true,"stamp":{"release":"rel-1","path":"sales/extras.json"}}]`, job.Annotations["continuo-worker/outputs"])
+}
+
+// The link of an input a container with a Secret reads names the stamp the
+// input must match before the worker serves it; in a fix's release check it
+// names none. The Job notes each input and whether it is optional, so a
+// worker that restarts still knows which refused input refuses the recipe.
+func TestTheLinkOfAnInputASecretContainerReadsNamesItsStamp(t *testing.T) {
+	settings := goldenSettings(t)
+	r := readGoldenRecipe(t, "dbt-run")
+	name := recipe.Stamp{Path: "sales/parse-cache/sha256-4be1/partial_parse.msgpack"}
+	r.Inputs[0].Stamp = name
+	for fix, want := range map[bool]filelink.Link{
+		false: {Stamped: true, Stamp: name},
+		true:  {},
+	} {
+		r.Job.Fix = fix
+		job := k8sjobs.JobOf(settings, r, "a-1", 7, goldenNow)
+		stageIn := job.Spec.Template.Spec.InitContainers[0]
+		require.Equal(t, "stage-in", stageIn.Name)
+		token := settings.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: "a-1", File: "parse-cache",
+			CacheKey: r.Inputs[0].CacheKey, Expires: goldenNow.Add(4500 * time.Second), Stamped: want.Stamped, Stamp: want.Stamp})
+		assert.Contains(t, stageIn.Env[0].Value, `/files/`+token+`"`, "fix=%v", fix)
+		assert.Equal(t, `[{"id":"parse-cache","optional":true}]`, job.Annotations["continuo-worker/inputs"])
+	}
+}
+
+// A restarted worker reads back from the Job's notes each input, whether it is
+// optional, and each output with its stamp name and whether it is an archive.
+func TestTheNotesOfAJobsFilesAreReadBack(t *testing.T) {
+	settings := goldenSettings(t)
+	r := readGoldenRecipe(t, "dbt-run")
+	r.Scratch = append(r.Scratch, "out")
+	out := recipe.File{ID: "compiled-code", Scratch: "out", Name: "compiled-code.tar", Archive: true,
+		Stamp: recipe.Stamp{Release: "rel-1", Path: "sales/compiled"}}
+	r.Outputs = []recipe.File{out}
+	jobs, _ := newJobs(t, k8sjobs.JobOf(settings, r, "a-1", 7, goldenNow))
+	held, err := jobs.List(context.Background())
+	require.NoError(t, err)
+	require.Len(t, held, 1)
+	assert.Equal(t, []recipe.File{{ID: "parse-cache", Optional: true}}, held[0].Inputs)
+	assert.Equal(t, []recipe.File{{ID: "compiled-code", Archive: true, Stamp: out.Stamp}}, held[0].Outputs)
 }
 
 // In the pod of a recipe with outputs, the recipe's main container, the last

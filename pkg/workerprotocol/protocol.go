@@ -27,16 +27,18 @@ import (
 // findings and reason would be lost), version 5 (which drops a recipe's
 // secret keys, so a python-csv node would run without the keys to read its
 // CSV), version 6 (which drops a recipe's files, so a Job would run
-// without its inputs and its outputs would never be stored) or version 7
+// without its inputs and its outputs would never be stored), version 7
 // (which delivers no log of an attempt whose init container failed, so a
 // release check's compile that failed in dbt would reach release-controller
-// and remediation without dbt's error). A change to
+// and remediation without dbt's error) or version 8 (which stamps no output
+// and checks no input's stamp, so a file changed in storage would reach a
+// container that holds the warehouse login). A change to
 // the messages or the service of pkg/proto/worker/v1 fails
 // TestTheWorkerContractChangesOnlyWithItsProtocolVersion until this version
 // is raised and the new contract's digest recorded for it, and an edit of
 // worker.proto whose Go code was not generated again (pkg/generate_proto.sh)
 // fails TestTheWorkerContractsGoCodeIsGeneratedFromItsSource.
-const ProtocolVersion uint32 = 8
+const ProtocolVersion uint32 = 9
 
 // RecipeVersion is the version of the recipe format this build writes or
 // follows.

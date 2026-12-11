@@ -11,6 +11,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -20,7 +21,7 @@ import (
 // workerprotocol.FileChunkBytes; the first chunk names the attempt, the kind
 // and, for an output, the recipe's id of the file. A refusal that ends the
 // call while chunks are still sent is answered as the refusal.
-func (s *stream) Deliver(ctx context.Context, att, kind, file string, body io.Reader) (string, string, error) {
+func (s *stream) Deliver(ctx context.Context, att, kind, file string, body io.Reader, stamps []stamp.Made) (string, string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	up, err := workerv1.NewWorkerConnectionClient(s.conn).Deliver(ctx)
@@ -37,6 +38,9 @@ func (s *stream) Deliver(ctx context.Context, att, kind, file string, body io.Re
 			chunk := &workerv1.FileChunk{Data: buf[:n]}
 			if first {
 				chunk.Attempt, chunk.Kind, chunk.File = att, kind, file
+				for _, m := range stamps {
+					chunk.Stamps = append(chunk.Stamps, &workerv1.FileStamp{Member: m.Member, Stamp: m.Stamp})
+				}
 			}
 			if err := up.Send(chunk); err != nil {
 				if errors.Is(err, io.EOF) {
@@ -78,7 +82,7 @@ func (s *stream) Fetch(ctx context.Context, att, file, have string) (ports.Fetch
 		return ports.Fetched{}, errors.New("fetch the file: execution-controller's answer starts with no header")
 	}
 	out := ports.Fetched{Absent: h.GetAbsent(), Unchanged: h.GetUnchanged(), Refused: h.GetRefused(),
-		Version: h.GetVersion(), Size: h.GetSize()}
+		Version: h.GetVersion(), Size: h.GetSize(), Stamp: h.GetStamp()}
 	if out.Absent || out.Unchanged || out.Refused != "" {
 		cancel()
 		return out, nil

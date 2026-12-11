@@ -136,6 +136,13 @@ record "tests/e2e/fixtures/py-probe/Dockerfile (FROM)" \
 record "docker-compose.yml (localhost:5001/<ref>)" \
   "$(extract_registry_copy_ref "${REPO_ROOT}/docker-compose.yml")"
 
+# The worker knows the validation runtime as one of continuo's own images
+# (CONTINUO_IMAGES), by the very ref execution-controller's recipes name it by.
+record "docker-compose.yml (worker CONTINUO_IMAGES)" \
+  "$(grep -E 'CONTINUO_IMAGES=' "${REPO_ROOT}/docker-compose.yml" 2>/dev/null | grep -oE "localhost:5001/${REF_RE}" | head -1 | sed 's#^localhost:5001/##')"
+record "tests/e2e/k8s/worker-deployment.yaml (CONTINUO_IMAGES)" \
+  "$(grep -A1 -E 'name: CONTINUO_IMAGES' "${REPO_ROOT}/tests/e2e/k8s/worker-deployment.yaml" 2>/dev/null | grep -oE "localhost:5001/${REF_RE}" | head -1 | sed 's#^localhost:5001/##')"
+
 read_refs "${REPO_ROOT}/execution-controller/adapters/k8s/validation_pod_test.go" job_refs
 record "execution-controller/adapters/k8s/validation_pod_test.go (setenv)" "${job_refs[0]:-}"
 record "execution-controller/adapters/k8s/validation_pod_test.go (assert)" "${job_refs[1]:-}"

@@ -71,6 +71,8 @@ func fail(w http.ResponseWriter, logger *slog.Logger, r *http.Request, err error
 		code = http.StatusNotFound
 	case errors.Is(err, ports.ErrTooLarge):
 		code = http.StatusRequestEntityTooLarge
+	case errors.Is(err, ports.ErrStampMismatch):
+		code = http.StatusUnprocessableEntity
 	}
 	if code != http.StatusNotFound {
 		logger.Warn("A file request was not served", "method", r.Method, "from", r.RemoteAddr, "status", code, "error", err)

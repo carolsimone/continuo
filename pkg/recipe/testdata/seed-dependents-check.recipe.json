@@ -154,7 +154,10 @@
       "scratch": "parse-cache",
       "name": "partial_parse.msgpack",
       "optional": true,
-      "cache_key": "parse-cache/sales/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
+      "cache_key": "parse-cache/sales/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
+      "stamp": {
+        "path": "sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"
+      }
     }
   ]
 }

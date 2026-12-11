@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Version is the recipe format version execution-controller writes and the
@@ -59,6 +60,9 @@ const (
 
 // MaxCacheKeyBytes bounds a File's CacheKey.
 const MaxCacheKeyBytes = 256
+
+// MaxStampBytes bounds each part of a File's Stamp.
+const MaxStampBytes = 512
 
 // Profile is a container's security profile.
 type Profile string
@@ -115,6 +119,52 @@ type File struct {
 	// copy of it under this key, so every attempt that names the key shares
 	// one download. It names no storage address. Empty on an output.
 	CacheKey string
+	// Stamp is the name the worker stamps an output under, and the name an
+	// input's stamp must have been made under. Every output names one; an
+	// input that names none is a file continuo's side wrote, never one a Job
+	// produced.
+	Stamp Stamp
+	// Archive marks an output that is a tar archive: the worker stamps each
+	// of its members under Stamp.Member of the member's name, and
+	// execution-controller keeps each member as a file of its own.
+	Archive bool
+}
+
+// Stamp names what a stamp covers besides a file's bytes and the worker's
+// tenant: Release, the release the file belongs to, empty for a file of no
+// release (the parse cache of an image, which every release of that image
+// shares), and Path, the file's path among the files of its release. A
+// Stamp with no Path names no stamp.
+type Stamp struct {
+	Release string
+	Path    string
+}
+
+// Named reports whether s names a stamp.
+func (s Stamp) Named() bool { return s.Path != "" }
+
+// Member is the stamp name of the member name of an archive stamped under s.
+func (s Stamp) Member(name string) Stamp {
+	return Stamp{Release: s.Release, Path: s.Path + "/" + name}
+}
+
+// check returns what is wrong with s, the stamp name of file id: a release
+// with no path, and a part longer than MaxStampBytes or holding a control
+// character.
+func (s Stamp) check(id string) []error {
+	var problems []error
+	if s.Release != "" && s.Path == "" {
+		problems = append(problems, fmt.Errorf("file %q names the stamp release %q but no stamp path", id, s.Release))
+	}
+	for _, part := range []string{s.Release, s.Path} {
+		switch {
+		case len(part) > MaxStampBytes:
+			problems = append(problems, fmt.Errorf("file %q has a stamp name longer than %d bytes", id, MaxStampBytes))
+		case strings.ContainsFunc(part, unicode.IsControl):
+			problems = append(problems, fmt.Errorf("file %q has a stamp name with a control character", id))
+		}
+	}
+	return problems
 }
 
 // Job is the Job's own part of a recipe.
@@ -131,6 +181,10 @@ type Job struct {
 	// StopOnStartError ends the attempt at once on a start error that never
 	// resolves by itself, such as an image that cannot be pulled.
 	StopOnStartError bool
+	// Fix marks the Job of a fix's release check, which runs code no person
+	// has reviewed: the worker's stamp and shared-folder rules do not apply
+	// to it.
+	Fix bool
 }
 
 // Container is one container of the pod.
@@ -273,6 +327,13 @@ func (r Recipe) checkFiles(scratch map[string]bool) []error {
 			case len(f.CacheKey) > MaxCacheKeyBytes:
 				problems = append(problems, fmt.Errorf("file %q has a cache key longer than %d bytes", f.ID, MaxCacheKeyBytes))
 			}
+			switch {
+			case list.output && !f.Stamp.Named():
+				problems = append(problems, fmt.Errorf("output %q names no stamp, and the worker stamps every output", f.ID))
+			case !list.output && f.Archive:
+				problems = append(problems, fmt.Errorf("input %q is marked as an archive, which only an output is", f.ID))
+			}
+			problems = append(problems, f.Stamp.check(f.ID)...)
 		}
 	}
 	return problems

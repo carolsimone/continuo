@@ -634,6 +634,12 @@ services:
       - WORKER_FILE_PORT=8099
       - WORKER_FILE_URL=http://worker:8099
       - WORKER_FILE_DIR=/tmp/worker-files
+      # continuo's own images the worker's rules know, as execution-controller
+      # names them in its recipes: continuo-dbt's, whose install step is the
+      # worker's own copy of the program, and the validation runtime's, which
+      # reads a file continuo's side wrote only as data.
+      - CONTINUO_DBT_IMAGE=localhost:5001/continuo-dbt:latest
+      - CONTINUO_IMAGES=localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0
     volumes:
       - ./worker:/app/worker
       - ./pkg:/app/pkg

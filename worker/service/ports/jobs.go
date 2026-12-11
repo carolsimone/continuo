@@ -6,9 +6,11 @@ import (
 	"io"
 	"time"
 
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 )
 
 // ErrNameTaken is the error, wrapped, of a Job a recipe names that exists
@@ -71,8 +73,12 @@ type HeldJob struct {
 	// StoredAt is when execution-controller stored that record, nil until it
 	// did.
 	StoredAt *time.Time
+	// Inputs are the files the recipe's stage-in step stages in, with whether
+	// each is optional; none for a recipe that names no input.
+	Inputs []recipe.File
 	// Outputs are the files the recipe's stage-out step stages out, with
-	// whether each is optional; none for a recipe that names no output.
+	// whether each is optional, the name it is stamped under and whether it
+	// is an archive; none for a recipe that names no output.
 	Outputs []recipe.File
 }
 
@@ -93,9 +99,10 @@ type Files interface {
 	// it; have is the version of the copy the worker keeps of it, empty when
 	// it keeps none. The caller closes the Body of an answer that has one.
 	Fetch(ctx context.Context, attempt, file, have string) (Fetched, error)
-	// DeliverOutput hands over the output file of attempt and returns where
-	// execution-controller stored it, or its refusal.
-	DeliverOutput(ctx context.Context, attempt, file string, body io.Reader) (location, refused string, err error)
+	// DeliverOutput hands over the output file of attempt, with the stamps
+	// the worker made of it, and returns where execution-controller stored
+	// it, or its refusal.
+	DeliverOutput(ctx context.Context, attempt, file string, body io.Reader, stamps []stamp.Made) (location, refused string, err error)
 }
 
 // Fetched is execution-controller's answer to Fetch. With none of Absent,
@@ -115,6 +122,9 @@ type Fetched struct {
 	Version string
 	Size    uint64
 	Body    io.ReadCloser
+	// Stamp is the stamp kept beside the stored file, empty when none is; it
+	// is set with Version, Unchanged included.
+	Stamp string
 }
 
 // FileCache keeps, on the worker's disk, the inputs that never change, each
@@ -123,8 +133,10 @@ type Fetched struct {
 // concurrent use.
 type FileCache interface {
 	// Open returns the copy kept under key, with its version; ok is false
-	// when none is kept. The caller closes body.
-	Open(key string) (body io.ReadCloser, version string, ok bool, err error)
+	// when none is kept. The body can be read again from its start, and keeps
+	// reading the copy it opened while a newer one replaces it. The caller
+	// closes it.
+	Open(key string) (body io.ReadSeekCloser, version string, ok bool, err error)
 	// Keep stores body, size bytes, under key at version, replacing an
 	// earlier copy: room for it is reserved within the limit first, the
 	// copies used longest ago making room. A file larger than the limit is
@@ -133,6 +145,28 @@ type FileCache interface {
 	Keep(key, version string, size int64, body io.Reader) error
 	// Drop forgets the copy kept under key.
 	Drop(key string) error
+}
+
+// Buffers hold, on the worker's disk, an input the worker checks against its
+// stamp before it serves it, for the one request that reads it.
+type Buffers interface {
+	// Buffer writes body into a file of its own and returns it, read from its
+	// start; the file is removed once it is closed. A body larger than limit
+	// is ErrTooLarge.
+	Buffer(body io.Reader, limit int64) (io.ReadSeekCloser, error)
+}
+
+// ErrStampMismatch is the error, wrapped, of an input whose link names a
+// stamp it does not match: a file changed after the worker stamped it, one of
+// another release or path, one stamped with another key, or one never
+// stamped. The worker refuses it (stamp_mismatch), and trying again does not
+// change that.
+var ErrStampMismatch = errors.New("the file does not match its stamp")
+
+// Refusals counts what the worker refuses, by the worker_refusal word of the
+// rule: a Run it creates no Job for, and an input it refuses for its stamp.
+type Refusals interface {
+	Refused(rule pkgmodel.WorkerRefusal)
 }
 
 // ErrTooLargeToKeep is the error, wrapped, of a file larger than the
@@ -182,8 +216,10 @@ var ErrTooLarge = errors.New("the file is larger than the limit")
 // JobFiles serves the files of the worker's Jobs on its file port, for the
 // pod at peer (an IP address) that holds the link token. Errors:
 // filelink.ErrRefused and filelink.ErrExpired for a link the pod may not
-// use, ErrFileAbsent for an input no file is stored for, ErrTooLarge for an
-// output over the limit, and ErrFileUnavailable for a transfer to try again.
+// use, ErrFileAbsent for an input no file is stored for, ErrStampMismatch
+// for an input that does not match the stamp its link names, ErrTooLarge for
+// an output over the limit, and ErrFileUnavailable for a transfer to try
+// again.
 type JobFiles interface {
 	// OpenInput returns the input file the link names; the caller closes it.
 	OpenInput(ctx context.Context, token, peer string) (io.ReadCloser, error)

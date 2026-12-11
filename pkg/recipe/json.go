@@ -16,11 +16,34 @@ type recipeJSON struct {
 }
 
 type fileJSON struct {
-	ID       string `json:"id"`
-	Scratch  string `json:"scratch"`
-	Name     string `json:"name"`
-	Optional bool   `json:"optional,omitempty"`
-	CacheKey string `json:"cache_key,omitempty"`
+	ID       string     `json:"id"`
+	Scratch  string     `json:"scratch"`
+	Name     string     `json:"name"`
+	Optional bool       `json:"optional,omitempty"`
+	CacheKey string     `json:"cache_key,omitempty"`
+	Stamp    *stampJSON `json:"stamp,omitempty"`
+	Archive  bool       `json:"archive,omitempty"`
+}
+
+type stampJSON struct {
+	Release string `json:"release,omitempty"`
+	Path    string `json:"path"`
+}
+
+func fileToJSON(f File) fileJSON {
+	out := fileJSON{ID: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey, Archive: f.Archive}
+	if f.Stamp != (Stamp{}) {
+		out.Stamp = &stampJSON{Release: f.Stamp.Release, Path: f.Stamp.Path}
+	}
+	return out
+}
+
+func fileFromJSON(f fileJSON) File {
+	out := File{ID: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey, Archive: f.Archive}
+	if f.Stamp != nil {
+		out.Stamp = Stamp{Release: f.Stamp.Release, Path: f.Stamp.Path}
+	}
+	return out
 }
 
 type jobJSON struct {
@@ -30,6 +53,7 @@ type jobJSON struct {
 	StartTimeoutSeconds uint32            `json:"start_timeout_seconds"`
 	DeadlineSeconds     uint32            `json:"deadline_seconds"`
 	StopOnStartError    bool              `json:"stop_on_start_error"`
+	Fix                 bool              `json:"fix,omitempty"`
 }
 
 type containerJSON struct {
@@ -66,7 +90,7 @@ func Encode(r Recipe) ([]byte, error) {
 	out := recipeJSON{Version: r.Version, Scratch: r.Scratch, Job: jobJSON{
 		Name: r.Job.Name, Kind: r.Job.Kind, Labels: r.Job.Labels,
 		StartTimeoutSeconds: r.Job.StartTimeoutSeconds, DeadlineSeconds: r.Job.DeadlineSeconds,
-		StopOnStartError: r.Job.StopOnStartError,
+		StopOnStartError: r.Job.StopOnStartError, Fix: r.Job.Fix,
 	}}
 	for _, c := range r.Containers {
 		cj := containerJSON{Name: c.Name, Init: c.Init, Image: c.Image, Command: c.Command, Secrets: c.Secrets, Profile: string(c.Profile)}
@@ -82,10 +106,10 @@ func Encode(r Recipe) ([]byte, error) {
 		out.Containers = append(out.Containers, cj)
 	}
 	for _, f := range r.Inputs {
-		out.Inputs = append(out.Inputs, fileJSON(f))
+		out.Inputs = append(out.Inputs, fileToJSON(f))
 	}
 	for _, f := range r.Outputs {
-		out.Outputs = append(out.Outputs, fileJSON(f))
+		out.Outputs = append(out.Outputs, fileToJSON(f))
 	}
 	raw, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
@@ -103,7 +127,7 @@ func Decode(raw []byte) (Recipe, error) {
 	r := Recipe{Version: in.Version, Scratch: in.Scratch, Job: Job{
 		Name: in.Job.Name, Kind: in.Job.Kind, Labels: in.Job.Labels,
 		StartTimeoutSeconds: in.Job.StartTimeoutSeconds, DeadlineSeconds: in.Job.DeadlineSeconds,
-		StopOnStartError: in.Job.StopOnStartError,
+		StopOnStartError: in.Job.StopOnStartError, Fix: in.Job.Fix,
 	}}
 	for _, cj := range in.Containers {
 		c := Container{Name: cj.Name, Init: cj.Init, Image: cj.Image, Command: cj.Command, Secrets: cj.Secrets, Profile: Profile(cj.Profile)}
@@ -119,10 +143,10 @@ func Decode(raw []byte) (Recipe, error) {
 		r.Containers = append(r.Containers, c)
 	}
 	for _, f := range in.Inputs {
-		r.Inputs = append(r.Inputs, File(f))
+		r.Inputs = append(r.Inputs, fileFromJSON(f))
 	}
 	for _, f := range in.Outputs {
-		r.Outputs = append(r.Outputs, File(f))
+		r.Outputs = append(r.Outputs, fileFromJSON(f))
 	}
 	return r, nil
 }

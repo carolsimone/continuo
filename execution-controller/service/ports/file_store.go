@@ -10,26 +10,29 @@ import (
 // each at the location a Run intent keeps for it (an object-storage URI).
 type FileStore interface {
 	// Version returns the version of the file at location, which changes
-	// whenever the file does, and its size; a file that is not stored is
-	// ErrFileNotStored.
-	Version(ctx context.Context, location string) (version string, size int64, err error)
+	// whenever the file does, its size, and the stamp the worker made of it,
+	// kept beside it (empty for a file stored with none); a file that is not
+	// stored is ErrFileNotStored.
+	Version(ctx context.Context, location string) (version string, size int64, stamp string, err error)
 	// Open reads the file at location; a file that is not stored is
 	// ErrFileNotStored. The caller closes it.
 	Open(ctx context.Context, location string) (io.ReadCloser, error)
-	// Write stores everything body holds as the file at location, never
-	// holding it whole, replacing any file there. Nothing is stored when body
-	// fails.
-	Write(ctx context.Context, location string, body io.Reader) error
+	// Write stores everything body holds as the file at location, with the
+	// stamp the worker made of it beside it (none when stamp is empty), never
+	// holding it whole, replacing any file there and its stamp. Nothing is
+	// stored when body fails.
+	Write(ctx context.Context, location string, body io.Reader, stamp string) error
 	// WriteFolder stores each member of archive, a tar archive of regular
 	// files, as a file of its own in the folder location names (a location
-	// that ends in /), under the member's name, replacing any file there, and
-	// returns how many it stored. A member that is no regular file, whose name
+	// that ends in /), under the member's name, with the stamp stamps names
+	// for that member beside it (none for a member it names none for),
+	// replacing any file there, and returns how many it stored. A member that is no regular file, whose name
 	// is no plain file name or that is too large, an archive that cannot be
 	// read as one, one whose end markers do not follow its last member, and
 	// data other than zero padding after them are ErrFileArchiveInvalid; the
 	// members stored before it stay. An archive whose reading fails returns
 	// that error, wrapped, which trying again can pass.
-	WriteFolder(ctx context.Context, location string, archive io.Reader) (int, error)
+	WriteFolder(ctx context.Context, location string, archive io.Reader, stamps map[string]string) (int, error)
 }
 
 // ErrFileNotStored is the error, wrapped, of a file no object is stored for.

@@ -573,7 +573,7 @@ func TestRestorer_WipesLoadsAndReleases(t *testing.T) {
 // flight. It lists nothing and reads nothing.
 type countingObjects struct{ written atomic.Int64 }
 
-func (s *countingObjects) OpenWriter(context.Context, objectstore.Ref, string) (objectstore.ObjectWriter, error) {
+func (s *countingObjects) OpenWriter(context.Context, objectstore.Ref, string, ...objectstore.WriteOption) (objectstore.ObjectWriter, error) {
 	return &countingWriter{objects: s}, nil
 }
 func (s *countingObjects) GetStream(context.Context, objectstore.Ref) (io.ReadCloser, error) {

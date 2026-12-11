@@ -19,6 +19,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/carolsimone/continuo/worker/adapters/stage"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
+	"github.com/carolsimone/continuo/worker/domain/rules"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,6 +39,9 @@ type Settings struct {
 	JobTTL time.Duration
 	// Steps is how the worker's stage-in and stage-out steps run.
 	Steps Steps
+	// Rules say which inputs reach the pod only once their stamp matched
+	// (rules.Rules.Stamped), which their links name.
+	Rules rules.Rules
 }
 
 // Steps is how the worker's stage-in and stage-out steps run in a Job's pod:
@@ -63,8 +67,12 @@ const (
 	annotationExit             = "continuo-worker/exit"
 	annotationExitStoredAt     = "continuo-worker/exit-stored-at"
 	// annotationOutputs lists the recipe's outputs, so a restarted worker
-	// knows which ones the attempt's exit record says what became of.
+	// knows which ones the attempt's exit record says what became of, and
+	// how to stamp each.
 	annotationOutputs = "continuo-worker/outputs"
+	// annotationInputs lists the recipe's inputs, so a restarted worker knows
+	// which one the Job does not run without.
+	annotationInputs = "continuo-worker/inputs"
 )
 
 // stageRoot is where the stage steps mount each scratch folder they move a
@@ -104,8 +112,11 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 		annotationDeadline:         strconv.FormatUint(uint64(r.Job.DeadlineSeconds), 10),
 		annotationStopOnStartError: strconv.FormatBool(r.Job.StopOnStartError),
 	}
+	if len(r.Inputs) > 0 {
+		annotations[annotationInputs] = encodeFiles(r.Inputs, false)
+	}
 	if len(r.Outputs) > 0 {
-		annotations[annotationOutputs] = encodeOutputs(r.Outputs)
+		annotations[annotationOutputs] = encodeFiles(r.Outputs, true)
 	}
 	expires := now.Add(time.Duration(r.Job.DeadlineSeconds) * time.Second)
 	return &batchv1.Job{
@@ -162,17 +173,26 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 // to the worker. It runs the worker's image as continuo's own images run, and
 // mounts each scratch folder it moves a file in or out of at
 // <stageRoot>/<folder>, read-only for stage-out. Each file's link names the
-// Job, the attempt, the file and the direction, and works until expires.
+// Job, the attempt, the file and the direction, and, for an input the rules
+// say must match its stamp (rules.Rules.Stamped), the stamp name it must
+// match; it works until expires.
 func stepContainer(s Settings, r recipe.Recipe, attempt string, expires time.Time, out bool) corev1.Container {
 	files, name, command := r.Inputs, recipe.StageInContainer, "stage-in"
 	if out {
 		files, name, command = r.Outputs, recipe.StageOutContainer, "stage-out"
 	}
+	stamped := map[string]bool{}
+	if !out {
+		stamped = s.Rules.Stamped(r)
+	}
 	var listed []stage.File
 	var folders []string
 	for _, f := range files {
-		token := s.Steps.Links.Token(filelink.Link{Job: r.Job.Name, Attempt: attempt, File: f.ID, Out: out,
-			CacheKey: f.CacheKey, Expires: expires})
+		link := filelink.Link{Job: r.Job.Name, Attempt: attempt, File: f.ID, Out: out, CacheKey: f.CacheKey, Expires: expires}
+		if stamped[f.ID] {
+			link.Stamped, link.Stamp = true, f.Stamp
+		}
+		token := s.Steps.Links.Token(link)
 		listed = append(listed, stage.File{ID: f.ID, URL: strings.TrimRight(s.Steps.URL, "/") + filelink.Path + token,
 			Path: path.Join(stageRoot, f.Scratch, f.Name), Optional: f.Optional})
 		if !slices.Contains(folders, f.Scratch) {
@@ -187,33 +207,51 @@ func stepContainer(s Settings, r recipe.Recipe, attempt string, expires time.Tim
 	return container(c)
 }
 
-// outputNote is one output as the Job's outputs note lists it.
-type outputNote struct {
-	ID       string `json:"id"`
-	Optional bool   `json:"optional,omitempty"`
+// fileNote is one file as the Job's inputs or outputs note lists it: its id,
+// whether it is optional and, for an output, the name the worker stamps it
+// under and whether it is an archive.
+type fileNote struct {
+	ID       string     `json:"id"`
+	Optional bool       `json:"optional,omitempty"`
+	Stamp    *stampNote `json:"stamp,omitempty"`
+	Archive  bool       `json:"archive,omitempty"`
 }
 
-// encodeOutputs is the Job's note of the recipe's outputs.
-func encodeOutputs(outputs []recipe.File) string {
-	notes := make([]outputNote, 0, len(outputs))
-	for _, f := range outputs {
-		notes = append(notes, outputNote{ID: f.ID, Optional: f.Optional})
+type stampNote struct {
+	Release string `json:"release,omitempty"`
+	Path    string `json:"path"`
+}
+
+// encodeFiles is the Job's note of files; outputs notes, of each output, its
+// stamp name and whether it is an archive too.
+func encodeFiles(files []recipe.File, outputs bool) string {
+	notes := make([]fileNote, 0, len(files))
+	for _, f := range files {
+		n := fileNote{ID: f.ID, Optional: f.Optional}
+		if outputs {
+			n.Stamp, n.Archive = &stampNote{Release: f.Stamp.Release, Path: f.Stamp.Path}, f.Archive
+		}
+		notes = append(notes, n)
 	}
-	// An outputNote always marshals.
+	// A fileNote always marshals.
 	raw, _ := json.Marshal(notes)
 	return string(raw)
 }
 
-// decodeOutputs reads the Job's note of the recipe's outputs; a note that
-// does not parse lists none.
-func decodeOutputs(raw string) []recipe.File {
-	var notes []outputNote
+// decodeFiles reads the Job's note of files; a note that does not parse lists
+// none.
+func decodeFiles(raw string) []recipe.File {
+	var notes []fileNote
 	if raw == "" || json.Unmarshal([]byte(raw), &notes) != nil {
 		return nil
 	}
 	out := make([]recipe.File, 0, len(notes))
 	for _, n := range notes {
-		out = append(out, recipe.File{ID: n.ID, Optional: n.Optional})
+		f := recipe.File{ID: n.ID, Optional: n.Optional, Archive: n.Archive}
+		if n.Stamp != nil {
+			f.Stamp = recipe.Stamp{Release: n.Stamp.Release, Path: n.Stamp.Path}
+		}
+		out = append(out, f)
 	}
 	return out
 }

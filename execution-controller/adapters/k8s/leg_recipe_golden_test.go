@@ -165,6 +165,54 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 	}
 }
 
+// Each file a Job of the worker's cluster produces is stamped under the name
+// the recipes that read it name: the compile's parse cache of the project's
+// image under the name a dbt task of that image reads it by, its candidate
+// parse cache under the name the release's seed builds read it by, and each
+// member of its compiled code archive under the name the node's validation
+// reads its compiled SQL by. A file continuo's side wrote, a Python node's
+// spec or a fix's overlay, names no stamp. Every leg of a fix's release check
+// is marked as one.
+func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
+	plans := map[string]workerconn.RunPlan{}
+	for _, c := range goldenLegs {
+		plan, err := goldenDeployer().LegRecipe(c.mode, c.spec(t))
+		require.NoError(t, err)
+		plans[c.name] = plan
+		assert.Equal(t, c.name == "seed-build-fix" || c.name == "compile-fix", plan.Recipe.Job.Fix, c.name)
+	}
+	files := func(name string, list []recipe.File) map[string]recipe.File {
+		out := map[string]recipe.File{}
+		for _, f := range list {
+			out[f.ID] = f
+		}
+		return out
+	}
+	compiled := files("compile", plans["compile"].Recipe.Outputs)
+	assert.Equal(t, recipe.Stamp{Release: goldenLegRelease, Path: "sales/manifest.json"}, compiled[model.ManifestOutput].Stamp)
+	assert.Equal(t, recipe.Stamp{Release: goldenLegRelease, Path: "sales/compile-extras.json"}, compiled[model.CompileExtrasOutput].Stamp)
+	assert.Equal(t, recipe.Stamp{Release: goldenLegRelease, Path: "sales/compiled"}, compiled[model.CompiledCodeOutput].Stamp)
+	assert.True(t, compiled[model.CompiledCodeOutput].Archive, "the compiled code is stamped member by member")
+	assert.Equal(t, recipe.Stamp{Release: goldenLegRelease, Path: "sales/partial_parse.candidate.msgpack"},
+		compiled[model.ParseCacheCandidateOutput].Stamp)
+
+	validation := files("validation-dbt", plans["validation-dbt"].Recipe.Inputs)
+	assert.Equal(t, compiled[model.CompiledCodeOutput].Stamp.Member("model.sales.fct_orders.sql"), validation[model.CandidateInput].Stamp)
+	assert.Equal(t, compiled[model.ParseCacheCandidateOutput].Stamp,
+		files("seed-build", plans["seed-build"].Recipe.Inputs)[model.ParseCacheInput].Stamp)
+
+	task, err := goldenDeployer().TaskRecipe(goldenDbtRun(t))
+	require.NoError(t, err)
+	assert.Equal(t, compiled[model.ParseCacheProdOutput].Stamp, task.Recipe.Inputs[0].Stamp,
+		"a dbt task reads the parse cache of its image under the name the compile stamped it")
+	assert.Empty(t, compiled[model.ParseCacheProdOutput].Stamp.Release, "the parse cache of an image belongs to no one release")
+
+	assert.False(t, files("", plans["validation-python-csv"].Recipe.Inputs)[model.CandidateInput].Stamp.Named(),
+		"a Python node's spec is written on continuo's side")
+	assert.False(t, files("", plans["seed-build-fix"].Recipe.Inputs)[model.OverlayInput].Stamp.Named(),
+		"a fix's overlay is written on continuo's side")
+}
+
 // Without a bucket the seed build names no parse cache: dbt parses the
 // project in full.
 func TestASeedBuildNamesNoParseCacheWithoutABucket(t *testing.T) {

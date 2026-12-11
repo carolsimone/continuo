@@ -15,8 +15,10 @@ import (
 
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/adapters/diskfiles"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/filelink"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/files"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
@@ -31,9 +33,13 @@ func (p pods) PodAddresses(_ context.Context, job string) ([]string, error) { re
 // store is execution-controller as the worker reaches it: one stored file per
 // attempt and file id, with a version, and the outputs it was handed.
 type store struct {
-	mu        sync.Mutex
-	stored    map[string][]byte
-	version   map[string]string
+	mu      sync.Mutex
+	stored  map[string][]byte
+	version map[string]string
+	// stamps is the stamp kept beside each stored file, and handed the stamps
+	// the worker made of each output it was handed, by attempt and file.
+	stamps    map[string]string
+	handed    map[string][]stamp.Made
 	downloads atomic.Int32
 	fetches   atomic.Int32
 	inFlight  atomic.Int32
@@ -46,7 +52,23 @@ type store struct {
 }
 
 func newStore() *store {
-	return &store{stored: map[string][]byte{}, version: map[string]string{}, outputs: map[string][]byte{}}
+	return &store{stored: map[string][]byte{}, version: map[string]string{}, outputs: map[string][]byte{},
+		stamps: map[string]string{}, handed: map[string][]stamp.Made{}}
+}
+
+// stamped keeps body at version with the stamp beside it.
+func (s *store) stamped(file string, body []byte, version, stamp string) {
+	s.put(file, body, version)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stamps[file] = stamp
+}
+
+// stampsOf returns the stamps the worker handed with the output file of att.
+func (s *store) stampsOf(att, file string) []stamp.Made {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.handed[att+"/"+file]
 }
 
 func (s *store) put(file string, body []byte, version string) {
@@ -83,13 +105,14 @@ func (s *store) Fetch(ctx context.Context, _, file, have string) (ports.Fetched,
 	case !ok:
 		return ports.Fetched{Absent: true}, nil
 	case have == s.version[file]:
-		return ports.Fetched{Unchanged: true, Version: have}, nil
+		return ports.Fetched{Unchanged: true, Version: have, Stamp: s.stamps[file]}, nil
 	}
 	s.downloads.Add(1)
-	return ports.Fetched{Version: s.version[file], Size: uint64(len(body)), Body: io.NopCloser(bytes.NewReader(body))}, nil
+	return ports.Fetched{Version: s.version[file], Size: uint64(len(body)), Body: io.NopCloser(bytes.NewReader(body)),
+		Stamp: s.stamps[file]}, nil
 }
 
-func (s *store) DeliverOutput(_ context.Context, att, file string, body io.Reader) (string, string, error) {
+func (s *store) DeliverOutput(_ context.Context, att, file string, body io.Reader, stamps []stamp.Made) (string, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failures > 0 {
@@ -104,6 +127,7 @@ func (s *store) DeliverOutput(_ context.Context, att, file string, body io.Reade
 		return "", "", err
 	}
 	s.outputs[att+"/"+file] = data
+	s.handed[att+"/"+file] = stamps
 	return "s3://continuo/" + att + "/" + file, "", nil
 }
 
@@ -122,15 +146,20 @@ func newMemCache() *memCache {
 	return &memCache{files: map[string][]byte{}, vers: map[string]string{}, limit: 1 << 30}
 }
 
-func (c *memCache) Open(key string) (io.ReadCloser, string, bool, error) {
+func (c *memCache) Open(key string) (io.ReadSeekCloser, string, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	body, ok := c.files[key]
 	if !ok {
 		return nil, "", false, nil
 	}
-	return io.NopCloser(bytes.NewReader(body)), c.vers[key], true, nil
+	return readSeekNopCloser{bytes.NewReader(body)}, c.vers[key], true, nil
 }
+
+// readSeekNopCloser is a copy in memory read as the disk cache's file is.
+type readSeekNopCloser struct{ *bytes.Reader }
+
+func (readSeekNopCloser) Close() error { return nil }
 
 func (c *memCache) Keep(key, version string, size int64, body io.Reader) error {
 	if size > int64(c.limit) {
@@ -222,7 +251,11 @@ type fixture struct {
 	store  *store
 	cache  *memCache
 	spool  *memSpool
-	expiry time.Time
+	stamps *stamp.Keyring
+	// buffers are the worker's disk buffers of inputs it checks before it
+	// serves them, in a folder of the test's.
+	buffers ports.Buffers
+	expiry  time.Time
 }
 
 func newFixture(t *testing.T, cfg files.Config) *fixture {
@@ -234,10 +267,22 @@ func newFixture(t *testing.T, cfg files.Config) *fixture {
 	require.NoError(t, err)
 	links, err := filelink.NewSigner(key)
 	require.NoError(t, err)
+	buffers, err := diskfiles.NewBuffers(t.TempDir())
+	require.NoError(t, err)
 	f := &fixture{links: links, store: newStore(), cache: newMemCache(), spool: &memSpool{held: map[string][]byte{}},
-		expiry: time.Now().Add(time.Hour)}
-	f.svc = files.New(context.Background(), cfg, links, pods{jobX: {podX}, jobY: {podY}}, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
+		stamps: &stamp.Keyring{}, buffers: buffers, expiry: time.Now().Add(time.Hour)}
+	f.stamps.Set(acmeStamper(t, 1))
+	f.svc = files.New(context.Background(), cfg, links, pods{jobX: {podX}, jobY: {podY}}, f.store, f.cache, f.spool, f.buffers,
+		f.stamps, slog.New(slog.DiscardHandler))
 	return f
+}
+
+// acmeStamper is the stamper of the key of key's byte, for tenant acme.
+func acmeStamper(t *testing.T, key byte) stamp.Stamper {
+	t.Helper()
+	s, err := stamp.NewStamper(bytes.Repeat([]byte{key}, stamp.KeyBytes), "acme")
+	require.NoError(t, err)
+	return s
 }
 
 func (f *fixture) parseCacheLink(job string) string {
@@ -295,7 +340,8 @@ func TestFiftyPodsOfOneReleaseCauseOneDownload(t *testing.T) {
 	for i := range 50 {
 		addrs[jobOf(i)] = []string{podOf(i)}
 	}
-	f.svc = files.New(context.Background(), files.Config{PodWait: 300 * time.Millisecond}, f.links, addrs, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
+	f.svc = files.New(context.Background(), files.Config{PodWait: 300 * time.Millisecond}, f.links, addrs, f.store, f.cache, f.spool,
+		f.buffers, f.stamps, slog.New(slog.DiscardHandler))
 
 	f.store.hold = make(chan struct{})
 	var wg sync.WaitGroup
@@ -473,7 +519,8 @@ func TestAPodWhoseAddressShowsLateIsWaitedFor(t *testing.T) {
 	f := newFixture(t, files.Config{})
 	f.store.put("parse-cache", []byte("cache"), "v1")
 	late := &lateAddress{}
-	f.svc = files.New(context.Background(), files.Config{PodWait: time.Second}, f.links, late, f.store, f.cache, f.spool, slog.New(slog.DiscardHandler))
+	f.svc = files.New(context.Background(), files.Config{PodWait: time.Second}, f.links, late, f.store, f.cache, f.spool, f.buffers,
+		f.stamps, slog.New(slog.DiscardHandler))
 	body, err := f.svc.OpenInput(context.Background(), f.parseCacheLink(jobX), podX)
 	require.NoError(t, err)
 	assert.Equal(t, []byte("cache"), read(t, body))

@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/identity"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/stamp"
 	"github.com/carolsimone/continuo/worker/service/connector"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
@@ -72,7 +73,7 @@ type fakeStream struct {
 }
 
 // Deliver stores the file and answers the location logs/<attempt>.log.
-func (s *fakeStream) Deliver(_ context.Context, attempt, _, _ string, body io.Reader) (string, string, error) {
+func (s *fakeStream) Deliver(_ context.Context, attempt, _, _ string, body io.Reader, _ []stamp.Made) (string, string, error) {
 	data, err := io.ReadAll(body)
 	if err != nil {
 		return "", "", err

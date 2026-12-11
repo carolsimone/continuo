@@ -25,6 +25,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/clock"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/service/ports"
 )
 
@@ -107,6 +108,10 @@ type Owner struct {
 	now     func() time.Time
 	// clock tells how far the worker's clock is off the database's.
 	clock *clock.Gauge
+	// rules are the worker's rules a Run's recipe must keep.
+	rules rules.Rules
+	// refusals counts every Run the owner refuses, by its rule.
+	refusals ports.Refusals
 
 	intents chan protocol.Intent
 	out     chan protocol.Outgoing
@@ -140,6 +145,9 @@ type held struct {
 	startTimeout     time.Duration
 	deadline         time.Duration
 	stopOnStartError bool
+	// inputs are the recipe's inputs, with whether each is optional: a
+	// required one the worker refused for its stamp refuses the attempt.
+	inputs []recipe.File
 	// outputs are the recipe's outputs, which the attempt's exit record says
 	// what became of.
 	outputs []recipe.File
@@ -156,7 +164,8 @@ type held struct {
 // heldOf returns the attempt the worker follows for the Job j describes.
 func heldOf(j ports.HeldJob) *held {
 	return &held{name: j.Name, attempt: j.Attempt, run: j.Run, intent: j.Intent, createdAt: j.CreatedAt,
-		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, outputs: j.Outputs, judged: j.Judged}
+		startTimeout: j.StartTimeout, deadline: j.Deadline, stopOnStartError: j.StopOnStartError, inputs: j.Inputs, outputs: j.Outputs,
+		judged: j.Judged}
 }
 
 // unstored is an exit record waiting to be stored; job is the Job it is
@@ -176,9 +185,18 @@ type Option func(*Owner)
 // never off.
 func WithClock(gauge *clock.Gauge) Option { return func(o *Owner) { o.clock = gauge } }
 
+// WithRules checks every Run's recipe against r: one that breaks the shared
+// folder rule is refused with folder_refused. Without it the owner knows none
+// of continuo's own images, so no container counts as the worker's own copy
+// of continuo-dbt.
+func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
+
+// WithRefusals counts on r every Run the owner refuses, by its rule.
+func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals = r } }
+
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
-	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, now: time.Now, clock: &clock.Gauge{},
+	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]uint64{}, fenced: map[string]time.Time{}}
 	for _, opt := range opts {
@@ -188,6 +206,11 @@ func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owne
 }
 
 var _ ports.Attempts = (*Owner)(nil)
+
+// noRefusals counts nothing.
+type noRefusals struct{}
+
+func (noRefusals) Refused(pkgmodel.WorkerRefusal) {}
 
 // Restore reads the Jobs the worker created: a Job whose exit record is
 // sealed and not stored has it sent again, and one with no record is
@@ -399,6 +422,12 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 			Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: err.Error()})
 		return
 	}
+	if refusal, refused := o.rules.Folders(run.Recipe); refused {
+		log.Warn("Refusing a recipe that lets a container write a folder a container with a Secret reads", "reason", refusal.Text)
+		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+			Refusal: refusal.Rule, PlatformText: "refused (" + string(refusal.Rule) + "): " + refusal.Text})
+		return
+	}
 	o.mu.Lock()
 	_, sealed := o.unstored[run.Attempt]
 	o.mu.Unlock()
@@ -432,7 +461,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	if _, ok := o.held[j.Name]; !ok {
 		o.held[j.Name] = &held{name: j.Name, attempt: run.Attempt, run: runID, intent: number, createdAt: createdAt,
 			startTimeout: time.Duration(j.StartTimeoutSeconds) * time.Second, deadline: time.Duration(j.DeadlineSeconds) * time.Second,
-			stopOnStartError: j.StopOnStartError, outputs: run.Recipe.Outputs}
+			stopOnStartError: j.StopOnStartError, inputs: run.Recipe.Inputs, outputs: run.Recipe.Outputs}
 	}
 	done := o.ledger.DoneUpTo()
 	o.mu.Unlock()
@@ -514,6 +543,11 @@ func (o *Owner) noJob(rec attempt.Record) { o.noJobs([]attempt.Record{rec}) }
 // registered before any is sent, so a record does not carry its intent's
 // number as its "done up to" while another record of the same intent waits.
 func (o *Owner) noJobs(recs []attempt.Record) {
+	for _, rec := range recs {
+		if rec.Ending == pkgmodel.WorkerEndingRefused {
+			o.refusals.Refused(rec.Refusal)
+		}
+	}
 	o.mu.Lock()
 	for _, rec := range recs {
 		o.ledger.Pending(rec.Intent)
@@ -754,6 +788,11 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	judged := h.judged
 	o.mu.Unlock()
 	ending, text := obs.Ending(judged)
+	var refusal pkgmodel.WorkerRefusal
+	if detail, refused := refusedRequiredInput(h.inputs, files); refused {
+		ending, refusal, text = pkgmodel.WorkerEndingRefused, pkgmodel.WorkerRefusalStampMismatch,
+			"refused ("+string(pkgmodel.WorkerRefusalStampMismatch)+"): "+detail
+	}
 	block, last := attempt.Printed(log)
 	if logContainer != mainName(obs) {
 		// The record's result block is the main container's own; a failed
@@ -772,7 +811,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	}()
 	files = append(files, o.storeOutputs(storeCtx, h, obs)...)
 	<-delivered
-	rec := attempt.Record{Attempt: h.attempt, Intent: h.intent, Ending: ending, PlatformText: text,
+	rec := attempt.Record{Attempt: h.attempt, Intent: h.intent, Ending: ending, Refusal: refusal, PlatformText: text,
 		Containers: ends, LogLocation: location, ResultBlock: block, LastLines: last,
 		JobSucceeded: obs.JobSucceeded, Files: files}
 	if logContainer != "" {
@@ -803,6 +842,23 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	o.mu.Unlock()
 	o.logger.Info("Attempt ended", "job_name", h.name, "attempt", h.attempt, "ending", ending, "digest", rec.Digest)
 	o.emit(protocol.Outgoing{Exit: &rec})
+}
+
+// refusedRequiredInput returns why the worker refused a required input of
+// inputs, as the stage-in step's line of it says, and true, when the step
+// printed one refused: the worker serves no input that does not match its
+// stamp, so the recipe's containers never ran.
+func refusedRequiredInput(inputs []recipe.File, printed []attempt.FileEnd) (string, bool) {
+	required := map[string]bool{}
+	for _, in := range inputs {
+		required[in.ID] = !in.Optional
+	}
+	for _, f := range printed {
+		if !f.Output && f.State == pkgmodel.WorkerFileStateRefused && required[f.File] {
+			return f.Detail, true
+		}
+	}
+	return "", false
 }
 
 // storeOutputs hands execution-controller the outputs of h's attempt, which

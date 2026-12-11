@@ -279,8 +279,9 @@ func mountAt(c corev1.Container, path string) (corev1.VolumeMount, bool) {
 
 // A dbt node's validation runs the node's compiled SQL as dbt wrote it. The
 // worker stages the file, the plan's one required input, in the candidate
-// folder; the runtime container reads it there, read-only, with the table
-// list it points at the candidate schema, and holds no storage keys.
+// folder, named by the stamp the worker made of it when the release's compile
+// staged it out; the runtime container reads it there, read-only, with the
+// table list it points at the candidate schema, and holds no storage keys.
 func TestBuildValidationPodSpec_StagesTheNodesCompiledSQLForTheRuntime(t *testing.T) {
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")
 	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
@@ -292,7 +293,9 @@ func TestBuildValidationPodSpec_StagesTheNodesCompiledSQLForTheRuntime(t *testin
 		require.NoError(t, err, op)
 
 		assert.Empty(t, plan.spec.InitContainers, "the worker's stage-in step stages the file, not a container of the recipe")
-		assert.Equal(t, []recipe.File{{ID: "candidate", Scratch: "candidate", Name: "compiled.sql"}}, plan.inputs, op)
+		assert.Equal(t, []recipe.File{{ID: "candidate", Scratch: "candidate", Name: "compiled.sql",
+			Stamp: recipe.Stamp{Release: "rel123", Path: "service-1/compiled/model.service_1.orders.sql"}}}, plan.inputs,
+			"%s: the worker serves the file once it matches the stamp it made of it as the release's compile staged it out", op)
 		assert.Equal(t, p.CandidateArtifactURI, plan.files["candidate"].Location, op)
 
 		main := containerNamed(t, plan.spec, "dbt-job")
