@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -212,4 +213,29 @@ func TestARunWhoseJobIsNotCreatedHasItsLineInTheLocalRecord(t *testing.T) {
 		{"event": "recipe_accepted", "attempt": "a-2", "why": nil},
 		{"event": "job_not_created", "attempt": "a-2", "why": "launch_failed"},
 	}, lines)
+}
+
+// The local record is written whatever level the worker's own log runs at:
+// its lines go to the record's logger, so a worker that logs only errors
+// still records every recipe received and every decision.
+func TestTheLocalRecordIsWrittenWhateverTheLogLevel(t *testing.T) {
+	ops, record := &logLines{}, &logLines{}
+	o := attempts.New(attempts.Config{Check: time.Hour, Resend: time.Hour, JobTTL: time.Hour, Cleanup: time.Hour,
+		CreateBackoff: time.Millisecond, StoreWait: time.Second, StopPoll: time.Millisecond, StopWarn: time.Hour}, newFakeJobs(),
+		slog.New(slog.NewJSONHandler(ops, &slog.HandlerOptions{Level: slog.LevelError})),
+		attempts.WithRules(testRules), attempts.WithRecord(slog.New(slog.NewJSONHandler(record, nil))))
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	require.NoError(t, o.Restore(ctx))
+	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil)
+
+	require.NoError(t, o.Take(ctx, run(1, "a-1", "job-1")))
+	bad := run(2, "a-2", "job-2")
+	bad.Run.Recipe.Containers[0].Image = "acme/sales:v1"
+	require.NoError(t, o.Take(ctx, bad))
+	require.Eventually(t, func() bool { return len(record.events()) == 5 }, 5*time.Second, 10*time.Millisecond)
+
+	assert.Equal(t, []string{"recipe_received", "recipe_accepted", "job_created", "recipe_received", "recipe_refused"},
+		eventsNamed(record.events()))
+	assert.Empty(t, ops.events(), "the worker's own log, at error level, holds no line of the local record")
 }

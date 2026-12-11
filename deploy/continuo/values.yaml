@@ -17,9 +17,10 @@ global:
   # (then the ref is <imageRepositoryPrefix>/continuo-<name>:<imageTag>, by tag
   # alone even in a published chart, since a side-loaded image has no registry
   # digest). The control plane runs that way, but the worker runs no Job image
-  # named by tag alone (worker.recipes), so the Jobs that run continuo's own
-  # images (a release check's, a seed load's) are refused: push the images to
-  # a registry the cluster pulls from.
+  # named by tag alone (worker.recipes), so every Job that runs one of
+  # continuo's own images is refused (a release check's, a seed load's with a
+  # dependents check or a full refresh override, a dependents drop): push the
+  # images to a registry the cluster pulls from.
   imageRegistry: ghcr.io
   imageRepositoryPrefix: carolsimone
   # Empty string = use the chart appVersion (set by the release flow). A
@@ -510,7 +511,8 @@ validation:
   # position in the composed image ref, producing a valid repo:tag@digest.
   # Set an override that way: the worker runs no image named by tag alone
   # (worker.recipes), so a plain tag other than the chart's default, whose
-  # digest a published chart records, fails every validation and schema Job.
+  # digest a published chart records, fails every Job that runs this image:
+  # a release check's, a seed load's dependents check, a dependents drop.
   # Unsetting this key entirely (e.g. an existing release upgraded without
   # merging new chart defaults) falls back to a literal in _helpers.tpl's
   # `continuo.validation.image` that must be kept equal to the default below —

@@ -111,6 +111,8 @@ type Owner struct {
 	clock *clock.Gauge
 	// rules are the worker's rules a Run's recipe must keep.
 	rules rules.Rules
+	// record writes the local record (local_record.go); logger by default.
+	record *slog.Logger
 	// refusals counts every Run the owner refuses, by its rule.
 	refusals ports.Refusals
 
@@ -197,12 +199,18 @@ func WithClock(gauge *clock.Gauge) Option { return func(o *Owner) { o.clock = ga
 // Rules, which allow no image and no deadline, so it refuses every such Run.
 func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
 
+// WithRecord writes the local record, the line of every recipe received and
+// every decision taken on one, with l, which the worker sets to write at
+// every log level, so the record never depends on LOG_LEVEL. Without it the
+// owner writes the record with its own logger.
+func WithRecord(l *slog.Logger) Option { return func(o *Owner) { o.record = l } }
+
 // WithRefusals counts on r every Run the owner refuses, by its rule.
 func WithRefusals(r ports.Refusals) Option { return func(o *Owner) { o.refusals = r } }
 
 // New returns an Owner; call Restore, then Run.
 func New(cfg Config, jobs ports.Jobs, logger *slog.Logger, opts ...Option) *Owner {
-	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{},
+	o := &Owner{cfg: cfg.withDefaults(), jobs: jobs, logger: logger, record: logger, now: time.Now, clock: &clock.Gauge{}, refusals: noRefusals{},
 		intents: make(chan protocol.Intent, intentQueue), out: make(chan protocol.Outgoing, outQueue),
 		held: map[string]*held{}, unstored: map[string]*unstored{}, claims: map[string]uint64{}, fenced: map[string]time.Time{}}
 	for _, opt := range opts {
@@ -395,15 +403,15 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // start-by time and the clock, and one whose attempt already has a sealed
 // record has the record sent again.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
-	log := o.logger.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
-	log.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
+	rec := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
+	rec.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
 		"containers", containerLines(run.Recipe))
 	runID := run.Recipe.Job.Labels[recipe.RunLabel]
 	o.mu.Lock()
 	_, fenced := o.fenced[runID]
 	o.mu.Unlock()
 	if fenced && runID != "" {
-		log.Warn("Refusing a Run of a run that was stopped", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRunFenced, "run", runID)
+		rec.Warn("Refusing a Run of a run that was stopped", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRunFenced, "run", runID)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalRunFenced, PlatformText: "run " + runID + " was stopped before this Run reached the worker"})
 		return
@@ -412,13 +420,13 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	_, followed := o.held[run.Recipe.Job.Name]
 	o.mu.Unlock()
 	if reading := o.clock.Read(); !followed && reading.Off() {
-		log.Warn("Refusing a Run while the worker's clock is off", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalClockOff, "clock", reading.String())
+		rec.Warn("Refusing a Run while the worker's clock is off", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalClockOff, "clock", reading.String())
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalClockOff, PlatformText: clock.Refusal(reading)})
 		return
 	}
 	if now := o.now(); !followed && !run.StartBy.IsZero() && now.After(run.StartBy) {
-		log.Warn("Refusing a Run that arrived after its start-by time", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalStartByPassed,
+		rec.Warn("Refusing a Run that arrived after its start-by time", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalStartByPassed,
 			"start_by", run.StartBy, "late_by", now.Sub(run.StartBy))
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
@@ -426,7 +434,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		return
 	}
 	if err := run.Recipe.Check(); err != nil {
-		log.Warn("Refusing a recipe the worker cannot follow", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRecipeUnsupported, "error", err)
+		rec.Warn("Refusing a recipe the worker cannot follow", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRecipeUnsupported, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: err.Error()})
 		return
@@ -440,12 +448,12 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	// competes with the Job's own.
 	if !followed && !sealed {
 		if refusal, refused := o.rules.Check(run.Recipe); refused {
-			log.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
+			rec.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
 			o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 				Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
 			return
 		}
-		log.Info("Recipe accepted", "event", eventRecipeAccepted)
+		rec.Info("Recipe accepted", "event", eventRecipeAccepted)
 	}
 	if sealed {
 		o.mu.Lock()
@@ -457,19 +465,19 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	createdAt, adopted, err := o.create(ctx, run, number, !followed)
 	switch {
 	case errors.Is(err, ports.ErrNameTaken):
-		log.Warn("A Job of the name exists for another attempt; no Job is created", "event", eventJobNotCreated,
+		rec.Warn("A Job of the name exists for another attempt; no Job is created", "event", eventJobNotCreated,
 			"why", pkgmodel.WorkerEndingNameTaken, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
 		return
 	case errors.Is(err, errStartByPassed):
-		log.Warn("The Run's start-by time passed before a creation try; no Job is created", "event", eventRecipeRefused,
+		rec.Warn("The Run's start-by time passed before a creation try; no Job is created", "event", eventRecipeRefused,
 			"rule", pkgmodel.WorkerRefusalStartByPassed, "start_by", run.StartBy)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
 				"the Run's start-by time %s passed before its Job could be created", run.StartBy.UTC().Format(time.RFC3339))})
 		return
 	case err != nil:
-		log.Error("Kubernetes refused the Job on every try", "event", eventJobNotCreated, "why", pkgmodel.WorkerEndingLaunchFailed,
+		rec.Error("Kubernetes refused the Job on every try", "event", eventJobNotCreated, "why", pkgmodel.WorkerEndingLaunchFailed,
 			"tries", o.cfg.CreateTries, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingLaunchFailed, PlatformText: err.Error()})
 		return
@@ -484,7 +492,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	}
 	done := o.ledger.DoneUpTo()
 	o.mu.Unlock()
-	log.Info("Job created", "event", eventJobCreated, "adopted", adopted)
+	rec.Info("Job created", "event", eventJobCreated, "adopted", adopted)
 	o.emit(protocol.Outgoing{Progress: &protocol.Progress{Attempt: run.Attempt, AcceptedIntent: number, DoneUpTo: done}})
 }
 
@@ -790,7 +798,7 @@ func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 		o.logger.Warn("Deleting the Job failed; deleted again at a later read that shows the Job still due", "job_name", h.name, "error", err)
 		return
 	}
-	o.logger.Info("Job deleted", "event", eventJobDeleted, "job_name", h.name, "attempt", h.attempt, "why", judged.Ending)
+	o.record.Info("Job deleted", "event", eventJobDeleted, "job_name", h.name, "attempt", h.attempt, "why", judged.Ending)
 	o.mu.Lock()
 	h.deleted = true
 	o.mu.Unlock()
@@ -921,7 +929,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	if stampRefused {
 		// Written once the record is sealed, so an attempt finished again
 		// after a failed seal has one line.
-		o.logger.Warn("Refusing an attempt whose required input does not match its stamp", "event", eventRecipeRefused,
+		o.record.Warn("Refusing an attempt whose required input does not match its stamp", "event", eventRecipeRefused,
 			"rule", refusal, "number", h.intent, "attempt", h.attempt, "job_name", h.name, "reason", detail)
 	}
 	if len(h.outputs) > 0 && o.outputs != nil {
@@ -1045,7 +1053,7 @@ func (o *Owner) cleanup(ctx context.Context) {
 			o.logger.Warn("Deleting a finished Job failed; tried again at the next cleanup", "job_name", j.Name, "error", err)
 			continue
 		}
-		o.logger.Info("Deleted a finished Job once its debugging window passed", "event", eventJobDeleted, "job_name", j.Name,
+		o.record.Info("Deleted a finished Job once its debugging window passed", "event", eventJobDeleted, "job_name", j.Name,
 			"attempt", j.Attempt, "why", whyDebuggingWindowPassed)
 	}
 }

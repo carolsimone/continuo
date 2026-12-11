@@ -552,8 +552,8 @@ stream:
   for), `image_without_digest` (an image of the recipe is named by no
   sha256 digest), `image_not_allowed` (an image of the recipe lies under none
   of the repositories the worker's settings allow), `deadline_over_cap` (the
-  recipe's deadline is over the worker's maximum), each read as
-  `recipe_refused`, `invalid`, `stamp_mismatch` (an input a container with a Secret reads does not
+  recipe's deadline is over the worker's maximum), these three read as
+  `recipe_refused`, `invalid`; `stamp_mismatch` (an input a container with a Secret reads does not
   match the stamp the worker made of it when a Job of its cluster staged it
   out: a required one refuses the attempt, read as `recipe_refused`,
   `invalid`, an optional one is left out) and `folder_refused` (a container

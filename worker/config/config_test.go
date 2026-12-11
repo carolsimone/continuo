@@ -461,6 +461,42 @@ func TestTheLargestDeadlineCapIsTheCharts(t *testing.T) {
 		"the chart's default is the largest cap")
 }
 
+// The chart's worker.recipes.scratchSizeLimit is checked against the range
+// the worker accepts (continuo.worker.scratchSizeLimit in _helpers.tpl, in
+// Mi), and its default, in the helper and in values.yaml, is the worker's own
+// default, so the chart renders no limit the worker refuses at startup and an
+// unset key means the same size on both sides.
+func TestTheChartsScratchSizeLimitIsTheWorkers(t *testing.T) {
+	helpers, err := os.ReadFile("../../deploy/continuo/templates/_helpers.tpl")
+	require.NoError(t, err)
+	define := regexp.MustCompile(`(?s)\{\{- define "continuo\.worker\.scratchSizeLimit" -\}\}(.*?)\{\{- end -\}\}\n\n`).FindSubmatch(helpers)
+	require.NotNil(t, define, "_helpers.tpl defines continuo.worker.scratchSizeLimit")
+	bounds := regexp.MustCompile(`\(lt \$mi ([0-9]+)\) \(gt \$mi ([0-9]+)\)`).FindSubmatch(define[1])
+	require.NotNil(t, bounds, "the helper checks the limit's range in Mi")
+	lower, err := strconv.ParseInt(string(bounds[1]), 10, 64)
+	require.NoError(t, err)
+	upper, err := strconv.ParseInt(string(bounds[2]), 10, 64)
+	require.NoError(t, err)
+	assert.Equal(t, int64(config.MinScratchSizeLimit), lower<<20, "the chart's smallest limit is the worker's")
+	assert.Equal(t, int64(config.MaxScratchSizeLimit), upper<<20, "the chart's largest limit is the worker's")
+
+	helperDefault := regexp.MustCompile(`dig "recipes" "scratchSizeLimit" "([^"]+)"`).FindSubmatch(define[1])
+	require.NotNil(t, helperDefault, "the helper names its default")
+	values, err := os.ReadFile("../../deploy/continuo/values.yaml")
+	require.NoError(t, err)
+	valuesDefault := regexp.MustCompile(`(?m)^    scratchSizeLimit: (\S+)$`).FindSubmatch(values)
+	require.NotNil(t, valuesDefault, "values.yaml sets worker.recipes.scratchSizeLimit")
+	assert.Equal(t, string(helperDefault[1]), string(valuesDefault[1]), "the helper's default is values.yaml's")
+
+	setRequired(t)
+	workerDefault := config.Load(&pkgconfig.Validator{}).ScratchSizeLimitBytes
+	t.Setenv("WORKER_SCRATCH_SIZE_LIMIT", string(valuesDefault[1]))
+	v := &pkgconfig.Validator{}
+	chartDefault := config.Load(v).ScratchSizeLimitBytes
+	require.Empty(t, v.Missing())
+	assert.Equal(t, workerDefault, chartDefault, "the chart's default is the worker's")
+}
+
 // A node's longest declared timeout, which topology-controller allows
 // (MAX_TIMEOUT_MINUTES in topology-controller/domain/node_timeout.py), is the
 // longest a container may run that the worker's largest deadline cap counts
