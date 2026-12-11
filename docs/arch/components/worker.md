@@ -188,7 +188,6 @@ The attempt owner (`service/attempts.Owner`) runs every attempt from its Run int
    A recipe with inputs gets the stage-in step as its first init container, and a recipe with outputs runs its containers as init containers and the stage-out step as the pod's main container (see "Staging").
    A Job of the name that carries every label of the recipe and the worker's and was made for the same attempt (its `continuo-worker/attempt` note) is adopted; one that carries other labels, or was made for another attempt, is `name_taken`, and so is a Run of another attempt that names a Job the worker still holds, even once that Job is gone from Kubernetes, with no creation try.
    Kubernetes refusing the Job three times, 1 and 2 seconds apart, is `launch_failed`.
-   A Run whose attempt already has a sealed record has the record sent again.
    Once the Job exists it sends Progress (the attempt, `accepted_intent`, "done up to").
 4. **Following.**
    It reads each held Job and its pods when the watch reports a change, and every 5 seconds, from the watch's copy (`ports.Jobs.Observe`, the informers' listers), which holds every change the watch delivered, in order, so one check of its held Jobs sends the API server no request.

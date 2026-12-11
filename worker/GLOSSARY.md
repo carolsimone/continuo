@@ -33,5 +33,5 @@ The worker's rule that a scratch folder a container with a Secret reads is writt
 _Avoid_: folder policy, mount rule, policy file (the tenant's own list)
 
 **Local record**:
-The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, and each container's image, Secrets and command) and every decision it takes on one: accepted, refused with its rule, Job created, Job not created, Job deleted. A company's own security tools read them to check what ran without asking continuo.
+The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, and each container's image, Secrets and command) and every decision it takes on one: accepted, refused with its rule, sent again and answered as before, Job created, Job not created, Job creation cut by the worker's stop, Job deleted. A company's own security tools read them to check what ran without asking continuo.
 _Avoid_: audit log (the ui's audit lines are another thing), journal, trail

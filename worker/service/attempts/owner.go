@@ -387,9 +387,7 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 	case in.Claim != nil:
 		o.claim(ctx, in.Number, in.Claim.Attempt)
 	default:
-		o.mu.Lock()
-		o.ledger.Acted(in.Number)
-		o.mu.Unlock()
+		o.acted(in.Number)
 		o.logger.Warn("Intent asks for no kind of work this worker knows", "number", in.Number)
 	}
 }
@@ -483,7 +481,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	} else {
 		createdAt, adopted, err = o.create(ctx, run, number)
 	}
-	if err != nil && ctx.Err() != nil {
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		// The worker is stopping: the creation was cut, not refused on every
 		// try, so the Run is left unanswered and execution-controller sends it
 		// again to the restarted worker. Kubernetes may have saved the Job of
@@ -539,10 +537,12 @@ var errStartByPassed = errors.New("the Run's start-by time passed before its Job
 // was created: an adopted Job's start timeout counts from its own creation.
 // It runs only for an attempt the worker does not follow yet: no try starts
 // after the Run's start-by time (errStartByPassed); a Job an earlier failed
-// try left in Kubernetes is adopted instead (savedByAFailedTry). A try
-// already under way is never cut: Kubernetes might still save a Job whose
-// request the worker gave up on, and nothing would delete it. A Job such a try creates after the
-// start-by time is accepted, or, when execution-controller already failed
+// try left in Kubernetes is adopted instead (savedByAFailedTry). The start-by
+// time never cuts a try already under way: Kubernetes might still save a Job
+// whose request the worker gave up on, and nothing would delete it; only the
+// worker's stop cuts one (ctx), and the restarted worker follows the Job such
+// a try may have left. A Job a try creates after the start-by time is
+// accepted, or, when execution-controller already failed
 // the attempt unanswered, deleted by the Stop it wrote, which reaches the
 // worker before the retry's Run.
 func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (time.Time, bool, error) {
