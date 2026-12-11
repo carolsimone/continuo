@@ -34,36 +34,46 @@ var workerProtocolVersionNamed = regexp.MustCompile(`(?i)` +
 	`\bprotocols?(?:['’]s)?(?:` + wordGap + `version)?` + mentionGap + `\(?[\t \p{Zs}]*v?([0-9]+(?:\.[0-9]+)*)\b` +
 	`|\bversion` + wordGap + `v?([0-9]+(?:\.[0-9]+)*)` + wordGap + `of` + wordGap + `the` + wordGap + `worker` + wordGap + `protocol\b`)
 
-// workerContext is the word that ties a mention to the worker protocol, in any
-// form ("worker", "workers", workerprotocol, WORKER_ID); a mention whose line,
-// or the line before it, holds none names another protocol's version.
-var workerContext = regexp.MustCompile(`(?i)worker`)
+// workerProtocolWords ties a mention to the worker protocol: the word worker
+// in any form (workers, workerprotocol, WORKER_ID), or a word only the
+// protocol uses. A mention outside workerProtocolHome whose line, and the line
+// before it, hold none of them names another protocol's version.
+var workerProtocolWords = regexp.MustCompile(`(?i:worker)|\b(?:Hello|Welcome|StopRun|SnapshotDone|ExitStored|protocol_unsupported|ProtocolVersion)\b`)
 
 // anotherProtocolName is the name of another protocol written right before a
-// mention's "protocol", such as HTTP, TLS or gRPC: an acronym of capitals.
-var anotherProtocolName = regexp.MustCompile(`(?:^|[^\pL\pN])(?:[A-Z][A-Z0-9]+|gRPC)[\t \p{Zs}]*$`)
+// mention's "protocol", such as HTTP or TLS: an acronym of capitals.
+var anotherProtocolName = regexp.MustCompile(`(?:^|[^\pL\pN])[A-Z][A-Z0-9]+[\t \p{Zs}]*$`)
 
 // markedCurrent is what follows a mention that states the current version:
 // ", the current version" or "(`pkg/workerprotocol.ProtocolVersion`)".
 var markedCurrent = regexp.MustCompile("^[\\t \\p{Zs}]*[,(][\\t \\p{Zs}]*(?:the current version|`?pkg/workerprotocol\\.ProtocolVersion)")
 
-// namedVersion is a worker protocol version a text names, the line its
-// mention starts on, and whether the mention states it as the current one.
+// helloLine is a line that names the worker's Hello, where workerProtocolHome
+// states the version a worker must speak.
+var helloLine = regexp.MustCompile(`\bHello\b`)
+
+// namedVersion is a worker protocol version a text names: the line its
+// mention starts on, whether the mention states it as the current one, and
+// whether that line names Hello.
 type namedVersion struct {
 	line    int
 	version string
 	current bool
+	hello   bool
 }
 
 // workerProtocolVersionsNamed returns each worker protocol version text names,
-// in order. It leaves out a dotted number, which names another protocol's
-// version, a mention with no worker in its line or the line before, and one
-// whose "protocol" follows another protocol's name.
-func workerProtocolVersionsNamed(text string) []namedVersion {
+// in order, leaving out a dotted number, which names another protocol's
+// version. Outside workerProtocolHome (inHome false), whose every mention is
+// the worker protocol's, it also leaves out a mention with none of
+// workerProtocolWords in its line or the line before, and one whose
+// "protocol" follows another protocol's name on its line or, when it opens
+// its line, at the end of the line before.
+func workerProtocolVersionsNamed(text string, inHome bool) []namedVersion {
 	lines := strings.Split(text, "\n")
 	var named []namedVersion
 	for _, m := range workerProtocolVersionNamed.FindAllStringSubmatchIndex(text, -1) {
-		version, byWord := "", m[2] >= 0
+		version, startsWithProtocol := "", m[2] >= 0
 		for g := 2; g+1 < len(m); g += 2 {
 			if m[g] >= 0 {
 				version = text[m[g]:m[g+1]]
@@ -73,14 +83,22 @@ func workerProtocolVersionsNamed(text string) []namedVersion {
 		if strings.Contains(version, ".") {
 			continue
 		}
-		if byWord && anotherProtocolName.MatchString(text[strings.LastIndexByte(text[:m[0]], '\n')+1:m[0]]) {
-			continue
-		}
 		first, last := strings.Count(text[:m[0]], "\n"), strings.Count(text[:m[1]], "\n")
-		if !workerContext.MatchString(strings.Join(lines[max(first-1, 0):last+1], "\n")) {
-			continue
+		if !inHome {
+			lineStart := strings.LastIndexByte(text[:m[0]], '\n') + 1
+			before := text[lineStart:m[0]]
+			if strings.TrimSpace(before) == "" && lineStart > 0 {
+				before = lines[first-1]
+			}
+			if startsWithProtocol && anotherProtocolName.MatchString(before) {
+				continue
+			}
+			if !workerProtocolWords.MatchString(strings.Join(lines[max(first-1, 0):last+1], "\n")) {
+				continue
+			}
 		}
-		named = append(named, namedVersion{line: first + 1, version: version, current: markedCurrent.MatchString(text[m[1]:])})
+		named = append(named, namedVersion{line: first + 1, version: version,
+			current: markedCurrent.MatchString(text[m[1]:]), hello: helloLine.MatchString(lines[first])})
 	}
 	return named
 }
@@ -95,14 +113,15 @@ const (
 	// homeStatesAnotherCurrent is a mention of workerProtocolHome that states
 	// a version other than pkg/workerprotocol.ProtocolVersion as the current one.
 	homeStatesAnotherCurrent
-	// homeStatesNoCurrent is a workerProtocolHome that states no version as
-	// the current one.
+	// homeStatesNoCurrent is a workerProtocolHome none of whose lines that name
+	// Hello states pkg/workerprotocol.ProtocolVersion as the current version.
 	homeStatesNoCurrent
 )
 
-// protocolVersionFinding is one finding of the guard: Version is the version
-// a mention names, or, for homeStatesNoCurrent, the current one; Want is the
-// current one.
+// protocolVersionFinding is one finding of the guard. Line and Version are
+// the mention's, for namedOutsideHome and homeStatesAnotherCurrent; Want is
+// pkg/workerprotocol.ProtocolVersion, for homeStatesAnotherCurrent and
+// homeStatesNoCurrent.
 type protocolVersionFinding struct {
 	Kind    protocolFindingKind
 	File    string
@@ -117,7 +136,7 @@ func (f protocolVersionFinding) String() string {
 		return fmt.Sprintf("%s:%d: states protocol %s as the current version; pkg/workerprotocol.ProtocolVersion is %s",
 			f.File, f.Line, f.Version, f.Want)
 	case homeStatesNoCurrent:
-		return fmt.Sprintf("%s: states no %q as the current version; write %q or %q right after it",
+		return fmt.Sprintf("%s: no line that names Hello states %q as the current version; write %q or %q right after it there",
 			f.File, "protocol "+f.Want, ", the current version", "(pkg/workerprotocol.ProtocolVersion)")
 	default:
 		return fmt.Sprintf("%s:%d: names worker protocol %s; state the worker protocol's versions only in %s and link to it",
@@ -128,17 +147,17 @@ func (f protocolVersionFinding) String() string {
 // checkWorkerProtocolVersion returns every line of a tracked Markdown file
 // under root, other than workerProtocolHome, on which a mention of a worker
 // protocol version starts, with the first version named there, in file and
-// line order. It then checks workerProtocolHome: every mention that states a
-// version as the current one must name current, and one must. A changelog
-// (releasedSectionFiles) is left out: each of its entries records the version
-// a change moved to.
+// line order. It then checks workerProtocolHome: every mention there that
+// states a version as the current one must name current, and a line that
+// names Hello must state current so. A changelog (releasedSectionFiles) is left
+// out: each of its entries records the version a change moved to.
 func checkWorkerProtocolVersion(root string, current uint32) ([]protocolVersionFinding, error) {
 	files, err := trackedFiles(root)
 	if err != nil {
 		return nil, err
 	}
 	want := strconv.FormatUint(uint64(current), 10)
-	homeStatesCurrent := false
+	helloStatesCurrent := false
 	var findings, homeFindings []protocolVersionFinding
 	for _, f := range files {
 		if path.Ext(f) != ".md" || releasedSectionFiles[f] {
@@ -151,22 +170,23 @@ func checkWorkerProtocolVersion(root string, current uint32) ([]protocolVersionF
 		if !ok {
 			continue
 		}
+		inHome := f == workerProtocolHome
 		reported := 0
-		for _, n := range workerProtocolVersionsNamed(string(content)) {
+		for _, n := range workerProtocolVersionsNamed(string(content), inHome) {
 			switch {
-			case f == workerProtocolHome && n.current && n.version == want:
-				homeStatesCurrent = true
-			case f == workerProtocolHome && n.current:
+			case inHome && n.current && n.version != want:
 				homeFindings = append(homeFindings, protocolVersionFinding{Kind: homeStatesAnotherCurrent, File: f, Line: n.line,
 					Version: n.version, Want: want})
-			case f != workerProtocolHome && n.line != reported:
+			case inHome:
+				helloStatesCurrent = helloStatesCurrent || (n.current && n.hello)
+			case n.line != reported:
 				findings = append(findings, protocolVersionFinding{Kind: namedOutsideHome, File: f, Line: n.line, Version: n.version})
 				reported = n.line
 			}
 		}
 	}
 	findings = append(findings, homeFindings...)
-	if !homeStatesCurrent && len(homeFindings) == 0 {
+	if !helloStatesCurrent && len(homeFindings) == 0 {
 		findings = append(findings, protocolVersionFinding{Kind: homeStatesNoCurrent, File: workerProtocolHome, Want: want})
 	}
 	return findings, nil

@@ -75,6 +75,27 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_TheCommonWaysOfWritingAVersio
 		`docs/notes.md:9: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
 }
 
+func TestTheWorkerProtocolVersionIsStatedInOneFile_AWordOnlyTheProtocolUsesTiesAMentionToIt(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: protocolHomeText,
+		"docs/arch/03-sequence-flows.md": "# Flows\n" +
+			"Protocol 3 ignores a StopRun.\n" +
+			"  W->>EC: Hello (protocol 8)\n",
+	})
+	assertFindings(t, got,
+		`docs/arch/03-sequence-flows.md:2: names worker protocol 3; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/arch/03-sequence-flows.md:3: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_TheWordWorkerOnTheLineBeforeCounts(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: protocolHomeText,
+		"deploy/notes.md":  "# Notes\nThe chart installs the worker, which speaks\nprotocol 8 to its controller.\n",
+	})
+	assertFindings(t, got,
+		`deploy/notes.md:3: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
+}
+
 func TestTheWorkerProtocolVersionIsStatedInOneFile_AnotherProtocolsNumberedVersionIsNoWorkerVersion(t *testing.T) {
 	got := protocolFindingsIn(t, map[string]string{
 		workerProtocolHome: protocolHomeText,
@@ -82,7 +103,8 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_AnotherProtocolsNumberedVersi
 			"The proxy speaks HTTP protocol version 2.\n" +
 			"A vendor's agent speaks its own protocol 3.\n" +
 			"The worker reaches the proxy over HTTP protocol version 2.\n" +
-			"The worker's calls to execution-controller use gRPC protocol 1.\n",
+			"The worker reaches the proxy over HTTP\n" +
+			"protocol version 2 too.\n",
 	})
 	assertFindings(t, got)
 }
@@ -110,22 +132,40 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_TheHomeMayNameEveryVersion(t 
 	assertFindings(t, got)
 }
 
+func TestTheWorkerProtocolVersionIsStatedInOneFile_TheHomeMayMarkTheCurrentVersionWithTheConstant(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: "# execution-controller\nThe first message must be Hello, listing protocol 8 (`pkg/workerprotocol.ProtocolVersion`).\n",
+	})
+	assertFindings(t, got)
+}
+
 func TestTheWorkerProtocolVersionIsStatedInOneFile_AHomeThatStatesNoCurrentVersionFails(t *testing.T) {
 	got := protocolFindingsIn(t, map[string]string{
 		workerProtocolHome: "# execution-controller\nA worker's Hello must list protocol 8.\n",
 	})
 	assertFindings(t, got,
-		`docs/arch/components/execution-controller.md: states no "protocol 8" as the current version; write ", the current version" or "(pkg/workerprotocol.ProtocolVersion)" right after it`)
+		`docs/arch/components/execution-controller.md: no line that names Hello states "protocol 8" as the current version; write ", the current version" or "(pkg/workerprotocol.ProtocolVersion)" right after it there`)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_AHomeWhoseHelloLostItsMarkFails(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: "# execution-controller\n" +
+			"The first message must be Hello, listing protocol 8.\n" +
+			"Protocol 8 (`pkg/workerprotocol.ProtocolVersion`) carries the Run.\n",
+	})
+	assertFindings(t, got,
+		`docs/arch/components/execution-controller.md: no line that names Hello states "protocol 8" as the current version; write ", the current version" or "(pkg/workerprotocol.ProtocolVersion)" right after it there`)
 }
 
 func TestTheWorkerProtocolVersionIsStatedInOneFile_AHomeWhoseHelloStillNamesTheOldVersionFails(t *testing.T) {
 	got := protocolFindingsFor(t, 9, map[string]string{
 		workerProtocolHome: "# execution-controller\n" +
-			"A worker's Hello must list protocol 8, the current version.\n" +
-			"Protocol 9 (`pkg/workerprotocol.ProtocolVersion`) carries the Run, and a worker of protocol 8 is refused.\n",
+			"The tenant is the certificate's.\n" +
+			"The first message must be Hello, listing protocol 8, the current version.\n" +
+			"Protocol 9 (`pkg/workerprotocol.ProtocolVersion`) carries the Run, and an older one is refused.\n",
 	})
 	assertFindings(t, got,
-		`docs/arch/components/execution-controller.md:2: states protocol 8 as the current version; pkg/workerprotocol.ProtocolVersion is 9`)
+		`docs/arch/components/execution-controller.md:3: states protocol 8 as the current version; pkg/workerprotocol.ProtocolVersion is 9`)
 }
 
 func TestTheWorkerProtocolVersionIsStatedInOneFile_ChangelogsCodeAndWordsWithoutANumberPass(t *testing.T) {
