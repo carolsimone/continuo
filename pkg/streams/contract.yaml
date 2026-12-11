@@ -537,7 +537,7 @@ vocabularies:
         description: that container was killed for exceeding its memory (OOMKilled).
       - value: evicted
         const: Evicted
-        description: the kubelet evicted the pod under node resource pressure.
+        description: the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
       - value: node_lost
         const: NodeLost
         description: no pod of the attempt can run again, yet none showed how it ended and the Job did not report success.
@@ -894,7 +894,7 @@ vocabularies:
       - value: evicted
         const: Evicted
         class: resource
-        description: the kubelet evicted the pod under node resource pressure.
+        description: the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (the worker's WORKER_SCRATCH_SIZE_LIMIT); a retry that writes as much is evicted again.
       - value: node_lost
         const: NodeLost
         class: infra

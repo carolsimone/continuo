@@ -3,9 +3,9 @@ package attempts
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"slices"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/domain/rules"
 )
 
 // The events of the worker's local record: the line of its own log the
@@ -59,17 +59,13 @@ type containerLine struct {
 }
 
 // containerLines says, for each container of r in order, its name, image,
-// the Secrets it reads (whole, then by key, each named once) and its command.
+// the Secrets it reads (rules.Secrets: whole or by key, sorted, each named
+// once) and its command.
 func containerLines(r recipe.Recipe) []containerLine {
 	out := make([]containerLine, 0, len(r.Containers))
 	for _, c := range r.Containers {
-		secrets := append([]string{}, c.Secrets...)
-		for _, k := range c.SecretKeys {
-			if !slices.Contains(secrets, k.Secret) {
-				secrets = append(secrets, k.Secret)
-			}
-		}
-		out = append(out, containerLine{Name: c.Name, Image: c.Image, Secrets: secrets, Command: append([]string{}, c.Command...)})
+		out = append(out, containerLine{Name: c.Name, Image: c.Image, Secrets: append([]string{}, rules.Secrets(c)...),
+			Command: append([]string{}, c.Command...)})
 	}
 	return out
 }

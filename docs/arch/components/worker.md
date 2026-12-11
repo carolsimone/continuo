@@ -337,7 +337,7 @@ Its key is 32 random bytes the worker makes at every registration (`stamp-key` i
 ## The local record
 
 The worker writes one JSON line in its own log for every recipe it receives and every decision it takes on one, each with the field `event`, so a company's log collector can pass them to its own security tools and check what ran without asking continuo (`service/attempts/local_record.go`).
-A Run's lines carry its intent's `number`, its `attempt` and its `job_name`.
+The lines of a Run (`recipe_received`, `recipe_accepted`, `recipe_refused`, `job_created`, `job_not_created`) carry its intent's `number`, its `attempt` and its `job_name`; a `job_deleted` line carries the `attempt` and the `job_name`.
 
 | `event` | When | Fields besides |
 |---|---|---|

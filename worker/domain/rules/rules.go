@@ -113,7 +113,7 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 		return Refusal{}, false
 	}
 	for _, reader := range r.Containers {
-		held := secrets(reader)
+		held := Secrets(reader)
 		if len(held) == 0 {
 			continue
 		}
@@ -122,7 +122,7 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 				if writer.Name == reader.Name || !writes(writer, m.Scratch) || rs.copyStep(writer) {
 					continue
 				}
-				if missing := missingSecret(held, secrets(writer)); missing != "" {
+				if missing := missingSecret(held, Secrets(writer)); missing != "" {
 					return Refusal{Rule: pkgmodel.WorkerRefusalFolderRefused, Text: fmt.Sprintf(
 						"container %s writes the folder %s, which container %s reads with the Secret %s",
 						writer.Name, m.Scratch, reader.Name, missing)}, true
@@ -145,7 +145,7 @@ func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	for _, f := range r.Inputs {
 		readers, ownOnly := 0, true
 		for _, c := range r.Containers {
-			if len(secrets(c)) == 0 || !mounts(c, f.Scratch) {
+			if len(Secrets(c)) == 0 || !mounts(c, f.Scratch) {
 				continue
 			}
 			readers++
@@ -168,8 +168,9 @@ func (rs Rules) copyStep(c recipe.Container) bool {
 		len(c.Command) == 3 && c.Command[0] == "/continuo-dbt" && c.Command[1] == "install"
 }
 
-// secrets are the names of the Secrets c reads, whole or by key, sorted.
-func secrets(c recipe.Container) []string {
+// Secrets are the names of the Secrets c reads, whole or by key, sorted and
+// each named once.
+func Secrets(c recipe.Container) []string {
 	out := slices.Clone(c.Secrets)
 	for _, k := range c.SecretKeys {
 		out = append(out, k.Secret)

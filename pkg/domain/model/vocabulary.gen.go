@@ -547,7 +547,7 @@ const (
 	WorkerEndingKilledBySignal WorkerEnding = "killed_by_signal"
 	// WorkerEndingOutOfMemory — that container was killed for exceeding its memory (OOMKilled).
 	WorkerEndingOutOfMemory WorkerEnding = "out_of_memory"
-	// WorkerEndingEvicted — the kubelet evicted the pod under node resource pressure.
+	// WorkerEndingEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
 	WorkerEndingEvicted WorkerEnding = "evicted"
 	// WorkerEndingNodeLost — no pod of the attempt can run again, yet none showed how it ended and the Job did not report success.
 	WorkerEndingNodeLost WorkerEnding = "node_lost"
@@ -1285,7 +1285,7 @@ const (
 	FailureReasonExitCode FailureReason = "exit_code"
 	// FailureReasonOOMKilled — the main container was killed for exceeding its memory.
 	FailureReasonOOMKilled FailureReason = "oom_killed"
-	// FailureReasonEvicted — the kubelet evicted the pod under node resource pressure.
+	// FailureReasonEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (the worker's WORKER_SCRATCH_SIZE_LIMIT); a retry that writes as much is evicted again.
 	FailureReasonEvicted FailureReason = "evicted"
 	// FailureReasonNodeLost — the pod left the API before its main container terminated, and execution-controller did not remove it.
 	FailureReasonNodeLost FailureReason = "node_lost"

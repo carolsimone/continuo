@@ -646,7 +646,7 @@ An attempt succeeds when its main container exited 0 with no container failing a
 | `worker_not_ready` | `infra` | the worker refused the attempt's Run because its clock was more than 10 seconds off the database's (`clock_off`), so no Job of it ran |
 | `deadline_exceeded` | `timeout` | the Job's failure condition carries the reason `DeadlineExceeded` |
 | `oom_killed` | `resource` | the main container's termination reason is `OOMKilled` |
-| `evicted` | `resource` | the pod's status reason is `Evicted` |
+| `evicted` | `resource` | the pod's status reason is `Evicted`: node resource pressure, or a scratch folder of a worker's Job that outgrew its size limit (`WORKER_SCRATCH_SIZE_LIMIT`), which a retry that writes as much outgrows again |
 | `dbt_nothing_to_do` | `invalid` | the main container exited 0 with no container failing, and the log tail shows dbt's `Nothing to do`: nothing was built |
 | `exit_code` | `task` | the main container exited non-zero, or an init container did (the main container then never ran, and the init container's exit code stands in for it) |
 | `node_lost` | `infra` | none of the above: no exit code was seen and the Job never reported success, so the pod left the API before its main container terminated |

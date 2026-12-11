@@ -169,4 +169,7 @@ func TestARegistryHostMatchesInAnyCase(t *testing.T) {
 	}
 	_, refused := upper.Check(task("ghcr.io/ACME/sales@"+digest, 3600))
 	assert.True(t, refused, "a repository path is no host: it keeps its case, and capitals are no repository")
+	local := rules.Rules{AllowedImages: []string{"localhost"}, MaxDeadlineSeconds: 3600}
+	refusal, refused := local.Check(task("LOCALHOST/acme/sales@"+digest, 3600))
+	assert.False(t, refused, "LOCALHOST is the host localhost: %s", refusal.Text)
 }

@@ -101,7 +101,7 @@ func splitHost(name string, library bool) (string, string, bool) {
 
 // isHost reports whether the first component of a name is a registry host.
 func isHost(component string) bool {
-	return strings.ContainsAny(component, ".:") || component == "localhost"
+	return strings.ContainsAny(component, ".:") || strings.EqualFold(component, "localhost")
 }
 
 // normalHost is host as one registry is named: in lower case, as a host name

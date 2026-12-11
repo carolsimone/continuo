@@ -918,6 +918,12 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 		}
 		job = h.name
 	}
+	if stampRefused {
+		// Written once the record is sealed, so an attempt finished again
+		// after a failed seal has one line.
+		o.logger.Warn("Refusing an attempt whose required input does not match its stamp", "event", eventRecipeRefused,
+			"rule", refusal, "number", h.intent, "attempt", h.attempt, "job_name", h.name, "reason", detail)
+	}
 	if len(h.outputs) > 0 && o.outputs != nil {
 		if err := o.outputs.Release(h.attempt); err != nil {
 			o.logger.Warn("Releasing the attempt's held outputs failed; they go once its Job is gone and the worker starts again",
@@ -928,12 +934,6 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	delete(o.held, h.name)
 	o.unstored[h.attempt] = &unstored{record: rec, job: job}
 	o.mu.Unlock()
-	if stampRefused {
-		// Written once the record is sealed, so an attempt finished again
-		// after a failed seal has one line.
-		o.logger.Warn("Refusing an attempt whose required input does not match its stamp", "event", eventRecipeRefused,
-			"rule", refusal, "number", h.intent, "attempt", h.attempt, "job_name", h.name, "reason", detail)
-	}
 	o.logger.Info("Attempt ended", "job_name", h.name, "attempt", h.attempt, "ending", ending, "digest", rec.Digest)
 	o.emit(protocol.Outgoing{Exit: &rec})
 }

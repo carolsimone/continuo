@@ -92,7 +92,7 @@ func TestTheLocalRecordHasALineForTheRecipeAndEachDecision(t *testing.T) {
 	assert.Equal(t, "a-1", received["attempt"])
 	assert.Equal(t, "job-1", received["job_name"])
 	assert.Equal(t, []any{map[string]any{"name": "dbt-job", "image": "acme/sales@" + teamDigest,
-		"secrets": []any{"continuo-warehouse", "continuo-job-s3"}, "command": []any{"dbt", "run", "--select", "fct_orders"}}},
+		"secrets": []any{"continuo-job-s3", "continuo-warehouse"}, "command": []any{"dbt", "run", "--select", "fct_orders"}}},
 		received["containers"])
 	for _, e := range events[1:] {
 		assert.Equal(t, "a-1", e["attempt"])

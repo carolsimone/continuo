@@ -328,6 +328,14 @@ registry_pull_on_cluster(){
 # registry_check_record fails unless the record push_job_images writes is
 # there and names at least one image: the sign that scripts/setup.sh or
 # tests/e2e/provision-k8s-test-env.sh pushed every Job image to the registry.
+registry_check_record(){
+  local record=$1
+  if ! grep -qE '^[^#[:space:]]' "$record" 2>/dev/null; then
+    log_error "${record} names no Job image: run tests/e2e/provision-k8s-test-env.sh (or scripts/setup.sh) once, which starts the local registry, pushes every Job image to it and writes ${record}"
+    return 1
+  fi
+}
+
 # registry_pin_refs copies a manifest from stdin to stdout with every image the
 # record names by tag, written in double quotes, replaced by the same image by
 # digest. The worker runs only images named by digest, so the manifests of
@@ -347,10 +355,3 @@ registry_pin_refs(){
        { for (k = 1; k <= n; k++) $0 = swap($0, from[k], to[k]); print }' "$record" -
 }
 
-registry_check_record(){
-  local record=$1
-  if ! grep -qE '^[^#[:space:]]' "$record" 2>/dev/null; then
-    log_error "${record} names no Job image: run tests/e2e/provision-k8s-test-env.sh (or scripts/setup.sh) once, which starts the local registry, pushes every Job image to it and writes ${record}"
-    return 1
-  fi
-}

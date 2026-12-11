@@ -1353,13 +1353,18 @@ got=$(recipe_env --set global.teamImagePrefix=acme --set 'worker.recipes.allowed
   || { echo "FAIL: worker.recipes must reach the worker as set, after continuo's own repository and the team image prefix, got:"; echo "$got"; exit 1; }
 # A cap below the deadline of a release check Job (execution.startTimeoutMinutes
 # plus runs.taskTimeoutHours, 87300 seconds by default), and a team image prefix
-# the worker cannot allow, fail the install too.
-for bad in 'worker.recipes.scratchSizeLimit=32Mi' 'worker.recipes.scratchSizeLimit=2Ti' 'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}' \
-  'worker.recipes.maxDeadlineSeconds=612001' 'worker.recipes.maxDeadlineSeconds=87299' 'global.teamImagePrefix=Acme' \
-  'global.imageRepositoryPrefix=Acme'; do
-  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$bad" > /dev/null 2>&1; then
-    echo "FAIL: $bad is a recipe rule the worker cannot apply and must fail the install"; exit 1
+# or a repository of continuo's own images the worker cannot allow, fail the
+# install too. Each case is "<value>|<what the error says>".
+for bad in 'worker.recipes.scratchSizeLimit=32Mi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=2Ti|outside 64Mi to 1Ti' \
+  'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}|allowedImages' 'worker.recipes.maxDeadlineSeconds=612001|maxDeadlineSeconds' \
+  'worker.recipes.maxDeadlineSeconds=87299|is below the deadline continuo gives every release check Job' \
+  'global.teamImagePrefix=Acme|global.teamImagePrefix="Acme"' \
+  'global.imageRepositoryPrefix=Acme|global.imageRegistry and global.imageRepositoryPrefix make'; do
+  value=${bad%%|*} want=${bad#*|}
+  if err=$(helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$value" 2>&1 > /dev/null); then
+    echo "FAIL: $value is a recipe rule the worker cannot apply and must fail the install"; exit 1
   fi
+  grep -qF -- "$want" <<<"$err" || { echo "FAIL: $value failed the install for another reason (want: $want):"; echo "$err"; exit 1; }
 done
 
 # database.pool reaches every Go component through the shared ConfigMap only when
