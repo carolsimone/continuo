@@ -546,17 +546,18 @@ test-topology:
 # Actions job failed, against a stub gh that answers the logs API and the jobs
 # API (the script's --jq filter applied by the real jq): a job id, and a job URL
 # read on its own host and repository; the log's timestamps and colour codes
-# stripped; a multiline assertion kept whole and the lines that are no failure
+# stripped, and its first line's byte order mark; a multiline assertion kept
+# whole and the lines that are no failure
 # left out, and no failed step printed; a log with no Go test failure, a build
-# error that names "Error:" included (status 1), printed as the failed step and
-# the last 30 lines up to the error that ended it, its last ##[error] line
-# between its start and end, which holds its earlier ones (the ##[error] of a
-# step allowed to fail in the second it starts and a post step's after it
-# passed over, a long log after it read to its end), or the log's last 30 lines
-# when it wrote none, each with its own message; a job whose steps cannot be
-# read or report no failure (the lines end at the log's first ##[error] line),
-# and a message gh writes beside a good answer kept out of the step's name; a
-# log that cannot be read and an argument that names no job (status 2).
+# error that names "Error:" included (status 1), printed as the failed step,
+# then 30 lines and the step's first ##[error] line, nothing after it. The
+# step's lines start at its opening line, so an ##[error] of the step before,
+# in the second it starts, and of the step after, in the second it ends, are
+# both passed over; a step with no opening line, a start in another form, a
+# job whose steps cannot be read or report no failure, a log with no
+# ##[error] line and a long log each get their own case, and a message gh
+# writes beside a good answer stays out of the step's name. A log that cannot
+# be read and an argument that names no job give status 2.
 # wait-for-pr_test.sh runs wait-for-pr.sh, the wait on a pull request's checks
 # and new review comments, against a stub gh that prints gh's hint on every
 # call: green, red and pending checks, green checks that wait for every

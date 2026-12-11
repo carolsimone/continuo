@@ -4,10 +4,11 @@
 # answers the logs API with the file $STUB_LOG_FILE (a log with timestamps and
 # colour codes, as GitHub returns it) and the jobs API with the file
 # $STUB_JOB_FILE (a job's JSON, through the real jq and the script's own --jq
-# filter); either fails when its file is "fail". When $STUB_JOB_ARGS is set,
-# the jobs API answers "Not Found" to a call whose arguments do not end with
-# it; when $STUB_JOB_WARNING is set, it writes a warning beside a good answer.
-# The stub refuses every other call.
+# filter); either fails when its file is "fail". When $STUB_JOB_WANTED is set
+# ("<host> <path>", or "<path>" for the current repository), the jobs API
+# answers "Not Found" to a call for any other job; when $STUB_JOB_WARNING is
+# set, it writes a warning beside a good answer. The stub refuses every other
+# call.
 # shellcheck disable=SC2016  # each assertion is single-quoted on purpose: assert evaluates it
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/ci-failed-tests.sh"
@@ -24,11 +25,15 @@ case "$*" in
     if [ "$(cat "$STUB_LOG_FILE")" = "fail" ]; then echo "HTTP 404: Not Found" >&2; exit 1; fi
     cat "$STUB_LOG_FILE" ;;
   *"/actions/jobs/"*)
-    if [ -n "${STUB_JOB_ARGS:-}" ] && [[ "$*" != *"$STUB_JOB_ARGS" ]]; then echo "HTTP 404: Not Found" >&2; exit 1; fi
+    host=; path=; filter=.; prev=
+    for arg in "$@"; do
+      case "$prev" in --hostname) host="$arg" ;; --jq) filter="$arg" ;; esac
+      case "$arg" in */actions/jobs/*) path="$arg" ;; esac
+      prev="$arg"
+    done
+    if [ -n "${STUB_JOB_WANTED:-}" ] && [ "${host:+$host }$path" != "$STUB_JOB_WANTED" ]; then echo "HTTP 404: Not Found" >&2; exit 1; fi
     if [ "$(cat "$STUB_JOB_FILE")" = "fail" ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
     [ -z "${STUB_JOB_WARNING:-}" ] || echo "warning: a message gh writes beside a good answer" >&2
-    filter=.; prev=
-    for arg in "$@"; do [ "$prev" = --jq ] && filter="$arg"; prev="$arg"; done
     jq -r "$filter" "$STUB_JOB_FILE" ;;
   *) echo "unexpected gh $*" >&2; exit 2 ;;
 esac
@@ -55,6 +60,7 @@ cat > "$tmp/job.allowed-to-fail" <<'JOB'
   {"name": "Build and push image", "conclusion": "failure", "started_at": "2026-12-09T16:55:01Z", "completed_at": "2026-12-09T16:55:40Z"}
 ]}
 JOB
+echo '{"steps": [{"name": "Set up infrastructure", "conclusion": "failure", "started_at": "2026-12-09T05:30:00.000-08:00"}]}' > "$tmp/job.offset"
 echo '{"steps": [{"name": "Run e2e", "conclusion": "cancelled"}]}' > "$tmp/job.no-failure"
 echo fail > "$tmp/job.unreadable"
 
@@ -112,29 +118,31 @@ assert "a build error that names Error: but no Go test failure: exits 1" '[ "$(c
   printf '2026-12-09T13:30:09.3Z %s[31mfailed to copy: httpReadSeeker: failed open: unexpected status code%s[0m\n' "$esc" "$esc"
   printf '2026-12-09T13:30:09.4Z ##[error]stack_pull_images: could not pull these images\n'
 } > "$tmp/log"
-STUB_JOB_ARGS="repos/{owner}/{repo}/actions/jobs/148332177418" run 148332177418
-assert "a failure in a step that runs no Go test: exits 1 and says the failed step and the lines up to the error that ended it follow" \
-  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "holds no Go test failure; its failed step and the lines up to the error that ended it follow" "$tmp/out"'
+STUB_JOB_WANTED="repos/{owner}/{repo}/actions/jobs/148332177418" run 148332177418
+assert "a failure in a step that runs no Go test: exits 1 and says the failed step and the lines before its first error follow" \
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "holds no Go test failure; its failed step and up to 30 lines before its first error follow" "$tmp/out"'
 assert "names the failed step, from the job's steps in the jobs API" 'grep -q "^Failed step: Set up infrastructure$" "$tmp/out"'
 assert "prints that error and the lines before it, timestamps and colour codes stripped" \
   'grep -q "^##\[error\]stack_pull_images: could not pull these images$" "$tmp/out" && grep -q "^failed to copy: httpReadSeeker: failed open: unexpected status code$" "$tmp/out" && grep -q "^Pulling ghcr.io" "$tmp/out" && ! grep -q "2026-12-09T" "$tmp/out" && ! grep -q "$esc" "$tmp/out"'
-STUB_JOB_ARGS="--hostname github.example.com repos/acme/other/actions/jobs/42" run "https://github.example.com/acme/other/actions/runs/7/job/42"
+STUB_JOB_WANTED="github.example.com repos/acme/other/actions/jobs/42" run "https://github.example.com/acme/other/actions/runs/7/job/42"
 assert "a job URL of another repository and host: reads the job's steps there" 'grep -q "^Failed step: Set up infrastructure$" "$tmp/out"'
 STUB_JOB_WARNING=1 run 1
 assert "a message gh writes beside the job's steps stays out of the step's name" 'grep -q "^Failed step: Set up infrastructure$" "$tmp/out"'
 
-# The window: 30 lines, up to the error that ended the failed step.
+# The window: 30 lines and the failed step's first error. A step that runs
+# even after a failure opens in the second the failed step ends.
 {
+  printf '2026-12-09T13:30:00.5Z ##[group]Run bash scripts/run-with-deadline.sh 2700 setup\n'
   for i in $(seq 1 40); do printf '2026-12-09T13:30:02.0Z line %s\n' "$i"; done
-  printf '2026-12-09T13:30:09.9Z ##[error]Process completed with exit code 1.\n'
-  printf '2026-12-09T13:30:11.1Z Post job cleanup.\n'
-  printf '2026-12-09T13:30:11.2Z ##[error]a post step failed too\n'
+  printf '2026-12-09T13:30:10.1Z ##[error]Process completed with exit code 1.\n'
+  printf '2026-12-09T13:30:10.3Z ##[group]Run actions/upload-artifact@v6\n'
+  printf '2026-12-09T13:30:10.8Z ##[error]the upload failed too\n'
 } > "$tmp/log"
 run 1
-assert "prints the last 30 lines before the error that ended the failed step, and that error" \
+assert "prints the last 30 lines before the failed step's first error, and that error" \
   '[ "$(grep -c "^line " "$tmp/out")" -eq 30 ] && grep -q "^line 11$" "$tmp/out" && grep -q "^line 40$" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]Process completed with exit code 1." ]'
-assert "prints nothing after it, the error of a post step that ran later included" \
-  '! grep -q -e "Post job cleanup" -e "a post step failed too" "$tmp/out"'
+assert "prints nothing after it, the error of a step that opened in the second the failed step ended included" \
+  '! grep -q -e "upload-artifact" -e "the upload failed too" "$tmp/out"'
 
 {
   printf '2026-12-09T13:30:01.0Z ##[group]Run make guards\n'
@@ -143,8 +151,8 @@ assert "prints nothing after it, the error of a post step that ran later include
   printf '2026-12-09T13:30:03.1Z ##[error]Process completed with exit code 2.\n'
 } > "$tmp/log"
 run 1
-assert "several ##[error] lines in the failed step: the lines end at the last one, which ended it, and hold the others" \
-  '[ "$(tail -n 1 "$tmp/out")" = "##[error]Process completed with exit code 2." ] && grep -q "^##\[error\]check-workflows: a run step names no shell$" "$tmp/out"'
+assert "several ##[error] lines in the failed step: the lines end at the first" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]check-workflows: a run step names no shell" ] && ! grep -q "Process completed" "$tmp/out"'
 
 {
   printf '2026-12-09T16:55:00.1Z ##[group]Run docker buildx imagetools create\n'
@@ -156,16 +164,38 @@ assert "several ##[error] lines in the failed step: the lines end at the last on
   printf '2026-12-09T16:55:41.0Z Post job cleanup.\n'
 } > "$tmp/log"
 STUB_JOB_FILE="$tmp/job.allowed-to-fail" run 1
-assert "an ##[error] of a step allowed to fail, in the second the failed step starts: the lines end at the failed step's error" \
+assert "an ##[error] of a step allowed to fail, in the second the failed step starts: the lines end at the failed step's first error" \
   '[ "$(tail -n 1 "$tmp/out")" = "##[error]Process completed with exit code 2." ] && grep -q "^ERROR: failed to solve" "$tmp/out" && grep -q "^Failed step: Build and push image$" "$tmp/out"'
 
 {
-  printf '2026-12-09T13:30:00.1Z ##[error]the error that ended the failed step\n'
+  printf '2026-12-09T13:30:00.1Z ##[group]Run bash scripts/e2e-setup.sh\n'
+  printf '2026-12-09T13:30:00.2Z ##[error]the failed step'"'"'s error\n'
   for i in $(seq 1 3000); do printf '2026-12-09T13:30:11.0Z post step output line %s, long enough to fill a pipe\n' "$i"; done
 } > "$tmp/log"
 run 1
-assert "a long log after the failed step's error: still says it printed the lines up to that error" \
-  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "the lines up to the error that ended it follow" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]the error that ended the failed step" ]'
+assert "a long log after the failed step's error: still says it printed the lines before that error" \
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "its failed step and up to 30 lines before its first error follow" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]the failed step'"'"'s error" ]'
+
+# GitHub starts every log with a UTF-8 byte order mark.
+{
+  printf '\xef\xbb\xbf2026-12-09T13:29:59.0Z ##[error]an error before the failed step\n'
+  printf '2026-12-09T13:30:00.5Z Current runner version: 2.330.0\n'
+  printf '2026-12-09T13:30:01.0Z ##[error]Unable to resolve action actions/checkout@v99\n'
+} > "$tmp/log"
+run 1
+assert "a failed step with no opening line, such as Set up job: the lines end at the first error stamped at or after its start" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]Unable to resolve action actions/checkout@v99" ] && grep -q "^Current runner version" "$tmp/out" && grep -q "its failed step and up to 30 lines before its first error follow" "$tmp/out"'
+assert "the log's first line, after its byte order mark, loses its timestamp too" \
+  'grep -q "^##\[error\]an error before the failed step$" "$tmp/out" && ! grep -q "2026-12-09T" "$tmp/out"'
+
+{
+  printf '2026-12-09T13:29:59.0Z ##[error]an error before the failed step\n'
+  printf '2026-12-09T13:30:00.5Z ##[group]Run bash scripts/e2e-setup.sh\n'
+  printf '2026-12-09T13:30:01.0Z ##[error]the failed step'"'"'s error\n'
+} > "$tmp/log"
+STUB_JOB_FILE="$tmp/job.offset" run 1
+assert "a start in another form than the jobs API's UTC one counts as unknown: the lines end at the log's first error" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]an error before the failed step" ] && grep -q "^Failed step: Set up infrastructure$" "$tmp/out" && grep -q "up to 30 lines before its first ##\[error\] line follow" "$tmp/out"'
 
 {
   printf '2026-12-09T13:29:55.0Z ##[error]an error before the failed step\n'
@@ -183,14 +213,17 @@ assert "no ##[error] line in the failed step: says so, names the step, prints th
 } > "$tmp/log"
 STUB_JOB_FILE="$tmp/job.unreadable" run 1
 assert "the job's steps cannot be read: says the step is unknown with gh's answer, prints the lines up to the first error and exits 1" \
-  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^Failed step unknown: cannot read job 1: HTTP 403" "$tmp/out" && grep -q "the lines up to its first ##\[error\] line follow" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]could not pull" ]'
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^Failed step unknown: cannot read job 1: HTTP 403" "$tmp/out" && grep -q "up to 30 lines before its first ##\[error\] line follow" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]could not pull" ]'
 STUB_JOB_FILE="$tmp/job.no-failure" run 1
 assert "no step reports a failure: says so, prints the lines up to the first error and exits 1" \
   '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^No step of the job reports a failure$" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]could not pull" ]'
 for i in $(seq 1 35); do printf '2026-12-09T13:30:05.0Z tail %s\n' "$i"; done > "$tmp/log"
+run 1
+assert "no ##[error] line at all: names the failed step, prints the log's last 30 lines and exits 1" \
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "its failed step wrote no ##\[error\] line; the log'"'"'s last 30 lines follow" "$tmp/out" && grep -q "^Failed step: Set up infrastructure$" "$tmp/out" && grep -q "^tail 6$" "$tmp/out" && grep -q "^tail 35$" "$tmp/out" && ! grep -q "^tail 5$" "$tmp/out"'
 STUB_JOB_FILE="$tmp/job.unreadable" run 1
-assert "an unknown step and no ##[error] line: says so and prints the log's last 30 lines" \
-  'grep -q "it holds no ##\[error\] line either; the log'"'"'s last 30 lines follow" "$tmp/out" && grep -q "^tail 6$" "$tmp/out" && ! grep -q "^tail 5$" "$tmp/out"'
+assert "an unknown step and no ##[error] line: says so, prints the log's last 30 lines and exits 1" \
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "it holds no ##\[error\] line either; the log'"'"'s last 30 lines follow" "$tmp/out" && grep -q "^tail 6$" "$tmp/out" && ! grep -q "^tail 5$" "$tmp/out"'
 
 echo fail > "$tmp/log"
 run 1
