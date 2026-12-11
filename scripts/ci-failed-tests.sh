@@ -7,10 +7,10 @@
 #   messages and the test's name) and any panic;
 # - otherwise: the failed step, the first step whose conclusion is failure or
 #   cancelled (a shutdown signal, a job timeout) in the jobs API
-#   (`gh api …/actions/jobs/<id>`), then the 30 lines before the failed step's
-#   first `##[error]` line, and that line. The GitHub runner writes an
-#   `##[error]` line for every step that fails: its exit code, a timeout or a
-#   cancellation.
+#   (`gh api …/actions/jobs/<id>`), then up to 30 lines before the failed
+#   step's first `##[error]` line, and that line; when the log has no such
+#   line, its last 30 lines. The GitHub runner writes an `##[error]` line for
+#   every step that fails: its exit code, a timeout or a cancellation.
 #
 #   The failed step's first error is the first `##[error]` line after the
 #   step's opening line, a `##[group]Run …` line (`Post job cleanup.` for a post
@@ -26,18 +26,17 @@
 #   up job", when no step runs after it. With the failed step or its start
 #   unknown (the job's steps cannot be read, which prints the step as unknown
 #   with gh's answer, or none of them failed or was cancelled), the lines end
-#   at the log's first `##[error]` line. With no such line, the log's last 30
-#   lines.
+#   at the log's first `##[error]` line.
 #
 #   This rests on each opening line being stamped in the second the jobs API
-#   gives as its step's start, and on one opening line per step. Two cases fall
-#   outside it, and neither occurs in continuo's workflows: a failed step with
-#   no opening line followed by other steps (a job with `services:` or
+#   gives as its step's start, and on one opening line per step. Cases outside
+#   it, none of which occurs in continuo's workflows, include a failed step
+#   with no opening line followed by other steps (a job with `services:` or
 #   `container:`), and a composite action, which writes one opening line per
-#   inner step, running entirely in the failed step's first second and writing
-#   an `##[error]` line.
+#   inner step, with an inner step opening in the failed step's first second
+#   and writing an `##[error]` line.
 #
-#   scripts/ci-failed-tests.sh <job id or job URL>
+# Usage: scripts/ci-failed-tests.sh <job id or job URL>
 #
 # The job is read through the logs API (`gh api …/actions/jobs/<id>/logs`),
 # which answers as soon as the job ends, while `gh run view --log-failed`
@@ -76,13 +75,15 @@ fi
 
 # gh_api <path> [flag...] calls the GitHub API on the job's host. gh's error
 # output goes to its own file, so a message beside a good answer stays out of
-# the answer.
+# the answer. gh_failure <answer> prints what gh said on a failed call: the
+# error body it answered, then its error output.
 gh_err="$(mktemp "${TMPDIR:-/tmp}/ci-failed-tests.XXXXXX")"
 trap 'rm -f "$gh_err"' EXIT
 gh_api() { gh api "${@:2}" ${host_flag[@]+"${host_flag[@]}"} "$1" 2>"$gh_err"; }
+gh_failure() { printf '%s' "${1:+$1 }$(cat "$gh_err")"; }
 
 if ! log="$(gh_api "${job_path}/logs" --allow-escape-sequences)"; then
-  echo "ci-failed-tests: cannot read the log of job ${job}: ${log:+$log }$(cat "$gh_err")" >&2
+  echo "ci-failed-tests: cannot read the log of job ${job}: $(gh_failure "$log")" >&2
   exit 2
 fi
 # Each log line starts with its timestamp, such as 2026-12-09T16:55:30.5588515Z,
@@ -119,20 +120,20 @@ if [ "$status" -ne 0 ]; then
   # leaves it unknown.
   started=""; same_second_steps=0
   # shellcheck disable=SC2016  # $steps and $failed are jq variables, not the shell's
-  if ! failed_step="$(gh_api "$job_path" --jq '
+  if ! step_record="$(gh_api "$job_path" --jq '
       (.steps // []) as $steps
       | ([$steps[] | select(.conclusion == "failure" or .conclusion == "cancelled")][0]) as $failed
       | if $failed == null then empty else
           [$steps[] | select(.number < $failed.number and .started_at == $failed.started_at
                              and .conclusion != "skipped" and .name != "Set up job")]
-          | "\($failed.started_at // "")\t\(length)\t\($failed.name)"
+          | "\($failed.started_at)\t\(length)\t\($failed.name)"
         end')"; then
-    step_line="Failed step unknown: cannot read job ${job}: ${failed_step:+$failed_step }$(cat "$gh_err")"
-  elif [ -z "$failed_step" ]; then
+    step_line="Failed step unknown: cannot read job ${job}: $(gh_failure "$step_record")"
+  elif [ -z "$step_record" ]; then
     step_line="No step of the job reports a failure or a cancellation"
   else
-    started="${failed_step%%$'\t'*}"
-    count_and_name="${failed_step#*$'\t'}"
+    started="${step_record%%$'\t'*}"
+    count_and_name="${step_record#*$'\t'}"
     same_second_steps="${count_and_name%%$'\t'*}"
     step_line="Failed step: ${count_and_name#*$'\t'}"
     utc_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'

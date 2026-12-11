@@ -3,8 +3,10 @@
 # cannot run in a test, and records each call, so no network is touched. It
 # answers the logs API with the file $STUB_LOG_FILE (a log with timestamps and
 # colour codes, as GitHub returns it) and the jobs API with the file
-# $STUB_JOB_FILE (a job's JSON, through the real jq and the script's own --jq
-# filter); either fails when its file is "fail". When $STUB_JOB_WANTED is set
+# $STUB_JOB_FILE (a job's JSON, through jq and the script's own --jq filter,
+# which gh applies with its built-in gojq); either fails when its file is
+# "fail", with an error body and error output as gh writes them. When
+# $STUB_JOB_WANTED is set
 # ("<host> <path>", or "<path>" for the current repository), the jobs API
 # answers "Not Found" to a call for any other job; when $STUB_JOB_WARNING is
 # set, it writes a warning beside a good answer. The stub refuses every other
@@ -22,7 +24,7 @@ cat > "$tmp/bin/gh" <<'STUB'
 printf '%s\n' "gh $*" >> "$STUB_CALLS"
 case "$*" in
   */logs)
-    if [ "$(cat "$STUB_LOG_FILE")" = "fail" ]; then echo "HTTP 404: Not Found" >&2; exit 1; fi
+    if [ "$(cat "$STUB_LOG_FILE")" = "fail" ]; then echo '{"message":"Not Found","status":"404"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
     cat "$STUB_LOG_FILE" ;;
   *"/actions/jobs/"*)
     host=; path=; filter=.; prev=
@@ -32,7 +34,7 @@ case "$*" in
       prev="$arg"
     done
     if [ -n "${STUB_JOB_WANTED:-}" ] && [ "${host:+$host }$path" != "$STUB_JOB_WANTED" ]; then echo "HTTP 404: Not Found" >&2; exit 1; fi
-    if [ "$(cat "$STUB_JOB_FILE")" = "fail" ]; then echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; fi
+    if [ "$(cat "$STUB_JOB_FILE")" = "fail" ]; then echo '{"message":"Resource not accessible by integration","status":"403"}'; echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1; fi
     [ -z "${STUB_JOB_WARNING:-}" ] || echo "warning: a message gh writes beside a good answer" >&2
     jq -r "$filter" "$STUB_JOB_FILE" ;;
   *) echo "unexpected gh $*" >&2; exit 2 ;;
@@ -303,7 +305,7 @@ assert "no ##[error] line in the failed step: says so, names the step, prints th
 } > "$tmp/log"
 STUB_JOB_FILE="$tmp/job.unreadable" run 1
 assert "the job's steps cannot be read: says the step is unknown with gh's answer, prints the lines up to the first error and exits 1" \
-  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^Failed step unknown: cannot read job 1: HTTP 403" "$tmp/out" && grep -q "up to 30 lines before its first ##\[error\] line follow" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]could not pull" ]'
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^Failed step unknown: cannot read job 1: {\"message\":\"Resource not accessible by integration\",\"status\":\"403\"} gh: Resource not accessible by integration (HTTP 403)$" "$tmp/out" && grep -q "up to 30 lines before its first ##\[error\] line follow" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]could not pull" ]'
 STUB_JOB_FILE="$tmp/job.no-failure" run 1
 assert "no step reports a failure: says so, prints the lines up to the first error and exits 1" \
   '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^No step of the job reports a failure or a cancellation$" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]could not pull" ]'
@@ -317,7 +319,8 @@ assert "an unknown step and no ##[error] line: says so, prints the log's last 30
 
 echo fail > "$tmp/log"
 run 1
-assert "a log that cannot be read: exits 2 with gh's answer" '[ "$(cat "$tmp/status")" = 2 ] && grep -q "HTTP 404" "$tmp/out"'
+assert "a log that cannot be read: exits 2 with gh's answer, its error body and its error output" \
+  '[ "$(cat "$tmp/status")" = 2 ] && grep -q "cannot read the log of job 1: {\"message\":\"Not Found\",\"status\":\"404\"} gh: Not Found (HTTP 404)$" "$tmp/out"'
 
 run
 assert "no argument: exits 2 with the usage" '[ "$(cat "$tmp/status")" = 2 ] && grep -q "usage:" "$tmp/out" && [ ! -s "$tmp/calls" ]'
