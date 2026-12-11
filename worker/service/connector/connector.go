@@ -370,17 +370,19 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 
 // useStamps sets the keyring to the stamper of id's stamp key for the tenant
 // id's certificate names, after a registration and after a restart alike. A
-// stamper that cannot be made leaves the keyring as it was, logged: the
-// worker then refuses a file it cannot check and stores no output it cannot
-// stamp.
+// stamper that cannot be made empties the keyring, logged: the worker then
+// refuses a file it cannot check and stores no output it cannot stamp, rather
+// than go on with a key its identity no longer holds.
 func (c *Connector) useStamps(id identity.Identity) {
 	tenant, err := id.Tenant()
 	if err != nil {
+		c.stamps.Clear()
 		c.logger.Warn("The worker cannot stamp or check files: its tenant cannot be read from its certificate", "error", err)
 		return
 	}
 	stamper, err := stamp.NewStamper(id.StampKey, tenant)
 	if err != nil {
+		c.stamps.Clear()
 		c.logger.Warn("The worker cannot stamp or check files", "error", err)
 		return
 	}

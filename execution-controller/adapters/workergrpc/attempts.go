@@ -185,10 +185,10 @@ func (s *Server) exit(ctx context.Context, log *slog.Logger, id domain.Identity,
 // workerprotocol.MaxFileBytes, or an output its recipe names
 // (workerprotocol.FileKindOutput), written to the store as it arrives, up to
 // workerprotocol.MaxOutputBytes, with the stamps its first chunk carries kept
-// beside it. A file of another kind, a larger one, or one the worker may not write (another
-// worker's attempt, or a file its recipe does not name as an output) is
-// refused with a message; a store that fails is UNAVAILABLE, and the worker
-// tries again.
+// beside it. A file of another kind, a larger one, or one the worker may not
+// write (another worker's attempt, or a file its recipe does not name as an
+// output) is refused with a message; a store that fails is UNAVAILABLE, and the
+// worker tries again.
 func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	ctx := stream.Context()
 	id := identityFrom(ctx)

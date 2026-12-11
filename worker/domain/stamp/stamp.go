@@ -96,8 +96,9 @@ func (s Stamper) Equal(other Stamper) bool {
 
 // Keyring holds the worker's current Stamper. The connector sets it whenever
 // it loads the worker's identity, so a registration, which makes a new key,
-// replaces it; the files service reads it for every file it stamps or checks.
-// It is safe for concurrent use.
+// replaces it, and clears it when it cannot make a Stamper of that identity;
+// the files service reads it for every file it stamps or checks. It is safe
+// for concurrent use.
 type Keyring struct {
 	mu      sync.Mutex
 	stamper Stamper
@@ -111,7 +112,14 @@ func (k *Keyring) Set(s Stamper) {
 	k.stamper, k.set = s, true
 }
 
-// Stamper returns the current Stamper, and false before any was set.
+// Clear forgets the current Stamper.
+func (k *Keyring) Clear() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.stamper, k.set = Stamper{}, false
+}
+
+// Stamper returns the current Stamper, and false while none is set.
 func (k *Keyring) Stamper() (Stamper, bool) {
 	k.mu.Lock()
 	defer k.mu.Unlock()

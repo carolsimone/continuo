@@ -6,14 +6,15 @@
 //   - Stamped files: a file a container with a secret reads reaches it only
 //     once its stamp matched (domain/stamp), so code changed on continuo's
 //     side never runs with the tenant's login. Two kinds of container are left
-//     out: those of a fix's release check (recipe.Job.Fix), which run code no
-//     person has reviewed by design, and those of continuo's own images, which
+//     out: those of a Job that runs a fix's code (recipe.Job.Fix), the compile
+//     and seed builds of a fix's release check, which lay code no person has
+//     reviewed over the project by design, and those of continuo's own images, which
 //     read a file the recipe names no stamp for (one continuo's side wrote,
 //     such as a Python node's spec) only as data.
 //   - Shared folders: a scratch folder a container with a secret reads is
 //     written only by the worker's own steps (stage-in, stage-out and the copy
 //     of continuo-dbt) or by containers that carry every secret of that
-//     container, outside a fix's release check; otherwise a container whose
+//     container, outside a Job that runs a fix's code; otherwise a container whose
 //     command nothing checks could write a file the container with the login
 //     then runs. A recipe that breaks it is refused with folder_refused.
 package rules
@@ -51,7 +52,7 @@ func (r Refusal) Sentence() string { return "refused (" + string(r.Rule) + "): "
 // Folders returns the refusal of r, and true, when a container writes a
 // scratch folder that a container with a secret reads, without being one of
 // the worker's own steps or carrying every secret of that container, outside
-// a fix's release check: folder_refused, naming the first such writer, in
+// a Job that runs a fix's code: folder_refused, naming the first such writer, in
 // the order of r's containers.
 func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 	if r.Job.Fix {
@@ -80,7 +81,7 @@ func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 
 // Stamped returns the ids of r's inputs that reach a container with a secret
 // only once their stamp matched: every input such a container reads, outside
-// a fix's release check, but one the recipe names no stamp for that only
+// a Job that runs a fix's code, but one the recipe names no stamp for that only
 // containers of continuo's own images read with a secret.
 func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	out := map[string]bool{}

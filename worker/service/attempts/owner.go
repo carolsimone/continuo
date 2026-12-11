@@ -186,9 +186,9 @@ type Option func(*Owner)
 func WithClock(gauge *clock.Gauge) Option { return func(o *Owner) { o.clock = gauge } }
 
 // WithRules checks every Run's recipe against r: one that breaks the
-// shared-folder rule is refused with folder_refused. Without it the owner knows none
-// of continuo's own images, so no container counts as the worker's own copy
-// of continuo-dbt.
+// shared-folder rule is refused with folder_refused. Without it the owner knows
+// none of continuo's own images, so no container counts as the worker's own
+// copy of continuo-dbt.
 func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
 
 // WithRefusals counts on r every Run the owner refuses, by its rule.

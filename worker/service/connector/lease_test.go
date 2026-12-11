@@ -161,9 +161,17 @@ func TestTheOldConnectionClosesBeforeANewOneOpens(t *testing.T) {
 	assert.Equal(t, []string{"open", "close first", "open"}, events)
 }
 
-// selfSigned makes a key and a certificate for it, naming worker, valid from
-// notBefore to notAfter.
+// selfSigned makes a key and a certificate for it, naming worker and the
+// tenant acme, valid from notBefore to notAfter.
 func selfSigned(t *testing.T, worker string, notBefore, notAfter time.Time) identity.Identity {
+	t.Helper()
+	return selfSignedFor(t, worker, []string{"acme"}, notBefore, notAfter)
+}
+
+// selfSignedFor makes a key and a certificate for it, naming worker and the
+// organizations, valid from notBefore to notAfter: the certificate names a
+// tenant only when it names one organization.
+func selfSignedFor(t *testing.T, worker string, organizations []string, notBefore, notAfter time.Time) identity.Identity {
 	t.Helper()
 	keyPEM, err := identity.NewKey()
 	require.NoError(t, err)
@@ -176,7 +184,7 @@ func selfSigned(t *testing.T, worker string, notBefore, notAfter time.Time) iden
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "ca"}, IsCA: true,
 		BasicConstraintsValid: true, NotBefore: notBefore, NotAfter: notAfter.Add(time.Hour)}
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(2),
-		Subject: pkix.Name{CommonName: worker, Organization: []string{"acme"}}, NotBefore: notBefore, NotAfter: notAfter}, ca, &key.PublicKey, caKey)
+		Subject: pkix.Name{CommonName: worker, Organization: organizations}, NotBefore: notBefore, NotAfter: notAfter}, ca, &key.PublicKey, caKey)
 	require.NoError(t, err)
 	return identity.Identity{Key: keyPEM, Certificate: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
 }

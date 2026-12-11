@@ -144,7 +144,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 	b := compilePodBuilder{
 		teamImage: teamImage,
 		whFrom:    whFrom,
-		staged:    p.inFixCheck(),
+		staged:    p.laysFixCode(),
 		spec:      jobPodSpec(),
 	}
 	b.spec.Volumes = []corev1.Volume{sharedEmptyDirVolume(), emptyDirVolume(dbtTargetVolume), emptyDirVolume(compileTargetVolume)}
@@ -230,7 +230,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 // parse containers still run, since the rehearsal gate judges whether the
 // fixed project parses in a run pod.
 func keptProdParseCache(p ValidationJobParams) string {
-	if p.inFixCheck() {
+	if p.laysFixCode() {
 		return ""
 	}
 	return p.ParseProdS3URI

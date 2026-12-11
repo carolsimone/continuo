@@ -111,3 +111,25 @@ func TestARestartedWorkerKeepsItsStampKey(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, got.Equal(stamperOf(t, id, "acme")))
 }
+
+// A worker that registers again and gets a certificate that names no tenant
+// stamps and checks nothing: it keeps no stamper of the key it replaced, which
+// its identity no longer holds.
+func TestARegistrationWhoseCertificateNamesNoTenantLeavesNoStamper(t *testing.T) {
+	ring := &stamp.Keyring{}
+	store := &memoryStore{}
+	h := newHarnessLogging(t, store, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithStamps(ring))
+	now := time.Now()
+	h.carrier.certificates = [][]byte{
+		selfSigned(t, "worker", now, now.Add(24*time.Hour)).Certificate,
+		selfSignedFor(t, "worker", nil, now, now.Add(24*time.Hour)).Certificate,
+	}
+	h.carrier.openErrs = []error{fmt.Errorf("handshake: %w", ports.ErrCertificateRefused)}
+	s := newFakeStream(protocol.Welcome{Epoch: 1})
+	h.carrier.streams <- s
+	run(t, h)
+	recvHello(t, s)
+
+	_, ok := ring.Stamper()
+	assert.False(t, ok, "the stamper of the first registration's key is gone")
+}

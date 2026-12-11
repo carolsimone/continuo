@@ -602,7 +602,7 @@ vocabularies:
         description: a file the recipe stages in for a container with a secret does not match the stamp the worker made of it when a Job of its cluster staged it out (changed, of another release or path, made with another stamp key, or never stamped); a required one is refused before any container of the recipe runs, an optional one is left out.
       - value: folder_refused
         const: FolderRefused
-        description: a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a fix's release check, so the worker creates no Job.
+        description: a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
 
   - name: intent_withdrawal_reason
     const: IntentWithdrawalReason

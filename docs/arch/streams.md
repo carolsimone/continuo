@@ -554,8 +554,8 @@ stream:
   out: a required one refuses the attempt, read as `recipe_refused`,
   `invalid`, an optional one is left out) and `folder_refused` (a container
   that does not carry every Secret of a container with a Secret writes a
-  scratch folder that container reads, outside a fix's release check, read
-  as `recipe_refused`).
+  scratch folder that container reads, outside a Job that runs a fix's
+  code, read as `recipe_refused`).
   It travels as `refusal` on the `Exit` message whose ending is
   `refused`.
 - **`worker_file_state`** (`model.WorkerFileState`) — what became of one file an attempt's recipe names: for an input the worker stages into the pod, `staged`, `absent` (the store holds no file where execution-controller keeps it: the Job runs without an optional input and does not start without a required one), `refused` (the worker refused it because it does not match its stamp, `stamp_mismatch`: the Job runs without an optional one and does not start without a required one) or `failed` (the worker or execution-controller could not be reached in time, or the file could not be written); for an output it stages out of the pod, `stored` (execution-controller stored it where it keeps it) or `missing` (the containers did not write it, the stage-out step did not run, or storing it took longer than the wait).

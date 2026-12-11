@@ -85,7 +85,8 @@ func TestAStamperNeedsAKeyOfItsSizeAndATenant(t *testing.T) {
 }
 
 // The keyring holds the worker's stamper, which a registration replaces:
-// until the worker knows its key and tenant it holds none.
+// until the worker knows its key and tenant it holds none, and it holds none
+// again once cleared.
 func TestTheKeyringHoldsTheLatestStamper(t *testing.T) {
 	var ring stamp.Keyring
 	_, ok := ring.Stamper()
@@ -100,4 +101,8 @@ func TestTheKeyringHoldsTheLatestStamper(t *testing.T) {
 	ring.Set(stamper(t, 2, "acme"))
 	got, _ = ring.Stamper()
 	assert.False(t, got.Equal(first), "a registration's new key replaces the old one")
+
+	ring.Clear()
+	_, ok = ring.Stamper()
+	assert.False(t, ok, "an identity it cannot stamp with leaves the worker no stamper")
 }

@@ -171,8 +171,9 @@ func TestEachLegKeepsItsFilesWhereItsRequestSays(t *testing.T) {
 // parse cache under the name the release's seed builds read it by, and each
 // member of its compiled code archive under the name the node's validation
 // reads its compiled SQL by. A file continuo's side wrote, a Python node's
-// spec or a fix's overlay, names no stamp. Every leg of a fix's release check
-// is marked as one.
+// spec or a fix's overlay, names no stamp. The legs that lay a fix's code over
+// the project, its compile and seed build, are marked as running a fix's code;
+// no other leg is.
 func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 	plans := map[string]workerconn.RunPlan{}
 	for _, c := range goldenLegs {
@@ -181,14 +182,14 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 		plans[c.name] = plan
 		assert.Equal(t, c.name == "seed-build-fix" || c.name == "compile-fix", plan.Recipe.Job.Fix, c.name)
 	}
-	files := func(name string, list []recipe.File) map[string]recipe.File {
+	files := func(list []recipe.File) map[string]recipe.File {
 		out := map[string]recipe.File{}
 		for _, f := range list {
 			out[f.ID] = f
 		}
 		return out
 	}
-	compiled := files("compile", plans["compile"].Recipe.Outputs)
+	compiled := files(plans["compile"].Recipe.Outputs)
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/manifest.json"}, compiled[model.ManifestOutput].StampName)
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compile-extras.json"}, compiled[model.CompileExtrasOutput].StampName)
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compiled"}, compiled[model.CompiledCodeOutput].StampName)
@@ -196,10 +197,10 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/partial_parse.candidate.msgpack"},
 		compiled[model.ParseCacheCandidateOutput].StampName)
 
-	validation := files("validation-dbt", plans["validation-dbt"].Recipe.Inputs)
+	validation := files(plans["validation-dbt"].Recipe.Inputs)
 	assert.Equal(t, compiled[model.CompiledCodeOutput].StampName.Member("model.sales.fct_orders.sql"), validation[model.CandidateInput].StampName)
 	assert.Equal(t, compiled[model.ParseCacheCandidateOutput].StampName,
-		files("seed-build", plans["seed-build"].Recipe.Inputs)[model.ParseCacheInput].StampName)
+		files(plans["seed-build"].Recipe.Inputs)[model.ParseCacheInput].StampName)
 
 	task, err := goldenDeployer().TaskRecipe(goldenDbtRun(t))
 	require.NoError(t, err)
@@ -207,9 +208,9 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 		"a dbt task reads the parse cache of its image under the name the compile stamped it")
 	assert.Empty(t, compiled[model.ParseCacheProdOutput].StampName.Release, "the parse cache of an image belongs to no one release")
 
-	assert.False(t, files("", plans["validation-python-csv"].Recipe.Inputs)[model.CandidateInput].StampName.Named(),
+	assert.False(t, files(plans["validation-python-csv"].Recipe.Inputs)[model.CandidateInput].StampName.Named(),
 		"a Python node's spec is written on continuo's side")
-	assert.False(t, files("", plans["seed-build-fix"].Recipe.Inputs)[model.OverlayInput].StampName.Named(),
+	assert.False(t, files(plans["seed-build-fix"].Recipe.Inputs)[model.OverlayInput].StampName.Named(),
 		"a fix's overlay is written on continuo's side")
 }
 
