@@ -17,11 +17,12 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-// The pods' statuses and logs these tests read are a kubelet's to write, and
-// the API server the integration tests run (apiserver_test.go) runs none, so
-// they read them from client-go's fake clientset; the e2e suite reads them
-// from the pods of real Jobs. Every other call of the adapter is tested
-// against a real API server (adapter_integration_test.go).
+// A pod's log is a kubelet's alone, and the API server the integration tests
+// run (apiserver_test.go) has none beside it, so these tests read logs, and
+// how the adapter maps a pod's containers, from client-go's fake clientset;
+// the e2e suite reads them from the pods of real Jobs. Every other call of the
+// adapter is tested against a real API server (adapter_integration_test.go,
+// watch_copy_integration_test.go).
 
 func newJobs(t *testing.T, objects ...any) (*k8sjobs.Jobs, *fake.Clientset) {
 	t.Helper()
@@ -39,7 +40,8 @@ func newJobs(t *testing.T, objects ...any) (*k8sjobs.Jobs, *fake.Clientset) {
 	return k8sjobs.New(cs, goldenSettings(t)), cs
 }
 
-// A live read turns the Job and its pods into an Observation.
+// A read turns the Job and its pods into an Observation; before the watch
+// runs, Observe reads them live.
 func TestObserveReadsTheJobAndItsPods(t *testing.T) {
 	started := metav1.NewTime(time.Date(2026, 12, 6, 10, 2, 9, 0, time.UTC))
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "job-1", Namespace: "continuo-jobs"},

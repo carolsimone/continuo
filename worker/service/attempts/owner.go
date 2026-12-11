@@ -3,8 +3,9 @@
 // the Job a recipe describes, or adopts one of the same name and labels; a
 // Stop ends an attempt and waits until no pod of it can run; a Claim tells
 // what the worker holds of an attempt and starts nothing), follows each Job
-// with live reads, ends an attempt that cannot start or ran past its
-// deadline, and once an attempt ended delivers its log, seals its exit record
+// from the watch's copy, reading it live before a step that cannot be
+// undone, ends an attempt that cannot start or ran past its deadline, and
+// once an attempt ended delivers its log, seals its exit record
 // on the Job and sends it until execution-controller answers that it stored
 // it. A stored record's Job is deleted after the debugging window. It lists
 // every attempt it holds in a snapshot (Snapshot) and keeps the worker's
@@ -605,10 +606,13 @@ func (o *Owner) heldNames() []string {
 	return names
 }
 
-// check reads a held attempt's Job and pods: it reports the main container's
-// start, ends an attempt that cannot start, did not start within its start
-// timeout or ran past its deadline by deleting its Job, deletes again the Job
-// of an attempt it judged, and finishes one that ended.
+// check reads a held attempt's Job and pods from the watch's copy: it
+// reports the main container's start, ends an attempt that cannot start, did
+// not start within its start timeout or ran past its deadline by deleting its
+// Job, deletes again the Job of an attempt it judged, and finishes one that
+// ended. When the copy shows an attempt to end or one that ended, it reads
+// the Job live first and acts on what that read shows, since deleting the Job
+// and sealing the record cannot be undone, and the copy may lag Kubernetes.
 func (o *Owner) check(ctx context.Context, name string) {
 	o.mu.Lock()
 	h, ok := o.held[name]
@@ -616,12 +620,17 @@ func (o *Owner) check(ctx context.Context, name string) {
 		o.mu.Unlock()
 		return
 	}
-	judged := h.judged
 	o.mu.Unlock()
 	obs, err := o.jobs.Observe(ctx, name)
 	if err != nil {
 		o.logger.Warn("Reading the Job failed; read again at the next check", "job_name", name, "error", err)
 		return
+	}
+	if _, ends := o.judgement(h, obs); ends || obs.Ended() {
+		if obs, err = o.jobs.ObserveLive(ctx, name); err != nil {
+			o.logger.Warn("Reading the Job live before ending its attempt failed; read again at the next check", "job_name", name, "error", err)
+			return
+		}
 	}
 	if since, started := obs.MainRunningSince(); started {
 		o.reportRunning(h, mainName(obs), since)
@@ -637,21 +646,43 @@ func (o *Owner) check(ctx context.Context, name string) {
 		go o.finish(ctx, h, obs)
 		return
 	}
+	o.mu.Lock()
+	judged := h.judged
+	o.mu.Unlock()
 	if judged != nil {
 		if obs.JobPresent && !obs.JobDeleting {
 			o.endJudged(ctx, h, *judged)
 		}
 		return
 	}
-	age := o.now().Sub(h.createdAt)
-	if ending, text, stuck := obs.StartError(); stuck && h.stopOnStartError {
-		o.end(ctx, h, attempt.Judged{Ending: ending, Text: text})
-	} else if !obs.Started() && age >= h.startTimeout {
-		o.end(ctx, h, attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)})
-	} else if age >= h.deadline+o.cfg.DeadlineGrace {
-		o.end(ctx, h, attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,
-			Text: fmt.Sprintf("the Job ran past its deadline of %s and Kubernetes had not stopped it", h.deadline)})
+	if j, ends := o.judgement(h, obs); ends {
+		o.end(ctx, h, j)
 	}
+}
+
+// judgement returns how the worker judges the attempt h, which it has not
+// judged yet, when obs shows that it cannot start (a start error, when its
+// recipe stops on one), that no container started within its start timeout,
+// or that it ran DeadlineGrace past its deadline; ends is false when none
+// holds.
+func (o *Owner) judgement(h *held, obs attempt.Observation) (j attempt.Judged, ends bool) {
+	o.mu.Lock()
+	judged := h.judged
+	o.mu.Unlock()
+	if judged != nil {
+		return attempt.Judged{}, false
+	}
+	age := o.now().Sub(h.createdAt)
+	switch ending, text, stuck := obs.StartError(); {
+	case stuck && h.stopOnStartError:
+		return attempt.Judged{Ending: ending, Text: text}, true
+	case !obs.Started() && age >= h.startTimeout:
+		return attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)}, true
+	case age >= h.deadline+o.cfg.DeadlineGrace:
+		return attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,
+			Text: fmt.Sprintf("the Job ran past its deadline of %s and Kubernetes had not stopped it", h.deadline)}, true
+	}
+	return attempt.Judged{}, false
 }
 
 // reportRunning reports the start of h's main container once.

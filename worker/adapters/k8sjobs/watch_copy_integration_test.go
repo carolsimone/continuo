@@ -1,0 +1,187 @@
+//go:build integration
+
+package k8sjobs_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	"github.com/carolsimone/continuo/worker/adapters/k8sjobs"
+	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/ports/jobstest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// watching returns the fixture of a test with the adapter's watch running
+// until the test ends, its first list done.
+func watching(t *testing.T) workerFixture {
+	t.Helper()
+	f := newWorkerFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	require.NoError(t, f.jobs.Watch(ctx))
+	return f
+}
+
+// One check of 50 held Jobs, the work the attempt owner does every 5
+// seconds, reads the watch's copy of each Job and its pod and sends the API
+// server no request.
+func TestACheckOf50HeldJobsSendsNoRequest(t *testing.T) {
+	f := newWorkerFixture(t)
+	names := runningJobs(t, f, heldJobs)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, f.jobs.Watch(ctx))
+	f.requests.reset()
+
+	for _, name := range names {
+		obs, err := f.jobs.Observe(ctx, name)
+		require.NoError(t, err)
+		assert.True(t, obs.JobPresent, name)
+		_, running := obs.MainRunningSince()
+		assert.True(t, running, "the main container of %s runs", name)
+	}
+	assert.Empty(t, f.requests.counted(), "requests of one check of %d held Jobs", heldJobs)
+}
+
+// Once the change of a pod whose main container ended reaches Changes,
+// Observe shows the container's end from the watch's copy, with no request.
+func TestObserveShowsAContainersEndFromTheWatchsCopy(t *testing.T) {
+	f := watching(t)
+	ctx := context.Background()
+	r := readGoldenRecipe(t, "dbt-run")
+	_, _, err := f.jobs.Create(ctx, "a-1", 1041, r)
+	require.NoError(t, err)
+	job, err := f.admin.BatchV1().Jobs(f.settings.Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	pod := startPod(t, f, job)
+	jobstest.ObservedOnceChanged(t, f.jobs, r.Job.Name, func(o attempt.Observation) bool { _, ok := o.MainRunningSince(); return ok })
+	f.requests.reset()
+
+	endPod(t, f, pod, 3)
+	obs := jobstest.ObservedOnceChanged(t, f.jobs, r.Job.Name, func(o attempt.Observation) bool { return o.Decided() })
+	require.Len(t, obs.Pods, 1)
+	assert.Equal(t, attempt.PhaseFailed, obs.Pods[0].Phase)
+	assert.True(t, obs.Pods[0].Main.Terminated)
+	assert.Equal(t, int32(3), obs.Pods[0].Main.ExitCode)
+	assert.Empty(t, f.requests.counted(), "the watch's copy answered")
+}
+
+// A Job the watch's copy does not hold, here because it does not carry the
+// worker's label, is read live: Observe returns the Job and its pod, with a
+// Get of the Job and a List of its pods.
+func TestObserveReadsLiveAJobTheWatchsCopyDoesNotHold(t *testing.T) {
+	f := watching(t)
+	ctx := context.Background()
+	createJob(t, f.admin, f.settings.Namespace, "job-x", map[string]string{recipe.WorkerLabel: "another-worker"})
+	_, err := f.admin.CoreV1().Pods(f.settings.Namespace).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-x-1",
+		Labels: map[string]string{recipe.WorkerLabel: "another-worker", "job-name": "job-x"}}, Spec: podSpec(f.settings.JobServiceAccount)}, metav1.CreateOptions{})
+	require.NoError(t, err)
+	f.requests.reset()
+
+	obs, err := f.jobs.Observe(ctx, "job-x")
+	require.NoError(t, err)
+	assert.True(t, obs.JobPresent)
+	require.Len(t, obs.Pods, 1)
+	assert.Equal(t, "job-x-1", obs.Pods[0].Name)
+	assert.Equal(t, map[string]int{"get jobs": 1, "list pods": 1}, f.requests.counted())
+}
+
+// apiCluster is the adapter against the test API server, as jobstest's
+// contract changes a Job: the test writes the pod and the statuses the Job
+// controller and the kubelet would.
+type apiCluster struct {
+	*k8sjobs.Jobs
+	f    workerFixture
+	pods map[string]*corev1.Pod
+}
+
+func (c *apiCluster) StartMain(t testing.TB, name string) {
+	t.Helper()
+	job, err := c.f.admin.BatchV1().Jobs(c.f.settings.Namespace).Get(context.Background(), name, metav1.GetOptions{})
+	require.NoError(t, err)
+	c.pods[name] = startPod(t, c.f, job)
+}
+
+func (c *apiCluster) EndMain(t testing.TB, name string) {
+	t.Helper()
+	endPod(t, c.f, c.pods[name], 0)
+	completeJob(t, c.f, name)
+}
+
+// The adapter keeps the read contract of ports.Jobs that the attempt owner's
+// fake keeps (attempts.TestFakeJobsKeepsTheReadContract).
+func TestTheAdapterKeepsTheReadContract(t *testing.T) {
+	jobstest.RunReadContract(t, func(t *testing.T) jobstest.Cluster {
+		f := watching(t)
+		return &apiCluster{Jobs: f.jobs, f: f, pods: map[string]*corev1.Pod{}}
+	})
+}
+
+// noLogStore takes every log and stores none.
+type noLogStore struct{}
+
+func (noLogStore) DeliverLog(context.Context, string, string) (string, string, error) {
+	return "", "", nil
+}
+
+// One attempt, from its Run to its sealed exit record, sends the API server
+// these requests, the attempt owner over the adapter: the Job's creation, one
+// live read of the Job and its pods once the watch's copy shows the attempt
+// ended, one log read of each container that ran (the main container and the
+// stage-in step; no kubelet runs here, so the API server answers each with an
+// error), and the note that seals the record. Each change of the Job or its
+// pod in between is read from the watch's copy.
+func TestOneAttemptSendsTheseRequests(t *testing.T) {
+	f := watching(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	owner := attempts.New(attempts.Config{Check: time.Hour}, f.jobs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, owner.Restore(ctx))
+	go owner.Run(ctx, noLogStore{}, nil)
+	f.requests.reset()
+
+	r := readGoldenRecipe(t, "dbt-run")
+	require.NoError(t, owner.Take(ctx, protocol.Intent{Number: 1, Epoch: 1,
+		Run: &protocol.Run{Attempt: "a-1", StartBy: time.Now().Add(time.Minute), Recipe: r}}))
+	accepted := nextOut(t, owner)
+	require.NotNil(t, accepted.Progress)
+	assert.Equal(t, uint64(1), accepted.Progress.AcceptedIntent)
+	job, err := f.admin.BatchV1().Jobs(f.settings.Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	pod := startPod(t, f, job)
+	started := nextOut(t, owner)
+	require.NotNil(t, started.Progress)
+	require.NotNil(t, started.Progress.Running, "the main container's start is reported")
+
+	endPod(t, f, pod, 0)
+	completeJob(t, f, r.Job.Name)
+	ended := nextOut(t, owner)
+	require.NotNil(t, ended.Exit)
+	assert.Equal(t, pkgmodel.WorkerEndingNone, ended.Exit.Ending)
+	assert.True(t, ended.Exit.JobSucceeded)
+	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 1, "list pods": 1, "get pods/log": 2, "patch jobs": 1},
+		f.requests.counted())
+}
+
+// nextOut returns the next message the owner hands the connector.
+func nextOut(t *testing.T, owner *attempts.Owner) protocol.Outgoing {
+	t.Helper()
+	select {
+	case m := <-owner.Out():
+		return m
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "the owner sent nothing")
+		return protocol.Outgoing{}
+	}
+}

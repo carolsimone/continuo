@@ -22,6 +22,7 @@ The steps of one attempt, from its launch in execution-controller to the report 
 - `pkg/workerprotocol/testdata/endings.json` is the table of every Kubernetes ending the Job watch handles: the word the worker describes it by, its text, the failure reason and the message the attempt reports.
 - `domain/attempt` holds the worker's word and text to that table, and the table holds `execution-controller/domain/model` to the same reason and message from execution-controller's own Job watch and from the worker's exit record (`ExitRecord.Facts`).
 - A missing or invalid setting stops it at startup, naming the variable, and the log never repeats a proxy setting it refused.
+- It reads its Jobs and their pods from its watch's copy (`ports.Jobs.Observe`), so following them sends the API server no request, and reads them live (`ports.Jobs.ObserveLive`) only where the copy cannot answer and before a step that cannot be undone: deleting a Job to end its attempt, sealing an exit record, a Stop's choice between ending an attempt and keeping its result, and the end of a Stop's wait.
 
 ## What execution-controller counts on
 
@@ -48,7 +49,11 @@ The adapter runs there as a ServiceAccount bound to the Role the chart gives the
 It tests there `Seal`, `Judge` and `MarkStored`, read back by `List`, the largest record the budgets allow included, while an unbounded record is refused.
 It tests there `List` (only the Jobs labelled with the worker's id, a note that does not parse listed as absent), `Delete` (in the foreground; a Job that is gone is no error) and `Watch` (a change of a Job, or of a pod labelled with the worker's id, reaches `Changes`).
 It tests there a Job of a recipe with outputs, whose outputs `List` reads back with a sealed record that says what became of each file.
-`Observe` and `ReadLog` read what only a kubelet writes, so their tests read client-go's fake clientset, and the e2e suite reads the pods of real Jobs.
+No kubelet and no Job controller run there, so a test that needs a Job's pod, or a container that starts or ends, writes them as admin, as those two would (`kubelet_test.go`).
+It tests there that `Observe` reads the watch's copy with no request (one check of 50 held Jobs, a container's end once its change arrived) and reads live a Job the copy does not hold, and the requests one attempt sends from its Run to its sealed record, the attempt owner over the adapter (`watch_copy_integration_test.go`).
+`BenchmarkACheckOf50HeldJobs` (`observe_bench_test.go`) measures one check of 50 held Jobs there, with the worker's own rate limit, and reports the requests it sends.
+`service/ports/jobstest` holds the contract of the reads of `ports.Jobs`, which the adapter keeps there (`TestTheAdapterKeepsTheReadContract`) and the attempt owner's fake keeps in its unit tests (`TestFakeJobsKeepsTheReadContract`).
+The log `ReadLog` returns is a kubelet's alone, so `adapter_test.go` reads it, how `Observe` maps a pod's containers and `PodAddresses` from client-go's fake clientset, and the e2e suite reads the pods of real Jobs.
 The e2e suite tests the worker on the real stack (`tests/e2e/README.md` describes each test): its connection (`worker_connection_test.go`, `worker_proxy_test.go`) and the break-on-purpose tests of a running attempt (`worker_reconnect_test.go`).
 In `worker_jobs_test.go` it tests a Job name another attempt's Job holds (`TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry`) and a refusal whose exit record never reached execution-controller (`TestE2E_Worker_ARefusalNeverStoredIsSentAgainAndRefusedAgain`).
 It tests there too a finished Job kept for the debugging window, then deleted (`TestE2E_Worker_AJobIsKeptForTheDebuggingWindowOnceItsRecordIsStored`).

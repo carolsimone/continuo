@@ -1,0 +1,160 @@
+package attempts_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/ports"
+	"github.com/carolsimone/continuo/worker/service/ports/jobstest"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// fakeJobs keeps the read contract of ports.Jobs that the Kubernetes adapter
+// keeps against a real API server (k8sjobs.TestTheAdapterKeepsTheReadContract).
+func TestFakeJobsKeepsTheReadContract(t *testing.T) {
+	jobstest.RunReadContract(t, func(*testing.T) jobstest.Cluster { return newFakeJobs() })
+}
+
+// followed returns a fake cluster holding the Job job-1 of attempt a-1,
+// created age ago with a start timeout of 15 minutes and a deadline of 75,
+// whose watch's copy shows seen and whose live read shows live, and the owner
+// that follows it.
+func followed(t *testing.T, age time.Duration, seen, live attempt.Observation) rig {
+	t.Helper()
+	jobs := newFakeJobs()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now().Add(-age),
+		StartTimeout: 15 * time.Minute, Deadline: 75 * time.Minute, StopOnStartError: true}, obs: live, seen: seen}
+	return start(t, jobs)
+}
+
+// The worker deletes a Job to end its attempt only on what a live read
+// shows: while the watch's copy still shows a start error, no container
+// started past the start timeout, or the Job running past its deadline, a
+// live read that shows the attempt started, or ended on its own, keeps the
+// Job, and the attempt's own end stands.
+func TestTheWorkerReadsTheJobLiveBeforeItDeletesIt(t *testing.T) {
+	at := time.Now()
+	pending := func(waiting string) attempt.Observation {
+		return attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Phase: "Pending",
+			Main: attempt.Container{Name: "dbt-job", WaitingReason: waiting, WaitingMessage: "pulling"}}}}
+	}
+	for name, c := range map[string]struct {
+		age        time.Duration
+		seen, live attempt.Observation
+	}{
+		"a start error the kubelet got past":           {age: time.Minute, seen: pending("ErrImagePull"), live: running(at)},
+		"a container started within the start timeout": {age: 20 * time.Minute, seen: pending("ContainerCreating"), live: running(at)},
+		"an attempt that ended before its deadline":    {age: 2 * time.Hour, seen: running(at), live: ended(0)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := followed(t, c.age, c.seen, c.live)
+			m := r.next(t)
+			require.NotNil(t, m.Progress, "the live read shows the main container started: %+v", m)
+			require.NotNil(t, m.Progress.Running)
+
+			if c.live.Ended() {
+				rec := r.nextExit(t)
+				assert.Equal(t, pkgmodel.WorkerEndingNone, rec.Ending, "the attempt's own end stands")
+				assert.True(t, rec.JobSucceeded)
+			} else {
+				time.Sleep(100 * time.Millisecond)
+			}
+			job := r.jobs.job("job-1")
+			assert.Zero(t, job.deletes, "the Job is not deleted")
+			assert.Nil(t, job.held.Judged, "no judgement is noted")
+		})
+	}
+}
+
+// What the watch's copy shows calls for deleting the Job only when a live
+// read shows it too: then the Job is judged, noted and deleted.
+func TestTheWorkerDeletesAJobWhenTheLiveReadShowsWhatTheCopyShowed(t *testing.T) {
+	pending := attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Phase: "Pending",
+		Main: attempt.Container{Name: "dbt-job", WaitingReason: "ContainerCreating"}}}}
+	r := followed(t, 20*time.Minute, pending, pending)
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, rec.Ending)
+	assert.True(t, r.jobs.job("job-1").judgedAtDelete, "noted, then deleted")
+}
+
+// The exit record is built from a live read: when the watch's copy shows the
+// Job complete before it shows the Job's pod, the record still carries the
+// pod's container and the log it printed.
+func TestTheRecordIsBuiltFromALiveRead(t *testing.T) {
+	jobs := newFakeJobs()
+	r := startWith(t, jobs, attempts.Config{Check: time.Hour})
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	jobs.setUnseen("job-1", ended(0))
+	jobs.mu.Lock()
+	jobs.jobs["job-1"].log = "1 of 1 OK created sql table model analytics.fct_orders"
+	jobs.mu.Unlock()
+	jobs.setSeen("job-1", attempt.Observation{JobPresent: true, JobSucceeded: true})
+
+	rec := r.nextExit(t)
+	require.Len(t, rec.Containers, 1, "the record carries the pod's container")
+	assert.Equal(t, "dbt-job", rec.Containers[0].Name)
+	assert.True(t, rec.Containers[0].Terminated)
+	assert.Equal(t, "1 of 1 OK created sql table model analytics.fct_orders", r.files.logs["a-1"])
+	assert.Equal(t, pkgmodel.WorkerEndingNone, rec.Ending)
+}
+
+// A Stop decides on a live read whether the attempt keeps its own result:
+// while the watch's copy still shows the main container running, a live read
+// that shows it exited keeps the Job, and the attempt's record says how it
+// ended, not stopped.
+func TestAStopDecidesOnALiveRead(t *testing.T) {
+	jobs := newFakeJobs()
+	r := startWith(t, jobs, attempts.Config{Check: time.Hour})
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	at := time.Now()
+	jobs.setQuietly("job-1", running(at))
+	exited := running(at)
+	exited.Pods[0].Main = attempt.Container{Name: "dbt-job", StartedAt: &at, Terminated: true, ExitCode: 0, FinishedAt: &at}
+	jobs.setUnseen("job-1", exited)
+
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+	time.Sleep(100 * time.Millisecond)
+	assert.Zero(t, jobs.job("job-1").deletes, "the Job of an attempt whose container exited is not deleted")
+	assert.Nil(t, jobs.job("job-1").held.Judged)
+
+	jobs.set("job-1", ended(0), "")
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingNone, rec.Ending, "the attempt keeps its own result")
+}
+
+// The wait of a Stop ends on a live read: while the watch's copy shows the
+// stopped attempt's pod finished but Kubernetes still runs it, the Run after
+// the Stop creates nothing.
+func TestAStopsWaitEndsOnALiveRead(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.podsOutliveDelete = true
+	r := startWith(t, jobs, attempts.Config{Check: time.Hour})
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	jobs.set("job-1", running(time.Now()), "")
+	r.next(t)
+
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+	require.NoError(t, r.owner.Take(context.Background(), run(3, "a-2", "job-2")))
+	require.Eventually(t, func() bool { return jobs.job("job-1").deletes >= 1 }, 5*time.Second, 5*time.Millisecond)
+	stillRunning := running(time.Now())
+	stillRunning.JobDeleting = true
+	jobs.setUnseen("job-1", stillRunning)
+	jobs.setSeen("job-1", stoppedPods())
+
+	time.Sleep(150 * time.Millisecond)
+	jobs.mu.Lock()
+	assert.Equal(t, 1, jobs.creates, "the Run after the Stop waits while Kubernetes still runs the pod")
+	jobs.mu.Unlock()
+
+	jobs.setQuietly("job-1", stoppedPods())
+	require.Eventually(t, func() bool { jobs.mu.Lock(); defer jobs.mu.Unlock(); return jobs.creates == 2 },
+		5*time.Second, 5*time.Millisecond, "the Run is acted on once a live read shows the pod finished")
+}

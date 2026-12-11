@@ -1,5 +1,5 @@
-// Package attempt is the worker's model of one attempt it runs: what a live
-// read of its Job and pods shows (Observation), how the worker describes the
+// Package attempt is the worker's model of one attempt it runs: what a read
+// of its Job and pods shows (Observation), how the worker describes the
 // attempt's ending in a word of the worker_ending vocabulary, the sealed exit
 // record it sends (Record) and its "done up to" (Ledger). It holds no
 // Kubernetes types: the worker's Kubernetes adapter fills an Observation from
@@ -58,8 +58,8 @@ type Pod struct {
 // Finished reports whether the pod can never run again.
 func (p Pod) Finished() bool { return p.Phase == PhaseSucceeded || p.Phase == PhaseFailed }
 
-// Observation is what one live read showed of an attempt: its Job, when it
-// exists, and every pod the Job created.
+// Observation is what one read showed of an attempt, from the watch's copy
+// or live: its Job, when it exists, and every pod the Job created.
 type Observation struct {
 	JobPresent bool
 	// JobDeleting is true once the Job carries a deletion timestamp.

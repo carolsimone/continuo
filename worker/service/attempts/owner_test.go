@@ -26,7 +26,11 @@ import (
 // fakeJob is one Job of fakeJobs.
 type fakeJob struct {
 	held ports.HeldJob
+	// obs is what Kubernetes holds of the Job, which a live read shows, and
+	// seen what the watch's copy holds of it, which Observe shows while it
+	// holds the Job.
 	obs  attempt.Observation
+	seen attempt.Observation
 	log  string
 	// initLogs is what each init container printed, by its name.
 	initLogs map[string]string
@@ -39,7 +43,8 @@ type fakeJob struct {
 	judgedAtDelete bool
 }
 
-// fakeJobs is a cluster of Jobs a test shapes by hand.
+// fakeJobs is a cluster of Jobs a test shapes by hand, with a watch whose copy
+// of each Job a test can keep behind what Kubernetes holds (setUnseen).
 type fakeJobs struct {
 	mu        sync.Mutex
 	jobs      map[string]*fakeJob
@@ -102,14 +107,36 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 		if f.createErr != nil {
 			err = f.createErr
 		}
+		// The watch delivers the new Job, and drops the change when the
+		// queue is full, as the adapter's does.
+		select {
+		case f.changes <- name:
+		default:
+		}
 	}()
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Intent: intent, CreatedAt: time.Now(),
 		StartTimeout: time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
-		StopOnStartError: r.Job.StopOnStartError}, obs: attempt.Observation{JobPresent: true}}
+		StopOnStartError: r.Job.StopOnStartError}, obs: attempt.Observation{JobPresent: true}, seen: attempt.Observation{JobPresent: true}}
 	return f.jobs[name].held.CreatedAt, false, nil
 }
 
+// Observe returns the watch's copy of the Job, or what Kubernetes holds when
+// the copy holds no Job of the name, as the adapter reads it live then.
 func (f *fakeJobs) Observe(_ context.Context, name string) (attempt.Observation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j, ok := f.jobs[name]
+	switch {
+	case !ok:
+		return attempt.Observation{}, nil
+	case j.seen.JobPresent:
+		return j.seen, nil
+	}
+	return j.obs, nil
+}
+
+// ObserveLive returns what Kubernetes holds of the Job.
+func (f *fakeJobs) ObserveLive(_ context.Context, name string) (attempt.Observation, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	j, ok := f.jobs[name]
@@ -142,11 +169,11 @@ func (f *fakeJobs) Delete(_ context.Context, name string) error {
 		}
 		j.deletes++
 		if f.podsOutliveDelete {
-			j.obs.JobDeleting = true
+			j.obs.JobDeleting, j.seen.JobDeleting = true, true
 			return nil
 		}
 		j.deleted = true
-		j.obs = attempt.Observation{}
+		j.obs, j.seen = attempt.Observation{}, attempt.Observation{}
 	}
 	return nil
 }
@@ -211,21 +238,49 @@ func (f *fakeJobs) List(context.Context) ([]ports.HeldJob, error) {
 
 func (f *fakeJobs) Changes() <-chan string { return f.changes }
 
-// set changes what the Job shows.
+// set changes what the Job shows; the watch copies the change and tells the
+// worker.
 func (f *fakeJobs) set(name string, obs attempt.Observation, log string) {
 	f.mu.Lock()
-	f.jobs[name].obs, f.jobs[name].log = obs, log
+	f.jobs[name].obs, f.jobs[name].seen, f.jobs[name].log = obs, obs, log
 	f.mu.Unlock()
 	f.changes <- name
 }
 
-// setQuietly changes what the Job shows without telling the worker that it
-// changed, so it learns of it at its next check or when it looks.
+// setQuietly changes what the Job shows; the watch copies the change but
+// does not tell the worker, as when the queue of changes is full, so it
+// learns of it at its next check or when it looks.
 func (f *fakeJobs) setQuietly(name string, obs attempt.Observation) {
+	f.mu.Lock()
+	f.jobs[name].obs, f.jobs[name].seen = obs, obs
+	f.mu.Unlock()
+}
+
+// setUnseen changes what Kubernetes holds of the Job before the watch
+// delivered the change: a live read shows obs, the watch's copy does not.
+func (f *fakeJobs) setUnseen(name string, obs attempt.Observation) {
 	f.mu.Lock()
 	f.jobs[name].obs = obs
 	f.mu.Unlock()
 }
+
+// setSeen changes what the watch's copy holds of the Job and tells the
+// worker, while what Kubernetes holds stays as setUnseen left it: the copy
+// shows only part of a change, as when the Job's change arrived before its
+// pod's.
+func (f *fakeJobs) setSeen(name string, seen attempt.Observation) {
+	f.mu.Lock()
+	f.jobs[name].seen = seen
+	f.mu.Unlock()
+	f.changes <- name
+}
+
+// StartMain gives the Job a pod whose main container runs (jobstest.Cluster).
+func (f *fakeJobs) StartMain(_ testing.TB, name string) { f.set(name, running(time.Now()), "") }
+
+// EndMain makes the Job's main container exit with exit code 0, its pod
+// succeed and the Job complete (jobstest.Cluster).
+func (f *fakeJobs) EndMain(_ testing.TB, name string) { f.set(name, ended(0), "") }
 
 func (f *fakeJobs) job(name string) fakeJob {
 	f.mu.Lock()
