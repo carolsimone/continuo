@@ -537,7 +537,7 @@ vocabularies:
         description: that container was killed for exceeding its memory (OOMKilled).
       - value: evicted
         const: Evicted
-        description: the kubelet evicted the pod under node resource pressure.
+        description: the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
       - value: node_lost
         const: NodeLost
         description: no pod of the attempt can run again, yet none showed how it ended and the Job did not report success.
@@ -570,7 +570,7 @@ vocabularies:
         description: the Job ran past the recipe's deadline and was stopped.
       - value: name_taken
         const: NameTaken
-        description: a Job of the recipe's name already exists for another task or attempt, so the worker created none.
+        description: the recipe's Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt), so the worker created none.
       - value: refused
         const: Refused
         description: the worker refused the Run before it created a Job, or refused a required input of its recipe before any container of the recipe ran (stamp_mismatch), for the worker_refusal word Exit's `refusal` names.
@@ -600,6 +600,15 @@ vocabularies:
       - value: stamp_mismatch
         const: StampMismatch
         description: a file the recipe stages in for a container with a secret does not match the stamp the worker made of it when a Job of its cluster staged it out (changed, of another release or path, made with another stamp key, or never stamped); a required one is refused before any container of the recipe runs, an optional one is left out.
+      - value: image_without_digest
+        const: ImageWithoutDigest
+        description: an image of the recipe is named by a tag, or by no tag and no digest, or by a digest that is not sha256, so it could be moved to other content and the worker creates no Job.
+      - value: image_not_allowed
+        const: ImageNotAllowed
+        description: an image of the recipe lies under none of the repositories the worker's settings allow (WORKER_ALLOWED_IMAGES), so the worker creates no Job.
+      - value: deadline_over_cap
+        const: DeadlineOverCap
+        description: the recipe gives its Job a deadline longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
       - value: folder_refused
         const: FolderRefused
         description: a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
@@ -885,7 +894,7 @@ vocabularies:
       - value: evicted
         const: Evicted
         class: resource
-        description: the kubelet evicted the pod under node resource pressure.
+        description: the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (the worker's WORKER_SCRATCH_SIZE_LIMIT); a retry that writes as much is evicted again.
       - value: node_lost
         const: NodeLost
         class: infra
@@ -957,7 +966,7 @@ vocabularies:
       - value: job_name_collision
         const: JobNameCollision
         class: invalid
-        description: a Job of the dispatched name already exists for another task or attempt.
+        description: the dispatched Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt).
       - value: recipe_refused
         const: RecipeRefused
         class: invalid

@@ -28,7 +28,9 @@
         "volumes": [
           {
             "name": "tmp-drop-dependents",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           }
         ],
         "containers": [

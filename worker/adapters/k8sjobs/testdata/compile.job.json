@@ -37,69 +37,99 @@
         "volumes": [
           {
             "name": "shared",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "dbt-target",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "compile-target",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "parse-prod-target",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "parse-candidate-target",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-extras-script",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-compile",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-compile-extras",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-parse-prod",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-parse-prod-rehearsal",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-parse-prod-check",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-parse-candidate",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-parse-candidate-rehearsal",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-parse-candidate-check",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-outputs",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           }
         ],
         "initContainers": [
           {
             "name": "extras-script",
-            "image": "acme/s3-sidecar:latest",
+            "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
             "command": [
               "cp",
               "/compile_extras.py",
@@ -354,7 +384,7 @@
           },
           {
             "name": "parse-prod-check",
-            "image": "acme/s3-sidecar:latest",
+            "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
             "command": [
               "python",
               "/parse_rehearsal_check.py"
@@ -532,7 +562,7 @@
           },
           {
             "name": "parse-candidate-check",
-            "image": "acme/s3-sidecar:latest",
+            "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
             "command": [
               "python",
               "/parse_rehearsal_check.py"
@@ -586,7 +616,7 @@
           },
           {
             "name": "outputs",
-            "image": "acme/s3-sidecar:latest",
+            "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
             "command": [
               "python",
               "/compiled_code.py"

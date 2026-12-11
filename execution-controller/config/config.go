@@ -22,14 +22,6 @@ const defaultShutdownGrace = 15 * time.Second
 // defaultMaxConcurrentJobs is the admission cap when MAX_CONCURRENT_JOBS is unset.
 const defaultMaxConcurrentJobs = 50
 
-// The start timeout's default and the range execution-controller accepts:
-// the chart's execution.startTimeoutMinutes, 1 to 120 minutes.
-const (
-	defaultJobStartTimeout = 15 * time.Minute
-	MinJobStartTimeout     = time.Minute
-	MaxJobStartTimeout     = 2 * time.Hour
-)
-
 // The worker port, the internal port and the folder of the worker PKI when
 // WORKER_GRPC_PORT, INTERNAL_GRPC_PORT and WORKER_PKI_DIR are unset.
 const (
@@ -134,7 +126,7 @@ func Load(v *pkgconfig.Validator) Config {
 
 		HTTPPort:              envInt("HTTP_PORT", 8084),
 		MaxConcurrentJobs:     maxConcurrentJobs(v),
-		JobStartTimeout:       wholeSecondsInRange(v, "JOB_START_TIMEOUT_SECONDS", defaultJobStartTimeout, MinJobStartTimeout, MaxJobStartTimeout),
+		JobStartTimeout:       wholeSecondsInRange(v, "JOB_START_TIMEOUT_SECONDS", pkgconfig.DefaultJobStartTimeout, pkgconfig.MinJobStartTimeout, pkgconfig.MaxJobStartTimeout),
 		ErrorMessageMaxLength: envInt("ERROR_MESSAGE_MAX_LENGTH", 4096),
 
 		ShutdownGrace: pkgconfig.EnvDurationOrDefault("SHUTDOWN_GRACE", defaultShutdownGrace),

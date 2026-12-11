@@ -43,19 +43,27 @@
         "volumes": [
           {
             "name": "parse-cache",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "dbt-logs",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-dependents-check",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-dbt-job",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           }
         ],
         "initContainers": [

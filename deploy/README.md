@@ -203,7 +203,8 @@ a `400` that names the project (`invalid candidate: project "<name>" names its
 image without a digest: …`), and so is a value of any other form. A release of
 kind `ontology` runs no Job and needs none. An image loaded straight onto the
 cluster's nodes (`kind load`) has no digest a Job can pull it by: push it to a
-registry the cluster reaches. A stored release that names no digest runs its image by tag until its
+registry the cluster reaches. A stored release that names no digest names its image by tag, which the worker
+refuses (`image_without_digest`): its Jobs fail `recipe_refused` until its
 project releases again. `release_id` must
 match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`: it starts with a letter or digit and
 continues with letters, digits, `.`, `_` or `-`, at most 128 characters in all;

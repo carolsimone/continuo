@@ -32,7 +32,9 @@
         "volumes": [
           {
             "name": "tmp-schema-job",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           }
         ],
         "containers": [

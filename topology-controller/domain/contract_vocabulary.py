@@ -142,6 +142,9 @@ class WorkerRefusal(StrEnum):
     START_BY_PASSED = "start_by_passed"
     CLOCK_OFF = "clock_off"
     STAMP_MISMATCH = "stamp_mismatch"
+    IMAGE_WITHOUT_DIGEST = "image_without_digest"
+    IMAGE_NOT_ALLOWED = "image_not_allowed"
+    DEADLINE_OVER_CAP = "deadline_over_cap"
     FOLDER_REFUSED = "folder_refused"
 
 

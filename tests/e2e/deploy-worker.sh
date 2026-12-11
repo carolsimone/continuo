@@ -105,7 +105,7 @@ kubectl apply -f job-service-account.yaml || {
 # worker-proxy at the docker bridge's gateway.
 log_info "Deploying the worker..."
 # shellcheck disable=SC2016 # envsubst reads the variable's name, not its value.
-envsubst '${DOCKER_BRIDGE_IP}' < worker-deployment.yaml | kubectl apply -f - || {
+envsubst '${DOCKER_BRIDGE_IP}' < worker-deployment.yaml | registry_pin_refs "${SCRIPT_DIR}/.image-digests" | kubectl apply -f - || {
     log_error "Failed to apply the worker manifest"
     exit 1
 }

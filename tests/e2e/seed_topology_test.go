@@ -71,7 +71,9 @@ var e2eTestCounts = map[string]int{
 // e2eTopology returns the fixed e2e topology as topology artifact nodes, plus the
 // schedules it declares, sorted. Per-project image_tag is read from the
 // release-controller's production pointers so the nodes carry the
-// content-addressed tag the kind images actually have.
+// content-addressed tag the kind images actually have, and each node carries
+// the digest the setup recorded for that image, since the worker runs no
+// image named by tag alone.
 func e2eTopology(t *testing.T, ctx context.Context, clients *testClients) ([]topologyartifact.Node, []string) {
 	t.Helper()
 
@@ -79,9 +81,9 @@ func e2eTopology(t *testing.T, ctx context.Context, clients *testClients) ([]top
 	// baseline pointers before reading each project's image tag.
 	seedBaselineProductionPointers(t, ctx, clients)
 
-	imageTags := map[string]string{}
+	images := map[string]projectImage{}
 	for _, svc := range []string{"service-1", "service-2", "service-3"} {
-		imageTags[svc] = readProjectImageTag(t, ctx, clients, svc)
+		images[svc] = readProjectImage(t, ctx, clients, svc)
 	}
 
 	scheduleSet := map[string]bool{}
@@ -106,7 +108,8 @@ func e2eTopology(t *testing.T, ctx context.Context, clients *testClients) ([]top
 			ResolvedRelationID: seedSchemaName + "." + n.table,
 			ProjectName:        n.project,
 			NodeType:           nodeType,
-			ImageTag:           imageTags[n.project],
+			ImageTag:           images[n.project].tag,
+			ImageDigest:        images[n.project].digest,
 			Schedule:           n.schedule,
 			UpstreamUniqueIDs:  ups,
 			TestCount:          e2eTestCounts[n.table],
@@ -119,6 +122,19 @@ func e2eTopology(t *testing.T, ctx context.Context, clients *testClients) ([]top
 	}
 	sort.Strings(schedules)
 	return nodes, schedules
+}
+
+// projectImage is the image a node of a project runs: the tag of the
+// project's production pointer and the digest the setup recorded for it.
+type projectImage struct{ tag, digest string }
+
+// readProjectImage returns project's image, by its production pointer's tag
+// and the digest .image-digests records for that tag: the worker runs no
+// image named by tag alone.
+func readProjectImage(t *testing.T, ctx context.Context, clients *testClients, project string) projectImage {
+	t.Helper()
+	tag := readProjectImageTag(t, ctx, clients, project)
+	return projectImage{tag: tag, digest: recordedJobImage(t, project+":"+tag).Digest()}
 }
 
 // seedTopology installs the full e2e topology through release-controller's

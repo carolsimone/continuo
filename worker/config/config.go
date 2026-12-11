@@ -15,6 +15,7 @@ import (
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"golang.org/x/net/http/httpproxy"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // Name is the component's name in logs and on every metric series.
@@ -54,6 +55,22 @@ const (
 	// chart's worker.files.streams reaches up to MaxFileStreams.
 	defaultFileStreams = 8
 	MaxFileStreams     = 256
+	// LargestDeadlineCap is the largest WORKER_MAX_DEADLINE_SECONDS, the
+	// longest deadline a recipe may be allowed to give its Job, and its
+	// default: the longest a container may run (pkgconfig.MaxTaskTimeout, a
+	// node's longest timeout too) plus the longest start timeout
+	// (pkgconfig.MaxJobStartTimeout), the longest deadline
+	// execution-controller writes. smallestDeadlineCap is the smallest the
+	// worker accepts.
+	LargestDeadlineCap  = uint32((pkgconfig.MaxTaskTimeout + pkgconfig.MaxJobStartTimeout) / time.Second)
+	smallestDeadlineCap = 60
+	// defaultScratchSizeLimit, MinScratchSizeLimit and MaxScratchSizeLimit
+	// are how many bytes each scratch folder of a Job may hold
+	// (WORKER_SCRATCH_SIZE_LIMIT): its default and the range the worker
+	// accepts, the chart's worker.recipes.scratchSizeLimit range.
+	defaultScratchSizeLimit = 10 << 30
+	MinScratchSizeLimit     = 64 << 20
+	MaxScratchSizeLimit     = 1 << 40
 )
 
 // WorkerIDPattern is what a worker id must match: 1 to 63 lowercase letters,
@@ -126,12 +143,19 @@ type Config struct {
 	FileCacheBytes  int64
 	FileBufferBytes int64
 	FileStreams     int
-	// Rules are the worker's rules about what a pod's containers may receive
-	// and write, with continuo's own images: the continuo-dbt image whose
-	// install step is the worker's own copy of the program
-	// (CONTINUO_DBT_IMAGE), and the images that read a file continuo's side
-	// wrote only as data (CONTINUO_IMAGES, a comma-separated list).
+	// Rules are the worker's rules about what a recipe may ask for and what a
+	// pod's containers may receive and write, with continuo's own images: the
+	// continuo-dbt image whose install step is the worker's own copy of the
+	// program (CONTINUO_DBT_IMAGE), the images that read a file continuo's
+	// side wrote only as data (CONTINUO_IMAGES, a comma-separated list), the
+	// repositories a recipe's images may come from (WORKER_ALLOWED_IMAGES, a
+	// comma-separated list) and the longest deadline a recipe may give its
+	// Job (WORKER_MAX_DEADLINE_SECONDS).
 	Rules rules.Rules
+	// ScratchSizeLimitBytes is how many bytes each scratch folder of a Job
+	// may hold (WORKER_SCRATCH_SIZE_LIMIT, a Kubernetes quantity such as
+	// 10Gi): the size limit of its emptyDir.
+	ScratchSizeLimitBytes int64
 }
 
 // Load reads the configuration, recording missing and invalid values on v.
@@ -168,19 +192,77 @@ func Load(v *pkgconfig.Validator) Config {
 		FileCacheBytes:                int64(wholeNumber(v, "WORKER_FILE_CACHE_BYTES", defaultFileCacheBytes, MinFileCacheBytes, MaxFileCacheBytes)),
 		FileBufferBytes:               int64(wholeNumber(v, "WORKER_FILE_BUFFER_BYTES", defaultFileBufferBytes, MinFileBufferBytes, MaxFileBufferBytes)),
 		FileStreams:                   wholeNumber(v, "WORKER_FILE_STREAMS", defaultFileStreams, 1, MaxFileStreams),
-		Rules:                         rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v)},
+		Rules: rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v),
+			AllowedImages: allowedImages(v), MaxDeadlineSeconds: deadlineCap(v)},
+		ScratchSizeLimitBytes: scratchSizeLimit(v),
 	}
+}
+
+// deadlineCap reads WORKER_MAX_DEADLINE_SECONDS, whole seconds from
+// smallestDeadlineCap to LargestDeadlineCap; unset selects LargestDeadlineCap.
+func deadlineCap(v *pkgconfig.Validator) uint32 {
+	raw := os.Getenv("WORKER_MAX_DEADLINE_SECONDS")
+	if raw == "" {
+		return LargestDeadlineCap
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || n < smallestDeadlineCap || n > uint64(LargestDeadlineCap) {
+		v.Add(fmt.Sprintf("WORKER_MAX_DEADLINE_SECONDS (invalid value %q: expected a whole number from %d to %d)", raw, smallestDeadlineCap, LargestDeadlineCap))
+		return LargestDeadlineCap
+	}
+	return uint32(n)
+}
+
+// allowedImages reads WORKER_ALLOWED_IMAGES, required: the repositories a
+// recipe's images may come from, separated by commas, each a registry host, a
+// host and a path, or a Docker Hub namespace (rules.ValidRepository).
+func allowedImages(v *pkgconfig.Validator) []string {
+	entries := commaList("WORKER_ALLOWED_IMAGES")
+	for _, entry := range entries {
+		if !rules.ValidRepository(entry) {
+			v.Add(fmt.Sprintf("WORKER_ALLOWED_IMAGES (invalid entry %q: expected a registry host, a host and a path, or a Docker Hub namespace, with no scheme, tag or digest)", entry))
+			return nil
+		}
+	}
+	if len(entries) == 0 {
+		v.Add("WORKER_ALLOWED_IMAGES")
+	}
+	return entries
+}
+
+// commaList returns the entries of the comma-separated variable name, each
+// trimmed of spaces, the empty ones left out.
+func commaList(name string) []string {
+	var entries []string
+	for entry := range strings.SplitSeq(os.Getenv(name), ",") {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}
+
+// scratchSizeLimit reads WORKER_SCRATCH_SIZE_LIMIT, a Kubernetes quantity of
+// whole bytes from MinScratchSizeLimit to MaxScratchSizeLimit; unset selects
+// defaultScratchSizeLimit.
+func scratchSizeLimit(v *pkgconfig.Validator) int64 {
+	raw := strings.TrimSpace(os.Getenv("WORKER_SCRATCH_SIZE_LIMIT"))
+	if raw == "" {
+		return defaultScratchSizeLimit
+	}
+	q, err := resource.ParseQuantity(raw)
+	if err != nil || q.Cmp(*resource.NewQuantity(q.Value(), resource.BinarySI)) != 0 ||
+		q.Value() < MinScratchSizeLimit || q.Value() > MaxScratchSizeLimit {
+		v.Add(fmt.Sprintf("WORKER_SCRATCH_SIZE_LIMIT (invalid value %q: expected a whole number of bytes from 64Mi to 1Ti, such as 10Gi)", raw))
+		return defaultScratchSizeLimit
+	}
+	return q.Value()
 }
 
 // continuoImages reads CONTINUO_IMAGES, required: continuo's own images that
 // read a file continuo's side wrote only as data, separated by commas.
 func continuoImages(v *pkgconfig.Validator) []string {
-	var images []string
-	for image := range strings.SplitSeq(os.Getenv("CONTINUO_IMAGES"), ",") {
-		if image = strings.TrimSpace(image); image != "" {
-			images = append(images, image)
-		}
-	}
+	images := commaList("CONTINUO_IMAGES")
 	if len(images) == 0 {
 		v.Add("CONTINUO_IMAGES")
 	}

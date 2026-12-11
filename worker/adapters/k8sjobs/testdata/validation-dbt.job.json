@@ -41,11 +41,15 @@
         "volumes": [
           {
             "name": "candidate",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-dbt-job",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           }
         ],
         "initContainers": [

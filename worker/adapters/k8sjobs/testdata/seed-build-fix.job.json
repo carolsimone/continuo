@@ -41,39 +41,57 @@
         "volumes": [
           {
             "name": "parse-cache",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "dbt-logs",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "shared",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "workdir-dbt-job",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "continuo-bin",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-continuo-dbt-setup",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-overlay",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-dependents-check",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-dbt-job",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           }
         ],
         "initContainers": [
@@ -154,7 +172,7 @@
           },
           {
             "name": "overlay",
-            "image": "acme/s3-sidecar:latest",
+            "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
             "command": [
               "python",
               "/overlay_unpacker.py"

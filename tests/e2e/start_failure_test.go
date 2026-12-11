@@ -17,8 +17,8 @@ import (
 
 const (
 	// missingImageTable is a node the missing-image test adds to the default
-	// topology. Its image tag names an image no registry holds, so no attempt of it
-	// reaches a container and no dbt project needs a model of it.
+	// topology. Its image is named by a digest no registry holds, so no attempt
+	// of it reaches a container and no dbt project needs a model of it.
 	missingImageTable = "missing_image_probe"
 	// missingImageSchedule is that node's schedule and nothing else's.
 	missingImageSchedule = "e2e-missing-image"
@@ -38,7 +38,7 @@ const (
 // failure is retried until the task's budget is spent, and that an attempt's
 // Job is created only once no pod of the attempt before it can run:
 //
-//	missing_image_probe's image tag names an image that does not exist
+//	missing_image_probe's image digest names an image that does not exist
 //	→ StartSingleNodeRun → run-controller dispatches attempt 0
 //	→ its pod cannot pull the image (ErrImagePull, ImagePullBackOff)
 //	→ the worker deletes the Job and waits for its pod to stop, and
@@ -77,8 +77,11 @@ func TestE2E_StartFailure_AMissingImageIsRetriedWithoutOverlap(t *testing.T) {
 		ProjectName:        "service-1",
 		NodeType:           "dbt-model",
 		ImageTag:           missingTag,
-		Schedule:           missingImageSchedule,
-		UpstreamUniqueIDs:  []string{},
+		// A digest no image in the registry has: the worker's rules accept
+		// it, and the pod's pull fails.
+		ImageDigest:       "sha256:" + strings.Repeat("e", 64),
+		Schedule:          missingImageSchedule,
+		UpstreamUniqueIDs: []string{},
 	})
 	announced := announceTopology(t, ctx, "e2e-missing-image-"+uuid.NewString()[:8], nodes)
 	defer func() {

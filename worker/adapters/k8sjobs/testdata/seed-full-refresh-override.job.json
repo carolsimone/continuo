@@ -43,31 +43,45 @@
         "volumes": [
           {
             "name": "parse-cache",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "dbt-logs",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "workdir-dbt-job",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "continuo-bin",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-continuo-dbt-setup",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-dependents-check",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           },
           {
             "name": "tmp-dbt-job",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           }
         ],
         "initContainers": [

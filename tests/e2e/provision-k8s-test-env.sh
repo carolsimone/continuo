@@ -48,9 +48,9 @@ kind load docker-image continuo-worker:latest --name continuo || { log_error "fa
 
 # Tag each dbt project image by its own content digest (never :latest). The
 # controller composes the dbt job image as
-# <DOCKERHUB_USERNAME>/service-<n>:<image_tag>, with DOCKERHUB_USERNAME the
-# local registry, so the registry must hold exactly the tag the e2e seeds into
-# the production pointers. The per-project tags are written to the
+# <DOCKERHUB_USERNAME>/service-<n>@<image_digest>, with DOCKERHUB_USERNAME the
+# local registry and the digest the registry reports for the tag the e2e seeds
+# into the production pointers, so the registry must hold exactly that tag. The per-project tags are written to the
 # bind-mounted tests/e2e/.image-tags file (immutable setup metadata); the e2e
 # rebuilds the production pointers from it before each consumer.
 log_info "Tagging dbt project images by their content..."
@@ -77,6 +77,9 @@ registry_start || exit 1
 registry_attach_cluster continuo || exit 1
 push_job_images "${REPO_ROOT}/tests/e2e/.image-digests" "${JOB_IMAGES[@]}" || exit 1
 registry_pull_on_cluster continuo "${REPO_ROOT}/tests/e2e/.image-digests" || exit 1
+# docker-compose.yml names continuo's own Job images by keys of .env, which
+# follow the record this run wrote.
+registry_compose_env "${REPO_ROOT}/tests/e2e/.image-digests" "${REPO_ROOT}/.env" || exit 1
 
 log_info "Images built, loaded and pushed successfully"
 
@@ -159,7 +162,7 @@ bash "${REPO_ROOT}/scripts/worker-pki.sh" apply "${REPO_ROOT}/compose/worker-pki
 # worker-proxy at the docker bridge's gateway.
 log_info "Deploying the worker..."
 # shellcheck disable=SC2016 # envsubst reads the variable's name, not its value.
-envsubst '${DOCKER_BRIDGE_IP}' < worker-deployment.yaml | kubectl apply -f - || {
+envsubst '${DOCKER_BRIDGE_IP}' < worker-deployment.yaml | registry_pin_refs "${REPO_ROOT}/tests/e2e/.image-digests" | kubectl apply -f - || {
     log_error "Failed to apply the worker manifest"
     exit 1
 }

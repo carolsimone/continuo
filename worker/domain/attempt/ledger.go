@@ -2,14 +2,15 @@ package attempt
 
 // Ledger is the worker's "done up to": the highest intent number it acted on,
 // every lower one acted on too, held below every intent whose answer is still
-// pending: a Run acted on without creating a Job (a refusal, a name another
-// Job holds, a creation Kubernetes refused), or a Claim of an attempt the
-// worker holds nothing of, whose exit record execution-controller has not
-// stored yet; a Claim that waits for Kubernetes to list the Jobs; and a Stop
-// whose attempt may still have a pod that runs. A record with no Job has none
-// to be noted on, so execution-controller saves the number with the record
-// (DoneUpToWith). Until an intent is settled a lower saved number makes
-// execution-controller send it again, and the worker acts on it again.
+// pending: a Run answered by an exit record with no Job (a refusal, a Job
+// name that is another task's or attempt's, a creation Kubernetes refused), or
+// a Claim of an attempt the worker holds nothing of, whose exit record
+// execution-controller has not stored yet; a Claim that waits for Kubernetes
+// to list the Jobs; and a Stop whose attempt may still have a pod that runs.
+// A record with no Job has none to be noted on, so execution-controller
+// saves the number with the record (DoneUpToWith). Until an intent is settled
+// a lower saved number makes execution-controller send it again, and the
+// worker acts on it again.
 type Ledger struct {
 	acted uint64
 	// pending holds the numbers of the intents whose answer is pending.
@@ -27,7 +28,7 @@ func (l *Ledger) Due(n uint64) bool { return n > l.acted }
 func (l *Ledger) Acted(n uint64) { l.acted = max(l.acted, n) }
 
 // Pending records that the worker acted on intent n without an answer that
-// is stored yet: a Run it acted on without creating a Job, or a Claim of an
+// is stored yet: a Run answered by an exit record with no Job, or a Claim of an
 // attempt it holds nothing of, whose exit record waits to be stored, a Claim
 // that waits for the Jobs to be listed, or a Stop whose pods may still run.
 func (l *Ledger) Pending(n uint64) {

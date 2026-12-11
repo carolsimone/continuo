@@ -49,11 +49,26 @@ func TestContinuoDbtImageReachesEveryDeploymentPath(t *testing.T) {
 	switch {
 	case e2eWorker == nil:
 		t.Errorf("tests/e2e/k8s/worker-deployment.yaml does not set %s", continuoDbtImageKey)
-	case composeImage["execution-controller"] != "" && e2eWorker[1] != composeImage["execution-controller"]:
+	case composeImage["execution-controller"] != "" && e2eWorker[1] != imageByTag(composeImage["execution-controller"]):
 		t.Errorf("tests/e2e/k8s/worker-deployment.yaml: the worker's %s=%s is not the image the compose execution-controller names, %s",
 			continuoDbtImageKey, e2eWorker[1], composeImage["execution-controller"])
 	}
 	if !strings.Contains(readRepoFile(t, "execution-controller", "config", "config.go"), `v.Require("`+continuoDbtImageKey+`")`) {
 		t.Errorf("execution-controller/config/config.go does not require %s", continuoDbtImageKey)
 	}
+}
+
+// composeDefault matches a compose value that names an image by the digest
+// the developer's .env holds, ${KEY_BY_DIGEST:-<image by tag>}.
+var composeDefault = regexp.MustCompile(`^\$\{[A-Z0-9_]+:-([^}]+)\}$`)
+
+// imageByTag is the image a compose value names by tag: the default of a
+// value that names it by the digest .env holds, else the value itself. The
+// e2e manifests name continuo's images by tag, and the scripts that apply
+// them name each by the same recorded digest (registry_pin_refs).
+func imageByTag(v string) string {
+	if m := composeDefault.FindStringSubmatch(v); m != nil {
+		return m[1]
+	}
+	return v
 }

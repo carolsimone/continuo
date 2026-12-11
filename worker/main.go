@@ -128,7 +128,8 @@ func main() {
 	// attempt to its sealed exit record.
 	jobs := k8sjobs.New(clientset, k8sjobs.Settings{Namespace: cfg.Namespace, WorkerID: cfg.WorkerID,
 		JobServiceAccount: cfg.JobServiceAccount, JobTTL: cfg.JobTTL,
-		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}, Rules: cfg.Rules})
+		Steps: k8sjobs.Steps{Image: cfg.Image, URL: cfg.FileURL, Links: links}, Rules: cfg.Rules,
+		ScratchSizeLimitBytes: cfg.ScratchSizeLimitBytes})
 	if err := jobs.Watch(ctx); err != nil {
 		logger.Error("Failed to watch the worker's Jobs", "error", err)
 		os.Exit(1)
@@ -141,7 +142,10 @@ func main() {
 	// refused Runs and the files service's refused inputs alike.
 	observed := workermetrics.New(metricsReg)
 	owner := attempts.New(attempts.Config{JobTTL: cfg.JobTTL}, jobs, logger, attempts.WithClock(gauge),
-		attempts.WithRules(cfg.Rules), attempts.WithRefusals(observed))
+		attempts.WithRules(cfg.Rules), attempts.WithRefusals(observed),
+		// The local record is written whatever LOG_LEVEL says: a company's
+		// security tools read every line of it.
+		attempts.WithRecord(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))))
 	if err := owner.Restore(ctx); err != nil {
 		logger.Error("Failed to read the worker's Jobs", "error", err)
 		os.Exit(1)

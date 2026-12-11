@@ -785,8 +785,9 @@ func baselineProjects(t *testing.T, ctx context.Context, clients *testClients) m
 // production source of truth for each project's current image. setup.sh /
 // provision-k8s-test-env.sh seed one production pointer per project with the real
 // content-addressed tag the kind dbt images are loaded under. execution-controller
-// composes the dbt job image as service-<n>:<image_tag>, so this tag must match
-// the kind image exactly.
+// composes the dbt job image as service-<n>@<image_digest>, by the digest
+// .image-digests records for this tag (readProjectImage), so this tag must
+// match the pushed image exactly.
 func readProjectImageTag(t *testing.T, ctx context.Context, clients *testClients, project string) string {
 	t.Helper()
 	var tag string

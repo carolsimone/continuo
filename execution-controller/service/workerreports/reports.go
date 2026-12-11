@@ -256,8 +256,9 @@ func (s *Service) Exit(ctx context.Context, worker workerconn.Identity, attempt 
 }
 
 // decideExit records the exit record rec of the attempt d, which awaits it,
-// and decides what it means; a record of an attempt that already ended is
-// left as it is.
+// counts a refusal for the worker and its rule, and decides what the record
+// means; a record of an attempt that already ended is left as it is, and
+// counted no more.
 func (s *Service) decideExit(ctx context.Context, u uow.UnitOfWork, d *model.Deployment, rec model.ExitRecord) error {
 	if d.ExitDigest() != "" || !d.AwaitingResult() {
 		if d.ExitDigest() != rec.Digest {
@@ -272,6 +273,12 @@ func (s *Service) decideExit(ctx context.Context, u uow.UnitOfWork, d *model.Dep
 	}
 	if err := s.record(d, rec); err != nil {
 		return err
+	}
+	if rec.Ending == pkgmodel.WorkerEndingRefused && rec.Refusal.IsValid() {
+		worker := workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}
+		if err := u.WorkerRefusalsRepo().Count(ctx, worker, rec.Refusal); err != nil {
+			return err
+		}
 	}
 	if d.Mode() == model.ModeDependentsDrop {
 		return s.answerDrop(ctx, u, d, rec.ResultBlock)

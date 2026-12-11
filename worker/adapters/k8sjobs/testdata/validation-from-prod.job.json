@@ -40,7 +40,9 @@
         "volumes": [
           {
             "name": "tmp-dbt-job",
-            "emptyDir": {}
+            "emptyDir": {
+              "sizeLimit": "10Gi"
+            }
           }
         ],
         "containers": [

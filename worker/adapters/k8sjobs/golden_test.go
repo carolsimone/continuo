@@ -6,6 +6,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite the golden Jobs under testdata")
@@ -63,8 +65,9 @@ func goldenSettings(t testing.TB) k8sjobs.Settings {
 	links, err := filelink.NewSigner(goldenLinkKey)
 	require.NoError(t, err)
 	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job",
-		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links},
-		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, ContinuoImages: []string{goldenRuntime}}}
+		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}, ScratchSizeLimitBytes: 10 << 30,
+		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, ContinuoImages: []string{goldenRuntime},
+			AllowedImages: []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"}, MaxDeadlineSeconds: 612000}}
 }
 
 // goldenCases are the names of the golden recipes: every <case>.recipe.json
@@ -113,5 +116,50 @@ func TestTheJobOfEachGoldenRecipeIsItsGoldenJob(t *testing.T) {
 			require.NoError(t, err, "run the test with -update to write %s", path)
 			assert.Equal(t, string(want), string(got), "%s differs; run the test with -update and review the change", path)
 		})
+	}
+}
+
+// Whatever a recipe asks for, the Job the worker builds from it keeps the
+// worker's fixed rules: a Job in the worker's namespace that Kubernetes never
+// retries, a pod with no host network, process or IPC namespace, no host port
+// and no Kubernetes token, whose only volumes are empty scratch folders with
+// the worker's size limit, and whose every container runs under Kubernetes'
+// Restricted settings (no privilege, no escalation, every capability dropped,
+// the RuntimeDefault seccomp profile, a user other than root) in the working
+// folder its image names.
+func TestEveryGoldenRecipesJobKeepsTheWorkersFixedRules(t *testing.T) {
+	settings := goldenSettings(t)
+	for _, name := range goldenCases(t) {
+		job := k8sjobs.JobOf(settings, readGoldenRecipe(t, name), "attempt-1", 1, goldenNow)
+		spec := job.Spec.Template.Spec
+		assert.Equal(t, "continuo-jobs", job.Namespace, name)
+		require.NotNil(t, job.Spec.BackoffLimit, name)
+		assert.Zero(t, *job.Spec.BackoffLimit, name)
+		assert.False(t, spec.HostNetwork || spec.HostPID || spec.HostIPC, name)
+		require.NotNil(t, spec.AutomountServiceAccountToken, name)
+		assert.False(t, *spec.AutomountServiceAccountToken, name)
+		for _, v := range spec.Volumes {
+			require.NotNil(t, v.EmptyDir, "%s: volume %s", name, v.Name)
+			require.NotNil(t, v.EmptyDir.SizeLimit, "%s: volume %s", name, v.Name)
+			assert.Equal(t, int64(10<<30), v.EmptyDir.SizeLimit.Value(), "%s: volume %s", name, v.Name)
+		}
+		require.NotNil(t, spec.SecurityContext, name)
+		require.NotNil(t, spec.SecurityContext.SeccompProfile, name)
+		assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, spec.SecurityContext.SeccompProfile.Type, name)
+		require.NotNil(t, spec.SecurityContext.RunAsNonRoot, name)
+		assert.True(t, *spec.SecurityContext.RunAsNonRoot, name)
+		for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+			assert.Empty(t, c.WorkingDir, "%s: container %s", name, c.Name)
+			for _, port := range c.Ports {
+				assert.Zero(t, port.HostPort, "%s: container %s", name, c.Name)
+			}
+			sc := c.SecurityContext
+			require.NotNil(t, sc, "%s: container %s", name, c.Name)
+			assert.False(t, sc.Privileged != nil && *sc.Privileged, "%s: container %s", name, c.Name)
+			require.NotNil(t, sc.AllowPrivilegeEscalation, "%s: container %s", name, c.Name)
+			assert.False(t, *sc.AllowPrivilegeEscalation, "%s: container %s", name, c.Name)
+			require.NotNil(t, sc.Capabilities, "%s: container %s", name, c.Name)
+			assert.Equal(t, []corev1.Capability{"ALL"}, sc.Capabilities.Drop, "%s: container %s", name, c.Name)
+		}
 	}
 }

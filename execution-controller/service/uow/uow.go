@@ -24,6 +24,7 @@ type UnitOfWork interface {
 	ValidationAggregateRepo() repository.ValidationAggregateRepository
 	CancelledRunsRepo() repository.CancelledRunsRepository
 	WorkerIntentsRepo() repository.WorkerIntentRepository
+	WorkerRefusalsRepo() repository.WorkerRefusalRepository
 	MessageProcessingRepo() messageprocessing.Repository
 
 	Begin(ctx context.Context) error

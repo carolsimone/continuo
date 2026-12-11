@@ -2674,6 +2674,69 @@ such block still renders.
 {{- dig "files" "streams" 8 (.Values.worker | default dict) | int -}}
 {{- end -}}
 
+{{/* The pattern a repository the worker allows must match: a registry host,
+     a host and a path, or a Docker Hub namespace, the worker's own grammar
+     (worker/domain/rules.ValidRepository). values.schema.json holds the same
+     pattern for worker.recipes.allowedImages, and a test of the worker holds
+     both to the worker's check. */}}
+{{- define "continuo.worker.repositoryPattern" -}}
+^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+(?::[0-9]+)?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]+|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*|[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*|[a-z0-9]+(?:(?:_|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+)/?$
+{{- end -}}
+
+{{/* The repositories a recipe's images may come from (WORKER_ALLOWED_IMAGES):
+     continuo's own, <global.imageRegistry>/<global.imageRepositoryPrefix>
+     (the prefix alone, a Docker Hub namespace, with no registry), the team
+     image prefix (global.teamImagePrefix; Docker Hub's library when empty,
+     where a bare project name lies), then worker.recipes.allowedImages,
+     comma-separated. An entry the worker would refuse fails the render,
+     naming where it came from. */}}
+{{- define "continuo.worker.allowedImages" -}}
+{{- $own := .Values.global.imageRepositoryPrefix -}}
+{{- if .Values.global.imageRegistry -}}
+{{- $own = printf "%s/%s" .Values.global.imageRegistry .Values.global.imageRepositoryPrefix -}}
+{{- end -}}
+{{- $team := .Values.global.teamImagePrefix | default "docker.io/library" -}}
+{{- $pattern := include "continuo.worker.repositoryPattern" . -}}
+{{- if not (regexMatch $pattern $own) -}}
+{{- fail (printf "global.imageRegistry and global.imageRepositoryPrefix make %q, which the worker cannot allow as the repository of continuo's own images: expected a registry host and a path, or a Docker Hub namespace" $own) -}}
+{{- end -}}
+{{- if not (regexMatch $pattern $team) -}}
+{{- fail (printf "global.teamImagePrefix=%q is a repository the worker cannot allow the team images from: expected a registry host, a host and a path, or a Docker Hub namespace" $team) -}}
+{{- end -}}
+{{- $extra := dig "recipes" "allowedImages" list (.Values.worker | default dict) -}}
+{{- join "," (concat (list $own $team) $extra | uniq) -}}
+{{- end -}}
+
+{{/* WORKER_MAX_DEADLINE_SECONDS: worker.recipes.maxDeadlineSeconds. A cap
+     below execution.startTimeoutMinutes plus runs.taskTimeoutHours fails the
+     render: every release check Job, and every task whose node declares no
+     timeout, gets that deadline, so the worker would refuse them all
+     deadline_over_cap. */}}
+{{- define "continuo.worker.maxDeadlineSeconds" -}}
+{{- $cap := dig "recipes" "maxDeadlineSeconds" 612000 (.Values.worker | default dict) | int -}}
+{{- $needed := add (include "continuo.execution.startTimeoutSeconds" . | int) (include "continuo.runs.taskTimeoutSeconds" . | int) -}}
+{{- if lt $cap $needed -}}
+{{- fail (printf "worker.recipes.maxDeadlineSeconds=%d is below the deadline continuo gives every release check Job and every task whose node declares no timeout, execution.startTimeoutMinutes plus runs.taskTimeoutHours, %d seconds: the worker would refuse them all deadline_over_cap" $cap $needed) -}}
+{{- end -}}
+{{- $cap -}}
+{{- end -}}
+
+{{/* WORKER_SCRATCH_SIZE_LIMIT: worker.recipes.scratchSizeLimit, a whole
+     number of Mi, Gi or Ti. A size outside 64Mi to 1Ti fails the render: the
+     worker refuses to start with one (worker/config's
+     TestTheChartsScratchSizeLimitIsTheWorkers holds the two ranges equal). */}}
+{{- define "continuo.worker.scratchSizeLimit" -}}
+{{- $limit := dig "recipes" "scratchSizeLimit" "10Gi" (.Values.worker | default dict) -}}
+{{- $n := regexReplaceAll "(Mi|Gi|Ti)$" $limit "" | int -}}
+{{- $mi := $n -}}
+{{- if hasSuffix "Gi" $limit }}{{ $mi = mul $n 1024 }}{{ end -}}
+{{- if hasSuffix "Ti" $limit }}{{ $mi = mul $n 1048576 }}{{ end -}}
+{{- if or (lt $mi 64) (gt $mi 1048576) -}}
+{{- fail (printf "worker.recipes.scratchSizeLimit=%q is outside 64Mi to 1Ti" $limit) -}}
+{{- end -}}
+{{- $limit -}}
+{{- end -}}
+
 {{- define "continuo.worker.fileDiskSizeLimit" -}}
 {{- dig "files" "diskSizeLimit" "6Gi" (.Values.worker | default dict) -}}
 {{- end -}}
@@ -2736,6 +2799,31 @@ would collide with the worker the chart renders from the worker block.
 worker, its Secrets and its NetworkPolicy render only then, since the worker
 has nothing to connect to otherwise.
 */}}
+{{/* Fails the render when the chart records continuo's image digests (a
+     published chart, or one a deploy pinned: files/image-digests.yaml) and an
+     image a worker's Job runs (the validation runtime, continuo-dbt,
+     s3-sidecar) still renders by tag alone, since the worker refuses every
+     such Job image_without_digest. The source tree's empty record names every
+     image by tag, and renders. */}}
+{{- define "continuo.worker.jobImagesPinned" -}}
+{{- $recorded := (.Files.Get "files/image-digests.yaml" | fromYaml).images | default dict -}}
+{{- if $recorded -}}
+{{- if not .Values.global.imageRegistry -}}
+{{- fail "global.imageRegistry is empty (side-loaded images), so continuo's images are named by tag alone, and the worker refuses every Job that runs one of them image_without_digest: push the images to a registry the cluster pulls from and set global.imageRegistry" -}}
+{{- end -}}
+{{- $validation := include "continuo.validation.image" . -}}
+{{- if not (contains "@sha256:" $validation) -}}
+{{- fail (printf "validation.imageTag=%q names the validation image %s by tag alone (this chart records a digest only for its default tag), and the worker refuses every Job that runs it image_without_digest: set validation.imageTag to \"<tag>@sha256:<digest>\", the digest your registry reports for that tag, or drop the override" (toString .Values.validation.imageTag) $validation) -}}
+{{- end -}}
+{{- range $name := list "dbt" "s3-sidecar" -}}
+{{- $ref := include "continuo.image" (dict "root" $ "name" $name) -}}
+{{- if not (contains "@sha256:" $ref) -}}
+{{- fail (printf "global.imageTag=%q names continuo's image %s by tag alone (this chart records digests for another tag), and the worker refuses every Job that runs it image_without_digest: install the chart of that version, which records its digests, or drop the override" (toString $.Values.global.imageTag) $ref) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "continuo.worker.enabled" -}}
 {{- $on := false -}}
 {{- range .Values.components }}{{ if and (eq .name "execution-controller") .enabled }}{{ $on = true }}{{ end }}{{ end -}}

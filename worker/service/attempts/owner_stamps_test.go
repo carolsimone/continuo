@@ -25,7 +25,7 @@ func withPrep(in protocol.Intent) protocol.Intent {
 	r.Scratch = []string{"work"}
 	r.Containers[0].Secrets = []string{"continuo-warehouse"}
 	r.Containers[0].Mounts = []recipe.Mount{{Scratch: "work", Path: "/work", ReadOnly: true}}
-	prep := recipe.Container{Name: "prep", Init: true, Image: "acme/s3-sidecar:latest", Profile: recipe.ProfileNonroot,
+	prep := recipe.Container{Name: "prep", Init: true, Image: "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1", Profile: recipe.ProfileNonroot,
 		Mounts: []recipe.Mount{{Scratch: "work", Path: "/work"}}}
 	r.Containers = append([]recipe.Container{prep}, r.Containers...)
 	return in
@@ -88,6 +88,10 @@ func TestAnInputRefusedForItsStampRefusesTheAttemptOnlyWhenItIsRequired(t *testi
 	assert.Equal(t, pkgmodel.WorkerRefusalStampMismatch, rec.Refusal)
 	assert.Equal(t, "refused (stamp_mismatch): "+notMatched, rec.PlatformText)
 	assert.Equal(t, []attempt.FileEnd{refusedLine}, rec.Files)
+	refusedEvents := r.record.named("recipe_refused")
+	require.Len(t, refusedEvents, 1, "the local record has the refusal")
+	assert.Equal(t, map[string]any{"rule": "stamp_mismatch", "attempt": "a-1", "job_name": "job-1"},
+		pick(refusedEvents[0], "rule", "attempt", "job_name"))
 
 	require.NoError(t, r.owner.Take(context.Background(), withInput(run(2, "a-2", "job-2"), "parse-cache", true)))
 	r.next(t)
@@ -131,4 +135,20 @@ func scrape(reg *pkgmetrics.Registry) string {
 	rec := httptest.NewRecorder()
 	reg.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
 	return strings.TrimSpace(rec.Body.String()) + "\n"
+}
+
+// An attempt refused for its stamp whose record could not be sealed at first
+// is finished again, and the local record still has one refusal of it.
+func TestAStampRefusalSealedOnASecondTryHasOneLineInTheLocalRecord(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.sealFailures = 1
+	r := start(t, jobs)
+	require.NoError(t, r.owner.Take(context.Background(), withInput(run(1, "a-1", "job-1"), "candidate", false)))
+	r.next(t)
+	r.jobs.setInitLog("job-1", recipe.StageInContainer, attempt.StageLine(
+		attempt.FileEnd{File: "candidate", State: pkgmodel.WorkerFileStateRefused, Detail: notMatched}))
+	r.jobs.set("job-1", endedAfterInit(recipe.StageInContainer, 1), "")
+	assert.Equal(t, pkgmodel.WorkerRefusalStampMismatch, r.nextExit(t).Refusal)
+
+	assert.Len(t, r.record.named("recipe_refused"), 1)
 }

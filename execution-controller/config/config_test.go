@@ -202,8 +202,8 @@ func TestJobStartTimeoutRangeMatchesTheChart(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(raw, &schema))
 	got := schema.Properties.Execution.Properties.StartTimeoutMinutes
-	assert.Equal(t, MinJobStartTimeout, time.Duration(got.Minimum)*time.Minute)
-	assert.Equal(t, MaxJobStartTimeout, time.Duration(got.Maximum)*time.Minute)
+	assert.Equal(t, pkgconfig.MinJobStartTimeout, time.Duration(got.Minimum)*time.Minute)
+	assert.Equal(t, pkgconfig.MaxJobStartTimeout, time.Duration(got.Maximum)*time.Minute)
 }
 
 // Every environment variable the compose service sets for
