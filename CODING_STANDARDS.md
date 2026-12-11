@@ -10,6 +10,7 @@ When a change widens or narrows the set of things a path handles (which node typ
 
 - Search the whole repository for the old set's wording, not only the files in the diff: code comments, error messages, every `AGENTS.md`, `docs/arch/`, `docs/*.md`, `deploy/*.md`, `tests/e2e/README.md` and comments in `docker-compose.yml` and `deploy/continuo/values.yaml`.
 - Leave out what describes history or a released chart: released sections of `deploy/continuo/CHANGELOG.md` and `docs/release-notes.md`, and the guides that pin a chart version (`README.md`, `docs/instantiate-continuo.md`, `docs/run-projects-in-continuo.md`).
+- The attempts the worker runs have one list, "What it runs" in `docs/arch/components/worker.md`, beside the code that decides them (`model.GoesToWorker`, `model.WorkerModes`): a change to the set updates that list, and every other sentence links to it or says "the worker's attempts" rather than listing them.
 - Report each sentence that still states the old set, with its file and line.
 
 Done when the search for the old set's wording finds no sentence outside history.

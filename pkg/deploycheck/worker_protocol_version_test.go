@@ -1,0 +1,88 @@
+package deploycheck
+
+import (
+	"testing"
+
+	"github.com/carolsimone/continuo/pkg/workerprotocol"
+)
+
+// currentTestVersion is the worker protocol version the guard's own cases
+// treat as current.
+const currentTestVersion = 8
+
+// protocolHomeText states the current version and an older one, as the home
+// file does.
+const protocolHomeText = "# execution-controller\n" +
+	"A Hello must list protocol 8; a worker that speaks only protocol 7 delivers no log.\n"
+
+// protocolFindingsIn runs the guard, with currentTestVersion as the current
+// version, over a repository holding files and returns each finding as the
+// line the test reports.
+func protocolFindingsIn(t *testing.T, files map[string]string) []string {
+	t.Helper()
+	found, err := checkWorkerProtocolVersion(trackedRepo(t, files), currentTestVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, f := range found {
+		lines = append(lines, f.String())
+	}
+	return lines
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_AnotherFileNamingAVersionFailsNamingFileLineAndVersion(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: protocolHomeText,
+		"docs/arch/03-sequence-flows.md": "# Flows\n" +
+			"- A worker that speaks protocol 3 ignores a StopRun.\n" +
+			"Protocol 8 (`pkg/workerprotocol.ProtocolVersion`) is current.\n",
+		"worker/AGENTS.md": "# worker\nIt says Hello with protocol version 8.\nIt keeps one line.\n",
+	})
+	assertFindings(t, got,
+		`docs/arch/03-sequence-flows.md:2: names worker protocol 3; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/arch/03-sequence-flows.md:3: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`worker/AGENTS.md:2: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_TheHomeMayNameEveryVersion(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: protocolHomeText + "A worker that speaks only protocol 1, 2, 3, 4, 5 or 6 is refused too.\n",
+	})
+	assertFindings(t, got)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_AHomeThatDoesNotNameTheCurrentVersionFails(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: "# execution-controller\nA Hello must list protocol 7.\n",
+	})
+	assertFindings(t, got,
+		`docs/arch/components/execution-controller.md: names no "protocol 8"; state the worker protocol's current version (pkg/workerprotocol.ProtocolVersion) in this file`)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_ChangelogsCodeAndWordsWithoutANumberPass(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: protocolHomeText,
+		"deploy/continuo/CHANGELOG.md": "# Changelog\n## [Unreleased]\n- The worker speaks protocol 9.\n" +
+			"## [0.1.0]\n- The worker speaks protocol 8.\n",
+		"docs/release-notes.md":          "# Release notes\n## 0.1.0\nThe worker speaks protocol 8.\n",
+		"pkg/workerprotocol/protocol.go": "// It refuses a worker of protocol 7.\n",
+		"deploy/continuo/values.yaml":    "# The worker speaks protocol 8.\n",
+		"docs/guide.md": "Protocol Buffers carry the messages, and the worker speaks the current protocol " +
+			"(`pkg/workerprotocol.ProtocolVersion`); protocols differ.\n",
+	})
+	assertFindings(t, got)
+}
+
+// The worker protocol's current version, and what a worker of each older
+// version lacks, are stated in one file, so raising the version changes one
+// sentence instead of every copy a document once kept of it.
+func TestTheWorkerProtocolVersionIsStatedInOneFile(t *testing.T) {
+	found, err := checkWorkerProtocolVersion(repoRoot(t), workerprotocol.ProtocolVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range found {
+		t.Error(f.String())
+	}
+}

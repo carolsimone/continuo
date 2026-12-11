@@ -135,9 +135,10 @@ uv run --project scripts scripts/install-test/assert-port-env.py "${tmp}/default
 echo "--- run-controller and agent-remediation roll with Recreate (defaults)"
 uv run --project scripts scripts/install-test/assert-recreate.py "${tmp}/defaults.yaml" run-controller agent-remediation
 
-# Every Job pod execution-controller creates runs under the Job ServiceAccount,
-# which holds no Kubernetes permission and mounts no token. Its name reaches
-# execution-controller as JOB_SERVICE_ACCOUNT, and it pulls with the top-level
+# Every Job pod runs under the Job ServiceAccount, which the worker names in
+# each Job it creates and which holds no Kubernetes permission and mounts no
+# token. Its name reaches execution-controller and the worker as
+# JOB_SERVICE_ACCOUNT, and it pulls with the top-level
 # imagePullSecrets unless execution.jobServiceAccount.imagePullSecrets replaces
 # them. Stored values that predate the key (an upgrade with --reuse-values)
 # still name the account the chart creates.

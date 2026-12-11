@@ -430,13 +430,13 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 120,
-          "description": "How long a Job's pod may take, after the Job is created, to start any container (init or main). Past it execution-controller deletes the Job and fails the attempt with start_timeout."
+          "description": "How long a Job's pod may take, after the Job is created, to start any container (init or main). Past it the worker deletes the Job, and the attempt fails with start_timeout."
         },
         "jobTTLMinutes": {
           "type": "integer",
           "minimum": 1,
           "maximum": 10080,
-          "description": "How long a finished task, validation, seed-build or compile Job and its pod stay on the cluster before Kubernetes deletes them. An attempt's log and results are in S3 as soon as it ends."
+          "description": "How long a finished Job the worker ran and its pod stay on the cluster once execution-controller stored its exit record, before the worker deletes them. An attempt's log and results are in S3 as soon as it ends."
         },
         "kubeClientQPS": {
           "type": "integer",
@@ -459,7 +459,7 @@
         "jobS3Secret": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The Secret validation, seed-build and compile Job pods read the S3 key pair from. Empty name: the chart's own S3 Secret and keys. Required when execution-controller's S3 keys are company files (credentials.files).",
+          "description": "The Secret a Job pod reads the S3 key pair from, by reference: only a python-csv node's run and validation read their own CSV source with it, since the worker stages every other file. Empty name: the chart's own S3 Secret and keys. Required when execution-controller's S3 keys are company files (credentials.files).",
           "properties": {
             "name": {"type": "string"},
             "accessKeyIdKey": {"type": "string", "description": "Key of the access key id in the named Secret; empty is AWS_ACCESS_KEY_ID."},
@@ -469,7 +469,7 @@
         "jobServiceAccount": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The ServiceAccount every Job pod execution-controller creates runs under. The chart creates it with no Role or RoleBinding and with its token not mounted, and no Job pod mounts one. Reaches execution-controller as JOB_SERVICE_ACCOUNT.",
+          "description": "The ServiceAccount every Job pod runs under: the worker names it in each Job it creates. The chart creates it with no Role or RoleBinding and with its token not mounted, and no Job pod mounts one. Reaches execution-controller and the worker as JOB_SERVICE_ACCOUNT.",
           "properties": {
             "name": {
               "type": "string",

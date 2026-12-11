@@ -1,6 +1,7 @@
 # Structure
 This is a monorepo with multiple components.
 Each component keeps its behaviour, rules and contracts in `<component>/AGENTS.md`, and that file is always current: it states what the component does now, in the present tense.
+Where `docs/arch` states a fact of the component, the component's file names that file and section instead of repeating the fact, and keeps only the rules and contracts its reader needs, so the fact has one home to keep current (`docs/arch/RULES.md`).
 Read it before you change or review the component.
 A pull request that changes what a component does updates the component's file in the same pull request: every statement the change makes false, and every interface, setting, stored field, message or failure it adds or removes.
 A pull request that adds a component adds its file.
@@ -13,7 +14,7 @@ Every Markdown file of `docs/arch` declares the rule on the line under its title
 * `run-controller` — owns runs, tasks, schedules and a copy of every promoted topology, and serves `run.v1.RunService`.
 * `catalog` — owns the Neo4j graph (live topology, code versions, failure precedents, data contracts) and serves `catalog.v1.CatalogQuery`.
 * `execution-controller` — runs each attempt of a task, and each leg of a release check, as one Kubernetes Job.
-* `worker` — runs continuo's Jobs where the data lives: every attempt of a dbt task or a Python node execution-controller hands it, from its Run intent to its sealed exit record.
+* `worker` — runs continuo's Jobs where the data lives: every attempt execution-controller hands it ("What it runs" in `docs/arch/components/worker.md` lists them), from its Run intent to its sealed exit record.
 * `release-controller` — manages the release check lifecycle, the live release and each project's production pointer.
 * `remediation` — classifies a rejected release's failing nodes and emits one heal trigger per round.
 * `agent-remediation` — proposes a fix for a rejected release with an LLM, verifies it with a release check and opens the fix PR; also how to add a remediation type.

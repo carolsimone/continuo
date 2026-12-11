@@ -186,12 +186,11 @@ services:
       - ERROR_MESSAGE_MAX_LENGTH=4096
       # Every image a Job runs comes from the local registry kind pulls from
       # (scripts/lib/registry.sh), which scripts/setup.sh fills.
-      # VALIDATION_IMAGE_PULL_POLICY is left unset, so continuo's own images in
-      # the Jobs execution-controller creates itself are pulled with the
-      # production default, Always: a pod reads the tag from the registry again
-      # and runs the image the last setup pushed. The worker's Jobs pull an
-      # image only when the node lacks it; setup.sh pulls every image it pushed
-      # onto the nodes again. Team dbt images
+      # VALIDATION_IMAGE_PULL_POLICY is left unset: it reaches no Job, since
+      # execution-controller creates no Job of new work itself and a recipe
+      # names no pull policy. The worker's Jobs pull an image only when the
+      # node lacks it, so setup.sh pulls every image it pushed onto the nodes
+      # again. Team dbt images
       # are <DOCKERHUB_USERNAME>/<project>:<image_tag>, the chart's
       # global.teamImagePrefix.
       - DOCKERHUB_USERNAME=localhost:5001
@@ -596,7 +595,8 @@ services:
   # worker-dev profile, so a plain `docker compose build` or `up` (CI's
   # included) neither builds nor starts it:
   # `docker compose --profile worker-dev up -d worker`. execution-controller
-  # hands every task's attempt to the worker: with no worker ever registered,
+  # hands every attempt to the worker ("What it runs" in
+  # docs/arch/components/worker.md): with no worker ever registered,
   # a run started here fails create_failed once its launch tries are spent, and
   # with a registered worker that is not connected, it waits in starting until
   # the worker connects.
@@ -620,9 +620,9 @@ services:
       - NO_PROXY=${WORKER_NO_PROXY:-}
       - WORKER_IDENTITY_SECRET=worker-identity
       - WORKER_REGISTRATION_SECRET=worker-registration
-      # The Jobs the worker creates run under execution-controller's Job
-      # ServiceAccount and are kept as long as execution-controller keeps its
-      # own once their exit record is stored.
+      # The Jobs the worker creates run under the Job ServiceAccount
+      # (continuo-job, which execution-controller also reads), and each is
+      # kept JOB_TTL_SECONDS once its exit record is stored.
       - JOB_SERVICE_ACCOUNT=continuo-job
       - JOB_TTL_SECONDS=1800
       # The stage steps of the worker's Jobs run the worker's prod image and
