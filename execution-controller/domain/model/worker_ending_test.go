@@ -13,7 +13,8 @@ import (
 )
 
 // endingsTable is pkg/workerprotocol/testdata/endings.json: every Kubernetes
-// ending execution-controller's own Job watch handles, with the worker's word for it.
+// ending execution-controller's own Job watch handles, and the worker's end of
+// an attempt once its pod succeeded, with the worker's word for each.
 type endingsTable struct {
 	StartTimeoutSeconds int           `json:"start_timeout_seconds"`
 	Cases               []endingsCase `json:"cases"`

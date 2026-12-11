@@ -18,7 +18,8 @@ import (
 var ErrNameTaken = errors.New("a Job of the name exists for another task or attempt")
 
 // Jobs creates, reads and removes the Jobs of the attempts the worker runs,
-// in its own cluster, with live reads.
+// in its own cluster. It watches them and their pods, and keeps a copy of
+// what the watch delivered, which Observe reads.
 type Jobs interface {
 	// Create creates the Job r describes for attempt, noting the Run intent
 	// it acted on, and returns when the Job was created. A Job of the name
@@ -26,8 +27,19 @@ type Jobs interface {
 	// attempt and is adopted (adopted is true, createdAt its own creation);
 	// one that carries others is ErrNameTaken.
 	Create(ctx context.Context, attempt string, intent uint64, r recipe.Recipe) (createdAt time.Time, adopted bool, err error)
-	// Observe reads the Job of the name and every pod it created.
+	// Observe returns what the watch's copy holds of the Job of the name and
+	// every pod it created: the copy holds every change the watch delivered,
+	// in order, so it is current once the change that woke the worker
+	// arrived on Changes, and may lag Kubernetes by the changes still on
+	// their way. It reads them live (ObserveLive) until the watch's first
+	// list is done, and when the copy holds no Job of the name: one created
+	// a moment ago that the watch has not delivered yet, one that is gone, or
+	// one the watch leaves out.
 	Observe(ctx context.Context, name string) (attempt.Observation, error)
+	// ObserveLive reads the Job of the name and every pod it created from
+	// Kubernetes itself, so it shows every change written so far: the read
+	// to act on before a step that cannot be undone.
+	ObserveLive(ctx context.Context, name string) (attempt.Observation, error)
 	// Delete deletes the Job and, before it goes, every pod of it.
 	Delete(ctx context.Context, name string) error
 	// ReadLog reads the log of the container of the name, init or main, of

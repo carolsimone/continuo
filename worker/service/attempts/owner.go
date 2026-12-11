@@ -3,8 +3,9 @@
 // the Job a recipe describes, or adopts one of the same name and labels; a
 // Stop ends an attempt and waits until no pod of it can run; a Claim tells
 // what the worker holds of an attempt and starts nothing), follows each Job
-// with live reads, ends an attempt that cannot start or ran past its
-// deadline, and once an attempt ended delivers its log, seals its exit record
+// from the watch's copy, reading it live before a step that cannot be
+// undone, ends an attempt that cannot start or ran past its deadline, and
+// once an attempt ended delivers its log, seals its exit record
 // on the Job and sends it until execution-controller answers that it stored
 // it. A stored record's Job is deleted after the debugging window. It lists
 // every attempt it holds in a snapshot (Snapshot) and keeps the worker's
@@ -135,8 +136,9 @@ type Owner struct {
 	fenced map[string]time.Time
 }
 
-// held is one attempt whose Job the worker follows. Its last three fields
-// change while the worker follows the attempt: Owner.mu guards them.
+// held is one attempt whose Job the worker follows. Owner.mu guards the
+// fields that change while the worker follows it: judged, deleted, running
+// and finishing.
 type held struct {
 	name, attempt    string
 	run              string
@@ -154,6 +156,10 @@ type held struct {
 	// judged is how the worker judged the attempt when it ended it itself,
 	// nil until it did.
 	judged *attempt.Judged
+	// deleted is true once the worker's own Delete of the Job went through:
+	// Kubernetes then removes the Job with its pods, so the Job is not
+	// deleted again, whatever an older copy of it still shows.
+	deleted bool
 	// running is the main container's start, nil until it was reported.
 	running *protocol.ContainerRunning
 	// finishing is true while the attempt's log is delivered and its record
@@ -639,10 +645,14 @@ func (o *Owner) heldNames() []string {
 	return names
 }
 
-// check reads a held attempt's Job and pods: it reports the main container's
-// start, ends an attempt that cannot start, did not start within its start
-// timeout or ran past its deadline by deleting its Job, deletes again the Job
-// of an attempt it judged, and finishes one that ended.
+// check reads a held attempt's Job and pods from the watch's copy: it
+// reports the main container's start, ends an attempt that cannot start, did
+// not start within its start timeout or ran past its deadline by deleting its
+// Job, deletes the Job of an attempt it judged until its Delete went through
+// (ensureDeleted, on a live read), and finishes one that ended. When the copy shows an
+// attempt to end, one that ended or a judged Job to delete, it reads the Job
+// live first and acts on what that read shows, since deleting the Job and
+// sealing the record cannot be undone, and the copy may lag Kubernetes.
 func (o *Owner) check(ctx context.Context, name string) {
 	o.mu.Lock()
 	h, ok := o.held[name]
@@ -656,6 +666,25 @@ func (o *Owner) check(ctx context.Context, name string) {
 	if err != nil {
 		o.logger.Warn("Reading the Job failed; read again at the next check", "job_name", name, "error", err)
 		return
+	}
+	// One time for the whole check, so the attempt is judged to end only on
+	// what the live read shows, never on a later look at the copy.
+	now := o.now()
+	wouldEnd := func(obs attempt.Observation) (attempt.Judged, bool) {
+		if judged != nil {
+			return attempt.Judged{}, false
+		}
+		return h.judgement(obs, now, o.cfg.DeadlineGrace)
+	}
+	j, ends := wouldEnd(obs)
+	live := false
+	if ends || obs.Ended() || o.deleteDue(h, obs) {
+		if obs, err = o.jobs.ObserveLive(ctx, name); err != nil {
+			o.logger.Warn("Reading the Job live before ending its attempt failed; read again at the next check", "job_name", name, "error", err)
+			return
+		}
+		live = true
+		j, ends = wouldEnd(obs)
 	}
 	if since, started := obs.MainRunningSince(); started {
 		o.reportRunning(h, mainName(obs), since)
@@ -672,20 +701,33 @@ func (o *Owner) check(ctx context.Context, name string) {
 		return
 	}
 	if judged != nil {
-		if obs.JobPresent && !obs.JobDeleting {
-			o.endJudged(ctx, h, *judged)
+		if live {
+			o.ensureDeleted(ctx, h, obs)
 		}
 		return
 	}
-	age := o.now().Sub(h.createdAt)
-	if ending, text, stuck := obs.StartError(); stuck && h.stopOnStartError {
-		o.end(ctx, h, attempt.Judged{Ending: ending, Text: text})
-	} else if !obs.Started() && age >= h.startTimeout {
-		o.end(ctx, h, attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)})
-	} else if age >= h.deadline+o.cfg.DeadlineGrace {
-		o.end(ctx, h, attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,
-			Text: fmt.Sprintf("the Job ran past its deadline of %s and Kubernetes had not stopped it", h.deadline)})
+	if ends {
+		o.end(ctx, h, j)
 	}
+}
+
+// judgement returns how the worker judges the attempt h at now when obs
+// shows that it cannot start (a start error, when its recipe stops on one),
+// that no container started within its start timeout, or that it ran grace
+// past its deadline; ends is false when none holds. It reads only what does
+// not change while the worker follows h.
+func (h *held) judgement(obs attempt.Observation, now time.Time, grace time.Duration) (j attempt.Judged, ends bool) {
+	age := now.Sub(h.createdAt)
+	switch ending, text, stuck := obs.StartError(); {
+	case stuck && h.stopOnStartError:
+		return attempt.Judged{Ending: ending, Text: text}, true
+	case !obs.Started() && age >= h.startTimeout:
+		return attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)}, true
+	case age >= h.deadline+grace:
+		return attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,
+			Text: fmt.Sprintf("the Job ran past its deadline of %s and Kubernetes had not stopped it", h.deadline)}, true
+	}
+	return attempt.Judged{}, false
 }
 
 // reportRunning reports the start of h's main container once.
@@ -725,15 +767,46 @@ func (o *Owner) end(ctx context.Context, h *held, j attempt.Judged) {
 // endJudged notes the judgement on the Job, then deletes the Job. Nothing is
 // deleted while the note cannot be written, so a restarted worker ends the
 // attempt with what it reads there; both are tried again at the next check
-// while the Job stands.
+// while a live read shows the Job due (ensureDeleted).
 func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 	if err := o.jobs.Judge(ctx, h.name, judged); err != nil {
-		o.logger.Warn("Noting the judgement on the Job failed; the Job is deleted once it is noted", "job_name", h.name, "error", err)
+		o.logger.Warn("Noting the judgement on the Job failed; it is noted and the Job deleted at a later read that shows the Job still due", "job_name", h.name, "error", err)
 		return
 	}
 	if err := o.jobs.Delete(ctx, h.name); err != nil {
-		o.logger.Warn("Deleting the Job failed; deleted again at the next check", "job_name", h.name, "error", err)
+		o.logger.Warn("Deleting the Job failed; deleted again at a later read that shows the Job still due", "job_name", h.name, "error", err)
+		return
 	}
+	o.mu.Lock()
+	h.deleted = true
+	o.mu.Unlock()
+}
+
+// deleteDue reports whether obs shows the Job of the attempt h, which the
+// worker judged, standing while the worker's own Delete has not gone
+// through (the note or the Delete failed, or a restarted worker found the
+// judgement on the Job and has not deleted it yet), and the attempt not
+// decided: a container that exited already leaves its Job to end on its
+// own, its record kept with the judgement.
+func (o *Owner) deleteDue(h *held, obs attempt.Observation) bool {
+	o.mu.Lock()
+	judged, deleted := h.judged, h.deleted
+	o.mu.Unlock()
+	return judged != nil && !deleted && obs.JobPresent && !obs.JobDeleting && !obs.Decided()
+}
+
+// ensureDeleted notes the judgement on the Job of the attempt h and deletes
+// the Job when live shows it due (deleteDue). Its callers pass a live read
+// only: a copy that lags could still show standing the Job of a pod that
+// already finished, whose record is then sealed instead.
+func (o *Owner) ensureDeleted(ctx context.Context, h *held, live attempt.Observation) {
+	if !o.deleteDue(h, live) {
+		return
+	}
+	o.mu.Lock()
+	judged := *h.judged
+	o.mu.Unlock()
+	o.endJudged(ctx, h, judged)
 }
 
 // mainName names the recipe's main container of the attempt's pod.

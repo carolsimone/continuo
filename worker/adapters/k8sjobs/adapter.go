@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
+	batchlisters "k8s.io/client-go/listers/batch/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
 )
@@ -41,7 +43,9 @@ type Jobs struct {
 	clientset kubernetes.Interface
 	settings  Settings
 	changes   chan string
-	// pods reads the pods the watch holds; nil until Watch started.
+	// jobLister and podLister read the watch's copy of the worker's Jobs and
+	// their pods; nil until the watch's first list is done.
+	jobLister batchlisters.JobLister
 	podLister corelisters.PodLister
 }
 
@@ -58,9 +62,11 @@ func New(clientset kubernetes.Interface, settings Settings) *Jobs {
 // selector selects the Jobs this worker created, and their pods.
 func (j *Jobs) selector() string { return recipe.WorkerLabel + "=" + j.settings.WorkerID }
 
-// Watch watches the worker's Jobs and pods until ctx ends, sending the name
-// of a Job whose Job or pods changed on Changes. It returns once the watch's
-// first list is done.
+// Watch watches the worker's Jobs and pods until ctx ends, keeping a copy of
+// each one the watch delivers, and sending the name of a Job whose Job or
+// pods changed on Changes once the copy holds the change. It returns once
+// the watch's first list is done; Observe and PodAddresses read the copy
+// from then on.
 func (j *Jobs) Watch(ctx context.Context) error {
 	factory := informers.NewSharedInformerFactoryWithOptions(j.clientset, 10*time.Minute,
 		informers.WithNamespace(j.settings.Namespace),
@@ -99,13 +105,32 @@ func (j *Jobs) Watch(ctx context.Context) error {
 	if _, err := podInformer.AddEventHandler(handler); err != nil {
 		return fmt.Errorf("watch the pods of the worker's Jobs: %w", err)
 	}
-	lister := factory.Core().V1().Pods().Lister()
+	jobLister, podLister := factory.Batch().V1().Jobs().Lister(), factory.Core().V1().Pods().Lister()
 	factory.Start(ctx.Done())
 	if !cache.WaitForCacheSync(ctx.Done(), jobInformer.HasSynced, podInformer.HasSynced) {
 		return fmt.Errorf("watch the worker's Jobs: %w", ctx.Err())
 	}
-	j.podLister = lister
+	j.jobLister, j.podLister = jobLister, podLister
 	return nil
+}
+
+// copiedPods returns the pods of the Job of the name the watch's copy holds,
+// by name, and false before the watch's first list is done.
+func (j *Jobs) copiedPods(name string) ([]*corev1.Pod, bool) {
+	if j.podLister == nil {
+		return nil, false
+	}
+	pods, err := j.podLister.Pods(j.settings.Namespace).List(labels.SelectorFromSet(labels.Set{jobNameLabel: name}))
+	if err != nil {
+		return nil, false
+	}
+	return sortedByName(pods), true
+}
+
+// sortedByName orders pods by name, as the API server lists them, so every read
+// of a Job's pods sees them in the same order.
+func sortedByName(pods []*corev1.Pod) []*corev1.Pod {
+	return slices.SortedFunc(slices.Values(pods), func(a, b *corev1.Pod) int { return strings.Compare(a.Name, b.Name) })
 }
 
 // PodAddresses returns the IP address of every pod of the Job of the name
@@ -114,23 +139,16 @@ func (j *Jobs) Watch(ctx context.Context) error {
 // them live when that copy shows no address yet, as for a pod the watch has
 // not seen get one.
 func (j *Jobs) PodAddresses(ctx context.Context, job string) ([]string, error) {
-	if j.podLister != nil {
-		pods, err := j.podLister.Pods(j.settings.Namespace).List(labels.SelectorFromSet(labels.Set{jobNameLabel: job}))
-		if err == nil {
-			if addrs := addressesOf(pods); len(addrs) > 0 {
-				return addrs, nil
-			}
+	if pods, ok := j.copiedPods(job); ok {
+		if addrs := addressesOf(pods); len(addrs) > 0 {
+			return addrs, nil
 		}
 	}
 	live, err := j.podsOf(ctx, job)
 	if err != nil {
 		return nil, err
 	}
-	pods := make([]*corev1.Pod, 0, len(live))
-	for i := range live {
-		pods = append(pods, &live[i])
-	}
-	return addressesOf(pods), nil
+	return addressesOf(live), nil
 }
 
 func addressesOf(pods []*corev1.Pod) []string {
@@ -185,15 +203,48 @@ func creationOf(job *batchv1.Job) time.Time {
 	return job.CreationTimestamp.Time
 }
 
-// Observe reads the Job of the name and its pods.
+// Observe returns what the watch's copy holds of the Job of the name and its
+// pods, with no request to the API server. It reads them live (ObserveLive)
+// before the watch's first list is done, and when the copy holds no Job of
+// the name: one created a moment ago that the watch has not delivered yet,
+// one that is gone, or one the watch leaves out, without the worker's label.
 func (j *Jobs) Observe(ctx context.Context, name string) (attempt.Observation, error) {
-	var o attempt.Observation
+	if j.jobLister == nil {
+		return j.ObserveLive(ctx, name)
+	}
+	job, err := j.jobLister.Jobs(j.settings.Namespace).Get(name)
+	if err != nil {
+		return j.ObserveLive(ctx, name)
+	}
+	pods, ok := j.copiedPods(name)
+	if !ok {
+		return j.ObserveLive(ctx, name)
+	}
+	return observationOf(job, pods), nil
+}
+
+// ObserveLive reads the Job of the name and its pods from the API server: a
+// Get of the Job and a List of the pods labelled with its name.
+func (j *Jobs) ObserveLive(ctx context.Context, name string) (attempt.Observation, error) {
 	job, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Get(ctx, name, metav1.GetOptions{})
 	switch {
 	case k8serrors.IsNotFound(err):
+		job = nil
 	case err != nil:
 		return attempt.Observation{}, fmt.Errorf("read Job %s: %w", name, err)
-	default:
+	}
+	pods, err := j.podsOf(ctx, name)
+	if err != nil {
+		return attempt.Observation{}, err
+	}
+	return observationOf(job, pods), nil
+}
+
+// observationOf turns job, nil when it is gone, and its pods into an
+// Observation.
+func observationOf(job *batchv1.Job, pods []*corev1.Pod) attempt.Observation {
+	var o attempt.Observation
+	if job != nil {
 		o.JobPresent, o.JobDeleting = true, job.DeletionTimestamp != nil
 		for _, c := range job.Status.Conditions {
 			if c.Status != corev1.ConditionTrue {
@@ -207,29 +258,30 @@ func (j *Jobs) Observe(ctx context.Context, name string) (attempt.Observation, e
 			}
 		}
 	}
-	pods, err := j.podsOf(ctx, name)
-	if err != nil {
-		return attempt.Observation{}, err
-	}
 	for _, p := range pods {
 		o.Pods = append(o.Pods, podOf(p))
 	}
-	return o, nil
+	return o
 }
 
-func (j *Jobs) podsOf(ctx context.Context, name string) ([]corev1.Pod, error) {
+// podsOf lists the pods of the Job of the name from the API server, by name.
+func (j *Jobs) podsOf(ctx context.Context, name string) ([]*corev1.Pod, error) {
 	list, err := j.clientset.CoreV1().Pods(j.settings.Namespace).List(ctx, metav1.ListOptions{LabelSelector: jobNameLabel + "=" + name})
 	if err != nil {
 		return nil, fmt.Errorf("list the pods of Job %s: %w", name, err)
 	}
-	return list.Items, nil
+	pods := make([]*corev1.Pod, 0, len(list.Items))
+	for i := range list.Items {
+		pods = append(pods, &list.Items[i])
+	}
+	return sortedByName(pods), nil
 }
 
 // podOf reads a pod of the worker's Job. In the pod of a recipe with
 // outputs, whose main container is the stage-out step, the recipe's main
 // container is the last init container: it is read as the pod's main
 // container, and the stage-out step on its own.
-func podOf(p corev1.Pod) attempt.Pod {
+func podOf(p *corev1.Pod) attempt.Pod {
 	out := attempt.Pod{Name: p.Name, Phase: string(p.Status.Phase), Reason: p.Status.Reason, Message: p.Status.Message,
 		Deleting: p.DeletionTimestamp != nil}
 	inits := p.Spec.InitContainers
@@ -288,11 +340,15 @@ func (j *Jobs) Delete(ctx context.Context, name string) error {
 }
 
 // ReadLog reads the log of the container of the name, init or main, of the
-// Job's first pod; a Job with no pod has none.
+// Job's first pod by name, which it finds in the watch's copy, or lists live
+// when the copy holds none; a Job with no pod has none.
 func (j *Jobs) ReadLog(ctx context.Context, name, container string) (string, bool, error) {
-	pods, err := j.podsOf(ctx, name)
-	if err != nil || len(pods) == 0 {
-		return "", err == nil, err
+	pods, ok := j.copiedPods(name)
+	if !ok || len(pods) == 0 {
+		var err error
+		if pods, err = j.podsOf(ctx, name); err != nil || len(pods) == 0 {
+			return "", err == nil, err
+		}
 	}
 	pod := pods[0]
 	stream, err := j.clientset.CoreV1().Pods(j.settings.Namespace).GetLogs(pod.Name,

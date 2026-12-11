@@ -192,13 +192,16 @@ func (o *Owner) listUntilAnswered(ctx context.Context, log *slog.Logger) ([]port
 }
 
 // beginStop stops the attempt h unless it already reached its own end, and
-// reports whether its pods are still to be waited for. An attempt that ended
-// keeps its own result and needs no wait. One whose container already
-// exited, or whose Job finished, keeps its own result too: its Job is not
-// deleted, and its pods are waited for. Any other is judged stopped, the
-// judgement noted on its Job, and its Job deleted.
+// reports whether its pods are still to be waited for. It decides on a live
+// read, since deleting the Job cannot be undone. An attempt that ended keeps
+// its own result and needs no wait. One whose container already exited, or
+// whose Job finished, keeps its own result too: its Job is not deleted, and
+// its pods are waited for. Any other is judged stopped, the judgement noted
+// on its Job, and its Job deleted, unless the worker ended it itself and
+// deleted its Job already: its own judgement stands, and its pods are waited
+// for.
 func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
-	if obs, err := o.jobs.Observe(ctx, h.name); err == nil {
+	if obs, err := o.jobs.ObserveLive(ctx, h.name); err == nil {
 		switch {
 		case obs.Ended():
 			log.Info("The attempt ended before the stop reached the worker; it keeps its own result", "job_name", h.name)
@@ -209,14 +212,25 @@ func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
 		}
 	}
 	judged := o.judge(h, attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: stopText})
+	o.mu.Lock()
+	deleted := h.deleted
+	o.mu.Unlock()
+	if deleted {
+		log.Info("The worker already ended the attempt and deleted its Job; the stop waits for its pods", "job_name", h.name, "ending", judged.Ending)
+		return true
+	}
 	log.Warn("Stopping an attempt; its Job is deleted", "job_name", h.name, "ending", judged.Ending)
 	o.endJudged(ctx, h, judged)
 	return true
 }
 
 // awaitStopped waits until no pod of any of the attempts hs can run again,
-// however long that takes, deleting again the Job of an attempt judged
-// stopped while it stands, and logging every StopWarn that it still waits. It
+// however long that takes, deleting the Job of an attempt judged stopped
+// until its Delete went through (ensureDeleted), and logging every StopWarn
+// that it still waits. It reads the watch's copy every StopPoll. It reads
+// again live an attempt the copy shows ended, since the next intent may
+// start a pod once none of these can run, and one whose judged Job the copy
+// shows due to be deleted, which it deletes only on that live read. It
 // reports false when the worker ends first.
 func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) bool {
 	warnAt := o.now().Add(o.cfg.StopWarn)
@@ -225,6 +239,11 @@ func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) 
 		var left []*held
 		for _, h := range hs {
 			obs, err := o.jobs.Observe(ctx, h.name)
+			live := false
+			if err == nil && (obs.Ended() || o.deleteDue(h, obs)) {
+				obs, err = o.jobs.ObserveLive(ctx, h.name)
+				live = true
+			}
 			switch {
 			case err != nil:
 				if warn() {
@@ -235,11 +254,8 @@ func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) 
 			case obs.Ended():
 				continue
 			}
-			o.mu.Lock()
-			judged := h.judged
-			o.mu.Unlock()
-			if judged != nil && obs.JobPresent && !obs.JobDeleting {
-				o.endJudged(ctx, h, *judged)
+			if live {
+				o.ensureDeleted(ctx, h, obs)
 			}
 			left = append(left, h)
 		}

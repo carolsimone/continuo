@@ -117,7 +117,7 @@ func TestAStopOfAnUntrackedAttemptDeletesAJobKubernetesStillHolds(t *testing.T) 
 	r := start(t, jobs)
 	jobs.mu.Lock()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, obs: running(time.Now())}
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: running(time.Now())}
 	jobs.mu.Unlock()
 
 	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
@@ -233,7 +233,7 @@ func TestAClaimOfAStoredAttemptReadsItsJob(t *testing.T) {
 	sealed := attempt.Record{Attempt: "a-1", Intent: 4, Ending: pkgmodel.WorkerEndingNone}.Sealed()
 	at := time.Now()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 4, CreatedAt: at},
-		obs: ended(0), sealed: &sealed, storedAt: &at}
+		live: ended(0), sealed: &sealed, storedAt: &at}
 	r := start(t, jobs)
 
 	require.NoError(t, r.owner.Take(context.Background(), claim(5, "a-1")))
@@ -263,7 +263,7 @@ func TestAClaimOfAnUnfollowedJobFollowsIt(t *testing.T) {
 	r := start(t, jobs)
 	jobs.mu.Lock()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 4, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, obs: attempt.Observation{JobPresent: true}}
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
 	jobs.mu.Unlock()
 
 	require.NoError(t, r.owner.Take(context.Background(), claim(5, "a-1")))
@@ -323,7 +323,7 @@ func TestAClaimWhoseJobsCannotBeListedReportsTheJobItFindsLater(t *testing.T) {
 	sealed := attempt.Record{Attempt: "a-7", Intent: 3, Ending: pkgmodel.WorkerEndingNone}.Sealed()
 	jobs.mu.Lock()
 	jobs.jobs["job-7"] = &fakeJob{held: ports.HeldJob{Name: "job-7", Attempt: "a-7", Intent: 3, CreatedAt: time.Now()},
-		obs: ended(0), sealed: &sealed}
+		live: ended(0), sealed: &sealed}
 	jobs.mu.Unlock()
 	jobs.failListing(errors.New("the server is down"))
 
@@ -376,7 +376,7 @@ func TestAStopOfAnUntrackedAttemptWaitsForKubernetesToListTheJobs(t *testing.T) 
 	r := start(t, jobs)
 	jobs.mu.Lock()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, obs: running(time.Now())}
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: running(time.Now())}
 	jobs.mu.Unlock()
 	jobs.failListing(errors.New("the server is down"))
 
@@ -398,8 +398,8 @@ func TestAStopOfAnUntrackedAttemptWithASealedRecordSendsItUnlessStored(t *testin
 	stored := attempt.Record{Attempt: "a-2", Intent: 2, Ending: pkgmodel.WorkerEndingNone}.Sealed()
 	at := time.Now()
 	jobs.mu.Lock()
-	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: at}, obs: ended(0), sealed: &sealed}
-	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: at}, obs: ended(0), sealed: &stored, storedAt: &at}
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: at}, live: ended(0), sealed: &sealed}
+	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: at}, live: ended(0), sealed: &stored, storedAt: &at}
 	jobs.mu.Unlock()
 
 	require.NoError(t, r.owner.Take(context.Background(), stop(3, "a-2")))
