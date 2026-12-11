@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	domain "github.com/carolsimone/continuo/execution-controller/domain/workerconn"
@@ -199,7 +201,7 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 		return err
 	}
 	refuse := func(why string) error {
-		why = clipTo(why, refusalBytes)
+		why = refusal(why)
 		log.Warn("File refused", "attempt", clip(first.GetAttempt()), "kind", clip(first.GetKind()), "file", clip(first.GetFile()), "reason", why)
 		return stream.SendAndClose(&workerv1.FileStored{Refused: why})
 	}
@@ -260,13 +262,22 @@ const (
 // longer.
 func clip(s string) string { return clipTo(s, clippedBytes) }
 
-// clipTo is the start of s, at most n bytes, marked with "..." when s is
-// longer.
+// clipTo is the start of s, at most n bytes and never part of a character,
+// marked with "..." when s is longer.
 func clipTo(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
 	return s[:n] + "..."
+}
+
+// refusal is why, as a refusal carries it: at most refusalBytes and valid
+// UTF-8, as a proto string must be, whatever it quotes.
+func refusal(why string) string {
+	return strings.ToValidUTF8(clipTo(why, refusalBytes), "?")
 }
 
 // errOutputTooLarge is what reading an output past
@@ -322,10 +333,10 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 	case errors.Is(err, errStampsAfterData):
 		return refuse(errStampsAfterData.Error())
 	case err != nil:
-		log.Error("Storing a delivered output failed", "attempt", attempt, "file", first.GetFile(), "error", err)
+		log.Error("Storing a delivered output failed", "attempt", attempt, "file", clip(first.GetFile()), "error", err)
 		return status.Error(codes.Unavailable, "execution-controller could not store the file; deliver it again")
 	}
-	log.Info("Output stored", "attempt", attempt, "file", first.GetFile(), "bytes", body.read, "location", location)
+	log.Info("Output stored", "attempt", attempt, "file", clip(first.GetFile()), "bytes", body.read, "location", location)
 	return stream.SendAndClose(&workerv1.FileStored{Location: location})
 }
 
@@ -374,8 +385,9 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnection_FetchServer) error {
 	ctx := stream.Context()
 	id := identityFrom(ctx)
-	log := s.logger.With("tenant", id.TenantID, "worker", id.WorkerID, "attempt", req.GetAttempt(), "file", req.GetFile())
+	log := s.logger.With("tenant", id.TenantID, "worker", id.WorkerID, "attempt", clip(req.GetAttempt()), "file", clip(req.GetFile()))
 	header := func(h *workerv1.FetchHeader) error {
+		h.Refused = refusal(h.GetRefused())
 		return stream.Send(&workerv1.FetchChunk{Body: &workerv1.FetchChunk_Header{Header: h}})
 	}
 	if s.files == nil {
@@ -383,7 +395,7 @@ func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnect
 	}
 	attempt, err := uuid.Parse(req.GetAttempt())
 	if err != nil {
-		return header(&workerv1.FetchHeader{Refused: fmt.Sprintf("attempt %q is no attempt id", req.GetAttempt())})
+		return header(&workerv1.FetchHeader{Refused: fmt.Sprintf("attempt %q is no attempt id", clip(req.GetAttempt()))})
 	}
 	opened, err := s.files.Open(ctx, id, attempt, req.GetFile(), req.GetHave())
 	switch {
@@ -391,7 +403,7 @@ func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnect
 		log.Error("Opening an input for the worker failed", "error", err)
 		return status.Error(codes.Unavailable, "execution-controller could not read the file; fetch it again")
 	case opened.Refused != "":
-		log.Warn("Input refused", "reason", opened.Refused)
+		log.Warn("Input refused", "reason", refusal(opened.Refused))
 		return header(&workerv1.FetchHeader{Refused: opened.Refused})
 	case opened.Absent:
 		return header(&workerv1.FetchHeader{Absent: true})

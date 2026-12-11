@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/carolsimone/continuo/execution-controller/adapters/postgres"
 	s3adapter "github.com/carolsimone/continuo/execution-controller/adapters/s3"
@@ -434,6 +435,17 @@ func TestAnOutputsStampsCrossInTheChunksBeforeItsData(t *testing.T) {
 	unnamed := deliver(&workerv1.FileChunk{File: strings.Repeat("\x01", 3<<20), Data: archive.Bytes()})
 	assert.Contains(t, unnamed.GetRefused(), "names no file")
 	assert.LessOrEqual(t, len(unnamed.GetRefused()), 4096+3)
+
+	// A refusal cut short is still valid UTF-8, which a proto string must be,
+	// whatever characters it quotes.
+	nonASCII := deliver(&workerv1.FileChunk{File: strings.Repeat("€", 1<<20), Data: archive.Bytes()})
+	assert.Contains(t, nonASCII.GetRefused(), "names no file")
+	assert.True(t, utf8.ValidString(nonASCII.GetRefused()))
+
+	// A fetch refusal stays within a message too.
+	header, _ := fetch(t, h.dial(t, cert), strings.Repeat("\x01", 3<<20), "parse-cache", "")
+	assert.Contains(t, header.GetRefused(), "is no attempt id")
+	assert.LessOrEqual(t, len(header.GetRefused()), 4096+3)
 }
 
 // fakeStamp is a value of a stamp's shape, 64 lowercase hex characters, made
