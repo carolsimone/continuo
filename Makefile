@@ -542,13 +542,28 @@ test-topology:
 # titles are accepted and which labels each yields, and (against a stub gh)
 # the add and remove calls that keep a pull request's type labels equal to its
 # title.
-# ci-failed-tests_test.sh runs ci-failed-tests.sh, which prints the Go test
-# failures of one GitHub Actions job from its log, against a stub gh: a job id,
-# and a job URL read on its own host and repository; the log's timestamps and
-# colour codes stripped; a multiline assertion kept whole and the lines that
-# are no failure left out; a log with no Go test failure, a build error that
-# names "Error:" included (status 1); a log that cannot be read and an argument
-# that names no job (status 2).
+# ci-failed-tests_test.sh runs ci-failed-tests.sh, which prints why one GitHub
+# Actions job failed, against a stub gh that answers the logs API and the jobs
+# API (the script's own --jq filter applied by jq): a job id, and a job URL
+# read on its own host and repository; the log's timestamps, colour codes and
+# first-line byte order mark stripped; a multiline assertion kept whole, the
+# lines that are no failure left out, and no failed step printed, also with no
+# temporary file to be made. A log with no Go test failure, a build error that
+# names "Error:" included (status 1), prints the failed (or cancelled) step,
+# then up to 30 lines before its first ##[error] line after its opening line,
+# and that line, nothing after it. The window ends at that line, not at the
+# ##[error] of a step before it, in the second it starts (one that ran entirely
+# in that second included, "Set up job" and skipped steps not counted), nor at
+# that of a step after it, in the second it ends (counted from the jobs API,
+# also when the failed step wrote none, or ran in one second between two
+# others), nor at one stamped, to the second, after it ended. A failed post
+# step, a step with no opening line (bounded by its end too), a start in
+# another form, a job whose steps cannot be read or report no failure, a log
+# with no ##[error] line, a long log and a line that is not valid UTF-8 each
+# get their own case, and a message gh writes beside a good answer stays out
+# of the step's name. A log that cannot be read (its error body and error
+# output printed, or the body alone with no temporary file) and an argument
+# that names no job give status 2.
 # wait-for-pr_test.sh runs wait-for-pr.sh, the wait on a pull request's checks
 # and new review comments, against a stub gh that prints gh's hint on every
 # call: green, red and pending checks, green checks that wait for every
