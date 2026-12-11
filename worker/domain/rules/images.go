@@ -31,8 +31,8 @@ const (
 )
 
 // parseImage reads the repository of ref, host/path[:tag][@digest]; Check
-// reads the digest. A first component that
-// holds a '.' or a ':', or is "localhost", is the registry host; otherwise
+// reads the digest. A first component that holds a '.' or a ':', or is
+// "localhost" in any case, is the registry host; otherwise
 // the name lies on Docker Hub, under library/ when it is a single word, and
 // index.docker.io is docker.io. It reports false for a reference that does not
 // follow the grammar.
