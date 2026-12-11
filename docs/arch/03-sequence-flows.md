@@ -1947,7 +1947,7 @@ Step by step:
    A repeated cancel adds the attempts it names while that row is unsent, and, once one was sent, writes nothing for attempts a sent StopRun named and a new StopRun naming only the attempts no sent StopRun named, since a sent StopRun does not change.
    execution-controller makes no Kubernetes call for these attempts and its own read of the run's Jobs selects `!continuo.dev/worker`.
 3. The instance holding the worker's lease numbers the StopRun in order with the worker's other intents and always sends it, whatever the state of its attempts, so a Run numbered before it is acted on before it.
-4. The worker remembers the run as stopped for 24 hours, so a Run of it that reaches the worker later is refused with `refused` and `run_fenced` and creates no Job.
+4. The worker remembers the run as stopped for 24 hours, so a Run of it that reaches the worker later is refused with `refused` and `run_fenced` and creates no Job (a Run sent again for an attempt it follows or sealed is answered as before).
    It deletes every Job of the named attempts and every Job labelled with the run, then acts on no later intent until no pod of any of them can run again.
 5. Each attempt is answered with its exit record.
    The ending `stopped`, `refused` with `run_fenced`, and `vanished` or `unknown_attempt` under a stop end the attempt `stopped`.
@@ -2000,7 +2000,7 @@ Step by step:
    The Stop was written before the retry's Run, so it is numbered first: the worker deletes the old attempt's Job and waits until no pod of it can run before it creates the retry's Job.
    A Stop of an attempt that never got a Job finds nothing, and the retry simply runs.
 
-- The worker never creates a Job after the Run's start-by time by its own clock (`start_by_passed`), and refuses every Run with `clock_off` while its clock is more than 10 seconds off the database's, whose time execution-controller's heartbeats carry, the first right after Welcome.
+- The worker never creates a Job after the Run's start-by time by its own clock (`start_by_passed`), and refuses every Run with `clock_off` (a Run sent again for an attempt it follows or sealed is answered as before) while its clock is more than 10 seconds off the database's, whose time execution-controller's heartbeats carry, the first right after Welcome.
   So the 30-second margin leaves at least 20 seconds for an answer to arrive, and the worker never starts a Job execution-controller has given up on.
 
 ## Why These Diagrams Are Not Enough On Their Own

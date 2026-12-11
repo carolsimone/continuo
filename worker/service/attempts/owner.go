@@ -243,6 +243,8 @@ func (o *Owner) Restore(ctx context.Context) error {
 			o.unstored[j.Attempt] = &unstored{record: *j.Sealed, job: j.Name}
 		case j.Sealed == nil:
 			o.held[j.Name] = heldOf(j)
+			o.record.Info("Found a Job of the worker's at start; the worker follows it", "event", eventJobFound,
+				"number", j.Intent, "attempt", j.Attempt, "job_name", j.Name)
 		}
 	}
 	o.logger.Info("Found the worker's Jobs", "followed", len(o.held), "records_to_send", len(o.unstored))
@@ -363,9 +365,9 @@ func (o *Owner) actOnIntents(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case in := <-o.intents:
-			// A stopping worker acts on no intent queued behind one its stop
-			// cut: the answer would carry a "done up to" past that intent,
-			// which execution-controller would then never send again.
+			// A stopping worker acts on no queued intent: an answer could
+			// carry a "done up to" past an intent whose creation the stop
+			// cut, which execution-controller would then never send again.
 			if ctx.Err() != nil {
 				return
 			}

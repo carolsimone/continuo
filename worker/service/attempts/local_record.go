@@ -20,14 +20,14 @@ const (
 	// container's name, image, Secrets and command (containerLines).
 	eventRecipeReceived = "recipe_received"
 	// eventRunSentAgain: a Run sent again for an attempt whose Job the worker
-	// follows, or whose record it sealed, answered as before with no check,
-	// rule or creation; "answer" says how: answerAccepted (the Run is reported
+	// follows, or whose record it sealed, answered with no check, rule or
+	// creation; "answer" says how: answerAccepted (the Run is reported
 	// accepted) or answerRecord (the sealed record is sent again).
 	eventRunSentAgain = "run_sent_again"
 	// eventRecipeAccepted: the recipe of a Run of an attempt whose Job the
 	// worker neither follows nor holds a sealed record of passed the worker's
-	// rules; a Run sent again for one of those is answered as before
-	// (eventRunSentAgain) and judged by no rule.
+	// rules. A Run sent again for an attempt it follows or sealed is answered
+	// as before (eventRunSentAgain) and judged by no rule.
 	eventRecipeAccepted = "recipe_accepted"
 	// eventRecipeRefused names the worker_refusal word of the rule, "rule":
 	// a Run refused before any Job, or an attempt whose required input does
@@ -42,6 +42,11 @@ const (
 	// Job; Kubernetes may have saved it, and the restarted worker then follows
 	// it. The Run is left unanswered and sent again.
 	eventJobCreationCut = "job_creation_cut"
+	// eventJobFound: the worker found a Job of its own whose record is not
+	// sealed when it started, and follows it: a Job an earlier worker created,
+	// or one a stop's cut creation left in Kubernetes. The line carries the
+	// Job's noted intent number, attempt and name.
+	eventJobFound = "job_found"
 	// eventJobNotCreated names why the worker created no Job for a Run whose
 	// recipe passed the rules, "why": the worker_ending word of its record,
 	// name_taken or launch_failed.

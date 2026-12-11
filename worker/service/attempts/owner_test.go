@@ -389,6 +389,8 @@ type rig struct {
 	files *fakeFiles
 	// record is the owner's local record (WithRecord).
 	record *logLines
+	// stop stops the owner, as the worker's stop does.
+	stop context.CancelFunc
 }
 
 // testRules are the worker's rules as the chart sets them for these tests'
@@ -484,7 +486,7 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	t.Cleanup(func() { assert.Empty(t, logs.events(), "every line with an event is the local record's") })
 	require.NoError(t, o.Restore(ctx))
 	go o.Run(ctx, files, outputs)
-	return rig{owner: o, jobs: jobs, files: files, record: record}
+	return rig{owner: o, jobs: jobs, files: files, record: record, stop: cancel}
 }
 
 func run(number uint64, att, name string) protocol.Intent {

@@ -17,7 +17,7 @@ What a worker sends right after Welcome on every connection: one progress messag
 _Avoid_: state dump, sync, inventory (a release's snapshot is a **Release**, in the root `GLOSSARY.md`)
 
 **StopRun**:
-An intent that asks the worker to end every attempt of one run and to refuse any later Run of it. The worker deletes the run's Jobs, waits until their pods are gone, and answers each attempt with its exit record.
+An intent that asks the worker to end every attempt of one run and to refuse any later Run of it (a Run sent again for an attempt the worker follows or sealed is answered as before). The worker deletes the run's Jobs, waits until their pods are gone, and answers each attempt with its exit record.
 _Avoid_: cancel (a person or run-controller cancels a run; the StopRun is how execution-controller tells the worker), kill, abort
 
 **Claim**:
@@ -33,5 +33,5 @@ The worker's rule that a scratch folder a container with a Secret reads is writt
 _Avoid_: folder policy, mount rule, policy file (the tenant's own list)
 
 **Local record**:
-The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, and each container's image, Secrets and command) and every decision it takes on one: accepted, refused with its rule, sent again and answered as before, Job created, Job not created, Job creation cut by the worker's stop, Job deleted. A company's own security tools read them to check what ran without asking continuo.
+The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, and each container's image, Secrets and command) and every decision it takes on one: accepted, refused with its rule, sent again and answered as before, Job created, Job not created, Job creation cut by the worker's stop, Job found when the worker starts, Job deleted. A company's own security tools read them to check what ran without asking continuo.
 _Avoid_: audit log (the ui's audit lines are another thing), journal, trail
