@@ -24,15 +24,19 @@ type Cluster interface {
 	// EndMain makes that container exit with exit code 0, so its pod
 	// succeeds and the Job completes.
 	EndMain(t testing.TB, name string)
+	// HoldUnwatched puts a Job of the name in Kubernetes, with one pod, that
+	// the watch never delivers: a Job that does not carry the worker's label.
+	HoldUnwatched(t testing.TB, name string)
 }
 
 // changeWait is how long a change may take to reach Changes.
 const changeWait = 30 * time.Second
 
 // RunReadContract holds the cluster newCluster builds to the behaviour every
-// ports.Jobs shares: ObserveLive shows a change as soon as it is written, and
-// Observe shows it once its change arrived on Changes. Each test gets a
-// cluster of its own, holding no Job.
+// ports.Jobs shares: ObserveLive shows a change as soon as it is written,
+// Observe shows it once its change arrived on Changes, and Observe reads live
+// a Job the watch's copy does not hold. Each test gets a cluster of its own,
+// holding no Job.
 func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 	t.Helper()
 	ctx := context.Background()
@@ -48,9 +52,21 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		}
 	})
 
+	t.Run("a Job the watch's copy does not hold reads live", func(t *testing.T) {
+		c := newCluster(t)
+		c.HoldUnwatched(t, "job-x")
+		obs, err := c.Observe(ctx, "job-x")
+		require.NoError(t, err)
+		assert.True(t, obs.JobPresent)
+		assert.Len(t, obs.Pods, 1)
+		live, err := c.ObserveLive(ctx, "job-x")
+		require.NoError(t, err)
+		assert.Equal(t, live, obs)
+	})
+
 	t.Run("a change shows live at once and from the watch's copy once it arrived", func(t *testing.T) {
 		c := newCluster(t)
-		r := Recipe("job-1")
+		r := recipeOf("job-1")
 		_, adopted, err := c.Create(ctx, "a-1", 1, r)
 		require.NoError(t, err)
 		require.False(t, adopted)
@@ -76,7 +92,7 @@ func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 		assert.Equal(t, r.Containers[0].Name, live.Pods[0].Main.Name)
 		assert.True(t, live.Pods[0].Main.Terminated)
 		assert.Equal(t, int32(0), live.Pods[0].Main.ExitCode)
-		copied := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return o.Ended() })
+		copied := ObservedOnceChanged(t, c, "job-1", func(o attempt.Observation) bool { return o.Ended() && o.JobSucceeded })
 		assert.Equal(t, live, copied, "the watch's copy holds what the live read showed")
 	})
 }
@@ -107,9 +123,9 @@ func ObservedOnceChanged(t testing.TB, jobs ports.Jobs, name string, done func(a
 	}
 }
 
-// Recipe is a recipe of the Job of the name whose one container runs an image
-// the API server accepts.
-func Recipe(name string) recipe.Recipe {
+// recipeOf is a recipe of the Job of the name whose one container runs an
+// image the API server accepts.
+func recipeOf(name string) recipe.Recipe {
 	return recipe.Recipe{Version: recipe.Version,
 		Job: recipe.Job{Name: name, Kind: recipe.KindTask, Labels: map[string]string{"app": "dbt-job"},
 			StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},

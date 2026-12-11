@@ -620,13 +620,14 @@ func (o *Owner) check(ctx context.Context, name string) {
 		o.mu.Unlock()
 		return
 	}
+	judged := h.judged
 	o.mu.Unlock()
 	obs, err := o.jobs.Observe(ctx, name)
 	if err != nil {
 		o.logger.Warn("Reading the Job failed; read again at the next check", "job_name", name, "error", err)
 		return
 	}
-	if _, ends := o.judgement(h, obs); ends || obs.Ended() {
+	if _, ends := h.judgement(obs, o.now(), o.cfg.DeadlineGrace); (judged == nil && ends) || obs.Ended() {
 		if obs, err = o.jobs.ObserveLive(ctx, name); err != nil {
 			o.logger.Warn("Reading the Job live before ending its attempt failed; read again at the next check", "job_name", name, "error", err)
 			return
@@ -646,39 +647,30 @@ func (o *Owner) check(ctx context.Context, name string) {
 		go o.finish(ctx, h, obs)
 		return
 	}
-	o.mu.Lock()
-	judged := h.judged
-	o.mu.Unlock()
 	if judged != nil {
 		if obs.JobPresent && !obs.JobDeleting {
 			o.endJudged(ctx, h, *judged)
 		}
 		return
 	}
-	if j, ends := o.judgement(h, obs); ends {
+	if j, ends := h.judgement(obs, o.now(), o.cfg.DeadlineGrace); ends {
 		o.end(ctx, h, j)
 	}
 }
 
-// judgement returns how the worker judges the attempt h, which it has not
-// judged yet, when obs shows that it cannot start (a start error, when its
-// recipe stops on one), that no container started within its start timeout,
-// or that it ran DeadlineGrace past its deadline; ends is false when none
-// holds.
-func (o *Owner) judgement(h *held, obs attempt.Observation) (j attempt.Judged, ends bool) {
-	o.mu.Lock()
-	judged := h.judged
-	o.mu.Unlock()
-	if judged != nil {
-		return attempt.Judged{}, false
-	}
-	age := o.now().Sub(h.createdAt)
+// judgement returns how the worker judges the attempt h at now when obs
+// shows that it cannot start (a start error, when its recipe stops on one),
+// that no container started within its start timeout, or that it ran grace
+// past its deadline; ends is false when none holds. It reads only what does
+// not change while the worker follows h.
+func (h *held) judgement(obs attempt.Observation, now time.Time, grace time.Duration) (j attempt.Judged, ends bool) {
+	age := now.Sub(h.createdAt)
 	switch ending, text, stuck := obs.StartError(); {
 	case stuck && h.stopOnStartError:
 		return attempt.Judged{Ending: ending, Text: text}, true
 	case !obs.Started() && age >= h.startTimeout:
 		return attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: obs.StartTimeoutText(h.startTimeout)}, true
-	case age >= h.deadline+o.cfg.DeadlineGrace:
+	case age >= h.deadline+grace:
 		return attempt.Judged{Ending: pkgmodel.WorkerEndingDeadlineExceeded,
 			Text: fmt.Sprintf("the Job ran past its deadline of %s and Kubernetes had not stopped it", h.deadline)}, true
 	}

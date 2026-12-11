@@ -58,8 +58,8 @@ type Pod struct {
 // Finished reports whether the pod can never run again.
 func (p Pod) Finished() bool { return p.Phase == PhaseSucceeded || p.Phase == PhaseFailed }
 
-// Observation is what one read showed of an attempt, from the watch's copy
-// or live: its Job, when it exists, and every pod the Job created.
+// Observation is what one read showed of an attempt: its Job, when it
+// exists, and every pod the Job created.
 type Observation struct {
 	JobPresent bool
 	// JobDeleting is true once the Job carries a deletion timestamp.
@@ -109,15 +109,21 @@ func (o Observation) StageOutRan() bool {
 }
 
 // Ended reports whether the attempt has ended: no pod of it can run again,
-// and the Job accounts for that: it finished, or it is being deleted or gone.
-// A Job that holds no pod and has not finished is still creating one.
+// and either a pod of it succeeded, after which the Job never runs another
+// (the worker's Jobs need one completion), or the Job accounts for the end:
+// it finished, or it is being deleted or gone. A pod that failed waits for
+// the Job's own condition, whose reason tells whether the Job's deadline
+// ended it. A Job that holds no pod and has not finished is still creating
+// one.
 func (o Observation) Ended() bool {
+	succeeded := false
 	for _, p := range o.Pods {
 		if !p.Finished() {
 			return false
 		}
+		succeeded = succeeded || p.Phase == PhaseSucceeded
 	}
-	return !o.JobPresent || o.JobDeleting || o.JobSucceeded || o.JobFailed
+	return succeeded || !o.JobPresent || o.JobDeleting || o.JobSucceeded || o.JobFailed
 }
 
 // Decided reports whether the attempt reached its own end, though a pod of it

@@ -77,16 +77,26 @@ func TestObserveShowsAContainersEndFromTheWatchsCopy(t *testing.T) {
 	assert.Empty(t, f.requests.counted(), "the watch's copy answered")
 }
 
+// unwatchedJob creates, as admin, a Job of the name with one pod, both
+// labelled with another worker's id, so the adapter's watch never delivers
+// them.
+func unwatchedJob(t testing.TB, f workerFixture, name string) {
+	t.Helper()
+	labels := map[string]string{recipe.WorkerLabel: "another-worker"}
+	createJob(t, f.admin, f.settings.Namespace, name, labels)
+	_, err := f.admin.CoreV1().Pods(f.settings.Namespace).Create(context.Background(), &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name + "-1", Labels: map[string]string{recipe.WorkerLabel: "another-worker", "job-name": name}},
+		Spec:       podSpec(f.settings.JobServiceAccount)}, metav1.CreateOptions{})
+	require.NoError(t, err)
+}
+
 // A Job the watch's copy does not hold, here because it does not carry the
 // worker's label, is read live: Observe returns the Job and its pod, with a
 // Get of the Job and a List of its pods.
 func TestObserveReadsLiveAJobTheWatchsCopyDoesNotHold(t *testing.T) {
 	f := watching(t)
 	ctx := context.Background()
-	createJob(t, f.admin, f.settings.Namespace, "job-x", map[string]string{recipe.WorkerLabel: "another-worker"})
-	_, err := f.admin.CoreV1().Pods(f.settings.Namespace).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "job-x-1",
-		Labels: map[string]string{recipe.WorkerLabel: "another-worker", "job-name": "job-x"}}, Spec: podSpec(f.settings.JobServiceAccount)}, metav1.CreateOptions{})
-	require.NoError(t, err)
+	unwatchedJob(t, f, "job-x")
 	f.requests.reset()
 
 	obs, err := f.jobs.Observe(ctx, "job-x")
@@ -119,6 +129,11 @@ func (c *apiCluster) EndMain(t testing.TB, name string) {
 	completeJob(t, c.f, name)
 }
 
+func (c *apiCluster) HoldUnwatched(t testing.TB, name string) {
+	t.Helper()
+	unwatchedJob(t, c.f, name)
+}
+
 // The adapter keeps the read contract of ports.Jobs that the attempt owner's
 // fake keeps (attempts.TestFakeJobsKeepsTheReadContract).
 func TestTheAdapterKeepsTheReadContract(t *testing.T) {
@@ -141,7 +156,9 @@ func (noLogStore) DeliverLog(context.Context, string, string) (string, string, e
 // ended, one log read of each container that ran (the main container and the
 // stage-in step; no kubelet runs here, so the API server answers each with an
 // error), and the note that seals the record. Each change of the Job or its
-// pod in between is read from the watch's copy.
+// pod in between is read from the watch's copy. The record is sealed once the
+// pod succeeded, before the Job's Complete condition, which the Job
+// controller would set a moment later.
 func TestOneAttemptSendsTheseRequests(t *testing.T) {
 	f := watching(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -165,11 +182,10 @@ func TestOneAttemptSendsTheseRequests(t *testing.T) {
 	require.NotNil(t, started.Progress.Running, "the main container's start is reported")
 
 	endPod(t, f, pod, 0)
-	completeJob(t, f, r.Job.Name)
 	ended := nextOut(t, owner)
 	require.NotNil(t, ended.Exit)
 	assert.Equal(t, pkgmodel.WorkerEndingNone, ended.Exit.Ending)
-	assert.True(t, ended.Exit.JobSucceeded)
+	assert.False(t, ended.Exit.JobSucceeded, "the Job's Complete condition is not set yet")
 	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 1, "list pods": 1, "get pods/log": 2, "patch jobs": 1},
 		f.requests.counted())
 }

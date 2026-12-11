@@ -26,12 +26,12 @@ import (
 // fakeJob is one Job of fakeJobs.
 type fakeJob struct {
 	held ports.HeldJob
-	// obs is what Kubernetes holds of the Job, which a live read shows, and
-	// seen what the watch's copy holds of it, which Observe shows while it
+	// live is what Kubernetes holds of the Job, which a live read shows, and
+	// copied what the watch's copy holds of it, which Observe shows while it
 	// holds the Job.
-	obs  attempt.Observation
-	seen attempt.Observation
-	log  string
+	live   attempt.Observation
+	copied attempt.Observation
+	log    string
 	// initLogs is what each init container printed, by its name.
 	initLogs map[string]string
 	deleted  bool
@@ -44,7 +44,7 @@ type fakeJob struct {
 }
 
 // fakeJobs is a cluster of Jobs a test shapes by hand, with a watch whose copy
-// of each Job a test can keep behind what Kubernetes holds (setUnseen).
+// of each Job a test can keep behind what Kubernetes holds (setLive).
 type fakeJobs struct {
 	mu        sync.Mutex
 	jobs      map[string]*fakeJob
@@ -116,7 +116,7 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 	}()
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Intent: intent, CreatedAt: time.Now(),
 		StartTimeout: time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
-		StopOnStartError: r.Job.StopOnStartError}, obs: attempt.Observation{JobPresent: true}, seen: attempt.Observation{JobPresent: true}}
+		StopOnStartError: r.Job.StopOnStartError}, live: attempt.Observation{JobPresent: true}, copied: attempt.Observation{JobPresent: true}}
 	return f.jobs[name].held.CreatedAt, false, nil
 }
 
@@ -129,10 +129,10 @@ func (f *fakeJobs) Observe(_ context.Context, name string) (attempt.Observation,
 	switch {
 	case !ok:
 		return attempt.Observation{}, nil
-	case j.seen.JobPresent:
-		return j.seen, nil
+	case j.copied.JobPresent:
+		return j.copied, nil
 	}
-	return j.obs, nil
+	return j.live, nil
 }
 
 // ObserveLive returns what Kubernetes holds of the Job.
@@ -143,7 +143,7 @@ func (f *fakeJobs) ObserveLive(_ context.Context, name string) (attempt.Observat
 	if !ok {
 		return attempt.Observation{}, nil
 	}
-	return j.obs, nil
+	return j.live, nil
 }
 
 // Judge notes the judgement on the Job.
@@ -169,11 +169,11 @@ func (f *fakeJobs) Delete(_ context.Context, name string) error {
 		}
 		j.deletes++
 		if f.podsOutliveDelete {
-			j.obs.JobDeleting, j.seen.JobDeleting = true, true
+			j.live.JobDeleting, j.copied.JobDeleting = true, true
 			return nil
 		}
 		j.deleted = true
-		j.obs, j.seen = attempt.Observation{}, attempt.Observation{}
+		j.live, j.copied = attempt.Observation{}, attempt.Observation{}
 	}
 	return nil
 }
@@ -242,7 +242,7 @@ func (f *fakeJobs) Changes() <-chan string { return f.changes }
 // worker.
 func (f *fakeJobs) set(name string, obs attempt.Observation, log string) {
 	f.mu.Lock()
-	f.jobs[name].obs, f.jobs[name].seen, f.jobs[name].log = obs, obs, log
+	f.jobs[name].live, f.jobs[name].copied, f.jobs[name].log = obs, obs, log
 	f.mu.Unlock()
 	f.changes <- name
 }
@@ -252,25 +252,25 @@ func (f *fakeJobs) set(name string, obs attempt.Observation, log string) {
 // learns of it at its next check or when it looks.
 func (f *fakeJobs) setQuietly(name string, obs attempt.Observation) {
 	f.mu.Lock()
-	f.jobs[name].obs, f.jobs[name].seen = obs, obs
+	f.jobs[name].live, f.jobs[name].copied = obs, obs
 	f.mu.Unlock()
 }
 
-// setUnseen changes what Kubernetes holds of the Job before the watch
+// setLive changes what Kubernetes holds of the Job before the watch
 // delivered the change: a live read shows obs, the watch's copy does not.
-func (f *fakeJobs) setUnseen(name string, obs attempt.Observation) {
+func (f *fakeJobs) setLive(name string, obs attempt.Observation) {
 	f.mu.Lock()
-	f.jobs[name].obs = obs
+	f.jobs[name].live = obs
 	f.mu.Unlock()
 }
 
-// setSeen changes what the watch's copy holds of the Job and tells the
-// worker, while what Kubernetes holds stays as setUnseen left it: the copy
+// setCopy changes what the watch's copy holds of the Job and tells the
+// worker, while what Kubernetes holds stays as setLive left it: the copy
 // shows only part of a change, as when the Job's change arrived before its
 // pod's.
-func (f *fakeJobs) setSeen(name string, seen attempt.Observation) {
+func (f *fakeJobs) setCopy(name string, copied attempt.Observation) {
 	f.mu.Lock()
-	f.jobs[name].seen = seen
+	f.jobs[name].copied = copied
 	f.mu.Unlock()
 	f.changes <- name
 }
@@ -281,6 +281,23 @@ func (f *fakeJobs) StartMain(_ testing.TB, name string) { f.set(name, running(ti
 // EndMain makes the Job's main container exit with exit code 0, its pod
 // succeed and the Job complete (jobstest.Cluster).
 func (f *fakeJobs) EndMain(_ testing.TB, name string) { f.set(name, ended(0), "") }
+
+// HoldUnwatched puts a Job of the name with one pod in Kubernetes that the
+// watch's copy never holds (jobstest.Cluster).
+func (f *fakeJobs) HoldUnwatched(_ testing.TB, name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name}, live: attempt.Observation{JobPresent: true,
+		Pods: []attempt.Pod{{Name: name + "-1", Phase: "Pending", Main: attempt.Container{Name: "main"}}}}}
+}
+
+// holds reports whether Kubernetes holds a Job of the name.
+func (f *fakeJobs) holds(name string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	j, ok := f.jobs[name]
+	return ok && !j.deleted
+}
 
 func (f *fakeJobs) job(name string) fakeJob {
 	f.mu.Lock()
@@ -494,6 +511,35 @@ func TestAnAttemptIsFollowedToItsSealedRecord(t *testing.T) {
 		"deleted once the debugging window passed")
 }
 
+// An attempt whose pod succeeded is finished at once, before the Job
+// controller sets the Job's Complete condition, and its record says so: the
+// Job reported no success yet. One whose pod failed waits for the Job's own
+// condition, which says whether the Job's deadline ended it.
+func TestAnAttemptEndsOnceItsPodSucceeded(t *testing.T) {
+	r := start(t, newFakeJobs())
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	succeeded := ended(0)
+	succeeded.JobSucceeded = false
+	r.jobs.set("job-1", succeeded, "1 of 1 OK")
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingNone, rec.Ending)
+	assert.False(t, rec.JobSucceeded, "the Job's Complete condition is not set yet")
+	require.Len(t, rec.Containers, 1)
+	assert.Equal(t, int32(0), rec.Containers[0].ExitCode)
+
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
+	r.next(t)
+	killed := ended(143)
+	killed.JobFailed = false
+	r.jobs.set("job-2", killed, "")
+	require.NotNil(t, r.next(t).Progress.Running, "the main container's start is reported")
+	r.nothingFor(t, 100*time.Millisecond)
+	killed.JobFailed, killed.JobFailureReason = true, "DeadlineExceeded"
+	r.jobs.set("job-2", killed, "")
+	assert.Equal(t, pkgmodel.WorkerEndingDeadlineExceeded, r.nextExit(t).Ending)
+}
+
 // endedAfterInit is a Job whose pod ran the init container init, which
 // exited initExit, and then, when initExit is 0, its main container, which
 // exited 0.
@@ -609,9 +655,9 @@ func TestARestartedWorkerFindsItsJobs(t *testing.T) {
 	jobs := newFakeJobs()
 	sealed := attempt.Record{Attempt: "a-1", Intent: 1, Ending: pkgmodel.WorkerEndingNone}.Sealed()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now()},
-		obs: ended(0), sealed: &sealed}
+		live: ended(0), sealed: &sealed}
 	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour}, obs: attempt.Observation{JobPresent: true}}
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
 	r := start(t, jobs)
 
 	r.owner.Welcomed(2)
@@ -630,7 +676,7 @@ func TestARestartedWorkerFindsItsJobs(t *testing.T) {
 func TestAnAdoptedJobsStartTimeoutCountsFromItsCreation(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1,
-		CreatedAt: time.Now().Add(-20 * time.Minute)}, obs: attempt.Observation{JobPresent: true}, deleted: true}
+		CreatedAt: time.Now().Add(-20 * time.Minute)}, live: attempt.Observation{JobPresent: true}, deleted: true}
 	r := start(t, jobs)
 	jobs.mu.Lock()
 	jobs.jobs["job-1"].deleted = false
@@ -736,7 +782,7 @@ func TestTheRecordWaitsForTheOutputsAndSaysWhatBecameOfThem(t *testing.T) {
 func TestARestartedWorkerKnowsTheOutputsOfAJob(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour, Outputs: []recipe.File{{ID: "manifest"}}}, obs: endedWithStageOut(true)}
+		StartTimeout: time.Hour, Deadline: time.Hour, Outputs: []recipe.File{{ID: "manifest"}}}, live: endedWithStageOut(true)}
 	r := start(t, jobs)
 	rec := r.nextExit(t)
 	require.Len(t, rec.Files, 1)

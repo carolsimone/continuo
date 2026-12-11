@@ -31,7 +31,8 @@ type Jobs interface {
 	// arrived on Changes, and may lag Kubernetes by the changes still on
 	// their way. It reads them live (ObserveLive) until the watch's first
 	// list is done, and when the copy holds no Job of the name: one created
-	// a moment ago that the watch has not delivered yet, or one that is gone.
+	// a moment ago that the watch has not delivered yet, one that is gone, or
+	// one the watch leaves out.
 	Observe(ctx context.Context, name string) (attempt.Observation, error)
 	// ObserveLive reads the Job of the name and every pod it created from
 	// Kubernetes itself, so it shows every change written so far: the read

@@ -288,7 +288,7 @@ func waitForChange(t *testing.T, jobs *k8sjobs.Jobs, name string) []string {
 
 // createJob creates, as admin, a Job of name with labels and a pod template
 // no controller here ever runs.
-func createJob(t *testing.T, admin kubernetes.Interface, namespace, name string, labels map[string]string) {
+func createJob(t testing.TB, admin kubernetes.Interface, namespace, name string, labels map[string]string) {
 	t.Helper()
 	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
 		Spec: batchv1.JobSpec{Template: corev1.PodTemplateSpec{Spec: podSpec("")}}}

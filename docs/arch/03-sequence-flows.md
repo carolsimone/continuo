@@ -1820,7 +1820,7 @@ sequenceDiagram
   K-->>W: watch: the main container started
   W->>EC2: Progress(attempt, running since)
   EC2->>PG: starting → running, running report in the outbox
-  K-->>W: watch: the pod ended, the Job finished
+  K-->>W: watch: the pod succeeded (a pod that failed: and the Job finished)
   W->>K: live read: Get the Job, List its pods (the copy may lag)
   W->>K: read the main container's log and each init container's log
   W->>EC2: Deliver(attempt, log)

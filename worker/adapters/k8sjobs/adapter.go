@@ -207,7 +207,7 @@ func creationOf(job *batchv1.Job) time.Time {
 // pods, with no request to the API server. It reads them live (ObserveLive)
 // before the watch's first list is done, and when the copy holds no Job of
 // the name: one created a moment ago that the watch has not delivered yet,
-// one that is gone, or one without the worker's label.
+// one that is gone, or one the watch leaves out, without the worker's label.
 func (j *Jobs) Observe(ctx context.Context, name string) (attempt.Observation, error) {
 	if j.jobLister == nil {
 		return j.ObserveLive(ctx, name)

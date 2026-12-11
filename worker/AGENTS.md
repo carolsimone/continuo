@@ -22,7 +22,7 @@ The steps of one attempt, from its launch in execution-controller to the report 
 - `pkg/workerprotocol/testdata/endings.json` is the table of every Kubernetes ending the Job watch handles: the word the worker describes it by, its text, the failure reason and the message the attempt reports.
 - `domain/attempt` holds the worker's word and text to that table, and the table holds `execution-controller/domain/model` to the same reason and message from execution-controller's own Job watch and from the worker's exit record (`ExitRecord.Facts`).
 - A missing or invalid setting stops it at startup, naming the variable, and the log never repeats a proxy setting it refused.
-- It reads its Jobs and their pods from its watch's copy (`ports.Jobs.Observe`), so following them sends the API server no request, and reads them live (`ports.Jobs.ObserveLive`) only where the copy cannot answer and before a step that cannot be undone: deleting a Job to end its attempt, sealing an exit record, a Stop's choice between ending an attempt and keeping its result, and the end of a Stop's wait.
+- It reads its Jobs and their pods from its watch's copy (`ports.Jobs.Observe`), so following them sends the API server no request, and reads them live (`ports.Jobs.ObserveLive`) only where the copy cannot answer and before a step that cannot be undone: the choice to end an attempt by deleting its Job, sealing an exit record, a Stop's choice between ending an attempt and keeping its result, and the end of a Stop's wait.
 
 ## What execution-controller counts on
 
