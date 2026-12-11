@@ -301,6 +301,18 @@ run 1
 assert "no ##[error] line in the failed step: says so, names the step, prints the log's last 30 lines and exits 1" \
   '[ "$(cat "$tmp/status")" = 1 ] && grep -q "its failed step wrote no ##\[error\] line; the log'"'"'s last 30 lines follow" "$tmp/out" && grep -q "^Failed step: Set up infrastructure$" "$tmp/out" && grep -q "^tail 6$" "$tmp/out" && grep -q "^tail 35$" "$tmp/out" && ! grep -q "^tail 5$" "$tmp/out"'
 
+# The failed step (13:30:00 to 13:30:10) wrote no ##[error] line, and a
+# cleanup step that runs even after a failure wrote one after it ended.
+{
+  printf '2026-12-09T13:30:00.1Z ##[group]Run bash scripts/e2e-setup.sh\n'
+  printf '2026-12-09T13:30:09.0Z the setup was killed\n'
+  printf '2026-12-09T13:30:12.0Z ##[group]Run bash tests/e2e/cleanup-execution-controller.sh\n'
+  printf '2026-12-09T13:30:13.0Z ##[error]Process completed with exit code 1.\n'
+} > "$tmp/log"
+run 1
+assert "an ##[error] stamped after the failed step ended is not the failed step's: it says the step wrote none" \
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "its failed step wrote no ##\[error\] line; the log'"'"'s last 30 lines follow" "$tmp/out" && grep -q "^Failed step: Set up infrastructure$" "$tmp/out"'
+
 # The failed step is unknown: the lines end at the log's first ##[error] line.
 {
   printf '2026-12-09T13:30:00.1Z pulling\n'
