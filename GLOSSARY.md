@@ -263,8 +263,12 @@ The one report a worker sends when an attempt has ended, saying in plain words h
 _Avoid_: result, final status, outcome
 
 **Stamp**:
-A short code a worker computes from a file its cluster produced, with a key only the worker holds. If anyone changes the file, the stamp no longer matches.
+A short code a worker computes from a file its cluster produced, with a key only the worker holds. It covers the file's bytes, the worker's tenant and the file's stamp name. If anyone changes the file, the stamp no longer matches.
 _Avoid_: seal (an exit record is sealed), signature, checksum, hash
+
+**Stamp name**:
+What a stamp covers besides a file's bytes and the tenant: the release the file belongs to and its path. The recipe of the Job that produces the file and the recipe of each Job that reads it name the same stamp name. A file of no release, such as the parse cache of an image, has only a path.
+_Avoid_: stamp (the code itself), file id (the recipe's own name for a file), storage key
 
 **Live output**:
 The lines a running attempt's containers print, shown to users as they are printed.

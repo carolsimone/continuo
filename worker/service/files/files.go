@@ -48,6 +48,10 @@ type Config struct {
 	// container can start a moment before the API shows the pod's address.
 	// Default 5 seconds.
 	PodWait time.Duration
+	// InputLimit is the largest input the worker buffers to check its stamp
+	// before it serves it; a larger one is refused (ports.ErrTooLarge).
+	// Default MaxInputBytes.
+	InputLimit int64
 }
 
 // Service serves the Jobs' files; see the package documentation.
@@ -126,6 +130,9 @@ func New(stop context.Context, cfg Config, links filelink.Signer, pods ports.Pod
 	}
 	if cfg.PodWait <= 0 {
 		cfg.PodWait = 5 * time.Second
+	}
+	if cfg.InputLimit <= 0 {
+		cfg.InputLimit = MaxInputBytes
 	}
 	s := &Service{stop: stop, cfg: cfg, links: links, pods: pods, files: files, cache: cache, spool: spool, buffers: buffers,
 		stamps: stamps, refusals: noRefusals{}, logger: logger, now: time.Now, streams: make(chan struct{}, cfg.Streams),
@@ -299,21 +306,29 @@ func (s *Service) fetch(ctx context.Context, l filelink.Link) (io.ReadCloser, er
 	return &heldBody{ReadCloser: f.Body, release: release}, nil
 }
 
-// checkedFetch fetches the link's input into a buffer on the worker's disk,
-// giving its transfer back once it is whole, and returns the buffer once
-// the file matched the stamp execution-controller sent with it.
+// checkedFetch fetches the link's input into a buffer, giving its transfer
+// back once it is whole, and returns the buffer once the file matched the
+// stamp execution-controller sent with it; an input over Config.InputLimit is
+// ports.ErrTooLarge, which trying again does not change.
 func (s *Service) checkedFetch(ctx context.Context, l filelink.Link) (io.ReadCloser, error) {
+	stamper, err := s.checker(l)
+	if err != nil {
+		return nil, err
+	}
 	f, release, err := s.fetchOnce(ctx, l)
 	if err != nil {
 		return nil, err
 	}
-	buf, err := s.buffers.Buffer(f.Body, MaxInputBytes)
+	buf, err := s.buffers.Buffer(f.Body, s.cfg.InputLimit)
 	_ = f.Body.Close()
 	release()
-	if err != nil {
+	switch {
+	case errors.Is(err, ports.ErrTooLarge):
+		return nil, fmt.Errorf("input %s of attempt %s cannot be checked against its stamp: %w", l.File, l.Attempt, err)
+	case err != nil:
 		return nil, fmt.Errorf("%w: buffer %s of attempt %s to check its stamp: %v", ports.ErrFileUnavailable, l.File, l.Attempt, err)
 	}
-	if err := s.match(l, buf, f.Stamp); err != nil {
+	if err := s.match(l, stamper, buf, f.Stamp); err != nil {
 		_ = buf.Close()
 		return nil, err
 	}
@@ -358,14 +373,10 @@ func (s *Service) checker(l filelink.Link) (stamp.Stamper, error) {
 	return stamper, nil
 }
 
-// match checks that body, read from its start, matches the kept stamp under
-// the link's stamp name, and leaves body at its start; a body that does not
-// is ErrStampMismatch, counted and logged.
-func (s *Service) match(l filelink.Link, body io.ReadSeeker, kept string) error {
-	stamper, err := s.checker(l)
-	if err != nil {
-		return err
-	}
+// match checks with stamper that body, read from its start, matches the kept
+// stamp under the link's stamp name, and leaves body at its start; a body
+// that does not is ErrStampMismatch, counted and logged.
+func (s *Service) match(l filelink.Link, stamper stamp.Stamper, body io.ReadSeeker, kept string) error {
 	matches, err := stamper.Matches(l.StampName, kept, body)
 	if err == nil {
 		_, err = body.Seek(0, io.SeekStart)
@@ -387,13 +398,9 @@ func (s *Service) mismatch(l filelink.Link, kept string) error {
 	if kept == "" {
 		why = "no stamp is kept beside it"
 	}
-	name := "path " + l.StampName.Path
-	if l.StampName.Release != "" {
-		name = "release " + l.StampName.Release + ", " + name
-	}
 	s.logger.Warn("Refused an input that does not match its stamp", "attempt", l.Attempt, "file", l.File, "job_name", l.Job,
 		"stamp_release", l.StampName.Release, "stamp_path", l.StampName.Path, "reason", why)
-	return fmt.Errorf("%w: the input %s must match the stamp of %s, and %s", ports.ErrStampMismatch, l.File, name, why)
+	return fmt.Errorf("%w: the input %s must match the stamp of %s, and %s", ports.ErrStampMismatch, l.File, l.StampName, why)
 }
 
 // heldBody gives its transfer back once it is closed.
@@ -454,7 +461,7 @@ func (s *Service) keptMatches(l filelink.Link, body io.ReadSeeker, kept *flight)
 	if seen && before.version == now.version && before.stamp == now.stamp && before.name == now.name && before.stamper.Equal(stamper) {
 		return nil
 	}
-	if err := s.match(l, body, kept.stamp); err != nil {
+	if err := s.match(l, stamper, body, kept.stamp); err != nil {
 		return err
 	}
 	s.mu.Lock()

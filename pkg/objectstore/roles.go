@@ -121,10 +121,10 @@ type Version struct {
 	Metadata map[string]string
 }
 
-// Stater tells the size and version of one object without reading it. A Ref
-// with an empty Bucket names the default bucket. A missing object is
-// ErrNotFound and a Ref that names no object ErrInvalidRef. Any other error
-// keeps its cause.
+// Stater tells the size, version and metadata of one object without reading
+// it. A Ref with an empty Bucket names the default bucket. A missing object
+// is ErrNotFound and a Ref that names no object ErrInvalidRef. Any other
+// error keeps its cause.
 type Stater interface {
 	Stat(ctx context.Context, ref Ref) (Version, error)
 }

@@ -65,8 +65,8 @@ var legKinds = map[model.Mode]string{
 // is the observer's and its deadline the start timeout plus the leg's
 // timeout; a leg of a fix's release check (one that lays a fix's overlay
 // over the project) is marked as one (recipe.Job.Fix), and each file a Job
-// of the worker's cluster produced is named by the stamp the worker stamped
-// it under (the stamp names of service/artifacts). A request whose Job
+// of the worker's cluster produced is named by the stamp name the worker
+// stamped it under (the stamp names of service/artifacts). A request whose Job
 // cannot run (an undeclared node type, an
 // unknown validation op, a changed node with no compiled SQL, a team image
 // with no tag, a manifest URI that names no manifest, no validation image or

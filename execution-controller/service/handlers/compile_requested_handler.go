@@ -56,7 +56,13 @@ func (h *CompileRequestedHandler) Handle(
 	// compile.requested without candidate_schema disables the leg entirely.
 	if evt.CandidateSchema != "" {
 		cmd.CandidateSchema = evt.CandidateSchema
-		cmd.ParseProdS3URI = artifacts.ParseCacheProdURI(evt.Bucket, evt.Project, evt.ImageTag, evt.ImageDigest)
+		// A fix's compile stores no production parse cache: dbt parses the
+		// fix's overlay, code no person has reviewed, and every dbt task of the
+		// image reads the production parse cache with the warehouse login,
+		// trusting the stamp the worker would make of it.
+		if evt.SourceOverlayURI == "" {
+			cmd.ParseProdS3URI = artifacts.ParseCacheProdURI(evt.Bucket, evt.Project, evt.ImageTag, evt.ImageDigest)
+		}
 		cmd.ParseCandidateS3URI = artifacts.ParseCacheCandidateURI(evt.Bucket, evt.Project, evt.ReleaseID)
 	}
 	var procID *uuid.UUID

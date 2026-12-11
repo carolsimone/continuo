@@ -30,7 +30,7 @@ var (
 )
 
 // stampOf is the stamp s makes of body under name.
-func stampOf(t *testing.T, s stamp.Stamper, name recipe.StampName, body []byte) string {
+func stampOf(t testing.TB, s stamp.Stamper, name recipe.StampName, body []byte) string {
 	t.Helper()
 	got, err := s.Make(name, bytes.NewReader(body))
 	require.NoError(t, err)
@@ -98,6 +98,17 @@ func TestACompiledSQLChangedOrOfAnotherReleaseIsRefused(t *testing.T) {
 	body, err := f.svc.OpenInput(context.Background(), f.stampedCompiledSQL(jobX), podX)
 	require.NoError(t, err, "the compiled SQL of its own release, as its compile stamped it")
 	assert.Equal(t, sql, read(t, body))
+}
+
+// An input larger than the worker buffers to check its stamp is refused for
+// good, as an output over the limit is: trying again cannot make it fit.
+func TestAnInputTooLargeToCheckIsRefusedForGood(t *testing.T) {
+	f := newFixture(t, files.Config{InputLimit: 4})
+	sql := []byte("select 1")
+	f.store.stamped("candidate", sql, "v1", stampOf(t, acmeStamper(t, 1), compiledName, sql))
+	_, err := f.svc.OpenInput(context.Background(), f.stampedCompiledSQL(jobX), podX)
+	require.ErrorIs(t, err, ports.ErrTooLarge)
+	require.NotErrorIs(t, err, ports.ErrFileUnavailable, "not a transfer to try again")
 }
 
 // An input no container with a Secret reads is served as stored, whatever its

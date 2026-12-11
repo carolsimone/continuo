@@ -278,7 +278,7 @@ func newFixture(t *testing.T, cfg files.Config) *fixture {
 }
 
 // acmeStamper is the stamper of the key of key's byte, for tenant acme.
-func acmeStamper(t *testing.T, key byte) stamp.Stamper {
+func acmeStamper(t testing.TB, key byte) stamp.Stamper {
 	t.Helper()
 	s, err := stamp.NewStamper(bytes.Repeat([]byte{key}, stamp.KeyBytes), "acme")
 	require.NoError(t, err)

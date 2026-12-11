@@ -181,11 +181,11 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 
 	if p.CandidateSchema != "" {
 		for _, ctx := range []struct {
-			name     compileleg.ParseContext
-			env      []corev1.EnvVar
-			output   string
-			location string
-			stamp    recipe.StampName
+			name      compileleg.ParseContext
+			env       []corev1.EnvVar
+			output    string
+			location  string
+			stampName recipe.StampName
 		}{
 			{compileleg.Prod, nil, validationmodel.ParseCacheProdOutput, p.ParseProdS3URI,
 				artifacts.ParseCacheProdStampName(p.ProjectName, p.ImageTag, p.ImageDigest)},
@@ -195,7 +195,7 @@ func buildCompilePodSpec(p ValidationJobParams, compileArgv, parseArgv []string)
 			b.spec.Volumes = append(b.spec.Volumes, emptyDirVolume(parseTargetVolume(ctx.name)))
 			b.parseExport(ctx.name, parseArgv, ctx.env)
 			if ctx.location != "" {
-				b.plan.output(recipe.File{ID: ctx.output, Scratch: parseTargetVolume(ctx.name), Name: partialParseFile, StampName: ctx.stamp},
+				b.plan.output(recipe.File{ID: ctx.output, Scratch: parseTargetVolume(ctx.name), Name: partialParseFile, StampName: ctx.stampName},
 					workerconn.FilePlace{Location: ctx.location})
 			}
 		}

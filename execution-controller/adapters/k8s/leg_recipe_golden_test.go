@@ -101,9 +101,11 @@ var goldenLegs = []struct {
 		return s
 	}},
 	{"compile", model.ModeCompile, goldenCompile},
+	// A fix's compile stores no production parse cache (the compile
+	// handler names no place for it), only the candidate one.
 	{"compile-fix", model.ModeCompile, func(t *testing.T) deploy.ValidationJobSpec {
 		s := goldenCompile(t)
-		s.SourceOverlayURI = goldenFixOverlay
+		s.SourceOverlayURI, s.ParseProdS3URI = goldenFixOverlay, ""
 		return s
 	}},
 }

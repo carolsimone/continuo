@@ -64,32 +64,18 @@ func benchService(b *testing.B) (*files.Service, filelink.Signer, *store, *diskf
 		b.Fatal(err)
 	}
 	ring := &stamp.Keyring{}
-	ring.Set(benchStamper(b))
+	ring.Set(acmeStamper(b, 1))
 	st := newStore()
 	svc := files.New(context.Background(), files.Config{}, links, pods{jobX: {podX}}, st, cache, spool, buffers, ring,
 		slog.New(slog.DiscardHandler))
 	return svc, links, st, spool
 }
 
-// benchStamper is the stamper benchService stamps with.
-func benchStamper(b *testing.B) stamp.Stamper {
-	b.Helper()
-	s, err := stamp.NewStamper(bytes.Repeat([]byte{1}, stamp.KeyBytes), "acme")
-	if err != nil {
-		b.Fatal(err)
-	}
-	return s
-}
-
 // stored keeps body as the input file of st, at version v1, with the stamp
-// of name beside it.
+// of name the key of byte 1 makes for tenant acme beside it.
 func stored(b *testing.B, st *store, file string, name recipe.StampName, body []byte) {
 	b.Helper()
-	made, err := benchStamper(b).Make(name, bytes.NewReader(body))
-	if err != nil {
-		b.Fatal(err)
-	}
-	st.stamped(file, body, "v1", made)
+	st.stamped(file, body, "v1", stampOf(b, acmeStamper(b, 1), name, body))
 }
 
 // drain reads an input the service serves to its end, as the stage-in step

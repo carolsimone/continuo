@@ -329,8 +329,8 @@ const (
 // stagedValidationPodSpec is the plan of a validation Job whose runtime reads
 // a staged file: the worker stages p.CandidateArtifactURI, the required input
 // model.CandidateInput, as name in the candidate folder (a dbt node's
-// compiled SQL named by the stamp the worker stamped it under as its compile
-// staged it out), and the main container gets its path as pathEnv and the
+// compiled SQL named by the stamp name the worker stamped it under as its
+// compile staged it out), and the main container gets its path as pathEnv and the
 // node's table list as CANDIDATE_TABLES. A python-csv node's main container also reads its CSV
 // source's header with the Job storage keys, by Secret and key, after every
 // plain value.

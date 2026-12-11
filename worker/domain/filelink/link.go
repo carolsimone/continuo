@@ -31,7 +31,7 @@ const Path = "/files/"
 // link to an input that never changes carries the recipe's CacheKey, so the
 // worker serves it from the copy it keeps. A link to an input a container
 // with a secret reads is Stamped: the worker serves the input only once its
-// stamp matches the recipe's stamp name Stamp (domain/stamp).
+// stamp was made under the recipe's stamp name StampName (domain/stamp).
 type Link struct {
 	Job       string
 	Attempt   string

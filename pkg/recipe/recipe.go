@@ -61,8 +61,8 @@ const (
 // MaxCacheKeyBytes bounds a File's CacheKey.
 const MaxCacheKeyBytes = 256
 
-// MaxStampBytes bounds each part of a File's Stamp.
-const MaxStampBytes = 512
+// MaxStampNameBytes bounds each part of a File's StampName.
+const MaxStampNameBytes = 512
 
 // Profile is a container's security profile.
 type Profile string
@@ -140,6 +140,15 @@ type StampName struct {
 	Path    string
 }
 
+// String is the stamp name as a person reads it: "release <release>, path
+// <path>", or "path <path>" for a file of no release.
+func (s StampName) String() string {
+	if s.Release == "" {
+		return "path " + s.Path
+	}
+	return "release " + s.Release + ", path " + s.Path
+}
+
 // Named reports whether s names a stamp.
 func (s StampName) Named() bool { return s.Path != "" }
 
@@ -149,7 +158,7 @@ func (s StampName) Member(name string) StampName {
 }
 
 // check returns what is wrong with s, the stamp name of file id: a release
-// with no path, and a part longer than MaxStampBytes or holding a control
+// with no path, and a part longer than MaxStampNameBytes or holding a control
 // character.
 func (s StampName) check(id string) []error {
 	var problems []error
@@ -158,8 +167,8 @@ func (s StampName) check(id string) []error {
 	}
 	for _, part := range []string{s.Release, s.Path} {
 		switch {
-		case len(part) > MaxStampBytes:
-			problems = append(problems, fmt.Errorf("file %q has a stamp name longer than %d bytes", id, MaxStampBytes))
+		case len(part) > MaxStampNameBytes:
+			problems = append(problems, fmt.Errorf("file %q has a stamp name whose release or path is longer than %d bytes", id, MaxStampNameBytes))
 		case strings.ContainsFunc(part, unicode.IsControl):
 			problems = append(problems, fmt.Errorf("file %q has a stamp name with a control character", id))
 		}

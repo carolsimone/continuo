@@ -279,8 +279,8 @@ func mountAt(c corev1.Container, path string) (corev1.VolumeMount, bool) {
 
 // A dbt node's validation runs the node's compiled SQL as dbt wrote it. The
 // worker stages the file, the plan's one required input, in the candidate
-// folder, named by the stamp the worker made of it when the release's compile
-// staged it out; the runtime container reads it there, read-only, with the
+// folder, named by the stamp name the worker stamped it under when the
+// release's compile staged it out; the runtime container reads it there, read-only, with the
 // table list it points at the candidate schema, and holds no storage keys.
 func TestBuildValidationPodSpec_StagesTheNodesCompiledSQLForTheRuntime(t *testing.T) {
 	t.Setenv("S3_ENDPOINT_URL", "http://minio:9000")

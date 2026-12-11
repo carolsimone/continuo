@@ -65,6 +65,9 @@ func TestAMemberOfAnArchiveIsStampedUnderTheArchivesName(t *testing.T) {
 		archive.Member("model.sales.fct_orders.sql"))
 	assert.True(t, archive.Named())
 	assert.False(t, recipe.StampName{}.Named(), "a file with no stamp path is one continuo's side wrote")
+	assert.Equal(t, "release rel-1, path compiled", archive.String())
+	assert.Equal(t, "path sales/parse-cache/sha256-4be1/partial_parse.msgpack",
+		recipe.StampName{Path: "sales/parse-cache/sha256-4be1/partial_parse.msgpack"}.String(), "a file of no release")
 }
 
 // Check names what makes a recipe one the worker cannot follow.
@@ -124,10 +127,10 @@ func TestCheckRefusesWhatTheWorkerCannotFollow(t *testing.T) {
 			r.Inputs[0].StampName = recipe.StampName{Release: "rel-1"}
 		},
 		"a stamp path that is too long": func(r *recipe.Recipe) {
-			r.Inputs[0].StampName.Path = strings.Repeat("p", recipe.MaxStampBytes+1)
+			r.Inputs[0].StampName.Path = strings.Repeat("p", recipe.MaxStampNameBytes+1)
 		},
 		"a stamp release that is too long": func(r *recipe.Recipe) {
-			r.Inputs[0].StampName.Release = strings.Repeat("r", recipe.MaxStampBytes+1)
+			r.Inputs[0].StampName.Release = strings.Repeat("r", recipe.MaxStampNameBytes+1)
 		},
 		"a stamp path with a control character": func(r *recipe.Recipe) { r.Inputs[0].StampName.Path = "compiled/a\nb.sql" },
 	} {
