@@ -185,7 +185,7 @@ func TestARunSentAgainForAJobTheWorkerHoldsIsNotRefusedByTheRules(t *testing.T) 
 	}
 }
 
-// Only the Run of the attempt whose Job the worker holds skips the rules: a
+// Only the Run of the attempt whose Job the worker follows skips the rules: a
 // Run of another attempt that names the same Job is judged by them, and one
 // that passes them finds the name taken, since the worker holds it for the
 // first attempt.
@@ -213,6 +213,32 @@ func TestARunOfAnotherAttemptNamingAJobTheWorkerHoldsIsJudgedByTheRules(t *testi
 	jobs.mu.Unlock()
 	assert.Equal(t, []string{"recipe_received", "recipe_refused", "recipe_received", "recipe_accepted", "job_not_created"},
 		eventWords(r.record.events()))
+}
+
+// A Run of the attempt whose Job the worker follows creates no Job, even when
+// that Job is gone from Kubernetes and the worker has not let go of it yet:
+// the rules are skipped only for a Job the worker already follows, so a Job
+// it created here would be one no rule judged. The worker reports the Run
+// accepted and judges the Job it follows, gone, as it judges any other.
+func TestARunOfTheAttemptWhoseJobIsGoneCreatesNoJob(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+	r := startWith(t, jobs, attempts.Config{Check: time.Hour, CreateTries: 1})
+	jobs.mu.Lock()
+	delete(jobs.jobs, "job-1")
+	jobs.mu.Unlock()
+
+	again := run(2, "a-1", "job-1")
+	again.Run.Recipe.Containers[0].Image = "evil.io/x:latest"
+	require.NoError(t, r.owner.Take(context.Background(), again))
+	m := r.next(t)
+	require.NotNil(t, m.Progress, "the Run of the attempt the worker follows is reported accepted")
+	assert.Equal(t, uint64(2), m.Progress.AcceptedIntent)
+	jobs.mu.Lock()
+	_, created := jobs.jobs["job-1"]
+	jobs.mu.Unlock()
+	assert.False(t, created, "no Job is created for a Run no rule judged")
 }
 
 // A name the worker still holds for another attempt is taken, even when its

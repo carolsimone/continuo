@@ -400,11 +400,12 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // since the worker cannot judge its start-by time; and one that arrives after
 // its start-by time, by the worker's own clock, with start_by_passed: none
 // creates a Job, and no creation try starts after the start-by time (create).
-// A Run of the attempt whose Job the worker holds is reported accepted
-// again, whatever its start-by time and the clock, and one whose attempt
-// already has a sealed record has the record sent again; a Run of another
-// attempt that names a Job the worker holds is judged like any other, and
-// one that passes is name_taken, with no creation try.
+// A Run of the attempt whose Job the worker follows is reported accepted
+// again, whatever its start-by time and the clock, and creates no Job, even
+// once that Job is gone from Kubernetes; one whose attempt already has a
+// sealed record has the record sent again; a Run of another attempt that
+// names a Job the worker holds is judged like any other, and one that passes
+// is name_taken, with no creation try.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	recordLog := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	recordLog.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
@@ -467,16 +468,22 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		o.resend()
 		return
 	}
-	// A name the worker holds for another attempt is taken, even while that
-	// attempt's Job is gone and the worker has not let go of it yet: a Job
-	// created now would be one the worker does not follow.
+	// No Job is created for a name the worker holds, even while its Job is
+	// gone and the worker has not let go of it yet. The attempt's own Job is
+	// the one the worker follows, and the Run is answered accepted: the rules
+	// were skipped for it, so a Job created now would be one no rule judged.
+	// A name held for another attempt is taken: a Job created now would be
+	// one the worker does not follow.
 	var createdAt time.Time
 	var adopted bool
 	var err error
-	if holds && !followed {
+	switch {
+	case followed:
+		adopted = true
+	case holds:
 		err = fmt.Errorf("%w: the worker holds Job %s for attempt %s", ports.ErrNameTaken, run.Recipe.Job.Name, h.attempt)
-	} else {
-		createdAt, adopted, err = o.create(ctx, run, number, !followed)
+	default:
+		createdAt, adopted, err = o.create(ctx, run, number)
 	}
 	switch {
 	case errors.Is(err, ports.ErrNameTaken):
@@ -518,18 +525,17 @@ var errStartByPassed = errors.New("the Run's start-by time passed before its Job
 // create creates the Run's Job, trying again with a growing wait while
 // Kubernetes refuses it, CreateTries times in all, and returns when the Job
 // was created: an adopted Job's start timeout counts from its own creation.
-// With byStartBy (an attempt the worker does not follow yet), no try starts
+// It runs only for an attempt the worker does not follow yet: no try starts
 // after the Run's start-by time (errStartByPassed); a Job an earlier failed
 // try left in Kubernetes is adopted instead (savedByAFailedTry). A try
 // already under way is never cut: Kubernetes might still save a Job whose
 // request the worker gave up on, and nothing would delete it. A Job such a try creates after the
 // start-by time is accepted, or, when execution-controller already failed
 // the attempt unanswered, deleted by the Stop it wrote, which reaches the
-// worker before the retry's Run. Without byStartBy (a Run sent again for a
-// Job the worker follows) the Job is adopted whatever the time.
-func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64, byStartBy bool) (time.Time, bool, error) {
+// worker before the retry's Run.
+func (o *Owner) create(ctx context.Context, run *protocol.Run, number uint64) (time.Time, bool, error) {
 	wait := o.cfg.CreateBackoff
-	bounded := byStartBy && !run.StartBy.IsZero()
+	bounded := !run.StartBy.IsZero()
 	var err error
 	for try := 1; try <= o.cfg.CreateTries; try++ {
 		if bounded && o.now().After(run.StartBy) {

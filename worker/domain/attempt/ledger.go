@@ -2,14 +2,15 @@ package attempt
 
 // Ledger is the worker's "done up to": the highest intent number it acted on,
 // every lower one acted on too, held below every intent whose answer is still
-// pending: a Run acted on without creating a Job (a refusal, a name another
-// Job holds, a creation Kubernetes refused), or a Claim of an attempt the
-// worker holds nothing of, whose exit record execution-controller has not
-// stored yet; a Claim that waits for Kubernetes to list the Jobs; and a Stop
-// whose attempt may still have a pod that runs. A record with no Job has none
-// to be noted on, so execution-controller saves the number with the record
-// (DoneUpToWith). Until an intent is settled a lower saved number makes
-// execution-controller send it again, and the worker acts on it again.
+// pending: a Run acted on without creating a Job (a refusal, a Job name that
+// is another task's or attempt's, a creation Kubernetes refused), or a Claim
+// of an attempt the worker holds nothing of, whose exit record
+// execution-controller has not stored yet; a Claim that waits for Kubernetes
+// to list the Jobs; and a Stop whose attempt may still have a pod that runs.
+// A record with no Job has none to be noted on, so execution-controller
+// saves the number with the record (DoneUpToWith). Until an intent is settled
+// a lower saved number makes execution-controller send it again, and the
+// worker acts on it again.
 type Ledger struct {
 	acted uint64
 	// pending holds the numbers of the intents whose answer is pending.
