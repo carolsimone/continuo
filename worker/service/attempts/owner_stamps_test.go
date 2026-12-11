@@ -45,7 +45,9 @@ func TestARunThatBreaksTheFolderRuleIsRefusedWithNoJob(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerRefusalFolderRefused, rec.Refusal)
 	assert.Equal(t, "refused (folder_refused): container prep writes the folder work, which container dbt-job reads with the Secret continuo-warehouse",
 		rec.PlatformText)
-	assert.Zero(t, r.jobs.creates, "no Job is created")
+	r.jobs.mu.Lock()
+	assert.Empty(t, r.jobs.jobs, "no Job is created")
+	r.jobs.mu.Unlock()
 	assert.Contains(t, scrape(reg), `continuo_worker_refusals_total{component="worker",rule="folder_refused"} 1`+"\n")
 
 	fix := withPrep(run(2, "a-2", "job-2"))
@@ -64,7 +66,7 @@ func withInput(in protocol.Intent, id string, optional bool) protocol.Intent {
 	r.Containers[0].Secrets = []string{"continuo-warehouse"}
 	r.Containers[0].Mounts = []recipe.Mount{{Scratch: "files", Path: "/files"}}
 	r.Inputs = []recipe.File{{ID: id, Scratch: "files", Name: id + ".bin", Optional: optional,
-		Stamp: recipe.Stamp{Release: "rel-42", Path: "sales/" + id}}}
+		StampName: recipe.StampName{Release: "rel-42", Path: "sales/" + id}}}
 	return in
 }
 

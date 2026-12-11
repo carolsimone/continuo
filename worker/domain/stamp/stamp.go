@@ -1,7 +1,7 @@
 // Package stamp makes and checks the worker's stamps. A stamp is an
 // HMAC-SHA256 code, with a key only the worker holds, over a file's bytes,
 // the worker's tenant (the one its certificate names) and the file's stamp
-// name (recipe.Stamp: the release it belongs to and its path among that
+// name (recipe.StampName: the release it belongs to and its path among that
 // release's files). The worker stamps every file a Job of its cluster
 // produces as it stages it out, and checks the stamp of a file before a
 // container with a secret reads it, so a file changed on continuo's side, one
@@ -66,7 +66,7 @@ func NewStamper(key []byte, tenant string) (Stamper, error) {
 
 // Make returns the stamp of the bytes body holds, under name: HMAC-SHA256 in
 // lowercase hex. An error is body's.
-func (s Stamper) Make(name recipe.Stamp, body io.Reader) (string, error) {
+func (s Stamper) Make(name recipe.StampName, body io.Reader) (string, error) {
 	mac := hmac.New(sha256.New, s.key)
 	for _, part := range []string{domain, s.tenant, name.Release, name.Path} {
 		// Each part is written as its length, ':' and its bytes, so no part's
@@ -81,7 +81,7 @@ func (s Stamper) Make(name recipe.Stamp, body io.Reader) (string, error) {
 
 // Matches reports whether stamp is the stamp of the bytes body holds under
 // name. An error is body's.
-func (s Stamper) Matches(name recipe.Stamp, stamp string, body io.Reader) (bool, error) {
+func (s Stamper) Matches(name recipe.StampName, stamp string, body io.Reader) (bool, error) {
 	made, err := s.Make(name, body)
 	if err != nil {
 		return false, err

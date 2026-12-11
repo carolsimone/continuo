@@ -66,8 +66,8 @@ func (d *Deployer) TaskRecipe(spec deploy.JobSpec) (workerconn.RunPlan, error) {
 		image := artifacts.ParseCacheImage(params.ImageTag, params.ImageDigest)
 		plan.Recipe.Inputs = []recipe.File{{ID: model.ParseCacheInput, Scratch: parseCacheVolume,
 			Name: path.Base(d.client.commands.PartialParsePath(params.ProjectName)), Optional: true,
-			CacheKey: "parse-cache/" + params.ProjectName + "/" + image,
-			Stamp:    artifacts.ParseCacheProdStamp(params.ProjectName, params.ImageTag, params.ImageDigest)}}
+			CacheKey:  "parse-cache/" + params.ProjectName + "/" + image,
+			StampName: artifacts.ParseCacheProdStampName(params.ProjectName, params.ImageTag, params.ImageDigest)}}
 		plan.Files = map[string]workerconn.FilePlace{model.ParseCacheInput: {
 			Location: artifacts.ParseCacheProdURI(bucket, params.ProjectName, params.ImageTag, params.ImageDigest)}}
 	}

@@ -160,12 +160,12 @@ func pinnedRecipe() recipe.Recipe {
 		}},
 		Inputs: []recipe.File{
 			{ID: "input-id", Scratch: "scratch-a", Name: "input.bin", Optional: true, CacheKey: "cache/key",
-				Stamp: recipe.Stamp{Release: "rel-input", Path: "input/path"}, Archive: true},
+				StampName: recipe.StampName{Release: "rel-input", Path: "input/path"}, Archive: true},
 			{ID: "input-two", Scratch: "scratch-b", Name: "input-two.bin"},
 		},
 		Outputs: []recipe.File{
 			{ID: "output-id", Scratch: "scratch-b", Name: "output.json", Optional: true, CacheKey: "output/cache",
-				Stamp: recipe.Stamp{Release: "rel-output", Path: "output/path"}, Archive: true},
+				StampName: recipe.StampName{Release: "rel-output", Path: "output/path"}, Archive: true},
 			{ID: "output-two", Scratch: "scratch-a", Name: "output-two.json", Optional: true},
 		},
 	}

@@ -111,7 +111,7 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 	}
 	var outputs []recipe.File
 	for _, out := range r.Outputs {
-		outputs = append(outputs, recipe.File{ID: out.ID, Optional: out.Optional, Stamp: out.Stamp, Archive: out.Archive})
+		outputs = append(outputs, recipe.File{ID: out.ID, Optional: out.Optional, StampName: out.StampName, Archive: out.Archive})
 	}
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Intent: intent, CreatedAt: time.Now(),
 		StartTimeout: time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
@@ -656,8 +656,8 @@ func endedWithStageOut(stageOutRan bool) attempt.Observation {
 // record says what became of each one; when the recipe's containers did not
 // all succeed, the stage-out step did not run and says so.
 func TestTheRecordWaitsForTheOutputsAndSaysWhatBecameOfThem(t *testing.T) {
-	outputs := []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", Stamp: recipe.Stamp{Release: "rel-1", Path: "sales/manifest.json"}},
-		{ID: "extras", Scratch: "out", Name: "extras.json", Stamp: recipe.Stamp{Release: "rel-1", Path: "sales/extras.json"}}}
+	outputs := []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}},
+		{ID: "extras", Scratch: "out", Name: "extras.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/extras.json"}}}
 	for name, ran := range map[string]bool{"the stage-out step ran": true, "it did not run": false} {
 		t.Run(name, func(t *testing.T) {
 			stored := &fakeOutputs{}
@@ -709,7 +709,7 @@ func TestOutputsAreReleasedOnlyOnceTheRecordIsSealed(t *testing.T) {
 	r := startWithOutputs(t, jobs, attempts.Config{}, stored)
 	in := run(1, "a-1", "job-1")
 	in.Run.Recipe.Scratch = []string{"out"}
-	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", Stamp: recipe.Stamp{Release: "rel-1", Path: "sales/manifest.json"}}}
+	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}}}
 	require.NoError(t, r.owner.Take(context.Background(), in))
 	r.next(t)
 	jobs.mu.Lock()
@@ -736,7 +736,7 @@ func TestAFailingLogLeavesTheOutputsTheirTime(t *testing.T) {
 	r.files.mu.Unlock()
 	in := run(1, "a-1", "job-1")
 	in.Run.Recipe.Scratch = []string{"out"}
-	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", Stamp: recipe.Stamp{Release: "rel-1", Path: "sales/manifest.json"}}}
+	in.Run.Recipe.Outputs = []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "rel-1", Path: "sales/manifest.json"}}}
 	require.NoError(t, r.owner.Take(context.Background(), in))
 	r.next(t)
 	r.jobs.set("job-1", endedWithStageOut(true), "done")

@@ -44,6 +44,10 @@ type Refusal struct {
 	Text string
 }
 
+// Sentence is the refusal as an exit record's platform text says it:
+// "refused (<rule>): <text>".
+func (r Refusal) Sentence() string { return "refused (" + string(r.Rule) + "): " + r.Text }
+
 // Folders returns the refusal of r, and true, when a container writes a
 // scratch folder that a container with a secret reads, without being one of
 // the worker's own steps or carrying every secret of that container, outside
@@ -94,7 +98,7 @@ func (x Rules) Stamped(r recipe.Recipe) map[string]bool {
 				ownOnly = false
 			}
 		}
-		if readers > 0 && (f.Stamp.Named() || !ownOnly) {
+		if readers > 0 && (f.StampName.Named() || !ownOnly) {
 			out[f.ID] = true
 		}
 	}

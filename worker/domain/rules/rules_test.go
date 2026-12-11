@@ -58,7 +58,7 @@ func dbtTask() recipe.Recipe {
 				Profile: recipe.ProfileBase},
 		},
 		Inputs: []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
-			Stamp: recipe.Stamp{Path: "parse-cache/sales/sha256-4be1/partial_parse.msgpack"}}},
+			StampName: recipe.StampName{Path: "parse-cache/sales/sha256-4be1/partial_parse.msgpack"}}},
 	}
 }
 
@@ -80,6 +80,7 @@ func TestAContainerWithoutTheSecretThatWritesTheFolderASecretContainerReadsIsRef
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalFolderRefused, refusal.Rule)
 	assert.Equal(t, "container prep writes the folder work, which container dbt-job reads with the Secret continuo-warehouse", refusal.Text)
+	assert.Equal(t, "refused (folder_refused): "+refusal.Text, refusal.Sentence(), "as the exit record says it")
 }
 
 // The same recipe in a fix's release check runs code no person has reviewed
@@ -198,7 +199,7 @@ func TestAFileAContainerOfTheTeamReadsMustMatchItsStampEvenBesideContinuosImage(
 	r = golden(t, "validation-dbt")
 	assert.Equal(t, []string{"candidate"}, keys(x.Stamped(r)),
 		"a file the recipe names a stamp for is checked whichever image reads it")
-	r.Inputs[0].Stamp = recipe.Stamp{}
+	r.Inputs[0].StampName = recipe.StampName{}
 	assert.Empty(t, x.Stamped(r), "one it names no stamp for is data continuo's image reads")
 }
 

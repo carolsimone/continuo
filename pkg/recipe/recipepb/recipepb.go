@@ -79,10 +79,10 @@ func FromProto(r *workerv1.Recipe) recipe.Recipe {
 
 func fileToProto(f recipe.File) *workerv1.RecipeFile {
 	return &workerv1.RecipeFile{Id: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey,
-		StampRelease: f.Stamp.Release, StampPath: f.Stamp.Path, Archive: f.Archive}
+		StampRelease: f.StampName.Release, StampPath: f.StampName.Path, Archive: f.Archive}
 }
 
 func fileFromProto(f *workerv1.RecipeFile) recipe.File {
 	return recipe.File{ID: f.GetId(), Scratch: f.GetScratch(), Name: f.GetName(), Optional: f.GetOptional(), CacheKey: f.GetCacheKey(),
-		Stamp: recipe.Stamp{Release: f.GetStampRelease(), Path: f.GetStampPath()}, Archive: f.GetArchive()}
+		StampName: recipe.StampName{Release: f.GetStampRelease(), Path: f.GetStampPath()}, Archive: f.GetArchive()}
 }

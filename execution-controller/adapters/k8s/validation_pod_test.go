@@ -294,7 +294,7 @@ func TestBuildValidationPodSpec_StagesTheNodesCompiledSQLForTheRuntime(t *testin
 
 		assert.Empty(t, plan.spec.InitContainers, "the worker's stage-in step stages the file, not a container of the recipe")
 		assert.Equal(t, []recipe.File{{ID: "candidate", Scratch: "candidate", Name: "compiled.sql",
-			Stamp: recipe.Stamp{Release: "rel123", Path: "service-1/compiled/model.service_1.orders.sql"}}}, plan.inputs,
+			StampName: recipe.StampName{Release: "rel123", Path: "service-1/compiled/model.service_1.orders.sql"}}}, plan.inputs,
 			"%s: the worker serves the file once it matches the stamp it made of it as the release's compile staged it out", op)
 		assert.Equal(t, p.CandidateArtifactURI, plan.files["candidate"].Location, op)
 

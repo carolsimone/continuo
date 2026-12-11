@@ -16,13 +16,13 @@ type recipeJSON struct {
 }
 
 type fileJSON struct {
-	ID       string     `json:"id"`
-	Scratch  string     `json:"scratch"`
-	Name     string     `json:"name"`
-	Optional bool       `json:"optional,omitempty"`
-	CacheKey string     `json:"cache_key,omitempty"`
-	Stamp    *stampJSON `json:"stamp,omitempty"`
-	Archive  bool       `json:"archive,omitempty"`
+	ID        string     `json:"id"`
+	Scratch   string     `json:"scratch"`
+	Name      string     `json:"name"`
+	Optional  bool       `json:"optional,omitempty"`
+	CacheKey  string     `json:"cache_key,omitempty"`
+	StampName *stampJSON `json:"stamp_name,omitempty"`
+	Archive   bool       `json:"archive,omitempty"`
 }
 
 type stampJSON struct {
@@ -32,16 +32,16 @@ type stampJSON struct {
 
 func fileToJSON(f File) fileJSON {
 	out := fileJSON{ID: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey, Archive: f.Archive}
-	if f.Stamp != (Stamp{}) {
-		out.Stamp = &stampJSON{Release: f.Stamp.Release, Path: f.Stamp.Path}
+	if f.StampName != (StampName{}) {
+		out.StampName = &stampJSON{Release: f.StampName.Release, Path: f.StampName.Path}
 	}
 	return out
 }
 
 func fileFromJSON(f fileJSON) File {
 	out := File{ID: f.ID, Scratch: f.Scratch, Name: f.Name, Optional: f.Optional, CacheKey: f.CacheKey, Archive: f.Archive}
-	if f.Stamp != nil {
-		out.Stamp = Stamp{Release: f.Stamp.Release, Path: f.Stamp.Path}
+	if f.StampName != nil {
+		out.StampName = StampName{Release: f.StampName.Release, Path: f.StampName.Path}
 	}
 	return out
 }

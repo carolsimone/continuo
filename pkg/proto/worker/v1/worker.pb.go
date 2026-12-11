@@ -2186,8 +2186,8 @@ type Exit struct {
 	// How the attempt ended, a word of the worker_ending vocabulary
 	// (pkg/streams/contract.yaml).
 	Ending string `protobuf:"bytes,4,opt,name=ending,proto3" json:"ending,omitempty"`
-	// Why the worker refused the Run, a word of the worker_refusal vocabulary,
-	// set when ending is refused.
+	// Why the worker refused the Run, or a required input of its recipe, a
+	// word of the worker_refusal vocabulary, set when ending is refused.
 	Refusal string `protobuf:"bytes,5,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	// What Kubernetes, or the worker, said about the ending, for people to
 	// read and never for deciding.

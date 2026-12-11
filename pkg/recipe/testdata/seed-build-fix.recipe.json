@@ -235,7 +235,7 @@
       "name": "partial_parse.msgpack",
       "optional": true,
       "cache_key": "parse-cache/sales/candidate/rel-669e6eb5",
-      "stamp": {
+      "stamp_name": {
         "release": "rel-669e6eb5",
         "path": "sales/partial_parse.candidate.msgpack"
       }

@@ -425,7 +425,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	if refusal, refused := o.rules.Folders(run.Recipe); refused {
 		log.Warn("Refusing a recipe that lets a container write a folder a container with a Secret reads", "reason", refusal.Text)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
-			Refusal: refusal.Rule, PlatformText: "refused (" + string(refusal.Rule) + "): " + refusal.Text})
+			Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
 		return
 	}
 	o.mu.Lock()
@@ -791,7 +791,7 @@ func (o *Owner) finish(ctx context.Context, h *held, obs attempt.Observation) {
 	var refusal pkgmodel.WorkerRefusal
 	if detail, refused := refusedRequiredInput(h.inputs, files); refused {
 		ending, refusal, text = pkgmodel.WorkerEndingRefused, pkgmodel.WorkerRefusalStampMismatch,
-			"refused ("+string(pkgmodel.WorkerRefusalStampMismatch)+"): "+detail
+			rules.Refusal{Rule: pkgmodel.WorkerRefusalStampMismatch, Text: detail}.Sentence()
 	}
 	block, last := attempt.Printed(log)
 	if logContainer != mainName(obs) {

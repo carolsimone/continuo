@@ -113,10 +113,10 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 		annotationStopOnStartError: strconv.FormatBool(r.Job.StopOnStartError),
 	}
 	if len(r.Inputs) > 0 {
-		annotations[annotationInputs] = encodeFiles(r.Inputs, false)
+		annotations[annotationInputs] = encodeInputs(r.Inputs)
 	}
 	if len(r.Outputs) > 0 {
-		annotations[annotationOutputs] = encodeFiles(r.Outputs, true)
+		annotations[annotationOutputs] = encodeOutputs(r.Outputs)
 	}
 	expires := now.Add(time.Duration(r.Job.DeadlineSeconds) * time.Second)
 	return &batchv1.Job{
@@ -190,7 +190,7 @@ func stepContainer(s Settings, r recipe.Recipe, attempt string, expires time.Tim
 	for _, f := range files {
 		link := filelink.Link{Job: r.Job.Name, Attempt: attempt, File: f.ID, Out: out, CacheKey: f.CacheKey, Expires: expires}
 		if stamped[f.ID] {
-			link.Stamped, link.Stamp = true, f.Stamp
+			link.Stamped, link.StampName = true, f.StampName
 		}
 		token := s.Steps.Links.Token(link)
 		listed = append(listed, stage.File{ID: f.ID, URL: strings.TrimRight(s.Steps.URL, "/") + filelink.Path + token,
@@ -211,10 +211,10 @@ func stepContainer(s Settings, r recipe.Recipe, attempt string, expires time.Tim
 // whether it is optional and, for an output, the name the worker stamps it
 // under and whether it is an archive.
 type fileNote struct {
-	ID       string     `json:"id"`
-	Optional bool       `json:"optional,omitempty"`
-	Stamp    *stampNote `json:"stamp,omitempty"`
-	Archive  bool       `json:"archive,omitempty"`
+	ID        string     `json:"id"`
+	Optional  bool       `json:"optional,omitempty"`
+	StampName *stampNote `json:"stamp_name,omitempty"`
+	Archive   bool       `json:"archive,omitempty"`
 }
 
 type stampNote struct {
@@ -222,17 +222,29 @@ type stampNote struct {
 	Path    string `json:"path"`
 }
 
-// encodeFiles is the Job's note of files; outputs notes, of each output, its
-// stamp name and whether it is an archive too.
-func encodeFiles(files []recipe.File, outputs bool) string {
-	notes := make([]fileNote, 0, len(files))
-	for _, f := range files {
-		n := fileNote{ID: f.ID, Optional: f.Optional}
-		if outputs {
-			n.Stamp, n.Archive = &stampNote{Release: f.Stamp.Release, Path: f.Stamp.Path}, f.Archive
-		}
-		notes = append(notes, n)
+// encodeInputs is the Job's note of the recipe's inputs: each one's id and
+// whether it is optional.
+func encodeInputs(inputs []recipe.File) string {
+	notes := make([]fileNote, 0, len(inputs))
+	for _, f := range inputs {
+		notes = append(notes, fileNote{ID: f.ID, Optional: f.Optional})
 	}
+	return encodeNotes(notes)
+}
+
+// encodeOutputs is the Job's note of the recipe's outputs: each one's id,
+// whether it is optional, the name it is stamped under and whether it is an
+// archive.
+func encodeOutputs(outputs []recipe.File) string {
+	notes := make([]fileNote, 0, len(outputs))
+	for _, f := range outputs {
+		notes = append(notes, fileNote{ID: f.ID, Optional: f.Optional, Archive: f.Archive,
+			StampName: &stampNote{Release: f.StampName.Release, Path: f.StampName.Path}})
+	}
+	return encodeNotes(notes)
+}
+
+func encodeNotes(notes []fileNote) string {
 	// A fileNote always marshals.
 	raw, _ := json.Marshal(notes)
 	return string(raw)
@@ -248,8 +260,8 @@ func decodeFiles(raw string) []recipe.File {
 	out := make([]recipe.File, 0, len(notes))
 	for _, n := range notes {
 		f := recipe.File{ID: n.ID, Optional: n.Optional, Archive: n.Archive}
-		if n.Stamp != nil {
-			f.Stamp = recipe.Stamp{Release: n.Stamp.Release, Path: n.Stamp.Path}
+		if n.StampName != nil {
+			f.StampName = recipe.StampName{Release: n.StampName.Release, Path: n.StampName.Path}
 		}
 		out = append(out, f)
 	}

@@ -116,8 +116,8 @@ func assignWithFiles(t *testing.T, db *sqlx.DB) *model.Deployment {
 		Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Profile: recipe.ProfileBase}},
 		Inputs: []recipe.File{{ID: "parse-cache", Scratch: "parse-cache", Name: "partial_parse.msgpack", Optional: true,
 			CacheKey: "parse-cache/sales/v1"}},
-		Outputs: []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", Stamp: recipe.Stamp{Release: "r42", Path: "sales/manifest.json"}},
-			{ID: "compiled-code", Scratch: "out", Name: "compiled-code.tar", Archive: true, Stamp: recipe.Stamp{Release: "r42", Path: "sales/compiled"}}}},
+		Outputs: []recipe.File{{ID: "manifest", Scratch: "out", Name: "manifest.json", StampName: recipe.StampName{Release: "r42", Path: "sales/manifest.json"}},
+			{ID: "compiled-code", Scratch: "out", Name: "compiled-code.tar", Archive: true, StampName: recipe.StampName{Release: "r42", Path: "sales/compiled"}}}},
 		Files: map[string]domain.FilePlace{"parse-cache": {Location: parseCacheAt}, "manifest": {Location: manifestAt, Output: true},
 			"compiled-code": {Location: compiledCodeAt, Output: true, Folder: true}}}
 	require.NoError(t, plan.Check())

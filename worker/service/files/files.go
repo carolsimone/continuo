@@ -96,7 +96,7 @@ type flight struct {
 type matchedCopy struct {
 	version string
 	stamp   string
-	name    recipe.Stamp
+	name    recipe.StampName
 	stamper stamp.Stamper
 }
 
@@ -253,9 +253,8 @@ func (s *Service) OpenInput(ctx context.Context, token, peer string) (io.ReadClo
 		return nil, err
 	}
 	if l.Stamped {
-		if _, ok := s.stamps.Stamper(); !ok {
-			return nil, fmt.Errorf("%w: the worker holds no stamp key yet, so it cannot check %s of attempt %s",
-				ports.ErrFileUnavailable, l.File, l.Attempt)
+		if _, err := s.checker(l); err != nil {
+			return nil, err
 		}
 	}
 	if l.CacheKey != "" && !s.knownTooLarge(l.CacheKey) {
@@ -348,15 +347,26 @@ func (s *Service) fetchOnce(ctx context.Context, l filelink.Link) (ports.Fetched
 	return f, release, nil
 }
 
+// checker is the stamper the link's input is checked with: the current one,
+// or ports.ErrFileUnavailable while the worker holds no stamp key yet.
+func (s *Service) checker(l filelink.Link) (stamp.Stamper, error) {
+	stamper, ok := s.stamps.Stamper()
+	if !ok {
+		return stamp.Stamper{}, fmt.Errorf("%w: the worker holds no stamp key yet, so it cannot check %s of attempt %s",
+			ports.ErrFileUnavailable, l.File, l.Attempt)
+	}
+	return stamper, nil
+}
+
 // match checks that body, read from its start, matches the kept stamp under
 // the link's stamp name, and leaves body at its start; a body that does not
 // is ErrStampMismatch, counted and logged.
 func (s *Service) match(l filelink.Link, body io.ReadSeeker, kept string) error {
-	stamper, ok := s.stamps.Stamper()
-	if !ok {
-		return fmt.Errorf("%w: the worker holds no stamp key yet, so it cannot check %s of attempt %s", ports.ErrFileUnavailable, l.File, l.Attempt)
+	stamper, err := s.checker(l)
+	if err != nil {
+		return err
 	}
-	matches, err := stamper.Matches(l.Stamp, kept, body)
+	matches, err := stamper.Matches(l.StampName, kept, body)
 	if err == nil {
 		_, err = body.Seek(0, io.SeekStart)
 	}
@@ -377,12 +387,12 @@ func (s *Service) mismatch(l filelink.Link, kept string) error {
 	if kept == "" {
 		why = "no stamp is kept beside it"
 	}
-	name := "path " + l.Stamp.Path
-	if l.Stamp.Release != "" {
-		name = "release " + l.Stamp.Release + ", " + name
+	name := "path " + l.StampName.Path
+	if l.StampName.Release != "" {
+		name = "release " + l.StampName.Release + ", " + name
 	}
 	s.logger.Warn("Refused an input that does not match its stamp", "attempt", l.Attempt, "file", l.File, "job_name", l.Job,
-		"stamp_release", l.Stamp.Release, "stamp_path", l.Stamp.Path, "reason", why)
+		"stamp_release", l.StampName.Release, "stamp_path", l.StampName.Path, "reason", why)
 	return fmt.Errorf("%w: the input %s must match the stamp of %s, and %s", ports.ErrStampMismatch, l.File, name, why)
 }
 
@@ -433,11 +443,11 @@ func (s *Service) cached(ctx context.Context, l filelink.Link) (io.ReadCloser, e
 // that matched before, at the same version and stamp, under the same name and
 // with the same key, is not read again.
 func (s *Service) keptMatches(l filelink.Link, body io.ReadSeeker, kept *flight) error {
-	stamper, ok := s.stamps.Stamper()
-	if !ok {
-		return fmt.Errorf("%w: the worker holds no stamp key yet, so it cannot check %s of attempt %s", ports.ErrFileUnavailable, l.File, l.Attempt)
+	stamper, err := s.checker(l)
+	if err != nil {
+		return err
 	}
-	now := matchedCopy{version: kept.version, stamp: kept.stamp, name: l.Stamp, stamper: stamper}
+	now := matchedCopy{version: kept.version, stamp: kept.stamp, name: l.StampName, stamper: stamper}
 	s.mu.Lock()
 	before, seen := s.matched[l.CacheKey]
 	s.mu.Unlock()
@@ -448,10 +458,18 @@ func (s *Service) keptMatches(l filelink.Link, body io.ReadSeeker, kept *flight)
 		return err
 	}
 	s.mu.Lock()
+	if _, known := s.matched[l.CacheKey]; !known && len(s.matched) >= maxMatched {
+		// The copies come and go with the cache: forgetting what matched only
+		// makes the next request of each copy read it again.
+		clear(s.matched)
+	}
 	s.matched[l.CacheKey] = now
 	s.mu.Unlock()
 	return nil
 }
+
+// maxMatched bounds how many kept copies the service remembers matched.
+const maxMatched = 1024
 
 // revalidate brings the copy kept under the link's cache key up to the
 // stored version, joining the flight already under way for the key, if any,
@@ -551,7 +569,7 @@ func (s *Service) Release(att string) error { return s.spool.Release(att) }
 // Store hands execution-controller every output of the attempt that the
 // stage-out step staged out, with the stamps the worker made of it (under the
 // output's stamp name, or, for an archive, of each member under
-// recipe.Stamp.Member of its name), each tried again with a growing wait
+// recipe.StampName.Member of its name), each tried again with a growing wait
 // until it is stored, refused, or ctx ends, and returns what became of each
 // output, in the order of outputs: stored with its location, or missing with
 // why (an output the worker cannot stamp is never handed over); an optional
@@ -629,12 +647,15 @@ func (s *Service) stampOutput(att string, out recipe.File) ([]stamp.Made, error)
 		return nil, errors.New("the worker holds no stamp key yet, so it cannot stamp it")
 	}
 	body, held, err := s.spool.Open(att, out.ID)
-	if err != nil || !held {
-		return nil, fmt.Errorf("the worker could not read what the stage-out step handed it to stamp it: %v", err)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("the worker could not read what the stage-out step handed it to stamp it: %w", err)
+	case !held:
+		return nil, errors.New("the worker holds nothing the stage-out step handed it to stamp")
 	}
 	defer func() { _ = body.Close() }()
 	if !out.Archive {
-		made, err := stamper.Make(out.Stamp, body)
+		made, err := stamper.Make(out.StampName, body)
 		if err != nil {
 			return nil, fmt.Errorf("the worker could not stamp it: %w", err)
 		}
@@ -653,7 +674,7 @@ func (s *Service) stampOutput(att string, out recipe.File) ([]stamp.Made, error)
 		if h.Typeflag != tar.TypeReg {
 			continue
 		}
-		made, err := stamper.Make(out.Stamp.Member(h.Name), tr)
+		made, err := stamper.Make(out.StampName.Member(h.Name), tr)
 		if err != nil {
 			return nil, fmt.Errorf("the worker could not read it as a tar archive to stamp its members: %w", err)
 		}

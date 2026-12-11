@@ -93,8 +93,8 @@ func (s *Service) Open(ctx context.Context, worker workerconn.Identity, attempt 
 		return Opened{}, fmt.Errorf("read the version of input %s of attempt %s again: %w", file, attempt, err)
 	case again != version || stampAgain != stamp:
 		_ = body.Close()
-		return Opened{}, fmt.Errorf("input %s of attempt %s was stored again while it was opened (version %s, then %s)",
-			file, attempt, version, again)
+		return Opened{}, fmt.Errorf("input %s of attempt %s was stored again while it was opened (version %s with stamp %q, then %s with stamp %q)",
+			file, attempt, version, stamp, again, stampAgain)
 	}
 	return Opened{Version: version, Size: size, Stamp: stamp, Body: body}, nil
 }

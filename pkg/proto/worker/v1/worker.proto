@@ -419,8 +419,8 @@ message Exit {
   // How the attempt ended, a word of the worker_ending vocabulary
   // (pkg/streams/contract.yaml).
   string ending = 4;
-  // Why the worker refused the Run, a word of the worker_refusal vocabulary,
-  // set when ending is refused.
+  // Why the worker refused the Run, or a required input of its recipe, a
+  // word of the worker_refusal vocabulary, set when ending is refused.
   string refusal = 5;
   // What Kubernetes, or the worker, said about the ending, for people to
   // read and never for deciding.

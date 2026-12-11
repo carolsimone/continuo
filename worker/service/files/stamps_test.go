@@ -25,12 +25,12 @@ import (
 // The names the compile of release rel-42 of project sales stamps its files
 // under, which the recipes that read them name.
 var (
-	parseCacheName = recipe.Stamp{Path: "sales/parse-cache/sha256-4be1/partial_parse.msgpack"}
-	compiledName   = recipe.Stamp{Release: "rel-42", Path: "sales/compiled/model.sales.fct_orders.sql"}
+	parseCacheName = recipe.StampName{Path: "sales/parse-cache/sha256-4be1/partial_parse.msgpack"}
+	compiledName   = recipe.StampName{Release: "rel-42", Path: "sales/compiled/model.sales.fct_orders.sql"}
 )
 
 // stampOf is the stamp s makes of body under name.
-func stampOf(t *testing.T, s stamp.Stamper, name recipe.Stamp, body []byte) string {
+func stampOf(t *testing.T, s stamp.Stamper, name recipe.StampName, body []byte) string {
 	t.Helper()
 	got, err := s.Make(name, bytes.NewReader(body))
 	require.NoError(t, err)
@@ -41,14 +41,14 @@ func stampOf(t *testing.T, s stamp.Stamper, name recipe.Stamp, body []byte) stri
 // the dbt container reads with the warehouse Secret.
 func (f *fixture) stampedParseCache(job string) string {
 	return f.links.Token(filelink.Link{Job: job, Attempt: "attempt-" + job, File: "parse-cache",
-		CacheKey: "parse-cache/sales/sha256-4be1", Expires: f.expiry, Stamped: true, Stamp: parseCacheName})
+		CacheKey: "parse-cache/sales/sha256-4be1", Expires: f.expiry, Stamped: true, StampName: parseCacheName})
 }
 
 // stampedCompiledSQL is the link of a validation's pod of release rel-42 to
 // its node's compiled SQL, which has no cache key.
 func (f *fixture) stampedCompiledSQL(job string) string {
 	return f.links.Token(filelink.Link{Job: job, Attempt: "attempt-" + job, File: "candidate", Expires: f.expiry,
-		Stamped: true, Stamp: compiledName})
+		Stamped: true, StampName: compiledName})
 }
 
 // A parse cache whose stamp matches reaches the pod; once someone changes it
@@ -84,7 +84,7 @@ func TestACompiledSQLChangedOrOfAnotherReleaseIsRefused(t *testing.T) {
 	}{
 		"changed in storage": {[]byte(`select pg_read_file('/etc/passwd')`), stampOf(t, acmeStamper(t, 1), compiledName, sql)},
 		"of release r41": {sql, stampOf(t, acmeStamper(t, 1),
-			recipe.Stamp{Release: "rel-41", Path: compiledName.Path}, sql)},
+			recipe.StampName{Release: "rel-41", Path: compiledName.Path}, sql)},
 		"never stamped": {sql, ""},
 	} {
 		f := newFixture(t, files.Config{})
@@ -128,7 +128,7 @@ func TestAfterANewStampKeyOnlyTheFilesStampedWithItMatch(t *testing.T) {
 
 	require.NoError(t, f.spool.Hold("compile-attempt", "parse-cache-prod", bytes.NewReader(cache), 1<<20))
 	ends := f.svc.Store(context.Background(), "compile-attempt",
-		[]recipe.File{{ID: "parse-cache-prod", Stamp: parseCacheName}}, nil)
+		[]recipe.File{{ID: "parse-cache-prod", StampName: parseCacheName}}, nil)
 	require.Len(t, ends, 1)
 	require.Equal(t, pkgmodel.WorkerFileStateStored, ends[0].State)
 	stamps := f.store.stampsOf("compile-attempt", "parse-cache-prod")
@@ -160,11 +160,11 @@ func TestEveryOutputIsHandedOverWithItsStamps(t *testing.T) {
 	require.NoError(t, tw.Close())
 	require.NoError(t, f.spool.Hold("c-1", "manifest", bytes.NewReader(manifest), 1<<20))
 	require.NoError(t, f.spool.Hold("c-1", "compiled-code", bytes.NewReader(archive.Bytes()), 1<<20))
-	manifestName := recipe.Stamp{Release: "rel-42", Path: "sales/manifest.json"}
-	archiveName := recipe.Stamp{Release: "rel-42", Path: "sales/compiled"}
+	manifestName := recipe.StampName{Release: "rel-42", Path: "sales/manifest.json"}
+	archiveName := recipe.StampName{Release: "rel-42", Path: "sales/compiled"}
 
-	ends := f.svc.Store(context.Background(), "c-1", []recipe.File{{ID: "manifest", Stamp: manifestName},
-		{ID: "compiled-code", Stamp: archiveName, Archive: true}}, nil)
+	ends := f.svc.Store(context.Background(), "c-1", []recipe.File{{ID: "manifest", StampName: manifestName},
+		{ID: "compiled-code", StampName: archiveName, Archive: true}}, nil)
 	for _, e := range ends {
 		require.Equal(t, pkgmodel.WorkerFileStateStored, e.State, e.Detail)
 	}
@@ -179,7 +179,7 @@ func TestEveryOutputIsHandedOverWithItsStamps(t *testing.T) {
 		"a member is stamped under the name a validation's recipe gives the node's compiled SQL")
 
 	require.NoError(t, f.spool.Hold("c-2", "compiled-code", strings.NewReader("no tar archive"), 1<<20))
-	ends = f.svc.Store(context.Background(), "c-2", []recipe.File{{ID: "compiled-code", Stamp: archiveName, Archive: true}}, nil)
+	ends = f.svc.Store(context.Background(), "c-2", []recipe.File{{ID: "compiled-code", StampName: archiveName, Archive: true}}, nil)
 	require.Len(t, ends, 1)
 	assert.Equal(t, pkgmodel.WorkerFileStateMissing, ends[0].State, "an archive the worker cannot read is not stored unstamped")
 	assert.Contains(t, ends[0].Detail, "tar")
@@ -197,7 +197,7 @@ func TestAWorkerWithoutAStampKeyChecksAndStampsNothing(t *testing.T) {
 	require.ErrorIs(t, err, ports.ErrFileUnavailable)
 
 	require.NoError(t, f.spool.Hold("c-1", "manifest", strings.NewReader("{}"), 1<<20))
-	ends := f.svc.Store(context.Background(), "c-1", []recipe.File{{ID: "manifest", Stamp: recipe.Stamp{Path: "sales/manifest.json"}}}, nil)
+	ends := f.svc.Store(context.Background(), "c-1", []recipe.File{{ID: "manifest", StampName: recipe.StampName{Path: "sales/manifest.json"}}}, nil)
 	require.Len(t, ends, 1)
 	assert.Equal(t, pkgmodel.WorkerFileStateMissing, ends[0].State)
 }

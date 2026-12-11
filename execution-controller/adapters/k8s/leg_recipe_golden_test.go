@@ -189,27 +189,27 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 		return out
 	}
 	compiled := files("compile", plans["compile"].Recipe.Outputs)
-	assert.Equal(t, recipe.Stamp{Release: goldenLegRelease, Path: "sales/manifest.json"}, compiled[model.ManifestOutput].Stamp)
-	assert.Equal(t, recipe.Stamp{Release: goldenLegRelease, Path: "sales/compile-extras.json"}, compiled[model.CompileExtrasOutput].Stamp)
-	assert.Equal(t, recipe.Stamp{Release: goldenLegRelease, Path: "sales/compiled"}, compiled[model.CompiledCodeOutput].Stamp)
+	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/manifest.json"}, compiled[model.ManifestOutput].StampName)
+	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compile-extras.json"}, compiled[model.CompileExtrasOutput].StampName)
+	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/compiled"}, compiled[model.CompiledCodeOutput].StampName)
 	assert.True(t, compiled[model.CompiledCodeOutput].Archive, "the compiled code is stamped member by member")
-	assert.Equal(t, recipe.Stamp{Release: goldenLegRelease, Path: "sales/partial_parse.candidate.msgpack"},
-		compiled[model.ParseCacheCandidateOutput].Stamp)
+	assert.Equal(t, recipe.StampName{Release: goldenLegRelease, Path: "sales/partial_parse.candidate.msgpack"},
+		compiled[model.ParseCacheCandidateOutput].StampName)
 
 	validation := files("validation-dbt", plans["validation-dbt"].Recipe.Inputs)
-	assert.Equal(t, compiled[model.CompiledCodeOutput].Stamp.Member("model.sales.fct_orders.sql"), validation[model.CandidateInput].Stamp)
-	assert.Equal(t, compiled[model.ParseCacheCandidateOutput].Stamp,
-		files("seed-build", plans["seed-build"].Recipe.Inputs)[model.ParseCacheInput].Stamp)
+	assert.Equal(t, compiled[model.CompiledCodeOutput].StampName.Member("model.sales.fct_orders.sql"), validation[model.CandidateInput].StampName)
+	assert.Equal(t, compiled[model.ParseCacheCandidateOutput].StampName,
+		files("seed-build", plans["seed-build"].Recipe.Inputs)[model.ParseCacheInput].StampName)
 
 	task, err := goldenDeployer().TaskRecipe(goldenDbtRun(t))
 	require.NoError(t, err)
-	assert.Equal(t, compiled[model.ParseCacheProdOutput].Stamp, task.Recipe.Inputs[0].Stamp,
+	assert.Equal(t, compiled[model.ParseCacheProdOutput].StampName, task.Recipe.Inputs[0].StampName,
 		"a dbt task reads the parse cache of its image under the name the compile stamped it")
-	assert.Empty(t, compiled[model.ParseCacheProdOutput].Stamp.Release, "the parse cache of an image belongs to no one release")
+	assert.Empty(t, compiled[model.ParseCacheProdOutput].StampName.Release, "the parse cache of an image belongs to no one release")
 
-	assert.False(t, files("", plans["validation-python-csv"].Recipe.Inputs)[model.CandidateInput].Stamp.Named(),
+	assert.False(t, files("", plans["validation-python-csv"].Recipe.Inputs)[model.CandidateInput].StampName.Named(),
 		"a Python node's spec is written on continuo's side")
-	assert.False(t, files("", plans["seed-build-fix"].Recipe.Inputs)[model.OverlayInput].Stamp.Named(),
+	assert.False(t, files("", plans["seed-build-fix"].Recipe.Inputs)[model.OverlayInput].StampName.Named(),
 		"a fix's overlay is written on continuo's side")
 }
 

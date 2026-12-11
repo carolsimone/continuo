@@ -83,7 +83,7 @@ func benchStamper(b *testing.B) stamp.Stamper {
 
 // stored keeps body as the input file of st, at version v1, with the stamp
 // of name beside it.
-func stored(b *testing.B, st *store, file string, name recipe.Stamp, body []byte) {
+func stored(b *testing.B, st *store, file string, name recipe.StampName, body []byte) {
 	b.Helper()
 	made, err := benchStamper(b).Make(name, bytes.NewReader(body))
 	if err != nil {
@@ -111,10 +111,10 @@ func drain(b *testing.B, svc *files.Service, token string) {
 // answered that the stored file is unchanged.
 func BenchmarkServeTheKeptParseCache(b *testing.B) {
 	svc, links, st, _ := benchService(b)
-	name := recipe.Stamp{Path: "sales/parse-cache/sha256-4be1/partial_parse.msgpack"}
+	name := recipe.StampName{Path: "sales/parse-cache/sha256-4be1/partial_parse.msgpack"}
 	stored(b, st, "parse-cache", name, bytes.Repeat([]byte("p"), benchParseCacheBytes))
 	token := links.Token(filelink.Link{Job: jobX, Attempt: "attempt-x", File: "parse-cache",
-		CacheKey: "parse-cache/sales/sha256-4be1", Expires: time.Now().Add(time.Hour), Stamped: true, Stamp: name})
+		CacheKey: "parse-cache/sales/sha256-4be1", Expires: time.Now().Add(time.Hour), Stamped: true, StampName: name})
 	drain(b, svc, token)
 	b.SetBytes(benchParseCacheBytes)
 	b.ResetTimer()
@@ -127,10 +127,10 @@ func BenchmarkServeTheKeptParseCache(b *testing.B) {
 // compiled SQL, which has no cache key.
 func BenchmarkServeACompiledSQL(b *testing.B) {
 	svc, links, st, _ := benchService(b)
-	name := recipe.Stamp{Release: "rel-42", Path: "sales/compiled/model.sales.fct_orders.sql"}
+	name := recipe.StampName{Release: "rel-42", Path: "sales/compiled/model.sales.fct_orders.sql"}
 	stored(b, st, "candidate", name, bytes.Repeat([]byte("s"), benchNodeBytes))
 	token := links.Token(filelink.Link{Job: jobX, Attempt: "attempt-x", File: "candidate", Expires: time.Now().Add(time.Hour),
-		Stamped: true, Stamp: name})
+		Stamped: true, StampName: name})
 	b.SetBytes(benchNodeBytes)
 	b.ResetTimer()
 	for b.Loop() {
@@ -165,11 +165,11 @@ func BenchmarkStoreTheOutputsOfACompile(b *testing.B) {
 		"parse-cache-candidate": bytes.Repeat([]byte("q"), benchParseCacheBytes),
 	}
 	outputs := []recipe.File{
-		{ID: "manifest", Stamp: recipe.Stamp{Release: "rel-42", Path: "sales/manifest.json"}},
-		{ID: "compiled-code", Archive: true, Stamp: recipe.Stamp{Release: "rel-42", Path: "sales/compiled"}},
-		{ID: "compile-extras", Stamp: recipe.Stamp{Release: "rel-42", Path: "sales/compile-extras.json"}},
-		{ID: "parse-cache-prod", Stamp: recipe.Stamp{Path: "sales/parse-cache/sha256-4be1/partial_parse.msgpack"}},
-		{ID: "parse-cache-candidate", Stamp: recipe.Stamp{Release: "rel-42", Path: "sales/partial_parse.candidate.msgpack"}},
+		{ID: "manifest", StampName: recipe.StampName{Release: "rel-42", Path: "sales/manifest.json"}},
+		{ID: "compiled-code", Archive: true, StampName: recipe.StampName{Release: "rel-42", Path: "sales/compiled"}},
+		{ID: "compile-extras", StampName: recipe.StampName{Release: "rel-42", Path: "sales/compile-extras.json"}},
+		{ID: "parse-cache-prod", StampName: recipe.StampName{Path: "sales/parse-cache/sha256-4be1/partial_parse.msgpack"}},
+		{ID: "parse-cache-candidate", StampName: recipe.StampName{Release: "rel-42", Path: "sales/partial_parse.candidate.msgpack"}},
 	}
 	var total int64
 	for _, out := range outputs {

@@ -22,7 +22,7 @@ func parseCache() filelink.Link {
 // the pod only once it matches the stamp of release rel-42.
 func compiledSQL() filelink.Link {
 	return filelink.Link{Job: "validate-sales-fct-orders", Attempt: "9d07-attempt", File: "candidate", Expires: at.Add(time.Hour),
-		Stamped: true, Stamp: recipe.Stamp{Release: "rel-42", Path: "compiled/model.sales.fct_orders.sql"}}
+		Stamped: true, StampName: recipe.StampName{Release: "rel-42", Path: "compiled/model.sales.fct_orders.sql"}}
 }
 
 func signer(t *testing.T) filelink.Signer {
@@ -66,7 +66,7 @@ func TestALinkWhoseStampWasChangedIsRefused(t *testing.T) {
 	_, sig, _ := strings.Cut(s.Token(compiledSQL()), ".")
 	for name, change := range map[string]func(*filelink.Link){
 		"no check":      func(l *filelink.Link) { l.Stamped = false },
-		"other release": func(l *filelink.Link) { l.Stamp.Release = "rel-41" },
+		"other release": func(l *filelink.Link) { l.StampName.Release = "rel-41" },
 	} {
 		l := compiledSQL()
 		change(&l)

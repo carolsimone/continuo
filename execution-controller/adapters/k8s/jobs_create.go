@@ -361,7 +361,7 @@ func stagedValidationPodSpec(main corev1.Container, p ValidationJobParams, pathE
 		// The node's compiled SQL is a member of its project's compiled code
 		// archive, which the release's compile Job produced and the worker
 		// stamped; a Python node's spec is written on continuo's side.
-		input.Stamp = artifacts.CompiledCodeStamp(p.ProjectName, p.ReleaseID).Member(path.Base(p.CandidateArtifactURI))
+		input.StampName = artifacts.CompiledCodeStampName(p.ProjectName, p.ReleaseID).Member(path.Base(p.CandidateArtifactURI))
 	}
 	plan.input(input, p.CandidateArtifactURI)
 	return plan, nil
@@ -468,8 +468,8 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 	if bucket := os.Getenv("S3_BUCKET"); bucket != "" {
 		plan.input(recipe.File{ID: validationmodel.ParseCacheInput, Scratch: parseCacheVolume,
 			Name: path.Base(partialParsePath), Optional: true,
-			CacheKey: "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,
-			Stamp:    artifacts.ParseCacheCandidateStamp(p.ProjectName, p.ReleaseID)},
+			CacheKey:  "parse-cache/" + p.ProjectName + "/candidate/" + p.ReleaseID,
+			StampName: artifacts.ParseCacheCandidateStampName(p.ProjectName, p.ReleaseID)},
 			artifacts.ParseCacheCandidateURI(bucket, p.ProjectName, p.ReleaseID))
 	}
 

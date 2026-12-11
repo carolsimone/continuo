@@ -106,7 +106,7 @@ func plannedChanges(t *testing.T, s k8sjobs.Settings, job *batchv1.Job) {
 		token := s.Steps.Links.Token(filelink.Link{Job: job.Name, Attempt: "3f9c2a7e-attempt", File: "parse-cache",
 			CacheKey: "parse-cache/sales/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1",
 			Expires:  goldenNow.Add(4500 * time.Second), Stamped: true,
-			Stamp: recipe.Stamp{Path: "sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"}})
+			StampName: recipe.StampName{Path: "sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"}})
 		files := `[{"file":"parse-cache","url":"` + goldenFileURL + `/files/` + token +
 			`","path":"/stage/parse-cache/partial_parse.msgpack","optional":true}]`
 		stageIn := c.DeepCopy()

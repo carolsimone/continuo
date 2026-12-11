@@ -601,7 +601,7 @@
       "id": "manifest",
       "scratch": "compile-target",
       "name": "manifest.json",
-      "stamp": {
+      "stamp_name": {
         "release": "rel-669e6eb5",
         "path": "sales/manifest.json"
       }
@@ -610,7 +610,7 @@
       "id": "compiled-code",
       "scratch": "shared",
       "name": "compiled-code.tar",
-      "stamp": {
+      "stamp_name": {
         "release": "rel-669e6eb5",
         "path": "sales/compiled"
       },
@@ -620,7 +620,7 @@
       "id": "compile-extras",
       "scratch": "shared",
       "name": "compile-extras.json",
-      "stamp": {
+      "stamp_name": {
         "release": "rel-669e6eb5",
         "path": "sales/compile-extras.json"
       }
@@ -629,7 +629,7 @@
       "id": "parse-cache-prod",
       "scratch": "parse-prod-target",
       "name": "partial_parse.msgpack",
-      "stamp": {
+      "stamp_name": {
         "path": "sales/parse-cache/sha256-4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1/partial_parse.msgpack"
       }
     },
@@ -637,7 +637,7 @@
       "id": "parse-cache-candidate",
       "scratch": "parse-candidate-target",
       "name": "partial_parse.msgpack",
-      "stamp": {
+      "stamp_name": {
         "release": "rel-669e6eb5",
         "path": "sales/partial_parse.candidate.msgpack"
       }

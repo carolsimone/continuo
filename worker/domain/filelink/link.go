@@ -33,14 +33,14 @@ const Path = "/files/"
 // with a secret reads is Stamped: the worker serves the input only once its
 // stamp matches the recipe's stamp name Stamp (domain/stamp).
 type Link struct {
-	Job      string
-	Attempt  string
-	File     string
-	Out      bool
-	CacheKey string
-	Expires  time.Time
-	Stamped  bool
-	Stamp    recipe.Stamp
+	Job       string
+	Attempt   string
+	File      string
+	Out       bool
+	CacheKey  string
+	Expires   time.Time
+	Stamped   bool
+	StampName recipe.StampName
 }
 
 // fields is how many fields a link's token holds.
@@ -91,7 +91,7 @@ func (s Signer) Token(l Link) string {
 func encode(l Link) []byte {
 	var b strings.Builder
 	for _, field := range []string{l.Job, l.Attempt, l.File, strconv.FormatBool(l.Out), l.CacheKey,
-		strconv.FormatInt(l.Expires.Unix(), 10), strconv.FormatBool(l.Stamped), l.Stamp.Release, l.Stamp.Path} {
+		strconv.FormatInt(l.Expires.Unix(), 10), strconv.FormatBool(l.Stamped), l.StampName.Release, l.StampName.Path} {
 		b.WriteString(strconv.Itoa(len(field)))
 		b.WriteByte(':')
 		b.WriteString(field)
@@ -121,7 +121,7 @@ func decode(body []byte) (Link, bool) {
 		return Link{}, false
 	}
 	return Link{Job: read[0], Attempt: read[1], File: read[2], Out: out, CacheKey: read[4],
-		Expires: time.Unix(expires, 0).UTC(), Stamped: stamped, Stamp: recipe.Stamp{Release: read[7], Path: read[8]}}, true
+		Expires: time.Unix(expires, 0).UTC(), Stamped: stamped, StampName: recipe.StampName{Release: read[7], Path: read[8]}}, true
 }
 
 func (s Signer) sign(body []byte) []byte {

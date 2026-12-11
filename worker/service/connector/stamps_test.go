@@ -50,7 +50,6 @@ func TestEveryRegistrationMakesANewStampKey(t *testing.T) {
 	run(t, h)
 	recvHello(t, s)
 
-	require.Equal(t, 2, h.carrier.registerCount())
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, keys, 2)
@@ -58,32 +57,35 @@ func TestEveryRegistrationMakesANewStampKey(t *testing.T) {
 	assert.Len(t, keys[1], stamp.KeyBytes)
 	assert.False(t, bytes.Equal(keys[0], keys[1]), "the second registration made a new key")
 	stored, _ := store.Load(context.Background())
+	assert.Equal(t, []byte("cert-2"), stored.Certificate, "the worker registered twice")
 	got, ok := ring.Stamper()
 	require.True(t, ok)
 	assert.True(t, got.Equal(stamperOf(t, stored, "default")), "the keyring stamps with the key kept, for the tenant the registration named")
 }
 
-// A worker whose identity holds no stamp key yet (one that registered before
-// stamps existed) makes one at its next connection, for the tenant its
-// certificate names, and keeps it; one that holds a key keeps using it.
+// A worker whose identity holds a certificate it may connect with but no
+// stamp key makes one at its next connection, without registering, for the
+// tenant its certificate names, and keeps it.
 func TestAWorkerWithoutAStampKeyMakesOne(t *testing.T) {
 	now := time.Now()
 	ring := &stamp.Keyring{}
-	store := &memoryStore{id: selfSigned(t, "worker", now.Add(-time.Hour), now.Add(23*time.Hour))}
+	id := selfSigned(t, "worker", now.Add(-time.Hour), now.Add(23*time.Hour))
+	store := &memoryStore{id: id}
 	h := newHarnessLogging(t, store, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithStamps(ring))
 	s := newFakeStream(protocol.Welcome{Epoch: 1})
 	h.carrier.streams <- s
 	run(t, h)
 	recvHello(t, s)
 
-	assert.Zero(t, h.carrier.registerCount())
 	stored, _ := store.Load(context.Background())
+	assert.Equal(t, id.Certificate, stored.Certificate, "no registration: the certificate is the one it had")
 	require.Len(t, stored.StampKey, stamp.KeyBytes)
 	got, ok := ring.Stamper()
 	require.True(t, ok)
 	assert.True(t, got.Equal(stamperOf(t, stored, "acme")), "the certificate names the tenant")
 }
 
+// A worker that holds a stamp key keeps using it after a restart.
 func TestARestartedWorkerKeepsItsStampKey(t *testing.T) {
 	now := time.Now()
 	id := selfSigned(t, "worker", now.Add(-time.Hour), now.Add(23*time.Hour))
