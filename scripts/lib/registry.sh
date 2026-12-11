@@ -359,8 +359,8 @@ registry_pin_refs(){
 # KEY=<that image by digest> into the env file docker compose reads, in place
 # of the key's earlier line, and keeps every other line and the file's mode.
 # It builds the new file in $TMPDIR, outside the repository, since the env
-# file holds keys. It changes nothing and fails when the record does not name
-# one of the images.
+# file holds secrets. It changes nothing and fails when the record does not
+# name one of the images or the env file cannot be read.
 registry_env_refs(){
   local record=$1 env_file=$2 pair key ref digest lines="" tmp keys=()
   shift 2
@@ -378,13 +378,13 @@ registry_env_refs(){
   done
   tmp="$(mktemp "${TMPDIR:-/tmp}/registry-env.XXXXXX")" || {
     log_error "registry_env_refs: could not make a temporary file"; return 1; }
-  if ! {
+  if ! (
     if [ -f "$env_file" ]; then
       awk -v keys="${keys[*]}" 'BEGIN { n = split(keys, k, " "); for (i = 1; i <= n; i++) drop[k[i] "="] = 1 }
-        { for (d in drop) if (index($0, d) == 1) next; print }' "$env_file"
+        { for (d in drop) if (index($0, d) == 1) next; print }' "$env_file" || exit 1
     fi
     printf '%s' "$lines"
-  } >"$tmp" || ! cp "$tmp" "$env_file"; then
+  ) >"$tmp" || ! cp "$tmp" "$env_file"; then
     log_error "registry_env_refs: could not write ${env_file}"
     rm -f "$tmp"
     return 1

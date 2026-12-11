@@ -22,8 +22,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// eventsNamed returns the event word of each line of events, in order.
-func eventsNamed(events []map[string]any) []string {
+// eventWords returns the event word of each line of events, in order.
+func eventWords(events []map[string]any) []string {
 	var out []string
 	for _, e := range events {
 		out = append(out, e["event"].(string))
@@ -64,7 +64,7 @@ func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
 			assert.False(t, jobs.holds("job-1"), "no Job is created")
 			assert.Contains(t, scrape(reg), `continuo_worker_refusals_total{component="worker",rule="`+string(tc.rule)+`"} 1`+"\n")
 			events := r.record.events()
-			require.Equal(t, []string{"recipe_received", "recipe_refused"}, eventsNamed(events))
+			require.Equal(t, []string{"recipe_received", "recipe_refused"}, eventWords(events))
 			assert.Equal(t, string(tc.rule), events[1]["rule"])
 		})
 	}
@@ -83,7 +83,7 @@ func TestTheLocalRecordHasALineForTheRecipeAndEachDecision(t *testing.T) {
 	require.NotNil(t, r.next(t).Progress)
 
 	events := r.record.events()
-	require.Equal(t, []string{"recipe_received", "recipe_accepted", "job_created"}, eventsNamed(events))
+	require.Equal(t, []string{"recipe_received", "recipe_accepted", "job_created"}, eventWords(events))
 	raw, err := recipe.Encode(intent.Run.Recipe)
 	require.NoError(t, err)
 	sum := sha256.Sum256(raw)
@@ -236,5 +236,5 @@ func TestTheLocalRecordKeepsEveryLineWhenTheOwnersLogIsAtErrorLevel(t *testing.T
 	require.Eventually(t, func() bool { return len(record.events()) == 5 }, 5*time.Second, 10*time.Millisecond)
 
 	assert.Equal(t, []string{"recipe_received", "recipe_accepted", "job_created", "recipe_received", "recipe_refused"},
-		eventsNamed(record.events()))
+		eventWords(record.events()))
 }

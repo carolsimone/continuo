@@ -93,6 +93,7 @@ func TestLoad_RefusesRecipeRulesTheWorkerCannotApply(t *testing.T) {
 		"a folder too small":     {"WORKER_SCRATCH_SIZE_LIMIT", "63Mi"},
 		"a folder too large":     {"WORKER_SCRATCH_SIZE_LIMIT", "2Ti"},
 		"a folder 1Mi too large": {"WORKER_SCRATCH_SIZE_LIMIT", "1048577Mi"},
+		"a folder 1Gi too large": {"WORKER_SCRATCH_SIZE_LIMIT", "1025Gi"},
 		"a fraction of one byte": {"WORKER_SCRATCH_SIZE_LIMIT", "100m"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -114,7 +115,7 @@ func TestLoad_RefusesRecipeRulesTheWorkerCannotApply(t *testing.T) {
 // A scratch folder may hold exactly 64Mi or exactly 1Ti, the two ends of
 // the range the worker and the chart accept.
 func TestLoad_AcceptsAScratchSizeLimitAtEitherEnd(t *testing.T) {
-	for value, bytes := range map[string]int64{"64Mi": 64 << 20, "1Ti": 1 << 40, "1048576Mi": 1 << 40} {
+	for value, bytes := range map[string]int64{"64Mi": 64 << 20, "1Ti": 1 << 40, "1024Gi": 1 << 40, "1048576Mi": 1 << 40} {
 		t.Run(value, func(t *testing.T) {
 			setRequired(t)
 			t.Setenv("WORKER_SCRATCH_SIZE_LIMIT", value)

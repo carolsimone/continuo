@@ -443,6 +443,21 @@ err="$(registry_env_refs "$RECORD" "$ENV_FILE" VALIDATION_IMAGE_BY_DIGEST=localh
 assert "env refs fails on an image the record does not name" "[ $rc -ne 0 ]"
 assert "env refs names the image the record does not name" "grep -qF 'does not name localhost:5001/missing:v1' <<<\"\$err\""
 assert "env refs changes nothing when it fails" "[ \"\$(cat '$ENV_FILE')\" = \"\$before\" ]"
+# registry_env_refs fails, changing nothing, when it cannot read the env file
+# it would rewrite, so the developer's other lines are never lost. (A root
+# shell reads any file, so there the case cannot be made.)
+printf '%s\n' "OTHER=1" "SECRET=x" >"$ENV_FILE"
+chmod 200 "$ENV_FILE"
+if [ -r "$ENV_FILE" ]; then
+  echo "ok - env refs on an unreadable env file: skipped, this shell reads every file"
+else
+  registry_env_refs "$RECORD" "$ENV_FILE" S3_SIDECAR_IMAGE_BY_DIGEST=localhost:5001/s3-sidecar:latest >/dev/null 2>&1; rc=$?
+  chmod 600 "$ENV_FILE"
+  assert "env refs fails on an env file it cannot read" "[ $rc -ne 0 ]"
+  assert "env refs keeps an env file it cannot read as it was" "[ \"\$(cat '$ENV_FILE')\" = \"\$(printf 'OTHER=1\\nSECRET=x')\" ]"
+fi
+chmod 600 "$ENV_FILE"
+
 # registry_compose_env writes the digest of each of continuo's own Job images
 # into the .env docker compose reads, and docker-compose.yml names each image
 # by that key, by tag only when no script has written it.

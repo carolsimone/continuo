@@ -348,7 +348,7 @@ The lines of a Run (`recipe_received`, `recipe_accepted`, `recipe_refused`, `job
 | `recipe_accepted` | the recipe of a Run whose Job the worker neither follows nor holds a sealed record of broke no rule; a Run sent again for one it holds is answered as before, judged by no rule, and gets no such line | none |
 | `recipe_refused` | a Run is refused (a rule of the recipe, or `run_fenced`, `clock_off`, `start_by_passed`, the last also after `recipe_accepted` when the start-by time passed before a creation try), or, once its Job ended, an attempt whose required input did not match its stamp (`stamp_mismatch`) | `rule` (its `worker_refusal` word), and what the refusal turned on: `reason` (the rule's text, naming the container and the image or the limit, or the stamp's detail), `error` (`recipe_unsupported`), `run` (`run_fenced`), `clock` (`clock_off`), `start_by` and `late_by` (`start_by_passed`) |
 | `job_created` | the Run's Job was created or adopted | `adopted` |
-| `job_not_created` | the recipe passed the rules but no Job was created | `why`: `name_taken` or `launch_failed`, the record's ending |
+| `job_not_created` | a Run reached the creation of its Job (its recipe passed the rules, or the rules were skipped for a Run sent again) but no Job was created | `why`: `name_taken` or `launch_failed`, the record's ending |
 | `job_deleted` | the worker deleted a Job | `why`: the `worker_ending` word it judged the Job by (such as `stopped` or `image_pull_failed`), or `debugging_window_passed` for a Job whose exit record was stored `JOB_TTL_SECONDS` ago |
 
 ## Metrics

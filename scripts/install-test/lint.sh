@@ -1353,7 +1353,7 @@ got=$(recipe_env --set global.teamImagePrefix=acme --set 'worker.recipes.allowed
   || { echo "FAIL: worker.recipes must reach the worker as set, after continuo's own repository and the team image prefix, got:"; echo "$got"; exit 1; }
 # Both ends of the scratch folder range reach the worker, which accepts them
 # too (worker/config's TestLoad_AcceptsAScratchSizeLimitAtEitherEnd).
-for size in 64Mi 1Ti 1048576Mi; do
+for size in 64Mi 1Ti 1024Gi 1048576Mi; do
   got=$(recipe_env --set "worker.recipes.scratchSizeLimit=${size}" | grep '^WORKER_SCRATCH_SIZE_LIMIT=')
   [ "$got" = "WORKER_SCRATCH_SIZE_LIMIT=${size}" ] \
     || { echo "FAIL: worker.recipes.scratchSizeLimit=${size} is an end of the range and must reach the worker, got: ${got}"; exit 1; }
