@@ -147,8 +147,9 @@ if [ "$status" -ne 0 ]; then
   # line (of the opening lines stamped at or after the start, the one after the
   # first same_second_steps), or, with no such opening line, the first one
   # stamped at or after the start. With the start unknown: the log's first. It
-  # prints the lines before that one and that one, without their timestamps,
-  # and exits 0; with no such line, it prints the log's last lines and exits 1.
+  # prints up to window_lines lines before that one and that one, without their
+  # timestamps, and exits 0; with no such line, it prints the log's last
+  # window_lines lines and exits 1.
   # It reads the log to its end, which also keeps the pipe that feeds it a
   # long log from breaking.
   window_lines=30
