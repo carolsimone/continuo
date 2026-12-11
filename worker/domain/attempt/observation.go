@@ -262,15 +262,14 @@ const (
 // Ending describes how an attempt that ended ended, and the text Kubernetes
 // gave for it. What the worker judged when it ended the attempt itself
 // stands; otherwise, in this order: a pod that succeeded on its own (none,
-// though the Job controller, which checks the deadline before the
-// completion, may have marked the Job's deadline a moment after); the Job's
-// deadline; the container that
-// decides the attempt (the main container once it terminated, else the first
-// init container that failed) killed for its memory; the pod evicted; that
-// container's exit (killed_by_signal for a signal's exit code, none
-// otherwise); the Job's success; a Job gone that the worker did not delete
-// (vanished, with the pod's text, else jobGoneText); and a node lost with the
-// pod.
+// though the Job controller, which checks the deadline before the completion,
+// may have marked the Job's deadline a moment after); the Job's deadline; the
+// container that decides the attempt (the main container once it terminated,
+// else the first init container that failed) killed for its memory; the pod
+// evicted; that container's exit (killed_by_signal for a signal's exit code,
+// none otherwise); the Job's success; a Job gone that the worker did not
+// delete (vanished, with the pod's text, else jobGoneText); and a node lost
+// with the pod.
 func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 	if judged != nil {
 		return judged.Ending, judged.Text

@@ -2,6 +2,7 @@ package attempts_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -74,6 +75,34 @@ func TestTheWorkerReadsTheJobLiveBeforeItDeletesIt(t *testing.T) {
 	}
 }
 
+// A check judges the attempt at one time, so it ends the attempt only on a
+// live read: while the copy shows no container started and the start timeout
+// passes during the check, the live read, which shows the container started,
+// decides, and the Job stands. The clock here moves a minute at each reading.
+func TestACheckJudgesAtOneTime(t *testing.T) {
+	created := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	readings := 0
+	now := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		readings++
+		return created.Add(14*time.Minute + time.Duration(readings)*time.Minute)
+	}
+	jobs := newFakeJobs()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: created,
+		StartTimeout: 15*time.Minute + 30*time.Second, Deadline: 75 * time.Minute},
+		live: running(time.Now()), copied: waitingOn("ContainerCreating")}
+	r := startWith(t, jobs, attempts.Config{Cleanup: time.Hour}, attempts.WithNow(now))
+
+	m := r.next(t)
+	require.NotNil(t, m.Progress, "the live read shows the main container started: %+v", m)
+	require.NotNil(t, m.Progress.Running)
+	job := r.jobs.job("job-1")
+	assert.False(t, job.deleted, "the Job is not deleted on the copy alone")
+	assert.Nil(t, job.held.Judged, "no judgement is noted on the Job")
+}
+
 // What the watch's copy shows calls for deleting the Job only when a live
 // read shows it too: then the Job is judged, noted and deleted.
 func TestTheWorkerDeletesAJobWhenTheLiveReadShowsWhatTheCopyShowed(t *testing.T) {
@@ -86,46 +115,50 @@ func TestTheWorkerDeletesAJobWhenTheLiveReadShowsWhatTheCopyShowed(t *testing.T)
 	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, job.held.Judged.Ending)
 }
 
-// Once the worker's Delete of a Job it judged went through, the Job is not
-// noted and deleted again, though an older copy of it, still on its way from
-// the watch, shows it standing.
-func TestAJudgedJobIsDeletedOnce(t *testing.T) {
-	jobs := newFakeJobs()
-	jobs.podsOutliveDelete = true
-	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now().Add(-20 * time.Minute),
-		StartTimeout: 15 * time.Minute, Deadline: 75 * time.Minute}, live: waitingOn("ContainerCreating"), copied: waitingOn("ContainerCreating")}
-	start(t, jobs)
-	require.Eventually(t, func() bool { return jobs.job("job-1").live.JobDeleting }, 5*time.Second, 5*time.Millisecond)
-	jobs.setCopy("job-1", waitingOn("ContainerCreating"))
-	time.Sleep(100 * time.Millisecond)
-
-	// One note and one Delete leave Kubernetes as two would, so the test
-	// reads how many the fake was sent: the requests are what it checks.
-	assert.Equal(t, 1, jobs.job("job-1").deletes, "the Job is deleted once")
-	jobs.mu.Lock()
-	defer jobs.mu.Unlock()
-	assert.Equal(t, 1, jobs.judges, "the judgement is noted once")
-}
-
-// A Stop of an attempt the worker already ended itself, whose Job is being
-// deleted, notes and deletes nothing more, and the attempt keeps the word the
-// worker judged.
-func TestAStopOfAnAttemptTheWorkerEndedDeletesNothingMore(t *testing.T) {
+// endedByTheWorker returns a fake cluster holding the Job job-1 of attempt
+// a-1, 20 minutes past its creation with a start timeout of 15 and no
+// container started, and its owner, once the worker judged the attempt and
+// its Delete went through: the Job is being deleted, its pod still there.
+func endedByTheWorker(t *testing.T) (rig, *fakeJobs) {
+	t.Helper()
 	jobs := newFakeJobs()
 	jobs.podsOutliveDelete = true
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now().Add(-20 * time.Minute),
 		StartTimeout: 15 * time.Minute, Deadline: 75 * time.Minute}, live: waitingOn("ContainerCreating"), copied: waitingOn("ContainerCreating")}
 	r := start(t, jobs)
 	require.Eventually(t, func() bool { return jobs.job("job-1").live.JobDeleting }, 5*time.Second, 5*time.Millisecond)
+	return r, jobs
+}
 
-	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+// notedAndDeletedOnce fails unless the worker noted its judgement on job-1
+// once and deleted it once. One note and one Delete leave Kubernetes as two
+// would, so it reads how many the fake was sent: the requests are what it
+// checks.
+func notedAndDeletedOnce(t *testing.T, jobs *fakeJobs) {
+	t.Helper()
 	time.Sleep(100 * time.Millisecond)
-	// One note and one Delete leave Kubernetes as two would, so the test
-	// reads how many the fake was sent: the requests are what it checks.
 	assert.Equal(t, 1, jobs.job("job-1").deletes, "the Job is deleted once")
 	jobs.mu.Lock()
+	defer jobs.mu.Unlock()
 	assert.Equal(t, 1, jobs.judges, "the judgement is noted once")
-	jobs.mu.Unlock()
+}
+
+// Once the worker's Delete of a Job it judged went through, the Job is not
+// noted and deleted again, though an older copy of it, still on its way from
+// the watch, shows it standing.
+func TestAJudgedJobIsDeletedOnce(t *testing.T) {
+	_, jobs := endedByTheWorker(t)
+	jobs.setCopy("job-1", waitingOn("ContainerCreating"))
+	notedAndDeletedOnce(t, jobs)
+}
+
+// A Stop of an attempt the worker already ended itself, whose Job is being
+// deleted, notes and deletes nothing more, and the attempt keeps the word the
+// worker judged.
+func TestAStopOfAnAttemptTheWorkerEndedDeletesNothingMore(t *testing.T) {
+	r, jobs := endedByTheWorker(t)
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+	notedAndDeletedOnce(t, jobs)
 
 	jobs.set("job-1", stoppedPods(), "")
 	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, r.nextExit(t).Ending)
