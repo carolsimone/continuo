@@ -107,12 +107,7 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 		if f.createErr != nil {
 			err = f.createErr
 		}
-		// The watch delivers the new Job, and drops the change when the
-		// queue is full, as the adapter's does.
-		select {
-		case f.changes <- name:
-		default:
-		}
+		f.delivered(name)
 	}()
 	f.jobs[name] = &fakeJob{held: ports.HeldJob{Name: name, Attempt: att, Run: r.Job.Labels[recipe.RunLabel], Intent: intent, CreatedAt: time.Now(),
 		StartTimeout: time.Duration(r.Job.StartTimeoutSeconds) * time.Second, Deadline: time.Duration(r.Job.DeadlineSeconds) * time.Second,
@@ -164,12 +159,7 @@ func (f *fakeJobs) Judge(_ context.Context, name string, judged attempt.Judged) 
 func (f *fakeJobs) Delete(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	defer func() {
-		select {
-		case f.changes <- name:
-		default:
-		}
-	}()
+	defer f.delivered(name)
 	if j, ok := f.jobs[name]; ok {
 		if j.deletes == 0 {
 			j.judgedAtDelete = j.held.Judged != nil
@@ -244,6 +234,15 @@ func (f *fakeJobs) List(context.Context) ([]ports.HeldJob, error) {
 }
 
 func (f *fakeJobs) Changes() <-chan string { return f.changes }
+
+// delivered tells the worker that the watch delivered a change of the Job of
+// the name, or drops the change when the queue is full, as the adapter does.
+func (f *fakeJobs) delivered(name string) {
+	select {
+	case f.changes <- name:
+	default:
+	}
+}
 
 // set changes what the Job shows; the watch copies the change and tells the
 // worker.

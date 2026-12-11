@@ -163,16 +163,12 @@ func (noLogStore) DeliverLog(context.Context, string, string) (string, string, e
 // controller would set a moment later.
 func TestOneAttemptSendsTheseRequests(t *testing.T) {
 	f := watching(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	owner := attempts.New(attempts.Config{Check: time.Hour}, f.jobs, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	require.NoError(t, owner.Restore(ctx))
-	go owner.Run(ctx, noLogStore{}, nil)
+	ctx := context.Background()
+	owner := owning(t, f)
 	f.requests.reset()
 
 	r := readGoldenRecipe(t, "dbt-run")
-	require.NoError(t, owner.Take(ctx, protocol.Intent{Number: 1, Epoch: 1,
-		Run: &protocol.Run{Attempt: "a-1", StartBy: time.Now().Add(time.Minute), Recipe: r}}))
+	require.NoError(t, owner.Take(ctx, runOf(r)))
 	accepted := nextOut(t, owner)
 	require.NotNil(t, accepted.Progress)
 	assert.Equal(t, uint64(1), accepted.Progress.AcceptedIntent)
@@ -190,6 +186,24 @@ func TestOneAttemptSendsTheseRequests(t *testing.T) {
 	assert.False(t, ended.Exit.JobSucceeded, "the Job's Complete condition is not set yet")
 	assert.Equal(t, map[string]int{"create jobs": 1, "get jobs": 1, "list pods": 1, "get pods/log": 2, "patch jobs": 1},
 		f.requests.counted())
+}
+
+// owning returns the attempt owner over the adapter of f, running until the
+// test ends, with no 5-second checks: only the watch's changes wake it.
+func owning(t *testing.T, f workerFixture) *attempts.Owner {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	owner := attempts.New(attempts.Config{Check: time.Hour}, f.jobs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	require.NoError(t, owner.Restore(ctx))
+	go owner.Run(ctx, noLogStore{}, nil)
+	return owner
+}
+
+// runOf is the Run intent number 1 of attempt a-1 with recipe r, due within
+// a minute.
+func runOf(r recipe.Recipe) protocol.Intent {
+	return protocol.Intent{Number: 1, Epoch: 1, Run: &protocol.Run{Attempt: "a-1", StartBy: time.Now().Add(time.Minute), Recipe: r}}
 }
 
 // nextOut returns the next message the owner hands the connector.
@@ -233,6 +247,8 @@ func TestReadsListAJobsPodsByName(t *testing.T) {
 		return out
 	}
 
+	// The copy keeps the pods in a map, whose order changes from one read to
+	// the next: many reads would show any other order.
 	for range 20 {
 		copied, err := f.jobs.Observe(ctx, job.Name)
 		require.NoError(t, err)
@@ -242,6 +258,8 @@ func TestReadsListAJobsPodsByName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, names(live), "a live read, by name")
 	f.requests.reset()
+	// No kubelet runs here to serve the log, so the read's result tells
+	// nothing; the request it sends names the pod.
 	_, _, _ = f.jobs.ReadLog(ctx, job.Name, "main")
 	assert.Equal(t, []string{"/api/v1/namespaces/" + f.settings.Namespace + "/pods/" + job.Name + "-a/log"}, f.requests.paths(),
 		"the log read is the first pod's by name, found in the watch's copy")
@@ -275,17 +293,13 @@ func TestTheWorkersJobRunsOnePodToOneCompletion(t *testing.T) {
 // the change of the note may arrive before the copy shows the deletion.
 func TestAnAttemptTheWorkerEndsSendsTheseRequests(t *testing.T) {
 	f := watching(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	owner := attempts.New(attempts.Config{Check: time.Hour}, f.jobs, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	require.NoError(t, owner.Restore(ctx))
-	go owner.Run(ctx, noLogStore{}, nil)
+	ctx := context.Background()
+	owner := owning(t, f)
 	f.requests.reset()
 
 	r := readGoldenRecipe(t, "dbt-run")
 	r.Job.StartTimeoutSeconds = 1
-	require.NoError(t, owner.Take(ctx, protocol.Intent{Number: 1, Epoch: 1,
-		Run: &protocol.Run{Attempt: "a-1", StartBy: time.Now().Add(time.Minute), Recipe: r}}))
+	require.NoError(t, owner.Take(ctx, runOf(r)))
 	accepted := nextOut(t, owner)
 	require.NotNil(t, accepted.Progress)
 	time.Sleep(2 * time.Second)

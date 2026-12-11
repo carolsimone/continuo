@@ -197,7 +197,9 @@ func (o *Owner) listUntilAnswered(ctx context.Context, log *slog.Logger) ([]port
 // its own result and needs no wait. One whose container already exited, or
 // whose Job finished, keeps its own result too: its Job is not deleted, and
 // its pods are waited for. Any other is judged stopped, the judgement noted
-// on its Job, and its Job deleted.
+// on its Job, and its Job deleted, unless the worker ended it itself and
+// deleted its Job already: its own judgement stands, and its pods are waited
+// for.
 func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
 	if obs, err := o.jobs.ObserveLive(ctx, h.name); err == nil {
 		switch {
@@ -210,18 +212,25 @@ func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
 		}
 	}
 	judged := o.judge(h, attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: stopText})
+	o.mu.Lock()
+	deleted := h.deleted
+	o.mu.Unlock()
+	if deleted {
+		log.Info("The worker already ended the attempt and deleted its Job; the stop waits for its pods", "job_name", h.name, "ending", judged.Ending)
+		return true
+	}
 	log.Warn("Stopping an attempt; its Job is deleted", "job_name", h.name, "ending", judged.Ending)
 	o.endJudged(ctx, h, judged)
 	return true
 }
 
 // awaitStopped waits until no pod of any of the attempts hs can run again,
-// however long that takes, deleting again the Job of an attempt judged
-// stopped while it stands and the worker's Delete has not gone through, and
-// logging every StopWarn that it still waits. It
-// reads the watch's copy every StopPoll, and an attempt the copy shows ended
-// again live, since the next intent may start a pod once none of these can
-// run. It reports false when the worker ends first.
+// however long that takes, deleting the Job of an attempt judged stopped
+// until its Delete went through (ensureDeleted), and logging every StopWarn
+// that it still waits. It reads the watch's copy every StopPoll, and an
+// attempt the copy shows ended again live, since the next intent may start a
+// pod once none of these can run. It reports false when the worker ends
+// first.
 func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) bool {
 	warnAt := o.now().Add(o.cfg.StopWarn)
 	warn := o.warnEvery()
@@ -242,7 +251,7 @@ func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) 
 			case obs.Ended():
 				continue
 			}
-			o.deleteAgain(ctx, h, obs)
+			o.ensureDeleted(ctx, h, obs)
 			left = append(left, h)
 		}
 		if hs = left; len(hs) == 0 {

@@ -22,8 +22,10 @@ func deleting(p attempt.Pod) attempt.Pod {
 // container that failed by itself, and so does a pod that succeeded while
 // being deleted: the Job controller deletes the pod at the Job's deadline,
 // and a container that exits 0 on SIGTERM leaves it succeeded. A pod that
-// still runs, and a Job with no pod yet that has not finished, have not
-// ended.
+// succeeded on its own is a success, though the Job controller, which checks
+// the deadline before the completion, may mark the Job DeadlineExceeded
+// before the worker reads it. A pod that still runs, and a Job with no pod
+// yet that has not finished, have not ended.
 func TestAnAttemptEndsOnceItsPodSucceededOrItsJobFinished(t *testing.T) {
 	at := time.Now()
 	pod := func(phase string, exit int32, terminated bool) attempt.Pod {
@@ -47,6 +49,9 @@ func TestAnAttemptEndsOnceItsPodSucceededOrItsJobFinished(t *testing.T) {
 			ended: true, ending: pkgmodel.WorkerEndingNone},
 		"its pod succeeded while being deleted, the Job not failed yet": {obs: attempt.Observation{JobPresent: true,
 			Pods: []attempt.Pod{deleting(pod(attempt.PhaseSucceeded, 0, true))}}},
+		"its pod succeeded on its own, then the Job controller marked the deadline": {obs: attempt.Observation{JobPresent: true,
+			JobFailed: true, JobFailureReason: "DeadlineExceeded", Pods: []attempt.Pod{pod(attempt.PhaseSucceeded, 0, true)}},
+			ended: true, ending: pkgmodel.WorkerEndingNone},
 		"its pod succeeded while being deleted at the Job's deadline": {obs: attempt.Observation{JobPresent: true, JobFailed: true,
 			JobFailureReason: "DeadlineExceeded", Pods: []attempt.Pod{deleting(pod(attempt.PhaseSucceeded, 0, true))}},
 			ended: true, ending: pkgmodel.WorkerEndingDeadlineExceeded},

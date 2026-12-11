@@ -117,14 +117,23 @@ func (o Observation) StageOutRan() bool {
 // controller deletes the pod at the Job's deadline. A Job that holds no pod
 // and has not finished is still creating one.
 func (o Observation) Ended() bool {
-	succeeded := false
 	for _, p := range o.Pods {
 		if !p.Finished() {
 			return false
 		}
-		succeeded = succeeded || (p.Phase == PhaseSucceeded && !p.Deleting)
 	}
-	return succeeded || !o.JobPresent || o.JobDeleting || o.JobSucceeded || o.JobFailed
+	return o.succeededOnItsOwn() || !o.JobPresent || o.JobDeleting || o.JobSucceeded || o.JobFailed
+}
+
+// succeededOnItsOwn reports whether a pod of the attempt succeeded while no
+// one was deleting it: every container ran to its end and exited 0.
+func (o Observation) succeededOnItsOwn() bool {
+	for _, p := range o.Pods {
+		if p.Phase == PhaseSucceeded && !p.Deleting {
+			return true
+		}
+	}
+	return false
 }
 
 // Decided reports whether the attempt reached its own end, though a pod of it
@@ -252,7 +261,10 @@ const (
 
 // Ending describes how an attempt that ended ended, and the text Kubernetes
 // gave for it. What the worker judged when it ended the attempt itself
-// stands; otherwise, in this order: the Job's deadline; the container that
+// stands; otherwise, in this order: a pod that succeeded on its own (none,
+// though the Job controller, which checks the deadline before the
+// completion, may have marked the Job's deadline a moment after); the Job's
+// deadline; the container that
 // decides the attempt (the main container once it terminated, else the first
 // init container that failed) killed for its memory; the pod evicted; that
 // container's exit (killed_by_signal for a signal's exit code, none
@@ -268,6 +280,9 @@ func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 		if podText == "" {
 			podText = p.Message
 		}
+	}
+	if o.succeededOnItsOwn() {
+		return pkgmodel.WorkerEndingNone, podText
 	}
 	if o.JobFailureReason == reasonDeadlineExceeded {
 		return pkgmodel.WorkerEndingDeadlineExceeded, podText

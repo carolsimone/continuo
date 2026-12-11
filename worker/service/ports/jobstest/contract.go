@@ -35,8 +35,8 @@ const changeWait = 30 * time.Second
 // RunReadContract holds the cluster newCluster builds to the behaviour every
 // ports.Jobs shares: ObserveLive shows a change as soon as it is written,
 // Observe shows it once its change arrived on Changes (a Delete included),
-// and Observe reads live a Job the watch's copy does not hold. Each test gets a cluster of its own,
-// holding no Job.
+// and Observe reads live a Job the watch's copy does not hold. Each test
+// gets a cluster of its own, holding no Job.
 func RunReadContract(t *testing.T, newCluster func(t *testing.T) Cluster) {
 	t.Helper()
 	ctx := context.Background()
