@@ -160,8 +160,9 @@ these are the ones that most often trip people up:
 - **Python components use the standard `logging` module**, never `print`, except for
   machine-parsed stdout protocols.
 - **Docs are part of the change.** If your pull request alters what a component does,
-  update its `<component>/AGENTS.md` and the matching files under `docs/arch/` (see
-  `docs/arch/RULES.md`) in the same pull request.
+  update its `<component>/AGENTS.md`, or the `docs/arch/` file it points to for that
+  fact, and the matching files under `docs/arch/` (see `docs/arch/RULES.md`) in the
+  same pull request.
 
 ## Before you open a pull request
 

@@ -527,39 +527,43 @@ validation:
   # namespace concept, not a postgres database.
   warehouseDatabase: continuo_dbt
 
-# Admission of Jobs in execution-controller. Every task, whole-schedule test,
-# validation, seed-build and compile Job counts against Job capacity from the
-# moment it is admitted until its outcome is recorded; maxConcurrentJobs is the
-# Job capacity, across every execution-controller replica, and further work
-# waits in execution-controller's queue. A schema Job's or a dependents drop's
-# first try holds Job capacity while it runs without waiting for it. Must be a whole number of at least 1: anything else fails the
-# install, and execution-controller refuses to start on it.
+# Admission of Jobs in execution-controller. Every Job it hands the worker
+# (docs/arch/components/worker.md, "What it runs") counts against Job capacity
+# from the moment it is admitted until its outcome is recorded;
+# maxConcurrentJobs is the Job capacity, across every execution-controller
+# replica, and further work waits in execution-controller's queue. A schema
+# Job's or a dependents drop's first try holds Job capacity while it runs
+# without waiting for it. Must be a whole number of at least 1: anything else
+# fails the install, and execution-controller refuses to start on it.
 execution:
   maxConcurrentJobs: 50
   # Start timeout: how long a Job's pod may take, after the Job is created,
   # to start any container, init or main — waiting for a node, pulling
   # images, mounting Secrets. Work a container does once it runs does not
-  # count. Past it execution-controller deletes the Job and fails the attempt
-  # with start_timeout. Whole minutes from 1 to 120: anything else fails the
+  # count. Past it the worker deletes the Job, and the attempt fails with
+  # start_timeout. Whole minutes from 1 to 120: anything else fails the
   # install, and execution-controller refuses to start on it.
   startTimeoutMinutes: 15
-  # Finished-Job TTL: how long a task, validation, seed-build or compile Job
-  # and its pod stay on the cluster after they finish (succeeded or failed)
-  # before Kubernetes deletes them. A short time loses nothing:
-  # execution-controller uploads an attempt's log and results to S3 as soon as
-  # the attempt ends. Keep it longer only to debug a finished pod with
-  # kubectl. Whole minutes from 1 to 10080 (7 days): anything else fails the
-  # install, and execution-controller refuses to start on it.
+  # Finished-Job TTL: how long a finished Job the worker ran (succeeded or
+  # failed) and its pod stay on the cluster once execution-controller stored
+  # the Job's exit record, before the worker deletes them; Kubernetes' own
+  # time-to-live is a week longer. A short time loses nothing: the worker
+  # hands execution-controller the attempt's log, which it stores in S3, and
+  # its exit record as soon as the attempt ends. Keep it longer only to debug
+  # a finished pod with kubectl. Whole minutes from 1 to 10080 (7 days):
+  # anything else fails the install, and execution-controller and the worker
+  # refuse to start on it.
   jobTTLMinutes: 30
-  # Request rate limit of execution-controller's Kubernetes client, which
-  # every Job it creates, watches and reads goes through. kubeClientQPS is
-  # how many requests per second it sends once running steadily;
-  # kubeClientBurst is how many it may send at once in a spike (it must be at
-  # least kubeClientQPS). Requests beyond the limit wait in the client, which
-  # delays recording how an attempt ended and so the start of the tasks
-  # below it. Raise them to speed up wide levels; each request is load on the
-  # cluster's API server, so size them to what it can take. kubeClientQPS is
-  # 1 to 1000, kubeClientBurst 1 to 2000: anything else fails the install, and
+  # Request rate limit of execution-controller's Kubernetes client: its Job
+  # watch, its live reads of a run's or an attempt's Jobs and the Jobs it
+  # created itself go through it, while the worker creates and follows every
+  # Job with its own client (docs/arch/components/worker.md,
+  # "What it runs"). kubeClientQPS is how many requests per second it sends
+  # once running steadily; kubeClientBurst is how many it may send at once in
+  # a spike (it must be at least kubeClientQPS). Requests beyond the limit
+  # wait in the client. Each request is load on the cluster's API server, so
+  # size them to what it can take. kubeClientQPS is 1 to 1000,
+  # kubeClientBurst 1 to 2000: anything else fails the install, and
   # execution-controller refuses to start on it.
   kubeClientQPS: 50
   kubeClientBurst: 100
@@ -568,8 +572,10 @@ execution:
   # from. A NetworkPolicy admits only the ui to it. Must differ from every
   # component's httpPort and grpcPort, worker.port and the metrics port.
   internalGrpcPort: 50058
-  # The Secret validation, seed-build and compile Job pods read the S3 key pair
-  # from (Job pods can only reference a Kubernetes Secret). Empty name: the
+  # The Secret a Job pod reads the S3 key pair from, by reference (a Job pod
+  # can only reference a Kubernetes Secret): only a python-csv node's run and
+  # validation read their own CSV source with it, since the worker stages
+  # every other file a Job reads or writes. Empty name: the
   # chart's own S3 Secret and keys (MinIO's, s3.existingSecret's, or the
   # chart's credentials Secret). With a name, the keys default to
   # AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY. Required when
@@ -580,12 +586,12 @@ execution:
     name: ""
     accessKeyIdKey: ""
     secretAccessKeyKey: ""
-  # The ServiceAccount every Job pod execution-controller creates runs under:
-  # task, validation, seed-build, compile, schema and dependents-drop Jobs. The chart
-  # creates it with no Role or RoleBinding, so it holds no Kubernetes
-  # permission, and with its token not mounted; no Job pod mounts one either.
-  # `name` reaches execution-controller as JOB_SERVICE_ACCOUNT, which it
-  # requires at boot. `annotations` go on the ServiceAccount, and
+  # The ServiceAccount every Job pod runs under: the worker names it in each
+  # Job it creates. The chart creates it with no Role or RoleBinding, so it
+  # holds no Kubernetes permission, and with its token not mounted; no Job pod
+  # mounts one either.
+  # `name` reaches execution-controller and the worker as JOB_SERVICE_ACCOUNT,
+  # which both require at boot. `annotations` go on the ServiceAccount, and
   # `imagePullSecrets`, when set, replaces the top-level imagePullSecrets on
   # it: the pull secrets Job pods pull team images and continuo's own images
   # with.
@@ -602,8 +608,9 @@ execution:
 # certificate that names the tenant and the worker, and the worker keeps both
 # in its identity Secret (<release>-worker-identity), so a restarted pod is the
 # same worker. Its Role reaches that Secret and its registration Secret, by
-# name, and no other Secret, and the Jobs it runs every dbt task and Python
-# node in, their pods and the pods' logs.
+# name, and no other Secret, and every Job, pod and pod log of the release
+# namespace, for the Jobs it runs (docs/arch/components/worker.md, "What it
+# runs").
 worker:
   # The worker's id, which its certificate names: 1 to 63 lowercase letters,
   # digits or '-', starting and ending with a letter or a digit.
@@ -618,14 +625,15 @@ worker:
   # Empty: requests 50m / 64Mi, limits 500m / 256Mi.
   resources: {}
   # The files the worker's Jobs read and write go through the worker, so no
-  # Job pod holds continuo's storage keys. Each Job gets a stage-in step,
-  # which reads its inputs (a dbt task's parse cache) from the worker's file
-  # port, and, when its recipe has outputs, a stage-out step, which hands them
-  # to the worker; both run the worker's image. The worker asks
-  # execution-controller for each input and keeps one copy of an input that
-  # never changes, so the pods of one release cause one download. Its file
-  # port (8099, or 8100 when metrics.port is 8099) is on the Service worker;
-  # with networkPolicy.enabled only the pods of the worker's Jobs reach it.
+  # Job pod needs continuo's storage keys for them. Each Job whose recipe names inputs
+  # gets a stage-in step, which reads them (such as a dbt task's parse cache)
+  # from the worker's file port, and, when its recipe has outputs, a stage-out
+  # step, which hands them to the worker; both run the worker's image. The
+  # worker asks execution-controller for each input and keeps one copy of an
+  # input that never changes, so the pods of one release cause one download.
+  # Its file port (8099, or 8100 when metrics.port is 8099) is on the Service
+  # worker; with networkPolicy.enabled only the pods of the worker's Jobs
+  # reach it.
   files:
     # How many bytes the copies of the inputs that never change may take on
     # the worker's disk, from 67108864 (64 MiB) to 1099511627776 (1 TiB); the
@@ -1152,8 +1160,10 @@ components:
     secretEnv:
       - {name: POSTGRES_PASSWORD, ref: postgres}
       - {name: REDIS_PASSWORD, ref: redis}
-      # Used by this process to upload Job logs and results, and forwarded into
-      # validation/compile Job containers (boto3 + s3-sidecar).
+      # Used by this process to store the logs, results and output files of
+      # the worker's Jobs and to serve their inputs. A Job pod never gets
+      # them from execution-controller: it reads the S3 key pair by reference
+      # to execution.jobS3Secret.
       - {name: AWS_ACCESS_KEY_ID, ref: s3AccessKeyId}
       - {name: AWS_SECRET_ACCESS_KEY, ref: s3SecretAccessKey}
     rbac:
@@ -1161,10 +1171,12 @@ components:
       rules:
         - apiGroups: ["batch"]
           resources: ["jobs"]
-          # create: dispatches the release check legs' Jobs. delete: ends an
-          # attempt by deleting its Job (a start error, the start timeout).
-          # get/list/watch: the Job watch observes every Job it created. The
-          # schema Jobs and the dependents drop are the worker's Jobs.
+          # create: execution-controller's own Job path, which creates no Job:
+          # the worker creates every Job
+          # (docs/arch/components/worker.md, "What it runs"). delete: ends an
+          # attempt on a Job execution-controller created itself (a start
+          # error, the start timeout) or of a cancelled run. get/list/watch:
+          # the Job watch observes every Job it created itself.
           verbs: ["create", "get", "list", "watch", "delete"]
         - apiGroups: [""]
           resources: ["pods", "pods/log"]
@@ -1176,10 +1188,12 @@ components:
       K8S_NAMESPACE: __RELEASE_NAMESPACE__
       LOG_TAIL_LINES: "50"
       ERROR_MESSAGE_MAX_LENGTH: "4096"
-      # The pull policy of continuo's own images in the Jobs execution-controller
-      # creates itself (release check legs, the schema Jobs and the view
-      # probe). The worker's Jobs do not read it: a recipe names no pull
-      # policy, and the worker pulls an image only when the node lacks it.
+      # The pull policy of continuo's own images in the Jobs
+      # execution-controller creates itself. It reaches no Job:
+      # execution-controller creates none itself (the worker creates every
+      # Job, docs/arch/components/worker.md, "What it runs"), and a recipe
+      # names no pull policy, so the worker pulls an image only when the node
+      # lacks it.
       VALIDATION_IMAGE_PULL_POLICY: Always
       # The chart fills it from validation.engine and validation.imageTag, whose
       # gate refuses a runner older than v0.18.0; any other value fails the render.

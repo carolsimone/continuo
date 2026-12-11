@@ -36,12 +36,12 @@ sequenceDiagram
   R->>ST: consume task.status.updated:v1 (run-controller-task-status-updated)
   Note over ST: AttemptReportHandler → Run.RecordAttemptReport: attempt 0 dispatched → queued (next check in 30 min), task queued, progress clock stamped
   Note over EC: deployer.Dispatcher claim — lock admission_capacity, count the Job capacity in use,<br/>mark due rows reserved, commit (pending → reserved)
-  Note over EC: launch, one transaction per row — CreateQueryJob: labels task-id and attempt, TASK_ATTEMPT in the pod env,<br/>activeDeadlineSeconds = start timeout + timeout_seconds (a Job of the same task and attempt counts as created)<br/>reserved → starting (the launch writes no outbox row)
-  Note over EC: Job watch (shared informers on the Jobs and pods labelled app=dbt-job) queues the Job's name on every change<br/>observer, when the main container has started: starting → running + the running report, one transaction
+  Note over EC: launch, one transaction per row — handed to the tenant's worker (Flow 17): the recipe of its Job, labelled task-id and attempt,<br/>TASK_ATTEMPT in the pod env, activeDeadlineSeconds = start timeout + timeout_seconds, written in a Run intent<br/>reserved → starting (the launch writes no outbox row)
+  Note over EC: the worker creates the Job and reports when its main container has started:<br/>starting → running + the running report, one transaction
   EC->>R: publish task.status.updated:v1 (running)
   R->>ST: consume task.status.updated:v1
   Note over ST: Run.RecordAttemptReport: attempt 0 queued → running (next check in 30 min), task running, progress clock stamped
-  Note over EC: once every pod of the attempt is finished or gone: pod log uploaded (outside any transaction),<br/>then one transaction — facts and outcome recorded on the row, running → done, capacity released,<br/>dispatcher woken, the final report written (Flow 2, Flow 3)
+  Note over EC: once no pod of the attempt can run again: the worker delivers its log, stored in S3, then its exit record,<br/>stored in one transaction — facts and outcome recorded on the row, running → done, capacity released,<br/>dispatcher woken, the final report written (Flow 2, Flow 3)
 ```
 
 Step by step, for a planned run:
@@ -57,8 +57,8 @@ Step by step, for a planned run:
 4. The relay publishes each dispatch, rendered under the shared envelope.
 5. execution-controller accepts attempt 0 of each task once: a `pending` deployment row and a `queued` report, in one transaction.
 6. `run-controller` applies the `queued` report: the attempt and the task become `queued`.
-7. The dispatcher claims Job capacity for the row and creates its Job — labelled with the task and the attempt, `TASK_ATTEMPT` in the pod, `activeDeadlineSeconds` the start timeout plus the dispatch's `timeout_seconds` — and the row becomes `starting`.
-8. The observer sees the main container start: the row becomes `running` and the `running` report is written in the same transaction.
+7. The dispatcher claims Job capacity for the row and hands the attempt to the tenant's worker (Flow 17): the recipe of its Job — labelled with the task and the attempt, `TASK_ATTEMPT` in the pod, `activeDeadlineSeconds` the start timeout plus the dispatch's `timeout_seconds` — goes into a Run intent, and the row becomes `starting`.
+8. The worker creates the Job and reports its main container's start: the row becomes `running` and the `running` report is written in the same transaction.
 9. `run-controller` applies the `running` report: the attempt and the task become `running`.
    The attempt then ends as in Flow 2 (success) or Flow 3 (failure).
 
@@ -175,21 +175,22 @@ sequenceDiagram
   participant PG as run-controller Postgres
 
   EC->>EC: the worker's exit record (Flow 17), or for a Job execution-controller created itself a Job watch event → observer: the pod Succeeded, the Job Complete → attempt ended → model.Classify → succeeded
-  Note over EC: upload pod log and run results to S3 (outside the transaction)<br/>one transaction: deployment row facts + outcome=ok, running → done, capacity released<br/>+ execution_outbox: the succeeded report (every fact of the attempt), kept as last_report
+  Note over EC: the log and run results in S3: delivered by the worker before its exit record (uploaded by the observer, outside the transaction, for a Job execution-controller created itself)<br/>one transaction: deployment row facts + outcome=ok, running → done, capacity released<br/>+ execution_outbox: the succeeded report (every fact of the attempt), kept as last_report
   EC->>R: publish task.status.updated:v1 (succeeded)
   R->>ST: consume task.status.updated:v1 (run-controller-task-status-updated)
   Note over ST,PG: AttemptReportHandler.Handle (1 tx) — LoadRunForUpdate (runs row FOR UPDATE)<br/>Run.RecordAttemptReport — task row, then attempt row, both FOR UPDATE<br/>attempt running → succeeded (ranks higher), facts copied, next check cleared<br/>the report names the task's current attempt → tasks.status=succeeded, terminal_task_count+1, progress clock
   Note over ST,PG: TaskGraph.ReadyCandidates — the pending, undispatched tasks of the run that read this node directly<br/>over the run's release edges, each with its node, Job name and the statuses of its upstream tasks in the run<br/>every upstream succeeded → a run that writes its nodes: TaskCollection.TakeLeases claims each ready task's node lease, a task that gets none stays pending (WaitForLeases)<br/>→ TaskCollection.MarkDispatched (status='pending' AND dispatched_at IS NULL → dispatched) for the others<br/>→ attempt 0 of each task it changed (AddAttempts, one statement) + TaskDispatched, in key order<br/>TaskCollection.ReleaseLease — the ended task's own node lease is deleted, after the leases above are taken<br/>terminal_task_count == total_task_count → status=succeeded|failed, completed_at<br/>SaveRun + run_controller_outbox: one task.dispatch:v1 per task dispatched<br/>run's operation writes the table → node_materializations records the node's content_hash in the run's release
   ST->>R: publish task.dispatch:v1 (attempt 0 of each task the success made ready)
   R->>EC: consume task.dispatch:v1
-  Note over EC: CreateAttempt — deployments (pending) + queued report → claim → launch: an attempt of a dbt task or a Python node is handed to the worker (Flow 17),<br/>which reports running when its main container starts
+  Note over EC: CreateAttempt — deployments (pending) + queued report → claim → launch: the attempt is handed to the tenant's worker (Flow 17),<br/>which reports running when its main container starts
 ```
 
 Step by step:
 
 1. Every attempt of a task ends through the worker: its exit record reaches execution-controller, which decides from it with `model.Classify` (Flow 17).
    For a Job execution-controller created itself, the Job watch sees the attempt's pod succeed and the Job complete, the observer confirms with a live read that every pod is finished, and `model.Classify` decides `succeeded`.
-2. Outside any transaction the observer uploads the pod log (and a result block, when the pod printed one); then one transaction records the facts and `outcome=ok` on the deployment row, moves it `running` → `done` (freeing its capacity), and writes the `succeeded` report, carrying the queue, start and finish times, the duration, the exit code and the S3 keys.
+2. The pod log (and a result block, when the pod printed one) is in S3 before the exit record arrives, since the worker delivers it first; for a Job execution-controller created itself the observer uploads it outside any transaction.
+   Then one transaction records the facts and `outcome=ok` on the deployment row, moves it `running` → `done` (freeing its capacity), and writes the `succeeded` report, carrying the queue, start and finish times, the duration, the exit code and the S3 keys.
 3. The relay publishes the report on `task.status.updated:v1` (aggregate the task, so a task's reports arrive in the order written).
 4. `run-controller` consumes it on `run-controller-task-status-updated`, deduplicated on the message id and the carried `outbox_entry_id`.
 5. In one transaction `AttemptReportHandler` locks the run row, then the task row, then the attempt row.
@@ -212,7 +213,7 @@ A run whose `planned_at` is `NULL` dispatches no ready task and skips nothing (`
 A run's terminal status is its `runs` row; finalization publishes no event.
 
 **Python-family Job and its Secret.**
-A python-family node (`python-node`, `python-csv`, `python-api`) is dispatched through the worker (Flow 17) as a single-container `python-job` pod instead of a dbt pod, whose container runs `continuo-runtime run`.
+A python-family node (`python-node`, `python-csv`, `python-api`) runs as a single-container `python-job` pod instead of a dbt pod (Flow 17), whose container runs `continuo-runtime run`.
 The pod's `envFrom` lists the warehouse Secret; a `python-api` node whose `task.dispatch:v1` carries `secret_ref` (the node's `secret_ref` in the run's release) additionally lists that `continuo-api-*` Secret first, so the sources are `[api Secret, warehouse Secret]` and the warehouse Secret wins a duplicate key.
 Every attempt's dispatch carries `secret_ref` from the run's release, and `deployments.job_params` keeps it, so each `-r<attempt>` Job of a retried task gets the same Secret.
 A `python-csv` node's container reads `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from two keys of the Job storage Secret: its recipe names the Secret and the keys, never the values, and the worker writes them into the Job as `secretKeyRef` values, so the node reads its CSV directly with those keys and the CSV never passes through continuo.
@@ -238,8 +239,8 @@ sequenceDiagram
   participant ST as run-controller
   participant PG as run-controller Postgres
 
-  Note over EC: the Job watch queues the Job's name on every change to the Job or its pods<br/>observer: every pod of the attempt finished or gone, in the cache and in a live read → model.Classify → failed, with a failure_reason and its class<br/>(exit_code, oom_killed, evicted, node_lost, job_missing, deadline_exceeded, or a start error / start_timeout —<br/>for those two the observer deleted the Job and the row waited in terminating until its pods were gone)
-  EC->>S3: upload the pod log when the pod ran (outside the transaction)
+  Note over EC: the worker's exit record, once no pod of the attempt can run again (Flow 17) → model.ExitRecord.Facts → model.Classify → failed, with a failure_reason and its class<br/>(exit_code, oom_killed, evicted, node_lost, job_missing, deadline_exceeded, or a start error / start_timeout —<br/>for those two the worker deleted the Job and waited until its pods were gone)<br/>for a Job execution-controller created itself, the observer decides the same from the Job watch and a live read
+  EC->>S3: the pod log, when the pod ran: the worker delivers it before its exit record (the observer uploads it, outside the transaction, for a Job execution-controller created itself)
   Note over EC: one transaction: deployment row facts + outcome=failed (done), capacity freed<br/>+ execution_outbox: the failed report (failure_class, failure_reason, error_message, every fact), kept as last_report<br/>no next attempt: execution-controller never retries
   EC->>R: publish task.status.updated:v1 (failed)
   R->>ST: consume task.status.updated:v1 (run-controller-task-status-updated)
@@ -248,7 +249,7 @@ sequenceDiagram
     Note over ST,PG: TaskGraph.Node — the task's node in the run's release<br/>AddAttempts — attempt n+1 dispatched, Job ComputeJobName(…, n+1) = "<prefix>-<run id[:8]>-r<n+1>", first check in 5 min<br/>tasks: status dispatched, attempt n+1 (never failed, never counted terminal), progress clock<br/>the task keeps its node's write lease<br/>run_controller_outbox: one task.dispatch:v1 (attempt n+1, known_status dispatched, the node's timeout)
     ST->>R: publish task.dispatch:v1 (attempt n+1)
     R->>EC: consume task.dispatch:v1
-    Note over EC: CreateAttempt — a new deployments row for (task_id, n+1) (pending) + its queued report<br/>claim, launch: CreateQueryJob under the new Job name, reserved → starting<br/>the observer reports running when the new attempt's main container starts
+    Note over EC: CreateAttempt — a new deployments row for (task_id, n+1) (pending) + its queued report<br/>claim, launch: handed to the tenant's worker under the new Job name, reserved → starting<br/>the worker reports running when the new attempt's main container starts
   else class timeout / invalid, or n = max_retries
     Note over ST,PG: tasks: status failed, terminal_task_count+1, progress clock<br/>TaskGraph.PendingDescendants: recursive walk down the run's release edges through the run's pending, undispatched tasks<br/>TaskCollection.MarkSkipped (status='pending' AND dispatched_at IS NULL) → terminal_task_count += tasks skipped<br/>TaskCollection.ReleaseLease — the failed task's node lease is deleted<br/>every task ended → status=failed, completed_at
   end
@@ -256,15 +257,16 @@ sequenceDiagram
 
 Step by step:
 
-1. The observer sees every pod of attempt `n` finished or gone, confirmed by a live read, and `model.Classify` decides a failure reason; the reason's class is fixed by the contract's vocabulary (`exit_code` → `task`, `oom_killed` → `resource`, `deadline_exceeded` → `timeout`, …).
-2. Outside any transaction it uploads the pod log; then one transaction records the facts and `outcome=failed`, moves the row to `done` (freeing its capacity) and writes the `failed` report with `failure_class`, `failure_reason`, `error_message` and every fact seen of the attempt.
+1. The worker's exit record of attempt `n` arrives once no pod of the attempt can run again (Flow 17), and `model.Classify` decides a failure reason from it; the reason's class is fixed by the contract's vocabulary (`exit_code` → `task`, `oom_killed` → `resource`, `deadline_exceeded` → `timeout`, …).
+   For a Job execution-controller created itself, the observer sees every pod of the attempt finished or gone, confirmed by a live read, and decides the same way.
+2. The worker delivers the pod log before its exit record (for a Job execution-controller created itself, the observer uploads it outside any transaction); then one transaction records the facts and `outcome=failed`, moves the row to `done` (freeing its capacity) and writes the `failed` report with `failure_class`, `failure_reason`, `error_message` and every fact seen of the attempt.
    Because the report is written only once no pod of the attempt can run again, the next attempt never runs beside the pod it replaces.
 3. The relay publishes the report on `task.status.updated:v1`.
 4. `run-controller` consumes it, locks the run, the task and the attempt, and moves attempt `n` to `failed` with the report's class, reason and facts.
 5. **Retried** — the class is `task`, `resource`, `infra` or `start` and `n` is below the task's `max_retries`: in the same transaction `run-controller` reads the task's node from the run's release, adds attempt `n+1` (`dispatched`, its own `-r<n+1>` Job name, first check in 5 minutes), makes the task `dispatched` at attempt `n+1` and writes one `task.dispatch:v1` with the node's timeout.
    The failure and its retry commit together, so a crash between them cannot lose the retry or run it twice.
    Nothing is skipped, the task is never counted terminal and it keeps its node's write lease.
-6. The relay publishes the dispatch; execution-controller accepts `(task_id, n+1)` once, creates its row with a `queued` report, and the dispatcher launches its Job, which carries `attempt=n+1` and `TASK_ATTEMPT=n+1`.
+6. The relay publishes the dispatch; execution-controller accepts `(task_id, n+1)` once, creates its row with a `queued` report, and the dispatcher hands it to the tenant's worker, whose Job carries `attempt=n+1` and `TASK_ATTEMPT=n+1`.
    From here the new attempt follows Flow 1 and Flow 2, or this flow again.
 7. **Final** — the class is `timeout` or `invalid`, or `n` equals `max_retries`: the task becomes `failed` and counts terminal; on a run whose `planned_at` is set `TaskGraph.PendingDescendants` walks the run's release edges down through pending, undispatched tasks and `MarkSkipped` skips them, adding them to `terminal_task_count`; the task's node lease is deleted; the run finalizes `failed` once every task has ended.
 
@@ -273,8 +275,7 @@ Some attempts fail before any pod exists, and are reported `failed` at once, thr
 
 - The dispatch handler refuses a dispatch that cannot run — a node type the vocabulary does not declare or the type `unknown-external`, which is never run (`invalid` / `invalid_node_type`), or a `known_status`, `job_name`, `image_tag`, `timeout_seconds` or `operation` that cannot run (`invalid` / `malformed_dispatch`) — by creating the attempt's row `failed`.
   `run-controller` fails the task at once, since `invalid` is never retried.
-- The dispatcher fails the attempt when Kubernetes refuses its Job: at once for a permanent error (`invalid` / `job_name_collision` for a Job of the name that belongs to another task or attempt, `invalid` / `malformed_dispatch` for a command no resolver can build or an api Secret the node may not name), and for a transient one after its last creation try (3, with backoff) once a live read of the API finds no Job (`infra` / `create_failed`), which `run-controller` retries like any `infra` failure.
-  That read adopts a Job of the attempt instead (the row goes `starting` and nothing is reported), fails the attempt `invalid` / `job_name_collision` when the Job belongs to another task or attempt, and, when it fails, reports nothing: the row stays reserved and is tried again.
+- The attempt fails when its Job cannot be created: a dispatch the recipe builder refuses for good (a command no resolver can build, or an api Secret the node may not name) fails `invalid` / `malformed_dispatch` at once, a tenant with no registered worker fails `infra` / `create_failed` once the launch's tries (3, with backoff) are spent, and the worker's exit record reports a Job of the name that belongs to another task or attempt (`name_taken`, `invalid` / `job_name_collision`) or a Job Kubernetes refused on three tries (`launch_failed`, `infra` / `create_failed`); `run-controller` retries an `infra` failure like any other.
 - The dispatch handler claims from the tenant's worker an attempt `run-controller` asks about as acknowledged but of which it holds neither a row nor a Job in its cache, and reports it `infra` / `attempt_lost` (Flow 8) when the worker holds nothing of it, which `run-controller` retries.
 
 The skip runs in the same transaction as the final failure that causes it, so a run never shows a final failure whose descendants are still waiting.
@@ -402,7 +403,7 @@ sequenceDiagram
   EC->>EC: TaskDispatchHandler: no row → HoldRunForDispatch, fence found →<br/>no Job, attempt stored done/stopped, stopped report
 ```
 
-The four steps for one task, `table_a`, whose attempt 0 is running when the user cancels:
+The four steps for one task, `table_a`, whose attempt 0 runs on a Job execution-controller created itself and is running when the user cancels (Flow 19 follows an attempt on the worker):
 
 | Step | `run-controller` database | execution-controller database | Kubernetes | The next step starts on |
 |---|---|---|---|---|
@@ -416,7 +417,7 @@ The four steps for one task, `table_a`, whose attempt 0 is running when the user
 The other tasks of the same run: a `pending` task ends `cancelled` in T1, its wait for a node lease ending and the lease of each task T1 cancels released (a `stopping` task keeps its lease until its report ends it); a row waiting for Job capacity (`pending` or `reserved`) whose attempt has neither a Job nor an unfinished pod ends `stopped` in T2, its `stopped` report in the same commit, while one whose Job exists (a launch created it and was lost before its commit) adopts the Job, moves to `terminating` and is stopped like a running one, and one with an unfinished pod but no Job is left for the next cancel; a reserved row a launch holds is waited for, so its Job is created and then stopped like a running one; a dispatch still on the stream meets the fence when it is read and is stored `stopped` without a Job.
 A task whose attempt's container ends before the stop reaches it is reported with what it reached: a success makes the task `succeeded` (and records the version it loaded), and a failure whose container finished before the stop was requested is reported with its own class and reason and makes the task `failed`, never retried.
 A cancel with nothing in flight ends the run `cancelled` in T1 itself, with no task `stopping`.
-The attempts of the run that the worker runs (every task's, a dbt task's or a Python node's) are stopped through the worker, not by T2's Job deletion: see Flow 19.
+The run's attempts the worker runs are stopped through the worker, not by T2's Job deletion: see Flow 19.
 
 While the run is `cancelling` it holds its schedule (the active-run index covers `cancelling`), so a manual run, rerun or rebase on the schedule is refused and a cron fire consumes its slot with no run; its reports dispatch, retry and skip nothing.
 A second `CancelRun` or `CancelActiveRun` of it succeeds and writes nothing.
@@ -506,8 +507,8 @@ sequenceDiagram
       EC->>R: the attempt created (pending), queued report
     else no row, no Job, a pod of the attempt not finished, known_status queued or running
       EC->>EC: nothing written (the pod is waited for), the next question asks again
-    else no row, no Job or unfinished pod in the cache or in a live read of the API, known_status queued or running
-      EC->>R: failed report, infra / attempt_lost
+    else no row, no Job or unfinished pod in the cache, known_status queued or running
+      EC->>R: the row rebuilt waiting for the tenant's worker and a Claim of it written (Flow 18), queued report, or, with no worker, a failed report, infra / attempt_lost
     end
     R->>ST: task.status.updated:v1
     ST->>PG: apply the report by rank — an equal rank on an open attempt moves only its facts and next check<br/>a failure is retried or final (Flow 3)
@@ -597,7 +598,7 @@ sequenceDiagram
     UI-->>U: 200 OK
     ST->>R: publish task.dispatch:v1 (via pkg/outbox.Processor)
     R->>EC: consume task.dispatch:v1
-    Note over EC: identical to Flow 1 from here<br/>deployments (pending) + queued report → deployer.Dispatcher claim (reserved) → launch: CreateQueryJob, starting → the Job watch follows the Job and its pods (the observer reports running when the main container starts, running) → once every pod of the attempt is finished or gone, the observer records the outcome, releases the slot (done) and writes the final report<br/>a retried failure gets its next attempt from run-controller (Flow 3)
+    Note over EC: identical to Flow 1 from here<br/>deployments (pending) + queued report → deployer.Dispatcher claim (reserved) → launch: handed to the tenant's worker, starting → the worker creates and follows the Job (it reports running when the main container starts, running) → once no pod of the attempt can run again, its exit record records the outcome, releases the slot (done) and writes the final report<br/>a retried failure gets its next attempt from run-controller (Flow 3)
   end
 ```
 
@@ -729,7 +730,7 @@ sequenceDiagram
     UI-->>U: 200 OK
     ST->>R: publish task.dispatch:v1 (per task dispatched, via pkg/outbox.Processor)
     R->>EC: consume task.dispatch:v1
-    Note over EC: identical to Flow 1 from here<br/>deployments (pending) + queued report → deployer.Dispatcher claim (reserved) → launch: CreateQueryJob, starting → the Job watch follows the Job and its pods (the observer reports running when the main container starts, running) → once every pod of the attempt is finished or gone, the observer records the outcome, releases the slot (done) and writes the final report
+    Note over EC: identical to Flow 1 from here<br/>deployments (pending) + queued report → deployer.Dispatcher claim (reserved) → launch: handed to the tenant's worker, starting → the worker creates and follows the Job (it reports running when the main container starts, running) → once no pod of the attempt can run again, its exit record records the outcome, releases the slot (done) and writes the final report
   end
 ```
 
@@ -971,7 +972,7 @@ All three promotion paths take the next promotion seq, point the live release at
 
 **Promoted seeds run like anything else.**
 A seed of the live release whose content the warehouse does not hold is loaded into the production schema by an ordinary run, created by `run-controller`'s seed reconcile and planned by `run-controller` through `Planner.Seeds` in the same transaction.
-Going through a real run is what makes a production seed build observable and recoverable: `run-controller` has a run for the terminal events to land against, and execution-controller's Job watch follows the seed's Job to its end like any other.
+Going through a real run is what makes a production seed build observable and recoverable: `run-controller` has a run for the terminal events to land against, and the tenant's worker follows the seed's Job to its end like any other.
 The seeds appear as a run named `promote-seed-<id>`, each seed is a task with the install's retry budget (`TASK_MAX_RETRIES`), and a failed seed build is retried by its failure class, recorded attempt by attempt, and, once final, visible as a failed run an operator can rerun.
 A reconcile pass that finds every seed already loaded creates nothing.
 The reconcile compares `content_hash` only: a seed whose content is unchanged is not reloaded because its project's image changed.
@@ -1722,7 +1723,7 @@ sequenceDiagram
   EC-->>W: Registered(certificate naming tenant and worker, valid 24 h)
   W->>K: update identity Secret (tls.key, tls.crt)
   W->>EC: Attempts stream with its certificate, Hello(id, version, protocols, recipes, Job capacity, done up to, clock offset from an earlier connection)
-  EC->>EC: Judge: worker matches the certificate, protocol 8, same minor version or the one before
+  EC->>EC: Judge: worker matches the certificate, the current protocol, same minor version or the one before
   EC->>PG: take the lease: epoch + 1, held_by_instance ec-1, valid_until now() + 45 s, renewed_at now(), from_address, version, clock offset,<br/>and, when the worker had no working connection, add the offline spell that ends to worker_offline_spells
   PG-->>EC: epoch, done_up_to, now()
   EC-->>W: Welcome(epoch, done up to)
@@ -1742,7 +1743,7 @@ sequenceDiagram
 
 - A worker that shows a certificate the worker certificate authority did not sign, or an expired one, is refused at the TLS handshake or with `UNAUTHENTICATED`; it registers again before its next connection, keeping its key.
 - A Hello execution-controller does not take is answered with a Welcome refusal (`protocol_unsupported` and `version_unsupported` name the version to upgrade to) and takes no lease; the worker logs it and waits longer before its next try.
-  A worker of protocol 6 or older is refused `protocol_unsupported`: protocol 2 and older send no snapshot, and protocol 6 drops a recipe's files.
+  A worker that speaks only an older protocol is refused `protocol_unsupported`: "Worker port" in `components/execution-controller.md` names the current version and what each older one lacks.
 - A restarted worker pod finds its key and certificate in the identity Secret and connects without registering, taking the lease at the next epoch.
 - Once a third or less of its certificate's validity is left, the worker sends a certificate request on the control stream and keeps the certificate execution-controller answers with; an expired certificate makes it register again.
 - Every 100 to 120 minutes, and when the instance shuts down (spread over a few seconds), execution-controller sends Leave; the worker closes the stream and connects again after the delay Leave names, perhaps to another instance.
@@ -1787,7 +1788,7 @@ sequenceDiagram
 
 ## 17. A Task Through the Worker
 
-execution-controller hands every attempt of a task (a dbt task's run, test, build or full refresh, a seed load that runs continuo-dbt, a seed load with a dependents check, and a Python node's run or build) to the tenant's worker.
+execution-controller hands every attempt of a task to the tenant's worker (`model.GoesToWorker`; see `components/worker.md`, "What it runs"); this flow follows a dbt task's.
 The launch writes the decision and commits without calling the worker or Kubernetes; the worker creates the Job, stages its files through itself, follows it, and returns one exit record, which execution-controller stores and decides in one transaction.
 
 ```mermaid
@@ -1825,7 +1826,7 @@ sequenceDiagram
   EC2->>S3: logs/task-executions/…/<deployment>.log (and the result block)
   EC2-->>W: FileStored(location)
   W->>K: seal the exit record on the Job (annotation)
-  W->>EC2: Exit(ending, containers with each init container's result block, last 50 lines with row dumps cut, location, files: parse-cache staged, digest)
+  W->>EC2: Exit(ending, containers with each init container's result block, the log's last lines with row dumps cut, location, files: parse-cache staged, digest)
   alt a late-binding seed load that succeeded, with objects an operator acknowledged
     Note over EC2,PG: 1 tx: exit_ending, exit_digest, facts, dependents check findings stored, the report held back<br/>+ the dependents drop's try (dependents_drop) and its Run intent to the same worker
     EC2-->>W: ExitStored(attempt, digest)
@@ -1909,7 +1910,7 @@ Step by step:
 
 ## 19. A Cancel Stops a Run's Attempts on the Worker
 
-A run's tasks, dbt tasks and Python nodes, execute in the worker's cluster, which execution-controller does not read or write.
+A run's tasks execute in the worker's cluster, which execution-controller does not read or write.
 The cancel (Flow 6) stops them through the worker with one StopRun intent per worker, and the worker's exit records settle them.
 
 ```mermaid
@@ -1952,7 +1953,7 @@ Step by step:
   It receives the StopRun after its snapshot on the next connection, stops the Jobs, and its records settle the attempts.
 - A worker that stays offline: every 30 seconds execution-controller settles each `terminating` attempt of a worker with no working connection once its start-by time plus the deadline its Run's recipe gave its Job (the start timeout plus the task's timeout) and 30 seconds has passed, since Kubernetes' Job deadline means no pod of it can run.
   The attempt ends `stopped` with the error message `worker offline since <time>`, and a record the worker sends later is answered stored and changes nothing.
-- A worker that speaks protocol 3 ignores a StopRun, so execution-controller refuses it `protocol_unsupported`.
+- execution-controller refuses a worker of an older protocol that ignores a StopRun (`protocol_unsupported`: see "Worker port" in `components/execution-controller.md`).
 
 ## 20. An Unanswered Run Fails Fast, and Its Retry Waits for the Stop
 

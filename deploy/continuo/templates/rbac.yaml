@@ -7,10 +7,10 @@
   RoleBinding; every other ServiceAccount holds no Kubernetes permission.
 
   The Job ServiceAccount (execution.jobServiceAccount) is the one every Job
-  pod execution-controller creates runs under. It gets no Role and no
-  RoleBinding, so it holds no Kubernetes permission, and its token is not
-  mounted (automountServiceAccountToken: false); execution-controller's pod
-  specs say the same, so no Job pod holds a Kubernetes token.
+  pod runs under, which the worker names in each Job it creates. It gets no
+  Role and no RoleBinding, so it holds no Kubernetes permission, and its token
+  is not mounted (automountServiceAccountToken: false); every Job the worker
+  creates says the same, so no Job pod holds a Kubernetes token.
 */ -}}
 {{- $jobSA := include "continuo.execution.jobServiceAccount" . | fromJson }}
 ---

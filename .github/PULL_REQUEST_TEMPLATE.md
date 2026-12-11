@@ -19,7 +19,7 @@ Closes #
 - [ ] Tests added or updated for the behavior changed
 - [ ] `scripts/lint-go.sh --ci` passes (Go changes)
 - [ ] Full `npm test` and `npm run build` pass (ui changes)
-- [ ] `<component>/AGENTS.md` updated if a component's behavior changed
+- [ ] `<component>/AGENTS.md`, or the `docs/arch/` file it points to, updated if a component's behavior changed
 - [ ] `docs/arch/` updated as `docs/arch/RULES.md` says, if a component's behavior changed
 - [ ] Chart changes also update `deploy/continuo/values.schema.json` and
       `deploy/continuo/CHANGELOG.md`

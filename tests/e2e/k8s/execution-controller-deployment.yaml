@@ -49,10 +49,11 @@ metadata:
 rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    # create: dispatches the release check legs' Jobs. delete: ends an attempt
-    # by deleting its Job (a start error, the start timeout). get/list/watch:
-    # the Job watch observes every Job it created. The schema Jobs and the
-    # dependents drop are the worker's Jobs.
+    # create: execution-controller's own Job path, which creates no Job: the
+    # worker creates every Job (docs/arch/components/worker.md,
+    # "What it runs"). delete: ends an attempt on a Job execution-controller
+    # created itself (a start error, the start timeout) or of a cancelled run.
+    # get/list/watch: the Job watch observes every Job it created itself.
     verbs: ["create", "get", "list", "watch", "delete"]
   - apiGroups: [""]
     resources: ["pods", "pods/log"]
@@ -175,13 +176,13 @@ spec:
               value: "4096"
             # Every image a Job runs comes from the local registry kind pulls
             # from (scripts/lib/registry.sh), which provision-k8s-test-env.sh and
-            # setup.sh fill. VALIDATION_IMAGE_PULL_POLICY is left unset, so
-            # continuo's own images in the Jobs execution-controller creates
-            # itself are pulled with the production default, Always: a pod reads
-            # the tag from the registry again and runs the image the last setup
-            # pushed, not one an earlier run left on the node. The worker's Jobs
-            # pull an image only when the node lacks it; both scripts pull every
-            # image they pushed onto the nodes again (registry_pull_on_cluster).
+            # setup.sh fill. VALIDATION_IMAGE_PULL_POLICY is left unset: it
+            # reaches no Job, since execution-controller creates no Job itself
+            # and a recipe names no pull policy. The worker's Jobs
+            # pull an image only when the node lacks it, so both scripts pull
+            # every image they pushed onto the nodes again
+            # (registry_pull_on_cluster), and a Job runs the image the last
+            # setup pushed, not one an earlier run left on the node.
             # Team dbt images are <DOCKERHUB_USERNAME>/<project>:<image_tag>,
             # the chart's global.teamImagePrefix.
             - name: DOCKERHUB_USERNAME

@@ -177,7 +177,7 @@ app.kubernetes.io/name: {{ .name }}
 {{- fail (printf "validation.imageTag=%q predates the report-mode dependents check that exits 0 by itself (added in v0.17.0): execution-controller runs a seed's dependents check in report mode as its one plain command, and this runner exits 2 there when it cannot run the check, which fails the seed's load. Re-pin validation.imageTag to \"v0.18.0\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- if regexMatch "^v0\\.17\\." $bareTag -}}
-{{- fail (printf "validation.imageTag=%q predates validation building its SQL in the pod (added in v0.18.0): execution-controller stages each changed node's compiled SQL or spec as a local file with the list of upstream tables to read from the candidate schema, and this runner reads neither, so every release check of a changed dbt or Python node would fail. Re-pin validation.imageTag to \"v0.18.0\" or later, or drop the override to track the chart's default." $tag) -}}
+{{- fail (printf "validation.imageTag=%q predates validation building its SQL in the pod (added in v0.18.0): the worker stages each changed node's compiled SQL or spec as a local file with the list of upstream tables to read from the candidate schema, and this runner reads neither, so every release check of a changed dbt or Python node would fail. Re-pin validation.imageTag to \"v0.18.0\" or later, or drop the override to track the chart's default." $tag) -}}
 {{- end -}}
 {{- else -}}
 {{- $tag = "v0.18.0" -}}{{/* CONTINUO_VALIDATION_DEFAULT_TAG — must equal values.yaml's validation.imageTag default */}}
@@ -2219,8 +2219,8 @@ volumeMounts:
 {{- end -}}
 {{- end -}}
 
-{{- /* The Job ServiceAccount: the one every Job pod execution-controller
-     creates runs under (JOB_SERVICE_ACCOUNT), with its annotations and the
+{{- /* The Job ServiceAccount: the one every Job pod runs under, which the
+     worker names in each Job it creates (JOB_SERVICE_ACCOUNT), with its annotations and the
      pull secrets it carries (execution.jobServiceAccount.imagePullSecrets when
      set, else the top-level imagePullSecrets). The name defaults to
      continuo-job, so an upgrade whose stored values predate the key
@@ -2350,8 +2350,9 @@ upgrade --reuse-values), gets 15 minutes; a value outside
 
 {{/*
 JOB_TTL_SECONDS for the shared ConfigMap: execution.jobTTLMinutes in seconds,
-how long a finished task, validation, seed-build or compile Job and its pod
-stay before Kubernetes deletes them. A release without an execution block, or
+how long a finished Job the worker ran and its pod stay once
+execution-controller stored its exit record, before the worker deletes them.
+A release without an execution block, or
 without the key (helm upgrade --reuse-values), gets 30 minutes; a value
 outside 1-10080 fails the render.
 */ -}}

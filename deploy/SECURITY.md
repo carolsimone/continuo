@@ -17,8 +17,9 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   `allowPrivilegeEscalation: false`, `capabilities: drop: ["ALL"]`, and
   `readOnlyRootFilesystem` wherever the workload tolerates it.
 - **Job pods with no Kubernetes token, under the Restricted settings.** Every
-  Job pod execution-controller creates (a task's, a release check leg's, a
-  schema Job's, the dependents drop's) runs under the Job ServiceAccount
+  Job pod, which the worker creates from execution-controller's recipe
+  ("What it runs" in `docs/arch/components/worker.md` lists the Jobs it
+  runs), runs under the Job ServiceAccount
   (`execution.jobServiceAccount`), which holds no Kubernetes permission and
   mounts no token, and no Job pod mounts one. Every container carries
   Kubernetes' Restricted settings (`runAsNonRoot`, `seccompProfile:
@@ -41,11 +42,12 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
   rebuilt) from the exact commit's digests, and chart publish is gated on a
   passing kind install test in bundled and BYO modes.
 - **Least-privilege RBAC.** Every `components` entry runs under its own ServiceAccount.
-  Only execution-controller's holds (namespace-scoped, minimal) Kubernetes
-  API access; every other one is bound to nothing, and so is the Job
-  ServiceAccount execution-controller's Job pods run under. egress-proxy, the
-  bundled datastores, Dex and the chart's own Jobs run as the namespace's
-  `default` ServiceAccount.
+  Two ServiceAccounts hold (namespace-scoped, minimal) Kubernetes API access:
+  execution-controller's, and the worker's, whose Role reaches its two Secrets
+  by name and every Job, pod and pod log of the namespace. Every other one is
+  bound to nothing, and so is the Job ServiceAccount every Job pod runs under,
+  which holds no permission. egress-proxy, the bundled datastores, Dex and the
+  chart's own Jobs run as the namespace's `default` ServiceAccount.
 - **Credentials as files.** With `credentials.delivery: file` the chart
   mounts each credential read-only under `/var/run/secrets/continuo` and sets
   `<VAR>_FILE`, so no credential is in a pod's environment;

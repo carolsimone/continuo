@@ -203,8 +203,8 @@ func TestE2E_JobPods_HoldNoKubernetesTokenAndRunRestricted(t *testing.T) {
 //	→ StartSingleNodeRun → the kubelet refuses its container under
 //	  runAsNonRoot, since it cannot check a user name is not root
 //	  (CreateContainerConfigError)
-//	→ execution-controller deletes the Job and reports the attempt failed
-//	  (start, image_user) with a message that names the user and says to name
+//	→ the worker deletes the Job, and execution-controller reports the attempt
+//	  failed (start, image_user) with a message that names the user and says to name
 //	  it by number
 //	→ run-controller retries it like any start failure until the task's
 //	  budget is spent, and the run fails.

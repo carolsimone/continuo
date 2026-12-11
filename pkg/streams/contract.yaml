@@ -904,7 +904,7 @@ vocabularies:
       - value: create_failed
         const: CreateFailed
         class: infra
-        description: Kubernetes refused the attempt's Job on every one of execution-controller's creation tries.
+        description: the attempt's Job could not be created, because Kubernetes refused it on every creation try (the worker's, or execution-controller's own) or the tenant had no registered worker once the launch's tries were spent.
       - value: image_pull
         const: ImagePull
         class: start

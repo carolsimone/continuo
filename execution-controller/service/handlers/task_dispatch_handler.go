@@ -68,7 +68,8 @@ func WithIntentNotifier(n ports.IntentNotifier) TaskDispatchOption {
 
 // NewTaskDispatchHandler constructs the handler; jobs is the watch's cache,
 // read for a Job of the attempt, lookup reads the Job from the Kubernetes
-// API before an attempt is reported lost, commands tells whether the
+// API before a full refresh the configuration no longer defines is refused
+// and for a dispatch of a fenced run, commands tells whether the
 // dbt-commands block of a full refresh's project defines its command, and
 // seedLoadMacro is whether the install gives seed tasks the seed load macro.
 func NewTaskDispatchHandler(jobs ports.JobCache, lookup ports.JobLookup, commands ports.CommandResolver, metrics ports.StopMetrics,

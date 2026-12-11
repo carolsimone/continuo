@@ -12,8 +12,8 @@ import (
 	"github.com/carolsimone/continuo/pkg/recipe"
 )
 
-// JobSelector matches the label every Job execution-controller creates, and
-// every pod of one, carries, and leaves out the Jobs the worker created
+// JobSelector matches the label every Job execution-controller created itself,
+// and every pod of one, carries, and leaves out the Jobs the worker created
 // (recipe.WorkerLabel), which the worker follows itself; the Job watch
 // observes exactly these.
 const JobSelector = "app=dbt-job,!" + recipe.WorkerLabel

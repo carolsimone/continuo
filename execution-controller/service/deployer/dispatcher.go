@@ -70,9 +70,10 @@ type DispatcherConfig struct {
 	// once the launch commits; nil leaves it to the observer, which deletes
 	// the Job of a terminating deployment on its next observation of it.
 	Terminator ports.JobTerminator
-	// Worker hands every attempt of a task, a dbt task's or a Python
-	// node's (model.GoesToWorker), to the tenant's worker; nil runs every
-	// attempt on execution-controller's own Job path.
+	// Worker hands every Job the dispatcher launches to the tenant's worker: a
+	// task's attempt model.GoesToWorker accepts, a release check leg's node and
+	// a schema Job's try. With nil, a task's attempt runs on
+	// execution-controller's own Job path and every other launch fails.
 	Worker *WorkerPath
 }
 
@@ -251,9 +252,10 @@ func (d *Dispatcher) claim(ctx context.Context) ([]uuid.UUID, error) {
 	return ids, nil
 }
 
-// launch creates the Job of one reserved deployment in its own transaction,
-// so a failure on one deployment never rolls back another and the Kubernetes
-// call holds only that row's lock. It returns nil when the deployment is no
+// launch hands one reserved deployment to the tenant's worker, or creates its
+// Job on execution-controller's own Job path, in its own transaction, so a
+// failure on one deployment never rolls back another and the work holds only
+// that row's lock. It returns nil when the deployment is no
 // longer reserved or another launcher holds it. Job names are deterministic
 // and an existing Job counts as created, so launching a deployment whose Job
 // an interrupted launch already created is safe. A task's attempt whose run
@@ -309,8 +311,8 @@ func (d *Dispatcher) launch(ctx context.Context, id uuid.UUID) error {
 }
 
 // goesToWorker reports whether dep's attempt runs through the worker: an
-// attempt of a dbt task or of a Python node (model.GoesToWorker), when the
-// dispatcher hands attempts to the worker.
+// attempt of a task model.GoesToWorker accepts, when the dispatcher hands
+// attempts to the worker.
 func (d *Dispatcher) goesToWorker(dep *model.Deployment) bool {
 	return d.worker != nil && dep.Mode() == model.ModeProduction && model.GoesToWorker(dep.Command())
 }

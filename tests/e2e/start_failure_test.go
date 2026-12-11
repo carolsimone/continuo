@@ -42,8 +42,8 @@ const (
 //	missing_image_probe's image tag names an image that does not exist
 //	→ StartSingleNodeRun → run-controller dispatches attempt 0
 //	→ its pod cannot pull the image (ErrImagePull, ImagePullBackOff)
-//	→ execution-controller deletes the Job, waits for its pod to stop and
-//	  reports attempt 0 failed (start, image_pull)
+//	→ the worker deletes the Job and waits for its pod to stop, and
+//	  execution-controller reports attempt 0 failed (start, image_pull)
 //	→ run-controller dispatches attempt 1, and so on up to max_retries
 //	→ the last failure fails the task and the run.
 //
@@ -171,8 +171,8 @@ func TestE2E_StartFailure_AMissingImageIsRetriedWithoutOverlap(t *testing.T) {
 //	from being created
 //	→ StartSingleNodeRun(ftable_a) → its attempt 0's Job is created but gets
 //	  no pod
-//	→ at the start timeout execution-controller deletes the Job and reports
-//	  attempt 0 failed (timeout, start_timeout)
+//	→ at the start timeout the worker deletes the Job, and execution-controller
+//	  reports attempt 0 failed (timeout, start_timeout)
 //	→ run-controller fails the task without a retry and fails the run.
 //
 // The quota blocks the creation of every pod in the namespace while it stands,

@@ -76,7 +76,8 @@ func cleanupRedis(t *testing.T, ctx context.Context, clients *testClients) {
 
 // cleanupK8s removes test jobs from Kubernetes
 func cleanupK8s(t *testing.T, ctx context.Context) {
-	// Delete every Job execution-controller creates for a task, by its app=dbt-job label
+	// Delete every Job of a task or a release check leg, by its app=dbt-job label,
+	// which the Jobs the worker creates from a recipe carry too
 	cmd := exec.CommandContext(ctx, "kubectl", "delete", "jobs",
 		"-n", "default",
 		"-l", "app=dbt-job",

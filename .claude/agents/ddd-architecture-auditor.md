@@ -84,8 +84,9 @@ Treat each as a concrete check:
    that is a plain read.
 
 5. **Doc currency.** If the diff changes what a component does, its
-   `<component>/AGENTS.md` must change in the same diff; flag a behavioural
-   change whose component file is untouched. The same holds for the files
+   `<component>/AGENTS.md`, or the `docs/arch/` file it points to for that
+   fact, must change in the same diff; flag a behavioural change whose
+   component file and pointed-to file are both untouched. The same holds for the files
    under `docs/arch/**`, as `docs/arch/RULES.md` says: flag a behavioural
    change they do not describe, and text in them that is not current state
    (PR or feature labels, "previously", "legacy").
