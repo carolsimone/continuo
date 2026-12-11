@@ -636,19 +636,19 @@ func (o *Owner) check(ctx context.Context, name string) {
 	// One time for the whole check, so the attempt is judged to end only on
 	// what the live read shows, never on a later look at the copy.
 	now := o.now()
-	judge := func(obs attempt.Observation) (attempt.Judged, bool) {
+	wouldEnd := func(obs attempt.Observation) (attempt.Judged, bool) {
 		if judged != nil {
 			return attempt.Judged{}, false
 		}
 		return h.judgement(obs, now, o.cfg.DeadlineGrace)
 	}
-	j, ends := judge(obs)
+	j, ends := wouldEnd(obs)
 	if ends || obs.Ended() {
 		if obs, err = o.jobs.ObserveLive(ctx, name); err != nil {
 			o.logger.Warn("Reading the Job live before ending its attempt failed; read again at the next check", "job_name", name, "error", err)
 			return
 		}
-		j, ends = judge(obs)
+		j, ends = wouldEnd(obs)
 	}
 	if since, started := obs.MainRunningSince(); started {
 		o.reportRunning(h, mainName(obs), since)

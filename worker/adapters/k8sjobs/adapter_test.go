@@ -17,12 +17,14 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
-// A pod's log is a kubelet's alone, and the API server the integration tests
-// run (apiserver_test.go) has none beside it, so these tests read logs, and
-// how the adapter maps a pod's containers, from client-go's fake clientset;
-// the e2e suite reads them from the pods of real Jobs. Every other call of the
-// adapter is tested against a real API server (adapter_integration_test.go,
-// watch_copy_integration_test.go).
+// These tests read client-go's fake clientset. A pod's log is a kubelet's
+// alone, and the API server the integration tests run (apiserver_test.go) has
+// none beside it, so ReadLog's log is read only here and, from the pods of
+// real Jobs, in the e2e suite. How Observe maps a pod's containers and which
+// addresses PodAddresses returns are checked here too, on pods written whole;
+// the integration tests (adapter_integration_test.go,
+// watch_copy_integration_test.go) read pods whose statuses they write as the
+// kubelet would (kubelet_test.go), and test every other call of the adapter.
 
 func newJobs(t *testing.T, objects ...any) (*k8sjobs.Jobs, *fake.Clientset) {
 	t.Helper()

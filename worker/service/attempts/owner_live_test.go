@@ -100,7 +100,9 @@ func TestACheckJudgesAtOneTime(t *testing.T) {
 	}
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = jobOne(created, waitingOn("ContainerCreating"), running(time.Now()))
-	r := startWith(t, jobs, attempts.Config{}, attempts.WithNow(now))
+	// Cleanup and Resend wait an hour, so the first check is the first to
+	// read the clock.
+	r := startWith(t, jobs, attempts.Config{Cleanup: time.Hour, Resend: time.Hour}, attempts.WithNow(now))
 
 	m := r.next(t)
 	require.NotNil(t, m.Progress, "the live read shows the main container started: %+v", m)
