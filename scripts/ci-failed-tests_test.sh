@@ -3,14 +3,13 @@
 # cannot run in a test, and records each call, so no network is touched. It
 # answers the logs API with the file $STUB_LOG_FILE (a log with timestamps and
 # colour codes, as GitHub returns it) and the jobs API with the file
-# $STUB_JOB_FILE (a job's JSON, through jq and the script's own --jq filter,
-# which gh applies with its built-in gojq); either fails when its file is
+# $STUB_JOB_FILE (a job's JSON, put through the script's own --jq filter by
+# jq, which stands in for gh's built-in gojq); either fails when its file is
 # "fail", with an error body and error output as gh writes them. When
-# $STUB_JOB_WANTED is set
-# ("<host> <path>", or "<path>" for the current repository), the jobs API
-# answers "Not Found" to a call for any other job; when $STUB_JOB_WARNING is
-# set, it writes a warning beside a good answer. The stub refuses every other
-# call.
+# $STUB_JOB_WANTED is set ("<host> <path>", or "<path>" for the current
+# repository), the jobs API answers "Not Found" to a call for any other job;
+# when $STUB_JOB_WARNING is set, it writes a warning beside a good answer.
+# The stub refuses every other call.
 # shellcheck disable=SC2016  # each assertion is single-quoted on purpose: assert evaluates it
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/ci-failed-tests.sh"
@@ -136,6 +135,9 @@ assert "leaves out what is no failure" '! grep -q -e "=== RUN" -e "^ok " -e "##\
 assert "keeps a multiline assertion whole: its trace frames and the diff" \
   'grep -q "b_test.go:20" "$tmp/out" && grep -q -- "--- Expected" "$tmp/out" && grep -q "+  \"\"" "$tmp/out"'
 assert "ends an assertion block at the first line that is not part of it" '! grep -q "Created K8s job" "$tmp/out"'
+TMPDIR="$tmp/no-such-folder" run 148332177418
+assert "no temporary file can be made: the Go test failures still print, with exit 0" \
+  '[ "$(cat "$tmp/status")" = 0 ] && grep -q "^--- FAIL: TestE2E_Named (23.49s)$" "$tmp/out"'
 
 run "https://github.com/carolsimone/continuo/actions/runs/48311026840/job/148332177418?pr=1113"
 assert "a job URL: reads its job id" 'grep -q "actions/jobs/148332177418/logs" "$tmp/calls" && [ "$(cat "$tmp/status")" = 0 ]'
@@ -179,8 +181,8 @@ assert "a message gh writes beside the job's steps stays out of the step's name"
   printf '2026-12-09T13:30:10.8Z ##[error]the upload failed too\n'
 } > "$tmp/log"
 run 1
-assert "prints the last 30 lines before the failed step's first error, and that error" \
-  '[ "$(grep -c "^line " "$tmp/out")" -eq 30 ] && grep -q "^line 11$" "$tmp/out" && grep -q "^line 40$" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]Process completed with exit code 1." ]'
+assert "prints the last 30 lines before the failed step's first error, and that error, nothing before them" \
+  '[ "$(grep -c "^line " "$tmp/out")" -eq 30 ] && grep -q "^line 11$" "$tmp/out" && grep -q "^line 40$" "$tmp/out" && ! grep -q "run-with-deadline" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]Process completed with exit code 1." ]'
 assert "prints nothing after it, the error of a step that opened in the second the failed step ended included" \
   '! grep -q -e "upload-artifact" -e "the upload failed too" "$tmp/out"'
 
@@ -250,6 +252,8 @@ STUB_JOB_FILE="$tmp/job.first-second" run 1
 assert "a failed step that starts in the second Set up job starts: Set up job opens no line, so the step's own opening line counts" \
   '[ "$(tail -n 1 "$tmp/out")" = "##[error]repository not found" ] && grep -q "^Failed step: Run actions/checkout@v7$" "$tmp/out"'
 
+# macOS sed stops at a byte that is not valid UTF-8 in a UTF-8 locale; GNU sed
+# reads on, so this case guards the script on macOS, where /ship-issue runs it.
 {
   printf '2026-12-09T13:30:00.1Z ##[group]Run cat build.bin\n'
   printf '2026-12-09T13:30:01.0Z binary \xff\xfe output\n'

@@ -75,10 +75,13 @@ fi
 
 # gh_api <path> [flag...] calls the GitHub API on the job's host. gh's error
 # output goes to its own file, so a message beside a good answer stays out of
-# the answer. gh_failure <answer> prints what gh said on a failed call: the
-# error body it answered, then its error output.
-gh_err="$(mktemp "${TMPDIR:-/tmp}/ci-failed-tests.XXXXXX")"
-trap 'rm -f "$gh_err"' EXIT
+# the answer; where no temporary file can be made, it is dropped. gh_failure
+# <answer> prints what gh said on a failed call: the error body it answered,
+# then its error output.
+if ! gh_err="$(mktemp "${TMPDIR:-/tmp}/ci-failed-tests.XXXXXX" 2>/dev/null)"; then
+  gh_err=/dev/null
+fi
+trap '[ "$gh_err" = /dev/null ] || rm -f "$gh_err"' EXIT
 gh_api() { gh api "${@:2}" ${host_flag[@]+"${host_flag[@]}"} "$1" 2>"$gh_err"; }
 gh_failure() { printf '%s' "${1:+$1 }$(cat "$gh_err")"; }
 
@@ -136,7 +139,7 @@ if [ "$status" -ne 0 ]; then
     count_and_name="${step_record#*$'\t'}"
     same_second_steps="${count_and_name%%$'\t'*}"
     step_line="Failed step: ${count_and_name#*$'\t'}"
-    utc_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$'
+    utc_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
     [[ "$started" =~ $utc_re ]] || started=""
   fi
 
@@ -149,24 +152,24 @@ if [ "$status" -ne 0 ]; then
   # and exits 0; with no such line, it prints the log's last lines and exits 1.
   # It reads the log to its end, which also keeps the pipe that feeds it a
   # long log from breaking.
-  lines=30
-  if window="$(printf '%s\n' "$stamped" | awk -v n="$lines" -v stamp_re="$stamp_re" -v second_len="$second_len" \
+  window_lines=30
+  if window="$(printf '%s\n' "$stamped" | awk -v n="$window_lines" -v stamp_re="$stamp_re" -v second_len="$second_len" \
       -v started="${started:0:$second_len}" -v same_second_steps="$same_second_steps" '
     {
       stamp = ""; text = $0
       if (match($0, stamp_re)) { stamp = substr($0, 1, second_len); text = substr($0, RLENGTH + 1) }
       line[NR] = text
-      if (started != "" && !opened && stamp >= started && (text ~ /^##\[group\]Run / || text == "Post job cleanup.")) {
-        if (++openings > same_second_steps) opened = NR
+      if (started != "" && !opening_line && stamp >= started && (text ~ /^##\[group\]Run / || text == "Post job cleanup.")) {
+        if (++openings > same_second_steps) opening_line = NR
       }
       if (text !~ /^##\[error\]/) next
       if (!first_error) first_error = NR
-      if (opened && !first_after_opening) first_after_opening = NR
+      if (opening_line && !first_after_opening) first_after_opening = NR
       if (started != "" && stamp >= started && !first_after_start) first_after_start = NR
     }
     END {
       if (started == "") pick = first_error
-      else if (opened) pick = first_after_opening
+      else if (opening_line) pick = first_after_opening
       else pick = first_after_start
       if (pick) { from = pick - n; to = pick } else { from = NR - n + 1; to = NR }
       for (i = from; i <= to; i++) if (i >= 1) print line[i]
@@ -174,14 +177,14 @@ if [ "$status" -ne 0 ]; then
     }
   ')"; then
     if [ -n "$started" ]; then
-      what_follows="its failed step and up to ${lines} lines before its first error follow"
+      what_follows="its failed step and up to ${window_lines} lines before its first error follow"
     else
-      what_follows="up to ${lines} lines before its first ##[error] line follow"
+      what_follows="up to ${window_lines} lines before its first ##[error] line follow"
     fi
   elif [ -n "$started" ]; then
-    what_follows="its failed step wrote no ##[error] line; the log's last ${lines} lines follow"
+    what_follows="its failed step wrote no ##[error] line; the log's last ${window_lines} lines follow"
   else
-    what_follows="it holds no ##[error] line either; the log's last ${lines} lines follow"
+    what_follows="it holds no ##[error] line either; the log's last ${window_lines} lines follow"
   fi
   echo "ci-failed-tests: job ${job}'s log holds no Go test failure; ${what_follows}" >&2
   echo "$step_line"
