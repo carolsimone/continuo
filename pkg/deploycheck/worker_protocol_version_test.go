@@ -62,8 +62,10 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_TheCommonWaysOfWritingAVersio
 			"The worker speaks protocol 8.\n" +
 			"A worker that speaks the worker protocol\n" +
 			"8 is current.\n" +
-			"The worker speaks protocol 8, a no-break space between.\n" +
-			"It speaks the worker protocol's version 8.\n",
+			"The worker speaks protocol\u00a08, a no-break space between.\n" +
+			"It speaks the worker protocol's version 8.\n" +
+			"Its API version 8 of the worker protocol is current.\n" +
+			"A worker that speaks protocol 6 or protocol 7 is refused.\n",
 	})
 	assertFindings(t, got,
 		`docs/notes.md:2: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
@@ -72,7 +74,9 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_TheCommonWaysOfWritingAVersio
 		`docs/notes.md:5: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
 		`docs/notes.md:6: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
 		`docs/notes.md:8: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
-		`docs/notes.md:9: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
+		`docs/notes.md:9: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/notes.md:10: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/notes.md:11: names worker protocol 6; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
 }
 
 func TestTheWorkerProtocolVersionIsStatedInOneFile_AWordOnlyTheProtocolUsesTiesAMentionToIt(t *testing.T) {
@@ -80,11 +84,21 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_AWordOnlyTheProtocolUsesTiesA
 		workerProtocolHome: protocolHomeText,
 		"docs/arch/03-sequence-flows.md": "# Flows\n" +
 			"Protocol 3 ignores a StopRun.\n" +
+			"\n" +
 			"  W->>EC: Hello (protocol 8)\n",
 	})
 	assertFindings(t, got,
 		`docs/arch/03-sequence-flows.md:2: names worker protocol 3; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
-		`docs/arch/03-sequence-flows.md:3: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
+		`docs/arch/03-sequence-flows.md:4: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_GRPCIsTheWorkerProtocolsTransportNotAnotherProtocol(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome:  protocolHomeText,
+		"docs/transport.md": "# Transport\nThe worker's gRPC protocol 8 is current.\n",
+	})
+	assertFindings(t, got,
+		`docs/transport.md:2: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
 }
 
 func TestTheWorkerProtocolVersionIsStatedInOneFile_TheWordWorkerOnTheLineBeforeCounts(t *testing.T) {
@@ -155,6 +169,17 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_AHomeWhoseHelloLostItsMarkFai
 	})
 	assertFindings(t, got,
 		`docs/arch/components/execution-controller.md: no line that names Hello states "protocol 8" as the current version; write ", the current version" or "(pkg/workerprotocol.ProtocolVersion)" right after it there`)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_EveryMentionOfTheHomeIsTheWorkerProtocols(t *testing.T) {
+	got := protocolFindingsFor(t, 9, map[string]string{
+		workerProtocolHome: "# execution-controller\n" +
+			"The first message must be Hello, listing protocol 9, the current version.\n" +
+			"\n" +
+			"Protocol 8, the current version, carries the Run.\n",
+	})
+	assertFindings(t, got,
+		`docs/arch/components/execution-controller.md:4: states protocol 8 as the current version; pkg/workerprotocol.ProtocolVersion is 9`)
 }
 
 func TestTheWorkerProtocolVersionIsStatedInOneFile_AHomeWhoseHelloStillNamesTheOldVersionFails(t *testing.T) {

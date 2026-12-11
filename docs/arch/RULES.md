@@ -27,7 +27,7 @@ Done when every pack file that describes the changed behaviour states it as the 
 | `diagrams/` | Rendered diagrams too large for a Markdown file. |
 
 A fact lives in the file whose subject it is; another file links to it rather than repeating it.
-So the attempts the worker runs are listed in `components/worker.md`, "What it runs", alone, and the worker protocol's versions are named in `components/execution-controller.md`, "Worker port", alone: `TestTheWorkerProtocolVersionIsStatedInOneFile` fails a worker protocol version number in any other Markdown file but the changelogs, and a "Worker port" whose Hello line does not state `pkg/workerprotocol.ProtocolVersion` as the current version.
+So the attempts the worker runs are listed in `components/worker.md`, "What it runs", alone, and the worker protocol's versions are named in `components/execution-controller.md`, "Worker port", alone: `TestTheWorkerProtocolVersionIsStatedInOneFile` fails a worker protocol version number in any other Markdown file but the changelogs, and a "Worker port" whose Hello line does not state `pkg/workerprotocol.ProtocolVersion` as the current version, or that marks another version as the current one.
 
 ## Adding a new component
 
