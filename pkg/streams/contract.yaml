@@ -570,7 +570,7 @@ vocabularies:
         description: the Job ran past the recipe's deadline and was stopped.
       - value: name_taken
         const: NameTaken
-        description: a Job of the recipe's name already exists for another task or attempt, so the worker created none.
+        description: the recipe's Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt), so the worker created none.
       - value: refused
         const: Refused
         description: the worker refused the Run before it created a Job, or refused a required input of its recipe before any container of the recipe ran (stamp_mismatch), for the worker_refusal word Exit's `refusal` names.
@@ -966,7 +966,7 @@ vocabularies:
       - value: job_name_collision
         const: JobNameCollision
         class: invalid
-        description: a Job of the dispatched name already exists for another task or attempt.
+        description: the dispatched Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt).
       - value: recipe_refused
         const: RecipeRefused
         class: invalid

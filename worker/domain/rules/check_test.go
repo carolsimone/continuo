@@ -77,7 +77,7 @@ func TestAnImageOutsideTheAllowedRepositoriesIsRefused(t *testing.T) {
 		require.True(t, refused, image)
 		assert.Equal(t, pkgmodel.WorkerRefusalImageNotAllowed, refusal.Rule, image)
 		assert.Equal(t, "container dbt-job runs the image "+image+
-			", which is under none of the repositories the worker allows (ghcr.io/acme, registry.acme.com)", refusal.Text, image)
+			", which is under none of the repositories the worker allows (WORKER_ALLOWED_IMAGES)", refusal.Text, image)
 	}
 
 	hub := rules.Rules{AllowedImages: []string{"acme", "sales"}, MaxDeadlineSeconds: 3600}

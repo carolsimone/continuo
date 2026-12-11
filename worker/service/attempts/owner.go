@@ -474,13 +474,13 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	var adopted bool
 	var err error
 	if holds && !followed {
-		err = fmt.Errorf("%w: the worker follows Job %s for attempt %s", ports.ErrNameTaken, run.Recipe.Job.Name, h.attempt)
+		err = fmt.Errorf("%w: the worker holds Job %s for attempt %s", ports.ErrNameTaken, run.Recipe.Job.Name, h.attempt)
 	} else {
 		createdAt, adopted, err = o.create(ctx, run, number, !followed)
 	}
 	switch {
 	case errors.Is(err, ports.ErrNameTaken):
-		recordLog.Warn("A Job of the name exists for another attempt; no Job is created", "event", eventJobNotCreated,
+		recordLog.Warn("The Job name is another task's or attempt's; no Job is created", "event", eventJobNotCreated,
 			"why", pkgmodel.WorkerEndingNameTaken, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
 		return

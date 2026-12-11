@@ -45,7 +45,7 @@ func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
 			"refused (image_without_digest): container dbt-job runs the image acme/sales:v1, which names no sha256 digest"},
 		"an image from another registry": {func(r *recipe.Recipe) { r.Containers[0].Image = "registry.evil.io/sales@" + teamDigest },
 			pkgmodel.WorkerRefusalImageNotAllowed, "refused (image_not_allowed): container dbt-job runs the image registry.evil.io/sales@" + teamDigest +
-				", which is under none of the repositories the worker allows (acme, ghcr.io/carolsimone)"},
+				", which is under none of the repositories the worker allows (WORKER_ALLOWED_IMAGES)"},
 		"a deadline over the maximum": {func(r *recipe.Recipe) { r.Job.DeadlineSeconds = 612001 }, pkgmodel.WorkerRefusalDeadlineOverCap,
 			"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum of 612000 seconds"},
 	} {
@@ -185,10 +185,10 @@ func TestARunSentAgainForAJobTheWorkerHoldsIsNotRefusedByTheRules(t *testing.T) 
 	}
 }
 
-// Only the Run of the attempt whose Job the worker follows skips the rules: a
+// Only the Run of the attempt whose Job the worker holds skips the rules: a
 // Run of another attempt that names the same Job is judged by them, and one
-// that passes them finds the name taken, as the worker's Kubernetes adapter
-// answers for a Job another attempt holds.
+// that passes them finds the name taken, since the worker holds it for the
+// first attempt.
 func TestARunOfAnotherAttemptNamingAJobTheWorkerHoldsIsJudgedByTheRules(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),

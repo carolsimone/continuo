@@ -569,7 +569,7 @@ const (
 	WorkerEndingStartTimeout WorkerEnding = "start_timeout"
 	// WorkerEndingDeadlineExceeded — the Job ran past the recipe's deadline and was stopped.
 	WorkerEndingDeadlineExceeded WorkerEnding = "deadline_exceeded"
-	// WorkerEndingNameTaken — a Job of the recipe's name already exists for another task or attempt, so the worker created none.
+	// WorkerEndingNameTaken — the recipe's Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt), so the worker created none.
 	WorkerEndingNameTaken WorkerEnding = "name_taken"
 	// WorkerEndingRefused — the worker refused the Run before it created a Job, or refused a required input of its recipe before any container of the recipe ran (stamp_mismatch), for the worker_refusal word Exit's `refusal` names.
 	WorkerEndingRefused WorkerEnding = "refused"
@@ -1321,7 +1321,7 @@ const (
 	FailureReasonInvalidNodeType FailureReason = "invalid_node_type"
 	// FailureReasonMalformedDispatch — a field of the dispatch holds a value execution-controller cannot run: an operation it does not know, no image, a Job name that is not a Kubernetes name, a timeout below one second, or a known_status other than dispatched, queued or running; or no command builds the node.
 	FailureReasonMalformedDispatch FailureReason = "malformed_dispatch"
-	// FailureReasonJobNameCollision — a Job of the dispatched name already exists for another task or attempt.
+	// FailureReasonJobNameCollision — the dispatched Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt).
 	FailureReasonJobNameCollision FailureReason = "job_name_collision"
 	// FailureReasonRecipeRefused — the worker refused the attempt's recipe before it created a Job (a worker_refusal word), so trying again cannot help.
 	FailureReasonRecipeRefused FailureReason = "recipe_refused"

@@ -13,9 +13,10 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/stamp"
 )
 
-// ErrNameTaken is the error, wrapped, of a Job a recipe names that exists
-// for another task or attempt: the worker creates none.
-var ErrNameTaken = errors.New("a Job of the name exists for another task or attempt")
+// ErrNameTaken is the error, wrapped, of a Job name that is another task's or
+// attempt's: a Job of it exists for them, or the worker still holds it for
+// another attempt. The worker creates no Job of it.
+var ErrNameTaken = errors.New("the Job name is another task's or attempt's")
 
 // Jobs creates, reads and removes the Jobs of the attempts the worker runs,
 // in its own cluster. It watches them and their pods, and keeps a copy of

@@ -68,9 +68,11 @@ func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
 	}
 	for _, c := range r.Containers {
 		if !rs.allowed(c.Image) {
+			// The text names the setting, not its repositories: it reaches
+			// continuo's side, which keeps no list of the tenant's registries.
 			return Refusal{Rule: pkgmodel.WorkerRefusalImageNotAllowed, Text: fmt.Sprintf(
-				"container %s runs the image %s, which is under none of the repositories the worker allows (%s)",
-				c.Name, c.Image, strings.Join(rs.AllowedImages, ", "))}, true
+				"container %s runs the image %s, which is under none of the repositories the worker allows (WORKER_ALLOWED_IMAGES)",
+				c.Name, c.Image)}, true
 		}
 	}
 	if r.Job.DeadlineSeconds > rs.MaxDeadlineSeconds {
