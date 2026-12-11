@@ -133,6 +133,10 @@ const StampChunkBytes = 1 << 20
 // larger.
 const MaxStampBytes = 64 << 20
 
+// StampBytes is what the stamp of member counts toward StampChunkBytes and
+// MaxStampBytes: the member's name and the stamp.
+func StampBytes(member, stamp string) int { return len(member) + len(stamp) }
+
 // ExitTailLines is how many of the main container's last lines an exit
 // record carries, after every long run of rows in the log was cut
 // (pkg/rowdump).

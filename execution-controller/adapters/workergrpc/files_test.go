@@ -367,7 +367,9 @@ func TestAnOutputsStampsCrossInTheChunksBeforeItsData(t *testing.T) {
 	}
 	require.NoError(t, tw.Close())
 	deliver := func(chunks ...*workerv1.FileChunk) *workerv1.FileStored {
-		up, err := h.dial(t, cert).Deliver(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		up, err := h.dial(t, cert).Deliver(ctx)
 		require.NoError(t, err)
 		chunks[0].Attempt, chunks[0].Kind, chunks[0].File = d.ID().String(), workerprotocol.FileKindOutput, "compiled-code"
 		for _, c := range chunks {

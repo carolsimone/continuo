@@ -85,7 +85,7 @@ func stampChunks(stamps []stamp.Made) [][]*workerv1.FileStamp {
 	var batch []*workerv1.FileStamp
 	size := 0
 	for _, m := range stamps {
-		n := len(m.Member) + len(m.Stamp)
+		n := workerprotocol.StampBytes(m.Member, m.Stamp)
 		if len(batch) > 0 && size+n > workerprotocol.StampChunkBytes {
 			chunks, batch, size = append(chunks, batch), nil, 0
 		}

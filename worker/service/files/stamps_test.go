@@ -111,8 +111,6 @@ func TestAnInputTooLargeToCheckIsRefusedForGood(t *testing.T) {
 	require.NotErrorIs(t, err, ports.ErrFileUnavailable, "not a transfer to try again")
 }
 
-// An input no container with a Secret reads is served as stored, whatever its
-// stamp says.
 // A checked input that does not fit beside the inputs buffered now is
 // unavailable, a transfer to try again, and no byte of it is served; once a
 // buffer is closed it fits.
@@ -133,6 +131,8 @@ func TestACheckedInputThatDoesNotFitBesideTheBuffersOpenNowIsUnavailable(t *test
 	assert.Equal(t, sql, read(t, second))
 }
 
+// An input no container with a Secret reads is served as stored, whatever its
+// stamp says.
 func TestAnInputWhoseLinkNamesNoStampIsServedAsStored(t *testing.T) {
 	f := newFixture(t, files.Config{})
 	f.store.stamped("parse-cache", []byte("cache"), "v1", "")

@@ -344,7 +344,7 @@ func (b *Buffers) Buffer(body io.Reader, size, limit int64) (io.ReadSeekCloser, 
 	}
 	buf, err := b.onDisk(body, size)
 	if err != nil {
-		b.give(size)
+		b.release(size)
 		return nil, err
 	}
 	return buf, nil
@@ -364,8 +364,8 @@ func (b *Buffers) reserve(size int64) error {
 	return nil
 }
 
-// give gives size bytes back.
-func (b *Buffers) give(size int64) {
+// release gives size bytes back.
+func (b *Buffers) release(size int64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.used -= size
@@ -380,13 +380,13 @@ func (memoryBuffer) Close() error { return nil }
 // it is closed.
 type diskBuffer struct {
 	*os.File
-	give func()
-	once sync.Once
+	release func()
+	once    sync.Once
 }
 
 func (d *diskBuffer) Close() error {
 	err := d.File.Close()
-	d.once.Do(d.give)
+	d.once.Do(d.release)
 	return err
 }
 
@@ -415,5 +415,5 @@ func (b *Buffers) onDisk(body io.Reader, size int64) (io.ReadSeekCloser, error) 
 		_ = f.Close()
 		return nil, fmt.Errorf("buffer an input: %w", err)
 	}
-	return &diskBuffer{File: f, give: func() { b.give(size) }}, nil
+	return &diskBuffer{File: f, release: func() { b.release(size) }}, nil
 }

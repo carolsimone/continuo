@@ -184,8 +184,8 @@ func (s *Server) exit(ctx context.Context, log *slog.Logger, id domain.Identity,
 // attempt's log (workerprotocol.FileKindLog), up to
 // workerprotocol.MaxFileBytes, or an output its recipe names
 // (workerprotocol.FileKindOutput), written to the store as it arrives, up to
-// workerprotocol.MaxOutputBytes, with the stamps its first chunk carries kept
-// beside it. A file of another kind, a larger one, or one the worker may not
+// workerprotocol.MaxOutputBytes, with the stamps the chunks before its first
+// byte carry kept beside it. A file of another kind, a larger one, or one the worker may not
 // write (another worker's attempt, or a file its recipe does not name as an
 // output) is refused with a message; a store that fails is UNAVAILABLE, and the
 // worker tries again.
@@ -268,7 +268,7 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 	for {
 		for _, st := range chunk.GetStamps() {
 			stamps[st.GetMember()] = st.GetStamp()
-			size += len(st.GetMember()) + len(st.GetStamp())
+			size += workerprotocol.StampBytes(st.GetMember(), st.GetStamp())
 		}
 		if size > workerprotocol.MaxStampBytes {
 			return refuse(fmt.Sprintf("the file's stamps are larger than %d bytes", workerprotocol.MaxStampBytes))
