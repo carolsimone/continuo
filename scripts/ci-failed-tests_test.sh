@@ -92,6 +92,34 @@ cat > "$tmp/job.post-step" <<'JOB'
   {"name": "Post Run actions/checkout@v7", "number": 9, "conclusion": "failure", "started_at": "2026-12-09T13:31:00Z"}
 ]}
 JOB
+# Two steps that run even after a failure start in the second the failed step
+# ends, the first after a skipped one; "Complete job" writes no opening line.
+cat > "$tmp/job.end-second" <<'JOB'
+{"steps": [
+  {"name": "Set up job", "number": 1, "conclusion": "success", "started_at": "2026-12-09T13:29:50Z", "completed_at": "2026-12-09T13:29:59Z"},
+  {"name": "Set up infrastructure", "number": 10, "conclusion": "failure", "started_at": "2026-12-09T13:30:00Z", "completed_at": "2026-12-09T13:30:10Z"},
+  {"name": "Container tests", "number": 13, "conclusion": "skipped", "started_at": "2026-12-09T13:30:10Z", "completed_at": "2026-12-09T13:30:10Z"},
+  {"name": "Record test durations", "number": 18, "conclusion": "failure", "started_at": "2026-12-09T13:30:10Z", "completed_at": "2026-12-09T13:30:10Z"},
+  {"name": "Run actions/upload-artifact@v6", "number": 19, "conclusion": "success", "started_at": "2026-12-09T13:30:10Z", "completed_at": "2026-12-09T13:30:12Z"},
+  {"name": "Complete job", "number": 43, "conclusion": "success", "started_at": "2026-12-09T13:30:12Z", "completed_at": "2026-12-09T13:30:12Z"}
+]}
+JOB
+# A step before the failed one and the failed one both run entirely in one
+# second, and a step that runs even after a failure opens in it too.
+cat > "$tmp/job.one-second" <<'JOB'
+{"steps": [
+  {"name": "Set up job", "number": 1, "conclusion": "success", "started_at": "2026-12-09T13:29:50Z", "completed_at": "2026-12-09T13:29:59Z"},
+  {"name": "Disk usage (start)", "number": 4, "conclusion": "success", "started_at": "2026-12-09T13:30:00Z", "completed_at": "2026-12-09T13:30:00Z"},
+  {"name": "Check the config", "number": 5, "conclusion": "failure", "started_at": "2026-12-09T13:30:00Z", "completed_at": "2026-12-09T13:30:00Z"},
+  {"name": "Record test durations", "number": 18, "conclusion": "success", "started_at": "2026-12-09T13:30:00Z", "completed_at": "2026-12-09T13:30:01Z"}
+]}
+JOB
+# "Set up job" failed, with no opening line.
+cat > "$tmp/job.setup-failed" <<'JOB'
+{"steps": [
+  {"name": "Set up job", "number": 1, "conclusion": "failure", "started_at": "2026-12-09T13:30:00Z", "completed_at": "2026-12-09T13:30:05Z"}
+]}
+JOB
 # The failed step starts in the second "Set up job" starts, which writes no
 # opening line.
 cat > "$tmp/job.first-second" <<'JOB'
@@ -312,6 +340,42 @@ assert "no ##[error] line in the failed step: says so, names the step, prints th
 run 1
 assert "an ##[error] stamped after the failed step ended is not the failed step's: it says the step wrote none" \
   '[ "$(cat "$tmp/status")" = 1 ] && grep -q "its failed step wrote no ##\[error\] line; the log'"'"'s last 30 lines follow" "$tmp/out" && grep -q "^Failed step: Set up infrastructure$" "$tmp/out"'
+
+{
+  printf '2026-12-09T13:30:00.1Z ##[group]Run bash scripts/e2e-setup.sh\n'
+  printf '2026-12-09T13:30:09.0Z the setup was killed\n'
+  printf '2026-12-09T13:30:10.5Z ##[group]Run uv run --project scripts scripts/e2e-shards.py durations\n'
+  printf '2026-12-09T13:30:10.6Z ##[error]Process completed with exit code 1.\n'
+  printf '2026-12-09T13:30:10.7Z ##[group]Run actions/upload-artifact@v6\n'
+} > "$tmp/log"
+STUB_JOB_FILE="$tmp/job.end-second" run 1
+assert "an ##[error] of a step that opened in the second the failed step ended is not the failed step's: it says the step wrote none" \
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "its failed step wrote no ##\[error\] line; the log'"'"'s last 30 lines follow" "$tmp/out"'
+{
+  printf '2026-12-09T13:30:00.1Z ##[group]Run bash scripts/e2e-setup.sh\n'
+  printf '2026-12-09T13:30:10.2Z ##[error]stack_pull_images: could not pull these images\n'
+  printf '2026-12-09T13:30:10.5Z ##[group]Run uv run --project scripts scripts/e2e-shards.py durations\n'
+  printf '2026-12-09T13:30:10.6Z ##[error]Process completed with exit code 1.\n'
+  printf '2026-12-09T13:30:10.7Z ##[group]Run actions/upload-artifact@v6\n'
+} > "$tmp/log"
+STUB_JOB_FILE="$tmp/job.end-second" run 1
+assert "the failed step's own ##[error] in the second it ended, before the steps that opened after it: the lines end there" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]stack_pull_images: could not pull these images" ] && grep -q "its failed step and up to 30 lines before its first error follow" "$tmp/out"'
+
+{
+  printf '2026-12-09T13:30:00.1Z ##[group]Run bash scripts/ci-disk-usage.sh start\n'
+  printf '2026-12-09T13:30:00.3Z ##[group]Run bash scripts/check-config.sh\n'
+  printf '2026-12-09T13:30:00.4Z ##[error]the config names no engine\n'
+  printf '2026-12-09T13:30:00.6Z ##[group]Run uv run --project scripts scripts/e2e-shards.py durations\n'
+} > "$tmp/log"
+STUB_JOB_FILE="$tmp/job.one-second" run 1
+assert "a failed step that starts and ends in one second, between a step before it and one after it: the lines end at its own error" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]the config names no engine" ] && grep -q "^Failed step: Check the config$" "$tmp/out"'
+
+printf '2026-12-09T13:30:00.5Z Current runner version: 2.330.0\n2026-12-09T13:30:07.0Z ##[error]an error after Set up job ended\n' > "$tmp/log"
+STUB_JOB_FILE="$tmp/job.setup-failed" run 1
+assert "a failed step with no opening line: an ##[error] stamped after it ended is not its own" \
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^Failed step: Set up job$" "$tmp/out" && grep -q "its failed step wrote no ##\[error\] line" "$tmp/out"'
 
 # The failed step is unknown: the lines end at the log's first ##[error] line.
 {

@@ -554,14 +554,16 @@ test-topology:
 # and that line, nothing after it. The window ends at that line, not at the
 # ##[error] of a step before it, in the second it starts (one that ran entirely
 # in that second included, "Set up job" and skipped steps not counted), nor at
-# that of a step after it, in the second it ends, nor at one stamped after it
-# ended when it wrote none. A failed post step, a step with no opening line, a
-# start in another form, a job whose steps cannot be read or report no
-# failure, a log with no ##[error] line, a long log and a line that is not
-# valid UTF-8 each get their own case, and a message gh writes beside a good
-# answer stays out of the step's name. A log that cannot be read (its error
-# body and error output printed, or the body alone with no temporary file)
-# and an argument that names no job give status 2.
+# that of a step after it, in the second it ends (counted from the jobs API,
+# also when the failed step wrote none, or ran in one second between two
+# others), nor at one stamped, to the second, after it ended. A failed post
+# step, a step with no opening line (bounded by its end too), a start in
+# another form, a job whose steps cannot be read or report no failure, a log
+# with no ##[error] line, a long log and a line that is not valid UTF-8 each
+# get their own case, and a message gh writes beside a good answer stays out
+# of the step's name. A log that cannot be read (its error body and error
+# output printed, or the body alone with no temporary file) and an argument
+# that names no job give status 2.
 # wait-for-pr_test.sh runs wait-for-pr.sh, the wait on a pull request's checks
 # and new review comments, against a stub gh that prints gh's hint on every
 # call: green, red and pending checks, green checks that wait for every
