@@ -250,9 +250,10 @@ func (s *Server) deliverLog(stream workerv1.WorkerConnection_DeliverServer, log 
 	return stream.SendAndClose(&workerv1.FileStored{Location: location})
 }
 
-// clippedBytes is how much of a name a worker sent a refusal or its log line
-// quotes, and refusalBytes how long a refusal is at most, so neither
-// outgrows a message however long what the worker sent is.
+// clippedBytes is how much of a name a worker sent the worker port quotes in
+// a refusal or log line it writes itself, and refusalBytes how long a
+// refusal, or an error it logs, is at most, so none outgrows a message, or
+// floods the log, however long what the worker sent is.
 const (
 	clippedBytes = 128
 	refusalBytes = 4096
@@ -333,7 +334,7 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 	case errors.Is(err, errStampsAfterData):
 		return refuse(errStampsAfterData.Error())
 	case err != nil:
-		log.Error("Storing a delivered output failed", "attempt", attempt, "file", clip(first.GetFile()), "error", err)
+		log.Error("Storing a delivered output failed", "attempt", attempt, "file", clip(first.GetFile()), "error", refusal(err.Error()))
 		return status.Error(codes.Unavailable, "execution-controller could not store the file; deliver it again")
 	}
 	log.Info("Output stored", "attempt", attempt, "file", clip(first.GetFile()), "bytes", body.read, "location", location)
@@ -400,7 +401,7 @@ func (s *Server) Fetch(req *workerv1.FetchRequest, stream workerv1.WorkerConnect
 	opened, err := s.files.Open(ctx, id, attempt, req.GetFile(), req.GetHave())
 	switch {
 	case err != nil:
-		log.Error("Opening an input for the worker failed", "error", err)
+		log.Error("Opening an input for the worker failed", "error", refusal(err.Error()))
 		return status.Error(codes.Unavailable, "execution-controller could not read the file; fetch it again")
 	case opened.Refused != "":
 		log.Warn("Input refused", "reason", refusal(opened.Refused))

@@ -3,7 +3,6 @@ package deploycheck
 import (
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,7 +20,7 @@ func latestInstalls(root string) ([]string, error) {
 	}
 	var found []string
 	for _, f := range files {
-		if !isDockerfile(path.Base(f)) {
+		if !isDockerfilePath(f) {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f))) //nolint:gosec // G304: a tracked file of the repository
@@ -38,12 +37,6 @@ func latestInstalls(root string) ([]string, error) {
 		}
 	}
 	return found, nil
-}
-
-// isDockerfile reports whether name is the name of a Dockerfile:
-// Dockerfile, Dockerfile.<anything>, <anything>.Dockerfile or Containerfile.
-func isDockerfile(name string) bool {
-	return strings.HasPrefix(name, "Dockerfile") || strings.HasSuffix(name, ".Dockerfile") || strings.HasPrefix(name, "Containerfile")
 }
 
 // No tracked Dockerfile installs anything at @latest: each names the version

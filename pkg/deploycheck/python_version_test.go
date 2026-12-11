@@ -55,9 +55,17 @@ func baseImagePython(line string) (minor string, floating bool) {
 	return "", false
 }
 
+// isDockerfilePath reports whether file is a Dockerfile: one named
+// Dockerfile, Dockerfile.<anything>, <anything>.Dockerfile, Containerfile or
+// Containerfile.<anything>.
 func isDockerfilePath(file string) bool {
 	base := path.Base(file)
-	return base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile.") || strings.HasSuffix(base, ".Dockerfile")
+	for _, name := range []string{"Dockerfile", "Containerfile"} {
+		if base == name || strings.HasPrefix(base, name+".") {
+			return true
+		}
+	}
+	return strings.HasSuffix(base, ".Dockerfile")
 }
 
 // pinnedPython returns the minor version a pyproject.toml's requires-python
