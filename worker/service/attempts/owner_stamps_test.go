@@ -141,3 +141,25 @@ func scrape(reg *pkgmetrics.Registry) string {
 	reg.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
 	return strings.TrimSpace(rec.Body.String()) + "\n"
 }
+
+// An attempt refused for its stamp whose record could not be sealed at first
+// is finished again, and the local record still has one refusal of it.
+func TestAStampRefusalSealedOnASecondTryHasOneLineInTheLocalRecord(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.sealFailures = 1
+	r := start(t, jobs)
+	require.NoError(t, r.owner.Take(context.Background(), withInput(run(1, "a-1", "job-1"), "candidate", false)))
+	r.next(t)
+	r.jobs.setInitLog("job-1", recipe.StageInContainer, attempt.StageLine(
+		attempt.FileEnd{File: "candidate", State: pkgmodel.WorkerFileStateRefused, Detail: notMatched}))
+	r.jobs.set("job-1", endedAfterInit(recipe.StageInContainer, 1), "")
+	assert.Equal(t, pkgmodel.WorkerRefusalStampMismatch, r.nextExit(t).Refusal)
+
+	refusals := 0
+	for _, e := range r.logs.events() {
+		if e["event"] == "recipe_refused" {
+			refusals++
+		}
+	}
+	assert.Equal(t, 1, refusals)
+}

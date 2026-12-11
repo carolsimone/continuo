@@ -1355,7 +1355,8 @@ got=$(recipe_env --set global.teamImagePrefix=acme --set 'worker.recipes.allowed
 # plus runs.taskTimeoutHours, 87300 seconds by default), and a team image prefix
 # the worker cannot allow, fail the install too.
 for bad in 'worker.recipes.scratchSizeLimit=32Mi' 'worker.recipes.scratchSizeLimit=2Ti' 'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}' \
-  'worker.recipes.maxDeadlineSeconds=612001' 'worker.recipes.maxDeadlineSeconds=87299' 'global.teamImagePrefix=Acme'; do
+  'worker.recipes.maxDeadlineSeconds=612001' 'worker.recipes.maxDeadlineSeconds=87299' 'global.teamImagePrefix=Acme' \
+  'global.imageRepositoryPrefix=Acme'; do
   if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$bad" > /dev/null 2>&1; then
     echo "FAIL: $bad is a recipe rule the worker cannot apply and must fail the install"; exit 1
   fi

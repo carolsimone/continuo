@@ -157,3 +157,16 @@ func TestEveryGoldenRecipePassesTheChartsDefaultRules(t *testing.T) {
 		assert.False(t, refused, "%s: %s", name, refusal.Sentence())
 	}
 }
+
+// A registry host names the same registry in any case, as a host name does:
+// an allowed entry written in capitals allows the images of its registry, and
+// an image whose host is written in capitals lies on the registry it names.
+func TestARegistryHostMatchesInAnyCase(t *testing.T) {
+	upper := rules.Rules{AllowedImages: []string{"GHCR.IO/acme", "Registry.Acme.com:5000"}, MaxDeadlineSeconds: 3600}
+	for _, image := range []string{"ghcr.io/acme/sales@" + digest, "GHCR.io/acme/sales@" + digest, "registry.acme.com:5000/sales@" + digest} {
+		refusal, refused := upper.Check(task(image, 3600))
+		assert.False(t, refused, "%s: %s", image, refusal.Text)
+	}
+	_, refused := upper.Check(task("ghcr.io/ACME/sales@"+digest, 3600))
+	assert.True(t, refused, "a repository path is no host: it keeps its case, and capitals are no repository")
+}

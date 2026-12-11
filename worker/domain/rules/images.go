@@ -104,8 +104,10 @@ func isHost(component string) bool {
 	return strings.ContainsAny(component, ".:") || component == "localhost"
 }
 
-// normalHost is host as one registry is named: index.docker.io is docker.io.
+// normalHost is host as one registry is named: in lower case, as a host name
+// matches in any case, and index.docker.io is docker.io.
 func normalHost(host string) string {
+	host = strings.ToLower(host)
 	if host == "index.docker.io" {
 		return dockerHub
 	}

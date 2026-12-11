@@ -460,3 +460,18 @@ func TestTheLargestDeadlineCapIsTheCharts(t *testing.T) {
 	assert.Contains(t, string(values), "    maxDeadlineSeconds: "+strconv.FormatUint(uint64(config.LargestDeadlineCap), 10)+"\n",
 		"the chart's default is the largest cap")
 }
+
+// A node's longest declared timeout, which topology-controller allows
+// (MAX_TIMEOUT_MINUTES in topology-controller/domain/node_timeout.py), is the
+// longest a container may run that the worker's largest deadline cap counts
+// on (pkgconfig.MaxTaskTimeout), so no node's Job is refused
+// deadline_over_cap at the chart's default.
+func TestANodesLongestTimeoutIsTheTaskTimeoutTheDeadlineCapCounts(t *testing.T) {
+	raw, err := os.ReadFile("../../topology-controller/domain/node_timeout.py")
+	require.NoError(t, err)
+	m := regexp.MustCompile(`(?m)^MAX_TIMEOUT_MINUTES = ([0-9_]+)`).FindSubmatch(raw)
+	require.NotNil(t, m, "node_timeout.py names MAX_TIMEOUT_MINUTES")
+	minutes, err := strconv.Atoi(strings.ReplaceAll(string(m[1]), "_", ""))
+	require.NoError(t, err)
+	assert.Equal(t, pkgconfig.MaxTaskTimeout, time.Duration(minutes)*time.Minute)
+}

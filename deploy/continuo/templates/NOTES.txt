@@ -181,9 +181,10 @@ run-controller never retries; the message names the rule. Before the upgrade:
   names its image without one fails until it releases again with its digest.
 - Every image must lie under a repository the worker allows: continuo's own,
   the team image prefix and worker.recipes.allowedImages
-  ({{ include "continuo.worker.allowedImages" . }} in this release). List
-  the registry of each Python project whose image lies elsewhere in
-  worker.recipes.allowedImages.
+  {{- if eq (include "continuo.worker.enabled" .) "true" }}
+  ({{ include "continuo.worker.allowedImages" . }} in this release)
+  {{- end }}. List the registry of each Python project whose image lies
+  elsewhere in worker.recipes.allowedImages.
 - A chart rendered at another global.imageTag than its own, or from a
   checkout, names continuo's own images by tag: record their digests in the
   chart first (scripts/release/pin-image-digests.sh <chart> <tag> <owner>).
