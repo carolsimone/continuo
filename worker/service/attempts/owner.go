@@ -394,18 +394,20 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 	}
 }
 
-// run acts on the Run intent number. A Run of a run a StopRun stopped is
-// refused with run_fenced; one that arrives while the worker's clock is more
-// than workerprotocol.ClockOffsetLimit off the database's, with clock_off,
-// since the worker cannot judge its start-by time; and one that arrives after
-// its start-by time, by the worker's own clock, with start_by_passed: none
-// creates a Job, and no creation try starts after the start-by time (create).
-// A Run of the attempt whose Job the worker follows is reported accepted
-// again, whatever its start-by time and the clock, and creates no Job, even
-// once that Job is gone from Kubernetes; one whose attempt already has a
-// sealed record has the record sent again; a Run of another attempt that
-// names a Job the worker holds is judged like any other, and one that passes
-// is name_taken, with no creation try.
+// run acts on the Run intent number. A Run sent again is answered first, as
+// before and whatever it carries: one whose attempt already has a sealed
+// record has the record sent again, and one of the attempt whose Job the
+// worker follows is reported accepted and creates no Job, even once that Job
+// is gone from Kubernetes. Any other Run of a run a StopRun stopped is refused
+// with run_fenced; one that arrives while the worker's clock is more than
+// workerprotocol.ClockOffsetLimit off the database's, with clock_off, since
+// the worker cannot judge its start-by time; one that arrives after its
+// start-by time, by the worker's own clock, with start_by_passed; and one
+// whose recipe the worker cannot follow or that breaks one of its rules, with
+// the rule: none creates a Job, and no creation try starts after the start-by
+// time (create). A Run of another attempt that names a Job the worker holds
+// is name_taken, with no creation try. A Run whose creation the worker's stop
+// cuts is left unanswered, to be sent again to the restarted worker.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	recordLog := o.record.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
 	recordLog.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
@@ -425,16 +427,12 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	switch {
 	case sealed:
 		recordLog.Info("A Run sent again; the attempt's sealed record is sent again", "event", eventRunSentAgain, "answer", answerRecord)
-		o.mu.Lock()
-		o.ledger.Acted(number)
-		o.mu.Unlock()
+		o.acted(number)
 		o.resend()
 		return
 	case followed:
 		recordLog.Info("A Run sent again; the Job the worker follows is reported accepted", "event", eventRunSentAgain, "answer", answerAccepted)
-		o.mu.Lock()
-		o.ledger.Acted(number)
-		o.mu.Unlock()
+		o.acted(number)
 		o.emitAccepted(run.Attempt, number)
 		return
 	}
@@ -486,11 +484,11 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		createdAt, adopted, err = o.create(ctx, run, number)
 	}
 	if err != nil && ctx.Err() != nil {
-		// The worker is stopping: Kubernetes refused nothing, so the Run is
-		// left unanswered, and execution-controller sends it again to the
-		// restarted worker.
-		o.logger.Info("The worker stops before the Run's Job could be created; the Run is answered once it restarts",
-			"number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
+		// The worker is stopping: the creation was cut, not refused on every
+		// try, so the Run is left unanswered and execution-controller sends it
+		// again to the restarted worker. Kubernetes may have saved the Job of
+		// a try the stop cut; the restarted worker then follows it.
+		recordLog.Warn("The worker stops during the Job's creation; Kubernetes may have saved the Job", "event", eventJobCreationCut)
 		return
 	}
 	switch {
@@ -523,6 +521,13 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	o.mu.Unlock()
 	recordLog.Info("Job created", "event", eventJobCreated, "adopted", adopted)
 	o.emitAccepted(run.Attempt, number)
+}
+
+// acted records that the worker acted on intent n.
+func (o *Owner) acted(n uint64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.ledger.Acted(n)
 }
 
 // errStartByPassed is create's error once the Run's start-by time passed

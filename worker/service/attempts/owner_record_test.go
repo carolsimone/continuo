@@ -280,9 +280,11 @@ func TestARunOfTheAttemptWhoseJobIsGoneCreatesNoJob(t *testing.T) {
 }
 
 // A worker that stops while it tries to create a Job answers the Run with
-// nothing: Kubernetes refused nothing, so neither the exit record nor the
-// local record says launch_failed. The Run stays unanswered, and
-// execution-controller sends it again to the restarted worker.
+// nothing: the creation was cut, not refused on every try, so no exit record
+// says launch_failed. Its local record says the creation was cut and that
+// Kubernetes may have saved the Job, which the restarted worker then follows.
+// The Run stays unanswered, and execution-controller sends it again to the
+// restarted worker.
 func TestARunWhoseCreationAShutdownCutsIsNotAnswered(t *testing.T) {
 	jobs := newFakeJobs()
 	jobs.createErr = errors.New("the API server is slow")
@@ -309,7 +311,10 @@ func TestARunWhoseCreationAShutdownCutsIsNotAnswered(t *testing.T) {
 		t.Fatalf("a Run whose creation a shutdown cut is answered: %+v", m)
 	case <-time.After(200 * time.Millisecond):
 	}
-	assert.Empty(t, record.named("job_not_created"), "Kubernetes refused nothing")
+	assert.Empty(t, record.named("job_not_created"), "the creation was cut, not refused on every try")
+	require.Eventually(t, func() bool { return len(record.named("job_creation_cut")) == 1 }, time.Second, 10*time.Millisecond,
+		"the local record says the creation was cut")
+	assert.Equal(t, []string{"recipe_received", "recipe_accepted", "job_creation_cut"}, eventWords(record.events()))
 }
 
 // A name the worker still holds for another attempt is taken, even when its

@@ -38,6 +38,10 @@ const (
 	// worker already follows gets no such line: the worker asks Kubernetes
 	// nothing for it.
 	eventJobCreated = "job_created"
+	// eventJobCreationCut: the worker stopped while it tried to create the
+	// Job; Kubernetes may have saved it, and the restarted worker then follows
+	// it. The Run is left unanswered and sent again.
+	eventJobCreationCut = "job_creation_cut"
 	// eventJobNotCreated names why the worker created no Job for a Run whose
 	// recipe passed the rules, "why": the worker_ending word of its record,
 	// name_taken or launch_failed.
