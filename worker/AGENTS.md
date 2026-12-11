@@ -4,7 +4,7 @@ One sentence per line, so git merges edits to different sentences.
 `worker` — the component that runs continuo's Jobs where the data lives: every attempt execution-controller hands it ("What it runs" in `docs/arch/components/worker.md` lists them), from the Run intent to the sealed exit record.
 `docs/arch/components/worker.md` states what the worker does, and a change to the worker updates it in the same pull request.
 Its sections: the settings and what an invalid one does ("Configuration"), the connection to execution-controller ("Connection"), how it runs an attempt and what the exit record holds, within which budgets ("Attempts"), the files its Jobs read and write ("Staging") and how it stamps them and checks their stamps, and the shared-folder rule ("Stamps").
-Its other sections: its own metrics ("Metrics"), its `/status` endpoint ("Status endpoint") and how the chart, docker-compose and the e2e suite run it ("Deployment").
+Its other sections: the line it writes in its own log for every recipe it receives and every decision it takes, whatever `LOG_LEVEL` says ("The local record"), its own metrics ("Metrics"), its `/status` endpoint ("Status endpoint") and how the chart, docker-compose and the e2e suite run it ("Deployment").
 The steps of one attempt, from its launch in execution-controller to the report run-controller reads, are listed with the function and the file that take each, on both sides of the connection, in "Where an attempt flows" of the same file.
 
 ## Rules
@@ -36,11 +36,13 @@ The steps of one attempt, from its launch in execution-controller to the report 
 - After every Welcome it sends its snapshot first, whole and in order, ending with SnapshotDone, listing every attempt it holds, so an accepted attempt the snapshot leaves out lost its Job.
 - It acts on intents one at a time, in number order, and on no intent after a Stop or a StopRun until no pod of what it stops can run, so a Run numbered after a Stop never starts beside a pod the Stop is still ending.
 - Its "done up to" stays below an intent whose answer is not settled (`domain/attempt.Ledger`): a Run, a Claim or a StopRun answered by a record with no Job until that record is stored, a Claim that waits for the Jobs to be listed, and a Stop or a StopRun until no pod of it can run.
-- A Run that reaches it after its start-by time, by its own clock, starts no Job, refused `start_by_passed` unless the worker already follows the attempt's Job, and no creation try starts after the start-by time.
-- While its clock is more than `workerprotocol.ClockOffsetLimit` off the database's, it refuses with `clock_off` every Run of an attempt whose Job it does not follow already.
+- A Run sent again for an attempt whose Job the worker follows, or whose record it sealed, is answered as before, before any check: reported accepted, or its sealed record sent again (`run_sent_again`).
+- Any other Run that reaches it after its start-by time, by its own clock, starts no Job, refused `start_by_passed`, and no creation try starts after the start-by time.
+- While its clock is more than `workerprotocol.ClockOffsetLimit` off the database's, it refuses with `clock_off` every Run that is not sent again for an attempt it follows or sealed.
 - Every pod of its Jobs gets the termination grace period `workerprotocol.PodStopGrace`, which execution-controller adds to a Job's deadline before it settles an attempt of a worker that stays offline.
 - An attempt whose container ended before a Stop reached the worker keeps its own result, and one the worker stopped ends `stopped`, so execution-controller judges a stop by the exit record's ending, never by comparing two clocks.
 - A Claim starts nothing: the worker answers with what it holds of the attempt, or with a record whose ending is `unknown_attempt`.
+- A Run, other than one sent again, whose recipe breaks one of the worker's rules (`domain/rules.Rules.Check`: an image with no sha256 digest, an image outside `WORKER_ALLOWED_IMAGES`, a deadline over `WORKER_MAX_DEADLINE_SECONDS`, the shared-folder rule) creates no Job and is answered by a record whose ending is `refused` and whose refusal is the rule's `worker_refusal` word, which execution-controller fails `recipe_refused`.
 - It seals the exit record of an attempt that has a Job on that Job before it sends it, and sends every record until execution-controller answers ExitStored, so a restarted worker sends a sealed record again and is sent again the intent of a record it held only in memory.
 
 ## Tests
@@ -48,7 +50,7 @@ The steps of one attempt, from its launch in execution-controller to the report 
 Its tests run with `make test-go COMPONENT=worker`, which includes the tests tagged `integration`; those start containers, so they need Docker.
 `adapters/k8sjobs` is tested against a real Kubernetes API server: etcd and kube-apiserver, each in a container (`apiserver_test.go`), at the Kubernetes version of the e2e kind cluster and the etcd version kubeadm pairs with it (`KUBERNETES_VERSION` and `ETCD_VERSION` in `scripts/lib/versions.sh`), with no controller manager and no kubelet.
 The adapter runs there as a ServiceAccount bound to the Role the chart gives the worker, read from `deploy/continuo/templates/worker/deployment.yaml`, and any request the API server refuses for want of a permission fails the test.
-`adapter_integration_test.go` tests there that the Job of every golden recipe is one the API server accepts, and `Create`: it creates, adopts a Job of the name that carries the recipe's labels, answers a Job with other labels `ErrNameTaken` and returns the Job's own creation time.
+`adapter_integration_test.go` tests there that the Job of every golden recipe is one the API server accepts, and `Create`: it creates, adopts a Job of the name that carries the recipe's labels and was made for the same attempt, answers a Job with other labels, or made for another attempt, `ErrNameTaken` and returns the Job's own creation time.
 It tests there `Seal`, `Judge` and `MarkStored`, read back by `List`, the largest record the budgets allow included, while an unbounded record is refused.
 It tests there `List` (only the Jobs labelled with the worker's id, a note that does not parse listed as absent), `Delete` (in the foreground; a Job that is gone is no error) and `Watch` (a change of a Job, or of a pod labelled with the worker's id, reaches `Changes`).
 It tests there a Job of a recipe with outputs, whose outputs `List` reads back with a sealed record that says what became of each file.

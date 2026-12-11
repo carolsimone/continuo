@@ -102,7 +102,7 @@
           },
           {
             "name": "hydrate-parse-cache",
-            "image": "acme/s3-sidecar:latest",
+            "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
             "command": [
               "python",
               "/parse_cache_fetcher.py"

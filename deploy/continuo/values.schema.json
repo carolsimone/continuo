@@ -545,6 +545,32 @@
             }
           }
         },
+        "recipes": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The worker's rules for the recipes execution-controller hands it: the repositories their images may come from, the longest deadline and the size of each scratch folder.",
+          "properties": {
+            "allowedImages": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?:(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)+(?::[0-9]+)?|[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?:[0-9]+|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)*|[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*|[a-z0-9]+(?:(?:_|__|-+)[a-z0-9]+)*(?:/[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*)+)/?$"
+              },
+              "description": "Repositories a recipe's images may come from besides continuo's own and the team image prefix: a registry host, a host and a path, or a Docker Hub namespace, with no tag or digest (WORKER_ALLOWED_IMAGES)."
+            },
+            "maxDeadlineSeconds": {
+              "type": "integer",
+              "minimum": 60,
+              "maximum": 612000,
+              "description": "The longest deadline a recipe may give its Job, in seconds (WORKER_MAX_DEADLINE_SECONDS)."
+            },
+            "scratchSizeLimit": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*(Mi|Gi|Ti)$",
+              "description": "The size limit of each scratch folder of a Job, an emptyDir, from 64Mi to 1Ti (WORKER_SCRATCH_SIZE_LIMIT)."
+            }
+          }
+        },
         "proxy": {
           "type": "object",
           "additionalProperties": false,

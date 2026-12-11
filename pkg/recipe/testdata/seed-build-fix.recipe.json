@@ -53,7 +53,7 @@
     {
       "name": "overlay",
       "init": true,
-      "image": "acme/s3-sidecar:latest",
+      "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
       "command": [
         "python",
         "/overlay_unpacker.py"

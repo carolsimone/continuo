@@ -1335,6 +1335,80 @@ for bad in https://proxy:3128 socks5://proxy:1080 http://proxy; do
     echo "FAIL: worker.proxy.httpsProxy=$bad is a proxy the worker cannot tunnel through and must fail the install"; exit 1
   fi
 done
+# worker.recipes reaches the worker: the repositories a recipe's images may
+# come from always hold continuo's own and the team image prefix (Docker
+# Hub's library when the prefix is empty), before the ones listed; the
+# longest deadline and the scratch folder size by default; a size outside
+# 64Mi to 1Ti, or a listed repository with a tag, fails the install.
+recipe_env() {
+  helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "$@" \
+    | uv run --project scripts python -c 'import sys,yaml; d=[d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Deployment" and d["metadata"]["name"]=="worker"][0]; print("\n".join(sorted("%s=%s" % (e["name"], e.get("value","")) for e in d["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] in ("WORKER_ALLOWED_IMAGES","WORKER_MAX_DEADLINE_SECONDS","WORKER_SCRATCH_SIZE_LIMIT"))))'
+}
+got=$(recipe_env)
+[ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,docker.io/library\nWORKER_MAX_DEADLINE_SECONDS=612000\nWORKER_SCRATCH_SIZE_LIMIT=10Gi' ] \
+  || { echo "FAIL: worker.recipes must reach the worker with its defaults, got:"; echo "$got"; exit 1; }
+got=$(recipe_env --set global.teamImagePrefix=acme --set 'worker.recipes.allowedImages={registry.acme.com}' \
+  --set worker.recipes.maxDeadlineSeconds=7200 --set runs.taskTimeoutHours=1 --set worker.recipes.scratchSizeLimit=512Mi)
+[ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,acme,registry.acme.com\nWORKER_MAX_DEADLINE_SECONDS=7200\nWORKER_SCRATCH_SIZE_LIMIT=512Mi' ] \
+  || { echo "FAIL: worker.recipes must reach the worker as set, after continuo's own repository and the team image prefix, got:"; echo "$got"; exit 1; }
+# Both ends of the scratch folder range reach the worker, which accepts them
+# too (worker/config's TestLoad_AcceptsAScratchSizeLimitAtEitherEnd).
+for size in 64Mi 1Ti 1024Gi 1048576Mi; do
+  got=$(recipe_env --set "worker.recipes.scratchSizeLimit=${size}" | grep '^WORKER_SCRATCH_SIZE_LIMIT=')
+  [ "$got" = "WORKER_SCRATCH_SIZE_LIMIT=${size}" ] \
+    || { echo "FAIL: worker.recipes.scratchSizeLimit=${size} is an end of the range and must reach the worker, got: ${got}"; exit 1; }
+done
+# A cap below the deadline of a release check Job (execution.startTimeoutMinutes
+# plus runs.taskTimeoutHours, 87300 seconds by default), and a team image prefix
+# or a repository of continuo's own images the worker cannot allow, fail the
+# install too. Each case is "<value>|<what the error says>".
+for bad in 'worker.recipes.scratchSizeLimit=63Mi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=1048577Mi|outside 64Mi to 1Ti' \
+  'worker.recipes.scratchSizeLimit=1025Gi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=2Ti|outside 64Mi to 1Ti' \
+  'worker.recipes.scratchSizeLimit=02000Gi|scratchSizeLimit' \
+  'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}|allowedImages' 'worker.recipes.maxDeadlineSeconds=612001|maxDeadlineSeconds' \
+  'worker.recipes.maxDeadlineSeconds=87299|is below the deadline continuo gives every release check Job' \
+  'global.teamImagePrefix=Acme|global.teamImagePrefix="Acme"' \
+  'global.imageRepositoryPrefix=Acme|global.imageRegistry and global.imageRepositoryPrefix make'; do
+  value=${bad%%|*} want=${bad#*|}
+  if err=$(helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$value" 2>&1 > /dev/null); then
+    echo "FAIL: $value is a recipe rule the worker cannot apply and must fail the install"; exit 1
+  fi
+  grep -qF -- "$want" <<<"$err" || { echo "FAIL: $value failed the install for another reason (want: $want):"; echo "$err"; exit 1; }
+done
+
+# A chart that records continuo's image digests (a published chart, or one a
+# deploy pinned) names every image a Job runs by digest, or the worker would
+# refuse those Jobs image_without_digest: an override that names one by tag
+# alone (validation.imageTag, global.imageTag) or side-loaded images
+# (global.imageRegistry "") fail the render, naming the value. The source
+# tree's empty record names every image by tag, which the cases above render.
+echo "--- with recorded digests, a Job image named by tag alone fails the render"
+# shellcheck source=../release/lib/images.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../release/lib/images.sh"
+pinned="${tmp}/pinned-chart"
+rm -rf "$pinned"; cp -R "$CHART" "$pinned"
+runtime_tag="$(default_runtime_tag "$CHART")"
+{
+  echo "images:"
+  i=1
+  while read -r name; do printf '  %s:\n    tag: v9.9.9\n    digest: sha256:%064x\n' "$name" "$i"; i=$((i + 1)); done < <(continuo_images)
+  while read -r eng; do printf '  python-runtime-%s:\n    tag: %s\n    digest: sha256:%064x\n' "$eng" "$runtime_tag" "$i"; i=$((i + 1)); done < <(supported_engines "$CHART")
+} > "${pinned}/files/image-digests.yaml"
+helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 >/dev/null \
+  || { echo "FAIL: a chart whose record names every Job image by digest must render"; exit 1; }
+helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 \
+  --set "validation.imageTag=v0.19.0@sha256:$(printf '%064x' 99)" >/dev/null \
+  || { echo "FAIL: a validation.imageTag override that carries its digest must render"; exit 1; }
+for bad in 'validation.imageTag=v0.19.0|validation.imageTag' 'global.imageTag=v9.9.8|global.imageTag' 'global.imageRegistry=|global.imageRegistry'; do
+  value=${bad%%|*} want=${bad#*|}
+  set_tag=(--set global.imageTag=v9.9.9)
+  [ "${value%%=*}" = global.imageTag ] && set_tag=()
+  if err=$(helm template continuo "$pinned" --kube-version "$KUBE_VERSION" ${set_tag[@]+"${set_tag[@]}"} --set "$value" 2>&1 > /dev/null); then
+    echo "FAIL: $value names a Job image by tag alone in a chart that records digests and must fail the render"; exit 1
+  fi
+  grep -qF -- "$want" <<<"$err" && grep -qF -- "image_without_digest" <<<"$err" \
+    || { echo "FAIL: $value failed the render for another reason (want: $want and image_without_digest):"; echo "$err"; exit 1; }
+done
 
 # database.pool reaches every Go component through the shared ConfigMap only when
 # set (0 keeps each component's default). An idle limit above the open limit, or

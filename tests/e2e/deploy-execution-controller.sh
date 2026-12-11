@@ -79,7 +79,7 @@ kubectl apply -f job-service-account.yaml || {
 
 # Apply execution-controller
 log_info "Deploying execution-controller..."
-envsubst < execution-controller-deployment.yaml | kubectl apply -f - || {
+envsubst < execution-controller-deployment.yaml | registry_pin_refs "${SCRIPT_DIR}/.image-digests" | kubectl apply -f - || {
     log_error "Failed to apply execution-controller manifest"
     exit 1
 }
@@ -94,7 +94,7 @@ kubectl apply -f worker-proxy.yaml || {
 
 # Apply the worker, which connects to execution-controller's worker port.
 log_info "Deploying the worker..."
-kubectl apply -f worker-deployment.yaml || {
+registry_pin_refs "${SCRIPT_DIR}/.image-digests" < worker-deployment.yaml | kubectl apply -f - || {
     log_error "Failed to apply the worker manifest"
     exit 1
 }

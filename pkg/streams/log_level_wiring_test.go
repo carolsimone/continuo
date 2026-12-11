@@ -20,12 +20,24 @@ var slogHandlerConstructors = map[string]bool{
 	"NewTextHandler": true,
 }
 
+// recordOption names the option the handler of the worker's local record is
+// passed to, and recordMain the component whose main.go must pass one. The
+// worker writes the record at Info whatever LOG_LEVEL says
+// (docs/arch/components/worker.md, "The local record"), so the handler built
+// inside that option's call keeps a level of its own.
+const (
+	recordOption = "WithRecord"
+	recordMain   = "worker"
+)
+
 // TestComponentMainsLogAtTheConfiguredLevel discovers every component's main.go
 // one level under the repo root and fails when one builds a log/slog handler
 // whose HandlerOptions.Level is not a pkgconfig.LoadLogLevel(...) call, or
 // builds no handler at all. LOG_LEVEL reaches every pod from the chart's
 // global.logLevel; a main that fixes its own level, or passes no options,
-// logs at that level whatever the install asked for.
+// logs at that level whatever the install asked for. The one handler exempt
+// is the worker's local record's, built in worker/main.go inside the call of
+// recordOption, which must name slog.LevelInfo and must be there.
 func TestComponentMainsLogAtTheConfiguredLevel(t *testing.T) {
 	root := repoRootFromTest(t)
 	mains, err := filepath.Glob(filepath.Join(root, "*", "main.go"))
@@ -41,17 +53,25 @@ func TestComponentMainsLogAtTheConfiguredLevel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse %s: %v", path, err)
 		}
+		record := map[*ast.CallExpr]bool{}
+		if filepath.Base(filepath.Dir(path)) == recordMain {
+			record = recordHandlers(f)
+			if len(record) == 0 {
+				t.Errorf("%s passes no slog handler to %s, so the local record follows LOG_LEVEL", path, recordOption)
+			}
+		}
 		handlers := 0
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
-			if !ok {
+			if !ok || !isSlogHandler(call) {
 				return true
 			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || !slogHandlerConstructors[sel.Sel.Name] {
-				return true
-			}
-			if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "slog" {
+			sel := call.Fun.(*ast.SelectorExpr)
+			if record[call] {
+				if len(call.Args) != 2 || !levelIsInfo(call.Args[1]) {
+					t.Errorf("%s:%d: the local record's slog.%s must be built with HandlerOptions{Level: slog.LevelInfo}, so LOG_LEVEL drops none of its lines",
+						path, fset.Position(call.Pos()).Line, sel.Sel.Name)
+				}
 				return true
 			}
 			handlers++
@@ -67,32 +87,85 @@ func TestComponentMainsLogAtTheConfiguredLevel(t *testing.T) {
 	}
 }
 
-// levelIsLoadLogLevel reports whether opts is a &slog.HandlerOptions{...}
-// literal whose Level field is a call to LoadLogLevel.
-func levelIsLoadLogLevel(opts ast.Expr) bool {
+// isSlogHandler reports whether call builds a log/slog handler from
+// HandlerOptions.
+func isSlogHandler(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || !slogHandlerConstructors[sel.Sel.Name] {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "slog"
+}
+
+// recordHandlers returns the slog handler calls of f built inside a call of
+// recordOption: the handlers of the worker's local record.
+func recordHandlers(f *ast.File) map[*ast.CallExpr]bool {
+	out := map[*ast.CallExpr]bool{}
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != recordOption {
+			return true
+		}
+		for _, arg := range call.Args {
+			ast.Inspect(arg, func(n ast.Node) bool {
+				if inner, ok := n.(*ast.CallExpr); ok && isSlogHandler(inner) {
+					out[inner] = true
+				}
+				return true
+			})
+		}
+		return true
+	})
+	return out
+}
+
+// levelField returns the Level field of opts, a &slog.HandlerOptions{...}
+// literal, or nil when it sets none.
+func levelField(opts ast.Expr) ast.Expr {
 	if u, ok := opts.(*ast.UnaryExpr); ok && u.Op == token.AND {
 		opts = u.X
 	}
 	lit, ok := opts.(*ast.CompositeLit)
 	if !ok {
-		return false
+		return nil
 	}
 	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
 		if !ok {
 			continue
 		}
-		if key, ok := kv.Key.(*ast.Ident); !ok || key.Name != "Level" {
-			continue
+		if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Level" {
+			return kv.Value
 		}
-		call, ok := kv.Value.(*ast.CallExpr)
-		if !ok {
-			return false
-		}
-		fn, ok := call.Fun.(*ast.SelectorExpr)
-		return ok && fn.Sel.Name == "LoadLogLevel"
 	}
-	return false
+	return nil
+}
+
+// levelIsLoadLogLevel reports whether opts is a &slog.HandlerOptions{...}
+// literal whose Level field is a call to LoadLogLevel.
+func levelIsLoadLogLevel(opts ast.Expr) bool {
+	call, ok := levelField(opts).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fn, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && fn.Sel.Name == "LoadLogLevel"
+}
+
+// levelIsInfo reports whether opts is a &slog.HandlerOptions{...} literal
+// whose Level field is slog.LevelInfo.
+func levelIsInfo(opts ast.Expr) bool {
+	sel, ok := levelField(opts).(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "LevelInfo" {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	return ok && pkg.Name == "slog"
 }
 
 // TestChartLogLevelsMatchTheComponents pins the level list the chart's

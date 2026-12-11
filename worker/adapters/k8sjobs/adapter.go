@@ -171,9 +171,9 @@ func addressesOf(pods []*corev1.Pod) []string {
 func (j *Jobs) Changes() <-chan string { return j.changes }
 
 // Create creates the Job r describes, or adopts the Job of its name when that
-// Job carries the worker's label and every label of the recipe; one that
-// does not is ports.ErrNameTaken. It returns the Job's creation time, the
-// local time when the API answers none.
+// Job carries the worker's label and every label of the recipe and was made
+// for the same attempt; one that does not is ports.ErrNameTaken. It returns
+// the Job's creation time, the local time when the API answers none.
 func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.Recipe) (time.Time, bool, error) {
 	job := JobOf(j.settings, r, att, intent, time.Now())
 	created, err := j.clientset.BatchV1().Jobs(j.settings.Namespace).Create(ctx, job, metav1.CreateOptions{})
@@ -191,6 +191,9 @@ func (j *Jobs) Create(ctx context.Context, att string, intent uint64, r recipe.R
 		if existing.Labels[k] != v {
 			return time.Time{}, false, fmt.Errorf("%w: Job %s carries %s=%q, not %q", ports.ErrNameTaken, job.Name, k, existing.Labels[k], v)
 		}
+	}
+	if other := existing.Annotations[annotationAttempt]; other != att {
+		return time.Time{}, false, fmt.Errorf("%w: Job %s is attempt %q's, not %q's", ports.ErrNameTaken, job.Name, other, att)
 	}
 	return creationOf(existing), true, nil
 }

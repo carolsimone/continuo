@@ -38,6 +38,7 @@ func goldenDbtRun(t *testing.T) deploy.JobSpec {
 	t.Setenv("AWS_DEFAULT_REGION", "us-east-1")
 	t.Setenv("JOB_S3_SECRET_NAME", "continuo-job-s3")
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41")
+	t.Setenv("S3_SIDECAR_IMAGE", "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1")
 	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07")
 	return deploy.JobSpec{
 		JobName: "prod-sales-analytics-fct-orders-3f9c2a-a2", TaskID: "3f9c2a7e-0000-4000-8000-000000000001",

@@ -66,7 +66,7 @@
     {
       "name": "overlay",
       "init": true,
-      "image": "acme/s3-sidecar:latest",
+      "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
       "command": [
         "python",
         "/overlay_unpacker.py"
@@ -100,7 +100,7 @@
     {
       "name": "extras-script",
       "init": true,
-      "image": "acme/s3-sidecar:latest",
+      "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
       "command": [
         "cp",
         "/compile_extras.py",
@@ -348,7 +348,7 @@
     {
       "name": "parse-prod-check",
       "init": true,
-      "image": "acme/s3-sidecar:latest",
+      "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
       "command": [
         "python",
         "/parse_rehearsal_check.py"
@@ -516,7 +516,7 @@
     {
       "name": "parse-candidate-check",
       "init": true,
-      "image": "acme/s3-sidecar:latest",
+      "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
       "command": [
         "python",
         "/parse_rehearsal_check.py"
@@ -555,7 +555,7 @@
     },
     {
       "name": "outputs",
-      "image": "acme/s3-sidecar:latest",
+      "image": "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1",
       "command": [
         "python",
         "/compiled_code.py"

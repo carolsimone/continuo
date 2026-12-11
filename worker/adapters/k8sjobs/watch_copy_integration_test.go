@@ -194,7 +194,8 @@ func owning(t *testing.T, f workerFixture) *attempts.Owner {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	owner := attempts.New(attempts.Config{Check: time.Hour}, f.jobs, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	owner := attempts.New(attempts.Config{Check: time.Hour}, f.jobs, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		attempts.WithRules(goldenSettings(t).Rules))
 	require.NoError(t, owner.Restore(ctx))
 	go owner.Run(ctx, noLogStore{}, nil)
 	return owner

@@ -79,6 +79,13 @@ func (u *PostgresUnitOfWork) WorkerIntentsRepo() repository.WorkerIntentReposito
 	return NewWorkerIntentRepository(u.db)
 }
 
+func (u *PostgresUnitOfWork) WorkerRefusalsRepo() repository.WorkerRefusalRepository {
+	if u.tx != nil {
+		return NewWorkerRefusalRepository(u.tx)
+	}
+	return NewWorkerRefusalRepository(u.db)
+}
+
 func (u *PostgresUnitOfWork) MessageProcessingRepo() messageprocessing.Repository {
 	if u.tx != nil {
 		return messageprocessing.NewPostgresRepository(u.tx, u.logger)

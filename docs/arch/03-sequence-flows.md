@@ -275,7 +275,7 @@ Some attempts fail before any pod exists, and are reported `failed` at once, thr
 
 - The dispatch handler refuses a dispatch that cannot run — a node type the vocabulary does not declare or the type `unknown-external`, which is never run (`invalid` / `invalid_node_type`), or a `known_status`, `job_name`, `image_tag`, `timeout_seconds` or `operation` that cannot run (`invalid` / `malformed_dispatch`) — by creating the attempt's row `failed`.
   `run-controller` fails the task at once, since `invalid` is never retried.
-- The attempt fails when its Job cannot be created: a dispatch the recipe builder refuses for good (a command no resolver can build, or an api Secret the node may not name) fails `invalid` / `malformed_dispatch` at once, a tenant with no registered worker fails `infra` / `create_failed` once the launch's tries (3, with backoff) are spent, and the worker's exit record reports a Job of the name that belongs to another task or attempt (`name_taken`, `invalid` / `job_name_collision`) or a Job Kubernetes refused on three tries (`launch_failed`, `infra` / `create_failed`); `run-controller` retries an `infra` failure like any other.
+- The attempt fails when its Job cannot be created: a dispatch the recipe builder refuses for good (a command no resolver can build, or an api Secret the node may not name) fails `invalid` / `malformed_dispatch` at once, a tenant with no registered worker fails `infra` / `create_failed` once the launch's tries (3, with backoff) are spent, and the worker's exit record reports a Job name that is another task's or attempt's, whether a Job of it exists or the worker still holds it (`name_taken`, `invalid` / `job_name_collision`) or a Job Kubernetes refused on three tries (`launch_failed`, `infra` / `create_failed`); `run-controller` retries an `infra` failure like any other.
 - The dispatch handler claims from the tenant's worker an attempt `run-controller` asks about as acknowledged but of which it holds neither a row nor a Job in its cache, and reports it `infra` / `attempt_lost` (Flow 8) when the worker holds nothing of it, which `run-controller` retries.
 
 The skip runs in the same transaction as the final failure that causes it, so a run never shows a final failure whose descendants are still waiting.
@@ -1810,7 +1810,7 @@ sequenceDiagram
   PG-->>EC2: notification wakes the connections it holds
   Note over EC2,PG: 1 tx: lock the lease row at its epoch, number the unsent intents from last_intent
   EC2->>W: Intent(number, epoch, Run: attempt, start_by, recipe)
-  W->>K: create the Job (labels + continuo.dev/worker, notes, the stage-in init container first) or adopt one of the same name and labels
+  W->>K: create the Job (labels + continuo.dev/worker, notes, the stage-in init container first) or adopt the attempt's own Job of that name (same labels, same attempt)
   W->>EC2: Progress(attempt, accepted_intent, done_up_to)
   EC2->>PG: done_up_to rises, deployed_at set
   J->>W: stage-in: GET /files/token (the parse-cache link, only for a pod of this Job, until its deadline)
@@ -1852,7 +1852,7 @@ Step by step:
 2. Every instance wakes the connections it holds.
    The one holding the worker's lease numbers the worker's unsent intents in one transaction under the lease row's lock, at its epoch, and sends each with the epoch.
 3. The worker acts on intents in number order.
-   It creates the attempt's Job, or adopts one of the same name and labels, and reports the Run accepted with its "done up to", which execution-controller saves.
+   It creates the attempt's Job, or adopts the attempt's own Job of that name (the same labels, made for the same attempt), and reports the Run accepted with its "done up to", which execution-controller saves.
    For a recipe with inputs the Job's first init container is the stage-in step, which reads each input from the worker's file port through a link only a pod of that Job may use; the worker asks execution-controller for it with `Fetch`, sharing one `Fetch` and one disk copy per cache key, so the pods of one release cause one download (see `components/worker.md`, "Staging").
    An optional input that is absent or cannot be read is left out, and dbt parses the project in full.
 4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
@@ -1864,7 +1864,7 @@ Step by step:
 7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
    The worker deletes the Job once `JOB_TTL_SECONDS` passed.
 
-- A Run the worker acts on without creating a Job (a refused recipe, a name another attempt's Job holds, a Job Kubernetes refused three times) is answered by an exit record that carries the worker's "done up to".
+- A Run the worker refuses, or whose Job it cannot create (a refused recipe, a Job name that is another task's or attempt's, a Job Kubernetes refused three times), is answered by an exit record that carries the worker's "done up to".
   execution-controller saves the number with the record, in the same transaction; until then the worker's "done up to" stays below that Run, so a record never stored makes execution-controller send the Run again after a reconnect, and the worker answers it again.
 - A Run is never sent again for an attempt that already has an exit record, and the worker skips an intent at or below the number it acted on.
 - A cancel withdraws a Run with no number, and the attempt ends `stopped` at once; every other attempt of the run on the worker is stopped by the worker through a StopRun (Flow 19), and execution-controller makes no Kubernetes call for it.
@@ -1947,7 +1947,7 @@ Step by step:
    A repeated cancel adds the attempts it names while that row is unsent, and, once one was sent, writes nothing for attempts a sent StopRun named and a new StopRun naming only the attempts no sent StopRun named, since a sent StopRun does not change.
    execution-controller makes no Kubernetes call for these attempts and its own read of the run's Jobs selects `!continuo.dev/worker`.
 3. The instance holding the worker's lease numbers the StopRun in order with the worker's other intents and always sends it, whatever the state of its attempts, so a Run numbered before it is acted on before it.
-4. The worker remembers the run as stopped for 24 hours, so a Run of it that reaches the worker later is refused with `refused` and `run_fenced` and creates no Job.
+4. The worker remembers the run as stopped for 24 hours, so a Run of it that reaches the worker later is refused with `refused` and `run_fenced` and creates no Job (a Run sent again for an attempt it follows or sealed is answered as before).
    It deletes every Job of the named attempts and every Job labelled with the run, then acts on no later intent until no pod of any of them can run again.
 5. Each attempt is answered with its exit record.
    The ending `stopped`, `refused` with `run_fenced`, and `vanished` or `unknown_attempt` under a stop end the attempt `stopped`.
@@ -2000,7 +2000,7 @@ Step by step:
    The Stop was written before the retry's Run, so it is numbered first: the worker deletes the old attempt's Job and waits until no pod of it can run before it creates the retry's Job.
    A Stop of an attempt that never got a Job finds nothing, and the retry simply runs.
 
-- The worker never creates a Job after the Run's start-by time by its own clock (`start_by_passed`), and refuses every Run with `clock_off` while its clock is more than 10 seconds off the database's, whose time execution-controller's heartbeats carry, the first right after Welcome.
+- The worker never creates a Job after the Run's start-by time by its own clock (`start_by_passed`), and refuses every Run with `clock_off` (a Run sent again for an attempt it follows or sealed is answered as before) while its clock is more than 10 seconds off the database's, whose time execution-controller's heartbeats carry, the first right after Welcome.
   So the 30-second margin leaves at least 20 seconds for an answer to arrive, and the worker never starts a Job execution-controller has given up on.
 
 ## Why These Diagrams Are Not Enough On Their Own

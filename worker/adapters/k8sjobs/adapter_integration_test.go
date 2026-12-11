@@ -57,7 +57,8 @@ func TestTheAPIServerAcceptsTheJobOfEachGoldenRecipe(t *testing.T) {
 
 // A Run's Job is created with the API server's own creation time; a Run sent
 // again adopts the Job of its name and returns that Job's creation time; a
-// Job of the name that carries other labels is taken, and left as it was.
+// Job of the name that carries other labels, or the same labels for another
+// attempt, is taken, and left as it was.
 func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 	f := newWorkerFixture(t)
 	jobs, admin, s := f.jobs, f.admin, f.settings
@@ -100,6 +101,12 @@ func TestCreateCreatesAdoptsOrFindsTheNameTakenOnTheAPIServer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, created.UID, kept.UID, "the Job of the name is the same Job")
 	assert.Equal(t, created.Labels, kept.Labels)
+	assert.Equal(t, created.Annotations, kept.Annotations)
+
+	_, _, err = jobs.Create(ctx, "a-3", 1044, r)
+	require.ErrorIs(t, err, ports.ErrNameTaken, "a Job is adopted only by its own attempt")
+	kept, err = admin.BatchV1().Jobs(s.Namespace).Get(ctx, r.Job.Name, metav1.GetOptions{})
+	require.NoError(t, err)
 	assert.Equal(t, created.Annotations, kept.Annotations)
 }
 

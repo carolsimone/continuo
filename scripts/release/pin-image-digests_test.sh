@@ -72,19 +72,22 @@ assert "the chart names an image by the digest recorded for the tag it renders" 
    grep -q \"continuo-dbt:v9.9.9@\" \"$tmp/render\" && grep -q \"continuo-s3-sidecar:v9.9.9@\" \"$tmp/render\" && \
    grep -qE \"continuo-python-runtime-postgres:${runtime_tag}@sha256:[0-9a-f]{64}\" \"$tmp/render\""
 
-render --set global.imageTag=v1.0.0 --set validation.imageTag=v0.18.1
-assert "an image at another tag than the recorded one is named by tag" \
-  "! grep -q '@sha256:' \"$tmp/render\" && grep -q 'continuo-run-controller:v1.0.0\"' \"$tmp/render\" && \
-   grep -q 'continuo-python-runtime-postgres:v0.18.1\"' \"$tmp/render\""
+# With the worker on, a Job image named by tag alone in a chart that records
+# digests fails the render (the worker would refuse its Jobs), naming the value.
+: > "$tmp/out"; render --set global.imageTag=v1.0.0; rc=$?
+assert "an image a Job runs at another tag than the recorded one fails the render, naming global.imageTag" \
+  "[ $rc -ne 0 ] && grep -q 'global.imageTag=\"v1.0.0\"' \"$tmp/out\" && grep -q 'continuo-dbt:v1.0.0 by tag alone' \"$tmp/out\""
+: > "$tmp/out"; render --set global.imageTag=v9.9.9 --set validation.imageTag=v0.18.1; rc=$?
+assert "a validation image at another tag than the recorded one fails the render, naming validation.imageTag" \
+  "[ $rc -ne 0 ] && grep -q 'validation.imageTag=\"v0.18.1\"' \"$tmp/out\" && grep -q 'continuo-python-runtime-postgres:v0.18.1 by tag alone' \"$tmp/out\""
 
 render --set global.imageTag=v9.9.9 --set global.imageRegistry=registry.acme.com
 assert "a copy of the image in another registry keeps the digest" \
   "grep -q \"registry.acme.com/carolsimone/continuo-run-controller:v9.9.9@$(digest_of 1)\" \"$tmp/render\""
 
-render --set global.imageTag=v9.9.9 --set global.imageRegistry=
-assert "an image side-loaded onto the nodes (no registry) is named by tag, since it has no registry digest" \
-  "! grep -q '@sha256:' \"$tmp/render\" && grep -q '\"carolsimone/continuo-run-controller:v9.9.9\"' \"$tmp/render\" && \
-   grep -q 'carolsimone/continuo-python-runtime-postgres:${runtime_tag}\"' \"$tmp/render\""
+: > "$tmp/out"; render --set global.imageTag=v9.9.9 --set global.imageRegistry=; rc=$?
+assert "images side-loaded onto the nodes (no registry) have no registry digest, so with the worker on the render fails, naming global.imageRegistry" \
+  "[ $rc -ne 0 ] && grep -q 'global.imageRegistry is empty' \"$tmp/out\""
 
 fresh_chart
 grep -v 'continuo-worker:' "$tmp/digests" > "$tmp/digests-no-worker"

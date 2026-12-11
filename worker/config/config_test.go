@@ -12,6 +12,7 @@ import (
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/worker/config"
+	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,7 +31,8 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_FILE_URL", "http://worker.continuo.svc:8099")
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v0.30.0@sha256:2c41")
 	t.Setenv("CONTINUO_IMAGES", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0@sha256:9d07")
-	for _, key := range []string{"WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS"} {
+	t.Setenv("WORKER_ALLOWED_IMAGES", "ghcr.io/carolsimone,acme")
+	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS"} {
 		t.Setenv(key, "")
 	}
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
@@ -55,6 +57,74 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, int64(2<<30), cfg.FileCacheBytes)
 	assert.Equal(t, int64(1<<30), cfg.FileBufferBytes)
 	assert.Equal(t, 8, cfg.FileStreams)
+	assert.Equal(t, []string{"ghcr.io/carolsimone", "acme"}, cfg.Rules.AllowedImages)
+	assert.Equal(t, uint32(612000), cfg.Rules.MaxDeadlineSeconds, "the longest deadline continuo writes: a week and two hours")
+	assert.Equal(t, int64(10<<30), cfg.ScratchSizeLimitBytes, "each scratch folder may hold 10 GiB")
+}
+
+// The recipe rules' settings: the repositories images may come from, the
+// longest deadline and the size of each scratch folder.
+func TestLoad_ReadsTheRecipeRules(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WORKER_ALLOWED_IMAGES", " registry.acme.com , ,localhost:5001,docker.io/library ")
+	t.Setenv("WORKER_MAX_DEADLINE_SECONDS", "7200")
+	t.Setenv("WORKER_SCRATCH_SIZE_LIMIT", "512Mi")
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	require.Empty(t, v.Missing())
+	assert.Equal(t, []string{"registry.acme.com", "localhost:5001", "docker.io/library"}, cfg.Rules.AllowedImages)
+	assert.Equal(t, uint32(7200), cfg.Rules.MaxDeadlineSeconds)
+	assert.Equal(t, int64(512<<20), cfg.ScratchSizeLimitBytes)
+}
+
+// A recipe rule the worker cannot apply stops it at startup, naming the
+// variable: no allowed repository, an entry that is no repository, a
+// deadline outside 60 to 612000 seconds, or a size that is no Kubernetes
+// quantity or lies outside 64Mi to 1Ti.
+func TestLoad_RefusesRecipeRulesTheWorkerCannotApply(t *testing.T) {
+	for name, tc := range map[string]struct{ key, value string }{
+		"no repository":          {"WORKER_ALLOWED_IMAGES", " , "},
+		"a tag":                  {"WORKER_ALLOWED_IMAGES", "ghcr.io/acme/sales:v1"},
+		"a digest":               {"WORKER_ALLOWED_IMAGES", "ghcr.io/acme/sales@sha256:9d07"},
+		"a scheme":               {"WORKER_ALLOWED_IMAGES", "https://ghcr.io/acme"},
+		"a deadline too short":   {"WORKER_MAX_DEADLINE_SECONDS", "59"},
+		"a deadline too long":    {"WORKER_MAX_DEADLINE_SECONDS", "612001"},
+		"no quantity":            {"WORKER_SCRATCH_SIZE_LIMIT", "ten gigs"},
+		"a folder too small":     {"WORKER_SCRATCH_SIZE_LIMIT", "63Mi"},
+		"a folder too large":     {"WORKER_SCRATCH_SIZE_LIMIT", "2Ti"},
+		"a folder 1Mi too large": {"WORKER_SCRATCH_SIZE_LIMIT", "1048577Mi"},
+		"a folder 1Gi too large": {"WORKER_SCRATCH_SIZE_LIMIT", "1025Gi"},
+		"a fraction of one byte": {"WORKER_SCRATCH_SIZE_LIMIT", "100m"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv(tc.key, tc.value)
+			v := &pkgconfig.Validator{}
+			config.Load(v)
+			require.Len(t, v.Missing(), 1)
+			assert.True(t, strings.HasPrefix(v.Missing()[0], tc.key), v.Missing()[0])
+		})
+	}
+	setRequired(t)
+	t.Setenv("WORKER_ALLOWED_IMAGES", "")
+	v := &pkgconfig.Validator{}
+	config.Load(v)
+	assert.Contains(t, v.Missing(), "WORKER_ALLOWED_IMAGES", "the repositories are required")
+}
+
+// A scratch folder may hold exactly 64Mi or exactly 1Ti, the two ends of
+// the range the worker and the chart accept.
+func TestLoad_AcceptsAScratchSizeLimitAtEitherEnd(t *testing.T) {
+	for value, bytes := range map[string]int64{"64Mi": 64 << 20, "1Ti": 1 << 40, "1024Gi": 1 << 40, "1048576Mi": 1 << 40} {
+		t.Run(value, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("WORKER_SCRATCH_SIZE_LIMIT", value)
+			v := &pkgconfig.Validator{}
+			cfg := config.Load(v)
+			require.Empty(t, v.Missing())
+			assert.Equal(t, bytes, cfg.ScratchSizeLimitBytes)
+		})
+	}
 }
 
 func TestLoad_ReadsTheFileSettings(t *testing.T) {
@@ -111,7 +181,7 @@ func TestLoad_ReadsTheJobTTL(t *testing.T) {
 
 func TestLoad_RequiresTheAddressNamespaceAndSecrets(t *testing.T) {
 	for _, key := range []string{"EXECUTION_CONTROLLER_ADDR", "K8S_NAMESPACE", "WORKER_IDENTITY_SECRET", "WORKER_REGISTRATION_SECRET",
-		"JOB_SERVICE_ACCOUNT", "WORKER_IMAGE", "WORKER_FILE_URL", "CONTINUO_DBT_IMAGE", "CONTINUO_IMAGES"} {
+		"JOB_SERVICE_ACCOUNT", "WORKER_IMAGE", "WORKER_FILE_URL", "CONTINUO_DBT_IMAGE", "CONTINUO_IMAGES", "WORKER_ALLOWED_IMAGES"} {
 		t.Run(key, func(t *testing.T) {
 			setRequired(t)
 			t.Setenv(key, "")
@@ -322,4 +392,134 @@ func TestTheProxyPatternMatchesTheChart(t *testing.T) {
 		workerAccepts := len(v.Missing()) == 0
 		assert.Equal(t, workerAccepts, chart.MatchString(value), "HTTPS_PROXY=%q: the worker accepts it: %t", value, workerAccepts)
 	}
+}
+
+// The chart's values.schema.json accepts a worker.recipes.allowedImages entry
+// exactly when the worker accepts it as a WORKER_ALLOWED_IMAGES entry
+// (rules.ValidRepository), and the chart checks the two repositories it adds
+// itself (continuo's own and the team image prefix) with the same pattern, so
+// no install renders a value that stops the worker at startup. The examples follow each branch of both checks: a host
+// alone, with a port and with a path; a Docker Hub namespace alone, where a
+// single word may hold dots, and with a path, where its first part may not;
+// localhost; a trailing slash; and every character or form one side's
+// pattern admits that the other may refuse.
+func TestTheChartAcceptsExactlyTheAllowedImagesTheWorkerAccepts(t *testing.T) {
+	pattern := chartRecipes(t).AllowedImages.Items.Pattern
+	require.NotEmpty(t, pattern)
+	chart := regexp.MustCompile(pattern)
+	helpers, err := os.ReadFile("../../deploy/continuo/templates/_helpers.tpl")
+	require.NoError(t, err)
+	_, defined, found := strings.Cut(string(helpers), "{{- define \"continuo.worker.repositoryPattern\" -}}\n")
+	require.True(t, found, "_helpers.tpl defines continuo.worker.repositoryPattern")
+	defined, _, _ = strings.Cut(defined, "\n{{- end -}}")
+	assert.Equal(t, pattern, defined, "the chart checks the repositories it adds itself with the schema's pattern")
+
+	for _, entry := range []string{
+		"ghcr.io", "ghcr.io/", "ghcr.io/acme", "ghcr.io/acme/team", "ghcr.io/acme/", "GHCR.IO/acme", "ghcr.io/Acme",
+		"registry.acme.com:5000", "registry.acme.com:5000/sales", "localhost", "localhost:5001", "localhost:5001/x",
+		"Localhost", "1.2.3.4:5000/x", "acme", "acme/", "acme/team", "acme_x", "acme__x", "acme---x", "acme._x",
+		"a_b.io", "a_b.io/team", "acme.io", "acme.io/a.b", "Acme", "acme-", "-acme", "acme..io", "acme.-io",
+		"acme-.io", "a:b", "acme//", "ghcr.io//acme", "ghcr.io//", "https://ghcr.io/acme", "ghcr.io/acme:v1",
+		"ghcr.io/acme@sha256:9d07", "ghcr.io/ac me", "ghcr.io/acme?x", "ghcr.io/acme#x", "", "/", "docker.io/library",
+		"index.docker.io/library", "ghcr.io:/acme", "ghcr.io:0/acme", "ghcr.io:65536/acme",
+	} {
+		assert.Equal(t, rules.ValidRepository(entry), chart.MatchString(entry), "%q", entry)
+	}
+}
+
+// recipesSchema is what the chart's values.schema.json says of the worker's
+// recipe rules (worker.recipes) that the worker's settings must agree with.
+type recipesSchema struct {
+	AllowedImages struct {
+		Items struct {
+			Pattern string `json:"pattern"`
+		} `json:"items"`
+	} `json:"allowedImages"`
+	MaxDeadlineSeconds struct {
+		Maximum uint32 `json:"maximum"`
+	} `json:"maxDeadlineSeconds"`
+}
+
+// chartRecipes reads worker.recipes from the chart's values.schema.json.
+func chartRecipes(t *testing.T) recipesSchema {
+	t.Helper()
+	raw, err := os.ReadFile("../../deploy/continuo/values.schema.json")
+	require.NoError(t, err)
+	var schema struct {
+		Properties struct {
+			Worker struct {
+				Properties struct {
+					Recipes struct {
+						Properties recipesSchema `json:"properties"`
+					} `json:"recipes"`
+				} `json:"properties"`
+			} `json:"worker"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	return schema.Properties.Worker.Properties.Recipes.Properties
+}
+
+// The largest deadline cap the worker accepts is the chart's: its default and
+// the maximum of worker.recipes.maxDeadlineSeconds, so the chart neither
+// renders a cap the worker refuses nor stops short of the longest deadline
+// execution-controller writes, a week and two hours.
+func TestTheLargestDeadlineCapIsTheCharts(t *testing.T) {
+	assert.Equal(t, uint32(612000), config.LargestDeadlineCap)
+	assert.Equal(t, config.LargestDeadlineCap, chartRecipes(t).MaxDeadlineSeconds.Maximum)
+	values, err := os.ReadFile("../../deploy/continuo/values.yaml")
+	require.NoError(t, err)
+	assert.Contains(t, string(values), "    maxDeadlineSeconds: "+strconv.FormatUint(uint64(config.LargestDeadlineCap), 10)+"\n",
+		"the chart's default is the largest cap")
+}
+
+// The chart's worker.recipes.scratchSizeLimit is checked against the range
+// the worker accepts (continuo.worker.scratchSizeLimit in _helpers.tpl, in
+// Mi), and its default, in the helper and in values.yaml, is the worker's own
+// default, so the chart renders no limit the worker refuses at startup and an
+// unset key means the same size on both sides.
+func TestTheChartsScratchSizeLimitIsTheWorkers(t *testing.T) {
+	helpers, err := os.ReadFile("../../deploy/continuo/templates/_helpers.tpl")
+	require.NoError(t, err)
+	define := regexp.MustCompile(`(?s)\{\{- define "continuo\.worker\.scratchSizeLimit" -\}\}(.*?)\{\{- end -\}\}\n\n`).FindSubmatch(helpers)
+	require.NotNil(t, define, "_helpers.tpl defines continuo.worker.scratchSizeLimit")
+	bounds := regexp.MustCompile(`\(lt \$mi ([0-9]+)\) \(gt \$mi ([0-9]+)\)`).FindSubmatch(define[1])
+	require.NotNil(t, bounds, "the helper checks the limit's range in Mi")
+	lower, err := strconv.ParseInt(string(bounds[1]), 10, 64)
+	require.NoError(t, err)
+	upper, err := strconv.ParseInt(string(bounds[2]), 10, 64)
+	require.NoError(t, err)
+	assert.Equal(t, int64(config.MinScratchSizeLimit), lower<<20, "the chart's smallest limit is the worker's")
+	assert.Equal(t, int64(config.MaxScratchSizeLimit), upper<<20, "the chart's largest limit is the worker's")
+
+	helperDefault := regexp.MustCompile(`dig "recipes" "scratchSizeLimit" "([^"]+)"`).FindSubmatch(define[1])
+	require.NotNil(t, helperDefault, "the helper names its default")
+	values, err := os.ReadFile("../../deploy/continuo/values.yaml")
+	require.NoError(t, err)
+	valuesDefault := regexp.MustCompile(`(?m)^    scratchSizeLimit: (\S+)$`).FindSubmatch(values)
+	require.NotNil(t, valuesDefault, "values.yaml sets worker.recipes.scratchSizeLimit")
+	assert.Equal(t, string(helperDefault[1]), string(valuesDefault[1]), "the helper's default is values.yaml's")
+
+	setRequired(t)
+	workerDefault := config.Load(&pkgconfig.Validator{}).ScratchSizeLimitBytes
+	t.Setenv("WORKER_SCRATCH_SIZE_LIMIT", string(valuesDefault[1]))
+	v := &pkgconfig.Validator{}
+	chartDefault := config.Load(v).ScratchSizeLimitBytes
+	require.Empty(t, v.Missing())
+	assert.Equal(t, workerDefault, chartDefault, "the chart's default is the worker's")
+}
+
+// A node's longest declared timeout, which topology-controller allows
+// (MAX_TIMEOUT_MINUTES in topology-controller/domain/node_timeout.py), is the
+// longest a container may run that the worker's largest deadline cap counts
+// on (pkgconfig.MaxTaskTimeout), so no node's Job is refused
+// deadline_over_cap at the chart's default.
+func TestANodesLongestTimeoutIsTheTaskTimeoutTheDeadlineCapCounts(t *testing.T) {
+	raw, err := os.ReadFile("../../topology-controller/domain/node_timeout.py")
+	require.NoError(t, err)
+	m := regexp.MustCompile(`(?m)^MAX_TIMEOUT_MINUTES = ([0-9_]+)`).FindSubmatch(raw)
+	require.NotNil(t, m, "node_timeout.py names MAX_TIMEOUT_MINUTES")
+	minutes, err := strconv.Atoi(strings.ReplaceAll(string(m[1]), "_", ""))
+	require.NoError(t, err)
+	assert.Equal(t, pkgconfig.MaxTaskTimeout, time.Duration(minutes)*time.Minute)
 }

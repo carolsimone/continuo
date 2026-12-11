@@ -60,8 +60,9 @@ UPGRADE NOTES
   names none. Have each project's CI send the digest its registry reported
   for the pushed image (beside image_tag), and release each project once
   after this upgrade; a dbt project's image first names its user by number
-  (above). A release recorded before the upgrade runs its image by tag until
-  its project releases again. Every continuo image this chart names from a
+  (above). A release recorded before the upgrade names its image by tag, which
+  the worker refuses (image_without_digest), so its runs fail recipe_refused
+  until its project releases again. Every continuo image this chart names from a
   registry now carries its digest (<image>:<tag>@sha256:...): a mirror in
   your own registry must copy each image whole, with every platform (docker
   buildx imagetools create, crane copy), to keep the digest. With
@@ -169,6 +170,30 @@ deploy/redis-acl-rules.acl with the upgrade. A flow file of yours in
 agentRemediation.files names the gate step as release_check
 (gate: [release_check]) and its pull_request output emits fix.proposed
 (emits: fix.proposed), or agent-remediation refuses to start.
+{{- end }}
+
+{{- if .Release.IsUpgrade }}
+
+BREAKING: the worker refuses a recipe that breaks its rules (worker.recipes)
+before it creates a Job, and the attempt fails recipe_refused, which
+run-controller never retries; the message names the rule. Before the upgrade:
+- Every image must be named by a sha256 digest. A project whose stored release
+  names its image without one fails until it releases again with its digest.
+- Every image must lie under a repository the worker allows: continuo's own,
+  the team image prefix and worker.recipes.allowedImages
+  {{- if eq (include "continuo.worker.enabled" .) "true" }}
+  ({{ include "continuo.worker.allowedImages" . }} in this release)
+  {{- end }}. List the registry of each Python project whose image lies
+  elsewhere in worker.recipes.allowedImages.
+- A chart rendered at another global.imageTag than its own, or from a
+  checkout, names continuo's own images by tag: record their digests in the
+  chart first (scripts/release/pin-image-digests.sh <chart> <tag> <owner>).
+  Images side-loaded onto the nodes (global.imageRegistry "") have no digest:
+  push them to a registry the cluster pulls from.
+- A validation.imageTag override other than the chart's default names the
+  validation image by tag: write it as vX.Y.Z@sha256:<digest>.
+- A published chart fails the render, naming the value, when one of these
+  leaves an image a worker's Job runs named by tag alone.
 {{- end }}
 
 {{- if .Release.IsUpgrade }}

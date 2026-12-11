@@ -23,6 +23,7 @@ import (
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -43,6 +44,10 @@ type Settings struct {
 	// Rules say which inputs reach the pod only once their stamp matched
 	// (rules.Rules.Stamped), which their links name.
 	Rules rules.Rules
+	// ScratchSizeLimitBytes is the size limit of each scratch folder's
+	// emptyDir (WORKER_SCRATCH_SIZE_LIMIT): Kubernetes evicts a pod whose
+	// folder outgrows it.
+	ScratchSizeLimitBytes int64
 }
 
 // Steps is how the worker's stage-in and stage-out steps run in a Job's pod:
@@ -150,8 +155,8 @@ func podSpec(s Settings, r recipe.Recipe, attempt string, expires time.Time) cor
 		},
 	}
 	for _, name := range r.Scratch {
-		spec.Volumes = append(spec.Volumes, corev1.Volume{Name: name,
-			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+		spec.Volumes = append(spec.Volumes, corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{
+			EmptyDir: &corev1.EmptyDirVolumeSource{SizeLimit: resource.NewQuantity(s.ScratchSizeLimitBytes, resource.BinarySI)}}})
 	}
 	if len(r.Inputs) > 0 {
 		spec.InitContainers = append(spec.InitContainers, stepContainer(s, r, attempt, expires, false))

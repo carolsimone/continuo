@@ -16,13 +16,22 @@ global:
   # imageRegistry may be "" for images side-loaded into the cluster
   # (then the ref is <imageRepositoryPrefix>/continuo-<name>:<imageTag>, by tag
   # alone even in a published chart, since a side-loaded image has no registry
-  # digest).
+  # digest). The control plane runs that way, but the worker runs no Job image
+  # named by tag alone (worker.recipes), so every Job that runs one of
+  # continuo's own images is refused (every release check's, every dependents
+  # drop, and a seed load that checks what reads the seed, overrides its full
+  # refresh setting or loads into Trino). A chart that records digests (a
+  # published one) fails the render instead, with the worker on: push the
+  # images to a registry the cluster pulls from.
   imageRegistry: ghcr.io
   imageRepositoryPrefix: carolsimone
   # Empty string = use the chart appVersion (set by the release flow). A
   # published chart names each continuo image at that tag by its digest
   # (files/image-digests.yaml, written by the release workflow); any other tag
-  # names the images by tag alone.
+  # names the images by tag alone, which the worker refuses for its Jobs, so
+  # a published chart fails the render with the worker on: record their
+  # digests in the chart first
+  # (scripts/release/pin-image-digests.sh <chart> <tag> <owner>).
   imageTag: ""
   imagePullPolicy: IfNotPresent
 
@@ -37,7 +46,8 @@ global:
   # LOG_LEVEL on the shared ConfigMap: DEBUG, INFO, WARN (or WARNING) or
   # ERROR, in any case. The chart refuses to render any other value, and a
   # component given one refuses to start. ui writes its server log with console
-  # and has no level.
+  # and has no level. The worker writes its local record (a line for every
+  # recipe it receives and every decision it takes) whatever this says.
   logLevel: INFO
 
   # Registry/namespace prefix for per-team dbt images (execution-controller
@@ -503,6 +513,11 @@ validation:
   # under existing installs. For an immutable pin, set
   # "vX.Y.Z@sha256:<digest>" — the value is appended verbatim after the tag
   # position in the composed image ref, producing a valid repo:tag@digest.
+  # Set an override that way: the worker runs no image named by tag alone
+  # (worker.recipes), so a plain tag other than the chart's default, whose
+  # digest a published chart records, fails the render of a published chart
+  # with the worker on, rather than every Job that runs this image later (a
+  # release check's, a seed load's dependents check, a dependents drop).
   # Unsetting this key entirely (e.g. an existing release upgraded without
   # merging new chart defaults) falls back to a literal in _helpers.tpl's
   # `continuo.validation.image` that must be kept equal to the default below —
@@ -659,6 +674,38 @@ worker:
     # reads, or Kubernetes evicts the worker when the folder outgrows it.
     # Install-time only: it sizes a volume.
     diskSizeLimit: 6Gi
+  # The worker's rules for the recipe of each Job execution-controller hands it
+  # (docs/arch/components/worker.md, "Attempts"). A recipe that breaks one is
+  # refused before any Job is created: its attempt fails recipe_refused, which
+  # run-controller never retries, the message names the rule, and the worker
+  # writes the refusal in its own log and counts it by rule. Every image of a
+  # recipe must also be named by a sha256 digest: a release recorded without
+  # one fails until its project releases again with its digest.
+  recipes:
+    # Repositories a recipe's images may come from, besides the two the chart
+    # always allows: continuo's own (<global.imageRegistry>/
+    # <global.imageRepositoryPrefix>) and the team image prefix
+    # (global.teamImagePrefix, Docker Hub's library when empty), under which
+    # every dbt project's image lies. A Python project's release names its
+    # whole image, so list the registry of each Python project's image here
+    # that lies elsewhere: a registry host (registry.acme.com), a host and a
+    # path (ghcr.io/acme), or a Docker Hub namespace (acme), with no tag or
+    # digest. An image passes when its repository lies in one of them or below
+    # it. Reaches the worker as WORKER_ALLOWED_IMAGES, with the two the chart
+    # adds. With global.teamImagePrefix empty, every official Docker Hub image
+    # (docker.io/library) passes this rule; set the prefix to narrow it.
+    allowedImages: []
+    # The longest deadline a recipe may give its Job, in seconds, up to
+    # 612000: a node's longest timeout, one week, plus the longest start
+    # timeout, two hours, the longest deadline continuo writes
+    # (WORKER_MAX_DEADLINE_SECONDS). A value below execution.startTimeoutMinutes
+    # plus runs.taskTimeoutHours, the deadline of every release check Job,
+    # fails the install.
+    maxDeadlineSeconds: 612000
+    # The size limit of each scratch folder of a Job, an emptyDir, from 64Mi to
+    # 1Ti; Kubernetes evicts a pod whose folder outgrows it, and the attempt
+    # fails evicted, which run-controller retries (WORKER_SCRATCH_SIZE_LIMIT).
+    scratchSizeLimit: 10Gi
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts
   # only the worker certificate authority: a proxy that inspects the traffic

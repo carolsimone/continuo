@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 )
 
@@ -39,9 +40,10 @@ func requireLines(t *testing.T, body string, want ...string) {
 }
 
 // Every worker's connection, lease age, takeovers, clock offset, disconnects
-// by reason and offline spells are read from the database when scraped, each
-// naming the tenant and the worker. A connected worker is 1, an offline one
-// 0; every disconnect reason is exported, at 0 before its first disconnect.
+// by reason, offline spells and refused Runs by rule are read from the
+// database when scraped, each naming the tenant and the worker. A connected
+// worker is 1, an offline one 0; every disconnect reason and every refusal
+// rule is exported, at 0 before its first.
 func TestWorkerCollector_ExportsEveryWorkerFromTheDatabase(t *testing.T) {
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	reg := pkgmetrics.New("execution-controller")
@@ -50,6 +52,7 @@ func TestWorkerCollector_ExportsEveryWorkerFromTheDatabase(t *testing.T) {
 			RenewedAt: now.Add(-5 * time.Second), Takeovers: 2,
 			CheckReport: workerconn.CheckReport{ClockOffset: workerconn.ClockOffset{Seconds: -1.5, Known: true}},
 			Disconnects: map[workerconn.DisconnectReason]uint64{workerconn.DisconnectMissedHeartbeats: 3},
+			Refusals:    map[pkgmodel.WorkerRefusal]uint64{pkgmodel.WorkerRefusalImageNotAllowed: 4},
 			OfflineSpells: []workerconn.OfflineBucket{{UpperBound: 5, Spells: 2, Seconds: 4},
 				{UpperBound: math.Inf(1), Spells: 1, Seconds: 100000}}},
 		{Identity: workerconn.Identity{TenantID: "globex", WorkerID: "edge"}, RenewedAt: now.Add(-3 * time.Minute)},
@@ -75,6 +78,9 @@ func TestWorkerCollector_ExportsEveryWorkerFromTheDatabase(t *testing.T) {
 		`continuo_worker_offline_seconds_sum{component="execution-controller",tenant="acme",worker="worker"} 100004`,
 		`continuo_worker_offline_seconds_count{component="execution-controller",tenant="acme",worker="worker"} 3`,
 		`continuo_worker_offline_seconds_count{component="execution-controller",tenant="globex",worker="edge"} 0`,
+		`continuo_worker_refused_attempts_total{component="execution-controller",rule="image_not_allowed",tenant="acme",worker="worker"} 4`,
+		`continuo_worker_refused_attempts_total{component="execution-controller",rule="deadline_over_cap",tenant="acme",worker="worker"} 0`,
+		`continuo_worker_refused_attempts_total{component="execution-controller",rule="recipe_unsupported",tenant="globex",worker="edge"} 0`,
 	)
 	if strings.Contains(body, `continuo_worker_clock_offset_seconds{component="execution-controller",tenant="globex"`) {
 		t.Error("a worker that reported no clock offset exports none")

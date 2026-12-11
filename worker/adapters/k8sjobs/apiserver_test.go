@@ -342,7 +342,7 @@ func newWorkerFixture(t testing.TB) workerFixture {
 	admin := adminClient(t)
 	ctx := context.Background()
 	settings := k8sjobs.Settings{Namespace: fmt.Sprintf("worker-%d", namespaces.Add(1)), WorkerID: "worker",
-		JobServiceAccount: "continuo-job", JobTTL: 30 * time.Minute, Steps: goldenSettings(t).Steps}
+		JobServiceAccount: "continuo-job", JobTTL: 30 * time.Minute, Steps: goldenSettings(t).Steps, ScratchSizeLimitBytes: 10 << 30}
 	ns := settings.Namespace
 	_, err := admin.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}}, metav1.CreateOptions{})
 	require.NoError(t, err)

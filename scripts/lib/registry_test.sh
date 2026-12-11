@@ -393,6 +393,119 @@ for script in scripts/setup.sh tests/e2e/provision-k8s-test-env.sh; do
       "grep -qE '^[[:space:]]*${step}([[:space:]]|\$)' '${HERE}/../../${script}'"
   done
 done
+# registry_pin_refs writes a manifest with every image the record names by tag,
+# in double quotes, as that image by digest, so the worker, which runs only
+# images named by digest, accepts continuo's own images; an image the record
+# does not name, or a longer name that starts with a recorded one, is left
+# as it is, and a missing record fails.
+reset_stubs
+printf '%s\n' "# <source image> <image by tag> <image by digest>" \
+  "s3-sidecar:latest localhost:5001/s3-sidecar:latest localhost:5001/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})" \
+  "continuo-dbt:latest localhost:5001/continuo-dbt:latest localhost:5001/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})" >"$RECORD"
+manifest='- name: S3_SIDECAR_IMAGE
+  value: "localhost:5001/s3-sidecar:latest"
+- name: CONTINUO_DBT_IMAGE
+  value: "localhost:5001/continuo-dbt:latest"
+- name: OTHER
+  value: "localhost:5001/continuo-dbt:latest-rc"
+- name: WORKER_IMAGE
+  value: "continuo-worker:latest"'
+out="$(registry_pin_refs "$RECORD" <<<"$manifest")"; rc=$?
+assert "pin refs succeeds with a record" "[ $rc -eq 0 ]"
+assert "pin refs names a recorded image by its digest" \
+  "grep -qF '\"localhost:5001/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})\"' <<<\"\$out\" && grep -qF '\"localhost:5001/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})\"' <<<\"\$out\""
+assert "pin refs leaves an image the record does not name" \
+  "grep -qF '\"continuo-worker:latest\"' <<<\"\$out\" && grep -qF '\"localhost:5001/continuo-dbt:latest-rc\"' <<<\"\$out\""
+assert "pin refs leaves no recorded image by tag" "! grep -qF '\"localhost:5001/s3-sidecar:latest\"' <<<\"\$out\""
+rm -f "$RECORD"
+registry_pin_refs "$RECORD" <<<"$manifest" >/dev/null 2>&1; rc=$?
+assert "pin refs fails with no record" "[ $rc -ne 0 ]"
+# registry_env_refs writes each given key into the env file as the image the
+# record names by digest, in place of that key's earlier line, and keeps every
+# other line; it fails, changing nothing, on an image the record does not name.
+reset_stubs
+ENV_FILE="${STUB_DIR}/env"
+printf '%s\n' "# <source image> <image by tag> <image by digest>" \
+  "s3-sidecar:latest localhost:5001/s3-sidecar:latest localhost:5001/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})" \
+  "continuo-dbt:latest localhost:5001/continuo-dbt:latest localhost:5001/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})" >"$RECORD"
+printf '%s\n' "# developer settings" "OTHER=1" "S3_SIDECAR_IMAGE_BY_DIGEST=old" >"$ENV_FILE"
+registry_env_refs "$RECORD" "$ENV_FILE" \
+  S3_SIDECAR_IMAGE_BY_DIGEST=localhost:5001/s3-sidecar:latest \
+  CONTINUO_DBT_IMAGE_BY_DIGEST=localhost:5001/continuo-dbt:latest >/dev/null 2>&1; rc=$?
+assert "env refs succeeds with a record naming every image" "[ $rc -eq 0 ]"
+assert "env refs writes each key as its image by digest" \
+  "grep -qxF 'S3_SIDECAR_IMAGE_BY_DIGEST=localhost:5001/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})' '$ENV_FILE' && grep -qxF 'CONTINUO_DBT_IMAGE_BY_DIGEST=localhost:5001/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})' '$ENV_FILE'"
+assert "env refs replaces a key's earlier line" \
+  "[ \"\$(grep -c '^S3_SIDECAR_IMAGE_BY_DIGEST=' '$ENV_FILE')\" -eq 1 ] && ! grep -qx 'S3_SIDECAR_IMAGE_BY_DIGEST=old' '$ENV_FILE'"
+assert "env refs keeps every other line" "grep -qx 'OTHER=1' '$ENV_FILE' && grep -qx '# developer settings' '$ENV_FILE'"
+before="$(cat "$ENV_FILE")"
+err="$(registry_env_refs "$RECORD" "$ENV_FILE" VALIDATION_IMAGE_BY_DIGEST=localhost:5001/missing:v1 2>&1)"; rc=$?
+assert "env refs fails on an image the record does not name" "[ $rc -ne 0 ]"
+assert "env refs names the image the record does not name" "grep -qF 'does not name localhost:5001/missing:v1' <<<\"\$err\""
+assert "env refs changes nothing when it fails" "[ \"\$(cat '$ENV_FILE')\" = \"\$before\" ]"
+# registry_env_refs fails, changing nothing, when it cannot read the env file
+# it would rewrite, so the developer's other lines are never lost. (A root
+# shell reads any file, so there the case cannot be made.)
+printf '%s\n' "OTHER=1" "SECRET=x" >"$ENV_FILE"
+chmod 200 "$ENV_FILE"
+if [ -r "$ENV_FILE" ]; then
+  echo "ok - env refs on an unreadable env file: skipped, this shell reads every file"
+else
+  mkdir -p "${STUB_DIR}/tmp"
+  err="$(TMPDIR="${STUB_DIR}/tmp" registry_env_refs "$RECORD" "$ENV_FILE" S3_SIDECAR_IMAGE_BY_DIGEST=localhost:5001/s3-sidecar:latest 2>&1)"; rc=$?
+  chmod 600 "$ENV_FILE"
+  assert "env refs fails on an env file it cannot read" "[ $rc -ne 0 ]"
+  assert "env refs leaves no temporary file when it fails" "[ -z \"\$(ls -A '${STUB_DIR}/tmp')\" ]"
+  assert "env refs says it could not read the env file" "grep -qF 'could not read ${ENV_FILE}' <<<\"\$err\""
+  assert "env refs keeps an env file it cannot read as it was" "[ \"\$(cat '$ENV_FILE')\" = \"\$(printf 'OTHER=1\\nSECRET=x')\" ]"
+fi
+chmod 600 "$ENV_FILE"
+
+# registry_compose_env writes the digest of each of continuo's own Job images
+# into the .env docker compose reads, and docker-compose.yml names each image
+# by that key, by tag only when no script has written it.
+reset_stubs
+printf '%s\n' "# <source image> <image by tag> <image by digest>" \
+  "s3-sidecar:latest ${REGISTRY_HOST}/s3-sidecar:latest ${REGISTRY_HOST}/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})" \
+  "continuo-dbt:latest ${REGISTRY_HOST}/continuo-dbt:latest ${REGISTRY_HOST}/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})" \
+  "${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF} ${REGISTRY_HOST}/${VALIDATION_IMAGE_REF%:*}@sha256:$(printf 'c%.0s' {1..64})" >"$RECORD"
+: >"$ENV_FILE"
+registry_compose_env "$RECORD" "$ENV_FILE" >/dev/null 2>&1; rc=$?
+assert "compose env succeeds with a record naming continuo's Job images" "[ $rc -eq 0 ]"
+while read -r key image; do
+  ref="${REGISTRY_HOST}/${image}"
+  assert "compose env writes ${key} as ${ref} by digest" \
+    "grep -qxF \"${key}=\$(awk -v ref='${ref}' '\$2 == ref { print \$3 }' '$RECORD')\" '$ENV_FILE'"
+  assert "docker-compose.yml names ${ref} by ${key}" \
+    "grep -qF '\${${key}:-${ref}}' '${HERE}/../../docker-compose.yml'"
+done <<IMAGES
+S3_SIDECAR_IMAGE_BY_DIGEST s3-sidecar:latest
+CONTINUO_DBT_IMAGE_BY_DIGEST continuo-dbt:latest
+VALIDATION_IMAGE_BY_DIGEST ${VALIDATION_IMAGE_REF}
+IMAGES
+for env in "S3_SIDECAR_IMAGE=" "CONTINUO_DBT_IMAGE=" "VALIDATION_IMAGE=" "CONTINUO_IMAGES="; do
+  assert "docker-compose.yml names no ${env%=} by tag alone" \
+    "! grep -qE '^[[:space:]]*- ${env}localhost:5001/' '${HERE}/../../docker-compose.yml'"
+done
+assert "scripts/setup.sh writes the digests after it pushes the images and before compose starts the stack" \
+  "awk '/^push_job_images /{p=NR} /^registry_compose_env /{e=NR} /^docker compose up -d\$/{u=NR} END{exit !(p && e && u && p<e && e<u)}' '${HERE}/../setup.sh'"
+# Every script that pushes the Job images, and so rewrites the record, writes
+# the digests into .env after it.
+pushers="$(cd "${HERE}/../.." && git grep -lE '^[[:space:]]*push_job_images ' -- '*.sh' ':!scripts/lib/*')"
+assert "two scripts push the Job images" "[ \"\$(wc -l <<<\"\$pushers\")\" -eq 2 ]"
+for script in $pushers; do
+  assert "${script} writes the digests into .env after it pushes the images" \
+    "awk '/^[[:space:]]*push_job_images /{p=NR} /^[[:space:]]*registry_compose_env /{e=NR} END{exit !(p && e && p<e)}' '${HERE}/../../${script}'"
+done
+
+# Both scripts that apply the manifests of execution-controller and the worker
+# pin their images first.
+for script in tests/e2e/provision-k8s-test-env.sh tests/e2e/deploy-execution-controller.sh; do
+  for manifest in execution-controller-deployment.yaml worker-deployment.yaml; do
+    assert "${script} pins the images of ${manifest}" \
+      "grep -qE 'registry_pin_refs .*${manifest}|${manifest}.*registry_pin_refs' '${HERE}/../../${script}'"
+  done
+done
 # deploy-execution-controller.sh runs on a kind cluster setup.sh or
 # provision-k8s-test-env.sh provisioned: it stops when they never did.
 for step in registry_check_record registry_start registry_attach_cluster registry_pull_on_cluster; do

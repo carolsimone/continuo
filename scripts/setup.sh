@@ -131,7 +131,10 @@ for project in "${DBT_PROJECTS[@]}"; do
 done
 push_job_images tests/e2e/.image-digests "${JOB_IMAGES[@]}"
 registry_pull_on_cluster "${CLUSTER_NAME}" tests/e2e/.image-digests
-echo "✓ Job images in the local registry, digests in tests/e2e/.image-digests"
+# docker-compose.yml names continuo's own Job images by keys of .env, so the
+# worker it runs, which runs only images named by digest, accepts them.
+registry_compose_env tests/e2e/.image-digests .env
+echo "✓ Job images in the local registry, digests in tests/e2e/.image-digests and .env"
 # ─────────────────────────────────────────────────────────────────────────────
 
 # Compile dbt manifests and upload to MinIO S3 using the dbt-compile-and-load

@@ -547,7 +547,7 @@ const (
 	WorkerEndingKilledBySignal WorkerEnding = "killed_by_signal"
 	// WorkerEndingOutOfMemory — that container was killed for exceeding its memory (OOMKilled).
 	WorkerEndingOutOfMemory WorkerEnding = "out_of_memory"
-	// WorkerEndingEvicted — the kubelet evicted the pod under node resource pressure.
+	// WorkerEndingEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (WORKER_SCRATCH_SIZE_LIMIT).
 	WorkerEndingEvicted WorkerEnding = "evicted"
 	// WorkerEndingNodeLost — no pod of the attempt can run again, yet none showed how it ended and the Job did not report success.
 	WorkerEndingNodeLost WorkerEnding = "node_lost"
@@ -569,7 +569,7 @@ const (
 	WorkerEndingStartTimeout WorkerEnding = "start_timeout"
 	// WorkerEndingDeadlineExceeded — the Job ran past the recipe's deadline and was stopped.
 	WorkerEndingDeadlineExceeded WorkerEnding = "deadline_exceeded"
-	// WorkerEndingNameTaken — a Job of the recipe's name already exists for another task or attempt, so the worker created none.
+	// WorkerEndingNameTaken — the recipe's Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt), so the worker created none.
 	WorkerEndingNameTaken WorkerEnding = "name_taken"
 	// WorkerEndingRefused — the worker refused the Run before it created a Job, or refused a required input of its recipe before any container of the recipe ran (stamp_mismatch), for the worker_refusal word Exit's `refusal` names.
 	WorkerEndingRefused WorkerEnding = "refused"
@@ -662,6 +662,12 @@ const (
 	WorkerRefusalClockOff WorkerRefusal = "clock_off"
 	// WorkerRefusalStampMismatch — a file the recipe stages in for a container with a secret does not match the stamp the worker made of it when a Job of its cluster staged it out (changed, of another release or path, made with another stamp key, or never stamped); a required one is refused before any container of the recipe runs, an optional one is left out.
 	WorkerRefusalStampMismatch WorkerRefusal = "stamp_mismatch"
+	// WorkerRefusalImageWithoutDigest — an image of the recipe is named by a tag, or by no tag and no digest, or by a digest that is not sha256, so it could be moved to other content and the worker creates no Job.
+	WorkerRefusalImageWithoutDigest WorkerRefusal = "image_without_digest"
+	// WorkerRefusalImageNotAllowed — an image of the recipe lies under none of the repositories the worker's settings allow (WORKER_ALLOWED_IMAGES), so the worker creates no Job.
+	WorkerRefusalImageNotAllowed WorkerRefusal = "image_not_allowed"
+	// WorkerRefusalDeadlineOverCap — the recipe gives its Job a deadline longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
+	WorkerRefusalDeadlineOverCap WorkerRefusal = "deadline_over_cap"
 	// WorkerRefusalFolderRefused — a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
 	WorkerRefusalFolderRefused WorkerRefusal = "folder_refused"
 )
@@ -674,6 +680,9 @@ func WorkerRefusals() []WorkerRefusal {
 		WorkerRefusalStartByPassed,
 		WorkerRefusalClockOff,
 		WorkerRefusalStampMismatch,
+		WorkerRefusalImageWithoutDigest,
+		WorkerRefusalImageNotAllowed,
+		WorkerRefusalDeadlineOverCap,
 		WorkerRefusalFolderRefused,
 	}
 }
@@ -690,6 +699,12 @@ func (v WorkerRefusal) IsValid() bool {
 	case WorkerRefusalClockOff:
 		return true
 	case WorkerRefusalStampMismatch:
+		return true
+	case WorkerRefusalImageWithoutDigest:
+		return true
+	case WorkerRefusalImageNotAllowed:
+		return true
+	case WorkerRefusalDeadlineOverCap:
 		return true
 	case WorkerRefusalFolderRefused:
 		return true
@@ -1270,7 +1285,7 @@ const (
 	FailureReasonExitCode FailureReason = "exit_code"
 	// FailureReasonOOMKilled — the main container was killed for exceeding its memory.
 	FailureReasonOOMKilled FailureReason = "oom_killed"
-	// FailureReasonEvicted — the kubelet evicted the pod under node resource pressure.
+	// FailureReasonEvicted — the kubelet evicted the pod under node resource pressure, or because a scratch folder of the pod outgrew its size limit (the worker's WORKER_SCRATCH_SIZE_LIMIT); a retry that writes as much is evicted again.
 	FailureReasonEvicted FailureReason = "evicted"
 	// FailureReasonNodeLost — the pod left the API before its main container terminated, and execution-controller did not remove it.
 	FailureReasonNodeLost FailureReason = "node_lost"
@@ -1306,7 +1321,7 @@ const (
 	FailureReasonInvalidNodeType FailureReason = "invalid_node_type"
 	// FailureReasonMalformedDispatch — a field of the dispatch holds a value execution-controller cannot run: an operation it does not know, no image, a Job name that is not a Kubernetes name, a timeout below one second, or a known_status other than dispatched, queued or running; or no command builds the node.
 	FailureReasonMalformedDispatch FailureReason = "malformed_dispatch"
-	// FailureReasonJobNameCollision — a Job of the dispatched name already exists for another task or attempt.
+	// FailureReasonJobNameCollision — the dispatched Job name is another task's or attempt's (a Job of it exists for them, or the worker still holds it for another attempt).
 	FailureReasonJobNameCollision FailureReason = "job_name_collision"
 	// FailureReasonRecipeRefused — the worker refused the attempt's recipe before it created a Job (a worker_refusal word), so trying again cannot help.
 	FailureReasonRecipeRefused FailureReason = "recipe_refused"
