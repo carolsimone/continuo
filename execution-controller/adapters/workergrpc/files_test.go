@@ -374,7 +374,10 @@ func TestAnOutputsStampsCrossInTheChunksBeforeItsData(t *testing.T) {
 		defer cancel()
 		up, err := h.dial(t, cert).Deliver(ctx)
 		require.NoError(t, err)
-		chunks[0].Attempt, chunks[0].Kind, chunks[0].File = d.ID().String(), workerprotocol.FileKindOutput, "compiled-code"
+		chunks[0].Attempt, chunks[0].Kind = d.ID().String(), workerprotocol.FileKindOutput
+		if chunks[0].File == "" {
+			chunks[0].File = "compiled-code"
+		}
 		for _, c := range chunks {
 			if err := up.Send(c); err != nil {
 				break // the server ended the call; its answer says why
@@ -418,6 +421,19 @@ func TestAnOutputsStampsCrossInTheChunksBeforeItsData(t *testing.T) {
 		&workerv1.FileChunk{Data: archive.Bytes()},
 	)
 	assert.Contains(t, notAStamp.GetRefused(), "is no stamp", "a stamp is 64 lowercase hex characters")
+
+	// A refusal names a long member by its start, so it stays within a message.
+	long := deliver(
+		&workerv1.FileChunk{Stamps: []*workerv1.FileStamp{{Member: strings.Repeat("\x01", 3<<20), Stamp: "not-a-stamp"}}},
+		&workerv1.FileChunk{Data: archive.Bytes()},
+	)
+	assert.Contains(t, long.GetRefused(), "is no stamp")
+	assert.Less(t, len(long.GetRefused()), 1024)
+
+	// Any refusal stays within a message, whatever it quotes.
+	unnamed := deliver(&workerv1.FileChunk{File: strings.Repeat("\x01", 3<<20), Data: archive.Bytes()})
+	assert.Contains(t, unnamed.GetRefused(), "names no file")
+	assert.LessOrEqual(t, len(unnamed.GetRefused()), 4096+3)
 }
 
 // fakeStamp is a value of a stamp's shape, 64 lowercase hex characters, made

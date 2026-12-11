@@ -31,9 +31,10 @@ fmt:
 vet:
 	go vet ./...
 
-# Run linter
+# Run the repository's linter over this module, at the version
+# tools/golangci-lint pins.
 lint:
-	golangci-lint run
+	bash ../scripts/lint-go.sh dead-letter-controller
 
 # Clean build artifacts
 clean:

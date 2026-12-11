@@ -21,7 +21,7 @@ func latestInstalls(root string) ([]string, error) {
 	}
 	var found []string
 	for _, f := range files {
-		if !strings.HasPrefix(path.Base(f), "Dockerfile") {
+		if !isDockerfile(path.Base(f)) {
 			continue
 		}
 		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f))) //nolint:gosec // G304: a tracked file of the repository
@@ -38,6 +38,12 @@ func latestInstalls(root string) ([]string, error) {
 		}
 	}
 	return found, nil
+}
+
+// isDockerfile reports whether name is the name of a Dockerfile:
+// Dockerfile, Dockerfile.<anything>, <anything>.Dockerfile or Containerfile.
+func isDockerfile(name string) bool {
+	return strings.HasPrefix(name, "Dockerfile") || strings.HasSuffix(name, ".Dockerfile") || strings.HasPrefix(name, "Containerfile")
 }
 
 // No tracked Dockerfile installs anything at @latest: each names the version
@@ -57,16 +63,18 @@ func TestNoDockerfileInstallsAnythingAtLatest(t *testing.T) {
 // names @latest aside, and leaves other files alone.
 func TestLatestInstallsFindsAnInstallAtLatest(t *testing.T) {
 	root := trackedRepo(t, map[string]string{
-		"Dockerfile.base":     "FROM golang:1.27.5\n# go install x@latest is not used here\nRUN go install github.com/example/tool@latest\n",
-		"worker/Dockerfile":   "FROM golang:1.27.5\nRUN go install github.com/example/tool@v1.2.3\n",
-		"scripts/install.sh":  "go install github.com/example/tool@latest\n",
-		"ui/Dockerfile.build": "FROM node:24\nRUN npm install -g some-cli@latest\n",
+		"Dockerfile.base":       "FROM golang:1.27.5\n# go install x@latest is not used here\nRUN go install github.com/example/tool@latest\n",
+		"worker/Dockerfile":     "FROM golang:1.27.5\nRUN go install github.com/example/tool@v1.2.3\n",
+		"scripts/install.sh":    "go install github.com/example/tool@latest\n",
+		"ui/Dockerfile.build":   "FROM node:24\nRUN npm install -g some-cli@latest\n",
+		"tools/lint.Dockerfile": "FROM golang:1.27.5\nRUN go install github.com/example/lint@latest\n",
+		"Containerfile":         "FROM alpine\nRUN apk add tool@latest\n",
 	})
 	found, err := latestInstalls(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Dockerfile.base:3", "ui/Dockerfile.build:2"}
+	want := []string{"Containerfile:2", "Dockerfile.base:3", "tools/lint.Dockerfile:2", "ui/Dockerfile.build:2"}
 	if strings.Join(found, " ") != strings.Join(want, " ") {
 		t.Fatalf("found %v, want %v", found, want)
 	}

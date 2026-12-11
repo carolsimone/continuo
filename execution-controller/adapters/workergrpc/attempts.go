@@ -199,12 +199,13 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 		return err
 	}
 	refuse := func(why string) error {
-		log.Warn("File refused", "attempt", first.GetAttempt(), "kind", first.GetKind(), "file", first.GetFile(), "reason", why)
+		why = clipTo(why, refusalBytes)
+		log.Warn("File refused", "attempt", clip(first.GetAttempt()), "kind", clip(first.GetKind()), "file", clip(first.GetFile()), "reason", why)
 		return stream.SendAndClose(&workerv1.FileStored{Refused: why})
 	}
 	attempt, err := uuid.Parse(first.GetAttempt())
 	if err != nil {
-		return refuse(fmt.Sprintf("attempt %q is no attempt id", first.GetAttempt()))
+		return refuse(fmt.Sprintf("attempt %q is no attempt id", clip(first.GetAttempt())))
 	}
 	switch first.GetKind() {
 	case workerprotocol.FileKindLog:
@@ -212,7 +213,7 @@ func (s *Server) Deliver(stream workerv1.WorkerConnection_DeliverServer) error {
 	case workerprotocol.FileKindOutput:
 		return s.deliverOutput(stream, log, id, attempt, first, refuse)
 	}
-	return refuse(fmt.Sprintf("execution-controller takes no file of kind %q", first.GetKind()))
+	return refuse(fmt.Sprintf("execution-controller takes no file of kind %q", clip(first.GetKind())))
 }
 
 // deliverLog stores the attempt's log, read whole from the stream.
@@ -247,6 +248,27 @@ func (s *Server) deliverLog(stream workerv1.WorkerConnection_DeliverServer, log 
 	return stream.SendAndClose(&workerv1.FileStored{Location: location})
 }
 
+// clippedBytes is how much of a name a worker sent a refusal or its log line
+// quotes, and refusalBytes how long a refusal is at most, so neither
+// outgrows a message however long what the worker sent is.
+const (
+	clippedBytes = 128
+	refusalBytes = 4096
+)
+
+// clip is the start of s, at most clippedBytes, marked with "..." when s is
+// longer.
+func clip(s string) string { return clipTo(s, clippedBytes) }
+
+// clipTo is the start of s, at most n bytes, marked with "..." when s is
+// longer.
+func clipTo(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "..."
+}
+
 // errOutputTooLarge is what reading an output past
 // workerprotocol.MaxOutputBytes fails with, so nothing of it is stored.
 var errOutputTooLarge = fmt.Errorf("the file is larger than %d bytes", workerprotocol.MaxOutputBytes)
@@ -270,7 +292,7 @@ func (s *Server) deliverOutput(stream workerv1.WorkerConnection_DeliverServer, l
 	for {
 		for _, st := range chunk.GetStamps() {
 			if !workerprotocol.IsStamp(st.GetStamp()) {
-				return refuse(fmt.Sprintf("the stamp of %q is no stamp", st.GetMember()))
+				return refuse(fmt.Sprintf("the stamp of %q is no stamp", clip(st.GetMember())))
 			}
 			stamps[st.GetMember()] = st.GetStamp()
 			size += workerprotocol.StampBytes(st.GetMember(), st.GetStamp())
