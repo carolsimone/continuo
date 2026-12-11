@@ -1820,7 +1820,8 @@ sequenceDiagram
   K-->>W: watch: the main container started
   W->>EC2: Progress(attempt, running since)
   EC2->>PG: starting → running, running report in the outbox
-  K-->>W: watch: the pod ended, the Job finished
+  K-->>W: watch: the pod succeeded (a pod that failed: and the Job finished)
+  W->>K: live read: Get the Job, List its pods (the copy may lag)
   W->>K: read the main container's log and each init container's log
   W->>EC2: Deliver(attempt, log)
   EC2->>S3: logs/task-executions/…/<deployment>.log (and the result block)
@@ -1851,9 +1852,9 @@ Step by step:
    It creates the attempt's Job, or adopts one of the same name and labels, and reports the Run accepted with its "done up to", which execution-controller saves.
    For a recipe with inputs the Job's first init container is the stage-in step, which reads each input from the worker's file port through a link only a pod of that Job may use; the worker asks execution-controller for it with `Fetch`, sharing one `Fetch` and one disk copy per cache key, so the pods of one release cause one download (see `components/worker.md`, "Staging").
    An optional input that is absent or cannot be read is left out, and dbt parses the project in full.
-4. The worker follows the Job with live reads.
+4. The worker follows the Job from the watch's copy, on each change and every 5 seconds, with no request to the API server, and reads it live before a step that cannot be undone.
    It reports the main container's start, which execution-controller reports as `running`.
-   A start error, the start timeout or the deadline make the worker delete the Job and keep the word it judged.
+   A start error, the start timeout or the deadline, once a live read shows it too, make the worker delete the Job and keep the word it judged.
 5. Once the attempt ended, the worker delivers the main container's log, which execution-controller stores under the attempt's log key as it stores a log it reads itself, hands each output the stage-out step gave it to execution-controller with `Deliver` (no task kind names an output), reads each init container's log for the result block it printed and the stage-in step's log for what became of each input, seals the exit record on the Job and sends it.
 6. execution-controller stores each exit record off the connection's loop, in a goroutine of its own.
    A late-binding seed load the record shows succeeded, whose dependents check names objects an operator acknowledged, has those objects dropped by a dependents drop the same worker runs: the record's transaction stores the record, writes the drop's try and its Run intent, and holds the load's report back until the drop's exit record arrives or 55 seconds pass (`model.Deployment.DependentsDropDue`, `workerreports.Service.SettleOverdueDrops`).

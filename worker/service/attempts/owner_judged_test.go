@@ -66,7 +66,7 @@ func TestARestartedWorkerEndsAJudgedJobWithItsJudgement(t *testing.T) {
 	jobs := newFakeJobs()
 	judged := attempt.Judged{Ending: pkgmodel.WorkerEndingStartTimeout, Text: "no container started"}
 	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
-		StartTimeout: time.Hour, Deadline: time.Hour, Judged: &judged}, obs: attempt.Observation{JobPresent: true}}
+		StartTimeout: time.Hour, Deadline: time.Hour, Judged: &judged}, live: attempt.Observation{JobPresent: true}}
 	r := start(t, jobs)
 
 	rec := r.nextExit(t)

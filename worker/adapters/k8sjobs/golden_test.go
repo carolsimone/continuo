@@ -41,7 +41,7 @@ const (
 // goldenNow is when the golden Jobs are created.
 var goldenNow = time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
 
-func goldenSettings(t *testing.T) k8sjobs.Settings {
+func goldenSettings(t testing.TB) k8sjobs.Settings {
 	t.Helper()
 	key, err := filelink.NewKey()
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func goldenSettings(t *testing.T) k8sjobs.Settings {
 		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}}
 }
 
-func readGoldenRecipe(t *testing.T, name string) recipe.Recipe {
+func readGoldenRecipe(t testing.TB, name string) recipe.Recipe {
 	t.Helper()
 	raw, err := os.ReadFile(goldenDir + name + ".recipe.json") //nolint:gosec // G304: one of the golden files execution-controller's tests write.
 	require.NoError(t, err)

@@ -1,5 +1,5 @@
-// Package attempt is the worker's model of one attempt it runs: what a live
-// read of its Job and pods shows (Observation), how the worker describes the
+// Package attempt is the worker's model of one attempt it runs: what a read
+// of its Job and pods shows (Observation), how the worker describes the
 // attempt's ending in a word of the worker_ending vocabulary, the sealed exit
 // record it sends (Record) and its "done up to" (Ledger). It holds no
 // Kubernetes types: the worker's Kubernetes adapter fills an Observation from
@@ -58,7 +58,7 @@ type Pod struct {
 // Finished reports whether the pod can never run again.
 func (p Pod) Finished() bool { return p.Phase == PhaseSucceeded || p.Phase == PhaseFailed }
 
-// Observation is what one live read showed of an attempt: its Job, when it
+// Observation is what one read showed of an attempt: its Job, when it
 // exists, and every pod the Job created.
 type Observation struct {
 	JobPresent bool
@@ -109,15 +109,31 @@ func (o Observation) StageOutRan() bool {
 }
 
 // Ended reports whether the attempt has ended: no pod of it can run again,
-// and the Job accounts for that: it finished, or it is being deleted or gone.
-// A Job that holds no pod and has not finished is still creating one.
+// and either a pod of it succeeded, after which the Job never runs another
+// (the worker's Jobs need one completion), or the Job accounts for the end:
+// it finished, or it is being deleted or gone. A pod that failed waits for
+// the Job's own condition, whose reason tells whether the Job's deadline
+// ended it, and so does a pod that succeeded while being deleted, as the Job
+// controller deletes the pod at the Job's deadline. A Job that holds no pod
+// and has not finished is still creating one.
 func (o Observation) Ended() bool {
 	for _, p := range o.Pods {
 		if !p.Finished() {
 			return false
 		}
 	}
-	return !o.JobPresent || o.JobDeleting || o.JobSucceeded || o.JobFailed
+	return o.succeededOnItsOwn() || !o.JobPresent || o.JobDeleting || o.JobSucceeded || o.JobFailed
+}
+
+// succeededOnItsOwn reports whether a pod of the attempt succeeded while no
+// one was deleting it: every container ran to its end and exited 0.
+func (o Observation) succeededOnItsOwn() bool {
+	for _, p := range o.Pods {
+		if p.Phase == PhaseSucceeded && !p.Deleting {
+			return true
+		}
+	}
+	return false
 }
 
 // Decided reports whether the attempt reached its own end, though a pod of it
@@ -245,13 +261,15 @@ const (
 
 // Ending describes how an attempt that ended ended, and the text Kubernetes
 // gave for it. What the worker judged when it ended the attempt itself
-// stands; otherwise, in this order: the Job's deadline; the container that
-// decides the attempt (the main container once it terminated, else the first
-// init container that failed) killed for its memory; the pod evicted; that
-// container's exit (killed_by_signal for a signal's exit code, none
-// otherwise); the Job's success; a Job gone that the worker did not delete
-// (vanished, with the pod's text, else jobGoneText); and a node lost with the
-// pod.
+// stands; otherwise, in this order: a pod that succeeded on its own (none,
+// though the Job controller, which checks the deadline before the completion,
+// may have marked the Job's deadline a moment after); the Job's deadline; the
+// container that decides the attempt (the main container once it terminated,
+// else the first init container that failed) killed for its memory; the pod
+// evicted; that container's exit (killed_by_signal for a signal's exit code,
+// none otherwise); the Job's success; a Job gone that the worker did not
+// delete (vanished, with the pod's text, else jobGoneText); and a node lost
+// with the pod.
 func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 	if judged != nil {
 		return judged.Ending, judged.Text
@@ -261,6 +279,9 @@ func (o Observation) Ending(judged *Judged) (pkgmodel.WorkerEnding, string) {
 		if podText == "" {
 			podText = p.Message
 		}
+	}
+	if o.succeededOnItsOwn() {
+		return pkgmodel.WorkerEndingNone, podText
 	}
 	if o.JobFailureReason == reasonDeadlineExceeded {
 		return pkgmodel.WorkerEndingDeadlineExceeded, podText

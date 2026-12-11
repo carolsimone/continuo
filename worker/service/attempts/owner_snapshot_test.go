@@ -26,9 +26,9 @@ func TestTheSnapshotListsEveryAttemptTheWorkerHolds(t *testing.T) {
 	stored := attempt.Record{Attempt: "a-5", Intent: 5, Ending: pkgmodel.WorkerEndingNone}.Sealed()
 	at := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now()},
-		obs: ended(0), sealed: &sealed}
+		live: ended(0), sealed: &sealed}
 	jobs.jobs["job-5"] = &fakeJob{held: ports.HeldJob{Name: "job-5", Attempt: "a-5", Intent: 5, CreatedAt: time.Now()},
-		obs: ended(0), sealed: &stored, storedAt: &at}
+		live: ended(0), sealed: &stored, storedAt: &at}
 	jobs.taken["job-3"] = true
 	r := start(t, jobs)
 	// Restore found a-2 sealed, so a Job that runs is added the way a Run adds it.
