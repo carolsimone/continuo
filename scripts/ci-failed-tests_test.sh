@@ -325,6 +325,9 @@ echo fail > "$tmp/log"
 run 1
 assert "a log that cannot be read: exits 2 with gh's answer, its error body and its error output" \
   '[ "$(cat "$tmp/status")" = 2 ] && grep -q "cannot read the log of job 1: {\"message\":\"Not Found\",\"status\":\"404\"} gh: Not Found (HTTP 404)$" "$tmp/out"'
+TMPDIR="$tmp/no-such-folder" run 1
+assert "a log that cannot be read, with no temporary file to be made: exits 2 with gh's error body" \
+  '[ "$(cat "$tmp/status")" = 2 ] && grep -q "cannot read the log of job 1: {\"message\":\"Not Found\",\"status\":\"404\"}" "$tmp/out"'
 
 run
 assert "no argument: exits 2 with the usage" '[ "$(cat "$tmp/status")" = 2 ] && grep -q "usage:" "$tmp/out" && [ ! -s "$tmp/calls" ]'

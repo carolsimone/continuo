@@ -8,9 +8,10 @@
 # - otherwise: the failed step, the first step whose conclusion is failure or
 #   cancelled (a shutdown signal, a job timeout) in the jobs API
 #   (`gh api …/actions/jobs/<id>`), then up to 30 lines before the failed
-#   step's first `##[error]` line, and that line; when the log has no such
-#   line, its last 30 lines. The GitHub runner writes an `##[error]` line for
-#   every step that fails: its exit code, a timeout or a cancellation.
+#   step's first `##[error]` line, and that line; when the failed step wrote no
+#   `##[error]` line, the log's last 30 lines. The GitHub runner writes an
+#   `##[error]` line for every step that fails: its exit code, a timeout or a
+#   cancellation.
 #
 #   The failed step's first error is the first `##[error]` line after the
 #   step's opening line, a `##[group]Run …` line (`Post job cleanup.` for a post
@@ -20,10 +21,10 @@
 #   starts, and a step that runs even after a failure can open in the second it
 #   ends. So the log's order decides: of the opening lines stamped at or after
 #   the failed step's start, the script passes over one for each step that
-#   started in that same second before it and wrote to the log. A log with no
-#   such opening line takes the first `##[error]` line stamped at or after the
-#   start; that covers a failed step that writes no opening line, such as "Set
-#   up job", when no step runs after it. With the failed step or its start
+#   started in that same second before it and wrote an opening line. A log with
+#   no such opening line takes the first `##[error]` line stamped at or after
+#   the start; that covers a failed step that writes no opening line, such as
+#   "Set up job", when no step runs after it. With the failed step or its start
 #   unknown (the job's steps cannot be read, which prints the step as unknown
 #   with gh's answer, or none of them failed or was cancelled), the lines end
 #   at the log's first `##[error]` line.
@@ -116,15 +117,15 @@ if [ "$status" -ne 0 ]; then
   # The failed step is the first step of the job whose conclusion is failure
   # or cancelled: a post step that ran after it, such as a checkout's cleanup,
   # can fail too. The jq filter answers its start, the number of steps that
-  # started in that same second before it and wrote to the log (not "Set up
-  # job", which writes no opening line, nor a skipped step, which writes
-  # nothing), and its name, tab-separated. The start counts only in the form
-  # the jobs API gives it, in UTC, such as 2026-12-09T16:55:48Z; any other form
-  # leaves it unknown.
+  # started in that same second before it and wrote an opening line (not "Set
+  # up job", which writes none, nor a skipped step, which writes nothing), and
+  # its name, tab-separated; none of the three is ever empty. The start counts
+  # only in the form the jobs API gives it, in UTC, such as
+  # 2026-12-09T16:55:48Z; any other form leaves it unknown.
   started=""; same_second_steps=0
   # shellcheck disable=SC2016  # $steps and $failed are jq variables, not the shell's
   if ! step_record="$(gh_api "$job_path" --jq '
-      (.steps // []) as $steps
+      .steps as $steps
       | ([$steps[] | select(.conclusion == "failure" or .conclusion == "cancelled")][0]) as $failed
       | if $failed == null then empty else
           [$steps[] | select(.number < $failed.number and .started_at == $failed.started_at
@@ -135,10 +136,8 @@ if [ "$status" -ne 0 ]; then
   elif [ -z "$step_record" ]; then
     step_line="No step of the job reports a failure or a cancellation"
   else
-    started="${step_record%%$'\t'*}"
-    count_and_name="${step_record#*$'\t'}"
-    same_second_steps="${count_and_name%%$'\t'*}"
-    step_line="Failed step: ${count_and_name#*$'\t'}"
+    IFS=$'\t' read -r started same_second_steps step_name <<<"$step_record"
+    step_line="Failed step: ${step_name}"
     utc_re='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
     [[ "$started" =~ $utc_re ]] || started=""
   fi
