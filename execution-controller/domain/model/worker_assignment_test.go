@@ -7,46 +7,10 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/domain/command"
 	"github.com/carolsimone/continuo/execution-controller/domain/model"
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
-	"github.com/carolsimone/continuo/pkg/seedreload"
 	"github.com/carolsimone/continuo/pkg/workerprotocol"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// Every attempt of a dbt task goes through the worker, whatever its operation
-// and whatever its pod runs before or around dbt, and so does every attempt of
-// a Python node, of each of its three kinds; an external node's, which runs no
-// Job, does not.
-func TestEveryDbtTaskAndEveryPythonNodeGoesToTheWorker(t *testing.T) {
-	run := deployableCmd()
-	for name, c := range map[string]struct {
-		change func(*command.DeployTask)
-		want   bool
-	}{
-		"a dbt model's run":         {func(*command.DeployTask) {}, true},
-		"the run named by its word": {func(c *command.DeployTask) { c.Operation = "run" }, true},
-		"a dbt snapshot's run":      {func(c *command.DeployTask) { c.NodeType = "dbt-snapshot" }, true},
-		"a dbt seed's load":         {func(c *command.DeployTask) { c.NodeType = "dbt-seed" }, true},
-		"a dbt test":                {func(c *command.DeployTask) { c.Operation = "test" }, true},
-		"a dbt build":               {func(c *command.DeployTask) { c.Operation = "build" }, true},
-		"a full refresh":            {func(c *command.DeployTask) { c.Operation = "full_refresh" }, true},
-		"a Python node":             {func(c *command.DeployTask) { c.NodeType = "python-node" }, true},
-		"a python-csv node":         {func(c *command.DeployTask) { c.NodeType = "python-csv" }, true},
-		"a python-api node":         {func(c *command.DeployTask) { c.NodeType = "python-api" }, true},
-		"a Python node's build":     {func(c *command.DeployTask) { c.NodeType = "python-node"; c.Operation = "build" }, true},
-		"an external node":          {func(c *command.DeployTask) { c.NodeType = "external" }, false},
-		"a seed with a dependents check": {func(c *command.DeployTask) {
-			c.NodeType = "dbt-seed"
-			c.DependentsCheck = &seedreload.DependentsCheck{}
-		}, true},
-		"a seed with the load macro":  {func(c *command.DeployTask) { c.NodeType = "dbt-seed"; c.SeedLoadMacro = true }, true},
-		"an override of full refresh": {func(c *command.DeployTask) { c.OverridesFullRefreshSetting = true }, true},
-	} {
-		cmd := run
-		c.change(&cmd)
-		assert.Equal(t, c.want, model.GoesToWorker(cmd), name)
-	}
-}
 
 func assigned(t *testing.T) *model.Deployment {
 	t.Helper()

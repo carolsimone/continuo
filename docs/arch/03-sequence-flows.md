@@ -1786,7 +1786,7 @@ sequenceDiagram
 
 ## 17. A Task Through the Worker
 
-execution-controller hands every attempt of a task to the tenant's worker (`model.GoesToWorker`; see `components/worker.md`, "What it runs"); this flow follows a dbt task's.
+execution-controller hands every attempt of a task to the tenant's worker (every one `model.DispatchProblem` accepts; see `components/worker.md`, "What it runs"); this flow follows a dbt task's.
 The launch writes the decision and commits without calling the worker or Kubernetes; the worker creates the Job, stages its files through itself, follows it, and returns one exit record, which execution-controller stores and decides in one transaction.
 
 ```mermaid

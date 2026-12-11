@@ -22,7 +22,7 @@ import (
 // finished Jobs for another time than one that never set it.
 func TestJobTTLRangeAndDefaultMatchTheChart(t *testing.T) {
 	chart := filepath.Join("..", "..", "deploy", "continuo")
-	rawSchema, err := os.ReadFile(filepath.Join(chart, "values.schema.json"))
+	rawSchema, err := os.ReadFile(filepath.Join(chart, "values.schema.json")) //nolint:gosec // G304: a fixed file of the repository's chart
 	require.NoError(t, err)
 	var schema struct {
 		Properties struct {
@@ -43,7 +43,7 @@ func TestJobTTLRangeAndDefaultMatchTheChart(t *testing.T) {
 	assert.Equal(t, minJobTTL, time.Duration(bounds.Minimum)*time.Minute, "values.schema.json minimum")
 	assert.Equal(t, maxJobTTL, time.Duration(bounds.Maximum)*time.Minute, "values.schema.json maximum")
 
-	rawValues, err := os.ReadFile(filepath.Join(chart, "values.yaml"))
+	rawValues, err := os.ReadFile(filepath.Join(chart, "values.yaml")) //nolint:gosec // G304: a fixed file of the repository's chart
 	require.NoError(t, err)
 	var values struct {
 		Execution struct {
@@ -53,7 +53,7 @@ func TestJobTTLRangeAndDefaultMatchTheChart(t *testing.T) {
 	require.NoError(t, yaml.Unmarshal(rawValues, &values))
 	assert.Equal(t, defaultJobTTL, time.Duration(values.Execution.JobTTLMinutes)*time.Minute, "values.yaml default")
 
-	rawHelpers, err := os.ReadFile(filepath.Join(chart, "templates", "_helpers.tpl"))
+	rawHelpers, err := os.ReadFile(filepath.Join(chart, "templates", "_helpers.tpl")) //nolint:gosec // G304: a fixed file of the repository's chart
 	require.NoError(t, err)
 	helper := regexp.MustCompile(`(?s)define "continuo\.execution\.jobTTLSeconds".*?\$m := (\d+) -}}.*?\(lt \$m (\d+)\) \(gt \$m (\d+)\)`).
 		FindStringSubmatch(string(rawHelpers))

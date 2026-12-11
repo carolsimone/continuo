@@ -42,8 +42,8 @@ The same binary, run as `worker stage-in` or `worker stage-out`, is the stage st
 
 ### What it runs
 
-The worker runs every Job `execution-controller` launches, of every mode `model.WorkerModes` lists, and an attempt of a task whenever `model.GoesToWorker` says so:
-- Every attempt of a task (`model.GoesToWorker`): a dbt model's, seed's or snapshot's, whatever its operation (run, test, build or full refresh), with its dependents check, its seed load macro and its override of a seed's full refresh setting (golden recipes `dbt-run`, `dbt-test`, `dbt-build`, `dbt-full-refresh`, `seed-dependents-check`, `seed-full-refresh-override` and `seed-load-trino`), and a Python node's run or build, whose `python-job` container runs `continuo-runtime run` (`python-node`, `python-csv` and `python-api`).
+The worker runs every Job `execution-controller` launches, of every mode `model.WorkerModes` lists, and every attempt of a task that `model.DispatchProblem` accepts:
+- Every attempt of a task (a dbt or Python node; `model.DispatchProblem` refuses any other node type at dispatch): a dbt model's, seed's or snapshot's, whatever its operation (run, test, build or full refresh), with its dependents check, its seed load macro and its override of a seed's full refresh setting (golden recipes `dbt-run`, `dbt-test`, `dbt-build`, `dbt-full-refresh`, `seed-dependents-check`, `seed-full-refresh-override` and `seed-load-trino`), and a Python node's run or build, whose `python-job` container runs `continuo-runtime run` (`python-node`, `python-csv` and `python-api`).
 - Every node of a release check's legs: a node's validation or seed build, and a release's compile (`validation-dbt`, `validation-python-csv`, `validation-from-prod`, `seed-build`, `seed-build-fix`, `compile` and `compile-fix`).
 - Every try of continuo's own Jobs: the schema Jobs that create and drop a release check's candidate schema, and the dependents drop after a late-binding seed load (`schema-create`, `schema-drop` and `dependents-drop`).
 
@@ -252,7 +252,7 @@ The flow itself, as messages between the components, is "A Task Through the Work
 
 | # | Side | What happens | Function | File |
 |---|---|---|---|---|
-| 1 | execution-controller | The launch: in its transaction the dispatcher hands a reserved attempt to the tenant's worker. | `Dispatcher.launch`, `model.GoesToWorker` | `execution-controller/service/deployer/dispatcher.go`, `execution-controller/domain/model/worker_assignment.go` |
+| 1 | execution-controller | The launch: in its transaction the dispatcher hands a reserved attempt to the tenant's worker. | `Dispatcher.launch`, `Dispatcher.assignToWorker` | `execution-controller/service/deployer/dispatcher.go`, `execution-controller/domain/model/worker_assignment.go` |
 | 2 | execution-controller | The attempt's Job is written as its recipe. | `Dispatcher.assignToWorker`, `recipes.Builder.TaskRecipe` | `execution-controller/service/deployer/dispatcher.go`, `execution-controller/adapters/recipes/task.go` |
 | 3 | execution-controller | The Run intent is stored: the attempt moves to `starting` on the worker with its start-by time, and its recipe is written as an unnumbered `worker_intents` row of kind run. | `Dispatcher.handOver`, `Deployment.AssignToWorker`, `workerIntentRepository.AddRun` | `execution-controller/service/deployer/dispatcher.go`, `execution-controller/domain/model/worker_assignment.go`, `execution-controller/adapters/postgres/worker_intents_repository.go` |
 | 4 | execution-controller | After the commit, a notification on the `worker_intents` channel wakes the worker's connection on every instance. | `Dispatcher.notifyWorker`, `IntentNotifier.Notify`, `Sessions.WakeAll` | `execution-controller/service/deployer/dispatcher.go`, `execution-controller/adapters/postgres/worker_intents_repository.go`, `execution-controller/service/workerconn/sessions.go` |
