@@ -158,13 +158,6 @@ func taskParamsOf(spec deploy.JobSpec, nodeType pkg_model.NodeType) taskParams {
 	}
 }
 
-// The label keys that name the attempt a task's Job runs: the task's id and
-// the attempt's number. The run's id is recipe.RunLabel.
-const (
-	labelTaskID  = "task-id"
-	labelAttempt = "attempt"
-)
-
 // taskLabels returns the labels of the Job of one attempt of a task: the
 // app=dbt-job label every task's and release check leg's Job carries, which
 // the chart's NetworkPolicy lets reach the warehouse and the object store,
@@ -172,14 +165,14 @@ const (
 // tells a Python node's Job apart for operators.
 func taskLabels(params taskParams) map[string]string {
 	labels := map[string]string{
-		"app":           "dbt-job",
-		labelTaskID:     params.TaskID,
-		labelAttempt:    strconv.Itoa(params.Attempt),
-		recipe.RunLabel: params.RunID,
-		"schedule":      params.ScheduleName,
-		"table_name":    labelValue(params.TableName),
-		"schema_name":   params.SchemaName,
-		"project_name":  params.ProjectName,
+		recipe.AppLabel:     recipe.JobApp,
+		recipe.TaskLabel:    params.TaskID,
+		recipe.AttemptLabel: strconv.Itoa(params.Attempt),
+		recipe.RunLabel:     params.RunID,
+		"schedule":          params.ScheduleName,
+		"table_name":        labelValue(params.TableName),
+		"schema_name":       params.SchemaName,
+		"project_name":      params.ProjectName,
 	}
 	if params.NodeType.IsPython() {
 		labels["runtime"] = "python"

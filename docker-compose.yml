@@ -654,8 +654,8 @@ services:
       - WORKER_IDENTITY_SECRET=worker-identity
       - WORKER_REGISTRATION_SECRET=worker-registration
       # The Jobs the worker creates run under the Job ServiceAccount
-      # (continuo-job, which execution-controller also reads), and each is
-      # kept JOB_TTL_SECONDS once its exit record is stored.
+      # (continuo-job), and each is kept JOB_TTL_SECONDS once its exit record
+      # is stored.
       - JOB_SERVICE_ACCOUNT=continuo-job
       - JOB_TTL_SECONDS=1800
       # The stage steps of the worker's Jobs run the worker's prod image and

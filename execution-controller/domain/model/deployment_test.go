@@ -457,7 +457,7 @@ func TestDeployment_AwaitingResult(t *testing.T) {
 	assert.False(t, d.AwaitingResult(), "reserved: no Job yet")
 	require.NoError(t, handToWorker(d, now))
 	assert.True(t, d.AwaitingResult(), "starting")
-	_, err := d.Stop(now)
+	err := d.Stop(now)
 	require.NoError(t, err)
 	assert.True(t, d.AwaitingResult(), "terminating")
 	require.NoError(t, d.Finish("failed", now))
@@ -476,7 +476,7 @@ func TestDeployment_StopRefusesARowWaitingForItsLaunch(t *testing.T) {
 		want := d.Status()
 		assert.True(t, d.AwaitsLaunch())
 
-		_, err := d.Stop(now)
+		err := d.Stop(now)
 
 		require.Error(t, err, "reserved=%v", reserve)
 		assert.Equal(t, want, d.Status())
@@ -495,10 +495,9 @@ func TestDeployment_StopBeforeLaunchEndsTheRow(t *testing.T) {
 			require.NoError(t, d.Reserve())
 		}
 
-		effect, err := d.StopBeforeLaunch(now)
+		err := d.StopBeforeLaunch(now)
 
 		require.NoError(t, err)
-		assert.Equal(t, model.StopEnded, effect, "reserved=%v", reserve)
 		assert.Equal(t, model.StatusDone, d.Status())
 		assert.Equal(t, "stopped", d.Outcome())
 		assert.True(t, d.HasOutcome())
@@ -515,12 +514,12 @@ func TestDeployment_StopBeforeLaunchRefusesAnyOtherRow(t *testing.T) {
 	require.NoError(t, started.Reserve())
 	require.NoError(t, handToWorker(started, now))
 	assert.False(t, started.AwaitsLaunch())
-	_, err := started.StopBeforeLaunch(now)
+	err := started.StopBeforeLaunch(now)
 	require.Error(t, err)
 	assert.Equal(t, model.StatusStarting, started.Status())
 
 	v := model.NewValidationDeployment(command.ValidationDeployTask{ReleaseID: "r", NodeID: "n", JobName: "j", ImageTag: "i"}, nil, now, false)
-	_, err = v.StopBeforeLaunch(now)
+	err = v.StopBeforeLaunch(now)
 	require.Error(t, err)
 	assert.Equal(t, model.StatusPending, v.Status())
 }
@@ -538,9 +537,8 @@ func TestDeployment_StopMovesAStartedRowToTerminating(t *testing.T) {
 			require.NoError(t, err)
 		}
 
-		effect, err := d.Stop(now.Add(time.Minute))
+		err := d.Stop(now.Add(time.Minute))
 		require.NoError(t, err)
-		assert.Equal(t, model.StopTerminate, effect, "running=%v", running)
 		assert.Equal(t, model.StatusTerminating, d.Status())
 		assert.True(t, d.Status().InFlight(), "it keeps its Job capacity until its pods are gone")
 		stopAt := now.Add(time.Minute)
@@ -557,12 +555,11 @@ func TestDeployment_StopOfATerminatingRowKeepsTheFirstRequest(t *testing.T) {
 	d := productionDeployment(t)
 	require.NoError(t, d.Reserve())
 	require.NoError(t, handToWorker(d, now))
-	_, err := d.Stop(now.Add(time.Minute))
+	err := d.Stop(now.Add(time.Minute))
 	require.NoError(t, err)
 
-	effect, err := d.Stop(now.Add(time.Hour))
+	err = d.Stop(now.Add(time.Hour))
 	require.NoError(t, err)
-	assert.Equal(t, model.StopNone, effect)
 	assert.Equal(t, model.StatusTerminating, d.Status())
 	stopAt := now.Add(time.Minute)
 	assert.Equal(t, &stopAt, d.Facts().StopRequestedAt, "the first stop request stands")
@@ -576,9 +573,8 @@ func TestDeployment_StopOfAnEndedRowChangesNothing(t *testing.T) {
 	require.NoError(t, handToWorker(d, now))
 	require.NoError(t, d.Finish("ok", now))
 
-	effect, err := d.Stop(now.Add(time.Minute))
+	err := d.Stop(now.Add(time.Minute))
 	require.NoError(t, err)
-	assert.Equal(t, model.StopNone, effect)
 	assert.Equal(t, "ok", d.Outcome())
 	assert.Nil(t, d.Facts().StopRequestedAt)
 }
@@ -586,7 +582,7 @@ func TestDeployment_StopOfAnEndedRowChangesNothing(t *testing.T) {
 // Only a task's attempt is stopped; a release leg's row is not.
 func TestDeployment_StopRefusesACandidateRow(t *testing.T) {
 	v := model.NewValidationDeployment(command.ValidationDeployTask{ReleaseID: "r", NodeID: "n", JobName: "j", ImageTag: "i"}, nil, time.Now(), false)
-	_, err := v.Stop(time.Now())
+	err := v.Stop(time.Now())
 	require.Error(t, err)
 	assert.Equal(t, model.StatusPending, v.Status())
 }
@@ -597,7 +593,7 @@ func TestDeployment_FinishAcceptsStopped(t *testing.T) {
 	d := productionDeployment(t)
 	require.NoError(t, d.Reserve())
 	require.NoError(t, handToWorker(d, now))
-	_, err := d.Stop(now)
+	err := d.Stop(now)
 	require.NoError(t, err)
 	require.NoError(t, d.Finish("stopped", now))
 	assert.Equal(t, "stopped", d.Outcome())

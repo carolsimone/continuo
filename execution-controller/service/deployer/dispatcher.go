@@ -439,7 +439,7 @@ func (d *Dispatcher) fenced(ctx context.Context, tx outbox.Executor, dep *model.
 // worker: no Run of it was written, so no Job of it exists, and the row ends
 // done with the outcome stopped and is reported stopped.
 func (d *Dispatcher) stopFenced(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository, dep *model.Deployment) error {
-	if _, err := dep.StopBeforeLaunch(d.now()); err != nil {
+	if err := dep.StopBeforeLaunch(d.now()); err != nil {
 		return err
 	}
 	if err := reports.Write(ctx, outboxRepo, dep, pkgmodel.AttemptStatusStopped, ""); err != nil {

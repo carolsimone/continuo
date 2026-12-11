@@ -27,10 +27,9 @@ type DeploymentRepository interface {
 	HasAttemptAfter(ctx context.Context, taskID string, attempt int) (bool, error)
 	// LockEarlierAttempt returns the first started deployment (starting,
 	// running or terminating), by id, not named in skip, that no worker holds:
-	// an attempt an execution-controller of an earlier version ran itself,
-	// before every Job ran on the worker; it is locked for the rest of the
-	// transaction, skipping one another transaction holds. It reports whether
-	// there was one.
+	// an attempt an execution-controller of an earlier version ran itself; it
+	// is locked for the rest of the transaction, skipping one another
+	// transaction holds. It reports whether there was one.
 	LockEarlierAttempt(ctx context.Context, skip []uuid.UUID) (*model.Deployment, bool, error)
 	// LockOpenOfRun returns the production deployments of runID that have not
 	// ended (pending, reserved, starting, running or terminating), ordered by

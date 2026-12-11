@@ -56,8 +56,8 @@ func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID
 }
 
 // ClaimOnWorker hands a started attempt no worker holds, one an
-// execution-controller of an earlier version ran itself before every Job ran
-// on the worker, to the tenant's worker workerID, which a Claim then asks what
+// execution-controller of an earlier version ran itself, to the tenant's
+// worker workerID, which a Claim then asks what
 // it holds of the attempt: the worker adopts the attempt's Job, which the
 // Claim describes (AdoptableJobOf), and follows it to its end. The attempt
 // keeps its status and its Job capacity, has no start-by time, since a Claim

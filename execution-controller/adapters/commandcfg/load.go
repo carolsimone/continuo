@@ -176,8 +176,8 @@ const (
 // directory of manifest_path, and these are the root filesystem itself and the
 // folders the pod already mounts in that container: its /tmp, dbt's log folder
 // /dbt-logs, continuo-dbt's workdir /work and its program folder /continuo-bin,
-// and the shared folder /shared of a fix's overlay. The k8s adapter's tests
-// pin the set to the mounts of every Job pod it builds. Kubernetes refuses a
+// and the shared folder /shared of a fix's overlay. The recipe builder's
+// tests pin the set to the mounts of every recipe it builds. Kubernetes refuses a
 // pod that mounts two volumes at one path.
 var ReservedTargetDirs = map[string]bool{
 	"/": true, "/tmp": true, "/dbt-logs": true, "/work": true, "/continuo-bin": true, "/shared": true,

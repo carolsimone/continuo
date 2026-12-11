@@ -166,10 +166,12 @@ func (r fakeResolver) FullRefreshBlock(projectName string, nt pkgmodel.NodeType)
 }
 
 // recordingIntents is a worker intent repository: WorkerOf names worker (no
-// worker when empty), and AddClaim records the attempts claimed.
+// worker when empty), AddClaim records the attempts claimed and AddStopRun
+// the attempts each StopRun names, by run.
 type recordingIntents struct {
-	worker string
-	claims []uuid.UUID
+	worker   string
+	claims   []uuid.UUID
+	stopRuns map[uuid.UUID][]uuid.UUID
 }
 
 func (r *recordingIntents) RunFile(context.Context, workerconn.Identity, uuid.UUID, string) (workerconn.FilePlace, bool, error) {
@@ -188,7 +190,11 @@ func (r *recordingIntents) AddClaim(_ context.Context, _ workerconn.Identity, at
 	return nil
 }
 func (r *recordingIntents) HoldLease(context.Context, string, workerconn.Lease) error { return nil }
-func (r *recordingIntents) AddStopRun(context.Context, workerconn.Identity, uuid.UUID, []uuid.UUID) error {
+func (r *recordingIntents) AddStopRun(_ context.Context, _ workerconn.Identity, run uuid.UUID, attempts []uuid.UUID) error {
+	if r.stopRuns == nil {
+		r.stopRuns = map[uuid.UUID][]uuid.UUID{}
+	}
+	r.stopRuns[run] = append(r.stopRuns[run], attempts...)
 	return nil
 }
 func (r *recordingIntents) WithdrawUnsentRun(context.Context, uuid.UUID, pkgmodel.IntentWithdrawalReason) (bool, error) {

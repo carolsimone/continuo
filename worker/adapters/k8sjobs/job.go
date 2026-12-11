@@ -94,6 +94,12 @@ const stageRoot = "/stage"
 // week, so Kubernetes removes a Job only when the worker never deleted it.
 const lastResortMargin = 7 * 24 * time.Hour
 
+// jobTTL is Kubernetes' own time-to-live of a finished Job the worker holds,
+// in seconds: lastResortMargin past the worker's debugging window.
+func jobTTL(s Settings) int32 {
+	return int32((s.JobTTL + lastResortMargin).Seconds())
+}
+
 // nonrootUID is the user continuo's own images run as.
 const nonrootUID = int64(65532)
 
@@ -113,7 +119,7 @@ func JobOf(s Settings, r recipe.Recipe, attempt string, intent uint64, now time.
 	labels := map[string]string{recipe.WorkerLabel: s.WorkerID}
 	maps.Copy(labels, r.Job.Labels)
 	podLabels := maps.Clone(labels)
-	backoffLimit, ttl := int32(0), int32((s.JobTTL + lastResortMargin).Seconds())
+	backoffLimit, ttl := int32(0), jobTTL(s)
 	deadline := int64(r.Job.DeadlineSeconds)
 	annotations := map[string]string{
 		annotationAttempt:          attempt,

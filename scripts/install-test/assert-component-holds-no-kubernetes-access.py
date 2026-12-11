@@ -17,6 +17,41 @@ import yaml
 logger = logging.getLogger("assert-component-holds-no-kubernetes-access")
 
 
+def name_of(doc):
+    """The name a manifest document carries, empty when it names none."""
+    return (doc.get("metadata") or {}).get("name", "")
+
+
+def problems(docs, name):
+    """Every way the rendered documents give the component name Kubernetes access."""
+    found = []
+    accounts = [d for d in docs if d.get("kind") == "ServiceAccount" and name_of(d) == name]
+    if len(accounts) != 1:
+        found.append(f"want one ServiceAccount {name}, found {len(accounts)}")
+    elif accounts[0].get("automountServiceAccountToken") is not False:
+        found.append(f"ServiceAccount {name} must set automountServiceAccountToken: false")
+
+    deployments = [d for d in docs if d.get("kind") == "Deployment" and name_of(d) == name]
+    if len(deployments) != 1:
+        found.append(f"want one Deployment {name}, found {len(deployments)}")
+    else:
+        pod = ((deployments[0].get("spec") or {}).get("template") or {}).get("spec") or {}
+        if pod.get("serviceAccountName") != name:
+            found.append(f"Deployment {name} runs as {pod.get('serviceAccountName')!r}, not its own ServiceAccount {name}")
+        if pod.get("automountServiceAccountToken") is True:
+            found.append(f"Deployment {name} mounts a Kubernetes token")
+
+    for doc in docs:
+        kind = doc.get("kind")
+        if kind in ("Role", "ClusterRole") and name_of(doc) == name:
+            found.append(f"{kind} {name} is rendered")
+        if kind in ("RoleBinding", "ClusterRoleBinding"):
+            for subject in doc.get("subjects") or []:
+                if subject.get("kind") == "ServiceAccount" and subject.get("name") == name:
+                    found.append(f"{kind} {name_of(doc)} binds the ServiceAccount {name}")
+    return found
+
+
 def main() -> int:
     logging.basicConfig(stream=sys.stderr, level=logging.INFO, format="%(message)s")
     if len(sys.argv) != 3:
@@ -24,36 +59,10 @@ def main() -> int:
         return 2
     rendered, name = sys.argv[1], sys.argv[2]
     docs = [d for d in yaml.safe_load_all(pathlib.Path(rendered).read_text()) if d]
-    failures = []
-
-    accounts = [d for d in docs if d.get("kind") == "ServiceAccount" and d["metadata"]["name"] == name]
-    if len(accounts) != 1:
-        failures.append(f"want one ServiceAccount {name}, found {len(accounts)}")
-    elif accounts[0].get("automountServiceAccountToken") is not False:
-        failures.append(f"ServiceAccount {name} must set automountServiceAccountToken: false")
-
-    deployments = [d for d in docs if d.get("kind") == "Deployment" and d["metadata"]["name"] == name]
-    if len(deployments) != 1:
-        failures.append(f"want one Deployment {name}, found {len(deployments)}")
-    else:
-        pod = deployments[0]["spec"]["template"]["spec"]
-        if pod.get("serviceAccountName") != name:
-            failures.append(f"Deployment {name} runs as {pod.get('serviceAccountName')!r}, not its own ServiceAccount {name}")
-        if pod.get("automountServiceAccountToken") is True:
-            failures.append(f"Deployment {name} mounts a Kubernetes token")
-
-    for doc in docs:
-        kind = doc.get("kind")
-        if kind in ("Role", "ClusterRole") and doc["metadata"]["name"] == name:
-            failures.append(f"{kind} {name} is rendered")
-        if kind in ("RoleBinding", "ClusterRoleBinding"):
-            for subject in doc.get("subjects") or []:
-                if subject.get("kind") == "ServiceAccount" and subject.get("name") == name:
-                    failures.append(f"{kind} {doc['metadata']['name']} binds the ServiceAccount {name}")
-
-    for failure in failures:
-        logger.error("FAIL: %s", failure)
-    if failures:
+    found = problems(docs, name)
+    for problem in found:
+        logger.error("FAIL: %s", problem)
+    if found:
         return 1
     logger.info("%s holds no Kubernetes access in %s", name, rendered)
     return 0

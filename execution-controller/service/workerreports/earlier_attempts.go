@@ -13,9 +13,8 @@ import (
 )
 
 // ClaimEarlierAttempts claims from its tenant's worker every attempt an
-// execution-controller of an earlier version started itself, before every Job
-// ran on the worker: a started deployment (starting, running or terminating)
-// no worker holds. Each is claimed in a transaction of its own: it is handed
+// execution-controller of an earlier version started itself: a started
+// deployment (starting, running or terminating) no worker holds. Each is claimed in a transaction of its own: it is handed
 // to the worker as an attempt whose Claim the worker has not answered yet
 // (model.Deployment.ClaimOnWorker), and a Claim of it is written, which the
 // worker answers by adopting the attempt's Job (the Claim names it,

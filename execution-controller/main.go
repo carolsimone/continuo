@@ -502,9 +502,8 @@ func main() {
 		}
 	})
 	// Every earlierAttemptsInterval, each attempt an execution-controller of
-	// an earlier version started itself, before every Job ran on the worker,
-	// is claimed from its tenant's worker, which adopts its Job and follows it
-	// to its end.
+	// an earlier version started itself is claimed from its tenant's worker,
+	// which adopts its Job and follows it to its end.
 	runWorker("earlier_attempts_claimer", func(ctx context.Context) error {
 		ticker := time.NewTicker(earlierAttemptsInterval)
 		defer ticker.Stop()

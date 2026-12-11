@@ -103,7 +103,7 @@ func (h *TaskDispatchHandler) Handle(ctx context.Context, u uow.UnitOfWork, evt 
 			return fmt.Errorf("read the fence of run %s: %w", evt.RunID, err)
 		}
 		if fenced {
-			return h.acceptFenced(ctx, u, cmd, procID, now)
+			return h.acceptFenced(ctx, u, evt, cmd, procID, now)
 		}
 	}
 	problem, message := model.DispatchProblem(cmd, evt.KnownStatus)
@@ -193,12 +193,48 @@ func (h *TaskDispatchHandler) fullRefreshProblem(cmd command.DeployTask) (pkgmod
 }
 
 // acceptFenced answers a dispatch of a fenced run that holds no record of the
-// attempt: the attempt is stored done with the outcome stopped and reported
-// stopped. With no record, no Run of it was written, so no Job of it runs.
-func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork, cmd command.DeployTask, procID *uuid.UUID, now time.Time) error {
+// attempt. An attempt run-controller knows as dispatched had no Run written,
+// and one of a tenant with no worker had no worker to run it: it is stored
+// done with the outcome stopped and reported stopped. An acknowledged attempt
+// of a tenant with a worker may run on that worker, its record lost: it is
+// stopped on that worker.
+func (h *TaskDispatchHandler) acceptFenced(ctx context.Context, u uow.UnitOfWork, evt events.TaskDispatch, cmd command.DeployTask,
+	procID *uuid.UUID, now time.Time) error {
+	if evt.KnownStatus != pkgmodel.AttemptStatusDispatched {
+		worker, hasWorker, err := u.WorkerIntentsRepo().WorkerOf(ctx, cmd.TenantID)
+		if err != nil {
+			return err
+		}
+		if hasWorker {
+			return h.stopOnWorker(ctx, u, evt.RunID, model.NewStoppingOnWorker(cmd, procID, worker, now))
+		}
+	}
 	h.logger.Info("A dispatch of a cancelled run is stored stopped and creates no Job",
 		"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt)
 	return h.add(ctx, u, model.NewStoppedDeployment(cmd, procID, now), pkgmodel.AttemptStatusStopped, "")
+}
+
+// stopOnWorker stores d, the rebuilt record of an acknowledged attempt of a
+// fenced run, terminating on its worker, reports it queued, and names it in
+// the worker's StopRun of run in the same transaction. Only the worker's
+// answer, its exit record or the word that it holds no Job of the attempt,
+// settles it. A record of the attempt stored meanwhile is answered instead.
+func (h *TaskDispatchHandler) stopOnWorker(ctx context.Context, u uow.UnitOfWork, run uuid.UUID, d *model.Deployment) error {
+	added, err := h.store(ctx, u, d, pkgmodel.AttemptStatusQueued, "")
+	if err != nil || !added {
+		return err
+	}
+	cmd := d.Command()
+	worker := workerconn.Identity{TenantID: d.TenantID(), WorkerID: d.WorkerID()}
+	if err := u.WorkerIntentsRepo().AddStopRun(ctx, worker, run, []uuid.UUID{d.ID()}); err != nil {
+		return err
+	}
+	h.logger.Warn("No record of an acknowledged attempt of a cancelled run — its worker is asked to stop it",
+		"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt, "worker", d.WorkerID())
+	if h.intents != nil {
+		u.AfterCommit(func() { workerintents.Notify(h.intents, h.logger, worker, workerconn.IntentKindStopRun) })
+	}
+	return nil
 }
 
 // add stores d, the record of a new attempt, with its first report, and

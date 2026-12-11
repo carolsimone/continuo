@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,7 +33,8 @@ func earlierLabels() map[string]string {
 // a Job of the name that carries no worker label, every label the Claim
 // names and an active deadline, noting the worker's label and the attempt's
 // notes on it, so List lists it and Observe reads it with its pod; it adopts
-// no other Job. Each test gets a cluster of its own, holding no Job.
+// no other Job. Two adoptions of one Job for one attempt at once both find it
+// adopted. Each test gets a cluster of its own, holding no Job.
 func RunAdoptContract(t *testing.T, newCluster func(t *testing.T) AdoptCluster) {
 	t.Helper()
 	ctx := context.Background()
@@ -81,6 +83,34 @@ func RunAdoptContract(t *testing.T, newCluster func(t *testing.T) AdoptCluster) 
 		_, adopted, err = c.Adopt(ctx, "a-2", 9, claimed)
 		require.NoError(t, err)
 		assert.False(t, adopted, "a Job adopted for one attempt is never adopted for another")
+	})
+
+	t.Run("two adoptions of one Job for the attempt at once both find it adopted", func(t *testing.T) {
+		c := newCluster(t)
+		c.HoldEarlier(t, "job-e", earlierLabels(), 75*time.Minute)
+		type answer struct {
+			held    ports.HeldJob
+			adopted bool
+			err     error
+		}
+		answers := make(chan answer, 2)
+		start := make(chan struct{})
+		for _, intent := range []uint64{7, 9} {
+			go func() {
+				<-start
+				held, adopted, err := c.Adopt(ctx, "a-1", intent, claimed)
+				answers <- answer{held, adopted, err}
+			}()
+		}
+		close(start)
+
+		first, second := <-answers, <-answers
+
+		require.NoError(t, first.err, "an adoption that loses the race finds the Job adopted, and is no error")
+		require.NoError(t, second.err, "an adoption that loses the race finds the Job adopted, and is no error")
+		assert.True(t, first.adopted)
+		assert.True(t, second.adopted)
+		assert.Equal(t, first.held.Intent, second.held.Intent, "both answer with the notes of the adoption that won")
 	})
 
 	t.Run("a Job that lacks a label the Claim names is not adopted", func(t *testing.T) {

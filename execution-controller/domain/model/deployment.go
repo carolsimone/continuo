@@ -536,22 +536,6 @@ func (d *Deployment) RecordDrops(drops []seedreload.Drop) bool {
 // OutcomeStopped is the outcome of an attempt that was stopped on request.
 const OutcomeStopped = "stopped"
 
-// StopEffect is what execution-controller does next after a deployment was
-// asked to stop.
-type StopEffect int
-
-const (
-	// StopNone: the deployment is already ending, or has ended; the stop adds
-	// nothing beyond being recorded on an open row.
-	StopNone StopEffect = iota
-	// StopEnded: a pending or reserved deployment, of which no Job exists,
-	// ended done with the outcome stopped; report it now.
-	StopEnded
-	// StopTerminate: a started deployment (starting or running) moved to
-	// terminating; its worker stops its Job.
-	StopTerminate
-)
-
 // AwaitsLaunch reports whether the deployment waits for the launch that hands
 // it to the worker: it is pending or reserved, so no Run of it was written
 // and no Job of it exists.
@@ -566,43 +550,42 @@ func (d *Deployment) AwaitsLaunch() bool {
 // for. A deployment that has ended records nothing. A deployment that awaits
 // its launch is refused: StopBeforeLaunch ends it. Only a production
 // deployment, which is one attempt of a task, can be stopped.
-func (d *Deployment) Stop(now time.Time) (StopEffect, error) {
+func (d *Deployment) Stop(now time.Time) error {
 	if d.mode != ModeProduction {
-		return StopNone, fmt.Errorf("Stop called on %s deployment %s; only a task's attempt is stopped", d.mode, d.id)
+		return fmt.Errorf("Stop called on %s deployment %s; only a task's attempt is stopped", d.mode, d.id)
 	}
 	switch d.status {
 	case StatusPending, StatusReserved:
-		return StopNone, fmt.Errorf("deployment %s awaits its launch; StopBeforeLaunch stops it", d.id)
+		return fmt.Errorf("deployment %s awaits its launch; StopBeforeLaunch stops it", d.id)
 	case StatusStarting, StatusRunning:
 		if err := d.moveTo(StatusTerminating); err != nil {
-			return StopNone, err
+			return err
 		}
 		d.recordStopRequest(now)
-		return StopTerminate, nil
 	case StatusTerminating:
 		d.recordStopRequest(now)
 	}
-	return StopNone, nil
+	return nil
 }
 
 // StopBeforeLaunch ends, done with the outcome stopped, a deployment that
 // awaits its launch: no Run of it was written, so no Job of it exists. Only a
 // production deployment that awaits its launch is stopped here.
-func (d *Deployment) StopBeforeLaunch(now time.Time) (StopEffect, error) {
+func (d *Deployment) StopBeforeLaunch(now time.Time) error {
 	if d.mode != ModeProduction {
-		return StopNone, fmt.Errorf("StopBeforeLaunch called on %s deployment %s; only a task's attempt is stopped", d.mode, d.id)
+		return fmt.Errorf("StopBeforeLaunch called on %s deployment %s; only a task's attempt is stopped", d.mode, d.id)
 	}
 	if !d.AwaitsLaunch() {
-		return StopNone, fmt.Errorf("deployment %s is %q; only one that awaits its launch is stopped before it", d.id, d.status)
+		return fmt.Errorf("deployment %s is %q; only one that awaits its launch is stopped before it", d.id, d.status)
 	}
 	if err := d.moveTo(StatusDone); err != nil {
-		return StopNone, err
+		return err
 	}
 	d.recordStopRequest(now)
 	d.outcome = OutcomeStopped
 	ts := now
 	d.outcomeAt = &ts
-	return StopEnded, nil
+	return nil
 }
 
 func (d *Deployment) recordStopRequest(now time.Time) {
@@ -623,7 +606,7 @@ func (d *Deployment) TenantID() string {
 	return d.validationCmd.TenantID
 }
 
-// JobName is the name of the Kubernetes Job the deployment creates.
+// JobName is the name of the Job the worker creates for the deployment.
 func (d *Deployment) JobName() string {
 	switch {
 	case d.mode == ModeProduction:
@@ -679,8 +662,8 @@ func (d *Deployment) setError(reason string) {
 // RecordOutcome attaches the terminal outcome to a started (starting, running
 // or terminating) validation, seed-build, OR compile
 // deployment and releases its Job capacity — all three legs report a per-node terminal
-// status the same way: the observer sees the attempt end and records it here
-// via outcomes.Recorder. Production deployments announce their result through a
+// status the same way: the worker's exit record ends the attempt, and
+// outcomes.Recorder records it here. Production deployments announce their result through a
 // different path (Finish) and are rejected. Only "ok" and "failed" are accepted.
 func (d *Deployment) RecordOutcome(outcome, logURI, runResultsURI, failedContainer string, now time.Time) error {
 	if d.mode != ModeValidation && d.mode != ModeSeedBuild && d.mode != ModeCompile {

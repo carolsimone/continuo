@@ -250,7 +250,7 @@ func TestRepo_FactsAndTerminatingSurviveAReload(t *testing.T) {
 	dep.Observe(model.AttemptFacts{StartedAt: &started, LogKey: "logs/x.log",
 		Reason: pkgmodel.FailureReasonStartTimeout, Message: "not started after 15m0s"})
 	stopped := time.Date(2026, 10, 20, 23, 2, 0, 0, time.UTC)
-	_, err := dep.Stop(stopped)
+	err := dep.Stop(stopped)
 	require.NoError(t, err)
 	require.NoError(t, repo.Save(ctx, dep))
 

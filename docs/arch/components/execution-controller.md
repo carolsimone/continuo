@@ -888,7 +888,9 @@ A problem of the command itself can never have produced a Job, so it refuses the
 A refusal of the dbt-commands configuration depends on the file the process loaded, which can change between the launch of an attempt and a later dispatch of it (one whose record was lost), so it refuses only a dispatch `run-controller` knows as `dispatched`: with no record of it, no Run of the attempt was ever written, so no Job of it exists.
 An acknowledged attempt the configuration refuses may run on the worker, made while the configuration defined the command, so it is claimed from the tenant's worker like any other, and `run-controller` never releases the node's write lease while a pod made under the earlier configuration may still write.
 
-A dispatch of a fenced run that holds no row of its attempt, nor of a later attempt of its task, writes no Run: the attempt is stored `done` with the outcome `stopped` and reported `stopped`, since with no record of it no Run of it was written and no Job of it runs.
+A dispatch of a fenced run that holds no row of its attempt, nor of a later attempt of its task, writes no Run.
+When run-controller knows the attempt as `dispatched`, or its tenant has no worker, the attempt is stored `done` with the outcome `stopped` and reported `stopped`, since no Run of it was written or no worker could run it.
+When run-controller knows it as acknowledged and its tenant has a worker, the worker may run it with its record lost: its row is rebuilt `terminating` on that worker and reported `queued`, and the same transaction names it in the worker's StopRun of the run, so only the worker's answer (its exit record, or `unknown_attempt`, which ends it `stopped`) settles it.
 The handler logs it and counts it in `continuo_attempts_stopped_total` once the transaction commits.
 
 The run's hold makes the fence and a dispatch of the same run meet.

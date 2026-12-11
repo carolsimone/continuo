@@ -112,7 +112,7 @@ func (f *fenceFlow) attempt(status model.Status) *model.Deployment {
 		model.StatusStarting: {d.Reserve, handed},
 		model.StatusRunning:  {d.Reserve, handed, func() error { _, err := d.MarkRunning(); return err }},
 		model.StatusTerminating: {d.Reserve, handed, func() error {
-			_, err := d.Stop(f.now.Add(-time.Minute))
+			err := d.Stop(f.now.Add(-time.Minute))
 			return err
 		}},
 	}

@@ -248,7 +248,7 @@ message Claim {
   // The attempt's id.
   string attempt = 1;
   // The Job an execution-controller of an earlier version created for the
-  // attempt itself, before every Job ran on the worker.
+  // attempt itself.
   AdoptableJob adoptable_job = 2;
 }
 

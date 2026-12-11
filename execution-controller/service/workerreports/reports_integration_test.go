@@ -370,7 +370,7 @@ func TestExit_AJobDeletedAfterAStopIsReportedStopped(t *testing.T) {
 	f := newFixture(t)
 	d := f.handed(t)
 	ctx := context.Background()
-	_, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
 	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(ctx, d))
 
@@ -389,7 +389,7 @@ func TestProgress_AnAttemptStoppedBeforeItsJobIsLeftToTheStopRun(t *testing.T) {
 	f := newFixture(t)
 	d := f.handed(t)
 	ctx := context.Background()
-	_, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
 	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(ctx, d))
 
@@ -412,7 +412,7 @@ func TestExit_TheAnswersToAStopRunEndTheAttemptStopped(t *testing.T) {
 		{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalRunFenced, Digest: "sha256:f"},
 	} {
 		d := f.handed(t)
-		_, err := d.Stop(time.Now())
+		err := d.Stop(time.Now())
 		require.NoError(t, err)
 		require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(ctx, d))
 
@@ -549,7 +549,7 @@ func TestSnapshotDone_AnAttemptAskedToStopEndsStopped(t *testing.T) {
 	d := f.handed(t)
 	f.accepted(t, d)
 	d = f.load(t, d.ID())
-	_, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
 	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(context.Background(), d))
 
@@ -628,7 +628,7 @@ func TestExit_AStoppedEndingIsReportedStopped(t *testing.T) {
 	d := f.handed(t)
 	f.accepted(t, d)
 	d = f.load(t, d.ID())
-	_, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
 	require.NoError(t, postgres.NewDeploymentsRepository(f.db, logger()).Save(context.Background(), d))
 
@@ -655,7 +655,7 @@ func (f *fixture) stoppedLongAgo(t *testing.T, startByAgo time.Duration) *model.
 	require.NoError(t, d.Reserve())
 	require.NoError(t, d.AssignToWorker(acme.WorkerID, time.Now().Add(-startByAgo)))
 	d.MarkAccepted(time.Now().Add(-startByAgo))
-	_, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
 	require.NoError(t, repo.Save(ctx, d))
 	require.NoError(t, postgres.NewWorkerIntentRepository(f.db).AddRun(ctx, workerconn.RunIntent{Identity: acme, Attempt: d.ID(),

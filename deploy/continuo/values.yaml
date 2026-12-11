@@ -592,8 +592,8 @@ execution:
   # Job it creates. The chart creates it with no Role or RoleBinding, so it
   # holds no Kubernetes permission, and with its token not mounted; no Job pod
   # mounts one either.
-  # `name` reaches execution-controller and the worker as JOB_SERVICE_ACCOUNT,
-  # which both require at boot. `annotations` go on the ServiceAccount, and
+  # `name` reaches the worker as JOB_SERVICE_ACCOUNT, which it requires at
+  # boot. `annotations` go on the ServiceAccount, and
   # `imagePullSecrets`, when set, replaces the top-level imagePullSecrets on
   # it: the pull secrets Job pods pull team images and continuo's own images
   # with.

@@ -1267,7 +1267,7 @@ type Claim struct {
 	// The attempt's id.
 	Attempt string `protobuf:"bytes,1,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	// The Job an execution-controller of an earlier version created for the
-	// attempt itself, before every Job ran on the worker.
+	// attempt itself.
 	AdoptableJob  *AdoptableJob `protobuf:"bytes,2,opt,name=adoptable_job,json=adoptableJob,proto3" json:"adoptable_job,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -31,8 +31,8 @@ import (
 // which the worker answers with each attempt's exit record (every instance
 // is told of the StopRun once the transaction commits). A pending or reserved
 // row ends stopped at once: no Run of it was written, so no Job of it exists.
-// A started row that no worker holds yet (one started before execution-controller
-// handed every Job to the worker) moves to terminating; the pass that claims
+// A started row that no worker holds yet (one an execution-controller of an
+// earlier version started itself) moves to terminating; the pass that claims
 // such rows (workerreports.Service.ClaimEarlierAttempts) then writes its
 // worker a Claim and a Stop of it. Each attempt the cancel names is answered
 // too: a row that has ended has its last report sent again; an attempt with
@@ -153,7 +153,7 @@ func (h *RunCancelledHandler) stopRow(ctx context.Context, u uow.UnitOfWork, c *
 		return h.stopOnWorker(ctx, u, c, d, now)
 	}
 	if !d.AwaitsLaunch() {
-		if _, err := d.Stop(now); err != nil {
+		if err := d.Stop(now); err != nil {
 			return err
 		}
 		cmd := d.Command()
@@ -161,7 +161,7 @@ func (h *RunCancelledHandler) stopRow(ctx context.Context, u uow.UnitOfWork, c *
 			"run_id", cmd.RunID, "task_id", cmd.TaskID, "attempt", cmd.Attempt, "job_name", d.JobName())
 		return u.DeploymentsRepo().Save(ctx, d)
 	}
-	if _, err := d.StopBeforeLaunch(now); err != nil {
+	if err := d.StopBeforeLaunch(now); err != nil {
 		return err
 	}
 	if err := reports.Write(ctx, u.OutboxRepo(), d, pkgmodel.AttemptStatusStopped, ""); err != nil {
@@ -194,7 +194,7 @@ func (h *RunCancelledHandler) stopOnWorker(ctx context.Context, u uow.UnitOfWork
 			return u.DeploymentsRepo().Save(ctx, d)
 		}
 	}
-	if _, err := d.Stop(now); err != nil {
+	if err := d.Stop(now); err != nil {
 		return err
 	}
 	if d.AwaitingResult() && d.ExitDigest() == "" {

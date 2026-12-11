@@ -1497,6 +1497,7 @@ grep -q 'JOB_TTL_SECONDS: "1800"' "${tmp}/execution-null.yaml" \
 # of continuo that talks to Kubernetes. Its ServiceAccount mounts no token, and
 # no Role or RoleBinding names it, in every values topology.
 echo "--- execution-controller holds no Role and mounts no Kubernetes token"
+uv run --project scripts scripts/install-test/test-assert-component-holds-no-kubernetes-access.py -v
 for f in defaults byo-example byo-inline byo-secret credential-files; do
   uv run --project scripts scripts/install-test/assert-component-holds-no-kubernetes-access.py "${tmp}/${f}.yaml" execution-controller
 done

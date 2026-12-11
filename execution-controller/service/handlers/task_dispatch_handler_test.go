@@ -197,19 +197,26 @@ func decodeReport(t *testing.T, e *outbox.Entry) map[string]any {
 	return m
 }
 
-// A dispatch of a fenced run of which no record is held is stored done with
-// the outcome stopped and reported stopped, whatever run-controller knows of
-// it: with no record, no Run of the attempt was written, so no Job of it
-// runs. The dispatch holds the run before it reads the fence, no worker is
-// asked anything, and the stop is counted once the transaction commits.
+// A dispatch of a fenced run of which no record is held, that run-controller
+// knows as dispatched or whose tenant has no worker, is stored done with the
+// outcome stopped and reported stopped: no Run of the attempt was written, or
+// no worker could have run it. The dispatch holds the run before it reads the
+// fence, no worker is asked anything, and the stop is counted once the
+// transaction commits.
 func TestTaskDispatch_AFencedRunsAttemptWithNoRecordIsStoredStopped(t *testing.T) {
-	for _, known := range []pkgmodel.AttemptStatus{pkgmodel.AttemptStatusDispatched, pkgmodel.AttemptStatusRunning} {
-		t.Run(string(known), func(t *testing.T) {
+	for name, c := range map[string]struct {
+		known  pkgmodel.AttemptStatus
+		worker string
+	}{
+		"dispatched":                   {pkgmodel.AttemptStatusDispatched, "worker-1"},
+		"acknowledged, with no worker": {pkgmodel.AttemptStatusRunning, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
 			evt := acknowledgedWorkerDispatch()
-			evt.KnownStatus = known
+			evt.KnownStatus = c.known
 			repo := &stubDeploymentsRepo{}
 			out := &recordingOutbox{}
-			intents := &recordingIntents{worker: "worker-1"}
+			intents := &recordingIntents{worker: c.worker}
 			cancelled := &recordingCancelledRepo{fenced: true}
 			stops := &countedStops{}
 			u := newFakeUoW(repo, cancelled)
@@ -228,6 +235,7 @@ func TestTaskDispatch_AFencedRunsAttemptWithNoRecordIsStoredStopped(t *testing.T
 			assert.NotNil(t, stored.Facts().StopRequestedAt)
 			assert.False(t, stored.RunsOnWorker())
 			assert.Empty(t, intents.claims, "no worker is asked about the attempt")
+			assert.Empty(t, intents.stopRuns)
 			require.Len(t, out.created, 1)
 			report := decodeReport(t, out.created[0])
 			assert.Equal(t, "stopped", report["status"])
@@ -236,6 +244,41 @@ func TestTaskDispatch_AFencedRunsAttemptWithNoRecordIsStoredStopped(t *testing.T
 			assert.Equal(t, 1, stops.stopped)
 		})
 	}
+}
+
+// A dispatch of a fenced run's attempt run-controller knows as acknowledged,
+// of which no record is held, of a tenant with a worker: the attempt may run
+// on that worker, its record lost, so it is rebuilt terminating on the worker
+// and named in a StopRun of its run, as the run's cancel names such an
+// attempt, and reported queued; only the worker's answer, its exit record or
+// unknown_attempt, settles it stopped. Every instance hears of the StopRun
+// once the transaction commits.
+func TestTaskDispatch_AFencedRunsAcknowledgedAttemptWithNoRecordIsStoppedOnItsWorker(t *testing.T) {
+	evt := acknowledgedWorkerDispatch()
+	evt.KnownStatus = pkgmodel.AttemptStatusRunning
+	repo := &stubDeploymentsRepo{}
+	out := &recordingOutbox{}
+	intents := &recordingIntents{worker: "worker-1"}
+	notified := &notifiedIntents{}
+	stops := &countedStops{}
+	u := newFakeUoW(repo, &recordingCancelledRepo{fenced: true})
+	u.Outbox, u.WorkerIntents = out, intents
+	h := handlers.NewTaskDispatchHandler(fakeResolver{}, stops, false, quietLogger(), handlers.WithIntentNotifier(notified))
+
+	require.NoError(t, u.Begin(context.Background()))
+	require.NoError(t, h.Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, u.Commit())
+
+	stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
+	require.NotNil(t, stored)
+	assert.Equal(t, model.StatusTerminating, stored.Status(), "it waits for the worker's answer, holding its Job capacity")
+	assert.Equal(t, "worker-1", stored.WorkerID())
+	assert.NotNil(t, stored.Facts().StopRequestedAt)
+	assert.Equal(t, map[uuid.UUID][]uuid.UUID{evt.RunID: {stored.ID()}}, intents.stopRuns)
+	assert.Equal(t, []workerconn.Identity{{TenantID: "default", WorkerID: "worker-1"}}, notified.workers)
+	require.Len(t, out.created, 1)
+	assert.Equal(t, "queued", decodeReport(t, out.created[0])["status"])
+	assert.Zero(t, stops.stopped, "it is counted once the worker's answer stops it")
 }
 
 // A repeated dispatch of an attempt whose record is held is answered with the

@@ -240,11 +240,11 @@ func compileParamsOf(spec deploy.ValidationJobSpec) (legParams, error) {
 // build, its schema and table, each a valid label value.
 func legLabels(mode model.Mode, p legParams) map[string]string {
 	labels := map[string]string{
-		"app":          "dbt-job",
-		"mode":         string(mode),
-		"release-id":   labelValue(p.ReleaseID),
-		"node-id":      labelValue(p.NodeID),
-		"project_name": p.ProjectName,
+		recipe.AppLabel:  recipe.JobApp,
+		recipe.ModeLabel: string(mode),
+		"release-id":     labelValue(p.ReleaseID),
+		"node-id":        labelValue(p.NodeID),
+		"project_name":   p.ProjectName,
 	}
 	if mode != model.ModeCompile {
 		labels["schema_name"] = p.SchemaName

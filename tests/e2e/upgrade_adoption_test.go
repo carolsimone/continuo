@@ -70,8 +70,7 @@ func readEarlierAttemptObjects(t *testing.T, ctx context.Context, jobName string
 
 // TestE2E_Upgrade_AJobAnEarlierExecutionControllerCreatedIsAdoptedAndSettles
 // proves that an attempt an execution-controller of an earlier version started
-// itself, before every Job ran on the worker, settles after an upgrade from the
-// result its Job reaches. Such a version leaves behind a started deployments
+// itself settles, after an upgrade, with the result its Job reaches. Such a version leaves behind a started deployments
 // row that no worker holds, with no start-by time and no worker intent, and a
 // Job labelled with the attempt (app=dbt-job, task-id, attempt, run-id) but not
 // with a worker. The test makes one from a Job of the worker:

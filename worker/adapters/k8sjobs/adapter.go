@@ -27,6 +27,7 @@ import (
 	batchlisters "k8s.io/client-go/listers/batch/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/retry"
 )
 
 // jobNameLabel is the label the Job controller puts on every pod of a Job,
@@ -466,21 +467,40 @@ func heldJobOf(job *batchv1.Job) ports.HeldJob {
 // check and a stop) agree. It adopts any other only when it carries no worker
 // label, every label job names and an active deadline; then one merge patch,
 // which the API server refuses when the Job changed since the read, labels
-// the Job with the worker's id and notes the attempt, intent, the Job's
-// deadline as both its start timeout and its deadline, a stop on a start
-// error, and that the worker adopted it (annotationAdopted), whose pods carry
-// no worker label, so Observe reads them live.
+// the Job with the worker's id, notes the attempt, intent, the Job's deadline
+// as both its start timeout and its deadline, a stop on a start error, and
+// that the worker adopted it (annotationAdopted), whose pods carry no worker
+// label, so Observe reads them live, and gives it the time-to-live of the
+// worker's own Jobs (jobTTL). A patch the API server refuses for a change
+// since the read is tried again from the read, so an adoption that lost the
+// race to another of the same attempt finds the Job adopted.
 func (j *Jobs) Adopt(ctx context.Context, att string, intent uint64, job protocol.AdoptableJob) (ports.HeldJob, bool, error) {
 	if job.Name == "" {
 		return ports.HeldJob{}, false, nil
 	}
+	var held ports.HeldJob
+	var adopted bool
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var err error
+		held, adopted, err = j.adoptOnce(ctx, att, intent, job)
+		return err
+	})
+	if err != nil {
+		return ports.HeldJob{}, false, fmt.Errorf("adopt Job %s: %w", job.Name, err)
+	}
+	return held, adopted, nil
+}
+
+// adoptOnce is one read and, when the Job may be adopted, one patch of Adopt;
+// it returns the API server's conflict as it is.
+func (j *Jobs) adoptOnce(ctx context.Context, att string, intent uint64, job protocol.AdoptableJob) (ports.HeldJob, bool, error) {
 	jobs := j.clientset.BatchV1().Jobs(j.settings.Namespace)
 	existing, err := jobs.Get(ctx, job.Name, metav1.GetOptions{})
 	switch {
 	case k8serrors.IsNotFound(err):
 		return ports.HeldJob{}, false, nil
 	case err != nil:
-		return ports.HeldJob{}, false, fmt.Errorf("read Job %s to adopt it: %w", job.Name, err)
+		return ports.HeldJob{}, false, fmt.Errorf("read the Job: %w", err)
 	}
 	if existing.Labels[recipe.WorkerLabel] == j.settings.WorkerID && existing.Annotations[annotationAdopted] == "true" &&
 		existing.Annotations[annotationAttempt] == att {
@@ -496,23 +516,26 @@ func (j *Jobs) Adopt(ctx context.Context, att string, intent uint64, job protoco
 		}
 	}
 	deadline := strconv.FormatInt(*existing.Spec.ActiveDeadlineSeconds, 10)
-	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{
-		"resourceVersion": existing.ResourceVersion,
-		"labels":          map[string]string{recipe.WorkerLabel: j.settings.WorkerID},
-		"annotations": map[string]string{
-			annotationAttempt:          att,
-			annotationIntent:           strconv.FormatUint(intent, 10),
-			annotationStartTimeout:     deadline,
-			annotationDeadline:         deadline,
-			annotationStopOnStartError: "true",
-			annotationAdopted:          "true",
-		}}})
+	patch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{
+			"resourceVersion": existing.ResourceVersion,
+			"labels":          map[string]string{recipe.WorkerLabel: j.settings.WorkerID},
+			"annotations": map[string]string{
+				annotationAttempt:          att,
+				annotationIntent:           strconv.FormatUint(intent, 10),
+				annotationStartTimeout:     deadline,
+				annotationDeadline:         deadline,
+				annotationStopOnStartError: "true",
+				annotationAdopted:          "true",
+			}},
+		"spec": map[string]any{"ttlSecondsAfterFinished": jobTTL(j.settings)},
+	})
 	if err != nil {
 		return ports.HeldJob{}, false, err
 	}
 	adopted, err := jobs.Patch(ctx, job.Name, types.MergePatchType, patch, metav1.PatchOptions{})
 	if err != nil {
-		return ports.HeldJob{}, false, fmt.Errorf("adopt Job %s: %w", job.Name, err)
+		return ports.HeldJob{}, false, err
 	}
 	return heldJobOf(adopted), true, nil
 }

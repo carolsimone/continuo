@@ -90,9 +90,8 @@ func TestAnExitRecordIsRecordedOnce(t *testing.T) {
 // doing.
 func TestAJobDeletedAfterAStopIsStopped(t *testing.T) {
 	d := assigned(t)
-	effect, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
-	assert.Equal(t, model.StopTerminate, effect)
 	_, err = d.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingVanished, Digest: "sha256:bb"})
 	require.NoError(t, err)
 	assert.True(t, model.Classify(d.Facts()).Stopped)
@@ -120,7 +119,7 @@ func TestAWorkerEndingOtherThanStoppedIsTheAttemptsOwnResult(t *testing.T) {
 	stopped := func(t *testing.T) *model.Deployment {
 		t.Helper()
 		d := assigned(t)
-		_, err := d.Stop(time.Now())
+		err := d.Stop(time.Now())
 		require.NoError(t, err)
 		return d
 	}
@@ -205,7 +204,7 @@ func TestALateRunFailsWorkerOffline(t *testing.T) {
 	assert.Equal(t, pkgmodel.FailureClassInfra, v.Reason.Class())
 
 	asked := assigned(t)
-	_, err = asked.Stop(time.Now())
+	err = asked.Stop(time.Now())
 	require.NoError(t, err)
 	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalStartByPassed,
 		Digest: "sha256:late-stopped"})
@@ -228,7 +227,7 @@ func TestARunRefusedForAClockOffFailsWorkerNotReady(t *testing.T) {
 	assert.Equal(t, "the worker's clock is 15s ahead of continuo's database clock", off.Facts().Message)
 
 	asked := assigned(t)
-	_, err = asked.Stop(time.Now())
+	err = asked.Stop(time.Now())
 	require.NoError(t, err)
 	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: pkgmodel.WorkerRefusalClockOff,
 		Digest: "sha256:clock-stopped"})
@@ -241,7 +240,7 @@ func TestARunRefusedForAClockOffFailsWorkerNotReady(t *testing.T) {
 // it ends stopped.
 func TestAnUnknownAttemptIsStoppedWhenAStopWasAskedFor(t *testing.T) {
 	asked := assigned(t)
-	_, err := asked.Stop(time.Now())
+	err := asked.Stop(time.Now())
 	require.NoError(t, err)
 	_, err = asked.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingUnknownAttempt, Digest: "sha256:unknown"})
 	require.NoError(t, err)
@@ -299,7 +298,7 @@ func TestAnAcceptedAttemptWhoseJobIsGoneIsJobMissing(t *testing.T) {
 func TestAnAttemptAskedToStopWhoseJobIsGoneIsStopped(t *testing.T) {
 	d := assigned(t)
 	require.True(t, d.MarkAccepted(time.Now()))
-	_, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
 
 	require.NoError(t, d.LoseJob("the Job is gone"))
@@ -387,7 +386,7 @@ func TestNoPodOfAWorkerAttemptRunsPastItsWindow(t *testing.T) {
 // stopped, noting since when the worker is offline.
 func TestAStoppedAttemptOfAnOfflineWorkerEndsStoppedWithANote(t *testing.T) {
 	d := assigned(t)
-	_, err := d.Stop(time.Now())
+	err := d.Stop(time.Now())
 	require.NoError(t, err)
 	since := time.Date(2026, 12, 8, 10, 15, 0, 0, time.UTC)
 

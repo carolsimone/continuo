@@ -116,7 +116,7 @@ type Intent struct {
 // for an attempt it claims when it holds no Job of its own for the attempt: a
 // Job of this Name that carries no worker label and every one of these
 // Labels. An execution-controller of an earlier version created such a Job
-// itself, before every Job ran on the worker.
+// itself.
 type AdoptableJob struct {
 	Name   string
 	Labels map[string]string
