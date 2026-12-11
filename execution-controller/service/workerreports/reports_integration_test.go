@@ -4,6 +4,7 @@ package workerreports_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,7 +75,7 @@ type fixture struct {
 	lease    workerconn.Lease
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
@@ -101,7 +102,7 @@ func (f *fixture) stored(t *testing.T, key string) string {
 }
 
 // handed stores an attempt of acme's dbt model handed to acme's worker.
-func (f *fixture) handed(t *testing.T) *model.Deployment {
+func (f *fixture) handed(t testing.TB) *model.Deployment {
 	t.Helper()
 	return f.handedTask(t, command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		ScheduleName: "daily", ProjectName: "sales", SchemaName: "analytics", TableName: "fct_orders",
@@ -125,7 +126,7 @@ func (f *fixture) handedSeed(t *testing.T, family warehouse.Family, change func(
 }
 
 // handedTask stores the attempt cmd dispatches, handed to acme's worker.
-func (f *fixture) handedTask(t *testing.T, cmd command.DeployTask) *model.Deployment {
+func (f *fixture) handedTask(t testing.TB, cmd command.DeployTask) *model.Deployment {
 	t.Helper()
 	ctx := context.Background()
 	repo := postgres.NewDeploymentsRepository(f.db, logger())
@@ -940,4 +941,50 @@ func TestFailUnansweredRuns_AnAttemptThatCannotFailKeepsNoOtherWaiting(t *testin
 	assert.Equal(t, model.StatusDone, f.load(t, healthy.ID()).Status())
 	assert.Equal(t, model.StatusStarting, f.load(t, broken.ID()).Status(), "its transaction rolled back")
 	assert.Empty(t, f.runIntent(t, broken), "its Run is not withdrawn")
+}
+
+// refusalCount reads how many refusals of acme's worker for rule
+// worker_refusals holds.
+func (f *fixture) refusalCount(t *testing.T, rule pkgmodel.WorkerRefusal) int64 {
+	t.Helper()
+	var total int64
+	err := f.db.Get(&total, `SELECT total FROM worker_refusals WHERE tenant_id = $1 AND worker_id = $2 AND rule = $3`,
+		acme.TenantID, acme.WorkerID, string(rule))
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0
+	}
+	require.NoError(t, err)
+	return total
+}
+
+// A Run the worker refused for a rule of its recipe fails recipe_refused,
+// class invalid, which run-controller never retries, its message the
+// worker's sentence that names the rule; the refusal is counted once for the
+// worker and its rule, in the transaction that stores its record, and the
+// record sent again counts nothing.
+func TestExit_ARefusalIsCountedByItsRuleOnceAndFailsRecipeRefused(t *testing.T) {
+	for rule, sentence := range map[pkgmodel.WorkerRefusal]string{
+		pkgmodel.WorkerRefusalImageWithoutDigest: "refused (image_without_digest): container dbt-job runs the image acme/sales:v1, which names no sha256 digest",
+		pkgmodel.WorkerRefusalImageNotAllowed:    "refused (image_not_allowed): container dbt-job runs the image evil.io/sales@sha256:4be1, which is under none of the repositories the worker allows (acme)",
+		pkgmodel.WorkerRefusalDeadlineOverCap:    "refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum of 612000 seconds",
+	} {
+		t.Run(string(rule), func(t *testing.T) {
+			f := newFixture(t)
+			d := f.handed(t)
+			rec := model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: rule, PlatformText: sentence,
+				Digest: "sha256:" + uuid.NewString(), Intent: 3, DoneUpTo: 3}
+			ctx := context.Background()
+
+			require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+			require.NoError(t, f.svc.Exit(ctx, acme, d.ID(), rec))
+
+			assert.Equal(t, int64(1), f.refusalCount(t, rule))
+			reports := f.reports(t)
+			require.Len(t, reports, 1)
+			assert.Equal(t, pkgmodel.AttemptStatusFailed, reports[0].Status)
+			assert.Equal(t, string(pkgmodel.FailureReasonRecipeRefused), reports[0].FailureReason)
+			assert.Equal(t, string(pkgmodel.FailureClassInvalid), reports[0].FailureClass)
+			assert.Contains(t, reports[0].ErrorMessage, sentence)
+		})
+	}
 }

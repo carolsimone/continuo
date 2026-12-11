@@ -396,12 +396,14 @@ func (o *Owner) act(ctx context.Context, in protocol.Intent) {
 // record has the record sent again.
 func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	log := o.logger.With("number", number, "attempt", run.Attempt, "job_name", run.Recipe.Job.Name)
+	log.Info("Recipe received", "event", eventRecipeReceived, "recipe_digest", recipeDigest(run.Recipe),
+		"containers", containerLines(run.Recipe))
 	runID := run.Recipe.Job.Labels[recipe.RunLabel]
 	o.mu.Lock()
 	_, fenced := o.fenced[runID]
 	o.mu.Unlock()
 	if fenced && runID != "" {
-		log.Warn("Refusing a Run of a run that was stopped", "run", runID)
+		log.Warn("Refusing a Run of a run that was stopped", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRunFenced, "run", runID)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalRunFenced, PlatformText: "run " + runID + " was stopped before this Run reached the worker"})
 		return
@@ -410,30 +412,32 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	_, followed := o.held[run.Recipe.Job.Name]
 	o.mu.Unlock()
 	if reading := o.clock.Read(); !followed && reading.Off() {
-		log.Warn("Refusing a Run while the worker's clock is off", "clock", reading.String())
+		log.Warn("Refusing a Run while the worker's clock is off", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalClockOff, "clock", reading.String())
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalClockOff, PlatformText: clock.Refusal(reading)})
 		return
 	}
 	if now := o.now(); !followed && !run.StartBy.IsZero() && now.After(run.StartBy) {
-		log.Warn("Refusing a Run that arrived after its start-by time", "start_by", run.StartBy, "late_by", now.Sub(run.StartBy))
+		log.Warn("Refusing a Run that arrived after its start-by time", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalStartByPassed,
+			"start_by", run.StartBy, "late_by", now.Sub(run.StartBy))
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
 				"the Run reached the worker %s after its start-by time %s", now.Sub(run.StartBy).Round(time.Second), run.StartBy.UTC().Format(time.RFC3339))})
 		return
 	}
 	if err := run.Recipe.Check(); err != nil {
-		log.Warn("Refusing a recipe the worker cannot follow", "error", err)
+		log.Warn("Refusing a recipe the worker cannot follow", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalRecipeUnsupported, "error", err)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: err.Error()})
 		return
 	}
-	if refusal, refused := o.rules.Folders(run.Recipe); refused {
-		log.Warn("Refusing a recipe that lets a container write a folder a container with a Secret reads", "reason", refusal.Text)
+	if refusal, refused := o.rules.Check(run.Recipe); refused {
+		log.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
 		return
 	}
+	log.Info("Recipe accepted", "event", eventRecipeAccepted)
 	o.mu.Lock()
 	_, sealed := o.unstored[run.Attempt]
 	o.mu.Unlock()
@@ -451,7 +455,8 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingNameTaken, PlatformText: err.Error()})
 		return
 	case errors.Is(err, errStartByPassed):
-		log.Warn("The Run's start-by time passed before a creation try; no Job is created", "start_by", run.StartBy)
+		log.Warn("The Run's start-by time passed before a creation try; no Job is created", "event", eventRecipeRefused,
+			"rule", pkgmodel.WorkerRefusalStartByPassed, "start_by", run.StartBy)
 		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
 			Refusal: pkgmodel.WorkerRefusalStartByPassed, PlatformText: fmt.Sprintf(
 				"the Run's start-by time %s passed before its Job could be created", run.StartBy.UTC().Format(time.RFC3339))})
@@ -471,7 +476,7 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	}
 	done := o.ledger.DoneUpTo()
 	o.mu.Unlock()
-	log.Info("Run accepted", "adopted", adopted)
+	log.Info("Job created", "event", eventJobCreated, "adopted", adopted)
 	o.emit(protocol.Outgoing{Progress: &protocol.Progress{Attempt: run.Attempt, AcceptedIntent: number, DoneUpTo: done}})
 }
 
@@ -777,6 +782,7 @@ func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 		o.logger.Warn("Deleting the Job failed; deleted again at a later read that shows the Job still due", "job_name", h.name, "error", err)
 		return
 	}
+	o.logger.Info("Job deleted", "event", eventJobDeleted, "job_name", h.name, "attempt", h.attempt, "why", judged.Ending)
 	o.mu.Lock()
 	h.deleted = true
 	o.mu.Unlock()
@@ -1024,6 +1030,7 @@ func (o *Owner) cleanup(ctx context.Context) {
 			o.logger.Warn("Deleting a finished Job failed; tried again at the next cleanup", "job_name", j.Name, "error", err)
 			continue
 		}
-		o.logger.Info("Deleted a finished Job once its debugging window passed", "job_name", j.Name, "attempt", j.Attempt)
+		o.logger.Info("Deleted a finished Job once its debugging window passed", "event", eventJobDeleted, "job_name", j.Name,
+			"attempt", j.Attempt, "why", whyDebuggingWindowPassed)
 	}
 }

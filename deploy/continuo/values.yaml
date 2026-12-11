@@ -659,6 +659,35 @@ worker:
     # reads, or Kubernetes evicts the worker when the folder outgrows it.
     # Install-time only: it sizes a volume.
     diskSizeLimit: 6Gi
+  # The worker's rules for the recipe of each Job execution-controller hands it
+  # (docs/arch/components/worker.md, "Attempts"). A recipe that breaks one is
+  # refused before any Job is created: its attempt fails recipe_refused, which
+  # run-controller never retries, the message names the rule, and the worker
+  # writes the refusal in its own log and counts it by rule. Every image of a
+  # recipe must also be named by a sha256 digest: a release recorded without
+  # one fails until its project releases again with its digest.
+  recipes:
+    # Repositories a recipe's images may come from, besides the two the chart
+    # always allows: continuo's own (<global.imageRegistry>/
+    # <global.imageRepositoryPrefix>) and the team image prefix
+    # (global.teamImagePrefix, Docker Hub's library when empty), under which
+    # every dbt project's image lies. A Python project's release names its
+    # whole image, so list the registry of each Python project's image here
+    # that lies elsewhere: a registry host (registry.acme.com), a host and a
+    # path (ghcr.io/acme), or a Docker Hub namespace (acme), with no tag or
+    # digest. An image passes when its repository lies in one of them or below
+    # it. Reaches the worker as WORKER_ALLOWED_IMAGES, with the two the chart
+    # adds.
+    allowedImages: []
+    # The longest deadline a recipe may give its Job, in seconds, from 60 to
+    # 612000: a node's longest timeout, one week, plus the longest start
+    # timeout, two hours, the longest deadline continuo writes
+    # (WORKER_MAX_DEADLINE_SECONDS).
+    maxDeadlineSeconds: 612000
+    # The size limit of each scratch folder of a Job, an emptyDir, from 64Mi to
+    # 1Ti; Kubernetes evicts a pod whose folder outgrows it, and the attempt
+    # fails evicted, which run-controller retries (WORKER_SCRATCH_SIZE_LIMIT).
+    scratchSizeLimit: 10Gi
   # The forward proxy the worker's connection to execution-controller goes
   # through. The worker tunnels through it with CONNECT, unopened, and trusts
   # only the worker certificate authority: a proxy that inspects the traffic

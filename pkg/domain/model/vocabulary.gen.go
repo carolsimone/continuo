@@ -662,6 +662,12 @@ const (
 	WorkerRefusalClockOff WorkerRefusal = "clock_off"
 	// WorkerRefusalStampMismatch — a file the recipe stages in for a container with a secret does not match the stamp the worker made of it when a Job of its cluster staged it out (changed, of another release or path, made with another stamp key, or never stamped); a required one is refused before any container of the recipe runs, an optional one is left out.
 	WorkerRefusalStampMismatch WorkerRefusal = "stamp_mismatch"
+	// WorkerRefusalImageWithoutDigest — an image of the recipe is named by a tag, or by no tag and no digest, or by a digest that is not sha256, so it could be moved to other content and the worker creates no Job.
+	WorkerRefusalImageWithoutDigest WorkerRefusal = "image_without_digest"
+	// WorkerRefusalImageNotAllowed — an image of the recipe lies under none of the repositories the worker's settings allow (WORKER_ALLOWED_IMAGES), so the worker creates no Job.
+	WorkerRefusalImageNotAllowed WorkerRefusal = "image_not_allowed"
+	// WorkerRefusalDeadlineOverCap — the recipe gives its Job a deadline longer than the worker's maximum (WORKER_MAX_DEADLINE_SECONDS), so the worker creates no Job.
+	WorkerRefusalDeadlineOverCap WorkerRefusal = "deadline_over_cap"
 	// WorkerRefusalFolderRefused — a container that does not carry every secret of a container with a secret writes a scratch folder that container reads, outside a Job that runs a fix's code, so the worker creates no Job.
 	WorkerRefusalFolderRefused WorkerRefusal = "folder_refused"
 )
@@ -674,6 +680,9 @@ func WorkerRefusals() []WorkerRefusal {
 		WorkerRefusalStartByPassed,
 		WorkerRefusalClockOff,
 		WorkerRefusalStampMismatch,
+		WorkerRefusalImageWithoutDigest,
+		WorkerRefusalImageNotAllowed,
+		WorkerRefusalDeadlineOverCap,
 		WorkerRefusalFolderRefused,
 	}
 }
@@ -690,6 +699,12 @@ func (v WorkerRefusal) IsValid() bool {
 	case WorkerRefusalClockOff:
 		return true
 	case WorkerRefusalStampMismatch:
+		return true
+	case WorkerRefusalImageWithoutDigest:
+		return true
+	case WorkerRefusalImageNotAllowed:
+		return true
+	case WorkerRefusalDeadlineOverCap:
 		return true
 	case WorkerRefusalFolderRefused:
 		return true

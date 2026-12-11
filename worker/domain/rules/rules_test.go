@@ -18,7 +18,7 @@ const (
 	continuoDbt   = "ghcr.io/carolsimone/continuo-dbt@sha256:2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41c0ffee2c41"
 	runtime       = "ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07c0ffee9d07"
 	teamImage     = "acme/sales@sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
-	sidecarImage  = "acme/s3-sidecar:latest"
+	sidecarImage  = "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1"
 	warehouse     = "continuo-warehouse"
 	jobStorageKey = "continuo-job-s3"
 )
@@ -37,9 +37,14 @@ func golden(t *testing.T, name string) recipe.Recipe {
 // recipes' images: the continuo-dbt image's copy step is the worker's own,
 // and the runtime image reads a file continuo's side wrote only as data. The
 // tag the chart names beside the digest does not change which image it is.
+// The images come from continuo's own repositories, the team image prefix
+// acme and the registry of the Python project's images, which an operator
+// lists, and a Job may run for the longest deadline continuo writes.
 var workerRules = rules.Rules{
-	ContinuoDbt:    strings.Replace(continuoDbt, "@", ":v0.30.0@", 1),
-	ContinuoImages: []string{strings.Replace(runtime, "@", ":v0.18.0@", 1)},
+	ContinuoDbt:        strings.Replace(continuoDbt, "@", ":v0.30.0@", 1),
+	ContinuoImages:     []string{strings.Replace(runtime, "@", ":v0.18.0@", 1)},
+	AllowedImages:      []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"},
+	MaxDeadlineSeconds: 612000,
 }
 
 // dbtTask is a dbt task whose team container reads its parse cache with the

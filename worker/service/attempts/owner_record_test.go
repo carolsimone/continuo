@@ -1,0 +1,155 @@
+package attempts_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"testing"
+	"time"
+
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
+	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
+	"github.com/carolsimone/continuo/pkg/recipe"
+	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
+	"github.com/carolsimone/continuo/worker/domain/attempt"
+	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// eventsNamed returns the event word of each line of events, in order.
+func eventsNamed(events []map[string]any) []string {
+	var out []string
+	for _, e := range events {
+		out = append(out, e["event"].(string))
+	}
+	return out
+}
+
+// A Run whose recipe breaks one of the worker's rules creates no Job: its exit
+// record is refused, names the rule and says it in a sentence, the worker's
+// own metric counts it by its rule, and the local record has the recipe
+// received and its refusal with the rule.
+func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*recipe.Recipe)
+		rule   pkgmodel.WorkerRefusal
+		text   string
+	}{
+		"an image by tag": {func(r *recipe.Recipe) { r.Containers[0].Image = "acme/sales:v1" }, pkgmodel.WorkerRefusalImageWithoutDigest,
+			"refused (image_without_digest): container dbt-job runs the image acme/sales:v1, which names no sha256 digest"},
+		"an image from another registry": {func(r *recipe.Recipe) { r.Containers[0].Image = "registry.evil.io/sales@" + teamDigest },
+			pkgmodel.WorkerRefusalImageNotAllowed, "refused (image_not_allowed): container dbt-job runs the image registry.evil.io/sales@" + teamDigest +
+				", which is under none of the repositories the worker allows (acme, ghcr.io/carolsimone)"},
+		"a deadline over the maximum": {func(r *recipe.Recipe) { r.Job.DeadlineSeconds = 612001 }, pkgmodel.WorkerRefusalDeadlineOverCap,
+			"refused (deadline_over_cap): the Job's deadline of 612001 seconds is over the worker's maximum of 612000 seconds"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			jobs := newFakeJobs()
+			reg := pkgmetrics.New("worker")
+			r := startWith(t, jobs, attempts.Config{}, attempts.WithRefusals(workermetrics.New(reg)))
+			intent := run(1, "a-1", "job-1")
+			tc.change(&intent.Run.Recipe)
+			require.NoError(t, r.owner.Take(context.Background(), intent))
+
+			rec := r.nextExit(t)
+			assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+			assert.Equal(t, tc.rule, rec.Refusal)
+			assert.Equal(t, tc.text, rec.PlatformText)
+			jobs.mu.Lock()
+			assert.Zero(t, jobs.creates, "no Job is created")
+			jobs.mu.Unlock()
+			assert.Contains(t, scrape(reg), `continuo_worker_refusals_total{component="worker",rule="`+string(tc.rule)+`"} 1`+"\n")
+			events := r.logs.events()
+			require.Equal(t, []string{"recipe_received", "recipe_refused"}, eventsNamed(events))
+			assert.Equal(t, string(tc.rule), events[1]["rule"])
+		})
+	}
+}
+
+// The worker's own log has one line for every recipe it receives, with the
+// recipe's digest and each container's name, image, Secrets and command, and
+// one line for each decision: the recipe accepted, and its Job created.
+func TestTheLocalRecordHasALineForTheRecipeAndEachDecision(t *testing.T) {
+	r := start(t, newFakeJobs())
+	intent := run(7, "a-1", "job-1")
+	intent.Run.Recipe.Containers[0].Command = []string{"dbt", "run", "--select", "fct_orders"}
+	intent.Run.Recipe.Containers[0].Secrets = []string{"continuo-warehouse"}
+	intent.Run.Recipe.Containers[0].SecretKeys = []recipe.SecretKey{{Env: "AWS_ACCESS_KEY_ID", Secret: "continuo-job-s3", Key: "s3-access-key-id"}} //nolint:gosec // G101: the names of a Secret and its key, no credential
+	require.NoError(t, r.owner.Take(context.Background(), intent))
+	require.NotNil(t, r.next(t).Progress)
+
+	events := r.logs.events()
+	require.Equal(t, []string{"recipe_received", "recipe_accepted", "job_created"}, eventsNamed(events))
+	raw, err := recipe.Encode(intent.Run.Recipe)
+	require.NoError(t, err)
+	sum := sha256.Sum256(raw)
+	received := events[0]
+	assert.Equal(t, "sha256:"+hex.EncodeToString(sum[:]), received["recipe_digest"])
+	assert.InDelta(t, 7, received["number"], 0)
+	assert.Equal(t, "a-1", received["attempt"])
+	assert.Equal(t, "job-1", received["job_name"])
+	assert.Equal(t, []any{map[string]any{"name": "dbt-job", "image": "acme/sales@" + teamDigest,
+		"secrets": []any{"continuo-warehouse", "continuo-job-s3"}, "command": []any{"dbt", "run", "--select", "fct_orders"}}},
+		received["containers"])
+	for _, e := range events[1:] {
+		assert.Equal(t, "a-1", e["attempt"])
+		assert.Equal(t, "job-1", e["job_name"])
+	}
+	assert.Equal(t, false, events[2]["adopted"])
+}
+
+// Every Job the worker deletes has its line in the local record, with why:
+// the word it judged a Job by that cannot run, stopped for a Stop, and the
+// debugging window passed for a Job whose record was stored.
+func TestEveryDeletedJobHasItsLineInTheLocalRecord(t *testing.T) {
+	deleted := func(r rig) []map[string]any {
+		var out []map[string]any
+		for _, e := range r.logs.events() {
+			if e["event"] == "job_deleted" {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+
+	r := start(t, newFakeJobs())
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	r.next(t)
+	r.jobs.set("job-1", attempt.Observation{JobPresent: true, Pods: []attempt.Pod{{Phase: "Pending",
+		Main: attempt.Container{Name: "dbt-job", WaitingReason: "ErrImagePull", WaitingMessage: "denied"}}}}, "")
+	r.nextExit(t)
+	require.Len(t, deleted(r), 1)
+	assert.Equal(t, map[string]any{"job_name": "job-1", "attempt": "a-1", "why": string(pkgmodel.WorkerEndingImagePullFailed)},
+		pick(deleted(r)[0], "job_name", "attempt", "why"))
+
+	r = start(t, newFakeJobs())
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-2", "job-2")))
+	r.next(t)
+	r.jobs.mu.Lock()
+	r.jobs.podsOutliveDelete = false
+	r.jobs.mu.Unlock()
+	require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-2")))
+	require.Eventually(t, func() bool { return len(deleted(r)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, string(pkgmodel.WorkerEndingStopped), deleted(r)[0]["why"])
+
+	r = start(t, newFakeJobs())
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-3", "job-3")))
+	r.next(t)
+	r.jobs.set("job-3", ended(0), "done")
+	rec := r.nextExit(t)
+	r.owner.Stored(protocol.ExitStored{Attempt: "a-3", Digest: rec.Digest})
+	require.Eventually(t, func() bool { return len(deleted(r)) == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, map[string]any{"job_name": "job-3", "attempt": "a-3", "why": "debugging_window_passed"},
+		pick(deleted(r)[0], "job_name", "attempt", "why"))
+}
+
+// pick returns the fields of m that keys name.
+func pick(m map[string]any, keys ...string) map[string]any {
+	out := map[string]any{}
+	for _, k := range keys {
+		out[k] = m[k]
+	}
+	return out
+}

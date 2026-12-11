@@ -15,6 +15,7 @@ import (
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/worker/domain/rules"
 	"golang.org/x/net/http/httpproxy"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // Name is the component's name in logs and on every metric series.
@@ -54,6 +55,20 @@ const (
 	// chart's worker.files.streams reaches up to MaxFileStreams.
 	defaultFileStreams = 8
 	MaxFileStreams     = 256
+	// MaxDeadlineSeconds is the longest deadline a recipe may give its Job
+	// (WORKER_MAX_DEADLINE_SECONDS), and its default: a node's longest
+	// timeout, one week, plus the longest start timeout, two hours, the
+	// longest deadline execution-controller writes. minDeadlineCap is the
+	// shortest maximum the worker accepts.
+	MaxDeadlineSeconds = 7*24*60*60 + 2*60*60
+	minDeadlineCap     = 60
+	// defaultScratchSizeLimit, MinScratchSizeLimit and MaxScratchSizeLimit
+	// are how many bytes each scratch folder of a Job may hold
+	// (WORKER_SCRATCH_SIZE_LIMIT): its default and the range the worker
+	// accepts, the chart's worker.scratchSizeLimit range.
+	defaultScratchSizeLimit = 10 << 30
+	MinScratchSizeLimit     = 64 << 20
+	MaxScratchSizeLimit     = 1 << 40
 )
 
 // WorkerIDPattern is what a worker id must match: 1 to 63 lowercase letters,
@@ -126,12 +141,19 @@ type Config struct {
 	FileCacheBytes  int64
 	FileBufferBytes int64
 	FileStreams     int
-	// Rules are the worker's rules about what a pod's containers may receive
-	// and write, with continuo's own images: the continuo-dbt image whose
-	// install step is the worker's own copy of the program
-	// (CONTINUO_DBT_IMAGE), and the images that read a file continuo's side
-	// wrote only as data (CONTINUO_IMAGES, a comma-separated list).
+	// Rules are the worker's rules about what a recipe may ask for and what a
+	// pod's containers may receive and write, with continuo's own images: the
+	// continuo-dbt image whose install step is the worker's own copy of the
+	// program (CONTINUO_DBT_IMAGE), the images that read a file continuo's
+	// side wrote only as data (CONTINUO_IMAGES, a comma-separated list), the
+	// repositories a recipe's images may come from (WORKER_ALLOWED_IMAGES, a
+	// comma-separated list) and the longest deadline a recipe may give its
+	// Job (WORKER_MAX_DEADLINE_SECONDS).
 	Rules rules.Rules
+	// ScratchSizeLimitBytes is how many bytes each scratch folder of a Job
+	// may hold (WORKER_SCRATCH_SIZE_LIMIT, a Kubernetes quantity such as
+	// 10Gi): the size limit of its emptyDir.
+	ScratchSizeLimitBytes int64
 }
 
 // Load reads the configuration, recording missing and invalid values on v.
@@ -168,8 +190,51 @@ func Load(v *pkgconfig.Validator) Config {
 		FileCacheBytes:                int64(wholeNumber(v, "WORKER_FILE_CACHE_BYTES", defaultFileCacheBytes, MinFileCacheBytes, MaxFileCacheBytes)),
 		FileBufferBytes:               int64(wholeNumber(v, "WORKER_FILE_BUFFER_BYTES", defaultFileBufferBytes, MinFileBufferBytes, MaxFileBufferBytes)),
 		FileStreams:                   wholeNumber(v, "WORKER_FILE_STREAMS", defaultFileStreams, 1, MaxFileStreams),
-		Rules:                         rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v)},
+		Rules: rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v),
+			AllowedImages: allowedImages(v),
+			MaxDeadlineSeconds: uint32(wholeNumber(v, "WORKER_MAX_DEADLINE_SECONDS", //nolint:gosec // G115: bounded by MaxDeadlineSeconds
+				MaxDeadlineSeconds, minDeadlineCap, MaxDeadlineSeconds))},
+		ScratchSizeLimitBytes: scratchSizeLimit(v),
 	}
+}
+
+// allowedImages reads WORKER_ALLOWED_IMAGES, required: the repositories a
+// recipe's images may come from, separated by commas, each a registry host, a
+// host and a path, or a Docker Hub namespace (rules.ValidRepository).
+func allowedImages(v *pkgconfig.Validator) []string {
+	var entries []string
+	for entry := range strings.SplitSeq(os.Getenv("WORKER_ALLOWED_IMAGES"), ",") {
+		entry = strings.TrimSpace(entry)
+		switch {
+		case entry == "":
+			continue
+		case !rules.ValidRepository(entry):
+			v.Add(fmt.Sprintf("WORKER_ALLOWED_IMAGES (invalid entry %q: expected a registry host, a host and a path, or a Docker Hub namespace, with no scheme, tag or digest)", entry))
+			return nil
+		}
+		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		v.Add("WORKER_ALLOWED_IMAGES")
+	}
+	return entries
+}
+
+// scratchSizeLimit reads WORKER_SCRATCH_SIZE_LIMIT, a Kubernetes quantity of
+// whole bytes from MinScratchSizeLimit to MaxScratchSizeLimit; unset selects
+// defaultScratchSizeLimit.
+func scratchSizeLimit(v *pkgconfig.Validator) int64 {
+	raw := strings.TrimSpace(os.Getenv("WORKER_SCRATCH_SIZE_LIMIT"))
+	if raw == "" {
+		return defaultScratchSizeLimit
+	}
+	q, err := resource.ParseQuantity(raw)
+	if err != nil || q.Cmp(*resource.NewQuantity(q.Value(), resource.BinarySI)) != 0 ||
+		q.Value() < MinScratchSizeLimit || q.Value() > MaxScratchSizeLimit {
+		v.Add(fmt.Sprintf("WORKER_SCRATCH_SIZE_LIMIT (invalid value %q: expected a whole number of bytes from 64Mi to 1Ti, such as 10Gi)", raw))
+		return defaultScratchSizeLimit
+	}
+	return q.Value()
 }
 
 // continuoImages reads CONTINUO_IMAGES, required: continuo's own images that

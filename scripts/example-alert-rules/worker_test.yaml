@@ -73,3 +73,24 @@ tests:
           - exp_labels: {severity: critical, tenant: acme, worker: worker}
             exp_annotations:
               summary: "Two processes hold the key of worker worker of tenant acme: a stolen key or a second copy of the worker"
+  # A recipe refused for one of the worker's rules fires, naming the tenant and
+  # the rule; a refusal that follows the worker's state, such as its clock,
+  # fires nothing.
+  - interval: 1m
+    input_series:
+      - series: 'continuo_worker_recipe_refusals_total{component="execution-controller",pod="ec-1",rule="image_without_digest",tenant="acme",worker="worker"}'
+        values: '0x10 1x10'
+      - series: 'continuo_worker_recipe_refusals_total{component="execution-controller",pod="ec-2",rule="image_without_digest",tenant="acme",worker="worker"}'
+        values: '0x10 1x10'
+      - series: 'continuo_worker_recipe_refusals_total{component="execution-controller",pod="ec-1",rule="clock_off",tenant="acme",worker="worker"}'
+        values: '0x10 3x10'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: WorkerRefusal
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: WorkerRefusal
+        exp_alerts:
+          - exp_labels: {severity: warning, tenant: acme, worker: worker, rule: image_without_digest}
+            exp_annotations:
+              summary: "Worker worker of tenant acme refused a recipe that breaks its rule image_without_digest"

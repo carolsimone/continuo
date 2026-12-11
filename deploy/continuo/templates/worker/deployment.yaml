@@ -92,6 +92,16 @@ spec:
             # data, so it may receive one no worker stamped.
             - name: CONTINUO_IMAGES
               value: {{ include "continuo.validation.image" . | quote }}
+            # The worker's rules for recipes (worker.recipes): the repositories
+            # their images may come from, continuo's own and the team image
+            # prefix first, the longest deadline and the size of each scratch
+            # folder.
+            - name: WORKER_ALLOWED_IMAGES
+              value: {{ include "continuo.worker.allowedImages" . | quote }}
+            - name: WORKER_MAX_DEADLINE_SECONDS
+              value: {{ include "continuo.worker.maxDeadlineSeconds" . | quote }}
+            - name: WORKER_SCRATCH_SIZE_LIMIT
+              value: {{ include "continuo.worker.scratchSizeLimit" . | quote }}
             {{- with ($w.proxy | default dict) }}
             {{- if .httpsProxy }}
             # The forward proxy of the connection to execution-controller

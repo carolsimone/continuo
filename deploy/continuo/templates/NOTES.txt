@@ -173,6 +173,25 @@ agentRemediation.files names the gate step as release_check
 
 {{- if .Release.IsUpgrade }}
 
+BREAKING: the worker refuses a recipe that breaks its rules (worker.recipes)
+before it creates a Job, and the attempt fails recipe_refused, which
+run-controller never retries; the message names the rule. Before the upgrade:
+- Every image must be named by a sha256 digest. A project whose stored release
+  names its image without one fails until it releases again with its digest.
+- Every image must lie under a repository the worker allows: continuo's own,
+  the team image prefix and worker.recipes.allowedImages
+  ({{ include "continuo.worker.allowedImages" . }} in this release). List
+  the registry of each Python project whose image lies elsewhere in
+  worker.recipes.allowedImages.
+- A chart rendered at another global.imageTag than its own, or from a
+  checkout, names continuo's own images by tag: record their digests in the
+  chart first (scripts/release/pin-image-digests.sh <chart> <tag> <owner>).
+  Images side-loaded onto the nodes (global.imageRegistry "") have no digest:
+  push them to a registry the cluster pulls from.
+{{- end }}
+
+{{- if .Release.IsUpgrade }}
+
 BREAKING: a type file counts the drafts a cluster gets in one try with the
 key drafts. If agentRemediation.files holds a type file, rename its
 agent.rounds to agent.drafts before the upgrade, and in a fixture write the

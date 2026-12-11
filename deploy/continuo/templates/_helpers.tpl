@@ -2707,6 +2707,38 @@ such block still renders.
 {{- dig "files" "streams" 8 (.Values.worker | default dict) | int -}}
 {{- end -}}
 
+{{/* The repositories a recipe's images may come from (WORKER_ALLOWED_IMAGES):
+     continuo's own, <global.imageRegistry>/<global.imageRepositoryPrefix>
+     (the prefix alone, a Docker Hub namespace, with no registry), the team
+     image prefix (global.teamImagePrefix; Docker Hub's library when empty,
+     where a bare project name lies), then worker.recipes.allowedImages,
+     comma-separated. */}}
+{{- define "continuo.worker.allowedImages" -}}
+{{- $own := .Values.global.imageRepositoryPrefix -}}
+{{- if .Values.global.imageRegistry -}}
+{{- $own = printf "%s/%s" .Values.global.imageRegistry .Values.global.imageRepositoryPrefix -}}
+{{- end -}}
+{{- $team := .Values.global.teamImagePrefix | default "docker.io/library" -}}
+{{- $extra := dig "recipes" "allowedImages" list (.Values.worker | default dict) -}}
+{{- join "," (concat (list $own $team) $extra | uniq) -}}
+{{- end -}}
+
+{{- define "continuo.worker.maxDeadlineSeconds" -}}
+{{- dig "recipes" "maxDeadlineSeconds" 612000 (.Values.worker | default dict) | int -}}
+{{- end -}}
+
+{{- define "continuo.worker.scratchSizeLimit" -}}
+{{- $limit := dig "recipes" "scratchSizeLimit" "10Gi" (.Values.worker | default dict) -}}
+{{- $n := regexReplaceAll "(Mi|Gi|Ti)$" $limit "" | int -}}
+{{- $mi := $n -}}
+{{- if hasSuffix "Gi" $limit }}{{ $mi = mul $n 1024 }}{{ end -}}
+{{- if hasSuffix "Ti" $limit }}{{ $mi = mul $n 1048576 }}{{ end -}}
+{{- if or (lt $mi 64) (gt $mi 1048576) -}}
+{{- fail (printf "worker.recipes.scratchSizeLimit=%q is outside 64Mi to 1Ti" $limit) -}}
+{{- end -}}
+{{- $limit -}}
+{{- end -}}
+
 {{- define "continuo.worker.fileDiskSizeLimit" -}}
 {{- dig "files" "diskSizeLimit" "6Gi" (.Values.worker | default dict) -}}
 {{- end -}}

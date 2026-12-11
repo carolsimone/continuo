@@ -3,7 +3,9 @@ package k8sjobs_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // goldenDir holds the golden files execution-controller's tests write: for
@@ -58,8 +61,9 @@ func goldenSettings(t testing.TB) k8sjobs.Settings {
 	links, err := filelink.NewSigner(key)
 	require.NoError(t, err)
 	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job",
-		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links},
-		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, ContinuoImages: []string{goldenRuntime}}}
+		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links}, ScratchSizeLimitBytes: 10 << 30,
+		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, ContinuoImages: []string{goldenRuntime},
+			AllowedImages: []string{"ghcr.io/carolsimone", "acme", "registry.acme.com"}, MaxDeadlineSeconds: 612000}}
 }
 
 func readGoldenRecipe(t testing.TB, name string) recipe.Recipe {
@@ -93,7 +97,9 @@ func readGoldenRecipe(t testing.TB, name string) recipe.Recipe {
 //     an offline worker (Kubernetes' default, written out);
 //   - Kubernetes' own time-to-live a week past the worker's debugging window
 //     (none in these settings), a last resort: the worker deletes the Job
-//     once its exit record is stored and the debugging window passed.
+//     once its exit record is stored and the debugging window passed;
+//   - every scratch folder limited to the worker's size (10Gi in these
+//     settings).
 func plannedChanges(t *testing.T, s k8sjobs.Settings, job *batchv1.Job) {
 	t.Helper()
 	spec := &job.Spec.Template.Spec
@@ -117,6 +123,9 @@ func plannedChanges(t *testing.T, s k8sjobs.Settings, job *batchv1.Job) {
 		break
 	}
 	spec.Volumes = slices.DeleteFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Name == "tmp-hydrate-parse-cache" })
+	for _, v := range spec.Volumes {
+		v.EmptyDir.SizeLimit = resource.NewQuantity(s.ScratchSizeLimitBytes, resource.BinarySI)
+	}
 	for _, list := range [][]corev1.Container{spec.InitContainers, spec.Containers} {
 		for i := range list {
 			list[i].ImagePullPolicy = corev1.PullIfNotPresent
@@ -161,5 +170,54 @@ func TestTheJobOfEachGoldenRecipeIsExecutionControllersJob(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, string(want), string(gotJSON))
 		})
+	}
+}
+
+// Whatever a recipe asks for, the Job the worker builds from it keeps the
+// worker's fixed rules: a Job in the worker's namespace that Kubernetes never
+// retries, a pod with no host network, process or IPC namespace, no host port
+// and no Kubernetes token, whose only volumes are empty scratch folders with
+// the worker's size limit, and whose every container runs under Kubernetes'
+// Restricted settings (no privilege, no escalation, every capability dropped,
+// the RuntimeDefault seccomp profile, a user other than root) in the working
+// folder its image names.
+func TestEveryGoldenRecipesJobKeepsTheWorkersFixedRules(t *testing.T) {
+	paths, err := filepath.Glob(goldenDir + "*.recipe.json")
+	require.NoError(t, err)
+	require.NotEmpty(t, paths)
+	settings := goldenSettings(t)
+	for _, p := range paths {
+		name := strings.TrimSuffix(filepath.Base(p), ".recipe.json")
+		job := k8sjobs.JobOf(settings, readGoldenRecipe(t, name), "attempt-1", 1, goldenNow)
+		spec := job.Spec.Template.Spec
+		assert.Equal(t, "continuo-jobs", job.Namespace, name)
+		require.NotNil(t, job.Spec.BackoffLimit, name)
+		assert.Zero(t, *job.Spec.BackoffLimit, name)
+		assert.False(t, spec.HostNetwork || spec.HostPID || spec.HostIPC, name)
+		require.NotNil(t, spec.AutomountServiceAccountToken, name)
+		assert.False(t, *spec.AutomountServiceAccountToken, name)
+		for _, v := range spec.Volumes {
+			require.NotNil(t, v.EmptyDir, "%s: volume %s", name, v.Name)
+			require.NotNil(t, v.EmptyDir.SizeLimit, "%s: volume %s", name, v.Name)
+			assert.Equal(t, int64(10<<30), v.EmptyDir.SizeLimit.Value(), "%s: volume %s", name, v.Name)
+		}
+		require.NotNil(t, spec.SecurityContext, name)
+		require.NotNil(t, spec.SecurityContext.SeccompProfile, name)
+		assert.Equal(t, corev1.SeccompProfileTypeRuntimeDefault, spec.SecurityContext.SeccompProfile.Type, name)
+		require.NotNil(t, spec.SecurityContext.RunAsNonRoot, name)
+		assert.True(t, *spec.SecurityContext.RunAsNonRoot, name)
+		for _, c := range slices.Concat(spec.InitContainers, spec.Containers) {
+			assert.Empty(t, c.WorkingDir, "%s: container %s", name, c.Name)
+			for _, port := range c.Ports {
+				assert.Zero(t, port.HostPort, "%s: container %s", name, c.Name)
+			}
+			sc := c.SecurityContext
+			require.NotNil(t, sc, "%s: container %s", name, c.Name)
+			assert.False(t, sc.Privileged != nil && *sc.Privileged, "%s: container %s", name, c.Name)
+			require.NotNil(t, sc.AllowPrivilegeEscalation, "%s: container %s", name, c.Name)
+			assert.False(t, *sc.AllowPrivilegeEscalation, "%s: container %s", name, c.Name)
+			require.NotNil(t, sc.Capabilities, "%s: container %s", name, c.Name)
+			assert.Equal(t, []corev1.Capability{"ALL"}, sc.Capabilities.Drop, "%s: container %s", name, c.Name)
+		}
 	}
 }

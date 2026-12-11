@@ -31,3 +31,7 @@ _Avoid_: hydration, file sync, sidecar
 **Shared-folder rule**:
 The worker's rule that a scratch folder a container with a Secret reads is written only by containers that carry every one of its Secrets, or by the worker's own steps. The worker refuses a recipe that breaks it, outside a Job that runs a fix's code, with `folder_refused`, before any Job exists. It and the rule that a container with a Secret reads only a file that matches its stamp are the worker's rules.
 _Avoid_: folder policy, mount rule, policy file (the tenant's own list)
+
+**Local record**:
+The lines the worker writes in its own log, in its own cluster, for every recipe it receives (its digest, and each container's image, Secrets and command) and every decision it takes on one: accepted, refused with its rule, Job created, Job deleted. A company's own security tools read them to check what ran without asking continuo.
+_Avoid_: audit log (the ui's audit lines are another thing), journal, trail

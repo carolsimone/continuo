@@ -139,11 +139,16 @@ spec:
             # (execution-controller-deployment.yaml): continuo-dbt's, whose
             # install step is the worker's own copy of the program, and the
             # validation runtime's, which reads a file continuo's side wrote
-            # only as data.
+            # only as data. Each is written by tag for people to read; the
+            # scripts that apply this manifest name it by the digest setup
+            # recorded (registry_pin_refs), as they do execution-controller's.
             - name: CONTINUO_DBT_IMAGE
               value: "localhost:5001/continuo-dbt:latest"
             - name: CONTINUO_IMAGES
               value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0"
+            # Every image a Job of the e2e runs lies in the local registry.
+            - name: WORKER_ALLOWED_IMAGES
+              value: "localhost:5001"
           readinessProbe:
             httpGet:
               path: /ready

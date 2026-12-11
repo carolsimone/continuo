@@ -1,8 +1,14 @@
-// Package rules holds the worker's rules about what the containers of a pod
-// may receive and write, which it checks from a recipe alone, knowing nothing
-// of dbt or node kinds. A container "with a secret" is one that reads a
-// Secret, whole or by key; its secrets are the names of those Secrets.
+// Package rules holds the worker's rules about what a recipe may ask for and
+// what the containers of a pod may receive and write, which it checks from a
+// recipe alone, knowing nothing of dbt or node kinds. A container "with a
+// secret" is one that reads a Secret, whole or by key; its secrets are the
+// names of those Secrets.
 //
+//   - Images: every image is named by a sha256 digest, so no one can move it to
+//     other content (image_without_digest), and lies under a repository the
+//     worker's settings allow (image_not_allowed).
+//   - Time: the Job's deadline is at most the worker's maximum
+//     (deadline_over_cap).
 //   - Stamped files: a file a container with a secret reads reaches it only
 //     once its stamp matched (domain/stamp), so code changed on continuo's
 //     side never runs with the tenant's login. Two kinds of container are left
@@ -37,6 +43,54 @@ type Rules struct {
 	// ContinuoImages lists continuo's own images that read a file continuo's side
 	// wrote only as data (CONTINUO_IMAGES).
 	ContinuoImages []string
+	// AllowedImages are the repositories the images of a recipe may come from
+	// (WORKER_ALLOWED_IMAGES): a registry host, a host and a path, or a Docker
+	// Hub namespace with no host ("acme" is docker.io/acme). An image passes
+	// when its repository lies in one of them or below it. None allows no
+	// image.
+	AllowedImages []string
+	// MaxDeadlineSeconds is the longest deadline a recipe may give its Job
+	// (WORKER_MAX_DEADLINE_SECONDS); 0 allows none.
+	MaxDeadlineSeconds uint32
+}
+
+// Check returns the first rule r breaks, and true, checking in this order:
+// every image is named by a sha256 digest (image_without_digest), every image
+// lies under an allowed repository (image_not_allowed), the Job's deadline is
+// at most MaxDeadlineSeconds (deadline_over_cap), and the shared folders
+// (Folders). The zero Rules allow no image and no deadline.
+func (rs Rules) Check(r recipe.Recipe) (Refusal, bool) {
+	for _, c := range r.Containers {
+		if _, digest, _ := strings.Cut(c.Image, "@"); !sha256Digest.MatchString(digest) {
+			return Refusal{Rule: pkgmodel.WorkerRefusalImageWithoutDigest, Text: fmt.Sprintf(
+				"container %s runs the image %s, which names no sha256 digest", c.Name, c.Image)}, true
+		}
+	}
+	for _, c := range r.Containers {
+		if !rs.allowed(c.Image) {
+			return Refusal{Rule: pkgmodel.WorkerRefusalImageNotAllowed, Text: fmt.Sprintf(
+				"container %s runs the image %s, which is under none of the repositories the worker allows (%s)",
+				c.Name, c.Image, strings.Join(rs.AllowedImages, ", "))}, true
+		}
+	}
+	if r.Job.DeadlineSeconds > rs.MaxDeadlineSeconds {
+		return Refusal{Rule: pkgmodel.WorkerRefusalDeadlineOverCap, Text: fmt.Sprintf(
+			"the Job's deadline of %d seconds is over the worker's maximum of %d seconds", r.Job.DeadlineSeconds, rs.MaxDeadlineSeconds)}, true
+	}
+	return rs.Folders(r)
+}
+
+// allowed reports whether the image lies under one of AllowedImages; an image
+// or an entry that does not follow the reference grammar matches nothing.
+func (rs Rules) allowed(image string) bool {
+	ref, ok := parseImage(image)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(rs.AllowedImages, func(entry string) bool {
+		repo, ok := parseRepository(entry)
+		return ok && ref.under(repo)
+	})
 }
 
 // Refusal is a rule a recipe breaks: its word and a sentence for a person.

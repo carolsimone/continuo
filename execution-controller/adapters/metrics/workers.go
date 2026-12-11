@@ -6,6 +6,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgmetrics "github.com/carolsimone/continuo/pkg/metrics"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -25,12 +26,14 @@ type WorkerCollector struct {
 	leaseAge    *prometheus.Desc
 	takeovers   *prometheus.Desc
 	clockOffset *prometheus.Desc
+	refusals    *prometheus.Desc
 }
 
 // NewWorkerCollector registers the workers' series on reg, read through
 // source: continuo_worker_connected, continuo_worker_disconnects_total,
 // continuo_worker_offline_seconds, continuo_worker_lease_age_seconds,
-// continuo_worker_takeovers_total and continuo_worker_clock_offset_seconds.
+// continuo_worker_takeovers_total, continuo_worker_clock_offset_seconds and
+// continuo_worker_recipe_refusals_total.
 func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatusReader) *WorkerCollector {
 	labels := []string{"tenant", "worker"}
 	c := &WorkerCollector{source: source,
@@ -46,6 +49,9 @@ func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatus
 			"Connections of the worker that kept sending messages after a newer connection took its lease: two processes hold the worker's key.", labels, nil),
 		clockOffset: prometheus.NewDesc("continuo_worker_clock_offset_seconds",
 			"The worker's clock minus the database's clock, as the worker last reported it; positive when the worker is ahead.", labels, nil),
+		refusals: prometheus.NewDesc("continuo_worker_recipe_refusals_total",
+			"Runs the worker refused before it created a Job, by the worker_refusal word of the rule, counted when execution-controller stored the refused exit record.",
+			[]string{"tenant", "worker", "rule"}, nil),
 	}
 	reg.Register(c)
 	return c
@@ -53,7 +59,7 @@ func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatus
 
 // Describe sends the descriptors of every workers' series.
 func (c *WorkerCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range []*prometheus.Desc{c.connected, c.disconnects, c.offline, c.leaseAge, c.takeovers, c.clockOffset} {
+	for _, d := range []*prometheus.Desc{c.connected, c.disconnects, c.offline, c.leaseAge, c.takeovers, c.clockOffset, c.refusals} {
 		ch <- d
 	}
 }
@@ -86,6 +92,9 @@ func (c *WorkerCollector) Collect(ch chan<- prometheus.Metric) {
 			ch <- prometheus.MustNewConstMetric(c.leaseAge, prometheus.GaugeValue, age.Seconds(), tenant, worker)
 		}
 		ch <- prometheus.MustNewConstMetric(c.takeovers, prometheus.CounterValue, float64(s.Takeovers), tenant, worker)
+		for _, rule := range pkgmodel.WorkerRefusals() {
+			ch <- prometheus.MustNewConstMetric(c.refusals, prometheus.CounterValue, float64(s.Refusals[rule]), tenant, worker, string(rule))
+		}
 		if s.ClockOffset.Known {
 			ch <- prometheus.MustNewConstMetric(c.clockOffset, prometheus.GaugeValue, s.ClockOffset.Seconds, tenant, worker)
 		}

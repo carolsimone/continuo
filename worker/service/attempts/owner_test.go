@@ -1,10 +1,11 @@
 package attempts_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/carolsimone/continuo/pkg/validationresult"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/service/attempts"
 	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
@@ -382,6 +384,42 @@ type rig struct {
 	owner *attempts.Owner
 	jobs  *fakeJobs
 	files *fakeFiles
+	logs  *logLines
+}
+
+// testRules are the worker's rules as the chart sets them for these tests'
+// images: the team image prefix acme and continuo's own repositories, and
+// the longest deadline continuo writes.
+var testRules = rules.Rules{AllowedImages: []string{"acme", "ghcr.io/carolsimone"}, MaxDeadlineSeconds: 612000}
+
+// teamDigest is the digest the tests' team image is named by.
+const teamDigest = "sha256:4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1c0ffee4be1"
+
+// logLines is the owner's log, one JSON object per line, which a test reads
+// back while the owner writes it.
+type logLines struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *logLines) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+// events returns each line that names an event, in the order written.
+func (l *logLines) events() []map[string]any {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []map[string]any
+	for line := range strings.SplitSeq(l.buf.String(), "\n") {
+		var m map[string]any
+		if json.Unmarshal([]byte(line), &m) == nil && m["event"] != nil {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func start(t *testing.T, jobs *fakeJobs) rig {
@@ -397,7 +435,8 @@ func startWith(t *testing.T, jobs *fakeJobs, cfg attempts.Config, opts ...attemp
 }
 
 // startWithOutputs is startWith with the owner handing outputs over through
-// outputs.
+// outputs. The owner follows testRules unless opts set other rules, and
+// writes its log, as JSON, to the rig's logs.
 func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs ports.Outputs, opts ...attempts.Option) rig {
 	t.Helper()
 	files := &fakeFiles{logs: map[string]string{}}
@@ -421,19 +460,20 @@ func startWithOutputs(t *testing.T, jobs *fakeJobs, cfg attempts.Config, outputs
 	if cfg.CreateTries > 0 {
 		base.CreateTries = cfg.CreateTries
 	}
-	o := attempts.New(base, jobs, slog.New(slog.NewTextHandler(io.Discard, nil)), opts...)
+	logs := &logLines{}
+	o := attempts.New(base, jobs, slog.New(slog.NewJSONHandler(logs, nil)), append([]attempts.Option{attempts.WithRules(testRules)}, opts...)...)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	require.NoError(t, o.Restore(ctx))
 	go o.Run(ctx, files, outputs)
-	return rig{owner: o, jobs: jobs, files: files}
+	return rig{owner: o, jobs: jobs, files: files, logs: logs}
 }
 
 func run(number uint64, att, name string) protocol.Intent {
 	return protocol.Intent{Number: number, Epoch: 1, Run: &protocol.Run{Attempt: att, StartBy: time.Now().Add(time.Minute),
 		Recipe: recipe.Recipe{Version: recipe.Version, Job: recipe.Job{Name: name, Kind: recipe.KindTask,
 			Labels: map[string]string{"app": "dbt-job"}, StartTimeoutSeconds: 900, DeadlineSeconds: 4500, StopOnStartError: true},
-			Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@sha256:aa", Profile: recipe.ProfileBase}}}}}
+			Containers: []recipe.Container{{Name: "dbt-job", Image: "acme/sales@" + teamDigest, Profile: recipe.ProfileBase}}}}}
 }
 
 // next returns the next message the owner hands the connector.

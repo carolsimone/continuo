@@ -1335,6 +1335,27 @@ for bad in https://proxy:3128 socks5://proxy:1080 http://proxy; do
     echo "FAIL: worker.proxy.httpsProxy=$bad is a proxy the worker cannot tunnel through and must fail the install"; exit 1
   fi
 done
+# worker.recipes reaches the worker: the repositories a recipe's images may
+# come from always hold continuo's own and the team image prefix (Docker
+# Hub's library when the prefix is empty), before the ones listed; the
+# longest deadline and the scratch folder size by default; a size outside
+# 64Mi to 1Ti, or a listed repository with a tag, fails the install.
+recipe_env() {
+  helm template continuo "$CHART" --kube-version "$KUBE_VERSION" "$@" \
+    | uv run --project scripts python -c 'import sys,yaml; d=[d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"]=="Deployment" and d["metadata"]["name"]=="worker"][0]; print("\n".join(sorted("%s=%s" % (e["name"], e.get("value","")) for e in d["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] in ("WORKER_ALLOWED_IMAGES","WORKER_MAX_DEADLINE_SECONDS","WORKER_SCRATCH_SIZE_LIMIT"))))'
+}
+got=$(recipe_env)
+[ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,docker.io/library\nWORKER_MAX_DEADLINE_SECONDS=612000\nWORKER_SCRATCH_SIZE_LIMIT=10Gi' ] \
+  || { echo "FAIL: worker.recipes must reach the worker with its defaults, got:"; echo "$got"; exit 1; }
+got=$(recipe_env --set global.teamImagePrefix=acme --set 'worker.recipes.allowedImages={registry.acme.com}' \
+  --set worker.recipes.maxDeadlineSeconds=7200 --set worker.recipes.scratchSizeLimit=512Mi)
+[ "$got" = $'WORKER_ALLOWED_IMAGES=ghcr.io/carolsimone,acme,registry.acme.com\nWORKER_MAX_DEADLINE_SECONDS=7200\nWORKER_SCRATCH_SIZE_LIMIT=512Mi' ] \
+  || { echo "FAIL: worker.recipes must reach the worker as set, after continuo's own repository and the team image prefix, got:"; echo "$got"; exit 1; }
+for bad in 'worker.recipes.scratchSizeLimit=32Mi' 'worker.recipes.scratchSizeLimit=2Ti' 'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}' 'worker.recipes.maxDeadlineSeconds=612001'; do
+  if helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set "$bad" > /dev/null 2>&1; then
+    echo "FAIL: $bad is a recipe rule the worker cannot apply and must fail the install"; exit 1
+  fi
+done
 
 # database.pool reaches every Go component through the shared ConfigMap only when
 # set (0 keeps each component's default). An idle limit above the open limit, or

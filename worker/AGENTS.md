@@ -41,6 +41,7 @@ The steps of one attempt, from its launch in execution-controller to the report 
 - Every pod of its Jobs gets the termination grace period `workerprotocol.PodStopGrace`, which execution-controller adds to a Job's deadline before it settles an attempt of a worker that stays offline.
 - An attempt whose container ended before a Stop reached the worker keeps its own result, and one the worker stopped ends `stopped`, so execution-controller judges a stop by the exit record's ending, never by comparing two clocks.
 - A Claim starts nothing: the worker answers with what it holds of the attempt, or with a record whose ending is `unknown_attempt`.
+- A Run whose recipe breaks one of the worker's rules (`domain/rules.Rules.Check`: an image with no sha256 digest, an image outside `WORKER_ALLOWED_IMAGES`, a deadline over `WORKER_MAX_DEADLINE_SECONDS`, the shared-folder rule) creates no Job and is answered by a record whose ending is `refused` and whose refusal is the rule's `worker_refusal` word, which execution-controller fails `recipe_refused`.
 - It seals the exit record of an attempt that has a Job on that Job before it sends it, and sends every record until execution-controller answers ExitStored, so a restarted worker sends a sealed record again and is sent again the intent of a record it held only in memory.
 
 ## Tests

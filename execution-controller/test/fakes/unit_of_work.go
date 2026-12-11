@@ -21,6 +21,7 @@ type FakeUnitOfWork struct {
 	ValidationAggregate repository.ValidationAggregateRepository
 	Cancelled           repository.CancelledRunsRepository
 	WorkerIntents       repository.WorkerIntentRepository
+	WorkerRefusals      repository.WorkerRefusalRepository
 	MessageProcessing   messageprocessing.Repository
 
 	inTx        bool
@@ -39,6 +40,9 @@ func (f *FakeUnitOfWork) CancelledRunsRepo() repository.CancelledRunsRepository 
 }
 func (f *FakeUnitOfWork) WorkerIntentsRepo() repository.WorkerIntentRepository {
 	return set("WorkerIntents", f.WorkerIntents)
+}
+func (f *FakeUnitOfWork) WorkerRefusalsRepo() repository.WorkerRefusalRepository {
+	return set("WorkerRefusals", f.WorkerRefusals)
 }
 func (f *FakeUnitOfWork) MessageProcessingRepo() messageprocessing.Repository {
 	return set("MessageProcessing", f.MessageProcessing)

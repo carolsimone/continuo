@@ -328,6 +328,25 @@ registry_pull_on_cluster(){
 # registry_check_record fails unless the record push_job_images writes is
 # there and names at least one image: the sign that scripts/setup.sh or
 # tests/e2e/provision-k8s-test-env.sh pushed every Job image to the registry.
+# registry_pin_refs copies a manifest from stdin to stdout with every image the
+# record names by tag, written in double quotes, replaced by the same image by
+# digest. The worker runs only images named by digest, so the manifests of
+# execution-controller and the worker, which name continuo's own Job images
+# by tag for people to read, are pinned as they are applied. An image the
+# record does not name is left as it is. It fails when the record names no
+# image.
+registry_pin_refs(){
+  local record=$1
+  registry_check_record "$record" || return 1
+  awk 'function swap(s, from, to,   out, i) {
+         out = ""
+         while ((i = index(s, from)) > 0) { out = out substr(s, 1, i - 1) to; s = substr(s, i + length(from)) }
+         return out s
+       }
+       NR == FNR { if ($0 !~ /^#/ && NF == 3) { n++; from[n] = "\"" $2 "\""; to[n] = "\"" $3 "\"" } next }
+       { for (k = 1; k <= n; k++) $0 = swap($0, from[k], to[k]); print }' "$record" -
+}
+
 registry_check_record(){
   local record=$1
   if ! grep -qE '^[^#[:space:]]' "$record" 2>/dev/null; then

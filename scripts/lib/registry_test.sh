@@ -393,6 +393,41 @@ for script in scripts/setup.sh tests/e2e/provision-k8s-test-env.sh; do
       "grep -qE '^[[:space:]]*${step}([[:space:]]|\$)' '${HERE}/../../${script}'"
   done
 done
+# registry_pin_refs writes a manifest with every image the record names by tag,
+# in double quotes, as that image by digest, so the worker, which runs only
+# images named by digest, accepts continuo's own images; an image the record
+# does not name, or a longer name that starts with a recorded one, is left
+# as it is, and a missing record fails.
+reset_stubs
+printf '%s\n' "# <source image> <image by tag> <image by digest>" \
+  "s3-sidecar:latest localhost:5001/s3-sidecar:latest localhost:5001/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})" \
+  "continuo-dbt:latest localhost:5001/continuo-dbt:latest localhost:5001/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})" >"$RECORD"
+manifest='- name: S3_SIDECAR_IMAGE
+  value: "localhost:5001/s3-sidecar:latest"
+- name: CONTINUO_DBT_IMAGE
+  value: "localhost:5001/continuo-dbt:latest"
+- name: OTHER
+  value: "localhost:5001/continuo-dbt:latest-rc"
+- name: WORKER_IMAGE
+  value: "continuo-worker:latest"'
+out="$(registry_pin_refs "$RECORD" <<<"$manifest")"; rc=$?
+assert "pin refs succeeds with a record" "[ $rc -eq 0 ]"
+assert "pin refs names a recorded image by its digest" \
+  "grep -qF '\"localhost:5001/s3-sidecar@sha256:$(printf 'a%.0s' {1..64})\"' <<<\"\$out\" && grep -qF '\"localhost:5001/continuo-dbt@sha256:$(printf 'b%.0s' {1..64})\"' <<<\"\$out\""
+assert "pin refs leaves an image the record does not name" \
+  "grep -qF '\"continuo-worker:latest\"' <<<\"\$out\" && grep -qF '\"localhost:5001/continuo-dbt:latest-rc\"' <<<\"\$out\""
+assert "pin refs leaves no recorded image by tag" "! grep -qF '\"localhost:5001/s3-sidecar:latest\"' <<<\"\$out\""
+rm -f "$RECORD"
+registry_pin_refs "$RECORD" <<<"$manifest" >/dev/null 2>&1; rc=$?
+assert "pin refs fails with no record" "[ $rc -ne 0 ]"
+# Both scripts that apply the manifests of execution-controller and the worker
+# pin their images first.
+for script in tests/e2e/provision-k8s-test-env.sh tests/e2e/deploy-execution-controller.sh; do
+  for manifest in execution-controller-deployment.yaml worker-deployment.yaml; do
+    assert "${script} pins the images of ${manifest}" \
+      "grep -qE 'registry_pin_refs .*${manifest}|${manifest}.*registry_pin_refs' '${HERE}/../../${script}'"
+  done
+done
 # deploy-execution-controller.sh runs on a kind cluster setup.sh or
 # provision-k8s-test-env.sh provisioned: it stops when they never did.
 for step in registry_check_record registry_start registry_attach_cluster registry_pull_on_cluster; do

@@ -25,7 +25,7 @@ func withPrep(in protocol.Intent) protocol.Intent {
 	r.Scratch = []string{"work"}
 	r.Containers[0].Secrets = []string{"continuo-warehouse"}
 	r.Containers[0].Mounts = []recipe.Mount{{Scratch: "work", Path: "/work", ReadOnly: true}}
-	prep := recipe.Container{Name: "prep", Init: true, Image: "acme/s3-sidecar:latest", Profile: recipe.ProfileNonroot,
+	prep := recipe.Container{Name: "prep", Init: true, Image: "ghcr.io/carolsimone/continuo-s3-sidecar@sha256:5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1c0ffee5ca1", Profile: recipe.ProfileNonroot,
 		Mounts: []recipe.Mount{{Scratch: "work", Path: "/work"}}}
 	r.Containers = append([]recipe.Container{prep}, r.Containers...)
 	return in

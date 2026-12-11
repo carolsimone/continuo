@@ -30,7 +30,8 @@ func setRequired(t *testing.T) {
 	t.Setenv("WORKER_FILE_URL", "http://worker.continuo.svc:8099")
 	t.Setenv("CONTINUO_DBT_IMAGE", "ghcr.io/carolsimone/continuo-dbt:v0.30.0@sha256:2c41")
 	t.Setenv("CONTINUO_IMAGES", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0@sha256:9d07")
-	for _, key := range []string{"WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS"} {
+	t.Setenv("WORKER_ALLOWED_IMAGES", "ghcr.io/carolsimone,acme")
+	for _, key := range []string{"WORKER_MAX_DEADLINE_SECONDS", "WORKER_SCRATCH_SIZE_LIMIT", "WORKER_FILE_PORT", "WORKER_FILE_DIR", "WORKER_FILE_CACHE_BYTES", "WORKER_FILE_BUFFER_BYTES", "WORKER_FILE_STREAMS"} {
 		t.Setenv(key, "")
 	}
 	for _, key := range []string{"HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
@@ -55,6 +56,57 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, int64(2<<30), cfg.FileCacheBytes)
 	assert.Equal(t, int64(1<<30), cfg.FileBufferBytes)
 	assert.Equal(t, 8, cfg.FileStreams)
+	assert.Equal(t, []string{"ghcr.io/carolsimone", "acme"}, cfg.Rules.AllowedImages)
+	assert.Equal(t, uint32(612000), cfg.Rules.MaxDeadlineSeconds, "the longest deadline continuo writes: a week and two hours")
+	assert.Equal(t, int64(10<<30), cfg.ScratchSizeLimitBytes, "each scratch folder may hold 10 GiB")
+}
+
+// The recipe rules' settings: the repositories images may come from, the
+// longest deadline and the size of each scratch folder.
+func TestLoad_ReadsTheRecipeRules(t *testing.T) {
+	setRequired(t)
+	t.Setenv("WORKER_ALLOWED_IMAGES", " registry.acme.com , ,localhost:5001,docker.io/library ")
+	t.Setenv("WORKER_MAX_DEADLINE_SECONDS", "7200")
+	t.Setenv("WORKER_SCRATCH_SIZE_LIMIT", "512Mi")
+	v := &pkgconfig.Validator{}
+	cfg := config.Load(v)
+	require.Empty(t, v.Missing())
+	assert.Equal(t, []string{"registry.acme.com", "localhost:5001", "docker.io/library"}, cfg.Rules.AllowedImages)
+	assert.Equal(t, uint32(7200), cfg.Rules.MaxDeadlineSeconds)
+	assert.Equal(t, int64(512<<20), cfg.ScratchSizeLimitBytes)
+}
+
+// A recipe rule the worker cannot apply stops it at startup, naming the
+// variable: no allowed repository, an entry that is no repository, a
+// deadline outside 60 to 612000 seconds, or a size that is no Kubernetes
+// quantity or lies outside 64Mi to 1Ti.
+func TestLoad_RefusesRecipeRulesTheWorkerCannotApply(t *testing.T) {
+	for name, tc := range map[string]struct{ key, value string }{
+		"no repository":          {"WORKER_ALLOWED_IMAGES", " , "},
+		"a tag":                  {"WORKER_ALLOWED_IMAGES", "ghcr.io/acme/sales:v1"},
+		"a digest":               {"WORKER_ALLOWED_IMAGES", "ghcr.io/acme/sales@sha256:9d07"},
+		"a scheme":               {"WORKER_ALLOWED_IMAGES", "https://ghcr.io/acme"},
+		"a deadline too short":   {"WORKER_MAX_DEADLINE_SECONDS", "59"},
+		"a deadline too long":    {"WORKER_MAX_DEADLINE_SECONDS", "612001"},
+		"no quantity":            {"WORKER_SCRATCH_SIZE_LIMIT", "ten gigs"},
+		"a folder too small":     {"WORKER_SCRATCH_SIZE_LIMIT", "63Mi"},
+		"a folder too large":     {"WORKER_SCRATCH_SIZE_LIMIT", "2Ti"},
+		"a fraction of one byte": {"WORKER_SCRATCH_SIZE_LIMIT", "100m"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv(tc.key, tc.value)
+			v := &pkgconfig.Validator{}
+			config.Load(v)
+			require.Len(t, v.Missing(), 1)
+			assert.True(t, strings.HasPrefix(v.Missing()[0], tc.key), v.Missing()[0])
+		})
+	}
+	setRequired(t)
+	t.Setenv("WORKER_ALLOWED_IMAGES", "")
+	v := &pkgconfig.Validator{}
+	config.Load(v)
+	assert.Contains(t, v.Missing(), "WORKER_ALLOWED_IMAGES", "the repositories are required")
 }
 
 func TestLoad_ReadsTheFileSettings(t *testing.T) {
@@ -111,7 +163,7 @@ func TestLoad_ReadsTheJobTTL(t *testing.T) {
 
 func TestLoad_RequiresTheAddressNamespaceAndSecrets(t *testing.T) {
 	for _, key := range []string{"EXECUTION_CONTROLLER_ADDR", "K8S_NAMESPACE", "WORKER_IDENTITY_SECRET", "WORKER_REGISTRATION_SECRET",
-		"JOB_SERVICE_ACCOUNT", "WORKER_IMAGE", "WORKER_FILE_URL", "CONTINUO_DBT_IMAGE", "CONTINUO_IMAGES"} {
+		"JOB_SERVICE_ACCOUNT", "WORKER_IMAGE", "WORKER_FILE_URL", "CONTINUO_DBT_IMAGE", "CONTINUO_IMAGES", "WORKER_ALLOWED_IMAGES"} {
 		t.Run(key, func(t *testing.T) {
 			setRequired(t)
 			t.Setenv(key, "")

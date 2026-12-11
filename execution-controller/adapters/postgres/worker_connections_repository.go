@@ -10,6 +10,7 @@ import (
 
 	"github.com/carolsimone/continuo/execution-controller/domain/repository"
 	"github.com/carolsimone/continuo/execution-controller/domain/workerconn"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/lib/pq"
 )
 
@@ -261,6 +262,9 @@ func (r *workerConnectionRepository) Statuses(ctx context.Context) ([]workerconn
 	if err := rows.Err(); err != nil {
 		return nil, time.Time{}, fmt.Errorf("read the workers' leases: %w", err)
 	}
+	if err := r.addRefusals(ctx, statuses, at); err != nil {
+		return nil, time.Time{}, err
+	}
 	if err := r.addDisconnects(ctx, statuses, at); err != nil {
 		return nil, time.Time{}, err
 	}
@@ -274,6 +278,35 @@ func (r *workerConnectionRepository) Statuses(ctx context.Context) ([]workerconn
 		return nil, time.Time{}, fmt.Errorf("read the database's time: %w", err)
 	}
 	return statuses, dbNow, nil
+}
+
+// addRefusals adds each worker's refusal counts, by rule, to its status.
+func (r *workerConnectionRepository) addRefusals(ctx context.Context, statuses []workerconn.Status, at map[workerconn.Identity]int) error {
+	rows, err := r.exec.QueryContext(ctx, `SELECT tenant_id, worker_id, rule, total FROM worker_refusals`)
+	if err != nil {
+		return fmt.Errorf("read the workers' refusals: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id workerconn.Identity
+		var rule string
+		var total int64
+		if err := rows.Scan(&id.TenantID, &id.WorkerID, &rule, &total); err != nil {
+			return fmt.Errorf("read a worker's refusals: %w", err)
+		}
+		i, ok := at[id]
+		if !ok {
+			continue
+		}
+		if statuses[i].Refusals == nil {
+			statuses[i].Refusals = map[pkgmodel.WorkerRefusal]uint64{}
+		}
+		statuses[i].Refusals[pkgmodel.WorkerRefusal(rule)] = uint64(max(total, 0)) //nolint:gosec // G115: clamped non-negative
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read the workers' refusals: %w", err)
+	}
+	return nil
 }
 
 // addDisconnects adds each worker's disconnect counts to its status.

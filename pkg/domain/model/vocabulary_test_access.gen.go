@@ -19,7 +19,7 @@ func VocabularyValuesForTest() map[string][]string {
 		"WorkerConnectionRefusal": {"token_refused", "worker_id_invalid", "certificate_request_invalid", "protocol_unsupported", "version_unsupported", "hello_expected", "worker_mismatch", "worker_removed"},
 		"WorkerLeaveReason": {"shutdown", "connection_max_age"},
 		"WorkerEnding": {"none", "killed_by_signal", "out_of_memory", "evicted", "node_lost", "vanished", "launch_failed", "image_pull_failed", "invalid_image", "missing_config", "image_user", "create_failed", "start_timeout", "deadline_exceeded", "name_taken", "refused", "stopped", "unknown_attempt"},
-		"WorkerRefusal": {"recipe_unsupported", "run_fenced", "start_by_passed", "clock_off", "stamp_mismatch", "folder_refused"},
+		"WorkerRefusal": {"recipe_unsupported", "run_fenced", "start_by_passed", "clock_off", "stamp_mismatch", "image_without_digest", "image_not_allowed", "deadline_over_cap", "folder_refused"},
 		"IntentWithdrawalReason": {"run_cancelled", "worker_offline", "control_plane_unavailable", "drop_overdue"},
 		"DependentsDropOutcome": {"dropped", "skipped", "failed"},
 		"WorkerFileState": {"staged", "absent", "failed", "refused", "stored", "missing"},
