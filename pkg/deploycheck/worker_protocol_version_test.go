@@ -10,17 +10,17 @@ import (
 // treat as current.
 const currentTestVersion = 8
 
-// protocolHomeText states the current version and an older one, as the home
-// file does.
+// protocolHomeText states the current version, marked as the current one, and
+// an older one, as the home file does.
 const protocolHomeText = "# execution-controller\n" +
-	"A Hello must list protocol 8; a worker that speaks only protocol 7 delivers no log.\n"
+	"A worker's Hello must list protocol 8, the current version; a worker that speaks only protocol 7 delivers no log.\n"
 
-// protocolFindingsIn runs the guard, with currentTestVersion as the current
-// version, over a repository holding files and returns each finding as the
-// line the test reports.
-func protocolFindingsIn(t *testing.T, files map[string]string) []string {
+// protocolFindingsFor runs the guard, with current as the current version,
+// over a repository holding files and returns each finding as the line the
+// test reports.
+func protocolFindingsFor(t *testing.T, current uint32, files map[string]string) []string {
 	t.Helper()
-	found, err := checkWorkerProtocolVersion(trackedRepo(t, files), currentTestVersion)
+	found, err := checkWorkerProtocolVersion(trackedRepo(t, files), current)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,13 +31,20 @@ func protocolFindingsIn(t *testing.T, files map[string]string) []string {
 	return lines
 }
 
+// protocolFindingsIn runs the guard with currentTestVersion as the current
+// version.
+func protocolFindingsIn(t *testing.T, files map[string]string) []string {
+	t.Helper()
+	return protocolFindingsFor(t, currentTestVersion, files)
+}
+
 func TestTheWorkerProtocolVersionIsStatedInOneFile_AnotherFileNamingAVersionFailsNamingFileLineAndVersion(t *testing.T) {
 	got := protocolFindingsIn(t, map[string]string{
 		workerProtocolHome: protocolHomeText,
 		"docs/arch/03-sequence-flows.md": "# Flows\n" +
 			"- A worker that speaks protocol 3 ignores a StopRun.\n" +
 			"Protocol 8 (`pkg/workerprotocol.ProtocolVersion`) is current.\n",
-		"worker/AGENTS.md": "# worker\nIt says Hello with protocol version 8.\nIt keeps one line.\n",
+		"worker/AGENTS.md": "# Notes\nThe worker says Hello with protocol version 8.\nIt keeps one line.\n",
 	})
 	assertFindings(t, got,
 		`docs/arch/03-sequence-flows.md:2: names worker protocol 3; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
@@ -49,13 +56,13 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_TheCommonWaysOfWritingAVersio
 	got := protocolFindingsIn(t, map[string]string{
 		workerProtocolHome: protocolHomeText,
 		"docs/notes.md": "# Notes\n" +
-			"It speaks protocol v8.\n" +
-			"It speaks protocol (8).\n" +
+			"The worker speaks protocol v8.\n" +
+			"The worker speaks protocol (8).\n" +
 			"It speaks version 8 of the worker protocol.\n" +
-			"It speaks protocol 8.\n" +
+			"The worker speaks protocol 8.\n" +
 			"A worker that speaks the worker protocol\n" +
 			"8 is current.\n" +
-			"It speaks protocol\u00a08, a no-break space between.\n" +
+			"The worker speaks protocol 8, a no-break space between.\n" +
 			"It speaks the worker protocol's version 8.\n",
 	})
 	assertFindings(t, got,
@@ -68,10 +75,22 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_TheCommonWaysOfWritingAVersio
 		`docs/notes.md:9: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
 }
 
+func TestTheWorkerProtocolVersionIsStatedInOneFile_AnotherProtocolsNumberedVersionIsNoWorkerVersion(t *testing.T) {
+	got := protocolFindingsIn(t, map[string]string{
+		workerProtocolHome: protocolHomeText,
+		"docs/proxy.md": "# Proxy\n" +
+			"The proxy speaks HTTP protocol version 2.\n" +
+			"A vendor's agent speaks its own protocol 3.\n" +
+			"The worker reaches the proxy over HTTP protocol version 2.\n" +
+			"The worker's calls to execution-controller use gRPC protocol 1.\n",
+	})
+	assertFindings(t, got)
+}
+
 func TestTheWorkerProtocolVersionIsStatedInOneFile_ADottedVersionIsAnotherProtocols(t *testing.T) {
 	got := protocolFindingsIn(t, map[string]string{
 		workerProtocolHome: protocolHomeText,
-		"docs/tls.md":      "# TLS\nThe worker opens only TLS protocol 1.3, and the proxy may speak protocol 1.2.\n",
+		"docs/tls.md":      "# TLS\nThe worker opens only TLS protocol 1.3, and its proxy may speak protocol 1.2.\n",
 	})
 	assertFindings(t, got)
 }
@@ -91,12 +110,22 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_TheHomeMayNameEveryVersion(t 
 	assertFindings(t, got)
 }
 
-func TestTheWorkerProtocolVersionIsStatedInOneFile_AHomeThatDoesNotNameTheCurrentVersionFails(t *testing.T) {
+func TestTheWorkerProtocolVersionIsStatedInOneFile_AHomeThatStatesNoCurrentVersionFails(t *testing.T) {
 	got := protocolFindingsIn(t, map[string]string{
-		workerProtocolHome: "# execution-controller\nA Hello must list protocol 7.\n",
+		workerProtocolHome: "# execution-controller\nA worker's Hello must list protocol 8.\n",
 	})
 	assertFindings(t, got,
-		`docs/arch/components/execution-controller.md: names no "protocol 8"; state the worker protocol's current version (pkg/workerprotocol.ProtocolVersion) in this file`)
+		`docs/arch/components/execution-controller.md: states no "protocol 8" as the current version; write ", the current version" or "(pkg/workerprotocol.ProtocolVersion)" right after it`)
+}
+
+func TestTheWorkerProtocolVersionIsStatedInOneFile_AHomeWhoseHelloStillNamesTheOldVersionFails(t *testing.T) {
+	got := protocolFindingsFor(t, 9, map[string]string{
+		workerProtocolHome: "# execution-controller\n" +
+			"A worker's Hello must list protocol 8, the current version.\n" +
+			"Protocol 9 (`pkg/workerprotocol.ProtocolVersion`) carries the Run, and a worker of protocol 8 is refused.\n",
+	})
+	assertFindings(t, got,
+		`docs/arch/components/execution-controller.md:2: states protocol 8 as the current version; pkg/workerprotocol.ProtocolVersion is 9`)
 }
 
 func TestTheWorkerProtocolVersionIsStatedInOneFile_ChangelogsCodeAndWordsWithoutANumberPass(t *testing.T) {
