@@ -2,6 +2,7 @@ package attempts_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -187,6 +188,72 @@ func TestAJudgedJobIsDeletedAgainOnlyOnALiveRead(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingStopped, rec.Ending, "the judgement stands")
 	assert.False(t, jobs.job("job-1").deleted, "the Job of a pod that finished is not deleted")
 	assert.NotEmpty(t, rec.Containers, "the record carries the pod's containers")
+}
+
+// A Stop whose note failed tries the note and the Delete again at each poll
+// of its wait, and only on a live read: one that shows the pod running
+// deletes the Job, and one that shows the pod finished, while the copy still
+// shows it running, keeps the Job, and the attempt ends with the word the
+// worker judged and the pod's containers.
+func TestAStopsWaitDeletesAgainOnlyOnALiveRead(t *testing.T) {
+	for name, finished := range map[string]bool{"the pod still runs": false, "the pod finished": true} {
+		t.Run(name, func(t *testing.T) {
+			jobs := newFakeJobs()
+			jobs.judgeErr = errors.New("Kubernetes refused the note")
+			r := startWith(t, jobs, attempts.Config{Check: time.Hour})
+			require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+			r.next(t)
+			jobs.setQuietly("job-1", running(time.Now()))
+
+			require.NoError(t, r.owner.Take(context.Background(), stop(2, "a-1")))
+			require.Eventually(t, func() bool { jobs.mu.Lock(); defer jobs.mu.Unlock(); return jobs.judges >= 1 },
+				5*time.Second, 5*time.Millisecond)
+			if finished {
+				jobs.setLive("job-1", ended(0))
+			}
+			jobs.mu.Lock()
+			jobs.judgeErr = nil
+			jobs.mu.Unlock()
+
+			if !finished {
+				require.Eventually(t, func() bool { return jobs.job("job-1").deleted }, 5*time.Second, 5*time.Millisecond,
+					"the Stop's wait notes and deletes the Job again")
+				assert.NotNil(t, jobs.job("job-1").held.Judged)
+				return
+			}
+			require.Eventually(t, func() bool { return r.owner.DoneUpTo() == 2 }, 5*time.Second, 5*time.Millisecond,
+				"the Stop's wait ends once a live read shows the pod finished")
+			assert.False(t, jobs.job("job-1").deleted, "the Job of a pod that finished is not deleted")
+			jobs.changes <- "job-1"
+			rec := r.nextExit(t)
+			assert.Equal(t, pkgmodel.WorkerEndingStopped, rec.Ending, "the judgement stands")
+			assert.NotEmpty(t, rec.Containers, "the record carries the pod's containers")
+		})
+	}
+}
+
+// A judged Job whose container already exited is not deleted again: the Job
+// ends on its own, and its record keeps the pod's containers with the word
+// the worker judged.
+func TestAJudgedJobWhoseContainerExitedIsNotDeletedAgain(t *testing.T) {
+	jobs := newFakeJobs()
+	judged := attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: "execution-controller asked the worker to stop the attempt"}
+	exited := ended(1)
+	exited.JobFailed = false
+	exited.Pods[0].Phase = "Running"
+	job := jobOne(time.Now(), running(time.Now()), exited)
+	job.held.Judged = &judged
+	jobs.jobs["job-1"] = job
+	r := start(t, jobs)
+
+	time.Sleep(100 * time.Millisecond)
+	assert.False(t, jobs.job("job-1").deleted, "the Job of a container that exited is not deleted")
+	failed := ended(1)
+	jobs.set("job-1", failed, "")
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingStopped, rec.Ending, "the judgement stands")
+	require.NotEmpty(t, rec.Containers)
+	assert.Equal(t, int32(1), rec.Containers[len(rec.Containers)-1].ExitCode)
 }
 
 // The exit record is built from a live read: when the watch's copy shows the

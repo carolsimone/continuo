@@ -615,7 +615,7 @@ func (o *Owner) heldNames() []string {
 // reports the main container's start, ends an attempt that cannot start, did
 // not start within its start timeout or ran past its deadline by deleting its
 // Job, deletes the Job of an attempt it judged until its Delete went through
-// (ensureDeleted), and finishes one that ended. When the copy shows an
+// (ensureDeleted, on a live read), and finishes one that ended. When the copy shows an
 // attempt to end, one that ended or a judged Job to delete, it reads the Job
 // live first and acts on what that read shows, since deleting the Job and
 // sealing the record cannot be undone, and the copy may lag Kubernetes.
@@ -643,11 +643,13 @@ func (o *Owner) check(ctx context.Context, name string) {
 		return h.judgement(obs, now, o.cfg.DeadlineGrace)
 	}
 	j, ends := wouldEnd(obs)
+	live := false
 	if ends || obs.Ended() || o.deleteDue(h, obs) {
 		if obs, err = o.jobs.ObserveLive(ctx, name); err != nil {
 			o.logger.Warn("Reading the Job live before ending its attempt failed; read again at the next check", "job_name", name, "error", err)
 			return
 		}
+		live = true
 		j, ends = wouldEnd(obs)
 	}
 	if since, started := obs.MainRunningSince(); started {
@@ -665,7 +667,9 @@ func (o *Owner) check(ctx context.Context, name string) {
 		return
 	}
 	if judged != nil {
-		o.ensureDeleted(ctx, h, obs)
+		if live {
+			o.ensureDeleted(ctx, h, obs)
+		}
 		return
 	}
 	if ends {
@@ -729,7 +733,7 @@ func (o *Owner) end(ctx context.Context, h *held, j attempt.Judged) {
 // endJudged notes the judgement on the Job, then deletes the Job. Nothing is
 // deleted while the note cannot be written, so a restarted worker ends the
 // attempt with what it reads there; both are tried again at the next check
-// while the Job stands.
+// while a live read shows the Job due (ensureDeleted).
 func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 	if err := o.jobs.Judge(ctx, h.name, judged); err != nil {
 		o.logger.Warn("Noting the judgement on the Job failed; the Job is deleted once it is noted", "job_name", h.name, "error", err)
@@ -746,19 +750,21 @@ func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 
 // deleteDue reports whether obs shows the Job of the attempt h, which the
 // worker judged, standing while the worker's own Delete has not gone
-// through: the note or the Delete failed, or a restarted worker found the
-// judgement on the Job and has not deleted it yet.
+// through (the note or the Delete failed, or a restarted worker found the
+// judgement on the Job and has not deleted it yet), and the attempt not
+// decided: a container that exited already leaves its Job to end on its
+// own, its record kept with the judgement.
 func (o *Owner) deleteDue(h *held, obs attempt.Observation) bool {
 	o.mu.Lock()
 	judged, deleted := h.judged, h.deleted
 	o.mu.Unlock()
-	return judged != nil && !deleted && obs.JobPresent && !obs.JobDeleting
+	return judged != nil && !deleted && obs.JobPresent && !obs.JobDeleting && !obs.Decided()
 }
 
 // ensureDeleted notes the judgement on the Job of the attempt h and deletes
-// the Job when live, a live read, shows it due (deleteDue): a copy that lags
-// could still show standing the Job of a pod that already finished, whose
-// record is then sealed instead.
+// the Job when live shows it due (deleteDue). Its callers pass a live read
+// only: a copy that lags could still show standing the Job of a pod that
+// already finished, whose record is then sealed instead.
 func (o *Owner) ensureDeleted(ctx context.Context, h *held, live attempt.Observation) {
 	if !o.deleteDue(h, live) {
 		return

@@ -227,10 +227,11 @@ func (o *Owner) beginStop(ctx context.Context, log *slog.Logger, h *held) bool {
 // awaitStopped waits until no pod of any of the attempts hs can run again,
 // however long that takes, deleting the Job of an attempt judged stopped
 // until its Delete went through (ensureDeleted), and logging every StopWarn
-// that it still waits. It reads the watch's copy every StopPoll, and again
-// live an attempt the copy shows ended, since the next intent may start a pod
-// once none of these can run, or whose judged Job the copy shows due to be
-// deleted. It reports false when the worker ends first.
+// that it still waits. It reads the watch's copy every StopPoll. It reads
+// again live an attempt the copy shows ended, since the next intent may
+// start a pod once none of these can run, and one whose judged Job the copy
+// shows due to be deleted, which it deletes only on that live read. It
+// reports false when the worker ends first.
 func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) bool {
 	warnAt := o.now().Add(o.cfg.StopWarn)
 	warn := o.warnEvery()
@@ -238,8 +239,10 @@ func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) 
 		var left []*held
 		for _, h := range hs {
 			obs, err := o.jobs.Observe(ctx, h.name)
+			live := false
 			if err == nil && (obs.Ended() || o.deleteDue(h, obs)) {
 				obs, err = o.jobs.ObserveLive(ctx, h.name)
+				live = true
 			}
 			switch {
 			case err != nil:
@@ -251,7 +254,9 @@ func (o *Owner) awaitStopped(ctx context.Context, log *slog.Logger, hs []*held) 
 			case obs.Ended():
 				continue
 			}
-			o.ensureDeleted(ctx, h, obs)
+			if live {
+				o.ensureDeleted(ctx, h, obs)
+			}
 			left = append(left, h)
 		}
 		if hs = left; len(hs) == 0 {
