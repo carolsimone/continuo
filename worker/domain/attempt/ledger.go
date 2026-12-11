@@ -28,7 +28,7 @@ func (l *Ledger) Due(n uint64) bool { return n > l.acted }
 func (l *Ledger) Acted(n uint64) { l.acted = max(l.acted, n) }
 
 // Pending records that the worker acted on intent n without an answer that
-// is stored yet: a Run it acted on without creating a Job, or a Claim of an
+// is stored yet: a Run answered by an exit record with no Job, or a Claim of an
 // attempt it holds nothing of, whose exit record waits to be stored, a Claim
 // that waits for the Jobs to be listed, or a Stop whose pods may still run.
 func (l *Ledger) Pending(n uint64) {

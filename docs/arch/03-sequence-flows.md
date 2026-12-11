@@ -1864,7 +1864,7 @@ Step by step:
 7. execution-controller stores the record and decides what it means in one transaction (`model.ExitRecord.Facts`, the parse cache `hydrated` when the record's `parse-cache` file is `staged` and `degraded` with why otherwise, the failure the main container's result block names, the dependents check findings and reason from the `dependents-check` init container's result block, then `model.Classify`), reports the attempt with the findings and, after a dependents drop, what it did to each acknowledged object, frees its Job capacity, then answers ExitStored.
    The worker deletes the Job once `JOB_TTL_SECONDS` passed.
 
-- A Run the worker acts on without creating a Job (a refused recipe, a Job name that is another task's or attempt's, a Job Kubernetes refused three times) is answered by an exit record that carries the worker's "done up to".
+- A Run the worker refuses or creates no Job for (a refused recipe, a Job name that is another task's or attempt's, a Job Kubernetes refused three times) is answered by an exit record that carries the worker's "done up to".
   execution-controller saves the number with the record, in the same transaction; until then the worker's "done up to" stays below that Run, so a record never stored makes execution-controller send the Run again after a reconnect, and the worker answers it again.
 - A Run is never sent again for an attempt that already has an exit record, and the worker skips an intent at or below the number it acted on.
 - A cancel withdraws a Run with no number, and the attempt ends `stopped` at once; every other attempt of the run on the worker is stopped by the worker through a StopRun (Flow 19), and execution-controller makes no Kubernetes call for it.

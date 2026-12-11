@@ -10,17 +10,24 @@ import (
 
 // The events of the worker's local record: the line of its own log the
 // worker writes for every recipe it receives and every decision it takes on
-// one, which a company's log collector passes to its own security tools. Each
+// one (a Run sent again for a Job it already follows, or for an attempt whose
+// record it sealed, is answered as before, with a run_sent_again line), which
+// a company's log collector passes to its own security tools. Each
 // line carries the field "event" with one of these words; a Run's lines also
 // carry its intent's number, its attempt and its Job's name.
 const (
 	// eventRecipeReceived names the recipe's digest (recipeDigest) and each
 	// container's name, image, Secrets and command (containerLines).
 	eventRecipeReceived = "recipe_received"
+	// eventRunSentAgain: a Run sent again for an attempt whose Job the worker
+	// follows, or whose record it sealed, answered as before with no check,
+	// rule or creation; "answer" says how: answerAccepted (the Run is reported
+	// accepted) or answerRecord (the sealed record is sent again).
+	eventRunSentAgain = "run_sent_again"
 	// eventRecipeAccepted: the recipe of a Run of an attempt whose Job the
 	// worker neither follows nor holds a sealed record of passed the worker's
-	// rules; a Run sent again for one it holds is answered as before and
-	// judged by no rule.
+	// rules; a Run sent again for one of those is answered as before
+	// (eventRunSentAgain) and judged by no rule.
 	eventRecipeAccepted = "recipe_accepted"
 	// eventRecipeRefused names the worker_refusal word of the rule, "rule":
 	// a Run refused before any Job, or an attempt whose required input does
@@ -41,6 +48,12 @@ const (
 	// whyDebuggingWindowPassed is why a finished Job whose exit record is
 	// stored is deleted once JobTTL passed.
 	whyDebuggingWindowPassed = "debugging_window_passed"
+)
+
+// The answers of a Run sent again (eventRunSentAgain).
+const (
+	answerAccepted = "accepted"
+	answerRecord   = "record"
 )
 
 // recipeDigest is the SHA-256 of r's JSON form (recipe.Encode), as

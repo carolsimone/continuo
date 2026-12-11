@@ -183,6 +183,42 @@ func TestARunSentAgainForAJobTheWorkerHoldsIsNotRefusedByTheRules(t *testing.T) 
 		assert.NotEqual(t, "recipe_refused", e["event"], "nothing is refused")
 		assert.NotEqual(t, "recipe_accepted", e["event"], "no rule judged the recipe, so it is not recorded accepted")
 	}
+	sentAgain := r.record.named("run_sent_again")
+	require.Len(t, sentAgain, 2, "each Run sent again has its line")
+	assert.Equal(t, map[string]any{"attempt": "a-1", "answer": "accepted"}, pick(sentAgain[0], "attempt", "answer"))
+	assert.Equal(t, map[string]any{"attempt": "a-2", "answer": "record"}, pick(sentAgain[1], "attempt", "answer"))
+}
+
+// A Run sent again for an attempt the worker follows, or whose record it
+// sealed, is answered as before whatever it now carries: neither a recipe the
+// worker cannot follow nor a start-by time that passed while the worker was
+// away refuses it, so no refusal takes the place of the attempt's own record,
+// and its Job is still deleted once that record is stored.
+func TestARunSentAgainIsAnsweredAsBeforeWhateverItCarries(t *testing.T) {
+	jobs := newFakeJobs()
+	sealed := attempt.Record{Attempt: "a-2", Intent: 2, Ending: pkgmodel.WorkerEndingNone}.Sealed()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now()},
+		live: ended(0), sealed: &sealed}
+	r := startWith(t, jobs, attempts.Config{})
+
+	late := run(1, "a-1", "job-1")
+	late.Run.StartBy = time.Now().Add(-time.Hour)
+	late.Run.Recipe.Version = 99
+	require.NoError(t, r.owner.Take(context.Background(), late))
+	m := r.next(t)
+	require.NotNil(t, m.Progress, "the Run of the Job the worker follows is reported accepted")
+	assert.Equal(t, uint64(1), m.Progress.AcceptedIntent)
+
+	again := run(2, "a-2", "job-2")
+	again.Run.StartBy = time.Now().Add(-time.Hour)
+	again.Run.Recipe.Version = 99
+	require.NoError(t, r.owner.Take(context.Background(), again))
+	rec := r.nextExit(t)
+	assert.Equal(t, sealed.Digest, rec.Digest, "the sealed record is sent again, not replaced by a refusal")
+	assert.Empty(t, r.record.named("recipe_refused"))
+	assert.Equal(t, []string{"recipe_received", "run_sent_again", "recipe_received", "run_sent_again"}, eventWords(r.record.events()))
 }
 
 // Only the Run of the attempt whose Job the worker follows skips the rules: a
@@ -239,8 +275,41 @@ func TestARunOfTheAttemptWhoseJobIsGoneCreatesNoJob(t *testing.T) {
 	_, created := jobs.jobs["job-1"]
 	jobs.mu.Unlock()
 	assert.False(t, created, "no Job is created for a Run no rule judged")
-	assert.Equal(t, []string{"recipe_received"}, eventWords(r.record.events()),
+	assert.Equal(t, []string{"recipe_received", "run_sent_again"}, eventWords(r.record.events()),
 		"the record says no Job was created or adopted: the worker asked Kubernetes nothing")
+}
+
+// A worker that stops while it tries to create a Job answers the Run with
+// nothing: Kubernetes refused nothing, so neither the exit record nor the
+// local record says launch_failed. The Run stays unanswered, and
+// execution-controller sends it again to the restarted worker.
+func TestARunWhoseCreationAShutdownCutsIsNotAnswered(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.createErr = errors.New("the API server is slow")
+	record := &logLines{}
+	o := attempts.New(attempts.Config{Check: time.Hour, Resend: time.Hour, JobTTL: time.Hour, Cleanup: time.Hour,
+		CreateTries: 3, CreateBackoff: time.Hour, StoreWait: time.Second, StopPoll: time.Millisecond, StopWarn: time.Hour}, jobs,
+		slog.New(slog.NewJSONHandler(&logLines{}, nil)),
+		attempts.WithRules(testRules), attempts.WithRecord(slog.New(slog.NewJSONHandler(record, nil))))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	require.NoError(t, o.Restore(ctx))
+	go o.Run(ctx, &fakeFiles{logs: map[string]string{}}, nil)
+
+	require.NoError(t, o.Take(ctx, run(1, "a-1", "job-1")))
+	require.Eventually(t, func() bool {
+		jobs.mu.Lock()
+		defer jobs.mu.Unlock()
+		return jobs.creates == 1
+	}, 5*time.Second, time.Millisecond, "the first creation try fails and the owner waits before the next")
+	cancel()
+
+	select {
+	case m := <-o.Out():
+		t.Fatalf("a Run whose creation a shutdown cut is answered: %+v", m)
+	case <-time.After(200 * time.Millisecond):
+	}
+	assert.Empty(t, record.named("job_not_created"), "Kubernetes refused nothing")
 }
 
 // A name the worker still holds for another attempt is taken, even when its
