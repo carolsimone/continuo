@@ -616,9 +616,9 @@ func (o *Owner) heldNames() []string {
 // not start within its start timeout or ran past its deadline by deleting its
 // Job, deletes the Job of an attempt it judged until its Delete went through
 // (ensureDeleted), and finishes one that ended. When the copy shows an
-// attempt to end or one that ended, it reads the Job live first and acts on
-// what that read shows, since deleting the Job and sealing the record cannot
-// be undone, and the copy may lag Kubernetes.
+// attempt to end, one that ended or a judged Job to delete, it reads the Job
+// live first and acts on what that read shows, since deleting the Job and
+// sealing the record cannot be undone, and the copy may lag Kubernetes.
 func (o *Owner) check(ctx context.Context, name string) {
 	o.mu.Lock()
 	h, ok := o.held[name]
@@ -643,7 +643,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 		return h.judgement(obs, now, o.cfg.DeadlineGrace)
 	}
 	j, ends := wouldEnd(obs)
-	if ends || obs.Ended() {
+	if ends || obs.Ended() || o.deleteDue(h, obs) {
 		if obs, err = o.jobs.ObserveLive(ctx, name); err != nil {
 			o.logger.Warn("Reading the Job live before ending its attempt failed; read again at the next check", "job_name", name, "error", err)
 			return
@@ -744,18 +744,29 @@ func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 	o.mu.Unlock()
 }
 
-// ensureDeleted notes the judgement on the Job of the attempt h, which the
-// worker judged, and deletes the Job, when obs shows it standing and the
-// worker's own Delete has not gone through: the note or the Delete failed,
-// or a restarted worker found the judgement on the Job and has not deleted
-// it yet.
-func (o *Owner) ensureDeleted(ctx context.Context, h *held, obs attempt.Observation) {
+// deleteDue reports whether obs shows the Job of the attempt h, which the
+// worker judged, standing while the worker's own Delete has not gone
+// through: the note or the Delete failed, or a restarted worker found the
+// judgement on the Job and has not deleted it yet.
+func (o *Owner) deleteDue(h *held, obs attempt.Observation) bool {
 	o.mu.Lock()
 	judged, deleted := h.judged, h.deleted
 	o.mu.Unlock()
-	if judged != nil && !deleted && obs.JobPresent && !obs.JobDeleting {
-		o.endJudged(ctx, h, *judged)
+	return judged != nil && !deleted && obs.JobPresent && !obs.JobDeleting
+}
+
+// ensureDeleted notes the judgement on the Job of the attempt h and deletes
+// the Job when live, a live read, shows it due (deleteDue): a copy that lags
+// could still show standing the Job of a pod that already finished, whose
+// record is then sealed instead.
+func (o *Owner) ensureDeleted(ctx context.Context, h *held, live attempt.Observation) {
+	if !o.deleteDue(h, live) {
+		return
 	}
+	o.mu.Lock()
+	judged := *h.judged
+	o.mu.Unlock()
+	o.endJudged(ctx, h, judged)
 }
 
 // mainName names the recipe's main container of the attempt's pod.

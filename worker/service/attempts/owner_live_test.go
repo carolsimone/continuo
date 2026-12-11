@@ -171,6 +171,24 @@ func TestAStopOfAnAttemptTheWorkerEndedDeletesNothingMore(t *testing.T) {
 	assert.Equal(t, pkgmodel.WorkerEndingStartTimeout, r.nextExit(t).Ending)
 }
 
+// A judged Job whose Delete has not gone through, here one a restarted
+// worker finds judged on the Job, is deleted only on a live read: while the
+// copy still shows its pod running, a live read that shows the pod finished
+// keeps the Job, and the attempt ends with the word the worker judged.
+func TestAJudgedJobIsDeletedAgainOnlyOnALiveRead(t *testing.T) {
+	jobs := newFakeJobs()
+	judged := attempt.Judged{Ending: pkgmodel.WorkerEndingStopped, Text: "execution-controller asked the worker to stop the attempt"}
+	job := jobOne(time.Now(), running(time.Now()), ended(0))
+	job.held.Judged = &judged
+	jobs.jobs["job-1"] = job
+	r := start(t, jobs)
+
+	rec := r.nextExit(t)
+	assert.Equal(t, pkgmodel.WorkerEndingStopped, rec.Ending, "the judgement stands")
+	assert.False(t, jobs.job("job-1").deleted, "the Job of a pod that finished is not deleted")
+	assert.NotEmpty(t, rec.Containers, "the record carries the pod's containers")
+}
+
 // The exit record is built from a live read: when the watch's copy shows the
 // Job complete before it shows the Job's pod, the record still carries the
 // pod's container and the log it printed.
