@@ -125,8 +125,8 @@ func TestAJobWithOutputsRunsTheStageOutStepLast(t *testing.T) {
 }
 
 // The link of an input a container with a Secret reads names the stamp the
-// input must match before the worker serves it; in a fix's release check it
-// names none. The Job notes each input and whether it is optional, so a
+// input must match before the worker serves it; in a Job that runs a fix's
+// code it names none. The Job notes each input and whether it is optional, so a
 // worker that restarts still knows which refused input refuses the recipe.
 func TestTheLinkOfAnInputASecretContainerReadsNamesItsStamp(t *testing.T) {
 	settings := goldenSettings(t)

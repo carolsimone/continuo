@@ -289,7 +289,7 @@ func changeParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *te
 	key := parseCacheProdKey(t, project, imageDigest)
 	head, err := clients.s3Client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(e2eS3Bucket), Key: aws.String(key)})
 	require.NoError(t, err, "read parse cache prod artifact s3://%s/%s", e2eS3Bucket, key)
-	require.NotEmpty(t, head.Metadata["continuo-stamp"], "the worker stamped the file when the compile leg staged it out")
+	require.NotEmpty(t, head.Metadata[stampMetadataKey], "the worker stamped the file when the compile leg staged it out")
 	_, err = clients.s3Client.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(e2eS3Bucket), Key: aws.String(key), Metadata: head.Metadata,
 		Body: strings.NewReader("a parse cache whose code was changed after the worker stamped it"),
@@ -772,6 +772,10 @@ func baselineProjects(t *testing.T, ctx context.Context, clients *testClients) m
 			imageTag := readProjectImageTag(t, ctx, clients, project)
 			projects[project] = projectInfo{imageTag: imageTag, nodes: nodes}
 		}
+	}
+	stamper := workerStamper(t, ctx)
+	for project := range projects {
+		stampBaselineCompiledSQL(t, ctx, clients, stamper, project)
 	}
 	return projects
 }

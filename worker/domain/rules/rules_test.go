@@ -83,9 +83,9 @@ func TestAContainerWithoutTheSecretThatWritesTheFolderASecretContainerReadsIsRef
 	assert.Equal(t, "refused (folder_refused): "+refusal.Text, refusal.Sentence(), "as the exit record says it")
 }
 
-// The same recipe in a fix's release check runs code no person has reviewed
-// by design, so the rule does not apply to it.
-func TestTheSameRecipeInAFixsReleaseCheckIsAccepted(t *testing.T) {
+// The same recipe in a Job that runs a fix's code, code no person has
+// reviewed by design, is accepted: the rule does not apply to it.
+func TestTheSameRecipeInAJobThatRunsAFixsCodeIsAccepted(t *testing.T) {
 	r := withPrep(dbtTask())
 	r.Job.Fix = true
 	_, refused := workerRules.Folders(r)
@@ -162,8 +162,8 @@ func TestEveryGoldenRecipeKeepsTheSharedFolderRule(t *testing.T) {
 }
 
 // A file reaches a container with a Secret only once its stamp matched,
-// unless the Job is a fix's release check, or every such container runs one
-// of continuo's own images and the recipe names no stamp for the file, which
+// unless the Job runs a fix's code, or every such container runs one of
+// continuo's own images and the recipe names no stamp for the file, which
 // continuo's side wrote and the image reads only as data.
 func TestWhichInputsMustMatchTheirStamp(t *testing.T) {
 	for name, want := range map[string][]string{

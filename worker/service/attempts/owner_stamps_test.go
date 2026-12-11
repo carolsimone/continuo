@@ -33,8 +33,8 @@ func withPrep(in protocol.Intent) protocol.Intent {
 
 // A Run in which a container without a Secret writes the folder the dbt
 // container reads with the warehouse Secret is refused with folder_refused,
-// creating no Job; the same Run in a fix's release check is accepted. Each
-// refusal is counted by its rule.
+// creating no Job; the same Run in a Job that runs a fix's code is accepted.
+// Each refusal is counted by its rule.
 func TestARunThatBreaksTheFolderRuleIsRefusedWithNoJob(t *testing.T) {
 	reg := pkgmetrics.New("worker")
 	r := startWith(t, newFakeJobs(), attempts.Config{}, attempts.WithRefusals(workermetrics.New(reg)))
@@ -54,7 +54,7 @@ func TestARunThatBreaksTheFolderRuleIsRefusedWithNoJob(t *testing.T) {
 	fix.Run.Recipe.Job.Fix = true
 	require.NoError(t, r.owner.Take(context.Background(), fix))
 	m := r.next(t)
-	require.NotNil(t, m.Progress, "a fix's release check runs code no person has reviewed by design")
+	require.NotNil(t, m.Progress, "a Job that runs a fix's code runs code no person has reviewed by design")
 	assert.Equal(t, uint64(2), m.Progress.AcceptedIntent)
 }
 

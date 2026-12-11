@@ -364,10 +364,12 @@ func stagedValidationPodSpec(main corev1.Container, p ValidationJobParams, pathE
 	plan := legPlan{spec: spec}
 	input := recipe.File{ID: validationmodel.CandidateInput, Scratch: candidateVolume, Name: name}
 	if name == candidateCompiledSQLName {
-		// The node's compiled SQL is a member of its project's compiled code
-		// archive, which the release's compile Job produced and the worker
-		// stamped; a Python node's spec is written on continuo's side.
-		input.StampName = artifacts.CompiledCodeStampName(p.ProjectName, p.ReleaseID).Member(path.Base(p.CandidateArtifactURI))
+		// The node's compiled SQL is a member of the compiled code archive
+		// that the compile of the release it is stored under produced and the
+		// worker stamped; a Python node's spec is written on continuo's side.
+		if input.StampName, err = artifacts.CompiledSQLStampName(p.CandidateArtifactURI); err != nil {
+			return legPlan{}, fmt.Errorf("%w: node %s: %w", events.ErrPermanent, p.NodeID, err)
+		}
 	}
 	plan.input(input, p.CandidateArtifactURI)
 	return plan, nil

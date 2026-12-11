@@ -63,8 +63,8 @@ var legKinds = map[model.Mode]string{
 // carries the labels of the leg (app=dbt-job, mode, release-id, node-id,
 // project_name, and schema_name and table_name for a node), its start timeout
 // is the observer's and its deadline the start timeout plus the leg's
-// timeout; a leg of a fix's release check (one that lays a fix's overlay
-// over the project) is marked as one (recipe.Job.Fix), and each file a Job
+// timeout; a leg that lays a fix's overlay over the project is marked as
+// running a fix's code (recipe.Job.Fix), and each file a Job
 // of the worker's cluster produced is named by the stamp name the worker
 // stamped it under (the stamp names of service/artifacts). A request whose Job
 // cannot run (an undeclared node type, an

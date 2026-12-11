@@ -374,19 +374,23 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 // refuses a file it cannot check and stores no output it cannot stamp, rather
 // than go on with a key its identity no longer holds.
 func (c *Connector) useStamps(id identity.Identity) {
-	tenant, err := id.Tenant()
-	if err != nil {
-		c.stamps.Clear()
-		c.logger.Warn("The worker cannot stamp or check files: its tenant cannot be read from its certificate", "error", err)
-		return
-	}
-	stamper, err := stamp.NewStamper(id.StampKey, tenant)
+	stamper, err := stamperOf(id)
 	if err != nil {
 		c.stamps.Clear()
 		c.logger.Warn("The worker cannot stamp or check files", "error", err)
 		return
 	}
 	c.stamps.Set(stamper)
+}
+
+// stamperOf is the stamper of id's stamp key for the tenant id's certificate
+// names.
+func stamperOf(id identity.Identity) (stamp.Stamper, error) {
+	tenant, err := id.Tenant()
+	if err != nil {
+		return stamp.Stamper{}, fmt.Errorf("its tenant cannot be read from its certificate: %w", err)
+	}
+	return stamp.NewStamper(id.StampKey, tenant)
 }
 
 // converse says Hello, waits for Welcome and then exchanges heartbeats until

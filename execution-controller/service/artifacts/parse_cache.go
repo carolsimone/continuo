@@ -1,5 +1,6 @@
 // Package artifacts is the single home for the S3 URI layout of the compile
-// leg's dbt artifacts (manifest.json and the partial-parse cache). Both the
+// leg's dbt artifacts (manifest.json, the partial-parse caches and each node's
+// compiled SQL) and of the stamp names the worker stamps them under. Both the
 // application handler (service/handlers/compile_requested_handler.go) and the
 // k8s adapter (adapters/k8s/client.go) build these addresses; centralizing
 // the string layout here keeps the two call sites from drifting apart. These
@@ -9,6 +10,8 @@
 package artifacts
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -83,6 +86,26 @@ func CompileExtrasStampName(project, releaseID string) recipe.StampName {
 // that name, which a validation of the node names it by.
 func CompiledCodeStampName(project, releaseID string) recipe.StampName {
 	return recipe.StampName{Release: releaseID, Path: project + "/compiled"}
+}
+
+// compiledFolder is the folder of a release's compiled code: execution-controller
+// stores each member of the compiled code archive in it, beside the manifest.
+const compiledFolder = "compiled"
+
+// CompiledSQLStampName is the stamp name of the node's compiled SQL stored at
+// uri, s3://<bucket>/<project>/<release_id>/compiled/<member>: the member of
+// the compiled code archive of the project and release whose compile stored
+// it, which is not the validating release for a node of a project that
+// release does not compile. A uri of another shape is an error, never an
+// empty name: an input continuo's runtime reads with no stamp name goes
+// unchecked.
+func CompiledSQLStampName(uri string) (recipe.StampName, error) {
+	key, ok := strings.CutPrefix(uri, "s3://")
+	parts := strings.Split(key, "/")
+	if !ok || len(parts) != 5 || parts[3] != compiledFolder || slices.Contains(parts, "") {
+		return recipe.StampName{}, fmt.Errorf("%q is no place of a node's compiled SQL, s3://<bucket>/<project>/<release_id>/%s/<file>", uri, compiledFolder)
+	}
+	return CompiledCodeStampName(parts[1], parts[2]).Member(parts[4]), nil
 }
 
 // ManifestURI is the canonical S3 URI of a release's compiled manifest.json,

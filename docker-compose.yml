@@ -320,6 +320,7 @@ services:
       - ./agent-chat:/app/agent-chat
       - ./agent-remediation:/app/agent-remediation
       - ./dead-letter-controller:/app/dead-letter-controller
+      - ./worker:/app/worker
       - ./cli:/app/cli
       - ./kubeconfig:/app/kubeconfig
       - /var/run/docker.sock:/var/run/docker.sock
@@ -785,6 +786,7 @@ services:
       - ./agent-chat:/app/agent-chat
       - ./agent-remediation:/app/agent-remediation
       - ./dead-letter-controller:/app/dead-letter-controller
+      - ./worker:/app/worker
       - ./cli:/app/cli
       - /var/run/docker.sock:/var/run/docker.sock
     networks:

@@ -214,6 +214,25 @@ func TestEachFileIsStampedUnderTheNameItsReadersName(t *testing.T) {
 		"a fix's overlay is written on continuo's side")
 }
 
+// A validation of a node of a project the release does not compile reads the
+// compiled SQL of the release that last compiled it, and names it under that
+// release, as that compile stamped it. A place of another shape fails the leg:
+// an input continuo's runtime reads with no stamp name would go unchecked.
+func TestAValidationNamesTheCompiledSQLAfterTheReleaseThatCompiledIt(t *testing.T) {
+	spec := goldenValidation(t)
+	spec.ProjectName = "finance"
+	spec.CandidateArtifactURI = "s3://continuo-artifacts/finance/rel-41/compiled/model.finance.fct_revenue.sql"
+	plan, err := goldenDeployer().LegRecipe(model.ModeValidation, spec)
+	require.NoError(t, err)
+	require.Len(t, plan.Recipe.Inputs, 1)
+	assert.Equal(t, recipe.StampName{Release: "rel-41", Path: "finance/compiled/model.finance.fct_revenue.sql"},
+		plan.Recipe.Inputs[0].StampName, "named after rel-41, not the validating release")
+
+	spec.CandidateArtifactURI = "s3://continuo-artifacts/finance/model.finance.fct_revenue.sql"
+	_, err = goldenDeployer().LegRecipe(model.ModeValidation, spec)
+	require.Error(t, err)
+}
+
 // A fix's compile keeps no production parse cache, whatever place its
 // request names: dbt parses the fix's overlay, code no person has reviewed,
 // and every dbt task of the image reads the production parse cache with the
