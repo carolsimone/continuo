@@ -378,6 +378,10 @@ registry_env_refs(){
   done
   tmp="$(mktemp "${TMPDIR:-/tmp}/registry-env.XXXXXX")" || {
     log_error "registry_env_refs: could not make a temporary file"; return 1; }
+  if [ -e "$env_file" ] && [ ! -r "$env_file" ]; then
+    log_error "registry_env_refs: could not read ${env_file}"
+    return 1
+  fi
   if ! (
     if [ -f "$env_file" ]; then
       awk -v keys="${keys[*]}" 'BEGIN { n = split(keys, k, " "); for (i = 1; i <= n; i++) drop[k[i] "="] = 1 }

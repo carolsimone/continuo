@@ -404,27 +404,7 @@ func TestTheProxyPatternMatchesTheChart(t *testing.T) {
 // localhost; a trailing slash; and every character or form one side's
 // pattern admits that the other may refuse.
 func TestTheChartAcceptsExactlyTheAllowedImagesTheWorkerAccepts(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/continuo/values.schema.json")
-	require.NoError(t, err)
-	var schema struct {
-		Properties struct {
-			Worker struct {
-				Properties struct {
-					Recipes struct {
-						Properties struct {
-							AllowedImages struct {
-								Items struct {
-									Pattern string `json:"pattern"`
-								} `json:"items"`
-							} `json:"allowedImages"`
-						} `json:"properties"`
-					} `json:"recipes"`
-				} `json:"properties"`
-			} `json:"worker"`
-		} `json:"properties"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &schema))
-	pattern := schema.Properties.Worker.Properties.Recipes.Properties.AllowedImages.Items.Pattern
+	pattern := chartRecipes(t).AllowedImages.Items.Pattern
 	require.NotEmpty(t, pattern)
 	chart := regexp.MustCompile(pattern)
 	helpers, err := os.ReadFile("../../deploy/continuo/templates/_helpers.tpl")
@@ -447,12 +427,22 @@ func TestTheChartAcceptsExactlyTheAllowedImagesTheWorkerAccepts(t *testing.T) {
 	}
 }
 
-// The largest deadline cap the worker accepts is the chart's: its default and
-// the maximum of worker.recipes.maxDeadlineSeconds, so the chart neither
-// renders a cap the worker refuses nor stops short of the longest deadline
-// execution-controller writes, a week and two hours.
-func TestTheLargestDeadlineCapIsTheCharts(t *testing.T) {
-	assert.Equal(t, uint32(612000), config.LargestDeadlineCap)
+// recipesSchema is what the chart's values.schema.json says of the worker's
+// recipe rules (worker.recipes) that the worker's settings must agree with.
+type recipesSchema struct {
+	AllowedImages struct {
+		Items struct {
+			Pattern string `json:"pattern"`
+		} `json:"items"`
+	} `json:"allowedImages"`
+	MaxDeadlineSeconds struct {
+		Maximum uint32 `json:"maximum"`
+	} `json:"maxDeadlineSeconds"`
+}
+
+// chartRecipes reads worker.recipes from the chart's values.schema.json.
+func chartRecipes(t *testing.T) recipesSchema {
+	t.Helper()
 	raw, err := os.ReadFile("../../deploy/continuo/values.schema.json")
 	require.NoError(t, err)
 	var schema struct {
@@ -460,18 +450,23 @@ func TestTheLargestDeadlineCapIsTheCharts(t *testing.T) {
 			Worker struct {
 				Properties struct {
 					Recipes struct {
-						Properties struct {
-							MaxDeadlineSeconds struct {
-								Maximum uint32 `json:"maximum"`
-							} `json:"maxDeadlineSeconds"`
-						} `json:"properties"`
+						Properties recipesSchema `json:"properties"`
 					} `json:"recipes"`
 				} `json:"properties"`
 			} `json:"worker"`
 		} `json:"properties"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &schema))
-	assert.Equal(t, config.LargestDeadlineCap, schema.Properties.Worker.Properties.Recipes.Properties.MaxDeadlineSeconds.Maximum)
+	return schema.Properties.Worker.Properties.Recipes.Properties
+}
+
+// The largest deadline cap the worker accepts is the chart's: its default and
+// the maximum of worker.recipes.maxDeadlineSeconds, so the chart neither
+// renders a cap the worker refuses nor stops short of the longest deadline
+// execution-controller writes, a week and two hours.
+func TestTheLargestDeadlineCapIsTheCharts(t *testing.T) {
+	assert.Equal(t, uint32(612000), config.LargestDeadlineCap)
+	assert.Equal(t, config.LargestDeadlineCap, chartRecipes(t).MaxDeadlineSeconds.Maximum)
 	values, err := os.ReadFile("../../deploy/continuo/values.yaml")
 	require.NoError(t, err)
 	assert.Contains(t, string(values), "    maxDeadlineSeconds: "+strconv.FormatUint(uint64(config.LargestDeadlineCap), 10)+"\n",

@@ -2754,6 +2754,10 @@ such block still renders.
 {{- $cap -}}
 {{- end -}}
 
+{{/* WORKER_SCRATCH_SIZE_LIMIT: worker.recipes.scratchSizeLimit, a whole
+     number of Mi, Gi or Ti. A size outside 64Mi to 1Ti fails the render: the
+     worker refuses to start with one (worker/config's
+     TestTheChartsScratchSizeLimitIsTheWorkers holds the two ranges equal). */}}
 {{- define "continuo.worker.scratchSizeLimit" -}}
 {{- $limit := dig "recipes" "scratchSizeLimit" "10Gi" (.Values.worker | default dict) -}}
 {{- $n := regexReplaceAll "(Mi|Gi|Ti)$" $limit "" | int -}}

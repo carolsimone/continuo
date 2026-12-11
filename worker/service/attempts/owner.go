@@ -193,10 +193,11 @@ type Option func(*Owner)
 // never off.
 func WithClock(gauge *clock.Gauge) Option { return func(o *Owner) { o.clock = gauge } }
 
-// WithRules checks the recipe of every Run whose Job the owner neither follows
-// nor holds a sealed record of against r (rules.Rules.Check): one that breaks
-// a rule is refused with that rule. Without it the owner holds the zero
-// Rules, which allow no image and no deadline, so it refuses every such Run.
+// WithRules checks the recipe of every Run of an attempt whose Job the owner
+// neither follows nor holds a sealed record of against r (rules.Rules.Check):
+// one that breaks a rule is refused with that rule. Without it the owner holds
+// the zero Rules, which allow no image and no deadline, so it refuses every
+// such Run.
 func WithRules(r rules.Rules) Option { return func(o *Owner) { o.rules = r } }
 
 // WithRecord writes the local record (local_record.go), the line of every
@@ -417,7 +418,8 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 		return
 	}
 	o.mu.Lock()
-	_, followed := o.held[run.Recipe.Job.Name]
+	h, holds := o.held[run.Recipe.Job.Name]
+	followed := holds && h.attempt == run.Attempt
 	o.mu.Unlock()
 	if reading := o.clock.Read(); !followed && reading.Off() {
 		recordLog.Warn("Refusing a Run while the worker's clock is off", "event", eventRecipeRefused, "rule", pkgmodel.WorkerRefusalClockOff, "clock", reading.String())
@@ -442,10 +444,11 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 	o.mu.Lock()
 	_, sealed := o.unstored[run.Attempt]
 	o.mu.Unlock()
-	// The rules decide whether a Job is created, never the fate of one the
-	// worker already follows or sealed a record of: a worker restarted with
-	// stricter rules answers such a Run as it did, so no second record
-	// competes with the Job's own.
+	// The rules decide whether a Job is created, never the fate of the
+	// attempt's Job the worker already follows or sealed a record of: a
+	// worker restarted with stricter rules answers such a Run as it did, so
+	// no second record competes with the Job's own. A Run of another attempt
+	// that names a Job the worker holds is judged by them like any other.
 	if !followed && !sealed {
 		if refusal, refused := o.rules.Check(run.Recipe); refused {
 			recordLog.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)

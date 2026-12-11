@@ -100,6 +100,9 @@ func (f *fakeJobs) Create(_ context.Context, att string, intent uint64, r recipe
 		return time.Time{}, false, f.createErr
 	}
 	if j, ok := f.jobs[name]; ok {
+		if j.held.Attempt != att {
+			return time.Time{}, false, fmt.Errorf("%w: Job %s is attempt %s's", ports.ErrNameTaken, name, j.held.Attempt)
+		}
 		if f.createErr != nil {
 			return time.Time{}, false, f.createErr
 		}

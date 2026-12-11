@@ -71,7 +71,9 @@ var e2eTestCounts = map[string]int{
 // e2eTopology returns the fixed e2e topology as topology artifact nodes, plus the
 // schedules it declares, sorted. Per-project image_tag is read from the
 // release-controller's production pointers so the nodes carry the
-// content-addressed tag the kind images actually have.
+// content-addressed tag the kind images actually have, and each node carries
+// the digest the setup recorded for that image, since the worker runs no
+// image named by tag alone.
 func e2eTopology(t *testing.T, ctx context.Context, clients *testClients) ([]topologyartifact.Node, []string) {
 	t.Helper()
 
@@ -79,9 +81,10 @@ func e2eTopology(t *testing.T, ctx context.Context, clients *testClients) ([]top
 	// baseline pointers before reading each project's image tag.
 	seedBaselineProductionPointers(t, ctx, clients)
 
-	imageTags := map[string]string{}
+	imageTags, imageDigests := map[string]string{}, map[string]string{}
 	for _, svc := range []string{"service-1", "service-2", "service-3"} {
 		imageTags[svc] = readProjectImageTag(t, ctx, clients, svc)
+		imageDigests[svc] = recordedJobImage(t, svc+":"+imageTags[svc]).Digest()
 	}
 
 	scheduleSet := map[string]bool{}
@@ -107,6 +110,7 @@ func e2eTopology(t *testing.T, ctx context.Context, clients *testClients) ([]top
 			ProjectName:        n.project,
 			NodeType:           nodeType,
 			ImageTag:           imageTags[n.project],
+			ImageDigest:        imageDigests[n.project],
 			Schedule:           n.schedule,
 			UpstreamUniqueIDs:  ups,
 			TestCount:          e2eTestCounts[n.table],

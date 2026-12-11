@@ -185,6 +185,36 @@ func TestARunSentAgainForAJobTheWorkerHoldsIsNotRefusedByTheRules(t *testing.T) 
 	}
 }
 
+// Only the Run of the attempt whose Job the worker follows skips the rules: a
+// Run of another attempt that names the same Job is judged by them, and one
+// that passes them finds the name taken, as the worker's Kubernetes adapter
+// answers for a Job another attempt holds.
+func TestARunOfAnotherAttemptNamingAJobTheWorkerHoldsIsJudgedByTheRules(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+	r := startWith(t, jobs, attempts.Config{CreateTries: 1})
+
+	bad := run(2, "a-9", "job-1")
+	bad.Run.Recipe.Containers[0].Image = "evil.io/x:latest"
+	require.NoError(t, r.owner.Take(context.Background(), bad))
+	rec := r.nextExit(t)
+	assert.Equal(t, "a-9", rec.Attempt)
+	assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
+	assert.Equal(t, pkgmodel.WorkerRefusalImageWithoutDigest, rec.Refusal)
+
+	require.NoError(t, r.owner.Take(context.Background(), run(3, "a-8", "job-1")))
+	rec = r.nextExit(t)
+	assert.Equal(t, "a-8", rec.Attempt)
+	assert.Equal(t, pkgmodel.WorkerEndingNameTaken, rec.Ending)
+
+	jobs.mu.Lock()
+	assert.Equal(t, "a-1", jobs.jobs["job-1"].held.Attempt, "the Job stays the first attempt's")
+	jobs.mu.Unlock()
+	assert.Equal(t, []string{"recipe_received", "recipe_refused", "recipe_received", "recipe_accepted", "job_not_created"},
+		eventWords(r.record.events()))
+}
+
 // A Run whose recipe passed the rules but whose Job the worker could not
 // create has its line in the local record: job_not_created, with why, the
 // worker_ending of its record (name_taken, launch_failed).

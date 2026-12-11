@@ -236,6 +236,7 @@ func TestE2E_StartFailure_AnImageWhoseUserIsANameFailsToStart(t *testing.T) {
 		ProjectName:        "svc-py-named-user-e2e",
 		NodeType:           string(model.NodeTypePythonNode),
 		ImageTag:           namedUserImage(t),
+		ImageDigest:        recordedJobImage(t, "continuo-e2e-named-user:latest").Digest(),
 		Schedule:           namedUserSchedule,
 		UpstreamUniqueIDs:  []string{},
 	})

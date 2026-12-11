@@ -451,9 +451,10 @@ chmod 200 "$ENV_FILE"
 if [ -r "$ENV_FILE" ]; then
   echo "ok - env refs on an unreadable env file: skipped, this shell reads every file"
 else
-  registry_env_refs "$RECORD" "$ENV_FILE" S3_SIDECAR_IMAGE_BY_DIGEST=localhost:5001/s3-sidecar:latest >/dev/null 2>&1; rc=$?
+  err="$(registry_env_refs "$RECORD" "$ENV_FILE" S3_SIDECAR_IMAGE_BY_DIGEST=localhost:5001/s3-sidecar:latest 2>&1)"; rc=$?
   chmod 600 "$ENV_FILE"
   assert "env refs fails on an env file it cannot read" "[ $rc -ne 0 ]"
+  assert "env refs says it could not read the env file" "grep -qF 'could not read ${ENV_FILE}' <<<\"\$err\""
   assert "env refs keeps an env file it cannot read as it was" "[ \"\$(cat '$ENV_FILE')\" = \"\$(printf 'OTHER=1\\nSECRET=x')\" ]"
 fi
 chmod 600 "$ENV_FILE"

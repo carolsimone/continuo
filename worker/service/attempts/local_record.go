@@ -27,9 +27,10 @@ const (
 	eventRecipeRefused = "recipe_refused"
 	// eventJobCreated: the Job was created, or adopted ("adopted").
 	eventJobCreated = "job_created"
-	// eventJobNotCreated names why the worker created no Job for a recipe
-	// that passed its rules, "why": the worker_ending word of its record,
-	// name_taken or launch_failed.
+	// eventJobNotCreated names why the worker created no Job for a Run that
+	// reached the creation of its Job (its recipe passed the rules, or the
+	// rules were skipped for a Run sent again), "why": the worker_ending word
+	// of its record, name_taken or launch_failed.
 	eventJobNotCreated = "job_not_created"
 	// eventJobDeleted names why the Job was deleted, "why": the worker_ending
 	// word the worker judged it by, or whyDebuggingWindowPassed.

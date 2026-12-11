@@ -78,8 +78,11 @@ func TestE2E_StartFailure_AMissingImageIsRetriedWithoutOverlap(t *testing.T) {
 		ProjectName:        "service-1",
 		NodeType:           "dbt-model",
 		ImageTag:           missingTag,
-		Schedule:           missingImageSchedule,
-		UpstreamUniqueIDs:  []string{},
+		// A digest no image in the registry has: the worker's rules accept
+		// it, and the pod's pull fails.
+		ImageDigest:       "sha256:" + strings.Repeat("e", 64),
+		Schedule:          missingImageSchedule,
+		UpstreamUniqueIDs: []string{},
 	})
 	announced := announceTopology(t, ctx, "e2e-missing-image-"+uuid.NewString()[:8], nodes)
 	defer func() {
