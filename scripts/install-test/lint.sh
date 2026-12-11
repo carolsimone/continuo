@@ -1356,6 +1356,7 @@ got=$(recipe_env --set global.teamImagePrefix=acme --set 'worker.recipes.allowed
 # or a repository of continuo's own images the worker cannot allow, fail the
 # install too. Each case is "<value>|<what the error says>".
 for bad in 'worker.recipes.scratchSizeLimit=32Mi|outside 64Mi to 1Ti' 'worker.recipes.scratchSizeLimit=2Ti|outside 64Mi to 1Ti' \
+  'worker.recipes.scratchSizeLimit=02000Gi|scratchSizeLimit' \
   'worker.recipes.allowedImages={ghcr.io/acme/sales:v1}|allowedImages' 'worker.recipes.maxDeadlineSeconds=612001|maxDeadlineSeconds' \
   'worker.recipes.maxDeadlineSeconds=87299|is below the deadline continuo gives every release check Job' \
   'global.teamImagePrefix=Acme|global.teamImagePrefix="Acme"' \

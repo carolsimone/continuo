@@ -20,6 +20,8 @@ It is responsible for:
 - leaving when `execution-controller` asks it to, and connecting again after the delay it names
 - acting on Run, Stop, StopRun and Claim intents in number order and keeping its "done up to"
 - listing every attempt it holds, with the exit records that wait to be stored, in a snapshot it sends first after each Welcome
+- refusing, before any Job, a recipe whose image names no sha256 digest, lies under no repository its settings allow, or whose deadline is over its maximum, and giving every scratch folder a size limit
+- writing its local record: a line in its own log for every recipe it receives and every decision it takes on one
 - creating the Job a recipe describes, or adopting one of the same name and labels, in its own namespace, with a stage-in step before the recipe's containers and, for a recipe with outputs, a stage-out step after them
 - serving its file port to the pods of its Jobs, through links that name one Job, one file and one direction; asking `execution-controller` for each input (`Fetch`), keeping one disk copy of an input that never changes, and handing each output to `execution-controller` (`Deliver`) once the attempt ended
 - making a stamp key at every registration, which never leaves it; stamping every output it hands over; serving an input a container with a Secret reads only once its stamp matches (`stamp_mismatch` otherwise); and refusing a recipe in which a container that does not carry a Secret writes a folder a container with that Secret reads (`folder_refused`), outside a Job that runs a fix's code

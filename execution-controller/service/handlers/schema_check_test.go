@@ -82,13 +82,14 @@ func TestRequiredColumns_CoverTheRunColumns(t *testing.T) {
 	}
 }
 
-// The worker port records each worker's renewals, disconnects and offline
-// spells, so an execution database without them stops execution-controller at
-// startup instead of failing every worker's connection.
+// The worker port records each worker's renewals, disconnects, refusals and
+// offline spells, so an execution database without them stops
+// execution-controller at startup instead of failing every worker's
+// connection, its metrics and every refused exit record.
 func TestRequiredColumns_CoverTheWorkersMonitoring(t *testing.T) {
 	have := strings.Join(RequiredColumns, ",")
 	for _, col := range []string{"worker_connections.renewed_at", "worker_connections.clock_offset_seconds",
-		"worker_connections.version", "worker_disconnects.reason", "worker_offline_spells.upper_bound"} {
+		"worker_connections.version", "worker_disconnects.reason", "worker_refusals.rule", "worker_offline_spells.upper_bound"} {
 		if !strings.Contains(have, col) {
 			t.Fatalf("RequiredColumns = %v, want %s", RequiredColumns, col)
 		}

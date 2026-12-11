@@ -566,7 +566,7 @@
             },
             "scratchSizeLimit": {
               "type": "string",
-              "pattern": "^[0-9]+(Mi|Gi|Ti)$",
+              "pattern": "^[1-9][0-9]*(Mi|Gi|Ti)$",
               "description": "The size limit of each scratch folder of a Job, an emptyDir, from 64Mi to 1Ti (WORKER_SCRATCH_SIZE_LIMIT)."
             }
           }

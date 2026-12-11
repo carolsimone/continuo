@@ -29,7 +29,7 @@ Moving the files a recipe names into a Job's pod before its first container star
 _Avoid_: hydration, file sync, sidecar
 
 **Shared-folder rule**:
-The worker's rule that a scratch folder a container with a Secret reads is written only by containers that carry every one of its Secrets, or by the worker's own steps. The worker refuses a recipe that breaks it, outside a Job that runs a fix's code, with `folder_refused`, before any Job exists. It and the rule that a container with a Secret reads only a file that matches its stamp are the worker's rules.
+The worker's rule that a scratch folder a container with a Secret reads is written only by containers that carry every one of its Secrets, or by the worker's own steps. The worker refuses a recipe that breaks it, outside a Job that runs a fix's code, with `folder_refused`, before any Job exists. It is one of the worker's rules, beside the rule that a container with a Secret reads only a file that matches its stamp and the rules on a recipe's images and deadline.
 _Avoid_: folder policy, mount rule, policy file (the tenant's own list)
 
 **Local record**:
