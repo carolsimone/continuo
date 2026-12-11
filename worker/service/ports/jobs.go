@@ -34,7 +34,8 @@ type Jobs interface {
 	// its intent, the Job's deadline as both its start timeout and its
 	// deadline, and a stop on a start error), so the watch holds the Job and
 	// List lists it from then on, and returns the Job as List describes it.
-	// adopted is false, and nothing is noted, when no such Job exists.
+	// A Job it adopted for attempt already is adopted again, with the notes it
+	// carries. adopted is false, and nothing is noted, when no such Job exists.
 	Adopt(ctx context.Context, attempt string, intent uint64, job protocol.AdoptableJob) (held HeldJob, adopted bool, err error)
 	// Observe returns what the watch's copy holds of the Job of the name and
 	// every pod it created: the copy holds every change the watch delivered,

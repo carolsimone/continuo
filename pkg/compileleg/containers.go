@@ -42,9 +42,9 @@ const (
 	// out.
 	StageInContainer  = recipe.StageInContainer
 	StageOutContainer = recipe.StageOutContainer
-	// UploadContainer is the main container of a compile Job an earlier
-	// version of execution-controller created before the upgrade, which its
-	// observer follows: it uploads the Job's outputs itself.
+	// UploadContainer is the main container of a compile Job an
+	// execution-controller of an earlier version created itself, which the
+	// worker adopts after the upgrade: it uploads the Job's outputs itself.
 	UploadContainer = "upload"
 )
 

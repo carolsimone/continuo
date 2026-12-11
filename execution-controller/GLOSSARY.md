@@ -1,6 +1,6 @@
 # execution-controller
 
-execution-controller runs each attempt, and each leg of a release check, as a Kubernetes Job of the project's image, and reports how it went. It never decides whether an attempt is tried again. The shared words (attempt, task, dispatch, failure class, task timeout, overlay, dependents check, and the words for running attempts on a worker) are in the root `GLOSSARY.md`.
+execution-controller hands each attempt, and each node of a release check's legs, to the tenant's worker as the recipe of one Job of the project's image, and reports how it went. It never touches Kubernetes itself, and never decides whether an attempt is tried again. The shared words (attempt, task, dispatch, failure class, task timeout, overlay, dependents check, and the words for running attempts on a worker, adopted Job among them) are in the root `GLOSSARY.md`.
 
 ## Language
 
@@ -12,7 +12,7 @@ _Avoid_: image requirements, image spec
 
 
 **Job**:
-The Kubernetes Job that runs one attempt, or one leg of a release check, from the project's image. Outside execution-controller, say the attempt.
+The Kubernetes Job that runs one attempt, or one node of a release check's leg, from the project's image, which the worker creates from its recipe. Outside execution-controller, say the attempt.
 _Avoid_: deployment, workload, container
 
 **Job ServiceAccount**:
@@ -35,18 +35,14 @@ _Avoid_: boot timeout, pending timeout
 The latest moment an attempt's Job may still be running: its start timeout plus its task timeout.
 _Avoid_: hard timeout, TTL
 
-**Adopted Job**:
-A Job already running for an attempt, found after a restart or a repeated dispatch, that execution-controller takes over instead of starting a second one.
-_Avoid_: reclaimed Job, orphan Job
-
 **Lost attempt**:
-An attempt run-controller knows was taken in, of which execution-controller holds neither a record nor a Job. It is reported failed so run-controller can try again.
+An attempt run-controller knows was taken in, of which execution-controller holds no record and the tenant's worker holds nothing. It is reported failed so run-controller can try again.
 _Avoid_: missing attempt, ghost attempt
 
 ### Stopping work
 
 **Fence**:
-execution-controller's record that a run was cancelled. While it stands, nothing of that run starts, and any Job of it found later is removed.
+execution-controller's record that a run was cancelled. While it stands, nothing of that run starts, and every attempt of it is stopped through the worker.
 _Avoid_: tombstone, cancel flag, block list
 
 ### Release check legs

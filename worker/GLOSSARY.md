@@ -1,6 +1,6 @@
 # worker
 
-The worker runs each attempt's Job in its own cluster, following the recipe execution-controller sends, and reports how the attempt ended. It never decides what an ending means. The shared words (worker, worker connection, recipe, intent, exit record, refusal, secret role, stamp, start-up check, live output, masking, customer bucket) are in the root `GLOSSARY.md`.
+The worker runs each attempt's Job in its own cluster, following the recipe execution-controller sends, and reports how the attempt ended. It is the only part of continuo that talks to Kubernetes, and it never decides what an ending means. The shared words (worker, worker connection, recipe, intent, exit record, refusal, secret role, stamp, start-up check, live output, masking, customer bucket) are in the root `GLOSSARY.md`.
 
 ## Language
 
@@ -21,7 +21,7 @@ An intent that asks the worker to end every attempt of one run and to refuse any
 _Avoid_: cancel (a person or run-controller cancels a run; the StopRun is how execution-controller tells the worker), kill, abort
 
 **Claim**:
-An intent that asks the worker what it holds of one attempt and starts nothing. The worker answers with the attempt's progress and exit record, or with the ending `unknown_attempt`.
+An intent that asks the worker what it holds of one attempt, naming the Job an execution-controller of an earlier version created for it, which the worker adopts when it holds no Job of its own for the attempt. It creates no Job; the worker answers with the attempt's progress and exit record, or with the ending `unknown_attempt`.
 _Avoid_: query, lookup, probe
 
 **Staging**:

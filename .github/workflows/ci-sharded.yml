@@ -526,7 +526,7 @@ jobs:
           # left of &&, so a failed compose up would let the shard run on.
           docker compose up -d ui
           wait_for_http_host "http://localhost:8090/api/schedules"
-          bash tests/e2e/deploy-execution-controller.sh
+          bash tests/e2e/deploy-worker.sh
           docker exec -e UI_HTTP_BASE=http://ui:8090 catalog \
             go test -v -timeout 100m -run "${E2E_RUN}" /app/tests/e2e/... | tee "${RUNNER_TEMP}/e2e.log"
 
@@ -544,9 +544,9 @@ jobs:
           path: ${{ runner.temp }}/durations.json
           retention-days: 14
 
-      - name: Cleanup execution-controller
+      - name: Cleanup the worker
         if: always()
-        run: bash tests/e2e/cleanup-execution-controller.sh
+        run: bash tests/e2e/cleanup-worker.sh
 
       - name: Disk usage (end of job)
         if: always()

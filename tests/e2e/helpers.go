@@ -18,11 +18,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// verifyComponentsHealthy checks all component health endpoints
+// verifyComponentsHealthy checks the health endpoints of the components the
+// tests reach directly, each a docker-compose container.
 func verifyComponentsHealthy(t *testing.T) {
 	composeComponents := []string{
 		"http://run-controller:8082/health",
 		"http://catalog:8087/health",
+		"http://execution-controller:8084/health",
 	}
 
 	for _, url := range composeComponents {
@@ -31,20 +33,7 @@ func verifyComponentsHealthy(t *testing.T) {
 		require.Equal(t, http.StatusOK, resp.StatusCode, "Component unhealthy: %s", url)
 		_ = resp.Body.Close()
 	}
-
-	// execution-controller, the one component that runs in the kind cluster
-	kindDeployments := map[string]int{"execution-controller": 8084}
-
-	for deployment, port := range kindDeployments {
-		// `kubectl port-forward deployment/X` attaches to whatever pod the API
-		// server picks — which during/after a rolling restart can be a dying
-		// pod. If /health keeps failing on the same port-forward, the pod is
-		// likely terminating; tear it down and retry with a fresh port-forward
-		// (which re-resolves to a currently-healthy pod). The outer attempt
-		// loop owns the port-forward lifecycle so each retry is clean.
-		portForwardHealthy(t, deployment, port)
-	}
-	t.Log("✅ All components healthy (docker-compose + K8s)")
+	t.Log("✅ All components healthy (docker-compose)")
 }
 
 // verifyK8sAvailable checks if kubectl can reach the cluster
@@ -53,77 +42,6 @@ func verifyK8sAvailable(t *testing.T, ctx context.Context) {
 	err := cmd.Run()
 	require.NoError(t, err, "kubectl cannot reach cluster - is kind running?")
 	t.Log("✅ Kubernetes cluster available")
-}
-
-// portForwardHealthy ensures `deployment` is serving 200 OK on /health via a
-// kubectl port-forward. If a single port-forward keeps failing /health (e.g.
-// it landed on a terminating pod after a rolling restart), the port-forward
-// is killed and re-established to re-resolve to a currently-healthy pod.
-//
-// Total wall-clock budget: up to 6 attempts × 20 s probe window = 120 s.
-func portForwardHealthy(t *testing.T, deployment string, port int) {
-	t.Helper()
-
-	const maxAttempts = 6
-	const probeWindow = 20 * time.Second
-	const probeInterval = 1 * time.Second
-
-	var lastErr error
-	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		pf := exec.Command("kubectl", "port-forward", //nolint:gosec // deployment/port come from the fixed kindDeployments map in verifyComponentsHealthy, not external input
-			fmt.Sprintf("deployment/%s", deployment),
-			fmt.Sprintf("%d:%d", port, port),
-			"-n", "default",
-		)
-		if err := pf.Start(); err != nil {
-			lastErr = fmt.Errorf("attempt %d: failed to start port-forward: %w", attempt, err)
-			continue
-		}
-
-		// Probe /health for up to probeWindow on this port-forward.
-		deadline := time.After(probeWindow)
-		ticker := time.NewTicker(probeInterval)
-		ok := false
-	probeLoop:
-		for {
-			select {
-			case <-deadline:
-				break probeLoop
-			case <-ticker.C:
-				resp, err := http.Get(fmt.Sprintf("http://localhost:%d/health", port))
-				if err != nil {
-					lastErr = err
-					continue
-				}
-				_ = resp.Body.Close()
-				if resp.StatusCode == http.StatusOK {
-					ok = true
-					break probeLoop
-				}
-				lastErr = fmt.Errorf("health returned status %d", resp.StatusCode)
-			}
-		}
-		ticker.Stop()
-
-		if ok {
-			// Keep this port-forward running for the rest of the test; tear
-			// it down only when the test completes.
-			t.Cleanup(func() {
-				pf.Process.Kill() //nolint:errcheck
-				pf.Wait()         //nolint:errcheck
-			})
-			return
-		}
-
-		// This attempt failed — kill the port-forward and try again with a
-		// fresh one (which re-resolves the deployment to a healthy pod).
-		pf.Process.Kill() //nolint:errcheck
-		pf.Wait()         //nolint:errcheck
-		t.Logf("port-forward attempt %d for %s failed (last error: %v) — retrying with fresh port-forward", attempt, deployment, lastErr)
-	}
-
-	require.FailNow(t,
-		fmt.Sprintf("K8s component unhealthy after port-forward: %s (after %d attempts; last error: %v)", deployment, maxAttempts, lastErr))
 }
 
 // pollUntil polls a condition until it succeeds or times out.
@@ -441,14 +359,14 @@ func waitForAttemptJob(t *testing.T, ctx context.Context, taskID uuid.UUID, n in
 	return job
 }
 
-// jobStartTimeout returns the start timeout the cluster's execution-controller
-// runs with: how long a Job's pod may take, after the Job is created, to start
-// a container. It is the Deployment's JOB_START_TIMEOUT_SECONDS
-// (tests/e2e/k8s/execution-controller-deployment.yaml); a Deployment without it
-// fails the test rather than leave it to wait out the component's default.
+// jobStartTimeout returns the start timeout execution-controller runs with:
+// how long a Job's pod may take, after the Job is created, to start a
+// container. It is the JOB_START_TIMEOUT_SECONDS of the execution-controller
+// container (docker-compose.yml); a container without it fails the test rather
+// than leave it to wait out the component's default.
 func jobStartTimeout(t *testing.T, ctx context.Context) time.Duration {
 	t.Helper()
-	return deploymentEnvSeconds(t, ctx, "execution-controller", "JOB_START_TIMEOUT_SECONDS")
+	return containerEnvSeconds(t, ctx, executionControllerContainer, "JOB_START_TIMEOUT_SECONDS")
 }
 
 // workerJobTTL returns how long the cluster's worker keeps a finished Job once

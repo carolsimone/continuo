@@ -425,7 +425,8 @@ func main() {
 	// Workers register and hold their connections here. This instance holds
 	// the lease of every worker whose connection it took, renews them all in
 	// one statement each heartbeat interval, and releases each when its
-	// connection closes. The instance is named by its pod's host name.
+	// connection closes. The instance is named by its host name: its pod's in
+	// Kubernetes, its container's in compose.
 	instance, err := os.Hostname()
 	if err != nil {
 		logger.Error("Failed to read the host name that names this instance", "error", err)

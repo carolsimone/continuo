@@ -39,8 +39,8 @@ const (
 )
 
 // WorkerLabel is the label the worker puts on every Job it creates, and on
-// its pod, naming itself. A recipe never sets it: execution-controller's own
-// Job watch leaves the Jobs that carry it to the worker.
+// its pod, naming itself, and on a Job it adopts. A recipe never sets it: the
+// worker lists and watches its Jobs by it.
 const WorkerLabel = "continuo.dev/worker"
 
 // RunLabel is the label of an attempt's Job, and of its pod, that names the

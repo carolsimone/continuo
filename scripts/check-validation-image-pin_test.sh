@@ -14,16 +14,13 @@ write_fixture() {
   local ref="ghcr.io/carolsimone/continuo-python-runtime-postgres:${tag}"
 
   mkdir -p "$dir/scripts/lib" "$dir/tests/e2e" "$dir/tests/e2e/k8s" \
-    "$dir/execution-controller/adapters/k8s" \
+    "$dir/execution-controller/adapters/recipes" \
     "$dir/deploy/continuo/templates"
 
   printf 'validate:\n\t@docker pull %s\n' "$ref" > "$dir/Makefile"
 
   printf '#!/usr/bin/env bash\nREGISTRY_HOST="localhost:5001"\nVALIDATION_IMAGE_REF="%s"\n' \
     "$ref" > "$dir/scripts/lib/registry.sh"
-
-  printf -- '- name: VALIDATION_IMAGE\n  value: "localhost:5001/%s"\n' "$ref" \
-    > "$dir/tests/e2e/k8s/execution-controller-deployment.yaml"
 
   mkdir -p "$dir/tests/e2e/fixtures/py-probe"
   printf 'FROM %s\nCOPY contracts/ /app/contracts/\n' "$ref" \
@@ -35,8 +32,10 @@ write_fixture() {
   printf -- '- name: CONTINUO_IMAGES\n  value: "localhost:5001/%s"\n' "$ref" \
     > "$dir/tests/e2e/k8s/worker-deployment.yaml"
 
-  printf 'package k8s\n\nfunc TestMain() { os.Setenv("VALIDATION_IMAGE", "%s") }\n\nfunc TestY() { assertEqual("%s", main.Image) }\n' \
-    "$ref" "$ref" > "$dir/execution-controller/adapters/k8s/validation_pod_test.go"
+  printf 'package recipes\n\nfunc TestMain() { os.Setenv("VALIDATION_IMAGE", "%s") }\n' \
+    "$ref" > "$dir/execution-controller/adapters/recipes/helpers_test.go"
+  printf 'package recipes\n\nfunc TestX() { t.Setenv("VALIDATION_IMAGE", "ghcr.io/x/continuo-python-runtime-postgres:test") }\n\nfunc TestY() { assertEqual("%s", main.Image) }\n' \
+    "$ref" > "$dir/execution-controller/adapters/recipes/validation_pod_test.go"
 
   cat > "$dir/deploy/continuo/Chart.yaml" <<'EOF'
 apiVersion: v2
@@ -91,6 +90,13 @@ sed -i.bak 's/v0.2.0/v0.3.0/' "$tmp/worker-drift/tests/e2e/k8s/worker-deployment
 out="$(bash "$G" "$tmp/worker-drift" 2>&1)"; rc=$?
 assert "the worker's CONTINUO_IMAGES drifting is caught" "[ $rc -ne 0 ]"
 assert "the worker drift names tests/e2e/k8s/worker-deployment.yaml" "[[ \"\$out\" == *'worker-deployment.yaml'* ]]"
+
+# --- the execution-controller the e2e suite runs drifts --------------------
+write_fixture "$tmp/ec-drift" "v0.2.0"
+sed -i.bak '/VALIDATION_IMAGE=/s/v0.2.0/v0.3.0/' "$tmp/ec-drift/docker-compose.yml"
+out="$(bash "$G" "$tmp/ec-drift" 2>&1)"; rc=$?
+assert "the compose execution-controller's VALIDATION_IMAGE drifting is caught" "[ $rc -ne 0 ]"
+assert "the execution-controller drift names its VALIDATION_IMAGE" "[[ \"\$out\" == *'execution-controller VALIDATION_IMAGE'* ]]"
 
 # --- docker-compose names the published image, not the registry's copy -----
 write_fixture "$tmp/bare-compose" "v0.2.0"

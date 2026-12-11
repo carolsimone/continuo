@@ -458,7 +458,9 @@ func heldJobOf(job *batchv1.Job) ports.HeldJob {
 
 // Adopt adopts for att the Job job describes, which the worker did not
 // create: an execution-controller of an earlier version created it itself. It
-// reads the Job of job's name and adopts it only when it carries no worker
+// reads the Job of job's name; one it adopted for att already is adopted
+// again with the notes it carries, so two answers of one Claim at once (a
+// check and a stop) agree. It adopts any other only when it carries no worker
 // label, every label job names and an active deadline; then one merge patch,
 // which the API server refuses when the Job changed since the read, labels
 // the Job with the worker's id and notes the attempt, intent, the Job's
@@ -476,6 +478,10 @@ func (j *Jobs) Adopt(ctx context.Context, att string, intent uint64, job protoco
 		return ports.HeldJob{}, false, nil
 	case err != nil:
 		return ports.HeldJob{}, false, fmt.Errorf("read Job %s to adopt it: %w", job.Name, err)
+	}
+	if existing.Labels[recipe.WorkerLabel] == j.settings.WorkerID && existing.Annotations[annotationAdopted] == "true" &&
+		existing.Annotations[annotationAttempt] == att {
+		return heldJobOf(existing), true, nil
 	}
 	if _, labelled := existing.Labels[recipe.WorkerLabel]; labelled ||
 		existing.Spec.ActiveDeadlineSeconds == nil || *existing.Spec.ActiveDeadlineSeconds <= 0 {

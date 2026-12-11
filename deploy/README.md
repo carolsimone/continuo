@@ -63,8 +63,8 @@ For the full dependency inventory across Go, npm, and Python, see
 
 A `python-api` node can name a Secret in its contract (`secret_ref`) to receive
 an API key. The Secret is called `continuo-api-<name>`, lives in the namespace
-execution-controller runs Jobs in (its `K8S_NAMESPACE`, which the chart sets to
-the release namespace), and is created by the operator: `kubectl create
+the worker runs Jobs in (its `K8S_NAMESPACE`, which the chart sets to the
+release namespace), and is created by the operator: `kubectl create
 secret`, an External Secrets Operator `ExternalSecret`, or a Vault Secrets
 Operator `VaultStaticSecret`. The chart neither creates nor reads these Secrets.
 The `continuo-api-` prefix is reserved for them: the chart refuses to render
@@ -386,7 +386,10 @@ Every enabled entry runs under its own ServiceAccount, named after the component
 which carries the entry's `serviceAccount.annotations` (a cloud role, or the
 identity a Vault role is bound to) and the top-level `imagePullSecrets` (or the
 entry's own `serviceAccount.imagePullSecrets`). Only an entry with
-`rbac.enabled` gets a Role and RoleBinding. egress-proxy, the bundled
+`rbac.enabled` gets a Role and RoleBinding and a Kubernetes token in its pods;
+every other ServiceAccount sets `automountServiceAccountToken: false`. No entry
+of the chart sets `rbac.enabled`: the worker, which has a ServiceAccount of its
+own, is the only part of continuo that talks to Kubernetes. egress-proxy, the bundled
 datastores, Dex, the migration Job and the bundled MinIO bucket-init Job run as
 the namespace's `default` ServiceAccount. An entry also takes `podAnnotations`,
 `credentialDelivery` and volumes of any type; the chart's

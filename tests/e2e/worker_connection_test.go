@@ -52,15 +52,6 @@ func kubectlOut(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// executionControllerPods names the execution-controller pods, which name the
-// instances that may hold a worker's lease.
-func executionControllerPods(t *testing.T, ctx context.Context) []string {
-	t.Helper()
-	out, err := kubectlOut(ctx, "get", "pods", "-l", "app=execution-controller", "-o", "jsonpath={.items[*].metadata.name}")
-	require.NoError(t, err, out)
-	return strings.Fields(out)
-}
-
 // workerCertificate is the certificate the worker keeps in its identity
 // Secret.
 func workerCertificate(t *testing.T, ctx context.Context) string {
@@ -111,7 +102,7 @@ func TestE2E_Worker_RegistersConnectsAndKeepsItsIdentity(t *testing.T) {
 	scaleBackToOneWhenDone(t, "worker")
 
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
-	require.Contains(t, executionControllerPods(t, ctx), connected.HeldBy.String,
+	require.Contains(t, executionControllerInstances(t, ctx), connected.HeldBy.String,
 		"the lease names the execution-controller instance that holds the worker's connection")
 	cert := workerCertificate(t, ctx)
 	require.NotEmpty(t, cert, "the worker keeps its certificate in worker-identity")

@@ -1,11 +1,14 @@
-# The worker, beside execution-controller, as the chart installs it: one
-# replica, the Recreate strategy, and a ServiceAccount whose Role reaches its
-# two Secrets, by name, and the Jobs it runs attempts in, their pods and the
-# pods' logs. scripts/worker-pki.sh creates the Secrets. Its
-# connection to execution-controller tunnels through the forward proxy of
-# worker-proxy.yaml, so every e2e run proves the worker behind a proxy. Its
-# file port is on the Service worker, where the stage steps of its Jobs read
-# and write files.
+# The worker, as the chart installs it: one replica, the Recreate strategy,
+# and a ServiceAccount whose Role reaches its two Secrets, by name, and the
+# Jobs it runs attempts in, their pods and the pods' logs.
+# scripts/worker-pki.sh creates the Secrets. Its connection to the compose
+# execution-controller tunnels through the forward proxy worker-proxy, a
+# compose service whose tunnelling port is published on the host, so every e2e
+# run proves the worker behind a proxy. tests/e2e/deploy-worker.sh and
+# provision-k8s-test-env.sh apply this file through envsubst, which writes the
+# docker bridge's gateway, where a pod reaches the host, as DOCKER_BRIDGE_IP.
+# Its file port is on the Service worker, where the stage steps of its Jobs
+# read and write files.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -100,19 +103,23 @@ spec:
             - containerPort: 8099
               name: files
           env:
+            # The worker sends this name in its CONNECT, unresolved, and the
+            # proxy resolves it through compose's DNS; execution-controller's
+            # certificate names it (scripts/worker-pki.sh).
             - name: EXECUTION_CONTROLLER_ADDR
               value: "execution-controller:50057"
             - name: HTTPS_PROXY
-              value: "http://worker-proxy:3128"
+              value: "http://${DOCKER_BRIDGE_IP}:3128"
             - name: K8S_NAMESPACE
               value: "default"
             - name: WORKER_IDENTITY_SECRET
               value: "worker-identity"
             - name: WORKER_REGISTRATION_SECRET
               value: "worker-registration"
-            # The Jobs run under execution-controller's Job ServiceAccount
-            # (job-service-account.yaml) and are kept 30 minutes once their
-            # exit record is stored.
+            # The Jobs run under the Job ServiceAccount
+            # (job-service-account.yaml) and are kept 30 minutes, the chart's
+            # execution.jobTTLMinutes default, once their exit record is
+            # stored.
             - name: JOB_SERVICE_ACCOUNT
               value: "continuo-job"
             - name: JOB_TTL_SECONDS
@@ -135,8 +142,8 @@ spec:
             - name: WORKER_FILE_DIR
               value: "/worker-files"
             # continuo's own images the worker's rules know, as
-            # execution-controller names them in its recipes
-            # (execution-controller-deployment.yaml): continuo-dbt's, whose
+            # execution-controller names them in its recipes (its service in
+            # docker-compose.yml): continuo-dbt's, whose
             # install step is the worker's own copy of the program, and the
             # validation runtime's, which reads a file continuo's side wrote
             # only as data.

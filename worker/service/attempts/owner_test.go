@@ -47,6 +47,8 @@ type fakeJob struct {
 	foreign  bool
 	labels   map[string]string
 	deadline time.Duration
+	// adopted is true for a foreign Job the worker adopted (Adopt).
+	adopted bool
 }
 
 // fakeJobs is a cluster of Jobs a test shapes by hand, with a watch whose copy
@@ -338,7 +340,8 @@ func (f *fakeJobs) HoldEarlier(_ testing.TB, name string, labels map[string]stri
 
 // Adopt adopts a foreign Job of the name that carries every label job names
 // and has a deadline, as the adapter does: from then on List lists it, and
-// Observe reads it live, since its pods carry no worker label.
+// Observe reads it live, since its pods carry no worker label. A Job it
+// adopted for the attempt already is adopted again, with its notes.
 func (f *fakeJobs) Adopt(_ context.Context, att string, intent uint64, job protocol.AdoptableJob) (ports.HeldJob, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -346,6 +349,9 @@ func (f *fakeJobs) Adopt(_ context.Context, att string, intent uint64, job proto
 		return ports.HeldJob{}, false, f.adoptErr
 	}
 	j, ok := f.jobs[job.Name]
+	if ok && !j.deleted && j.adopted && j.held.Attempt == att {
+		return j.held, true, nil
+	}
 	if !ok || j.deleted || !j.foreign || j.deadline <= 0 {
 		return ports.HeldJob{}, false, nil
 	}
@@ -354,7 +360,7 @@ func (f *fakeJobs) Adopt(_ context.Context, att string, intent uint64, job proto
 			return ports.HeldJob{}, false, nil
 		}
 	}
-	j.foreign = false
+	j.foreign, j.adopted = false, true
 	j.held = ports.HeldJob{Name: job.Name, Attempt: att, Run: j.labels[recipe.RunLabel], Intent: intent, CreatedAt: j.held.CreatedAt,
 		StartTimeout: j.deadline, Deadline: j.deadline, StopOnStartError: true}
 	return j.held, true, nil
@@ -908,9 +914,8 @@ func TestAFailingLogLeavesTheOutputsTheirTime(t *testing.T) {
 
 // An attempt whose init container failed, so that its main container never
 // ran, delivers the log of that init container as the attempt's log, and its
-// last lines are that container's, as execution-controller's own Job path
-// reads a pod whose main container printed nothing: a compile whose dbt
-// compile failed carries dbt's error, not an empty log.
+// last lines are that container's: a compile whose dbt compile failed
+// carries dbt's error, not an empty log.
 func TestAnAttemptWhoseInitContainerFailedDeliversThatContainersLog(t *testing.T) {
 	r := start(t, newFakeJobs())
 	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))

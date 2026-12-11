@@ -36,7 +36,6 @@ var handlerDirs = []string{
 	"execution-controller/service/deployer",
 	"execution-controller/service/outcomes",
 	"execution-controller/service/validation",
-	"execution-controller/service/observer",
 	"execution-controller/service/reports",
 	"execution-controller/service/workerconn",
 	"release-controller/service/handlers",

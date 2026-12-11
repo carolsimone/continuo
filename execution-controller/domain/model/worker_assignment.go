@@ -94,8 +94,8 @@ func (d *Deployment) ClaimOnWorker(workerID string) error {
 }
 
 // NewStoppingOnWorker rebuilds the record of an attempt a cancel names that
-// execution-controller held no record of and of which its own cluster shows
-// nothing: it may be an attempt of the worker workerID whose record was lost,
+// execution-controller held no record of: it may be an attempt of the worker
+// workerID whose record was lost,
 // whose Job may still run in the worker's cluster. It is terminating, asked
 // to stop at now, and holds its Job capacity until the worker answers the
 // StopRun that names it. It has no start-by time, since no Run of it is

@@ -39,19 +39,18 @@ func TestIsDeployable_FalseWhenIdentityOnly(t *testing.T) {
 	assert.False(t, d.IsDeployable(), "missing JobName/NodeType => not deployable")
 }
 
-func TestMarkStarted_OnlyFromReserved(t *testing.T) {
+// Only a reserved deployment is handed to the worker, once.
+func TestAssignToWorker_OnlyFromReserved(t *testing.T) {
 	now := time.Now()
 	d := model.NewDeployment(deployableCmd(), nil, now)
 
-	assert.Error(t, handToWorker(d, now), "a pending deployment holds no Job capacity to start in")
+	assert.Error(t, d.AssignToWorker("worker", now.Add(time.Minute)), "a pending deployment holds no Job capacity to start in")
 	require.NoError(t, d.Reserve())
-	require.NoError(t, handToWorker(d, now))
+	require.NoError(t, d.AssignToWorker("worker", now.Add(time.Minute)))
 	assert.Equal(t, model.StatusStarting, d.Status())
-	require.NotNil(t, d.DeployedAt())
-	assert.Equal(t, now, *d.DeployedAt())
+	assert.Nil(t, d.DeployedAt(), "the worker has not accepted the Run yet")
 
-	// A second transition is rejected.
-	assert.Error(t, handToWorker(d, now))
+	assert.Error(t, d.AssignToWorker("worker", now.Add(time.Minute)), "a second hand-over is refused")
 }
 
 func TestRegisterFailure_ReschedulesWhileBudgetRemains(t *testing.T) {

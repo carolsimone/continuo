@@ -2,8 +2,8 @@
 // leg's dbt artifacts (manifest.json, the partial-parse caches and each node's
 // compiled SQL) and of the stamp names the worker stamps them under. Both the
 // application handler (service/handlers/compile_requested_handler.go) and the
-// k8s adapter (adapters/k8s/client.go) build these addresses; centralizing
-// the string layout here keeps the two call sites from drifting apart. These
+// recipe builder (adapters/recipes) build these addresses; centralizing the
+// string layout here keeps the two call sites from drifting apart. These
 // are pure string builders — no S3 client, no infrastructure import — but the
 // addressing scheme itself is infrastructure vocabulary, so it lives in the
 // service layer rather than domain.

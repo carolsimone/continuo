@@ -112,9 +112,9 @@ func (r ExitRecord) InitResultBlock(name string) string {
 }
 
 // decidedEndings are the worker's endings that stand for a failure reason
-// execution-controller decides outright, as its own Job watch decides it when it
-// ends an attempt itself or finds its Job missing: a stop asked for later
-// does not change it, except where stoppedByWorker says the stop ended it.
+// execution-controller decides outright: the worker ended the attempt itself
+// or found its Job missing, and a stop asked for later does not change it,
+// except where stoppedByWorker says the stop ended it.
 var decidedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
 	pkgmodel.WorkerEndingVanished:        pkgmodel.FailureReasonJobMissing,
 	pkgmodel.WorkerEndingLaunchFailed:    pkgmodel.FailureReasonCreateFailed,
@@ -140,8 +140,8 @@ var refusalReasons = map[pkgmodel.WorkerRefusal]pkgmodel.FailureReason{
 }
 
 // classifiedEndings are the worker's endings that stand for a failure reason
-// its own Job watch reads off Kubernetes' words, so Classify reads them as it
-// reads those words (AttemptFacts.EndingReason). none and killed_by_signal
+// the worker read off Kubernetes' words, which Classify reads after a decided
+// reason and before the exit code (AttemptFacts.EndingReason). none and killed_by_signal
 // leave the reason to the exit code, and stopped makes the attempt stopped
 // (stoppedByWorker).
 var classifiedEndings = map[pkgmodel.WorkerEnding]pkgmodel.FailureReason{
@@ -166,8 +166,8 @@ func ReasonOfEnding(e pkgmodel.WorkerEnding) (pkgmodel.FailureReason, bool) {
 	return reason, ok
 }
 
-// Facts returns what the record shows of the attempt, as
-// execution-controller's own Job watch records it: the main container's start, and the end of the container that
+// Facts returns what the record shows of the attempt: the main container's
+// start, and the end of the container that
 // decides the attempt (the main container once it terminated, else the first
 // init container that failed), the first container that exited non-zero,
 // the failure reason the ending stands for (decided outright, or read by

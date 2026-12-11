@@ -87,3 +87,29 @@ func TestAClaimWhoseAdoptionFailedAdoptsAtALaterCheck(t *testing.T) {
 	require.NotNil(t, p)
 	assert.Equal(t, uint64(5), p.AcceptedIntent)
 }
+
+// A Stop of an attempt whose Claim still waits to adopt its Job, because
+// Kubernetes refused the adoption, first adopts the Job, trying until
+// Kubernetes lets it, and then stops it: the Stop never misses the Job, which
+// would then run on unstopped once the Claim adopted it.
+func TestAStopAfterAPendingAdoptionAdoptsTheJobAndStopsIt(t *testing.T) {
+	jobs := newFakeJobs()
+	jobs.HoldEarlier(t, "job-e", earlierLabels(), 75*time.Minute)
+	jobs.failAdopting(errors.New("the server is down"))
+	r := start(t, jobs)
+	require.NoError(t, r.owner.Take(context.Background(), claimAdopting(5, "a-1", "job-e")))
+	r.nothingFor(t, 100*time.Millisecond)
+
+	require.NoError(t, r.owner.Take(context.Background(), stop(6, "a-1")))
+	r.nothingFor(t, 100*time.Millisecond)
+	assert.False(t, jobs.job("job-e").deleted, "nothing is stopped while the Job cannot be adopted")
+	jobs.failAdopting(nil)
+
+	p := r.next(t).Progress
+	require.NotNil(t, p)
+	assert.Equal(t, uint64(5), p.AcceptedIntent, "the Claim adopted the Job")
+	rec := r.nextExit(t)
+	assert.Equal(t, "a-1", rec.Attempt)
+	assert.Equal(t, pkgmodel.WorkerEndingStopped, rec.Ending)
+	assert.True(t, jobs.job("job-e").deleted, "the Stop deleted the adopted Job")
+}

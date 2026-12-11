@@ -62,10 +62,11 @@ func TestE2E_HappyPath_FullTopologyExecution(t *testing.T) {
 
 	// Verify service-1 Jobs actually ran through the customname-dbt dialect and
 	// service-2/3 Jobs through the built-in dialect (pins the dbt-commands
-	// ConfigMap wiring so a regression to silent built-in fallback fails here
-	// instead of passing unnoticed). Jobs are still present in the cluster:
-	// execution-controller sets no TTLSecondsAfterFinished, and cleanupK8s only
-	// runs in this test's deferred cleanup at function exit.
+	// wiring, config/dbt-commands.yaml, so a regression to silent built-in
+	// fallback fails here instead of passing unnoticed). Jobs are still present
+	// in the cluster: the worker keeps a finished Job for its debugging window
+	// (JOB_TTL_SECONDS), and cleanupK8s only runs in this test's deferred
+	// cleanup at function exit.
 	t.Log("Verifying dbt command dialect routing...")
 	verifyDialectRouting(t, ctx)
 

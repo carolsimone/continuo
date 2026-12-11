@@ -135,12 +135,22 @@ services:
       - default
     tty: true
 
+  # execution-controller, for local development and the e2e suite:
+  # tests/e2e/start-components.sh starts its process (go run) in this
+  # container. It holds no Kubernetes access: the worker runs every Job in the
+  # kind cluster and connects out to the worker port through the forward
+  # proxy worker-proxy. Its instance is named by its host name, which the
+  # worker's lease records (worker_connections.held_by_instance). Both of its
+  # instances, this one and execution-controller-2, carry the network alias
+  # execution-controller, so the proxy's lookup of that name reaches whichever
+  # runs.
   execution-controller:
     build:
       context: .
       dockerfile: execution-controller/Dockerfile.dev
     image: continuo-execution-controller:latest
     container_name: execution-controller
+    hostname: execution-controller
     depends_on:
       postgres:
         condition: service_started
@@ -150,7 +160,7 @@ services:
         condition: service_started
       minio-init:
         condition: service_completed_successfully
-    environment:
+    environment: &execution-controller-environment
       - METRICS_PORT=9464
       # Redis
       - REDIS_HOST=redis
@@ -164,35 +174,26 @@ services:
       - POSTGRES_DB=continuo_execution
       - POSTGRES_USER=continuo_execution_controller
       - POSTGRES_PASSWORD=local-continuo_execution_controller
-      # Kubernetes
-      - KUBECONFIG=/app/kubeconfig/kubeconfig.yaml
-      - K8S_NAMESPACE=default
       - MAX_CONCURRENT_JOBS=50
-      # A pod has 3 minutes to start a container; the chart default is 15.
-      - JOB_START_TIMEOUT_SECONDS=180
-      # A finished Job and its pod are deleted 30 minutes after they finish,
-      # the chart's execution.jobTTLMinutes default.
-      - JOB_TTL_SECONDS=1800
-      # The chart's execution.kubeClientQPS and execution.kubeClientBurst defaults.
-      - K8S_CLIENT_QPS=50
-      - K8S_CLIENT_BURST=100
+      # A pod has 1 minute to start a container, the lowest value the
+      # component accepts; the chart default is 15 minutes. The start-timeout
+      # and node-deadline e2e tests each wait out this value (a Job's deadline
+      # is the start timeout plus the node's own timeout), so it sets how long
+      # they run; they read it from this container's environment.
+      - JOB_START_TIMEOUT_SECONDS=60
       # Validation, seed-build and compile Jobs run up to the chart's default
       # runs.taskTimeoutHours.
       - TASK_TIMEOUT_SECONDS=86400
       # The chart's validation.engine: on trino every seed task's pod gets the
       # seed load macro, which loads the seed without dropping its table.
       - WAREHOUSE_ENGINE=postgres
-      - LOG_TAIL_LINES=50
       - ERROR_MESSAGE_MAX_LENGTH=4096
       # Every image a Job runs comes from the local registry kind pulls from
-      # (scripts/lib/registry.sh), which scripts/setup.sh fills.
-      # VALIDATION_IMAGE_PULL_POLICY is left unset: it reaches no Job, since
-      # execution-controller creates no Job itself and a recipe
-      # names no pull policy. The worker's Jobs pull an image only when the
+      # (scripts/lib/registry.sh), which scripts/setup.sh fills. A recipe
+      # names no pull policy: the worker's Jobs pull an image only when the
       # node lacks it, so setup.sh pulls every image it pushed onto the nodes
-      # again. Team dbt images
-      # are <DOCKERHUB_USERNAME>/<project>:<image_tag>, the chart's
-      # global.teamImagePrefix.
+      # again. Team dbt images are <DOCKERHUB_USERNAME>/<project>:<image_tag>,
+      # the chart's global.teamImagePrefix.
       - DOCKERHUB_USERNAME=localhost:5001
       - VALIDATION_IMAGE=localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0
       # Warehouse credentials for validation pods come from this Secret (envFrom).
@@ -200,20 +201,22 @@ services:
       # Job pods read the S3 key pair from this Secret in the kind cluster
       # (keys AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY).
       - JOB_S3_SECRET_NAME=continuo-job-s3
-      # Every Job pod runs under this ServiceAccount in the kind cluster, which
-      # holds no permission and mounts no token
-      # (tests/e2e/k8s/job-service-account.yaml, applied by scripts/setup.sh).
-      - JOB_SERVICE_ACCOUNT=continuo-job
       - S3_SIDECAR_IMAGE=localhost:5001/s3-sidecar:latest
       # The image a dbt Job's continuo-dbt-setup init container copies
       # continuo-dbt from.
       - CONTINUO_DBT_IMAGE=localhost:5001/continuo-dbt:latest
-      # dbt command dialect (per-project command templates for K8s Jobs)
+      # dbt command dialect (per-project command templates of the Jobs'
+      # recipes): config/dbt-commands.yaml, mounted below.
       - DBT_COMMANDS_CONFIG_PATH=/etc/continuo/dbt-commands.yaml
-      # S3: log/result uploads by this process, and credentials forwarded into
-      # validation and compile pods. Compose-network DNS; in-kind pods use the
-      # docker-bridge equivalents from tests/e2e/k8s/execution-controller-deployment.yaml.
-      - S3_ENDPOINT_URL=http://minio:9000
+      # The object store this process reads and writes (it serves the worker
+      # the files of its Jobs and stores their outputs), and the one the
+      # python-csv pods read their CSV source from: execution-controller
+      # writes this address into their recipes. A pod in kind reaches MinIO
+      # only through the docker bridge, so the address is MinIO's port
+      # published on the host, at the bridge's gateway, which scripts/setup.sh
+      # exports as DOCKER_BRIDGE_IP before it starts compose (172.17.0.1 is
+      # Docker's default).
+      - S3_ENDPOINT_URL=http://${DOCKER_BRIDGE_IP:-172.17.0.1}:9000
       - S3_BUCKET=continuo
       - AWS_ACCESS_KEY_ID=minioadmin
       - AWS_SECRET_ACCESS_KEY=minioadmin
@@ -234,7 +237,7 @@ services:
       # The internal port answers without authentication, so it is published
       # on the host's loopback only, for a ui server run on the host.
       - "127.0.0.1:20058:50058" # Internal port
-    volumes:
+    volumes: &execution-controller-volumes
       - ./run-controller:/app/run-controller
       - ./execution-controller:/app/execution-controller
       - ./catalog:/app/catalog
@@ -244,13 +247,37 @@ services:
       - ./agent-chat:/app/agent-chat
       - ./agent-remediation:/app/agent-remediation
       - ./worker:/app/worker
-      - ./kubeconfig:/app/kubeconfig
       - /var/run/docker.sock:/var/run/docker.sock  # For testcontainers
       - ./config/dbt-commands.yaml:/etc/continuo/dbt-commands.yaml:ro
       - ./compose/worker-pki:/etc/continuo/worker-pki:ro
     networks:
-      - default
-      - kind
+      default:
+        aliases:
+          - execution-controller
+    tty: true
+
+  # A second execution-controller instance, for the e2e test of a worker's
+  # lease moving when the instance that holds it stops
+  # (TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops): the same image,
+  # settings and mounts, under the host name execution-controller-2, which
+  # names the instance, and the network alias execution-controller. It
+  # publishes no host port, which the first instance holds, and builds no image
+  # of its own. Behind the second-instance profile, so `docker compose up` does
+  # not create it: tests/e2e/start-components.sh creates it stopped (`docker
+  # compose --profile second-instance create --force-recreate execution-controller-2`),
+  # once the stack it needs runs, so it names no dependency that creating it
+  # could touch; the test starts it, starts its process and stops it again.
+  execution-controller-2:
+    profiles: ["second-instance"]
+    image: continuo-execution-controller:latest
+    container_name: execution-controller-2
+    hostname: execution-controller-2
+    environment: *execution-controller-environment
+    volumes: *execution-controller-volumes
+    networks:
+      default:
+        aliases:
+          - execution-controller
     tty: true
 
   catalog:
@@ -587,10 +614,10 @@ services:
       - default
 
   # The worker, for local development: it runs with a kubeconfig against the
-  # kind cluster and connects to the compose execution-controller. Like
-  # execution-controller here, its process is started by hand
-  # (`docker exec -d worker go run .`); the e2e suite runs the worker's prod
-  # image inside kind instead (tests/e2e/k8s). It reads its Secrets
+  # kind cluster and connects to the compose execution-controller. Its process
+  # is started by hand (`docker exec -d worker go run .`); the e2e suite runs
+  # the worker's prod image inside kind instead (tests/e2e/k8s), behind the
+  # forward proxy worker-proxy. It reads its Secrets
   # (worker-identity, worker-registration) from kind's default namespace,
   # which scripts/setup.sh creates with scripts/worker-pki.sh. Behind the
   # worker-dev profile, so a plain `docker compose build` or `up` (CI's
@@ -650,6 +677,37 @@ services:
       - default
       - kind
     tty: true
+
+  # The forward proxy between the worker the e2e suite runs in the kind cluster
+  # and execution-controller's worker port (tests/e2e/worker-proxy). Port 3128
+  # tunnels the connection a CONNECT names, unopened, as a customer's proxy
+  # that excludes execution-controller's address from inspection does: the
+  # worker's HTTPS_PROXY names it (tests/e2e/k8s/worker-deployment.yaml). Port
+  # 3129 answers the TLS handshake itself, as a proxy that inspects traffic
+  # does. Both are published on the host, where a pod in kind reaches them at
+  # the docker bridge's gateway (DOCKER_BRIDGE_IP). The proxy dials the target
+  # the worker names, execution-controller:50057, itself, so compose's DNS
+  # resolves it to whichever execution-controller instance runs. Port 3130,
+  # the control port that holds and releases the tunnels, is not published:
+  # the tests reach it with `docker exec worker-proxy wget ...`. It runs as
+  # the image's unprivileged user, on a read-only root filesystem, with no
+  # capabilities.
+  worker-proxy:
+    build:
+      context: ./tests/e2e/worker-proxy
+    image: continuo-worker-proxy:latest
+    container_name: worker-proxy
+    user: "65534:65534"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "3128:3128"   # Tunnelling port
+      - "3129:3129"   # Inspecting port
+    networks:
+      - default
 
   stub-llm:
     build:

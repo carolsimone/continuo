@@ -76,9 +76,7 @@ group "stack" {
 # to the local registry.
 group "provision" {
   targets = [
-    "execution-controller",
     "worker-prod",
-    "worker-proxy",
     "s3-sidecar",
     "continuo-dbt",
     "e2e-py-probe",
@@ -109,11 +107,11 @@ group "e2e" {
     "stub-llm",
     "topology-controller",
     "ui",
+    "worker-proxy",
     # The images a Job or the kind cluster runs.
     "s3-sidecar",
     "continuo-dbt",
     "worker-prod",
-    "worker-proxy",
     "e2e-named-user",
     "e2e-py-probe",
     "e2e-py-mismatch",
@@ -198,7 +196,8 @@ target "egress-proxy" {
   cache-to   = cache_to("egress-proxy")
 }
 
-# docker-compose.yml names this image, and kind loads it under that name.
+# docker-compose.yml names this image, for execution-controller and
+# execution-controller-2, its second instance.
 target "execution-controller" {
   inherits   = ["_on-continuo-base"]
   tags       = tags("execution-controller", "continuo-execution-controller:latest")
@@ -269,6 +268,16 @@ target "ui" {
   cache-to   = cache_to("ui")
 }
 
+# The forward proxy between the worker in kind and execution-controller
+# (tests/e2e/worker-proxy): one port tunnels, one inspects.
+target "worker-proxy" {
+  inherits   = ["_run-label"]
+  context    = "tests/e2e/worker-proxy"
+  tags       = tags("worker-proxy", "continuo-worker-proxy:latest")
+  cache-from = cache_from("worker-proxy")
+  cache-to   = cache_to("worker-proxy")
+}
+
 # ── The images a Job or the kind cluster runs ────────────────────────────────
 
 # A Job's sidecar; scripts/setup.sh pushes it to the local registry.
@@ -302,16 +311,6 @@ target "worker-prod" {
   tags       = tags("worker-prod", "continuo-worker:latest")
   cache-from = cache_from("worker-prod")
   cache-to   = cache_to("worker-prod")
-}
-
-# The forward proxy between the worker and execution-controller in kind
-# (tests/e2e/worker-proxy): one port tunnels, one inspects.
-target "worker-proxy" {
-  inherits   = ["_run-label"]
-  context    = "tests/e2e/worker-proxy"
-  tags       = tags("worker-proxy", "continuo-worker-proxy:latest")
-  cache-from = cache_from("worker-proxy")
-  cache-to   = cache_to("worker-proxy")
 }
 
 # A dbt image that runs as a named user, built on continuo-dbt.

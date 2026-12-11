@@ -35,8 +35,9 @@ type redisRules struct {
 }
 
 // composeRedisService maps a docker-compose service that connects to Redis to
-// the component whose generated Redis login it signs in as.
-var composeRedisService = map[string]string{"ui-auth": "ui"}
+// the component whose generated Redis login it signs in as: ui-auth is the ui,
+// and execution-controller-2 is a second instance of execution-controller.
+var composeRedisService = map[string]string{"ui-auth": "ui", "execution-controller-2": "execution-controller"}
 
 // composeRedisExempt lists the docker-compose services that sign in to Redis
 // as its default user: the e2e harness, which reads and writes every stream.

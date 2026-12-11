@@ -174,15 +174,15 @@ func TestTestNameResolvesATestOrAFamily(t *testing.T) {
 
 func TestChecksTestNamesInCoversDocumentsManifestsAndMakefiles(t *testing.T) {
 	for path, want := range map[string]bool{
-		"docs/arch/components/catalog.md":  true,
-		"tests/e2e/k8s/worker-proxy.yaml":  true,
-		".github/workflows/ci-sharded.yml": true,
-		"Makefile":                         true,
-		"worker/Makefile":                  true,
-		"deploy/continuo/CHANGELOG.md":     true,
-		"retired-names.yaml":               false,
-		"scripts/e2e-shards_test.sh":       false,
-		"worker/main.go":                   false,
+		"docs/arch/components/catalog.md":      true,
+		"tests/e2e/k8s/worker-deployment.yaml": true,
+		".github/workflows/ci-sharded.yml":     true,
+		"Makefile":                             true,
+		"worker/Makefile":                      true,
+		"deploy/continuo/CHANGELOG.md":         true,
+		"retired-names.yaml":                   false,
+		"scripts/e2e-shards_test.sh":           false,
+		"worker/main.go":                       false,
 	} {
 		if got := checksTestNamesIn(path); got != want {
 			t.Errorf("checksTestNamesIn(%q) = %v, want %v", path, got, want)

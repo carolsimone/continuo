@@ -7,7 +7,7 @@ Comprehensive end-to-end test validating continuo's run orchestration and releas
 The suite covers both run orchestration and the dbt release check. The happy-path test exercises a 6-node `ftable_*` topology through every component:
 - `run-controller` - Plans and creates runs, dispatches ready tasks, owns the run/task lifecycle
 - `catalog` - Applies each promoted release to the Neo4j topology (a node a release drops stays, retired, with its history), serves the topology, code-version and failure-precedent reads (nodes, code versions, precedents), and backs up each tenant's graph to MinIO (`catalog-backup take`)
-- `execution-controller` - Deploys k8s jobs and monitors their status
+- `execution-controller` - Hands every attempt to the worker, which runs it as a Kubernetes Job in kind, and decides how each attempt ended
 - `topology-controller` - Parses dbt manifests (candidate + legacy paths)
 - `release-controller` - Owns the candidate release lifecycle, the live release and each project's production pointer
 - `ui` - HTTP API verified to return correct scheduler/task/release data
@@ -39,25 +39,27 @@ make nuke
 #    - Builds the dbt project images and pushes every image a Job runs to
 #      the local registry kind pulls from (see "Local image registry")
 #    - Compiles dbt manifests (requires postgres to be up briefly)
-#    - Writes kubeconfigs into component directories
-#    - Starts docker-compose in detached mode
+#    - Writes the kubeconfig into kubeconfig/
+#    - Starts docker-compose in detached mode (the worker's forward proxy
+#      worker-proxy included)
 bash scripts/setup.sh
 
-# 3. Start Go component processes inside containers and wait for health
+# 3. Start Go component processes inside containers (execution-controller
+#    included) and wait for health
 bash tests/e2e/start-components.sh
 
 # 4. Start the ui container
 docker compose up -d ui
 
-# 5. Deploy the pre-built execution-controller image into the kind cluster
-bash tests/e2e/deploy-execution-controller.sh
+# 5. Deploy the worker, from the image setup.sh loaded, into the kind cluster
+bash tests/e2e/deploy-worker.sh
 
 # 6. Run the tests
 docker exec -e UI_HTTP_BASE=http://ui:8090 catalog \
   go test -v -count=1 -timeout 172m /app/tests/e2e/...
 
 # 7. Clean up k8s resources
-bash tests/e2e/cleanup-execution-controller.sh
+bash tests/e2e/cleanup-worker.sh
 ```
 
 > `setup.sh` takes ~10 minutes on first run.
@@ -66,12 +68,12 @@ bash tests/e2e/cleanup-execution-controller.sh
 
 When the kind cluster and all Docker images already exist:
 
-> The compose execution-controller sets `JOB_S3_SECRET_NAME=continuo-job-s3`, so its Job pods fail with class `start` on a kind cluster that lacks that Secret. `setup.sh`, `provision-k8s-test-env.sh` and `deploy-execution-controller.sh` apply it; on an existing cluster without it, run `kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml` once. The same goes for the Job ServiceAccount every Job pod runs under (`JOB_SERVICE_ACCOUNT=continuo-job`): a Job whose ServiceAccount is missing gets no pod, so its attempt fails at the start timeout. On an existing cluster without it, run `kubectl apply -f tests/e2e/k8s/job-service-account.yaml` once.
+> The compose execution-controller sets `JOB_S3_SECRET_NAME=continuo-job-s3`, so its Job pods fail with class `start` on a kind cluster that lacks that Secret. `setup.sh`, `provision-k8s-test-env.sh` and `deploy-worker.sh` apply it; on an existing cluster without it, run `kubectl apply -f tests/e2e/k8s/job-s3-secret.yaml` once. The same goes for the Job ServiceAccount every Job pod runs under (the worker's `JOB_SERVICE_ACCOUNT=continuo-job`): a Job whose ServiceAccount is missing gets no pod, so its attempt fails at the start timeout. On an existing cluster without it, run `kubectl apply -f tests/e2e/k8s/job-service-account.yaml` once.
 
 ```bash
 # Tear down stale containers — including any left over from the main project directory
 # (the main project uses bare container names like /run-controller, /ui that conflict with this worktree)
-docker rm -f run-controller catalog execution-controller ui 2>/dev/null || true
+docker rm -f run-controller catalog execution-controller execution-controller-2 worker-proxy ui 2>/dev/null || true
 docker compose down
 
 # Start (or restart) all docker-compose services. The one-shot streams-init
@@ -92,20 +94,31 @@ docker compose up -d ui
 
 # If any image changed since last run, or the kind cluster has no local registry
 # yet (no tests/e2e/.image-digests), rebuild the images, push the Job images to
-# the local registry and reload execution-controller into kind:
+# the local registry and reload the worker into kind:
 bash tests/e2e/provision-k8s-test-env.sh
-# Otherwise, if images are unchanged, just (re)deploy. It stops, naming
-# provision-k8s-test-env.sh, when tests/e2e/.image-digests names no image or
-# the local registry no longer holds one of them:
-# bash tests/e2e/deploy-execution-controller.sh
+# Otherwise, if images are unchanged, just (re)deploy the worker. It stops,
+# naming provision-k8s-test-env.sh, when tests/e2e/.image-digests names no image
+# or the local registry no longer holds one of them:
+# bash tests/e2e/deploy-worker.sh
 
 # Run the tests
 docker exec -e UI_HTTP_BASE=http://ui:8090 catalog \
   go test -v -count=1 -timeout 172m /app/tests/e2e/...
 
 # Clean up k8s resources
-bash tests/e2e/cleanup-execution-controller.sh
+bash tests/e2e/cleanup-worker.sh
 ```
+
+`docker compose up -d` interpolates `DOCKER_BRIDGE_IP` into execution-controller's
+`S3_ENDPOINT_URL` (MinIO's address, which it writes into the recipes of the Jobs
+that read S3), defaulting to `172.17.0.1`, Docker's default bridge gateway.
+`scripts/setup.sh` and `make e2e-full` set it to the gateway
+`docker network inspect bridge` reports; on a host whose bridge has another
+gateway, export it the same way before `docker compose up`. A change to
+`execution-controller/Dockerfile.dev` or to `tests/e2e/worker-proxy` needs its
+image built again (`docker compose build execution-controller worker-proxy`) and
+`docker compose up -d`, since `provision-k8s-test-env.sh` builds only the images
+kind runs.
 
 Or use the convenience target (assumes kind cluster and images already exist):
 
@@ -143,10 +156,10 @@ covered by ui unit tests.
 | Script | What it does |
 |--------|-------------|
 | `scripts/setup.sh` | Full bootstrap: kind cluster + image builds + an empty local registry with every Job image + dbt manifests + dbt seeds + the outside table `e2e_raw.external_probe` + kubeconfig + compose up |
-| `tests/e2e/start-components.sh` | Starts Go component processes inside containers (`go run`), waits for HTTP health |
-| `tests/e2e/provision-k8s-test-env.sh` | Rebuilds controller, dbt and python fixture images, loads execution-controller into kind, pushes every Job image to the local registry, regenerates kubeconfig, deploys k8s manifests |
-| `tests/e2e/deploy-execution-controller.sh` | Deploys the pre-built execution-controller image already in kind (no rebuild), after checking that `tests/e2e/.image-digests` names the Job images, starting the local registry if it stopped, pointing the kind nodes at it and pulling every recorded image onto each node (it stops when the registry no longer holds one); used by CI after `setup.sh` |
-| `tests/e2e/cleanup-execution-controller.sh` | Removes the execution-controller Deployment from the kind cluster |
+| `tests/e2e/start-components.sh` | Starts Go component processes inside containers (`go run`), execution-controller's included, waits for HTTP health, and creates execution-controller's second instance (`execution-controller-2`, the `second-instance` profile) stopped |
+| `tests/e2e/provision-k8s-test-env.sh` | Rebuilds the worker, Job, dbt and python fixture images, loads the worker into kind, pushes every Job image to the local registry, regenerates kubeconfig, deploys the k8s manifests and the worker |
+| `tests/e2e/deploy-worker.sh` | Deploys the worker from the image already in kind (no rebuild), after checking that `tests/e2e/.image-digests` names the Job images, starting the local registry if it stopped, pointing the kind nodes at it and pulling every recorded image onto each node (it stops when the registry no longer holds one); used by CI after `setup.sh` |
+| `tests/e2e/cleanup-worker.sh` | Removes the worker, its RBAC and Secrets, the Job S3 Secret, the e2e schedule's Jobs and the `e2e-no-pods` ResourceQuota from the kind cluster |
 
 ### How CI runs it
 
@@ -184,9 +197,9 @@ Each shard's `e2e` job runs:
    topology-controller, s3-sidecar and dbt)
 4. `bash tests/e2e/start-components.sh`
 5. `docker compose up -d ui`
-6. `bash tests/e2e/deploy-execution-controller.sh` (images pushed and loaded by setup.sh)
+6. `bash tests/e2e/deploy-worker.sh` (images pushed and loaded by setup.sh)
 7. `docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -timeout 100m -run '<the shard's tests>' /app/tests/e2e/...`
-8. `bash tests/e2e/cleanup-execution-controller.sh`
+8. `bash tests/e2e/cleanup-worker.sh`
 
 A pull request whose every changed file is documentation (`docs/**`, any
 `README.md` or `AGENTS.md`, `CONTRIBUTING.md`: the files of the `area/docs`
@@ -196,9 +209,9 @@ docs-only, `plan`, `go-tests`, `images`, `expire-images`, `e2e`,
 `changes` and `checks` passed (`scripts/ci-sharded-gate.sh`). A push to main and
 a run started by hand run every job.
 
-CI uses `deploy-execution-controller.sh` (not `provision-k8s-test-env.sh`) because
+CI uses `deploy-worker.sh` (not `provision-k8s-test-env.sh`) because
 `setup.sh` has already put every image in the image store, pushed the Job images
-to the local registry and loaded execution-controller into kind.
+to the local registry and loaded the worker into kind.
 
 `setup.sh` builds the images through `scripts/lib/stack-images.sh`: the
 targets of the `stack` group of `docker-bake.hcl` (the base images
@@ -304,19 +317,19 @@ The E2E test uses a hybrid setup:
 **In docker-compose:**
 - PostgreSQL, Redis, Neo4j (data stores), MinIO (S3 — dbt manifests)
 - run-controller, catalog, topology-controller, release-controller (components)
+- execution-controller (`start-components.sh` starts its process: health `:8084/ready`, worker port `:50057`), with no Kubernetes access: it hands every attempt to the worker. Its host name names its instance in the worker's lease. A second instance, `execution-controller-2` (the `second-instance` profile: the same image, settings and mounts), exists stopped, for the test of a worker's lease moving; both carry the network alias `execution-controller`, so a lookup of that name reaches whichever runs. It reads `config/dbt-commands.yaml`, whose `projects: service-1:` block runs service-1's dbt as `customname-dbt`, so the suite proves a project's own command dialect
 - egress-proxy (forward proxy for the outbound HTTP of agent-chat and agent-remediation; they reach their LLM and GitHub only through it, and reach the stack's own components directly via `NO_PROXY`). `start-components.sh` starts it before agent-remediation: health `:8093/ready`, proxy port `:3128`. Its allowlist is `tests/e2e/config/egress-allowlist.yaml`, which admits `stub-llm`, `stub-github` and the public LLM and GitHub APIs
+- the forward proxy `worker-proxy` (image `continuo-worker-proxy:latest`, a build service of `docker-compose.yml` and a target of the `e2e` group of `docker-bake.hcl`, built from `tests/e2e/worker-proxy/`, running as its image's unprivileged user on a read-only root filesystem with no capabilities): ports 3128 and 3129 are published on the host, where the worker in kind reaches them at the docker bridge's gateway, and the proxy dials the target a CONNECT names, `execution-controller:50057`, through compose's DNS; port 3128 tunnels CONNECT unopened, port 3129 answers the TLS handshake itself with a certificate its own authority (`CN=continuo e2e inspecting proxy`) signs, as a proxy that inspects traffic does, and port 3130 (the control port, not published, reached with `docker exec worker-proxy wget`) holds every byte the worker sends (`POST /hold`) and closes the tunnels open meanwhile (`POST /release`), so a test can lose the worker's answer to a Run
 
 **In kind cluster (Kubernetes):**
-- execution-controller (Deployment, its image loaded into the node with `kind load`)
 - dbt project jobs (run as k8s Jobs, one per table), every image pulled from the local registry
-- Secret `continuo-job-s3` (`tests/e2e/k8s/job-s3-secret.yaml`, the MinIO keys), which `scripts/setup.sh`, `deploy-execution-controller.sh` and `provision-k8s-test-env.sh` apply: the Job pods that read S3 themselves read their keys from it by reference (`JOB_S3_SECRET_NAME`)
-- ServiceAccount `continuo-job` (`tests/e2e/k8s/job-service-account.yaml`), which the same three scripts apply: every Job pod runs under it (`JOB_SERVICE_ACCOUNT`), with no Role bound to it and its token not mounted
+- Secret `continuo-job-s3` (`tests/e2e/k8s/job-s3-secret.yaml`, the MinIO keys), which `scripts/setup.sh`, `deploy-worker.sh` and `provision-k8s-test-env.sh` apply: the Job pods that read S3 themselves read their keys from it by reference (`JOB_S3_SECRET_NAME`)
+- ServiceAccount `continuo-job` (`tests/e2e/k8s/job-service-account.yaml`), which the same three scripts apply: every Job pod runs under it (the worker's `JOB_SERVICE_ACCOUNT`), with no Role bound to it and its token not mounted
 - the image `continuo-e2e-named-user:latest` (`tests/e2e/fixtures/named-user/Dockerfile`, built on `continuo-dbt:latest` with `USER continuo`), which `scripts/setup.sh` and `provision-k8s-test-env.sh` build and push to the local registry under a tag of its content: its user is a name, so the kubelet refuses to start it
 
-- the worker (Deployment `worker`, `tests/e2e/k8s/worker-deployment.yaml`, its prod image loaded with `kind load`), whose connection to execution-controller tunnels through the forward proxy `worker-proxy` (`HTTPS_PROXY=http://worker-proxy:3128`), so every run proves the worker behind a proxy
-- the forward proxy `worker-proxy` (`tests/e2e/k8s/worker-proxy.yaml`, image `continuo-worker-proxy:latest`, the `worker-proxy` target of `docker-bake.hcl` built from `tests/e2e/worker-proxy/`, loaded with `kind load` by `scripts/setup.sh` and `provision-k8s-test-env.sh`): port 3128 tunnels CONNECT unopened, port 3129 answers the TLS handshake itself with a certificate its own authority (`CN=continuo e2e inspecting proxy`) signs, as a proxy that inspects traffic does, and port 3130 (the control port, reached with `kubectl exec` and `wget`) holds every byte the worker sends (`POST /hold`) and closes the tunnels open meanwhile (`POST /release`), so a test can lose the worker's answer to a Run
+- the worker (Deployment `worker`, `tests/e2e/k8s/worker-deployment.yaml`, its prod image loaded with `kind load`, applied through `envsubst`), whose connection to execution-controller tunnels through the forward proxy `worker-proxy` (`HTTPS_PROXY=http://${DOCKER_BRIDGE_IP}:3128`), so every run proves the worker behind a proxy
 
-The controller in kind connects to docker-compose services via docker bridge network (172.17.0.1).
+The worker and the Job pods in kind reach the docker-compose services through the docker bridge's gateway (`DOCKER_BRIDGE_IP`, 172.17.0.1 by default), where compose publishes their ports: the proxy at `:3128`, Postgres at `:5432` and MinIO at `:9000` (execution-controller's `S3_ENDPOINT_URL`, which it writes into the recipes of the Jobs that read S3).
 
 ## Local image registry
 
@@ -324,9 +337,9 @@ kind pulls every image a Job runs from a local registry, so each image has a reg
 
 - **The registry** is the container `continuo-registry` (`registry:3.1.2`), on the `kind` Docker network. It is published on the host at `127.0.0.1:5001`, where `docker push` reaches it as `localhost:5001`. `setup.sh` starts it empty, so its storage holds only that run's images; `provision-k8s-test-env.sh` starts it when it is not running and keeps what it holds. `make nuke` removes it.
 - **kind pulls from it.** Each kind node gets `/etc/containerd/certs.d/localhost:5001/hosts.toml`, which sends `localhost:5001` to `http://continuo-registry:5000`. So one reference, such as `localhost:5001/service-1:<tag>`, works for the host's push and for the node's pull. containerd 2.1, in `kindest/node:v1.34.0`, reads that folder only when its CRI plugin's `config_path` names it, so a node whose containerd does not read it gets that setting at the end of `/etc/containerd/config.toml` and containerd restarts once; a node config that already declares the CRI registry table is refused instead, naming the setting to add.
-- **What is pushed:** the dbt project images (`localhost:5001/service-<n>:<tag>`), continuo's images that run as Jobs (`continuo-dbt`, `s3-sidecar`, and the validation image under its published name, `localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:<version>`), and the python fixture images under a tag of their content (`localhost:5001/continuo-e2e-py-probe:<12 hex>`, `localhost:5001/continuo-e2e-named-user:<12 hex>`). execution-controller's own image is not a Job image: it is loaded into the node with `kind load`.
+- **What is pushed:** the dbt project images (`localhost:5001/service-<n>:<tag>`), continuo's images that run as Jobs (`continuo-dbt`, `s3-sidecar`, and the validation image under its published name, `localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:<version>`), and the python fixture images under a tag of their content (`localhost:5001/continuo-e2e-py-probe:<12 hex>`, `localhost:5001/continuo-e2e-named-user:<12 hex>`). The worker's own image is not a Job image: it is loaded into the node with `kind load`.
 - **Pulled onto the node.** Once pushed, `registry_pull_on_cluster` pulls every recorded image by tag onto each kind node (`crictl pull`, from the registry), so a Job's first pod does not spend its 60 s start timeout (`JOB_START_TIMEOUT_SECONDS`) pulling and unpacking an image.
-- **execution-controller names them** through its settings in `tests/e2e/k8s/execution-controller-deployment.yaml` and `docker-compose.yml`: `DOCKERHUB_USERNAME=localhost:5001` (the chart's `global.teamImagePrefix`) for the team dbt images, and `localhost:5001/…` for `CONTINUO_DBT_IMAGE`, `S3_SIDECAR_IMAGE` and `VALIDATION_IMAGE`. `VALIDATION_IMAGE_PULL_POLICY` is unset; it reaches no Job, since execution-controller creates no Job itself and a recipe names no pull policy. The worker's Jobs pull an image only when the node lacks it; `registry_pull_on_cluster` pulls every recorded image onto the nodes again after each push, so they run the image the last setup pushed too. A python node's image is pulled only when the node lacks it too, which is why the fixture images carry a tag of their content.
+- **execution-controller names them** through its settings in `docker-compose.yml`: `DOCKERHUB_USERNAME=localhost:5001` (the chart's `global.teamImagePrefix`) for the team dbt images, and `localhost:5001/…` for `CONTINUO_DBT_IMAGE`, `S3_SIDECAR_IMAGE` and `VALIDATION_IMAGE`. `VALIDATION_IMAGE_PULL_POLICY` is unset; it reaches no Job, since execution-controller creates no Job itself and a recipe names no pull policy. The worker's Jobs pull an image only when the node lacks it; `registry_pull_on_cluster` pulls every recorded image onto the nodes again after each push, so they run the image the last setup pushed too. A python node's image is pulled only when the node lacks it too, which is why the fixture images carry a tag of their content.
 - **The record.** Both scripts write `tests/e2e/.image-digests` (gitignored, bind-mounted into the containers the e2e runs in), one line per image after two comment lines: the source image, the image by tag and the image by digest, the digest as the registry reports it:
 
   ```
@@ -351,7 +364,7 @@ kind pulls every image a Job runs from a local registry, so each image has a reg
 | `empty_schedule_test.go` | `TestEmptySchedule_ManualStartIsRefused` — `StartRun` of a schedule with no node in the live release, whatever its operation, creates no run: with no cron either it is `NotFound`; once the test inserts a paused `schedules` row of the name by SQL (`UpsertSchedule` refuses the first cron of a name with no model), it is refused with `FailedPrecondition` (an empty selection). `TestEmptySchedule_ACronFireRecordsAFailedRun` — a real fire of run-controller's cron loop: the test inserts a `schedules` row by SQL whose `next_fire_at` is five seconds ahead on the database's clock and whose cron fires once a year (noon on yesterday's date, `Europe/Paris`), so only that slot can fire. Within 90 s (the loop's 60 s tick, should the INSERT's notification be lost, with headroom) `ListRuns` lists one run of the name, of kind `cron`, `failed` with `failure_reason` `empty_selection` and `scheduled_for` the slot, and the row's `next_fire_at` has moved to the cron's next slot with its `version` unchanged. Both tests delete their row and runs at the end |
 | `retry_test.go` | `TestE2E_Retry_AFailOnceModelSucceedsOnItsSecondAttempt` — `ftable_retry` (schedule `e2e-retry`) fails its first attempt and succeeds its second: its model reads the `TASK_ATTEMPT` env var and fails the build on attempt 0. The test asserts the attempt rows are exactly `0:failed:task:exit_code` and `1:succeeded`, the task and the run succeed, attempt 1's Job is named after attempt 0's with `-r1`, and the task's Kubernetes Jobs carry the `attempt` labels 0 and 1 |
 | `registry_test.go` | `TestE2E_Registry_AJobNamedByDigestStartsInKind` — reads service-1's image from `.image-digests`, applies a Job that names it `localhost:5001/service-1@sha256:…` with pull policy `Always` and command `dbt --version`, waits for the Job to complete, and checks that the pod's `imageID` ends in that digest: kind pulls Job images from the local registry by digest |
-| `start_failure_test.go` | `TestE2E_StartFailure_AMissingImageIsRetriedWithoutOverlap` — a single-node run of a node whose image tag does not exist: every attempt (`max_retries` + 1) fails `start:image_pull`, the task and the run fail, and no pod of an earlier attempt is still pending or running once a later attempt's Job or pod is seen. `TestE2E_StartFailure_APodThatNeverStartsTimesOutWithoutARetry` — the test applies a ResourceQuota `e2e-no-pods` (`pods: "0"`) to the Jobs' `default` namespace, so no pod can be created: the attempt fails `timeout:start_timeout` about one start timeout (`JOB_START_TIMEOUT_SECONDS`, read from the live execution-controller Deployment) after its Job was created, no pod of the task ever exists, and the task is not retried. The quota stands only for the test: `t.Cleanup` deletes it, and `deploy-execution-controller.sh`, `provision-k8s-test-env.sh` and `cleanup-execution-controller.sh` delete it too, so a test binary killed while it stands cannot leave the reused kind cluster unable to create pods. While it stands, no pod can be created in `default`, so it must not run in parallel with another test |
+| `start_failure_test.go` | `TestE2E_StartFailure_AMissingImageIsRetriedWithoutOverlap` — a single-node run of a node whose image tag does not exist: every attempt (`max_retries` + 1) fails `start:image_pull`, the task and the run fail, and no pod of an earlier attempt is still pending or running once a later attempt's Job or pod is seen. `TestE2E_StartFailure_APodThatNeverStartsTimesOutWithoutARetry` — the test applies a ResourceQuota `e2e-no-pods` (`pods: "0"`) to the Jobs' `default` namespace, so no pod can be created: the attempt fails `timeout:start_timeout` about one start timeout (`JOB_START_TIMEOUT_SECONDS`, read from the execution-controller container's environment) after its Job was created, no pod of the task ever exists, and the task is not retried. The quota stands only for the test: `t.Cleanup` deletes it, and `deploy-worker.sh`, `provision-k8s-test-env.sh` and `cleanup-worker.sh` delete it too, so a test binary killed while it stands cannot leave the reused kind cluster unable to create pods. While it stands, no pod can be created in `default`, so it must not run in parallel with another test |
 | `node_timeout_test.go` | `TestE2E_NodeTimeout_ATaskPastItsDeadlineFailsWithoutARetry` — `ftable_deadline` (schedule `e2e-deadline`) declares `timeout_minutes: 1` and sleeps for ten minutes; the announced topology gives it 60 s. The test asserts its Job carries `activeDeadlineSeconds` = the start timeout + 60, the attempt fails `timeout:deadline_exceeded` about at that deadline and is the only attempt, `ftable_deadline_down` is skipped and never deployed, and the run fails. The release check timeout-only test in this file is described under [Release check tests](#release-check-tests) |
 | `node_lease_test.go` | `TestE2E_NodeLease_ASingleNodeRunWaitsForTheScheduledWriter` — starts a run of `e2e-schedule` (`StartRun`; the run's kind is `manual`) and, once the schedule run's `table_a` is `running` (it has held the node's write lease since its dispatch), a single-node run of `table_a`. Read right after the start, `ListTasks` and `GetRunGraph` show the single-node task `pending` with `wait_reason` `node_lease`, `waiting_on_run_id` the schedule run, and a `waiting_since`. Once the schedule run's `table_a` succeeds, the lease waker dispatches the single-node task, whose wait fields are then empty, and the single-node run succeeds. The test asserts the two Jobs did not overlap: the single-node run's pod started (`status.startTime`) no earlier than the schedule run's pod finished (its latest container `finishedAt`; both are truncated to the second, so an equal second is not an overlap). It then waits for the schedule run to succeed and asserts `node_leases` holds no lease of `table_a`. The single-node run is created while the schedule run's `table_a` container runs, which takes several seconds against a few milliseconds for the start and the two reads; a failure whose message says the schedule run's `table_a` had already ended missed that window, not the lease |
 | `run_service_test.go` | `TestE2E_RunService_ARetriedStartRunReturnsTheSameRun` — `StartRun` of `e2e-schedule` twice with one `request_id` returns the same `run_id`, leaves one run of the schedule and one `command_requests` row; the same `request_id` with `operation` `build` is `ALREADY_EXISTS`; a fresh `request_id` while the run is active is `FAILED_PRECONDITION` and stores no record |
@@ -369,8 +382,9 @@ kind pulls every image a Job runs from a local registry, so each image has a reg
 | `contracts_test.go` | `TestE2E_PythonRelease_IsPromotedAndPublished`, `TestE2E_PythonRelease_AnInvalidContractIsRejected` — the `py-probe` project is released as kind `python` and promoted. Once catalog's live folder index names the release, `continuo node data-contract e2e_schema.py_probe` prints version 1 with the contract's `team.name`, the object `tenants/default/contracts/live/e2e_schema.py_probe.odcs.yaml` exists in MinIO with `version: "1"`, and `_index.json` lists it with that version and `contract_hash`. On a stack where an earlier run promoted the node, the expected version is the one after the highest catalog holds, or that one when the contract is unchanged. A second release that changes only `team.name` validates nothing (no `validation.requested:v1`, no `validation_node_ids`) and makes version 2, with the same `content_hash`. A bundle whose contract has the type `NUMERIC(12)` is rejected with `reject_reason` `invalid_contract`, the failed node named in `failing_nodes`, in `per_node_results` with its contract file and in the public `reject_detail`, and `continuo_contracts` `0.5.0` (the version topology-controller pins) on the public release status. `TestE2E_DbtContracts_AnInvalidContractIsRejected` pins service-2's production manifest at a copy of its baseline in which the model `e2e_schema.unfixable_infra` (a leaf that reads no table and no model reads) has `config.meta.criticality` `high`, the way `remediation_parse_test.go` pins a doctored manifest, and releases service-1: the release is rejected `invalid_contract` with that model as the only failing node, named in `reject_detail`, and its `parse` row in `per_node_results` is `failed`, carries the model's `original_file_path` and a detail that names `criticality`. `TestE2E_DbtContracts_ASeedWithAnUndeclaredHeaderColumnIsRejected` pins service-1's production manifest at a copy of its baseline in which the seed `e2e_schema.seed_table_2` no longer declares its `id` column (the compile extras beside it still record `id` in the CSV header), and releases service-2: the release is rejected `invalid_contract` with that seed as the only failing node, named in `reject_detail`, and its `parse` row in `per_node_results` is `failed`, carries the seed's `original_file_path` and a detail with `id is in the CSV header but not declared` |
 | `ontology_test.go` | `TestE2E_Ontology` — the install's ontology switch and the ontology project, with the four contracts of `fixtures/py-probe` bound to the things of `fixtures/ontology/ontology.yaml`. With the switch off (the compose default), a release of kind `ontology` for `ontology-e2e` is refused with 400. The test then restarts topology-controller, release-controller and catalog with `ONTOLOGY_ENABLED=true` (catalog: `ONTOLOGY_BASE_URL=https://ontology.example/things`): the first two restart their container, and catalog, whose container runs the test, restarts its process only. The py-probe project is released and promoted, and its contract bundle says the switch is on and no ontology is released, as a warning. The ontology project then releases `ontology.yaml`: it promotes with nothing validated, its bundle names the project, release and SHA-256 of the file and the project it declares, each py-probe contract has a new version whose `ontology_version` is `<release_id>@sha256:<hex>`, and `continuo node data-contract e2e_schema.py_probe` and the live folder's file carry `domain: e2e` and `https://ontology.example/things/ProbeRow`. A release of `ontology_breaking.yaml` (the same file with `ProbeRow` renamed) is rejected `invalid_contract` with `e2e_schema.py_probe` as the only failing node, no remediation trigger, no new contract version, an unchanged live file and the first ontology still in its production pointer. A release of `service-1` (dbt) as kind `ontology` answers 409. The test turns the switch off again and deletes the production pointers of `ontology-e2e` and `svc-py-e2e` when it ends. If it is interrupted before that cleanup runs, restore the stack with `docker restart topology-controller release-controller`, then relaunch the three processes without the override (each takes the container's own environment, in which the switch is off and the base URL is empty): `docker exec -d topology-controller bash -c "cd /app && PYTHONPATH=/app/proto uv run python main.py > /tmp/mc.log 2>&1"`, `docker exec -d release-controller bash -c "cd /app/release-controller && go run . > /tmp/release-controller.log 2>&1"`, and, for catalog, whose container runs the suite and is not restarted, `docker exec catalog pkill -x catalog` and then `docker exec -d catalog bash -c "cd /app/catalog && go run . > /tmp/catalog.log 2>&1"` |
 | `python_timeout_test.go` | `TestE2E_PythonNodeTimeout_ReachesRunControllerThroughTheRuntimeCLI` — one of the two python contracts of `fixtures/py-timeout` declares `timeoutMinutes: 90`. The test streams the fixture into the fixture image and runs the image's own `continuo-runtime pack` (`docker run`, no bind mount). Its `--image-packages` is the list the image's `continuo-runtime packages` prints. So the runtime release the chart defaults to writes the bundle, not the test. The bundle is uploaded and a Python release posted; once it promotes, run-controller's live release carries `timeout_seconds = 5400` on that node and NULL on every other node. The image must be built on a runtime that reads `.odcs.yaml` files (0.13.0 or later); `scripts/setup.sh` rebuilds it |
-| `worker_proxy_test.go` | `TestE2E_Worker_ConnectsThroughATunnellingProxy` — the worker connects through `worker-proxy`'s tunnelling port: the `from_address` execution-controller records for its connection is the proxy pod's, and its `/status` (read through the API server's pod proxy) shows the connection `open` and the proxy `worker-proxy:3128`. `TestE2E_Worker_AnInspectingProxyIsNamed` — with `HTTPS_PROXY` moved to the inspecting port the connection never opens (the worker's lease stays unheld at the same epoch), and the worker's `/status` and an `ERROR` log line say `a proxy inspects traffic to execution-controller:50057; add it to the inspection exclusion list (proxy worker-proxy:3129; the certificate received is issued by "CN=continuo e2e inspecting proxy")`, and its metrics count the connection as `inspected`. Moved back, the worker connects again with no problem |
-| `worker_reconnect_test.go` | The worker's break-on-purpose tests, which run service-1's `ftable_deadline` (schedule `e2e-deadline`: a dbt model of the worker that sleeps past its Job's deadline of the start timeout plus a minute, so its Job runs until Kubernetes stops it). `TestE2E_Worker_ADroppedConnectionLosesNoExitRecord` — the forward proxy `worker-proxy` is scaled to zero while the Job runs, so the lease is released and the worker cannot connect; the Job ends at its deadline (Kubernetes stops it, or the worker deletes it 30 seconds later) while execution-controller still holds the attempt as running with no exit record; the proxy returns, the worker connects at a higher epoch and the attempt fails `timeout:deadline_exceeded` with its exit record stored. `TestE2E_Worker_ARestartedWorkerPodAdoptsItsJobs` — the worker pod is deleted while the Job runs; the new pod connects at a higher epoch, the attempt keeps its one Job (no second is created) and fails `timeout:deadline_exceeded` from the new pod's exit record, not `job_missing`. `TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops` — execution-controller runs two instances and a Job of the worker runs, the instance that holds the worker's lease is deleted, the worker's lease moves to the other instance at a higher epoch, and the attempt fails `timeout:deadline_exceeded` from the exit record the worker sent there, not `job_missing`; the test scales execution-controller back to one instance. `TestE2E_Worker_AJobDeletedWhileTheWorkerPodIsDownFailsJobMissing` — the worker is scaled to zero, the running attempt's Job is deleted, and the worker returns: at its snapshot's end attempt 0 fails `infra:job_missing`, its Stop is written (and numbered, so sent), run-controller retries, attempt 1 gets a Job while attempt 0 has none, and attempt 1 fails `timeout:deadline_exceeded`. `TestE2E_Worker_AnUnansweredRunFailsWorkerOfflineAndItsRetryWaitsForTheStop`: the proxy holds the worker's bytes, the worker creates attempt 0's Job but its acceptance is lost when the worker is scaled to zero and the proxy released; 30 seconds after the Run's start-by time, not before, attempt 0 fails `infra:worker_offline` with a Stop of it written (unnumbered, since the worker is offline); the worker returns, gets the Stop before attempt 1's Run, and attempt 1's Job appears only once no pod of attempt 0 runs. Each test restores what it scaled or held in `t.Cleanup`, and none may run in parallel with another |
+| `worker_proxy_test.go` | `TestE2E_Worker_ConnectsThroughATunnellingProxy` — the worker connects through `worker-proxy`'s tunnelling port: the `from_address` execution-controller records for its connection is an address of the proxy's container, and its `/status` (read through the API server's pod proxy) shows the connection `open` and the proxy `<bridge gateway>:3128` (the docker bridge's gateway, which `docker network inspect bridge` reports). `TestE2E_Worker_AnInspectingProxyIsNamed` — with `HTTPS_PROXY` moved to the inspecting port the connection never opens (the worker's lease stays unheld at the same epoch), and the worker's `/status` and an `ERROR` log line say `a proxy inspects traffic to execution-controller:50057; add it to the inspection exclusion list (proxy <bridge gateway>:3129; the certificate received is issued by "CN=continuo e2e inspecting proxy")`, and its metrics count the connection as `inspected`. Moved back, the worker connects again with no problem |
+| `worker_reconnect_test.go` | The worker's break-on-purpose tests, which run service-1's `ftable_deadline` (schedule `e2e-deadline`: a dbt model of the worker that sleeps past its Job's deadline of the start timeout plus a minute, so its Job runs until Kubernetes stops it). `TestE2E_Worker_ADroppedConnectionLosesNoExitRecord` — the forward proxy's container `worker-proxy` is stopped (`docker stop`) while the Job runs, so the lease is released and the worker cannot connect; the Job ends at its deadline (Kubernetes stops it, or the worker deletes it 30 seconds later) while execution-controller still holds the attempt as running with no exit record; the proxy starts again, the worker connects at a higher epoch and the attempt fails `timeout:deadline_exceeded` with its exit record stored. `TestE2E_Worker_ARestartedWorkerPodAdoptsItsJobs` — the worker pod is deleted while the Job runs; the new pod connects at a higher epoch, the attempt keeps its one Job (no second is created) and fails `timeout:deadline_exceeded` from the new pod's exit record, not `job_missing`. `TestE2E_Worker_TheLeaseMovesWhenItsInstanceStops` — the test starts `execution-controller-2` and its process (`docker start`, then `go run` with `docker exec`) and waits for its `/ready`, so execution-controller runs two instances, and a Job of the worker runs; the container of the instance that holds the worker's lease is stopped (`docker stop`), the worker's lease moves to the other instance at a higher epoch (the proxy's lookup of `execution-controller` now reaches it alone), and the attempt fails `timeout:deadline_exceeded` from the exit record the worker sent there, not `job_missing`; when it ends, `execution-controller-2` is stopped, `execution-controller` runs its process again and the worker's lease is held by it. `TestE2E_Worker_AJobDeletedWhileTheWorkerPodIsDownFailsJobMissing` — the worker is scaled to zero, the running attempt's Job is deleted, and the worker returns: at its snapshot's end attempt 0 fails `infra:job_missing`, its Stop is written (and numbered, so sent), run-controller retries, attempt 1 gets a Job while attempt 0 has none, and attempt 1 fails `timeout:deadline_exceeded`. `TestE2E_Worker_AnUnansweredRunFailsWorkerOfflineAndItsRetryWaitsForTheStop`: the proxy holds the worker's bytes (its control port, reached with `docker exec worker-proxy wget`), the worker creates attempt 0's Job but its acceptance is lost when the worker is scaled to zero and the proxy released; 30 seconds after the Run's start-by time, not before, attempt 0 fails `infra:worker_offline` with a Stop of it written (unnumbered, since the worker is offline); the worker returns, gets the Stop before attempt 1's Run, and attempt 1's Job appears only once no pod of attempt 0 runs. Each test restores what it scaled, stopped or held in `t.Cleanup`, and none may run in parallel with another |
+| `upgrade_adoption_test.go` | `TestE2E_Upgrade_AJobAnEarlierExecutionControllerCreatedIsAdoptedAndSettles` — what an upgrade from a version whose execution-controller created Jobs itself leaves behind, made from a running attempt of `ftable_deadline`: with the worker scaled to zero, the test takes the worker's label `continuo.dev/worker` and every `continuo-worker/` note off the Job and its pod, sets the attempt's `deployments.worker_id` and `start_by` to NULL and deletes its `worker_intents` rows, keeping its `deployed_at` and status (`running`). The worker returns; within a pass of execution-controller's claimer (every 30 seconds) the row names the worker again and a Claim of it is sent, the worker adopts the Job (it carries the worker's label again and the note `continuo-worker/adopted`), and the attempt fails `timeout:deadline_exceeded` from the worker's exit record (ending `deadline_exceeded`), not `infra:job_missing` or `infra:attempt_lost`, and is not retried. It restores the worker it scaled in `t.Cleanup`, and may not run in parallel with another test |
 | `worker_jobs_test.go` | The worker's Jobs on the real stack. `TestE2E_Worker_AJobNameAnotherAttemptHoldsFailsTheAttemptWithoutARetry` — the worker is scaled to zero, a run of `e2e-deadline` starts and its Run waits unsent, the test moves the attempt's start-by time ten minutes on and creates a suspended Job of the name the Run names, with other `task-id` and `attempt` labels and no worker label, as a Job of execution-controller's own path has; the worker returns, finds the name taken, creates no Job and seals the exit record `name_taken`: the attempt fails `invalid:job_name_collision` with no retry, execution-controller stores the record, and the other Job keeps its uid and labels and gets no `continuo-worker/` note. `TestE2E_Worker_ARefusalNeverStoredIsSentAgainAndRefusedAgain` — with the worker offline, the test writes the run's unsent Run as recipe version 999, parks it under another worker id and moves the attempt's start-by time ten minutes on; once the returned worker's snapshot is handled (its clock offset is stored, which it reports right after the snapshot), the proxy holds the worker's bytes and the Run is given back and sent: the worker refuses it `recipe_unsupported` (its log names the intent's number), the exit record waits in the proxy, nothing is stored and `worker_connections.done_up_to` stays below the Run; the worker pod is deleted and the proxy released, the new pod gets the Run again and refuses it with the same answer (a worker that keeps running answers from memory, listing the record in its snapshot, so only a new process refuses again), and the record and the "done up to" it carries are only ever read together: the attempt fails `invalid:recipe_refused` once, with `done_up_to` at or above the Run's number. `TestE2E_Worker_AJobIsKeptForTheDebuggingWindowOnceItsRecordIsStored` — a single-node run of service-1's `seed_table_1` succeeds; its Job carries `continuo-worker/exit` (the sealed record, whose digest equals `deployments.exit_digest`) and `continuo-worker/exit-stored-at`, with a `ttlSecondsAfterFinished` of the worker's `JOB_TTL_SECONDS` plus a week; the test moves `exit-stored-at` back to two minutes short of `JOB_TTL_SECONDS` and the Job outlives a whole cleanup interval (the worker cleans up once a minute), then moves it back past `JOB_TTL_SECONDS`, and the worker's next cleanup deletes the Job within 80 seconds. Each test restores what it scaled, held or created in `t.Cleanup`, and none may run in parallel with another |
 | `job_pod_security_test.go` | `TestE2E_JobPods_HoldNoKubernetesTokenAndRunRestricted` — a single-node run of `ftable_a` succeeds, and its pod, as the cluster admitted it, runs under the Job ServiceAccount `continuo-job` with `automountServiceAccountToken: false` and no volume projecting a token, and every container carries `runAsNonRoot`, `allowPrivilegeEscalation: false`, `capabilities: drop: [ALL]`, `seccompProfile: RuntimeDefault` and a read-only root filesystem, and sets no working folder; the ServiceAccount mounts no token and no RoleBinding or ClusterRoleBinding names it. `TestE2E_StartFailure_AnImageWhoseUserIsANameFailsToStart` — a python node whose image is the one `.image-digests` records for `continuo-e2e-named-user:latest` (user `continuo`, a name): every attempt (`max_retries` + 1) fails `start:image_user`, attempt 0's message names the container `python-job` and the user and says to name the user by number, and the run fails |
 | `image_contract_test.go` | `TestE2E_PythonImageContractMismatch_FailsInvalid` — the release of python project `svc-py-mismatch-e2e` carries a bundle packed from `fixtures/py-probe/mismatch/py_mismatch.released.odcs.yaml` by the mismatch image's own `continuo-runtime pack`, and names the image the local registry holds for `continuo-e2e-py-probe:mismatch` (the Dockerfile's `mismatch` target), `localhost:5001/continuo-e2e-py-probe:<12 hex>` as `.image-digests` records it, which bakes `py_mismatch.baked.odcs.yaml` instead: the same node `e2e_schema.py_mismatch` with one read changed in meaning. The test first checks the `content_hash` the image's `continuo-runtime hash` computes from its baked contract differs from the one it computes from the released contract. The release is a bootstrap one, so it promotes without validation; `StartRun(e2e-py-mismatch)` then runs the node, the runtime harness finds the image cannot reproduce the `CONTENT_HASH` the worker's Job passes, the worker's exit record carries its result block, and the task fails `invalid` `image_contract_mismatch` after a single attempt, in a Job the worker created. A deferred cleanup deletes the project's production pointer |
@@ -520,9 +534,9 @@ colima start --disk 100  # 100GB
 - A killed test binary can leave the ResourceQuota of the start-timeout or the dormant-node test behind: `kubectl get resourcequota -n default`. Remove it with `kubectl delete resourcequota e2e-no-pods -n default`; `bash tests/e2e/provision-k8s-test-env.sh` does the same.
 
 **Test fails at the execution-controller health check:**
-- Check pod status: `kubectl get pods -n default | grep controller`
-- View pod logs: `kubectl logs -l app=execution-controller -n default`
-- Re-run provisioning: `bash tests/e2e/provision-k8s-test-env.sh`
+- Check the container runs: `docker compose ps execution-controller`
+- Ask it from inside: `docker exec execution-controller curl -s http://localhost:8084/ready`
+- Start its process again: `docker restart execution-controller && docker exec -d execution-controller bash -c "cd /app/execution-controller && go run . > /tmp/execution-controller.log 2>&1"`, then read `/tmp/execution-controller.log` in the container
 
 **Test fails with "table does not exist":**
 - Verify the migrations job completed (Flyway, then each login's grants and check): `docker compose logs migrations`
@@ -544,28 +558,33 @@ DOCKER_BUILDKIT=1 docker build -t continuo-base:latest -f Dockerfile.base .
 **Kubeconfig not accessible:**
 ```bash
 bash scripts/setup.sh
-docker exec execution-controller ls -la /root/.kube/
+docker exec catalog ls -la /root/.kube/
 ```
 
-**Controller not starting:**
+**The worker does not connect (its lease stays unheld):**
 ```bash
-kubectl get pods -n default | grep controller
-kubectl logs -l app=execution-controller -n default
+kubectl get pods -n default -l app=worker
+kubectl logs -l app=worker -n default
+docker logs worker-proxy --tail 50   # one CONNECT line per connection the worker opens
 docker exec continuo-control-plane crictl images | grep continuo
 ```
+A worker whose PKI does not match execution-controller's (after `compose/worker-pki` changed under a running process) is refused: `deploy-worker.sh` warns when it rewrote the folder, and `docker restart execution-controller` followed by starting its process again (above) makes it read the folder.
 
 **Network connectivity issues:**
 ```bash
-# Test from controller pod to postgres
-kubectl exec deployment/execution-controller -- nc -zv 172.17.0.1 5432
+# From a kind node to the docker bridge's gateway, where compose publishes the
+# worker's proxy, Postgres and MinIO
+docker exec continuo-control-plane bash -c 'echo > /dev/tcp/172.17.0.1/3128' && echo proxy ok
+docker exec continuo-control-plane bash -c 'echo > /dev/tcp/172.17.0.1/5432' && echo postgres ok
+docker exec continuo-control-plane bash -c 'echo > /dev/tcp/172.17.0.1/9000' && echo minio ok
 
-# Test from controller pod to run-controller
-kubectl exec deployment/execution-controller -- nc -zv 172.17.0.1 50051
+# From the proxy to execution-controller's worker port
+docker exec worker-proxy nc -zv execution-controller 50057
 ```
 
 **Rebuild all k8s images and redeploy:**
 ```bash
-bash tests/e2e/cleanup-execution-controller.sh
+bash tests/e2e/cleanup-worker.sh
 bash tests/e2e/provision-k8s-test-env.sh
 ```
 

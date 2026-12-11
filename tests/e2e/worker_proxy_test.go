@@ -14,15 +14,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The worker's forward proxy in kind (tests/e2e/k8s/worker-proxy.yaml): its
-// tunnelling port, which the worker deployment names in HTTPS_PROXY, its
-// inspecting port, and the authority that signs the certificates the
-// inspecting port shows (tests/e2e/worker-proxy).
+// The worker's forward proxy, the compose service worker-proxy
+// (tests/e2e/worker-proxy): its tunnelling port, which the worker Deployment
+// names in HTTPS_PROXY, its inspecting port, both published on the host, and
+// the authority that signs the certificates the inspecting port shows.
 const (
-	workerTunnelProxy     = "http://worker-proxy:3128"
-	workerInspectingProxy = "http://worker-proxy:3129"
-	inspectingAuthority   = "CN=continuo e2e inspecting proxy"
+	workerTunnelPort     = 3128
+	workerInspectingPort = 3129
+	inspectingAuthority  = "CN=continuo e2e inspecting proxy"
 )
+
+// workerProxyAddress is the host:port at which the worker in kind reaches the
+// given port of worker-proxy: the port on the docker bridge's gateway, the
+// address tests/e2e/deploy-worker.sh writes into the worker's HTTPS_PROXY.
+func workerProxyAddress(t *testing.T, ctx context.Context, port int) string {
+	t.Helper()
+	return net.JoinHostPort(dockerBridgeGateway(t, ctx), strconv.Itoa(port))
+}
 
 // workerStatus is the body of the worker's /status.
 type workerStatus struct {
@@ -113,8 +121,8 @@ var inspectedConnections = regexp.MustCompile(`(?m)^continuo_worker_connections_
 // TestE2E_Worker_ConnectsThroughATunnellingProxy proves that the worker in
 // kind, which every run sends through the tunnelling port of worker-proxy,
 // connects through it unopened: the address execution-controller recorded for
-// its connection is the proxy pod's, mutual TLS held, and its /status names
-// the proxy with the connection open.
+// its connection is the proxy container's, mutual TLS held, and its /status
+// names the proxy with the connection open.
 func TestE2E_Worker_ConnectsThroughATunnellingProxy(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping E2E test in short mode")
@@ -125,15 +133,14 @@ func TestE2E_Worker_ConnectsThroughATunnellingProxy(t *testing.T) {
 	verifyK8sAvailable(t, ctx)
 
 	waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
-	proxyIP, err := kubectlOut(ctx, "get", "pods", "-l", "app=worker-proxy", "-o", "jsonpath={.items[0].status.podIP}")
-	require.NoError(t, err, proxyIP)
+	proxyAddresses := containerAddresses(t, ctx, workerProxyContainer)
 	var from sql.NullString
 	require.NoError(t, clients.executionDB.GetContext(ctx, &from,
 		`SELECT from_address FROM worker_connections WHERE tenant_id = 'default' AND worker_id = 'worker'`))
 	host, _, err := net.SplitHostPort(from.String)
 	require.NoError(t, err, "from_address %q", from.String)
-	require.Equal(t, proxyIP, host, "the worker's connection reaches execution-controller from the proxy pod")
-	want := workerStatus{Connection: "open", Proxy: "worker-proxy:3128"}
+	require.Contains(t, proxyAddresses, host, "the worker's connection reaches execution-controller from the proxy container")
+	want := workerStatus{Connection: "open", Proxy: workerProxyAddress(t, ctx, workerTunnelPort)}
 	waitForWorkerStatus(t, ctx, func(s workerStatus) bool { return s == want }, fmt.Sprintf("%+v", want))
 }
 
@@ -156,10 +163,12 @@ func TestE2E_Worker_AnInspectingProxyIsNamed(t *testing.T) {
 	defer cancel()
 	clients := setupClients(t, ctx)
 	verifyK8sAvailable(t, ctx)
+	tunnel := workerProxyAddress(t, ctx, workerTunnelPort)
+	inspecting := workerProxyAddress(t, ctx, workerInspectingPort)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		if out, err := kubectlOut(ctx, "set", "env", "deployment/worker", "HTTPS_PROXY="+workerTunnelProxy); err != nil {
+		if out, err := kubectlOut(ctx, "set", "env", "deployment/worker", "HTTPS_PROXY=http://"+tunnel); err != nil {
 			t.Logf("point the worker back at the tunnelling proxy: %v: %s", err, out)
 		}
 		if out, err := kubectlOut(ctx, "rollout", "status", "deployment/worker", "--timeout=180s"); err != nil {
@@ -168,11 +177,11 @@ func TestE2E_Worker_AnInspectingProxyIsNamed(t *testing.T) {
 	})
 	connected := waitForWorkerConnected(t, ctx, clients, 0, 3*time.Minute)
 
-	setWorkerProxy(t, ctx, workerInspectingProxy)
+	setWorkerProxy(t, ctx, "http://"+inspecting)
 	want := `a proxy inspects traffic to execution-controller:50057; add it to the inspection exclusion list ` +
-		`(proxy worker-proxy:3129; the certificate received is issued by "` + inspectingAuthority + `")`
+		`(proxy ` + inspecting + `; the certificate received is issued by "` + inspectingAuthority + `")`
 	pod, status := waitForWorkerStatus(t, ctx, func(s workerStatus) bool { return s.Problem == want }, "the inspecting proxy named")
-	require.Equal(t, workerStatus{Connection: "closed", Proxy: "worker-proxy:3129", Problem: want}, status)
+	require.Equal(t, workerStatus{Connection: "closed", Proxy: inspecting, Problem: want}, status)
 
 	logs, err := kubectlOut(ctx, "logs", pod)
 	require.NoError(t, err, logs)
@@ -197,9 +206,9 @@ func TestE2E_Worker_AnInspectingProxyIsNamed(t *testing.T) {
 		time.Sleep(time.Second)
 	}
 
-	setWorkerProxy(t, ctx, workerTunnelProxy)
+	setWorkerProxy(t, ctx, "http://"+tunnel)
 	waitForWorkerConnected(t, ctx, clients, connected.Epoch, 3*time.Minute)
-	recovered := workerStatus{Connection: "open", Proxy: "worker-proxy:3128"}
+	recovered := workerStatus{Connection: "open", Proxy: tunnel}
 	waitForWorkerStatus(t, ctx, func(s workerStatus) bool { return s == recovered },
 		fmt.Sprintf("the worker connected again with no problem, %+v", recovered))
 }

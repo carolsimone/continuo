@@ -1,5 +1,8 @@
-// worker-proxy is the forward proxy the e2e suite puts between the worker
-// and execution-controller in kind. It answers HTTP CONNECT on two ports:
+// worker-proxy is the forward proxy the e2e suite puts between the worker in
+// kind and execution-controller. It runs as the docker-compose service
+// worker-proxy: the worker reaches the ports it publishes on the host, and it
+// dials the target a CONNECT names through compose's DNS. It answers HTTP
+// CONNECT on two ports:
 //
 //   - TUNNEL_ADDR (default :3128) tunnels the connection to the host and port
 //     the CONNECT names, unopened, as a proxy excluded from inspection does.

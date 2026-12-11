@@ -139,8 +139,8 @@ type ValidationAggregateRepository interface {
 }
 
 // CancelledRunsRepository holds the run fence: every run run-controller cancelled,
-// in cancelled_runs. No attempt of a fenced run starts, and every Job of it is
-// deleted.
+// in cancelled_runs. No attempt of a fenced run starts, and the worker that
+// runs its attempts is asked to stop them.
 type CancelledRunsRepository interface {
 	// Insert fences runID. Fencing a fenced run again keeps one fence and
 	// restarts its age, so a fence outlives the last cancel run-controller sent for

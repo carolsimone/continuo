@@ -1,44 +1,19 @@
 #!/usr/bin/env bash
+# Removes what tests/e2e/deploy-worker.sh and the e2e suite leave in the kind
+# cluster: the worker, its RBAC and the Secrets of the worker connection, the
+# Secret the Job pods read their S3 keys from, the e2e schedule's Jobs and the
+# ResourceQuota a killed test run can leave behind. execution-controller and
+# the worker's forward proxy run in docker-compose and are left running.
 set -euo pipefail
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
 
-# Logging functions
-log_info() {
-    echo -e "${GREEN}[INFO]${NC} $1"
-}
-
-log_warn() {
-    echo -e "${YELLOW}[WARN]${NC} $1"
-}
-
-log_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
-}
-
-log_info "Cleaning up execution-controller..."
-
-# Delete deployment and service
-log_info "Deleting execution-controller deployment and service..."
-kubectl delete deployment execution-controller -n default --ignore-not-found=true
-
-kubectl delete service execution-controller -n default --ignore-not-found=true
-
-# Delete RBAC resources
-log_info "Deleting RBAC resources..."
-kubectl delete serviceaccount execution-controller -n default --ignore-not-found=true
-kubectl delete role execution-controller -n default --ignore-not-found=true
-kubectl delete rolebinding execution-controller -n default --ignore-not-found=true
+log_info "Cleaning up the worker..."
 
 # Delete the worker, its RBAC and the Secrets of the worker connection
 log_info "Deleting the worker and the worker connection's Secrets..."
 kubectl delete deployment worker -n default --ignore-not-found=true
-kubectl delete deployment worker-proxy -n default --ignore-not-found=true
-kubectl delete service worker-proxy -n default --ignore-not-found=true
+kubectl delete service worker -n default --ignore-not-found=true
 kubectl delete serviceaccount worker -n default --ignore-not-found=true
 kubectl delete role worker -n default --ignore-not-found=true
 kubectl delete rolebinding worker -n default --ignore-not-found=true

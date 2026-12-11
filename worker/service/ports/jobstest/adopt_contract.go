@@ -66,6 +66,23 @@ func RunAdoptContract(t *testing.T, newCluster func(t *testing.T) AdoptCluster) 
 		assert.Len(t, obs.Pods, 1, "the Job's pod, which carries no worker label, is read")
 	})
 
+	t.Run("a Job adopted for the attempt already is adopted again, with the notes it carries", func(t *testing.T) {
+		c := newCluster(t)
+		c.HoldEarlier(t, "job-e", earlierLabels(), 75*time.Minute)
+		first, adopted, err := c.Adopt(ctx, "a-1", 7, claimed)
+		require.NoError(t, err)
+		require.True(t, adopted)
+
+		again, adopted, err := c.Adopt(ctx, "a-1", 9, claimed)
+
+		require.NoError(t, err)
+		require.True(t, adopted, "an adoption tried again, by a check and a stop at once, finds the Job adopted")
+		assert.Equal(t, first.Intent, again.Intent, "the first adoption's notes stand")
+		_, adopted, err = c.Adopt(ctx, "a-2", 9, claimed)
+		require.NoError(t, err)
+		assert.False(t, adopted, "a Job adopted for one attempt is never adopted for another")
+	})
+
 	t.Run("a Job that lacks a label the Claim names is not adopted", func(t *testing.T) {
 		c := newCluster(t)
 		other := earlierLabels()

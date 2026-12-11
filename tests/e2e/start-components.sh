@@ -2,6 +2,7 @@
 set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/lib/common.sh"
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 check_health(){ check_container_health "$1" "$2" "${3:-/health}"; }
 start_component(){ start_go_component "$1" "$3"; }
@@ -19,16 +20,27 @@ docker network connect kind catalog 2>/dev/null || true
 
 start_component "catalog" "catalog" "catalog"
 
-# Note: execution-controller runs in kind for E2E tests, but we can start it
-# in docker-compose too for development flexibility.
-# Uncomment if you want to start it:
-# start_component "execution-controller" "execution-controller" "execution-controller"
+# execution-controller runs every attempt on the worker, which connects out to
+# its worker port (50057) through the forward proxy worker-proxy. Its /ready
+# answers once its consumers run; the check allows two minutes for its build
+# and boot, and the worker port is awaited as well.
+start_component "execution-controller" "execution-controller" "execution-controller"
 
 # Check health of all started components
 check_health "catalog" 8087 || exit 1
+check_container_health "execution-controller" 8084 "/ready" 60 || exit 1
+wait_for_tcp_port execution-controller 50057 || exit 1
 
-# Uncomment if you started execution-controller:
-# check_health "execution-controller" 8084 || exit 1
+# The second execution-controller instance, which the test of a worker's lease
+# moving starts and stops, is created stopped: its container exists for the
+# test to start, and nothing else runs it. It is created anew each time, so one
+# an interrupted test left running, or one on a network compose has since
+# replaced, is not kept.
+log_info "Creating the second execution-controller instance, stopped..."
+(cd "${REPO_ROOT}" && docker compose --profile second-instance create --force-recreate execution-controller-2) || {
+  log_error "Failed to create execution-controller-2"
+  exit 1
+}
 
 # release-controller (release API + stream consumers) runs in
 # docker-compose alongside the other stream components. The e2e release-promote

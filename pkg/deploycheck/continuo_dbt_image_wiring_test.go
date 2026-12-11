@@ -14,22 +14,44 @@ const continuoDbtImageKey = "CONTINUO_DBT_IMAGE"
 // path, and its configuration requires it: the chart's shared ConfigMap
 // (continuo's continuo-dbt image at the chart's version; every component reads
 // the ConfigMap, even when an install keeps its own components list), the
-// execution-controller service in compose, the e2e cluster's
-// execution-controller Deployment and execution-controller/config/config.go. A path without it would run an
-// execution-controller that cannot start.
+// execution-controller service in compose, which the e2e suite runs too, and
+// execution-controller/config/config.go. A path without it would run an
+// execution-controller that cannot start. The worker knows the image as one of
+// continuo's own by the reference execution-controller's recipes name it by, so
+// the e2e cluster's worker Deployment and the compose worker name the very
+// reference the compose execution-controller does.
 func TestContinuoDbtImageReachesEveryDeploymentPath(t *testing.T) {
 	cm := readRepoFile(t, "deploy", "continuo", "templates", "configmap.yaml")
 	if !strings.Contains(cm, "\n  "+continuoDbtImageKey+`: {{ include "continuo.image" (dict "root" . "name" "dbt") | quote }}`) {
 		t.Errorf("templates/configmap.yaml does not set %s to continuo's continuo-dbt image", continuoDbtImageKey)
 	}
 	compose := readRepoFile(t, "docker-compose.yml")
-	block := regexp.MustCompile(`(?ms)^  execution-controller:\n(.*?)(?:^  \S|\z)`).FindStringSubmatch(compose)
-	if block == nil || !strings.Contains(block[1], "- "+continuoDbtImageKey+"=") {
-		t.Errorf("docker-compose.yml service execution-controller does not set %s", continuoDbtImageKey)
+	setting := regexp.MustCompile(`(?m)^\s+- ` + continuoDbtImageKey + `=(\S+)\s*$`)
+	composeImage := map[string]string{}
+	for _, svc := range []string{"execution-controller", "worker"} {
+		block := regexp.MustCompile(`(?ms)^  ` + regexp.QuoteMeta(svc) + `:\n(.*?)(?:^  \S|\z)`).FindStringSubmatch(compose)
+		if block == nil {
+			t.Errorf("docker-compose.yml has no service %s", svc)
+			continue
+		}
+		m := setting.FindStringSubmatch(block[1])
+		if m == nil {
+			t.Errorf("docker-compose.yml service %s does not set %s", svc, continuoDbtImageKey)
+			continue
+		}
+		composeImage[svc] = m[1]
 	}
-	e2e := readRepoFile(t, "tests", "e2e", "k8s", "execution-controller-deployment.yaml")
-	if !strings.Contains(e2e, "- name: "+continuoDbtImageKey+"\n") {
-		t.Errorf("tests/e2e/k8s/execution-controller-deployment.yaml does not set %s", continuoDbtImageKey)
+	if ec, w := composeImage["execution-controller"], composeImage["worker"]; ec != "" && w != "" && ec != w {
+		t.Errorf("docker-compose.yml: the worker's %s=%s is not the image execution-controller names, %s", continuoDbtImageKey, w, ec)
+	}
+	e2eWorker := regexp.MustCompile(`- name: ` + continuoDbtImageKey + `\n\s+value: "([^"]*)"`).
+		FindStringSubmatch(readRepoFile(t, "tests", "e2e", "k8s", "worker-deployment.yaml"))
+	switch {
+	case e2eWorker == nil:
+		t.Errorf("tests/e2e/k8s/worker-deployment.yaml does not set %s", continuoDbtImageKey)
+	case composeImage["execution-controller"] != "" && e2eWorker[1] != composeImage["execution-controller"]:
+		t.Errorf("tests/e2e/k8s/worker-deployment.yaml: the worker's %s=%s is not the image the compose execution-controller names, %s",
+			continuoDbtImageKey, e2eWorker[1], composeImage["execution-controller"])
 	}
 	if !strings.Contains(readRepoFile(t, "execution-controller", "config", "config.go"), `v.Require("`+continuoDbtImageKey+`")`) {
 		t.Errorf("execution-controller/config/config.go does not require %s", continuoDbtImageKey)

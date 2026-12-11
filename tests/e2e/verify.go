@@ -148,13 +148,14 @@ func verifyFullTopologyExecution(
 }
 
 // verifyDialectRouting asserts that production dbt Jobs are actually routed
-// through the per-project command dialect configured via the dbt-commands
-// ConfigMap, rather than silently falling back to the built-in dialect. The
-// e2e cluster maps service-1 to the "customname-dbt" alias (tests/e2e/k8s/
-// execution-controller-deployment.yaml) while service-2/3 have no override and
-// use built-in plain dbt. Without this assertion, a broken env var, volume
-// mount, or ConfigMap wiring would silently fall back to the built-in dialect
-// for every project and the suite would stay green.
+// through the per-project command dialect configured in the dbt-commands file,
+// rather than silently falling back to the built-in dialect. The file
+// execution-controller reads in the e2e stack, config/dbt-commands.yaml
+// (mounted by docker-compose.yml), maps service-1 to the "customname-dbt"
+// alias while service-2/3 have no override and use built-in plain dbt.
+// Without this assertion, a broken env var, volume mount, or file wiring would
+// silently fall back to the built-in dialect for every project and the suite
+// would stay green.
 func verifyDialectRouting(t *testing.T, ctx context.Context) {
 	t.Helper()
 
@@ -169,7 +170,7 @@ func verifyDialectRouting(t *testing.T, ctx context.Context) {
 		command := job.Spec.Template.Spec.Containers[0].Command
 		require.NotEmpty(t, command, "service-1 job %s has an empty container command", job.Metadata.Name)
 		assert.Equal(t, "customname-dbt", command[0],
-			"service-1 jobs must run through the customname-dbt dialect (dbt-commands ConfigMap wiring) — job %s ran %v instead",
+			"service-1 jobs must run through the customname-dbt dialect (config/dbt-commands.yaml wiring) — job %s ran %v instead",
 			job.Metadata.Name, command)
 	}
 

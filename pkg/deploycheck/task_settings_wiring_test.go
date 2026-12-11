@@ -11,9 +11,8 @@ import (
 )
 
 // The task settings reach every process that acts on them: the chart's shared
-// ConfigMap, run-controller and execution-controller in compose, and
-// execution-controller in the e2e cluster (run-controller runs in compose
-// there).
+// ConfigMap, and run-controller and execution-controller in compose, where the
+// e2e suite runs them too.
 func TestTaskSettingsReachEveryDeploymentPath(t *testing.T) {
 	cm := readRepoFile(t, "deploy", "continuo", "templates", "configmap.yaml")
 	for _, key := range []string{"TASK_MAX_RETRIES", pkgconfig.TaskTimeoutEnvKey} {
@@ -32,10 +31,6 @@ func TestTaskSettingsReachEveryDeploymentPath(t *testing.T) {
 				t.Errorf("docker-compose.yml service %q does not set %s", svc, key)
 			}
 		}
-	}
-	e2e := readRepoFile(t, "tests", "e2e", "k8s", "execution-controller-deployment.yaml")
-	if !strings.Contains(e2e, "name: "+pkgconfig.TaskTimeoutEnvKey) {
-		t.Errorf("tests/e2e/k8s/execution-controller-deployment.yaml does not set %s", pkgconfig.TaskTimeoutEnvKey)
 	}
 }
 

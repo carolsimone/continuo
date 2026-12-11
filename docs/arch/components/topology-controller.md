@@ -406,7 +406,7 @@ Both kinds accept only an integer from 1 to 10,080 minutes (one week): the libra
 An absent or null value means the node declares none, and so does an empty value of a dbt node (`""`, `[]` or `{}`).
 An invalid value makes the contract an invalid contract (`invalid_contract`, see "Python ODCS bundle" and "dbt contracts"), naming the node and the field, and the release publishes no topology.
 `meta` is outside `config_hash`, so declaring or changing a timeout never changes a node's `content_hash`.
-Once the release is promoted, `run-controller` sends the timeout with every dispatch of a task at the node (a node that declares none gets the install's `TASK_TIMEOUT_SECONDS`), and execution-controller stops the task's Job at it (see `components/execution-controller.md`, "Kubernetes API").
+Once the release is promoted, `run-controller` sends the timeout with every dispatch of a task at the node (a node that declares none gets the install's `TASK_TIMEOUT_SECONDS`), and the task's Job runs it at most: its deadline, which the recipe execution-controller writes carries, is the start timeout plus that timeout (see `components/execution-controller.md`, "Recipes").
 
 `release-controller` diffs `content_hash` against the live release to derive the changed-node set for the validation gate, detecting model SQL, seed CSV, snapshot, compiled SQL, macro, function, unit test, project hook and config changes uniformly — a macro edit, a `var()` that changes the compiled SQL or a config change re-validates every node that depends on it even when those nodes' own `.sql` is untouched.
 

@@ -100,7 +100,7 @@ security-scan:  ## Run the vulnerability and secret scanners (SCAN=vuln|secrets|
 
 .PHONY: e2e-setup
 e2e-setup:  ## Provision K8s test environment for E2E testing
-	@echo "Setting up execution-controller..."
+	@echo "Provisioning the kind cluster and deploying the worker..."
 	@bash tests/e2e/provision-k8s-test-env.sh
 
 .PHONY: e2e-test
@@ -110,9 +110,9 @@ e2e-test: e2e-setup  ## Run E2E tests (assumes docker-compose up and e2e-start-c
 	@$(MAKE) e2e-cleanup
 
 .PHONY: e2e-cleanup
-e2e-cleanup:  ## Cleanup the execution-controller
-	@echo "Cleaning up execution-controller..."
-	@bash tests/e2e/cleanup-execution-controller.sh
+e2e-cleanup:  ## Remove the worker and the e2e leftovers from the kind cluster
+	@echo "Cleaning up the worker..."
+	@bash tests/e2e/cleanup-worker.sh
 
 .PHONY: e2e-start-components
 e2e-start-components:  ## Start Go components inside docker-compose containers and wait for health
@@ -142,7 +142,10 @@ nuke:
 .PHONY: e2e-full
 e2e-full:  ## Complete E2E test from a running docker-compose env (up -d + start-components + test + cleanup)
 	@echo "Starting docker-compose services..."
-	@$(DOCKER_COMPOSE) up -d
+	@# execution-controller writes MinIO's address at the docker bridge's gateway
+	@# into the recipes of the Jobs that read S3 (S3_ENDPOINT_URL in
+	@# docker-compose.yml), as scripts/setup.sh starts it.
+	@DOCKER_BRIDGE_IP="$$(docker network inspect bridge --format='{{(index .IPAM.Config 0).Gateway}}')" $(DOCKER_COMPOSE) up -d
 	@echo "Waiting for neo4j and redis to become healthy..."
 	@$(DOCKER_COMPOSE) up -d --wait --no-recreate neo4j redis
 	@echo "Waiting for the migrations and streams-init jobs to finish..."
@@ -443,9 +446,10 @@ test-topology:
 #   fail, and image tags under jobs: are not read as triggers.
 # - check-validation-image-pin: the hand-maintained continuo-python-runtime
 #   image tag must not drift between the Makefile, scripts/lib/registry.sh
-#   (which pushes it to the local registry kind pulls from), docker-compose,
-#   the e2e Deployment, the execution-controller Go test fixtures, and the
-#   chart's rendered default; its _test.sh runs it against fixture trees.
+#   (which pushes it to the local registry kind pulls from), docker-compose's
+#   execution-controller and worker, the e2e worker Deployment, the
+#   execution-controller Go test fixtures, and the chart's rendered default;
+#   its _test.sh runs it against fixture trees.
 # - lib/registry_test.sh runs scripts/lib/registry.sh, the local registry the
 #   setup and e2e scripts push every Job image to, with stub docker, kind and
 #   curl: the registry and kind wiring, the digest read from the registry, the
@@ -647,8 +651,8 @@ test-topology:
 # Markdown or YAML file or a Makefile that no test file declares) and
 # tests/e2e/stub-llm (the canned model the remediation e2e scenarios read as
 # an LLM's answers, whose tests run against the real contract fixtures on
-# disk), and tests/e2e/worker-proxy (the forward proxy between the worker and
-# execution-controller in kind). GOWORK=off because both sit under
+# disk), and tests/e2e/worker-proxy (the forward proxy between the worker in
+# kind and execution-controller). GOWORK=off because both sit under
 # a go.work member but are modules of their own. pkg/lifecycle also runs a second
 # time under -race: its concurrency invariants (Go/Shutdown,
 # RegisterShutdownHandler/Shutdown racing on the shared handler slice) are only
@@ -745,9 +749,9 @@ e2e:
 	bash tests/e2e/start-components.sh
 	$(DOCKER_COMPOSE) up -d ui
 	bash -c 'source scripts/lib/common.sh && wait_for_http_host http://localhost:8090/api/schedules'
-	bash tests/e2e/deploy-execution-controller.sh
+	bash tests/e2e/deploy-worker.sh
 	docker exec -e UI_HTTP_BASE=http://ui:8090 catalog go test -v -count=1 -timeout 172m /app/tests/e2e/...
-	bash tests/e2e/cleanup-execution-controller.sh
+	bash tests/e2e/cleanup-worker.sh
 
 # Runs CI's checks locally, one after another, on one stack: what the ci-sharded
 # workflow's jobs run at the same time (its trino-seed-load job and the
