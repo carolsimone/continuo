@@ -274,8 +274,8 @@ func clipTo(s string, n int) string {
 	return s[:n] + "..."
 }
 
-// refusal is why, as a refusal carries it: at most refusalBytes and valid
-// UTF-8, as a proto string must be, whatever it quotes.
+// refusal is why, as a refusal carries it: at most refusalBytes, then "...",
+// and valid UTF-8, as a proto string must be, whatever it quotes.
 func refusal(why string) string {
 	return strings.ToValidUTF8(clipTo(why, refusalBytes), "?")
 }
