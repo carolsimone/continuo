@@ -91,7 +91,8 @@ func TestLoad_RefusesRecipeRulesTheWorkerCannotApply(t *testing.T) {
 		"a deadline too long":    {"WORKER_MAX_DEADLINE_SECONDS", "612001"},
 		"no quantity":            {"WORKER_SCRATCH_SIZE_LIMIT", "ten gigs"},
 		"a folder too small":     {"WORKER_SCRATCH_SIZE_LIMIT", "63Mi"},
-		"a folder too large":     {"WORKER_SCRATCH_SIZE_LIMIT", "1025Gi"},
+		"a folder too large":     {"WORKER_SCRATCH_SIZE_LIMIT", "2Ti"},
+		"a folder 1Mi too large": {"WORKER_SCRATCH_SIZE_LIMIT", "1048577Mi"},
 		"a fraction of one byte": {"WORKER_SCRATCH_SIZE_LIMIT", "100m"},
 	} {
 		t.Run(name, func(t *testing.T) {

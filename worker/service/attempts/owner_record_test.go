@@ -218,7 +218,7 @@ func TestARunWhoseJobIsNotCreatedHasItsLineInTheLocalRecord(t *testing.T) {
 // The local record is written whatever level the worker's own log runs at:
 // its lines go to the record's logger, so a worker that logs only errors
 // still records every recipe received and every decision.
-func TestTheLocalRecordIsWrittenWhateverTheLogLevel(t *testing.T) {
+func TestTheLocalRecordKeepsEveryLineWhenTheOwnersLogIsAtErrorLevel(t *testing.T) {
 	ops, record := &logLines{}, &logLines{}
 	o := attempts.New(attempts.Config{Check: time.Hour, Resend: time.Hour, JobTTL: time.Hour, Cleanup: time.Hour,
 		CreateBackoff: time.Millisecond, StoreWait: time.Second, StopPoll: time.Millisecond, StopWarn: time.Hour}, newFakeJobs(),

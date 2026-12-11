@@ -20,11 +20,15 @@ var slogHandlerConstructors = map[string]bool{
 	"NewTextHandler": true,
 }
 
-// recordLoggerOptions names the option a handler of the worker's local
-// record is passed to. The worker writes the record at Info whatever LOG_LEVEL
-// says (docs/arch/components/worker.md, "The local record"), so a handler
-// built inside that option's call keeps a level of its own.
-const recordLoggerOptions = "WithRecord"
+// recordOption names the option the handler of the worker's local record is
+// passed to, and recordMain the component whose main.go must pass one. The
+// worker writes the record at Info whatever LOG_LEVEL says
+// (docs/arch/components/worker.md, "The local record"), so the handler built
+// inside that option's call keeps a level of its own.
+const (
+	recordOption = "WithRecord"
+	recordMain   = "worker"
+)
 
 // TestComponentMainsLogAtTheConfiguredLevel discovers every component's main.go
 // one level under the repo root and fails when one builds a log/slog handler
@@ -32,8 +36,8 @@ const recordLoggerOptions = "WithRecord"
 // builds no handler at all. LOG_LEVEL reaches every pod from the chart's
 // global.logLevel; a main that fixes its own level, or passes no options,
 // logs at that level whatever the install asked for. The one handler exempt
-// is the worker's local record's, built inside the call of
-// recordLoggerOptions, which must still name slog.LevelInfo.
+// is the worker's local record's, built in worker/main.go inside the call of
+// recordOption, which must name slog.LevelInfo and must be there.
 func TestComponentMainsLogAtTheConfiguredLevel(t *testing.T) {
 	root := repoRootFromTest(t)
 	mains, err := filepath.Glob(filepath.Join(root, "*", "main.go"))
@@ -49,7 +53,13 @@ func TestComponentMainsLogAtTheConfiguredLevel(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parse %s: %v", path, err)
 		}
-		record := recordHandlers(f)
+		record := map[*ast.CallExpr]bool{}
+		if filepath.Base(filepath.Dir(path)) == recordMain {
+			record = recordHandlers(f)
+			if len(record) == 0 {
+				t.Errorf("%s passes no slog handler to %s, so the local record follows LOG_LEVEL", path, recordOption)
+			}
+		}
 		handlers := 0
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -89,7 +99,7 @@ func isSlogHandler(call *ast.CallExpr) bool {
 }
 
 // recordHandlers returns the slog handler calls of f built inside a call of
-// recordLoggerOptions: the handlers of the worker's local record.
+// recordOption: the handlers of the worker's local record.
 func recordHandlers(f *ast.File) map[*ast.CallExpr]bool {
 	out := map[*ast.CallExpr]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
@@ -98,7 +108,7 @@ func recordHandlers(f *ast.File) map[*ast.CallExpr]bool {
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || sel.Sel.Name != recordLoggerOptions {
+		if !ok || sel.Sel.Name != recordOption {
 			return true
 		}
 		for _, arg := range call.Args {

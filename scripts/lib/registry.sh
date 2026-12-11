@@ -12,8 +12,8 @@
 #
 # Source it after scripts/lib/common.sh. scripts/setup.sh and
 # tests/e2e/provision-k8s-test-env.sh call registry_start,
-# registry_attach_cluster, push_job_images and registry_pull_on_cluster, in
-# that order.
+# registry_attach_cluster, push_job_images, registry_pull_on_cluster and
+# registry_compose_env, in that order.
 
 REGISTRY_CONTAINER="continuo-registry"
 REGISTRY_IMAGE="registry:3.1.2"

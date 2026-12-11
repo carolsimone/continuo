@@ -4,7 +4,7 @@ One sentence per line, so git merges edits to different sentences.
 `worker` — the component that runs continuo's Jobs where the data lives: every attempt execution-controller hands it ("What it runs" in `docs/arch/components/worker.md` lists them), from the Run intent to the sealed exit record.
 `docs/arch/components/worker.md` states what the worker does, and a change to the worker updates it in the same pull request.
 Its sections: the settings and what an invalid one does ("Configuration"), the connection to execution-controller ("Connection"), how it runs an attempt and what the exit record holds, within which budgets ("Attempts"), the files its Jobs read and write ("Staging") and how it stamps them and checks their stamps, and the shared-folder rule ("Stamps").
-Its other sections: its own metrics ("Metrics"), its `/status` endpoint ("Status endpoint") and how the chart, docker-compose and the e2e suite run it ("Deployment").
+Its other sections: the line it writes in its own log for every recipe it receives and every decision it takes, whatever `LOG_LEVEL` says ("The local record"), its own metrics ("Metrics"), its `/status` endpoint ("Status endpoint") and how the chart, docker-compose and the e2e suite run it ("Deployment").
 The steps of one attempt, from its launch in execution-controller to the report run-controller reads, are listed with the function and the file that take each, on both sides of the connection, in "Where an attempt flows" of the same file.
 
 ## Rules

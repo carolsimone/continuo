@@ -423,6 +423,17 @@ func (l *logLines) events() []map[string]any {
 	return out
 }
 
+// named returns the lines whose event is event, in the order written.
+func (l *logLines) named(event string) []map[string]any {
+	var out []map[string]any
+	for _, e := range l.events() {
+		if e["event"] == event {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func start(t *testing.T, jobs *fakeJobs) rig {
 	t.Helper()
 	return startWith(t, jobs, attempts.Config{})

@@ -194,9 +194,10 @@ services:
       # are <DOCKERHUB_USERNAME>/<project>:<image_tag>, the chart's
       # global.teamImagePrefix.
       - DOCKERHUB_USERNAME=localhost:5001
-      # continuo's own Job images by digest, as scripts/setup.sh recorded them
-      # in .env, and by tag when it has not run (the worker then refuses
-      # every Job that runs one of them, image_without_digest).
+      # continuo's own Job images by digest, as scripts/setup.sh or
+      # tests/e2e/provision-k8s-test-env.sh wrote them into .env
+      # (registry_compose_env), and by tag when neither has run (the worker
+      # then refuses every Job that runs one of them, image_without_digest).
       - VALIDATION_IMAGE=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0}
       # Warehouse credentials for validation pods come from this Secret (envFrom).
       - VALIDATION_WAREHOUSE_SECRET=continuo-warehouse-validation
@@ -642,7 +643,8 @@ services:
       # names them in its recipes: continuo-dbt's, whose install step is the
       # worker's own copy of the program, and the validation runtime's, which
       # reads a file continuo's side wrote only as data. Both by the digest
-      # scripts/setup.sh recorded in .env, as execution-controller names them.
+      # written into .env (registry_compose_env), as execution-controller
+      # names them.
       - CONTINUO_DBT_IMAGE=${CONTINUO_DBT_IMAGE_BY_DIGEST:-localhost:5001/continuo-dbt:latest}
       - CONTINUO_IMAGES=${VALIDATION_IMAGE_BY_DIGEST:-localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0}
       # Every image a Job runs here lies in the local registry.

@@ -439,8 +439,9 @@ assert "env refs replaces a key's earlier line" \
   "[ \"\$(grep -c '^S3_SIDECAR_IMAGE_BY_DIGEST=' '$ENV_FILE')\" -eq 1 ] && ! grep -qx 'S3_SIDECAR_IMAGE_BY_DIGEST=old' '$ENV_FILE'"
 assert "env refs keeps every other line" "grep -qx 'OTHER=1' '$ENV_FILE' && grep -qx '# developer settings' '$ENV_FILE'"
 before="$(cat "$ENV_FILE")"
-registry_env_refs "$RECORD" "$ENV_FILE" VALIDATION_IMAGE_BY_DIGEST=localhost:5001/missing:v1 >/dev/null 2>&1; rc=$?
+err="$(registry_env_refs "$RECORD" "$ENV_FILE" VALIDATION_IMAGE_BY_DIGEST=localhost:5001/missing:v1 2>&1)"; rc=$?
 assert "env refs fails on an image the record does not name" "[ $rc -ne 0 ]"
+assert "env refs names the image the record does not name" "grep -qF 'does not name localhost:5001/missing:v1' <<<\"\$err\""
 assert "env refs changes nothing when it fails" "[ \"\$(cat '$ENV_FILE')\" = \"\$before\" ]"
 # registry_compose_env writes the digest of each of continuo's own Job images
 # into the .env docker compose reads, and docker-compose.yml names each image
@@ -470,8 +471,14 @@ for env in "S3_SIDECAR_IMAGE=" "CONTINUO_DBT_IMAGE=" "VALIDATION_IMAGE=" "CONTIN
 done
 assert "scripts/setup.sh writes the digests after it pushes the images and before compose starts the stack" \
   "awk '/^push_job_images /{p=NR} /^registry_compose_env /{e=NR} /^docker compose up -d\$/{u=NR} END{exit !(p && e && u && p<e && e<u)}' '${HERE}/../setup.sh'"
-assert "tests/e2e/provision-k8s-test-env.sh writes the digests after it pushes the images" \
-  "awk '/^push_job_images /{p=NR} /^registry_compose_env /{e=NR} END{exit !(p && e && p<e)}' '${HERE}/../../tests/e2e/provision-k8s-test-env.sh'"
+# Every script that pushes the Job images, and so rewrites the record, writes
+# the digests into .env after it.
+pushers="$(cd "${HERE}/../.." && git grep -lE '^[[:space:]]*push_job_images ' -- '*.sh' ':!scripts/lib/*')"
+assert "two scripts push the Job images" "[ \"\$(wc -l <<<\"\$pushers\")\" -eq 2 ]"
+for script in $pushers; do
+  assert "${script} writes the digests into .env after it pushes the images" \
+    "awk '/^[[:space:]]*push_job_images /{p=NR} /^[[:space:]]*registry_compose_env /{e=NR} END{exit !(p && e && p<e)}' '${HERE}/../../${script}'"
+done
 
 # Both scripts that apply the manifests of execution-controller and the worker
 # pin their images first.
