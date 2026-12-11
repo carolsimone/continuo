@@ -73,7 +73,33 @@ cat > "$tmp/job.allowed-to-fail-fast" <<'JOB'
 ]}
 JOB
 echo '{"steps": [{"name": "Set up infrastructure", "conclusion": "failure", "started_at": "2026-12-09T05:30:00.000-08:00"}]}' > "$tmp/job.offset"
-echo '{"steps": [{"name": "Run e2e", "conclusion": "cancelled"}]}' > "$tmp/job.no-failure"
+echo '{"steps": [{"name": "Run e2e", "conclusion": "success"}, {"name": "Upload logs", "conclusion": "skipped"}]}' > "$tmp/job.no-failure"
+# A step the runner cancelled, as on a shutdown signal or a job timeout.
+cat > "$tmp/job.cancelled" <<'JOB'
+{"steps": [
+  {"name": "Set up job", "number": 1, "conclusion": "success", "started_at": "2026-12-09T13:29:50Z"},
+  {"name": "Build and push image", "number": 9, "conclusion": "cancelled", "started_at": "2026-12-09T13:30:00Z"}
+]}
+JOB
+# Every main step succeeded, and a post step failed after another post step
+# that started in the same second.
+cat > "$tmp/job.post-step" <<'JOB'
+{"steps": [
+  {"name": "Set up job", "number": 1, "conclusion": "success", "started_at": "2026-12-09T13:29:50Z"},
+  {"name": "Run make guards", "number": 2, "conclusion": "success", "started_at": "2026-12-09T13:30:00Z"},
+  {"name": "Post Run actions/setup-go@v7", "number": 8, "conclusion": "success", "started_at": "2026-12-09T13:31:00Z"},
+  {"name": "Post Run actions/checkout@v7", "number": 9, "conclusion": "failure", "started_at": "2026-12-09T13:31:00Z"}
+]}
+JOB
+# The failed step starts in the second "Set up job" starts, which writes no
+# opening line.
+cat > "$tmp/job.first-second" <<'JOB'
+{"steps": [
+  {"name": "Set up job", "number": 1, "conclusion": "success", "started_at": "2026-12-09T13:30:00Z"},
+  {"name": "Run actions/checkout@v7", "number": 2, "conclusion": "failure", "started_at": "2026-12-09T13:30:00Z"},
+  {"name": "Run actions/upload-artifact@v6", "number": 3, "conclusion": "failure", "started_at": "2026-12-09T13:30:00Z"}
+]}
+JOB
 echo fail > "$tmp/job.unreadable"
 
 esc=$'\x1b'
@@ -191,6 +217,38 @@ assert "a step allowed to fail that runs entirely in the second the failed step 
   '[ "$(tail -n 1 "$tmp/out")" = "##[error]Process completed with exit code 2." ] && grep -q "^Failed step: Build and push image$" "$tmp/out"'
 
 {
+  printf '2026-12-09T13:30:00.1Z ##[group]Run docker buildx build\n'
+  printf '2026-12-09T13:30:30.0Z building\n'
+  printf '2026-12-09T13:31:00.0Z ##[error]The runner has received a shutdown signal.\n'
+} > "$tmp/log"
+STUB_JOB_FILE="$tmp/job.cancelled" run 1
+assert "a step the runner cancelled: names it and prints the lines before its error" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]The runner has received a shutdown signal." ] && grep -q "^Failed step: Build and push image$" "$tmp/out"'
+
+{
+  printf '2026-12-09T13:30:00.1Z ##[group]Run make guards\n'
+  printf '2026-12-09T13:30:59.0Z guards passed\n'
+  printf '2026-12-09T13:31:00.1Z Post job cleanup.\n'
+  printf '2026-12-09T13:31:00.2Z ##[error]the Go cache could not be saved\n'
+  printf '2026-12-09T13:31:00.5Z Post job cleanup.\n'
+  printf '2026-12-09T13:31:00.7Z ##[error]The process git failed with exit code 128\n'
+} > "$tmp/log"
+STUB_JOB_FILE="$tmp/job.post-step" run 1
+assert "a failed post step: its opening line is its Post job cleanup. line, past the post step before it in the same second" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]The process git failed with exit code 128" ] && grep -q "^Failed step: Post Run actions/checkout@v7$" "$tmp/out"'
+
+{
+  printf '2026-12-09T13:30:00.1Z Current runner version: 2.330.0\n'
+  printf '2026-12-09T13:30:00.6Z ##[group]Run actions/checkout@v7\n'
+  printf '2026-12-09T13:30:00.8Z ##[error]repository not found\n'
+  printf '2026-12-09T13:30:00.9Z ##[group]Run actions/upload-artifact@v6\n'
+  printf '2026-12-09T13:30:00.95Z ##[error]No files were found\n'
+} > "$tmp/log"
+STUB_JOB_FILE="$tmp/job.first-second" run 1
+assert "a failed step that starts in the second Set up job starts: Set up job opens no line, so the step's own opening line counts" \
+  '[ "$(tail -n 1 "$tmp/out")" = "##[error]repository not found" ] && grep -q "^Failed step: Run actions/checkout@v7$" "$tmp/out"'
+
+{
   printf '2026-12-09T13:30:00.1Z ##[group]Run cat build.bin\n'
   printf '2026-12-09T13:30:01.0Z binary \xff\xfe output\n'
   printf '2026-12-09T13:30:02.0Z ##[error]Process completed with exit code 1.\n'
@@ -248,7 +306,7 @@ assert "the job's steps cannot be read: says the step is unknown with gh's answe
   '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^Failed step unknown: cannot read job 1: HTTP 403" "$tmp/out" && grep -q "up to 30 lines before its first ##\[error\] line follow" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]could not pull" ]'
 STUB_JOB_FILE="$tmp/job.no-failure" run 1
 assert "no step reports a failure: says so, prints the lines up to the first error and exits 1" \
-  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^No step of the job reports a failure$" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]could not pull" ]'
+  '[ "$(cat "$tmp/status")" = 1 ] && grep -q "^No step of the job reports a failure or a cancellation$" "$tmp/out" && [ "$(tail -n 1 "$tmp/out")" = "##[error]could not pull" ]'
 for i in $(seq 1 35); do printf '2026-12-09T13:30:05.0Z tail %s\n' "$i"; done > "$tmp/log"
 run 1
 assert "no ##[error] line at all: names the failed step, prints the log's last 30 lines and exits 1" \
