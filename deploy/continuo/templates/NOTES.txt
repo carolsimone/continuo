@@ -60,8 +60,9 @@ UPGRADE NOTES
   names none. Have each project's CI send the digest its registry reported
   for the pushed image (beside image_tag), and release each project once
   after this upgrade; a dbt project's image first names its user by number
-  (above). A release recorded before the upgrade runs its image by tag until
-  its project releases again. Every continuo image this chart names from a
+  (above). A release recorded before the upgrade names its image by tag, which
+  the worker refuses (image_without_digest), so its runs fail recipe_refused
+  until its project releases again. Every continuo image this chart names from a
   registry now carries its digest (<image>:<tag>@sha256:...): a mirror in
   your own registry must copy each image whole, with every platform (docker
   buildx imagetools create, crane copy), to keep the digest. With

@@ -5,11 +5,10 @@ import (
 	"strings"
 )
 
-// imageRef is an image reference read the way a container runtime reads it:
-// the registry host (with its port), the repository path on it, and the
-// digest, empty when the reference names none.
+// imageRef is the repository of an image reference, read the way a container
+// runtime reads it: the registry host (with its port) and the path on it.
 type imageRef struct {
-	host, path, digest string
+	host, path string
 }
 
 var (
@@ -31,16 +30,14 @@ const (
 	dockerHubLibrary = "library"
 )
 
-// parseImage reads ref as host/path[:tag][@digest]. A first component that
+// parseImage reads the repository of ref, host/path[:tag][@digest]; Check
+// reads the digest. A first component that
 // holds a '.' or a ':', or is "localhost", is the registry host; otherwise
 // the name lies on Docker Hub, under library/ when it is a single word, and
 // index.docker.io is docker.io. It reports false for a reference that does not
 // follow the grammar.
 func parseImage(ref string) (imageRef, bool) {
-	name, digest, hasDigest := strings.Cut(ref, "@")
-	if hasDigest && digest == "" {
-		return imageRef{}, false
-	}
+	name, _, _ := strings.Cut(ref, "@")
 	if i := strings.LastIndex(name, ":"); i > strings.LastIndex(name, "/") {
 		if !tagPart.MatchString(name[i+1:]) {
 			return imageRef{}, false
@@ -51,7 +48,7 @@ func parseImage(ref string) (imageRef, bool) {
 	if !ok {
 		return imageRef{}, false
 	}
-	return imageRef{host: host, path: path, digest: digest}, true
+	return imageRef{host: host, path: path}, true
 }
 
 // parseRepository reads an allowed repository: a registry host, or a host and

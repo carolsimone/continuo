@@ -50,7 +50,7 @@ func NewWorkerCollector(reg *pkgmetrics.Registry, source repository.WorkerStatus
 		clockOffset: prometheus.NewDesc("continuo_worker_clock_offset_seconds",
 			"The worker's clock minus the database's clock, as the worker last reported it; positive when the worker is ahead.", labels, nil),
 		refusals: prometheus.NewDesc("continuo_worker_recipe_refusals_total",
-			"Runs the worker refused before it created a Job, by the worker_refusal word of the rule, counted when execution-controller stored the refused exit record.",
+			"Attempts the worker refused, by the worker_refusal word of the rule, counted when execution-controller stored the refused exit record.",
 			[]string{"tenant", "worker", "rule"}, nil),
 	}
 	reg.Register(c)

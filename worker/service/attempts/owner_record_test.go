@@ -13,7 +13,9 @@ import (
 	workermetrics "github.com/carolsimone/continuo/worker/adapters/metrics"
 	"github.com/carolsimone/continuo/worker/domain/attempt"
 	"github.com/carolsimone/continuo/worker/domain/protocol"
+	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/carolsimone/continuo/worker/service/attempts"
+	"github.com/carolsimone/continuo/worker/service/ports"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -57,9 +59,7 @@ func TestARunThatBreaksARuleIsRefusedWithItsRule(t *testing.T) {
 			assert.Equal(t, pkgmodel.WorkerEndingRefused, rec.Ending)
 			assert.Equal(t, tc.rule, rec.Refusal)
 			assert.Equal(t, tc.text, rec.PlatformText)
-			jobs.mu.Lock()
-			assert.Zero(t, jobs.creates, "no Job is created")
-			jobs.mu.Unlock()
+			assert.False(t, jobs.holds("job-1"), "no Job is created")
 			assert.Contains(t, scrape(reg), `continuo_worker_refusals_total{component="worker",rule="`+string(tc.rule)+`"} 1`+"\n")
 			events := r.logs.events()
 			require.Equal(t, []string{"recipe_received", "recipe_refused"}, eventsNamed(events))
@@ -152,4 +152,32 @@ func pick(m map[string]any, keys ...string) map[string]any {
 		out[k] = m[k]
 	}
 	return out
+}
+
+// The worker's rules decide whether a Job is created, never the fate of one it
+// already follows: a restarted worker whose rules are now stricter, sent again
+// the Run of a Job it found running, or of a Job whose exit record is sealed
+// and not stored, reports the Run accepted, or sends the record again, and
+// refuses nothing, so no second exit record competes with the Job's own.
+func TestARunSentAgainForAJobTheWorkerHoldsIsNotRefusedByTheRules(t *testing.T) {
+	jobs := newFakeJobs()
+	sealed := attempt.Record{Attempt: "a-2", Intent: 2, Ending: pkgmodel.WorkerEndingNone}.Sealed()
+	jobs.jobs["job-1"] = &fakeJob{held: ports.HeldJob{Name: "job-1", Attempt: "a-1", Intent: 1, CreatedAt: time.Now(),
+		StartTimeout: time.Hour, Deadline: time.Hour}, live: attempt.Observation{JobPresent: true}}
+	jobs.jobs["job-2"] = &fakeJob{held: ports.HeldJob{Name: "job-2", Attempt: "a-2", Intent: 2, CreatedAt: time.Now()},
+		live: ended(0), sealed: &sealed}
+	stricter := rules.Rules{AllowedImages: []string{"ghcr.io/carolsimone"}, MaxDeadlineSeconds: 60}
+	r := startWith(t, jobs, attempts.Config{}, attempts.WithRules(stricter))
+
+	require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
+	m := r.next(t)
+	require.NotNil(t, m.Progress, "the Run of a Job the worker follows is reported accepted")
+	assert.Equal(t, uint64(1), m.Progress.AcceptedIntent)
+
+	require.NoError(t, r.owner.Take(context.Background(), run(2, "a-2", "job-2")))
+	rec := r.nextExit(t)
+	assert.Equal(t, sealed.Digest, rec.Digest, "the sealed record is sent again")
+	for _, e := range r.logs.events() {
+		assert.NotEqual(t, "recipe_refused", e["event"], "nothing is refused")
+	}
 }

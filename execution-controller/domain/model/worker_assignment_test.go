@@ -210,6 +210,25 @@ func TestARunFencedRefusalEndsTheAttemptStopped(t *testing.T) {
 	assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonRecipeRefused}, model.Classify(refused.Facts()))
 }
 
+// A Run the worker refused for a rule its recipe breaks fails the attempt
+// recipe_refused, class invalid, which run-controller never retries, its
+// message the worker's sentence naming the rule.
+func TestARefusalForARuleOfTheRecipeFailsRecipeRefused(t *testing.T) {
+	for _, rule := range []pkgmodel.WorkerRefusal{pkgmodel.WorkerRefusalRecipeUnsupported, pkgmodel.WorkerRefusalImageWithoutDigest,
+		pkgmodel.WorkerRefusalImageNotAllowed, pkgmodel.WorkerRefusalDeadlineOverCap, pkgmodel.WorkerRefusalFolderRefused,
+		pkgmodel.WorkerRefusalStampMismatch} {
+		refused := assigned(t)
+		sentence := "refused (" + string(rule) + "): the worker's sentence"
+		_, err := refused.RecordExit(model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused, Refusal: rule,
+			PlatformText: sentence, Digest: "sha256:" + string(rule)})
+		require.NoError(t, err, rule)
+		v := model.Classify(refused.Facts())
+		assert.Equal(t, model.Verdict{Reason: pkgmodel.FailureReasonRecipeRefused}, v, rule)
+		assert.Equal(t, pkgmodel.FailureClassInvalid, v.Reason.Class(), rule)
+		assert.Equal(t, sentence, refused.Facts().Message, rule)
+	}
+}
+
 // A Run the worker got after its start-by time (start_by_passed) ran no Job:
 // the attempt fails worker_offline, an infrastructure failure run-controller
 // retries, or ends stopped when a stop was asked for.

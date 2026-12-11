@@ -41,13 +41,13 @@ func BenchmarkRun_ARefusedRun(b *testing.B) {
 
 // benchRun hands the owner one Run per iteration, its recipe shaped by shape
 // and its Job named for the iteration, and waits for the message done
-// recognises.
+// recognises, failing once the benchmark ran 10 minutes.
 func benchRun(b *testing.B, shape func(*recipe.Recipe), done func(protocol.Outgoing) bool) {
 	hour := time.Hour
 	o := attempts.New(attempts.Config{Check: hour, Resend: hour, JobTTL: hour, Cleanup: hour, CreateBackoff: time.Millisecond,
 		StoreWait: time.Second, StopPoll: time.Millisecond, StopWarn: hour}, newFakeJobs(),
 		slog.New(slog.NewTextHandler(io.Discard, nil)), attempts.WithRules(testRules))
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	b.Cleanup(cancel)
 	if err := o.Restore(ctx); err != nil {
 		b.Fatal(err)
@@ -61,9 +61,12 @@ func benchRun(b *testing.B, shape func(*recipe.Recipe), done func(protocol.Outgo
 		if err := o.Take(ctx, intent); err != nil {
 			b.Fatal(err)
 		}
-		for m := range o.Out() {
-			if done(m) {
-				break
+		for answered := false; !answered; {
+			select {
+			case m := <-o.Out():
+				answered = done(m)
+			case <-ctx.Done():
+				b.Fatalf("the owner did not answer the Run of iteration %d before the benchmark's deadline", i)
 			}
 		}
 	}

@@ -55,13 +55,13 @@ const (
 	// chart's worker.files.streams reaches up to MaxFileStreams.
 	defaultFileStreams = 8
 	MaxFileStreams     = 256
-	// MaxDeadlineSeconds is the longest deadline a recipe may give its Job
-	// (WORKER_MAX_DEADLINE_SECONDS), and its default: a node's longest
-	// timeout, one week, plus the longest start timeout, two hours, the
-	// longest deadline execution-controller writes. minDeadlineCap is the
-	// shortest maximum the worker accepts.
-	MaxDeadlineSeconds = 7*24*60*60 + 2*60*60
-	minDeadlineCap     = 60
+	// LargestDeadlineCap is the largest WORKER_MAX_DEADLINE_SECONDS, the
+	// longest deadline a recipe may be allowed to give its Job, and its
+	// default: a node's longest timeout, one week, plus the longest start
+	// timeout, two hours, the longest deadline execution-controller writes.
+	// smallestDeadlineCap is the smallest the worker accepts.
+	LargestDeadlineCap  = 7*24*60*60 + 2*60*60
+	smallestDeadlineCap = 60
 	// defaultScratchSizeLimit, MinScratchSizeLimit and MaxScratchSizeLimit
 	// are how many bytes each scratch folder of a Job may hold
 	// (WORKER_SCRATCH_SIZE_LIMIT): its default and the range the worker
@@ -191,31 +191,51 @@ func Load(v *pkgconfig.Validator) Config {
 		FileBufferBytes:               int64(wholeNumber(v, "WORKER_FILE_BUFFER_BYTES", defaultFileBufferBytes, MinFileBufferBytes, MaxFileBufferBytes)),
 		FileStreams:                   wholeNumber(v, "WORKER_FILE_STREAMS", defaultFileStreams, 1, MaxFileStreams),
 		Rules: rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v),
-			AllowedImages: allowedImages(v),
-			MaxDeadlineSeconds: uint32(wholeNumber(v, "WORKER_MAX_DEADLINE_SECONDS", //nolint:gosec // G115: bounded by MaxDeadlineSeconds
-				MaxDeadlineSeconds, minDeadlineCap, MaxDeadlineSeconds))},
+			AllowedImages: allowedImages(v), MaxDeadlineSeconds: deadlineCap(v)},
 		ScratchSizeLimitBytes: scratchSizeLimit(v),
 	}
+}
+
+// deadlineCap reads WORKER_MAX_DEADLINE_SECONDS, whole seconds from
+// smallestDeadlineCap to LargestDeadlineCap; unset selects LargestDeadlineCap.
+func deadlineCap(v *pkgconfig.Validator) uint32 {
+	raw := os.Getenv("WORKER_MAX_DEADLINE_SECONDS")
+	if raw == "" {
+		return LargestDeadlineCap
+	}
+	n, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil || n < smallestDeadlineCap || n > LargestDeadlineCap {
+		v.Add(fmt.Sprintf("WORKER_MAX_DEADLINE_SECONDS (invalid value %q: expected a whole number from %d to %d)", raw, smallestDeadlineCap, LargestDeadlineCap))
+		return LargestDeadlineCap
+	}
+	return uint32(n)
 }
 
 // allowedImages reads WORKER_ALLOWED_IMAGES, required: the repositories a
 // recipe's images may come from, separated by commas, each a registry host, a
 // host and a path, or a Docker Hub namespace (rules.ValidRepository).
 func allowedImages(v *pkgconfig.Validator) []string {
-	var entries []string
-	for entry := range strings.SplitSeq(os.Getenv("WORKER_ALLOWED_IMAGES"), ",") {
-		entry = strings.TrimSpace(entry)
-		switch {
-		case entry == "":
-			continue
-		case !rules.ValidRepository(entry):
+	entries := commaList("WORKER_ALLOWED_IMAGES")
+	for _, entry := range entries {
+		if !rules.ValidRepository(entry) {
 			v.Add(fmt.Sprintf("WORKER_ALLOWED_IMAGES (invalid entry %q: expected a registry host, a host and a path, or a Docker Hub namespace, with no scheme, tag or digest)", entry))
 			return nil
 		}
-		entries = append(entries, entry)
 	}
 	if len(entries) == 0 {
 		v.Add("WORKER_ALLOWED_IMAGES")
+	}
+	return entries
+}
+
+// commaList returns the entries of the comma-separated variable name, each
+// trimmed of spaces, the empty ones left out.
+func commaList(name string) []string {
+	var entries []string
+	for entry := range strings.SplitSeq(os.Getenv(name), ",") {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			entries = append(entries, entry)
+		}
 	}
 	return entries
 }
@@ -240,12 +260,7 @@ func scratchSizeLimit(v *pkgconfig.Validator) int64 {
 // continuoImages reads CONTINUO_IMAGES, required: continuo's own images that
 // read a file continuo's side wrote only as data, separated by commas.
 func continuoImages(v *pkgconfig.Validator) []string {
-	var images []string
-	for image := range strings.SplitSeq(os.Getenv("CONTINUO_IMAGES"), ",") {
-		if image = strings.TrimSpace(image); image != "" {
-			images = append(images, image)
-		}
-	}
+	images := commaList("CONTINUO_IMAGES")
 	if len(images) == 0 {
 		v.Add("CONTINUO_IMAGES")
 	}

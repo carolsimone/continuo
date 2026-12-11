@@ -282,58 +282,47 @@ func (r *workerConnectionRepository) Statuses(ctx context.Context) ([]workerconn
 
 // addRefusals adds each worker's refusal counts, by rule, to its status.
 func (r *workerConnectionRepository) addRefusals(ctx context.Context, statuses []workerconn.Status, at map[workerconn.Identity]int) error {
-	rows, err := r.exec.QueryContext(ctx, `SELECT tenant_id, worker_id, rule, total FROM worker_refusals`)
-	if err != nil {
-		return fmt.Errorf("read the workers' refusals: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var id workerconn.Identity
-		var rule string
-		var total int64
-		if err := rows.Scan(&id.TenantID, &id.WorkerID, &rule, &total); err != nil {
-			return fmt.Errorf("read a worker's refusals: %w", err)
-		}
-		i, ok := at[id]
-		if !ok {
-			continue
-		}
+	return r.addCounts(ctx, "refusals", `SELECT tenant_id, worker_id, rule, total FROM worker_refusals`, at, func(i int, rule string, n uint64) {
 		if statuses[i].Refusals == nil {
 			statuses[i].Refusals = map[pkgmodel.WorkerRefusal]uint64{}
 		}
-		statuses[i].Refusals[pkgmodel.WorkerRefusal(rule)] = uint64(max(total, 0)) //nolint:gosec // G115: clamped non-negative
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read the workers' refusals: %w", err)
-	}
-	return nil
+		statuses[i].Refusals[pkgmodel.WorkerRefusal(rule)] = n
+	})
 }
 
 // addDisconnects adds each worker's disconnect counts to its status.
 func (r *workerConnectionRepository) addDisconnects(ctx context.Context, statuses []workerconn.Status, at map[workerconn.Identity]int) error {
-	rows, err := r.exec.QueryContext(ctx, `SELECT tenant_id, worker_id, reason, total FROM worker_disconnects`)
+	return r.addCounts(ctx, "disconnects", `SELECT tenant_id, worker_id, reason, total FROM worker_disconnects`, at, func(i int, reason string, n uint64) {
+		if statuses[i].Disconnects == nil {
+			statuses[i].Disconnects = map[workerconn.DisconnectReason]uint64{}
+		}
+		statuses[i].Disconnects[workerconn.DisconnectReason(reason)] = n
+	})
+}
+
+// addCounts reads query, whose rows are a worker's tenant, its id, a key and
+// a count, and hands add each count of a worker at lists, with that worker's
+// index, its key and the count; what names the counts in an error.
+func (r *workerConnectionRepository) addCounts(ctx context.Context, what, query string, at map[workerconn.Identity]int,
+	add func(i int, key string, n uint64)) error {
+	rows, err := r.exec.QueryContext(ctx, query)
 	if err != nil {
-		return fmt.Errorf("read the workers' disconnects: %w", err)
+		return fmt.Errorf("read the workers' %s: %w", what, err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id workerconn.Identity
-		var reason string
+		var key string
 		var total int64
-		if err := rows.Scan(&id.TenantID, &id.WorkerID, &reason, &total); err != nil {
-			return fmt.Errorf("read a worker's disconnects: %w", err)
+		if err := rows.Scan(&id.TenantID, &id.WorkerID, &key, &total); err != nil {
+			return fmt.Errorf("read a worker's %s: %w", what, err)
 		}
-		i, ok := at[id]
-		if !ok {
-			continue
+		if i, ok := at[id]; ok {
+			add(i, key, uint64(max(total, 0))) //nolint:gosec // G115: clamped non-negative
 		}
-		if statuses[i].Disconnects == nil {
-			statuses[i].Disconnects = map[workerconn.DisconnectReason]uint64{}
-		}
-		statuses[i].Disconnects[workerconn.DisconnectReason(reason)] = uint64(max(total, 0)) //nolint:gosec // G115: clamped non-negative
 	}
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read the workers' disconnects: %w", err)
+		return fmt.Errorf("read the workers' %s: %w", what, err)
 	}
 	return nil
 }

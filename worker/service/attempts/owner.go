@@ -431,16 +431,22 @@ func (o *Owner) run(ctx context.Context, number uint64, run *protocol.Run) {
 			Refusal: pkgmodel.WorkerRefusalRecipeUnsupported, PlatformText: err.Error()})
 		return
 	}
-	if refusal, refused := o.rules.Check(run.Recipe); refused {
-		log.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
-		o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
-			Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
-		return
-	}
-	log.Info("Recipe accepted", "event", eventRecipeAccepted)
 	o.mu.Lock()
 	_, sealed := o.unstored[run.Attempt]
 	o.mu.Unlock()
+	// The rules decide whether a Job is created, never the fate of one the
+	// worker already follows or sealed a record of: a worker restarted with
+	// stricter rules answers such a Run as it did, so no second record
+	// competes with the Job's own.
+	if !followed && !sealed {
+		if refusal, refused := o.rules.Check(run.Recipe); refused {
+			log.Warn("Refusing a recipe that breaks a rule of the worker", "event", eventRecipeRefused, "rule", refusal.Rule, "reason", refusal.Text)
+			o.noJob(attempt.Record{Attempt: run.Attempt, Intent: number, Ending: pkgmodel.WorkerEndingRefused,
+				Refusal: refusal.Rule, PlatformText: refusal.Sentence()})
+			return
+		}
+	}
+	log.Info("Recipe accepted", "event", eventRecipeAccepted)
 	if sealed {
 		o.mu.Lock()
 		o.ledger.Acted(number)

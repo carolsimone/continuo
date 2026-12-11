@@ -7,8 +7,8 @@ import (
 	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 )
 
-// WorkerRefusalRepository counts the Runs each worker refused before it
-// created a Job, by the worker_refusal word of the rule, in the transaction
+// WorkerRefusalRepository counts the attempts each worker refused (an exit
+// record whose ending is refused), by the worker_refusal word of the rule, in the transaction
 // that first stores the refused exit record, so a record sent again is not
 // counted twice. The workers' statuses read the counts back
 // (WorkerStatusReader).

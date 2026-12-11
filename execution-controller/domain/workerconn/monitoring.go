@@ -148,8 +148,8 @@ type Status struct {
 	// Disconnects counts the connections that ended, by reason; a reason
 	// with none is absent.
 	Disconnects map[DisconnectReason]uint64
-	// Refusals counts the Runs the worker refused before it created a Job,
-	// by the worker_refusal word of the rule; a rule with none is absent.
+	// Refusals counts the attempts the worker refused (an exit record whose
+	// ending is refused), by the worker_refusal word of the rule; a rule with none is absent.
 	Refusals map[model.WorkerRefusal]uint64
 	// OfflineSpells are the stored buckets of the worker's offline spells.
 	OfflineSpells []OfflineBucket

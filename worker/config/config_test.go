@@ -12,6 +12,7 @@ import (
 
 	pkgconfig "github.com/carolsimone/continuo/pkg/config"
 	"github.com/carolsimone/continuo/worker/config"
+	"github.com/carolsimone/continuo/worker/domain/rules"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -373,5 +374,51 @@ func TestTheProxyPatternMatchesTheChart(t *testing.T) {
 		config.Load(v)
 		workerAccepts := len(v.Missing()) == 0
 		assert.Equal(t, workerAccepts, chart.MatchString(value), "HTTPS_PROXY=%q: the worker accepts it: %t", value, workerAccepts)
+	}
+}
+
+// The chart's values.schema.json accepts a worker.recipes.allowedImages entry
+// exactly when the worker accepts it as a WORKER_ALLOWED_IMAGES entry
+// (rules.ValidRepository), so no install renders a value that stops the
+// worker at startup. The examples follow each branch of both checks: a host
+// alone, with a port and with a path; a Docker Hub namespace alone, where a
+// single word may hold dots, and with a path, where its first part may not;
+// localhost; a trailing slash; and every character or form one side's
+// pattern admits that the other may refuse.
+func TestTheChartAcceptsExactlyTheAllowedImagesTheWorkerAccepts(t *testing.T) {
+	raw, err := os.ReadFile("../../deploy/continuo/values.schema.json")
+	require.NoError(t, err)
+	var schema struct {
+		Properties struct {
+			Worker struct {
+				Properties struct {
+					Recipes struct {
+						Properties struct {
+							AllowedImages struct {
+								Items struct {
+									Pattern string `json:"pattern"`
+								} `json:"items"`
+							} `json:"allowedImages"`
+						} `json:"properties"`
+					} `json:"recipes"`
+				} `json:"properties"`
+			} `json:"worker"`
+		} `json:"properties"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &schema))
+	pattern := schema.Properties.Worker.Properties.Recipes.Properties.AllowedImages.Items.Pattern
+	require.NotEmpty(t, pattern)
+	chart := regexp.MustCompile(pattern)
+
+	for _, entry := range []string{
+		"ghcr.io", "ghcr.io/", "ghcr.io/acme", "ghcr.io/acme/team", "ghcr.io/acme/", "GHCR.IO/acme", "ghcr.io/Acme",
+		"registry.acme.com:5000", "registry.acme.com:5000/sales", "localhost", "localhost:5001", "localhost:5001/x",
+		"Localhost", "1.2.3.4:5000/x", "acme", "acme/", "acme/team", "acme_x", "acme__x", "acme---x", "acme._x",
+		"a_b.io", "a_b.io/team", "acme.io", "acme.io/a.b", "Acme", "acme-", "-acme", "acme..io", "acme.-io",
+		"acme-.io", "a:b", "acme//", "ghcr.io//acme", "ghcr.io//", "https://ghcr.io/acme", "ghcr.io/acme:v1",
+		"ghcr.io/acme@sha256:9d07", "ghcr.io/ac me", "ghcr.io/acme?x", "ghcr.io/acme#x", "", "/", "docker.io/library",
+		"index.docker.io/library", "ghcr.io:/acme", "ghcr.io:0/acme", "ghcr.io:65536/acme",
+	} {
+		assert.Equal(t, rules.ValidRepository(entry), chart.MatchString(entry), "%q", entry)
 	}
 }
