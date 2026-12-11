@@ -1,5 +1,6 @@
 """The unknown-external nodes the candidate handler adds to a release's topology: one
 for every table some node reads and no node builds."""
+import gzip
 import json
 from unittest.mock import MagicMock
 
@@ -8,9 +9,8 @@ from service import candidate_manifest_handler
 from service.topology_artifact import canonical_topology_json
 from service.release_timings import Stage
 from tests.fakes import (
-    FakeBundleUploader,
     FakeClock,
-    RecordingArtifactWriter,
+    ReleaseStore,
     build_handler,
     dbt_node,
     make_uploader,
@@ -34,9 +34,9 @@ def _probe_release(tmp_path, *, reverse=False):
 def _topology(source, **handler_options):
     """Run the handler on source and return the nodes of the topology artifact
     it wrote, by unique_id."""
-    writer = RecordingArtifactWriter()
-    build_handler(source, MagicMock(), artifact_writer=writer, **handler_options).handle(release_id="rel-1")
-    return {n["unique_id"]: n for n in writer.nodes}
+    store = ReleaseStore()
+    build_handler(source, MagicMock(), store=store, **handler_options).handle(release_id="rel-1")
+    return {n["unique_id"]: n for n in store.nodes}
 
 
 def test_the_probe_release_writes_one_unknown_external_node_and_two_edges(tmp_path):
@@ -53,10 +53,9 @@ def test_the_probe_release_writes_one_unknown_external_node_and_two_edges(tmp_pa
 
 
 def test_an_unknown_external_node_gets_no_bundle_entry(tmp_path):
-    bundle_uploader = FakeBundleUploader()
-    build_handler(_probe_release(tmp_path), MagicMock(), bundle_uploader=bundle_uploader).handle(release_id="rel-1")
-    ((_, bundle),) = bundle_uploader.uploads
-    assert sorted(bundle["nodes"]) == ["test_schema.probe_reads_raw_name", "test_schema.probe_reads_source"]
+    store = ReleaseStore()
+    build_handler(_probe_release(tmp_path), MagicMock(), store=store).handle(release_id="rel-1")
+    assert sorted(store.code_bundle["nodes"]) == ["test_schema.probe_reads_raw_name", "test_schema.probe_reads_source"]
 
 
 def test_an_unknown_external_node_never_takes_an_image_tag(tmp_path):
@@ -183,16 +182,16 @@ SYSTEM_AND_REAL_READS = (
 
 
 def _trino_topology_bytes(tmp_path, compiled_code):
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     reader = dbt_node("reader") | {"compiled_code": compiled_code}
     build_handler(
-        source_with_nodes(tmp_path, reader), MagicMock(), artifact_writer=writer,
+        source_with_nodes(tmp_path, reader), MagicMock(), store=store,
         dialect="trino", system_relations=_SYSTEM_RELATIONS["trino"],
     ).handle(release_id="rel-1")
     # The reader's content_hash folds its compiled SQL, which differs with the
     # order the SQL names its tables in, so its bytes leave that one field out.
-    comparable = [n | {"content_hash": ""} if n["unique_id"] == "test_schema.reader" else n for n in writer.nodes]
-    return writer.nodes, canonical_topology_json(tenant_id="default", release_id="rel-1", nodes=comparable)
+    comparable = [n | {"content_hash": ""} if n["unique_id"] == "test_schema.reader" else n for n in store.nodes]
+    return store.nodes, canonical_topology_json(tenant_id="default", release_id="rel-1", nodes=comparable)
 
 
 def test_a_system_catalog_read_before_or_after_a_real_table_read_writes_the_real_table_and_its_edge(tmp_path):
@@ -218,14 +217,14 @@ def test_a_read_of_only_a_system_catalog_table_writes_no_node_and_no_edge(tmp_pa
 def _trino_topology_with_a_node_building_runtime_nodes(tmp_path, compiled_code):
     """The topology of a release on Trino with a reader of compiled_code and a
     node that builds runtime.nodes, by unique_id."""
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     reader = dbt_node("reader") | {"compiled_code": compiled_code}
     builder = dbt_node("nodes") | {"schema": "runtime"}
     build_handler(
-        source_with_nodes(tmp_path, reader, builder), MagicMock(), artifact_writer=writer,
+        source_with_nodes(tmp_path, reader, builder), MagicMock(), store=store,
         dialect="trino", system_relations=_SYSTEM_RELATIONS["trino"],
     ).handle(release_id="rel-1")
-    return {n["unique_id"]: n for n in writer.nodes}
+    return {n["unique_id"]: n for n in store.nodes}
 
 
 def test_a_system_catalog_read_gets_no_edge_to_a_node_that_builds_the_same_schema_and_table(tmp_path):
@@ -302,9 +301,9 @@ def test_a_dbt_test_reading_an_outside_table_makes_no_node_and_no_edge(tmp_path)
 
 def test_a_python_node_read_of_an_outside_table_makes_an_unknown_external_node(tmp_path):
     source = source_of(bundle_file(tmp_path, [python_node(reads={"ext": "select id from raw.ext"})]))
-    writer, spec_uploader = RecordingArtifactWriter(), make_uploader("s3://x.json")
-    build_handler(source, MagicMock(), spec_uploader=spec_uploader, artifact_writer=writer).handle(release_id="rel-1")
-    by_id = {n["unique_id"]: n for n in writer.nodes}
+    store, spec_uploader = ReleaseStore(), make_uploader("s3://x.json")
+    build_handler(source, MagicMock(), spec_uploader=spec_uploader, store=store).handle(release_id="rel-1")
+    by_id = {n["unique_id"]: n for n in store.nodes}
     assert sorted(by_id) == ["raw.ext", "test_schema.py_metrics"]
     assert by_id["raw.ext"]["node_type"] == "unknown-external"
     assert by_id["test_schema.py_metrics"]["upstream_unique_ids"] == ["raw.ext"]
@@ -321,11 +320,11 @@ def test_one_python_node_naming_a_table_two_ways_gets_one_unknown_external_node_
         "without_catalog": "select id from raw.external_probe",
     })
     source = source_of(bundle_file(tmp_path, [node]))
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     build_handler(
-        source, MagicMock(), spec_uploader=make_uploader("s3://x.json"), artifact_writer=writer,
+        source, MagicMock(), spec_uploader=make_uploader("s3://x.json"), store=store,
     ).handle(release_id="rel-1")
-    by_id = {n["unique_id"]: n for n in writer.nodes}
+    by_id = {n["unique_id"]: n for n in store.nodes}
     assert sorted(by_id) == ["raw.external_probe", "test_schema.py_metrics"]
     assert by_id["raw.external_probe"]["node_type"] == "unknown-external"
     assert by_id["test_schema.py_metrics"]["upstream_unique_ids"] == ["raw.external_probe"]
@@ -333,10 +332,10 @@ def test_one_python_node_naming_a_table_two_ways_gets_one_unknown_external_node_
 
 def test_a_python_csv_node_makes_no_unknown_external_node(tmp_path):
     source = source_of(bundle_file(tmp_path, [python_node("py_metrics", kind="python-csv")]))
-    writer = RecordingArtifactWriter()
-    build_handler(source, MagicMock(), artifact_writer=writer).handle(release_id="rel-1")
-    assert [n["node_type"] for n in writer.nodes] == ["python-csv"]
-    assert writer.nodes[0]["upstream_unique_ids"] == []
+    store = ReleaseStore()
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
+    assert [n["node_type"] for n in store.nodes] == ["python-csv"]
+    assert store.nodes[0]["upstream_unique_ids"] == []
 
 
 def test_a_release_with_a_failed_node_publishes_the_failure_and_no_unknown_external_nodes(tmp_path, monkeypatch):
@@ -347,13 +346,13 @@ def test_a_release_with_a_failed_node_publishes_the_failure_and_no_unknown_exter
     )
     broken = dbt_node("broken") | {"compiled_code": "SELECT * FROM unqualified_table"}
     reader = dbt_node("reader") | {"compiled_code": RAW_NAME_READ}
-    publisher, writer = MagicMock(), RecordingArtifactWriter()
+    publisher, store = MagicMock(), ReleaseStore()
     build_handler(
-        source_with_nodes(tmp_path, broken, reader), publisher, artifact_writer=writer,
+        source_with_nodes(tmp_path, broken, reader), publisher, store=store,
     ).handle(release_id="rel-1")
     publisher.publish_failed.assert_called_once()
     publisher.publish_ok.assert_not_called()
-    assert writer.writes == []
+    assert "topology_artifact" not in store.stored
     assert calls == []
 
 
@@ -366,13 +365,11 @@ def test_a_release_with_no_outside_table_gets_the_topology_it_always_got(tmp_pat
 
 def test_the_same_release_always_writes_the_same_bytes(tmp_path):
     def written_bytes(*, reverse):
-        writer = RecordingArtifactWriter()
-        build_handler(
-            _probe_release(tmp_path, reverse=reverse), MagicMock(), artifact_writer=writer,
-        ).handle(release_id="rel-1")
-        return canonical_topology_json(tenant_id="default", release_id="rel-1", nodes=writer.nodes)
+        store = ReleaseStore()
+        build_handler(_probe_release(tmp_path, reverse=reverse), MagicMock(), store=store).handle(release_id="rel-1")
+        return store.artifact_bytes
 
     first, second, reordered = written_bytes(reverse=False), written_bytes(reverse=False), written_bytes(reverse=True)
     assert first == second == reordered
-    ids = [n["unique_id"] for n in json.loads(first)["nodes"]]
+    ids = [n["unique_id"] for n in json.loads(gzip.decompress(first))["nodes"]]
     assert ids == ["raw.external_probe", "test_schema.probe_reads_raw_name", "test_schema.probe_reads_source"]

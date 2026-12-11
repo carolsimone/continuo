@@ -15,10 +15,10 @@ test:
 	@echo "NOTE: Database tests require an empty, externally migrated execution-controller database"
 	go test -v ./... -timeout 5m
 
-# Run unit tests only with fakes (no Docker required)
+# Run the contract tests of the shared fakes in test/fakes (no Docker required)
 test-unit:
-	@echo "Running unit tests with fakes (no Docker required)..."
-	go test -v ./test/fakes_test.go -timeout 2m
+	@echo "Running the shared fakes' contract tests (no Docker required)..."
+	go test -v ./test/fakes/ -timeout 2m
 
 # Run integration tests against the externally migrated execution-controller database.
 test-integration:

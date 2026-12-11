@@ -67,29 +67,22 @@ type fixture struct {
 	db       *sqlx.DB
 	svc      *workerreports.Service
 	jobs     *workerjobs.Service
-	uploads  map[string]string
+	logs     *fakes.FakeLogUploader
 	stops    *countedStops
 	notified *notifiedWorkers
 	recipes  *jobRecipes
 	lease    workerconn.Lease
-	uploadMu sync.Mutex
 }
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	db, cleanup := ectest.SetupPostgres(t)
 	t.Cleanup(cleanup)
-	f := &fixture{db: db, uploads: map[string]string{}, stops: &countedStops{}, notified: &notifiedWorkers{}, recipes: &jobRecipes{}}
-	uploader := &fakes.FakeLogUploader{UploadLogFunc: func(_ context.Context, key, content string) error {
-		f.uploadMu.Lock()
-		defer f.uploadMu.Unlock()
-		f.uploads[key] = content
-		return nil
-	}}
+	f := &fixture{db: db, logs: &fakes.FakeLogUploader{}, stops: &countedStops{}, notified: &notifiedWorkers{}, recipes: &jobRecipes{}}
 	f.jobs = workerjobs.New(workerjobs.Deps{Recipes: f.recipes, Logger: logger()})
 	f.svc = workerreports.New(workerreports.Deps{
 		NewUoW:   func() uow.UnitOfWork { return postgres.NewPostgresUnitOfWork(db, logger()) },
-		Uploader: uploader, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Outcomes: outcomes.NewRecorder(logger()), Logger: logger(),
+		Uploader: f.logs, StopMetrics: f.stops, Intents: f.notified, Jobs: f.jobs, Outcomes: outcomes.NewRecorder(logger()), Logger: logger(),
 		ErrorMessageMaxLen: 2000,
 	})
 	lease, _, err := postgres.NewWorkerConnectionRepository(db).Take(context.Background(),
@@ -97,6 +90,14 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	f.lease = lease
 	return f
+}
+
+// stored reads the log the uploader stored at key.
+func (f *fixture) stored(t *testing.T, key string) string {
+	t.Helper()
+	content, ok := f.logs.Stored(key)
+	require.True(t, ok, "no log stored at %s", key)
+	return content
 }
 
 // handed stores an attempt of acme's dbt model handed to acme's worker.
@@ -455,8 +456,8 @@ func TestStoreLog_StoresTheLogUnderTheObserversKeys(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, refused)
 	assert.Equal(t, model.LogKey(d), location)
-	assert.Equal(t, "line one\n\nline two", f.uploads[model.LogKey(d)])
-	assert.Equal(t, block, f.uploads[model.RunResultsKey(d)])
+	assert.Equal(t, "line one\n\nline two", f.stored(t, model.LogKey(d)))
+	assert.Equal(t, block, f.stored(t, model.RunResultsKey(d)))
 
 	_, refused, err = f.svc.StoreLog(context.Background(), workerconn.Identity{TenantID: "globex", WorkerID: "worker"}, d.ID(), log)
 	require.NoError(t, err)

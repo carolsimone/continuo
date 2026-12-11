@@ -20,7 +20,7 @@ from config.config import _SYSTEM_RELATIONS
 from domain.model import ContractFamily, ManifestFile, ManifestKind, ManifestNode, NodeContract, NodeType, Runtime, TableRef
 from service.contract_bundle import StoredContract, build_contract_bundle, store_contracts
 from service.ontology_binding import ReleaseOntology, bind_contract, load_release_ontology, ontology_envelope
-from tests.fakes import RecordingContractBundleWriter, build_handler, source_of
+from tests.fakes import ReleaseStore, build_handler, source_of
 from tests.odcs_fixtures import bound_kpis_text, bundle_file, bundle_node, demo_text, ontology_vector
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -333,12 +333,10 @@ def _release(tmp_path, *, enabled: bool, authored: str = AUTHORED, ontology_text
         path.write_text(ontology_text, encoding="utf-8")
         files.append(ManifestFile(
             path=str(path), declared_project="company-ontology", kind=ManifestKind.ONTOLOGY, release_id="rel-onto-4"))
-    publisher, writer = MagicMock(), RecordingContractBundleWriter()
-    build_handler(
-        source_of(*files), publisher, contract_bundle_writer=writer, ontology_enabled=enabled,
-    ).handle(release_id="rel-1")
+    publisher, store = MagicMock(), ReleaseStore()
+    build_handler(source_of(*files), publisher, store=store, ontology_enabled=enabled).handle(release_id="rel-1")
     publisher.publish_ok.assert_called_once()
-    return writer.document
+    return store.contract_bundle
 
 
 def _the_contract(bundle: dict) -> dict:

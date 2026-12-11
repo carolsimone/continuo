@@ -101,6 +101,20 @@ Done when `git grep -n 'G115' -- '*.go'` shows no marker on a value parsed from 
 - **A secret stays out of every message.** When a script prints an error that may hold a
   token, say how the token is masked. A literal replacement holds for any token; a regular
   expression breaks on the token's own characters.
+- **A fixed size says what happens on a narrow window.** When a change gives a page element
+  a fixed width or height (`flex: 0 0 <n>px`, `width: <n>px`), say what the rest of the page
+  gets at a phone width, and at a window narrower than the fixed part plus the least width
+  its neighbour is still useful at, and what the change does there (stack, fold, scroll).
+  The 320 px Past Runs column of the schedule's latest page, for example, left the
+  dependency graph almost no width on a window narrower than about 800 px, where the 3:2
+  split it replaced always left the graph some.
+- **A control's state survives the other controls.** When a control keeps state between
+  the user's actions (what a search opened or selected, a folded panel, a draft), list the
+  other controls that change the same state, and say what each sequence leaves: the
+  control's action, another control's action, then the control's next action. On the
+  schedule's latest page, for example, the search, the Selected node card and a chip click
+  all set the selected node, and emptying the search box cleared a node the user had picked
+  in the card after searching.
 - **Output a program reads is valid in its format.** When a script prints JSON or another
   format for a program to parse, say what happens to values the format cannot hold.
   Python's `json.dumps`, for example, writes `Infinity`, which is not JSON, unless

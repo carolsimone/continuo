@@ -29,13 +29,7 @@ from continuo_contracts.vocabulary import continuo_values
 from domain.model import ManifestFile
 from service.dbt_hashing import hash_dbt_node
 from service.ontology_binding import ReleaseOntology, bind_contract
-from tests.fakes import (
-    FakeBundleUploader,
-    RecordingArtifactWriter,
-    RecordingContractBundleWriter,
-    build_handler,
-    source_of,
-)
+from tests.fakes import ReleaseStore, build_handler, source_of
 from tests.fingerprint_fixtures import (
     VARIANTS,
     column_tests,
@@ -136,15 +130,12 @@ def _stored_dbt_contracts(variant: str) -> tuple[tuple[str, str, dict], ...]:
         manifest = ManifestFile(
             path=manifest_path, image_tag="", declared_project=_FPSHOP_PROJECT, extras_path=extras_path
         )
-        publisher, bundle_writer = MagicMock(), RecordingContractBundleWriter()
-        build_handler(
-            source_of(manifest), publisher, bundle_uploader=FakeBundleUploader(),
-            artifact_writer=RecordingArtifactWriter(), contract_bundle_writer=bundle_writer,
-        ).handle(release_id="rel-1")
+        publisher, store = MagicMock(), ReleaseStore()
+        build_handler(source_of(manifest), publisher, store=store).handle(release_id="rel-1")
     assert publisher.publish_ok.call_count == 1, (variant, publisher.publish_failed.call_args_list)
     return tuple(
         (continuo_values(entry["document"]["customProperties"])["kind"], unique_id, entry["document"])
-        for unique_id, entry in sorted(bundle_writer.document["contracts"].items())
+        for unique_id, entry in sorted(store.contract_bundle["contracts"].items())
         if entry["family"] == "dbt"
     )
 

@@ -29,8 +29,7 @@ from service.release_timings import (
 from streams_contract import RELEASE_PARSED_V1
 from tests.fakes import (
     FakeClock,
-    RecordingArtifactWriter,
-    RecordingContractBundleWriter,
+    ReleaseStore,
     ScriptedMemoryProbe,
     build_handler,
     dbt_node,
@@ -937,26 +936,24 @@ def test_a_schema_with_capitals_keeps_its_spelling_in_the_topology_under_a_lower
     The compiled SQL of its readers, which dbt writes with the capitals, still names it: the
     reader's edge resolves to it, and the model's own read of its relation is no edge. Its
     contract's id and the reader's declared reads are lower case."""
-    publisher = MagicMock()
-    writer, bundle_writer = RecordingArtifactWriter(), RecordingContractBundleWriter()
+    publisher, store = MagicMock(), ReleaseStore()
     orders = dbt_node("orders") | {
         "schema": "Analytics", "compiled_code": 'SELECT MAX(id) AS id FROM "warehouse"."Analytics"."orders"'}
     daily_orders = dbt_node("daily_orders") | {
         "schema": "reporting", "compiled_code": 'SELECT id FROM "warehouse"."Analytics"."orders"'}
     source = source_of(_dbt_file(tmp_path, "service-1.json", "service-1", orders, daily_orders))
 
-    build_handler(source, publisher, artifact_writer=writer,
-                  contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
     publisher.publish_ok.assert_called_once()
-    nodes = {node["unique_id"]: node for node in writer.nodes}
+    nodes = {node["unique_id"]: node for node in store.nodes}
     assert sorted(nodes) == ["analytics.orders", "reporting.daily_orders"]
     assert (nodes["analytics.orders"]["schema_name"], nodes["analytics.orders"]["resolved_relation_id"]) == (
         "Analytics", "analytics.orders")
     assert nodes["analytics.orders"]["upstream_unique_ids"] == []
     assert nodes["reporting.daily_orders"]["upstream_unique_ids"] == ["analytics.orders"]
-    contracts = bundle_writer.document["contracts"]
+    contracts = store.contract_bundle["contracts"]
     assert sorted(contracts) == ["analytics.orders", "reporting.daily_orders"]
     assert contracts["analytics.orders"]["document"]["id"] == "analytics.orders"
     (reads,) = [prop["value"] for prop in contracts["reporting.daily_orders"]["document"]["schema"][0]["customProperties"]
@@ -970,19 +967,18 @@ _RELATIONSHIPS_LINE = "candidate: relationships tests whose target the manifest 
 def test_a_release_whose_relationships_test_names_a_left_out_stub_publishes_and_logs_it_once(tmp_path, caplog):
     """A baseline manifest the uploader filtered still names the stub its reader's relationships test
     points at: the release publishes, and one line per release counts such tests by project."""
-    publisher, bundle_writer = MagicMock(), RecordingContractBundleWriter()
+    publisher, store = MagicMock(), ReleaseStore()
     orders = dbt_node("orders") | {"columns": {"id": {"name": "id", "data_type": "integer"}}}
     test = _relationships_test("model.service-1.orders", "model.service-1.stub_customers") | {
         "fqn": ["service-1", "relationships_orders_id__id"]}
     source = source_of(_dbt_file(tmp_path, "service-1.json", "service-1", orders, test))
 
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
-        build_handler(source, publisher, contract_bundle_writer=bundle_writer).handle(
-            release_id="rel-1")
+        build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
     publisher.publish_ok.assert_called_once()
-    (column,) = bundle_writer.document["contracts"]["test_schema.orders"]["document"]["schema"][0]["properties"]
+    (column,) = store.contract_bundle["contracts"]["test_schema.orders"]["document"]["schema"][0]["properties"]
     assert "relationships" not in column and column["quality"][0]["type"] == "custom"
     (record,) = [r for r in caplog.records if r.getMessage() == _RELATIONSHIPS_LINE]
     assert (record.levelno, record.release_id, record.tests, record.projects) == (
@@ -1002,13 +998,11 @@ def test_a_release_with_a_contract_whose_id_is_not_the_node_key_is_rejected_and_
     """No contract bundle reaches catalog keyed by a unique_id its document does not carry: the
     release is rejected as invalid_contract before the code bundle, the contract bundle and the
     topology artifact are written."""
-    publisher, writer, bundle_writer = MagicMock(), RecordingArtifactWriter(), RecordingContractBundleWriter()
-    code_bundle_uploader = MagicMock()
+    publisher, store = MagicMock(), ReleaseStore()
     source = source_of(_dbt_file(
         tmp_path, "service-1.json", "service-1", dbt_node("Orders") | {"schema": "DATAΣ"}, dbt_node("fine")))
 
-    timings = build_handler(source, publisher, bundle_uploader=code_bundle_uploader,
-                            artifact_writer=writer, contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+    timings = build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     kwargs = _failed_kwargs(publisher)
     assert kwargs["failure_kind"] == ParseFailureKind.INVALID_CONTRACT
@@ -1017,7 +1011,7 @@ def test_a_release_with_a_contract_whose_id_is_not_the_node_key_is_rejected_and_
     assert (failed.node_id, failed.kind, failed.project, failed.file_path) == (
         f"data{_SIGMA}.orders", ParseFailureKind.INVALID_CONTRACT, "service-1", "models/Orders.sql")
     assert f"continuo names its node 'data{_FINAL_SIGMA}.orders'" in failed.detail
-    assert (code_bundle_uploader.upload.call_args_list, bundle_writer.writes, writer.writes) == ([], [], [])
+    assert store.stored == set()
     assert timings.contract_failures == {("validate", "identity"): 1}
 
 
@@ -1026,7 +1020,7 @@ def test_two_dbt_nodes_with_one_contract_id_publish_with_neither_contract_in_the
     """release-controller rejects such a release as duplicate_table, naming every
     project: topology-controller publishes it, and the bundle, which keys a contract by
     id, holds neither contract of that id."""
-    publisher, writer, bundle_writer = MagicMock(), RecordingArtifactWriter(), RecordingContractBundleWriter()
+    publisher, store = MagicMock(), ReleaseStore()
     model = dbt_node("orders")
     if two_projects:
         files = [_dbt_file(tmp_path, "service-1.json", "service-1", model, dbt_node("fine")),
@@ -1038,13 +1032,12 @@ def test_two_dbt_nodes_with_one_contract_id_publish_with_neither_contract_in_the
         files = [_dbt_file(tmp_path, "service-1.json", "service-1", model, seed, dbt_node("fine"))]
 
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
-        build_handler(source_of(*files), publisher, artifact_writer=writer,
-                      contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+        build_handler(source_of(*files), publisher, store=store).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
     publisher.publish_ok.assert_called_once()
-    assert sorted(n["unique_id"] for n in writer.nodes) == ["test_schema.fine", "test_schema.orders", "test_schema.orders"]
-    assert sorted(bundle_writer.document["contracts"]) == ["test_schema.fine"]
+    assert sorted(n["unique_id"] for n in store.nodes) == ["test_schema.fine", "test_schema.orders", "test_schema.orders"]
+    assert sorted(store.contract_bundle["contracts"]) == ["test_schema.fine"]
     (warning,) = [r for r in caplog.records if r.getMessage().startswith("candidate: a unique id more than one node")]
     assert warning.unique_id == "test_schema.orders"
 

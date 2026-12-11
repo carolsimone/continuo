@@ -14,9 +14,10 @@ from adapters.redis.candidate_publisher import CandidateManifestPublisher
 from domain.contract_vocabulary import NodeType, ParseFailureKind
 from domain.exceptions import InvalidCompiledSqlError
 from domain.model import FailedNode, ManifestFile, ManifestKind
+from service.contract_bundle import contract_bundle_key
 from service.release_timings import ReleaseTimings, Stage
 from streams_contract import RELEASE_PARSED_V1
-from tests.fakes import FakeClock, RecordingContractBundleWriter, ScriptedMemoryProbe, build_handler, dbt_node, source_of
+from tests.fakes import FakeClock, FakeS3, ReleaseStore, ScriptedMemoryProbe, build_handler, dbt_node, source_of
 from tests.odcs_fixtures import bound_kpis_text, bundle_file, bundle_node, ontology_vector
 
 PATH = "contracts/py_daily_kpis.odcs.yaml"
@@ -46,10 +47,10 @@ def ontology_manifest(tmp_path, text: str) -> ManifestFile:
 
 
 def release(tmp_path, *, ontology_text: str | None, tables=("py_daily_kpis",), extra=(), enabled=True,
-            publisher=None, progress=None, clock=None, writer=None):
+            publisher=None, progress=None, clock=None, store=None):
     """Release the bound contracts of service-py (one per table) with the ontology `ontology_text`,
-    when there is one, through `writer` (a recording contract bundle writer unless given one).
-    Returns the publisher, the contract bundle writer and the timing record."""
+    when there is one, through the S3 adapters of `store` (a ReleaseStore of its own unless given one).
+    Returns the publisher, the store and the timing record."""
     Path(tmp_path).mkdir(parents=True, exist_ok=True)
     files = [bundle_file(tmp_path, [
         bundle_node(f"contracts/{table}.odcs.yaml", bound_kpis_text(table)) for table in tables])]
@@ -57,12 +58,12 @@ def release(tmp_path, *, ontology_text: str | None, tables=("py_daily_kpis",), e
         files.append(ontology_manifest(tmp_path, ontology_text))
     files.extend(extra)
     publisher = publisher if publisher is not None else MagicMock()
-    writer = writer if writer is not None else RecordingContractBundleWriter()
+    store = store if store is not None else ReleaseStore()
     timings = build_handler(
-        source_of(*files), publisher, contract_bundle_writer=writer, ontology_enabled=enabled,
+        source_of(*files), publisher, store=store, ontology_enabled=enabled,
         progress=progress, clock=clock,
     ).handle(release_id="rel-1")
-    return publisher, writer, timings
+    return publisher, store, timings
 
 
 def failed_kwargs(publisher) -> dict:
@@ -81,7 +82,7 @@ def failing_check(findings):
 # --- an error rejects the release --------------------------------------------------------
 
 def test_a_checker_error_rejects_naming_the_node(tmp_path):
-    publisher, writer, timings = release(tmp_path, ontology_text=ontology_without_amount())
+    publisher, store, timings = release(tmp_path, ontology_text=ontology_without_amount())
 
     kwargs = failed_kwargs(publisher)
     assert kwargs["failure_kind"] is ParseFailureKind.INVALID_CONTRACT
@@ -91,7 +92,7 @@ def test_a_checker_error_rejects_naming_the_node(tmp_path):
         file_path=PATH, node_type=NodeType.PYTHON_NODE, detail=BROKEN_BINDING,
     )]
     assert timings.contract_failures == {("ontology", "contract"): 1}
-    assert writer.writes == []
+    assert "contract_bundle" not in store.stored
 
 
 def test_an_ontology_that_breaks_a_binding_rejects_naming_the_nodes(tmp_path):
@@ -171,11 +172,11 @@ def test_the_checker_runs_the_release_rules_over_every_stored_contract(tmp_path,
 # --- what does not reject --------------------------------------------------------------
 
 def test_warnings_never_reject_and_reach_the_bundle(tmp_path):
-    publisher, writer, _ = release(tmp_path, ontology_text=valid_ontology())
+    publisher, store, _ = release(tmp_path, ontology_text=valid_ontology())
 
     publisher.publish_ok.assert_called_once()
     publisher.publish_failed.assert_not_called()
-    assert writer.document["ontology"]["findings"] == [
+    assert store.contract_bundle["ontology"]["findings"] == [
         {"severity": "warning", "rule": "access", "subject": "analytics.py_daily_kpis",
          "message": "reads analytics.daily_transactions, which no checked contract binds: its owner and grants are unknown",
          "contract_id": "analytics.py_daily_kpis"},
@@ -189,10 +190,10 @@ def test_the_findings_about_an_undeclared_project_are_written_by_the_checker_and
     warning for each of its contracts that binds: continuo adds none of its own."""
     undeclared = ontology_vector("project_not_declared")["ontology"]
 
-    publisher, writer, _ = release(tmp_path, ontology_text=undeclared)
+    publisher, store, _ = release(tmp_path, ontology_text=undeclared)
 
     publisher.publish_ok.assert_called_once()
-    assert [(f["severity"], f["rule"], f["subject"]) for f in writer.document["ontology"]["findings"]] == [
+    assert [(f["severity"], f["rule"], f["subject"]) for f in store.contract_bundle["ontology"]["findings"]] == [
         ("warning", "contract", "analytics.py_daily_kpis"), ("info", "contract", "service-py")]
 
 
@@ -200,11 +201,11 @@ def test_a_release_with_the_switch_on_and_no_ontology_runs_no_check(tmp_path, mo
     monkeypatch.setattr(ontology_check, "check", failing_check([
         Finding("error", "contract", "analytics.py_daily_kpis", "never run", "analytics.py_daily_kpis")]))
 
-    publisher, writer, timings = release(tmp_path, ontology_text=None)
+    publisher, store, timings = release(tmp_path, ontology_text=None)
 
     publisher.publish_ok.assert_called_once()
     assert timings.stages[Stage.ONTOLOGY].runs == 0
-    assert "ontology" not in writer.document["timings"]["stages_ms"]
+    assert "ontology" not in store.contract_bundle["timings"]["stages_ms"]
 
 
 def test_a_release_with_the_switch_off_runs_no_check(tmp_path, monkeypatch):
@@ -234,13 +235,13 @@ def test_the_check_runs_only_when_every_node_resolved(tmp_path, monkeypatch):
 
     monkeypatch.setattr("service.candidate_manifest_handler.referenced_tables", unreadable)
 
-    publisher, writer, timings = release(tmp_path, ontology_text=valid_ontology(), extra=[dbt_manifest])
+    publisher, store, timings = release(tmp_path, ontology_text=valid_ontology(), extra=[dbt_manifest])
 
     kwargs = failed_kwargs(publisher)
     assert kwargs["failure_kind"] is ParseFailureKind.INVALID_SQL
     assert [n.node_id for n in kwargs["failed_nodes"]] == ["test_schema.broken"]
     assert timings.contract_failures == {}
-    assert writer.writes == []
+    assert "contract_bundle" not in store.stored
 
 
 # --- text UTF-8 cannot encode --------------------------------------------------------------
@@ -302,11 +303,11 @@ def test_the_ontology_stage_counts_in_contracts_ms():
 
 def test_the_ontology_stage_is_timed_and_counts_in_contracts_ms(tmp_path):
     """It runs twice for a release with an ontology: the file is read, and the contracts are checked."""
-    _, writer, timings = release(tmp_path, ontology_text=valid_ontology(), clock=FakeClock(step=0.25))
+    _, store, timings = release(tmp_path, ontology_text=valid_ontology(), clock=FakeClock(step=0.25))
 
     assert timings.stages[Stage.ONTOLOGY].runs == 2
     assert timings.stages[Stage.ONTOLOGY].seconds > 0
-    assert writer.document["timings"]["stages_ms"]["ontology"] == round(timings.stages[Stage.ONTOLOGY].seconds * 1000)
+    assert store.contract_bundle["timings"]["stages_ms"]["ontology"] == round(timings.stages[Stage.ONTOLOGY].seconds * 1000)
     assert timings.contracts_ms() >= round(timings.stages[Stage.ONTOLOGY].seconds * 1000)
 
 
@@ -386,10 +387,10 @@ def test_the_release_line_has_no_ontology_field_when_the_check_found_nothing(tmp
 
 def test_the_release_line_of_the_real_check_counts_what_the_bundle_lists(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="service.candidate_manifest_handler"):
-        _, writer, _ = release(tmp_path, ontology_text=valid_ontology())
+        _, store, _ = release(tmp_path, ontology_text=valid_ontology())
     line = _release_line(caplog)
 
-    severities = [finding["severity"] for finding in writer.document["ontology"]["findings"]]
+    severities = [finding["severity"] for finding in store.contract_bundle["ontology"]["findings"]]
     assert (line.ontology_warnings, line.ontology_information) == (severities.count("warning"), severities.count("info"))
     assert (line.ontology_warnings, line.ontology_information) == (1, 1)
 
@@ -408,10 +409,11 @@ def test_a_release_that_fails_to_write_has_no_ontology_field_on_its_line(tmp_pat
         Finding("warning", "contract", "analytics.a", "one", "analytics.a"),
         Finding("info", "order", "copy graph", "layers", None),
     ]))
-    writer = RecordingContractBundleWriter(fail=RuntimeError("the bucket refused the write"))
+    store = ReleaseStore(FakeS3(
+        put_error=RuntimeError("the bucket refused the write"), put_error_key=contract_bundle_key("default", "rel-1")))
 
     with caplog.at_level(logging.INFO, logger="service.candidate_manifest_handler"):
-        publisher, _, timings = release(tmp_path, ontology_text=valid_ontology(), writer=writer)
+        publisher, _, timings = release(tmp_path, ontology_text=valid_ontology(), store=store)
 
     assert failed_kwargs(publisher)["failure_kind"] is ParseFailureKind.INTERNAL
     line = _release_line(caplog)

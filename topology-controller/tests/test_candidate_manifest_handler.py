@@ -17,12 +17,12 @@ from service.contract_validation import ContractValidator
 from service.ports import CandidatePublisherPort, ManifestSourcePort
 from service.python_spec import PythonSpecBuilder
 from service.release_timings import ReleaseOutcome, Stage
+from service.topology_artifact import topology_artifact_key
 from domain.contract_vocabulary import ParseFailureKind
 from tests.fakes import (
-    FakeBundleUploader,
     FakeClock,
-    RecordingArtifactWriter,
-    RecordingContractBundleWriter,
+    FakeS3,
+    ReleaseStore,
     ScriptedMemoryProbe,
     build_handler,
     dbt_node,
@@ -52,17 +52,17 @@ def resolved_topology():
         "manifest_service2.json",
     )
     publisher = MagicMock()
-    writer = RecordingArtifactWriter()
-    build_handler(source, publisher, artifact_writer=writer).handle(release_id="rel-1")
+    store = ReleaseStore()
+    build_handler(source, publisher, store=store).handle(release_id="rel-1")
     publisher.publish_ok.assert_called_once()
     assert publisher.publish_ok.call_args.kwargs["release_id"] == "rel-1"
-    assert publisher.publish_ok.call_args.kwargs["artifact"] == writer.refs[0]
-    return writer.nodes
+    assert publisher.publish_ok.call_args.kwargs["artifact"] == store.artifact_ref
+    return store.nodes
 
 
 @pytest.fixture
 def handler_with_mocks():
-    """Return (handler, publisher, writer) with a two-node, two-manifest source
+    """Return (handler, publisher, store) with a two-node, two-manifest source
     (service1's "users" and service2's "orders", which selects from
     test_schema.users, a cross-project reference)."""
     source = _make_source(
@@ -70,9 +70,9 @@ def handler_with_mocks():
         "manifest_service2.json",
     )
     publisher = MagicMock()
-    writer = RecordingArtifactWriter()
-    handler = build_handler(source, publisher, artifact_writer=writer)
-    return handler, publisher, writer
+    store = ReleaseStore()
+    handler = build_handler(source, publisher, store=store)
+    return handler, publisher, store
 
 
 def test_handle_publishes_ok_with_resolved_topology(resolved_topology):
@@ -100,17 +100,14 @@ def test_handle_publishes_ok_with_empty_topology_when_no_manifests():
     source = create_autospec(ManifestSourcePort)
     source.list_manifests.return_value = []
     publisher = MagicMock()
-    writer = RecordingArtifactWriter()
-    bundle_writer = RecordingContractBundleWriter()
+    store = ReleaseStore()
 
-    build_handler(
-        source, publisher, artifact_writer=writer, contract_bundle_writer=bundle_writer,
-    ).handle(release_id="rel-empty")
+    build_handler(source, publisher, store=store).handle(release_id="rel-empty")
 
-    assert writer.writes == [{"tenant_id": "default", "release_id": "rel-empty", "nodes": []}]
+    assert store.artifact == {"schema_version": 1, "tenant_id": "default", "release_id": "rel-empty", "nodes": []}
     publisher.publish_ok.assert_called_once_with(
-        release_id="rel-empty", artifact=writer.refs[0], code_bundle_uri="", contract_bundle=bundle_writer.refs[0],
-        parse_ms=0, contracts_ms=0, contracts_by_family={})
+        release_id="rel-empty", artifact=store.artifact_ref, code_bundle_uri="",
+        contract_bundle=store.contract_bundle_ref, parse_ms=0, contracts_ms=0, contracts_by_family={})
     publisher.publish_failed.assert_not_called()
 
 
@@ -461,13 +458,13 @@ def test_handle_publishes_ok_matching_declared_project():
         ("manifest_service2.json", "service-2"),
     ])
     publisher = MagicMock()
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
 
-    build_handler(source, publisher, artifact_writer=writer).handle(release_id="rel-ok")
+    build_handler(source, publisher, store=store).handle(release_id="rel-ok")
 
     publisher.publish_ok.assert_called_once()
     assert publisher.publish_ok.call_args.kwargs["release_id"] == "rel-ok"
-    assert {n["project_name"] for n in writer.nodes} == {"service-1", "service-2"}
+    assert {n["project_name"] for n in store.nodes} == {"service-1", "service-2"}
     publisher.publish_failed.assert_not_called()
 
 
@@ -478,13 +475,13 @@ def test_every_node_runs_in_the_image_its_project_is_tagged_with():
         ("manifest_service1.json", "service-1"),
         ("manifest_service2.json", "service-2"),
     ])
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
 
-    build_handler(source, MagicMock(), artifact_writer=writer, image_tags={
+    build_handler(source, MagicMock(), store=store, image_tags={
         "service-1": "reg/service-1:abc", "service-2": "reg/service-2:def",
     }).handle(release_id="rel-1")
 
-    assert {n["project_name"]: n["image_tag"] for n in writer.nodes} == {
+    assert {n["project_name"]: n["image_tag"] for n in store.nodes} == {
         "service-1": "reg/service-1:abc", "service-2": "reg/service-2:def",
     }
 
@@ -497,13 +494,13 @@ def test_every_node_of_a_project_with_an_image_digest_carries_it():
         ("manifest_service1.json", "service-1"),
         ("manifest_service2.json", "service-2"),
     ])
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
 
-    build_handler(source, MagicMock(), artifact_writer=writer, image_tags={
+    build_handler(source, MagicMock(), store=store, image_tags={
         "service-1": "abc", "service-2": "def",
     }, image_digests={"service-1": digest}).handle(release_id="rel-1")
 
-    assert {n["project_name"]: n.get("image_digest") for n in writer.nodes} == {
+    assert {n["project_name"]: n.get("image_digest") for n in store.nodes} == {
         "service-1": digest, "service-2": None,
     }
 
@@ -513,13 +510,13 @@ def test_a_project_the_request_names_no_tag_for_keeps_an_empty_image_tag():
         ("manifest_service1.json", "service-1"),
         ("manifest_service2.json", "service-2"),
     ])
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
 
-    build_handler(source, MagicMock(), artifact_writer=writer, image_tags={
+    build_handler(source, MagicMock(), store=store, image_tags={
         "service-1": "reg/service-1:abc",
     }).handle(release_id="rel-1")
 
-    assert {n["project_name"]: n["image_tag"] for n in writer.nodes} == {
+    assert {n["project_name"]: n["image_tag"] for n in store.nodes} == {
         "service-1": "reg/service-1:abc", "service-2": "",
     }
 
@@ -530,10 +527,10 @@ def test_a_request_without_image_tags_fails_the_release_as_internal():
     (internal) before fetching anything, so it never sits in parsing."""
     source = _make_source("manifest_service1.json")
     publisher = MagicMock()
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     handler = CandidateManifestHandler(
-        source=source, publisher=publisher, bundle_uploader=FakeBundleUploader(),
-        artifact_writer=writer, contract_bundle_writer=RecordingContractBundleWriter(),
+        source=source, publisher=publisher, bundle_uploader=store.bundle_uploader,
+        artifact_writer=store.artifact_writer, contract_bundle_writer=store.contract_bundle_writer,
         spec_builder=PythonSpecBuilder(make_uploader()),
         dialect="postgres",
         system_relations=_SYSTEM_RELATIONS["postgres"],
@@ -552,7 +549,7 @@ def test_a_request_without_image_tags_fails_the_release_as_internal():
     assert "image_tags" in kw["detail"]
     assert kw["failed_nodes"] == []
     publisher.publish_ok.assert_not_called()
-    assert writer.writes == []
+    assert store.stored == set()
     source.list_manifests.assert_not_called()
     source.cleanup.assert_called_once()
 
@@ -588,16 +585,16 @@ def test_a_python_spec_is_uploaded_and_its_reference_kept_out_of_the_artifact(tm
     """A python node's spec is uploaded to S3 and the artifact carries no
     reference to it: release-controller derives the object's key from the
     release id, unique_id and node_type."""
-    publisher, writer, spec_uploader = MagicMock(), RecordingArtifactWriter(), make_uploader("s3://x.json")
+    publisher, store, spec_uploader = MagicMock(), ReleaseStore(), make_uploader("s3://x.json")
 
     build_handler(
         source_of(bundle_file(tmp_path, [python_node()])), publisher, spec_uploader=spec_uploader,
-        artifact_writer=writer,
+        store=store,
     ).handle(release_id="rel-1")
 
     publisher.publish_ok.assert_called_once()
     assert spec_uploader.upload.call_args.kwargs["release_id"] == "rel-1"
-    for node in writer.nodes:
+    for node in store.nodes:
         assert "candidate_artifact_uri" not in node
 
 
@@ -628,6 +625,11 @@ def test_configured_dialect_reaches_the_resolver(monkeypatch):
 
 
 _WRITE_SITES = ["python_spec", "code_bundle", "topology_artifact"]
+# The key of the object each S3 write site puts for release rel-1.
+_WRITE_SITE_KEYS = {
+    "code_bundle": "code-bundles/rel-1/bundle.json",
+    "topology_artifact": topology_artifact_key("default", "rel-1"),
+}
 _OUTAGES = [
     botocore.exceptions.EndpointConnectionError(endpoint_url="http://minio:9000"),
     botocore.exceptions.ClientError(
@@ -645,17 +647,12 @@ def _failing_write_handler(tmp_path, site, failure):
     )
     publisher = MagicMock()
     spec_uploader = make_uploader()
-    bundle_uploader = FakeBundleUploader()
-    writer = RecordingArtifactWriter()
+    s3 = FakeS3()
     if site == "python_spec":
         spec_uploader.upload.side_effect = failure
-    elif site == "code_bundle":
-        bundle_uploader = FakeBundleUploader(fail=failure)
     else:
-        writer = RecordingArtifactWriter(fail=failure)
-    handler = build_handler(
-        source, publisher, spec_uploader=spec_uploader, bundle_uploader=bundle_uploader, artifact_writer=writer,
-    )
+        s3 = FakeS3(put_error=failure, put_error_key=_WRITE_SITE_KEYS[site])
+    handler = build_handler(source, publisher, spec_uploader=spec_uploader, store=ReleaseStore(s3))
     return handler, source, publisher
 
 
@@ -711,23 +708,21 @@ def test_handle_calls_source_cleanup_even_on_upload_failure(tmp_path):
 
 def test_bundle_uploaded_once_per_release():
     """One code bundle is built and uploaded per release, covering every
-    published node; publish_ok receives the uploader's returned URI."""
+    published node; publish_ok receives the URI of the stored bundle. A release
+    of two manifests writes each of its three objects once."""
     source = _make_source(
         "manifest_service1.json",
         "manifest_service2.json",
     )
     publisher = MagicMock()
-    bundle_uploader = FakeBundleUploader(uri="s3://continuo/code-bundles/rel-1/bundle.json")
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
 
-    build_handler(source, publisher, bundle_uploader=bundle_uploader,
-             artifact_writer=writer).handle(release_id="rel-1")
+    build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
-    assert len(bundle_uploader.uploads) == 1
-    uploaded_release_id, bundle = bundle_uploader.uploads[0]
-    assert uploaded_release_id == "rel-1"
-    assert set(bundle["nodes"].keys()) == {node["unique_id"] for node in writer.nodes}
-    assert publisher.publish_ok.call_args.kwargs["code_bundle_uri"] == "s3://continuo/code-bundles/rel-1/bundle.json"
+    assert store.put_order == ["code_bundle", "contract_bundle", "topology_artifact"]
+    assert store.code_bundle_uri == "s3://continuo/code-bundles/rel-1/bundle.json"
+    assert set(store.code_bundle["nodes"].keys()) == {node["unique_id"] for node in store.nodes}
+    assert publisher.publish_ok.call_args.kwargs["code_bundle_uri"] == store.code_bundle_uri
 
 
 def test_bundle_upload_failure_publishes_failed():
@@ -735,9 +730,9 @@ def test_bundle_upload_failure_publishes_failed():
     CodeBundleUploadFailed and publish_ok is never called."""
     source = _make_source("manifest_service1.json")
     publisher = MagicMock()
-    bundle_uploader = FakeBundleUploader(fail=RuntimeError("s3 down"))
+    s3 = FakeS3(put_error=RuntimeError("s3 down"), put_error_key=_WRITE_SITE_KEYS["code_bundle"])
 
-    handler = build_handler(source, publisher, bundle_uploader=bundle_uploader)
+    handler = build_handler(source, publisher, store=ReleaseStore(s3))
     handler.handle(release_id="rel-1")  # must NOT raise
 
     publisher.publish_ok.assert_not_called()
@@ -751,17 +746,14 @@ def test_empty_manifests_publish_empty_bundle_uri():
     source = create_autospec(ManifestSourcePort)
     source.list_manifests.return_value = []
     publisher = MagicMock()
-    bundle_uploader = FakeBundleUploader()
-    writer = RecordingArtifactWriter()
-    bundle_writer = RecordingContractBundleWriter()
+    store = ReleaseStore()
 
-    build_handler(source, publisher, bundle_uploader=bundle_uploader,
-             artifact_writer=writer, contract_bundle_writer=bundle_writer).handle(release_id="rel-empty")
+    build_handler(source, publisher, store=store).handle(release_id="rel-empty")
 
     publisher.publish_ok.assert_called_once_with(
-        release_id="rel-empty", artifact=writer.refs[0], code_bundle_uri="", contract_bundle=bundle_writer.refs[0],
-        parse_ms=0, contracts_ms=0, contracts_by_family={})
-    assert bundle_uploader.uploads == []
+        release_id="rel-empty", artifact=store.artifact_ref, code_bundle_uri="",
+        contract_bundle=store.contract_bundle_ref, parse_ms=0, contracts_ms=0, contracts_by_family={})
+    assert "code_bundle" not in store.stored
 
 
 def _manifest_with_single_macro(
@@ -809,15 +801,15 @@ def test_shared_code_namespaced_by_project_for_colliding_unit_ids(tmp_path, capl
         ManifestFile(path=str(second), image_tag="", declared_project="service-b"),
     ]
     publisher = MagicMock()
-    bundle_uploader = FakeBundleUploader()
+    store = ReleaseStore()
 
-    handler = build_handler(source, publisher, bundle_uploader=bundle_uploader)
+    handler = build_handler(source, publisher, store=store)
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
         handler.handle(release_id="rel-namespaced")
 
     publisher.publish_failed.assert_not_called()
-    assert len(bundle_uploader.uploads) == 1
-    _, bundle = bundle_uploader.uploads[0]
+    assert store.put_order.count("code_bundle") == 1, "one code bundle per release, whatever its manifests"
+    bundle = store.code_bundle
 
     assert bundle["shared_code"]["service-a:macro.svc.m1"] == {
         "source": "SELECT 'v1'",
@@ -857,15 +849,15 @@ def test_shared_code_depends_on_entries_namespaced_consistently_with_keys(tmp_pa
         ManifestFile(path=str(second), image_tag=""),
     ]
     publisher = MagicMock()
-    bundle_uploader = FakeBundleUploader()
+    store = ReleaseStore()
 
-    handler = build_handler(source, publisher, bundle_uploader=bundle_uploader)
+    handler = build_handler(source, publisher, store=store)
     with caplog.at_level(logging.WARNING, logger="service.candidate_manifest_handler"):
         handler.handle(release_id="rel-depends-on")
 
     publisher.publish_failed.assert_not_called()
-    assert len(bundle_uploader.uploads) == 1
-    _, bundle = bundle_uploader.uploads[0]
+    assert store.put_order.count("code_bundle") == 1, "one code bundle per release, whatever its manifests"
+    bundle = store.code_bundle
 
     assert bundle["shared_code"]["service-a:macro.svc.m1"] == {
         "source": "SELECT 1",
@@ -946,31 +938,31 @@ def test_an_empty_kind_fails_the_release_rather_than_parsing_as_dbt():
 
 def test_a_python_node_is_published_as_a_python_node(tmp_path):
     publisher = MagicMock()
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     spec_uploader = make_uploader("s3://continuo/candidate-sql/rel-1/candidate_test_schema.py_metrics.json")
     source = source_of(bundle_file(tmp_path, [python_node()]))
 
-    build_handler(source, publisher, spec_uploader=spec_uploader, artifact_writer=writer).handle(release_id="rel-1")
+    build_handler(source, publisher, spec_uploader=spec_uploader, store=store).handle(release_id="rel-1")
 
-    topology = writer.nodes
+    topology = {n["unique_id"]: n for n in store.nodes}
     # The node's read table, test_schema.orders, is built by no node of the
     # release, so the topology also holds it as an unknown-external node.
-    assert [n["node_type"] for n in topology] == ["python-node", "unknown-external"]
-    assert topology[0]["unique_id"] == "test_schema.py_metrics"
-    assert topology[0]["original_file_path"] == "scripts/py_metrics.py"
+    assert {unique_id: n["node_type"] for unique_id, n in topology.items()} == {
+        "test_schema.py_metrics": "python-node", "test_schema.orders": "unknown-external"}
+    assert topology["test_schema.py_metrics"]["original_file_path"] == "scripts/py_metrics.py"
     assert spec_uploader.upload.call_args.kwargs["unique_id"] == "test_schema.py_metrics"
 
 
 def test_a_python_bundle_is_published_and_timed_as_the_python_parse(tmp_path):
-    publisher, writer, calls = MagicMock(), RecordingArtifactWriter(), []
+    publisher, store, calls = MagicMock(), ReleaseStore(), []
     source = source_of(bundle_file(tmp_path, demo_nodes()))
 
     timings = build_handler(
-        source, publisher, artifact_writer=writer, progress=lambda: calls.append(1),
+        source, publisher, store=store, progress=lambda: calls.append(1),
     ).handle(release_id="rel-1")
 
     publisher.publish_ok.assert_called_once()
-    assert [n["unique_id"] for n in writer.nodes if n["node_type"] != "unknown-external"] == [
+    assert [n["unique_id"] for n in store.nodes if n["node_type"] != "unknown-external"] == [
         "analytics.demo_orders_csv", "analytics.fx_eur_usd_rates", "analytics.py_daily_kpis"]
     assert (timings.stages[Stage.PYTHON_PARSE].runs, timings.stages[Stage.PYTHON_PARSE].counts) == (
         1, {"manifests": 1, "nodes": 3})
@@ -1007,11 +999,11 @@ def test_an_odcs_bundle_with_no_node_fails_the_release_as_empty(tmp_path):
 
 
 def _published_python_topology(tmp_path, node):
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     build_handler(
-        source_of(bundle_file(tmp_path, [node])), MagicMock(), artifact_writer=writer,
+        source_of(bundle_file(tmp_path, [node])), MagicMock(), store=store,
     ).handle(release_id="rel-1")
-    return writer.nodes
+    return store.nodes
 
 
 def test_a_python_api_secret_ref_is_published_on_its_topology_entry(tmp_path):
@@ -1040,7 +1032,7 @@ def test_two_python_projects_each_publish_their_nodes_in_one_release(tmp_path):
     """The table both projects' nodes read is built by no node of the release, so it is one
     unknown-external node."""
     publisher = MagicMock()
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     first, second = tmp_path / "first", tmp_path / "second"
     first.mkdir()
     second.mkdir()
@@ -1049,10 +1041,10 @@ def test_two_python_projects_each_publish_their_nodes_in_one_release(tmp_path):
         bundle_file(second, [python_node("py_second")], declared_project="service-second", project="service-second"),
     )
 
-    build_handler(source, publisher, artifact_writer=writer).handle(release_id="rel-1")
+    build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
-    assert sorted((n["unique_id"], n["node_type"], n["project_name"]) for n in writer.nodes) == [
+    assert sorted((n["unique_id"], n["node_type"], n["project_name"]) for n in store.nodes) == [
         ("test_schema.orders", "unknown-external", ""),
         ("test_schema.py_first", "python-node", "service-first"),
         ("test_schema.py_second", "python-node", "service-second"),
@@ -1071,14 +1063,12 @@ def test_dbt_test_is_published_but_not_registered_or_bundled():
     target and never read as source)."""
     source = _make_source("manifest_with_test.json")
     publisher = MagicMock()
-    bundle_uploader = FakeBundleUploader()
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
 
-    build_handler(source, publisher, bundle_uploader=bundle_uploader,
-             artifact_writer=writer).handle(release_id="rel-1")
+    build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     publisher.publish_ok.assert_called_once()
-    topology = writer.nodes
+    topology = store.nodes
     tests = [n for n in topology if n["node_type"] == "dbt-test"]
     assert len(tests) == 1
     t = tests[0]
@@ -1087,8 +1077,7 @@ def test_dbt_test_is_published_but_not_registered_or_bundled():
     assert t["upstream_unique_ids"] == ["test_schema.users"]  # resolved from the compiled SQL
     assert "test_schema.users" in {n["unique_id"] for n in topology}
 
-    _, bundle = bundle_uploader.uploads[0]
-    assert all(not uid.startswith("test.") for uid in bundle["nodes"]), \
+    assert all(not uid.startswith("test.") for uid in store.code_bundle["nodes"]), \
         "tests are never fix targets and never read as source"
 
 
@@ -1100,10 +1089,10 @@ def test_the_dbt_artifact_entry_shape_is_frozen(handler_with_mocks):
     """Adding a runtime must not change one byte of what a dbt node writes into
     the artifact. If this fails, a key was added, removed, renamed, or retyped
     — decide deliberately, and change pkg/topologyartifact.Node with it."""
-    handler, _publisher, writer = handler_with_mocks
+    handler, _publisher, store = handler_with_mocks
     handler.handle(release_id="rel-1")
 
-    entry = next(n for n in writer.nodes if n["unique_id"] == "test_schema.orders")
+    entry = next(n for n in store.nodes if n["unique_id"] == "test_schema.orders")
 
     assert json.dumps(entry, sort_keys=True) == json.dumps({
         "unique_id": "test_schema.orders",
@@ -1126,16 +1115,16 @@ def test_the_dbt_artifact_entry_shape_is_frozen(handler_with_mocks):
 def test_a_release_mixes_dbt_and_python_and_resolves_edges_in_both_directions(tmp_path):
     """The point of one topology: a python node reading a dbt table and a dbt
     node reading a python table must both resolve as upstream edges."""
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     source = source_of(
         ManifestFile(path=str(FIXTURES / "manifest_service2.json"), declared_project="service-2"),
         bundle_file(tmp_path, [python_node()]),
         ManifestFile(path=str(FIXTURES / "manifest_service4.json"), declared_project="service-4"),
     )
 
-    build_handler(source, MagicMock(), artifact_writer=writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
 
-    topology = {n["unique_id"]: n for n in writer.nodes}
+    topology = {n["unique_id"]: n for n in store.nodes}
     # service-2's orders reads test_schema.users, which no manifest of this
     # release builds, so users is an unknown-external node.
     assert set(topology) == {
@@ -1153,15 +1142,15 @@ def test_only_a_python_node_gets_a_candidate_object(tmp_path):
     dbt model, seed or test gets no candidate object: its validation Job reads
     dbt's own compiled SQL, so the spec uploader is called for the python node alone,
     while every node of the release is published."""
-    spec_uploader, writer = make_uploader("s3://x.json"), RecordingArtifactWriter()
+    spec_uploader, store = make_uploader("s3://x.json"), ReleaseStore()
     source = source_of(
         ManifestFile(path=str(FIXTURES / "manifest_with_test.json"), declared_project="service-1"),
         bundle_file(tmp_path, [python_node(reads={"users": "select id from test_schema.users"})]),
     )
 
-    build_handler(source, MagicMock(), spec_uploader=spec_uploader, artifact_writer=writer).handle(release_id="rel-1")
+    build_handler(source, MagicMock(), spec_uploader=spec_uploader, store=store).handle(release_id="rel-1")
 
-    published = {n["unique_id"]: n["node_type"] for n in writer.nodes}
+    published = {n["unique_id"]: n["node_type"] for n in store.nodes}
     assert "dbt-model" in published.values() and "dbt-test" in published.values()
     assert [c.kwargs["unique_id"] for c in spec_uploader.upload.call_args_list] == ["test_schema.py_metrics"]
 
@@ -1171,12 +1160,11 @@ def test_a_python_node_rides_the_code_bundle_with_its_runtime_marker(tmp_path):
     parsed entry is its raw_code, and its code projection rides beside it in
     `projection`."""
     publisher = MagicMock()
-    bundle_uploader = FakeBundleUploader()
+    store = ReleaseStore()
     source = source_of(bundle_file(tmp_path, [python_node()]))
-    build_handler(source, publisher, bundle_uploader=bundle_uploader).handle(release_id="rel-1")
+    build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
-    _release_id, bundle = bundle_uploader.uploads[0]
-    node = bundle["nodes"]["test_schema.py_metrics"]
+    node = store.code_bundle["nodes"]["test_schema.py_metrics"]
     assert node["runtime"] == "python"
     assert node["compiled_code"] == ""
     assert '"output_columns"' in node["raw_code"]
@@ -1234,12 +1222,12 @@ def test_upstream_unique_ids_match_node_unique_id_exactly_with_mixed_case(tmp_pa
         ManifestFile(path=str(manifest_mixed_case), image_tag="")
     ]
     publisher = MagicMock()
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
 
-    handler = build_handler(source, publisher, artifact_writer=writer)
+    handler = build_handler(source, publisher, store=store)
     handler.handle(release_id="rel-1")
 
-    topology = {n["unique_id"]: n for n in writer.nodes}
+    topology = {n["unique_id"]: n for n in store.nodes}
     # Both nodes exist with lowercased unique_ids
     assert "analytics.upstream_table" in topology
     assert "businesslayer.downstream_table" in topology
@@ -1327,9 +1315,10 @@ def test_a_release_refused_before_any_contract_stage_publishes_valid_durations()
     before it reads a manifest still carries the time it took and no time
     spent on contracts."""
     publisher = _autospec_publisher()
+    store = ReleaseStore()
     handler = CandidateManifestHandler(
-        source=_make_source("manifest_service1.json"), publisher=publisher, bundle_uploader=FakeBundleUploader(),
-        artifact_writer=RecordingArtifactWriter(), contract_bundle_writer=RecordingContractBundleWriter(),
+        source=_make_source("manifest_service1.json"), publisher=publisher, bundle_uploader=store.bundle_uploader,
+        artifact_writer=store.artifact_writer, contract_bundle_writer=store.contract_bundle_writer,
         spec_builder=PythonSpecBuilder(make_uploader()),
         dialect="postgres", system_relations=_SYSTEM_RELATIONS["postgres"], image_tags=None, image_digests={},
         is_infrastructure_error=is_infrastructure, clock=FakeClock(step=1.0), memory=ScriptedMemoryProbe(0),
@@ -1373,12 +1362,12 @@ def test_the_count_by_family_is_the_bundles_and_leaves_out_a_family_with_no_cont
     }
     for name, (files, want) in cases.items():
         publisher = _autospec_publisher()
-        bundle_writer = RecordingContractBundleWriter()
+        store = ReleaseStore()
 
-        build_handler(source_of(*files), publisher, contract_bundle_writer=bundle_writer).handle(release_id="rel-1")
+        build_handler(source_of(*files), publisher, store=store).handle(release_id="rel-1")
 
         got = publisher.publish_ok.call_args.kwargs["contracts_by_family"]
-        assert got == want == bundle_writer.document["summary"]["by_family"], name
+        assert got == want == store.contract_bundle["summary"]["by_family"], name
 
 
 def _release_lines(caplog):
@@ -1456,13 +1445,13 @@ def test_an_untagged_node_of_an_installed_package_is_excluded_and_the_release_is
     package evalpkg. They are left out, so the project check passes, and the
     table one of them writes is an unknown-external node for its reader."""
     source = _make_source_with_declared([("manifest_installed_package.json", "shop-core")])
-    publisher, writer = MagicMock(), RecordingArtifactWriter()
+    publisher, store = MagicMock(), ReleaseStore()
     with caplog.at_level(logging.INFO):
-        timings = build_handler(source, publisher, artifact_writer=writer).handle(release_id="rel-1")
+        timings = build_handler(source, publisher, store=store).handle(release_id="rel-1")
 
     publisher.publish_failed.assert_not_called()
     publisher.publish_ok.assert_called_once()
-    by_id = {n["unique_id"]: n for n in writer.nodes}
+    by_id = {n["unique_id"]: n for n in store.nodes}
     assert {uid: (n["project_name"], n["node_type"], n["schedule"]) for uid, n in by_id.items()} == {
         "analytics.orders": ("shop-core", "dbt-model", "daily"),
         "analytics.monthly_report": ("shop-core", "dbt-model", ""),
@@ -1495,14 +1484,12 @@ def test_a_tagged_node_of_an_installed_package_still_fails_the_project_check(tmp
 
 
 def test_a_dormant_node_enters_the_topology_and_the_code_bundle(tmp_path):
-    bundle_uploader, writer = FakeBundleUploader(), RecordingArtifactWriter()
+    store = ReleaseStore()
     path = _excluding_manifest(tmp_path, _model("untagged", tags=()))
-    build_handler(source_of(ManifestFile(path=path)), MagicMock(), bundle_uploader=bundle_uploader,
-                  artifact_writer=writer).handle(release_id="rel-1")
-    (node,) = writer.nodes
+    build_handler(source_of(ManifestFile(path=path)), MagicMock(), store=store).handle(release_id="rel-1")
+    (node,) = store.nodes
     assert (node["unique_id"], node["node_type"], node["schedule"]) == ("analytics.untagged", "dbt-model", "")
-    ((_, bundle),) = bundle_uploader.uploads
-    assert sorted(bundle["nodes"]) == ["analytics.untagged"]
+    assert sorted(store.code_bundle["nodes"]) == ["analytics.untagged"]
 
 
 def test_a_manifest_whose_every_model_is_excluded_logs_the_exclusions_before_it_fails(tmp_path, caplog):
@@ -1553,7 +1540,8 @@ def test_an_outage_mid_release_records_no_release_and_logs_no_release_line(caplo
     observer = _RecordingReleaseObserver()
     outage = botocore.exceptions.EndpointConnectionError(endpoint_url="http://minio:9000")
     handler = build_handler(_make_source("manifest_service1.json"), MagicMock(),
-                       artifact_writer=RecordingArtifactWriter(fail=outage), observer=observer)
+                       store=ReleaseStore(FakeS3(put_error=outage, put_error_key=_WRITE_SITE_KEYS["topology_artifact"])),
+                       observer=observer)
     with caplog.at_level(logging.INFO), pytest.raises(botocore.exceptions.EndpointConnectionError):
         handler.handle(release_id="rel-1")
     assert observer.finished == []
@@ -1602,33 +1590,33 @@ def test_the_topology_entry_carries_seed_columns_hash_only_when_set(tmp_path):
     source = source_with_nodes(tmp_path, seed, plain)
     _write_compile_extras(tmp_path, {"seed.service-1.seed_countries": {
         "sha256": "4a" * 32, "header": ["code", "name"], "column_types": {"code": "varchar(2)"}}})
-    writer = RecordingArtifactWriter()
-    build_handler(source, MagicMock(), artifact_writer=writer).handle(release_id="rel-1")
-    nodes = {n["unique_id"]: n for n in writer.nodes}
+    store = ReleaseStore()
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
+    nodes = {n["unique_id"]: n for n in store.nodes}
     assert nodes["test_schema.seed_countries"]["seed_columns_hash"] == seed_columns_hash(
         SeedExtras(sha256="4a" * 32, header=("code", "name"), column_types={"code": "varchar(2)"}))
     assert "seed_columns_hash" not in nodes["test_schema.plain_seed"]
 
 
 def test_the_topology_entry_carries_relation_name_only_when_the_alias_differs(tmp_path):
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     source = source_with_nodes(tmp_path, dbt_node("orders") | {"alias": "Orders_Tbl"}, dbt_node("plain"))
-    build_handler(source, MagicMock(), artifact_writer=writer).handle(release_id="rel-1")
-    nodes = {n["unique_id"]: n for n in writer.nodes}
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
+    nodes = {n["unique_id"]: n for n in store.nodes}
     assert nodes["test_schema.orders"]["relation_name"] == "Orders_Tbl"
     assert "relation_name" not in nodes["test_schema.plain"]
 
 
 def test_the_reader_of_an_ephemeral_model_depends_on_it_and_on_the_tables_it_inlines(tmp_path):
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     meta = {"owner": "team-a", "criticality": "CORE"}
     eph = dbt_node("eph") | {"config": {"materialized": "ephemeral", "meta": meta},
                               "compiled_code": "SELECT id FROM test_schema.orders"}
     reader = dbt_node("reader") | {
         "compiled_code": "WITH __dbt__cte__eph AS (SELECT id FROM test_schema.orders) SELECT id FROM __dbt__cte__eph"}
     source = source_with_nodes(tmp_path, dbt_node("orders"), eph, reader)
-    build_handler(source, MagicMock(), artifact_writer=writer).handle(release_id="rel-1")
-    nodes = {n["unique_id"]: n for n in writer.nodes}
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
+    nodes = {n["unique_id"]: n for n in store.nodes}
     assert set(nodes["test_schema.reader"]["upstream_unique_ids"]) == {"test_schema.eph", "test_schema.orders"}
 
 
@@ -1646,9 +1634,9 @@ def test_topology_carries_materialized_full_refresh_and_seed_columns(tmp_path):
     source = source_with_nodes(tmp_path, seed, plain_seed, view)
     _write_compile_extras(tmp_path, {"seed.service-1.seed_fx_rates_eur": {
         "sha256": "4a" * 32, "header": ["currency", "rate_to_eur"], "column_types": {"rate_to_eur": "numeric"}}})
-    writer = RecordingArtifactWriter()
-    build_handler(source, MagicMock(), artifact_writer=writer).handle(release_id="rel-1")
-    nodes = {n["unique_id"]: n for n in writer.nodes}
+    store = ReleaseStore()
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
+    nodes = {n["unique_id"]: n for n in store.nodes}
     assert nodes["test_schema.seed_fx_rates_eur"]["materialized"] == "seed"
     assert nodes["test_schema.seed_fx_rates_eur"]["full_refresh"] is True
     assert nodes["test_schema.seed_fx_rates_eur"]["seed_columns"] == [
@@ -1659,13 +1647,13 @@ def test_topology_carries_materialized_full_refresh_and_seed_columns(tmp_path):
 
 
 def test_python_and_test_nodes_carry_no_seed_reload_field(tmp_path):
-    writer = RecordingArtifactWriter()
+    store = ReleaseStore()
     source = source_of(
         ManifestFile(path=str(FIXTURES / "manifest_with_test.json"), declared_project="service-1"),
         bundle_file(tmp_path, [python_node()]),
     )
-    build_handler(source, MagicMock(), artifact_writer=writer).handle(release_id="rel-1")
-    carriers = [n for n in writer.nodes if n["node_type"] in ("python-node", "dbt-test")]
+    build_handler(source, MagicMock(), store=store).handle(release_id="rel-1")
+    carriers = [n for n in store.nodes if n["node_type"] in ("python-node", "dbt-test")]
     assert {n["node_type"] for n in carriers} == {"python-node", "dbt-test"}
     for n in carriers:
         assert not {"materialized", "full_refresh", "seed_columns"} & n.keys(), n["unique_id"]

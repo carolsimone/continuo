@@ -1,8 +1,8 @@
 """Captures the topology and the code bundle that CandidateManifestHandler builds for each fixture release.
 
-`release_outputs(name)` runs the handler, with the recording fakes of tests/fakes.py and a clock
-that never moves, over one release made of fixture manifests and returns the nodes of the topology
-artifact it writes and the code bundle it uploads.
+`release_outputs(name)` runs the handler, with its S3 adapters over the FakeS3 of a ReleaseStore
+(tests/fakes.py) and a clock that never moves, over one release made of fixture manifests and returns
+the nodes of the topology artifact and the code bundle it stored there, read back from the store.
 `GOLDEN` names the releases: each compiled variant of the fpshop dbt project
 (tests/fixtures/dbt_fingerprints) and the releases the tests/fixtures/manifest_*.json files make,
 among them the ones with seeds, snapshots, tests, an installed dbt package, dormant nodes, a seed
@@ -37,13 +37,7 @@ from continuo_contracts.canonical import canonical_json
 
 from config.config import system_relations_for
 from domain.model import ManifestFile
-from tests.fakes import (
-    FakeBundleUploader,
-    RecordingArtifactWriter,
-    RecordingContractBundleWriter,
-    build_handler,
-    source_of,
-)
+from tests.fakes import ReleaseStore, build_handler, source_of
 from tests.fingerprint_fixtures import VARIANTS, variant_paths
 
 logger = logging.getLogger(__name__)
@@ -111,30 +105,25 @@ GOLDEN: tuple[str, ...] = (
 
 
 def release_outputs(name: str) -> dict[str, Any]:
-    """The `topology_nodes` the handler writes to the topology artifact and the `code_bundle` it
-    uploads, for release `name`, as plain JSON values.
+    """The `topology_nodes` of the topology artifact and the `code_bundle` the handler stores for
+    release `name`, as plain JSON values.
 
     The topology artifact is a set of nodes: its writer sorts the nodes by unique_id and each node's
-    upstream_unique_ids, so `topology_nodes` is sorted the same way and the order the handler
-    happened to produce them in is not part of the capture. Every field of each node and of the
-    bundle is kept, and neither document holds a time, a path or an id that differs from one run to
-    the next."""
+    upstream_unique_ids, so the order the handler happened to produce them in is not part of the
+    capture. Every field of each stored node and of the bundle is kept, and neither document holds a
+    time, a path or an id that differs from one run to the next."""
     with tempfile.TemporaryDirectory() as tmp_dir:
         manifests = _manifest_files(name, tmp_dir)
-        publisher, artifact_writer, bundle_uploader = MagicMock(), RecordingArtifactWriter(), FakeBundleUploader()
+        publisher, store = MagicMock(), ReleaseStore()
         dialect = TRINO if name in TRINO_RELEASES else "postgres"
         build_handler(
             source_of(*manifests), publisher, dialect=dialect,
             system_relations=system_relations_for(dialect),
-            bundle_uploader=bundle_uploader, artifact_writer=artifact_writer, image_tags=IMAGE_TAGS,
+            store=store, image_tags=IMAGE_TAGS,
         ).handle(release_id=RELEASE_ID)
     if publisher.publish_ok.call_count != 1:
         raise RuntimeError(f"release {name!r} was not published ok: {publisher.publish_failed.call_args_list}")
-    ((_, code_bundle),) = bundle_uploader.uploads
-    return _as_json({
-        "topology_nodes": [_sorted_upstreams(node) for node in sorted(artifact_writer.nodes, key=_unique_id)],
-        "code_bundle": code_bundle,
-    })
+    return _as_json({"topology_nodes": store.nodes, "code_bundle": store.code_bundle})
 
 
 def contract_bundle_digest(name: str, *, ontology_enabled: bool = False) -> str:
@@ -144,18 +133,18 @@ def contract_bundle_digest(name: str, *, ontology_enabled: bool = False) -> str:
     contract as before leaves the digest where it was, and the validation cache's counts, which
     depend on the releases the process handled before, do not either."""
     with tempfile.TemporaryDirectory() as tmp_dir:
-        publisher, bundle_writer = MagicMock(), RecordingContractBundleWriter()
+        publisher, store = MagicMock(), ReleaseStore()
         dialect = TRINO if name in TRINO_RELEASES else "postgres"
         build_handler(
             source_of(*_manifest_files(name, tmp_dir)), publisher, dialect=dialect,
             system_relations=system_relations_for(dialect),
-            bundle_uploader=FakeBundleUploader(), contract_bundle_writer=bundle_writer, image_tags=IMAGE_TAGS,
+            store=store, image_tags=IMAGE_TAGS,
             ontology_enabled=ontology_enabled,
         ).handle(release_id=RELEASE_ID)
     if publisher.publish_ok.call_count != 1:
         raise RuntimeError(f"release {name!r} was not published ok: {publisher.publish_failed.call_args_list}")
     left_out = {"continuo_contracts", "timings"}
-    document = {key: value for key, value in bundle_writer.document.items() if key not in left_out}
+    document = {key: value for key, value in store.contract_bundle.items() if key not in left_out}
     return f"sha256:{hashlib.sha256(canonical_json(document)).hexdigest()}"
 
 
@@ -181,14 +170,6 @@ def _manifest_files(name: str, tmp_dir: str) -> list[ManifestFile]:
             path=manifest_path, image_tag="", declared_project=FPSHOP_PROJECT, extras_path=extras_path,
         )]
     raise KeyError(f"no fixture release named {name!r}")
-
-
-def _unique_id(node: Mapping[str, Any]) -> str:
-    return node["unique_id"]
-
-
-def _sorted_upstreams(node: Mapping[str, Any]) -> dict[str, Any]:
-    return {**node, "upstream_unique_ids": sorted(node["upstream_unique_ids"])}
 
 
 def _as_json(document: Mapping[str, Any]) -> dict[str, Any]:

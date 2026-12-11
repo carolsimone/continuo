@@ -62,8 +62,13 @@ are needed for local development**, and none should ever be committed.
 Run a component's tests inside its container, for example:
 
 ```bash
-docker exec topology-controller uv run pytest -v
+docker exec -e REQUIRE_TEST_DEPS=1 topology-controller uv run pytest -v
 ```
+
+`REQUIRE_TEST_DEPS=1` turns a test whose dependency the environment does not
+name (for topology-controller, the MinIO its `FakeS3` contract test runs
+against, named by `S3_ENDPOINT_URL` and `S3_BUCKET`) into a failure instead of a
+skip.
 
 With the stack up, `make test-containers` runs every test that CI runs inside the
 stack's containers: agent-remediation's packaging test, topology-controller, s3-sidecar
