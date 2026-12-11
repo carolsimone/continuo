@@ -1,9 +1,9 @@
 # Structure
 This is a monorepo with multiple components.
 Each component keeps its behaviour, rules and contracts in `<component>/AGENTS.md`, and that file is always current: it states what the component does now, in the present tense.
-A fact of the component that `docs/arch` states may live there alone: the component's file then names that file and section instead of repeating the fact, and keeps the rules and contracts its reader needs (`docs/arch/RULES.md`).
+For a fact `docs/arch` states, that statement may be a pointer: the component's file names the `docs/arch` file and section instead of repeating the fact, and keeps the rules and contracts its reader needs (`docs/arch/RULES.md`).
 Read it before you change or review the component.
-A pull request that changes what a component does updates the component's file in the same pull request: every statement the change makes false, and every interface, setting, stored field, message or failure it adds or removes.
+A pull request that changes what a component does updates the component's file, or the `docs/arch` file it points to, in the same pull request: every statement the change makes false, and every interface, setting, stored field, message or failure it adds or removes.
 A pull request that adds a component adds its file.
 A pull request whose component files no longer match the code is unfinished, whatever its tests say.
 A file that declares "One sentence per line" (a line that starts with those words, as each component's `AGENTS.md` does) keeps it: `TestOneSentencePerLine` in `pkg/deploycheck` (run by `make guards`) fails a line of such a file that starts a second sentence, naming the file, the line and where the second sentence starts.

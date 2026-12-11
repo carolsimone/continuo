@@ -45,7 +45,7 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_AnotherFileNamingAVersionFail
 		`worker/AGENTS.md:2: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
 }
 
-func TestTheWorkerProtocolVersionIsStatedInOneFile_EveryWayOfWritingAVersionIsFound(t *testing.T) {
+func TestTheWorkerProtocolVersionIsStatedInOneFile_TheCommonWaysOfWritingAVersionAreFound(t *testing.T) {
 	got := protocolFindingsIn(t, map[string]string{
 		workerProtocolHome: protocolHomeText,
 		"docs/notes.md": "# Notes\n" +
@@ -55,7 +55,8 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_EveryWayOfWritingAVersionIsFo
 			"It speaks protocol 8.\n" +
 			"A worker that speaks the worker protocol\n" +
 			"8 is current.\n" +
-			"It speaks protocol\u00a08, a no-break space between.\n",
+			"It speaks protocol\u00a08, a no-break space between.\n" +
+			"It speaks the worker protocol's version 8.\n",
 	})
 	assertFindings(t, got,
 		`docs/notes.md:2: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
@@ -63,7 +64,8 @@ func TestTheWorkerProtocolVersionIsStatedInOneFile_EveryWayOfWritingAVersionIsFo
 		`docs/notes.md:4: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
 		`docs/notes.md:5: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
 		`docs/notes.md:6: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
-		`docs/notes.md:8: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
+		`docs/notes.md:8: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`,
+		`docs/notes.md:9: names worker protocol 8; state the worker protocol's versions only in docs/arch/components/execution-controller.md and link to it`)
 }
 
 func TestTheWorkerProtocolVersionIsStatedInOneFile_ADottedVersionIsAnotherProtocols(t *testing.T) {

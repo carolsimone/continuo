@@ -251,9 +251,10 @@ func (d *Dispatcher) claim(ctx context.Context) ([]uuid.UUID, error) {
 	return ids, nil
 }
 
-// launch creates the Job of one reserved deployment in its own transaction,
-// so a failure on one deployment never rolls back another and the Kubernetes
-// call holds only that row's lock. It returns nil when the deployment is no
+// launch hands one reserved deployment to the tenant's worker, or creates its
+// Job on execution-controller's own Job path, in its own transaction, so a
+// failure on one deployment never rolls back another and the work holds only
+// that row's lock. It returns nil when the deployment is no
 // longer reserved or another launcher holds it. Job names are deterministic
 // and an existing Job counts as created, so launching a deployment whose Job
 // an interrupted launch already created is safe. A task's attempt whose run

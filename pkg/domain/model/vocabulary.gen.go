@@ -1269,7 +1269,7 @@ const (
 	FailureReasonControlPlaneUnavailable FailureReason = "control_plane_unavailable"
 	// FailureReasonAttemptLost — run-controller asked about an attempt execution-controller acknowledged, and execution-controller holds neither its row nor its Job.
 	FailureReasonAttemptLost FailureReason = "attempt_lost"
-	// FailureReasonCreateFailed — Kubernetes refused the attempt's Job on every one of execution-controller's creation tries.
+	// FailureReasonCreateFailed — the attempt's Job could not be created, because Kubernetes refused it on every creation try (the worker's, or execution-controller's own) or the tenant had no registered worker once the launch's tries were spent.
 	FailureReasonCreateFailed FailureReason = "create_failed"
 	// FailureReasonImagePull — the pod could not pull an image (ErrImagePull, ImagePullBackOff).
 	FailureReasonImagePull FailureReason = "image_pull"

@@ -268,8 +268,8 @@ func TestE2E_DormantNode_IsListedRunsByHandAndNeverRunsOnASchedule(t *testing.T)
 	require.NotEmpty(t, schedules, "release %s holds the schedules of service-1's models", releaseID)
 
 	// No pod can be created in the Jobs' namespace while the schedules' runs
-	// exist: a Job execution-controller creates for one of them before the
-	// cancel reaches it gets no pod, so these runs build no model. The quota
+	// exist: a Job the worker creates for one of them before the cancel
+	// reaches it gets no pod, so these runs build no model. The quota
 	// is removed once the runs have ended, and when the test ends however it
 	// ends. A promote-seed run of any release still going would lose its pods
 	// to the quota too, so the test requires that none is.

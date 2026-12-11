@@ -79,12 +79,12 @@ type K8sClient struct {
 	clientset kubernetes.Interface
 	logger    *slog.Logger
 	commands  ports.CommandResolver
-	// jobTTLSeconds is the TTLSecondsAfterFinished of every task, validation,
-	// seed-build and compile Job the client creates: how long a finished
-	// (Succeeded or Failed) Job and its pod stay on the cluster before
-	// Kubernetes deletes them. The observer uploads an attempt's pod log and
-	// results to S3 as soon as the attempt ends, so the window only serves
-	// debugging a finished pod with kubectl.
+	// jobTTLSeconds is the TTLSecondsAfterFinished of every Job the client
+	// creates (CreateQueryJob): how long a finished (Succeeded or Failed) Job
+	// and its pod stay on the cluster before Kubernetes deletes them. The
+	// observer uploads an attempt's pod log and results to S3 as soon as the
+	// attempt ends, so the window only serves debugging a finished pod with
+	// kubectl.
 	jobTTLSeconds int32
 }
 

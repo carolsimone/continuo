@@ -21,14 +21,18 @@ const workerProtocolHome = "docs/arch/components/execution-controller.md"
 // number that opens the next paragraph is not.
 const mentionGap = `[\t \p{Zs}]*(?:\n[\t \p{Zs}]*)?`
 
+// wordGap is the space between two words of a mention: like mentionGap, but
+// never empty.
+const wordGap = `(?:[\t \p{Zs}]+(?:\n[\t \p{Zs}]*)?|\n[\t \p{Zs}]*)`
+
 // workerProtocolVersionNamed matches a worker protocol version named by its
-// number: "protocol 8", "Protocol 8 (", "protocol version 8", "protocol v8",
-// "protocol (8)" and "version 8 of the worker protocol". The submatch that
-// took part holds the number, dotted when the mention names another
-// protocol's version, such as TLS protocol 1.3.
+// number: "protocol 8", "Protocol 8 (", "protocol version 8", "the protocol's
+// version 8", "protocol v8", "protocol (8)" and "version 8 of the worker
+// protocol". The submatch that took part holds the number, dotted when the
+// mention names another protocol's version, such as TLS protocol 1.3.
 var workerProtocolVersionNamed = regexp.MustCompile(`(?i)` +
-	`\bprotocols?(?:[\s\p{Zs}]+version)?` + mentionGap + `\(?[\t \p{Zs}]*v?([0-9]+(?:\.[0-9]+)*)\b` +
-	`|\bversion[\s\p{Zs}]+v?([0-9]+(?:\.[0-9]+)*)[\s\p{Zs}]+of[\s\p{Zs}]+the[\s\p{Zs}]+worker[\s\p{Zs}]+protocol\b`)
+	`\bprotocols?(?:['’]s)?(?:` + wordGap + `version)?` + mentionGap + `\(?[\t \p{Zs}]*v?([0-9]+(?:\.[0-9]+)*)\b` +
+	`|\bversion` + wordGap + `v?([0-9]+(?:\.[0-9]+)*)` + wordGap + `of` + wordGap + `the` + wordGap + `worker` + wordGap + `protocol\b`)
 
 // namedVersion is a worker protocol version a text names, and the line its
 // mention starts on.
