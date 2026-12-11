@@ -33,13 +33,13 @@ func golden(t *testing.T, name string) recipe.Recipe {
 	return r
 }
 
-// the worker's rules as the chart sets them for the golden recipes' images:
-// the continuo-dbt image's copy step is the worker's own, and the runtime image
-// reads a file continuo's side wrote only as data. The tag the chart names
-// beside the digest does not change which image it is.
-var x = rules.Rules{
-	ContinuoDbt: strings.Replace(continuoDbt, "@", ":v0.30.0@", 1),
-	Continuo:    []string{strings.Replace(runtime, "@", ":v0.18.0@", 1)},
+// workerRules are the worker's rules as the chart sets them for the golden
+// recipes' images: the continuo-dbt image's copy step is the worker's own,
+// and the runtime image reads a file continuo's side wrote only as data. The
+// tag the chart names beside the digest does not change which image it is.
+var workerRules = rules.Rules{
+	ContinuoDbt:    strings.Replace(continuoDbt, "@", ":v0.30.0@", 1),
+	ContinuoImages: []string{strings.Replace(runtime, "@", ":v0.18.0@", 1)},
 }
 
 // dbtTask is a dbt task whose team container reads its parse cache with the
@@ -76,7 +76,7 @@ func withPrep(r recipe.Recipe) recipe.Recipe {
 // the warehouse login: the recipe is refused with folder_refused, naming the
 // writer, the folder, the reader and the Secret.
 func TestAContainerWithoutTheSecretThatWritesTheFolderASecretContainerReadsIsRefused(t *testing.T) {
-	refusal, refused := x.Folders(withPrep(dbtTask()))
+	refusal, refused := workerRules.Folders(withPrep(dbtTask()))
 	require.True(t, refused)
 	assert.Equal(t, pkgmodel.WorkerRefusalFolderRefused, refusal.Rule)
 	assert.Equal(t, "container prep writes the folder work, which container dbt-job reads with the Secret continuo-warehouse", refusal.Text)
@@ -88,7 +88,7 @@ func TestAContainerWithoutTheSecretThatWritesTheFolderASecretContainerReadsIsRef
 func TestTheSameRecipeInAFixsReleaseCheckIsAccepted(t *testing.T) {
 	r := withPrep(dbtTask())
 	r.Job.Fix = true
-	_, refused := x.Folders(r)
+	_, refused := workerRules.Folders(r)
 	assert.False(t, refused)
 }
 
@@ -143,7 +143,7 @@ func TestTheWritersAFolderOfASecretContainerMayHave(t *testing.T) {
 			return r
 		}, true},
 	} {
-		_, refused := x.Folders(c.recipe())
+		_, refused := workerRules.Folders(c.recipe())
 		assert.Equal(t, c.refused, refused, name)
 	}
 }
@@ -156,7 +156,7 @@ func TestEveryGoldenRecipeKeepsTheFolderRule(t *testing.T) {
 	require.NotEmpty(t, paths)
 	for _, p := range paths {
 		name := strings.TrimSuffix(filepath.Base(p), ".recipe.json")
-		refusal, refused := x.Folders(golden(t, name))
+		refusal, refused := workerRules.Folders(golden(t, name))
 		assert.False(t, refused, "%s: %s", name, refusal.Text)
 	}
 }
@@ -179,28 +179,28 @@ func TestWhichInputsMustMatchTheirStamp(t *testing.T) {
 		"compile":                    nil,
 		"python-csv":                 nil,
 	} {
-		assert.ElementsMatch(t, want, keys(x.Stamped(golden(t, name))), name)
+		assert.ElementsMatch(t, want, keys(workerRules.Stamped(golden(t, name))), name)
 	}
 }
 
 func TestAFileAContainerOfTheTeamReadsMustMatchItsStampEvenBesideContinuosImage(t *testing.T) {
 	r := golden(t, "validation-python-csv")
-	require.Empty(t, x.Stamped(r), "continuo's runtime reads the spec only as data")
+	require.Empty(t, workerRules.Stamped(r), "continuo's runtime reads the spec only as data")
 
 	team := recipe.Container{Name: "peek", Init: true, Image: teamImage, Secrets: []string{warehouse},
 		Mounts: []recipe.Mount{{Scratch: "candidate", Path: "/candidate", ReadOnly: true}}, Profile: recipe.ProfileBase}
 	r.Containers = append([]recipe.Container{team}, r.Containers...)
-	assert.Equal(t, []string{"candidate"}, keys(x.Stamped(r)))
+	assert.Equal(t, []string{"candidate"}, keys(workerRules.Stamped(r)))
 
 	r = golden(t, "validation-python-csv")
 	r.Containers[0].Image = teamImage
-	assert.Equal(t, []string{"candidate"}, keys(x.Stamped(r)), "the runtime's command in a team's image is the team's code")
+	assert.Equal(t, []string{"candidate"}, keys(workerRules.Stamped(r)), "the runtime's command in a team's image is the team's code")
 
 	r = golden(t, "validation-dbt")
-	assert.Equal(t, []string{"candidate"}, keys(x.Stamped(r)),
+	assert.Equal(t, []string{"candidate"}, keys(workerRules.Stamped(r)),
 		"a file the recipe names a stamp for is checked whichever image reads it")
 	r.Inputs[0].StampName = recipe.StampName{}
-	assert.Empty(t, x.Stamped(r), "one it names no stamp for is data continuo's image reads")
+	assert.Empty(t, workerRules.Stamped(r), "one it names no stamp for is data continuo's image reads")
 }
 
 func keys(m map[string]bool) []string {

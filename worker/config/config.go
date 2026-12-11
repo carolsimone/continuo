@@ -157,7 +157,7 @@ func Load(v *pkgconfig.Validator) Config {
 		FileDir:                       pkgconfig.EnvOrDefault("WORKER_FILE_DIR", "/worker-files"),
 		FileCacheBytes:                int64(wholeNumber(v, "WORKER_FILE_CACHE_BYTES", defaultFileCacheBytes, MinFileCacheBytes, MaxFileCacheBytes)),
 		FileStreams:                   wholeNumber(v, "WORKER_FILE_STREAMS", defaultFileStreams, 1, MaxFileStreams),
-		Rules:                         rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), Continuo: continuoImages(v)},
+		Rules:                         rules.Rules{ContinuoDbt: v.Require("CONTINUO_DBT_IMAGE"), ContinuoImages: continuoImages(v)},
 	}
 }
 

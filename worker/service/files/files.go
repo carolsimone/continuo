@@ -104,8 +104,13 @@ type matchedCopy struct {
 	stamper stamp.Stamper
 }
 
-// MaxInputBytes bounds an input the worker buffers on its disk to check its
-// stamp before it serves it.
+// same reports whether c and o are the same copy, stamp, stamp name and key.
+func (c matchedCopy) same(o matchedCopy) bool {
+	return c.version == o.version && c.stamp == o.stamp && c.name == o.name && c.stamper.Equal(o.stamper)
+}
+
+// MaxInputBytes bounds an input the worker buffers to check its stamp before
+// it serves it.
 const MaxInputBytes = workerprotocol.MaxOutputBytes
 
 // Option changes how New builds a Service.
@@ -458,7 +463,7 @@ func (s *Service) keptMatches(l filelink.Link, body io.ReadSeeker, kept *flight)
 	s.mu.Lock()
 	before, seen := s.matched[l.CacheKey]
 	s.mu.Unlock()
-	if seen && before.version == now.version && before.stamp == now.stamp && before.name == now.name && before.stamper.Equal(stamper) {
+	if seen && before.same(now) {
 		return nil
 	}
 	if err := s.match(l, stamper, body, kept.stamp); err != nil {

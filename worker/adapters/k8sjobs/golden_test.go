@@ -59,7 +59,7 @@ func goldenSettings(t *testing.T) k8sjobs.Settings {
 	require.NoError(t, err)
 	return k8sjobs.Settings{Namespace: "continuo-jobs", WorkerID: "worker", JobServiceAccount: "continuo-job",
 		Steps: k8sjobs.Steps{Image: goldenImage, URL: goldenFileURL, Links: links},
-		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, Continuo: []string{goldenRuntime}}}
+		Rules: rules.Rules{ContinuoDbt: goldenContinuoDbt, ContinuoImages: []string{goldenRuntime}}}
 }
 
 func readGoldenRecipe(t *testing.T, name string) recipe.Recipe {

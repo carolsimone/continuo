@@ -114,8 +114,7 @@ type ValidationDeployTask struct {
 	// compile.requested messages without candidate_schema) disables the
 	// parse-export leg for this release; a fix's compile keeps no production
 	// parse cache whatever ParseProdS3URI says. Their DTO fields are
-	// omitempty so an
-	// absent value keeps the job_params JSON byte-identical.
+	// omitempty so an absent value keeps the job_params JSON byte-identical.
 	ParseProdS3URI      string
 	ParseCandidateS3URI string
 	// SourceOverlayURI locates the source-overlay tarball a fix's

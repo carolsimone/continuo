@@ -110,7 +110,7 @@ type ValidationJobSpec struct {
 	// compile Job's exported partial-parse artifacts. Empty (older
 	// compile.requested messages without candidate_schema) disables the
 	// parse-export leg for this release. A fix's compile keeps no production
-	// parse cache whatever ParseProdS3URI says (keptProdParseCache).
+	// parse cache whatever ParseProdS3URI says.
 	ParseProdS3URI      string
 	ParseCandidateS3URI string
 	// SourceOverlayURI locates the source-overlay tarball a fix's

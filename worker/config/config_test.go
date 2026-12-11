@@ -130,7 +130,7 @@ func TestLoad_ReadsContinuosOwnImages(t *testing.T) {
 	assert.Empty(t, v.Missing())
 	assert.Equal(t, "ghcr.io/carolsimone/continuo-dbt:v0.30.0@sha256:2c41", cfg.Rules.ContinuoDbt)
 	assert.Equal(t, []string{"ghcr.io/carolsimone/continuo-python-runtime-postgres@sha256:9d07",
-		"ghcr.io/carolsimone/continuo-python-runtime-trino@sha256:7e01"}, cfg.Rules.Continuo)
+		"ghcr.io/carolsimone/continuo-python-runtime-trino@sha256:7e01"}, cfg.Rules.ContinuoImages)
 
 	t.Setenv("CONTINUO_IMAGES", " , ")
 	v = &pkgconfig.Validator{}

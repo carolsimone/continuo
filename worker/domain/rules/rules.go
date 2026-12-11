@@ -33,9 +33,9 @@ type Rules struct {
 	// container of it that runs "/continuo-dbt install <path>" copies the
 	// program into the pod, one of the worker's own steps.
 	ContinuoDbt string
-	// Continuo lists continuo's own images that read a file continuo's side
+	// ContinuoImages lists continuo's own images that read a file continuo's side
 	// wrote only as data (CONTINUO_IMAGES).
-	Continuo []string
+	ContinuoImages []string
 }
 
 // Refusal is a rule a recipe breaks: its word and a sentence for a person.
@@ -53,7 +53,7 @@ func (r Refusal) Sentence() string { return "refused (" + string(r.Rule) + "): "
 // the worker's own steps or carrying every secret of that container, outside
 // a fix's release check: folder_refused, naming the first such writer, in
 // the order of r's containers.
-func (x Rules) Folders(r recipe.Recipe) (Refusal, bool) {
+func (rs Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 	if r.Job.Fix {
 		return Refusal{}, false
 	}
@@ -64,7 +64,7 @@ func (x Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 		}
 		for _, m := range reader.Mounts {
 			for _, writer := range r.Containers {
-				if writer.Name == reader.Name || !writes(writer, m.Scratch) || x.copyStep(writer) {
+				if writer.Name == reader.Name || !writes(writer, m.Scratch) || rs.copyStep(writer) {
 					continue
 				}
 				if missing := missingSecret(held, secrets(writer)); missing != "" {
@@ -82,7 +82,7 @@ func (x Rules) Folders(r recipe.Recipe) (Refusal, bool) {
 // only once their stamp matched: every input such a container reads, outside
 // a fix's release check, but one the recipe names no stamp for that only
 // containers of continuo's own images read with a secret.
-func (x Rules) Stamped(r recipe.Recipe) map[string]bool {
+func (rs Rules) Stamped(r recipe.Recipe) map[string]bool {
 	out := map[string]bool{}
 	if r.Job.Fix {
 		return out
@@ -94,7 +94,7 @@ func (x Rules) Stamped(r recipe.Recipe) map[string]bool {
 				continue
 			}
 			readers++
-			if !slices.ContainsFunc(x.Continuo, func(own string) bool { return sameImage(own, c.Image) }) {
+			if !slices.ContainsFunc(rs.ContinuoImages, func(own string) bool { return sameImage(own, c.Image) }) {
 				ownOnly = false
 			}
 		}
@@ -108,8 +108,8 @@ func (x Rules) Stamped(r recipe.Recipe) map[string]bool {
 // copyStep reports whether c is the worker's own step that copies
 // continuo-dbt into the pod: continuo's continuo-dbt image running its
 // install command, which writes nothing but the program itself.
-func (x Rules) copyStep(c recipe.Container) bool {
-	return x.ContinuoDbt != "" && sameImage(x.ContinuoDbt, c.Image) &&
+func (rs Rules) copyStep(c recipe.Container) bool {
+	return rs.ContinuoDbt != "" && sameImage(rs.ContinuoDbt, c.Image) &&
 		len(c.Command) == 3 && c.Command[0] == "/continuo-dbt" && c.Command[1] == "install"
 }
 

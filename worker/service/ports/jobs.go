@@ -147,12 +147,13 @@ type FileCache interface {
 	Drop(key string) error
 }
 
-// Buffers hold, on the worker's disk, an input the worker checks against its
-// stamp before it serves it, for the one request that reads it.
+// Buffers hold an input the worker checks against its stamp before it serves
+// it, for the one request that reads it.
 type Buffers interface {
-	// Buffer writes body into a file of its own and returns it, read from its
-	// start; the file is removed once it is closed. A body larger than limit
-	// is ErrTooLarge.
+	// Buffer reads body and returns it, read from its start: a small body held
+	// in memory, a larger one written into a file of its own on the worker's
+	// disk, removed once it is closed. A body larger than limit is
+	// ErrTooLarge.
 	Buffer(body io.Reader, limit int64) (io.ReadSeekCloser, error)
 }
 
