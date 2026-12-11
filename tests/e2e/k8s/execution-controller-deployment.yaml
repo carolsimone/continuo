@@ -187,8 +187,9 @@ spec:
             # the scripts that apply this manifest name each by the digest
             # setup recorded (registry_pin_refs), since the worker runs only
             # images named by digest.
-            # Team dbt images are <DOCKERHUB_USERNAME>/<project>:<image_tag>,
-            # the chart's global.teamImagePrefix.
+            # Team dbt images are <DOCKERHUB_USERNAME>/<project>@<image_digest>
+            # (the chart's global.teamImagePrefix), by the digest each release
+            # and each node of the e2e topology names.
             - name: DOCKERHUB_USERNAME
               value: "localhost:5001"
             - name: VALIDATION_IMAGE

@@ -190,9 +190,9 @@ services:
       # execution-controller creates no Job itself and a recipe
       # names no pull policy. The worker's Jobs pull an image only when the
       # node lacks it, so setup.sh pulls every image it pushed onto the nodes
-      # again. Team dbt images
-      # are <DOCKERHUB_USERNAME>/<project>:<image_tag>, the chart's
-      # global.teamImagePrefix.
+      # again. Team dbt images are <DOCKERHUB_USERNAME>/<project>@<image_digest>
+      # (the chart's global.teamImagePrefix), by the digest each release
+      # names.
       - DOCKERHUB_USERNAME=localhost:5001
       # continuo's own Job images by digest, as scripts/setup.sh or
       # tests/e2e/provision-k8s-test-env.sh wrote them into .env
