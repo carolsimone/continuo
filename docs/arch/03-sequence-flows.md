@@ -1113,7 +1113,7 @@ A python project's fix packs its ODCS contracts into an `odcs-bundle.json`, whic
 A dbt project has no such artifact: the fix changes files inside a project that lives in a team image the release runs.
 So the agent packs the proposed files into a deterministic `source-overlay.tar.gz`, keyed by each file's path within that project, and release-controller threads its URI onto `compile.requested:v1`.
 Execution-controller then names the overlay as an input the worker stages into the pod's shared folder, adds an `overlay` init container (the s3-sidecar's `overlay_unpacker.py`, which lays it out with no storage keys) ahead of every team-image container of the compile Job and runs each of their commands through continuo-dbt, which copies the team project into a writable `/work` emptyDir, lays the proposed files over the copy, removes each path the overlay's reserved `.continuo/delete-paths` member lists (the old path of a file the fix moves), and runs dbt from there — so the manifest, both parse artifacts, and the compiled SQL the run validates all describe the proposed source.
-The fix's compile keeps only its candidate parse cache: every dbt task of the image would read a production one, and the fix's code is not reviewed yet.
+The fix's compile keeps only its candidate parse cache (see `LegRecipe` in `components/execution-controller.md`).
 The proposed files are never written into the image's own project directory, which means a team image needs no Dockerfile change to be verifiable: root-owned project files (what a plain `COPY` produces) work unchanged.
 
 **One rejection, one pull request per owning project.**

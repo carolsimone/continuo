@@ -286,8 +286,7 @@ func TestE2E_ReleasePromote_ValidatesAndSwapsTopology(t *testing.T) {
 // it, as code planted on continuo's side would.
 func changeParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *testClients, project, imageDigest string) {
 	t.Helper()
-	require.NotEmpty(t, imageDigest, "the release names its image's digest, so the cache sits under it")
-	key := fmt.Sprintf("%s/parse-cache/%s/partial_parse.msgpack", project, strings.ReplaceAll(imageDigest, ":", "-"))
+	key := parseCacheProdKey(t, project, imageDigest)
 	head, err := clients.s3Client.HeadObject(ctx, &s3.HeadObjectInput{Bucket: aws.String(e2eS3Bucket), Key: aws.String(key)})
 	require.NoError(t, err, "read parse cache prod artifact s3://%s/%s", e2eS3Bucket, key)
 	require.NotEmpty(t, head.Metadata["continuo-stamp"], "the worker stamped the file when the compile leg staged it out")
@@ -299,16 +298,22 @@ func changeParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *te
 	t.Logf("changed parse cache prod artifact s3://%s/%s, its stamp kept", e2eS3Bucket, key)
 }
 
-// deleteParseCacheProdArtifact removes the prod-context partial-parse file of
-// the project's image named by imageDigest from MinIO, at the key the compile
-// leg writes it to and execution-controller reads it from for a release that
-// names its image's digest:
-// s3://<bucket>/<project>/parse-cache/sha256-<hex>/partial_parse.msgpack (see
+// parseCacheProdKey is the object key of the prod-context partial-parse file
+// of the project's image named by imageDigest, which the compile leg writes
+// and execution-controller reads for a release that names its image's digest:
+// <project>/parse-cache/sha256-<hex>/partial_parse.msgpack (see
 // execution-controller/service/artifacts.ParseCacheProdURI).
-func deleteParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *testClients, project, imageDigest string) {
+func parseCacheProdKey(t *testing.T, project, imageDigest string) string {
 	t.Helper()
 	require.NotEmpty(t, imageDigest, "the release names its image's digest, so the cache sits under it")
-	key := fmt.Sprintf("%s/parse-cache/%s/partial_parse.msgpack", project, strings.ReplaceAll(imageDigest, ":", "-"))
+	return fmt.Sprintf("%s/parse-cache/%s/partial_parse.msgpack", project, strings.ReplaceAll(imageDigest, ":", "-"))
+}
+
+// deleteParseCacheProdArtifact removes the prod-context partial-parse file of
+// the project's image named by imageDigest from MinIO (parseCacheProdKey).
+func deleteParseCacheProdArtifact(t *testing.T, ctx context.Context, clients *testClients, project, imageDigest string) {
+	t.Helper()
+	key := parseCacheProdKey(t, project, imageDigest)
 	_, err := clients.s3Client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(e2eS3Bucket),
 		Key:    aws.String(key),

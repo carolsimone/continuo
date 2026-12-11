@@ -190,9 +190,9 @@ type Job struct {
 	// StopOnStartError ends the attempt at once on a start error that never
 	// resolves by itself, such as an image that cannot be pulled.
 	StopOnStartError bool
-	// Fix marks the Job of a fix's release check, which runs code no person
-	// has reviewed: the worker's stamp and shared-folder rules do not apply
-	// to it.
+	// Fix marks a Job of a fix's release check that lays the fix's code, which
+	// no person has reviewed, over the project: the worker's stamp and
+	// shared-folder rules do not apply to it.
 	Fix bool
 }
 

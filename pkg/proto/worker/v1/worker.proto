@@ -320,8 +320,9 @@ message RecipeJob {
   // Whether a start error that never resolves by itself (an image that
   // cannot be pulled, a missing Secret) ends the attempt at once.
   bool stop_on_start_error = 6;
-  // True for the Job of a fix's release check, which runs code no person has
-  // reviewed: the worker's stamp and shared-folder rules do not apply to it.
+  // True for a Job of a fix's release check that lays the fix's code, which no
+  // person has reviewed, over the project: the worker's stamp and
+  // shared-folder rules do not apply to it.
   bool fix = 7;
 }
 

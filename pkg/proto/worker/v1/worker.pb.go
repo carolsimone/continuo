@@ -1598,8 +1598,9 @@ type RecipeJob struct {
 	// Whether a start error that never resolves by itself (an image that
 	// cannot be pulled, a missing Secret) ends the attempt at once.
 	StopOnStartError bool `protobuf:"varint,6,opt,name=stop_on_start_error,json=stopOnStartError,proto3" json:"stop_on_start_error,omitempty"`
-	// True for the Job of a fix's release check, which runs code no person has
-	// reviewed: the worker's stamp and shared-folder rules do not apply to it.
+	// True for a Job of a fix's release check that lays the fix's code, which no
+	// person has reviewed, over the project: the worker's stamp and
+	// shared-folder rules do not apply to it.
 	Fix           bool `protobuf:"varint,7,opt,name=fix,proto3" json:"fix,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

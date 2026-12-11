@@ -150,7 +150,7 @@ func TestTheWritersAFolderOfASecretContainerMayHave(t *testing.T) {
 
 // Every recipe execution-controller writes keeps the rule: each golden
 // recipe is accepted.
-func TestEveryGoldenRecipeKeepsTheFolderRule(t *testing.T) {
+func TestEveryGoldenRecipeKeepsTheSharedFolderRule(t *testing.T) {
 	paths, err := filepath.Glob(goldenDir + "*.recipe.json")
 	require.NoError(t, err)
 	require.NotEmpty(t, paths)

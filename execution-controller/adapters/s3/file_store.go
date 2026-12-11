@@ -135,9 +135,9 @@ func (s *FileStore) Write(ctx context.Context, location string, body io.Reader, 
 
 // WriteFolder implements ports.FileStore: it reads the tar archive member by
 // member and stores each one as an object of its own under location, its
-// stamp in the object's metadata, up to memberWriters at once. An archive is whole only when its two end markers
-// follow its last member and nothing but zero padding follows them up to the
-// end of the delivery. A delivery that fails while it is read is an error to
+// stamp in the object's metadata, up to memberWriters at once. An archive is
+// whole only when its two end markers follow its last member and nothing but
+// zero padding follows them up to the end of the delivery. A delivery that fails while it is read is an error to
 // try again, never an invalid archive.
 func (s *FileStore) WriteFolder(ctx context.Context, location string, archive io.Reader, stamps map[string]string) (int, error) {
 	if !strings.HasSuffix(location, "/") {

@@ -109,7 +109,7 @@ func (d *Deployer) LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (wo
 	}
 	r.Job = recipe.Job{Name: params.JobName, Kind: kind, Labels: legJobLabels(mode, params),
 		StartTimeoutSeconds: startTimeout, DeadlineSeconds: deadline, StopOnStartError: true,
-		Fix: params.fixCheck()}
+		Fix: params.inFixCheck()}
 	r.Inputs, r.Outputs = plan.inputs, plan.outputs
 	return workerconn.RunPlan{Recipe: r, Files: plan.files}, nil
 }

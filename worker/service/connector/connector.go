@@ -326,12 +326,7 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 			}
 			c.logger.Info("Made the worker's stamp key")
 		}
-		tenant, err := id.Tenant()
-		if err != nil {
-			c.logger.Warn("The worker cannot stamp or check files: its tenant cannot be read from its certificate", "error", err)
-			return id, nil
-		}
-		c.useStamps(id, tenant)
+		c.useStamps(id)
 		return id, nil
 	}
 	if _, err := identity.CertificateRequest(id.Key, c.cfg.WorkerID); err != nil {
@@ -368,16 +363,22 @@ func (c *Connector) identity(ctx context.Context, reg ports.Registration) (ident
 	c.mu.Lock()
 	c.certificateBad = false
 	c.mu.Unlock()
-	c.useStamps(id, got.TenantID)
+	c.useStamps(id)
 	c.logger.Info("Worker registered", "worker", c.cfg.WorkerID, "tenant", got.TenantID, "not_after", got.NotAfter)
 	return id, nil
 }
 
-// useStamps sets the keyring to the stamper of id's stamp key for tenant, the
-// one its certificate names. A stamper that cannot be made leaves the keyring
-// as it was, logged: the worker then refuses a file it cannot check and
-// stores no output it cannot stamp.
-func (c *Connector) useStamps(id identity.Identity, tenant string) {
+// useStamps sets the keyring to the stamper of id's stamp key for the tenant
+// id's certificate names, after a registration and after a restart alike. A
+// stamper that cannot be made leaves the keyring as it was, logged: the
+// worker then refuses a file it cannot check and stores no output it cannot
+// stamp.
+func (c *Connector) useStamps(id identity.Identity) {
+	tenant, err := id.Tenant()
+	if err != nil {
+		c.logger.Warn("The worker cannot stamp or check files: its tenant cannot be read from its certificate", "error", err)
+		return
+	}
 	stamper, err := stamp.NewStamper(id.StampKey, tenant)
 	if err != nil {
 		c.logger.Warn("The worker cannot stamp or check files", "error", err)

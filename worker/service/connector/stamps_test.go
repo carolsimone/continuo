@@ -29,13 +29,17 @@ func stamperOf(t *testing.T, id identity.Identity, tenant string) stamp.Stamper 
 
 // Every registration makes a new stamp key, keeps it in the identity beside
 // the certificate and hands it to the keyring the files service stamps and
-// checks with: a worker that registered again no longer matches the stamps it
-// made before, so its first task runs without a parse cache and the next
-// compile stamps new ones.
+// checks with, for the tenant the certificate names, as after a restart: a
+// worker that registered again no longer matches the stamps it made before,
+// so its first task runs without a parse cache and the next compile stamps
+// new ones.
 func TestEveryRegistrationMakesANewStampKey(t *testing.T) {
 	ring := &stamp.Keyring{}
 	store := &memoryStore{}
 	h := newHarnessLogging(t, store, validUnlessEmpty, slog.New(slog.NewTextHandler(io.Discard, nil)), connector.WithStamps(ring))
+	now := time.Now()
+	issued := [][]byte{selfSigned(t, "worker", now, now.Add(24*time.Hour)).Certificate, selfSigned(t, "worker", now, now.Add(24*time.Hour)).Certificate}
+	h.carrier.certificates = issued
 	var mu sync.Mutex
 	var keys [][]byte
 	h.carrier.onOpen = func() {
@@ -57,10 +61,11 @@ func TestEveryRegistrationMakesANewStampKey(t *testing.T) {
 	assert.Len(t, keys[1], stamp.KeyBytes)
 	assert.False(t, bytes.Equal(keys[0], keys[1]), "the second registration made a new key")
 	stored, _ := store.Load(context.Background())
-	assert.Equal(t, []byte("cert-2"), stored.Certificate, "the worker registered twice")
+	assert.Equal(t, issued[1], stored.Certificate, "the worker registered twice")
 	got, ok := ring.Stamper()
 	require.True(t, ok)
-	assert.True(t, got.Equal(stamperOf(t, stored, "default")), "the keyring stamps with the key kept, for the tenant the registration named")
+	assert.True(t, got.Equal(stamperOf(t, stored, "acme")),
+		"the keyring stamps with the key kept, for the tenant the certificate names, not the one the answer names")
 }
 
 // A worker whose identity holds a certificate it may connect with but no

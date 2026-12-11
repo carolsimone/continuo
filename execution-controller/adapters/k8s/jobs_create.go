@@ -327,9 +327,9 @@ const (
 	candidateSpecName        = "spec.json"
 )
 
-// fixCheck reports whether p is a leg of a fix's release check: one that lays
+// inFixCheck reports whether p is a leg of a fix's release check: one that lays
 // a fix's overlay over the project, code no person has reviewed.
-func (p ValidationJobParams) fixCheck() bool { return p.SourceOverlayURI != "" }
+func (p ValidationJobParams) inFixCheck() bool { return p.SourceOverlayURI != "" }
 
 // stagedValidationPodSpec is the plan of a validation Job whose runtime reads
 // a staged file: the worker stages p.CandidateArtifactURI, the required input
@@ -451,7 +451,7 @@ func buildSeedBuildPodSpec(p ValidationJobParams, command []string, partialParse
 	}}
 	withDbtScratch(&spec, partialParsePath)
 
-	if p.fixCheck() {
+	if p.inFixCheck() {
 		// A fix's release check: the overlay container lays the proposed files
 		// into /shared/overlay and writes the paths the fix removes to
 		// /shared/overlay-delete-paths, and continuo-dbt copies the project
