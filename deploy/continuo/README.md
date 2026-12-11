@@ -27,7 +27,8 @@ rendered at another tag (a `global.imageTag` or `validation.imageTag` override),
 or with no registry (`global.imageRegistry: ""`, images side-loaded onto the
 nodes, which have no registry digest), is named by that tag alone, and the
 worker refuses every Job that runs an image named by tag alone
-(`image_without_digest`): record the digests in the chart first
+(`image_without_digest`), so with the worker on a published chart fails the
+render on such a value, naming it: record the digests in the chart first
 (`scripts/release/pin-image-digests.sh <chart> <tag> <owner>`), set
 `validation.imageTag` as `vX.Y.Z@sha256:<digest>`, and push side-loaded images
 to a registry the cluster pulls from. A mirror of the images in your own registry

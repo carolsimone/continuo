@@ -1376,6 +1376,40 @@ for bad in 'worker.recipes.scratchSizeLimit=63Mi|outside 64Mi to 1Ti' 'worker.re
   grep -qF -- "$want" <<<"$err" || { echo "FAIL: $value failed the install for another reason (want: $want):"; echo "$err"; exit 1; }
 done
 
+# A chart that records continuo's image digests (a published chart, or one a
+# deploy pinned) names every image a Job runs by digest, or the worker would
+# refuse those Jobs image_without_digest: an override that names one by tag
+# alone (validation.imageTag, global.imageTag) or side-loaded images
+# (global.imageRegistry "") fail the render, naming the value. The source
+# tree's empty record names every image by tag, which the cases above render.
+echo "--- with recorded digests, a Job image named by tag alone fails the render"
+# shellcheck source=../release/lib/images.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../release/lib/images.sh"
+pinned="${tmp}/pinned-chart"
+rm -rf "$pinned"; cp -R "$CHART" "$pinned"
+runtime_tag="$(default_runtime_tag "$CHART")"
+{
+  echo "images:"
+  i=1
+  while read -r name; do printf '  %s:\n    tag: v9.9.9\n    digest: sha256:%064x\n' "$name" "$i"; i=$((i + 1)); done < <(continuo_images)
+  while read -r eng; do printf '  python-runtime-%s:\n    tag: %s\n    digest: sha256:%064x\n' "$eng" "$runtime_tag" "$i"; i=$((i + 1)); done < <(supported_engines "$CHART")
+} > "${pinned}/files/image-digests.yaml"
+helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 >/dev/null \
+  || { echo "FAIL: a chart whose record names every Job image by digest must render"; exit 1; }
+helm template continuo "$pinned" --kube-version "$KUBE_VERSION" --set global.imageTag=v9.9.9 \
+  --set "validation.imageTag=v0.19.0@sha256:$(printf '%064x' 99)" >/dev/null \
+  || { echo "FAIL: a validation.imageTag override that carries its digest must render"; exit 1; }
+for bad in 'validation.imageTag=v0.19.0|validation.imageTag' 'global.imageTag=v9.9.8|global.imageTag' 'global.imageRegistry=|global.imageRegistry'; do
+  value=${bad%%|*} want=${bad#*|}
+  set_tag=(--set global.imageTag=v9.9.9)
+  [ "${value%%=*}" = global.imageTag ] && set_tag=()
+  if err=$(helm template continuo "$pinned" --kube-version "$KUBE_VERSION" ${set_tag[@]+"${set_tag[@]}"} --set "$value" 2>&1 > /dev/null); then
+    echo "FAIL: $value names a Job image by tag alone in a chart that records digests and must fail the render"; exit 1
+  fi
+  grep -qF -- "$want" <<<"$err" && grep -qF -- "image_without_digest" <<<"$err" \
+    || { echo "FAIL: $value failed the render for another reason (want: $want and image_without_digest):"; echo "$err"; exit 1; }
+done
+
 # database.pool reaches every Go component through the shared ConfigMap only when
 # set (0 keeps each component's default). An idle limit above the open limit, or
 # an idle limit with no open limit, fails the render instead of producing a

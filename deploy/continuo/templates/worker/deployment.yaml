@@ -1,4 +1,5 @@
 {{- if eq (include "continuo.worker.enabled" .) "true" }}
+{{- include "continuo.worker.jobImagesPinned" . }}
 {{- $w := .Values.worker | default dict }}
 # The worker: one replica, beside execution-controller, connecting out to its
 # worker port with mutual TLS. Recreate stops the old pod before the new one

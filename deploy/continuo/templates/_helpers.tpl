@@ -2832,6 +2832,31 @@ would collide with the worker the chart renders from the worker block.
 worker, its Secrets and its NetworkPolicy render only then, since the worker
 has nothing to connect to otherwise.
 */}}
+{{/* Fails the render when the chart records continuo's image digests (a
+     published chart, or one a deploy pinned: files/image-digests.yaml) and an
+     image a worker's Job runs (the validation runtime, continuo-dbt,
+     s3-sidecar) still renders by tag alone, since the worker refuses every
+     such Job image_without_digest. The source tree's empty record names every
+     image by tag, and renders. */}}
+{{- define "continuo.worker.jobImagesPinned" -}}
+{{- $recorded := (.Files.Get "files/image-digests.yaml" | fromYaml).images | default dict -}}
+{{- if $recorded -}}
+{{- if not .Values.global.imageRegistry -}}
+{{- fail "global.imageRegistry is empty (side-loaded images), so continuo's images are named by tag alone, and the worker refuses every Job that runs one of them image_without_digest: push the images to a registry the cluster pulls from and set global.imageRegistry" -}}
+{{- end -}}
+{{- $validation := include "continuo.validation.image" . -}}
+{{- if not (contains "@sha256:" $validation) -}}
+{{- fail (printf "validation.imageTag=%q names the validation image %s by tag alone (this chart records a digest only for its default tag), and the worker refuses every Job that runs it image_without_digest: set validation.imageTag to \"<tag>@sha256:<digest>\", the digest your registry reports for that tag, or drop the override" (toString .Values.validation.imageTag) $validation) -}}
+{{- end -}}
+{{- range $name := list "dbt" "s3-sidecar" -}}
+{{- $ref := include "continuo.image" (dict "root" $ "name" $name) -}}
+{{- if not (contains "@sha256:" $ref) -}}
+{{- fail (printf "global.imageTag=%q names continuo's image %s by tag alone (this chart records digests for another tag), and the worker refuses every Job that runs it image_without_digest: install the chart of that version, which records its digests, or drop the override" (toString $.Values.global.imageTag) $ref) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "continuo.worker.enabled" -}}
 {{- $on := false -}}
 {{- range .Values.components }}{{ if and (eq .name "execution-controller") .enabled }}{{ $on = true }}{{ end }}{{ end -}}
