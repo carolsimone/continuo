@@ -736,11 +736,11 @@ func (o *Owner) end(ctx context.Context, h *held, j attempt.Judged) {
 // while a live read shows the Job due (ensureDeleted).
 func (o *Owner) endJudged(ctx context.Context, h *held, judged attempt.Judged) {
 	if err := o.jobs.Judge(ctx, h.name, judged); err != nil {
-		o.logger.Warn("Noting the judgement on the Job failed; the Job is deleted once it is noted", "job_name", h.name, "error", err)
+		o.logger.Warn("Noting the judgement on the Job failed; it is noted and the Job deleted at a later read that shows the Job still due", "job_name", h.name, "error", err)
 		return
 	}
 	if err := o.jobs.Delete(ctx, h.name); err != nil {
-		o.logger.Warn("Deleting the Job failed; deleted again at the next check", "job_name", h.name, "error", err)
+		o.logger.Warn("Deleting the Job failed; deleted again at a later read that shows the Job still due", "job_name", h.name, "error", err)
 		return
 	}
 	o.mu.Lock()

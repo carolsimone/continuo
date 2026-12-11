@@ -200,7 +200,9 @@ func TestAStopsWaitDeletesAgainOnlyOnALiveRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			jobs := newFakeJobs()
 			jobs.judgeErr = errors.New("Kubernetes refused the note")
-			r := startWith(t, jobs, attempts.Config{Check: time.Hour})
+			// The wait reads every 200 milliseconds, so the test changes the
+			// Job and lets the note pass before its first read.
+			r := startWith(t, jobs, attempts.Config{Check: time.Hour, StopPoll: 200 * time.Millisecond})
 			require.NoError(t, r.owner.Take(context.Background(), run(1, "a-1", "job-1")))
 			r.next(t)
 			jobs.setQuietly("job-1", running(time.Now()))
