@@ -7,11 +7,15 @@
 #   messages and the test's name) and any panic;
 # - otherwise: the failed step, the first step whose conclusion is failure in
 #   the jobs API (`gh api …/actions/jobs/<id>`), then the last 30 lines before
-#   the first `##[error]` line stamped at or after that step's start, and that
-#   line, or the log's last 30 lines when it holds no such line. A job whose
-#   steps cannot be read prints the step as unknown, with gh's answer, and a
-#   job none of whose steps reports a failure says so; both take the log's
-#   first `##[error]` line.
+#   the error that ended it, and that error: the last `##[error]` line stamped
+#   between the step's start and end. A step that may fail without failing the
+#   job writes its own `##[error]` line before the failed step, often in the
+#   second the failed step starts, and a post step can fail after it; the
+#   failed step's last error is the one that ended it. When the failed step's
+#   times are unknown (the job's steps cannot be read, which prints the step as
+#   unknown with gh's answer, or none of them reports a failure), the lines end
+#   at the log's first `##[error]` line. With no such line, the log's last 30
+#   lines.
 #
 #   scripts/ci-failed-tests.sh <job id or job URL>
 #
@@ -47,14 +51,18 @@ else
   exit 2
 fi
 
-if ! log="$(gh api --allow-escape-sequences ${host_flag[@]+"${host_flag[@]}"} "${job_path}/logs" 2>&1)"; then
+# gh_api <path> [flag...] calls the GitHub API on the job's host.
+gh_api() { gh api "${@:2}" ${host_flag[@]+"${host_flag[@]}"} "$1"; }
+
+if ! log="$(gh_api "${job_path}/logs" --allow-escape-sequences 2>&1)"; then
   echo "ci-failed-tests: cannot read the log of job ${job}: ${log}" >&2
   exit 2
 fi
-# stamped keeps each line's timestamp, which the failed step's window reads;
-# plain drops it too.
+# Each log line starts with its timestamp, such as 2026-12-09T16:55:30.5588515Z.
+# stamped keeps it, for the failed step's window; plain drops it too.
+stamp_re='^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z '
 stamped="$(printf '%s\n' "$log" | sed -E $'s/\x1b\\[[0-9;]*[A-Za-z]//g')"
-plain="$(printf '%s\n' "$stamped" | sed -E 's/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //')"
+plain="$(printf '%s\n' "$stamped" | sed -E "s/${stamp_re}//")"
 
 # The awk program prints each failure line and each assertion block, and exits
 # 1 when no line marks a Go test failure.
@@ -71,48 +79,58 @@ status=$?
 if [ "$status" -ne 0 ]; then
   # The failed step is the first step of the job whose conclusion is failure:
   # a post step that ran after it, such as a checkout's cleanup, can fail too.
-  # The jobs API answers its start and its name, one tab apart. gh's error
-  # output goes to its own file, so a message beside a good answer stays out
-  # of the name.
+  # The jobs API answers its start, its end and its name, one tab apart. gh's
+  # error output goes to its own file, so a message beside a good answer stays
+  # out of the name.
   gh_err="$(mktemp "${TMPDIR:-/tmp}/ci-failed-tests.XXXXXX")"
   trap 'rm -f "$gh_err"' EXIT
-  since=""
-  if ! failed="$(gh api ${host_flag[@]+"${host_flag[@]}"} "$job_path" \
-      --jq '[.steps[]? | select(.conclusion == "failure")][0] // empty | "\(.started_at // "")\t\(.name)"' 2>"$gh_err")"; then
+  started=""; ended=""
+  if ! failed_step="$(gh_api "$job_path" \
+      --jq '[.steps[]? | select(.conclusion == "failure")][0] // empty | "\(.started_at // "")\t\(.completed_at // "")\t\(.name)"' 2>"$gh_err")"; then
     step_line="Failed step unknown: cannot read job ${job}: $(cat "$gh_err")"
-  elif [ -z "$failed" ]; then
+  elif [ -z "$failed_step" ]; then
     step_line="No step of the job reports a failure"
   else
-    since="${failed%%$'\t'*}"
-    step_line="Failed step: ${failed#*$'\t'}"
+    started="${failed_step%%$'\t'*}"
+    times_and_name="${failed_step#*$'\t'}"
+    ended="${times_and_name%%$'\t'*}"
+    step_line="Failed step: ${times_and_name#*$'\t'}"
   fi
 
-  # The awk program keeps the last 30 lines, without their timestamps, in a
-  # ring and, at the first ##[error] line stamped at or after the failed step's
-  # start (the first one at all when the start is unknown), prints them and
-  # that line. A step that may fail without failing the job writes an
-  # ##[error] line before the failed step starts. A log with no such line gets
-  # its last 30 lines, and status 1. Timestamps compare to the second, as the
-  # jobs API gives the start. The program reads the log to its end, since a
-  # reader that stops early breaks the pipe that feeds it a long log.
-  if window="$(printf '%s\n' "$stamped" | awk -v n=30 -v since="${since:0:19}" '
-    function show(from, to) { for (i = from; i <= to; i++) if (i >= 1) print ring[i % n] }
-    found { next }
+  # The awk program picks the ##[error] line the window ends at: with the
+  # failed step's start known, the last one stamped between its start and end
+  # (to the second, as the jobs API gives them); otherwise the log's first. It
+  # prints the 30 lines before that one and that one, without their
+  # timestamps, and exits 0; with no such line, it prints the log's last 30
+  # lines and exits 1. It reads the log to its end, to find the last error,
+  # which also keeps the pipe that feeds it a long log from breaking.
+  if window="$(printf '%s\n' "$stamped" | awk -v n=30 -v stamp_re="$stamp_re" \
+      -v started="${started:0:19}" -v ended="${ended:0:19}" '
     {
       stamp = ""; text = $0
-      if (match($0, /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]+Z /)) {
-        stamp = substr($0, 1, 19); text = substr($0, RLENGTH + 1)
-      }
+      if (match($0, stamp_re)) { stamp = substr($0, 1, 19); text = substr($0, RLENGTH + 1) }
+      line[NR] = text
+      if (text !~ /^##\[error\]/) next
+      if (started == "") { if (!pick) pick = NR }
+      else if (stamp != "" && stamp >= started && (ended == "" || stamp <= ended)) pick = NR
     }
-    text ~ /^##\[error\]/ && (since == "" || stamp >= since) { show(NR - n, NR - 1); print text; found = 1; next }
-    { ring[NR % n] = text }
-    END { if (found) exit 0; show(NR - n + 1, NR); exit 1 }
+    END {
+      if (pick) { from = pick - n; to = pick } else { from = NR - n + 1; to = NR }
+      for (i = from; i <= to; i++) if (i >= 1) print line[i]
+      exit (pick ? 0 : 1)
+    }
   ')"; then
-    follows="its failed step and the lines up to its first error follow"
+    if [ -n "$started" ]; then
+      what_follows="its failed step and the lines up to the error that ended it follow"
+    else
+      what_follows="the lines up to its first ##[error] line follow"
+    fi
+  elif [ -n "$started" ]; then
+    what_follows="its failed step wrote no ##[error] line; the log's last 30 lines follow"
   else
-    follows="it holds no ##[error] line either; its failed step and last 30 lines follow"
+    what_follows="it holds no ##[error] line either; the log's last 30 lines follow"
   fi
-  echo "ci-failed-tests: job ${job}'s log holds no Go test failure; ${follows}" >&2
+  echo "ci-failed-tests: job ${job}'s log holds no Go test failure; ${what_follows}" >&2
   echo "$step_line"
   printf '%s\n' "$window"
   exit 1

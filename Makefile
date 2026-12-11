@@ -547,15 +547,16 @@ test-topology:
 # API (the script's --jq filter applied by the real jq): a job id, and a job URL
 # read on its own host and repository; the log's timestamps and colour codes
 # stripped; a multiline assertion kept whole and the lines that are no failure
-# left out, with no read of the job's steps; a log with no Go test failure, a
-# build error that names "Error:" included (status 1), printed as the failed
-# step and the last 30 lines up to the first ##[error] line at or after the
-# step's start, nothing after it (an earlier ##[error] of a step allowed to
-# fail passed over, a long log after it read to its end), or the log's last
-# 30 lines when it holds none, each with its own message; a job whose steps
-# cannot be read or report no failure, and a message gh writes beside a good
-# answer kept out of the step's name; a log that cannot be read and an
-# argument that names no job (status 2).
+# left out, and no failed step printed; a log with no Go test failure, a build
+# error that names "Error:" included (status 1), printed as the failed step and
+# the last 30 lines up to the error that ended it, its last ##[error] line
+# between its start and end, which holds its earlier ones (the ##[error] of a
+# step allowed to fail in the second it starts and a post step's after it
+# passed over, a long log after it read to its end), or the log's last 30 lines
+# when it wrote none, each with its own message; a job whose steps cannot be
+# read or report no failure (the lines end at the log's first ##[error] line),
+# and a message gh writes beside a good answer kept out of the step's name; a
+# log that cannot be read and an argument that names no job (status 2).
 # wait-for-pr_test.sh runs wait-for-pr.sh, the wait on a pull request's checks
 # and new review comments, against a stub gh that prints gh's hint on every
 # call: green, red and pending checks, green checks that wait for every
