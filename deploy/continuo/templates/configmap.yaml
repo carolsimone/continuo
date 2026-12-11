@@ -49,8 +49,8 @@ data:
          version. On the shared ConfigMap, it reaches execution-controller
          whatever components list an install keeps. */}}
   CONTINUO_DBT_IMAGE: {{ include "continuo.image" (dict "root" . "name" "dbt") | quote }}
-  {{- /* The Secret and keys execution-controller's Job pods read the S3 key
-         pair from: names, not credentials. */}}
+  {{- /* The Secret and keys a Job pod reads the S3 key pair from: names, not
+         credentials. */}}
   {{- $jobS3 := include "continuo.execution.jobS3Secret" . | fromJson }}
   JOB_S3_SECRET_NAME: {{ $jobS3.name | quote }}
   JOB_S3_ACCESS_KEY_ID_KEY: {{ $jobS3.accessKeyIdKey | quote }}

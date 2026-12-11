@@ -44,9 +44,10 @@ in the chart README's [Security defaults](continuo/README.md#3-security-defaults
 - **Least-privilege RBAC.** Every `components` entry runs under its own ServiceAccount.
   Only execution-controller's holds (namespace-scoped, minimal) Kubernetes
   API access; every other one is bound to nothing, and so is the Job
-  ServiceAccount execution-controller's Job pods run under. egress-proxy, the
-  bundled datastores, Dex and the chart's own Jobs run as the namespace's
-  `default` ServiceAccount.
+  ServiceAccount every Job pod runs under. The worker's own ServiceAccount
+  holds a Role that reaches its two Secrets by name and the namespace's Jobs,
+  their pods and the pods' logs. egress-proxy, the bundled datastores, Dex and
+  the chart's own Jobs run as the namespace's `default` ServiceAccount.
 - **Credentials as files.** With `credentials.delivery: file` the chart
   mounts each credential read-only under `/var/run/secrets/continuo` and sets
   `<VAR>_FILE`, so no credential is in a pod's environment;

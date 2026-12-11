@@ -70,9 +70,10 @@ type DispatcherConfig struct {
 	// once the launch commits; nil leaves it to the observer, which deletes
 	// the Job of a terminating deployment on its next observation of it.
 	Terminator ports.JobTerminator
-	// Worker hands every attempt of a task model.GoesToWorker accepts to the
-	// tenant's worker; nil runs every attempt on execution-controller's own Job
-	// path.
+	// Worker hands every Job the dispatcher launches to the tenant's worker: a
+	// task's attempt model.GoesToWorker accepts, a release check leg's node and
+	// a schema Job's try. With nil, a task's attempt runs on
+	// execution-controller's own Job path and every other launch fails.
 	Worker *WorkerPath
 }
 
