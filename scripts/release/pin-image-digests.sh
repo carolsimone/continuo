@@ -48,10 +48,14 @@ failed=()
 while read -r name tag; do
   [ -n "$name" ] || continue
   ref="ghcr.io/${OWNER}/continuo-${name}:${tag}"
-  if ! digest="$(docker buildx imagetools inspect "$ref" --format '{{.Manifest.Digest}}' 2>&1)"; then
+  # The digest prints as a JSON string. A template that starts with
+  # {{.Manifest, such as {{.Manifest.Digest}}, makes buildx print the whole
+  # image index for people to read instead.
+  if ! digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest.Digest}}' 2>&1)"; then
     failed+=("${ref}: ${digest}")
     continue
   fi
+  digest="${digest#\"}"; digest="${digest%\"}"
   if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     failed+=("${ref}: the registry reports ${digest}, not a sha256 digest")
     continue

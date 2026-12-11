@@ -2,9 +2,12 @@
 # Test for pin-image-digests.sh, the step of release.yml that records the digest
 # of every continuo image in the chart it publishes, and for the chart's image
 # helpers that read that record. A stub docker answers `buildx imagetools
-# inspect <ref> --format {{.Manifest.Digest}}` from $STUB_DIGESTS (lines of
-# "<ref> <digest>"), so no registry is touched. helm renders a copy of the real
-# chart.
+# inspect <ref> --format <template>` from $STUB_DIGESTS (lines of
+# "<ref> <digest>"), so no registry is touched, the way docker buildx (v0.30.1
+# checked) answers it: `{{json .Manifest.Digest}}` prints the digest as a JSON
+# string, while a template that starts with `{{.Manifest`, such as
+# `{{.Manifest.Digest}}`, prints the whole image index for people to read.
+# helm renders a copy of the real chart.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; S="${HERE}/pin-image-digests.sh"; ROOT="$(cd "${HERE}/../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/pin-image-digests_test.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT; fail=0
@@ -15,10 +18,14 @@ cat > "$tmp/bin/docker" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 [ "$1 $2 $3" = "buildx imagetools inspect" ] || { echo "unexpected docker call: $*" >&2; exit 2; }
-[ "$5 $6" = "--format {{.Manifest.Digest}}" ] || { echo "unexpected format: $*" >&2; exit 2; }
+[ "$5" = "--format" ] || { echo "unexpected docker call: $*" >&2; exit 2; }
 digest="$(awk -v ref="$4" '$1 == ref { print $2 }' "$STUB_DIGESTS")"
 [ -n "$digest" ] || { echo "ERROR: $4: not found" >&2; exit 1; }
-echo "$digest"
+case "$6" in
+'{{json .Manifest.Digest}}') printf '"%s"' "$digest" ;;
+'{{.Manifest'*) printf 'Name:      %s\nMediaType: application/vnd.oci.image.index.v1+json\nDigest:    %s\n' "$4" "$digest" ;;
+*) echo "unexpected format: $6" >&2; exit 2 ;;
+esac
 STUB
 chmod +x "$tmp/bin/docker"
 
