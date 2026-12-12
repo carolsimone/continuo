@@ -31,17 +31,15 @@ type countedStops struct{ stopped int }
 
 func (c *countedStops) AttemptStopped() { c.stopped++ }
 
-// testStartTimeout is the start timeout the handlers under test give a Run.
-const testStartTimeout = 2 * time.Minute
-
-// assertStartByIsTheStartTimeoutAfter checks that d's start-by time is the
-// start timeout after a moment between before and after: the latest a Run
-// written before the rebuild could let the worker create its Job.
-func assertStartByIsTheStartTimeoutAfter(t *testing.T, d *model.Deployment, before, after time.Time) {
+// assertRebuiltStartBy checks that d's start-by time is the one of a record
+// rebuilt at a moment between before and after (model.RebuiltStartBy): the
+// latest a Run written before the rebuild could let the worker create its
+// Job.
+func assertRebuiltStartBy(t *testing.T, d *model.Deployment, before, after time.Time) {
 	t.Helper()
 	require.NotNil(t, d.StartBy())
-	assert.False(t, d.StartBy().Before(before.Add(testStartTimeout)), "start-by %s, rebuilt after %s", d.StartBy(), before)
-	assert.False(t, d.StartBy().After(after.Add(testStartTimeout)), "start-by %s, rebuilt before %s", d.StartBy(), after)
+	assert.False(t, d.StartBy().Before(model.RebuiltStartBy(before)), "start-by %s, rebuilt after %s", d.StartBy(), before)
+	assert.False(t, d.StartBy().After(model.RebuiltStartBy(after)), "start-by %s, rebuilt before %s", d.StartBy(), after)
 }
 
 // quietLogger logs errors only.
@@ -81,7 +79,7 @@ func TestTaskDispatch_ALostInsertRaceResendsTheStoredReport(t *testing.T) {
 	u := newFakeUoW(repo, &recordingCancelledRepo{})
 	u.Outbox = out
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, testStartTimeout, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
 
 	require.Len(t, out.created, 1, "exactly one report is written")
 	want, err := json.Marshal(serialization.ReportFromDomain(cmd, *winner.LastReport()))
@@ -130,7 +128,7 @@ func TestTaskDispatch_AnAcknowledgedAttemptOfTheWorkerIsClaimedFromIt(t *testing
 			notified := &notifiedIntents{}
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox, u.WorkerIntents = out, intents
-			h := handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, testStartTimeout, quietLogger(), handlers.WithIntentNotifier(notified))
+			h := handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger(), handlers.WithIntentNotifier(notified))
 
 			require.NoError(t, u.Begin(context.Background()))
 			before := time.Now()
@@ -146,7 +144,7 @@ func TestTaskDispatch_AnAcknowledgedAttemptOfTheWorkerIsClaimedFromIt(t *testing
 			assert.Equal(t, model.AttemptID(evt.TaskID.String(), 1), stored.ID(),
 				"the record carries the id the Run intent gave the attempt's Job, which the worker's notes name")
 			assert.True(t, stored.AwaitsWorkerAcceptance())
-			assertStartByIsTheStartTimeoutAfter(t, stored, before, after)
+			assertRebuiltStartBy(t, stored, before, after)
 			assert.Equal(t, evt.TimeoutSeconds, stored.Command().TimeoutSeconds, "its Job's deadline is read from the dispatch's timeout")
 			assert.Equal(t, []uuid.UUID{stored.ID()}, intents.claims)
 			assert.Equal(t, []workerconn.Identity{{TenantID: "default", WorkerID: "worker-1"}}, notified.workers)
@@ -166,7 +164,7 @@ func TestTaskDispatch_AnAcknowledgedAttemptOfATenantWithNoWorkerIsLost(t *testin
 	u := newFakeUoW(repo, &recordingCancelledRepo{})
 	u.Outbox, u.WorkerIntents = out, intents
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, testStartTimeout, quietLogger()).
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).
 		Handle(context.Background(), u, evt, uuid.New()))
 
 	stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
@@ -192,7 +190,7 @@ func TestTaskDispatch_ANewDispatchIsQueuedAndNotClaimed(t *testing.T) {
 	u := newFakeUoW(repo, &recordingCancelledRepo{})
 	u.Outbox, u.WorkerIntents = out, intents
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, testStartTimeout, quietLogger()).
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).
 		Handle(context.Background(), u, evt, uuid.New()))
 
 	stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
@@ -240,7 +238,7 @@ func TestTaskDispatch_AFencedRunsAttemptWithNoRecordIsStoredStopped(t *testing.T
 			stops := &countedStops{}
 			u := newFakeUoW(repo, cancelled)
 			u.Outbox, u.WorkerIntents = out, intents
-			h := handlers.NewTaskDispatchHandler(fakeResolver{}, stops, false, testStartTimeout, quietLogger())
+			h := handlers.NewTaskDispatchHandler(fakeResolver{}, stops, false, quietLogger())
 
 			require.NoError(t, u.Begin(context.Background()))
 			require.NoError(t, h.Handle(context.Background(), u, evt, uuid.New()))
@@ -284,7 +282,7 @@ func TestTaskDispatch_AFencedRunsAcknowledgedAttemptWithNoRecordIsStoppedOnItsWo
 			stops := &countedStops{}
 			u := newFakeUoW(repo, &recordingCancelledRepo{fenced: true})
 			u.Outbox, u.WorkerIntents = out, intents
-			h := handlers.NewTaskDispatchHandler(fakeResolver{}, stops, false, testStartTimeout, quietLogger(), handlers.WithIntentNotifier(notified))
+			h := handlers.NewTaskDispatchHandler(fakeResolver{}, stops, false, quietLogger(), handlers.WithIntentNotifier(notified))
 
 			require.NoError(t, u.Begin(context.Background()))
 			before := time.Now()
@@ -297,7 +295,7 @@ func TestTaskDispatch_AFencedRunsAcknowledgedAttemptWithNoRecordIsStoppedOnItsWo
 			assert.Equal(t, model.StatusTerminating, stored.Status(), "it waits for the worker's answer, holding its Job capacity")
 			assert.Equal(t, "worker-1", stored.WorkerID())
 			assert.NotNil(t, stored.Facts().StopRequestedAt)
-			assertStartByIsTheStartTimeoutAfter(t, stored, before, after)
+			assertRebuiltStartBy(t, stored, before, after)
 			assert.Equal(t, map[uuid.UUID][]uuid.UUID{evt.RunID: {stored.ID()}}, intents.stopRuns)
 			assert.Equal(t, []workerconn.Identity{{TenantID: "default", WorkerID: "worker-1"}}, notified.workers)
 			require.Len(t, out.created, 1)
@@ -321,7 +319,7 @@ func TestTaskDispatch_AHeldAttemptOfAFencedRunResendsItsLastReport(t *testing.T)
 	u := newFakeUoW(repo, cancelled)
 	u.Outbox = out
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, testStartTimeout, quietLogger()).
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).
 		Handle(context.Background(), u, evt, uuid.New()))
 
 	assert.Zero(t, repo.addAttempts, "nothing new is stored")
@@ -342,7 +340,7 @@ func TestTaskDispatch_StoresTheDispatchsTenant(t *testing.T) {
 	u := newFakeUoW(repo, &recordingCancelledRepo{})
 	u.Outbox = out
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, testStartTimeout, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, false, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
 
 	stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]
 	require.NotNil(t, stored)
@@ -383,7 +381,7 @@ func TestTaskDispatchHandler_RefusesAFullRefreshWhoseBlockLacksTheCommand(t *tes
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox = out
 
-			require.NoError(t, handlers.NewTaskDispatchHandler(undefined, noStops{}, false, testStartTimeout, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
+			require.NoError(t, handlers.NewTaskDispatchHandler(undefined, noStops{}, false, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
 
 			d := repo.stored[attemptKey(evt.TaskID.String(), evt.Attempt)]
 			require.NotNil(t, d)
@@ -419,7 +417,7 @@ func TestTaskDispatchHandler_QueuesAFullRefreshWhoseBlockDefinesTheCommand(t *te
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox = out
 
-			require.NoError(t, handlers.NewTaskDispatchHandler(c.resolver, noStops{}, false, testStartTimeout, quietLogger()).Handle(context.Background(), u, c.evt, uuid.New()))
+			require.NoError(t, handlers.NewTaskDispatchHandler(c.resolver, noStops{}, false, quietLogger()).Handle(context.Background(), u, c.evt, uuid.New()))
 
 			require.Len(t, out.created, 1)
 			assert.Equal(t, "queued", decodeReport(t, out.created[0])["status"])
@@ -442,7 +440,7 @@ func TestTaskDispatchHandler_AnAcknowledgedFullRefreshTheBlockNoLongerDefinesIsC
 	u.Outbox, u.WorkerIntents = out, intents
 	undefined := fakeResolver{blocks: map[string]bool{"finance/dbt-model": false}}
 
-	require.NoError(t, handlers.NewTaskDispatchHandler(undefined, noStops{}, false, testStartTimeout, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
+	require.NoError(t, handlers.NewTaskDispatchHandler(undefined, noStops{}, false, quietLogger()).Handle(context.Background(), u, evt, uuid.New()))
 
 	stored := repo.stored[attemptKey(evt.TaskID.String(), evt.Attempt)]
 	require.NotNil(t, stored)
@@ -478,7 +476,7 @@ func TestTaskDispatchHandler_MarksASeedsLoadForTheSeedLoadMacroOfTheInstall(t *t
 			u := newFakeUoW(repo, &recordingCancelledRepo{})
 			u.Outbox = &recordingOutbox{}
 
-			require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, c.installed, testStartTimeout, quietLogger()).
+			require.NoError(t, handlers.NewTaskDispatchHandler(fakeResolver{}, noStops{}, c.installed, quietLogger()).
 				Handle(context.Background(), u, evt, uuid.New()))
 
 			stored := repo.stored[attemptKey(evt.TaskID.String(), 1)]

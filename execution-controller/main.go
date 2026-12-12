@@ -259,9 +259,9 @@ func main() {
 
 	// ---- handlers and bindings ----
 
-	taskDispatchHandler := handlers.NewTaskDispatchHandler(cmdResolver, stopMetrics, cfg.SeedLoadMacro, cfg.JobStartTimeout, logger,
+	taskDispatchHandler := handlers.NewTaskDispatchHandler(cmdResolver, stopMetrics, cfg.SeedLoadMacro, logger,
 		handlers.WithIntentNotifier(postgres.NewIntentNotifier(pgDB)))
-	runCancelledHandler := handlers.NewRunCancelledHandler(stopMetrics, logger, postgres.NewIntentNotifier(pgDB), cfg.JobStartTimeout)
+	runCancelledHandler := handlers.NewRunCancelledHandler(stopMetrics, logger, postgres.NewIntentNotifier(pgDB))
 	validationReqHandler := handlers.NewValidationRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
 	seedBuildReqHandler := handlers.NewSeedBuildRequestedHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB))
 	schemaDrop := redis.NewSchemaDrop(uowFactory, handlers.NewSchemaTeardownHandler(logger, workerJobs, postgres.NewIntentNotifier(pgDB)))

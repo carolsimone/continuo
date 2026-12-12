@@ -387,8 +387,9 @@ func TestDeployments_AnAddedClaimedAttemptKeepsItsWorker(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 	repo := postgres.NewDeploymentsRepository(db, testLogger())
-	startBy := time.Date(2026, 12, 12, 9, 2, 0, 0, time.UTC)
-	d := model.NewClaimedDeployment(validCmd(), nil, "worker", startBy.Add(-2*time.Minute), 2*time.Minute)
+	rebuilt := time.Date(2026, 12, 12, 9, 0, 0, 0, time.UTC)
+	startBy := model.RebuiltStartBy(rebuilt)
+	d := model.NewClaimedDeployment(validCmd(), nil, "worker", rebuilt)
 
 	added, err := repo.AddAttempt(ctx, d)
 	require.NoError(t, err)

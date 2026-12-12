@@ -44,10 +44,10 @@ type Deps struct {
 	Intents     ports.IntentNotifier
 	Jobs        *workerjobs.Service
 	Outcomes    *outcomes.Recorder
-	// Deadlines gives the deadline of an attempt's Job when no Run intent of
+	// Deadlines bounds the deadline of an attempt's Job when no Run intent of
 	// it is held (one rebuilt or claimed from its worker), which
 	// SettleStopsOfOfflineWorkers reads.
-	Deadlines          ports.JobDeadlines
+	Deadlines          ports.JobDeadlineBounds
 	Logger             *slog.Logger
 	ErrorMessageMaxLen int
 }
@@ -549,8 +549,8 @@ func (s *Service) settleWorkerJob(ctx context.Context, u uow.UnitOfWork, d *mode
 // drop's try (model.Mode.SettledWhileOffline), that awaits its exit record
 // while its worker has no working connection, once the moment no pod of it
 // can run has passed (model.Deployment.NoPodRunsAfter, from the deadline its
-// Run intent's recipe gave its Job, else from the deadline the recipe of its
-// mode carries, jobDeadline): Kubernetes enforced the Job's deadline in the
+// Run intent's recipe gave its Job, else from the longest deadline the recipe
+// of its mode can have carried, jobDeadline): Kubernetes enforced the Job's deadline in the
 // worker's cluster, so the attempts asked to stop end stopped in one
 // transaction, each report noting since when the worker is offline, and then
 // each node or try fails in a transaction of its own (failWhileOffline); each
@@ -617,15 +617,16 @@ func (s *Service) SettleStopsOfOfflineWorkers(ctx context.Context) (int, error) 
 // intent's recipe gave it, else, for an attempt whose Run intent is not held
 // (one rebuilt for a lost record or claimed from an earlier
 // execution-controller, which never had one, or one whose recipe cannot be
-// read), the deadline the recipe of its mode carries (ports.JobDeadlines),
-// read with a task's attempt's own timeout. Zero is no known deadline: a
-// task's attempt with no timeout, which only its worker's answer settles.
+// read), the longest its mode's recipe can have carried under any setting
+// (ports.JobDeadlineBounds), read with a task's attempt's own timeout as its
+// dispatch or cancel carried it. Zero is no known deadline: a task's attempt
+// with no timeout, which only its worker's answer settles.
 func (s *Service) jobDeadline(stop model.OfflineStop) time.Duration {
 	if stop.JobDeadline > 0 {
 		return stop.JobDeadline
 	}
 	d := stop.Deployment
-	return s.deps.Deadlines.JobDeadline(d.Mode(), time.Duration(d.Command().TimeoutSeconds)*time.Second)
+	return s.deps.Deadlines.JobDeadlineBound(d.Mode(), time.Duration(d.Command().TimeoutSeconds)*time.Second)
 }
 
 // failWhileOffline fails, in a transaction of its own, the release check

@@ -125,7 +125,8 @@ func TestAttemptRepository_DueAttemptsSpanEveryTenant(t *testing.T) {
 }
 
 // A question carries what the attempt's dispatch carries, read from its task,
-// its run and the node of its run's release.
+// its run and the node of its run's release, and the timeout the attempt
+// stored when it was dispatched.
 func TestAttemptRepository_LockQuestionCarriesTheAttemptsDispatch(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
@@ -145,6 +146,7 @@ func TestAttemptRepository_LockQuestionCarriesTheAttemptsDispatch(t *testing.T) 
 			Node: topology.Node{Key: "e2e_schema.ftable_a", UniqueID: "e2e_schema.ftable_a", ProjectName: "service-1",
 				SchemaName: "e2e_schema", TableName: "ftable_a", NodeType: "dbt-model", ContentHash: "h-ftable_a",
 				ImageTag: "service-1:5", ScheduleName: "e2e-schedule-failure"},
+			Timeout: testTaskDefaults.Timeout,
 		}, q)
 	})
 }
@@ -487,9 +489,10 @@ func uniqueRefs(refs []repository.RunRef) map[repository.RunRef]struct{} {
 }
 
 // LockStops returns the cancel the run was given and every open attempt asked
-// to stop, with how often each was re-sent and the task timeout its node
-// declares in the run's release (none when it declares none); an attempt that
-// ended is not named, and a run that is not cancelling yields nothing.
+// to stop, with how often each was re-sent and the timeout its dispatch
+// carried, which a later change of its node's timeout does not move; an
+// attempt that ended is not named, and a run that is not cancelling yields
+// nothing.
 func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testing.T) {
 	ctx := context.Background()
 	db := newTestDB(t)
@@ -519,9 +522,8 @@ func TestAttemptRepository_LockStopsCarriesTheRunsCancelAndItsOpenStops(t *testi
 	_, err = db.Exec(`UPDATE topology_nodes n SET timeout_seconds = 5400 FROM runs s
 		WHERE s.run_id = $1 AND n.tenant_id = s.tenant_id AND n.release_id = s.release_id AND n.node_key = 'e2e_schema.ftable_a'`, f.r.RunID())
 	require.NoError(t, err)
-	declared := 5400
-	want := []run.StopTarget{{TaskID: a.TaskID, Attempt: 0, JobName: jobA, DeclaredTimeoutSeconds: &declared},
-		{TaskID: b.TaskID, Attempt: 0, JobName: jobB, ChecksSent: 2}}
+	want := []run.StopTarget{{TaskID: a.TaskID, Attempt: 0, JobName: jobA, Timeout: testTaskDefaults.Timeout},
+		{TaskID: b.TaskID, Attempt: 0, JobName: jobB, ChecksSent: 2, Timeout: testTaskDefaults.Timeout}}
 	slices.SortFunc(want, func(x, y run.StopTarget) int { return strings.Compare(x.TaskID.String(), y.TaskID.String()) })
 	inUoW(t, db, func(u *postgres.PostgresUnitOfWork) {
 		_, found, err := u.Attempts().LockStops(ctx, repository.RunRef{TenantID: "stops-" + uuid.NewString(), RunID: f.r.RunID()})

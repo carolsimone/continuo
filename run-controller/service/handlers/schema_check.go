@@ -19,8 +19,8 @@ import (
 // fingerprint of each seed a release stores and each load records, and the
 // seed reload's columns: each node's materialization, full_refresh setting and
 // resolved relation, a release's bootstrap flag, a task's plan reason, seed
-// dependents check and rebuild seed, an attempt's dependents check findings, and the
-// view_outages table. A migration
+// dependents check and rebuild seed, an attempt's dependents check findings, the
+// timeout each attempt stores at its dispatch, and the view_outages table. A migration
 // applies whole, so a column also stands for what else its migration adds:
 // task_attempts.stop_requested_at for the cancelling, stopping and stopped
 // statuses, the node lease columns for node_leases' release trigger and the
@@ -40,7 +40,7 @@ var RequiredColumns = []string{"task_attempts.attempt", "tasks.attempt", "topolo
 	"topology_nodes.materialized", "topology_nodes.full_refresh", "topology_nodes.resolved_relation_id",
 	"topology_releases.bootstrap",
 	"tasks.plan_reason", "tasks.dependents_check", "tasks.rebuild_seed_key", "tasks.overrides_full_refresh_setting",
-	"task_attempts.dependents_check_findings",
+	"task_attempts.dependents_check_findings", "task_attempts.timeout_seconds",
 	"view_outages.tenant_id", "view_outages.node_key", "view_outages.state", "view_outages.since",
 	"view_outages.seed_key", "view_outages.run_id"}
 

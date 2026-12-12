@@ -218,7 +218,7 @@ ui maps `NOT_FOUND`, `INVALID_ARGUMENT`, `FAILED_PRECONDITION`, `ALREADY_EXISTS`
 ### Startup schema check
 
 Right after it opens Postgres, and before it waits for Redis, settles runs or starts a consumer, `main` calls `handlers.CheckSchema` (`run-controller/service/handlers/schema_check.go`) with a `ports.SchemaColumns` adapter that reads `information_schema` for the connection's schema (`postgres.NewSchemaColumns`).
-The check requires the columns `task_attempts.attempt`, `tasks.attempt`, `topology_nodes.timeout_seconds`, `runs.failure_reason`, `task_attempts.stop_requested_at`, `node_leases.node_key`, `tasks.wait_reason`, `tasks.lease_wait_since`, `runs.tenant_id`, `tasks.tenant_id`, `task_attempts.tenant_id`, `command_requests.request_id`, every column of `schedules` (`tenant_id`, `name`, `cron`, `timezone`, `description`, `paused`, `next_fire_at`, `version`, `updated_by`, `updated_at`), `runs.scheduled_for`, `topology_nodes.seed_columns_hash`, `node_materializations.seed_columns_hash`, the seed reload columns (`topology_nodes.materialized`, `topology_nodes.full_refresh`, `topology_nodes.resolved_relation_id`, `topology_releases.bootstrap`, `tasks.plan_reason`, `tasks.dependents_check`, `tasks.rebuild_seed_key`, `tasks.overrides_full_refresh_setting`, `task_attempts.dependents_check_findings`) and every column of `view_outages` (`tenant_id`, `node_key`, `state`, `since`, `seed_key`, `run_id`) to exist.
+The check requires the columns `task_attempts.attempt`, `tasks.attempt`, `topology_nodes.timeout_seconds`, `runs.failure_reason`, `task_attempts.stop_requested_at`, `node_leases.node_key`, `tasks.wait_reason`, `tasks.lease_wait_since`, `runs.tenant_id`, `tasks.tenant_id`, `task_attempts.tenant_id`, `command_requests.request_id`, every column of `schedules` (`tenant_id`, `name`, `cron`, `timezone`, `description`, `paused`, `next_fire_at`, `version`, `updated_by`, `updated_at`), `runs.scheduled_for`, `topology_nodes.seed_columns_hash`, `node_materializations.seed_columns_hash`, the seed reload columns (`topology_nodes.materialized`, `topology_nodes.full_refresh`, `topology_nodes.resolved_relation_id`, `topology_releases.bootstrap`, `tasks.plan_reason`, `tasks.dependents_check`, `tasks.rebuild_seed_key`, `tasks.overrides_full_refresh_setting`, `task_attempts.dependents_check_findings`), the timeout each attempt stores at its dispatch (`task_attempts.timeout_seconds`) and every column of `view_outages` (`tenant_id`, `node_key`, `state`, `since`, `seed_key`, `run_id`) to exist.
 When any is missing, `run-controller` logs which and exits non-zero, so the pod restarts until the run-controller database migration (the chart's `db-init-migrate` Job) has applied them; a failure to read the schema also exits.
 
 ### Task defaults
@@ -238,6 +238,7 @@ The planner applies the seed reload rules of that family and names the engine (`
 Both task settings are keys of the shared ConfigMap, rendered from the chart's `runs.taskMaxRetries` and `runs.taskTimeoutHours` (the render fails outside the ranges) and mirrored in `docker-compose.yml`.
 `run-controller` refuses to start on a value that is not a whole number in its range (`pkg/config.LoadTaskTimeout` reads the timeout, which execution-controller reads too).
 A dispatch's `timeout_seconds` is how long the attempt's container may run once its Job has started its pod; execution-controller turns it into the Job's deadline.
+It is decided once, at the attempt's first dispatch, and stored with the attempt (`task_attempts.timeout_seconds`), so every later message about the attempt, a question of the attempt reconcile or a cancel sent again, carries the timeout its Job was given, whatever the node or `TASK_TIMEOUT_SECONDS` says by then.
 
 ### Startup settle
 
@@ -338,6 +339,7 @@ The foreign key to `tasks` cascades, so a swept task takes its attempts with it.
 | `parse_cache_reason` | `text` NULL | The degrade reason, set only when `parse_cache='degraded'` (e.g. an S3 fetch failure). |
 | `dependents_check_findings` | `jsonb` NULL | What the attempt's dependents check found in the warehouse, as the report's `dependents_check` carries it: `drop_semantics`, `completeness`, `checked`, `dependents` (each `schema`, `name`, `kind`, `owner`, `depth`, `allowed`) and, on a late-binding warehouse whose operator acknowledged objects, `drops` (each acknowledged object's `schema`, `name`, `kind`, `outcome` `dropped`, `skipped` or `failed`, and a failure's `error`). NULL on an attempt that reported none. |
 | `last_report_at` | `timestamptz` NULL | The database clock at the latest write of the attempt; it never moves backwards. |
+| `timeout_seconds` | `bigint` NULL | How long the attempt's container may run, in seconds, decided at its dispatch (its node's declared timeout in the run's release, else `TASK_TIMEOUT_SECONDS`) and written with the row (`addAttempts`); every question and every cancel sent again carries it. NULL when the attempt stores none, as a refused attempt, which is never dispatched. |
 | `next_check_at`, `checks_sent` | `timestamptz` NULL, `integer` NOT NULL DEFAULT 0 | When `run-controller` next asks execution-controller about the attempt, and how often it has asked. `next_check_at` is set 5 minutes after the database clock when the attempt is dispatched; each report that moves the attempt or its facts without ending it moves it to that status's window (30 minutes for `queued` or `running`); each question moves it to the next window and adds one to `checks_sent` (see "Attempt reconcile"). The stop request of a cancel restarts `checks_sent` at 0 and sets `next_check_at` 5 minutes after the database clock; each re-send of the cancel that names the attempt moves it to the next stop window (10, 20, 40, then every 60 minutes) and adds one to `checks_sent`, and a report of a stopping task's attempt that does not end it leaves `next_check_at` on that schedule. A final status sets it to NULL. The partial index `idx_task_attempts_due` on `next_check_at` covers rows whose status is `dispatched`, `queued` or `running`. |
 
 `next_check_at` and `last_report_at` are written from the database clock (`now()`), and the attempt reconcile compares them against it, so a skew between `run-controller`'s pods and Postgres never makes an attempt due early or late.
@@ -915,7 +917,7 @@ The row stores the tenant of its run beside the payload, which is the bare `pkg/
 - `run_id` — the run
 - `cancelled_by` — the cancelling user, or `system`
 - `reason` — the cancellation reason
-- `attempts` — `{task_id, attempt, job_name, timeout_seconds}` of each attempt to stop: empty on the cancel's first send, the unanswered stop-requested attempts on a re-send; `timeout_seconds` is the timeout the attempt's dispatch carries (its node's declared timeout in the run's release, else `TASK_TIMEOUT_SECONDS`), from which execution-controller tells when no pod of an attempt it holds no record of can still run
+- `attempts` — `{task_id, attempt, job_name, timeout_seconds}` of each attempt to stop: empty on the cancel's first send, the unanswered stop-requested attempts on a re-send; `timeout_seconds` is the timeout the attempt stored at its dispatch (`task_attempts.timeout_seconds`), left out for an attempt that stores none, from which execution-controller tells when no pod of an attempt it holds no record of can still run
 
 The wire shapes are pinned by `pkg/events/testdata/run_cancelled_v1.json` and `run_cancelled_v1_attempts.json`.
 A payload the publisher cannot decode is a permanent publish error.
@@ -1102,9 +1104,9 @@ Two passes at once cost at most a repeated question or cancel, which execution-c
 It lists exactly the attempts `LockQuestion` can lock, so an attempt that could never be asked about cannot hold the head of the order.
 For each attempt:
 
-1. `LockQuestion` locks the attempt row (`FOR UPDATE SKIP LOCKED`), re-checks that it is still open, due and of an active run, and reads its task, its run and its node in the run's release.
+1. `LockQuestion` locks the attempt row (`FOR UPDATE SKIP LOCKED`), re-checks that it is still open, due and of an active run, and reads its task, its run, its node in the run's release and its stored timeout.
    An attempt another transaction holds, or that no longer qualifies, is skipped.
-2. `Question.Dispatch` builds the attempt's `TaskDispatched` again — the same attempt, Job name, node and timeout — with `known_status` the attempt's status as `run-controller` knows it, and the window before the next question.
+2. `Question.Dispatch` builds the attempt's `TaskDispatched` again — the same attempt, Job name, node and timeout, the stored one (an attempt that stores none takes its node's, else `TASK_TIMEOUT_SECONDS`) — with `known_status` the attempt's status as `run-controller` knows it, and the window before the next question.
 3. `MarkQuestioned` adds one to `checks_sent` and moves `next_check_at` that window past the database clock, and the dispatch is appended to `run_controller_outbox`; the pass logs `Asked about a quiet attempt`.
 
 The windows (`run.NextCheckAfter`):
@@ -1150,10 +1152,10 @@ A cancel's first `run.cancelled:v1` names no attempt.
 While attempts it asked to stop stay unanswered, the pass sends it again: `AttemptRepository.DueStops` reads up to 100 `cancelling` runs, of every tenant, with an open stop-requested attempt whose `next_check_at` has passed on the database clock, the longest due first.
 For each run, in a transaction of its own:
 
-1. `LockStops` locks every open stop-requested attempt of the run (`FOR UPDATE SKIP LOCKED`), re-checks that the run is `cancelling` and that one of them is due, and reads the run's `cancelled_by`, `cancellation_reason` and `cancelled_at`, and each attempt's node's declared timeout in the run's release (`topology_nodes.timeout_seconds`, `StopTarget.DeclaredTimeoutSeconds`).
+1. `LockStops` locks every open stop-requested attempt of the run (`FOR UPDATE SKIP LOCKED`), re-checks that the run is `cancelling` and that one of them is due, and reads the run's `cancelled_by`, `cancellation_reason` and `cancelled_at`, and each attempt's stored timeout (`task_attempts.timeout_seconds`, `StopTarget.Timeout`).
    A run none of whose attempts it can lock, or none of whose locked attempts is due, is skipped.
 2. `MarkQuestioned` moves each of those attempts to its next stop window (`run.NextStopCheckAfter`) and adds one to its `checks_sent`.
-3. `StopQuestion.Cancel` builds the run's `RunCancelled` again, naming every one of those attempts with its Job name and its timeout (`run.EffectiveTimeout`: the declared one, else the install's default), and it is appended to `run_controller_outbox`.
+3. `StopQuestion.Cancel` builds the run's `RunCancelled` again, naming every one of those attempts with its Job name and its stored timeout, and it is appended to `run_controller_outbox`.
    The pass logs `Sent the cancel again` with the attempts, at ERROR (`A cancelling run is still waiting for attempts to stop`) once the cancel is more than 15 minutes old (`attemptreconcile.CancelOverdueAfter`).
 
 The stop windows (`run.NextStopCheckAfter`), whatever status the attempt last reported:

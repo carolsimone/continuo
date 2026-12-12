@@ -198,13 +198,12 @@ type StopCounts struct {
 
 // StopTarget is an attempt run-controller asked to stop: its task, its number, the
 // Kubernetes Job that runs it, how often run-controller has re-sent the cancel for
-// it, and the task timeout its node declares in the run's release
-// (DeclaredTimeoutSeconds, nil when it declares none), which LockStops reads
-// so the cancel sent again names each attempt's timeout (StopQuestion.Cancel).
+// it, and the timeout it stores (Attempt.Timeout), which LockStops reads so the
+// cancel sent again names it (StopQuestion.Cancel); zero when it stores none.
 type StopTarget struct {
-	TaskID                 uuid.UUID
-	Attempt                int32
-	JobName                string
-	ChecksSent             int
-	DeclaredTimeoutSeconds *int
+	TaskID     uuid.UUID
+	Attempt    int32
+	JobName    string
+	ChecksSent int
+	Timeout    time.Duration
 }

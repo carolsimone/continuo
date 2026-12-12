@@ -301,8 +301,8 @@ func TestPass_ResendsTheCancelNamingTheUnansweredAttempts(t *testing.T) {
 	a := repository.AttemptKey{TenantID: "acme", TaskID: uuid.New(), Attempt: 0}
 	b := repository.AttemptKey{TenantID: "acme", TaskID: uuid.New(), Attempt: 2}
 	targets := []run.StopTarget{
-		{TaskID: a.TaskID, Attempt: a.Attempt, JobName: "job-a", ChecksSent: 0},
-		{TaskID: b.TaskID, Attempt: b.Attempt, JobName: "job-b", ChecksSent: 2},
+		{TaskID: a.TaskID, Attempt: a.Attempt, JobName: "job-a", ChecksSent: 0, Timeout: 90 * time.Minute},
+		{TaskID: b.TaskID, Attempt: b.Attempt, JobName: "job-b", ChecksSent: 2, Timeout: 2 * time.Hour},
 	}
 	attempts := &fakeAttempts{marked: map[repository.AttemptKey]time.Duration{}, dueStops: []repository.RunRef{ref},
 		stops: map[repository.RunRef]run.StopQuestion{ref: {RunID: runID, TenantID: "acme", ScheduleName: "daily", CancelledBy: "alice", Reason: "bad data",
@@ -315,9 +315,9 @@ func TestPass_ResendsTheCancelNamingTheUnansweredAttempts(t *testing.T) {
 	require.Len(t, outbox.events, 1)
 	assert.Equal(t, run.RunCancelled{ID: runID, TenantID: "acme", Name: "daily", By: "alice", CancellationReason: "bad data",
 		Attempts: []run.CancelledAttempt{
-			{TaskID: a.TaskID, Attempt: a.Attempt, JobName: "job-a", Timeout: defaults.Timeout},
-			{TaskID: b.TaskID, Attempt: b.Attempt, JobName: "job-b", Timeout: defaults.Timeout},
-		}}, outbox.events[0], "each attempt carries the install's default timeout, since its node declares none")
+			{TaskID: a.TaskID, Attempt: a.Attempt, JobName: "job-a", Timeout: 90 * time.Minute},
+			{TaskID: b.TaskID, Attempt: b.Attempt, JobName: "job-b", Timeout: 2 * time.Hour},
+		}}, outbox.events[0], "each attempt carries the timeout it stores")
 	assert.Equal(t, map[repository.AttemptKey]time.Duration{a: run.NextStopCheckAfter(1), b: run.NextStopCheckAfter(3)}, attempts.marked,
 		"each attempt's next check moves under the run's tenant")
 	assert.Equal(t, 10*time.Minute, attempts.marked[a])

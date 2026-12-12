@@ -128,8 +128,8 @@ func TestRunCancelled_NamesEveryOpenAttemptOfTheWorkerInOneStopRun(t *testing.T)
 // An attempt the cancel names that execution-controller holds no record of,
 // of a tenant that has a worker, may be an attempt of the worker whose record
 // was lost: its record is rebuilt terminating on the tenant's worker, with the
-// task's timeout the cancel names and a start-by time the start timeout after
-// the rebuild, and named in the StopRun, so it is reported stopped once the
+// task's timeout the cancel names and the start-by time of a rebuilt record
+// (model.RebuiltStartBy), and named in the StopRun, so it is reported stopped once the
 // worker answers, or once the worker stays offline until no pod of it can
 // run. That holds even when the run's other attempts on the worker were all
 // named by a StopRun sent before.
@@ -152,7 +152,7 @@ func TestRunCancelled_ANamedAttemptWithNoRecordWaitsForTheWorker(t *testing.T) {
 	assert.Equal(t, model.StatusTerminating, got.Status())
 	assert.Equal(t, "worker", got.WorkerID())
 	assert.Equal(t, int64(5400), got.Command().TimeoutSeconds, "its Job's deadline is read from the cancel's timeout")
-	assertStartByIsTheStartTimeoutAfter(t, got, before.Truncate(time.Microsecond), after)
+	assertRebuiltStartBy(t, got, before.Truncate(time.Microsecond), after)
 	assert.Empty(t, f.reports(lost.TaskID), "nothing is reported before the worker answers")
 	var unsent []string
 	require.NoError(t, f.db.Select(&unsent, `SELECT array_to_string(attempts, ',') FROM worker_intents

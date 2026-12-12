@@ -20,12 +20,14 @@ type RecipeBuilder interface {
 	LegRecipe(mode model.Mode, spec deploy.ValidationJobSpec) (workerconn.RunPlan, error)
 }
 
-// JobDeadlines gives the deadline the recipe of a Job of a mode carries,
-// counted from the Job's creation, without writing the recipe: the deadline
-// of an attempt whose Run intent is not held (one rebuilt or claimed from its
-// worker), which tells when no pod of it can still run. taskTimeout is a
-// task's attempt's own timeout, which only that mode reads. Zero is no known
-// deadline.
-type JobDeadlines interface {
-	JobDeadline(mode model.Mode, taskTimeout time.Duration) time.Duration
+// JobDeadlineBounds gives the longest deadline the recipe of a Job of a mode
+// can have carried under any setting execution-controller accepts, counted
+// from the Job's creation: the deadline of an attempt whose Run intent is not
+// held (one rebuilt for a lost record or claimed from an earlier
+// execution-controller), whose Job was given a deadline no record keeps, so
+// that no setting changed since can make it look shorter. taskTimeout is a
+// task's attempt's own timeout, as its dispatch carried it, which only that
+// mode reads. Zero is no known bound.
+type JobDeadlineBounds interface {
+	JobDeadlineBound(mode model.Mode, taskTimeout time.Duration) time.Duration
 }

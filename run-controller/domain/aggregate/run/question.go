@@ -22,6 +22,9 @@ type Question struct {
 	JobName      string
 	Node         topology.Node
 	Spec         DispatchSpec
+	// Timeout is the timeout the attempt stores (Attempt.Timeout), zero when
+	// it stores none.
+	Timeout time.Duration
 }
 
 // Dispatch is the question as a dispatch of the attempt, its known status the
@@ -42,10 +45,20 @@ func (q Question) Dispatch(d TaskDefaults) (TaskDispatched, time.Duration) {
 		Operation:       q.Spec.Operation,
 		Reason:          q.Spec.Reason,
 		DependentsCheck: q.Spec.DependentsCheck,
-		Timeout:         TaskTimeout(q.Node, d),
+		Timeout:         q.timeout(d),
 
 		OverridesFullRefreshSetting: q.Spec.OverridesFullRefreshSetting,
 	}, NextCheckAfter(q.Status, q.ChecksSent+1)
+}
+
+// timeout is the timeout the question's dispatch carries: the one the attempt
+// stores, the one its first dispatch carried; for an attempt that stores
+// none, its node's, else d's.
+func (q Question) timeout(d TaskDefaults) time.Duration {
+	if q.Timeout > 0 {
+		return q.Timeout
+	}
+	return TaskTimeout(q.Node, d)
 }
 
 // StopQuestion is the cancel of a cancelling run run-controller sends again because
@@ -63,14 +76,13 @@ type StopQuestion struct {
 }
 
 // Cancel is the question as the run's cancel, naming every attempt it waits
-// for with its timeout: the one its node declares, else d's, as its dispatch
-// carries it. execution-controller answers each with the attempt's stopped
-// report once no pod of it can run again.
-func (q StopQuestion) Cancel(d TaskDefaults) RunCancelled {
+// for with the timeout it stores, the one its dispatch carried (none for an
+// attempt that stores none). execution-controller answers each with the
+// attempt's stopped report once no pod of it can run again.
+func (q StopQuestion) Cancel() RunCancelled {
 	attempts := make([]CancelledAttempt, len(q.Attempts))
 	for i, t := range q.Attempts {
-		timeout, _ := EffectiveTimeout(t.DeclaredTimeoutSeconds, d)
-		attempts[i] = CancelledAttempt{TaskID: t.TaskID, Attempt: t.Attempt, JobName: t.JobName, Timeout: timeout}
+		attempts[i] = CancelledAttempt{TaskID: t.TaskID, Attempt: t.Attempt, JobName: t.JobName, Timeout: t.Timeout}
 	}
 	return RunCancelled{
 		ID:                 q.RunID,

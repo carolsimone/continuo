@@ -42,17 +42,28 @@ func (d *Deployment) AssignToWorker(workerID string, startBy time.Time) error {
 	return nil
 }
 
+// LongestStartTimeout is the longest start timeout execution-controller
+// accepts (JOB_START_TIMEOUT_SECONDS, at most 2 hours): no Run, whatever
+// start timeout it was written under, lets the worker create its Job later
+// than this long after it was written.
+const LongestStartTimeout = 2 * time.Hour
+
+// RebuiltStartBy is the start-by time of a record rebuilt at now for an
+// attempt execution-controller lost: no Run of it is written after the
+// rebuild, and a Run written before it, under any start timeout
+// execution-controller accepts, lets the worker create its Job no later than
+// LongestStartTimeout after now.
+func RebuiltStartBy(now time.Time) time.Time { return now.Add(LongestStartTimeout) }
+
 // NewClaimedDeployment rebuilds the record of an attempt of the worker
 // workerID that execution-controller held no record of, though run-controller
 // knows it as acknowledged: it holds Job capacity and is starting, as if the
 // worker had not accepted its Run yet, until the worker answers the Claim
-// that asks it what it holds of the attempt. No Run of it is written after
-// the rebuild at now, so its start-by time is the latest a Run written before
-// it lets the worker create its Job: startTimeout, the start timeout a launch
-// gives a Run, after now.
-func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time, startTimeout time.Duration) *Deployment {
+// that asks it what it holds of the attempt. Its start-by time is
+// RebuiltStartBy(now).
+func NewClaimedDeployment(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time) *Deployment {
 	d := NewDeployment(cmd, msgProcID, now)
-	startBy := now.Add(startTimeout)
+	startBy := RebuiltStartBy(now)
 	d.status = StatusStarting
 	d.worker = workerAssignment{workerID: workerID, startBy: &startBy}
 	return d
@@ -88,12 +99,10 @@ func (d *Deployment) ClaimOnWorker(workerID string, startBy time.Time) error {
 // cluster. It is terminating, asked to stop at now, and holds its Job
 // capacity until the worker answers the StopRun that names it, or until its
 // worker stays offline past the moment no pod of it can run
-// (NoPodRunsAfter). No Run of it is written after the rebuild at now, so its
-// start-by time is the latest a Run written before it lets the worker create
-// its Job: startTimeout, the start timeout a launch gives a Run, after now.
-func NewStoppingOnWorker(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time, startTimeout time.Duration) *Deployment {
+// (NoPodRunsAfter). Its start-by time is RebuiltStartBy(now).
+func NewStoppingOnWorker(cmd command.DeployTask, msgProcID *uuid.UUID, workerID string, now time.Time) *Deployment {
 	d := NewDeployment(cmd, msgProcID, now)
-	startBy := now.Add(startTimeout)
+	startBy := RebuiltStartBy(now)
 	d.status = StatusTerminating
 	d.worker = workerAssignment{workerID: workerID, startBy: &startBy}
 	d.recordStopRequest(now)

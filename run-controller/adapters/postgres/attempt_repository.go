@@ -113,14 +113,16 @@ type questionRow struct {
 	Status       string    `db:"status"`
 	ChecksSent   int       `db:"checks_sent"`
 	JobName      string    `db:"job_name"`
+	Timeout      *int64    `db:"attempt_timeout_seconds"`
 	dispatchSpecColumns
 	topologyNodeRow
 }
 
 // LockQuestion locks the attempt row of the key's tenant, skipping one another
 // transaction holds, and reads its task, run and the node of the run's
-// release, re-checking that the attempt is still open, due and not asked to
-// stop and its run pending or running.
+// release, with the timeout the attempt stored at its dispatch, re-checking
+// that the attempt is still open, due and not asked to stop and its run
+// pending or running.
 func (r *AttemptRepository) LockQuestion(ctx context.Context, key repository.AttemptKey) (run.Question, bool, error) {
 	if r.tx == nil {
 		return run.Question{}, false, errors.New("LockQuestion requires an active transaction")
@@ -128,7 +130,7 @@ func (r *AttemptRepository) LockQuestion(ctx context.Context, key repository.Att
 	var row questionRow
 	err := r.tx.GetContext(ctx, &row, `
 		SELECT s.run_id, s.schedule_name AS run_schedule_name, a.task_id, a.attempt, a.status, a.checks_sent, a.job_name,
-		       t.operation, t.plan_reason, t.dependents_check, t.overrides_full_refresh_setting,
+		       a.timeout_seconds AS attempt_timeout_seconds, t.operation, t.plan_reason, t.dependents_check, t.overrides_full_refresh_setting,
 		       n.node_key, n.unique_id, n.project_name, n.schema_name, n.table_name, n.node_type, n.test_count,
 		       n.content_hash, n.seed_columns_hash, n.image_tag, n.image_digest, n.secret_ref, n.schedule_name, n.timeout_seconds
 		FROM task_attempts a
@@ -161,6 +163,7 @@ func (r *AttemptRepository) LockQuestion(ctx context.Context, key repository.Att
 		JobName:      row.JobName,
 		Node:         row.toDomain(),
 		Spec:         spec,
+		Timeout:      secondsOf(row.Timeout),
 	}, true, nil
 }
 
@@ -210,15 +213,15 @@ type stopRow struct {
 	Attempt      int32      `db:"attempt"`
 	JobName      string     `db:"job_name"`
 	ChecksSent   int        `db:"checks_sent"`
-	Timeout      *int       `db:"timeout_seconds"`
+	Timeout      *int64     `db:"timeout_seconds"`
 	Due          bool       `db:"due"`
 }
 
 // LockStops locks every open attempt of the cancelling run ref names, under
 // the run's tenant, that was asked to stop, skipping one another transaction
-// holds, and reads the run's cancel with them, each attempt with the task
-// timeout its node declares in the run's release. It finds nothing when none
-// of the attempts it locked is due.
+// holds, and reads the run's cancel with them, each attempt with the timeout
+// it stored at its dispatch. It finds nothing when none of the attempts it
+// locked is due.
 func (r *AttemptRepository) LockStops(ctx context.Context, ref repository.RunRef) (run.StopQuestion, bool, error) {
 	if r.tx == nil {
 		return run.StopQuestion{}, false, errors.New("LockStops requires an active transaction")
@@ -226,11 +229,10 @@ func (r *AttemptRepository) LockStops(ctx context.Context, ref repository.RunRef
 	var rows []stopRow
 	if err := r.tx.SelectContext(ctx, &rows, `
 		SELECT s.run_id, s.schedule_name, s.cancelled_by, s.cancellation_reason, s.cancelled_at,
-		       a.task_id, a.attempt, a.job_name, a.checks_sent, n.timeout_seconds, a.next_check_at <= now() AS due
+		       a.task_id, a.attempt, a.job_name, a.checks_sent, a.timeout_seconds, a.next_check_at <= now() AS due
 		FROM task_attempts a
 		JOIN tasks t ON t.tenant_id = a.tenant_id AND t.task_id = a.task_id
 		JOIN runs s ON s.tenant_id = t.tenant_id AND s.run_id = t.run_id
-		LEFT JOIN topology_nodes n ON n.tenant_id = s.tenant_id AND n.release_id = s.release_id AND n.node_key = t.node_key
 		WHERE s.tenant_id = $2 AND s.run_id = $1 AND s.status = 'cancelling'
 		  AND a.status IN ('dispatched', 'queued', 'running')
 		  AND a.stop_requested_at IS NOT NULL
@@ -258,7 +260,7 @@ func (r *AttemptRepository) LockStops(ctx context.Context, ref repository.RunRef
 	q.Attempts = make([]run.StopTarget, 0, len(rows))
 	for _, row := range rows {
 		q.Attempts = append(q.Attempts, run.StopTarget{TaskID: row.TaskID, Attempt: row.Attempt, JobName: row.JobName, ChecksSent: row.ChecksSent,
-			DeclaredTimeoutSeconds: row.Timeout})
+			Timeout: secondsOf(row.Timeout)})
 	}
 	slices.SortFunc(q.Attempts, func(x, y run.StopTarget) int { return strings.Compare(x.TaskID.String(), y.TaskID.String()) })
 	return q, true, nil
@@ -279,4 +281,13 @@ func (r *AttemptRepository) CountCancelling(ctx context.Context, overdueAfter ti
 		return 0, 0, fmt.Errorf("count the cancelling runs: %w", err)
 	}
 	return counts.Total, counts.Overdue, nil
+}
+
+// secondsOf is the duration of a stored task_attempts.timeout_seconds, zero
+// when the attempt stores none.
+func secondsOf(seconds *int64) time.Duration {
+	if seconds == nil {
+		return 0
+	}
+	return time.Duration(*seconds) * time.Second
 }

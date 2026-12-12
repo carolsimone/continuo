@@ -16,10 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The fixture's recipe builder gives a Job a 2-minute start timeout and a
-// release check leg a 1-minute timeout, and a task here has a 60-second
-// timeout: each Job's deadline is 3 minutes, and no pod of it runs 3 minutes
-// and 30 seconds (the pods' grace period) after its start-by time.
+// A row with no Run intent is judged by the longest deadline its mode's
+// recipe can have carried under any setting: the longest start timeout (2
+// hours) plus a task's 60-second timeout here, or plus the longest leg
+// timeout (168 hours), and no pod of it runs 30 seconds (the pods' grace
+// period) after that, counted from its start-by time.
 
 // claimAt runs the claim pass as if it ran at at, so the attempts it claims
 // get at as their start-by time.
@@ -45,17 +46,17 @@ func (f *fixture) earlierLeg(t *testing.T) *model.Deployment {
 
 // A terminating attempt an earlier execution-controller started, claimed from
 // its worker, has no Run intent to give its Job's deadline: its deadline is
-// the one the recipe of a task's Job carries (the start timeout plus the
-// task's timeout), counted from the claim, which no Job of it is created
-// after. Once its worker stays offline past that moment and the grace period,
-// it ends stopped; before, it waits.
+// the longest a task's recipe can have carried (the longest start timeout
+// plus the task's timeout), counted from the claim, which no Job of it is
+// created after. Once its worker stays offline past that moment and the grace
+// period, it ends stopped; before, it waits.
 func TestSettleStopsOfOfflineWorkers_SettlesAClaimedEarlierAttemptOnceNoPodOfItCanRun(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	due := f.earlierAttempt(t, acme.TenantID, model.StatusTerminating)
-	f.claimAt(t, time.Now().Add(-4*time.Minute))
+	f.claimAt(t, time.Now().Add(-2*time.Hour-5*time.Minute))
 	early := f.earlierAttempt(t, acme.TenantID, model.StatusTerminating)
-	f.claimAt(t, time.Now().Add(-3*time.Minute))
+	f.claimAt(t, time.Now().Add(-2*time.Hour))
 	f.goOffline(t)
 
 	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx)
@@ -74,15 +75,16 @@ func TestSettleStopsOfOfflineWorkers_SettlesAClaimedEarlierAttemptOnceNoPodOfItC
 
 // A release check leg's node an earlier execution-controller started, claimed
 // from its worker, fails once its worker stays offline past the claim plus
-// the deadline a leg's recipe carries (the start timeout plus the leg
-// timeout) and the grace period, and its leg settles; before, it waits.
+// the longest deadline a leg's recipe can have carried (the longest start
+// timeout plus the longest leg timeout) and the grace period, and its leg
+// settles; before, it waits.
 func TestSettleStopsOfOfflineWorkers_FailsAClaimedEarlierLegNodeOnceNoPodOfItCanRun(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	due := f.earlierLeg(t)
-	f.claimAt(t, time.Now().Add(-4*time.Minute))
+	f.claimAt(t, time.Now().Add(-171*time.Hour))
 	early := f.earlierLeg(t)
-	f.claimAt(t, time.Now().Add(-3*time.Minute))
+	f.claimAt(t, time.Now().Add(-170*time.Hour))
 	f.goOffline(t)
 
 	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx)
@@ -96,14 +98,14 @@ func TestSettleStopsOfOfflineWorkers_FailsAClaimedEarlierLegNodeOnceNoPodOfItCan
 	assert.True(t, f.load(t, early.ID()).AwaitingResult(), "its window has not passed")
 }
 
-// rebuiltStopping stores the record a cancel rebuilds for an attempt of acme's
-// worker that execution-controller held no record of, with the task's
-// timeout the cancel named and the start-by time startBy.
-func (f *fixture) rebuiltStopping(t *testing.T, timeoutSeconds int64, startBy time.Time) *model.Deployment {
+// rebuiltStopping stores the record a cancel rebuilt at rebuiltAt for an
+// attempt of acme's worker that execution-controller held no record of, with
+// the task's timeout the cancel named.
+func (f *fixture) rebuiltStopping(t *testing.T, timeoutSeconds int64, rebuiltAt time.Time) *model.Deployment {
 	t.Helper()
 	cmd := command.DeployTask{TenantID: acme.TenantID, TaskID: uuid.NewString(), RunID: uuid.NewString(),
 		JobName: "prod-fct-orders-" + uuid.NewString()[:6], Attempt: 0, TimeoutSeconds: timeoutSeconds}
-	d := model.NewStoppingOnWorker(cmd, nil, acme.WorkerID, startBy.Add(-2*time.Minute), 2*time.Minute)
+	d := model.NewStoppingOnWorker(cmd, nil, acme.WorkerID, rebuiltAt)
 	added, err := postgres.NewDeploymentsRepository(f.db, logger()).AddAttempt(context.Background(), d)
 	require.NoError(t, err)
 	require.True(t, added)
@@ -111,17 +113,17 @@ func (f *fixture) rebuiltStopping(t *testing.T, timeoutSeconds int64, startBy ti
 }
 
 // A record a cancel rebuilt to stop has no Run intent either: its deadline is
-// the one the recipe of a task's Job carries with the timeout the cancel
-// named, counted from its start-by time. Once its worker stays offline past
-// that moment and the grace period, it ends stopped; before, it waits. One
-// whose cancel named no timeout has no known deadline, and waits for the
-// worker's answer.
+// the longest a task's recipe can have carried with the timeout the cancel
+// named, counted from its start-by time, the longest start timeout after the
+// rebuild. Once its worker stays offline past that moment and the grace
+// period, it ends stopped; before, it waits. One whose cancel named no
+// timeout has no known deadline, and waits for the worker's answer.
 func TestSettleStopsOfOfflineWorkers_SettlesARecordACancelRebuiltOnceNoPodOfItCanRun(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	due := f.rebuiltStopping(t, 60, time.Now().Add(-4*time.Minute))
-	early := f.rebuiltStopping(t, 60, time.Now().Add(-3*time.Minute))
-	noTimeout := f.rebuiltStopping(t, 0, time.Now().Add(-time.Hour))
+	due := f.rebuiltStopping(t, 60, time.Now().Add(-4*time.Hour-5*time.Minute))
+	early := f.rebuiltStopping(t, 60, time.Now().Add(-4*time.Hour))
+	noTimeout := f.rebuiltStopping(t, 0, time.Now().Add(-200*time.Hour))
 	f.goOffline(t)
 
 	settled, err := f.svc.SettleStopsOfOfflineWorkers(ctx)

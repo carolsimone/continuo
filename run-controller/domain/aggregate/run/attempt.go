@@ -80,6 +80,13 @@ type Attempt struct {
 	// execution-controller about the attempt; zero when saving it leaves the
 	// stored next check as it is. A final attempt is never asked about.
 	NextCheckIn time.Duration
+
+	// Timeout is how long the attempt's container may run, decided once, at
+	// its dispatch (TaskTimeout), and stored with it, so every later message
+	// about the attempt (a question, a cancel sent again) carries the timeout
+	// its Job was given, whatever its node or the install's default says by
+	// then. Zero on an attempt that stores none.
+	Timeout time.Duration
 }
 
 // Advance moves the status to s only when s ranks higher than the current one,

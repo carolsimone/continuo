@@ -37,28 +37,25 @@ import (
 // worker a Claim and a Stop of it. Each attempt the cancel names is answered
 // too: a row that has ended has its last report sent again; an attempt with
 // no row, of a tenant that has a worker, has its record rebuilt terminating
-// on that worker, with the task's timeout the cancel names and a start-by
-// time the start timeout after the rebuild (the latest a Run of it written
-// before could let the worker create its Job), and is named in the StopRun,
+// on that worker, with the task's timeout the cancel names
+// (model.NewStoppingOnWorker), and is named in the StopRun,
 // so it is reported stopped once the worker answers, or once its worker
 // stays offline past the moment no pod of it can run; one with no row, of a
 // tenant with no worker, is stored stopped and reported stopped. Each
 // attempt reported stopped is counted once the transaction commits.
 type RunCancelledHandler struct {
-	metrics      ports.StopMetrics
-	intents      ports.IntentNotifier
-	startTimeout time.Duration
-	logger       *slog.Logger
-	now          func() time.Time
+	metrics ports.StopMetrics
+	intents ports.IntentNotifier
+	logger  *slog.Logger
+	now     func() time.Time
 }
 
 // NewRunCancelledHandler constructs the handler; intents tells every
 // instance of a StopRun once its transaction commits (nil tells none: the
 // instance that holds the worker's lease still sends it at its next heartbeat
-// interval), and startTimeout is the start timeout a launch gives a Run.
-func NewRunCancelledHandler(metrics ports.StopMetrics, logger *slog.Logger, intents ports.IntentNotifier,
-	startTimeout time.Duration) *RunCancelledHandler {
-	return &RunCancelledHandler{metrics: metrics, intents: intents, startTimeout: startTimeout, logger: logger, now: time.Now}
+// interval).
+func NewRunCancelledHandler(metrics ports.StopMetrics, logger *slog.Logger, intents ports.IntentNotifier) *RunCancelledHandler {
+	return &RunCancelledHandler{metrics: metrics, intents: intents, logger: logger, now: time.Now}
 }
 
 // Handle applies one run.cancelled:v1 message inside u's transaction; the
@@ -232,7 +229,7 @@ func (h *RunCancelledHandler) stopNamed(ctx context.Context, u uow.UnitOfWork, c
 		return err
 	}
 	if hasWorker {
-		return h.askWorkerToStop(ctx, u, c, model.NewStoppingOnWorker(cmd, procID, worker, now, h.startTimeout), now)
+		return h.askWorkerToStop(ctx, u, c, model.NewStoppingOnWorker(cmd, procID, worker, now), now)
 	}
 	d := model.NewStoppedDeployment(cmd, procID, now)
 	d.RecordReport(d.ReportOf(pkgmodel.AttemptStatusStopped, ""))
