@@ -79,7 +79,9 @@ CREATE ROLE continuo_wh_crm LOGIN PASSWORD '...';
 CREATE ROLE continuo_wh_crm_verify LOGIN PASSWORD '...';
 
 -- CREATE on the database lets a project's release check create its
--- candidate schema. The verify login may only connect and read.
+-- candidate schema, with the project's own login. The verify login may only
+-- connect and read: the validation image (v0.18.1 and later) finds the
+-- candidate schema there without creating it.
 GRANT CONNECT, CREATE ON DATABASE warehouse TO continuo_wh_sales, continuo_wh_crm;
 GRANT CONNECT ON DATABASE warehouse TO continuo_wh_sales_verify, continuo_wh_crm_verify;
 

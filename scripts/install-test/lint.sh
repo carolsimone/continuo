@@ -1948,7 +1948,7 @@ refuse_render 'predates python-csv validation support' --set "validation.imageTa
 echo "--- validation.engine=duckdb renders the duckdb runtime image and WAREHOUSE_ENGINE"
 helm template continuo "$CHART" --kube-version "$KUBE_VERSION" --set validation.engine=duckdb \
   --set validation.createWarehouseSecret=false > "${tmp}/duckdb.yaml"
-grep -qF 'value: "ghcr.io/carolsimone/continuo-python-runtime-duckdb:v0.18.0"' "${tmp}/duckdb.yaml" \
+grep -qF 'value: "ghcr.io/carolsimone/continuo-python-runtime-duckdb:v0.18.1"' "${tmp}/duckdb.yaml" \
   || { echo "FAIL: validation.engine=duckdb does not run the continuo-python-runtime-duckdb image at the default tag"; exit 1; }
 grep -qxF '  WAREHOUSE_ENGINE: "duckdb"' "${tmp}/duckdb.yaml" \
   || { echo "FAIL: validation.engine=duckdb does not publish WAREHOUSE_ENGINE \"duckdb\" on the shared ConfigMap"; exit 1; }

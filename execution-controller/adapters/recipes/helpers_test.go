@@ -21,7 +21,7 @@ import (
 // makes programDir, the folder builtProgram builds continuo-dbt into, and
 // removes it once the tests end.
 func TestMain(m *testing.M) {
-	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0")
+	os.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1")
 	dir, err := os.MkdirTemp("", "continuo-dbt-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

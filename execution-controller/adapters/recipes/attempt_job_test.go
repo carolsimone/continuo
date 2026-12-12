@@ -120,7 +120,7 @@ func seedLoadParams(mode seedreload.DependentsCheckMode) taskParams {
 
 func setDependentsCheckEnv(t *testing.T) {
 	t.Helper()
-	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0")
+	t.Setenv("VALIDATION_IMAGE", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1")
 	t.Setenv("S3_BUCKET", "continuo")
 }
 
@@ -160,7 +160,7 @@ func TestDbtTaskPod_ASeedWithADependentsCheckRunsItLastBeforeDbt(t *testing.T) {
 		assert.NotEqual(t, "DBT_TARGET_SCHEMA", e.Name, "R0's dependents_check reads PROD_SCHEMA, never DBT_TARGET_SCHEMA")
 	}
 	assert.Equal(t, []recipe.Role{ownLogin}, last.Roles, "the check reads production with the project's own login")
-	assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0", last.Image)
+	assert.Equal(t, "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1", last.Image)
 	assert.Equal(t, recipe.ProfileNonroot, last.Profile)
 	// The runner's exit code is the container's: a stop (1) or a bad input
 	// (2) fails the init container, so dbt never starts and nothing is dropped.
@@ -212,9 +212,9 @@ func TestDbtTaskPod_ADependentsCheckThatCannotRunIsPermanent(t *testing.T) {
 		relation string
 		image    string
 	}{
-		"a relation of no dot":    {"seed_fx_rates_eur", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0"},
-		"a relation of no schema": {".seed", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0"},
-		"a relation of no name":   {"analytics.", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0"},
+		"a relation of no dot":    {"seed_fx_rates_eur", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1"},
+		"a relation of no schema": {".seed", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1"},
+		"a relation of no name":   {"analytics.", "ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1"},
 		"no validation image":     {"analytics.seed_fx_rates_eur", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

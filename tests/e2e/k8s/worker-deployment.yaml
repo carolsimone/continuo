@@ -152,7 +152,7 @@ spec:
             - name: CONTINUO_DBT_IMAGE
               value: "localhost:5001/continuo-dbt:latest"
             - name: CONTINUO_IMAGES
-              value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.0"
+              value: "localhost:5001/ghcr.io/carolsimone/continuo-python-runtime-postgres:v0.18.1"
             # Every image a Job of the e2e runs lies in the local registry.
             - name: WORKER_ALLOWED_IMAGES
               value: "localhost:5001"
