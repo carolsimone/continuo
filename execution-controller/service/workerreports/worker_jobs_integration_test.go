@@ -15,6 +15,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
 	"github.com/carolsimone/continuo/execution-controller/service/workerjobs"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	pkgevents "github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -202,6 +203,32 @@ func TestExit_ACreateThatFailsEveryTryFailsItsLegWithTheJobsMessage(t *testing.T
 	assert.Equal(t, true, leg["candidate_schema_not_created"])
 	assert.Equal(t, denied, leg["error_detail"])
 	assert.Empty(t, f.reports(t))
+}
+
+// A create the worker refused before its Job ran (its project maps no
+// warehouse role) is not tried again, since no try can pass a rule of the
+// worker's settings: its leg fails at once, every row skipped, and the leg's
+// result says the schema was not created because the worker refused the
+// recipe, with the worker's sentence.
+func TestExit_ACreateTheWorkerRefusedFailsItsLegAtOnceAsARefusal(t *testing.T) {
+	f := newFixture(t)
+	release := f.gatedLeg(t)
+	first := f.tries(t, model.ModeSchemaCreate, release)[0]
+	text := "refused (unknown_secret_role): container ensure-schema names the role warehouse, which the worker's " +
+		"settings (WORKER_SECRET_ROLES) map to no Secret for the project shop"
+
+	require.NoError(t, f.svc.Exit(context.Background(), acme, first.ID(), model.ExitRecord{Ending: pkgmodel.WorkerEndingRefused,
+		Refusal: pkgmodel.WorkerRefusalUnknownSecretRole, PlatformText: text, Digest: "sha256:" + uuid.NewString()}))
+
+	assert.Len(t, f.tries(t, model.ModeSchemaCreate, release), 1, "no try can pass a rule of the worker's settings")
+	assert.Equal(t, map[string]string{"model.shop.orders": "skipped", "model.shop.daily": "skipped"}, f.legStatuses(t, release))
+	results := f.legResults(t, release)
+	require.NotEmpty(t, results)
+	leg := results[len(results)-1]
+	assert.Equal(t, "complete", leg["kind"])
+	assert.Equal(t, true, leg["candidate_schema_not_created"])
+	assert.Equal(t, true, leg["recipe_refused"])
+	assert.Equal(t, text, leg["error_detail"])
 }
 
 // A schema Job's Run the worker never answered counts as a failed try: the

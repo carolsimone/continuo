@@ -359,3 +359,31 @@ func TestHandleValidationResult_ARefusedRecipeRejectsRecipeRefusedWithTheWorkers
 	assert.True(t, strings.HasSuffix(r.FailDetail(), "; "+refusalSentence), "detail %q ends with the worker's sentence", r.FailDetail())
 	assert.Equal(t, "recipe_refused", decodeJSON(t, findEntry(t, store, streams.ReleaseRejectedV1).Payload)["reason"])
 }
+
+// A leg whose candidate schema was not created because the worker refused
+// the schema Job's recipe is rejected recipe_refused, with the worker's
+// sentence alone as the detail: the cure is a setting, and the warehouse
+// refused nothing.
+func TestLegResults_ASchemaJobTheWorkerRefusedRejectsRecipeRefused(t *testing.T) {
+	deps, store := newTestDeps(t)
+	putSeedBuildingRelease(t, store, deps, "rel-seed-schema-refused", topoSeedsWithFilePath())
+	require.NoError(t, handlers.HandleSeedBuildResult(ctx(t), deps, handlers.HandleSeedBuildResultInput{
+		ReleaseID: "rel-seed-schema-refused", Status: "failed",
+		PerNode:     []handlers.NodeResult{{NodeID: "analytics.seed_fx_rates_eur", Status: "skipped"}},
+		ErrorDetail: refusalSentence, CandidateSchemaNotCreated: true, RecipeRefused: true,
+	}))
+	r := mustGetRelease(t, store, "rel-seed-schema-refused")
+	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), r.FailReason())
+	assert.Equal(t, refusalSentence, r.FailDetail())
+
+	vdeps, vstore := seedToValidating(t, "rValSchemaRefused")
+	seedValidationNodes(t, vdeps, "rValSchemaRefused", []handlers.NodeResult{{NodeID: "a", Status: "skipped"}})
+	require.NoError(t, handlers.HandleValidationResult(context.Background(), vdeps, handlers.HandleValidationResultInput{
+		ReleaseID: "rValSchemaRefused", AggregateStatus: "failed", ErrorDetail: refusalSentence,
+		CandidateSchemaNotCreated: true, RecipeRefused: true,
+	}))
+	v, err := vstore.GetRelease("rValSchemaRefused")
+	require.NoError(t, err)
+	assert.Equal(t, string(pkg_model.RejectReasonRecipeRefused), v.FailReason())
+	assert.Equal(t, refusalSentence, v.FailDetail())
+}

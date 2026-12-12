@@ -858,9 +858,10 @@ whose digest is not `sha256:` followed by 64 lowercase hex digits as permanent;
 a validation Job runs continuo's own validation image, which no release names.
 `validation.requested:v1` and `seed.build.requested:v1` carry `project`, the
 releasing project (`release.ChangedProject`), whose secret roles every Job of
-the leg runs with; a request without it (an earlier release-controller's)
-takes the project of the release's newest compile, and one of a release with
-no compile is refused as permanent; `compile.requested:v1` names it as
+the leg runs with; a request without it, as a release-controller of the
+previous version sends during a rolling upgrade, takes the project of the
+release's newest compile, and one of a release with no compile is refused as
+permanent; `compile.requested:v1` names it as
 `project` too.
 The three leg requests carry `fix`, `true` for a fix's release check, which
 makes the Jobs that run the fix's code sign in with the `warehouse_verify`
@@ -1016,8 +1017,8 @@ vocabulary's `healable` flag (`compile_failed`, `seed_build_failed`,
 — every other reason, including `invalid_contract`, `invalid_artifact`, `internal_error`,
 `parse_rehearsal_failed`, `artifact_upload_failed`,
 `unbuildable_cross_project_upstream`, `nothing_to_validate`,
-`upgrade_interrupted`, `upstream_build_from_prod_failed` and
-`candidate_schema_not_created`, is refused here as not healable), it has
+`upgrade_interrupted`, `upstream_build_from_prod_failed`,
+`candidate_schema_not_created` and `recipe_refused`, is refused here as not healable), it has
 a stored rejection payload at all (every reason's rejection handler stores
 one regardless of whether that reason later turns out to be healable), its round is below the cap
 (`MaxRounds = 3`), and agent-remediation's `ListFixes` reports
@@ -1266,8 +1267,10 @@ whose candidate schema execution-controller could not create carries
 `error_detail`, every node `skipped`; release-controller rejects it
 `candidate_schema_not_created`.
 A leg result (`compile.completed:v1`, `seed.build.completed:v1` or a
-validation result's `kind=complete` row) of a leg whose candidate schema was
-not refused and a node of which the worker refused (`recipe_refused`) carries
+validation result's `kind=complete` row) of a leg one of whose Jobs the
+worker refused (`recipe_refused`: a node's, or the schema Job that creates the
+candidate schema, which is then not tried again and the result also says
+`candidate_schema_not_created`) carries
 `recipe_refused` (`true`) and the worker's sentence for the refused node with
 the lowest id as `error_detail`, such as
 `refused (unknown_secret_role): container compile names the role

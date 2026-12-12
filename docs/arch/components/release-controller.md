@@ -524,9 +524,9 @@ status=failed:
   apply each entry's dependents_check findings to the seed's notice
   detail = the event's error_detail, else SummarizeSeedFailure(failed seeds, each with the project the
            candidate topology declares) = "2 seeds did not build: seed_a (finance) and seed_b (core)"
-  Reject(reason=seed_build_failed, or candidate_schema_not_created (not healable) when the event says
-         candidate_schema_not_created, or recipe_refused (not healable) when it says recipe_refused,
-         detail, failing_nodes=[node_id of failed entries])
+  Reject(reason=recipe_refused (not healable) when the event says recipe_refused (the worker refused a
+         seed's recipe or the schema Job's), else candidate_schema_not_created (not healable) when it says
+         candidate_schema_not_created, else seed_build_failed, detail, failing_nodes=[node_id of failed entries])
   emit release.rejected:v1 {release_id, stage="seed_build", reason, error_detail=detail, failing_nodes,
        per_node[{node_id, status, dbt_log_uri, run_results_uri}], repo, commit_sha,
        code_bundle_uri, candidate_schema}
@@ -603,6 +603,8 @@ all stored (and present) nodes ok and aggregate_status ok → handleValidationOK
    candidate → take the next promotion_seq and point the live release at this release's candidate artifact,
       upsert the changed project's production pointer (canonical key + image tag and digest + release id),
       transition to Promoted, emit release.promoted:v1
+the result says recipe_refused and candidate_schema_not_created → Fail(recipe_refused, the result's error_detail, failing_nodes)
+   (not healable: the worker refused the schema Job's recipe, so no node ran)
 the result says candidate_schema_not_created → Fail(candidate_schema_not_created, the result's error_detail, failing_nodes) (not healable: no node ran)
 the result says recipe_refused → Fail(recipe_refused, the summary below + "; " + the result's error_detail, failing_nodes)
    (not healable: the worker refused a node's recipe by a rule of its own settings, such as a role the project does not map)

@@ -529,19 +529,22 @@ func (r *deploymentsRepository) CandidateSchemaOwner(ctx context.Context, releas
 		Project  string `db:"project"`
 	}
 	if err := r.exec.SelectContext(ctx, &owners, `SELECT tenant_id,
-			COALESCE(NULLIF(job_params->>'project', ''), NULLIF(job_params->>'release_project', ''),
-				(SELECT c.job_params->>'project_name' FROM deployments c
-				 WHERE c.release_id = $1 AND c.mode = $3
-				 ORDER BY c.created_at DESC LIMIT 1), '') AS project
+			COALESCE(NULLIF(job_params->>'project', ''), job_params->>'release_project', '') AS project
 		FROM deployments
 		WHERE release_id = $1 AND mode = ANY($2)
 		ORDER BY created_at DESC
-		LIMIT 1`, releaseID, pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeValidation, model.ModeSeedBuild})),
-		string(model.ModeCompile)); err != nil {
+		LIMIT 1`, releaseID, pq.Array(model.ModeStrings([]model.Mode{model.ModeSchemaCreate, model.ModeValidation, model.ModeSeedBuild}))); err != nil {
 		return "", "", false, fmt.Errorf("read the tenant and project of release check %s: %w", releaseID, err)
 	}
 	if len(owners) == 0 {
 		return "", "", false, nil
+	}
+	if owners[0].Project == "" {
+		project, _, err := r.CompiledProject(ctx, releaseID)
+		if err != nil {
+			return "", "", false, err
+		}
+		owners[0].Project = project
 	}
 	return owners[0].TenantID, owners[0].Project, true, nil
 }

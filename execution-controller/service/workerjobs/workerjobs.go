@@ -22,6 +22,7 @@ import (
 	"github.com/carolsimone/continuo/execution-controller/service/ports"
 	"github.com/carolsimone/continuo/execution-controller/service/uow"
 	"github.com/carolsimone/continuo/execution-controller/service/validation"
+	pkgmodel "github.com/carolsimone/continuo/pkg/domain/model"
 	"github.com/carolsimone/continuo/pkg/events"
 	"github.com/carolsimone/continuo/pkg/outbox"
 	"github.com/carolsimone/continuo/pkg/recipe"
@@ -229,9 +230,13 @@ func (s *Service) Settle(ctx context.Context, st Store, d *model.Deployment, mes
 
 // afterFailedTry writes the schema Job's next try when it has one left and
 // the failure is not final, else fails the create's leg with message, or
-// logs that the drop gave up.
+// logs that the drop gave up. A try whose recipe the worker refused, by a
+// rule of its own settings such as a role the project does not map, is final:
+// no later try passes the rule.
 func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deployment, message string, final bool) error {
 	job := d.WorkerJob()
+	refused := d.Facts().Reason == pkgmodel.FailureReasonRecipeRefused
+	final = final || refused
 	if next, ok := d.NextTry(s.now()); ok && !final {
 		s.deps.Logger.Warn("A schema Job's try failed; it is tried again", "mode", d.Mode(),
 			"candidate_schema", job.CandidateSchema, "release_id", job.ReleaseID, "try", job.Try,
@@ -246,5 +251,5 @@ func (s *Service) afterFailedTry(ctx context.Context, st Store, d *model.Deploym
 	s.deps.Logger.Error("Creating a candidate schema failed on every try; its leg fails", "candidate_schema", job.CandidateSchema,
 		"release_id", job.ReleaseID, "leg", job.Gates, "tries", job.Try, "message", message)
 	return validation.FailSchemaGate(ctx, st.Deployments, st.Outbox, st.Aggregates, job.ReleaseID, model.Mode(job.Gates),
-		message, s.now())
+		validation.SchemaFailure{Message: message, Refused: refused}, s.now())
 }

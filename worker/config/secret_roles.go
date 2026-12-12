@@ -123,7 +123,7 @@ func parseRoleMapping(raw json.RawMessage) (secretroles.Mapping, error) {
 	}
 	out := secretroles.Mapping{Secret: m.Secret}
 	for _, env := range slices.Sorted(maps.Keys(m.Keys)) {
-		if err := envName(env); err != nil {
+		if err := checkEnvName(env); err != nil {
 			return secretroles.Mapping{}, err
 		}
 		if key := m.Keys[env]; key == "" || len(validation.IsConfigMapKey(key)) > 0 {
@@ -132,7 +132,7 @@ func parseRoleMapping(raw json.RawMessage) (secretroles.Mapping, error) {
 		out.Keys = append(out.Keys, secretroles.Key{Env: env, Key: m.Keys[env]})
 	}
 	for _, env := range slices.Sorted(maps.Keys(m.Values)) {
-		if err := envName(env); err != nil {
+		if err := checkEnvName(env); err != nil {
 			return secretroles.Mapping{}, err
 		}
 		if _, twice := m.Keys[env]; twice {
@@ -143,8 +143,8 @@ func parseRoleMapping(raw json.RawMessage) (secretroles.Mapping, error) {
 	return out, nil
 }
 
-// envName refuses an environment name that is no C identifier.
-func envName(env string) error {
+// checkEnvName refuses an environment name that is no C identifier.
+func checkEnvName(env string) error {
 	if len(validation.IsCIdentifier(env)) > 0 {
 		return fmt.Errorf("the environment name %q is no C identifier", env)
 	}

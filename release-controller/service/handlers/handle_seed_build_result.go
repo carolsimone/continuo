@@ -115,14 +115,15 @@ func handleSeedBuildFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *re
 	}
 	reason := pkg_model.RejectReasonSeedBuildFailed
 	switch {
+	case in.RecipeRefused:
+		// The worker refused the recipe of a seed's Job or of the schema Job
+		// by a rule of its own settings, which no change to the release's code
+		// fixes.
+		reason = pkg_model.RejectReasonRecipeRefused
 	case in.CandidateSchemaNotCreated:
 		// No seed ran: the warehouse refused the candidate schema, which no
 		// change to the release's code fixes.
 		reason = pkg_model.RejectReasonCandidateSchemaNotCreated
-	case in.RecipeRefused:
-		// The worker refused a seed's recipe by a rule of its own settings,
-		// which no change to the release's code fixes.
-		reason = pkg_model.RejectReasonRecipeRefused
 	}
 	if err := r.Fail(string(reason), detail, failing, now); err != nil {
 		return fmt.Errorf("transition to rejected: %w", err)

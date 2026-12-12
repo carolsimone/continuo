@@ -381,6 +381,11 @@ func handleValidationFailed(ctx context.Context, d *Deps, u uow.UnitOfWork, r *r
 	summary := release.SummarizeValidationFailure(len(r.ValidationNodeIDs()), notPassed, upstream)
 	rejection := release.DecideValidationRejection(outcomes, rebuilt, failing, summary)
 	switch {
+	case in.RecipeRefused && in.CandidateSchemaNotCreated:
+		// No node ran: the worker refused the schema Job's recipe by a rule of
+		// its own settings, so its sentence is the whole detail.
+		rejection = release.ValidationRejection{Reason: pkg_model.RejectReasonRecipeRefused,
+			Detail: in.ErrorDetail, FailingNodes: rejection.FailingNodes}
 	case in.CandidateSchemaNotCreated:
 		// No node ran: the warehouse refused the candidate schema, which no
 		// change to the release's code fixes.

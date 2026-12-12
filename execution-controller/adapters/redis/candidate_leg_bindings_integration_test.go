@@ -87,7 +87,7 @@ func TestCompileRequestedBinding_MarksDedupRowCompleted(t *testing.T) {
 		"the dedup row is marked completed in the handler's transaction")
 }
 
-// A seed-build request that an earlier release-controller wrote names no
+// A seed-build request of a release-controller of the previous version names no
 // releasing project: once the release's compile is stored, its rows and its
 // schema Job take the project the compile compiled; with no compile, the
 // request is refused for good and stores nothing.

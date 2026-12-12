@@ -46,13 +46,22 @@ func eachGatedRow(ctx context.Context, repo repository.DeploymentRepository, rel
 	return nil
 }
 
-// FailSchemaGate ends, skipped with message, every row of release's leg held
-// for a candidate schema that could not be created, under the leg's
-// advisory lock, and emits the leg's result: a validation leg's per-node
-// rows first, then the result of the whole leg, which says the candidate
-// schema was not created and carries message as its error_detail.
+// SchemaFailure is why a leg's candidate schema could not be created: the
+// schema Job's message, and whether the worker refused the Job's recipe by a
+// rule of its own settings, which no try passes.
+type SchemaFailure struct {
+	Message string
+	Refused bool
+}
+
+// FailSchemaGate ends, skipped with failure's message, every row of
+// release's leg held for a candidate schema that could not be created, under
+// the leg's advisory lock, and emits the leg's result: a validation leg's
+// per-node rows first, then the result of the whole leg, which says the
+// candidate schema was not created, and that the worker refused the recipe
+// when it did, and carries the message as its error_detail.
 func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, outboxRepo outbox.Repository,
-	aggRepo repository.ValidationAggregateRepository, releaseID string, leg model.Mode, message string, now time.Time) error {
+	aggRepo repository.ValidationAggregateRepository, releaseID string, leg model.Mode, failure SchemaFailure, now time.Time) error {
 	cfg, ok := legEmits[leg]
 	if !ok {
 		return fmt.Errorf("the %s leg waits for no candidate schema", leg)
@@ -63,7 +72,7 @@ func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, o
 	var skipped []*model.Deployment
 	if err := eachGatedRow(ctx, repo, releaseID, leg, func(d *model.Deployment) error {
 		skipped = append(skipped, d)
-		return d.SkipForSchema(message, now)
+		return d.SkipForSchema(failure.Message, now)
 	}); err != nil {
 		return err
 	}
@@ -75,5 +84,5 @@ func FailSchemaGate(ctx context.Context, repo repository.DeploymentRepository, o
 			}
 		}
 	}
-	return emitAggregate(ctx, repo, outboxRepo, aggRepo, cfg, releaseID, message, now)
+	return emitAggregate(ctx, repo, outboxRepo, aggRepo, cfg, releaseID, failure, now)
 }
