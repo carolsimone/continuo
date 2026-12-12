@@ -459,6 +459,10 @@ test-topology:
 #   e2e scripts share, with stub docker and curl: each helper is defined, and
 #   the TCP and HTTP waits retry the given probe, fail when it never answers
 #   and stop at its first success.
+# - tests/e2e/warehouse-logins_test.sh runs the script that gives each e2e
+#   project its warehouse logins, with stub docker and kubectl: a projects file
+#   it cannot honour is refused before any SQL, naming the fault, and each
+#   project gets its two logins, the reads its line names and no others.
 # - check-agent-remediation-runtime-pin: the continuo-python-runtime PyPI pin
 #   in agent-remediation's Dockerfiles (the CLI it packages proposed fixes with)
 #   must equal the X.Y.Z continuo targets, so a lagging pin cannot reject node
@@ -686,6 +690,7 @@ guards:
 	bash scripts/check-stack-images.sh
 	bash scripts/check-stack-images_test.sh
 	bash scripts/lib/common_test.sh
+	bash tests/e2e/warehouse-logins_test.sh
 	bash scripts/check-python-kind-parity.sh
 	bash scripts/check-agent-remediation-runtime-pin.sh
 	bash scripts/check-agent-remediation-runtime-pin_test.sh

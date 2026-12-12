@@ -140,8 +140,8 @@ type Owner struct {
 }
 
 // held is one attempt whose Job the worker follows. Owner.mu guards the
-// fields that change while the worker follows it: judged, deleted, running
-// and finishing.
+// fields that change while the worker follows it: judged, deleted, running,
+// seenStarted and finishing.
 type held struct {
 	name, attempt    string
 	run              string
@@ -168,7 +168,8 @@ type held struct {
 	// seenStarted is true once a read showed a container of the attempt
 	// started. The start timeout no longer applies then, even to a read that
 	// shows no pod: Kubernetes deletes the pods of a Job at its deadline
-	// before it marks the Job failed.
+	// before it marks the Job failed. It lives in memory only: a restarted
+	// worker starts with it false.
 	seenStarted bool
 	// finishing is true while the attempt's log is delivered and its record
 	// sealed.
@@ -735,6 +736,9 @@ func (o *Owner) check(ctx context.Context, name string) {
 		o.logger.Warn("Reading the Job failed; read again at the next check", "job_name", name, "error", err)
 		return
 	}
+	// A start the copy shows counts for the live read too, which may come
+	// after Kubernetes deleted the pod.
+	seenStarted = seenStarted || obs.Started()
 	// One time for the whole check, so the attempt is judged to end only on
 	// what the live read shows, never on a later look at the copy.
 	now := o.now()
@@ -754,7 +758,7 @@ func (o *Owner) check(ctx context.Context, name string) {
 		live = true
 		j, ends = wouldEnd(obs)
 	}
-	if obs.Started() && !seenStarted {
+	if seenStarted = seenStarted || obs.Started(); seenStarted {
 		o.mu.Lock()
 		h.seenStarted = true
 		o.mu.Unlock()

@@ -30,12 +30,13 @@
 #
 # Needs: the compose Postgres running (the docker-compose.yml of the repository
 # root), kubectl pointed at the kind cluster, and DOCKER_BRIDGE_IP, the address
-# a pod in kind reaches the host's Postgres and MinIO at.
+# a pod in kind reaches the host's Postgres and MinIO at. PROJECTS_FILE names
+# another projects file (warehouse-logins_test.sh sets it).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-PROJECTS_FILE="${SCRIPT_DIR}/k8s/warehouse-projects"
+PROJECTS_FILE="${PROJECTS_FILE:-${SCRIPT_DIR}/k8s/warehouse-projects}"
 NAMESPACE="${NAMESPACE:-default}"
 : "${DOCKER_BRIDGE_IP:?set DOCKER_BRIDGE_IP, the docker bridge gateway a pod in kind reaches the host at}"
 

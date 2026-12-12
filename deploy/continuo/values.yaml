@@ -1230,7 +1230,7 @@ components:
       POSTGRES_DB: continuo_execution
       ERROR_MESSAGE_MAX_LENGTH: "4096"
       # The chart fills it from validation.engine and validation.imageTag, whose
-      # gate refuses a runner older than v0.18.0; any other value fails the render.
+      # gate refuses a runner older than v0.18.1; any other value fails the render.
       VALIDATION_IMAGE: __VALIDATION_IMAGE__
       S3_SIDECAR_IMAGE: __S3_SIDECAR_IMAGE__
       HTTP_PORT: "8084"

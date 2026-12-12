@@ -154,7 +154,8 @@ Each Secret holds the keys the Postgres engine reads: `POSTGRES_HOST`,
 ## Trino
 
 Trino has no event triggers. Use file-based access control: rules that match
-the schema name, so a verify login reaches only schemas named `_candidate_…`.
+the schema name, so a verify login reads the schemas its project reads and
+writes only in schemas named `_candidate_…`.
 
 ```json
 {

@@ -582,6 +582,7 @@ func waitForReleaseCheckStatus(
 				NodeID    string `json:"node_id"`
 				Status    string `json:"status"`
 				DBTLogURI string `json:"dbt_log_uri"`
+				Detail    string `json:"detail"`
 			} `json:"per_node_results"`
 		}
 		if json.NewDecoder(resp.Body).Decode(&r) != nil {
@@ -592,9 +593,12 @@ func waitForReleaseCheckStatus(
 			last = r.Status
 		}
 		if r.Status != want && (r.Status == "passed" || r.Status == "failed") {
+			if len(r.PerNodeResults) == 0 {
+				t.Logf("release check %s holds no node result", checkID)
+			}
 			for _, n := range r.PerNodeResults {
-				if n.Status == "failed" {
-					t.Logf("node %s failed; the end of its log (%s):\n%s", n.NodeID, n.DBTLogURI, tailOfLog(ctx, clients, n.DBTLogURI, 40))
+				if n.Status != "ok" {
+					t.Logf("node %s %s (%s); the end of its log (%s):\n%s", n.NodeID, n.Status, n.Detail, n.DBTLogURI, tailOfLog(ctx, clients, n.DBTLogURI, 40))
 				}
 			}
 			t.Fatalf("release check %s ended %s (%s), not %s: %s", checkID, r.Status, r.FailReason, want, r.FailDetail)

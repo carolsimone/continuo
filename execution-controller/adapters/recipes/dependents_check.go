@@ -19,7 +19,7 @@ import (
 // its one plain command, so the runner's exit code is the container's: in
 // check mode a stop fails the init container and the pod never reaches dbt,
 // and in report mode the runner (continuo-python-runtime 0.17.0 and later; the
-// chart's floor is 0.18.0) exits 0 by itself, so only a failure below its own
+// chart's floor is 0.18.1) exits 0 by itself, so only a failure below its own
 // code (a crash before it starts, an out-of-memory kill) fails the container.
 // The error wraps events.ErrPermanent when VALIDATION_IMAGE is not
 // configured, or the relation does not split on its first dot into a schema
